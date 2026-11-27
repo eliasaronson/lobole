@@ -224,6 +224,12 @@ jobs:
           # alone, so `{"type": "Box"}` is read as CamProfileSpec, the one
           # spec that requires nothing else (docs/known-bugs.md).
           python3 -m pip install --user --break-system-packages 'mypy==2.1.0'
+          # The package's `photo` extra, so photo_sheet_gate and
+          # photo_carve_smoke run here instead of skipping. From pip, as a
+          # user of the extra gets it: 24.04's apt OpenCV is 4.6, before the
+          # tag detector's present API.
+          python3 -m pip install --user --break-system-packages \
+            'opencv-python-headless>=4.7' 'numpy>=1.24'
 
       # See the gui-suite job: the save half runs on failure too, so a red
       # test step still leaves a warm compile cache behind.

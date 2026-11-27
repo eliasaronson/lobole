@@ -26,16 +26,24 @@ license = "AGPL-3.0-or-later"
 # the next one is a migration of lobole/mcp.py, not a loosened pin.
 dependencies = ["mcp>=2,<3"]
 
+[project.optional-dependencies]
+# lobole.photo: phone photos on the printed sheet to a mesh
+# (docs/interchange/README.md#photos-to-a-reference-mesh). Apart, because an
+# image library is a large thing to install for a client that only drives
+# the app. 4.7 is where the tag detector's present API arrived.
+photo = ["opencv-python-headless>=4.7", "numpy>=1.24"]
+
 [project.scripts]
 lobole-mcp = "lobole.mcp:main"
 lobole-remote = "lobole.client:main"
+lobole-photo = "lobole.photo.cli:main"
 
 [tool.setuptools]
 # lobole._docs is the repo's docs/, shipped so help() can serve the pages the
 # prompt and the describe rows cite to an agent with no checkout
 # (docs/scripting/mcp.md#served-documents); the plans stay out.
 package-dir = { "" = "python", "lobole._docs" = "docs" }
-packages = ["lobole", "lobole._docs"]
+packages = ["lobole", "lobole.photo", "lobole._docs"]
 
 [tool.setuptools.dynamic]
 version = { file = "VERSION" }

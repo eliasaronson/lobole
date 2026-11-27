@@ -130,6 +130,11 @@ def main():
         for mod in modules:
             if f"lobole/{mod}.py" not in names:
                 failures.append(f"lobole/{mod}.py is not in the wheel")
+        # The photo tools are a subpackage, which a `packages` list that
+        # names only `lobole` leaves out of the wheel without a word.
+        for p in sorted((ROOT / "python/lobole/photo").glob("*.py")):
+            if f"lobole/photo/{p.name}" not in names:
+                failures.append(f"lobole/photo/{p.name} is not in the wheel")
         # Every document help() serves is in the wheel, and no plan is.
         served = sorted(
             "lobole/_docs/" + p.relative_to(ROOT / "docs").as_posix()

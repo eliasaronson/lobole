@@ -1423,7 +1423,7 @@ _EXPOSED = {
     "render_still", "view", "set_camera", "set_section", "set_render_options",
     "new_project", "open_project", "save_project", "export_stl", "export_step",
     "add_feature", "modify_feature", "delete_feature", "undo", "rpc", "help",
-    "instances", "execute_script",
+    "instances", "execute_script", "photo_sheet", "photo_reference",
 }
 
 @mcp.tool(description="API introspection — call this FIRST to learn the "
@@ -1979,6 +1979,56 @@ def export_stl(path: str, body: int | None = None,
 
 _reference("export_brep", "Export to native OCC BREP text (exact, no "
           "tessellation) — useful for kernel bug reports.")
+
+
+# ---------------------------------------------------------------------------
+# A real object, from phone photos (docs/interchange/README.md
+# #photos-to-a-reference-mesh). The work is lobole.photo's, which needs the
+# `photo` extra; without it both tools refuse naming the install.
+# ---------------------------------------------------------------------------
+
+@mcp.tool(description="Write the printable SHEET for photographing a real "
+          "object: a PDF with a ring of tags that tells photo_reference "
+          "where each photo was taken from and how big things are. `paper` "
+          "a4 (default) or letter. Tell the person: print at 100 % (no fit "
+          "to page) on matt paper, and measure the two 140 mm check "
+          "lengths with calipers. The reply has the area the object must "
+          "fit in (`object_area_mm`).")
+def photo_sheet(path: str, paper: str = "a4") -> dict:
+    from lobole import photo
+    return photo.write_sheet(path, paper)
+
+
+@mcp.tool(description="Photos of a real object lying on the printed sheet "
+          "(photo_sheet), carved into a REFERENCE MESH at true size and "
+          "imported where it was carved (mm, Z up, the table at Z = 0) to "
+          "model against. `photos`: three or more (four or five is good) "
+          "of ONE resting position from different sides, the object and "
+          "sheet not moved between them; the object must be darker than "
+          "the paper and inside the ring of tags. `mesh_path` is the STL "
+          "written. `check_x_mm`, `check_y_mm`: the sheet's two check "
+          "lengths as measured, if they are not 140. What the mesh is: the "
+          "space no photo saw paper through. In soft light it is never "
+          "smaller than the object, and 1 to 3 mm larger across. Its TOP "
+          "is not the object's: a tent of unseen space stands on it above "
+          "`reliable_below_mm`, so take a height from a second resting "
+          "position's width. Hollows do not show. `section_mm` is its "
+          "largest cross-section; `outline_spread_mm` over 1 means hard "
+          "shadows were taken for object and the sizes are several mm "
+          "large, as `warnings` then says: ask for photos in soft light. "
+          "`outlines` are pictures of the mesh drawn over each photo: "
+          "look at them. Measure the mesh with section, mass_properties "
+          "and compare_scan (its box_mm keeps to the reliable part).")
+def photo_reference(photos: list[str], mesh_path: str,
+                    check_x_mm: float | None = None,
+                    check_y_mm: float | None = None) -> dict:
+    from lobole import photo
+    reply = photo.carve(photos, mesh_path, check_x_mm, check_y_mm,
+                        overlay_dir=os.path.splitext(mesh_path)[0]
+                        + "-outlines")
+    reply["import"] = _call("import_step", path=reply["mesh"]["path"],
+                            keep_origin=True)
+    return reply
 
 
 _reference("export_visual", "Export the tessellated mesh to glTF (.glb/.gltf), OBJ, "

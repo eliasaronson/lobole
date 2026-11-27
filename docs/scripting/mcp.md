@@ -22,8 +22,10 @@ No port is needed; see "Finding the app" below. `--port` or `$LOBOLE_PORT`
 ### Installing without the checkout
 
 The repo root `pyproject.toml` builds the `lobole` package (`python/lobole/`)
-with two console scripts, `lobole-mcp` (the server) and `lobole-remote` (the
-CLI client):
+with three console scripts: `lobole-mcp` (the server), `lobole-remote` (the
+CLI client) and `lobole-photo`
+([photos to a reference mesh](../interchange/photos.md), which needs the
+`photo` extra: `uv tool install '/path/to/checkout[photo]'`):
 
 ```
 uv tool install /path/to/checkout       # or: uvx --from git+<url> lobole-mcp
@@ -98,6 +100,7 @@ functions in `lobole/mcp.py` are the authority; grouped:
 | look at it | `screenshot`, `render_still`, `view`, `set_camera`, `set_section`, `set_render_options` |
 | project | `new_project`, `open_project`, `save_project`, `export_stl`, `export_step` |
 | author | `add_feature`, `modify_feature`, `delete_feature`, `undo` |
+| a real object | `photo_sheet`, `photo_reference` ([photos to a reference mesh](../interchange/README.md#photos-to-a-reference-mesh); the `photo` extra) |
 
 Everything else — assemblies and mates, relations, motion studies, drawings,
 FEM and topology studies, configurations, sketch constraints and ops,

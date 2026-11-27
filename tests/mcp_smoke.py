@@ -293,6 +293,60 @@ async def run(port):
                    == [256.0, 320.0, 384.0],
                    f"8 x 8 x (4 + k) each: {grid}")
 
+            # A real object from photos (docs/interchange/photos.md). The
+            # tools are announced with or without the `photo` extra;
+            # without it they refuse naming the install.
+            expect({"photo_sheet", "photo_reference"} <= names,
+                   "the photo tools are announced")
+            from lobole import photo
+            shots = tempfile.mkdtemp(prefix="mcp_smoke_photo_")
+            stl = os.path.join(shots, "block.stl")
+            if not photo.available():
+                try:
+                    await call("photo_sheet",
+                               path=os.path.join(shots, "sheet.pdf"))
+                    raise AssertionError("photo_sheet ran without OpenCV")
+                except RuntimeError as e:
+                    expect("lobole[photo]" in str(e),
+                           f"without the extra, the install is named ({e})")
+                print("mcp_smoke: OpenCV not installed, photo_reference "
+                      "not run")
+            else:
+                # The block photo_carve_smoke renders, where it stands.
+                import photo_carve_smoke as synth
+                lay = synth.sheet.layout("a4")
+                sheet_reply = await call(
+                    "photo_sheet", path=os.path.join(shots, "sheet.pdf"))
+                expect(sheet_reply["tags"] == len(lay.tags()),
+                       f"photo_sheet wrote the sheet ({sheet_reply})")
+                await call("new_project")
+                ref = await call("photo_reference", mesh_path=stl,
+                                 photos=synth.shoot(shots, "p", lay))
+                # The import's digest says what the body is; get_state's
+                # `mesh` is the renderer's handle.
+                bodies = ref["import"]["digest"]["bodies"]
+                expect(len(bodies) == 1 and bodies[0]["mesh"]["closed"] and
+                       len((await call("get_state"))["bodies"]) == 1,
+                       f"one closed mesh body ({bodies})")
+                centre = [(a + b) / 2 for a, b in zip(
+                    bodies[0]["bbox_min"], bodies[0]["bbox_max"])]
+                expect(abs(centre[0] - synth.AT[0]) < 1.5 and
+                       abs(centre[1] - (lay.height - synth.AT[1])) < 1.5 and
+                       abs(bodies[0]["bbox_min"][2]) < 1e-3,
+                       f"imported where it was carved, on Z = 0 ({centre})")
+                expect(ref["import"]["bodies"] == 1 and not ref["warnings"]
+                       and len(ref["outlines"]) == len(synth.VIEWS),
+                       "the reply carries the import's and the outlines")
+                try:
+                    await call("photo_reference", mesh_path=stl,
+                               photos=ref["outlines"][:1])
+                    raise AssertionError("one photo was carved")
+                except RuntimeError as e:
+                    expect("at least 3" in str(e),
+                           f"a refusal keeps its text ({e})")
+                expect(len((await call("get_state"))["bodies"]) == 1,
+                       "a refused photo_reference imports nothing")
+
     print("mcp_smoke: all assertions passed")
 
 

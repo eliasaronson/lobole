@@ -843,6 +843,20 @@ add_test(NAME sdk_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(sdk_smoke PROPERTIES TIMEOUT 180)
 
+# lobole.photo (docs/interchange/photos.md): the printable sheet is to
+# scale, and photographs rendered of a block of known size carve to a mesh
+# of that size, with the hard-shadow warning and the refusals. Neither
+# needs the app. Both skip, saying so, where OpenCV is not installed: it is
+# the package's `photo` extra, not a dependency of the build.
+add_test(NAME photo_sheet_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/photo_sheet_gate.py)
+set_tests_properties(photo_sheet_gate PROPERTIES TIMEOUT 120
+                     SKIP_RETURN_CODE 77)
+add_test(NAME photo_carve_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/photo_carve_smoke.py)
+set_tests_properties(photo_carve_smoke PROPERTIES TIMEOUT 300
+                     SKIP_RETURN_CODE 77)
+
 # Declared clearances (peer-survey-plan W3, v100): the five standings a boolean
 # cannot carry — never / holds / violated / stale / unverifiable — plus the
 # non-event that matters most, an unrelated edit NOT making one stale.
@@ -1689,7 +1703,7 @@ set_tests_properties(replay_smoke PROPERTIES TIMEOUT 300)
 # directory was imported as the `mcp` SDK by every test run from here.
 add_test(NAME python_package_compiles
          COMMAND python3 -c
-                 "import glob,os,sys; [compile(open(f).read(), f, 'exec') for f in glob.glob(os.path.join(sys.argv[1], '*.py'))]"
+                 "import glob,os,sys; [compile(open(f).read(), f, 'exec') for f in glob.glob(os.path.join(sys.argv[1], '**', '*.py'), recursive=True)]"
                  ${CMAKE_SOURCE_DIR}/python/lobole)
 set_tests_properties(python_package_compiles PROPERTIES TIMEOUT 60)
 

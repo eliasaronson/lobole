@@ -45,6 +45,19 @@ VOCABULARY: dict[str, dict[str, str]] = {
         "buckling_factor": "a study_result requirement's quantity "
                            "(add_requirement)",
     },
+    # lobole.photo's own arguments and reply, which the app never sees
+    # (python/lobole/photo/, docs/interchange/photos.md).
+    "tool:photo_sheet": {
+        "object_area_mm": "lobole.photo.write_sheet's reply",
+    },
+    "tool:photo_reference": {
+        "mesh_path": "the tool's own argument: the STL it writes",
+        "check_x_mm": "the tool's own argument: a check length as measured",
+        "check_y_mm": "the tool's own argument: a check length as measured",
+        "section_mm": "lobole.photo.carve's reply",
+        "reliable_below_mm": "lobole.photo.carve's reply",
+        "outline_spread_mm": "lobole.photo.carve's reply",
+    },
     "FEATURE_FORMATS": {
         "corrected_frenet": "a Sweep's default frame (src/core/features)",
         "thread_mill": "a CAM operation and tool type (add_cam_op)",

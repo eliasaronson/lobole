@@ -877,8 +877,10 @@ installs them with every binary.
 
 The Python package `lobole` — the client, the SDK and the MCP server — ships
 separately from the app: the repository's `pyproject.toml` builds it from
-`python/lobole/` with `lobole-mcp` / `lobole-remote` entry points
-(`uv tool install <repo>`, then `claude mcp add lobole -- lobole-mcp`).
+`python/lobole/` with `lobole-mcp` / `lobole-remote` / `lobole-photo` entry
+points (`uv tool install <repo>`, then `claude mcp add lobole -- lobole-mcp`).
+Its one optional extra, `photo` (OpenCV and numpy), is what `lobole.photo`
+needs ([photos to a reference mesh](../interchange/photos.md)).
 It also maps `lobole._docs` to `docs/` (the plans left out), so the wheel
 carries the documents the MCP server's `help()` serves
 ([mcp.md](../scripting/mcp.md#served-documents)).

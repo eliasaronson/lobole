@@ -445,6 +445,17 @@ fit onto the scan it replaces -- kept as a second import, or onto the model
 made from it -- keeps its datums: they refit where they were, their seeds
 untouched.
 
+## Photos to a reference mesh
+
+A real object photographed with a phone on a printed sheet of tags comes in
+as a mesh at true size: `lobole-photo sheet` writes the sheet, `lobole-photo
+carve` (or the MCP tool `photo_reference`) turns four or five photos of one
+resting position into an STL, which is imported like any other mesh. It is
+the Python package's `photo` extra, not the app's. The mesh is a visual
+hull: never smaller than the object in soft light, 1 to 3 mm larger across,
+its top not the object's, hollows filled. [photos.md](photos.md) is how to
+take the photos, what the reply says, how it works and what it measured.
+
 ## IGES
 
 `CADKernel::LoadIGESStructured` reads through `IGESCAFControl_Reader` (name,
@@ -1264,6 +1275,7 @@ committed yet: which public corpora to pin is still to choose.
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |
 | `tests/test_mesh_register.cpp` `[register]` | [laying a scan onto a body](#laying-a-scan-onto-a-body): a bracket, a near-cube with one blind hole, a scan of half the bracket and a thin plate, each tilted off the axes, laid back from six seeded random rigid motions to within 0.015 mm and 0.01° of the motion applied (the noise is 0.05 mm); the plate's closest other attitude is it on its back, scored several times worse; a box (its own half turn) says so in its `note` and lands on one of its symmetries; an exact copy of a coarse CAD mesh (few triangles, sharp edges) laid to 1e-6 mm; the scale never changes; three pairs, and in a line refused; a region; a cancel; a datum fitted before a re-scan refits after it, its seed unmoved; `[slow]` a 500k-triangle scan under its CPU budget |
 | `tests/golden/v213-import-placement.json` | `placement` and `scale` round-trip |
+| `tests/photo_sheet_gate.py`, `tests/photo_carve_smoke.py` | [photos to a reference mesh](photos.md#tests): the sheet is to scale; rendered photographs of a known block carve to its size, a lamp's shadow is warned about, the refusals |
 | GUI `align/a_floor_picked_on_a_scan_is_one_undo_step` | the tool waits for a pick with Accept disabled, a click on the face previews it on the floor, Accept is one undo step and Undo puts it back; principal previews with no pick and Cancel puts it back |
 | GUI `align/a_best_fit_runs_off_the_frame` | Best fit arms the onto pick with Accept disabled; a click on the other body runs the fit as an `align` job and lands a preview standing on it, saying the box is its own turn; Accept is one undo step and Undo puts it back |
 | `tests/scan_align_smoke.py` | a noisy scan of a modelled box, turned and moved, laid onto the box by `best_fit` through the RPC (its bounding box the box's, the note, the B-Rep's chord), a datum on it, the placement and the datum read back after save and reopen; `cancel_align`: the `align` job listed, cancelled from another connection, the call refused and the document unchanged |
@@ -1285,6 +1297,10 @@ benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
 
 ## Not done
 
+- **Lining up the photo meshes of several resting positions.** Each set of
+  photos is its own mesh ([photos.md](photos.md)); the space common to
+  them, which has no tent, has to be found by placing them by hand.
+  `align_import best_fit` is pulled off-centre by the tents.
 - IGES export.
 - 3MF import (see [OBJ](#obj)).
 - A glTF's or PLY's materials, textures and varied colours; a glTF's skins

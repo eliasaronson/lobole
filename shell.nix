@@ -22,8 +22,12 @@ pkgs.mkShell {
     ccache # auto-detected by CMakeLists, no-op if absent
     # tools/*.py + the remote/mcp ctests; pillow for render_ao_smoke, which
     # compares pixels and would otherwise skip itself into uselessness;
-    # setuptools for packaging_smoke, which builds the lobole wheel.
-    (python3.withPackages (ps: [ ps.mcp ps.pillow ps.mypy ps.setuptools ]))
+    # setuptools for packaging_smoke, which builds the lobole wheel;
+    # opencv4 and numpy are the package's `photo` extra, here so its tests
+    # run instead of skipping (docs/interchange/photos.md#tests).
+    (python3.withPackages (ps: [
+      ps.mcp ps.pillow ps.mypy ps.setuptools ps.opencv4 ps.numpy
+    ]))
     git # submodules
     # export_motion_video encodes mp4/webm/gif by running ffmpeg (an external
     # program, never linked); here so the smoke always has it. The headless
