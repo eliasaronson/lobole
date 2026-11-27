@@ -67,6 +67,20 @@ Elsewhere:
 
 - **Nix:** `nix run github:eliasaronson/lobole`, the full GUI. Outside
   NixOS the GUI needs [nixGL](https://github.com/nix-community/nixGL).
+  The flake names a binary cache, which Nix uses only for a
+  [trusted user](https://nix.dev/manual/nix/latest/command-ref/conf-file#conf-trusted-users).
+  If it warns `ignoring untrusted substituter` it will compile OpenCASCADE
+  and Netgen instead (tens of minutes); add the cache to the system
+  configuration to avoid that:
+
+  ```
+  # /etc/nix/nix.conf, then restart nix-daemon
+  extra-substituters = https://eliasaronson.cachix.org
+  extra-trusted-public-keys = eliasaronson.cachix.org-1:zWUh0oA6DvHSkYRaoxEYyXitv80CpwN4iAjS+6ES1dc=
+  ```
+
+  On NixOS the same two are `nix.settings.extra-substituters` and
+  `nix.settings.extra-trusted-public-keys`.
 - **Container:** `ghcr.io/eliasaronson/lobole-headless`
   ([below](#container-headless)).
 - **Python:** `pip install lobole`, the client, SDK and MCP server
