@@ -1177,9 +1177,9 @@
       "source": "tests/golden/v236-fold.json"
     },
     {
-      "design": "golden/vNEXT-print-snap-strain",
+      "design": "golden/v237-print-snap-strain",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-print-snap-strain.json"
+      "source": "tests/golden/v237-print-snap-strain.json"
     },
     {
       "design": "golden/v194-edge-names-by-geometry",

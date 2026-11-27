@@ -86,7 +86,7 @@ json PrintProfileToJson(const printfit::Profile& p) {
     j["slender_ratio"] = p.slenderRatio;
     j["slender_ratio_source"] = p.slenderSource;
   }
-  // vNEXT: each when stated, the source with either.
+  // v237: each when stated, the source with either.
   if (p.snapStrainInLayerPct > 0.0)
     j["snap_strain_in_layer_pct"] = p.snapStrainInLayerPct;
   if (p.snapStrainAcrossLayersPct > 0.0)
@@ -175,7 +175,7 @@ printfit::Profile PrintProfileFromJson(const json& j) {
                                "a string: where the ratio was read");
     p.slenderSource = j.at("slender_ratio_source").get<std::string>();
   }
-  // vNEXT. Not a number is refused, never read as "not stated".
+  // v237. Not a number is refused, never read as "not stated".
   for (const char* key :
        {"snap_strain_in_layer_pct", "snap_strain_across_layers_pct"})
     if (j.contains(key) && !j.at(key).is_number())

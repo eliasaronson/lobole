@@ -957,7 +957,7 @@ void DrawPrintProfileForm(AppState& state, int index) {
   ImGui::SetItemTooltip("Where the ratio was read: a tower test, a data "
                         "sheet.");
 
-  // vNEXT: the strain a flexing member survived, which needs its source.
+  // v237: the strain a flexing member survived, which needs its source.
   const auto strainField = [&](const char* label, const char* id,
                                double& stored, const char* tip) {
     double v = stored;

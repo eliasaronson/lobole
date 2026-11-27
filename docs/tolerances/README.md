@@ -528,7 +528,7 @@ printer, one filament, one slicer preset. The CAM machine store is the pattern
   [slender](#slender) item, which without it judges by an unmeasured 8.
   `--seed` writes none. The Settings window edits both (`###prof_slender`,
   `###prof_slender_source`).
-- **The snap strains** (vNEXT): `snap_strain_in_layer_pct` and
+- **The snap strains** (v237): `snap_strain_in_layer_pct` and
   `snap_strain_across_layers_pct` with one `snap_strain_source`: the root
   strain, percent, a member meant to bend survived on
   [the snap coupon](#the-snap-coupon), flexing in the layer plane (its

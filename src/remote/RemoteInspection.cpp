@@ -2233,7 +2233,7 @@ json ProcessJson(const ui::AppState& state,
       j["slender_ratio"] = p->profile->slenderRatio;
       j["slender_ratio_source"] = p->profile->slenderSource;
     }
-    // vNEXT
+    // v237
     if (p->profile->snapStrainInLayerPct > 0.0)
       j["snap_strain_in_layer_pct"] = p->profile->snapStrainInLayerPct;
     if (p->profile->snapStrainAcrossLayersPct > 0.0)

@@ -374,7 +374,7 @@ std::string ValidateProfile(const Profile& p) {
   if (p.slenderRatio <= 0.0 && !p.slenderSource.empty())
     return who + "slender_ratio_source without the slender_ratio it is the "
                  "source of";
-  // vNEXT: the strain a flexing member survived, and where it came from.
+  // v237: the strain a flexing member survived, and where it came from.
   for (const auto& [key, v] :
        {std::pair{"snap_strain_in_layer_pct", p.snapStrainInLayerPct},
         std::pair{"snap_strain_across_layers_pct",

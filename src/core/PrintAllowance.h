@@ -120,7 +120,7 @@ struct Profile {
   // source: a limit nobody can trace is a guess with a number on it.
   double slenderRatio = 0.0;
   std::string slenderSource;
-  // vNEXT: the strain a printed member that is MEANT to bend (a snap hook,
+  // v237: the strain a printed member that is MEANT to bend (a snap hook,
   // a flexure) took at its root and survived, percent, as the snap coupon
   // measured it (docs/tolerances/README.md#the-snap-coupon): flexing in
   // the layer plane (the beam's thickness across the bed, walls running

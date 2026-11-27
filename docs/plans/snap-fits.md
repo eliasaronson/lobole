@@ -128,7 +128,7 @@ print_coupon pattern for a flexing part:
   them on the profile as `snap_strain_in_layer_pct` and
   `snap_strain_across_layers_pct` with one `snap_strain_source` (a strain
   without the source, or the source without a strain, refused, like
-  `slender_ratio`), `vNEXT`: two numbers, since the two flex planes fail at
+  `slender_ratio`), `v237`: two numbers, since the two flex planes fail at
   different strains and the flex item reads the one a member uses; the hinge row's fold counts go
   on the card, not the profile, since they are a life and not a limit.
 - Passes `check_print` itself, every item, and its own new flex item
@@ -290,7 +290,7 @@ profile), printed flat as one plate:
   quantities, the `flexure` measure), `src/remote/RemoteRequirements.cpp`.
 - Profile: `src/core/PrintAllowance.h` (`snapStrainInLayerPct`, `snapStrainAcrossLayersPct`, source),
   `src/core/io/SerializePrintProfiles.cpp`, the part's embedded copy in the
-  print serializer, the Settings window's profile page; `vNEXT`.
+  print serializer, the Settings window's profile page; v237.
 - Feature: `src/core/features/SnapHookFeature.{h,cpp}`,
   `src/core/io/SerializeFeatures.cpp` (`FeatureFromJson`, the
   `kFeatureTypes` row and contract), `python/lobole/mcp.py`
@@ -324,7 +324,7 @@ profile), printed flat as one plate:
 | stage | what | size |
 |---|---|---|
 | 0 | strain read-out, the strain quantities in `study_probe`, `yield_strain_pct` | S |
-| 1 | the snap coupon, the snap strains on the profile (`vNEXT`), `--record` | M |
+| 1 | the snap coupon, the snap strains on the profile (`v237`), `--record` | M |
 | 2 | the SnapHook feature, its defaults, refusals, evidence, GUI tool | L |
 | 3 | `check_print`'s flex item and the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |
@@ -351,7 +351,7 @@ is a datasheet's, and the docs say so.
 - **Stage 1**: the coupon passes every `check_print` item except the
   upright control's flex; `--record` writes the field with its source, a
   field without a source is refused, the profile round-trips, and the
-  golden for `vNEXT` loads.
+  golden for v237 loads.
 - **Stage 2**: `tests/test_snap_hook.cpp`: each default derives from its
   catch and its profile (a different profile or catch changes it), a
   default needing a process refuses without one, each refusal names what

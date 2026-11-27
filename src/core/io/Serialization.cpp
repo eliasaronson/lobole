@@ -245,7 +245,7 @@ void TubeToEnvelope(const std::optional<tube::TubeRules>& rules, json& j) {
 // reads, whichever store opens it; a copy the profile rules refuse is
 // refused here too. v175: and the profile's `layer_height_mm` and
 // `z_gap_mm` when it states them. v185: and its `slender_ratio` with its
-// `slender_ratio_source`. vNEXT: and its `snap_strain_in_layer_pct` and
+// `slender_ratio_source`. v237: and its `snap_strain_in_layer_pct` and
 // `snap_strain_across_layers_pct` with their `snap_strain_source`.
 // v179: a tolerance's `printed`
 // (docs/tolerances/README.md#printed-press-fits). Only "press" is a printed
