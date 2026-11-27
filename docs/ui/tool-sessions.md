@@ -192,6 +192,13 @@ origin that misses the body. Examples in the code:
   part once and stored). With none declared they open at 0 and the preview
   refuses naming the rules, as Base Flange does
   (`defaults/sheet_tools_without_a_gauge`).
+- Snap Hook takes its face from the selection and stands at its middle
+  with its nose along the face, there to be turned. Its length has no
+  default (it is what the hook passes through), and of its thickness and
+  undercut one must be given, so it opens refusing, naming them; every
+  other size then follows from those and the part's print
+  ([snap hook](../modeling/README.md#what-it-derives); `defaults/snap_hook`,
+  `snap_hook/tool_grows_a_hook_and_its_ring_turns_the_nose`).
 - Offset Face opens at a tenth of the smaller of the face's inset (how far
   its inside reaches from its edges) and the body's thinnest extent, rounded
   the same way, outward (`SizeFromFace`), derived again from the first face

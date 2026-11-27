@@ -251,7 +251,7 @@ struct ToolCase {
   Needs needs;
   Expect expect;
 };
-extern const ToolCase kToolCases[46];
+extern const ToolCase kToolCases[47];
 const ToolCase* FindToolCase(const char* testName);
 
 // A file under tests/fixtures/ in the source tree ("images/checker16x12.png").

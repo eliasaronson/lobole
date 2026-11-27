@@ -30,6 +30,7 @@
 #include "core/features/PatternFeature.h"
 #include "core/features/ReplaceFaceFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/io/ReadContext.h" // kMaxPartFeatures
 #include "core/io/Serialization.h"
@@ -3847,6 +3848,106 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ui::AcceptPendingFeature(*s_App);
     ctx->Yield();
     IM_CHECK(Doc()->GetFeature(Doc()->FeatureCount() - 1)->GetError().empty());
+  };
+
+  // A snap hook from the toolbar (docs/modeling/README.md#snap-hook): the
+  // selected face seeds it at its middle with a nose along the face; it
+  // asks for its length and one of thickness and undercut, derives the
+  // rest from the print, and its ring turns the way the nose points.
+  t = IM_REGISTER_TEST(engine, "snap_hook",
+                       "tool_grows_a_hook_and_its_ring_turns_the_nose");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx, 20.0f);
+    ctx->Yield();
+    printfit::Profile prof =
+        *printfit::ProfileFromBuiltin("Snap", "fdm", "pla");
+    prof.lineWidthMm = 0.45;
+    prof.layerHeightMm = 0.2;
+    Doc()->SetPrintProcess(printfit::FromProfile(prof));
+    const uint64_t boxId = Doc()->GetFeature(0)->GetId();
+    glm::dvec3 lo, hi;
+    Doc()->GetBodies()[0].shape.GetBoundingBox(lo, hi, true);
+    const Drilled box{boxId, lo, hi, 0.0};
+    const glm::dvec3 mid((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, hi.z);
+    const ElementRef top = faceAt(box, mid);
+    const double before = Doc()->GetBodies()[0].shape.Volume();
+    s_App->selection.Clear();
+    s_App->selection.items.push_back({ui::SelectionItem::Kind::Face, 0, top});
+    ToolbarClick(ctx, "###tb_snap_hook");
+    ctx->Yield(2);
+    auto* sh =
+        dynamic_cast<SnapHookFeature*>(ui::ResolvePendingFeature(*s_App));
+    IM_CHECK(sh != nullptr);
+    IM_CHECK(sh->face.name == top.name);
+    // In the face, and nothing built: it has no length yet, and says so.
+    IM_CHECK(std::abs(sh->toward.z) < 1e-9);
+    IM_CHECK(std::abs(glm::length(sh->toward) - 1.0) < 1e-9);
+    IM_CHECK(sh->GetError().find("length_mm") != std::string::npos);
+    IM_CHECK(s_App->viewportHandles.empty());
+    ctx->ItemInputValue("//###ToolWindow/Length/##Length", 12.0f);
+    ctx->Yield(2);
+    sh = dynamic_cast<SnapHookFeature*>(ui::ResolvePendingFeature(*s_App));
+    IM_CHECK(sh->GetError().find("thickness_mm or undercut_mm") !=
+             std::string::npos);
+    ctx->ItemInputValue("//###ToolWindow/Undercut/##Undercut", 0.6f);
+    ctx->Yield(3);
+    sh = dynamic_cast<SnapHookFeature*>(ui::ResolvePendingFeature(*s_App));
+    IM_CHECK_STR_EQ(sh->GetError().c_str(), "");
+    IM_CHECK(sh->report.valid);
+    // Standing up the print direction: the data sheet's strain at half,
+    // and a thickness of whole wall lines under it.
+    IM_CHECK(sh->report.limitFrom == "material");
+    IM_CHECK(sh->report.thickness > 0.0);
+    IM_CHECK(std::abs(std::remainder(sh->report.thickness, 0.45)) < 1e-9);
+    IM_CHECK(sh->report.strain.rootPct <= sh->report.permissiblePct);
+    IM_CHECK(Doc()->GetBodies()[0].shape.Volume() > before);
+
+    // The ring: round the root, in the face. Grab it where the nose
+    // points and carry it a quarter turn about the face's normal.
+    const glm::vec3 C(sh->report.at), N(sh->report.axis);
+    const glm::vec3 nose(sh->report.toward);
+    const glm::vec3 quarter = glm::cross(N, nose);
+    IM_CHECK_EQ(s_App->viewportHandles.size(), (size_t)1);
+    const ui::ViewportHandle h = s_App->viewportHandles.front();
+    IM_CHECK(h.kind == ui::HandleKind::Rotate);
+    IM_CHECK(glm::length(h.origin - C) < 1e-3f);
+    IM_CHECK(glm::length(h.dir - N) < 1e-4f);
+    // Looked at down the face's normal, a little off it.
+    const glm::vec3 b1 = ui::PerpTo(N), b2 = glm::cross(N, b1);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(C);
+    s_App->camera->SetUp(glm::vec3(0.0f, 1.0f, 0.0f));
+    s_App->camera->SetPosition(C + N * (h.length * 6.0f) +
+                               b1 * (h.length * 0.5f));
+    ctx->Yield(2);
+    const auto on = [&](float deg) {
+      const float a = glm::radians(deg);
+      return C + (std::cos(a) * b1 + std::sin(a) * b2) * h.length;
+    };
+    ctx->MouseMoveToPos(WorldToWindow(on(0.0f)));
+    ctx->Yield(2);
+    IM_CHECK(s_App->hoveredHandle == h.id);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->MouseMoveToPos(WorldToWindow(on(45.0f)));
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(on(90.0f)));
+    ctx->Yield();
+    IM_CHECK(s_App->handleDrag.active);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    sh = dynamic_cast<SnapHookFeature*>(ui::ResolvePendingFeature(*s_App));
+    IM_CHECK(sh != nullptr);
+    IM_CHECK(glm::length(glm::vec3(sh->toward) - quarter) < 0.05f);
+    IM_CHECK_STR_EQ(sh->GetError().c_str(), "");
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    const auto* kept = dynamic_cast<const SnapHookFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 1));
+    IM_CHECK(kept != nullptr);
+    IM_CHECK_STR_EQ(kept->GetError().c_str(), "");
+    IM_CHECK(kept->report.valid);
+    IM_CHECK(std::abs(kept->report.length - 12.0) < 1e-9);
   };
 
   // Split's default knife is the XY plane at the body's mid-height, so the

@@ -92,24 +92,7 @@ at 18 mm):
 Strain out of a study and as a requirement, a material's yield strain
 (docs/simulation/README.md#strain); the snap coupon and the profile's snap
 strains (docs/tolerances/README.md#the-snap-coupon); the SnapHook feature
-(docs/modeling/README.md#snap-hook). What follows is what is left.
-
-### The SnapHook tool
-
-The feature is built (docs/modeling/README.md#snap-hook); its tool is
-not:
-
-- a toolbar tool (`###tb_snap_hook`) seeded from a selected planar face
-  (its centroid, and a first `toward` along the face, shown and turned in
-  the viewport);
-- `toward` turned by a handle. Every preview handle drags one scalar, so
-  it is an arc that turns `toward` about the face's normal, not an arrow
-  dragged to a direction;
-- the report in the tool window: the root strain against the limit and
-  where the limit is from, the flex plane, the forces;
-- a `kToolCases` row so `defaults/snap_hook` holds it to the defaults
-  rule: on a part with no print process it refuses visibly, naming
-  `set_print_process`.
+and its tool (docs/modeling/README.md#snap-hook). What follows is what is left.
 
 ### 4. The flex checks
 
@@ -199,11 +182,6 @@ profile), printed flat as one plate:
 
 - Requirements: `src/core/Requirements.{h,cpp}` (the `flexure` measure),
   `src/remote/RemoteRequirements.cpp`.
-- The feature's tool: `src/ui/CreateActions.{h,cpp}`,
-  `src/ui/Commands.cpp`, `src/ui/Toolbar.cpp`, `src/core/io/Keymap.cpp`,
-  `src/ui/Icons.cpp`, `src/ui/FeatureTreePanel.cpp`,
-  `src/ui/FeatureEditor.{h,cpp}` (the face slot, the fields, the report),
-  `src/ui/PreviewHandles.cpp` (the arc).
 - Print check: `src/core/PrintCheck.{h,cpp}` (the `flex` item),
   `src/ui/PrintCheckActions.cpp` (its line and *Show*),
   `generators/_lib.py` (`PRINT_ITEMS`).
@@ -214,9 +192,7 @@ profile), printed flat as one plate:
   `generators/hinge_box/build.py` into `generators/_lib.py`,
   `generators/README.md`'s index.
 - Tests: cases in `tests/test_print_check.cpp`,
-  `tests/print_check_smoke.py`; `src/app/guitests/GuiTestsCommon.{h,cpp}`
-  (`kToolCases` and its size), `GuiTestsShell.cpp` (the toolbar's list)
-  and a SnapHook case in `GuiTestsModeling.cpp`.
+  `tests/print_check_smoke.py`.
 - Docs at landing: docs/simulation/README.md (strain, the linear limits
   above), docs/modeling/README.md (SnapHook), docs/tolerances/README.md
   (the flex item, the snap strains, the snap coupon),
@@ -228,7 +204,6 @@ profile), printed flat as one plate:
 
 | stage | what | size |
 |---|---|---|
-| 2 | the SnapHook feature's GUI tool | M |
 | 3 | `check_print`'s flex item and the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |
 | 5 | the snap box generator, its controls, receipt, card and print job | M |
@@ -246,9 +221,6 @@ is a datasheet's, and the docs say so.
 
 ## Verified by
 
-- **Stage 2**: `defaults/snap_hook` in the GUI suite (refuses visibly
-  with no print process), and a case that sets one, clicks the tool on a
-  face, turns `toward` by its handle, accepts, and reads the report.
 - **Stage 3**: the same hook built along the bed passes flex and stood up
   the print direction fails it; a `flexure` requirement on a cantilever
   study scales to its deflection (the probe's numbers: 1.00 % at 1 mm on

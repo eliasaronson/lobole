@@ -19,6 +19,7 @@
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "ui/DragMath.h"
 #include "ui/PreviewFeature.h"
 #include "ui/SketchInteraction.h"  // WorldToScreen
@@ -120,6 +121,7 @@ enum class HandleParam : int {
   MoveY,
   MoveZ,
   FoldAngle, // a fold's sweep, degrees, on an arc about its bend
+  HookTurn,  // a snap hook's `toward`, degrees about its face's normal
 };
 
 // What one of the pending feature's handles looks like this frame.
@@ -134,6 +136,22 @@ struct HandleSpec {
   double value = 0.0;     // the parameter's current value
   bool degrees = false;   // readout formatting
 };
+
+// A snap hook's `toward` as an angle: degrees about the face's normal from
+// a direction in the face that depends on the normal alone, so the angle
+// means the same from one frame of a drag to the next.
+glm::dvec3 HookTurnZero(const glm::dvec3& axis) {
+  const glm::dvec3 seed = std::abs(axis.x) < 0.9 ? glm::dvec3(1.0, 0.0, 0.0)
+                                                 : glm::dvec3(0.0, 1.0, 0.0);
+  return glm::normalize(seed - axis * glm::dot(seed, axis));
+}
+double HookTurnDeg(const SnapHookFeature& sh) {
+  const glm::dvec3 axis = sh.report.axis;
+  const glm::dvec3 zero = HookTurnZero(axis);
+  return glm::degrees(
+      std::atan2(glm::dot(glm::cross(zero, sh.report.toward), axis),
+                 glm::dot(zero, sh.report.toward)));
+}
 
 // The sketch a feature extrudes/revolves, resolved by stable id.
 const SketchFeature* SketchOf(const Document& doc, uint64_t sketchId) {
@@ -370,6 +388,25 @@ bool ComputeHandleSpecs(AppState& state, std::vector<HandleSpec>& out) {
     return true;
   }
 
+  // A snap hook: a ring round its root, in the face, that turns the way
+  // its nose points. Only once it has built: until then there is no beam
+  // to turn.
+  if (auto* sh = dynamic_cast<SnapHookFeature*>(f)) {
+    if (!sh->report.valid)
+      return false;
+    HandleSpec spec;
+    spec.param = HandleParam::HookTurn;
+    spec.rotate = true;
+    spec.degrees = true;
+    spec.anchor = glm::vec3(sh->report.at);
+    spec.dir = glm::vec3(sh->report.axis);
+    spec.arcRadius = std::max(static_cast<float>(sh->report.length),
+                              0.35f * GizmoScale(state));
+    spec.value = HookTurnDeg(*sh);
+    out.push_back(spec);
+    return true;
+  }
+
   if (auto* rev = dynamic_cast<RevolveFeature*>(f)) {
     if (!rev->angleDeg.expr.empty())
       return false;
@@ -448,7 +485,14 @@ void ApplyHandleValue(AppState& state, Feature& f, HandleParam param,
   auto* off = dynamic_cast<OffsetFaceFeature*>(&f);
   auto* mv = dynamic_cast<MoveFaceFeature*>(&f);
   auto* fo = dynamic_cast<FoldFeature*>(&f);
-  if (fo && param == HandleParam::FoldAngle)
+  auto* sh = dynamic_cast<SnapHookFeature*>(&f);
+  if (sh && param == HandleParam::HookTurn) {
+    // The angle back to a direction in the face.
+    const glm::dvec3 axis = sh->report.axis;
+    const glm::dvec3 zero = HookTurnZero(axis);
+    const double a = glm::radians(v);
+    sh->toward = std::cos(a) * zero + std::sin(a) * glm::cross(axis, zero);
+  } else if (fo && param == HandleParam::FoldAngle)
     // Never flat (nothing to fold) and never past folded flat on itself.
     fo->angleDeg = std::clamp(v, 0.5, 180.0);
   else if (off && param == HandleParam::Offset)
@@ -527,6 +571,8 @@ double CurrentHandleValue(const Feature& f, HandleParam param) {
     return rev->angleDeg;
   if (auto* fo = dynamic_cast<const FoldFeature*>(&f))
     return fo->angleDeg;
+  if (auto* sh = dynamic_cast<const SnapHookFeature*>(&f))
+    return HookTurnDeg(*sh);
   if (auto* off = dynamic_cast<const OffsetFaceFeature*>(&f))
     return off->distance;
   if (auto* mv = dynamic_cast<const MoveFaceFeature*>(&f))
@@ -604,6 +650,15 @@ void BuildPreviewHandleOverlay(AppState& state, std::vector<PrimVertex>& out) {
         AppendPrimLine(glm::vec3(fo->lineA), glm::vec3(fo->lineB),
                        kHandleHalfPx, tint, out);
       }
+
+    // A snap hook's nose: an arrow from its root the way it points, so the
+    // ring reads as what turns it.
+    if (spec.param == HandleParam::HookTurn)
+      if (const auto* hk = dynamic_cast<const SnapHookFeature*>(
+              ResolvePendingFeature(state)))
+        AppendHandleArrow(glm::vec3(hk->report.at),
+                          glm::vec3(hk->report.toward), spec.arcRadius, tint,
+                          out);
 
     if (!spec.rotate) {
       // A blend/short-arrow base tick so the grab point reads on the
@@ -689,9 +744,9 @@ bool HandlePreviewHandleInput(AppState& state, const Ray& ray, bool clicked,
     // modifier meant opposite things on a part tab and an assembly tab.
     // The capture window is what makes snap-by-default safe: a value that is
     // not near a round one is left exactly where the drag put it.
-    const bool deg = param == HandleParam::Angle ||
-                     param == HandleParam::Twist ||
-                     param == HandleParam::FoldAngle;
+    const bool deg =
+        param == HandleParam::Angle || param == HandleParam::Twist ||
+        param == HandleParam::FoldAngle || param == HandleParam::HookTurn;
     const bool snap = !ImGui::GetIO().KeyCtrl;
     v = deg ? SnapAngleDeg(v, snap) : SnapLength(v, snap);
     // ...and whatever survives that still reads at display precision.

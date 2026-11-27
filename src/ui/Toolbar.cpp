@@ -654,6 +654,8 @@ void DrawModelToolbar(AppState& state) {
       "Worm wheel (hobbed; pick a cylindrical blank's rim)");
   btn("###tb_cam_profile", "part.cam_profile",
       "Cam profile (a disc cam from a motion; pick the hub's outside)");
+  btn("###tb_snap_hook", "part.snap_hook",
+      "Snap hook (a cantilever latch; pick the flat face it grows from)");
   btn("###tb_shell", "part.shell", "Shell (hollow a body; pick faces to open)");
   btn("###tb_draft", "part.draft", "Draft (taper faces for moulding)");
   btn("###tb_split", "part.split",

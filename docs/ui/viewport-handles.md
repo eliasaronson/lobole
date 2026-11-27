@@ -5,7 +5,7 @@ test says which one is under the cursor, and one drawer draws them all.
 
 | owner | what it drags | grab payload | on release |
 |---|---|---|---|
-| preview handles (`src/ui/PreviewHandles.{h,cpp}`) | the pending feature's scalars: extrude distance (both of a two-sided one) and twist, fillet/chamfer radius, revolve angle, Offset Face's distance, Move Face's X/Y/Z translation | `AppState::handleDrag` | nothing: preview edits are not on the undo stack; Accept commits the feature as one step |
+| preview handles (`src/ui/PreviewHandles.{h,cpp}`) | the pending feature's scalars: extrude distance (both of a two-sided one) and twist, fillet/chamfer radius, revolve angle, a fold's angle, the way a snap hook's nose points, Offset Face's distance, Move Face's X/Y/Z translation | `AppState::handleDrag` | nothing: preview edits are not on the undo stack; Accept commits the feature as one step |
 | section (same module) | the active section's offset — view state, no document | `handleDrag` | nothing |
 | gizmo (`src/ui/GizmoInput.cpp`) | an occurrence's transform, a mate DOF, an exploded-view offset, a CAM job part's placement | `AppState::gizmoDrag` | one snapshot per drag, then solve |
 | simulation force load (`StudyPanel.cpp`, `HandleLoadDragInput`) | the load's magnitude | `SimulationState::loadDrag` | one `SimUndoGuard` step on the simulation, from a snapshot taken at grab |
@@ -75,6 +75,11 @@ through the same `HitTestHandles` as hover.
 - **Fillet / chamfer**: at the midpoint of the first referenced edge, pulled
   away from the body.
 - **Revolve**: an arc about the resolved axis.
+- **Snap Hook** (`HandleParam::HookTurn`): a ring round the hook's root, in
+  its face, with an arrow the way the nose points. Every handle drags one
+  scalar, so the ring drags `toward` as an angle about the face's normal,
+  measured from a direction that depends on the normal alone; there once
+  the hook has built.
 - **Offset Face** (`HandleParam::Offset`): an arrow along the first picked
   face's outward normal from its inside point (`FaceInsetAt`), riding on the
   moved face; resolved on the edit's input body. It keeps its sign (an

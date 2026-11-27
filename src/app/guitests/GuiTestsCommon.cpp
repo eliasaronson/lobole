@@ -636,7 +636,7 @@ bool WaitForStudyResult(ImGuiTestContext* ctx, uint64_t studyId) {
   return false;
 }
 
-const ToolCase kToolCases[46] = {
+const ToolCase kToolCases[47] = {
     // The primitives stand on something: each arms a face/plane pick, and
     // the Top plane of an empty part is enough for its defaults.
     {"box", "###tb_box", Needs::Nothing, Expect::PickThenChanges},
@@ -690,6 +690,8 @@ const ToolCase kToolCases[46] = {
     // A cam goes on a hub, and which cylinder is the hub is the pick.
     {"cam_profile", "###tb_cam_profile", Needs::Body,
      Expect::RefusesUntilPicked},
+    // A snap hook grows from a flat face, and which face is the pick.
+    {"snap_hook", "###tb_snap_hook", Needs::Body, Expect::RefusesUntilPicked},
     {"rib", "###tb_rib", Needs::BodyAndOpenSketch, Expect::Changes},
     {"hole", "###tb_hole", Needs::Body, Expect::ArmsAPick},
     {"new_sketch", "###tb_new_sketch", Needs::Nothing, Expect::ArmsAPick},

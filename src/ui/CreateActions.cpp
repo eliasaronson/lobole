@@ -80,6 +80,7 @@
 #include "core/features/RibFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/ThreadFeature.h"
@@ -609,6 +610,16 @@ void CreateCamProfile(AppState& state) {
     return;
   BeginPreviewFeature(state, std::make_unique<CamProfileFeature>(
                                  NextName(state, "Cam"), ElementRef{}));
+}
+
+// A snap hook grows from a flat face: the face is the pick (a selected one
+// seeds it), and what it derives it derives from that face, its catch and
+// the part's print (docs/modeling/README.md#snap-hook).
+void CreateSnapHook(AppState& state) {
+  if (!state.document || state.document->GetBodies().empty())
+    return;
+  BeginPreviewFeature(state, std::make_unique<SnapHookFeature>(
+                                 NextName(state, "Snap hook"), ElementRef{}));
 }
 
 void CreateWormWheel(AppState& state) {

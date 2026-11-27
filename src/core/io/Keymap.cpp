@@ -205,6 +205,8 @@ const Binding kDefaults[] = {
      "Worm wheel (hobbed from a cylindrical blank)", "Modify", ""},
     {"part.cam_profile", Context::Part,
      "Cam profile (a disc cam cut from a follower motion)", "Modify", ""},
+    {"part.snap_hook", Context::Part,
+     "Snap hook (a cantilever latch on a flat face)", "Modify", ""},
     {"part.draft", Context::Part, "Draft (taper faces)", "Modify", "D"},
     {"part.shell", Context::Part, "Shell (hollow a body)", "Modify", "K"},
     {"part.delete_face", Context::Part,

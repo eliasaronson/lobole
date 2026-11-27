@@ -123,6 +123,7 @@ const char* FeatureIcon(const std::string& type) {
       {"Worm", "part.worm"},
       {"WormWheel", "part.worm_wheel"},
       {"CamProfile", "part.cam_profile"},
+      {"SnapHook", "part.snap_hook"},
       {"Hole", "part.hole"},
       {"Shell", "part.shell"},
       {"Draft", "part.draft"},

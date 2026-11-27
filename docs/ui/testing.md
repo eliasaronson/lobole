@@ -460,6 +460,7 @@ feature appeared.
 | Split / Refine | `###tb_split`, `###tb_refine` | `split/*`, `refine/merges_the_seam_left_by_a_union` |
 | Rib | `###tb_rib` | `rib/menu_rib_previews_and_adds_volume` |
 | Thread | `###tb_thread` | `thread/face_pick_fills_the_slot` |
+| Snap hook | `###tb_snap_hook` | `snap_hook/tool_grows_a_hook_and_its_ring_turns_the_nose` (seeded from the selected face; refuses until its length and undercut are typed; whole wall lines from the print; the ring turns the nose a quarter turn), `defaults/snap_hook` |
 | Cam profile | `###tb_cam_profile` | `cam_profile/tool_cuts_the_default_lobe_on_a_picked_hub` (the hub's radius and length, the lobe's top) |
 | Boolean | `###tb_boolean` | tests in `GuiTestsProject.cpp` and `refine/merges_the_seam_left_by_a_union` |
 | Cradle | `###tb_cradle` | `cradle/a_block_cut_to_a_ball_off_the_frame`, `defaults/cradle` (refused without a print process) |

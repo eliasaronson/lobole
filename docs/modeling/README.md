@@ -905,11 +905,26 @@ face; an unknown key. Each is refused before the feature is added
 Tests: `tests/test_snap_hook.cpp` (the arithmetic; the body, its volume and
 its names; what each default follows; every refusal; the round trip),
 `tests/snap_hook_smoke.py` (the RPC, and the feature against a study of
-the hook it built), golden `v238-snap-hook`.
+the hook it built), the GUI suite's `snap_hook/*` and `defaults/snap_hook`,
+golden `v238-snap-hook`.
+
+### The tool
+
+*Snap hook* on the model toolbar (`###tb_snap_hook`, `part.snap_hook`)
+takes the selected flat face, or waits for one to be picked
+(`PickSlot::SnapHookFace`). The hook stands at the face's middle with its
+nose along the face; a ring round its root turns the nose
+([viewport handles](../ui/viewport-handles.md)), and *At the face's middle*
+unticked gives the point its fields. Each size left at 0 shows what it was
+derived to, and under them the window says what the report says: the root
+strain against what is allowed, whether that limit is the print profile's
+or a data sheet's that no print confirmed, how the hook lies to the print
+direction, the push in and the pull out, and the tip's slope
+(`DrawSnapHookRows`, `src/ui/FeatureEditor.cpp`).
 
 Not built: a catch given as a face of the mating part (a part's feature
-cannot name another part's face), a tool in the toolbar, and what reads a
-hook as meant to bend: the print check and the clash checks still do not.
+cannot name another part's face), and what reads a hook as meant to bend:
+the print check and the clash checks still do not.
 
 ## Cradle
 

@@ -102,6 +102,9 @@ enum class PickSlot : int {
   // A cradle's block and scan (docs/modeling/README.md#cradle).
   CradleTarget, // Body
   CradleTool,   // Body
+  // A snap hook's face: the flat face it grows from
+  // (docs/modeling/README.md#snap-hook).
+  SnapHookFace,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —

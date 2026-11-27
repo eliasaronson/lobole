@@ -55,6 +55,7 @@
 #include "core/features/RibFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/ThreadFeature.h"
@@ -1271,6 +1272,28 @@ bool ApplySlotItem(AppState& state, Feature& f, PickSlot slot,
       return true;
     }
     return false;
+  case PickSlot::SnapHookFace:
+    if (item.kind != SelectionItem::Kind::Face)
+      return false;
+    if (auto* sh = dynamic_cast<SnapHookFeature*>(&f)) {
+      sh->face = item.element;
+      // A new face is a new plane: the hook starts at its middle, its
+      // nose along the face, there to be seen and turned. On a curved face
+      // any way will do, since the hook then says the face must be flat.
+      sh->at.reset();
+      sh->toward = glm::dvec3(1.0, 0.0, 0.0);
+      if (state.document != nullptr)
+        for (const Body& b : state.document->GetBodies()) {
+          const auto idx = b.createdBy == item.element.featureId
+                               ? b.elementMap.Resolve(item.element.name)
+                               : std::nullopt;
+          glm::dvec3 centre, normal, uAxis;
+          if (idx && b.shape.FacePlane(*idx, centre, normal, uAxis))
+            sh->toward = uAxis;
+        }
+      return true;
+    }
+    return false;
   case PickSlot::GearBlank:
     if (item.kind != SelectionItem::Kind::Face)
       return false;
@@ -1542,6 +1565,10 @@ std::vector<SlotSpec> SlotSpecsFor(const Feature& feature) {
              "Pick the shaft or hub the cam goes on: its cylindrical "
              "outside"}};
   }
+  if (dynamic_cast<const SnapHookFeature*>(&feature) != nullptr) {
+    return {{PickSlot::SnapHookFace, "Face", kFace, false,
+             "Pick the flat face the hook grows from"}};
+  }
   if (dynamic_cast<const WormFeature*>(&feature) != nullptr) {
     return {{PickSlot::GearBlank, "Blank", kFace, false,
              "Pick the worm blank's cylindrical outside: its tip"}};
@@ -1707,6 +1734,10 @@ bool SlotFilled(const Feature& feature, PickSlot slot) {
   case PickSlot::CamHub: {
     auto* cp = dynamic_cast<const CamProfileFeature*>(&feature);
     return cp != nullptr && (!cp->face.name.empty() || cp->frameId != 0);
+  }
+  case PickSlot::SnapHookFace: {
+    auto* sh = dynamic_cast<const SnapHookFeature*>(&feature);
+    return sh != nullptr && !sh->face.name.empty();
   }
   case PickSlot::GearBlank: {
     if (auto* wo = dynamic_cast<const WormFeature*>(&feature))
@@ -2318,6 +2349,83 @@ static void DrawCamProfileRows(AppState& state, Feature& feature, size_t index,
   }
   PickSlotRow(state, feature, PickSlot::CamHub,
               cp->face.name.empty() ? "" : cp->face.name);
+}
+
+// A snap hook: its sizes, each saying what it was derived to when it is
+// left at 0, then what that does to its root
+// (docs/modeling/README.md#snap-hook).
+static void DrawSnapHookRows(AppState& state, Feature& feature, size_t index,
+                             bool commit) {
+  auto* sh = dynamic_cast<SnapHookFeature*>(&feature);
+  const nlohmann::json rep = sh->ReportJson();
+  const auto size = [&](const char* label, ExprValue& v, const char* key,
+                        const char* unit) {
+    ExprDim(state, feature, index, commit, label, v);
+    if (v.value <= 0.0 && v.expr.empty() && rep.is_object() &&
+        rep.contains(key))
+      ImGui::TextDisabled("derived: %.4g%s", rep.at(key).get<double>(), unit);
+  };
+  size("Length", sh->length, "length_mm", " mm");
+  ExprDim(state, feature, index, commit, "Catch thickness", sh->catchThickness);
+  size("Thickness", sh->thickness, "thickness_mm", " mm");
+  size("Undercut", sh->undercut, "undercut_mm", " mm");
+  size("Tip thickness", sh->tipThickness, "tip_thickness_mm", " mm");
+  size("Width", sh->width, "width_mm", " mm");
+  size("Lip", sh->lip, "lip_mm", " mm");
+  size("Root radius", sh->rootRadius, "root_radius_mm", " mm");
+  size("Ramp angle", sh->insertionDeg, "insertion_deg", " deg");
+  size("Catch angle", sh->retentionDeg, "retention_deg", " deg");
+  size("Design factor", sh->designFactor, "design_factor", "");
+  // Where on the face: its middle until it is moved.
+  {
+    bool middle = !sh->at.has_value();
+    if (ImGui::Checkbox("At the face's middle###snap_hook_middle", &middle)) {
+      nlohmann::json before = DocumentIO::FeatureToJson(feature);
+      if (middle)
+        sh->at.reset();
+      else
+        sh->at = sh->report.valid ? sh->report.at : glm::dvec3(0.0);
+      CommitDiscrete(state, feature, before, index, commit);
+    }
+    if (sh->at)
+      HandleEdit(state, feature, DragFloat3Row(state, "At", &sh->at->x), index,
+                 commit);
+  }
+  if (rep.is_object()) {
+    const double strain = rep.at("root_strain_pct").get<double>();
+    if (rep.contains("permissible_strain_pct")) {
+      const bool measured = rep.at("limit_from") == "profile";
+      ImGui::TextDisabled("Root strain %.2f %% of %.2f %% allowed", strain,
+                          rep.at("permissible_strain_pct").get<double>());
+      ImGui::TextDisabled(
+          "%s: %.2f %% over %.3g, %s",
+          measured ? "the print profile's snap strain"
+                   : "the material's yield strain, NOT measured on a print",
+          rep.at("limit_pct").get<double>(),
+          rep.at("design_factor").get<double>(),
+          rep.at("flex_plane") == "in_layer" ? "flexing in the layer plane"
+          : rep.at("flex_plane") == "across_layers"
+              ? "flexing across the layers"
+              : "standing up the print direction");
+    } else {
+      ImGui::TextDisabled("Root strain %.2f %% (no print process, no limit)",
+                          strain);
+    }
+    if (rep.contains("deflection_force_n")) {
+      const nlohmann::json& out = rep.at("removal_force_n");
+      if (out.is_null())
+        ImGui::TextDisabled("Push in %.1f N; the catch locks",
+                            rep.at("insertion_force_n").get<double>());
+      else
+        ImGui::TextDisabled("Push in %.1f N, pull out %.1f N",
+                            rep.at("insertion_force_n").get<double>(),
+                            out.get<double>());
+    }
+    ImGui::TextDisabled("Tip slope %.1f deg",
+                        rep.at("tip_slope_deg").get<double>());
+  }
+  PickSlotRow(state, feature, PickSlot::SnapHookFace,
+              sh->face.name.empty() ? "" : sh->face.name);
 }
 
 void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
@@ -3009,6 +3117,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     DrawWormRows(state, feature, index, commit);
   } else if (dynamic_cast<CamProfileFeature*>(&feature) != nullptr) {
     DrawCamProfileRows(state, feature, index, commit);
+  } else if (dynamic_cast<SnapHookFeature*>(&feature) != nullptr) {
+    DrawSnapHookRows(state, feature, index, commit);
   } else if (auto* th = dynamic_cast<ThreadFeature*>(&feature)) {
     // Designation combo: the ISO series + Custom (manual pitch).
     const auto& series = threads::All();
