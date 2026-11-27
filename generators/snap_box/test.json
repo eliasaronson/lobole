@@ -1,0 +1,23 @@
+{
+  "order": 56,
+  "why": "On the P1S's K5 profile seeded into the instance's own config: the hook sized by the SnapHook on a block, the lid and the box with every check_print item on their plate and flex on the lid, the print job, the lid closing as an exact motion study with the nose through the lug, and both controls failing (a lug deeper than the nose, the hook standing up).",
+  "steps": [
+    ["{python}", "-u", "{generators}/print_coupon.py", "--port", "{port}", "--seed"],
+    ["{python}", "-u", "{generators}/snap_box/build.py", "--port", "{port}", "--profile", "K5 PLA on P1S", "--out", "{out}/snap_box"]
+  ],
+  "markers": [
+    "flex: flex pass: Latch in_layer",
+    "snap box: flex skipped",
+    "print job snap_box_job.3mf",
+    "motion, lid 150 -> 180 deg exact .*: passed; the nose .* into the lug at most, clear of it shut",
+    "negative control, a lug .* the lid closing failed",
+    "negative control, the same hook standing up: flex fail",
+    "snap_box: done"
+  ],
+  "instance": "headless",
+  "budget_s": 60,
+  "readme": {
+    "runs": "`print_coupon.py --seed`, then `snap_box/build.py --profile \"K5 PLA on P1S\"`: the hook sized by the SnapHook, every `check_print` item on the plate and `flex` on the lid, the print job, the lid closing exactly with its nose through the lug, and both controls",
+    "measured": "3 s"
+  }
+}
