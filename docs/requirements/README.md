@@ -40,7 +40,7 @@ and the call a person would make agree by construction.
 
 | kind | document | through | reads | keys besides `document` |
 |---|---|---|---|---|
-| `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean) or a formula (`readings`, `expression`, `unit?`) |
+| `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa, % (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean \| principal_max \| across_layers_max \| principal_strain_max, `layer_normal?`) or a formula (`readings`, `expression`, `unit?`) |
 | `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C or K | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, `case?` |
 | `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` (top-level occurrences), `mode?`: mesh \| exact, `motion_study?` |
 | `contact` | assembly | `interference` | verdict | `a`, `b`, `expect`: clear \| touching \| not_clashing |
@@ -177,6 +177,18 @@ peak often sits in a sharp corner whose value grows with the mesh; a tooth
 root or a fillet is the stress a design is held to. A pinned probe's menu,
 in the result's settings, makes one ("Add requirement"), bounded at most the
 material's yield.
+
+**What a printed or a flexing face is held to** (`study_probe`): `quantity:
+principal_max` is the face's largest tensile principal stress and
+`across_layers_max` the tension pulling its printed layers apart, both MPa;
+the second takes `layer_normal`, the build direction [x, y, z], and is
+refused without it, as `layer_normal` is with any other quantity
+([printed layers](../simulation/README.md#printed-layers)).
+`principal_strain_max` is the face's largest tensile principal strain in
+percent, what a snap hook's or a flexure's root is judged on against the
+material's `yield_strain_pct`; it is refused, with the reason, on a result
+that gives no strain ([strain](../simulation/README.md#strain)). None of
+the three is swept by a design sweep.
 
 **A formula over several faces** (`study_probe` with `readings`): each
 reading is a `probe_study` of one face, `{face, at?}`, and the expression

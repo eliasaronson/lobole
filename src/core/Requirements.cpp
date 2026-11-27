@@ -33,8 +33,8 @@ const std::vector<KindSpec>& Specs() {
       {"study_probe",
        true,
        "part",
-       {"document", "study", "case", "face", "at", "quantity", "readings",
-        "expression", "unit"},
+       {"document", "study", "case", "face", "at", "quantity", "layer_normal",
+        "readings", "expression", "unit"},
        {"document", "study"}},
       {"study_result",
        true,
@@ -249,7 +249,17 @@ void ValidateValues(const std::string& kind, const json& m) {
     oneOf("axis", {"x", "y", "z"});
   if (kind == "study_probe") {
     oneOf("quantity", {"translation", "rotation", "displacement_at",
-                       "von_mises_max", "von_mises_mean"});
+                       "von_mises_max", "von_mises_mean", "principal_max",
+                       "across_layers_max", "principal_strain_max"});
+    {
+      const bool across =
+          m.value("quantity", std::string()) == "across_layers_max";
+      if (across != m.contains("layer_normal"))
+        throw std::runtime_error(
+            "study_probe takes `layer_normal` (the printed part's build "
+            "direction [x, y, z], unitless) with quantity across_layers_max, "
+            "and only with it");
+    }
     const bool face = m.contains("face");
     const bool formula = m.contains("readings") || m.contains("expression");
     if (face == formula)

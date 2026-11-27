@@ -1855,6 +1855,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
              put("poisson", mp.poisson);
              put("yield_mpa", mp.yieldMPa);
              put("interlayer_mpa", mp.interlayerMPa);
+             if (mp.yieldStrainPct > 0.0) {
+               j["yield_strain_pct"] = mp.yieldStrainPct;
+               j["yield_strain_source"] = mp.yieldStrainBasis;
+             }
              put("conductivity_w_mk", mp.conductivityWmK);
              put("expansion_per_k", mp.expansionPerK);
              if (!std::isnan(mp.serviceMaxC))

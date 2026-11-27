@@ -322,6 +322,31 @@ int CaseIndex(const std::vector<std::string>& names, const json& v) {
                            known);
 }
 
+// Why one body's result gives no strain (docs/simulation/README.md#strain);
+// empty when it does. The strain is the stored stress through the body's
+// isotropic compliance, so it is read only where that IS the strain: one
+// linear material, small deformation.
+std::string StrainRefusal(const fem::StudyBodyResult& b,
+                          const fem::FemResults& r,
+                          const CADMaterials::MaterialProperties& mp) {
+  if (r.stress.empty())
+    return "the result was saved without its stress tensor (before format "
+           "v172) -- run_study with recompute: true";
+  if (mp.youngGPa <= 0.0)
+    return "the body's material has no Young's modulus";
+  if (!b.mesh.tetDomain.empty())
+    return "the mesh joins several materials, and the stress kept at a node "
+           "where they meet does not say which one it is in";
+  if (!r.plasticStrain.empty() ||
+      (b.nonlinear.solved && b.nonlinear.plasticity))
+    return "the result is plastic, so its stress is not its strain through "
+           "the elastic modulus; the strain past yield is plastic_strain_max";
+  if (b.nonlinear.solved && b.nonlinear.largeDeformation)
+    return "the result is a large-deformation one, whose stress is not its "
+           "strain through the small-strain compliance";
+  return {};
+}
+
 // A printed part's build direction, `layer_normal` [x, y, z] in the part's
 // frame (docs/simulation/README.md#printed-layers), as a unit vector.
 // Refused unless it is three finite numbers that are not all zero.
@@ -1782,7 +1807,16 @@ static constexpr MethodDoc SimulationMethods[] = {
      "isotropic, so one solve answers every orientation "
      "(docs/simulation/README.md#printed-layers). Refused on a material with "
      "no interlayer strength, and on a result saved before v172, which kept "
-     "no stress tensor. A static body (and each case) also carries "
+     "no stress tensor. Beside them max_principal_strain_pct {value, at, "
+     "body} (and with `layer_normal` max_across_layers_strain_pct): the "
+     "largest tensile principal strain, percent, which a member meant to "
+     "bend (a snap hook, a flexure) is judged on against the material's "
+     "yield_strain_pct (describe `materials`). It is the stress through the "
+     "body's isotropic compliance, so it is absent where that is not the "
+     "strain: a plastic or large-deformation result, a mesh joining several "
+     "materials, a result without its tensor "
+     "(docs/simulation/README.md#strain). A static body (and each case) "
+     "also carries "
      "`reactions` [{support, type, force_n [x,y,z] N -- what the support "
      "exerts on the part; moment_n_mm [x,y,z] N mm, its moment about the "
      "frame's origin (the part's; world on an assembly study), absent on a "
@@ -2021,7 +2055,13 @@ static constexpr MethodDoc SimulationMethods[] = {
      "study_results takes it) across_layers_max_mpa, "
      "across_layers_max_at_mm and across_layers_mean_mpa: the tension "
      "pulling the face's printed layers apart "
-     "(docs/simulation/README.md#printed-layers). A plastic result adds "
+     "(docs/simulation/README.md#printed-layers). The STRAIN on the face, "
+     "percent: principal_strain_max_pct, principal_strain_max_at_mm and "
+     "principal_strain_mean_pct (the largest tensile principal strain), and "
+     "with `layer_normal` across_layers_strain_max_pct, _max_at_mm and "
+     "_mean_pct; where the result gives no strain, `strain_unavailable` "
+     "says why instead (docs/simulation/README.md#strain). A plastic "
+     "result adds "
      "plastic_strain_max (and _at_mm) and plastic_strain_mean (the "
      "equivalent plastic strain on the face, unitless), and "
      "residual_translation_mm / residual_rotation_rad: the face's rigid "
@@ -4739,8 +4779,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     std::size_t nodes = 0, elements = 0;
     double minFoS = 0.0;
     bool haveFoS = false;
-    fem::FieldPeak principal, across;
-    std::string principalBody, acrossBody;
+    fem::FieldPeak principal, across, strain, acrossStrain;
+    std::string principalBody, acrossBody, strainBody, acrossStrainBody;
     bool missingStress = false, anyInterlayer = false, haveIlFoS = false;
     double minIlFoS = 0.0;
     // What each support carried, and a peak that sits on a support's edge
@@ -4943,8 +4983,41 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         if (pk.node >= 0 && (!bj.contains("max_principal_mpa") ||
                              pk.value > bj["max_principal_mpa"].get<double>()))
           bj["max_principal_mpa"] = pk.value;
+        // The strain the stress stands for, in percent, where it is one.
+        const bool strainOk = StrainRefusal(b, r, mp).empty();
+        const fem::Material elasticOf = fem::MaterialFromLibrary(mp);
+        const auto pct = [](fem::FieldPeak p) {
+          p.value *= 100.0;
+          return p;
+        };
+        if (strainOk) {
+          const fem::FieldPeak sk = pct(
+              fem::PeakOf(b.mesh, fem::MaxPrincipalStrainField(r, elasticOf)));
+          if (sk.node >= 0 && (strain.node < 0 || sk.value > strain.value)) {
+            strain = sk;
+            strainBody = b.bodyName;
+          }
+          if (sk.node >= 0 &&
+              (!bj.contains("max_principal_strain_pct") ||
+               sk.value > bj["max_principal_strain_pct"].get<double>()))
+            bj["max_principal_strain_pct"] = sk.value;
+        }
         if (!layerNormal)
           continue;
+        if (strainOk) {
+          const fem::FieldPeak sk =
+              pct(fem::PeakOf(b.mesh, fem::AcrossLayersStrainField(
+                                          r, *layerNormal, elasticOf)));
+          if (sk.node >= 0 &&
+              (acrossStrain.node < 0 || sk.value > acrossStrain.value)) {
+            acrossStrain = sk;
+            acrossStrainBody = b.bodyName;
+          }
+          if (sk.node >= 0 &&
+              (!bj.contains("max_across_layers_strain_pct") ||
+               sk.value > bj["max_across_layers_strain_pct"].get<double>()))
+            bj["max_across_layers_strain_pct"] = sk.value;
+        }
         const std::vector<double> acrossField =
             fem::AcrossLayersField(r, *layerNormal);
         const fem::FieldPeak lk = fem::PeakOf(b.mesh, acrossField);
@@ -5288,6 +5361,11 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     };
     if (principal.node >= 0)
       result["max_principal_mpa"] = peakJson(principal, principalBody);
+    if (strain.node >= 0)
+      result["max_principal_strain_pct"] = peakJson(strain, strainBody);
+    if (layerNormal && acrossStrain.node >= 0)
+      result["max_across_layers_strain_pct"] =
+          peakJson(acrossStrain, acrossStrainBody);
     if (layerNormal) {
       result["layer_normal"] = {layerNormal->x, layerNormal->y, layerNormal->z};
       if (across.node >= 0)
@@ -5633,6 +5711,35 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         out["across_layers_max_mpa"] = al->maxMPa;
         out["across_layers_max_at_mm"] = vec(al->maxAt);
         out["across_layers_mean_mpa"] = al->meanMPa;
+      }
+    }
+    // The strain on the face, in percent: what a member meant to bend is
+    // judged on. Where the result gives none, the reason and not a number.
+    {
+      const auto mp =
+          fem::StudyMaterialRow(s, host.BodyMaterial(s, body->bodyIndex));
+      const std::string why = StrainRefusal(*body, caseResult, mp);
+      if (!why.empty()) {
+        out["strain_unavailable"] = why;
+      } else {
+        const fem::Material elasticOf = fem::MaterialFromLibrary(mp);
+        if (const auto ps = fem::FaceStressOf(
+                body->mesh, fem::MaxPrincipalStrainField(caseResult, elasticOf),
+                faces)) {
+          out["principal_strain_max_pct"] = 100.0 * ps->maxMPa;
+          out["principal_strain_max_at_mm"] = vec(ps->maxAt);
+          out["principal_strain_mean_pct"] = 100.0 * ps->meanMPa;
+        }
+        if (layerNormal)
+          if (const auto as =
+                  fem::FaceStressOf(body->mesh,
+                                    fem::AcrossLayersStrainField(
+                                        caseResult, *layerNormal, elasticOf),
+                                    faces)) {
+            out["across_layers_strain_max_pct"] = 100.0 * as->maxMPa;
+            out["across_layers_strain_max_at_mm"] = vec(as->maxAt);
+            out["across_layers_strain_mean_pct"] = 100.0 * as->meanMPa;
+          }
       }
     }
     if (fm->rotationDetermined) {

@@ -399,6 +399,46 @@ TEST_CASE("Stress: the largest principal stress and the normal stress on a "
   CHECK_THAT(fem::NormalStress(bar, {0, 0, 0}), WithinAbs(0.0, 1e-12));
 }
 
+TEST_CASE("Stress: the strain a stress is in an isotropic material, by its "
+          "compliance",
+          "[fem][stress]") {
+  const fem::Material m{2300.0, 0.36}; // PLA
+  const double E = m.youngMPa, nu = m.poisson;
+  // A bar pulled along X stretches sigma / E and narrows by nu of it.
+  const fem::Stress bar{23, 0, 0, 0, 0, 0};
+  CHECK_THAT(fem::MaxPrincipalStrain(bar, m), WithinAbs(0.01, 1e-12));
+  CHECK_THAT(fem::NormalStrain(bar, {2, 0, 0}, m), WithinAbs(0.01, 1e-12));
+  CHECK_THAT(fem::NormalStrain(bar, {0, 1, 0}, m), WithinAbs(-0.0036, 1e-12));
+  // Pressed along X, its largest strain is the widening across it.
+  CHECK_THAT(fem::MaxPrincipalStrain({-23, 0, 0, 0, 0, 0}, m),
+             WithinAbs(0.0036, 1e-12));
+  // Hydrostatic: (1 - 2 nu) p / E every way.
+  CHECK_THAT(fem::MaxPrincipalStrain({4, 4, 4, 0, 0, 0}, m),
+             WithinAbs((1 - 2 * nu) * 4 / E, 1e-12));
+  // A general tensor against the compliance written out by hand: the
+  // strain tensor's own largest eigenvalue, and its normal component.
+  const glm::dmat3 R = glm::dmat3(
+      glm::rotate(glm::dmat4(1.0), 0.7, glm::normalize(glm::dvec3(1, 2, 3))));
+  const glm::dmat3 S =
+      R * glm::dmat3(30, 0, 0, 0, -10, 0, 0, 0, 70) * glm::transpose(R);
+  const fem::Stress turned{S[0][0], S[1][1], S[2][2],
+                           S[0][1], S[1][2], S[2][0]};
+  const double tr = 30 - 10 + 70;
+  const glm::dmat3 eps = ((1 + nu) * S - nu * tr * glm::dmat3(1.0)) / E;
+  const fem::Stress asStress{eps[0][0], eps[1][1], eps[2][2],
+                             eps[0][1], eps[1][2], eps[2][0]};
+  CHECK_THAT(fem::MaxPrincipalStrain(turned, m),
+             WithinAbs(fem::MaxPrincipal(asStress), 1e-12));
+  CHECK_THAT(fem::MaxPrincipalStrain(turned, m),
+             WithinAbs(((1 + nu) * 70 - nu * tr) / E, 1e-12));
+  const glm::dvec3 n = glm::normalize(glm::dvec3(0.3, -1, 0.5));
+  CHECK_THAT(fem::NormalStrain(turned, n, m),
+             WithinAbs(glm::dot(n, eps * n), 1e-12));
+  // No modulus, no strain; no direction, none along it.
+  CHECK(fem::MaxPrincipalStrain(bar, fem::Material{}) == 0.0);
+  CHECK(fem::NormalStrain(bar, {0, 0, 0}, m) == 0.0);
+}
+
 TEST_CASE("Solver: a cantilever's bending stress is its largest principal "
           "stress on the tension side and the stress across layers stacked "
           "along it",
@@ -455,6 +495,18 @@ TEST_CASE("Solver: a cantilever's bending stress is its largest principal "
   CHECK(pk.at.x < L / 4);
   // A field that is not one a node has no peak.
   CHECK(fem::PeakOf(*mesh, {1.0, 2.0}).node == -1);
+
+  // The strain there is M c / (E I): the top fibre stretches along the
+  // beam, which is its largest principal strain; the bottom one shortens
+  // and its largest is the Poisson widening, nu of it.
+  const double eps = sigma / steel.youngMPa;
+  const auto strain = fem::MaxPrincipalStrainField(*res, steel);
+  const auto strainAlong = fem::AcrossLayersStrainField(*res, {1, 0, 0}, steel);
+  REQUIRE(strain.size() == mesh->nodes.size());
+  CHECK_THAT(strain[top], WithinRel(eps, 0.10));
+  CHECK_THAT(strainAlong[top], WithinRel(eps, 0.10));
+  CHECK_THAT(strainAlong[bottom], WithinRel(-eps, 0.10));
+  CHECK_THAT(strain[bottom], WithinRel(steel.poisson * eps, 0.15));
 }
 
 namespace {

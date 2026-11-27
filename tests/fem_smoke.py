@@ -464,6 +464,74 @@ def pin_support(d):
     print("fem_smoke: pin support OK")
 
 
+def strain_on_a_face(d, study, face, res):
+    """The strain a member meant to bend is judged on
+    (docs/simulation/README.md#strain), over the RPCs: study_results,
+    probe_study and a study_probe requirement held at its bound. `res` is the
+    study's answer with a layer_normal; the physics is test_fem.cpp's."""
+    top = res["max_principal_strain_pct"]
+    expect(top["value"] > 0 and len(top["at"]) == 3 and top["body"],
+           f"a static result's largest principal strain: {top}")
+    # Never more than the largest stress over the modulus stretches a bar
+    # with every other stress helping: (1 + nu) sigma_1 / E bounds it loosely.
+    pla = d.call("describe")["materials"]["pla"]
+    bound = 100 * (1 + 2 * pla["poisson"]) * res["max_von_mises_mpa"]["value"] \
+        * 3 / (pla["young_gpa"] * 1000)
+    expect(top["value"] < bound, f"a strain of the stress's size: {top}")
+    expect(res["max_across_layers_strain_pct"]["value"] <= top["value"] + 1e-9,
+           f"a normal strain is under the principal one: {res}")
+    probe = d.call("probe_study", id=study, face=face, layer_normal=[1, 0, 0])
+    for k in ("principal_strain_max_pct", "principal_strain_mean_pct",
+              "across_layers_strain_max_pct", "across_layers_strain_mean_pct"):
+        expect(k in probe, f"probe_study reports {k}: {probe}")
+    expect("strain_unavailable" not in probe, f"a linear result: {probe}")
+    expect(len(probe["principal_strain_max_at_mm"]) == 3
+           and probe["principal_strain_mean_pct"]
+           <= probe["principal_strain_max_pct"] <= top["value"] + 1e-9,
+           f"a face's strain under the peak: {probe}")
+
+    doc = d.call("list_parts")["active_id"]
+
+    def held(quantity, value, bound_at, unit, **more):
+        req = d.call("add_requirement", name="flex",
+                     measure={"kind": "study_probe", "document": doc,
+                              "study": study, "face": face,
+                              "quantity": quantity, **more},
+                     bound={"kind": "at_most", "value": bound_at})["id"]
+        row = [r for r in d.call("check_requirements", ids=[req])
+               ["requirements"] if r["id"] == req][0]
+        d.call("remove_requirement", id=req)
+        expect(abs(row["value"] - value) < 1e-9 and row["unit"] == unit,
+               f"{quantity} reads the probe: {row}")
+        return row["state"]
+
+    eps = probe["principal_strain_max_pct"]
+    expect(held("principal_strain_max", eps, eps * 1.01, "%") == "pass"
+           and held("principal_strain_max", eps, eps * 0.99, "%") == "fail",
+           "a strain requirement passes and fails at its bound")
+    expect(held("principal_max", probe["principal_max_mpa"], 1e6, "MPa")
+           == "pass", "the principal stress on a face, as a requirement")
+    al = probe["across_layers_max_mpa"]
+    expect(held("across_layers_max", al, al * 0.99, "MPa",
+                layer_normal=[1, 0, 0]) == "fail",
+           "the stress across layers, as a requirement")
+    for measure, words in (
+            ({"quantity": "across_layers_max"}, ["layer_normal"]),
+            ({"quantity": "principal_max", "layer_normal": [1, 0, 0]},
+             ["layer_normal", "across_layers_max"]),
+            ({"quantity": "strain"}, ["principal_strain_max"])):
+        try:
+            d.call("add_requirement", name="bad", bound={"kind": "pass"},
+                   measure={"kind": "study_probe", "document": doc,
+                            "study": study, "face": face, **measure})
+        except RuntimeError as e:
+            for w in words:
+                expect(w in str(e), f"the refusal names {w!r}: {e}")
+        else:
+            raise AssertionError(f"add_requirement accepted {measure}")
+    print("fem_smoke: strain on a face OK")
+
+
 def printed_layers(d, study, created_by, fixed_face, res):
     """The largest principal stress and the stress across a printed part's
     layers (docs/simulation/README.md#printed-layers), over the RPCs: the
@@ -504,7 +572,15 @@ def printed_layers(d, study, created_by, fixed_face, res):
            f"the stress across layers: {r}")
     expect(abs(r["interlayer_factor_of_safety"] - 17.0 / across) < 1e-6,
            f"against PLA's interlayer strength: {r}")
+    strain_on_a_face(d, study, face, r)
     mats = d.call("describe")["materials"]
+    expect(mats["pla"]["yield_strain_pct"] == 2.9
+           and "Prusament" in mats["pla"]["yield_strain_source"]
+           and mats["petg"]["yield_strain_pct"] == 5.1
+           and "yield_strain_pct" not in mats["tpu"]
+           and "yield_strain_pct" not in mats["steel"]
+           and "yield_strain_source" not in mats["steel"],
+           f"a yield strain with its source, or neither: {mats['pla']}")
     expect(mats["pla"]["interlayer_mpa"] == 17.0
            and mats["pla"]["yield_mpa"] == 48.0
            and "interlayer_mpa" not in mats["steel"],

@@ -445,9 +445,18 @@ void MaterialLibrary::InitializeMaterials() {
   // Filament datasheets (tensile bars printed flat): E 2.0-2.2 GPa, yield
   // 45-53 MPa. A printed part is weaker ACROSS its layers (the pan/tilt
   // sources read 30-50 MPa there), which an isotropic study cannot see.
+  // The modulus is the generic figure, not the datasheet the strengths
+  // below cite: Prusament PETG's printed bars read 1.5 +/- 0.1 GPa. So a
+  // force or a deflection read on this row is that of a stiffer PETG than
+  // Prusament's; a strain at a given deflection does not depend on it.
   elastic(MaterialType::PETG, 2.1f, 0.38f, 50.0f);
   // Prusament PETG's datasheet (v1.1): interlayer adhesion 18 +/- 4 MPa.
   materials[MaterialType::PETG].interlayerMPa = 18.0;
+  // The same datasheet: elongation at yield 5.1 +/- 0.1 %, printed flat.
+  materials[MaterialType::PETG].yieldStrainPct = 5.1;
+  materials[MaterialType::PETG].yieldStrainBasis =
+      "elongation at yield, printed flat, ISO 527-1 (Prusament PETG "
+      "datasheet v1.1)";
   // Prusament PLA's datasheet, printed specimens: E 2.3 GPa and yield
   // 51 +/- 3 MPa printed flat (2.4 and 59 upright); density 1.24 g/cm3.
   elastic(MaterialType::PLA, 2.3f, 0.36f, 48.0f);
@@ -455,6 +464,12 @@ void MaterialLibrary::InitializeMaterials() {
   // the in-layer yield -- what an upright print's bending breaks on
   // (docs/simulation/README.md#printed-layers).
   materials[MaterialType::PLA].interlayerMPa = 17.0;
+  // And elongation at yield 2.9 +/- 0.3 % printed flat (3.2 +/- 1.0
+  // upright). TPU gets none: an elastomer has no yield.
+  materials[MaterialType::PLA].yieldStrainPct = 2.9;
+  materials[MaterialType::PLA].yieldStrainBasis =
+      "elongation at yield, printed flat, ISO 527-1 (Prusament PLA "
+      "datasheet v1.1)";
   // Bambu Lab's TPU 95A datasheet, printed specimens: Young's modulus 7.8
   // MPa, tensile strength 27-30 MPa at over 650 % elongation. An elastomer
   // has no yield, so none: a study reports its stress without a factor of

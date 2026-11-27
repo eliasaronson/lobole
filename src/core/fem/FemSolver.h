@@ -357,6 +357,22 @@ double NormalStress(const Stress& s, const glm::dvec3& n);
 // result kept no stress tensor.
 std::vector<double> MaxPrincipalField(const FemResults& r);
 std::vector<double> AcrossLayersField(const FemResults& r, const glm::dvec3& n);
+// The strain the stress `s` is in an isotropic linear material, through
+// its compliance: eps = ((1 + nu) sigma - nu tr(sigma) I) / E. Unitless
+// (0.01 is 1 %), tension positive. It shares the stress's principal axes,
+// so its largest principal value is the one along the largest principal
+// stress; NormalStrain is n . eps . n (`n` need not be unit). This is the
+// ELASTIC strain the stress stands for: exact for a linear solve, without
+// the thermal strain of a heated one, and not the whole strain of a
+// plastic one. 0 when `m` has no modulus.
+double MaxPrincipalStrain(const Stress& s, const Material& m);
+double NormalStrain(const Stress& s, const glm::dvec3& n, const Material& m);
+// The same two as fields, one value per node of `r.stress`.
+std::vector<double> MaxPrincipalStrainField(const FemResults& r,
+                                            const Material& m);
+std::vector<double> AcrossLayersStrainField(const FemResults& r,
+                                            const glm::dvec3& n,
+                                            const Material& m);
 // The largest value of a per-node field and where it is; node -1 when the
 // field is empty or not one per node of `mesh`.
 struct FieldPeak {

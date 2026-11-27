@@ -82,9 +82,14 @@ const MethodDoc RequirementMethods[] = {
      "bound: {kind: at_most|at_least {value} | within {min, max} | pass}, "
      "source?: why it exists, in a sentence}. Measure kinds: study_probe "
      "{document: part, study, face?, at?, quantity?: translation|rotation|"
-     "displacement_at|von_mises_max|von_mises_mean, case?, readings?, "
-     "expression?, unit?} (a face's motion, or the von Mises stress ON it "
-     "in MPa -- a tooth root rather than the global peak -- in a static "
+     "displacement_at|von_mises_max|von_mises_mean|principal_max|"
+     "across_layers_max|principal_strain_max, layer_normal?, case?, "
+     "readings?, expression?, unit?} (a face's motion, or the von Mises "
+     "stress ON it in MPa -- a tooth root rather than the global peak -- or "
+     "its largest tensile principal stress, the tension across its printed "
+     "layers (MPa; with `layer_normal`, the build direction [x, y, z], "
+     "unitless) or its largest tensile principal STRAIN in percent, which a "
+     "snap hook or a flexure is judged on, in a static "
      "study, or a formula over several faces' readings and the project's "
      "variables), "
      "study_result {document, study, quantity: max_displacement|"
@@ -1199,6 +1204,8 @@ Taken MeasureStudyProbe(ui::AppState& state, const json& m, const Ctx& ctx) {
       const glm::dvec3 p = *PointOf(state, *at);
       params["at"] = json::array({p.x, p.y, p.z});
     }
+    if (m.contains("layer_normal"))
+      params["layer_normal"] = m.at("layer_normal");
     return Call(state, "probe_study", params);
   };
   if (m.contains("face")) {
@@ -1219,6 +1226,29 @@ Taken MeasureStudyProbe(ui::AppState& state, const json& m, const Ctx& ctx) {
                                  "result");
       t.value = r.at(key).get<double>();
       t.unit = "MPa";
+    } else if (q == "principal_max" || q == "across_layers_max") {
+      // What a printed plastic breaks on: the largest tension on the face,
+      // or the tension pulling its layers apart
+      // (docs/simulation/README.md#printed-layers).
+      const char* key =
+          q == "principal_max" ? "principal_max_mpa" : "across_layers_max_mpa";
+      if (!r.contains(key))
+        throw std::runtime_error(
+            "the study's result keeps no stress tensor for the face (saved "
+            "before format v172) -- run_study with recompute: true");
+      t.value = r.at(key).get<double>();
+      t.unit = "MPa";
+    } else if (q == "principal_strain_max") {
+      // What a member meant to bend is judged on
+      // (docs/simulation/README.md#strain).
+      if (!r.contains("principal_strain_max_pct"))
+        throw std::runtime_error(
+            "the face has no strain to read: " +
+            r.value("strain_unavailable",
+                    std::string("the face carries no stress in the study's "
+                                "result")));
+      t.value = r.at("principal_strain_max_pct").get<double>();
+      t.unit = "%";
     } else if (q == "rotation") {
       if (!r.contains("rotation_magnitude_deg"))
         throw std::runtime_error("the face's nodes lie on a line: its "
@@ -1237,6 +1267,13 @@ Taken MeasureStudyProbe(ui::AppState& state, const json& m, const Ctx& ctx) {
     }
     if (r.contains("displacement_at_mm"))
       t.detail["displacement_at_mm"] = r.at("displacement_at_mm");
+    for (const char* stem :
+         {"principal_max", "across_layers_max", "principal_strain_max"})
+      if (q == stem)
+        for (const char* suffix : {"_mpa", "_pct", "_at_mm"})
+          if (r.contains(std::string(stem) + suffix))
+            t.detail[std::string(stem) + suffix] =
+                r.at(std::string(stem) + suffix);
     if (q == "von_mises_max" || q == "von_mises_mean")
       NoteConvergence(Call(state, "study_results", {{"id", sid}}), t);
   } else {

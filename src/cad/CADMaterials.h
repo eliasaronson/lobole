@@ -154,6 +154,13 @@ struct MaterialProperties {
   // pulls a layer off the one below (docs/simulation/README.md
   // #printed-layers). 0 = not a printed material, or unknown.
   double interlayerMPa = 0.0;
+  // The elongation at yield, percent: the strain a member that is MEANT to
+  // bend (a snap hook, a flexure) is sized against, since its deflection
+  // and not its load is given. 0 = none given, and `yieldStrainBasis` is
+  // then empty; it is not yield / E, because a polymer's curve bends over
+  // well before it yields.
+  double yieldStrainPct = 0.0;
+  std::string yieldStrainBasis;
   // The hardening curve a plastic study reads (docs/simulation/README.md
   // #plasticity): the von Mises stress (MPa) against the equivalent plastic
   // strain, (yieldMPa, 0) first. Empty where no source for one is cited

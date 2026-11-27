@@ -2189,6 +2189,47 @@ std::vector<double> AcrossLayersField(const FemResults& r,
   return out;
 }
 
+namespace {
+// One direct strain from the direct stress along the same direction.
+double StrainAlong(double sigma, const Stress& s, const Material& m) {
+  if (m.youngMPa <= 0.0)
+    return 0.0;
+  return ((1.0 + m.poisson) * sigma - m.poisson * (s[0] + s[1] + s[2])) /
+         m.youngMPa;
+}
+} // namespace
+
+double MaxPrincipalStrain(const Stress& s, const Material& m) {
+  // 1 + nu > 0, so the largest principal stress maps to the largest
+  // principal strain.
+  return StrainAlong(MaxPrincipal(s), s, m);
+}
+
+double NormalStrain(const Stress& s, const glm::dvec3& n, const Material& m) {
+  if (glm::dot(n, n) <= 0.0)
+    return 0.0;
+  return StrainAlong(NormalStress(s, n), s, m);
+}
+
+std::vector<double> MaxPrincipalStrainField(const FemResults& r,
+                                            const Material& m) {
+  std::vector<double> out;
+  out.reserve(r.stress.size());
+  for (const Stress& s : r.stress)
+    out.push_back(MaxPrincipalStrain(s, m));
+  return out;
+}
+
+std::vector<double> AcrossLayersStrainField(const FemResults& r,
+                                            const glm::dvec3& n,
+                                            const Material& m) {
+  std::vector<double> out;
+  out.reserve(r.stress.size());
+  for (const Stress& s : r.stress)
+    out.push_back(NormalStrain(s, n, m));
+  return out;
+}
+
 FieldPeak PeakOf(const FemMesh& mesh, const std::vector<double>& field) {
   FieldPeak out;
   if (field.empty() || field.size() != mesh.nodes.size())

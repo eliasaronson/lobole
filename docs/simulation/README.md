@@ -1602,6 +1602,55 @@ against the yield, stops the run. The Strandbeest's crank pins, handle,
 joint pins and frame pivots (under its legs' statics), the clock's barrel
 arbor and the engine's wrist pin state theirs in their receipts.
 
+
+### Strain
+
+A part that is meant to bend (a snap hook, a flexure clip) is deflection
+controlled: the catch sets how far it bends, and what breaks it is the
+strain at its root, not a load. So a static result reads strain beside
+stress.
+
+- **Where it comes from.** The stored stress through the body's isotropic
+  compliance, `ε = ((1 + ν) σ − ν tr(σ) I) / E`
+  (`fem::MaxPrincipalStrain`, `NormalStrain`). That is exact for a linear
+  solve of one material, needs nothing saved that was not saved already,
+  and so reads every result since v172. Strain and stress share their
+  principal axes, so the largest principal strain lies along the largest
+  principal stress.
+- **What is reported**, in percent. `study_results`:
+  `max_principal_strain_pct` {value, at, body} and per body, the largest
+  TENSILE principal strain; with `layer_normal`,
+  `max_across_layers_strain_pct`, the strain along the build direction.
+  `probe_study`: `principal_strain_max_pct`, `_max_at_mm` and `_mean_pct`
+  on the face, and with `layer_normal` the `across_layers_strain_*` three.
+- **What it is judged against.** A material's `yield_strain_pct` with
+  `yield_strain_source` (describe's `materials`): PLA 2.9 and PETG 5.1,
+  Prusament's datasheets, elongation at yield printed flat. It is not
+  yield / E (PLA: 2.1 %), because a polymer's curve bends over before it
+  yields. A material without one (a metal, TPU) lists neither key. These
+  are datasheet numbers; no printed coupon has confirmed them here.
+- **What a linear study can say with it.** At a given deflection the strain
+  depends on the geometry alone, so a study loaded where the catch is and
+  scaled to the undercut gives the root strain whatever the modulus is.
+  The FORCE at that deflection is read at the initial modulus, so near
+  yield it is an upper bound.
+- **Where there is none.** A plastic result (its stress is no longer its
+  strain through E; `plastic_strain_max` is the strain past yield), a
+  large-deformation result, a mesh that joins several materials (the stress
+  kept where they meet does not say which one it is in,
+  [above](#stress-where-materials-meet)) and a result without its tensor.
+  `study_results` then leaves the fields out and `probe_study` says why in
+  `strain_unavailable`; a requirement on the strain is refused with that
+  reason. In a heated study the strain is the mechanical one: the thermal
+  expansion is not in the stress, so it is not in this either.
+
+A requirement holds it: `study_probe` with `quantity: principal_strain_max`
+([requirements](../requirements/README.md#measures)). Tests:
+`[stress]` in `tests/test_fem.cpp` (known tensors against the compliance by
+hand; a cantilever's top fibre reads `Mc/(EI)` and its bottom the Poisson
+widening), the RPCs and a requirement held at its bound in
+`tests/fem_smoke.py`.
+
 ## Reference cases
 
 The solvers are run against published benchmarks and closed forms, each a
