@@ -192,7 +192,7 @@ def connect(port=None):
 # --- printing -----------------------------------------------------------------
 
 PRINT_ITEMS = ("bed", "shells", "overhang", "bridges", "clearance", "chords",
-               "stacking", "bed_fit", "slender")
+               "stacking", "bed_fit", "slender", "flex")
 
 # check_print's slender limit when the profile states none
 # (printcheck::kSlenderRatio, docs/tolerances/README.md#slender): a standing
@@ -285,6 +285,15 @@ def print_item_line(name, item):
                 + (f" (+{len(over) - len(shown)} more over)"
                    if len(over) > len(shown) else "")
                 + f" against {item['limit']:g}:1 ({item['limit_from']})")
+    elif name == "flex":
+        over = [m for m in item["members"] if m["over"]]
+        shown = over[:3] or item["members"][:1]
+        text = "; ".join(
+            f"{m['member']} {m['flex_plane']}, "
+            f"{m['across_layers_mpa']:.1f} MPa across its layers"
+            + (f" of {m['limit_mpa']:.1f}" if "limit_mpa" in m else "")
+            for m in shown) + (f" (+{len(over) - len(shown)} more over)"
+                               if len(over) > len(shown) else "")
     else:
         text = (f"{item['deflection_mm']:g} mm against "
                 f"{item['limit_mm']:g} mm")
@@ -324,8 +333,10 @@ def check_print(d, what, need=PRINT_ITEMS, quiet=False, timeout=900.0,
     # A part on the built-in table is printed by no printer: its bed_fit has
     # no bed to fit and is skipped, said, and not demanded. With a profile it
     # is demanded, so a profile that states no bed_mm fails here.
+    # ... and a print with nothing declared to bend has no flex to judge.
     bad = [k for k in need if r[k]["status"] != "pass"
-           and not (k == "bed_fit" and "profile" not in r[k])]
+           and not (k == "bed_fit" and "profile" not in r[k])
+           and not (k == "flex" and not r[k]["members"])]
     if bad:
         raise SystemExit(f"{what}: will not print: "
                          + "; ".join(print_item_line(k, r[k]) for k in bad))

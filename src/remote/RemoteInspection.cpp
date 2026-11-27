@@ -957,7 +957,20 @@ static constexpr MethodDoc InspectionMethods[] = {
      "`over` how many are past `limit`, a ratio: `max_slender_ratio`, else "
      "the profile's slender_ratio, else a built-in 8 stated as unmeasured, "
      "`limit_from` asked | profile | default; a process that is not FDM "
-     "skips it). Every limit "
+     "skips it) and `flex` (docs/tolerances/README.md#flex: every member "
+     "declared to bend -- the part's SnapHook features, and those `flex` "
+     "names: [{member, body (as `bodies` names one), axis [x, y, z] from "
+     "its root along the beam, bends [x, y, z] the way it bends, both "
+     "unitless, root_strain_pct, design_factor? (1)}] -- by how it lies to "
+     "the print direction: `members` worst first, each {member, body, "
+     "flex_plane: in_layer | across_layers | upright, root_stress_mpa (the "
+     "printed material's modulus times the member's root strain), "
+     "across_share (the square of the beam's lean out of the bed's plane), "
+     "across_layers_mpa (their product), limit_mpa (the material's "
+     "interlayer strength over the member's design factor), over}; it FAILS "
+     "a member whose root's bending stress pulls its layers apart past that "
+     "limit, a hook stood up the print direction, and is skipped where "
+     "nothing is declared to bend). Every limit "
      "defaults to the "
      "part's print process (set_print_process): the process's overhang and "
      "bridge, the profile's smallest gap a side and its STL deflection, and "
@@ -975,7 +988,7 @@ static constexpr MethodDoc InspectionMethods[] = {
      "max_overhang_deg?:number>0<90, overhang_allowance_mm2?:number>=0, "
      "max_bridge_mm?:number>0, min_gap_mm?:number>0, "
      "stl_deflection_mm?:number>0, min_air_mm?:number>0, "
-     "max_slender_ratio?:number>0",
+     "max_slender_ratio?:number>0, flex?:object[]",
      remote::NoFlags,
      "bed:{contact_area_mm2:number, lowest_mm:number, on_bed:string[], "
      "status:string, tol_mm:number}, bed_fit:{note:string, status:string, "
@@ -1002,7 +1015,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "limit_mm:number, note:string, pairs:object[], pieces:int, "
      "samples:int, status:string, tolerance_mm:number, source?:string}, "
      "slender:{limit:number, limit_from:string, note:string, over:int, "
-     "pieces:object[], sections:int, status:string, source?:string}"},
+     "pieces:object[], sections:int, status:string, source?:string}, "
+     "flex:{members:object[], note:string, over:int, status:string}"},
     {"check_fit",
      "ISO 286 limits and fits. {hole:{class:\"H7\"}} alone gives that "
      "class's band; adding {shaft:{class:\"g6\"}} gives the fit between "
@@ -6136,6 +6150,73 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         number("min_air_mm", p.contains("min_air_mm"), 1e-9, 1e12,
                "the vertical air in mm a face needs over another piece, "
                "more than 0");
+    if (p.contains("flex")) {
+      // Members declared to bend (docs/tolerances/README.md#flex): each
+      // read whole before any is taken.
+      const json& fl = p.at("flex");
+      const char* shape =
+          "check_print: `flex` lists members that are meant to bend, each "
+          "{member: a name, body: one of the part's bodies as `bodies` "
+          "names them, axis: [x, y, z] from its root along the beam, bends: "
+          "[x, y, z] the way it bends, root_strain_pct: its root strain at "
+          "its designed deflection, design_factor?: 1 or more}";
+      if (!fl.is_array())
+        throw std::runtime_error(shape);
+      for (const json& f : fl) {
+        if (!f.is_object())
+          throw std::runtime_error(shape);
+        for (auto it = f.begin(); it != f.end(); ++it)
+          if (it.key() != "member" && it.key() != "body" &&
+              it.key() != "axis" && it.key() != "bends" &&
+              it.key() != "root_strain_pct" && it.key() != "design_factor")
+            throw std::runtime_error("check_print: a flex member has no key '" +
+                                     it.key() +
+                                     "' (accepted: member, body, axis, bends, "
+                                     "root_strain_pct, design_factor)");
+        const auto dir = [&](const char* key) {
+          if (!f.contains(key) || !f.at(key).is_array() ||
+              f.at(key).size() != 3 || !f.at(key)[0].is_number() ||
+              !f.at(key)[1].is_number() || !f.at(key)[2].is_number())
+            throw std::runtime_error(shape);
+          const glm::dvec3 v(f.at(key)[0].get<double>(),
+                             f.at(key)[1].get<double>(),
+                             f.at(key)[2].get<double>());
+          if (!(glm::length(v) > 1e-9))
+            throw std::runtime_error(std::string("check_print: a flex "
+                                                 "member's `") +
+                                     key + "` " + f.at(key).dump() +
+                                     " has no direction");
+          return glm::normalize(v);
+        };
+        ui::PrintCheckAsk::Flex m;
+        if (!f.contains("member") || !f.at("member").is_string() ||
+            !f.contains("body") || !f.contains("root_strain_pct") ||
+            !f.at("root_strain_pct").is_number())
+          throw std::runtime_error(shape);
+        m.name = f.at("member").get<std::string>();
+        const std::set<uint64_t> body =
+            ResolvePartBodies(part, json::array({f.at("body")}), "flex body");
+        m.body = *body.begin();
+        m.axis = dir("axis");
+        m.bends = dir("bends");
+        if (std::abs(glm::dot(m.axis, m.bends)) > 1e-6)
+          throw std::runtime_error(
+              "check_print: flex member '" + m.name +
+              "' bends along its own axis: `bends` is square to `axis`");
+        m.rootStrainPct = f.at("root_strain_pct").get<double>();
+        if (!std::isfinite(m.rootStrainPct) || !(m.rootStrainPct > 0.0))
+          throw std::runtime_error("check_print: flex member '" + m.name +
+                                   "' needs a root_strain_pct over 0");
+        if (f.contains("design_factor")) {
+          if (!f.at("design_factor").is_number() ||
+              !(f.at("design_factor").get<double>() >= 1.0))
+            throw std::runtime_error("check_print: flex member '" + m.name +
+                                     "' has a design_factor under 1");
+          m.designFactor = f.at("design_factor").get<double>();
+        }
+        ask.flex.push_back(std::move(m));
+      }
+    }
     ask.slenderRatio =
         number("max_slender_ratio", p.contains("max_slender_ratio"), 1e-9, 1e12,
                "the tallest a piece stands over the least width it stands "
@@ -6339,6 +6420,32 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       out["slender"] = std::move(slender);
     }
     {
+      // The flex item: every member declared to bend, the worst first.
+      const printcheck::Flex& fx = r.flex;
+      json members = json::array();
+      for (size_t i = 0; i < fx.members.size() && i < kListed; ++i) {
+        const printcheck::FlexResult& m = fx.members[i];
+        json e{{"member", m.name},
+               {"body", bodyName(m.body)},
+               {"flex_plane", m.flexPlane},
+               {"root_stress_mpa", m.rootStressMPa},
+               {"across_share", m.acrossShare},
+               {"across_layers_mpa", m.acrossMPa},
+               {"over", m.over},
+               {"where", where(m.where)}};
+        if (m.limitMPa > 0.0)
+          e["limit_mpa"] = m.limitMPa;
+        members.push_back(std::move(e));
+      }
+      int over = 0;
+      for (const printcheck::FlexResult& m : fx.members)
+        over += m.over ? 1 : 0;
+      out["flex"] = {{"status", status(fx.status)},
+                     {"members", std::move(members)},
+                     {"over", over},
+                     {"note", fx.note}};
+    }
+    {
       const printcheck::BedFit& f = r.bedFit;
       json bedFit{{"status", status(f.status)}, {"note", f.note}};
       if (f.status != printcheck::Status::Skipped) {
@@ -6385,7 +6492,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       receipt::Claim c(what, oracle,
                        s == printcheck::Status::Pass ? receipt::Verdict::Pass
                                                      : receipt::Verdict::Fail);
-      c.value = value;
+      // A piece that stands on an edge has no ratio (its footprint has no
+      // width): the claim then carries no number, where it carried an
+      // infinite one that made the whole answer unreadable.
+      if (std::isfinite(value))
+        c.value = value;
       c.unit = unit;
       c.note = note;
       rc.Add(std::move(c));
@@ -6415,6 +6526,10 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     claim("no piece stands too slender", r.slender.status,
           r.slender.pieces.empty() ? 0.0 : r.slender.pieces.front().worstRatio,
           "ratio", r.slender.note);
+    // Claimed only where something was declared to bend.
+    if (r.flex.status != printcheck::Status::Skipped)
+      claim("no member that bends is stressed across its layers", r.flex.status,
+            r.flex.members.front().acrossMPa, "MPa", r.flex.note);
     AttachReceipt(out, rc);
     return out;
   }

@@ -659,7 +659,7 @@ print*, and every print-in-place generator through `generators/_lib.py`'s
 the limits from the part's print, so the button and the RPC cannot disagree;
 the core takes bodies and limits and no document. It answers over the
 part's non-reference bodies (or `bodies`) as one print along `direction`
-(default +Z; the bed is the plane below it through the origin). Nine
+(default +Z; the bed is the plane below it through the origin). Ten
 items, each `{status: pass | fail | skipped, measured, limit, note}`:
 
 | item | measured | limit | how |
@@ -673,6 +673,7 @@ items, each `{status: pass | fail | skipped, measured, limit, note}`:
 | `stacking` | each piece's lowest point (`lifted`: the pieces that start above the print's lowest point, with their height and lowest face); per piece over ANOTHER piece, the area of its faces under the limit, the least vertical air and where (`pairs`) | on the bed within 1 µm; the minimum air (`printfit::MinAirMm`, or `min_air_mm`), passing down to a tenth under it | the pieces are the shells item's (solids within 1 µm); each lowest point exact, as the bed's. The samples are points of every downward face's own surface, off the bed, at UVs the overhang item's tessellation places and inside the face (a triangle's UV past a curved edge is the surface beyond the face, not a sample): a triangle is split while it is wider than four limits, or while its centroid and corners disagree and it is wider than a sixteenth of the limit. From each, a ray goes down along the direction to the nearest material within the limit: only a surface that faces up can be met first from outside, so the upward triangles of every solid's tessellation are binned on a grid across the direction, and the triangle a ray meets names the face and where on it; the air is then taken off that face's own surface, closed-form on a plane and by Newton from the triangle's UV on anything else, and a triangle whose surface puts the material outside the limit passes the ray on (a hollow's chord lies above its surface). A triangle on its face's boundary hands the ray to that face and every face across its edges, each intersected exactly (`IntCurvesFace`) and kept only where the ray meets it on the face, the least air of those: past a top's polygon the ray meets the flank's triangle, whose surface runs on above the top. So the air is exact up to a face's edge: the hinge box's cone pins read their modelled 0.4 mm on K5 to a micron. The exact intersections run on boundary triangles alone, which keeps a plate of thousands of faces to seconds. A face, or triangle, with no other piece's box within the limit under it is never sampled. Material of the sample's own piece first is the bridges item's; another piece's is air. The area is the leaves whose centroid is under the limit |
 | `bed_fit` | the plate's box: `extent_mm`, x along the bed's x (the world's x, or y when the direction is x), z up the direction; with keep-out zones, every piece where it is (`intrusions`) | the profile's `bed_mm`, with `shortfall_mm` per axis; and its `bed_exclude_mm` (`exclude_mm`) | `BRepBndLib::AddOptimal` of every body in the printer's frame. Without zones the extent, not a position: a slicer places the plate, so it fits when its box does. With zones (v181, `printcheck::FitOnBed`) the part's x and y ARE the bed's, printed up +Z: a piece whose footprint box leaves the bed, or which itself (`BRepExtrema` against the zone's prism, after the boxes meet) enters a zone, is an intrusion naming the zone. A piece laid along the bed's diagonal has a box over the whole bed and misses the corner. Another print direction with zones fails, saying the frame is not the bed's |
 | `slender` | per piece, its height over the least width of its first layer (`ratio`), and its worst section narrower than that (`neck`: the height above it over its width); `pieces` worst first, `over` how many are past the limit | `slender_ratio` of the profile, else the built-in 8, unmeasured ([slender](#slender)) | the pieces are the shells item's. The footprint is the convex hull of the piece's downward planar faces on its lowest point, its least width the narrowest extent across one of the hull's edges; a brim (the piece's [settings](#slicer-settings), `outer` or `both`) adds its width each side. The sections are cut through the overhang item's tessellation at 256 heights up the piece, each the least width of its convex hull; a section within a fiftieth of the footprint is the footprint, so a uniform pin has no neck |
+| `flex` | per member declared to bend, the stress its root's bending puts ACROSS its layers (`across_layers_mpa`), and how it lies (`flex_plane`); `members` worst first, `over` how many are past their limit | the printed material's interlayer strength over the member's design factor | [below](#flex) |
 
 - **bed_fit is the printer's**, so it runs only on a part printed with a
   profile that states `bed_mm` (v179) and is skipped otherwise, its note
@@ -724,9 +725,10 @@ items, each `{status: pass | fail | skipped, measured, limit, note}`:
   points at it: for stacking, the face with the least air over another
   piece, else the lowest face of the highest piece off the bed. The last
   line but one, *fits the bed*, gives the plate's extent in the bed and,
-  failing, what it is over by; the last, *slender*, the worst piece's
-  height on its footprint (and brim), its neck, and the ratio against the
-  limit.
+  failing, what it is over by; *slender*, the worst piece's height on its
+  footprint (and brim), its neck, and the ratio against the limit; the
+  last, *flex*, the worst member that bends, how it lies to the layers and
+  the stress across them against what they take.
 
 #### Slender
 
@@ -759,6 +761,50 @@ a bottle on a wide foot is as weak at its neck as a pin at the bed.
   deep and as deep as leaves the round meeting it at 45° or steeper
   (`clock_spec.lie_depth`, the engine's `d_shape`), so the overhang item
   passes the same piece.
+
+#### Flex
+
+A snap hook printed standing up breaks at its first snap: its root's
+bending stress pulls its layers apart, and a print is a third as strong
+that way (PLA: 17 MPa of interlayer adhesion against a 51 MPa yield in the
+layer). The flex item says so before the print does.
+
+- **What is judged is declared.** A member is one of the part's
+  [SnapHook](../modeling/README.md#snap-hook) features, or one the caller
+  names: `check_print`'s `flex` takes `[{member, body, axis, bends,
+  root_strain_pct, design_factor?}]`, `axis` from the root along the beam
+  and `bends` the way it bends, for a flexure that is no SnapHook. Nothing
+  is inferred from the geometry: a thin wall is not a spring until someone
+  says it is, the reason a clearance is asserted and not guessed.
+- **The stress is the member's own.** The root's bending stress is the
+  printed material's modulus times the member's root strain at its
+  designed deflection (a hook's `root_strain_pct`). A stress along the
+  beam's axis `a` puts `σ (a · u)²` on the planes normal to the print
+  direction `u`: none for a beam in the bed's plane, all of it for one
+  standing up.
+- **The limit** is the material's interlayer strength over the member's
+  design factor (a hook's own: 1 over a measured snap strain, 2 over a
+  data sheet's; a declared member's, 1 unless given). There is no angle in
+  it: a beam leaning 10° out of the bed passes, one standing up fails, and
+  in between the numbers decide.
+- **How it lies** is reported beside it, `in_layer`, `across_layers` or
+  `upright`, as the hook's own report names it.
+- **Skipped**, saying why: nothing declared to bend; a part with no print
+  process; a material with no modulus or no interlayer strength. A
+  generator's `check_print` (`generators/_lib.py`) takes a flex item with
+  no members as passed, since most prints have nothing that bends.
+- *Show* selects the worst member's root fillet.
+
+Not judged: a plate part's copies. A plate holds Derived copies of other
+parts, which carry no SnapHook feature, so a hook is judged on its own
+part, in the direction that part is printed.
+
+Tests: `[flex]` in `tests/test_print_check.cpp` (the share by angle, the
+design factor, the worst first, a material with no interlayer strength),
+`tests/print_check_smoke.py` (a hook stood up fails and names its root,
+laid either way passes, ten degrees off the bed, declared members and
+their refusals), and `generators/snap_coupon/`, whose upright row must fail
+it and whose other two must pass.
 
 ### Slicer settings
 
@@ -1045,9 +1091,11 @@ lie and which no datasheet gives.
   coupon, its date and the snaps. One flag alone keeps the other's number;
   every other field of the profile is kept.
 
-Nothing reads the snap strains yet, and no coupon has been snapped: a
-profile states none until one is, and the datasheet's yield strain is all
-there is until then.
+A [SnapHook](../modeling/README.md#snap-hook) reads them: its thickness
+or its undercut is what puts its root at the strain the profile states for
+the way it lies. No coupon has been snapped yet: a profile states none
+until one is, and the datasheet's yield strain at half is all there is
+until then.
 
 ## Drawings
 

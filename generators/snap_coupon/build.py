@@ -439,9 +439,10 @@ def build_coupon(d, s, g, proud, targets, name, proc):
                 origin = (x0 + base, i * (w + apart) + w, 0.0)
             else:
                 origin = (x0 + i * (bh + apart), w, base)
-            hook(d, s, row, p, origin, f"hook {label}", label)
+            body = hook(d, s, row, p, origin, f"hook {label}", label)
             pieces.append({"row": row, "label": label, "strain_pct": eps,
-                           "proud_mm": p, "origin": list(origin)})
+                           "proud_mm": p, "origin": list(origin),
+                           "body": body})
         if row == "C":
             x0 += len(targets) * (bh + apart)
             deep = max(deep, w)
@@ -727,10 +728,28 @@ def main():
     geo = d.call("check_geometry")
     if geo["receipt"]["standing"] != "verified":
         raise SystemExit(f"snap_coupon: the coupon is not verified: {geo}")
-    pr = check_print(d, args.name, quiet=True, need=COUPON_ITEMS)
+    # Every hook is declared to bend, at its own root strain, so the flex
+    # item judges each by how its row lies: rows A and B have their beams
+    # in the bed's plane and must pass; row C stands its beams up the
+    # print direction and must FAIL, which is what it is printed to show.
+    flex = [{"member": pc["label"], "body": pc["body"],
+             "axis": list(ROWS[pc["row"]]["x"]),
+             "bends": list(ROWS[pc["row"]]["v"]),
+             "root_strain_pct": pc["strain_pct"]} for pc in pieces]
+    pr = check_print(d, args.name, quiet=True, flex=flex,
+                     need=tuple(k for k in COUPON_ITEMS if k != "flex"))
     if pr["shells"]["expected"] != len(pieces) + 1:
         raise SystemExit(f"snap_coupon: {len(pieces)} hooks and a gauge, "
                          f"but {pr['shells']['expected']} bodies")
+    over = {m["member"] for m in pr["flex"]["members"] if m["over"]}
+    control = {pc["label"] for pc in pieces if pc["row"] == "C"}
+    if over != control or len(pr["flex"]["members"]) != len(pieces):
+        raise SystemExit(
+            "snap_coupon: the flex item must fail every upright hook and "
+            f"no other; it failed {sorted(over)} of "
+            f"{len(pr['flex']['members'])} judged")
+    print(f"  flex: the {len(control)} hooks of row C fail it, as a hook "
+          f"stood up the print direction must; rows A and B pass")
     out.mkdir(parents=True, exist_ok=True)
     d.call("export_stl", path=str(out / f"{args.name}.stl"))
     job = print_job(d, prof, proc, args.name, out)
@@ -754,7 +773,7 @@ def main():
               + ", ".join(f"{e:.2f} % at {b:.2f} mm"
                           for e, b in zip(targets, y[row])))
     print(f"snap_coupon: {len(pieces)} hooks and a gauge, every print "
-          f"check passed")
+          f"check passed but row C's flex")
     print(f"snap_coupon: done -> {out}")
     return 0
 

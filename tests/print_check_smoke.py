@@ -294,6 +294,97 @@ def main():
                f"a 5 mm brim each side holds it, and says so: {p0}")
         refused(d, "max_slender_ratio", max_slender_ratio=0)
 
+        # --- Flex: what is meant to bend, by how it lies to the layers -------
+        d.call("add_part", name="latch")
+        d.call("set_print_process", **PLA)
+        box(d, (0, 0, 0), (40, 30, 6), "Plate")
+        r = d.call("check_print")
+        expect(r["flex"]["status"] == "skipped" and not r["flex"]["members"]
+               and "declared to bend" in r["flex"]["note"],
+               f"nothing declared to bend, nothing judged: {r['flex']}")
+        body = d.call("list_elements")["bodies"][0]
+        top = [f for f in body["faces"]
+               if f["kind"] == "plane" and f["normal"][2] > 0.9][0]
+        hook = d.call("add_feature", feature={
+            "type": "SnapHook", "name": "Latch",
+            "face": {"feature_id": body["created_by"],
+                     "element": top["name"]},
+            "toward": [1, 0, 0], "length_mm": 12, "thickness_mm": 1.6,
+            "undercut_mm": 0.5})
+        expect(hook["regen"]["ok"], f"the hook built: {hook['regen']}")
+        rep = hook["report"]
+        pla = d.call("describe")["materials"]["pla"]
+        stress = pla["young_gpa"] * 1000 * rep["root_strain_pct"] / 100
+        # Printed as modelled the hook stands UP the print direction: all of
+        # its root's bending stress pulls its layers apart.
+        r = d.call("check_print")
+        fx = r["flex"]
+        m = fx["members"][0]
+        expect(fx["status"] == "fail" and fx["over"] == 1 and not r["ok"]
+               and m["member"] == "Latch" and m["flex_plane"] == "upright"
+               and abs(m["across_share"] - 1.0) < 1e-12
+               and abs(m["root_stress_mpa"] - stress) < 1e-9
+               and abs(m["across_layers_mpa"] - stress) < 1e-9
+               and abs(m["limit_mpa"] - pla["interlayer_mpa"]
+                       / rep["design_factor"]) < 1e-9 and m["over"],
+               f"a hook standing up fails flex: {fx}")
+        expect("root_fillet_front" in m["where"]["element"]["name"],
+               f"and points at its root: {m['where']}")
+        expect("bends" in str(r["receipt"]["claims"])
+               and r["receipt"]["standing"] != "verified",
+               f"the receipt claims it: {r['receipt']}")
+        # Laid on its side (the print direction along its width) it bends
+        # in the layer plane: nothing crosses the layers.
+        r = d.call("check_print", direction=[0, 1, 0])
+        m = r["flex"]["members"][0]
+        expect(r["flex"]["status"] == "pass" and m["flex_plane"] == "in_layer"
+               and abs(m["across_layers_mpa"]) < 1e-9 and not m["over"],
+               f"the same hook on its side passes: {r['flex']}")
+        r = d.call("check_print", direction=[1, 0, 0])
+        expect(r["flex"]["status"] == "pass"
+               and r["flex"]["members"][0]["flex_plane"] == "across_layers",
+               f"and with its thickness up: {r['flex']}")
+        # Leaning 10 degrees out of the bed it still passes: the numbers
+        # decide, not an angle.
+        lean = math.radians(10)
+        r = d.call("check_print",
+                   direction=[0, math.cos(lean), math.sin(lean)])
+        m = r["flex"]["members"][0]
+        expect(r["flex"]["status"] == "pass"
+               and abs(m["across_share"] - math.sin(lean) ** 2) < 1e-9,
+               f"ten degrees off the bed: {m}")
+        # Tilted, the plate stands on an edge: its slender ratio has no
+        # number, and the receipt says so without one (an infinite value
+        # there made the whole answer unreadable).
+        sl = [c for c in r["receipt"]["claims"] if "slender" in str(c)][0]
+        expect(r["slender"]["pieces"][0].get("on_edge")
+               and sl.get("value") is None,
+               f"a piece on an edge claims no ratio: {sl}")
+        # A member that is no SnapHook is declared by the caller.
+        declared = {"member": "clip", "body": body["created_by"],
+                    "axis": [0, 0, 1], "bends": [1, 0, 0],
+                    "root_strain_pct": 2.0}
+        r = d.call("check_print", direction=[0, 1, 0], flex=[declared])
+        names = {m["member"]: m for m in r["flex"]["members"]}
+        expect(set(names) == {"Latch", "clip"} and r["flex"]["status"]
+               == "pass", f"a declared member is judged too: {r['flex']}")
+        # The worst first is the one furthest over its own limit.
+        r = d.call("check_print", flex=[dict(declared, root_strain_pct=3.0)])
+        expect(r["flex"]["over"] == 2
+               and r["flex"]["members"][0]["member"] == "clip",
+               f"the worst first: {r['flex']}")
+        r = d.call("check_print", flex=[dict(declared, design_factor=50,
+                                             root_strain_pct=0.01)])
+        clip = [m for m in r["flex"]["members"] if m["member"] == "clip"][0]
+        expect(abs(clip["limit_mpa"] - pla["interlayer_mpa"] / 50) < 1e-9,
+               f"its design factor divides the limit: {clip}")
+        refused(d, "bends", flex=[dict(declared, bends=[0, 0, 2])])
+        refused(d, "root_strain_pct", flex=[dict(declared, root_strain_pct=0)])
+        refused(d, "accepted", flex=[dict(declared, strain=1)])
+        refused(d, "flex", flex={"member": "clip"})
+        refused(d, "design_factor", flex=[dict(declared, design_factor=0.5)])
+        refused(d, "flex body", flex=[dict(declared, body=987654)])
+
         # --- Refusals --------------------------------------------------------
         refused(d, "direction", direction=[0, 0, 0])
         refused(d, "direction", direction=[0, 1])

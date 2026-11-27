@@ -31,6 +31,17 @@ struct PrintCheckAsk {
   std::optional<double> stlDeflectionMm;
   std::optional<double> minAirMm; // the air over another piece
   std::optional<double> slenderRatio; // height over the least width
+  // Members the caller declares to bend, beside the part's snap hooks: a
+  // flexure that is not a SnapHook feature. `designFactor` 0 = 1, the
+  // interlayer strength as the material states it.
+  struct Flex {
+    std::string name;
+    uint64_t body = 0; // the body's createdBy
+    glm::dvec3 axis{0.0}, bends{0.0};
+    double rootStrainPct = 0.0;
+    double designFactor = 0.0;
+  };
+  std::vector<Flex> flex;
 };
 
 struct PrintCheckRun {

@@ -71,10 +71,65 @@ const char* StatusName(Status s) {
 bool Report::Ok() const {
   for (Status s : {bed.status, shells.status, overhang.status, bridges.status,
                    clearance.status, chords.status, stacking.status,
-                   bedFit.status, slender.status})
+                   bedFit.status, slender.status, flex.status})
     if (s == Status::Fail)
       return false;
   return true;
+}
+
+Flex JudgeFlex(const std::vector<FlexMember>& members, const glm::dvec3& up) {
+  Flex out;
+  if (members.empty()) {
+    out.note = "no member of this print is declared to bend (a SnapHook "
+               "feature is one)";
+    return out;
+  }
+  const glm::dvec3 u = glm::normalize(up);
+  bool judged = false, any = false;
+  for (const FlexMember& m : members) {
+    FlexResult r;
+    r.name = m.name;
+    r.body = m.body;
+    r.where.body = m.body;
+    r.where.face = m.rootFace;
+    r.where.point = m.root;
+    const glm::dvec3 a = glm::normalize(m.axis);
+    const glm::dvec3 t = glm::normalize(m.thickness);
+    const double along = std::abs(glm::dot(a, u));
+    const double thick = std::abs(glm::dot(t, u));
+    const double wide = std::abs(glm::dot(glm::cross(a, t), u));
+    r.flexPlane = along >= thick && along >= wide ? "upright"
+                  : thick >= wide                 ? "across_layers"
+                                                  : "in_layer";
+    r.acrossShare = along * along;
+    r.rootStressMPa = m.youngMPa * m.rootStrainPct / 100.0;
+    r.acrossMPa = r.rootStressMPa * r.acrossShare;
+    if (m.interlayerMPa > 0.0 && m.youngMPa > 0.0) {
+      r.limitMPa = m.interlayerMPa / std::max(m.designFactor, 1.0);
+      r.over = r.acrossMPa > r.limitMPa * (1.0 + 1e-9);
+      judged = true;
+      any = any || r.over;
+    }
+    out.members.push_back(std::move(r));
+  }
+  std::stable_sort(out.members.begin(), out.members.end(),
+                   [](const FlexResult& x, const FlexResult& y) {
+                     const double fx =
+                         x.limitMPa > 0.0 ? x.acrossMPa / x.limitMPa : 0.0;
+                     const double fy =
+                         y.limitMPa > 0.0 ? y.acrossMPa / y.limitMPa : 0.0;
+                     return fx > fy;
+                   });
+  if (!judged) {
+    out.note = "the printed material states no modulus or no interlayer "
+               "strength, so nothing says what its layers take";
+    return out;
+  }
+  out.status = any ? Status::Fail : Status::Pass;
+  out.note = "the root's bending stress is E times the member's root "
+             "strain, and its share across the layers the square of the "
+             "beam's lean out of the bed's plane";
+  return out;
 }
 
 namespace {
@@ -1702,6 +1757,8 @@ Report Check(const std::vector<const Body*>& bodies, const Options& o) {
   std::vector<std::pair<int, int>> unitBodySolid;
   for (const Unit& u : units)
     unitBodySolid.emplace_back(u.body, u.solid);
+  // Flex: what was declared to bend, by how it lies to the layers.
+  r.flex = JudgeFlex(o.flex, o.up);
   // Slender: every piece standing, against the ratio.
   if (o.slenderRatio > 0.0) {
     CheckSlender(bodies, meshed, unitBodySolid, unitPiece, pieces, opts, r);

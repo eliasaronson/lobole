@@ -3,9 +3,11 @@
 
 #include "ui/PrintCheckActions.h"
 
+#include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/PrintAllowance.h"
 #include "core/PrintSettings.h"
+#include "core/features/SnapHookFeature.h"
 #include "ui/PrintJobActions.h"
 
 #include <cstdio>
@@ -178,6 +180,67 @@ PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
         printset::BrimWidening(st.brim.value_or(printset::Brim::None)));
   }
 
+  // What is meant to bend: the part's snap hooks that built, on the bodies
+  // being checked, with the printed material's stiffness and what its
+  // layers take (docs/tolerances/README.md#flex).
+  o.flex.clear();
+  if (proc) {
+    CADMaterials::MaterialType type;
+    const bool known = CADMaterials::MaterialLibrary::TryMaterialTypeFromString(
+        proc->material, type);
+    for (size_t i = 0; known && i < part.FeatureCount(); ++i) {
+      const auto* hook =
+          dynamic_cast<const SnapHookFeature*>(part.GetFeature(i));
+      if (hook == nullptr || !hook->report.valid || hook->IsSuppressed())
+        continue;
+      const auto on =
+          std::find_if(bodies.begin(), bodies.end(), [&](const Body* b) {
+            return b->createdBy == hook->face.featureId;
+          });
+      if (on == bodies.end())
+        continue;
+      const auto& row = CADMaterials::MaterialLibrary::GetMaterial(type);
+      printcheck::FlexMember m;
+      m.name = hook->GetName();
+      m.body = static_cast<int>(on - bodies.begin());
+      m.axis = hook->report.axis;
+      m.thickness = hook->report.toward;
+      m.root = hook->report.at;
+      // The root fillet on the nose's side: where the bend stretches it.
+      const std::string seed = std::to_string(hook->GetId()) + "/" +
+                               SnapHookFeature::kRootFilletFront;
+      for (const auto& [index, name] : (*on)->elementMap.names)
+        if (name == seed || name.rfind(seed + ";", 0) == 0)
+          m.rootFace = index;
+      m.rootStrainPct = hook->report.strain.rootPct;
+      m.youngMPa = row.youngGPa * 1000.0;
+      m.interlayerMPa = row.interlayerMPa;
+      m.designFactor = hook->report.designFactor;
+      o.flex.push_back(std::move(m));
+    }
+    for (const PrintCheckAsk::Flex& f : ask.flex) {
+      const auto on =
+          std::find_if(bodies.begin(), bodies.end(),
+                       [&](const Body* b) { return b->createdBy == f.body; });
+      if (!known || on == bodies.end())
+        continue;
+      const auto& row = CADMaterials::MaterialLibrary::GetMaterial(type);
+      printcheck::FlexMember m;
+      m.name = f.name;
+      m.body = static_cast<int>(on - bodies.begin());
+      m.axis = f.axis;
+      m.thickness = f.bends;
+      glm::dvec3 lo, hi;
+      (*on)->shape.GetBoundingBox(lo, hi, true);
+      m.root = 0.5 * (lo + hi);
+      m.rootStrainPct = f.rootStrainPct;
+      m.youngMPa = row.youngGPa * 1000.0;
+      m.interlayerMPa = row.interlayerMPa;
+      m.designFactor = f.designFactor > 0.0 ? f.designFactor : 1.0;
+      o.flex.push_back(std::move(m));
+    }
+  }
+
   run.report = meshes > 0 ? printcheck::CheckMeshes(bodies, o)
                           : printcheck::Check(bodies, o);
   const std::string unprinted =
@@ -198,6 +261,10 @@ PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
   }
   if (!o.minAirMm)
     run.report.stacking.note = noAir.empty() ? unprinted + "min_air_mm" : noAir;
+  if (!proc)
+    run.report.flex.note = "the part has no print process, so nothing says "
+                           "how a member that bends lies to its layers: "
+                           "set_print_process";
   if (!slender) {
     run.report.slender.status = printcheck::Status::Skipped;
     run.report.slender.note = unprinted + "max_slender_ratio";

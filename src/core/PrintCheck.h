@@ -14,7 +14,7 @@ struct Body;
 
 // Will this print? (docs/tolerances/README.md#checking-a-print): the one
 // printability check every printed part runs -- check_print, the Print
-// process section's Check print, and every print-in-place generator. Nine
+// process section's Check print, and every print-in-place generator. Ten
 // items, each a measured value against a limit:
 //
 //   bed        the lowest point along the print direction is on the bed
@@ -28,6 +28,8 @@ struct Body;
 //   bed_fit    the plate fits the printer's build volume (v179)
 //   slender    no piece stands taller than the limit times the least width
 //              it stands on, nor over a narrower section of itself
+//   flex       no member that is meant to bend has its root's bending
+//              stress pulling its layers apart
 //
 // Measured on the B-Rep wherever the B-Rep can answer: the bed from an
 // optimal box without triangulation, every overhang angle from the surface
@@ -66,6 +68,21 @@ inline constexpr double kSlenderRatio = 8.0;
 // The most sections the slender item reads a piece at, evenly up its height.
 inline constexpr int kSlenderSections = 256;
 
+// One member that is meant to bend: a cantilever standing along `axis` from
+// its root, `thickness` the way it bends.
+struct FlexMember {
+  std::string name;
+  int body = -1;                       // an index into the bodies
+  glm::dvec3 axis{0.0, 0.0, 1.0};      // from the root along the beam, unit
+  glm::dvec3 thickness{1.0, 0.0, 0.0}; // the way it bends, unit
+  glm::dvec3 root{0.0};       // where its root is, in the bodies' frame
+  int rootFace = -1;          // the face of the body its root strains
+  double rootStrainPct = 0.0; // at its designed deflection
+  double youngMPa = 0.0;      // the printed material's
+  double interlayerMPa = 0.0; // and its strength across the layers
+  double designFactor = 1.0;  // what the interlayer strength is over
+};
+
 struct Options {
   glm::dvec3 up{0.0, 0.0, 1.0}; // the print direction, unit; the bed is
                                 // the plane dot(up, p) = 0 below it
@@ -95,6 +112,10 @@ struct Options {
   // width, both sides together, mm; empty or 0 = no brim. A piece's brim is
   // the widest of its bodies'.
   std::vector<double> brimMm;
+  // The members of the print that are MEANT to bend (the flex item): the
+  // caller declares them, from the part's snap hooks. Nothing is inferred
+  // from the geometry: a thin wall is not a spring until someone says so.
+  std::vector<FlexMember> flex;
 };
 
 // Where an item's worst value is: the body (an index into the bodies the
@@ -287,6 +308,36 @@ struct Slender {
   std::string note;
 };
 
+// The flex item (docs/tolerances/README.md#flex): each declared member's
+// root bending stress, E times its root strain, and the share of it that
+// crosses the layers. A uniaxial stress along the beam's axis a puts
+// sigma (a . u)^2 on the planes normal to the print direction u, so a beam
+// in the bed's plane puts none there and one standing up puts all of it.
+struct FlexResult {
+  std::string name;
+  int body = -1;
+  // How it lies: "in_layer" (its width up the print direction: walls run
+  // along it), "across_layers" (its thickness up it: skin layers) or
+  // "upright" (the beam itself up it).
+  std::string flexPlane;
+  double rootStressMPa = 0.0; // E * the root strain
+  double acrossShare = 0.0;   // (a . u)^2
+  double acrossMPa = 0.0;     // their product
+  double limitMPa = 0.0;      // the interlayer strength over the factor
+  bool over = false;
+  Where where; // the body and the root
+};
+
+struct Flex {
+  Status status = Status::Skipped;
+  std::vector<FlexResult> members; // the worst first
+  std::string note;
+};
+
+// The flex item alone: `members` printed up `up`.
+[[nodiscard]] Flex JudgeFlex(const std::vector<FlexMember>& members,
+                             const glm::dvec3& up);
+
 // bed_fit alone, for `bodies` printed up `up` on a bed of `bedMm` with
 // `zonesMm` kept out (export_print_job checks every plate with it). Zones
 // with an `up` that is not +Z cannot be judged (the part's frame is not the
@@ -307,6 +358,7 @@ struct Report {
   Stacking stacking;
   BedFit bedFit;
   Slender slender;
+  Flex flex;
   // Every item that ran passed.
   [[nodiscard]] bool Ok() const;
 };

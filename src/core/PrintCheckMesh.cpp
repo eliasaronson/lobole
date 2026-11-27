@@ -191,6 +191,7 @@ Report CheckMeshes(const std::vector<const Body*>& bodies, const Options& o) {
                     "surfaces";
   r.slender.note = "not measured on a mesh body: it reads a B-Rep's "
                    "footprint faces";
+  r.flex = JudgeFlex(o.flex, o.up);
 
   if (o.bedMm)
     r.bedFit = FitOnBed(bodies, up, *o.bedMm, o.bedExcludeMm);

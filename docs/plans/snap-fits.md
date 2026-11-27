@@ -94,24 +94,8 @@ Strain out of a study and as a requirement, a material's yield strain
 strains (docs/tolerances/README.md#the-snap-coupon); the SnapHook feature
 and its tool (docs/modeling/README.md#snap-hook). What follows is what is left.
 
-### 4. The flex checks
+### 4. The flexure requirement
 
-- **check_print item `flex`**: every flexing member of the print, judged
-  along the check's direction (the part's print direction by default). A
-  member is a SnapHook feature, or a flexure the designer declared (the
-  `flexure` requirement below): it is not inferred from the geometry, for
-  the reason `ClearanceAssertion` gives (`src/core/Occurrence.h`).
-  - **Fails** when the root's bending stress crosses the layers: the
-    across-layer share of a uniaxial bending stress is σ (a · u)², a the
-    beam's axis and u the print direction; the item fails when that share
-    at the member's strain is over the material's interlayer strength over
-    the design factor. No angle literal: a beam 10° off the bed passes, one
-    standing up fails, and in between the numbers decide.
-  - **Reports** the flex plane: `in_layer` (thickness across the bed:
-    walls run along the beam) or `across_layers` (thickness up the print
-    direction: skin layers), and the permissible strain each uses (the
-    coupon records both orientations).
-  - *Show* selects the worst member's root face, as the other items do.
 - **A `flexure` requirement measure**: a static study, a load face, a
   direction, a required deflection (`deflection_mm`, or `fold_deg` and
   `length_mm` for a hinge), the root faces and the permissible strain.
@@ -182,9 +166,6 @@ profile), printed flat as one plate:
 
 - Requirements: `src/core/Requirements.{h,cpp}` (the `flexure` measure),
   `src/remote/RemoteRequirements.cpp`.
-- Print check: `src/core/PrintCheck.{h,cpp}` (the `flex` item),
-  `src/ui/PrintCheckActions.cpp` (its line and *Show*),
-  `generators/_lib.py` (`PRINT_ITEMS`).
 - Overlap: `src/core/Measure.cpp` (`ContactBetween`), the insertion check
   in `core/MeasureSections`, the motion study's clash reading.
 - Generators: `generators/snap_box/` (`build.py`, `README.md`,
@@ -204,7 +185,7 @@ profile), printed flat as one plate:
 
 | stage | what | size |
 |---|---|---|
-| 3 | `check_print`'s flex item and the `flexure` requirement | M |
+| 3 | the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |
 | 5 | the snap box generator, its controls, receipt, card and print job | M |
 | — | the user prints the coupon and records its numbers, regenerates the box from them, prints it and fills in the card; the docs say what it found | print |
@@ -221,8 +202,7 @@ is a datasheet's, and the docs say so.
 
 ## Verified by
 
-- **Stage 3**: the same hook built along the bed passes flex and stood up
-  the print direction fails it; a `flexure` requirement on a cantilever
+- **Stage 3**: a `flexure` requirement on a cantilever
   study scales to its deflection (the probe's numbers: 1.00 % at 1 mm on
   that beam); a 180° PLA hinge web fails as elastic and says plastic.
 - **Stage 4**: a lid closing over a latch is clean in an exact motion

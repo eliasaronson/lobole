@@ -83,8 +83,11 @@ print and a table to fill in.
 `check_geometry` verified; every `check_print` item on the coupon but
 `bed_fit`, which is the plate's (a copy of the coupon in the middle of the
 profile's bed, from which the job is written); nineteen bodies, nineteen
-shells. Row C passes these too: nothing in check_print yet knows that a
-member is meant to bend, or which way its layers lie.
+shells. Every hook is declared to `check_print` as a member that bends
+(`flex`), at its own root strain: the flex item
+(docs/tolerances/README.md#flex) must pass rows A and B, whose beams lie
+in the bed's plane, and FAIL every hook of row C, whose root's bending
+stress pulls its layers apart. A run where it does not is refused.
 
 ## What to do with the print
 

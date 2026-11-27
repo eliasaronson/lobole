@@ -922,9 +922,13 @@ or a data sheet's that no print confirmed, how the hook lies to the print
 direction, the push in and the pull out, and the tip's slope
 (`DrawSnapHookRows`, `src/ui/FeatureEditor.cpp`).
 
+`check_print`'s [flex](../tolerances/README.md#flex) item reads a hook as
+a member that bends, and fails one whose root's bending stress pulls its
+layers apart.
+
 Not built: a catch given as a face of the mating part (a part's feature
-cannot name another part's face), and what reads a hook as meant to bend:
-the print check and the clash checks still do not.
+cannot name another part's face), and the clash checks, which still read
+a hook's nose over its catch as a clash.
 
 ## Cradle
 

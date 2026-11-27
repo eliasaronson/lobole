@@ -688,3 +688,82 @@ TEST_CASE("The slender ratio comes from the profile, else the unmeasured 8",
   proc.profile.reset();
   CHECK(printfit::SlenderRatio(proc) == 0.0);
 }
+
+TEST_CASE("A member that bends is judged by how it lies to the layers",
+          "[print][check][flex]") {
+  // Nothing declared, nothing judged.
+  const printcheck::Flex none = printcheck::JudgeFlex({}, {0, 0, 1});
+  CHECK(none.status == printcheck::Status::Skipped);
+  CHECK(none.note.find("declared to bend") != std::string::npos);
+
+  // A PLA beam bent to 1 % at its root: 23 MPa there, against 17 across
+  // its layers.
+  printcheck::FlexMember m;
+  m.name = "hook";
+  m.body = 0;
+  m.axis = {0, 0, 1};
+  m.thickness = {1, 0, 0};
+  m.rootFace = 7;
+  m.rootStrainPct = 1.0;
+  m.youngMPa = 2300.0;
+  m.interlayerMPa = 17.0;
+  // Standing up the print direction, all of it crosses the layers.
+  printcheck::Flex f = printcheck::JudgeFlex({m}, {0, 0, 1});
+  REQUIRE(f.members.size() == 1);
+  CHECK(f.status == printcheck::Status::Fail);
+  CHECK(f.members[0].flexPlane == "upright");
+  CHECK(f.members[0].rootStressMPa == Approx(23.0));
+  CHECK(f.members[0].acrossShare == Approx(1.0));
+  CHECK(f.members[0].acrossMPa == Approx(23.0));
+  CHECK(f.members[0].limitMPa == Approx(17.0));
+  CHECK(f.members[0].over);
+  CHECK(f.members[0].where.face == 7);
+  // Lying in the bed, none of it does, whichever way it bends.
+  f = printcheck::JudgeFlex({m}, {0, 1, 0});
+  CHECK(f.status == printcheck::Status::Pass);
+  CHECK(f.members[0].flexPlane == "in_layer");
+  CHECK(f.members[0].acrossMPa == Approx(0.0).margin(1e-12));
+  f = printcheck::JudgeFlex({m}, {1, 0, 0});
+  CHECK(f.status == printcheck::Status::Pass);
+  CHECK(f.members[0].flexPlane == "across_layers");
+  // No angle decides: the share is the square of the lean out of the bed.
+  // 23 sin^2 = 17 at 59.3 degrees.
+  const auto lean = [](double deg) {
+    const double a = deg * 3.14159265358979323846 / 180.0;
+    return glm::dvec3(0.0, std::cos(a), std::sin(a));
+  };
+  f = printcheck::JudgeFlex({m}, lean(10.0));
+  CHECK(f.status == printcheck::Status::Pass);
+  CHECK(f.members[0].acrossShare ==
+        Approx(std::pow(std::sin(10.0 * 3.14159265358979323846 / 180.0), 2)));
+  CHECK(printcheck::JudgeFlex({m}, lean(59.0)).status ==
+        printcheck::Status::Pass);
+  CHECK(printcheck::JudgeFlex({m}, lean(60.0)).status ==
+        printcheck::Status::Fail);
+  // The design factor divides what the layers take.
+  m.designFactor = 2.0;
+  f = printcheck::JudgeFlex({m}, lean(40.0)); // 9.5 MPa against 8.5
+  CHECK(f.status == printcheck::Status::Fail);
+  CHECK(f.members[0].limitMPa == Approx(8.5));
+  // The worst first.
+  printcheck::FlexMember lying = m;
+  lying.name = "lying";
+  lying.axis = {1, 0, 0};
+  lying.thickness = {0, 0, 1};
+  f = printcheck::JudgeFlex({lying, m}, {0, 0, 1});
+  REQUIRE(f.members.size() == 2);
+  CHECK(f.members[0].name == "hook");
+  CHECK(f.members[1].name == "lying");
+  CHECK_FALSE(f.members[1].over);
+  CHECK(f.status == printcheck::Status::Fail);
+  // A material with no interlayer strength: nothing to judge by, said so.
+  m.interlayerMPa = 0.0;
+  f = printcheck::JudgeFlex({m}, {0, 0, 1});
+  CHECK(f.status == printcheck::Status::Skipped);
+  CHECK(f.note.find("interlayer") != std::string::npos);
+  // ... and a report with a failed flex is not Ok.
+  printcheck::Report r;
+  CHECK(r.Ok());
+  r.flex.status = printcheck::Status::Fail;
+  CHECK_FALSE(r.Ok());
+}

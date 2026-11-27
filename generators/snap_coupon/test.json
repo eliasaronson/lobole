@@ -9,7 +9,8 @@
   "markers": [
     "times the beam formula's .*; moved .* coarse to fine",
     "print job snap_coupon_job.3mf",
-    "snap_coupon: 18 hooks and a gauge, every print check passed",
+    "flex: the 6 hooks of row C fail it",
+    "snap_coupon: 18 hooks and a gauge, every print check passed but row C's flex",
     "snap_coupon: done",
     "recorded in 'K5 PLA on P1S': snap_coupon .* in the layer plane 2.2 %, across the layers 1.5 %"
   ],

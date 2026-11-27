@@ -448,7 +448,8 @@ void DrawPrintCheck(AppState& state, Document& doc) {
                         "bridges, the gap between bodies, the STL's "
                         "chords, every piece on the bed with the air "
                         "over another, the plate inside the printer's "
-                        "bed, and no piece standing too slender, against "
+                        "bed, no piece standing too slender, and no member "
+                        "that bends stressed across its layers, against "
                         "this print");
   const ImVec4 amber(0.95f, 0.80f, 0.40f, 1.0f);
   if (!state.printCheckError.empty()) {
@@ -604,6 +605,22 @@ void DrawPrintCheck(AppState& state, Document& doc) {
         " against " + units::FormatNumber(sl.limit) + ":1";
   }
   line("slender", sl.status, slText);
+  // What is meant to bend, by how it lies to the layers (the flex item).
+  const printcheck::Flex& fx = r.flex;
+  std::string fxText = fx.note;
+  if (fx.status != printcheck::Status::Skipped && !fx.members.empty()) {
+    const printcheck::FlexResult& w = fx.members.front();
+    fxText = w.name + ": " +
+             (w.flexPlane == "in_layer"        ? "bends in the layer plane"
+              : w.flexPlane == "across_layers" ? "bends across the layers"
+                                               : "stands up the print "
+                                                 "direction") +
+             ", " + units::FormatNumber(w.acrossMPa) + " MPa across them of " +
+             units::FormatNumber(w.limitMPa);
+  }
+  line("flex", fx.status, fxText);
+  if (fx.status != printcheck::Status::Skipped && !fx.members.empty())
+    show("Show###print_check_flex", fx.members.front().where);
 }
 
 } // namespace
