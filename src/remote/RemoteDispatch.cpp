@@ -33,6 +33,7 @@
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/WormFeature.h"
 #include "core/io/Autosaver.h"
 #include "core/io/Checkpoints.h"
@@ -2295,6 +2296,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       if (auto* c =
               dynamic_cast<const CamProfileFeature*>(stateDoc->GetFeature(i)))
         if (json rep = c->ReportJson(); !rep.is_null())
+          f["report"] = rep;
+      // A snap hook says what it built and what that does to its root.
+      if (auto* h =
+              dynamic_cast<const SnapHookFeature*>(stateDoc->GetFeature(i)))
+        if (json rep = h->ReportJson(); !rep.is_null())
           f["report"] = rep;
       // What a mesh import became: counts only here; the import's own
       // reply lists every surface.

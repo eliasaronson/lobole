@@ -773,6 +773,144 @@ way, or not move at all (a tilt about the face's middle). The target slot
 (`###slot` `ReplaceFaceTarget`) takes a face in the viewport, or a datum
 plane's or a sketch's row in the tree; there is no numeric default.
 
+## Snap hook
+
+A **SnapHook** (`SnapHookFeature`, `src/core/features/SnapHookFeature.{h,cpp}`)
+is a cantilever snap hook fused onto a flat face of a body: a beam standing
+on the face at `at_mm`, a nose at its end pointing `toward`. The hook bends
+AWAY from `toward`, by the nose's depth, as the nose rides over a catch. It
+is the first feature that knows a part of the model is meant to bend.
+
+```
+{"type": "SnapHook", "face": {feature_id, element}, "toward": [x, y, z],
+ "at_mm"?: [x, y, z], "length_mm"? | "catch_thickness_mm"?,
+ "thickness_mm"? , "undercut_mm"?, "tip_thickness_mm"?, "width_mm"?,
+ "lip_mm"?, "root_radius_mm"?, "insertion_deg"?, "retention_deg"?,
+ "design_factor"?, "friction"?}          (every size with _expr)
+```
+
+### What it derives
+
+A size is a value, or left out to be derived from what the hook acts on. A
+size that cannot be derived is refused, naming what to give
+(`SnapHookFeature::MakePlan`, which the RPC and the tool both go through).
+
+| size | when left out |
+|---|---|
+| `at_mm` | the face's centroid |
+| `length_mm` (root to catch) | `catch_thickness_mm`, what the hook passes through, plus the print's gap a side at that size; with neither, refused |
+| `thickness_mm`, `undercut_mm` | give ONE: the other is what puts the root at the permissible strain. A derived thickness is rounded DOWN to whole wall lines (`line_width_mm`), or whole layers (`layer_height_mm`) when the thickness lies up the print direction, since a printed beam is a whole number of either. With neither, refused |
+| `tip_thickness_mm` | the root's (a straight beam); less tapers the back, the nose's side staying straight |
+| `width_mm` | half the length |
+| `lip_mm` (the nose's length past the catch) | twice the undercut |
+| `root_radius_mm` | half the thickness |
+| `insertion_deg` (the ramp, from the beam's axis) | 30 |
+| `retention_deg` (the catch face) | 90, which holds for good; less lets go under a pull |
+| `design_factor` | 1 over a strain the profile measured, 2 over a data sheet's |
+| `friction` | 0.3, said to be assumed |
+
+A hook with its length, thickness and undercut all given builds on any
+part. Anything derived from the strain or the gap needs the part's print
+process, and is refused naming `set_print_process` without one.
+
+### The permissible strain
+
+It is the print's, and it goes by how the hook lies to the part's print
+direction (`flex_plane` in the report):
+
+- `in_layer`: the hook's width is up the print direction, so its thickness
+  is wall lines. The profile's `snap_strain_in_layer_pct`.
+- `across_layers`: its thickness is up the print direction, so it is
+  layers. The profile's `snap_strain_across_layers_pct`.
+- `upright`: the beam stands up the print direction and its root's bending
+  stress pulls the layers apart. No coupon measures that as a limit.
+
+Where the profile states the number ([the snap
+coupon](../tolerances/README.md#the-snap-coupon)), that is the limit as it
+is (`limit_from: profile`). Otherwise it is the material's
+`yield_strain_pct` over 2 (`limit_from: material`), and `limit_source`
+says it was not measured on a print. A material with neither (TPU) is
+refused. The material is the print process's, not the body's: a body's
+material is stamped after regeneration and is not an input of it.
+
+The hook is rebuilt when any of it changes: the print process, the print
+direction, and the profile's line, layer and snap strains, which
+`printfit::Fingerprint` leaves out and `Document` adds to this feature's
+hash alone.
+
+### The root strain
+
+`snaphook::RootStrain`, percent, for a nose bent `y` at `L` from the root
+of a beam `t` thick with a fillet `r`:
+
+```
+nominal = 1.5 t y / (L² · taper)
+root    = Kt · 1.5 t y (L − r) / ((L − r/2)³ · taper),   Kt = 1 + 0.13 (t/r)^0.9
+```
+
+- **The concentration is measured, not quoted.** `Kt` is fitted to static
+  studies of filleted cantilevers on this solver, at `r/t` from 1/8 to 2
+  and beams 5 and 10 thicknesses long: 1.83, 1.48, 1.26, 1.13 and 1.07,
+  over the bending strain where the fillet meets the beam. The fit is
+  within 4 % of all ten.
+- **The fillet stiffens the beam.** The same studies' deflections are those
+  of a beam about half a radius shorter than drawn, hence `L − r/2`.
+- **`taper`** is `snaphook::TaperFactor`: how much further a tapered beam's
+  tip moves than a straight one's, `3 ∫ (1−s)² / (1−as)³`, in closed form.
+- **It is an upper bound.** It leaves out what the root's own give and
+  shear add to the deflection, which a study includes: a study of the hook
+  reads the same or up to a quarter less, more on a short beam. On the
+  hook `tests/snap_hook_smoke.py` builds it is 1.10 times the study's.
+
+A hook whose sizes are all given and whose root is over the limit still
+builds, with a warning that names both numbers.
+
+### The report
+
+`add_feature` and `modify_feature` answer with `report`, and `get_state`
+carries it on the feature: every size as built and which were `derived`;
+`nominal_strain_pct`, `concentration`, `root_strain_pct`; with a print,
+`flex_plane`, `limit_pct`, `limit_from`, `limit_source`, `design_factor`,
+`permissible_strain_pct` and `within_limit`; `deflection_force_n` (the
+force across the beam at the undercut, at the material's initial modulus,
+so an upper bound near yield), `insertion_force_n` and `removal_force_n`
+along it, `W = P (μ + tan α) / (1 − μ tan α)` on the ramp and the catch
+face (null where the catch locks), with `friction` and `friction_from`;
+`tip_slope_deg`, `elastica_deflection_mm` and `linear_overstates_pct`: what
+the load linear theory gives for the undercut really does to the tip, from
+the elastica of the same beam (`snaphook::LargeDeflection`, checked against
+Bisshopp and Drucker's table), which says how far the hook is from where
+the formula holds.
+
+### Its faces
+
+`<id>/root_fillet_front` (the nose's side, the one the bend stretches),
+`/root_fillet_back`, `/catch`, `/land` (the nose's flat), `/ramp`, `/tip`,
+`/flank_front`, `/flank_back`, `/flank_left`, `/flank_right`: named by what
+they are, so a study or a generator finds the root by name and an edit of
+the hook keeps them ([toponaming](toponaming.md)).
+
+### Refusals
+
+A curved face; `at_mm` off the face's plane; `toward` out of it; no length
+and no catch; neither thickness nor undercut; a derived size without a
+print process, or with a profile that states no line width or layer; a
+material with no yield strain; a tip thicker than the root; an undercut
+not under the tip's thickness; a lip under the undercut, or shorter than
+its ramp and catch face need; a ramp at 90° or a catch face over it; a
+design factor under 1; a root whose footprint with its fillets leaves the
+face; an unknown key. Each is refused before the feature is added
+(`WhyRefusedOn`), so the document is unchanged.
+
+Tests: `tests/test_snap_hook.cpp` (the arithmetic; the body, its volume and
+its names; what each default follows; every refusal; the round trip),
+`tests/snap_hook_smoke.py` (the RPC, and the feature against a study of
+the hook it built), golden `vNEXT-snap-hook`.
+
+Not built: a catch given as a face of the mating part (a part's feature
+cannot name another part's face), a tool in the toolbar, and what reads a
+hook as meant to bend: the print check and the clash checks still do not.
+
 ## Cradle
 
 A **Cradle** cuts a holder shaped to a scan out of a block: the block less

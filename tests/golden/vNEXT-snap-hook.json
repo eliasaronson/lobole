@@ -1,0 +1,332 @@
+{
+  "features": [
+    {
+      "constraints": [
+        {
+          "a": [
+            1734900325,
+            1
+          ],
+          "b": [
+            185770265,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            185770265,
+            1
+          ],
+          "b": [
+            1540617068,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1540617068,
+            1
+          ],
+          "b": [
+            1593283258,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1593283258,
+            1
+          ],
+          "b": [
+            1734900325,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1734900325,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1540617068,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            185770265,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1593283258,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1734900325,
+            0
+          ],
+          "b": [
+            1540617068,
+            0
+          ],
+          "c": [
+            2383786132,
+            0
+          ],
+          "kind": "symmetric",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4294967040,
+            0
+          ],
+          "b": [
+            2383786132,
+            0
+          ],
+          "kind": "distance_x",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4294967040,
+            0
+          ],
+          "b": [
+            2383786132,
+            0
+          ],
+          "kind": "distance_y",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1734900325,
+            0
+          ],
+          "b": [
+            1734900325,
+            1
+          ],
+          "kind": "distance_x",
+          "value": 40.0
+        },
+        {
+          "a": [
+            185770265,
+            0
+          ],
+          "b": [
+            185770265,
+            1
+          ],
+          "kind": "distance_y",
+          "value": 30.0
+        }
+      ],
+      "entities": [
+        {
+          "a": [
+            -20.0,
+            -15.0
+          ],
+          "b": [
+            20.0,
+            -15.0
+          ],
+          "id": 1734900325,
+          "type": "line"
+        },
+        {
+          "a": [
+            20.0,
+            -15.0
+          ],
+          "b": [
+            20.0,
+            15.0
+          ],
+          "id": 185770265,
+          "type": "line"
+        },
+        {
+          "a": [
+            20.0,
+            15.0
+          ],
+          "b": [
+            -20.0,
+            15.0
+          ],
+          "id": 1540617068,
+          "type": "line"
+        },
+        {
+          "a": [
+            -20.0,
+            15.0
+          ],
+          "b": [
+            -20.0,
+            -15.0
+          ],
+          "id": 1593283258,
+          "type": "line"
+        },
+        {
+          "id": 2383786132,
+          "p": [
+            0.0,
+            0.0
+          ],
+          "type": "point"
+        }
+      ],
+      "id": 1,
+      "name": "Plate sketch",
+      "plane": {
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "uAxis": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Sketch"
+    },
+    {
+      "distance": 6.0,
+      "id": 2,
+      "mode": "new_body",
+      "name": "Plate",
+      "reversed": false,
+      "sketch_id": 1,
+      "type": "Extrude"
+    },
+    {
+      "face": {
+        "element": "2/cap1",
+        "feature_id": 2
+      },
+      "id": 3,
+      "length_mm": 12.0,
+      "name": "Latch",
+      "toward": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "type": "SnapHook",
+      "undercut_mm": 0.6
+    }
+  ],
+  "format": "designer-document",
+  "print": {
+    "conditions": "0.4 mm nozzle, slicer XY and hole compensation at their default of 0, and an STL export fine enough that its chords are not the error",
+    "layer_height_mm": 0.2,
+    "line_width_mm": 0.45,
+    "material": "pla",
+    "process": "fdm",
+    "profile": "Snap PLA",
+    "rows": [
+      {
+        "allowance_mm": 0.2,
+        "from_mm": 0.0,
+        "kind": "hole",
+        "source": "FDM holes print 0.1-0.4 mm undersize on the diameter and the fix is to model them about 0.2 mm oversize (3dprintbounty.com, 3D printing tolerances guide); PLA shrinks 0.3-0.5 % against PETG's 0.5-0.8 %, so the PETG table's extra 0.1 from Ø10 is not carried over"
+      },
+      {
+        "allowance_mm": -0.1,
+        "from_mm": 0.0,
+        "kind": "shaft",
+        "source": "an outside diameter grows by about a tenth in FDM, the material's shrinkage well inside that (3dprintbounty.com, 3D printing tolerances guide)"
+      },
+      {
+        "allowance_mm": 0.4,
+        "from_mm": 0.0,
+        "kind": "internal_thread",
+        "source": "FreeCAD Fasteners workbench, 3D-printer mode: a nut at 1.03·D + 0.10 (M8 -> +0.34); BOSL2 threading.scad enlarges an internal thread by 4·$slop, 0.4 mm at the usual $slop of 0.1"
+      },
+      {
+        "allowance_mm": -0.1,
+        "from_mm": 0.0,
+        "kind": "external_thread",
+        "source": "FreeCAD Fasteners workbench, 3D-printer mode: a screw at 0.99·d - 0.05 (M8 -> -0.13)"
+      },
+      {
+        "allowance_mm": 0.5,
+        "from_mm": 0.0,
+        "kind": "gap",
+        "source": "A DEFAULT to calibrate: print-in-place PLA wants about 0.25 mm per side as a starting point (sovol3d.com, print-in-place hinges and joints: 0.15-0.35 mm by printer and filament); on Bambu Lab printers 0.2 mm still turns, 0.25 is the best fit and 0.3 is loose (makerworld.com clearance tests). A printer can want much less -- one P1S slid at 0.1 a side in K5 PLA and 0.15 in a plain PLA -- so print the coupon and keep the answer in a print profile",
+        "to_mm": 50
+      },
+      {
+        "allowance_mm": 0.0,
+        "from_mm": 0.0,
+        "kind": "press",
+        "source": "A DEFAULT to confirm with the coupon's press row: a printed pin pressed into a printed bore is commonly modelled with the bore at the pin's size, or up to 0.1 mm under it for a tight fit (Prusa knowledge base, modelling tolerances; the 3D-printing press-fit guides agree within that). FDM already prints a bore small and a pin large -- the hole and shaft rows -- which is where the hold comes from at 0, and why a bore modelled much under the pin splits a thin cap. Print print_coupon.py's press row and keep the smallest step that holds by hand and does not split (--record --press-side)"
+      }
+    ],
+    "snap_strain_across_layers_pct": 1.8,
+    "snap_strain_in_layer_pct": 2.4,
+    "snap_strain_source": "snap_coupon, ten snaps each"
+  },
+  "print_settings": {
+    "part": {
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "version": 238
+}

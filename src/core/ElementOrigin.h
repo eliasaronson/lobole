@@ -44,6 +44,15 @@ enum class ElementRole {
   RingSide,
   GrooveFloor,
   GrooveFlank,
+  // A snap hook's (docs/modeling/README.md#snap-hook): its two root
+  // fillets, its nose's catch face, flat and ramp, its tip and its four
+  // sides.
+  HookRootFillet,
+  HookCatch,
+  HookLand,
+  HookRamp,
+  HookTip,
+  HookFlank,
   // A mesh body's one element, the whole body
   // (docs/interchange/README.md#mesh-bodies): "<id>/b<k>/mesh" from an
   // import, "<id>/mesh" from a Cradle or a mesh Boolean.

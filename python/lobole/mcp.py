@@ -553,6 +553,31 @@ typed `contract`: every field, its type and its enum values.
   diameter; it is REFUSED when the face is not a carried size, the groove
   runs off the face, or less than the table's edge distance n is left past
   it (docs/parts/README.md#the-groove).
+- SnapHook (a cantilever snap hook fused onto a flat face):
+  {{"type": "SnapHook", "name": str, "face": {{"feature_id", "element"}}
+  (a FLAT face of the body it grows from), "toward": [x, y, z] (the way
+  the nose points, IN the face's plane; the hook bends away from it),
+  "at_mm"?: [x, y, z] (a point on the face; omitted = its centroid),
+  "length_mm"?: num (the root to the catch) or "catch_thickness_mm"?: num
+  (what it passes through; the print's gap is added), and ONE of
+  "thickness_mm" / "undercut_mm" (how proud the nose stands = how far it
+  bends): the other is then what puts the root at the permissible strain,
+  the thickness rounded down to whole wall lines or layers. Optional, each
+  derived when omitted: "tip_thickness_mm", "width_mm" (half the length),
+  "lip_mm" (twice the undercut), "root_radius_mm" (half the thickness),
+  "insertion_deg" (30), "retention_deg" (90 holds for good; less lets go
+  under a pull), "design_factor", "friction"; every size takes "_expr"}}.
+  The permissible strain is the print profile's snap strain for the way the
+  hook lies to the print direction, else the material's yield strain at
+  half, said to be unmeasured: so a derived size needs set_print_process,
+  and is REFUSED naming it without one. The reply's `report` gives every
+  size as built and which were derived, the root strain against the
+  permissible one and where that limit is from (the profile or the
+  material), how the hook lies to the print direction, the deflection,
+  insertion and removal forces (removal null: the catch locks) and the
+  tip's slope. Faces <id>/root_fillet_front, /root_fillet_back, /catch,
+  /land, /ramp, /tip, /flank_front|back|left|right
+  (docs/modeling/README.md#snap-hook).
 
 Call the `describe` tool for the authoritative method/type/enum lists.
 

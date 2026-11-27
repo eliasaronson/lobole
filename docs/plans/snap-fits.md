@@ -87,113 +87,29 @@ at 18 mm):
 
 ## The shape of the fix
 
-### 1. Strain out of the study
+### Built already
 
-- `study_results` adds `max_principal_strain_pct` {value, at, body} and
-  `probe_study` `principal_strain_max_pct` (with at and mean): the largest
-  tensile principal strain, from the stored stress tensor through the
-  isotropic compliance, ε = ((1 + ν) σ − ν tr(σ) I) / E. It is exact for
-  this solver's material, needs no format change and works on every saved
-  result since v172. With `layer_normal`, `across_layers_strain_max_pct`
-  beside the stress.
-- `study_probe` (requirements) gains `principal_max`, `across_layers_max`
-  and `principal_strain_max` as quantities, so the hook's and a snap's
-  reading can be a requirement and not a receipt field.
-- The materials gain `yield_strain_pct` and its source (PLA 2.9 and PETG
-  5.1, Prusament datasheets v1.1, printed flat, ISO 527-1; TPU none), in
-  `describe`'s `materials`. The PETG row's E is corrected to its printed
-  datasheet value with the source named, or the row says why it differs.
+Strain out of a study and as a requirement, a material's yield strain
+(docs/simulation/README.md#strain); the snap coupon and the profile's snap
+strains (docs/tolerances/README.md#the-snap-coupon); the SnapHook feature
+(docs/modeling/README.md#snap-hook). What follows is what is left.
 
-### 2. The snap coupon and the measured strain
+### The SnapHook tool
 
-`generators/snap_coupon/` (output `scratch/snap_coupon/`), the
-print_coupon pattern for a flexing part:
+The feature is built (docs/modeling/README.md#snap-hook); its tool is
+not:
 
-- **A row of hooks** of one length and thickness, each with a different
-  undercut, so the root strain steps across the material's yield strain
-  (the steps derived from the material's `yield_strain_pct`, through the
-  FEM concentration at the coupon's own fillet, not the bare formula).
-  Each hook snaps into its own window in a frame printed beside it.
-  Labelled with its root strain.
-- **Three orientations of the same row**: flexing in the layer plane (the
-  beam lying on the bed, its thickness across the bed), flexing across
-  layers (the beam lying flat, its thickness up), and upright (the beam
-  standing along the print direction: the control expected to fail).
-- **A living-hinge strip row**: webs of one, two and three layers and
-  lengths stepped, to fold to 180° and count.
-- **What to do with it**: snap each hook ten times (the count the user
-  chooses, below); the largest strain that survives without a crack or a
-  whitened root is the permissible strain for that orientation.
-  `--record --profile NAME --in-layer-pct X --across-layers-pct Y` keeps
-  them on the profile as `snap_strain_in_layer_pct` and
-  `snap_strain_across_layers_pct` with one `snap_strain_source` (a strain
-  without the source, or the source without a strain, refused, like
-  `slender_ratio`), `v237`: two numbers, since the two flex planes fail at
-  different strains and the flex item reads the one a member uses; the hinge row's fold counts go
-  on the card, not the profile, since they are a life and not a limit.
-- Passes `check_print` itself, every item, and its own new flex item
-  (below) for every hook but the upright control, which it must fail.
-
-### 3. The SnapHook feature
-
-A cantilever snap hook added onto a body: `type: "SnapHook"`.
-
-- **Placement**: `face` (a planar face of the body it grows from, by
-  element name), `at` (a point on it, mm, in the part's frame) and
-  `toward` (the direction the hook's nose points, which is the direction
-  it deflects away from, in the face's plane). Refused: a face that is not
-  planar, a point off it, a direction not in its plane.
-- **Size**: `length_mm` (root to catch), `thickness_mm` at the root,
-  `tip_thickness_mm` (the taper; equal is straight), `width_mm`,
-  `undercut_mm` (the nose's depth, which is the deflection), `lip_mm` (the
-  nose's height past the catch), `insertion_deg` (the ramp from the beam
-  axis) and `retention_deg` (the catch face; 90 holds for good, less
-  releases under a pull), `root_radius_mm`. Each a value or an expression.
-- **The defaults are derived** from what the hook catches and the part's
-  print, never literals:
-  - with `catch` (a face on the mating part, or its thickness as an
-    expression), the length is the distance from the root face to the
-    catch's face plus the profile's gap a side, and the undercut is the
-    catch's ledge, capped at a fraction of the beam's length;
-  - the thickness is the one that puts the root at the permissible strain
-    over the design factor: from ε = 1.5 t y / L² times the concentration
-    of the root radius, inverted, then rounded DOWN to whole wall lines
-    (`line_width_mm`) when the hook flexes in the layer plane, or whole
-    layers (`layer_height_mm`) when its thickness is along the print
-    direction; a printed beam is a whole number of either;
-  - the root radius half the thickness (the hook generator's, which keeps
-    the concentration about 1.4 and mesh-independent), the width the
-    length over two, the ramp 30° and the lip twice the undercut: ratios
-    of the hook itself;
-  - without a print process, the defaults that need one (the strain, the
-    line, the layer) are refused, naming `set_print_process`, as the
-    coupon refuses without a layer. With a material that has no yield
-    strain (TPU), refused naming it.
-- **Refusals**: a taper that thins the tip to nothing, a ramp outside
-  (0, 90)°, a retention outside (0, 90]°, an undercut not under the
-  thickness at the tip, a lip under the undercut, a hook that leaves the
-  body's face, and any unknown key (refused naming the accepted ones).
-- **The geometry** is one profile in the plane of `toward` and the face
-  normal, extruded across the width and fused, so its faces carry stable
-  names: `root_fillet_front`, `root_fillet_back`, `catch`, `ramp`, `tip`,
-  `flank_*`; a study or a generator finds them by name, not by place.
-- **Its evidence**, in the regen info and `describe_feature`, at the
-  current numbers:
-  - the root strain by formula (tapered beams integrated exactly, not by a
-    table) and with the root's concentration, against the permissible
-    strain, `limit_from` `profile` (measured) or `material` (its yield
-    strain over the design factor, labelled unmeasured);
-  - the deflection force and the insertion and removal forces,
-    W = P (μ + tan α) / (1 − μ tan α), with μ from a material-pair row
-    marked unmeasured until stated;
-  - the tip slope and how far the linear deflection is from the elastica
-    at that slope (Bisshopp–Drucker), so a hook bent past where the
-    formula holds says so;
-  - the orientation against the part's print direction (next section).
-- **The GUI**: a toolbar tool (`###tb_snap_hook`) seeded from a selected
-  planar face, with the `toward` arrow as a handle in the viewport and the
-  evidence in the tool window; a `kToolCases` row so `defaults/snap_hook`
-  holds it to the defaults rule.
+- a toolbar tool (`###tb_snap_hook`) seeded from a selected planar face
+  (its centroid, and a first `toward` along the face, shown and turned in
+  the viewport);
+- `toward` turned by a handle. Every preview handle drags one scalar, so
+  it is an arc that turns `toward` about the face's normal, not an arrow
+  dragged to a direction;
+- the report in the tool window: the root strain against the limit and
+  where the limit is from, the flex plane, the forces;
+- a `kToolCases` row so `defaults/snap_hook` holds it to the defaults
+  rule: on a part with no print process it refuses visibly, naming
+  `set_print_process`.
 
 ### 4. The flex checks
 
@@ -281,37 +197,26 @@ profile), printed flat as one plate:
 
 ## Files
 
-- FEM read-out: `src/core/fem/FemSolver.h` (the strain from `FemResults`
-  stress), the probe in `src/core/fem/` beside `FaceStressOf`,
-  `src/remote/RemoteSimulation.cpp` (`study_results`, `probe_study`, their
-  `describe` rows), `src/cad/CADMaterials.{h,cpp}` (`yield_strain_pct`,
-  source; the PETG modulus).
-- Requirements: `src/core/Requirements.{h,cpp}` (`study_probe`
-  quantities, the `flexure` measure), `src/remote/RemoteRequirements.cpp`.
-- Profile: `src/core/PrintAllowance.h` (`snapStrainInLayerPct`, `snapStrainAcrossLayersPct`, source),
-  `src/core/io/SerializePrintProfiles.cpp`, the part's embedded copy in the
-  print serializer, the Settings window's profile page; v237.
-- Feature: `src/core/features/SnapHookFeature.{h,cpp}`,
-  `src/core/io/SerializeFeatures.cpp` (`FeatureFromJson`, the
-  `kFeatureTypes` row and contract), `python/lobole/mcp.py`
-  (`FEATURE_FORMATS`), `src/ui/CreateActions.cpp`, `src/ui/Toolbar.cpp`,
-  `src/ui/FeatureEditor.cpp`, the handle in the viewport-handle drawer;
-  `kVersionPending`, `tests/golden/vNEXT-snap-hook.json` and its
-  `.expect.json`.
+- Requirements: `src/core/Requirements.{h,cpp}` (the `flexure` measure),
+  `src/remote/RemoteRequirements.cpp`.
+- The feature's tool: `src/ui/CreateActions.{h,cpp}`,
+  `src/ui/Commands.cpp`, `src/ui/Toolbar.cpp`, `src/core/io/Keymap.cpp`,
+  `src/ui/Icons.cpp`, `src/ui/FeatureTreePanel.cpp`,
+  `src/ui/FeatureEditor.{h,cpp}` (the face slot, the fields, the report),
+  `src/ui/PreviewHandles.cpp` (the arc).
 - Print check: `src/core/PrintCheck.{h,cpp}` (the `flex` item),
   `src/ui/PrintCheckActions.cpp` (its line and *Show*),
   `generators/_lib.py` (`PRINT_ITEMS`).
 - Overlap: `src/core/Measure.cpp` (`ContactBetween`), the insertion check
   in `core/MeasureSections`, the motion study's clash reading.
-- Generators: `generators/snap_coupon/`, `generators/snap_box/` (each with
-  `build.py`, `README.md`, `test.json`), the hinge moved from
+- Generators: `generators/snap_box/` (`build.py`, `README.md`,
+  `test.json`), the hinge moved from
   `generators/hinge_box/build.py` into `generators/_lib.py`,
   `generators/README.md`'s index.
-- Tests: `tests/test_snap_hook.cpp`, cases in `tests/test_fem.cpp`,
-  `tests/test_print_check.cpp`, `tests/fem_smoke.py`,
+- Tests: cases in `tests/test_print_check.cpp`,
   `tests/print_check_smoke.py`; `src/app/guitests/GuiTestsCommon.{h,cpp}`
-  (`kToolCases` and its size) and a SnapHook case in
-  `GuiTestsModeling.cpp`.
+  (`kToolCases` and its size), `GuiTestsShell.cpp` (the toolbar's list)
+  and a SnapHook case in `GuiTestsModeling.cpp`.
 - Docs at landing: docs/simulation/README.md (strain, the linear limits
   above), docs/modeling/README.md (SnapHook), docs/tolerances/README.md
   (the flex item, the snap strains, the snap coupon),
@@ -323,16 +228,13 @@ profile), printed flat as one plate:
 
 | stage | what | size |
 |---|---|---|
-| 0 | strain read-out, the strain quantities in `study_probe`, `yield_strain_pct` | S |
-| 1 | the snap coupon, the snap strains on the profile (`v237`), `--record` | M |
-| 2 | the SnapHook feature, its defaults, refusals, evidence, GUI tool | L |
+| 2 | the SnapHook feature's GUI tool | M |
 | 3 | `check_print`'s flex item and the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |
 | 5 | the snap box generator, its controls, receipt, card and print job | M |
 | — | the user prints the coupon and records its numbers, regenerates the box from them, prints it and fills in the card; the docs say what it found | print |
 
-Stage 0 is independent and first. Stages 2 and 3 share the feature's
-evidence; 4 needs 2; 5 needs all of them. No stage waits for a print: a
+Stage 4 needs the feature, which is built; 5 needs all of them. No stage waits for a print: a
 hook's defaults read the permissible strain from the profile when they are
 computed, and until a coupon has been recorded there they use the
 material's yield strain over the design factor and say `limit_from:
@@ -344,21 +246,9 @@ is a datasheet's, and the docs say so.
 
 ## Verified by
 
-- **Stage 0**: a cantilever's root strain is Mc/(EI) at its top fibre,
-  and the strain from a known tensor matches the compliance by hand
-  (`[stress]` in `tests/test_fem.cpp`); a `study_probe` requirement on
-  `principal_strain_max` passes and fails at its bound (`fem_smoke.py`).
-- **Stage 1**: the coupon passes every `check_print` item except the
-  upright control's flex; `--record` writes the field with its source, a
-  field without a source is refused, the profile round-trips, and the
-  golden for v237 loads.
-- **Stage 2**: `tests/test_snap_hook.cpp`: each default derives from its
-  catch and its profile (a different profile or catch changes it), a
-  default needing a process refuses without one, each refusal names what
-  is accepted, the faces keep their names across an edit, the root strain
-  of a straight hook matches 1.5 t y / L² times its concentration and a
-  tapered one the integrated beam, the round trip and the golden.
-  `defaults/snap_hook` in the GUI suite.
+- **Stage 2**: `defaults/snap_hook` in the GUI suite (refuses visibly
+  with no print process), and a case that sets one, clicks the tool on a
+  face, turns `toward` by its handle, accepts, and reads the report.
 - **Stage 3**: the same hook built along the bed passes flex and stood up
   the print direction fails it; a `flexure` requirement on a cantilever
   study scales to its deflection (the probe's numbers: 1.00 % at 1 mm on

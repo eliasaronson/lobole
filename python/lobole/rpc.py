@@ -542,6 +542,7 @@ FEATURE_SCHEMAS: dict[str, dict[str, Any]] = {
     'Bearing': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['Bearing']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'designation': {'type': 'string'}}, 'required': ['type', 'designation'], 'additionalProperties': False},
     'RetainingRing': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['RetainingRing']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'standard': {'type': 'string', 'enum': ['din471', 'din472']}, 'size': {'type': 'number'}, 'size_expr': {'type': 'string'}}, 'required': ['type', 'standard'], 'additionalProperties': False},
     'RetainingRingGroove': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['RetainingRingGroove']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'face': {'type': 'object'}, 'from': {'type': 'object'}, 'offset': {'type': 'number'}, 'offset_expr': {'type': 'string'}, 'standard': {'type': 'string', 'enum': ['din471', 'din472']}}, 'required': ['type', 'face', 'from', 'offset'], 'additionalProperties': False},
+    'SnapHook': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['SnapHook']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'face': {'type': 'object'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}}, 'toward': {'type': 'array', 'items': {'type': 'number'}}, 'length_mm': {'type': 'number'}, 'length_mm_expr': {'type': 'string'}, 'thickness_mm': {'type': 'number'}, 'thickness_mm_expr': {'type': 'string'}, 'tip_thickness_mm': {'type': 'number'}, 'tip_thickness_mm_expr': {'type': 'string'}, 'width_mm': {'type': 'number'}, 'width_mm_expr': {'type': 'string'}, 'undercut_mm': {'type': 'number'}, 'undercut_mm_expr': {'type': 'string'}, 'lip_mm': {'type': 'number'}, 'lip_mm_expr': {'type': 'string'}, 'root_radius_mm': {'type': 'number'}, 'root_radius_mm_expr': {'type': 'string'}, 'catch_thickness_mm': {'type': 'number'}, 'catch_thickness_mm_expr': {'type': 'string'}, 'insertion_deg': {'type': 'number'}, 'insertion_deg_expr': {'type': 'string'}, 'retention_deg': {'type': 'number'}, 'retention_deg_expr': {'type': 'string'}, 'design_factor': {'type': 'number'}, 'design_factor_expr': {'type': 'string'}, 'friction': {'type': 'number'}, 'friction_expr': {'type': 'string'}}, 'required': ['type', 'face', 'toward'], 'additionalProperties': False},
     'BaseFlange': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['BaseFlange']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'sketch_id': {'type': 'integer', 'minimum': 0.0}, 'reversed': {'type': 'boolean'}, 'regions': {'type': 'array', 'items': {}}}, 'required': ['type', 'sketch_id'], 'additionalProperties': False},
     'EdgeFlange': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['EdgeFlange']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'edges': {'type': 'array', 'items': {'type': 'object'}}, 'length': {'type': 'number'}, 'length_expr': {'type': 'string'}, 'angle_deg': {'type': 'number'}, 'angle_deg_expr': {'type': 'string'}, 'radius': {'type': 'number'}, 'radius_expr': {'type': 'string'}, 'position': {'type': 'string', 'enum': ['material_inside', 'material_outside', 'bend_outside']}, 'length_mode': {'type': 'string', 'enum': ['flat', 'outside', 'inside']}, 'offset_start': {'type': 'number'}, 'offset_start_expr': {'type': 'string'}, 'offset_end': {'type': 'number'}, 'offset_end_expr': {'type': 'string'}, 'relief': {'type': 'string', 'enum': ['none', 'rectangular', 'obround', 'tear']}, 'corners': {'type': 'string', 'enum': ['open', 'closed']}}, 'required': ['type', 'edges'], 'additionalProperties': False},
     'FlatPattern': {'type': 'object', 'properties': {'type': {'type': 'string', 'enum': ['FlatPattern']}, 'name': {'type': 'string'}, 'id': {'type': 'integer', 'minimum': 0.0}, 'material': {'type': 'string'}, 'appearance': {'type': 'object'}, 'face_appearance': {'type': 'array', 'items': {'type': 'object'}}, 'suppressed': {'type': 'boolean'}, 'body_id': {'type': 'integer', 'minimum': 0.0}, 'fixed_face': {'type': 'object'}}, 'required': ['type', 'body_id'], 'additionalProperties': False},
@@ -831,6 +832,43 @@ RetainingRingGrooveSpec = TypedDict('RetainingRingGrooveSpec', {
     'offset': float,
     'offset_expr': NotRequired[str],
     'standard': NotRequired[Literal['din471', 'din472']],
+})
+
+SnapHookSpec = TypedDict('SnapHookSpec', {
+    'type': Literal['SnapHook'],
+    'name': NotRequired[str],
+    'id': NotRequired[int],
+    'material': NotRequired[str],
+    'appearance': NotRequired[Mapping[str, Any]],
+    'face_appearance': NotRequired[Sequence[Mapping[str, Any]]],
+    'suppressed': NotRequired[bool],
+    'face': Mapping[str, Any],
+    'at_mm': NotRequired[Sequence[float]],
+    'toward': Sequence[float],
+    'length_mm': NotRequired[float],
+    'length_mm_expr': NotRequired[str],
+    'thickness_mm': NotRequired[float],
+    'thickness_mm_expr': NotRequired[str],
+    'tip_thickness_mm': NotRequired[float],
+    'tip_thickness_mm_expr': NotRequired[str],
+    'width_mm': NotRequired[float],
+    'width_mm_expr': NotRequired[str],
+    'undercut_mm': NotRequired[float],
+    'undercut_mm_expr': NotRequired[str],
+    'lip_mm': NotRequired[float],
+    'lip_mm_expr': NotRequired[str],
+    'root_radius_mm': NotRequired[float],
+    'root_radius_mm_expr': NotRequired[str],
+    'catch_thickness_mm': NotRequired[float],
+    'catch_thickness_mm_expr': NotRequired[str],
+    'insertion_deg': NotRequired[float],
+    'insertion_deg_expr': NotRequired[str],
+    'retention_deg': NotRequired[float],
+    'retention_deg_expr': NotRequired[str],
+    'design_factor': NotRequired[float],
+    'design_factor_expr': NotRequired[str],
+    'friction': NotRequired[float],
+    'friction_expr': NotRequired[str],
 })
 
 BaseFlangeSpec = TypedDict('BaseFlangeSpec', {
@@ -1474,7 +1512,7 @@ PatternSpec = TypedDict('PatternSpec', {
     'axis': NotRequired[Mapping[str, Any]],
 })
 
-FeatureSpec = SketchSpec | ExtrudeSpec | BoxSpec | SphereSpec | CylinderSpec | FastenerSpec | CamProfileSpec | WormSpec | WormWheelSpec | BearingSpec | RetainingRingSpec | RetainingRingGrooveSpec | BaseFlangeSpec | EdgeFlangeSpec | FlatPatternSpec | UnfoldSpec | RefoldSpec | HemSpec | JogSpec | FoldSpec | CornerReliefSpec | NormalCutSpec | ImportSpec | DerivedSpec | TemplateSpec | DatumPlaneSpec | RevolveSpec | DatumAxisSpec | FrameSpec | Curve3DSpec | BooleanSpec | CradleSpec | SplitSpec | RefineSpec | FilletSpec | ChamferSpec | ShellSpec | LoftSpec | SweepSpec | PipeSpec | RibSpec | ThreadSpec | HoleSpec | DeleteFaceSpec | OffsetFaceSpec | MoveFaceSpec | ReplaceFaceSpec | DraftSpec | CopeSpec | PatternSpec
+FeatureSpec = SketchSpec | ExtrudeSpec | BoxSpec | SphereSpec | CylinderSpec | FastenerSpec | CamProfileSpec | WormSpec | WormWheelSpec | BearingSpec | RetainingRingSpec | RetainingRingGrooveSpec | SnapHookSpec | BaseFlangeSpec | EdgeFlangeSpec | FlatPatternSpec | UnfoldSpec | RefoldSpec | HemSpec | JogSpec | FoldSpec | CornerReliefSpec | NormalCutSpec | ImportSpec | DerivedSpec | TemplateSpec | DatumPlaneSpec | RevolveSpec | DatumAxisSpec | FrameSpec | Curve3DSpec | BooleanSpec | CradleSpec | SplitSpec | RefineSpec | FilletSpec | ChamferSpec | ShellSpec | LoftSpec | SweepSpec | PipeSpec | RibSpec | ThreadSpec | HoleSpec | DeleteFaceSpec | OffsetFaceSpec | MoveFaceSpec | ReplaceFaceSpec | DraftSpec | CopeSpec | PatternSpec
 
 
 

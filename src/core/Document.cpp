@@ -12,6 +12,7 @@
 #include "core/features/HoleFeature.h"
 #include "core/features/RetainingRingGrooveFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 
 #include "common/Logger.h"
 #include "core/features/FoldFeature.h"
@@ -40,6 +41,10 @@ static glm::dvec3 PrintUp(const printset::PartSettings& s) {
 }
 // A Hole printed as a teardrop reads the print direction.
 static bool PrintUpDrivesGeometry(const Feature& f) {
+  // A snap hook's limit and its thickness's rounding go by how it lies to
+  // the print direction (docs/modeling/README.md#snap-hook).
+  if (dynamic_cast<const SnapHookFeature*>(&f) != nullptr)
+    return true;
   const auto* hole = dynamic_cast<const HoleFeature*>(&f);
   return hole != nullptr && hole->printed != HolePrinted::Round;
 }
@@ -665,6 +670,15 @@ bool Document::Regenerate() {
     }
     if (m_print && PrintDrivesGeometry(*m_features[i]))
       fj["print"] = printfit::Fingerprint(*m_print);
+    // A snap hook also reads what the fingerprint leaves out, because no
+    // other geometry does: the line, the layer and the snap strains.
+    if (m_print && m_print->profile &&
+        dynamic_cast<const SnapHookFeature*>(m_features[i].get()) != nullptr)
+      fj["print_snap"] = {m_print->profile->lineWidthMm,
+                          m_print->profile->layerHeightMm,
+                          m_print->profile->snapStrainInLayerPct,
+                          m_print->profile->snapStrainAcrossLayersPct,
+                          m_print->profile->snapStrainSource};
     // A teardrop's roof points up the print direction: an input of the
     // printed holes alone.
     if (PrintUpDrivesGeometry(*m_features[i])) {
@@ -1487,6 +1501,9 @@ static bool PrintDrivesGeometry(const Feature& f) {
   // A Cradle with no clearance of its own takes the process's gap.
   if (const auto* cr = dynamic_cast<const CradleFeature*>(&f))
     return !cr->hasClearance;
+  // A snap hook's permissible strain, gap and whole lines are the print's.
+  if (dynamic_cast<const SnapHookFeature*>(&f) != nullptr)
+    return true;
   const auto* hole = dynamic_cast<const HoleFeature*>(&f);
   // A printed hole is refused without a process, and its flat is the
   // process's bridge.

@@ -1,0 +1,21 @@
+{
+  "features": 3,
+  "bodies": 1,
+  "volumes": [
+    7420.982727294323
+  ],
+  "print": {
+    "process": "fdm",
+    "material": "pla",
+    "profile": "Snap PLA",
+    "rows": 6,
+    "gap_allowance_mm": 0.5,
+    "gap_to_mm": 50,
+    "stl_deflection_mm": 0.0,
+    "layer_height_mm": 0.2,
+    "line_width_mm": 0.45,
+    "snap_strain_in_layer_pct": 2.4,
+    "snap_strain_across_layers_pct": 1.8,
+    "snap_strain_source": "snap_coupon, ten snaps each"
+  }
+}

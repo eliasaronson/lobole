@@ -39,6 +39,7 @@ add_executable(designer_tests
     test_parts.cpp
     test_bearings.cpp
     test_retaining_rings.cpp
+    test_snap_hook.cpp
     test_fits.cpp
     test_tolerances.cpp
     test_press_fits.cpp
@@ -922,6 +923,14 @@ add_test(NAME sheetmetal_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/sheetmetal_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(sheetmetal_smoke PROPERTIES TIMEOUT 120)
+
+# The SnapHook feature over the RPC: what it derives from the print, that a
+# refused call changes nothing, and its root strain against a static study
+# of the hook it built (docs/modeling/README.md#snap-hook).
+add_test(NAME snap_hook_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/snap_hook_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(snap_hook_smoke PROPERTIES LABELS "slow" TIMEOUT 180)
 
 # Assemblies A4 propagation: editing a part re-solves the assembly on tab
 # activation, without an explicit solve_assembly. Headless (no display).

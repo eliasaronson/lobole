@@ -42,6 +42,12 @@ constexpr RoleSpelling kRoles[] = {
     {ElementRole::RingSide, "ring_side"},
     {ElementRole::GrooveFloor, "groove_floor"},
     {ElementRole::GrooveFlank, "groove_flank"},
+    {ElementRole::HookRootFillet, "hook_root_fillet"},
+    {ElementRole::HookCatch, "hook_catch"},
+    {ElementRole::HookLand, "hook_land"},
+    {ElementRole::HookRamp, "hook_ramp"},
+    {ElementRole::HookTip, "hook_tip"},
+    {ElementRole::HookFlank, "hook_flank"},
     {ElementRole::Mesh, "mesh"},
 };
 
@@ -175,6 +181,22 @@ bool DecodeSeed(const std::vector<std::string>& words, ElementOrigin& o) {
       o.role = side == "ring_side"      ? ElementRole::RingSide
                : side == "groove_flank" ? ElementRole::GrooveFlank
                                         : ElementRole::GrooveFloor;
+      return true;
+    }
+  }
+  // A snap hook's faces by what they are, its fillets and its sides told
+  // apart by where they are on it (docs/modeling/README.md#snap-hook).
+  if (words.size() == 1) {
+    const ElementRole hook =
+        words[0] == "catch"                    ? ElementRole::HookCatch
+        : words[0] == "land"                   ? ElementRole::HookLand
+        : words[0] == "ramp"                   ? ElementRole::HookRamp
+        : words[0] == "tip"                    ? ElementRole::HookTip
+        : words[0].starts_with("root_fillet_") ? ElementRole::HookRootFillet
+        : words[0].starts_with("flank_")       ? ElementRole::HookFlank
+                                               : ElementRole::Unknown;
+    if (hook != ElementRole::Unknown) {
+      o.role = hook;
       return true;
     }
   }

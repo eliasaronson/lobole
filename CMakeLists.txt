@@ -538,6 +538,7 @@ set(core_sources
     src/core/features/BearingFeature.cpp
     src/core/features/RetainingRingFeature.cpp
     src/core/features/RetainingRingGrooveFeature.cpp
+    src/core/features/SnapHookFeature.cpp
     src/core/features/FastenerFeature.cpp
     src/core/features/DerivedFeature.cpp
     src/core/features/TemplateFeature.cpp

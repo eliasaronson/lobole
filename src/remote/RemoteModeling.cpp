@@ -31,6 +31,7 @@
 #include "core/features/ReplaceFaceFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/features/WormFeature.h"
 #include "core/io/MeshImportCost.h"
@@ -2257,6 +2258,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (auto* b = dynamic_cast<const BooleanFeature*>(doc->GetFeature(index)))
       if (json rep = b->ReportJson(); !rep.is_null())
         resp["report"] = rep;
+    // A snap hook says what it built and what that does to its root
+    // (docs/modeling/README.md#snap-hook).
+    if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
+      if (json rep = h->ReportJson(); !rep.is_null())
+        resp["report"] = rep;
     // A Thread on a PRINTED part says, in the call that made it, what the
     // print wants it modelled at (docs/tolerances/README.md#printed-parts) —
     // the basic profile it cuts prints tight.
@@ -2535,6 +2541,10 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (auto* th = dynamic_cast<const ThreadFeature*>(doc->GetFeature(index)))
       if (const auto r = ui::PrintedThreadFor(*doc, *th))
         resp["print"] = PrintedThreadJson(*r);
+    // An edited snap hook says what it now is, as an added one does.
+    if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
+      if (json rep = h->ReportJson(); !rep.is_null())
+        resp["report"] = rep;
     if (!reduced.is_null())
       resp["reduced"] = std::move(reduced);
     return resp;

@@ -46,6 +46,7 @@
 #include "core/features/RibFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/TemplateFeature.h"
@@ -70,6 +71,26 @@
 using nlohmann::json;
 
 namespace {
+
+// A snap hook's sizes with their keys, for the writer and the reader alike.
+template <class Hook> auto SnapHookSizes(Hook& h) {
+  using V =
+      std::conditional_t<std::is_const_v<Hook>, const ExprValue, ExprValue>;
+  return std::array<std::pair<const char*, V*>, 12>{{
+      {"length_mm", &h.length},
+      {"thickness_mm", &h.thickness},
+      {"tip_thickness_mm", &h.tipThickness},
+      {"width_mm", &h.width},
+      {"undercut_mm", &h.undercut},
+      {"lip_mm", &h.lip},
+      {"root_radius_mm", &h.rootRadius},
+      {"catch_thickness_mm", &h.catchThickness},
+      {"insertion_deg", &h.insertionDeg},
+      {"retention_deg", &h.retentionDeg},
+      {"design_factor", &h.designFactor},
+      {"friction", &h.friction},
+  }};
+}
 
 json EntityToJson(const sketch::Entity& entity) {
   json j = std::visit(
@@ -1484,6 +1505,18 @@ json FeatureToJson(const Feature& feature) {
     WriteExpr(j, "offset", groove->offset);
     if (!groove->standard.empty())
       j["standard"] = groove->standard;
+  } else if (auto* hook = dynamic_cast<const SnapHookFeature*>(&feature)) {
+    j["face"] = {{"feature_id", hook->face.featureId}, // vNEXT
+                 {"element", hook->face.name}};
+    if (hook->at)
+      j["at_mm"] = {hook->at->x, hook->at->y, hook->at->z};
+    j["toward"] = {hook->toward.x, hook->toward.y, hook->toward.z};
+    // A size is written when it is given: 0 is "derive it", and absent.
+    // Anything else is written, a negative one too, which is refused when
+    // it is built and must not hide from the hash until then.
+    for (const auto& [key, v] : SnapHookSizes(*hook))
+      if (v->value != 0.0 || !v->expr.empty())
+        WriteExpr(j, key, *v);
   } else if (auto* import = dynamic_cast<const ImportFeature*>(&feature)) {
     j["path"] = import->path;
     if (import->keepOrigin) // v97; absent = centred, as every older file was
@@ -2335,6 +2368,48 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "/groove_flank_b (docs/parts/README.md#the-groove)",
      "face:object, from:object, offset:number, offset_expr?:string, "
      "standard?:'din471'|'din472'"},
+    {"SnapHook", kVersionNEXT,
+     "face {feature_id, element} (a FLAT face of the body the hook grows "
+     "from), at_mm? [x, y, z] (a point on it, in the part's frame; omitted = "
+     "the face's centroid), toward [x, y, z] (the way the nose points, IN "
+     "the face's plane; the hook bends away from it), and its sizes, each "
+     "(+_expr) and each derived when omitted: length_mm (the root to the "
+     "catch; or catch_thickness_mm, what it passes through, plus the print's "
+     "gap a side), thickness_mm at the root and undercut_mm (how proud the "
+     "nose stands, which is how far it bends) - give ONE and the other puts "
+     "the root at the permissible strain, the thickness rounded DOWN to "
+     "whole wall lines or layers; tip_thickness_mm (the root's), width_mm "
+     "(half the length), lip_mm (twice the undercut), root_radius_mm (half "
+     "the thickness), insertion_deg (the ramp from the beam's axis, 30), "
+     "retention_deg (the catch face, 90: holds for good; less lets go under "
+     "a pull), design_factor (1 over a strain the print profile measured, 2 "
+     "over a data sheet's yield strain), friction (0.3, assumed). Fused "
+     "into the face's body. The permissible strain is the print profile's "
+     "snap strain for the way the hook lies to the print direction, else "
+     "the material's yield_strain_pct, said to be unmeasured. REFUSED, "
+     "naming what to give: a curved face, a point off it, a toward out of "
+     "its plane, no length and no catch, neither thickness nor undercut, a "
+     "derived size with no print process (set_print_process) or a profile "
+     "without the line width or layer, an undercut not under the tip's "
+     "thickness, a lip under the undercut or shorter than its faces, a hook "
+     "that leaves the face. The reply's `report` gives every size as built, "
+     "`derived`, the root strain (nominal, concentration, with it), the "
+     "limit and where it is from, the forces and the tip's slope. Faces "
+     "<id>/root_fillet_front (the nose's side, the one stretched), "
+     "/root_fillet_back, /catch, /land, /ramp, /tip, /flank_front, "
+     "/flank_back, /flank_left, /flank_right "
+     "(docs/modeling/README.md#snap-hook)",
+     "face:object, at_mm?:number[], toward:number[], length_mm?:number, "
+     "length_mm_expr?:string, thickness_mm?:number, "
+     "thickness_mm_expr?:string, tip_thickness_mm?:number, "
+     "tip_thickness_mm_expr?:string, width_mm?:number, "
+     "width_mm_expr?:string, undercut_mm?:number, undercut_mm_expr?:string, "
+     "lip_mm?:number, lip_mm_expr?:string, root_radius_mm?:number, "
+     "root_radius_mm_expr?:string, catch_thickness_mm?:number, "
+     "catch_thickness_mm_expr?:string, insertion_deg?:number, "
+     "insertion_deg_expr?:string, retention_deg?:number, "
+     "retention_deg_expr?:string, design_factor?:number, "
+     "design_factor_expr?:string, friction?:number, friction_expr?:string"},
     {"BaseFlange", 109,
      "sketch_id, reversed?, regions? - the FIRST wall of a sheet part: the "
      "closed profile thickened by the document's sheet-metal thickness, so "
@@ -2904,6 +2979,34 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"RetainingRing", {"standard", "size", "size_expr"}},
             {"RetainingRingGroove",
              {"face", "from", "offset", "offset_expr", "standard"}},
+            {"SnapHook",
+             {"face",
+              "at_mm",
+              "toward",
+              "length_mm",
+              "length_mm_expr",
+              "thickness_mm",
+              "thickness_mm_expr",
+              "tip_thickness_mm",
+              "tip_thickness_mm_expr",
+              "width_mm",
+              "width_mm_expr",
+              "undercut_mm",
+              "undercut_mm_expr",
+              "lip_mm",
+              "lip_mm_expr",
+              "root_radius_mm",
+              "root_radius_mm_expr",
+              "catch_thickness_mm",
+              "catch_thickness_mm_expr",
+              "insertion_deg",
+              "insertion_deg_expr",
+              "retention_deg",
+              "retention_deg_expr",
+              "design_factor",
+              "design_factor_expr",
+              "friction",
+              "friction_expr"}},
             {"Import",
              {"path", "keep_origin", "units", "color", "up_axis", "turn_deg",
               "turn_deg_expr", "placement", "scale", "scale_expr",
@@ -3583,6 +3686,32 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     groove->offset.expr = ReadExprText(j, "offset");
     groove->standard = j.value("standard", std::string{});
     out = std::move(groove);
+  } else if (type == "SnapHook") { // vNEXT
+    const json& rj = j.at("face");
+    refKeys(rj, "face");
+    auto hook = std::make_unique<SnapHookFeature>(
+        name, ElementRef{rj.at("feature_id").get<uint64_t>(),
+                         rj.at("element").get<std::string>()});
+    const auto vec3 = [&](const char* key, const char* what) {
+      const json& v = j.at(key);
+      if (!v.is_array() || v.size() != 3 || !v[0].is_number() ||
+          !v[1].is_number() || !v[2].is_number())
+        throw std::runtime_error(std::string(key) + " is " + what +
+                                 ", [x, y, z]");
+      return glm::dvec3(v[0].get<double>(), v[1].get<double>(),
+                        v[2].get<double>());
+    };
+    if (j.contains("at_mm"))
+      hook->at = vec3("at_mm", "a point on the face in mm");
+    if (j.contains("toward"))
+      hook->toward = vec3("toward", "the way the nose points");
+    for (const auto& [key, v] : SnapHookSizes(*hook)) {
+      if (j.contains(key) && !j.at(key).is_number())
+        throw std::runtime_error(std::string("SnapHook ") + key +
+                                 " must be a number");
+      (void)ReadExpr(j, key, *v);
+    }
+    out = std::move(hook);
   } else if (type == "Import") {
     auto imp =
         std::make_unique<ImportFeature>(name, j.at("path").get<std::string>());

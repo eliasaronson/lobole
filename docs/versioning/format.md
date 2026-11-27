@@ -373,6 +373,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A feature type `SnapHook` {face {feature_id, element}, at_mm? [x, y, z], toward [x, y, z], and its sizes, each with `_expr` and each written only when given: length_mm, thickness_mm, tip_thickness_mm, width_mm, undercut_mm, lip_mm, root_radius_mm, catch_thickness_mm, insertion_deg, retention_deg, design_factor, friction}: a cantilever snap hook fused onto a flat face, the sizes left out derived from the catch and the print ([snap hook](../modeling/README.md#snap-hook)). An older build refuses the unknown type; an unknown key, a vector that is not three numbers and a size that is not a number are refused. Golden `vNEXT-snap-hook` |
 
 ## Paths in a project
 

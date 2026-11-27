@@ -1182,6 +1182,11 @@
       "source": "tests/golden/v237-print-snap-strain.json"
     },
     {
+      "design": "golden/vNEXT-snap-hook",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-snap-hook.json"
+    },
+    {
       "design": "golden/v194-edge-names-by-geometry",
       "kind": "golden",
       "source": "tests/golden/v194-edge-names-by-geometry.json"
