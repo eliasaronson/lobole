@@ -92,22 +92,9 @@ at 18 mm):
 Strain out of a study and as a requirement, a material's yield strain
 (docs/simulation/README.md#strain); the snap coupon and the profile's snap
 strains (docs/tolerances/README.md#the-snap-coupon); the SnapHook feature
-and its tool (docs/modeling/README.md#snap-hook). What follows is what is left.
-
-### 4. The flexure requirement
-
-- **A `flexure` requirement measure**: a static study, a load face, a
-  direction, a required deflection (`deflection_mm`, or `fold_deg` and
-  `length_mm` for a hinge), the root faces and the permissible strain.
-  It scales the study to the deflection by linearity and reports the root
-  strain, the force, the tip slope, the across-layers strain for the
-  part's print direction, and pass or fail against the limit. This is what
-  a flexure clip and a living hinge use, since neither is a SnapHook; a
-  SnapHook's hook can use it too, the study then checking the feature's
-  formula. A hinge past yield FAILS as elastic and its evidence says
-  `plastic: life from the coupon's fold counts`, never a pass.
-- **Mating**: the force by `flexure` and by the feature, and on the card,
-  so the user can feel whether the latch closes by thumb.
+and its tool (docs/modeling/README.md#snap-hook); check_print's flex item
+(docs/tolerances/README.md#flex); the `flexure` requirement
+(docs/requirements/README.md#flexure). What follows is what is left.
 
 ### 5. A snap is a designed overlap
 
@@ -164,8 +151,6 @@ profile), printed flat as one plate:
 
 ## Files
 
-- Requirements: `src/core/Requirements.{h,cpp}` (the `flexure` measure),
-  `src/remote/RemoteRequirements.cpp`.
 - Overlap: `src/core/Measure.cpp` (`ContactBetween`), the insertion check
   in `core/MeasureSections`, the motion study's clash reading.
 - Generators: `generators/snap_box/` (`build.py`, `README.md`,
@@ -185,7 +170,6 @@ profile), printed flat as one plate:
 
 | stage | what | size |
 |---|---|---|
-| 3 | the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |
 | 5 | the snap box generator, its controls, receipt, card and print job | M |
 | — | the user prints the coupon and records its numbers, regenerates the box from them, prints it and fills in the card; the docs say what it found | print |
@@ -202,9 +186,6 @@ is a datasheet's, and the docs say so.
 
 ## Verified by
 
-- **Stage 3**: a `flexure` requirement on a cantilever
-  study scales to its deflection (the probe's numbers: 1.00 % at 1 mm on
-  that beam); a 180° PLA hinge web fails as elastic and says plastic.
 - **Stage 4**: a lid closing over a latch is clean in an exact motion
   study and in `check_insertion`; a lug deeper than the undercut is a clash
   with `snap_refused`; a seated overlap is a clash.

@@ -45,6 +45,98 @@ def hook_of(d):
             if f["type"] == "SnapHook"][0]
 
 
+def flexure(d, sid, body, faces, rep, per_mm):
+    """The same study held by a `flexure` requirement
+    (docs/requirements/README.md#flexure): scaled to the hook's undercut it
+    reads the study's strain per mm times that, against the print's limit;
+    past yield it says plastic; and what it refuses."""
+    doc = d.call("list_parts")["active_id"]
+
+    def ref(role):
+        return {"feature_id": body, "element": faces[role]}
+
+    base = {"kind": "flexure", "document": doc, "study": sid,
+            "face": ref("land"), "root": [ref("root_fillet_front")]}
+
+    def held(**more):
+        rid = d.call("add_requirement", name="flex",
+                     measure=dict(base, **more), bound={"kind": "pass"})["id"]
+        row = [r for r in d.call("check_requirements", ids=[rid])
+               ["requirements"] if r["id"] == rid][0]
+        d.call("remove_requirement", id=rid)
+        return row
+
+    y = rep["undercut_mm"]
+    row = held(deflection_mm=y, direction=[1, 0, 0], flex_plane="in_layer")
+    det = row["detail"]
+    expect(abs(row["value"] - per_mm * y) < 1e-6 * per_mm and row["unit"]
+           == "%" and abs(det["load_scale"] * det["studied_mm"] - y) < 1e-9,
+           f"the study scaled to the undercut: {row}")
+    # The part is printed on the profile that measured 1.2 % in the layer
+    # plane: that is the limit, as it is.
+    expect(det["limit_from"] == "profile" and det["limit_pct"] == 1.2
+           and det["design_factor"] == 1.0
+           and row["state"] == ("pass" if row["value"] <= 1.2 else "fail"),
+           f"held to the profile's snap strain: {row}")
+    expect("across_layers_mpa" in det and det["across_layers_mpa"]
+           < det["interlayer_limit_mpa"] and det["print_direction"]
+           == [0.0, 1.0, 0.0], f"and the layers at the root: {det}")
+    # Without a flex plane nothing says which of the profile's numbers
+    # applies: the material's yield strain, at half.
+    det = held(deflection_mm=y, direction=[1, 0, 0])["detail"]
+    expect(det["limit_from"] == "material" and det["design_factor"] == 2.0
+           and abs(det["permissible_strain_pct"] - 1.45) < 1e-12
+           and "not measured" in det["limit_source"],
+           f"the material's, unmeasured: {det}")
+    # A limit of the caller's own, and a design factor over it.
+    row = held(deflection_mm=y, direction=[1, 0, 0],
+               permissible_strain_pct=per_mm * y * 1.5, design_factor=2)
+    expect(row["state"] == "fail" and row["detail"]["limit_from"] == "given"
+           and "over the permissible" in str(row["detail"]["why"]),
+           f"a given limit over a factor: {row}")
+    # Twice as far is twice the strain: linear.
+    twice = held(deflection_mm=2 * y, direction=[1, 0, 0],
+                 permissible_strain_pct=100)
+    expect(abs(twice["value"] - 2 * per_mm * y) < 1e-6 * per_mm,
+           f"twice the deflection, twice the strain: {twice}")
+    # Bent far enough to be past yield it fails whatever limit is given,
+    # and says the bend is plastic: a linear study cannot say how long a
+    # root that yields at every bend lasts.
+    far = held(deflection_mm=10 * y, direction=[1, 0, 0],
+               permissible_strain_pct=100)
+    expect(far["state"] == "fail" and "plastic" in far["detail"]
+           and "yield" in far["detail"]["plastic"],
+           f"past yield is plastic, never a pass: {far}")
+    fold = held(fold_deg=90, permissible_strain_pct=100)
+    expect(fold["state"] == "fail" and "plastic" in fold["detail"]
+           and abs(fold["detail"]["turn_deg"] - 90) < 1e-6,
+           f"a fold of the same beam: {fold}")
+    for more, word in (({}, "deflection_mm"),
+                       ({"deflection_mm": y, "fold_deg": 10}, "exactly one"),
+                       ({"deflection_mm": 0}, "more than 0"),
+                       ({"fold_deg": 10, "direction": [1, 0, 0]}, "a turn"),
+                       ({"deflection_mm": y, "flex_plane": "upright"},
+                        "in_layer"),
+                       ({"deflection_mm": y, "design_factor": 0.5},
+                        "1 or more"),
+                       ({"deflection_mm": y, "strain": 1}, "strain")):
+        try:
+            d.call("add_requirement", name="bad", bound={"kind": "pass"},
+                   measure=dict(base, **more))
+        except RuntimeError as e:
+            expect(word in str(e), f"the refusal names {word!r}: {e}")
+        else:
+            raise AssertionError(f"add_requirement accepted {more}")
+    try:
+        d.call("add_requirement", name="bad", bound={"kind": "pass"},
+               measure=dict(base, deflection_mm=y, root=ref("land")))
+    except RuntimeError as e:
+        expect("list of the faces" in str(e), f"root is a list: {e}")
+    else:
+        raise AssertionError("a root that is not a list was accepted")
+    print("snap hook smoke: flexure OK")
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -172,6 +264,7 @@ def main():
         expect(0.9 <= force * moved <= 1.15,
                f"the feature's {force:.2f} N per mm against the study's "
                f"{1 / moved:.2f}")
+        flexure(d, sid, body["created_by"], faces, rep, study)
         print(f"snap hook smoke OK (the feature's root strain is "
               f"{feature / study:.2f} of the study's)")
     finally:

@@ -37,6 +37,13 @@ const std::vector<KindSpec>& Specs() {
        {"document", "study", "case", "face", "at", "quantity", "layer_normal",
         "readings", "expression", "unit"},
        {"document", "study"}},
+      {"flexure",
+       false,
+       "part",
+       {"document", "study", "case", "face", "direction", "deflection_mm",
+        "fold_deg", "root", "permissible_strain_pct", "flex_plane",
+        "design_factor"},
+       {"document", "study", "face", "root"}},
       {"study_result",
        true,
        "part",
@@ -238,7 +245,9 @@ void ValidateTypes(const std::string& kind, const char* document,
     if (m.contains(k) && !m.at(k).is_boolean())
       refuse(k, "true or false");
   for (const char* k : {"offset", "resolution", "allowance_mm", "lead_in_mm",
-                        "speed_rpm", "max_pressure_angle_deg", "within_deg"})
+                        "speed_rpm", "max_pressure_angle_deg", "within_deg",
+                        "deflection_mm", "fold_deg", "permissible_strain_pct",
+                        "design_factor"})
     if (m.contains(k) && !m.at(k).is_number())
       refuse(k, "a number");
   for (const char* k : {"samples", "rotations"})
@@ -353,6 +362,46 @@ void ValidateValues(const std::string& kind, const json& m) {
   } else if (kind == "follower") {
     oneOf("quantity", {"liftoff_rpm", "drop_rpm", "pressure_angle_deg",
                        "deviation_mm", "deviation_deg", "gap_mm", "gap_deg"});
+  } else if (kind == "flexure") {
+    // A member meant to bend, held to the strain its root takes at the
+    // deflection it is designed for (docs/requirements/README.md#flexure).
+    oneOf("flex_plane", {"in_layer", "across_layers"});
+    if (m.contains("deflection_mm") == m.contains("fold_deg"))
+      throw std::runtime_error(
+          "flexure needs how far the member bends: `deflection_mm` (how far "
+          "its `face` moves) or `fold_deg` (how far it turns, a hinge); "
+          "exactly one of the two");
+    for (const char* k :
+         {"deflection_mm", "fold_deg", "permissible_strain_pct"})
+      if (m.contains(k) && !(m.at(k).get<double>() > 0.0))
+        throw std::runtime_error(std::string("flexure ") + k +
+                                 " is more than 0, not " + m.at(k).dump());
+    if (m.contains("design_factor") &&
+        !(m.at("design_factor").get<double>() >= 1.0))
+      throw std::runtime_error("flexure design_factor divides the "
+                               "permissible strain: it is 1 or more, not " +
+                               m.at("design_factor").dump());
+    if (m.contains("direction")) {
+      const json& d = m.at("direction");
+      if (!d.is_array() || d.size() != 3 || !d[0].is_number() ||
+          !d[1].is_number() || !d[2].is_number() ||
+          (d[0].get<double>() == 0.0 && d[1].get<double>() == 0.0 &&
+           d[2].get<double>() == 0.0))
+        throw std::runtime_error(
+            "flexure direction is the way the deflection is measured, a "
+            "non-zero [x, y, z] in the part's frame, not " +
+            d.dump());
+      if (m.contains("fold_deg"))
+        throw std::runtime_error("flexure takes `direction` with "
+                                 "deflection_mm: a fold is a turn, which has "
+                                 "none");
+    }
+    const json& root = m.at("root");
+    if (!root.is_array() || root.empty())
+      throw std::runtime_error(
+          "flexure root is a non-empty list of the faces the bend strains, "
+          "each as add_load takes a face ({feature_id, element}), not " +
+          root.dump());
   } else if (kind == "study_result") {
     oneOf("quantity", {"max_displacement", "max_von_mises", "factor_of_safety",
                        "buckling_factor", "max_plastic_strain",

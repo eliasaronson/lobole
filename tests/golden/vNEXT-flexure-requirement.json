@@ -1,0 +1,53 @@
+{
+  "format": "designer-document",
+  "version": 248,
+  "requirements": [
+    {
+      "id": 1,
+      "name": "the latch's root",
+      "source": "the latch bends 0.6 mm over its catch, ten times a day",
+      "revision": 1,
+      "measure": {
+        "kind": "flexure",
+        "document": 7,
+        "study": 3,
+        "face": {
+          "feature_id": 1,
+          "element": "3/land"
+        },
+        "deflection_mm": 0.6,
+        "direction": [
+          1,
+          0,
+          0
+        ],
+        "root": [
+          {
+            "feature_id": 1,
+            "element": "3/root_fillet_front"
+          }
+        ],
+        "flex_plane": "in_layer",
+        "design_factor": 1.5
+      },
+      "bound": {
+        "kind": "pass"
+      }
+    }
+  ],
+  "features": [
+    {
+      "type": "Box",
+      "name": "Plate",
+      "id": 1,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 80,
+      "depth": 40,
+      "height": 5
+    }
+  ]
+}

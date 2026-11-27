@@ -3,7 +3,10 @@
 
 #include "remote/RemoteRequirements.h"
 #include "cad/CADKernel.h"
+#include "cad/CADMaterials.h"
 #include "common/Logger.h"
+#include "core/PrintAllowance.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
 #include "ui/SimRunActions.h"
@@ -94,6 +97,18 @@ const MethodDoc RequirementMethods[] = {
      "snap hook or a flexure is judged on, in a static "
      "study, or a formula over several faces' readings and the project's "
      "variables), "
+     "flexure {document: part, study, face (where the member is bent, as "
+     "add_load takes one), deflection_mm | fold_deg (how far that face "
+     "moves, or turns: exactly one), direction? ([x, y, z], unitless, the "
+     "way the deflection is measured; default its size), root (the faces "
+     "the bend strains), permissible_strain_pct?, flex_plane?: in_layer|"
+     "across_layers (which of the print profile's snap strains is the "
+     "limit), design_factor?, case?} (a member MEANT to bend: its static "
+     "study scaled to the deflection it is designed for, its root strain "
+     "there in percent against the given limit, else the print profile's "
+     "snap strain, else the material's yield strain at half; it also fails "
+     "past the material's yield, saying plastic, and where the bend pulls "
+     "the root's layers apart for the part's print direction; bound: pass), "
      "study_result {document, study, quantity: max_displacement|"
      "max_von_mises|factor_of_safety|buckling_factor|max_plastic_strain|"
      "max_temperature|temperature_margin|member_stress|member_fos|"
@@ -1503,6 +1518,174 @@ Taken MeasureBeamResult(ui::AppState& state, const json& m, const json& r,
   return t;
 }
 
+// A member meant to bend (docs/requirements/README.md#flexure): its static
+// study scaled, by linearity, to the deflection it is designed for, and its
+// root's strain there against what the print allows.
+Taken MeasureFlexure(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const uint64_t sid = m.at("study").get<uint64_t>();
+  if ((t.waitJob = RunStudy(state, "run_study", "id", sid, ctx)))
+    return t;
+  const Document* doc = state.document.get();
+  if (doc == nullptr)
+    throw std::runtime_error("flexure measures a part's study");
+  glm::dvec3 up =
+      doc->PrintSettings().part.direction.value_or(glm::dvec3(0.0, 0.0, 1.0));
+  up = glm::length(up) > 1e-12 ? glm::normalize(up) : glm::dvec3(0, 0, 1);
+  const auto probe = [&](const json& face, bool layers) {
+    json params{{"id", sid}, {"face", face}};
+    if (m.contains("case"))
+      params["case"] = m.at("case");
+    if (layers)
+      params["layer_normal"] = json::array({up.x, up.y, up.z});
+    return Call(state, "probe_study", params);
+  };
+
+  // How far the study's load moves the face, and so what it is times.
+  const json moved = probe(m.at("face"), false);
+  double studied = 0.0;
+  const bool fold = m.contains("fold_deg");
+  if (fold) {
+    if (!moved.contains("rotation_magnitude_deg"))
+      throw std::runtime_error("the face's nodes lie on a line: how far it "
+                               "turns is not determined");
+    studied = moved.at("rotation_magnitude_deg").get<double>();
+  } else if (m.contains("direction")) {
+    const json& d = m.at("direction");
+    const glm::dvec3 dir = glm::normalize(
+        glm::dvec3(d[0].get<double>(), d[1].get<double>(), d[2].get<double>()));
+    const json& tr = moved.at("translation_mm");
+    studied = std::abs(
+        glm::dot(dir, glm::dvec3(tr[0].get<double>(), tr[1].get<double>(),
+                                 tr[2].get<double>())));
+  } else {
+    studied = moved.at("translation_magnitude_mm").get<double>();
+  }
+  if (!(studied > 1e-12))
+    throw std::runtime_error(
+        std::string("the study's load does not ") + (fold ? "turn" : "move") +
+        " the face, so nothing scales it to the deflection: load the member "
+        "where it is bent");
+  const double wanted = m.at(fold ? "fold_deg" : "deflection_mm").get<double>();
+  const double scale = wanted / studied;
+
+  // The root: the largest strain on any of its faces, and the tension the
+  // bend puts across the layers there.
+  double strain = 0.0, across = 0.0;
+  bool anyAcross = false;
+  for (const json& face : m.at("root")) {
+    const json r = probe(face, true);
+    if (!r.contains("principal_strain_max_pct"))
+      throw std::runtime_error(
+          "the root has no strain to read: " +
+          r.value("strain_unavailable",
+                  std::string("the face carries no stress in the study's "
+                              "result")));
+    strain = std::max(strain,
+                      scale * r.at("principal_strain_max_pct").get<double>());
+    if (r.contains("across_layers_max_mpa")) {
+      across =
+          std::max(across, scale * r.at("across_layers_max_mpa").get<double>());
+      anyAcross = true;
+    }
+  }
+
+  // What the root may take: given, else the print's, as a snap hook reads
+  // it (docs/modeling/README.md#the-permissible-strain).
+  const auto& print = doc->PrintProcess();
+  const CADMaterials::MaterialProperties* row = nullptr;
+  if (print) {
+    CADMaterials::MaterialType type;
+    if (CADMaterials::MaterialLibrary::TryMaterialTypeFromString(
+            print->material, type))
+      row = &CADMaterials::MaterialLibrary::GetMaterial(type);
+  }
+  double limit = 0.0, factor = 1.0;
+  std::string from, source;
+  const std::string plane = m.value("flex_plane", std::string());
+  if (m.contains("permissible_strain_pct")) {
+    limit = m.at("permissible_strain_pct").get<double>();
+    from = "given";
+  } else {
+    const printfit::Profile* prof =
+        print && print->profile ? &*print->profile : nullptr;
+    const double measured = prof == nullptr       ? 0.0
+                            : plane == "in_layer" ? prof->snapStrainInLayerPct
+                            : plane == "across_layers"
+                                ? prof->snapStrainAcrossLayersPct
+                                : 0.0;
+    if (measured > 0.0) {
+      limit = measured;
+      from = "profile";
+      source = prof->snapStrainSource;
+      factor = snaphook::kMeasuredFactor;
+    } else if (row != nullptr && row->yieldStrainPct > 0.0) {
+      limit = row->yieldStrainPct;
+      from = "material";
+      source = row->yieldStrainBasis + "; not measured on a print";
+      factor = snaphook::kUnmeasuredFactor;
+    } else {
+      throw std::runtime_error(
+          "nothing says what the root may take: the part has no print "
+          "process whose material states a yield strain (set_print_process; "
+          "pla and petg state one) -- or give permissible_strain_pct");
+    }
+  }
+  if (m.contains("design_factor"))
+    factor = m.at("design_factor").get<double>();
+  const double permissible = limit / factor;
+
+  t.value = strain;
+  t.unit = "%";
+  json why = json::array();
+  bool pass = strain <= permissible * (1.0 + 1e-9);
+  if (!pass)
+    why.push_back("the root strain is over the permissible one");
+  t.detail = {{"root_strain_pct", strain},
+              {"permissible_strain_pct", permissible},
+              {"limit_pct", limit},
+              {"limit_from", from},
+              {"design_factor", factor},
+              {"load_scale", scale},
+              {"print_direction", json::array({up.x, up.y, up.z})}};
+  if (!source.empty())
+    t.detail["limit_source"] = source;
+  t.detail[fold ? "fold_deg" : "deflection_mm"] = wanted;
+  t.detail[fold ? "studied_deg" : "studied_mm"] = studied;
+  if (moved.contains("rotation_magnitude_deg"))
+    t.detail["turn_deg"] =
+        scale * moved.at("rotation_magnitude_deg").get<double>();
+  // Past the material's yield the bend is not elastic, whatever was given
+  // as the limit: each cycle yields the root, and a linear study says
+  // nothing of how many it lasts.
+  if (row != nullptr && row->yieldStrainPct > 0.0 &&
+      strain > row->yieldStrainPct) {
+    pass = false;
+    t.detail["plastic"] =
+        "the root is past the material's yield strain (" +
+        std::to_string(row->yieldStrainPct).substr(0, 4) +
+        " %): every bend yields it, so its life is a count of bends, which "
+        "the snap coupon measures and a linear study does not predict";
+    why.push_back("the root is past yield: plastic, not elastic");
+  }
+  // And the layers: the tension the bend puts across them at the root.
+  if (anyAcross && row != nullptr && row->interlayerMPa > 0.0) {
+    const double allowed = row->interlayerMPa / factor;
+    t.detail["across_layers_mpa"] = across;
+    t.detail["interlayer_limit_mpa"] = allowed;
+    if (across > allowed * (1.0 + 1e-9)) {
+      pass = false;
+      why.push_back("the bend pulls the root's layers apart");
+    }
+  }
+  if (!why.empty())
+    t.detail["why"] = why;
+  t.pass = pass;
+  if (m.contains("case"))
+    t.detail["case"] = m.at("case");
+  return t;
+}
+
 Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   const uint64_t sid = m.at("study").get<uint64_t>();
@@ -2746,6 +2929,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
   Activate(state, r.Document());
   if (kind == "study_probe")
     return MeasureStudyProbe(state, m, ctx);
+  if (kind == "flexure")
+    return MeasureFlexure(state, m, ctx);
   if (kind == "study_result")
     return MeasureStudyResult(state, m, ctx);
   if (kind == "clearance")

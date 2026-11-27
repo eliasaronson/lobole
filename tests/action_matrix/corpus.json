@@ -1182,6 +1182,11 @@
       "source": "tests/golden/v237-print-snap-strain.json"
     },
     {
+      "design": "golden/vNEXT-flexure-requirement",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-flexure-requirement.json"
+    },
+    {
       "design": "golden/v238-snap-hook",
       "kind": "golden",
       "source": "tests/golden/v238-snap-hook.json"

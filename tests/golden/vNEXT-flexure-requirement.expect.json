@@ -1,0 +1,16 @@
+{
+  "features": 1,
+  "bodies": 1,
+  "volumes": [
+    16000.0
+  ],
+  "requirements": [
+    {
+      "name": "the latch's root",
+      "kind": "flexure",
+      "bound": "pass",
+      "revision": 1,
+      "evidence": false
+    }
+  ]
+}

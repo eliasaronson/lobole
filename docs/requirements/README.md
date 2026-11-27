@@ -41,6 +41,7 @@ and the call a person would make agree by construction.
 | kind | document | through | reads | keys besides `document` |
 |---|---|---|---|---|
 | `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa, % (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean \| principal_max \| across_layers_max \| principal_strain_max, `layer_normal?`) or a formula (`readings`, `expression`, `unit?`) |
+| `flexure` | part | `run_study`, `probe_study` | pass (the root strain, %, as its value) | `study`, `face`, `root` (a list of faces), `deflection_mm` \| `fold_deg`, `direction?`, `permissible_strain_pct?`, `flex_plane?`: in_layer \| across_layers, `design_factor?`, `case?` |
 | `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C, K or N·m/deg | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, and on a beam study member_stress \| member_fos (`member`) \| torsional_stiffness (`rotation`) \| displacement_at (`at`) ([beam studies](../simulation/README.md#beam-studies)), `case?` |
 | `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` (top-level occurrences), `mode?`: mesh \| exact, `motion_study?` |
 | `contact` | assembly | `interference` | verdict | `a`, `b`, `expect`: clear \| touching \| not_clashing |
@@ -104,6 +105,50 @@ What a verdict needs to pass:
 - `cam_verify`: ok and complete, it cuts something, no operation failed,
   every thread judged in its band, every toleranced wall in its band, and
   every hole or thread the job leaves uncut matches an `allow_uncut` prefix.
+
+### Flexure
+
+A member that is MEANT to bend (a clip, a living hinge, a latch that is not
+a [SnapHook](../modeling/README.md#snap-hook)) is held by `flexure`: a
+static study of it, loaded where it is bent, read at the deflection it is
+designed for.
+
+- **Scaled, not re-solved.** The study is linear, so its answer at any
+  deflection is its answer at the study's load times a factor: `face` is
+  where the member is bent, `deflection_mm` how far that face moves (along
+  `direction`, or the size of its motion without one), or `fold_deg` how far
+  it turns. The detail gives `load_scale`, what the study's loads are times
+  to get there. A study whose load does not move the face is refused.
+- **The root strain** is the largest tensile principal strain on any face
+  of `root`, scaled ([strain](../simulation/README.md#strain)): the
+  requirement's value, in percent.
+- **The limit**, `permissible_strain_pct` if given; else the part's print
+  profile's snap strain for `flex_plane`
+  ([the snap coupon](../tolerances/README.md#the-snap-coupon)), as it is;
+  else the print material's yield strain at half, said to be unmeasured.
+  `design_factor` divides whichever it is. With no limit to be had it is
+  refused, naming `set_print_process`.
+- **Plastic is never a pass.** A root past the material's yield strain
+  fails whatever limit was given, and the detail's `plastic` says why:
+  every bend yields it, so its life is a count of bends, which a coupon
+  measures and a linear study cannot predict. A PLA living hinge folded
+  flat is this case.
+- **The layers.** The root faces are also read for the tension across the
+  part's print direction (`across_layers_mpa`), against the material's
+  interlayer strength over the same factor, and a root over it fails. This
+  is the study's own stress, so it sees what `check_print`'s
+  [flex](../tolerances/README.md#flex) item, which takes the bending stress
+  as uniaxial, does not: a beam wide for its thickness is held flat at its
+  root, which puts Poisson's ratio times its bending stress across its
+  WIDTH. On a hook printed on its side that is across its layers: the
+  hook of `tests/snap_hook_smoke.py`, 6 mm wide and 1.35 thick, reads
+  about a third of its root's bending stress there. No print has yet said
+  which of the two is right about a hook's life.
+
+Tests: `tests/snap_hook_smoke.py` (the study scaled to the hook's undercut
+against the feature's own strain, each source of the limit, twice the
+deflection, past yield, a fold, every refusal), golden
+`vNEXT-flexure-requirement`.
 
 ### A mate's whole range
 

@@ -387,6 +387,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A requirement's measure kind `flexure` {`document`: a part, `study`, `face`, `root`: a list of faces, `deflection_mm` \| `fold_deg` (exactly one), `direction`?, `permissible_strain_pct`?, `flex_plane`?: `in_layer` \| `across_layers`, `design_factor`?, `case`?}, bound `pass`: a member meant to bend, held to its root's strain at the deflection it is designed for ([flexure](../requirements/README.md#flexure)). A build that does not know it refuses the file; both or neither of the deflection and the fold, a number that is not over 0, a design factor under 1, a root that is not a list and an unknown flex plane are refused. Golden `vNEXT-flexure-requirement` |
 
 ## Paths in a project
 
