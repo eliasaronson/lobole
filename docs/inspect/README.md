@@ -360,7 +360,8 @@ shown and the chosen offset comes back. `regions: true` adds each connected
 island `{area_mm2, centroid}` and `region_count`: the total cannot say whether
 material is where you think it is, an island can. `loops: true` adds each
 island's outline as line/arc/other segments, for recovering the shape of a
-part you did not draw. `bodies` (body names or the feature ids that created
+part you did not draw, and the islands with it whether or not `regions` was
+asked for. `bodies` (body names or the feature ids that created
 them; part tabs only) cuts just those bodies, and an unknown one is refused
 naming the bodies there are. An unknown `base_plane` is refused.
 

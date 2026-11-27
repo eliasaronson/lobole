@@ -4483,8 +4483,10 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       out["enclosed_note"] = cut.enclosedNote;
     // The ISLANDS the cut crosses, biggest first. Off by default because the
     // total is what most callers want and this costs a second boolean.
-    if (p.value("regions", false)) {
-      const bool withLoops = p.value("loops", false);
+    // `loops` asks for the islands' outlines, so it asks for the islands:
+    // read only under `regions`, it was refused as an unknown parameter.
+    const bool withLoops = p.value("loops", false);
+    if (p.value("regions", false) || withLoops) {
       const auto regions =
           Measure::CrossSectionRegions(*bodies, origin, normal, withLoops);
       if (!regions)

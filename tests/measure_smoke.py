@@ -110,6 +110,13 @@ def own_axes(d, tmp):
     e = sec["extents"]
     expect(abs(e["length_mm"] - 80) < 1e-6 and abs(e["width_mm"] - 30) < 1e-6,
            f"the cut reads 80 x 30: {e}")
+    # `loops` alone is the islands with their outlines: read only under
+    # `regions`, it was refused as an unknown parameter.
+    outlined = d.call("section", base_plane="xy", offset=at[2],
+                      bodies=["Slab"], loops=True)
+    expect(outlined["region_count"] == 1 and
+           len(outlined["regions"][0]["loops"]) >= 1,
+           f"loops without regions answers the outline: {list(outlined)}")
     expect(abs(e["angle_deg"] - 30) < 1e-6, f"at 30 deg: {e}")
     expect(abs(e["center_mm"][0] - at[0]) < 1e-6 and
            abs(e["center_mm"][1] - at[1]) < 1e-6, f"centred: {e}")
