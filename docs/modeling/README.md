@@ -905,7 +905,7 @@ face; an unknown key. Each is refused before the feature is added
 Tests: `tests/test_snap_hook.cpp` (the arithmetic; the body, its volume and
 its names; what each default follows; every refusal; the round trip),
 `tests/snap_hook_smoke.py` (the RPC, and the feature against a study of
-the hook it built), golden `vNEXT-snap-hook`.
+the hook it built), golden `v238-snap-hook`.
 
 Not built: a catch given as a face of the mating part (a part's feature
 cannot name another part's face), a tool in the toolbar, and what reads a

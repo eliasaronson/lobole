@@ -1506,7 +1506,7 @@ json FeatureToJson(const Feature& feature) {
     if (!groove->standard.empty())
       j["standard"] = groove->standard;
   } else if (auto* hook = dynamic_cast<const SnapHookFeature*>(&feature)) {
-    j["face"] = {{"feature_id", hook->face.featureId}, // vNEXT
+    j["face"] = {{"feature_id", hook->face.featureId}, // v238
                  {"element", hook->face.name}};
     if (hook->at)
       j["at_mm"] = {hook->at->x, hook->at->y, hook->at->z};
@@ -2368,7 +2368,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "/groove_flank_b (docs/parts/README.md#the-groove)",
      "face:object, from:object, offset:number, offset_expr?:string, "
      "standard?:'din471'|'din472'"},
-    {"SnapHook", kVersionNEXT,
+    {"SnapHook", 238,
      "face {feature_id, element} (a FLAT face of the body the hook grows "
      "from), at_mm? [x, y, z] (a point on it, in the part's frame; omitted = "
      "the face's centroid), toward [x, y, z] (the way the nose points, IN "
@@ -3686,7 +3686,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     groove->offset.expr = ReadExprText(j, "offset");
     groove->standard = j.value("standard", std::string{});
     out = std::move(groove);
-  } else if (type == "SnapHook") { // vNEXT
+  } else if (type == "SnapHook") { // v238
     const json& rj = j.at("face");
     refKeys(rj, "face");
     auto hook = std::make_unique<SnapHookFeature>(
