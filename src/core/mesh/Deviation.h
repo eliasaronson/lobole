@@ -28,10 +28,20 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace mesh {
+
+// An axis-aligned box in the scan's frame, [lo, hi] inclusive.
+struct RegionBox {
+  glm::dvec3 lo{0.0}, hi{0.0};
+  [[nodiscard]] bool Holds(const glm::dvec3& p) const {
+    return p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x &&
+           p.y <= hi.y && p.z <= hi.z;
+  }
+};
 
 struct DeviationOptions {
   // > 0: the tolerance asked for; 0: the scan's own noise (ScanTolerance).
@@ -44,6 +54,10 @@ struct DeviationOptions {
   // -1 measures every point to the nearest surface whichever way it faces
   // (a body rebuilt from the very mesh, where the nearest is the right one).
   double minFacingCos = 0.3;
+  // Only the scan's vertices inside it are measured and totalled (the rest
+  // keep NaN, as a vertex with no body within reach does), and only the
+  // body's samples inside it count toward `noScan`.
+  std::optional<RegionBox> region;
   const std::atomic<bool>* cancel = nullptr; // read between blocks
   std::function<void(double)> progress;      // 0-1
 };
@@ -61,6 +75,9 @@ struct DeviationHotspot {
 
 struct Deviation {
   bool cancelled = false;
+  // The share of the scan's area inside `region` (1 without one): what the
+  // totals below describe.
+  double regionShare = 1.0;
   // Per scan vertex: the signed distance (NaN where no surface of the body
   // lies within `reachMm`) and the body's face it was measured to.
   std::vector<float> distanceMm;

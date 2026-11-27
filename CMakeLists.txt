@@ -410,6 +410,7 @@ set(core_sources
     src/core/MeasureInsertion.cpp
     src/core/SequenceTimeline.cpp
     src/core/MeasureSections.cpp
+    src/core/MeasureExtents.cpp
     src/core/PrintSplit.cpp
     src/core/ThreadStandards.cpp
     src/core/FitStandards.cpp

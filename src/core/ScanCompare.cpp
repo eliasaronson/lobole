@@ -166,6 +166,31 @@ std::string Gather(const Document& doc, const Request& r, Input& out) {
            ") made no body to compare the scan with: name the feature that "
            "made the body (get_state's created_by)";
   out.scan = Joined(scans);
+  if (r.box) {
+    const glm::dvec3 &lo = r.box->lo, &hi = r.box->hi;
+    for (int k = 0; k < 3; k++) {
+      if (!std::isfinite(lo[k]) || !std::isfinite(hi[k]))
+        return "box_mm: min and max are three finite numbers of mm each";
+      if (!(lo[k] < hi[k]))
+        return "box_mm: min must be below max on every axis (x, y and z); "
+               "on " +
+               std::string(1, "xyz"[k]) + " it is " + Mm(lo[k]) + " to " +
+               Mm(hi[k]);
+    }
+    const bool holds =
+        std::any_of(out.scan->positions.begin(), out.scan->positions.end(),
+                    [&](const glm::dvec3& p) { return r.box->Holds(p); });
+    if (!holds) {
+      glm::dvec3 slo, shi;
+      out.scan->Bounds(slo, shi);
+      return "box_mm holds no vertex of the scan '" + out.scanName +
+             "', which spans [" + Mm(slo.x) + ", " + Mm(slo.y) + ", " +
+             Mm(slo.z) + "] to [" + Mm(shi.x) + ", " + Mm(shi.y) + ", " +
+             Mm(shi.z) +
+             "] mm: give a box {min, max} (world mm) that "
+             "crosses it";
+    }
+  }
 
   const double tol =
       r.toleranceMm ? *r.toleranceMm : mesh::ScanTolerance(*out.scan);
@@ -183,6 +208,7 @@ Outcome Run(const Input& in, const std::atomic<bool>* cancel,
   mesh::DeviationOptions o;
   o.toleranceMm = in.request.toleranceMm.value_or(0.0);
   o.chordMm = in.chordMm;
+  o.region = in.request.box;
   o.cancel = cancel;
   if (fraction != nullptr)
     o.progress = [fraction](double f) { fraction->store(f); };
@@ -215,6 +241,11 @@ nlohmann::json ReplyJson(const Input& in, const mesh::Deviation& d) {
   out["unmatched"] = d.unmatched;
   out["opposed"] = d.opposed;
   out["reach_mm"] = d.reachMm;
+  if (in.request.box) {
+    out["box_mm"] = {{"min", Json(in.request.box->lo)},
+                     {"max", Json(in.request.box->hi)}};
+    out["box_share"] = d.regionShare;
+  }
   size_t features = 0;
   for (const mesh::DeviationHotspot& h : d.hotspots)
     features += h.feature ? 1 : 0;
@@ -249,27 +280,41 @@ receipt::Receipt ReceiptOf(const Input& in, const mesh::Deviation& d) {
   size_t features = 0;
   for (const mesh::DeviationHotspot& h : d.hotspots)
     features += h.feature ? 1 : 0;
+  // Over a box, every claim is of the box: it says so, and how much of
+  // the scan that was.
+  std::string within, share;
+  if (in.request.box) {
+    const glm::dvec3 &lo = in.request.box->lo, &hi = in.request.box->hi;
+    within = " inside box_mm [" + Mm(lo.x) + ", " + Mm(lo.y) + ", " + Mm(lo.z) +
+             "] to [" + Mm(hi.x) + ", " + Mm(hi.y) + ", " + Mm(hi.z) + "]";
+    char buf[96];
+    std::snprintf(buf, sizeof buf,
+                  "; measured over box_mm only: %.1f%% of the scan's area",
+                  100.0 * d.regionShare);
+    share = buf;
+  }
   receipt::Claim c(
-      "no patch of '" + in.scanName + "' stands past " + Mm(d.toleranceMm) +
-          " mm of '" + in.bodyName + "' over more than " +
+      "no patch of '" + in.scanName + "'" + within + " stands past " +
+          Mm(d.toleranceMm) + " mm of '" + in.bodyName + "' over more than " +
           Mm(mesh::kHotspotFeatureAreaMm2) + " mm2",
       oracle, features == 0 ? receipt::Verdict::Pass : receipt::Verdict::Fail);
   c.value = static_cast<double>(features);
   c.note = std::to_string(features) + " feature hotspot(s), " +
-           std::to_string(d.hotspots.size() - features) + " texture";
+           std::to_string(d.hotspots.size() - features) + " texture" + share;
   r.Add(std::move(c));
   // What the scan never saw was not checked.
   constexpr double kSeen = 0.02;
   if (d.noScan > kSeen) {
     char buf[64];
     std::snprintf(buf, sizeof buf, "%.1f%%", 100.0 * d.noScan);
-    r.Unverifiable("'" + in.bodyName + "' where no scan lies under it", oracle,
-                   std::string(buf) +
-                       " of the body's area has no scan facing its way "
-                       "under it: nothing there was compared");
+    r.Unverifiable(
+        "'" + in.bodyName + "'" + within + " where no scan lies under it",
+        oracle,
+        std::string(buf) + " of the body's area has no scan facing its way "
+                           "under it: nothing there was compared");
   } else {
-    receipt::Claim seen("the scan covers '" + in.bodyName + "'", oracle,
-                        receipt::Verdict::Pass);
+    receipt::Claim seen("the scan covers '" + in.bodyName + "'" + within,
+                        oracle, receipt::Verdict::Pass);
     seen.value = 1.0 - d.noScan;
     r.Add(std::move(seen));
   }

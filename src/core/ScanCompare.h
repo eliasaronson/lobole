@@ -30,6 +30,10 @@ namespace scancompare {
 struct Request {
   uint64_t scanId = 0, bodyId = 0; // the features that made them
   std::optional<double> toleranceMm;
+  // Only the scan's vertices inside this world box [lo, hi] are measured
+  // and totalled, and only the body's surface inside it is measured back
+  // (docs/inspect/README.md#a-region-of-the-scan).
+  std::optional<mesh::RegionBox> box;
 };
 
 // One face of the body as the reply names it.
@@ -53,7 +57,8 @@ struct Input {
 // Every input checked and gathered, before anything runs: "" and `out`
 // filled, or why not -- a scan that is no mesh body, a body that is the
 // scan, a feature that made nothing, a tolerance that is not a positive
-// number. Throws nothing.
+// number, a box that is not finite, not min < max on every axis, or holds
+// no vertex of the scan. Throws nothing.
 std::string Gather(const Document& doc, const Request& request, Input& out);
 
 // The surface of `bodies` (each with its index among the document's) as

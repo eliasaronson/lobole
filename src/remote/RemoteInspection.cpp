@@ -23,6 +23,7 @@
 #include "core/InputHash.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/MeasureExtents.h"
 #include "core/MeasureSeal.h"
 #include "core/MeasureSections.h"
 #include "core/MeshCollide.h"
@@ -1356,15 +1357,31 @@ static constexpr MethodDoc InspectionMethods[] = {
      "not zero (a face the fixed Gauss rule can get wrong was checked by a "
      "second estimate); past 1e-9 of the figure, `warnings` names the body "
      "and the faces whose estimate did not settle "
-     "(docs/inspect/README.md#the-face-by-face-integrator).",
+     "(docs/inspect/README.md#the-face-by-face-integrator). "
+     "Beside each world box, `obox_mm` is a box along the body's OWN axes "
+     "(each body row's, and the top level's for everything together, the "
+     "assembly's too): {size (mm, largest first), axes (three unit vectors "
+     "in that order), center (mm, world), axes_from, note?}. The axes are "
+     "the principal axes of the volume's inertia, so a body lying at 30 deg "
+     "reads its own length; the sizes are measured along them exactly (a "
+     "B-Rep's tight box in that frame, a mesh's vertices), though the box "
+     "need not be the smallest one. Two principal moments within 1% of "
+     "each other (a square or round section) leave the axes across the "
+     "third to the smallest rectangle round the body seen along it "
+     "(axes_from inertia_and_outline); all three (a cube, a sphere) take "
+     "the world axis, Z then Y then X, giving the smallest box and that "
+     "rectangle (world_and_outline); each says so in `note` "
+     "(docs/inspect/README.md#the-oriented-box).",
      "part?:string|int, body?:int", remote::NoFlags,
      "bodies?:{bbox_max:number[], bbox_min:number[], body:int, "
      "center_of_mass_mm:number[], inertia:number[][], "
      "mass_g:number|null, material:string, name:string, "
      "surface_area_mm2:number, volume_mm3:number, density?:number, "
      "volume_uncertainty_mm3?:number, area_uncertainty_mm2?:number, "
-     "printed?:object|null}[], warnings?:string[], "
+     "printed?:object|null, obox_mm?:object|null}[], warnings?:string[], "
      "bbox_mm:{max:number[], min:number[], size:number[]}|null, "
+     "obox_mm:{size:number[], axes:number[][], center:number[], "
+     "axes_from:string, note?:string}|null, "
      "total:{center_of_mass_mm:number[], mass_g:number|null, "
      "volume_mm3:number, printed?:object}, "
      "occurrences?:{center_of_mass_mm:number[], "
@@ -1975,14 +1992,24 @@ static constexpr MethodDoc InspectionMethods[] = {
      "tolerance deep), vertices, box_mm, body_index, face?, element?}, "
      "receipt}. Runs as a `deviation` job (background_jobs, "
      "cancel_background_job {kind: deviation}) and answers when it lands; "
-     "cancelled, it is refused saying so.",
-     "scan:int, body:int, tolerance_mm?:number>0", remote::NeedsPart,
+     "cancelled, it is refused saying so. `box_mm` {min: [x, y, z], max: "
+     "[x, y, z]} (world mm) asks about a region only "
+     "(docs/inspect/README.md#a-region-of-the-scan): just the scan "
+     "vertices inside it are measured, totalled and grouped into hotspots, "
+     "and just the body's surface inside it is measured back for `no_scan`; "
+     "the reply echoes `box_mm` and gives `box_share`, the share of the "
+     "scan's area inside it, and the receipt's claims name the box. A box "
+     "not finite, not min < max on every axis, or holding no vertex of the "
+     "scan is refused before the job starts.",
+     "scan:int, body:int, tolerance_mm?:number>0, box_mm?:object",
+     remote::NeedsPart,
      "scan:object, body:object, tolerance_mm:number, "
      "tolerance_from:string, noise_mm:number, floor_mm:number, "
      "within:number, mean_mm:number, rms_mm:number, p95_mm:number, "
      "min_mm:number, max_mm:number, no_scan:number, unmatched:number, "
      "opposed:number, reach_mm:number, hotspot_count:int, "
      "feature_count:int, hotspots:object[], "
+     "box_mm?:{min:number[], max:number[]}, box_share?:number, "
      "receipt:{claims:object[], schema:string, standing:string, "
      "summary:string}"},
     {"set_scan_deviation",
@@ -1992,11 +2019,13 @@ static constexpr MethodDoc InspectionMethods[] = {
      "body, red outside, grey where no body is within reach) in place of "
      "its own render, with the results legend (range +- twice the "
      "tolerance or the 99th percentile, the tolerance drawn across the "
-     "bar). The same {scan, body, tolerance_mm?} and the same reply, with "
-     "shown: true, on the same `deviation` job. {clear: true} removes it "
+     "bar). The same {scan, body, tolerance_mm?, box_mm?} and the same "
+     "reply, with shown: true, on the same `deviation` job (over a box_mm, "
+     "the scan outside it is grey: not measured). {clear: true} removes it "
      "and answers {cleared} (whether one was shown). Display only: never "
      "saved; any edit of the part or a tab switch drops it.",
-     "scan?:int, body?:int, tolerance_mm?:number>0, clear?:bool",
+     "scan?:int, body?:int, tolerance_mm?:number>0, box_mm?:object, "
+     "clear?:bool",
      remote::NeedsPart,
      "shown?:bool, cleared?:bool, scan?:object, body?:object, "
      "tolerance_mm?:number, tolerance_from?:string, noise_mm?:number, "
@@ -2004,6 +2033,7 @@ static constexpr MethodDoc InspectionMethods[] = {
      "p95_mm?:number, min_mm?:number, max_mm?:number, no_scan?:number, "
      "unmatched?:number, opposed?:number, reach_mm?:number, "
      "hotspot_count?:int, feature_count?:int, hotspots?:object[], "
+     "box_mm?:{min:number[], max:number[]}, box_share?:number, "
      "receipt?:{claims:object[], schema:string, standing:string, "
      "summary:string}"},
     {"section",
@@ -2036,9 +2066,23 @@ static constexpr MethodDoc InspectionMethods[] = {
      "part (the outer walls, not the slab under them); an unknown one is "
      "refused naming the bodies there are. A mesh body is cut by its own "
      "triangles' slice; an open one's cut closes nothing, adds no area and "
-     "is named in `open_meshes` (docs/inspect/README.md#mesh-bodies).",
-     "base_plane, bodies, enclosed, loops, normal, offset, origin, part, "
-     "regions"},
+     "is named in `open_meshes` (docs/inspect/README.md#mesh-bodies). "
+     "The plane is {base_plane, offset?} or {normal, origin | offset}: with "
+     "a `normal`, `origin` is a point on the plane (mm) or `offset` the mm "
+     "along the normal from the world origin; anything else is refused. "
+     "`extents` says how big the cut is (docs/inspect/README.md#extents): "
+     "the smallest-area rectangle round every loop of it, {length_mm, "
+     "width_mm, angle_deg (its long side from u_axis toward v_axis, "
+     "0-180), long_axis, center_mm (world, on the plane), u_axis, v_axis "
+     "(the plane's own axes, u x v = the normal), chord_mm (how far a "
+     "B-Rep's curved section edges were sampled inside the curve, 1e-6 of "
+     "the bodies' size; 0 for meshes, exact to the slice)}, open mesh cuts "
+     "included; null when the plane cuts nothing. `direction` [x, y, z] "
+     "(unitless, projected into the plane) adds `along` {direction (the "
+     "unit vector used), extent_mm (along it), across_mm (in the plane at "
+     "right angles)}; a zero direction or one along the normal is refused.",
+     "base_plane, bodies, direction, enclosed, loops, normal, offset, origin, "
+     "part, regions"},
     {"set_section",
      "Enable/disable the live section clip {base_plane: xy|xz|yz, offset?, "
      "reverse?}. Works on part AND assembly tabs, with filled cut caps on "
@@ -2376,6 +2420,30 @@ json BoxJson(const Bnd_Box& box) {
   return json{{"min", {x0, y0, z0}},
               {"max", {x1, y1, z1}},
               {"size", {x1 - x0, y1 - y0, z1 - z0}}};
+}
+
+// A box along the bodies' own axes (Measure::OwnAxesBoxOf): sizes largest
+// first, the axes in that order, the centre, and where the axes came from
+// (docs/inspect/README.md#the-oriented-box).
+json OrientedBoxJson(const std::vector<Measure::BoxPiece>& pieces) {
+  const std::optional<Measure::OwnAxesBox> b = Measure::OwnAxesBoxOf(pieces);
+  if (!b)
+    return nullptr;
+  const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
+  json j{{"size", v3(b->size)},
+         {"axes", {v3(b->axes[0]), v3(b->axes[1]), v3(b->axes[2])}},
+         {"center", v3(b->center)},
+         {"axes_from", b->axesFrom}};
+  if (b->axesFrom == "inertia_and_outline")
+    j["note"] = "two principal moments agree within 1%, so the axes across "
+                "the third are the smallest rectangle round the body seen "
+                "along it";
+  else if (b->axesFrom == "world_and_outline")
+    j["note"] = "all three principal moments agree within 1% (a cube, a "
+                "sphere): no axis is the body's own, so the first is the "
+                "world axis giving the smallest box and the others the "
+                "smallest rectangle seen along it";
+  return j;
 }
 
 json PrintProfileWire(const ui::AppState& state, const printfit::Profile& pr) {
@@ -4242,11 +4310,33 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
   }
   if (m == "section") {
     // Cross-section area where a plane cuts through all bodies (I3). Plane:
-    // {base_plane: "xy"|"xz"|"yz", offset?: 0} OR {origin: [x,y,z],
-    // normal: [x,y,z]}.
+    // {base_plane: "xy"|"xz"|"yz", offset?} OR {normal: [x,y,z], origin:
+    // [x,y,z] | offset} -- `offset` the mm along the normal from the world
+    // origin, as it is for a base plane.
     glm::dvec3 origin(0.0), normal(0.0, 0.0, 1.0);
     double usedOffset = 0.0;
     bool derived = false;
+    const auto vec3 = [&](const char* key) {
+      const json& v = p.at(key);
+      if (!v.is_array() || v.size() != 3 ||
+          !std::all_of(v.begin(), v.end(),
+                       [](const json& x) { return x.is_number(); }))
+        throw std::runtime_error(std::string("section: `") + key +
+                                 "` is three numbers [x, y, z], not " +
+                                 v.dump());
+      return glm::dvec3(v[0].get<double>(), v[1].get<double>(),
+                        v[2].get<double>());
+    };
+    if (p.contains("base_plane") &&
+        (p.contains("normal") || p.contains("origin")))
+      throw std::runtime_error(
+          "section: give the plane ONE way -- {base_plane, offset?} or "
+          "{normal, origin | offset} -- not base_plane with normal/origin");
+    if (!p.contains("base_plane") && !p.contains("normal"))
+      throw std::runtime_error(
+          "section: name the plane -- {base_plane: xy|xz|yz, offset?} or "
+          "{normal: [x,y,z], origin: [x,y,z] | offset (mm along the "
+          "normal)}");
     if (p.contains("base_plane")) {
       const std::string bp = p.at("base_plane").get<std::string>();
       if (bp != "xy" && bp != "xz" && bp != "yz")
@@ -4266,11 +4356,37 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
               : p.at("offset").get<double>();
       origin = normal * usedOffset;
     } else {
-      const auto& o = p.at("origin");
-      const auto& nrm = p.at("normal");
-      origin = {o[0].get<double>(), o[1].get<double>(), o[2].get<double>()};
-      normal = {nrm[0].get<double>(), nrm[1].get<double>(),
-                nrm[2].get<double>()};
+      normal = vec3("normal");
+      if (!(glm::length(normal) > 0.0) || !std::isfinite(normal.x) ||
+          !std::isfinite(normal.y) || !std::isfinite(normal.z))
+        throw std::runtime_error("section: `normal` must be a finite, "
+                                 "non-zero vector [x, y, z]");
+      if (p.contains("origin") && p.contains("offset"))
+        throw std::runtime_error(
+            "section: give `origin` (a point on the plane, mm) OR `offset` "
+            "(mm along the normal from the world origin), not both");
+      if (p.contains("origin")) {
+        origin = vec3("origin");
+      } else if (p.contains("offset")) {
+        if (!p.at("offset").is_number())
+          throw std::runtime_error("section: `offset` is a number of mm");
+        origin = glm::normalize(normal) * p.at("offset").get<double>();
+      } else {
+        throw std::runtime_error(
+            "section: with `normal`, give `origin` (a point on the plane, "
+            "mm) or `offset` (mm along the normal from the world origin)");
+      }
+    }
+    // The extents along a direction in the plane, checked before anything
+    // is cut.
+    std::optional<glm::dvec3> direction;
+    if (p.contains("direction")) {
+      glm::dvec3 unit;
+      if (const std::string why =
+              Measure::InPlaneDirection(vec3("direction"), normal, unit);
+          !why.empty())
+        throw std::runtime_error("section: " + why);
+      direction = vec3("direction");
     }
     // On an ASSEMBLY tab the same question is about the assembled thing, so
     // every visible occurrence's bodies are placed by its solved transform
@@ -4341,6 +4457,24 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     }
     if (derived)
       out["offset"] = usedOffset; // say where it chose to cut
+    // How big the cut is: the smallest rectangle round its loops, in the
+    // plane's own axes, and along a direction when one was given
+    // (docs/inspect/README.md#extents).
+    if (const auto ext =
+            Measure::SectionExtentsOf(*bodies, origin, normal, direction)) {
+      const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
+      json e{{"length_mm", ext->length},     {"width_mm", ext->width},
+             {"angle_deg", ext->angleDeg},   {"long_axis", v3(ext->longAxis)},
+             {"center_mm", v3(ext->center)}, {"u_axis", v3(ext->u)},
+             {"v_axis", v3(ext->v)},         {"chord_mm", ext->chordMm}};
+      if (ext->along)
+        e["along"] = {{"direction", v3(ext->along->direction)},
+                      {"extent_mm", ext->along->extent},
+                      {"across_mm", ext->along->across}};
+      out["extents"] = std::move(e);
+    } else {
+      out["extents"] = nullptr; // the plane cuts nothing
+    }
     // The area the cut RINGS, not the area it crosses: the floor inside the
     // walls, the bore in the plate (docs/inspect/README.md#enclosed-area).
     if (cut.enclosed)
@@ -5674,13 +5808,29 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       // Everything weighed, together: every visible leaf where the solve
       // put it.
       Bnd_Box all;
+      std::vector<Measure::BoxPiece> pieces; // and along its own axes
       if (flat)
         for (const assembly::FlatInstance& inst : *flat)
-          if (inst.visible && inst.part != nullptr)
+          if (inst.visible && inst.part != nullptr) {
             AddMeasuredBox(all, inst.part->GetBodies(), inst.world);
+            const auto mass = Measure::MassOfBodies(inst.part->GetBodies(),
+                                                    nullptr, inst.material);
+            if (!mass)
+              continue;
+            size_t i = 0;
+            for (const Body& b : inst.part->GetBodies()) {
+              if (b.reference)
+                continue;
+              if (i < mass->bodies.size())
+                pieces.push_back(
+                    Measure::PieceOf(b, mass->bodies[i], inst.world));
+              i++;
+            }
+          }
       json out = {
           {"occurrences", rows},
           {"bbox_mm", BoxJson(all)},
+          {"obox_mm", OrientedBoxJson(pieces)},
           {"total",
            {{"volume_mm3", am.volume},
             {"center_of_mass_mm", {com.x, com.y, com.z}},
@@ -5746,6 +5896,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     bool anyPrinted = false;
     json out = json::array();
     json warnings = json::array();
+    std::vector<Measure::BoxPiece> pieces; // every body weighed
     for (size_t i = 0; i < mass->bodies.size(); i++) {
       const Measure::BodyMass& bm = mass->bodies[i];
       json inertia = json::array();
@@ -5782,6 +5933,9 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           BodyBounds(bodies[which], bmin, bmax, /*tight=*/true);
           entry["bbox_min"] = {bmin.x, bmin.y, bmin.z};
           entry["bbox_max"] = {bmax.x, bmax.y, bmax.z};
+          // And the box along its own axes.
+          pieces.push_back(Measure::PieceOf(bodies[which], bm));
+          entry["obox_mm"] = OrientedBoxJson({pieces.back()});
         }
       }
       if (bm.massKnown) {
@@ -5830,7 +5984,10 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         total["printed"] = {{"why", printedWhy}};
       }
     }
-    json reply{{"bodies", out}, {"bbox_mm", BoxJson(all)}, {"total", total}};
+    json reply{{"bodies", out},
+               {"bbox_mm", BoxJson(all)},
+               {"obox_mm", OrientedBoxJson(pieces)},
+               {"total", total}};
     if (!warnings.empty())
       reply["warnings"] = std::move(warnings);
     return reply;

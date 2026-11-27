@@ -46,6 +46,7 @@ add_executable(designer_tests
     test_print_allowance.cpp
     test_print_check.cpp
     test_measure_seal.cpp
+    test_measure_extents.cpp
     test_measure_insertion.cpp
     test_print_job.cpp
     test_serialization.cpp

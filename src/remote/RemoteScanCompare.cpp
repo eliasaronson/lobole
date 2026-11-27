@@ -10,6 +10,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/ScanCompareTool.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -68,6 +69,32 @@ json Compare(ui::AppState& state, Document* doc, const std::string& m,
                                t.dump());
     rq.toleranceMm = t.get<double>();
   }
+  if (p.contains("box_mm")) {
+    // A region of the scan: only its vertices inside are measured and
+    // totalled (docs/inspect/README.md#a-region-of-the-scan). Its shape is
+    // checked here, and against the scan in Gather, before any job starts.
+    const json& b = p.at("box_mm");
+    const auto corner = [&](const char* key) {
+      if (!b.is_object() || !b.contains(key) || !b.at(key).is_array() ||
+          b.at(key).size() != 3 ||
+          !std::all_of(b.at(key).begin(), b.at(key).end(),
+                       [](const json& x) { return x.is_number(); }))
+        throw std::runtime_error(
+            m +
+            ": box_mm is {min: [x, y, z], max: [x, y, z]} in world mm, "
+            "not " +
+            b.dump());
+      const json& c = b.at(key);
+      return glm::dvec3(c[0].get<double>(), c[1].get<double>(),
+                        c[2].get<double>());
+    };
+    const glm::dvec3 lo = corner("min"), hi = corner("max");
+    for (auto it = b.begin(); it != b.end(); ++it)
+      if (it.key() != "min" && it.key() != "max")
+        throw std::runtime_error(m + ": box_mm takes min and max, not '" +
+                                 it.key() + "'");
+    rq.box = mesh::RegionBox{lo, hi};
+  }
   auto input = std::make_shared<scancompare::Input>();
   if (const std::string why = scancompare::Gather(*doc, rq, *input);
       !why.empty())
@@ -117,9 +144,10 @@ std::optional<json> HandleScanCompareRpc(ui::AppState& state, Document* doc,
         throw std::runtime_error("clear is true, to remove the deviation "
                                  "map; to show one pass {scan, body}");
       if (p.contains("scan") || p.contains("body") ||
-          p.contains("tolerance_mm"))
-        throw std::runtime_error("clear takes nothing else: scan, body and "
-                                 "tolerance_mm are for showing a map");
+          p.contains("tolerance_mm") || p.contains("box_mm"))
+        throw std::runtime_error("clear takes nothing else: scan, body, "
+                                 "tolerance_mm and box_mm are for showing "
+                                 "a map");
       const bool was = state.scanDeviation.outcome != nullptr;
       if (g_offFrameCompare == nullptr) // parked: answered when dispatched
         ui::ClearScanDeviation(state);

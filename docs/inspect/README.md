@@ -215,7 +215,8 @@ accepted, as is a datum with an `occurrence` (in an assembly, `frame`
 
 `mass_properties {body?, part?}` → per body `volume_mm3`, `surface_area_mm2`,
 `center_of_mass_mm`, `inertia` (3×3 about the centre of mass), `material`,
-`density`, `mass_g`, and a measured `bbox`, each row's `body` its index
+`density`, `mass_g`, a measured `bbox` and a box along its own axes
+(`obox_mm`, [the oriented box](#the-oriented-box)), each row's `body` its index
 among the part's bodies (a Derived ghost is not weighed, and the rows after
 it keep their own indices and boxes); plus `total {volume_mm3,
 center_of_mass_mm, mass_g}` and `bbox_mm {min, max, size}`, the measured box
@@ -248,6 +249,39 @@ that centre (`inertia_g_mm2`).
 The Properties dock shows the same numbers for the active part (cached by
 document version), and a centre-of-gravity marker can be drawn in the
 viewport.
+
+### The oriented box
+
+Beside every world box, `obox_mm` is a box along the body's OWN axes:
+each body row's, and the top level's for everything weighed together (an
+assembly's too, every visible leaf where the solve put it). `{size, axes,
+center, axes_from, note?}`: the sizes in mm largest first, the three unit
+axes in that order, the centre in world mm. A part lying at 30 degrees, or
+a scan imported at whatever angle the scanner held it, reads its own
+length without being turned by hand (`Measure::OwnAxesBoxOf`,
+`src/core/MeasureExtents.{h,cpp}`).
+
+- **The axes** are the principal axes of the volume's inertia -- the one
+  the same reply reports, combined over the bodies by the parallel axis
+  rule -- so a mesh body and the B-Rep it was made from agree.
+- **The sizes** are measured along them exactly: a B-Rep's tight box in
+  that frame (the [located-box memo](../modeling/README.md#bounding-boxes-are-memoized-on-the-shape)
+  keeps it, so a repeat call does not pay again), a mesh's vertices. The
+  box is the body's own for any body with three distinct moments; it is
+  not promised to be the smallest box that fits.
+- **Equal moments** leave axes that are not the body's. When two agree
+  within 1% of the largest (a square or round section, a long thin bar),
+  the axis of the odd one stays, and the two across it are the smallest
+  rectangle round the body seen along it: `axes_from:
+  inertia_and_outline`. When all three agree (a cube, a sphere), the first
+  axis is the world axis -- Z, then Y, then X on a tie -- giving the
+  smallest box, the others that rectangle: `world_and_outline`. Either
+  says so in `note`; otherwise `axes_from` is `inertia`. The rectangle is
+  taken round the mesh's vertices or the B-Rep's tessellation (remembered
+  by the shape), and of rectangles within 0.1% of the smallest, the one at
+  the smallest angle from the world axis nearest the plane wins, so a round
+  body answers the same axes every time. A cube turned about one world axis reads its own sides; a cube
+  turned off every axis does not, and the note says why.
 
 ### The face-by-face integrator
 
@@ -318,8 +352,8 @@ Menger sponge is 6e-8 mm³ in 10⁶.
 
 ## Sections
 
-**The number.** `section {base_plane | origin+normal, offset?, part?,
-bodies?, regions?, loops?, enclosed?}` returns the cross-section area (`area_mm2`) where a plane cuts the
+**The number.** `section {base_plane | normal + (origin | offset),
+offset?, part?, bodies?, regions?, loops?, enclosed?, direction?}` returns the cross-section area (`area_mm2`) where a plane cuts the
 bodies — on an assembly tab, every visible occurrence in place. `offset` is
 mm along the normal; omitted, the cut goes through the middle of what is
 shown and the chosen offset comes back. `regions: true` adds each connected
@@ -333,6 +367,39 @@ naming the bodies there are. An unknown `base_plane` is refused.
 A [mesh body](#mesh-bodies) is cut by its slice, so a scan's cross-section
 area and outline are numbers too; an open one's cut does not close, adds no
 area, and is named in `open_meshes`.
+
+The plane is `{base_plane, offset?}` or `{normal, origin | offset}`: with a
+`normal`, `origin` is a point on the plane and `offset` the mm along the
+normal from the world origin, as it is for a base plane. A `normal` with
+neither, or with both, a zero normal, and a `base_plane` given with
+`normal` or `origin` are refused naming the two forms.
+
+### Extents
+
+Every reply carries `extents`, how big the cut is, without cutting slabs to
+find out (`Measure::SectionExtentsOf`, `src/core/MeasureExtents.{h,cpp}`):
+the smallest-area rectangle round every loop of the cut (rotating calipers
+on their convex hull) as `{length_mm, width_mm, angle_deg, long_axis,
+center_mm, u_axis, v_axis, chord_mm}`. `angle_deg` is the long side's angle
+from `u_axis` toward `v_axis` in [0, 180), the plane's own axes (`u x v` is
+the normal; for `xy` they are +X and +Y, for `xz` +X and -Z, for `yz` +Y and
++Z); `long_axis` is the same side as a world vector and `center_mm` the
+rectangle's middle, on the plane. Of rectangles within 1e-9 of the smallest
+area, the one with the smallest `angle_deg` is chosen, so a round cut
+answers the same rectangle each time. `null` when the plane cuts
+nothing.
+
+`direction: [x, y, z]` (unitless, projected into the plane) adds `along
+{direction, extent_mm, across_mm}`: the cut's extent along the projected
+unit direction and in the plane at right angles to it -- a width measured
+the way the drawing dimensions it. A zero direction, or one along the
+normal, is refused before anything is cut.
+
+A mesh body's slice is exact to its triangles, and an OPEN mesh's cut
+counts too: its outline has an extent though it encloses no area. A
+B-Rep's section edges (`BRepAlgoAPI_Section`, built non-destructively) are
+sampled to within 1e-6 of the bodies' size, inside the true curve:
+`chord_mm` says how far, and is 0 when only meshes were cut.
 
 ### Enclosed area
 
@@ -922,7 +989,7 @@ bodies are not counted twice.
 ## How far a body is from a scan
 
 A model built on a scan is checked against it: `compare_scan {scan, body,
-tolerance_mm?}` colours nothing and changes nothing; `set_scan_deviation`
+tolerance_mm?, box_mm?}` colours nothing and changes nothing; `set_scan_deviation`
 shows the same answer as a map; the **Compare to scan** tool on the part
 toolbar does both, with the places past the tolerance listed. `scan` is
 the feature_id of an Import read as a mesh body, `body` that of any other
@@ -970,6 +1037,21 @@ body (`src/core/mesh/Deviation.{h,cpp}`, `src/core/ScanCompare.{h,cpp}`).
   cancelled one is refused saying so. Everything is read and refused on the
   frame before the job starts.
 
+### A region of the scan
+
+`box_mm: {min: [x, y, z], max: [x, y, z]}` (world mm) asks about the part
+of the scan worth trusting -- a visual hull's band below its tent, a scan
+without the table it stood on. Only the scan's vertices inside the box are
+measured, totalled and grouped into hotspots, and only the body's surface
+inside it is measured back for `no_scan`; every total then describes the
+box (`mesh::DeviationOptions::region`). The reply echoes `box_mm` and adds
+`box_share`, the share of the scan's area inside it, and the receipt's
+claims name the box, the first one's note saying what share that was. On
+the map the scan outside the box is grey: not measured. A box that is not
+three finite numbers a corner, not `min < max` on every axis, or holds no
+vertex of the scan (the refusal says where the scan spans) is refused
+before the job starts. Without `box_mm` nothing changes.
+
 ### The map
 
 `set_scan_deviation {scan, body, tolerance_mm?}` draws the scan's vertices
@@ -1007,11 +1089,15 @@ named as it, and every other face inside the tolerance; a 1 mm plate
 scanned 0.6 mm into itself reads -0.6 on its top and +0.6 under it; a scan
 of half a bracket gives `no_scan` within 0.05 of the share it never saw; a
 scan against the body it was sampled from reads `within` over 0.99 with no
-feature; the tolerance's three sources; a cancel. The cost is `[slow]`: a
+feature; the tolerance's three sources; a block with a 3 mm lump on top,
+compared over a box that leaves the lump out, reads no feature, the
+`box_share` its faces say and nothing measured outside; a cancel. The
+cost is `[slow]`: a
 505k-triangle scan against a 341k-triangle body measured 1.6 CPU s, the
 budget 4. `scan_align_smoke.py` imports a scan, lays it on a box, fits a
-datum, compares (and cancels one), shows and clears the map, and reads the
-same numbers after save and reopen; `refused_calls_smoke.py` covers each
+datum, compares (and cancels one), compares over a box (and has the bad
+boxes refused), shows and clears the map, and reads the same numbers after
+save and reopen; `refused_calls_smoke.py` covers each
 refusal changing nothing; the GUI tests
 `scan_compare/a_raised_face_and_a_sunk_one_are_the_hotspots` (the
 toolbar's defaults, the job, the map and its legend, a row framing its
@@ -1152,6 +1238,14 @@ placed twice and reversed from one cache entry, the volume's bits the same
 whether the area was integrated with it or after, a body with no face in
 doubt no dearer than the three passes, 197 unchanged bodies a lookup, and a
 tube trimmed by 40 intersection curves within its budget),
+`test_measure_extents.cpp` (a box and a mesh of it turned 30 degrees read
+their own length, width and angle from the section's extents and their own
+sizes from the oriented box, placed by an occurrence's transform too; the
+extent along a direction and across it; a round cut's diameter, sampled
+inside the circle and the same each time; the refused directions; a
+square bar off every axis, a cube turned about Z and a sphere naming where
+their axes came from), the headless `measure_smoke` (the same through the
+RPCs, and the plane's refusals),
 `test_measure.cpp` (enclosed area: four wall bodies ring exactly the
 floor, a gap encloses nothing, a plate encloses its bore level and tilted;
 the exact distance over a 96-gon shaft in its bore, concentric and off

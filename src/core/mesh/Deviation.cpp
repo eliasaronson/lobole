@@ -210,6 +210,8 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
       if (!(vertexArea[i] > 0.0))
         continue; // an unused vertex
       const glm::dvec3& v = scan.positions[i];
+      if (o.region && !o.region->Holds(v))
+        continue; // outside the region asked about: not measured
       Bvh::Closest c = o.minFacingCos > -1.0
                            ? bodySurface.Nearest(v, scanNormal[i],
                                                  o.minFacingCos, out.reachMm)
@@ -246,7 +248,11 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
   out.maxMm = -out.minMm;
   std::vector<std::pair<double, double>> magnitudes;
   magnitudes.reserve(nv);
+  double scanArea = 0.0;
   for (size_t i = 0; i < nv; i++) {
+    scanArea += vertexArea[i];
+    if (o.region && !o.region->Holds(scan.positions[i]))
+      continue; // the totals describe the region alone
     area += vertexArea[i];
     const double d = out.distanceMm[i];
     if (!(vertexArea[i] > 0.0) || std::isnan(d))
@@ -271,6 +277,7 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
   } else {
     out.minMm = out.maxMm = 0.0;
   }
+  out.regionShare = scanArea > 0.0 ? area / scanArea : 0.0;
   out.unmatched = area > 0.0 ? 1.0 - matched / area : 0.0;
   out.opposed = area > 0.0 ? opposed / area : 0.0;
 
@@ -283,7 +290,7 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
     const FacingSurface scanSurface(Bvh::For(scanPtr));
     const double under = std::max(5.0 * tol, 2.0 * out.spacingMm);
     const size_t sblocks = (s.size() + kBlock - 1) / kBlock;
-    std::vector<size_t> missing(sblocks, 0);
+    std::vector<size_t> missing(sblocks, 0), counted(sblocks, 0);
     std::atomic<size_t> doneS{0};
     parallel::For(sblocks, [&](size_t b) {
       if (stop.load(std::memory_order_relaxed))
@@ -293,10 +300,14 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
         return;
       }
       const size_t end = std::min(s.size(), (b + 1) * kBlock);
-      for (size_t i = b * kBlock; i < end; i++)
+      for (size_t i = b * kBlock; i < end; i++) {
+        if (o.region && !o.region->Holds(s[i].point))
+          continue; // the body outside the region is not asked about
+        counted[b]++;
         if (!scanSurface.Nearest(s[i].point, s[i].normal, o.minFacingCos, under)
                  .found)
           missing[b]++;
+      }
       const size_t k = doneS.fetch_add(1) + 1;
       if (o.progress && (k % 16 == 0 || k == sblocks))
         report(forward + (1.0 - forward) * double(k) / double(sblocks));
@@ -307,7 +318,9 @@ Deviation CompareToBody(std::shared_ptr<const TriMesh> scanPtr,
     }
     const size_t miss =
         std::accumulate(missing.begin(), missing.end(), size_t{0});
-    out.noScan = s.empty() ? 0.0 : double(miss) / double(s.size());
+    const size_t asked =
+        std::accumulate(counted.begin(), counted.end(), size_t{0});
+    out.noScan = asked == 0 ? 0.0 : double(miss) / double(asked);
   }
 
   // The hotspots: the vertices past the tolerance, joined to every other of

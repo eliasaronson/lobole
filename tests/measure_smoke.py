@@ -7,7 +7,9 @@
 The GUI Measure tool sits on the `measure` RPC and Measure:: core; this
 exercises that core headlessly: a face area, an edge length, a circular
 edge's radius (the C3 addition), the distance between two elements, and the
-mass_properties center-of-mass the CoG marker draws.
+mass_properties center-of-mass the CoG marker draws. A slab and a mesh of
+it lying at 30 degrees read their own sizes from mass_properties' oriented
+box and section's extents, and section refuses a plane it cannot read.
 
 Usage: measure_smoke.py <path-to-designer-binary>
 """
@@ -28,6 +30,118 @@ import host_load  # noqa: E402
 def expect(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def refused(d, method, want, **params):
+    try:
+        d.call(method, **params)
+    except RuntimeError as e:
+        expect(want in str(e), f"{method} {params}: the refusal says "
+               f"'{want}': {e}")
+        return
+    raise AssertionError(f"{method} {params} was accepted")
+
+
+def turned_box_stl(path, size, deg, at):
+    """An 80 x 30 x 20 box turned `deg` about Z and moved to `at`, as a
+    binary STL: twelve triangles, outward."""
+    import struct
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    hx, hy, hz = (v / 2.0 for v in size)
+
+    def p(x, y, z):
+        return (at[0] + c * x - s * y, at[1] + s * x + c * y, at[2] + z)
+    v = [p(x, y, z) for x in (-hx, hx) for y in (-hy, hy) for z in (-hz, hz)]
+    # corner index = 4*ix + 2*iy + iz; each face counter-clockwise outside
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6),
+             (0, 2, 6, 4), (1, 5, 7, 3)]
+    tris = []
+    for a, b, cc, dd in quads:
+        tris += [(a, b, cc), (a, cc, dd)]
+    with open(path, "wb") as f:
+        f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
+        for t in tris:
+            f.write(struct.pack("<3f", 0, 0, 0))
+            for i in t:
+                f.write(struct.pack("<3f", *v[i]))
+            f.write(b"\0\0")
+
+
+def own_axes(d, tmp):
+    """A part lying at 30 degrees reads its own sizes: section's extents and
+    mass_properties' oriented box, on a B-Rep box and on a mesh of it
+    (docs/inspect/README.md#extents, #the-oriented-box)."""
+    size, deg, at = (80.0, 30.0, 20.0), 30.0, (40.0, -25.0, 10.0)
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    d.call("new_project")
+    hx, hy = size[0] / 2, size[1] / 2
+    corners = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "Turned",
+        "plane": {"origin": [at[0], at[1], 0], "normal": [0, 0, 1],
+                  "uAxis": [c, s, 0]},
+        "entities": [{"type": "line", "a": list(corners[i]),
+                      "b": list(corners[(i + 1) % 4])} for i in range(4)]})
+    d.call("add_feature", feature={
+        "type": "Extrude", "name": "Slab", "sketch_id": sk["id"],
+        "distance": size[2], "mode": "new_body"})
+    stl = os.path.join(tmp, "turned.stl")
+    turned_box_stl(stl, size, deg, (at[0] + 200.0, at[1], at[2]))
+    d.call("import_step", path=stl, representation="mesh", keep_origin=True)
+
+    mp = d.call("mass_properties")
+    expect(len(mp["bodies"]) == 2, f"a slab and a mesh: {mp['bodies']}")
+    for row in mp["bodies"]:
+        ob = row["obox_mm"]
+        for got, want in zip(ob["size"], size):
+            expect(abs(got - want) < 1e-4,
+                   f"{row['name']} reads its own sizes {size}: {ob}")
+        expect(abs(abs(ob["axes"][0][0] * c + ob["axes"][0][1] * s) - 1)
+               < 1e-6, f"{row['name']}'s long axis lies at 30 deg: {ob}")
+        expect(ob["axes_from"] == "inertia" and "note" not in ob, ob)
+        wx = row["bbox_max"][0] - row["bbox_min"][0]
+        expect(wx > size[0] + 1, f"the world box is the larger: {row}")
+    both = mp["obox_mm"]
+    expect(both["size"][0] > 200.0, f"together, one box round both: {both}")
+
+    # The section through the slab's middle, with and without a direction.
+    sec = d.call("section", base_plane="xy", offset=at[2],
+                 bodies=["Slab"], direction=[1, 0, 0])
+    e = sec["extents"]
+    expect(abs(e["length_mm"] - 80) < 1e-6 and abs(e["width_mm"] - 30) < 1e-6,
+           f"the cut reads 80 x 30: {e}")
+    expect(abs(e["angle_deg"] - 30) < 1e-6, f"at 30 deg: {e}")
+    expect(abs(e["center_mm"][0] - at[0]) < 1e-6 and
+           abs(e["center_mm"][1] - at[1]) < 1e-6, f"centred: {e}")
+    expect(e["u_axis"] == [1.0, 0.0, 0.0] and e["v_axis"] == [0.0, 1.0, 0.0],
+           f"the xy plane's own axes: {e}")
+    expect(abs(e["along"]["extent_mm"] - (80 * c + 30 * s)) < 1e-6 and
+           abs(e["along"]["across_mm"] - (80 * s + 30 * c)) < 1e-6,
+           f"along x and across it: {e}")
+    # The mesh, cut by `normal` + `offset` -- the form the row promises.
+    msec = d.call("section", normal=[0, 0, 2], offset=at[2],
+                  direction=[c, s, 0])
+    me = msec["extents"]
+    expect(me["chord_mm"] > 0, f"a B-Rep in the cut states its chord: {me}")
+    expect(abs(msec["area_mm2"] - 2 * 80 * 30) < 1e-3,
+           f"normal + offset cuts both at z = {at[2]}: {msec}")
+    expect(abs(me["along"]["extent_mm"] - (200.0 * c + 80)) < 1e-3,
+           f"along the slabs' axis, both: {me}")
+    # The plane's refusals, each naming what is accepted.
+    refused(d, "section", "give `origin`", normal=[0, 0, 1])
+    refused(d, "section", "not both", normal=[0, 0, 1], offset=1,
+            origin=[0, 0, 1])
+    refused(d, "section", "non-zero", normal=[0, 0, 0], offset=1)
+    refused(d, "section", "ONE way", base_plane="xy", normal=[0, 0, 1])
+    refused(d, "section", "name the plane", offset=3)
+    refused(d, "section", "along the plane's normal", base_plane="xy",
+            offset=at[2], direction=[0, 0, 1])
+    refused(d, "section", "is zero", base_plane="xy", offset=at[2],
+            direction=[0, 0, 0])
+    refused(d, "section", "three numbers", base_plane="xy", offset=at[2],
+            direction=[1, 0])
+    miss = d.call("section", base_plane="xy", offset=500)
+    expect(miss["extents"] is None, f"a plane past it cuts nothing: {miss}")
 
 
 def main():
@@ -314,6 +428,7 @@ def main():
                f"a repeat mass_properties costs {repeat_cpu:.2f} s of the "
                f"app's CPU (under 0.1 s: the answer is memoized)")
 
+        own_axes(d, tmp)
         print("measure_smoke: OK")
     finally:
         app.terminate()

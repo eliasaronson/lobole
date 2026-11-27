@@ -45,7 +45,8 @@ glm::dvec3 ToLocal(const glm::dvec3& world) {
 // noise of at most `noise`, turned and placed by kTurn / kCentre. Closed.
 std::shared_ptr<const mesh::TriMesh> ScannedBox(const glm::dvec3& lo,
                                                 const glm::dvec3& hi,
-                                                double spacing, double noise) {
+                                                double spacing, double noise,
+                                                bool turned = true) {
   std::vector<glm::dvec3> soup;
   for (int axis = 0; axis < 3; axis++)
     for (int side : {-1, 1}) {
@@ -81,7 +82,9 @@ std::shared_ptr<const mesh::TriMesh> ScannedBox(const glm::dvec3& lo,
   std::mt19937_64 rng(0xb0c5);
   std::uniform_real_distribution<double> u(-noise, noise);
   for (size_t i = 0; i < m.positions.size(); i++)
-    m.positions[i] = ToWorld(m.positions[i] + u(rng) * glm::normalize(n[i]));
+    m.positions[i] =
+        turned ? ToWorld(m.positions[i] + u(rng) * glm::normalize(n[i]))
+               : m.positions[i] + u(rng) * glm::normalize(n[i]);
   m.quantum = mesh::Float32Quantum(m.positions);
   mesh::BuildAdjacency(m);
   return std::make_shared<const mesh::TriMesh>(std::move(m));
@@ -297,6 +300,77 @@ TEST_CASE("compare_scan: the tolerance is asked, else the noise, never under "
       scancompare::Run(fine, nullptr, nullptr).deviation;
   CHECK(floored.toleranceFrom == "chord");
   CHECK(floored.toleranceMm == 0.01);
+}
+
+TEST_CASE("compare_scan over a box ignores a lump outside it and says what "
+          "share of the scan it measured",
+          "[scan_compare][mesh_body]") {
+  // A block scanned as made, with a 3 mm lump on its top the model lacks
+  // -- a hull's tent, say -- at x 8..12 of its -15..15. Not turned: the
+  // region is a box in world mm.
+  const glm::dvec3 lo(-15.0, -12.0, -5.0), hi(15.0, 12.0, 5.0);
+  const auto block = ScannedBox(lo, hi, 0.5, 0.02, false);
+  const auto lump =
+      ScannedBox({8.0, -3.0, 5.0}, {12.0, 3.0, 8.0}, 0.5, 0.02, false);
+  mesh::TriMesh both = *block;
+  const uint32_t base = static_cast<uint32_t>(both.positions.size());
+  both.positions.insert(both.positions.end(), lump->positions.begin(),
+                        lump->positions.end());
+  for (const auto& t : lump->triangles)
+    both.triangles.push_back({t[0] + base, t[1] + base, t[2] + base});
+  mesh::BuildAdjacency(both);
+  const auto scan = std::make_shared<const mesh::TriMesh>(std::move(both));
+  CADShape shape(BRepPrimAPI_MakeBox(gp_Pnt(lo.x, lo.y, lo.z), hi.x - lo.x,
+                                     hi.y - lo.y, hi.z - lo.z)
+                     .Shape());
+  Body body;
+  body.name = "block";
+  body.shape = shape;
+  body.createdBy = 2;
+
+  // The whole scan: the lump is a feature 3 mm proud.
+  const scancompare::Outcome all =
+      scancompare::Run(InputOf(scan, {&body}, 0.1), nullptr, nullptr);
+  CHECK(all.deviation.regionShare == 1.0);
+  CHECK(all.deviation.maxMm > 2.9);
+  CHECK(all.reply.contains("box_share") == false);
+  REQUIRE_FALSE(all.deviation.hotspots.empty());
+  CHECK(all.deviation.hotspots.front().feature);
+  CHECK(all.receipt.Roll() == receipt::Standing::Failed);
+
+  // Up to x = 4: the lump is outside, and so is the block's +x end.
+  scancompare::Input in = InputOf(scan, {&body}, 0.1);
+  in.request.box = mesh::RegionBox{{-16.0, -13.0, -6.0}, {4.0, 13.0, 9.0}};
+  const scancompare::Outcome got = scancompare::Run(in, nullptr, nullptr);
+  const mesh::Deviation& d = got.deviation;
+  // The share by the faces' areas: of the block's 2520 mm2 the -x end
+  // (240) and 19/30 of the four long faces (2040), against the 2628 mm2 of
+  // block and lump; the vertices' areas blur its edge by half a spacing.
+  const double share = (240.0 + 2040.0 * 19.0 / 30.0) / 2628.0;
+  std::printf("box: share %.4f (faces say %.4f), max %.4f, within %.4f, "
+              "no_scan %.4f, %zu hotspots\n",
+              d.regionShare, share, d.maxMm, d.within, d.noScan,
+              d.hotspots.size());
+  CHECK(std::abs(d.regionShare - share) < 0.01);
+  CHECK(d.maxMm < 0.1);
+  CHECK(d.within > 0.99);
+  CHECK(d.unmatched == 0.0);
+  CHECK(d.noScan < 0.01); // the block inside the box is all scanned
+  for (const mesh::DeviationHotspot& h : d.hotspots)
+    CHECK_FALSE(h.feature);
+  // Outside the box nothing was measured: the map leaves it grey.
+  for (size_t i = 0; i < scan->positions.size(); i++)
+    if (scan->positions[i].x > 4.0 + 1e-9)
+      CHECK(std::isnan(d.distanceMm[i]));
+  CHECK(got.receipt.Roll() == receipt::Standing::Verified);
+  REQUIRE(got.reply.contains("box_share"));
+  CHECK(got.reply["box_share"].get<double>() == d.regionShare);
+  CHECK(got.reply["box_mm"]["max"][0].get<double>() == 4.0);
+  bool says = false;
+  for (const receipt::Claim& c : got.receipt.Claims())
+    says =
+        says || c.note.find("measured over box_mm only") != std::string::npos;
+  CHECK(says);
 }
 
 TEST_CASE("compare_scan stops when it is cancelled", "[scan_compare]") {

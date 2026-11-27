@@ -15,13 +15,16 @@ fitted on the laid scan's top, and the placement and the datum read the
 same after save and reopen. The laid scan is compared with the box
 (`compare_scan`, docs/inspect/README.md#how-far-a-body-is-from-a-scan, a
 `deviation` job): nearly all of it within its noise, no feature past the
-tolerance, and the same numbers after save and reopen; its map is shown
+tolerance, the same over a box holding half of it (which says what share
+that was, and refuses a box it cannot use), and the same numbers after
+save and reopen; its map is shown
 and cleared (`set_scan_deviation`). `cancel_align`: a cancelled fit answers
 with a refusal and leaves the import where it stood; a cancelled compare
 answers with a refusal too.
 
 Usage: scan_align_smoke.py <path-to-designer-binary>
 """
+import json
 import math
 import os
 import random
@@ -198,6 +201,38 @@ def compared(d, import_id, box_id):
                               "hotspot_count")}
 
 
+def compared_in_box(d, import_id, box_id):
+    """compare_scan over a region, the low half of the box along x, and
+    the boxes it refuses (docs/inspect/README.md#a-region-of-the-scan)."""
+    region = {"min": [-1.0, -1.0, -1.0],
+              "max": [SIZE[0] / 2, SIZE[1] + 1.0, SIZE[2] + 1.0]}
+    r = d.call("compare_scan", scan=import_id, body=box_id, box_mm=region)
+    print(f"compare in a box: { {k: v for k, v in r.items() if k != 'hotspots'} }")
+    expect(r["box_mm"] == region, f"the box comes back: {r}")
+    expect(0.2 < r["box_share"] < 0.8,
+           f"about half the scan's area is in the box: {r['box_share']}")
+    expect(r["within"] > 0.95 and r["feature_count"] == 0,
+           f"the half it measured is within: {r}")
+    expect(r["no_scan"] < 0.05, f"the box's half of the body is seen: {r}")
+    claims = r["receipt"]["claims"]
+    expect(any("box_mm" in json.dumps(c) for c in claims),
+           f"the receipt names the box: {claims}")
+    for bad, want in (
+            ({"min": [0, 0, 0], "max": [10, 0, 10]}, "min must be below max"),
+            ({"min": [500, 500, 500], "max": [600, 600, 600]},
+             "holds no vertex of the scan"),
+            ({"min": [0, 0, 0]}, "box_mm is {min"),
+            ({"min": [0, 0, 0], "max": [1, 1, 1], "mid": [0, 0, 0]},
+             "takes min and max"),
+            ({"min": [0, 0, 0], "max": [1, "a", 1]}, "box_mm is {min")):
+        try:
+            d.call("compare_scan", scan=import_id, body=box_id, box_mm=bad)
+        except RuntimeError as e:
+            expect(want in str(e), f"box_mm {bad} refused saying '{want}': {e}")
+            continue
+        raise AssertionError(f"box_mm {bad} was accepted")
+
+
 def main():
     binary = sys.argv[1]
     tmp = tempfile.mkdtemp(prefix="lobole_scan_align_")
@@ -267,6 +302,7 @@ def main():
         # How far the box is from the laid scan, and its map.
         cancel_compare(d, app.port, import_id, box_id)
         numbers = compared(d, import_id, box_id)
+        compared_in_box(d, import_id, box_id)
         shown = d.call("set_scan_deviation", scan=import_id, body=box_id)
         expect(shown.get("shown") is True, f"the map is shown: {shown}")
         expect(d.call("set_scan_deviation", clear=True)["cleared"] is True,

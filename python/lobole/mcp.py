@@ -1494,7 +1494,11 @@ def set_section(enabled: bool = True, base_plane: str | None = None,
 
 _reference("section", "Cross-section area where a plane cuts through all "
           "bodies (inspection). Plane: base_plane 'xy'|'xz'|'yz' + offset, "
-          "or explicit origin+normal. Returns {area_mm2}. Use to check wall "
+          "or a normal with an origin or with an offset (mm along it). "
+          "Returns {area_mm2} and `extents`, the smallest rectangle round "
+          "the cut {length_mm, width_mm, angle_deg, long_axis, center_mm}: "
+          "how big a body or a scan is at that level; direction=[x, y, z] "
+          "adds `along` {extent_mm, across_mm}. Use to check wall "
           "thickness / material at a cut. regions=True adds each connected "
           "ISLAND ({area_mm2, centroid}, biggest first) — two islands where you "
           "expected one is a feature that is not joined. loops=True adds "
@@ -1535,7 +1539,11 @@ _reference("interference", "Interference (clash) check: returns {clash: bool, "
           "assembly as built (printed parts printed, inertia_g_mm2). A "
           "part's body row carries volume_uncertainty_mm3 and "
           "area_uncertainty_mm2 where they are not zero; `warnings` names a "
-          "body whose figure may be off by more than 1e-9 of it.")
+          "body whose figure may be off by more than 1e-9 of it. Each "
+          "body and the total also carry `obox_mm` {size (largest first), "
+          "axes, center, axes_from}: a box along the body's OWN principal "
+          "axes, so a part or a scan lying at an angle reads its own "
+          "length.")
 def mass_properties(body: int | None = None,
                     part: str | int | None = None) -> dict:
     return _call("mass_properties", **_given(body=body, part=part))
