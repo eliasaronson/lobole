@@ -245,7 +245,8 @@ void TubeToEnvelope(const std::optional<tube::TubeRules>& rules, json& j) {
 // reads, whichever store opens it; a copy the profile rules refuse is
 // refused here too. v175: and the profile's `layer_height_mm` and
 // `z_gap_mm` when it states them. v185: and its `slender_ratio` with its
-// `slender_ratio_source`.
+// `slender_ratio_source`. vNEXT: and its `snap_strain_in_layer_pct` and
+// `snap_strain_across_layers_pct` with their `snap_strain_source`.
 // v179: a tolerance's `printed`
 // (docs/tolerances/README.md#printed-press-fits). Only "press" is a printed
 // tolerance; anything else is refused, never read as an unprinted one.
@@ -316,7 +317,8 @@ void PrintToEnvelope(const std::optional<printfit::Process>& p, json& j) {
     for (const char* key :
          {"conditions", "stl_deflection_mm", "layer_height_mm", "z_gap_mm",
           "bed_mm", "bed_exclude_mm", "line_width_mm", "slender_ratio",
-          "slender_ratio_source", "rows"})
+          "slender_ratio_source", "snap_strain_in_layer_pct",
+          "snap_strain_across_layers_pct", "snap_strain_source", "rows"})
       if (pj.contains(key))
         m[key] = pj.at(key);
   }

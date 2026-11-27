@@ -86,6 +86,13 @@ json PrintProfileToJson(const printfit::Profile& p) {
     j["slender_ratio"] = p.slenderRatio;
     j["slender_ratio_source"] = p.slenderSource;
   }
+  // vNEXT: each when stated, the source with either.
+  if (p.snapStrainInLayerPct > 0.0)
+    j["snap_strain_in_layer_pct"] = p.snapStrainInLayerPct;
+  if (p.snapStrainAcrossLayersPct > 0.0)
+    j["snap_strain_across_layers_pct"] = p.snapStrainAcrossLayersPct;
+  if (!p.snapStrainSource.empty())
+    j["snap_strain_source"] = p.snapStrainSource;
   json rows = json::array();
   for (const printfit::Row& r : p.table.rows)
     rows.push_back(PrintRowToJson(r));
@@ -99,12 +106,16 @@ printfit::Profile PrintProfileFromJson(const json& j) {
         "a print profile is an object {name, process, "
         "material, conditions?, stl_deflection_mm?, "
         "layer_height_mm?, z_gap_mm?, bed_mm?, bed_exclude_mm?, "
-        "line_width_mm?, slender_ratio?, slender_ratio_source?, rows}");
+        "line_width_mm?, slender_ratio?, slender_ratio_source?, "
+        "snap_strain_in_layer_pct?, snap_strain_across_layers_pct?, "
+        "snap_strain_source?, rows}");
   readctx::RefuseUnknownKeys(
       j,
       {"name", "process", "material", "conditions", "stl_deflection_mm",
        "layer_height_mm", "z_gap_mm", "bed_mm", "bed_exclude_mm",
-       "line_width_mm", "slender_ratio", "slender_ratio_source", "rows"},
+       "line_width_mm", "slender_ratio", "slender_ratio_source",
+       "snap_strain_in_layer_pct", "snap_strain_across_layers_pct",
+       "snap_strain_source", "rows"},
       "print profile");
   printfit::Profile p;
   p.name = j.value("name", std::string());
@@ -163,6 +174,20 @@ printfit::Profile PrintProfileFromJson(const json& j) {
       throw std::runtime_error("print profile slender_ratio_source must be "
                                "a string: where the ratio was read");
     p.slenderSource = j.at("slender_ratio_source").get<std::string>();
+  }
+  // vNEXT. Not a number is refused, never read as "not stated".
+  for (const char* key :
+       {"snap_strain_in_layer_pct", "snap_strain_across_layers_pct"})
+    if (j.contains(key) && !j.at(key).is_number())
+      throw std::runtime_error(std::string("print profile ") + key +
+                               " must be a number: a strain in percent");
+  p.snapStrainInLayerPct = j.value("snap_strain_in_layer_pct", 0.0);
+  p.snapStrainAcrossLayersPct = j.value("snap_strain_across_layers_pct", 0.0);
+  if (j.contains("snap_strain_source")) {
+    if (!j.at("snap_strain_source").is_string())
+      throw std::runtime_error("print profile snap_strain_source must be a "
+                               "string: where the strain was read");
+    p.snapStrainSource = j.at("snap_strain_source").get<std::string>();
   }
   if (j.contains("rows")) {
     if (!j.at("rows").is_array())

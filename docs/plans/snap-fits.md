@@ -124,9 +124,12 @@ print_coupon pattern for a flexing part:
 - **What to do with it**: snap each hook ten times (the count the user
   chooses, below); the largest strain that survives without a crack or a
   whitened root is the permissible strain for that orientation.
-  `--record --profile NAME --snap-strain-pct X` keeps it on the profile as
-  `snap_strain_pct` with `snap_strain_source` (one without the other
-  refused, like `slender_ratio`), `vNEXT`; the hinge row's fold counts go
+  `--record --profile NAME --in-layer-pct X --across-layers-pct Y` keeps
+  them on the profile as `snap_strain_in_layer_pct` and
+  `snap_strain_across_layers_pct` with one `snap_strain_source` (a strain
+  without the source, or the source without a strain, refused, like
+  `slender_ratio`), `vNEXT`: two numbers, since the two flex planes fail at
+  different strains and the flex item reads the one a member uses; the hinge row's fold counts go
   on the card, not the profile, since they are a life and not a limit.
 - Passes `check_print` itself, every item, and its own new flex item
   (below) for every hook but the upright control, which it must fail.
@@ -285,7 +288,7 @@ profile), printed flat as one plate:
   source; the PETG modulus).
 - Requirements: `src/core/Requirements.{h,cpp}` (`study_probe`
   quantities, the `flexure` measure), `src/remote/RemoteRequirements.cpp`.
-- Profile: `src/core/PrintAllowance.h` (`snapStrainPct`, source),
+- Profile: `src/core/PrintAllowance.h` (`snapStrainInLayerPct`, `snapStrainAcrossLayersPct`, source),
   `src/core/io/SerializePrintProfiles.cpp`, the part's embedded copy in the
   print serializer, the Settings window's profile page; `vNEXT`.
 - Feature: `src/core/features/SnapHookFeature.{h,cpp}`,
@@ -311,7 +314,7 @@ profile), printed flat as one plate:
   `GuiTestsModeling.cpp`.
 - Docs at landing: docs/simulation/README.md (strain, the linear limits
   above), docs/modeling/README.md (SnapHook), docs/tolerances/README.md
-  (the flex item, `snap_strain_pct`, the snap coupon),
+  (the flex item, the snap strains, the snap coupon),
   docs/requirements/README.md (`flexure`, the quantities),
   docs/inspect/README.md#designed-overlaps, docs/roadmap.md (the snap-fit
   line goes), docs/versioning/format.md.
@@ -321,7 +324,7 @@ profile), printed flat as one plate:
 | stage | what | size |
 |---|---|---|
 | 0 | strain read-out, the strain quantities in `study_probe`, `yield_strain_pct` | S |
-| 1 | the snap coupon, `snap_strain_pct` on the profile (`vNEXT`), `--record` | M |
+| 1 | the snap coupon, the snap strains on the profile (`vNEXT`), `--record` | M |
 | 2 | the SnapHook feature, its defaults, refusals, evidence, GUI tool | L |
 | 3 | `check_print`'s flex item and the `flexure` requirement | M |
 | 4 | a snap as a designed overlap: contact, insertion, motion | M |

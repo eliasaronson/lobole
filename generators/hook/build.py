@@ -39,8 +39,8 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from _lib import (arc_through, check, check_print, connect,  # noqa: E402
-                  fresh_project, line, print_receipt)
+from _lib import (check, check_print, connect,  # noqa: E402
+                  fresh_project, print_receipt, rounded)
 
 ROOT = Path(HERE).resolve().parent.parent
 OUT = Path(os.environ["LOBOLE_SCRATCH"]) / "hook" if \
@@ -135,42 +135,6 @@ def outline(s):
             (bend, s["r_bend"]), (tip_lo, rc), (tip_hi, rc),
             (saddle, s["r_saddle"]), ((P, t / 2), s["r_root"]),
             ((P, h), rc), ((0.0, h), 0.0)]
-
-
-def rounded(poly):
-    """Lines and tangent arcs for a polygon whose corners carry radii."""
-    n = len(poly)
-    cuts = []  # per corner: (point on the incoming edge, mid, outgoing)
-    for i, (p, r) in enumerate(poly):
-        if r <= 0.0:
-            cuts.append(None)
-            continue
-        a, b = poly[i - 1][0], poly[(i + 1) % n][0]
-        ua = _unit((a[0] - p[0], a[1] - p[1]))
-        ub = _unit((b[0] - p[0], b[1] - p[1]))
-        half = math.acos(max(-1.0, min(1.0, ua[0] * ub[0] + ua[1] * ub[1])))
-        d = r / math.tan(half / 2.0)
-        bis = _unit((ua[0] + ub[0], ua[1] + ub[1]))
-        hc = r / math.sin(half / 2.0)
-        centre = (p[0] + bis[0] * hc, p[1] + bis[1] * hc)
-        p1 = (p[0] + ua[0] * d, p[1] + ua[1] * d)
-        p2 = (p[0] + ub[0] * d, p[1] + ub[1] * d)
-        mid = (centre[0] - bis[0] * r, centre[1] - bis[1] * r)
-        cuts.append((p1, mid, p2))
-    ents = []
-    for i in range(n):
-        j = (i + 1) % n
-        start = cuts[i][2] if cuts[i] else poly[i][0]
-        end = cuts[j][0] if cuts[j] else poly[j][0]
-        ents.append(line(start, end))
-        if cuts[j]:
-            ents.append(arc_through(*cuts[j]))
-    return ents
-
-
-def _unit(v):
-    n = math.hypot(v[0], v[1])
-    return (v[0] / n, v[1] / n)
 
 
 # --- frames ---------------------------------------------------------------

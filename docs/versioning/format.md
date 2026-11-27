@@ -372,6 +372,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A print profile's `snap_strain_in_layer_pct` and `snap_strain_across_layers_pct` with their `snap_strain_source` ([the snap coupon](../tolerances/README.md#the-snap-coupon)): the root strain, percent, a member meant to bend survived, flexing in the layer plane and across the layers. Each is omitted when not stated and the source is written with either, in the store and in a part's embedded copy; a strain without the source, the source without a strain, or a strain below 0 is refused on load. An older build refuses the unknown keys. Golden `vNEXT-print-snap-strain` |
 
 ## Paths in a project
 

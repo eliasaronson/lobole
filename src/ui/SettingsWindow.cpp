@@ -957,6 +957,42 @@ void DrawPrintProfileForm(AppState& state, int index) {
   ImGui::SetItemTooltip("Where the ratio was read: a tower test, a data "
                         "sheet.");
 
+  // vNEXT: the strain a flexing member survived, which needs its source.
+  const auto strainField = [&](const char* label, const char* id,
+                               double& stored, const char* tip) {
+    double v = stored;
+    FormLabel(label);
+    if (ExprInputDouble(state, id, &v, "%.4g") && v != stored) {
+      stored = v;
+      edited = true;
+    }
+    ImGui::SetItemTooltip("%s", tip);
+  };
+  strainField("Snap strain in the layer plane (%, 0 = unmeasured)",
+              "###prof_snap_strain_in_layer", p.snapStrainInLayerPct,
+              "The root strain a snap hook or a flexure survived on the snap "
+              "coupon, bending in the layer plane: its thickness across the "
+              "bed. Needs its source below.");
+  strainField("Snap strain across the layers (%, 0 = unmeasured)",
+              "###prof_snap_strain_across_layers", p.snapStrainAcrossLayersPct,
+              "The same, bending across the layers: its thickness up the "
+              "print direction. Needs its source below.");
+  static char snapBuf[512];
+  static int snapFor = -1;
+  if (snapFor != index || !ImGui::IsAnyItemActive()) {
+    std::snprintf(snapBuf, sizeof(snapBuf), "%s", p.snapStrainSource.c_str());
+    snapFor = index;
+  }
+  FormLabel("Snap strain source");
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  ImGui::InputText("###prof_snap_strain_source", snapBuf, sizeof(snapBuf));
+  if (ImGui::IsItemDeactivatedAfterEdit() && p.snapStrainSource != snapBuf) {
+    p.snapStrainSource = snapBuf;
+    edited = true;
+  }
+  ImGui::SetItemTooltip("Where the strains were read: the snap coupon, a "
+                        "data sheet.");
+
   // The rows: kind, size range, allowance, source.
   ImGui::Spacing();
   ImGui::TextUnformatted("Allowances (mm on the diameter)");

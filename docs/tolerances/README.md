@@ -461,7 +461,9 @@ it.
 ### Print profiles
 
 A **print profile** (`printfit::Profile {name, table, stlDeflectionMm,
-layerHeightMm, zGapMm, bedMm, bedExcludeMm, lineWidthMm}`) is a named,
+layerHeightMm, zGapMm, bedMm, bedExcludeMm, lineWidthMm, slenderRatio,
+slenderSource, snapStrainInLayerPct, snapStrainAcrossLayersPct,
+snapStrainSource}`) is a named,
 user-owned copy of a table: one
 printer, one filament, one slicer preset. The CAM machine store is the pattern
 ([machine profiles](../cam/setup.md#machine-profiles)).
@@ -526,12 +528,23 @@ printer, one filament, one slicer preset. The CAM machine store is the pattern
   [slender](#slender) item, which without it judges by an unmeasured 8.
   `--seed` writes none. The Settings window edits both (`###prof_slender`,
   `###prof_slender_source`).
+- **The snap strains** (vNEXT): `snap_strain_in_layer_pct` and
+  `snap_strain_across_layers_pct` with one `snap_strain_source`: the root
+  strain, percent, a member meant to bend survived on
+  [the snap coupon](#the-snap-coupon), flexing in the layer plane (its
+  thickness across the bed) and across the layers (its thickness up the
+  print direction). Each is absent until measured; either needs the
+  source, and the source alone is refused. Not in the fingerprint: they
+  move no geometry by themselves. The Settings window edits them
+  (`###prof_snap_strain_in_layer`, `###prof_snap_strain_across_layers`,
+  `###prof_snap_strain_source`).
 - **The built-in tables stay**, read-only, as what a profile starts from: a
   new profile is the built-in table of its pair, "the defaults, corrected".
 - **The document carries its numbers.** A part printed with a profile has
   `print {process, material, profile, conditions, stl_deflection_mm?,
   layer_height_mm?, z_gap_mm?, bed_mm?, bed_exclude_mm?, line_width_mm?,
-  slender_ratio?, slender_ratio_source?, rows}`:
+  slender_ratio?, slender_ratio_source?, snap_strain_in_layer_pct?,
+  snap_strain_across_layers_pct?, snap_strain_source?, rows}`:
   the name and an embedded copy, the way a CAM setup embeds its machine. The
   copy is what every lookup reads (`printfit::Find` resolves it before the
   built-in table), so a part opens anywhere with what it was modelled with —
@@ -986,7 +999,11 @@ reported, not required — a metric thread's flanks overhang past 45°.
   itself stands at the origin, in a P1S's keep-out corner, so its own
   check leaves bed_fit to the plate).
 - `--record --profile NAME --gap-side MM --bore MM --pin MM --thread-went
-  yes|no --z-gap-layers N --post-gap-side MM` keeps the answer: the
+  yes|no --z-gap-layers N --post-gap-side MM` keeps the answer, and every
+  field of the profile it does not record as it was
+  (`_lib.profile_to_save`; `save_print_profile` replaces the profile, and
+  a record that rebuilt it from the fields it knew dropped a slender
+  ratio): the
   winners become rows over the profile (or, for a new name, the built-in
   table of `--process`/`--material`), each `source` naming the coupon and
   its date, the air its `z_gap_mm` (N layers of the profile's layer height,
@@ -999,6 +1016,38 @@ reported, not required — a metric thread's flanks overhang past 45°.
   bed (256 x 256 x 250), its keep-out zone and the preset's 0.45 mm wall
   line width -- given, too, to a stored profile of either name that lacks
   them.
+
+### The snap coupon
+
+`generators/snap_coupon/` ([README](../../generators/snap_coupon/README.md))
+measures what a profile's snap strains state: the root strain a printed
+member that is meant to bend survives, which depends on the way its layers
+lie and which no datasheet gives.
+
+- **What it prints.** Loose hooks of one length and thickness, each with a
+  nose that a gauge's tooth bends a different distance, so the root strain
+  steps across the material's `yield_strain_pct`
+  ([strain](../simulation/README.md#strain)); the same hooks three ways,
+  flexing in the layer plane (row A), across the layers (row B) and
+  standing up the print direction (row C, the control); and the gauge, a
+  channel the hook slides along past a tooth. Each hook is engraved with
+  its row and its strain.
+- **Where the strain comes from.** A static study of the hook, loaded on
+  the nose: the root fillet's `principal_strain_max_pct` over how far the
+  nose moved. Each nose is sized from that, not from the beam formula.
+- **What rests on the gap.** The hook has the profile's gap of slack in the
+  channel, and each nose stands prouder by what that slack gives away. So
+  the gap is measured first ([the coupon](#the-coupon)).
+- **`--record --profile NAME --in-layer-pct A --across-layers-pct B`**
+  keeps the largest strain of rows A and B that came through its snaps
+  clean, as the profile's `snap_strain_in_layer_pct` and
+  `snap_strain_across_layers_pct` with a `snap_strain_source` naming the
+  coupon, its date and the snaps. One flag alone keeps the other's number;
+  every other field of the profile is kept.
+
+Nothing reads the snap strains yet, and no coupon has been snapped: a
+profile states none until one is, and the datasheet's yield strain is all
+there is until then.
 
 ## Drawings
 

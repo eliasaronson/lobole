@@ -265,6 +265,69 @@ def profiles(d, port):
     expect(near(d.call("print_allowance", kind="hole", size_mm=8,
                        profile="Coupon P1S")["model_mm"], 8.25),
            "recording the Z gap kept the rows")
+    # A record keeps what it does not record. It re-saved the profile from
+    # the fields it knew, and a slender ratio stated since was dropped.
+    stated = {k: v for k, v in mine.items()
+              if k not in ("stl_deflection_stated",)}
+    stated.update({"slender_ratio": 6, "slender_ratio_source": "a tower",
+                   "snap_strain_in_layer_pct": 2.4,
+                   "snap_strain_source": "a snap coupon"})
+    d.call("save_print_profile", profile=stated)
+    out = subprocess.run(
+        [sys.executable, coupon, "--port", str(port), "--record",
+         "--profile", "Coupon P1S", "--size", "8", "--gap-side", "0.2"],
+        capture_output=True, text=True, timeout=60)
+    expect(out.returncode == 0, f"print_coupon --record again: {out.stderr}")
+    mine = {x["name"]: x for x in
+            d.call("list_print_profiles")["profiles"]}["Coupon P1S"]
+    expect(mine.get("slender_ratio") == 6
+           and mine.get("slender_ratio_source") == "a tower"
+           and mine.get("snap_strain_in_layer_pct") == 2.4
+           and mine.get("snap_strain_source") == "a snap coupon"
+           and near(mine.get("z_gap_mm", 0), 0.4),
+           f"a record keeps the fields it does not record: {mine}")
+    expect(near(d.call("print_allowance", kind="gap", size_mm=8,
+                       profile="Coupon P1S")["allowance_mm"], 0.4),
+           "and records the one it was given")
+    # The snap coupon records the strains its hooks survived the same way
+    # (docs/tolerances/README.md#the-snap-coupon): one row keeps the other.
+    snap = os.path.join(os.path.dirname(__file__), "..", "generators",
+                        "snap_coupon", "build.py")
+
+    def record_snap(*flags):
+        return subprocess.run(
+            [sys.executable, snap, "--port", str(port), "--record", *flags],
+            capture_output=True, text=True, timeout=60)
+
+    out = record_snap("--profile", "Coupon P1S", "--across-layers-pct", "1.5",
+                      "--snaps", "20")
+    expect(out.returncode == 0, f"snap_coupon --record: {out.stderr}")
+    mine = {x["name"]: x for x in
+            d.call("list_print_profiles")["profiles"]}["Coupon P1S"]
+    expect(mine.get("snap_strain_in_layer_pct") == 2.4
+           and mine.get("snap_strain_across_layers_pct") == 1.5
+           and "20 snaps" in mine.get("snap_strain_source", "")
+           and "2.4 % (kept)" in mine["snap_strain_source"]
+           and mine.get("slender_ratio") == 6
+           and near(mine.get("z_gap_mm", 0), 0.4),
+           f"the snap coupon's record: {mine}")
+    for flags, word in ((("--profile", "Coupon P1S"), "nothing to record"),
+                        (("--profile", "No such", "--in-layer-pct", "2"),
+                         "Coupon P1S"),
+                        (("--profile", "Coupon P1S", "--in-layer-pct", "0"),
+                         "more than 0")):
+        out = record_snap(*flags)
+        expect(out.returncode != 0 and word in out.stdout + out.stderr,
+               f"snap_coupon --record {flags} is refused: {out.stderr}")
+    # A strain with no source, and a source with no strain, are refused.
+    bare = {k: v for k, v in mine.items()
+            if k not in ("stl_deflection_stated", "snap_strain_source")}
+    refused(d, "save_print_profile", "snap_strain_source", profile=bare)
+    bare = {k: v for k, v in mine.items()
+            if k not in ("stl_deflection_stated", "snap_strain_in_layer_pct",
+                         "snap_strain_across_layers_pct")}
+    refused(d, "save_print_profile", "snap_strain_source without",
+            profile=bare)
     # The press (docs/tolerances/README.md#press-allowance): the built-in
     # default, to confirm; a profile with no press row reads it and says
     # so; the coupon's answer becomes the profile's own row.

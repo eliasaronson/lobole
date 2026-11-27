@@ -120,6 +120,17 @@ struct Profile {
   // source: a limit nobody can trace is a guess with a number on it.
   double slenderRatio = 0.0;
   std::string slenderSource;
+  // vNEXT: the strain a printed member that is MEANT to bend (a snap hook,
+  // a flexure) took at its root and survived, percent, as the snap coupon
+  // measured it (docs/tolerances/README.md#the-snap-coupon): flexing in
+  // the layer plane (the beam's thickness across the bed, walls running
+  // along it), and across the layers (its thickness up the print
+  // direction). 0 = not stated, and whatever sizes a member falls back on
+  // the material's datasheet yield strain, said to be unmeasured. Either
+  // needs the source, one for both: they are read off one print.
+  double snapStrainInLayerPct = 0.0;
+  double snapStrainAcrossLayersPct = 0.0;
+  std::string snapStrainSource;
   bool operator==(const Profile&) const = default;
 };
 

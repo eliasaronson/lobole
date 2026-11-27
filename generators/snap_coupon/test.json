@@ -1,0 +1,22 @@
+{
+  "order": 55,
+  "why": "On the P1S's K5 profile seeded into the instance's own config: the hook's study at two meshes read for the root strain per mm, the eighteen hooks and the gauge with every check_print item but bed_fit, the plate on the bed and its print job, the card; then a record, which must keep the profile's other fields.",
+  "steps": [
+    ["{python}", "-u", "{generators}/print_coupon.py", "--port", "{port}", "--seed"],
+    ["{python}", "-u", "{generators}/snap_coupon/build.py", "--port", "{port}", "--profile", "K5 PLA on P1S", "--out", "{out}/snap_coupon"],
+    ["{python}", "-u", "{generators}/snap_coupon/build.py", "--port", "{port}", "--record", "--profile", "K5 PLA on P1S", "--in-layer-pct", "2.2", "--across-layers-pct", "1.5"]
+  ],
+  "markers": [
+    "times the beam formula's .*; moved .* coarse to fine",
+    "print job snap_coupon_job.3mf",
+    "snap_coupon: 18 hooks and a gauge, every print check passed",
+    "snap_coupon: done",
+    "recorded in 'K5 PLA on P1S': snap_coupon .* in the layer plane 2.2 %, across the layers 1.5 %"
+  ],
+  "instance": "headless",
+  "budget_s": 240,
+  "readme": {
+    "runs": "`print_coupon.py --seed`, then `snap_coupon/build.py --profile \"K5 PLA on P1S\"` (the hook's study at two meshes, eighteen hooks and the gauge through `check_print`, the plate's `bed_fit` and print job, the card) and its `--record`",
+    "measured": "~90 s"
+  }
+}

@@ -1445,6 +1445,15 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       CHECK(pr.slenderRatio == pe.value("slender_ratio", 0.0));
       CHECK(pr.slenderSource ==
             pe.value("slender_ratio_source", std::string()));
+      // vNEXT: the strain a flexing member survived, each way, and their
+      // source. Dropped, a snap hook would be sized by a datasheet the
+      // user's own print had replaced.
+      CHECK(pr.snapStrainInLayerPct ==
+            pe.value("snap_strain_in_layer_pct", 0.0));
+      CHECK(pr.snapStrainAcrossLayersPct ==
+            pe.value("snap_strain_across_layers_pct", 0.0));
+      CHECK(pr.snapStrainSource ==
+            pe.value("snap_strain_source", std::string()));
     } else {
       CHECK_FALSE(doc.PrintProcess()->profile.has_value());
     }

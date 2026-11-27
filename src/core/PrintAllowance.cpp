@@ -374,6 +374,26 @@ std::string ValidateProfile(const Profile& p) {
   if (p.slenderRatio <= 0.0 && !p.slenderSource.empty())
     return who + "slender_ratio_source without the slender_ratio it is the "
                  "source of";
+  // vNEXT: the strain a flexing member survived, and where it came from.
+  for (const auto& [key, v] :
+       {std::pair{"snap_strain_in_layer_pct", p.snapStrainInLayerPct},
+        std::pair{"snap_strain_across_layers_pct",
+                  p.snapStrainAcrossLayersPct}})
+    if (!std::isfinite(v) || v < 0.0)
+      return who + key +
+             " (the root strain a flexing member survived, percent) must "
+             "be 0 (not stated) or a positive percentage, not " +
+             Mm(v);
+  {
+    const bool any =
+        p.snapStrainInLayerPct > 0.0 || p.snapStrainAcrossLayersPct > 0.0;
+    if (any && p.snapStrainSource.empty())
+      return who + "a snap strain needs its snap_strain_source: the snap "
+                   "coupon or data sheet it was read from";
+    if (!any && !p.snapStrainSource.empty())
+      return who + "snap_strain_source without a snap_strain_in_layer_pct "
+                   "or a snap_strain_across_layers_pct it is the source of";
+  }
   if (p.zGapMm > 0.0) {
     // A slicer ends air at a layer: air between layers is not air it can
     // print, so it is refused rather than rounded either way.

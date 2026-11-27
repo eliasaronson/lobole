@@ -1056,6 +1056,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "positional), line_width_mm? (the slicer's wall line width, what the "
      "printed mass takes a wall as), slender_ratio? and "
      "slender_ratio_source? (check_print's slender limit and where it was "
+     "read; absent when not stated), snap_strain_in_layer_pct?, "
+     "snap_strain_across_layers_pct? and snap_strain_source? (the root "
+     "strain, percent, a flexing member survived on the snap coupon, "
+     "flexing in the layer plane and across the layers, and where it was "
      "read; absent when not stated), rows[]{kind, "
      "from_mm, to_mm (absent = and up), allowance_mm, source}}. A printed "
      "part names one (set_print_process {profile}) and EMBEDS a copy. "
@@ -1071,6 +1075,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "layer_height_mm?:number, z_gap_mm?:number, bed_mm?:number[], "
      "bed_exclude_mm?:number[][], line_width_mm?:number, "
      "slender_ratio?:number, slender_ratio_source?:string, "
+     "snap_strain_in_layer_pct?:number, "
+     "snap_strain_across_layers_pct?:number, snap_strain_source?:string, "
      "conditions?:string}[]"},
     {"save_print_profile",
      "Write a print profile to your store {profile: {name, process, "
@@ -1083,6 +1089,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "slicer's wall line width), slender_ratio? (the tallest a piece "
      "stands over the least width it stands on, check_print's slender "
      "limit; needs slender_ratio_source, where it was read), "
+     "snap_strain_in_layer_pct? and snap_strain_across_layers_pct? (the "
+     "root strain, percent, a member meant to bend survived on the snap "
+     "coupon: flexing in the layer plane, and across the layers; either "
+     "needs snap_strain_source, where it was read), "
      "rows?: [{kind: hole|shaft|"
      "internal_thread|external_thread|gap|press, from_mm?, to_mm? (absent "
      "= and up), allowance_mm (signed, on the DIAMETER; a gap's is the whole "
@@ -1107,7 +1117,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "source?:string, to_mm?:number}[], stl_deflection_mm:number, "
      "stl_deflection_stated:bool, layer_height_mm?:number, "
      "z_gap_mm?:number, bed_mm?:number[], bed_exclude_mm?:number[][], "
-     "line_width_mm?:number"},
+     "line_width_mm?:number, "
+     "slender_ratio?:number, slender_ratio_source?:string, "
+     "snap_strain_in_layer_pct?:number, "
+     "snap_strain_across_layers_pct?:number, snap_strain_source?:string"},
     {"delete_print_profile",
      "Remove a print profile from your store {name}. A part printed with it "
      "keeps its copy and reports `match: missing`.",
@@ -1139,7 +1152,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "print:{material:string, process:string, stl_deflection_mm:number, "
      "match?:string, profile?:string, conditions?:string, "
      "rows?:object[], layer_height_mm?:number, z_gap_mm?:number, "
-     "bed_mm?:number[], bed_exclude_mm?:number[][], line_width_mm?:number}, "
+     "bed_mm?:number[], bed_exclude_mm?:number[][], line_width_mm?:number, "
+     "slender_ratio?:number, slender_ratio_source?:string, "
+     "snap_strain_in_layer_pct?:number, "
+     "snap_strain_across_layers_pct?:number, snap_strain_source?:string}, "
      "threads:object[], confirm?:string"},
     {"get_print_process",
      "This part's print process (null when it is not printed; a thread's "
@@ -1161,7 +1177,11 @@ static constexpr MethodDoc InspectionMethods[] = {
      "stl_deflection_mm:number, match?:string, profile?:string, "
      "conditions?:string, rows?:object[], layer_height_mm?:number, "
      "z_gap_mm?:number, bed_mm?:number[], bed_exclude_mm?:number[][], "
-     "line_width_mm?:number}|null, tables:{conditions:string, "
+     "line_width_mm?:number, "
+     "slender_ratio?:number, slender_ratio_source?:string, "
+     "snap_strain_in_layer_pct?:number, "
+     "snap_strain_across_layers_pct?:number, snap_strain_source?:string}|null, "
+     "tables:{conditions:string, "
      "material:string, min_reliable_thread_mm:number, process:string, "
      "repeatability_mm:number, repeatability_source:string, "
      "rows:object[]}[], threads?:{allowance_mm:number, confirm:string, "
@@ -2213,6 +2233,14 @@ json ProcessJson(const ui::AppState& state,
       j["slender_ratio"] = p->profile->slenderRatio;
       j["slender_ratio_source"] = p->profile->slenderSource;
     }
+    // vNEXT
+    if (p->profile->snapStrainInLayerPct > 0.0)
+      j["snap_strain_in_layer_pct"] = p->profile->snapStrainInLayerPct;
+    if (p->profile->snapStrainAcrossLayersPct > 0.0)
+      j["snap_strain_across_layers_pct"] =
+          p->profile->snapStrainAcrossLayersPct;
+    if (!p->profile->snapStrainSource.empty())
+      j["snap_strain_source"] = p->profile->snapStrainSource;
   }
   j["stl_deflection_mm"] = printfit::StlDeflectionMm(*p);
   return j;

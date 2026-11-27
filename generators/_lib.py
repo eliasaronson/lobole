@@ -100,6 +100,42 @@ def arc_through(p_start, p_mid, p_end):
             "start_angle": start, "end_angle": end}
 
 
+def rounded(poly):
+    """Lines and tangent arcs for a polygon whose corners carry radii."""
+    n = len(poly)
+    cuts = []  # per corner: (point on the incoming edge, mid, outgoing)
+    for i, (p, r) in enumerate(poly):
+        if r <= 0.0:
+            cuts.append(None)
+            continue
+        a, b = poly[i - 1][0], poly[(i + 1) % n][0]
+        ua = _unit((a[0] - p[0], a[1] - p[1]))
+        ub = _unit((b[0] - p[0], b[1] - p[1]))
+        half = math.acos(max(-1.0, min(1.0, ua[0] * ub[0] + ua[1] * ub[1])))
+        d = r / math.tan(half / 2.0)
+        bis = _unit((ua[0] + ub[0], ua[1] + ub[1]))
+        hc = r / math.sin(half / 2.0)
+        centre = (p[0] + bis[0] * hc, p[1] + bis[1] * hc)
+        p1 = (p[0] + ua[0] * d, p[1] + ua[1] * d)
+        p2 = (p[0] + ub[0] * d, p[1] + ub[1] * d)
+        mid = (centre[0] - bis[0] * r, centre[1] - bis[1] * r)
+        cuts.append((p1, mid, p2))
+    ents = []
+    for i in range(n):
+        j = (i + 1) % n
+        start = cuts[i][2] if cuts[i] else poly[i][0]
+        end = cuts[j][0] if cuts[j] else poly[j][0]
+        ents.append(line(start, end))
+        if cuts[j]:
+            ents.append(arc_through(*cuts[j]))
+    return ents
+
+
+def _unit(v):
+    n = math.hypot(v[0], v[1])
+    return (v[0] / n, v[1] / n)
+
+
 # --- the app ------------------------------------------------------------------
 
 def check(r, what):
@@ -255,6 +291,19 @@ def print_item_line(name, item):
     if st == "skipped":
         text = item.get("note", "skipped")
     return f"{name} {st}: {text}"
+
+
+def profile_to_save(prof):
+    """A profile as list_print_profiles gives it, as save_print_profile
+    takes it back: every field it states, kept. save_print_profile REPLACES
+    the profile, so a re-save built from a list of the fields its writer
+    knew dropped the ones added since (a slender ratio, on every coupon
+    recorded). Only what the listing adds is taken off: whether the
+    deflection was stated, and the deflection when it was not."""
+    out = {k: v for k, v in prof.items() if k != "stl_deflection_stated"}
+    if not prof.get("stl_deflection_stated"):
+        out.pop("stl_deflection_mm", None)
+    return out
 
 
 def check_print(d, what, need=PRINT_ITEMS, quiet=False, timeout=900.0,

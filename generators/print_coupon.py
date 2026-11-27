@@ -110,7 +110,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lobole.sdk import Plane  # noqa: E402
-from _lib import (PRINT_ITEMS, check, check_print, circle,  # noqa: E402
+from _lib import (PRINT_ITEMS, profile_to_save, check, check_print, circle,  # noqa: E402
                   connect, export_print_job, fresh_project, job_receipt,
                   line, print_receipt)
 
@@ -216,12 +216,7 @@ def seed(d):
                 print(f"print_coupon: '{s['name']}' is already one of your "
                       f"profiles; left as it is")
                 continue
-            keep = {k: mine[k] for k in (
-                "name", "process", "material", "conditions", "rows",
-                "layer_height_mm", "z_gap_mm", "bed_mm", "bed_exclude_mm",
-                "line_width_mm") if k in mine}
-            if mine.get("stl_deflection_stated"):
-                keep["stl_deflection_mm"] = mine["stl_deflection_mm"]
+            keep = profile_to_save(mine)
             keep.update(missing)
             d.call("save_print_profile", profile=keep)
             print(f"print_coupon: '{s['name']}' is already one of your "
@@ -358,17 +353,15 @@ def record(d, args):
     deflection = (args.deflection if args.deflection is not None else
                   prof["stl_deflection_mm"] if prof.get("stl_deflection_stated")
                   else 0.01)
-    out = {"name": prof["name"], "process": prof["process"],
-           "material": prof["material"], "rows": rows,
-           "conditions": args.conditions or prof.get("conditions", ""),
-           "stl_deflection_mm": deflection}
+    # Everything the profile states and this run does not record is kept
+    # as it was: the printer's bed, its slender ratio, its snap strains.
+    out = profile_to_save(prof)
+    out.update({"rows": rows, "stl_deflection_mm": deflection,
+                "conditions": args.conditions or prof.get("conditions", "")})
     if layer:
         out["layer_height_mm"] = layer
     if z_gap:
         out["z_gap_mm"] = z_gap
-    for k in ("bed_mm", "bed_exclude_mm", "line_width_mm"):
-        if prof.get(k):
-            out[k] = prof[k]  # the printer's, kept as it was
     saved = d.call("save_print_profile", profile=out)
     z = (f", Z gap {saved['z_gap_mm']:g} mm" if saved.get("z_gap_mm")
          else "")

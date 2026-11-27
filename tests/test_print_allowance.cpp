@@ -732,3 +732,49 @@ TEST_CASE("A printed press is banded by the profile's press and gap",
   CHECK_FALSE(printfit::PrintedPress(other, true, 3.2, &why));
   CHECK(Contains(why, "FDM"));
 }
+
+TEST_CASE("A profile's snap strain needs its source, and its source a strain",
+          "[print][profile][snap]") {
+  printfit::Profile prof = *printfit::ProfileFromBuiltin("K5", "fdm", "pla");
+  REQUIRE(printfit::ValidateProfile(prof).empty());
+  // Either strain alone is refused, naming the source it needs.
+  prof.snapStrainInLayerPct = 2.4;
+  CHECK(printfit::ValidateProfile(prof).find("snap_strain_source") !=
+        std::string::npos);
+  prof.snapStrainInLayerPct = 0.0;
+  prof.snapStrainAcrossLayersPct = 1.8;
+  CHECK(printfit::ValidateProfile(prof).find("snap_strain_source") !=
+        std::string::npos);
+  // One source serves one or both.
+  prof.snapStrainSource = "snap_coupon, ten snaps each";
+  CHECK(printfit::ValidateProfile(prof).empty());
+  prof.snapStrainInLayerPct = 2.4;
+  CHECK(printfit::ValidateProfile(prof).empty());
+  // The round trip keeps all three, and writes none that is not stated.
+  const nlohmann::json j = DocumentIO::PrintProfileToJson(prof);
+  CHECK(j.at("snap_strain_in_layer_pct") == 2.4);
+  CHECK(j.at("snap_strain_across_layers_pct") == 1.8);
+  CHECK(DocumentIO::PrintProfileFromJson(j) == prof);
+  prof.snapStrainAcrossLayersPct = 0.0;
+  CHECK_FALSE(DocumentIO::PrintProfileToJson(prof).contains(
+      "snap_strain_across_layers_pct"));
+  // A source with neither strain, a negative one and one that is not a
+  // number are refused.
+  prof.snapStrainInLayerPct = 0.0;
+  CHECK(printfit::ValidateProfile(prof).find("snap_strain_source without") !=
+        std::string::npos);
+  prof.snapStrainInLayerPct = -1.0;
+  CHECK(printfit::ValidateProfile(prof).find("snap_strain_in_layer_pct") !=
+        std::string::npos);
+  nlohmann::json bad = j;
+  bad["snap_strain_in_layer_pct"] = "2.4";
+  try {
+    (void)DocumentIO::PrintProfileFromJson(bad);
+    FAIL("a strain that is text was read");
+  } catch (const std::exception& e) {
+    CHECK(std::string(e.what()).find("percent") != std::string::npos);
+  }
+  const nlohmann::json plain = DocumentIO::PrintProfileToJson(
+      *printfit::ProfileFromBuiltin("K5", "fdm", "pla"));
+  CHECK_FALSE(plain.contains("snap_strain_source"));
+}
