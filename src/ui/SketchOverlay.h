@@ -51,6 +51,16 @@ void ApplyBlendEdgePick(AppState& state, FilletFeature& fil,
                         const ElementRef& displayed, uint32_t meshId,
                         uint32_t edgeIndex, bool regenerate = true);
 
+// A FACE picked into a blend's edges: every edge round that face, on the
+// blend's input body, added (or, when the blend has them all already, taken
+// off again). Seams and degenerate edges are left out. The same commit as
+// ApplyBlendEdgePick; an actionMsg for a face the blend itself made. `probe`
+// is where the click met the face (part coordinates): the face is found under
+// it when its displayed, already blended name is not one the input has.
+void ApplyBlendFacePick(AppState& state, FilletFeature& fil,
+                        const ElementRef& face, std::optional<glm::dvec3> probe,
+                        bool regenerate = true);
+
 // Appends edge highlight primitives while edge picking is active: every body
 // edge dimmed, the hovered edge and the blend's picked edges emphasized.
 void AppendEdgePickPrimitives(AppState& state, std::vector<PrimVertex>& out);

@@ -1406,6 +1406,17 @@ bool ApplySlotItem(AppState& state, Feature& f, PickSlot slot,
     return false;
   case PickSlot::BlendEdges:
     if (auto* fil = dynamic_cast<FilletFeature*>(&f);
+        fil != nullptr && item.kind == SelectionItem::Kind::Face) {
+      // A face stands for the edges round it (commits internally too).
+      // The click's point, when this pick is a click (a seeded preselection
+      // has none, and resolves by name: nothing is blended yet).
+      std::optional<glm::dvec3> probe;
+      if (state.slotPick.Active() && state.slotPick.featureId == f.GetId())
+        probe = state.slotPick.hitPoint;
+      ApplyBlendFacePick(state, *fil, item.element, probe, liveRegen);
+      return false;
+    }
+    if (auto* fil = dynamic_cast<FilletFeature*>(&f);
         fil != nullptr && item.kind == SelectionItem::Kind::Edge) {
       // Toggles + commits internally (the remap needs its own error path).
       const bool first = fil->edges.empty();
@@ -1614,8 +1625,9 @@ std::vector<SlotSpec> SlotSpecsFor(const Feature& feature) {
              "Pick the body to refine"}};
   }
   if (dynamic_cast<const FilletFeature*>(&feature) != nullptr) {
-    return {{PickSlot::BlendEdges, "Edges", kEdge, true,
-             "Click edges to add or remove them"}};
+    return {{PickSlot::BlendEdges, "Edges", kEdge | kFace, true,
+             "Click edges, or a face for all its edges, to add or remove "
+             "them"}};
   }
   return {};
 }
@@ -1824,7 +1836,8 @@ void SeedSlotsFromSelection(AppState& state, Feature& feature) {
                         /*liveRegen=*/false)) {
         changed = true;
         consumed[i] = true;
-      } else if (item.kind == SelectionItem::Kind::Edge &&
+      } else if ((item.kind == SelectionItem::Kind::Edge ||
+                  item.kind == SelectionItem::Kind::Face) &&
                  spec.slot == PickSlot::BlendEdges) {
         consumed[i] = true; // blend edges commit internally
         changed = true;

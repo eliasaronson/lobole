@@ -154,6 +154,13 @@ origin that misses the body. Examples in the code:
   snapped within the coincident snap's 10 px (a distance on the screen, the
   same at any zoom), and a refusal names why, "Not split: …"
   ([sketching](../sketching/README.md#split)).
+- A Fillet or Chamfer collects edges, and a FACE clicked into it stands for
+  every edge round that face (`ApplyBlendFacePick`): the top of a part's
+  outline is one click, a second click takes them all off, and an edge near
+  the cursor still wins over the face it bounds. Seams are left out. Once
+  the blend has edges the face on screen is the blended one, so it is found
+  on the blend's input under the point clicked, and a face the blend made
+  itself is refused, naming why (`fillet/a_face_picks_its_edges`).
 - On a model drawn over a scan, the first edge picked into a fresh Fillet
   or Chamfer takes the round or chamfer the scan reads there, and a face
   picked into the Thread tool the thread the scan carries

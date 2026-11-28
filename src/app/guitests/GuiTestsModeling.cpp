@@ -4728,6 +4728,54 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
   // U8 polish: sketch operations (linked patterns/copies/images) list as
   // rows in the Model panel; double-click opens the op's edit session in
   // the Tool window, where params edit live.
+  // A face clicked while a fillet collects edges stands for the edges round
+  // it, as in other CAD: the top of a box is its four top edges in one
+  // click, and a second click takes them off again. An edge near the cursor
+  // still wins over the face it bounds.
+  t = IM_REGISTER_TEST(engine, "fillet", "a_face_picks_its_edges");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const double before = Doc()->GetBodies()[0].shape.Volume();
+    glm::dvec3 min, max;
+    Doc()->GetBodies()[0].shape.GetBoundingBox(min, max);
+    const glm::vec3 center = (min + max) * 0.5;
+    const float radius = glm::length(max - min) * 0.5f;
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(center);
+    s_App->camera->SetUp(glm::vec3(0.0f, 1.0f, 0.0f));
+    s_App->camera->SetPosition(
+        center + glm::normalize(glm::vec3(1.0f, 1.0f, 1.0f)) * radius * 5.0f);
+    ctx->Yield();
+    ToolbarClick(ctx, "###tb_fillet");
+    ctx->Yield();
+    IM_CHECK(s_App->slotPick.Active());
+    auto* fil = dynamic_cast<FilletFeature*>(
+        Doc()->FindFeatureById(s_App->slotPick.featureId));
+    IM_CHECK(fil != nullptr);
+    fil->radius = 0.3;
+    // The middle of the top face (+Z is up), well away from its edges.
+    const glm::vec3 top(center.x, center.y, static_cast<float>(max.z));
+    ctx->MouseMoveToPos(WorldToWindow(top));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    fil = dynamic_cast<FilletFeature*>(
+        Doc()->FindFeatureById(s_App->slotPick.featureId));
+    IM_CHECK(fil != nullptr);
+    IM_CHECK_EQ(fil->edges.size(), (size_t)4);
+    IM_CHECK(fil->GetError().empty());
+    IM_CHECK_LT(Doc()->GetBodies()[0].shape.Volume(), before - 1e-6);
+    // Again: all four off.
+    ctx->MouseMoveToPos(WorldToWindow(top));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(fil->edges.size(), (size_t)0);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+  };
+
   t = IM_REGISTER_TEST(engine, "fillet", "fillet_body_edge_via_click");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");

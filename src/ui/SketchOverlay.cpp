@@ -12,7 +12,18 @@
 #include "ui/JobActions.h"
 
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRep_Tool.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <chrono>
+#include <gp_Pnt.hxx>
 #include <utility>
 
 #include "cad/CADMaterials.h"
@@ -653,6 +664,109 @@ void ApplyBlendEdgePick(AppState& state, FilletFeature& fil,
         "That edge was created by this blend - pick edges of the "
         "original body.";
   }
+}
+
+void ApplyBlendFacePick(AppState& state, FilletFeature& fil,
+                        const ElementRef& face, std::optional<glm::dvec3> probe,
+                        bool regenerate) {
+  if (!state.document)
+    return;
+  Document& doc = *state.document;
+  if (!fil.edges.empty() && fil.edges[0].featureId != face.featureId) {
+    state.sketchEdit.actionMsg =
+        "Pick faces on the same body (or accept and start another blend).";
+    return;
+  }
+  size_t index = 0;
+  if (doc.FindFeatureById(fil.GetId(), &index) == nullptr || index == 0)
+    return;
+  // The blend's INPUT, which its edge names live on: the face as picked on
+  // the displayed (already blended) body is found there by name, so a face
+  // the blend itself made has no counterpart and is refused.
+  const std::vector<Body>* before = doc.CachedBodiesAfter(index - 1);
+  const Body* input = nullptr;
+  if (before != nullptr)
+    for (const Body& b : *before)
+      if (b.createdBy == face.featureId)
+        input = &b;
+  std::optional<int> faceIndex =
+      input != nullptr ? input->elementMap.Resolve(face.name) : std::nullopt;
+  // Once the blend has edges, the face on screen is the BLENDED body's, whose
+  // name carries the blend's own tag and does not resolve on the input: find
+  // the input face under the point the click met instead. A face the blend
+  // made lies off every input face there.
+  if (!faceIndex && input != nullptr && probe) {
+    const TopoDS_Vertex at =
+        BRepBuilderAPI_MakeVertex(gp_Pnt(probe->x, probe->y, probe->z));
+    double best = 0.05; // mm: the mesh the click met is within this of it
+    int i = 0;
+    for (TopExp_Explorer f(input->shape.GetShape(), TopAbs_FACE); f.More();
+         f.Next(), i++) {
+      BRepExtrema_DistShapeShape dist(at, f.Current());
+      if (dist.IsDone() && dist.Value() < best) {
+        best = dist.Value();
+        faceIndex = i;
+      }
+    }
+  }
+  if (!faceIndex) {
+    state.sketchEdit.actionMsg = "That face was made by this blend - pick "
+                                 "faces of the original body.";
+    return;
+  }
+  const TopoDS_Shape& shape = input->shape.GetShape();
+  TopExp_Explorer faces(shape, TopAbs_FACE);
+  for (int i = 0; faces.More() && i < *faceIndex; faces.Next(), i++) {
+  }
+  if (!faces.More())
+    return;
+  const TopoDS_Face picked = TopoDS::Face(faces.Current());
+  TopTools_IndexedMapOfShape bodyEdges;
+  TopExp::MapShapes(shape, TopAbs_EDGE, bodyEdges);
+  TopTools_IndexedMapOfShape faceEdges;
+  TopExp::MapShapes(picked, TopAbs_EDGE, faceEdges);
+  std::vector<ElementRef> boundary;
+  for (int i = 1; i <= faceEdges.Extent(); i++) {
+    const TopoDS_Edge edge = TopoDS::Edge(faceEdges.FindKey(i));
+    // A seam (a cylinder's, where the face meets itself) and a degenerate
+    // edge (a cone's tip) are no edge between two faces: nothing to round.
+    if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, picked))
+      continue;
+    const int at = bodyEdges.FindIndex(edge) - 1;
+    if (const std::string* name = input->elementMap.EdgeNameOf(at))
+      boundary.push_back({face.featureId, *name});
+  }
+  if (boundary.empty())
+    return;
+  const auto held = [&](const ElementRef& e) {
+    return std::any_of(fil.edges.begin(), fil.edges.end(),
+                       [&](const ElementRef& f) {
+                         return f.featureId == e.featureId && f.name == e.name;
+                       });
+  };
+  nlohmann::json json0 = DocumentIO::FeatureToJson(fil);
+  // A face whose edges are all on the blend already takes them off again,
+  // as a second click on an edge does; otherwise it adds the ones missing.
+  if (std::all_of(boundary.begin(), boundary.end(), held)) {
+    std::erase_if(fil.edges, [&](const ElementRef& f) {
+      return std::any_of(
+          boundary.begin(), boundary.end(), [&](const ElementRef& e) {
+            return f.featureId == e.featureId && f.name == e.name;
+          });
+    });
+  } else {
+    for (const ElementRef& e : boundary)
+      if (!held(e))
+        fil.edges.push_back(e);
+  }
+  if (state.pendingFeatureId == fil.GetId()) {
+    if (regenerate)
+      doc.Regenerate();
+    return;
+  }
+  state.commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                              index, json0, DocumentIO::FeatureToJson(fil)),
+                          doc);
 }
 
 void AppendEdgePickPrimitives(AppState& state, std::vector<PrimVertex>& out) {
