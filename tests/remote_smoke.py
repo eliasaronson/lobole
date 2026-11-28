@@ -1297,7 +1297,7 @@ def main():
         dispatched = set()
         for cpp in glob.glob(os.path.join(remote_src, "*.cpp")):
             with open(cpp) as f:
-                dispatched |= set(re.findall(r'm == "([a-z_0-9]+)"',
+                dispatched |= set(re.findall(r'\bm == "([a-z_0-9]+)"',
                                              f.read()))
         undescribed = sorted(dispatched - set(names))
         expect(not undescribed,
