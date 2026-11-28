@@ -889,7 +889,13 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     const std::string dropped = "20200202-000000-22";
     const fs::path keptPath = plant(kept, 31.0);
     const fs::path droppedPath = plant(dropped, 32.0);
-    const bool hadOwn = fs::exists(Autosaver::SidecarPath(""));
+    // This instance's own unsaved work, in either form: one document is a
+    // file, a project of several a folder (an earlier test in this process
+    // can leave either). MarkUnsavedWorkOpened takes a stopped session's
+    // slot over only when there is neither, and reading the file alone
+    // made this test expect a takeover the app rightly did not do.
+    const bool hadOwn = fs::exists(Autosaver::SidecarPath("")) ||
+                        fs::exists(Autosaver::SidecarDir(""));
 
     ctx->SetRef("//##MainMenuBar");
     ctx->MenuClick("File/New");
