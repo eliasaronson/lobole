@@ -652,6 +652,29 @@ stable ids (`ExternalGeom::genIds`), so geometry constrained to it follows the
 source. A reference that no longer resolves fails the sketch. Planar curves
 parallel to the sketch keep their type; anything else is sampled into a spline.
 
+A projected **curved face** also gives its outline as the sketch sees it
+(`sketch::FaceSilhouette`, `src/core/sketch/SketchSilhouette.cpp`), after
+its edges: the side of a round part has no edge down its length, and it is
+what a sketch beside the part is drawn against. The outline is taken where
+it is a curve of the surface itself, so it is exact:
+
+| face | seen | outline |
+|---|---|---|
+| cylinder, cone | from any direction but end on | its two straight sides (lines) |
+| sphere | from any direction | a circle |
+| torus, any surface of revolution | square to its axis | the profile it was turned from, on both sides (a fillet's round is an arc) |
+| torus | along its axis | its inner and outer circles |
+
+Each is cut to the face, so a half cylinder gives the one side it has, and
+a curve that runs along an edge of the face (a full cylinder's seam, seen
+from where the seam is a side) is left out, that edge being drawn already.
+Nothing is added for a plane, nor for a torus or a revolved surface seen at
+an angle or a free-form surface, whose outline is no curve of the surface:
+there, with the sketch plane through the part,
+[a section into the sketch](#a-section-into-a-sketch) draws the cut. The
+outline's entities come after the edges' in `genIds`, so the edges keep
+their ids when the outline's count changes (`tests/test_silhouette.cpp`).
+
 An entity of another part's sketch, copied by a Derived (an Edge named
 `<derived id>/<sketch id>/<entity id>`), is projected as it is drawn there
 (`sketch::ProjectEntity`): exact on a parallel plane, keeping its

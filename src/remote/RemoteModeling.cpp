@@ -998,7 +998,11 @@ static constexpr MethodDoc ModelingMethods[] = {
      remote::NeedsPart | remote::Deferrable},
     {"project_geometry",
      "Project a body face/edge (feature_id + element) into "
-     "a sketch as live locked construction geometry. An entity of another "
+     "a sketch as live locked construction geometry. A curved face gives "
+     "its edges and then its outline as the sketch sees it (a cylinder's "
+     "or cone's two sides, a sphere's circle, a turned surface's profile "
+     "seen square to its axis: docs/sketching/README.md"
+     "#external-projected-geometry). An entity of another "
      "part's sketch copied by a Derived (element \"<derived id>/<sketch "
      "id>/<entity id>\", kind edge, the default for one) is projected as "
      "it is drawn there -- a profile line stays one -- solver-fixed and "

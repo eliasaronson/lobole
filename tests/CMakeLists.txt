@@ -174,6 +174,7 @@ add_executable(designer_tests
     test_split.cpp
     test_refine.cpp
     test_external.cpp
+    test_silhouette.cpp
     test_mesh_import.cpp
     mesh_fixtures.cpp
     mesh_organic.cpp

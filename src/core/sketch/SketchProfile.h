@@ -227,7 +227,8 @@ std::vector<glm::dvec2> LoopBoundaryPolygon(const Loop& loop);
 std::vector<Entity> ProjectFaceBoundary(const CADShape& shape, int faceIndex,
                                         const SketchPlane& plane);
 
-// Projects a body FACE (its boundary edges) or a single EDGE onto the sketch
+// Projects a body FACE (its boundary edges, then the outline a curved face
+// has seen from the sketch: FaceSilhouette) or a single EDGE onto the sketch
 // plane as construction entities — the geometry behind live external geometry
 // (SketchFeature::external). `index` is the 0-based face/edge index (the
 // TopExp::MapShapes order the ElementMap uses). Coplanar-parallel curves keep

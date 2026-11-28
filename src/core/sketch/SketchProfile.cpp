@@ -4,6 +4,7 @@
 #include "core/sketch/SketchProfile.h"
 #include "cad/CurveSample.h"
 #include "core/sketch/SketchSection.h"
+#include "core/sketch/SketchSilhouette.h"
 
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
@@ -2182,7 +2183,13 @@ std::optional<Entity> ProjectEdge(const TopoDS_Edge& edge,
       e.construction = true;
       return e;
     }
-    const glm::dvec2 a = toUV(curve.Value(f)), b = toUV(curve.Value(l));
+    glm::dvec2 a = toUV(curve.Value(f)), b = toUV(curve.Value(l));
+    // A sketch arc runs counter-clockwise about the sketch's normal. A
+    // circle whose own axis points the other way runs clockwise seen from
+    // there, so its arc is the one from its END to its start: read the way
+    // it is parametrised, it came out as the rest of the circle.
+    if (circ.Axis().Direction().Dot(sketchN) < 0.0)
+      std::swap(a, b);
     Arc arc;
     arc.center = c;
     arc.radius = circ.Radius();
@@ -2212,10 +2219,11 @@ std::optional<Entity> ProjectEdge(const TopoDS_Edge& edge,
     ea.rMajor = el.MajorRadius();
     ea.rMinor = el.MinorRadius();
     ea.rotation = std::atan2(majTip.y - c.y, majTip.x - c.x);
+    const bool turned = el.Axis().Direction().Dot(sketchN) < 0.0; // as a circle
     ea.startParam = EllipseParamOfPoint(c, ea.rMajor, ea.rMinor, ea.rotation,
-                                        toUV(curve.Value(f)));
+                                        toUV(curve.Value(turned ? l : f)));
     ea.endParam = EllipseParamOfPoint(c, ea.rMajor, ea.rMinor, ea.rotation,
-                                      toUV(curve.Value(l)));
+                                      toUV(curve.Value(turned ? f : l)));
     while (ea.endParam <= ea.startParam)
       ea.endParam += 2.0 * M_PI;
     ea.construction = true;
@@ -2236,8 +2244,10 @@ std::optional<Entity> ProjectEdge(const TopoDS_Edge& edge,
 }
 } // namespace
 
-std::vector<Entity> ProjectElement(const CADShape& shape, ExternalKind kind,
-                                   int index, const SketchPlane& plane) {
+namespace {
+std::vector<Entity> ProjectFaceOrEdge(const CADShape& shape, ExternalKind kind,
+                                      int index, const SketchPlane& plane,
+                                      bool outline) {
   std::vector<Entity> out;
   if (!shape.IsValid() || index < 0)
     return out;
@@ -2256,11 +2266,31 @@ std::vector<Entity> ProjectElement(const CADShape& shape, ExternalKind kind,
   }
   if (!faces.More())
     return out;
-  for (TopExp_Explorer edges(faces.Current(), TopAbs_EDGE); edges.More();
-       edges.Next())
-    if (auto e = ProjectEdge(TopoDS::Edge(edges.Current()), plane))
+  // Each edge once: the seam of a face that closes on itself (a cylinder's
+  // side, a sphere) is in its boundary twice, and drew two entities on top
+  // of each other.
+  TopTools_IndexedMapOfShape boundary;
+  TopExp::MapShapes(faces.Current(), TopAbs_EDGE, boundary);
+  for (int i = 1; i <= boundary.Extent(); i++)
+    if (auto e = ProjectEdge(TopoDS::Edge(boundary.FindKey(i)), plane))
+      out.push_back(std::move(*e));
+  if (!outline)
+    return out;
+  // A curved face seen from the sketch has an outline its edges do not
+  // give: the two sides of a cylinder, the profile of a turned part. After
+  // the edges, so theirs keep their ids whatever the outline comes to.
+  const glm::dvec3 n = plane.GetNormal();
+  for (const TopoDS_Edge& edge :
+       FaceSilhouette(TopoDS::Face(faces.Current()), gp_Dir(n.x, n.y, n.z)))
+    if (auto e = ProjectEdge(edge, plane))
       out.push_back(std::move(*e));
   return out;
+}
+} // namespace
+
+std::vector<Entity> ProjectElement(const CADShape& shape, ExternalKind kind,
+                                   int index, const SketchPlane& plane) {
+  return ProjectFaceOrEdge(shape, kind, index, plane, true);
 }
 
 namespace {
@@ -2401,7 +2431,7 @@ std::optional<Entity> ProjectEntity(const Entity& entity,
 
 std::vector<Entity> ProjectFaceBoundary(const CADShape& shape, int faceIndex,
                                         const SketchPlane& plane) {
-  return ProjectElement(shape, ExternalKind::Face, faceIndex, plane);
+  return ProjectFaceOrEdge(shape, ExternalKind::Face, faceIndex, plane, false);
 }
 
 std::string
