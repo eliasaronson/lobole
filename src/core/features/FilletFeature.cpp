@@ -9,6 +9,7 @@
 #include "core/HeavyBuild.h" // Cancelled
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -19,6 +20,7 @@
 #include <TopExp.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
@@ -211,6 +213,74 @@ std::string FilletFeature::WhyRefusedOn(const std::vector<Body>& input,
   // can take seconds (the fuzz/30 chain it could not follow round a seam).
   return topo::EdgeBlendRefusal(body->shape, body->elementMap, indices, op,
                                 radius);
+}
+
+namespace {
+// A face the builder meets with a numerical intersection rather than a
+// closed form: a spline's extrusion, a B-spline or Bezier patch, an offset.
+bool FreeForm(const TopoDS_Face& face) {
+  switch (BRepAdaptor_Surface(face, false).GetType()) {
+  case GeomAbs_Plane:
+  case GeomAbs_Cylinder:
+  case GeomAbs_Cone:
+  case GeomAbs_Sphere:
+  case GeomAbs_Torus:
+    return false;
+  default:
+    return true;
+  }
+}
+} // namespace
+
+// Measured on a 6 mm wrench drawn with splines: eleven outline edges, ten of
+// them beside an extruded spline, built in about 2 s on a P-core of the
+// development machine (0.2 s an edge), where a box's twelve edges take
+// about a hundredth of a second each. An edge is costed as free-form when a
+// face along it or at either end is one: its corners are where the time
+// goes. One build is estimated; a size that does not fit costs several.
+double FilletFeature::BuildCostS(const std::vector<Body>& input,
+                                 const printfit::Process* print) const {
+  (void)print;
+  if (edges.empty())
+    return 0.0;
+  const Body* body = nullptr;
+  for (const Body& b : input)
+    if (b.createdBy == edges[0].featureId &&
+        std::all_of(edges.begin(), edges.end(), [&](const ElementRef& r) {
+          return b.elementMap.ResolveEdge(r.name).has_value();
+        }))
+      body = &b;
+  if (body == nullptr)
+    return 0.0; // fails at once on the frame, naming what is gone
+  constexpr double kAnalyticS = 0.01, kFreeFormS = 0.2;
+  const TopoDS_Shape& shape = body->shape.GetShape();
+  TopTools_IndexedMapOfShape all;
+  TopExp::MapShapes(shape, TopAbs_EDGE, all);
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces, vertexFaces;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  TopExp::MapShapesAndAncestors(shape, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
+  const auto anyFreeForm = [](const TopTools_ListOfShape& faces) {
+    for (const TopoDS_Shape& f : faces)
+      if (FreeForm(TopoDS::Face(f)))
+        return true;
+    return false;
+  };
+  double cost = 0.0;
+  for (const ElementRef& ref : edges) {
+    const int idx = *body->elementMap.ResolveEdge(ref.name);
+    if (idx < 0 || idx >= all.Extent())
+      continue;
+    const TopoDS_Edge edge = TopoDS::Edge(all.FindKey(idx + 1));
+    bool freeForm =
+        edgeFaces.Contains(edge) && anyFreeForm(edgeFaces.FindFromKey(edge));
+    TopoDS_Vertex a, b;
+    TopExp::Vertices(edge, a, b);
+    for (const TopoDS_Vertex& v : {a, b})
+      if (!freeForm && !v.IsNull() && vertexFaces.Contains(v))
+        freeForm = anyFreeForm(vertexFaces.FindFromKey(v));
+    cost += freeForm ? kFreeFormS : kAnalyticS;
+  }
+  return cost;
 }
 
 bool FilletFeature::Execute(RegenContext& ctx) {

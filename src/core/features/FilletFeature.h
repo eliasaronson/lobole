@@ -43,6 +43,15 @@ public:
   }
 
   bool Execute(RegenContext& ctx) override;
+
+  // Heavy where the edges meet free-form faces: the builder intersects the
+  // blend with them at every corner, a fraction of a second each, and a size
+  // that does not fit is searched with several builds
+  // (docs/ui/long-operations.md#heavy-features).
+  [[nodiscard]] bool MayBuildOffFrame() const override { return true; }
+  [[nodiscard]] double
+  BuildCostS(const std::vector<Body>& input,
+             const printfit::Process* print) const override;
   [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
                                          const Document& doc) const override;
 

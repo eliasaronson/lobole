@@ -7,6 +7,7 @@
 #include "TestIO.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
+#include "core/HeavyBuild.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/RevolveFeature.h"
@@ -731,4 +732,47 @@ TEST_CASE("A round that runs on past a crease nobody picked says so",
     CHECK(out.removed > one);
     CHECK(out.removed < one * 6.0 / 5.2);
   }
+}
+
+// A fillet is heavy where its edges meet free-form faces: the builder
+// intersects the blend with them at every corner, about a fifth of a second
+// each, and a wrench outline of splines held the window for several seconds
+// per radius typed. Such a fillet builds off the frame; a box's edges stay
+// on it (docs/ui/long-operations.md#heavy-features).
+TEST_CASE("A fillet beside spline faces is costed heavy, a box's is not",
+          "[fillet][heavy]") {
+  const auto allEdges = [](const Document& doc) {
+    const Body& b = doc.GetBodies()[0];
+    std::vector<ElementRef> refs;
+    for (const auto& [index, name] : b.elementMap.edgeNames)
+      refs.push_back({b.createdBy, name});
+    return refs;
+  };
+
+  Document box;
+  uint64_t pad = 0;
+  BuildRectPrism(box, pad);
+  REQUIRE(box.GetBodies().size() == 1);
+  const FilletFeature boxFillet("F", allEdges(box), 0.3);
+  CHECK(boxFillet.MayBuildOffFrame());
+  CHECK(boxFillet.BuildCostS(box.GetBodies(), nullptr) < heavy::kOffFrameS);
+
+  // A slot closed by a spline at each end, extruded.
+  Document slot;
+  auto sk = std::make_unique<SketchFeature>("Sketch", kXY);
+  sk->AddEntity(sketch::Line{{0, 0}, {20, 0}});
+  sk->AddEntity(sketch::BSpline{{{20, 0}, {24, 1}, {24, 5}, {20, 6}}});
+  sk->AddEntity(sketch::Line{{20, 6}, {0, 6}});
+  sk->AddEntity(sketch::BSpline{{{0, 6}, {-4, 5}, {-4, 1}, {0, 0}}});
+  slot.AddFeature(std::move(sk));
+  slot.AddFeature(std::make_unique<ExtrudeFeature>(
+      "Pad", slot.GetFeature(0)->GetId(), 3.0, ExtrudeMode::NewBody));
+  REQUIRE(slot.GetBodies().size() == 1);
+  const FilletFeature slotFillet("F", allEdges(slot), 0.3);
+  CHECK(slotFillet.BuildCostS(slot.GetBodies(), nullptr) >= heavy::kOffFrameS);
+
+  // Edges that are gone cost nothing: the feature fails on the frame,
+  // naming them.
+  const FilletFeature gone("F", {{pad, "no-such-edge"}}, 0.3);
+  CHECK(gone.BuildCostS(box.GetBodies(), nullptr) == 0.0);
 }
