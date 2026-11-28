@@ -398,8 +398,18 @@ for c in $(seq 1 "$i"); do
       # without a display the app prints its help and exits, which reads as
       # "the bug went away".
       echo "HERE=\"\$(cd \"\$(dirname \"\$0\")\" && pwd)\""
-      echo "cd '$ROOT/build' && $XVFB_RUN -a ./lobole --gui-tests --hidden \\"
-      echo "  --gui-test-sequence \"\$(paste -sd, \"\$HERE/sequence\")\" $APP_EXTRA"
+      # As run_shard starts it, or it is not the same process: a state and
+      # a config directory of its own (without them the replay reads and
+      # writes the developer's real recent list, preferences and unsaved
+      # work, and a test that discards unsaved work discards theirs), no
+      # Wayland (GLFW prefers it, and --hidden refuses it), the nix
+      # environment.
+      echo "STATE=\"\$(mktemp -d \"\${TMPDIR:-/tmp}/designer-gui-replay.XXXXXX\")\""
+      echo "unset WAYLAND_DISPLAY"
+      echo "$XVFB_RUN -a -s '$SCREEN' '$ROOT/tools/nix-run' \\"
+      echo "  \"cd '$ROOT/build' && XDG_STATE_HOME='\$STATE' XDG_CONFIG_HOME='\$STATE/config' \\"
+      echo "   ./lobole --gui-tests --hidden \\"
+      echo "   --gui-test-sequence '\$(paste -sd, \"\$HERE/sequence\")' $APP_EXTRA\""
       echo "#"
       echo "# The filter and seed that dealt it (the same order only while the"
       echo "# registered tests are the ones this run had):"

@@ -125,7 +125,10 @@ runner prints the path either way. Each archive holds
 its log, its filter, `sequence` (the tests in the order they ran, read from
 the log) and `reproduce.sh`, which runs that sequence with
 `--gui-test-sequence cat/name,...` — exactly those tests, in that order, an
-unknown name refused. The seed is kept as a comment only: it shuffles the
+unknown name refused. It starts the app as a shard is started: a state and a
+config directory of its own, without which a replay would read and discard
+the developer's real unsaved work and recent list; no `WAYLAND_DISPLAY`,
+which `--hidden` refuses; the nix environment. The seed is kept as a comment only: it shuffles the
 whole registered list, so after one test is added the same seed deals a
 different order and the replay passes for no reason. To find the test that
 leaks, delete lines from `sequence` (keep the failing one last) and rerun.
