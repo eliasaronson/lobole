@@ -242,6 +242,54 @@ TEST_CASE("PickEdge finds the edge under the ray and honors occlusion",
   }
 }
 
+// An inside corner is an edge like any other. The visibility test compared
+// the edge's depth with the surface the CURSOR's ray hits first, and beside a
+// concave edge that surface is one of the edge's own two faces, rising toward
+// the eye: nearer than the edge by more than the slack unless the cursor was
+// on the edge to a hundredth of a millimetre. So the foot of a boss could not
+// be picked for a fillet at all, while every outside edge could.
+TEST_CASE("PickEdge takes an inside corner from either side of it",
+          "[picking][edges]") {
+  // A 40 x 40 x 2 plate with a 20 x 20 x 6 boss standing on it.
+  CADShape plate = CADKernel::Instance().CreateBox(glm::dvec3(0, 0, 0),
+                                                   glm::dvec3(40, 40, 2));
+  CADShape boss = CADKernel::Instance().CreateBox(glm::dvec3(10, 10, 2),
+                                                  glm::dvec3(30, 30, 8));
+  CADShape body = plate.Union(boss);
+  CADShape::Mesh mesh = body.GenerateMesh();
+  std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  const auto polys = body.GenerateEdgePolylines(0.1);
+  FaceSelector selector;
+  selector.AddMesh(1, vertices, mesh.indices, mesh.triangleFaces,
+                   glm::mat4(1.0f), polys);
+
+  // The boss's foot along x = 30 (z = 2), seen from above and to the +X
+  // side. The cursor is a third of the pick radius off the edge: out on the
+  // plate, then up on the boss's wall.
+  const glm::vec3 eye(90.0f, 20.0f, 60.0f);
+  for (const glm::vec3& aim :
+       {glm::vec3(30.3f, 20.0f, 2.0f), glm::vec3(30.0f, 20.0f, 2.3f)}) {
+    Ray ray;
+    ray.origin = eye;
+    ray.direction = glm::normalize(aim - eye);
+    const EdgeHit hit = selector.PickEdge(ray);
+    INFO("aimed at " << aim.x << ", " << aim.y << ", " << aim.z);
+    REQUIRE(hit.hit);
+    CHECK_THAT(hit.point.x, WithinAbs(30.0f, 1e-2f));
+    CHECK_THAT(hit.point.z, WithinAbs(2.0f, 1e-2f));
+  }
+
+  // What the boss hides stays hidden: its foot on the far side (x = 10) is
+  // behind the boss from here, and aiming at it picks nothing down there.
+  Ray hidden;
+  hidden.origin = eye;
+  hidden.direction = glm::normalize(glm::vec3(10.0f, 20.0f, 2.0f) - eye);
+  const EdgeHit behind = selector.PickEdge(hidden);
+  if (behind.hit)
+    CHECK(behind.point.x > 29.0f); // only an edge of the near side
+}
+
 TEST_CASE("PickEdge down a bore takes the NEAREST of the coaxial rims",
           "[picking][edges]") {
   // Found 2026-09-01 building the fastener verb, whose whole gesture is

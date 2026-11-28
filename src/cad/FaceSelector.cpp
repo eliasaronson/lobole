@@ -532,8 +532,22 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
         // from tessellation noise, so only a small absolute slack is
         // appropriate. The former 5%-of-camera-distance allowance
         // made hidden, differently oriented edges win a click.
-        if (occluder.hit && t > occluder.distance + kOcclusionDepthEpsilon)
-          continue;
+        //
+        // That comparison settles a convex edge, whose faces fall away from
+        // it. Beside a CONCAVE edge the cursor's ray lands on one of the
+        // edge's own faces, which rises toward the eye: nearer than the edge
+        // by far more than the slack, so an inside corner was never picked.
+        // Deeper than the cursor's surface therefore only raises the
+        // question, and the sight line to the edge point itself answers it.
+        if (occluder.hit && t > occluder.distance + kOcclusionDepthEpsilon) {
+          Ray sight;
+          sight.origin = ray.origin;
+          const float reach = glm::length(onSeg - ray.origin);
+          sight.direction = (onSeg - ray.origin) / reach;
+          const RayHit inFront = PickFace(sight);
+          if (inFront.hit && inFront.distance < reach - kOcclusionDepthEpsilon)
+            continue;
+        }
         const float angular = perp / t;
         // Ties go to the NEAREST, and the tie case is not exotic: looking
         // straight down a bore, the ray is COLLINEAR with every rim in the
