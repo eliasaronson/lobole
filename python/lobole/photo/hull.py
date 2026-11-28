@@ -29,6 +29,13 @@ COARSE = 2.0
 MIN_PHOTOS = 3
 SPREAD_WARN_MM = 1.0
 MAX_TRIANGLES = 40000
+# Said in every reply, where whoever models against the mesh reads it.
+READING = ("The mesh is the space no photo saw paper through. In soft light "
+           "it is never smaller than the object, and 1 to 3 mm larger "
+           "across, most at mid-height and under a rounded bottom edge. "
+           "Its top is not the object's: above reliable_below_mm a tent of "
+           "unseen space stands on it, so take a height from the width of "
+           "another resting position's mesh. Hollows do not show.")
 
 
 def _carve(views, cam, masks, xs, ys, zs):
@@ -242,6 +249,7 @@ def carve(photos, mesh_path, check_x_mm=None, check_y_mm=None,
                  "volume_mm3": round(mesh.volume(points, tris), 1)},
         "frame": "mm; X along the sheet's short side, Y up the page from "
                  "its bottom-left corner, Z up, the table at Z = 0",
+        "reading": READING,
         "bbox_mm": {"min": points.min(axis=0).round(2).tolist(),
                     "max": points.max(axis=0).round(2).tolist()},
         **sizes,

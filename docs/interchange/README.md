@@ -449,7 +449,7 @@ untouched.
 
 A real object photographed with a phone on a printed sheet of tags comes in
 as a mesh at true size: `lobole-photo sheet` writes the sheet, `lobole-photo
-carve` (or the MCP tool `photo_reference`) turns four or five photos of one
+carve` (from an agent, `lobole.photo.carve` in `execute_script`) turns four or five photos of one
 resting position into an STL, which is imported like any other mesh. It is
 the Python package's `photo` extra, not the app's. The mesh is a visual
 hull: never smaller than the object in soft light, 1 to 3 mm larger across,

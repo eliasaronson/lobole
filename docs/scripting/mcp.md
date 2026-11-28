@@ -100,7 +100,6 @@ functions in `lobole/mcp.py` are the authority; grouped:
 | look at it | `screenshot`, `render_still`, `view`, `set_camera`, `set_section`, `set_render_options` |
 | project | `new_project`, `open_project`, `save_project`, `export_stl`, `export_step` |
 | author | `add_feature`, `modify_feature`, `delete_feature`, `undo` |
-| a real object | `photo_sheet`, `photo_reference` ([photos to a reference mesh](../interchange/README.md#photos-to-a-reference-mesh); the `photo` extra) |
 
 Everything else — assemblies and mates, relations, motion studies, drawings,
 FEM and topology studies, configurations, sketch constraints and ops,

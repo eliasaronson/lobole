@@ -6,12 +6,12 @@ no scanner: the calipers give the sizes that have to fit, the mesh gives
 the shape between them.
 
 It is `lobole.photo` in the Python package, behind the `photo` extra
-(`pip install 'lobole[photo]'`: OpenCV and numpy), and the MCP tools
-`photo_sheet` and `photo_reference`
-([the tool surface](../scripting/mcp.md#the-tool-surface)). Without the
-extra each refuses, naming the install. Nothing of it is in the app: the
-mesh is imported like any other
-([mesh bodies](README.md#mesh-bodies)).
+(`pip install 'lobole[photo]'`: OpenCV and numpy). Without the extra it
+refuses, naming the install. Nothing of it is in the app: the mesh is
+imported like any other ([mesh bodies](README.md#mesh-bodies)). Nor is it a
+tool of the MCP server, whose
+[surface is kept small](../scripting/mcp.md#the-tool-surface): an agent
+runs it with `execute_script`, [below](#from-an-agent).
 
 ## What it is, and is not
 
@@ -68,10 +68,8 @@ lobole-photo carve a.jpg b.jpg c.jpg d.jpg --out object.stl \
 ```
 
 or `lobole.photo.carve(photos, mesh_path, check_x_mm, check_y_mm,
-overlay_dir)`, or the MCP tool `photo_reference`, which also imports the
-mesh where it was carved (`import_step` with `keep_origin`) and returns the
-import's reply as `import`. One set is one resting position; lining the
-meshes of several up is left to whoever models against them.
+overlay_dir)`. One set is one resting position; lining the meshes of
+several up is left to whoever models against them.
 
 The mesh is in millimetres: X along the sheet's short side, Y up the page
 from its bottom-left corner, Z up, the table at Z = 0. That corner is where
@@ -92,6 +90,7 @@ The reply:
 | `camera` | `focal_px`, `k1`, `k2`, and `from`: calibrated \| exif \| perspective |
 | `photos[]` | `tags` found, `sheet_rms_mm`, `tilt_deg` off straight down, `camera_height_mm` |
 | `outlines[]` | with `--outlines`/`overlay_dir`: each photo with the mesh's outline drawn on it. Look at them before believing a number. |
+| `reading` | what the mesh can be trusted for, in a sentence or two: the first section of this page |
 | `warnings[]` | below |
 
 **Refused**, naming the photo or the number: fewer than three photos; a
@@ -109,6 +108,36 @@ darker than paper inside the ring; no space that is dark in all the photos
 - a photo fits the sheet to worse than 0.8 mm (a curled sheet, a blurred
   shot);
 - every photo looks nearly straight down, so the tent is at its largest.
+
+## From an agent
+
+Through the MCP server's `execute_script`, where the client is `d` and the
+package is importable. The sheet, once, for the person to print:
+
+```python
+from lobole import photo
+print(photo.write_sheet("/path/to/sheet.pdf"))   # paper="letter" for US Letter
+```
+
+Then, for each resting position, its photos to a mesh, imported where it
+was carved (`keep_origin`), so the mesh stands on Z = 0 as the object stood
+on the sheet:
+
+```python
+from lobole import photo
+r = photo.carve(["/path/a.jpg", "/path/b.jpg", "/path/c.jpg", "/path/d.jpg"],
+                "/path/to/flat.stl", overlay_dir="/path/to/flat-outlines")
+d.call("import_step", path=r["mesh"]["path"], keep_origin=True)
+print(r)
+```
+
+Read the reply's `warnings` and `reading`, and look at the `outlines`
+pictures. Then measure the mesh with the app: `section` at a height below
+`reliable_below_mm` gives its `extents` there, `mass_properties` its box
+along its own axes (`obox_mm`), and `compare_scan` with `box_mm` how far a
+model is from the part of the mesh worth trusting
+([measuring](../inspect/README.md#extents)). A photo that cannot be used
+ends the script with the refusal on stderr.
 
 ## How it works
 
@@ -170,7 +199,9 @@ darker than paper inside the ring; no space that is dark in all the photos
   drawing operators, and through `pdftoppm` where that is installed: the
   page's size, every tag corner within a third of a pixel at 300 dpi, the
   ticks 140 mm apart.
-- `tests/mcp_smoke.py`: `photo_reference` leaves one closed mesh body where
-  it was carved, or without the extra refuses naming the install.
+- `tests/mcp_smoke.py`: the server's instructions point here, `help()`
+  serves this page, and the script above run with `execute_script` leaves
+  one closed mesh body where it was carved, or without the extra ends
+  naming the install.
 
 All three skip, saying so, where OpenCV is not installed.
