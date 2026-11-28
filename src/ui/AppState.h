@@ -506,6 +506,13 @@ struct SketchDragSession {
   uint32_t circleId = 0;        // CircleRim
   glm::dvec2 circleCenter{0.0}; // CircleRim: radius = |cursor - centre|
   size_t featureIndex = 0;      // sketch index for the commit
+  // A single dragged point snaps as a drawn one does, and the release adds
+  // what it snapped to (docs/sketching/README.md#gui). `skip` is
+  // what it is already joined to; `snap` is set only while the point really
+  // sits on the snapped spot, so a held point shows and adds nothing.
+  bool snaps = false; // a single point, grabbed by itself
+  sketch::InferSkip skip;
+  std::optional<sketch::Snap> snap;
 };
 
 // An armed feature-dialog pick slot (U3): a reference field of the feature

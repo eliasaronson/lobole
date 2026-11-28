@@ -3,6 +3,7 @@
 
 #include "core/sketch/SketchInference.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace sketch {
@@ -70,6 +71,29 @@ double DistToSegment(glm::dvec2 p, glm::dvec2 a, glm::dvec2 b,
 Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
                 std::optional<glm::dvec2> other, uint32_t skipId,
                 double pixelsPerUV) {
+  InferSkip skip;
+  skip.whole = skipId;
+  return InferPoint(entities, uv, other, skip, pixelsPerUV);
+}
+
+Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
+                std::optional<glm::dvec2> other, const InferSkip& skip,
+                double pixelsPerUV) {
+  const auto has = [&](const std::vector<PointRef>& v, uint32_t id,
+                       uint8_t which) {
+    if (id != 0 && id == skip.whole)
+      return true;
+    if (&v == &skip.coincident && id != 0 && id == skip.ownPoints)
+      return true;
+    return std::any_of(v.begin(), v.end(), [&](const PointRef& r) {
+      return r.entity == id && r.which == which;
+    });
+  };
+  const auto skipCurve = [&](uint32_t id) {
+    return (id != 0 && id == skip.whole) ||
+           std::find(skip.curves.begin(), skip.curves.end(), id) !=
+               skip.curves.end();
+  };
   Snap s;
   s.uv = uv;
   const double scale = pixelsPerUV > 1e-6 ? pixelsPerUV : 1.0;
@@ -80,9 +104,9 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
   double bestPt = pointTol;
   for (const auto& e : entities) {
     const uint32_t id = EntityId(e);
-    if (id == skipId)
-      continue;
     ForEachVertex(e, [&](uint8_t which, glm::dvec2 p) {
+      if (has(skip.coincident, id, which))
+        return;
       double d = glm::length(uv - p);
       if (d < bestPt) {
         bestPt = d;
@@ -92,7 +116,7 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
     });
   }
   // Datum: the origin is always a coincident candidate.
-  if (glm::length(uv) < bestPt) {
+  if (!has(skip.coincident, kOrigin, 0) && glm::length(uv) < bestPt) {
     bestPt = glm::length(uv);
     s.coincident = PointRef{kOrigin, 0};
     s.uv = glm::dvec2(0.0);
@@ -107,7 +131,7 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
   double bestEdge = edgeTol;
   for (const auto& e : entities) {
     const uint32_t id = EntityId(e);
-    if (id == skipId)
+    if (skipCurve(id))
       continue;
     if (auto* l = std::get_if<Line>(&e)) {
       glm::dvec2 closest;
@@ -227,9 +251,9 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
       double cX = 0.0, cY = 0.0;
       for (const auto& e : entities) {
         const uint32_t id = EntityId(e);
-        if (id == skipId)
-          continue;
         ForEachVertex(e, [&](uint8_t which, glm::dvec2 p) {
+          if (has(skip.align, id, which))
+            return;
           const double dx = std::abs(s.uv.x - p.x);
           if (dx < bestX) {
             bestX = dx;
@@ -244,12 +268,12 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
           }
         });
       }
-      if (std::abs(s.uv.x) < bestX) {
+      if (!has(skip.align, kOrigin, 0) && std::abs(s.uv.x) < bestX) {
         bestX = std::abs(s.uv.x);
         cX = 0.0;
         refX = PointRef{kOrigin, 0};
       }
-      if (std::abs(s.uv.y) < bestY) {
+      if (!has(skip.align, kOrigin, 0) && std::abs(s.uv.y) < bestY) {
         bestY = std::abs(s.uv.y);
         cY = 0.0;
         refY = PointRef{kOrigin, 0};
@@ -295,9 +319,9 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
     double snapX = uv.x, snapY = uv.y;
     for (const auto& e : entities) {
       const uint32_t id = EntityId(e);
-      if (id == skipId)
-        continue;
       ForEachVertex(e, [&](uint8_t which, glm::dvec2 p) {
+        if (has(skip.align, id, which))
+          return;
         const double dx = std::abs(uv.x - p.x);
         if (dx < bestX) {
           bestX = dx;
@@ -315,12 +339,12 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
     // Datum: align to the origin's X / Y too ("vertical / horizontal to the
     // origin"). Lower priority than a real vertex (strict <, so a vertex tie
     // wins), yielding a two-point Vertical/Horizontal to the origin on commit.
-    if (std::abs(uv.x) < bestX) {
+    if (!has(skip.align, kOrigin, 0) && std::abs(uv.x) < bestX) {
       bestX = std::abs(uv.x);
       snapX = 0.0;
       s.alignShareX = PointRef{kOrigin, 0};
     }
-    if (std::abs(uv.y) < bestY) {
+    if (!has(skip.align, kOrigin, 0) && std::abs(uv.y) < bestY) {
       bestY = std::abs(uv.y);
       snapY = 0.0;
       s.alignShareY = PointRef{kOrigin, 0};
@@ -369,7 +393,7 @@ Snap InferPoint(const std::vector<Entity>& entities, glm::dvec2 uv,
   double bestPar = kAngleSinTol, bestPerp = kAngleSinTol;
   for (const auto& e : entities) {
     const uint32_t id = EntityId(e);
-    if (id == skipId)
+    if (skipCurve(id))
       continue;
     auto* l = std::get_if<Line>(&e);
     if (!l)

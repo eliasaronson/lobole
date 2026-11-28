@@ -1691,6 +1691,110 @@ void RegisterSketchGuiTests(ImGuiTestEngine* engine) {
     s_App->sketchEdit.autoConstrain = true; // restore default for other tests
   };
 
+  // A dragged point snaps the way a point being drawn does, and the release
+  // keeps what it snapped to: an end dropped on another end is coincident
+  // with it, one dropped on a line lies on it. Without this a drag left the
+  // end a hair off whatever it was put on, joined to nothing. A click that
+  // only selects adds nothing, and Ctrl drags free.
+  t = IM_REGISTER_TEST(engine, "drag", "an_end_snaps_and_keeps_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    using K = sketch::ConstraintKind;
+    ctx->SetRef("//##MainMenuBar");
+    EnterSketchOnPlane(ctx, 0);
+    ctx->Yield();
+    auto* sk = dynamic_cast<SketchFeature*>(Doc()->GetFeature(0));
+    IM_CHECK(sk != nullptr);
+    s_App->sketchEdit.autoConstrain = true;
+    nlohmann::json before = DocumentIO::FeatureToJson(*sk);
+    const uint32_t base = sk->AddEntity(sketch::Line{{-2, 0}, {2, 0}});
+    const uint32_t arm = sk->AddEntity(sketch::Line{{-1, 2}, {1, 3}});
+    s_App->commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                                 0, before, DocumentIO::FeatureToJson(*sk)),
+                             *Doc());
+    ctx->Yield();
+    s_App->sketchEdit.tool = ui::SketchTool::Select;
+    const auto screen = [](glm::dvec2 uv) {
+      auto* k = dynamic_cast<SketchFeature*>(Doc()->GetFeature(0));
+      const glm::vec2 p = ui::SketchUVToScreen(*s_App, k->plane, uv);
+      return ImVec2(p.x, p.y);
+    };
+    const auto end = [](uint32_t id, int which) {
+      auto* k = dynamic_cast<SketchFeature*>(Doc()->GetFeature(0));
+      const auto& l = std::get<sketch::Line>(k->entities[k->IndexOfEntity(id)]);
+      return which == 0 ? l.a : l.b;
+    };
+    const auto has = [](K kind, sketch::PointRef a, uint32_t b) {
+      auto* k = dynamic_cast<SketchFeature*>(Doc()->GetFeature(0));
+      return std::any_of(
+          k->constraints.begin(), k->constraints.end(),
+          [&](const sketch::Constraint& c) {
+            const bool aIs = c.a.entity == a.entity && c.a.which == a.which;
+            const bool bIs = c.b.entity == a.entity && c.b.which == a.which;
+            return c.kind == kind &&
+                   ((aIs && c.b.entity == b) || (bIs && c.a.entity == b));
+          });
+    };
+    const auto count = [] {
+      return dynamic_cast<SketchFeature*>(Doc()->GetFeature(0))
+          ->constraints.size();
+    };
+    // Pressed on `from`, released a few pixels off `to`.
+    const auto dragTo = [&](glm::dvec2 from, glm::dvec2 to, bool ctrl) {
+      const ImVec2 a = screen(from), b = screen(to);
+      ctx->MouseMoveToPos(a);
+      if (ctrl)
+        ctx->KeyDown(ImGuiMod_Ctrl);
+      ctx->MouseDown(ImGuiMouseButton_Left);
+      ctx->MouseMoveToPos(ImVec2(b.x + 3.0f, b.y - 2.0f));
+      ctx->Yield(2);
+      ctx->MouseUp(ImGuiMouseButton_Left);
+      if (ctrl)
+        ctx->KeyUp(ImGuiMod_Ctrl);
+      ctx->Yield(2);
+    };
+
+    // A click on an end selects it and adds nothing. (Not the end dragged
+    // next: a second press on the spot just clicked cycles to what lies
+    // under it, the line's body.)
+    const size_t none = count();
+    ctx->MouseMoveToPos(screen(end(base, 0)));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(count(), none);
+
+    // Onto the base's right end: coincident, and exactly there.
+    dragTo(end(arm, 1), end(base, 1), false);
+    IM_CHECK(has(K::Coincident, {arm, 1}, base));
+    IM_CHECK_LT(glm::length(end(arm, 1) - end(base, 1)), 1e-6);
+    // It stays: moving the base's end now takes the arm's with it.
+    dragTo(end(base, 1), {2.5, -0.7}, true);
+    IM_CHECK_LT(glm::length(end(arm, 1) - end(base, 1)), 1e-6);
+
+    // The other end onto the base's middle: on the line.
+    const glm::dvec2 onBase =
+        0.5 * (end(base, 0) + end(base, 1)) + glm::dvec2(-0.4, 0.0);
+    dragTo(end(arm, 0), onBase, false);
+    IM_CHECK(has(K::PointOnLine, {arm, 0}, base));
+
+    // Ctrl drags free: off the base's left end, and nothing new.
+    const uint32_t loose = [&] {
+      auto* k = dynamic_cast<SketchFeature*>(Doc()->GetFeature(0));
+      nlohmann::json b0 = DocumentIO::FeatureToJson(*k);
+      const uint32_t id = k->AddEntity(sketch::Line{{-1, -2}, {-0.5, -3}});
+      s_App->commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                                   0, b0, DocumentIO::FeatureToJson(*k)),
+                               *Doc());
+      return id;
+    }();
+    ctx->Yield(2);
+    const size_t before3 = count();
+    dragTo(end(loose, 0), end(base, 0), true);
+    IM_CHECK_EQ(count(), before3);
+    IM_CHECK_GT(glm::length(end(loose, 0) - end(base, 0)), 1e-4);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+  };
+
   // Dragging a line's body translates the whole line and its coincident
   // neighbour, end to end through the viewport drag.
   t = IM_REGISTER_TEST(engine, "drag", "move_whole_line");
@@ -1837,7 +1941,11 @@ void RegisterSketchGuiTests(ImGuiTestEngine* engine) {
     };
 
     // The major end (2, 0) pulled to (3, 0): longer, same centre and minor.
+    // Free of snapping, which would make the axis horizontal on the way
+    // (drag/an_end_snaps_and_keeps_it): this is about the handles.
+    s_App->sketchEdit.autoConstrain = false;
     dragUV({2, 0}, {3, 0});
+    s_App->sketchEdit.autoConstrain = true;
     IM_CHECK_LE(std::abs(ellipse().rMajor - 3.0), 2e-2);
     IM_CHECK_LE(std::abs(ellipse().rMinor - 1.0), 2e-2);
     IM_CHECK_LE(glm::length(ellipse().center), 2e-2);

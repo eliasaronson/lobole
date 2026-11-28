@@ -193,6 +193,49 @@ Ray ScreenRay(AppState& state, const glm::vec2& mousePos) {
 // (endpoint / line body / circle rim) with a weak temporary constraint, and
 // captures the mouse-down baseline. Leaves the session inactive if the sketch
 // is conflicting (BeginDrag refused).
+namespace {
+// What a dragged point is already joined to, which it must not snap to: the
+// points coincident with it (through any chain of coincidences), the curves it
+// lies on, and the curves those joined points belong to.
+sketch::InferSkip DragSkip(const SketchFeature& sketch, sketch::PointRef p) {
+  using K = sketch::ConstraintKind;
+  const auto same = [](const sketch::PointRef& a, const sketch::PointRef& b) {
+    return a.entity == b.entity && a.which == b.which;
+  };
+  std::vector<sketch::PointRef> joined{p};
+  for (size_t grew = 1; grew != 0;) {
+    grew = 0;
+    for (const sketch::Constraint& c : sketch.constraints) {
+      if (c.kind != K::Coincident)
+        continue;
+      const bool hasA =
+          std::any_of(joined.begin(), joined.end(),
+                      [&](const auto& r) { return same(r, c.a); });
+      const bool hasB =
+          std::any_of(joined.begin(), joined.end(),
+                      [&](const auto& r) { return same(r, c.b); });
+      if (hasA != hasB) {
+        joined.push_back(hasA ? c.b : c.a);
+        grew++;
+      }
+    }
+  }
+  sketch::InferSkip skip;
+  skip.ownPoints = p.entity;
+  skip.coincident = joined;
+  skip.align = joined;
+  skip.curves.push_back(p.entity);
+  for (const sketch::PointRef& r : joined)
+    skip.curves.push_back(r.entity);
+  for (const sketch::Constraint& c : sketch.constraints)
+    if (c.kind == K::PointOnLine &&
+        std::any_of(joined.begin(), joined.end(),
+                    [&](const auto& r) { return same(r, c.a); }))
+      skip.curves.push_back(c.b.entity);
+  return skip;
+}
+} // namespace
+
 void BeginDragSession(AppState& state, SketchFeature& sketch, size_t index,
                       const SketchPick& pick, glm::dvec2 cursorUV) {
   SketchDragSession& drag = state.sketchDrag;
@@ -262,8 +305,17 @@ void BeginDragSession(AppState& state, SketchFeature& sketch, size_t index,
     ok = drag.solver->BeginDrag(drag.points);
   }
   drag.active = ok;
-  if (!ok)
+  if (!ok) {
     drag.solver.reset();
+    return;
+  }
+  // Only a point grabbed by itself: an ellipse moved by its body drags its
+  // centre, which is not under the cursor, and snapping it would pull the
+  // ellipse onto what the cursor is nowhere near.
+  drag.snaps = drag.mode == SketchDragSession::Mode::Point &&
+               drag.points.size() == 1 && !pick.body;
+  if (drag.snaps)
+    drag.skip = DragSkip(sketch, drag.points[0]);
 }
 
 // Commits an entity to the active sketch as one undoable ModifyFeatureCommand.
@@ -318,12 +370,43 @@ void UpdateDragSession(AppState& state, SketchFeature& sketch,
     targets.reserve(drag.initialPos.size());
     for (const glm::dvec2& ip : drag.initialPos)
       targets.push_back(ip + delta);
+    // One point, really dragged (a click that selects it must not add a
+    // relation), with auto-constrain on and Ctrl up: it snaps as a point
+    // being drawn does.
+    drag.snap.reset();
+    SketchEditState& edit = state.sketchEdit;
+    if (drag.snaps && targets.size() == 1 && edit.autoConstrain &&
+        !ImGui::GetIO().KeyCtrl &&
+        ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+      const float ppu = PixelsPerUV(state, sketch.plane, targets[0]);
+      sketch::Snap snap = sketch::InferPoint(sketch.entities, targets[0],
+                                             std::nullopt, drag.skip, ppu);
+      if (!snap.glyphs.empty()) {
+        targets[0] = snap.uv;
+        drag.snap = snap;
+      }
+    }
     drag.solver->SetDragTargets(targets);
   }
   if (drag.solver->SolveDrag().ok) {
     drag.solver->WriteBack(sketch.entities);
     sketch.RegenerateDerived();
     state.document->Regenerate();
+  }
+  if (drag.snap) {
+    // Held where the sketch holds it, the point may not reach the snap: then
+    // there is nothing to show and nothing to add.
+    const size_t i = sketch.IndexOfEntity(drag.points[0].entity);
+    const float ppu = PixelsPerUV(state, sketch.plane, drag.snap->uv);
+    const bool reached =
+        i != SIZE_MAX &&
+        glm::length(
+            sketch::EntityPointUV(sketch.entities[i], drag.points[0].which) -
+            drag.snap->uv) *
+                std::max(ppu, 1e-6f) <
+            0.5;
+    if (!reached)
+      drag.snap.reset();
   }
 }
 
@@ -421,6 +504,15 @@ void EndDragSession(AppState& state, SketchFeature& sketch) {
     return;
   drag.active = false;
   drag.solver.reset();
+  if (drag.snap) {
+    std::vector<sketch::Constraint> candidates;
+    SnapPointConstraints(*drag.snap, drag.points[0].entity,
+                         drag.points[0].which, candidates);
+    ApplyInferred(sketch, candidates);
+    sketch.RegenerateDerived();
+    state.document->Regenerate();
+    drag.snap.reset();
+  }
   nlohmann::json after = DocumentIO::FeatureToJson(sketch);
   if (after != state.editBaseline)
     state.commands->Execute(std::make_unique<ModifyFeatureCommand>(

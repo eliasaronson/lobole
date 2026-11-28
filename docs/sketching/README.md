@@ -1611,6 +1611,19 @@ line segment horizontal/vertical or parallel/perpendicular to a nearby line
 satisfied; an inferred constraint that `JudgeAddition` refuses (it makes the
 sketch conflict, repeats what it says, or removes no DOF) is dropped.
 
+**A dragged point snaps the same way** (`UpdateDragSession`): a point
+grabbed by itself -- a line's or arc's end, a centre, a spline pole, a
+point -- shows the same glyphs and guides while it moves, and the release
+adds what it snapped to through the same `ApplyInferred`. It never snaps to
+what it is already joined to (`sketch::InferSkip`: the points coincident
+with it through any chain, the curves it lies on or that those points
+belong to, and its own entity's other points as a coincident target, which
+would collapse a line). Only a real drag snaps, so a click that selects a
+point adds nothing; Ctrl and the auto-constrain toggle turn it off as they
+do for drawing; a point the sketch holds short of the snap shows and adds
+nothing; and a body drag (a line, a spline, an ellipse by its curve) moves
+free (`drag/an_end_snaps_and_keeps_it`).
+
 **Status and colour** (`UpdateSketchStatus`, `BuildActiveSketchPrimitives`):
 blue = under-defined, green = fully defined entity (all neutral when
 `dof == 0`), violet = solver-fixed (linked copy, expression-driven), red =

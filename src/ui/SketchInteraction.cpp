@@ -561,8 +561,14 @@ bool HandleSketchViewport(AppState& state, const glm::vec2& mousePos,
       }
       edit.boxActive = false;
     }
-    if (state.sketchDrag.active && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    if (state.sketchDrag.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       UpdateDragSession(state, *sketch, uv);
+      // The same glyphs and guides a point being drawn shows.
+      if (state.sketchDrag.snap) {
+        edit.currentSnap = *state.sketchDrag.snap;
+        edit.hasCurrentSnap = true;
+      }
+    }
     if (state.sketchDrag.active &&
         ImGui::IsMouseReleased(ImGuiMouseButton_Left))
       EndDragSession(state, *sketch);
