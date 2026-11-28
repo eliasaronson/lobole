@@ -251,6 +251,16 @@ drivable remotely, like a human would:
 - Item actions **fail** on a disabled widget ("item is disabled: <ref>")
   instead of reporting success, and failures carry the test engine's own
   reason.
+- **The part bar groups its tools**: the ones reached for on most parts are
+  buttons, and the rest sit in flyout groups (`insert`, `sweep`, `datum`,
+  `detail`, `elements`, `scan`, `direct`, `sheet`), each showing the tool
+  last used with a caret (`**/<group>/###more`) that opens the others. A
+  grouped tool keeps its `###tb_*` id: `item_click` and `item_hover` on that
+  id put it on its group's face first (`RevealToolbarButton`), so a script
+  names the tool wherever it sits. `ui_items` lists what is drawn, which for
+  a group is its face. `ToolbarGroups()` is the list the gates walk
+  (`toolbar/no_duplicate_glyph`, `toolbar/every_tool_is_reachable`, which
+  also holds the bar to 30 buttons).
 - Every toolbar button has a `###tb_*` id (sketch buttons
   `###tb_sk_<command>`, apart from a few named by hand such as
   `###tb_sk_finish`); every panel control the tests reach has a stable

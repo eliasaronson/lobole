@@ -10,8 +10,8 @@ behaviour is asserted.
 `src/app/guitests/GuiTests{Assembly,Cam,Drawing,Modeling,Project,Shell,Simulation,Sketch,Terminal,Viewport}.cpp`,
 registered with `IM_REGISTER_TEST(engine, "<category>", "<name>")` and
 compiled into the app. Shared helpers are in `GuiTestsCommon.{h,cpp}`:
-`ToolbarClick` (opens the `sheet` and then the `direct` flyout,
-`**/<group>/###more`, until the button shows), `ToolbarCreateAccept`, `WorldToWindow` (a world point to window
+`ToolbarClick` (a grouped tool is put on its group's face first,
+`ui::RevealToolbarButton`, so a test names the tool and not its flyout), `ToolbarCreateAccept`, `WorldToWindow` (a world point to window
 coordinates through the viewport rect, matching the picking math),
 `LensScale()` (pick tolerances are in pixels, so a test that pins a camera
 distance to land on a pixel scales it by the lens), and `kToolCases`, the

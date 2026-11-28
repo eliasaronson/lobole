@@ -63,6 +63,7 @@
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
+#include "ui/Toolbar.h"           // RevealToolbarButton
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 
@@ -273,6 +274,14 @@ struct ItemTarget {
       throw std::runtime_error(method + " needs {ref} or {id} (ids come from "
                                         "ui_items)");
     }
+  }
+  // A part-bar tool named by its "###tb_*" id may sit behind its group's
+  // caret; the bar puts it on the face, so the id is a button whichever tool
+  // of the group was used last (ui/Toolbar.h).
+  void RevealToolbarButton(ImGuiTestContext* ctx) const {
+    const size_t at = path.rfind("###tb_");
+    if (at != std::string::npos && ui::RevealToolbarButton(path.substr(at)))
+      ctx->Yield(2);
   }
   // Valid while this object lives — the actions hold it by value.
   ImGuiTestRef Ref() const {
@@ -501,6 +510,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
     const ItemTarget target(p, m);           // rpc-params: ref, id
     const int button = p.value("button", 0); // 1 = right-click (context menus)
     m_uiAction = [target, button](ImGuiTestContext* ctx) {
+      target.RevealToolbarButton(ctx);
       if (target.RefuseIfDisabled(ctx))
         return;
       ctx->ItemClick(target.Ref(), button);
@@ -532,6 +542,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
   } else if (m == "item_hover") {
     const ItemTarget target(p, m); // rpc-params: ref, id
     m_uiAction = [target](ImGuiTestContext* ctx) {
+      target.RevealToolbarButton(ctx);
       ctx->MouseMove(target.Ref());
     };
   } else if (m == "item_combo" || m == "popup_click") {

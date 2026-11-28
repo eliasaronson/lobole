@@ -547,12 +547,35 @@ struct CommandVariant {
   const char* label;
 };
 
+// Every command group drawn, in bar order, with where its face index lives.
+struct GroupRecord {
+  ToolbarGroup group;
+  int* current = nullptr;
+};
+std::vector<GroupRecord>& GroupRecords() {
+  static std::vector<GroupRecord> records;
+  return records;
+}
+
 void CommandGroup(AppState& state, const char* groupId, int& current,
                   std::initializer_list<CommandVariant> variants) {
   const CommandVariant* v = variants.begin();
   const int n = static_cast<int>(variants.size());
   if (current < 0 || current >= n)
     current = 0;
+  {
+    std::vector<GroupRecord>& records = GroupRecords();
+    if (std::none_of(records.begin(), records.end(), [&](const GroupRecord& r) {
+          return r.group.id == groupId;
+        })) {
+      GroupRecord r;
+      r.group.id = groupId;
+      for (int i = 0; i < n; i++)
+        r.group.tbIds.emplace_back(v[i].tbId);
+      r.current = &current;
+      records.push_back(std::move(r));
+    }
+  }
   ImGui::PushID(groupId);
   if (CommandButton(state, v[current].tbId, v[current].id, v[current].label))
     ; // the command ran; the face keeps showing it
@@ -578,6 +601,26 @@ void CommandGroup(AppState& state, const char* groupId, int& current,
   ImGui::SameLine();
 }
 
+} // namespace
+
+std::vector<ToolbarGroup> ToolbarGroups() {
+  std::vector<ToolbarGroup> out;
+  for (const GroupRecord& r : GroupRecords())
+    out.push_back(r.group);
+  return out;
+}
+
+bool RevealToolbarButton(std::string_view tbId) {
+  for (GroupRecord& r : GroupRecords())
+    for (size_t i = 0; i < r.group.tbIds.size(); i++)
+      if (r.group.tbIds[i] == tbId) {
+        *r.current = static_cast<int>(i);
+        return true;
+      }
+  return false;
+}
+
+namespace {
 void DrawModelToolbar(AppState& state) {
   // Icon buttons carry a stable "###tb_*" id (hidden from the glyph label) so
   // the GUI/remote tests can address them regardless of the icon codepoint.
@@ -593,10 +636,14 @@ void DrawModelToolbar(AppState& state) {
   btn("###tb_box", "part.box", "Box");
   btn("###tb_sphere", "part.sphere", "Sphere");
   btn("###tb_cylinder", "part.cylinder", "Cylinder");
-  btn("###tb_derive", "part.derive",
-      "Derive (a copy of another part, to draw on)");
-  btn("###tb_template", "part.template",
-      "Insert template (one of the project's saved feature templates)");
+  // Brought in from elsewhere in the project.
+  static int insertTool = 0;
+  CommandGroup(
+      state, "insert", insertTool,
+      {{"###tb_derive", "part.derive",
+        "Derive (a copy of another part, to draw on)"},
+       {"###tb_template", "part.template",
+        "Insert template (one of the project's saved feature templates)"}});
 
   Divider();
 
@@ -607,61 +654,77 @@ void DrawModelToolbar(AppState& state) {
       "Extrude a sketch (the selected one, else the last)");
   btn("###tb_revolve", "part.revolve",
       "Revolve a sketch (the selected one, else the last)");
+  // Curve-driven features (curves-3d): the sweep/loft/pipe and the 3D curve
+  // they consume. Each command gates on the references it needs.
+  static int sweepTool = 0;
+  CommandGroup(
+      state, "sweep", sweepTool,
+      {{"###tb_sweep", "part.sweep", "Sweep a profile along a path"},
+       {"###tb_loft", "part.loft", "Loft through sections"},
+       {"###tb_pipe", "part.pipe", "Pipe / tube along a path"},
+       {"###tb_curve3d", "part.curve3d", "3D Curve (helix / fit-spline)"}});
 
   Divider();
 
-  // Curve-driven features (curves-3d): a 3D curve, and the sweep/loft/pipe
-  // that consume it. Each command gates on the references it needs.
-  btn("###tb_curve3d", "part.curve3d", "3D Curve (helix / fit-spline)");
-  btn("###tb_sweep", "part.sweep", "Sweep a profile along a path");
-  btn("###tb_loft", "part.loft", "Loft through sections");
-  btn("###tb_pipe", "part.pipe", "Pipe / tube along a path");
-
-  Divider();
-
-  // Datums.
-  btn("###tb_datum_plane", "part.datum_plane", "Datum Plane");
-  btn("###tb_datum_axis", "part.datum_axis", "Datum Axis");
-  btn("###tb_frame", "part.frame",
-      "Datum Frame (a named origin + axes a mate anchors to)");
+  static int datumTool = 0;
+  CommandGroup(state, "datum", datumTool,
+               {{"###tb_datum_plane", "part.datum_plane", "Datum Plane"},
+                {"###tb_datum_axis", "part.datum_axis", "Datum Axis"},
+                {"###tb_frame", "part.frame",
+                 "Datum Frame (a named origin + axes a mate anchors to)"}});
 
   Divider();
 
   // Body combinators (need existing bodies).
   btn("###tb_boolean", "part.boolean",
       "Boolean (union / subtract / intersect)");
-  btn("###tb_cradle", "part.cradle",
-      "Cradle (a holder shaped to a scan, which lifts in and out)");
-  btn("###tb_align", "part.align",
-      "Align an import (floor, three points, principal axes, scale)");
-  btn("###tb_fit_primitive", "part.fit",
-      "Fit a plane, cylinder, cone, sphere or torus to a body from a point, "
-      "kept "
-      "as a datum (a scan's datums)");
   btn("###tb_mirror", "part.mirror", "Mirror a body");
   btn("###tb_pattern", "part.pattern", "Pattern (linear / circular)");
 
   Divider();
 
-  // Edge / wall / detail ops on a body.
+  // Edge / wall / detail ops on a body: the four reached for on most parts,
+  // then the rest in a group.
   btn("###tb_fillet", "part.fillet", "Fillet edges");
   btn("###tb_chamfer", "part.chamfer", "Chamfer edges");
-  btn("###tb_rib", "part.rib", "Rib (thin web from an open sketch)");
   btn("###tb_hole", "part.hole", "Hole: pick a flat face, click the centres");
-  btn("###tb_thread", "part.thread", "Thread (cosmetic; pick a cyl. face)");
-  btn("###tb_worm", "part.worm", "Worm (pick a cylindrical blank's outside)");
-  btn("###tb_worm_wheel", "part.worm_wheel",
-      "Worm wheel (hobbed; pick a cylindrical blank's rim)");
-  btn("###tb_cam_profile", "part.cam_profile",
-      "Cam profile (a disc cam from a motion; pick the hub's outside)");
-  btn("###tb_snap_hook", "part.snap_hook",
-      "Snap hook (a cantilever latch; pick the flat face it grows from)");
   btn("###tb_shell", "part.shell", "Shell (hollow a body; pick faces to open)");
-  btn("###tb_draft", "part.draft", "Draft (taper faces for moulding)");
-  btn("###tb_split", "part.split",
-      "Split a body with a plane or one of its faces");
-  btn("###tb_refine", "part.refine",
-      "Refine (merge coplanar faces and boolean seams)");
+  static int detailTool = 0;
+  CommandGroup(
+      state, "detail", detailTool,
+      {{"###tb_rib", "part.rib", "Rib (thin web from an open sketch)"},
+       {"###tb_draft", "part.draft", "Draft (taper faces for moulding)"},
+       {"###tb_split", "part.split",
+        "Split a body with a plane or one of its faces"},
+       {"###tb_refine", "part.refine",
+        "Refine (merge coplanar faces and boolean seams)"}});
+
+  Divider();
+
+  // Machine elements: a whole functional shape grown on a picked face.
+  static int elementTool = 0;
+  CommandGroup(
+      state, "elements", elementTool,
+      {{"###tb_thread", "part.thread", "Thread (cosmetic; pick a cyl. face)"},
+       {"###tb_worm", "part.worm", "Worm (pick a cylindrical blank's outside)"},
+       {"###tb_worm_wheel", "part.worm_wheel",
+        "Worm wheel (hobbed; pick a cylindrical blank's rim)"},
+       {"###tb_cam_profile", "part.cam_profile",
+        "Cam profile (a disc cam from a motion; pick the hub's outside)"},
+       {"###tb_snap_hook", "part.snap_hook",
+        "Snap hook (a cantilever latch; pick the flat face it grows from)"}});
+
+  // Working from a scan or another import.
+  static int scanTool = 0;
+  CommandGroup(
+      state, "scan", scanTool,
+      {{"###tb_align", "part.align",
+        "Align an import (floor, three points, principal axes, scale)"},
+       {"###tb_fit_primitive", "part.fit",
+        "Fit a plane, cylinder, cone, sphere or torus to a body from a "
+        "point, kept as a datum (a scan's datums)"},
+       {"###tb_cradle", "part.cradle",
+        "Cradle (a holder shaped to a scan, which lifts in and out)"}});
 
   Divider();
 

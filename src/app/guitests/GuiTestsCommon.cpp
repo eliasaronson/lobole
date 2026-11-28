@@ -9,6 +9,7 @@
 #include "ui/AssemblyActions.h"
 #include "ui/FeatureBuildJob.h"
 #include "ui/SimRunActions.h"
+#include "ui/Toolbar.h" // RevealToolbarButton
 
 #include "core/Primitives.h"
 #include "core/SheetMetal.h"
@@ -336,21 +337,22 @@ std::string LegendMoreItem(ImGuiTestContext* ctx, const char* id) {
 
 void ToolbarClick(ImGuiTestContext* ctx, const char* tbId) {
   ctx->SetRef("//##DockHost");
-  // The sheet-metal and the direct-edit tools live in flyout groups:
-  // whichever was used last is on the bar and the rest are behind its caret.
-  // Every one still answers to its own "###tb_*" id — this opens each group
-  // in turn until the one asked for shows, so a caller names the TOOL, not
-  // where it sits.
+  // Most of the part bar's tools live in flyout groups: whichever was used
+  // last is on the bar and the rest are behind its caret. Every one still
+  // answers to its own "###tb_*" id, so a caller names the TOOL, not where
+  // it sits: the bar is asked to put it on its group's face.
   const auto showing = [&] {
     return ctx->ItemInfo((std::string("**/") + tbId).c_str(),
                          ImGuiTestOpFlags_NoError)
                .ID != 0;
   };
-  for (const char* group :
-       {"sheet", "direct", "sim_study", "sim_supports", "sim_loads"}) {
+  if (!showing() && ui::RevealToolbarButton(tbId))
+    ctx->Yield(2);
+  // The simulation bar's groups choose their own face (the armed tool, the
+  // first that is enabled), so those are opened by the caret.
+  for (const char* group : {"sim_study", "sim_supports", "sim_loads"}) {
     if (showing())
       break;
-    // Only the groups of the bar in front (a part's, a simulation's).
     const std::string caret = std::string("**/") + group + "/###more";
     if (ctx->ItemInfo(caret.c_str(), ImGuiTestOpFlags_NoError).ID == 0)
       continue;

@@ -11,6 +11,7 @@
 #include "ui/ImportActions.h" // AddReferenceImageToSketch
 #include "ui/RendererSync.h"  // InjectDeviceLoss
 #include "ui/SimulationActions.h"
+#include "ui/Toolbar.h" // ToolbarGroups / RevealToolbarButton
 
 #include <functional>
 #include <set>
@@ -117,7 +118,8 @@ std::string ItemIdentity(const char* label) {
 void CollectToolbarIcons(ImGuiTestContext* ctx, const char* ref,
                          const char* bar,
                          std::unordered_map<uint32_t, std::string>& seen,
-                         std::initializer_list<const char*> skip = {}) {
+                         std::initializer_list<const char*> skip = {},
+                         const std::vector<std::string>* skipExact = nullptr) {
   ImGuiTestItemList items;
   ctx->GatherItems(&items, ref, -1);
   for (const ImGuiTestItemInfo& item : items) {
@@ -125,6 +127,9 @@ void CollectToolbarIcons(ImGuiTestContext* ctx, const char* ref,
     if (glyph == 0)
       continue;
     const std::string who = ItemIdentity(item.DebugLabel);
+    if (skipExact != nullptr && std::find(skipExact->begin(), skipExact->end(),
+                                          who) != skipExact->end())
+      continue;
     if (std::any_of(skip.begin(), skip.end(), [&](const char* k) {
           return who.find(k) != std::string::npos;
         }))
@@ -808,8 +813,26 @@ void RegisterShellGuiTests(ImGuiTestEngine* engine) {
 
     // And the ids are all present, which catches a tool dropped entirely.
     ctx->SetRef("//##DockHost");
-    for (const char* id : kModelTools)
+    // A grouped tool is on the bar once its group shows it, and in the
+    // group's flyout otherwise: either way one click from the bar.
+    for (const char* id : kModelTools) {
+      if (ui::RevealToolbarButton(id))
+        ctx->Yield(2);
       IM_CHECK_SILENT(ctx->ItemExists((std::string("**/") + id).c_str()));
+    }
+    // Grouped, the part bar is two dozen buttons: at this width (1280 px)
+    // it was two rows of fifty, which nobody could scan.
+    {
+      ImGuiTestItemList items;
+      ctx->GatherItems(&items, "//##DockHost", -1);
+      int buttons = 0;
+      for (const ImGuiTestItemInfo& item : items)
+        if (std::strstr(item.DebugLabel, "###tb_") != nullptr)
+          buttons++;
+      ctx->LogInfo("%d buttons on the part bar", buttons);
+      GuiShot(ctx, "part_toolbar_1280");
+      IM_CHECK_LE(buttons, 30);
+    }
 
     // The sketch bar the same way: it fits the window's width (it wraps
     // rather than scroll a button out of reach), every button is there, and
@@ -876,14 +899,17 @@ void RegisterShellGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     {
       Seen part;
-      CollectToolbarIcons(ctx, "//##DockHost", "part", part,
-                          {"tb_base_flange", "tb_edge_flange", "tb_hem",
-                           "tb_jog", "tb_fold", "tb_corner_relief",
-                           "tb_normal_cut", "tb_flat_pattern", "tb_unfold",
-                           "tb_refold", "tb_delete_face", "tb_offset_face",
-                           "tb_move_face", "tb_replace_face"});
-      CollectFlyout(ctx, "sheet/###more", "part", part);
-      CollectFlyout(ctx, "direct/###more", "part", part);
+      // A group's face shows one of the rows its flyout opens, so the
+      // grouped tools are read from the flyouts and skipped on the bar.
+      const std::vector<ui::ToolbarGroup> groups = ui::ToolbarGroups();
+      IM_CHECK_GE((int)groups.size(), 8);
+      std::vector<std::string> grouped;
+      for (const ui::ToolbarGroup& g : groups)
+        for (const std::string& id : g.tbIds)
+          grouped.push_back(id.substr(3)); // "tb_*", as ItemIdentity reads it
+      CollectToolbarIcons(ctx, "//##DockHost", "part", part, {}, &grouped);
+      for (const ui::ToolbarGroup& g : groups)
+        CollectFlyout(ctx, (g.id + "/###more").c_str(), "part", part);
       IM_CHECK_GT((int)part.size(), 30);
     }
     {

@@ -504,6 +504,11 @@ def main():
         expect(any(i["disabled"] for i in items),
                "ui_items reports which widgets are disabled")
         d.call("item_hover", ref="//##DockHost/**/###tb_box")
+        # A grouped tool answers to its own id whichever tool of its group
+        # is on the bar: two of one group, one after the other.
+        d.call("item_hover", ref="//##DockHost/**/###tb_datum_axis")
+        d.call("item_hover", ref="//##DockHost/**/###tb_datum_plane")
+        d.call("item_hover", ref="//##DockHost/**/###tb_datum_axis")
 
         phase("Hidden-label widgets")
         # Hidden-label widgets (every LabeledCombo) have no path — the id
