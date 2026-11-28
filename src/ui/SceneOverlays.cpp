@@ -238,12 +238,47 @@ void AppendPlaneQuad(const SketchPlane& plane, const glm::vec3& color,
   }
 }
 
-void AppendSketchGrid(const SketchPlane& plane, const SketchGridMetrics& grid,
-                      std::vector<LineVertex3D>& lines) {
-  const float step = grid.step;
-  const int half = std::max(1, static_cast<int>(std::lround(grid.half / step)));
-  const glm::vec3 minor(0.30f, 0.34f, 0.42f);
-  const glm::vec3 major(0.45f, 0.52f, 0.65f);
+std::array<SketchGridLevel, 3> SketchGridLevels(float step, float pixelsPerMm) {
+  // Under kGonePx apart a level is not drawn; from there it strengthens
+  // to kFullAlpha at kFullPx. The root makes a level readable soon after it
+  // appears while leaving the coarser one above it clearly stronger.
+  constexpr float kGonePx = 6.0f, kFullPx = 100.0f, kFullAlpha = 0.55f;
+  std::array<SketchGridLevel, 3> levels;
+  float s = step;
+  for (SketchGridLevel& level : levels) {
+    const float t = std::clamp(
+        (s * pixelsPerMm - kGonePx) / (kFullPx - kGonePx), 0.0f, 1.0f);
+    level = {s, kFullAlpha * std::sqrt(t)};
+    s *= 5.0f;
+  }
+  return levels;
+}
+
+float SketchPlanePixelsPerMm(AppState& state, const SketchPlane& plane) {
+  if (!state.camera)
+    return 0.0f;
+  // The point of the plane under what the view looks at: the sketch's own
+  // origin can be off screen, where a perspective view's scale is another.
+  const glm::dvec3 o = plane.GetOrigin();
+  const glm::dvec3 u = plane.GetUAxis(), v = plane.GetVAxis();
+  const glm::dvec3 d = glm::dvec3(state.camera->GetTarget()) - o;
+  const glm::dvec3 at = o + u * glm::dot(d, u) + v * glm::dot(d, v);
+  const glm::vec2 s0 = WorldToScreen(state, glm::vec3(at));
+  return std::max(glm::length(WorldToScreen(state, glm::vec3(at + u)) - s0),
+                  glm::length(WorldToScreen(state, glm::vec3(at + v)) - s0));
+}
+
+void AppendSketchGrid(const SketchPlane& plane,
+                      const SketchGridMetrics& metrics, float pixelsPerMm,
+                      std::vector<LineVertex3D>& axes,
+                      std::vector<LineVertex3D>& grid,
+                      std::vector<SketchGridBatch>& batches) {
+  const float step = metrics.step;
+  const int half =
+      std::max(1, static_cast<int>(std::lround(metrics.half / step)));
+  // One colour for every level: blended, it lightens the dark background
+  // and darkens a light face, each by a little.
+  const glm::vec3 color(0.50f, 0.57f, 0.70f);
   const glm::vec3 uAxisColor(0.85f, 0.40f, 0.42f); // red = U (like X)
   const glm::vec3 vAxisColor(0.45f, 0.80f, 0.50f); // green = V (like Y)
 
@@ -251,15 +286,32 @@ void AppendSketchGrid(const SketchPlane& plane, const SketchGridMetrics& grid,
     return plane.PlaneToWorld(glm::vec2(u, v));
   };
   const float extent = half * step;
-  for (int i = -half; i <= half; i++) {
-    const float t = i * step;
-    // Lines parallel to V (constant U) and parallel to U (constant V)
-    const glm::vec3 cU = (i == 0) ? vAxisColor : (i % 5 == 0 ? major : minor);
-    lines.push_back(LineVertex(world(t, -extent), cU));
-    lines.push_back(LineVertex(world(t, extent), cU));
-    const glm::vec3 cV = (i == 0) ? uAxisColor : (i % 5 == 0 ? major : minor);
-    lines.push_back(LineVertex(world(-extent, t), cV));
-    lines.push_back(LineVertex(world(extent, t), cV));
+  axes.push_back(LineVertex(world(0, -extent), vAxisColor));
+  axes.push_back(LineVertex(world(0, extent), vAxisColor));
+  axes.push_back(LineVertex(world(-extent, 0), uAxisColor));
+  axes.push_back(LineVertex(world(extent, 0), uAxisColor));
+
+  // A line belongs to the coarsest level it lies on. The border is drawn
+  // with the coarsest, so the sheet has an edge at every zoom.
+  const auto levels = SketchGridLevels(step, pixelsPerMm);
+  for (size_t k = 0; k < levels.size(); k++) {
+    if (levels[k].alpha < 0.02f)
+      continue;
+    const size_t before = grid.size();
+    for (int i = -half; i <= half; i++) {
+      const bool border = i == -half || i == half;
+      const size_t level = border || i % 25 == 0 ? 2 : i % 5 == 0 ? 1 : 0;
+      if (i == 0 || level != k)
+        continue;
+      const float t = i * step;
+      grid.push_back(LineVertex(world(t, -extent), color));
+      grid.push_back(LineVertex(world(t, extent), color));
+      grid.push_back(LineVertex(world(-extent, t), color));
+      grid.push_back(LineVertex(world(extent, t), color));
+    }
+    if (grid.size() > before)
+      batches.push_back(
+          {static_cast<uint32_t>(grid.size() - before), levels[k].alpha});
   }
 }
 

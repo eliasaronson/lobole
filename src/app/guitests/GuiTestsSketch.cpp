@@ -139,6 +139,72 @@ void RegisterSketchGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
   };
 
+  // The grid is drawn by how far apart its lines are ON SCREEN. It was the
+  // document's cells at full strength whatever the zoom: with a 120 mm part
+  // filling the window the 1 mm lines sat 8 px apart, dark over the light
+  // face, and hid both the drawing and the part. A level now fades out as it
+  // crowds, every line is a translucent tint, and the View menu turns it off.
+  t = IM_REGISTER_TEST(engine, "sketch", "the_grid_thins_as_it_crowds");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx, 4.0f);
+    EnterSketchOnPlane(ctx, 0);
+    ctx->Yield(2);
+    SketchFeature* sk = ui::ResolveActiveSketch(*s_App);
+    IM_CHECK(sk != nullptr);
+    const float step = ui::SketchGridFor(*s_App, *sk).step;
+    const auto strongest = [&] {
+      float a = 0.0f;
+      for (const SketchRenderer::LineBatch& b :
+           s_App->sketchRenderer->GridBatches())
+        a = std::max(a, b.alpha);
+      return a;
+    };
+    // Whatever the zoom: nothing drawn is closer than a few pixels, a level
+    // is never stronger than the coarser one above it, and nothing is opaque.
+    const float home = s_App->camera->GetDistance();
+    for (const float k : {0.2f, 1.0f, 4.0f, 20.0f}) {
+      s_App->camera->SetDistance(home * k);
+      ctx->Yield(3);
+      const float ppm = ui::SketchPlanePixelsPerMm(*s_App, sk->plane);
+      IM_CHECK_GT(ppm, 0.0f);
+      const auto levels = ui::SketchGridLevels(step, ppm);
+      ctx->LogInfo("x%.1f: %.2f px/mm, cell %.1f px, alphas %.2f %.2f %.2f", k,
+                   ppm, step * ppm, levels[0].alpha, levels[1].alpha,
+                   levels[2].alpha);
+      for (size_t i = 0; i < levels.size(); i++) {
+        if (levels[i].alpha > 0.02f)
+          IM_CHECK_GE(levels[i].step * ppm, 6.0f);
+        if (i > 0)
+          IM_CHECK_GE(levels[i].alpha, levels[i - 1].alpha);
+        IM_CHECK_LE(levels[i].alpha, 0.6f);
+      }
+      // What reaches the renderer is those levels.
+      IM_CHECK_LE(strongest(), levels[2].alpha + 1e-4f);
+      if (k == 4.0f)
+        GuiShot(ctx, "sketch_grid_over_a_part");
+    }
+    // Far out, the cell and five cells are gone; close in, the cell is back.
+    s_App->camera->SetDistance(home * 20.0f);
+    ctx->Yield(3);
+    const size_t zoomedOut = s_App->sketchRenderer->GridBatches().size();
+    s_App->camera->SetDistance(home * 0.2f);
+    ctx->Yield(3);
+    IM_CHECK_GT(s_App->sketchRenderer->GridBatches().size(), zoomedOut);
+    IM_CHECK_GT(strongest(), 0.0f);
+
+    ctx->MenuClick("View/Show Sketch Grid");
+    ctx->Yield(3);
+    IM_CHECK(!s_App->showSketchGrid);
+    IM_CHECK(s_App->sketchRenderer->GridBatches().empty());
+    ctx->MenuClick("View/Show Sketch Grid");
+    ctx->Yield(3);
+    IM_CHECK(!s_App->sketchRenderer->GridBatches().empty());
+    s_App->camera->SetDistance(home);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+  };
+
   // A flyout group is a tool button plus a DISCLOSURE CARET, and the caret
   // must stay a hint. It was ICON_FA_CARET_DOWN in a button of its own, so it
   // was drawn at the ICON size inside a full tool frame — on the sketch bar

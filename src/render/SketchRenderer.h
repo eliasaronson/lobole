@@ -54,6 +54,20 @@ public:
   void SetOverlayLines(std::vector<LineVertex3D> lines) {
     m_overlayLines = std::move(lines);
   }
+  // The sketch grid: line pairs in consecutive batches, each blended at its
+  // own alpha (a level of the grid fades as its lines crowd on screen).
+  struct LineBatch {
+    uint32_t count = 0; // vertices
+    float alpha = 1.0f;
+  };
+  void SetGridLines(std::vector<LineVertex3D> lines,
+                    std::vector<LineBatch> batches) {
+    m_gridLines = std::move(lines);
+    m_gridBatches = std::move(batches);
+  }
+  [[nodiscard]] const std::vector<LineBatch>& GridBatches() const {
+    return m_gridBatches;
+  }
   // On-top gizmo handles (A2.5), drawn last with depth test off so they stay
   // visible/grabbable through geometry.
   void SetGizmoLines(std::vector<LineVertex3D> lines) {
@@ -135,7 +149,7 @@ private:
                      uint32_t count);
   void DestroyDynamic(DynamicBuffer& buf);
   void DrawBuffer(VkCommandBuffer cb, VkPipeline pipeline, DynamicBuffer& buf,
-                  uint32_t count, float alpha);
+                  uint32_t count, float alpha, uint32_t first = 0);
 
   VkDevice m_device = VK_NULL_HANDLE;
   VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
@@ -150,7 +164,7 @@ private:
   VkPipeline m_linePipeline = VK_NULL_HANDLE;
   VkPipeline m_quadPipeline = VK_NULL_HANDLE;
   VkPipeline m_primPipeline = VK_NULL_HANDLE;
-  VkPipeline m_gizmoPipeline = VK_NULL_HANDLE; // depth-test off (A2.5)
+  VkPipeline m_gizmoPipeline = VK_NULL_HANDLE;     // depth-test off (A2.5)
   VkPipeline m_primOnTopPipeline = VK_NULL_HANDLE; // thick prims, no depth
   VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
 
@@ -158,6 +172,7 @@ private:
   VkDescriptorSet m_descriptorSets[kFramesInFlight] = {};
   DynamicBuffer m_lineBuffers[kFramesInFlight];
   DynamicBuffer m_overlayBuffers[kFramesInFlight];
+  DynamicBuffer m_gridBuffers[kFramesInFlight];
   DynamicBuffer m_gizmoBuffers[kFramesInFlight];
   DynamicBuffer m_quadBuffers[kFramesInFlight];
   DynamicBuffer m_primBuffers[kFramesInFlight];
@@ -170,6 +185,8 @@ private:
 
   std::vector<LineVertex3D> m_staticLines;
   std::vector<LineVertex3D> m_overlayLines;
+  std::vector<LineVertex3D> m_gridLines;
+  std::vector<LineBatch> m_gridBatches;
   std::vector<LineVertex3D> m_gizmoLines;
   std::vector<LineVertex3D> m_quads;
   std::vector<PrimVertex> m_primitives;

@@ -11,6 +11,7 @@
 #include "render/SketchRenderer.h" // Vertex3D, PrimVertex
 #include "ui/AppState.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -115,10 +116,37 @@ struct SketchGridMetrics {
 // 1 mm ones that read as a solid grey sheet.
 SketchGridMetrics SketchGridFor(AppState& state, const SketchFeature& sketch);
 
-// Appends grid lines for a sketch's work plane (minor/major cells + colored
-// U/V axes), so it is clear what surface you are drawing on.
-void AppendSketchGrid(const SketchPlane& plane, const SketchGridMetrics& grid,
-                      std::vector<LineVertex3D>& lines);
+// One level of the grid as it is DRAWN: lines every `step` mm at `alpha`.
+struct SketchGridLevel {
+  float step = 1.0f;
+  float alpha = 0.0f;
+};
+
+// What of the grid to draw at a zoom: the cell, five cells and twenty-five,
+// each as strong as its lines are far apart ON SCREEN. Lines a few pixels
+// apart are a grey sheet over the drawing and the part, so a level fades out
+// as it crowds and the next takes over; nothing switches, so nothing pops
+// while zooming. `pixelsPerMm` is the view's scale at the sketch plane.
+std::array<SketchGridLevel, 3> SketchGridLevels(float step, float pixelsPerMm);
+
+// The view's scale on a sketch plane, in pixels per mm, where the view looks
+// at it (along whichever of the plane's axes the view foreshortens least).
+float SketchPlanePixelsPerMm(AppState& state, const SketchPlane& plane);
+
+// Appends a sketch work plane's grid, so it is clear what surface you are
+// drawing on. The coloured U/V axes go to `axes` at full strength; the grid
+// goes to `grid`, one batch per level, to be blended at that level's alpha:
+// translucent, a line is a faint tint of whatever is behind it, light on the
+// empty background and barely there on a body's face.
+struct SketchGridBatch {
+  uint32_t count = 0; // vertices
+  float alpha = 0.0f;
+};
+void AppendSketchGrid(const SketchPlane& plane,
+                      const SketchGridMetrics& metrics, float pixelsPerMm,
+                      std::vector<LineVertex3D>& axes,
+                      std::vector<LineVertex3D>& grid,
+                      std::vector<SketchGridBatch>& batches);
 
 // Appends the world-origin gizmo: three arrows (X red / Y green / Z blue).
 // Screen-stable like the COG marker — the origin is a MARKER, and a fixed

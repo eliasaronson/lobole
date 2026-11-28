@@ -1956,6 +1956,8 @@ struct AppState {
   // 0 = Left (Alt+left), 1 = Right, 2 = Middle.
   int viewportDragButton = 2;
   bool showPlanes = true; // visible by default; auto-hidden once bodies exist
+  // The grid on the plane of the sketch being edited (View > Show Sketch Grid).
+  bool showSketchGrid = true;
   // The menu bar's top-level names, rebuilt every frame as it draws. The
   // ImGui test engine cannot enumerate menu-bar buttons (they live in an
   // internal child it does not gather), so this is what `menu_items` with no

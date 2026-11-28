@@ -138,7 +138,13 @@ that size. The window title is the project name, `*` when dirty.
   frame triads and the sketch grid derive from the document's reach
   (`ScenePlaneHalfExtent`), with the old small sizes as the empty-workspace
   floor; the grid's step follows a 1-2-5 decade so the cell count, not the
-  cell size, stays fixed. Datums are drawn at 3/8 of that extent
+  cell size, stays fixed. What is DRAWN of the grid follows the zoom
+  (`SketchGridLevels`): the cell, five cells and twenty-five are each as
+  strong as their lines are far apart on screen, gone under 6 px, so a
+  zoomed-out sketch is never under a grey sheet. Every line is translucent,
+  a faint tint of what is behind it, which keeps it weak over a body's
+  light face; View > Show Sketch Grid turns it off
+  (`sketch/the_grid_thins_as_it_crowds`). Datums are drawn at 3/8 of that extent
   (`DatumHalfExtent`): an axis that far either side of its origin, a datum
   plane's quad centred where the centre of the bodies BEFORE it in the
   history falls on the plane (`DatumQuadCentre`; the plane's origin with

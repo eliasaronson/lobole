@@ -320,8 +320,8 @@ uint32_t SketchRenderer::Upload(DynamicBuffer& buf,
 }
 
 void SketchRenderer::DrawBuffer(VkCommandBuffer cb, VkPipeline pipeline,
-                                DynamicBuffer& buf, uint32_t count,
-                                float alpha) {
+                                DynamicBuffer& buf, uint32_t count, float alpha,
+                                uint32_t first) {
   if (count == 0)
     return;
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -330,7 +330,7 @@ void SketchRenderer::DrawBuffer(VkCommandBuffer cb, VkPipeline pipeline,
                      sizeof(glm::vec4), &tint);
   VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(cb, 0, 1, &buf.buffer, &offset);
-  vkCmdDraw(cb, count, 1, 0, 0);
+  vkCmdDraw(cb, count, 1, first, 0);
 }
 
 void SketchRenderer::Render(VkCommandBuffer commandBuffer,
@@ -347,6 +347,7 @@ void SketchRenderer::Render(VkCommandBuffer commandBuffer,
   const uint32_t quadCount = Upload(m_quadBuffers[frame], m_quads);
   const uint32_t lineCount = Upload(m_lineBuffers[frame], m_staticLines);
   const uint32_t overlayCount = Upload(m_overlayBuffers[frame], m_overlayLines);
+  const uint32_t gridCount = Upload(m_gridBuffers[frame], m_gridLines);
   const uint32_t gizmoCount = Upload(m_gizmoBuffers[frame], m_gizmoLines);
   const uint32_t primCount =
       UploadRaw(m_primBuffers[frame], m_primitives.data(),
@@ -372,7 +373,7 @@ void SketchRenderer::Render(VkCommandBuffer commandBuffer,
     }
   }
   if (quadCount == 0 && lineCount == 0 && overlayCount == 0 && primCount == 0 &&
-      gizmoCount == 0 && onTopCount == 0 && cachedCount == 0)
+      gizmoCount == 0 && onTopCount == 0 && cachedCount == 0 && gridCount == 0)
     return;
 
   const VkViewport vp = ViewportOf(view);
@@ -386,6 +387,13 @@ void SketchRenderer::Render(VkCommandBuffer commandBuffer,
 
   DrawBuffer(commandBuffer, m_quadPipeline, m_quadBuffers[frame], quadCount,
              0.14f);
+  // The grid under every other line: it is the ground a sketch is drawn on.
+  for (uint32_t first = 0; const LineBatch& b : m_gridBatches) {
+    if (first + b.count <= gridCount)
+      DrawBuffer(commandBuffer, m_linePipeline, m_gridBuffers[frame], b.count,
+                 b.alpha, first);
+    first += b.count;
+  }
   DrawBuffer(commandBuffer, m_linePipeline, m_lineBuffers[frame], lineCount,
              1.0f);
   DrawBuffer(commandBuffer, m_linePipeline, m_overlayBuffers[frame],
@@ -417,6 +425,7 @@ void SketchRenderer::Shutdown() {
     DestroyDynamic(m_uniformBuffers[i]);
     DestroyDynamic(m_lineBuffers[i]);
     DestroyDynamic(m_overlayBuffers[i]);
+    DestroyDynamic(m_gridBuffers[i]);
     DestroyDynamic(m_gizmoBuffers[i]);
     DestroyDynamic(m_quadBuffers[i]);
     DestroyDynamic(m_primBuffers[i]);

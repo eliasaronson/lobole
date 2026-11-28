@@ -1057,6 +1057,8 @@ void DrawUI(AppState& state) {
   if (state.sketchRenderer) {
     std::vector<LineVertex3D> quads;
     std::vector<LineVertex3D> overlay;
+    std::vector<LineVertex3D> gridLines;
+    std::vector<SketchGridBatch> gridBatches;
     // Sketch/plane/datum overlays are part-tab geometry; an assembly tab has
     // no document, so build them only for a part (the world-origin gizmo below
     // shows for both). Line segments are order-independent.
@@ -1084,7 +1086,10 @@ void DrawUI(AppState& state) {
         // The fill and the grid are ONE background: same extent, or the grid
         // runs off the lit patch it is supposed to be drawn on.
         const SketchGridMetrics grid = SketchGridFor(state, *active);
-        AppendSketchGrid(active->plane, grid, overlay);
+        if (state.showSketchGrid)
+          AppendSketchGrid(active->plane, grid,
+                           SketchPlanePixelsPerMm(state, active->plane),
+                           overlay, gridLines, gridBatches);
         AppendPlaneQuad(active->plane, glm::vec3(0.30f, 0.36f, 0.48f),
                         grid.half, quads);
       }
@@ -1127,6 +1132,13 @@ void DrawUI(AppState& state) {
 
     state.sketchRenderer->SetQuads(std::move(quads));
     state.sketchRenderer->SetOverlayLines(std::move(overlay));
+    {
+      std::vector<SketchRenderer::LineBatch> batches;
+      for (const SketchGridBatch& b : gridBatches)
+        batches.push_back({b.count, b.alpha});
+      state.sketchRenderer->SetGridLines(std::move(gridLines),
+                                         std::move(batches));
+    }
     state.sketchRenderer->SetGizmoLines(std::move(gizmo));
 
     // Most of what follows is part-tab geometry — sketches, CAM, FEM glyphs —
