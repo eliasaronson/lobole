@@ -202,40 +202,54 @@ bool TopoGpuSolver::SetupDomains(const fem::FemMesh& mesh,
   std::vector<Eigen::Matrix<double, 6, 6>> Ds;
   for (const fem::Material& m : byDomain)
     Ds.push_back(Elasticity(m.youngMPa, m.poisson));
-  SpmvSystem sys;
-  sys.nFree = nFree;
-  sys.nElems = static_cast<int>(mesh.tets.size());
-  sys.dof.reserve(static_cast<size_t>(sys.nElems) * 30);
-  sys.ke.reserve(static_cast<size_t>(sys.nElems) * 900);
-  std::vector<double> ke64; // the host's fp64 copy, upper triangle
-  ke64.reserve(static_cast<size_t>(sys.nElems) * HostOperator::kPacked);
-  for (size_t ti = 0; ti < mesh.tets.size(); ++ti) {
+  const auto elementKe = [&](size_t ti, Eigen::Matrix<double, 30, 30>& Ke) {
     const auto& tet = mesh.tets[ti];
     const size_t dom =
         mesh.tetDomain.empty() ? 0 : static_cast<size_t>(mesh.tetDomain[ti]);
     const Eigen::Matrix<double, 6, 6>& D0 = Ds[std::min(dom, Ds.size() - 1)];
-    for (int i = 0; i < 10; ++i)
-      for (int k = 0; k < 3; ++k)
-        sys.dof.push_back(dofMap[3 * tet[i] + k]);
     Eigen::Vector3d X[10];
     for (int i = 0; i < 10; ++i) {
       const auto& p = mesh.nodes[tet[i]];
       X[i] = Eigen::Vector3d(p.x, p.y, p.z);
     }
-    Eigen::Matrix<double, 30, 30> Ke = Eigen::Matrix<double, 30, 30>::Zero();
+    Ke.setZero();
     for (const auto& g : kTetGauss) {
       Eigen::Matrix<double, 6, 30> B;
       const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
       Ke += (kTetW * std::abs(detJ)) * (B.transpose() * D0 * B);
     }
+  };
+  // Every element's Ke handed to `put(e, Ke)`, in parallel blocks.
+  const auto forEachKe = [&](const auto& put) {
+    constexpr size_t kBlock = 64;
+    const size_t nE = mesh.tets.size();
+    parallel::For((nE + kBlock - 1) / kBlock, [&](size_t b) {
+      Eigen::Matrix<double, 30, 30> Ke;
+      for (size_t e = b * kBlock; e < std::min(nE, (b + 1) * kBlock); ++e) {
+        elementKe(e, Ke);
+        put(e, Ke);
+      }
+    });
+  };
+  SpmvSystem sys;
+  sys.nFree = nFree;
+  sys.nElems = static_cast<int>(mesh.tets.size());
+  sys.dof.resize(static_cast<size_t>(sys.nElems) * 30);
+  for (size_t ti = 0; ti < mesh.tets.size(); ++ti)
+    for (int i = 0; i < 10; ++i)
+      for (int k = 0; k < 3; ++k)
+        sys.dof[ti * 30 + 3 * i + k] = dofMap[3 * mesh.tets[ti][i] + k];
+  // The fp32 Ke the device takes is made as it is copied there, and again
+  // as the multigrid's blocks read it: never every element's at once on the
+  // host. The host's fp64 copy (upper triangle) is made after
+  // (docs/simulation/README.md#the-stiffness-assembly).
+  sys.elementKe = [&](size_t e, float* out) {
+    Eigen::Matrix<double, 30, 30> Ke;
+    elementKe(e, Ke);
     for (int r = 0; r < 30; ++r)
       for (int c = 0; c < 30; ++c)
-        sys.ke.push_back(static_cast<float>(Ke(r, c)));
-    for (int r = 0; r < 30; ++r)
-      for (int c = r; c < 30; ++c)
-        ke64.push_back(Ke(r, c));
-  }
-
+        out[r * 30 + c] = static_cast<float>(Ke(r, c));
+  };
   // Preconditioner selection (measured verdicts in gpu-plan.md): MULTIGRID
   // by default when its hierarchy builds — the fp64 gate cut outer
   // iterations 19-32x vs Jacobi and the GPU bench confirms the win; plain
@@ -275,6 +289,14 @@ bool TopoGpuSolver::SetupDomains(const fem::FemMesh& mesh,
     return false;
   // The device has its fp32 copy; the host keeps fp64 for the residual and
   // the energies.
+  std::vector<double> ke64(static_cast<size_t>(sys.nElems) *
+                           HostOperator::kPacked);
+  forEachKe([&](size_t e, const Eigen::Matrix<double, 30, 30>& Ke) {
+    double* out = &ke64[e * HostOperator::kPacked];
+    for (int r = 0, k = 0; r < 30; ++r)
+      for (int c = r; c < 30; ++c)
+        out[k++] = Ke(r, c);
+  });
   im.K.Build(nFree, std::move(sys.dof), std::move(ke64));
   im.nFree = nFree;
   im.scaleF.resize(static_cast<size_t>(mesh.tets.size()));

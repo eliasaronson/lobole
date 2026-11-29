@@ -147,7 +147,7 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
           "[fem][meshestimate]") {
   // A 1.2 mm skin over half a square metre. Netgen meshes it one element
   // through, so its count goes as its area over the size squared, and a
-  // static solve assembles 30 KB an element.
+  // static solve takes kStaticSolveBytesPerTet an element.
   SECTION("a run: the solve's assembly does not fit") {
     Document doc;
     fem::Study s = SkinStudy(doc, 1000.0, 500.0, 1.2, 5.0);
@@ -155,7 +155,8 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
     std::string err;
     REQUIRE(fem::PlanStudy(doc, s, plan, &err));
     REQUIRE(plan.bodies.size() == 1);
-    plan.bodies[0].settings.availableBytes = 4'000'000'000ull; // 4 GB
+    // ~140 k tets: ~0.4 GB to mesh, which fits, and ~1.2 GB to solve.
+    plan.bodies[0].settings.availableBytes = 1'000'000'000ull; // 1 GB
     const std::size_t runs = fem::NetgenRuns();
     const auto t0 = std::chrono::steady_clock::now();
     fem::StudyJobInput input;
@@ -165,7 +166,7 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
     CHECK(SecondsSince(t0) < 1.0);
     CHECK_THAT(err, ContainsSubstring("body 'Skin'"));
     CHECK_THAT(err, ContainsSubstring("for the static solve to assemble"));
-    CHECK_THAT(err, ContainsSubstring("this instance has 4.0 GB"));
+    CHECK_THAT(err, ContainsSubstring("this instance has 1.0 GB"));
     CHECK_THAT(err, ContainsSubstring("its walls are 1.20 mm"));
     CHECK_THAT(err, ContainsSubstring("over 0.50 m2"));
     CHECK_THAT(err, ContainsSubstring("1.20 mm at the thinnest"));

@@ -2286,10 +2286,10 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
     else if (bp.stored)
       mesh = *bp.stored;
     else {
-      // A run that solves statically in-house assembles 30 KB an element:
-      // the estimate counts it, and refuses a mesh whose solve would not
-      // fit before Netgen starts (docs/simulation/README.md
-      // #the-mesh-estimate).
+      // A run that solves statically in-house needs its assembly's bytes an
+      // element (kStaticSolveBytesPerTet): the estimate counts them, and
+      // refuses a mesh whose solve would not fit before Netgen starts
+      // (docs/simulation/README.md#the-mesh-estimate).
       MeshSettings settings = bp.settings;
       if (!plan.meshOnly && plan.type == AnalysisType::Static &&
           plan.solver != Solver::Calculix)

@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <map>
 
 #ifdef HAVE_FEM_SOLVER
+#include "core/Parallel.h"
 #include "core/fem/Calculix.h" // AvailableMemoryBytes
 #include "core/fem/FemSolverInternal.h"
 #include "core/fem/FemTopo.h" // TopoLinearSolver, the external solver's seam
@@ -157,29 +159,40 @@ struct Reduction {
   Vector3d ToGlobal(int n, const Vector3d& v) const {
     return frameOf[n] < 0 ? v : Vector3d(frames[frameOf[n]] * v);
   }
-  // An element matrix in x, y, z scattered into the reduced system: a node
-  // held in its own frame takes its rows and columns there, held DOF are
+  // An element matrix in x, y, z taken into the frames its held nodes are
+  // held in (T^T Ke T), as the reduced system holds them.
+  void Rotate(const std::array<int, 10>& tet,
+              Eigen::Matrix<double, 30, 30>& Ke) const {
+    if (!AnyFrame())
+      return;
+    bool rotated = false;
+    Eigen::Matrix<double, 30, 30> T = Eigen::Matrix<double, 30, 30>::Identity();
+    for (int i = 0; i < 10; ++i)
+      if (frameOf[tet[i]] >= 0) {
+        T.block<3, 3>(3 * i, 3 * i) = frames[frameOf[tet[i]]];
+        rotated = true;
+      }
+    if (rotated)
+      Ke = T.transpose() * Ke * T;
+  }
+  // Whether any of the element's DOF is a tie's master.
+  bool Tied(const std::array<int, 10>& tet) const {
+    if (elims.empty())
+      return false;
+    for (int a = 0; a < 30; ++a)
+      if (tieOfDof[3 * tet[a / 3] + (a % 3)] >= 0)
+        return true;
+    return false;
+  }
+  // Every (row, column, value) an element matrix, already rotated, puts in
+  // the reduced system, in the order its entries are summed: held DOF are
   // skipped, and a tie's master spreads over its slaves. `lowerOnly` keeps
   // the entries on and below the diagonal.
-  void Scatter(const std::array<int, 10>& tet, Eigen::Matrix<double, 30, 30> Ke,
-               std::vector<Eigen::Triplet<double>>& out, bool lowerOnly) const {
-    if (AnyFrame()) {
-      bool rotated = false;
-      Eigen::Matrix<double, 30, 30> T =
-          Eigen::Matrix<double, 30, 30>::Identity();
-      for (int i = 0; i < 10; ++i)
-        if (frameOf[tet[i]] >= 0) {
-          T.block<3, 3>(3 * i, 3 * i) = frames[frameOf[tet[i]]];
-          rotated = true;
-        }
-      if (rotated)
-        Ke = T.transpose() * Ke * T;
-    }
-    bool tied = false;
-    if (!elims.empty())
-      for (int a = 0; a < 30 && !tied; ++a)
-        tied = tieOfDof[3 * tet[a / 3] + (a % 3)] >= 0;
-    if (tied) {
+  template <typename Emit>
+  void ForEachEntry(const std::array<int, 10>& tet,
+                    const Eigen::Matrix<double, 30, 30>& Ke, bool lowerOnly,
+                    Emit&& emit) const {
+    if (Tied(tet)) {
       std::array<std::vector<std::pair<int, double>>, 30> ex;
       for (int a = 0; a < 30; ++a)
         Expand(3 * tet[a / 3] + (a % 3), ex[a]);
@@ -188,7 +201,7 @@ struct Reduction {
           for (int b = 0; b < 30; ++b)
             for (const auto& [gb, fb] : ex[b])
               if (!lowerOnly || gb <= ga)
-                out.emplace_back(ga, gb, fa * fb * Ke(a, b));
+                emit(ga, gb, fa * fb * Ke(a, b));
       return;
     }
     for (int a = 0; a < 30; ++a) {
@@ -199,9 +212,19 @@ struct Reduction {
         const int gb = dofs.map[3 * tet[b / 3] + (b % 3)];
         if (gb < 0 || (lowerOnly && gb > ga))
           continue;
-        out.emplace_back(ga, gb, Ke(a, b));
+        emit(ga, gb, Ke(a, b));
       }
     }
+  }
+  // An element matrix in x, y, z scattered into the reduced system as
+  // triplets: what the assembly was before it was built in place, kept for
+  // the test that holds the two equal (ReducedStiffnessForTest).
+  void Scatter(const std::array<int, 10>& tet, Eigen::Matrix<double, 30, 30> Ke,
+               std::vector<Eigen::Triplet<double>>& out, bool lowerOnly) const {
+    Rotate(tet, Ke);
+    ForEachEntry(tet, Ke, lowerOnly, [&](int ga, int gb, double v) {
+      out.emplace_back(ga, gb, v);
+    });
   }
   // A vector over every node in x, y, z, reduced.
   Eigen::VectorXd Reduce(const Eigen::VectorXd& full) const {
@@ -355,7 +378,576 @@ Reduction MakeReduction(const FemMesh& mesh, const Supports& supports) {
   return red;
 }
 
+// The reduced system built in place (docs/simulation/README.md
+// #the-stiffness-assembly). Triplets were 900 an element, 16 bytes each,
+// and setFromTriplets' transposed copy of them as much again: ~30 KB an
+// element at the peak, where K itself is about 4. Here the pattern comes
+// first, from the mesh's node adjacency, and the element matrices are
+// summed into it.
+//
+// Every (row, column) the reduced system holds, as a compressed
+// column-major matrix of zeros: all the free DOF of every two nodes one
+// element shares (zeros among them, as the triplets kept them), and every
+// pair of DOF a tied element's expansion names. `lowerOnly` keeps
+// row >= column. Empty (0 x 0) when the count passes what Eigen's int
+// indices hold. `Scalar` char is the pattern alone, for an ordering.
+template <typename Scalar = double>
+Eigen::SparseMatrix<Scalar>
+ReducedPattern(const FemMesh& mesh, const Reduction& red, bool lowerOnly) {
+  const int nNodes = red.nNodes;
+  const int nFree = red.dofs.nFree;
+  const std::vector<int>& map = red.dofs.map;
+  const size_t nTets = mesh.tets.size();
+  // The elements each node is in, in element order.
+  std::vector<int64_t> nodeStart(static_cast<size_t>(nNodes) + 1, 0);
+  for (const auto& tet : mesh.tets)
+    for (int v : tet)
+      ++nodeStart[static_cast<size_t>(v) + 1];
+  for (int n = 0; n < nNodes; ++n)
+    nodeStart[n + 1] += nodeStart[n];
+  std::vector<int> nodeElems(static_cast<size_t>(nodeStart[nNodes]));
+  {
+    std::vector<int64_t> at(nodeStart.begin(), nodeStart.end() - 1);
+    for (size_t t = 0; t < nTets; ++t)
+      for (int v : mesh.tets[t])
+        nodeElems[static_cast<size_t>(at[v]++)] = static_cast<int>(t);
+  }
+  // A tied element's pairs, by column then row: few (the elements on a
+  // pin's bore), and each the whole of its expanded DOF set squared.
+  std::vector<std::pair<int, int>> extra;
+  if (!red.elims.empty()) {
+    std::vector<std::pair<int, double>> ex;
+    std::vector<int> set;
+    for (const auto& tet : mesh.tets) {
+      if (!red.Tied(tet))
+        continue;
+      set.clear();
+      for (int a = 0; a < 30; ++a) {
+        red.Expand(3 * tet[a / 3] + (a % 3), ex);
+        for (const auto& [g, f] : ex)
+          set.push_back(g);
+      }
+      std::sort(set.begin(), set.end());
+      set.erase(std::unique(set.begin(), set.end()), set.end());
+      for (int c : set)
+        for (int r : set)
+          if (!lowerOnly || r >= c)
+            extra.push_back({c, r});
+    }
+    std::sort(extra.begin(), extra.end());
+    extra.erase(std::unique(extra.begin(), extra.end()), extra.end());
+  }
+  std::vector<int64_t> extraStart(static_cast<size_t>(nFree) + 1, 0);
+  for (const auto& [c, r] : extra)
+    ++extraStart[static_cast<size_t>(c) + 1];
+  for (int c = 0; c < nFree; ++c)
+    extraStart[c + 1] += extraStart[c];
+
+  // Column c's rows, for each column of node n: `fill` null counts them.
+  std::vector<int64_t> count(static_cast<size_t>(nFree) + 1, 0);
+  const auto columnsOf = [&](int n, std::vector<int>& nb,
+                             std::vector<int>& rows, std::vector<int>& merged,
+                             int* fill) {
+    nb.clear();
+    for (int64_t k = nodeStart[n]; k < nodeStart[n + 1]; ++k)
+      for (int v : mesh.tets[static_cast<size_t>(nodeElems[k])])
+        nb.push_back(v);
+    std::sort(nb.begin(), nb.end());
+    nb.erase(std::unique(nb.begin(), nb.end()), nb.end());
+    // Free DOF numbers rise with 3 node + direction, so these are sorted.
+    rows.clear();
+    for (int m : nb)
+      for (int k = 0; k < 3; ++k)
+        if (map[3 * m + k] >= 0)
+          rows.push_back(map[3 * m + k]);
+    for (int k = 0; k < 3; ++k) {
+      const int c = map[3 * n + k];
+      if (c < 0)
+        continue;
+      const auto first = lowerOnly
+                             ? std::lower_bound(rows.begin(), rows.end(), c)
+                             : rows.begin();
+      const auto* xb = extra.data() + extraStart[c];
+      const auto* xe = extra.data() + extraStart[c + 1];
+      if (xb == xe) {
+        if (fill)
+          std::copy(first, rows.end(), fill + count[c]);
+        else
+          count[static_cast<size_t>(c) + 1] = rows.end() - first;
+        continue;
+      }
+      merged.clear();
+      auto x = xb;
+      for (auto it = first; it != rows.end() || x != xe;) {
+        if (x == xe || (it != rows.end() && *it < x->second))
+          merged.push_back(*it++);
+        else if (it == rows.end() || x->second < *it)
+          merged.push_back((x++)->second);
+        else {
+          merged.push_back(*it++);
+          ++x;
+        }
+      }
+      if (fill)
+        std::copy(merged.begin(), merged.end(), fill + count[c]);
+      else
+        count[static_cast<size_t>(c) + 1] = static_cast<int64_t>(merged.size());
+    }
+  };
+  constexpr size_t kNodeBlock = 1024;
+  const size_t blocks =
+      (static_cast<size_t>(nNodes) + kNodeBlock - 1) / kNodeBlock;
+  const auto pass = [&](int* fill) {
+    parallel::For(blocks, [&](size_t b) {
+      std::vector<int> nb, rows, merged;
+      const int lo = static_cast<int>(b * kNodeBlock);
+      const int hi = std::min(nNodes, lo + static_cast<int>(kNodeBlock));
+      for (int n = lo; n < hi; ++n)
+        columnsOf(n, nb, rows, merged, fill);
+    });
+  };
+  pass(nullptr);
+  for (int c = 0; c < nFree; ++c)
+    count[c + 1] += count[c];
+  if (count[nFree] > std::numeric_limits<int>::max())
+    return {};
+  Eigen::SparseMatrix<Scalar> K(nFree, nFree);
+  K.makeCompressed();
+  K.resizeNonZeros(static_cast<Eigen::Index>(count[nFree]));
+  int* outer = K.outerIndexPtr();
+  for (int c = 0; c <= nFree; ++c)
+    outer[c] = static_cast<int>(count[c]);
+  pass(K.innerIndexPtr());
+  std::fill(K.valuePtr(), K.valuePtr() + count[nFree], Scalar(0));
+  return K;
+}
+
+// Every element's matrix, from `elementMatrix(t, Ke)` (false: a degenerate
+// element), summed into `K`'s pattern (ReducedPattern's, same
+// `lowerOnly`). Elements are computed in parallel chunks, then each column
+// block sums its own entries, element by element in element order -- the
+// order setFromTriplets summed the triplets in, so K is bit-for-bit what
+// they built.
+template <typename ElementMatrix>
+bool AddElements(const FemMesh& mesh, const Reduction& red, bool lowerOnly,
+                 ElementMatrix&& elementMatrix,
+                 Eigen::SparseMatrix<double>& K) {
+  const size_t nTets = mesh.tets.size();
+  const int nFree = red.dofs.nFree;
+  const std::vector<int>& map = red.dofs.map;
+  const int* outer = K.outerIndexPtr();
+  const int* inner = K.innerIndexPtr();
+  double* val = K.valuePtr();
+  const auto at = [&](int row, int col) -> double& {
+    const int* p =
+        std::lower_bound(inner + outer[col], inner + outer[col + 1], row);
+    return val[p - inner];
+  };
+  constexpr size_t kChunk = 2048, kSub = 32;
+  std::vector<Eigen::Matrix<double, 30, 30>> ke(std::min(kChunk, nTets));
+  std::vector<char> ok(ke.size());
+  const size_t colBlocks =
+      std::min<size_t>(static_cast<size_t>(nFree), 2 * parallel::Workers());
+  for (size_t first = 0; first < nTets; first += kChunk) {
+    const size_t n = std::min(kChunk, nTets - first);
+    parallel::For((n + kSub - 1) / kSub, [&](size_t s) {
+      for (size_t e = s * kSub; e < std::min(n, (s + 1) * kSub); ++e) {
+        ok[e] = elementMatrix(first + e, ke[e]);
+        if (ok[e])
+          red.Rotate(mesh.tets[first + e], ke[e]);
+      }
+    });
+    for (size_t e = 0; e < n; ++e)
+      if (!ok[e])
+        return false;
+    parallel::For(colBlocks, [&](size_t b) {
+      const int lo = static_cast<int>(b * nFree / colBlocks);
+      const int hi = static_cast<int>((b + 1) * nFree / colBlocks);
+      for (size_t e = 0; e < n; ++e) {
+        const auto& tet = mesh.tets[first + e];
+        const Eigen::Matrix<double, 30, 30>& Ke = ke[e];
+        if (red.Tied(tet)) {
+          red.ForEachEntry(tet, Ke, lowerOnly, [&](int ga, int gb, double v) {
+            if (gb >= lo && gb < hi)
+              at(ga, gb) += v;
+          });
+          continue;
+        }
+        // One entry an element for each (row, column) here, so the order
+        // within the element is free: by column, to skip the others'.
+        int g[30];
+        for (int a = 0; a < 30; ++a)
+          g[a] = map[3 * tet[a / 3] + (a % 3)];
+        for (int b = 0; b < 30; ++b) {
+          const int gb = g[b];
+          if (gb < lo || gb >= hi)
+            continue;
+          for (int a = 0; a < 30; ++a) {
+            const int ga = g[a];
+            if (ga < 0 || (lowerOnly && ga < gb))
+              continue;
+            at(ga, gb) += Ke(a, b);
+          }
+        }
+      }
+    });
+  }
+  return true;
+}
+
+// The CPU's iterative system: K's lower triangle in the fill-reducing
+// order its incomplete Cholesky factor wants, P K P^T, and P. The order is
+// Eigen's AMD on K's pattern alone (a byte an entry rather than K's
+// twelve), which is the order IncompleteCholesky would have taken from K
+// itself; K is built lower (AddElements) and moved into that order, and the
+// factor is then taken in natural order, so it never holds a full copy of
+// K of its own (docs/simulation/README.md#the-stiffness-assembly).
+struct OrderedLower {
+  Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> P; // u_p = P u
+  Eigen::SparseMatrix<double> K;                                   // lower
+};
+template <typename ElementMatrix>
+bool BuildOrderedLower(const FemMesh& mesh, const Reduction& red,
+                       ElementMatrix&& elementMatrix, OrderedLower& out,
+                       std::string* why) {
+  const int n = red.dofs.nFree;
+  {
+    Eigen::SparseMatrix<char> C = ReducedPattern<char>(mesh, red, false);
+    if (C.rows() != n) {
+      *why = "the stiffness matrix has more entries than its indices hold";
+      return false;
+    }
+    Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> pinv;
+    Eigen::internal::minimum_degree_ordering(C, pinv);
+    out.P = pinv.inverse();
+  }
+  Eigen::SparseMatrix<double> L = ReducedPattern(mesh, red, true);
+  if (L.rows() != n) {
+    *why = "the stiffness matrix has more entries than its indices hold";
+    return false;
+  }
+  if (!AddElements(mesh, red, true, elementMatrix, L)) {
+    *why = "mesh has a degenerate element";
+    return false;
+  }
+  // Each entry (i, j) of the lower triangle to (p_i, p_j), the larger the
+  // row, then every column sorted: its diagonal first, as the factor reads.
+  const int* p = out.P.indices().data();
+  const int* lo = L.outerIndexPtr();
+  const int* li = L.innerIndexPtr();
+  const double* lv = L.valuePtr();
+  Eigen::SparseMatrix<double>& K = out.K;
+  K.resize(n, n);
+  K.makeCompressed();
+  K.resizeNonZeros(L.nonZeros());
+  int* outer = K.outerIndexPtr();
+  std::fill(outer, outer + n + 1, 0);
+  for (int c = 0; c < n; ++c)
+    for (int k = lo[c]; k < lo[c + 1]; ++k)
+      ++outer[std::min(p[li[k]], p[c]) + 1];
+  for (int c = 0; c < n; ++c)
+    outer[c + 1] += outer[c];
+  {
+    std::vector<int> at(outer, outer + n);
+    int* inner = K.innerIndexPtr();
+    double* val = K.valuePtr();
+    for (int c = 0; c < n; ++c)
+      for (int k = lo[c]; k < lo[c + 1]; ++k) {
+        const int a = p[li[k]], b = p[c];
+        const int slot = at[std::min(a, b)]++;
+        inner[slot] = std::max(a, b);
+        val[slot] = lv[k];
+      }
+  }
+  L = Eigen::SparseMatrix<double>();
+  constexpr int kColBlock = 4096;
+  parallel::For(
+      (static_cast<size_t>(n) + kColBlock - 1) / kColBlock, [&](size_t b) {
+        std::vector<std::pair<int, double>> col;
+        int* inner = K.innerIndexPtr();
+        double* val = K.valuePtr();
+        const int c0 = static_cast<int>(b) * kColBlock;
+        for (int c = c0; c < std::min(n, c0 + kColBlock); ++c) {
+          col.clear();
+          for (int k = outer[c]; k < outer[c + 1]; ++k)
+            col.push_back({inner[k], val[k]});
+          std::sort(col.begin(), col.end(), [](const auto& x, const auto& y) {
+            return x.first < y.first;
+          });
+          for (size_t k = 0; k < col.size(); ++k) {
+            inner[outer[c] + k] = col[k].first;
+            val[outer[c] + k] = col[k].second;
+          }
+        }
+      });
+  return true;
+}
+
+// Eigen's IncompleteCholesky (Lin and More's, the p largest entries a
+// column kept, a diagonal shift raised on a non-positive pivot), in natural
+// order on a lower triangle whose columns are sorted, with its bookkeeping
+// flat: Eigen keeps a std::list node for every (column, column) update
+// (~32 bytes an entry of the factor, three times the factor itself) and a
+// copy of the scaled matrix for a retry, where this keeps three ints a
+// column and scales the input again (docs/simulation/README.md
+// #the-stiffness-assembly). The arithmetic is Eigen's, step for step.
+class IcFactor {
+public:
+  bool Compute(const Eigen::SparseMatrix<double>& A) {
+    using Index = Eigen::Index;
+    const Index n = A.cols();
+    m_scale = Eigen::VectorXd::Zero(n);
+    {
+      const int* cp = A.outerIndexPtr();
+      const int* ri = A.innerIndexPtr();
+      const double* v = A.valuePtr();
+      for (Index j = 0; j < n; j++)
+        for (int k = cp[j]; k < cp[j + 1]; k++) {
+          m_scale(j) += v[k] * v[k];
+          if (ri[k] != j)
+            m_scale(ri[k]) += v[k] * v[k];
+        }
+    }
+    m_scale = m_scale.cwiseSqrt().cwiseSqrt();
+    for (Index j = 0; j < n; ++j)
+      if (m_scale(j) > (std::numeric_limits<double>::min)())
+        m_scale(j) = 1.0 / m_scale(j);
+      else
+        m_scale(j) = 1;
+    double mindiag = std::numeric_limits<double>::max();
+    // The scaled matrix, again for every retry.
+    const auto load = [&]() {
+      m_L = A;
+      m_L.makeCompressed();
+      double* vals = m_L.valuePtr();
+      const int* colPtr = m_L.outerIndexPtr();
+      const int* rowIdx = m_L.innerIndexPtr();
+      mindiag = std::numeric_limits<double>::max();
+      for (Index j = 0; j < n; j++) {
+        for (int k = colPtr[j]; k < colPtr[j + 1]; k++)
+          vals[k] *= (m_scale(j) * m_scale(rowIdx[k]));
+        if (colPtr[j] == colPtr[j + 1] || rowIdx[colPtr[j]] != j)
+          return false; // a column without its diagonal first
+        mindiag = std::min(vals[colPtr[j]], mindiag);
+      }
+      return true;
+    };
+    if (!load())
+      return false;
+    double shift = 0;
+    if (mindiag <= 0.)
+      shift = kInitialShift - mindiag;
+    std::vector<int> firstElt(n > 0 ? n - 1 : 0);
+    Eigen::VectorXd col_vals(n);
+    Eigen::VectorXi col_irow(n);
+    Eigen::VectorXi col_pattern = Eigen::VectorXi::Constant(n, -1);
+    // listCol[j], the columns that update column j in the order they were
+    // added: head, tail, and each column's successor (a column is in one
+    // list at a time).
+    std::vector<int> head(n, -1), tail(n, -1), next(n, -1);
+    const auto pushBack = [&](int list, int col) {
+      next[col] = -1;
+      if (tail[list] < 0)
+        head[list] = col;
+      else
+        next[tail[list]] = col;
+      tail[list] = col;
+    };
+    int iter = 0;
+    for (;;) {
+      double* vals = m_L.valuePtr();
+      int* rowIdx = m_L.innerIndexPtr();
+      const int* colPtr = m_L.outerIndexPtr();
+      const auto updateList = [&](int col, int jk) {
+        if (jk < colPtr[col + 1]) {
+          int minpos = jk;
+          for (int i = jk + 1; i < colPtr[col + 1]; ++i)
+            if (rowIdx[i] < rowIdx[minpos])
+              minpos = i;
+          if (rowIdx[minpos] != rowIdx[jk]) {
+            std::swap(rowIdx[jk], rowIdx[minpos]);
+            std::swap(vals[jk], vals[minpos]);
+          }
+          firstElt[col] = jk;
+          pushBack(rowIdx[jk], col);
+        }
+      };
+      for (Index j = 0; j < n; j++)
+        vals[colPtr[j]] += shift;
+      Index j = 0;
+      bool retry = false;
+      for (; j < n; ++j) {
+        double diag = vals[colPtr[j]];
+        int col_nnz = 0;
+        for (int i = colPtr[j] + 1; i < colPtr[j + 1]; i++) {
+          const int l = rowIdx[i];
+          col_vals(col_nnz) = vals[i];
+          col_irow(col_nnz) = l;
+          col_pattern(l) = col_nnz;
+          col_nnz++;
+        }
+        for (int k = head[j]; k >= 0;) {
+          const int after = next[k]; // updateList moves k to a later list
+          int jk = firstElt[k];
+          const double v_j_jk = vals[jk];
+          jk += 1;
+          for (int i = jk; i < colPtr[k + 1]; i++) {
+            const int l = rowIdx[i];
+            if (col_pattern[l] < 0) {
+              col_vals(col_nnz) = vals[i] * v_j_jk;
+              col_irow[col_nnz] = l;
+              col_pattern(l) = col_nnz;
+              col_nnz++;
+            } else
+              col_vals(col_pattern[l]) -= vals[i] * v_j_jk;
+          }
+          updateList(k, jk);
+          k = after;
+        }
+        if (diag <= 0) {
+          if (++iter >= 10)
+            return false;
+          shift = std::max(kInitialShift, 2.0 * shift);
+          retry = true;
+          break;
+        }
+        const double rdiag = std::sqrt(diag);
+        vals[colPtr[j]] = rdiag;
+        for (int k = 0; k < col_nnz; ++k) {
+          const int i = col_irow[k];
+          col_vals(k) /= rdiag;
+          vals[colPtr[i]] -= col_vals(k) * col_vals(k);
+        }
+        const Index p = colPtr[j + 1] - colPtr[j] - 1;
+        Eigen::Ref<Eigen::VectorXd> cvals = col_vals.head(col_nnz);
+        Eigen::Ref<Eigen::VectorXi> cirow = col_irow.head(col_nnz);
+        Eigen::internal::QuickSplit(cvals, cirow, p);
+        int cpt = 0;
+        for (int i = colPtr[j] + 1; i < colPtr[j + 1]; i++) {
+          vals[i] = col_vals(cpt);
+          rowIdx[i] = col_irow(cpt);
+          col_pattern(col_irow(cpt)) = -1;
+          cpt++;
+        }
+        updateList(static_cast<int>(j), colPtr[j] + 1);
+      }
+      if (!retry)
+        return j == n;
+      col_pattern.fill(-1);
+      std::fill(head.begin(), head.end(), -1);
+      std::fill(tail.begin(), tail.end(), -1);
+      if (!load())
+        return false;
+    }
+  }
+  Eigen::VectorXd solve(const Eigen::VectorXd& b) const {
+    Eigen::VectorXd x = m_scale.asDiagonal() * b;
+    x = m_L.triangularView<Eigen::Lower>().solve(x);
+    x = m_L.adjoint().triangularView<Eigen::Upper>().solve(x);
+    x = m_scale.asDiagonal() * x;
+    return x;
+  }
+
+private:
+  static constexpr double kInitialShift = 1e-3; // Eigen's m_initialShift
+  Eigen::SparseMatrix<double> m_L;
+  Eigen::VectorXd m_scale;
+};
+
+// y = K x with K never assembled: each element's matrix applied to its own
+// DOF of x, in parallel chunks, and the products summed into y in element
+// order. False on a degenerate element.
+template <typename ElementMatrix>
+bool ApplyElements(const FemMesh& mesh, const Reduction& red,
+                   ElementMatrix&& elementMatrix, const Eigen::VectorXd& x,
+                   Eigen::VectorXd& y) {
+  const size_t nTets = mesh.tets.size();
+  y = Eigen::VectorXd::Zero(red.dofs.nFree);
+  constexpr size_t kChunk = 8192, kSub = 32;
+  std::vector<Eigen::Matrix<double, 30, 1>> fe(std::min(kChunk, nTets));
+  std::vector<char> ok(fe.size());
+  for (size_t first = 0; first < nTets; first += kChunk) {
+    const size_t n = std::min(kChunk, nTets - first);
+    parallel::For((n + kSub - 1) / kSub, [&](size_t s) {
+      Eigen::Matrix<double, 30, 30> Ke;
+      std::vector<std::pair<int, double>> ex;
+      for (size_t e = s * kSub; e < std::min(n, (s + 1) * kSub); ++e) {
+        const auto& tet = mesh.tets[first + e];
+        ok[e] = elementMatrix(first + e, Ke);
+        if (!ok[e])
+          continue;
+        red.Rotate(tet, Ke);
+        Eigen::Matrix<double, 30, 1> xe;
+        for (int b = 0; b < 30; ++b) {
+          red.Expand(3 * tet[b / 3] + (b % 3), ex);
+          double v = 0.0;
+          for (const auto& [g, f] : ex)
+            v += f * x(g);
+          xe(b) = v;
+        }
+        fe[e] = Ke * xe;
+      }
+    });
+    std::vector<std::pair<int, double>> ex;
+    for (size_t e = 0; e < n; ++e) {
+      if (!ok[e])
+        return false;
+      const auto& tet = mesh.tets[first + e];
+      for (int a = 0; a < 30; ++a) {
+        red.Expand(3 * tet[a / 3] + (a % 3), ex);
+        for (const auto& [g, f] : ex)
+          y(g) += f * fe[e](a);
+      }
+    }
+  }
+  return true;
+}
+
 } // namespace
+
+namespace internal {
+std::optional<ReducedStiffnessBuilds>
+BuildReducedStiffnessForTest(const FemMesh& mesh, const Material& material,
+                             const Supports& supports, bool lowerOnly) {
+  const Reduction red = MakeReduction(mesh, supports);
+  const auto D = Elasticity(material.youngMPa, material.poisson);
+  const auto element = [&](size_t ti, Eigen::Matrix<double, 30, 30>& Ke) {
+    Vector3d X[10];
+    for (int i = 0; i < 10; ++i) {
+      const auto& p = mesh.nodes[mesh.tets[ti][i]];
+      X[i] = Vector3d(p.x, p.y, p.z);
+    }
+    Ke.setZero();
+    for (const auto& g : kTetGauss) {
+      Eigen::Matrix<double, 6, 30> B;
+      const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
+      if (std::abs(detJ) < 1e-12)
+        return false;
+      Ke += (kTetW * std::abs(detJ)) * (B.transpose() * D * B);
+    }
+    return true;
+  };
+  ReducedStiffnessBuilds out;
+  out.inPlace = ReducedPattern(mesh, red, lowerOnly);
+  if (out.inPlace.rows() != red.dofs.nFree ||
+      !AddElements(mesh, red, lowerOnly, element, out.inPlace))
+    return std::nullopt;
+  std::vector<Eigen::Triplet<double>> trip;
+  for (size_t ti = 0; ti < mesh.tets.size(); ++ti) {
+    Eigen::Matrix<double, 30, 30> Ke;
+    element(ti, Ke);
+    red.Scatter(mesh.tets[ti], Ke, trip, lowerOnly);
+  }
+  out.fromTriplets.resize(red.dofs.nFree, red.dofs.nFree);
+  out.fromTriplets.setFromTriplets(trip.begin(), trip.end());
+  out.x.resize(red.dofs.nFree);
+  for (int i = 0; i < red.dofs.nFree; ++i)
+    out.x(i) = std::sin(0.37 * i + 0.1) + 0.25 * std::cos(1.7 * i);
+  if (!ApplyElements(mesh, red, element, out.x, out.applied))
+    return std::nullopt;
+  return out;
+}
+} // namespace internal
 
 std::optional<std::vector<FemResults>>
 SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
@@ -447,67 +1039,153 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
     return red.ToLocal(n, v);
   };
 
-  // Assemble the reduced stiffness matrix from element contributions, each
-  // with its own domain's elasticity (S2: a bonded group of materials).
-  // The triplet scratch is SCOPED: 900 of them per element is 1.5 GB on a
-  // 100k-element bonded group, and holding it through the factorization is
-  // what puts an assembly study out of memory.
-  // The assembly is the static solve's peak (kStaticSolveBytesPerTet): one
-  // that will not fit is refused before it is started, with the mesh's real
-  // count, rather than left to the machine's OOM killer
-  // (docs/simulation/README.md#the-mesh-estimate).
-  {
-    const uint64_t need = kStaticSolveBytesPerTet * mesh.tets.size();
-    const uint64_t available = options.availableBytes ? options.availableBytes
-                                                      : AvailableMemoryBytes();
-    if (available > 0 &&
-        static_cast<double>(need) >
-            kMeshRefuseShare * static_cast<double>(available)) {
-      char buf[400];
-      std::snprintf(buf, sizeof(buf),
-                    "a static solve of %zu elements would need about %.1f GB "
-                    "to assemble its stiffness (%.0f KB an element), and this "
-                    "instance has %.1f GB -- it was not started. A coarser "
-                    "mesh_size, or a symmetry cut (set_sim_geometry), "
-                    "shrinks it; the mesh report's estimate says what sets "
-                    "its count",
-                    mesh.tets.size(), need / 1e9, kStaticSolveBytesPerTet / 1e3,
-                    available / 1e9);
-      return fail(buf);
+  // Each element's stiffness, with its own domain's elasticity (S2: a
+  // bonded group of materials). False on a degenerate element.
+  const auto elementStiffness = [&](size_t ti,
+                                    Eigen::Matrix<double, 30, 30>& Ke) {
+    const auto& tet = mesh.tets[ti];
+    const Eigen::Matrix<double, 6, 6>& D = DOf(ti);
+    Vector3d X[10];
+    for (int i = 0; i < 10; ++i) {
+      const auto& p = mesh.nodes[tet[i]];
+      X[i] = Vector3d(p.x, p.y, p.z);
     }
-  }
-  Eigen::SparseMatrix<double> K(nFree, nFree);
-  {
-    std::vector<Eigen::Triplet<double>> triplets;
-    triplets.reserve(mesh.tets.size() * 900);
-    for (size_t ti = 0; ti < mesh.tets.size(); ++ti) {
-      const auto& tet = mesh.tets[ti];
-      const Eigen::Matrix<double, 6, 6>& D = DOf(ti);
-      Vector3d X[10];
-      for (int i = 0; i < 10; ++i) {
-        const auto& p = mesh.nodes[tet[i]];
-        X[i] = Vector3d(p.x, p.y, p.z);
-      }
-      Eigen::Matrix<double, 30, 30> Ke = Eigen::Matrix<double, 30, 30>::Zero();
-      for (size_t gi = 0; gi < std::size(kTetGauss); ++gi) {
-        const auto& g = kTetGauss[gi];
-        Eigen::Matrix<double, 6, 30> B;
-        // B (physical gradients) is orientation-independent; the volume measure
-        // is |detJ|. Netgen orders tet corners with negative orientation, so
-        // detJ is consistently < 0 — take the magnitude, reject only if ~0.
-        const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
-        if (std::abs(detJ) < 1e-12)
-          return fail("mesh has a degenerate element");
-        const double w = gi == 0 ? kTetW * PlantedGaussWeight() : kTetW;
-        Ke += (w * std::abs(detJ)) * (B.transpose() * D * B);
-      }
-      red.Scatter(tet, Ke, triplets, false);
+    Ke.setZero();
+    for (size_t gi = 0; gi < std::size(kTetGauss); ++gi) {
+      const auto& g = kTetGauss[gi];
+      Eigen::Matrix<double, 6, 30> B;
+      // B (physical gradients) is orientation-independent; the volume measure
+      // is |detJ|. Netgen orders tet corners with negative orientation, so
+      // detJ is consistently < 0 — take the magnitude, reject only if ~0.
+      const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
+      if (std::abs(detJ) < 1e-12)
+        return false;
+      const double w = gi == 0 ? kTetW * PlantedGaussWeight() : kTetW;
+      Ke += (w * std::abs(detJ)) * (B.transpose() * D * B);
     }
-    K.setFromTriplets(triplets.begin(), triplets.end());
-  }
+    return true;
+  };
+  constexpr const char* kDegenerate = "mesh has a degenerate element";
 
+  // Direct below the threshold: factorise once, every case one right-hand
+  // side. Above it, each case solves iteratively -- the GPU first, else PCG
+  // on K with one incomplete-Cholesky preconditioner -- however many cases
+  // there are: the count never buys a factor. Both are held to the same
+  // residual below.
+  // An answer solved elsewhere (CalculiX) is checked, not solved for.
+  const bool given = options.given != nullptr;
+  const bool iterative = !given && nFree > options.iterativeAboveDofs;
+  // An iterative solve goes to the external (GPU) solver when one is
+  // offered and takes this system; the CPU's PCG is its fallback.
+  const bool gpuCandidate = iterative && options.makeExternal && !anyFrame;
+
+  // A run that will not fit is refused before it is started, with the
+  // mesh's real count, rather than left to the machine's OOM killer
+  // (docs/simulation/README.md#the-mesh-estimate): the assembled K and its
+  // preconditioner on the CPU (kCpuStaticSolveBytesPerTet), the GPU's setup
+  // when it takes the system (kGpuStaticSolveBytesPerTet).
+  const uint64_t available =
+      options.availableBytes ? options.availableBytes : AvailableMemoryBytes();
+  const auto refusal = [&](uint64_t perTet, const char* what) {
+    const uint64_t need = perTet * mesh.tets.size();
+    if (available == 0 || static_cast<double>(need) <=
+                              kMeshRefuseShare * static_cast<double>(available))
+      return std::string();
+    char buf[440];
+    std::snprintf(buf, sizeof(buf),
+                  "a static solve of %zu elements would need about %.1f GB "
+                  "to %s (%.1f KB an element), and this instance has %.1f "
+                  "GB -- it was not started. A coarser mesh_size, or a "
+                  "symmetry cut (set_sim_geometry), shrinks it; the mesh "
+                  "report's estimate says what sets its count",
+                  mesh.tets.size(), need / 1e9, what, perTet / 1e3,
+                  available / 1e9);
+    return std::string(buf);
+  };
   if (cases.empty())
     return fail("no load case to solve");
+
+  // The CPU's system, assembled in place when the CPU reads it: a direct
+  // solve or an answer from elsewhere takes K whole (ReducedPattern,
+  // AddElements); a CPU-iterative one -- or a GPU solve that gave a case
+  // up -- K's lower triangle in its preconditioner's order
+  // (BuildOrderedLower), and solves in that order. A GPU solve that
+  // succeeds builds neither; its residual is applied element by element.
+  Eigen::SparseMatrix<double> K;
+  OrderedLower ordered;
+  bool haveK = false;
+  const bool orderedForm = iterative && !given;
+  std::string kWhy; // why K could not be had
+  const auto assembleK = [&]() {
+    if (haveK)
+      return true;
+    kWhy = refusal(kCpuStaticSolveBytesPerTet,
+                   orderedForm ? "assemble its stiffness and its preconditioner"
+                               : "assemble its stiffness");
+    if (!kWhy.empty())
+      return false;
+    if (orderedForm) {
+      if (!BuildOrderedLower(mesh, red, elementStiffness, ordered, &kWhy))
+        return false;
+    } else {
+      K = ReducedPattern(mesh, red, false);
+      if (K.rows() != nFree) {
+        kWhy = "the stiffness matrix has more entries than its indices hold";
+        return false;
+      }
+      if (!AddElements(mesh, red, false, elementStiffness, K)) {
+        kWhy = kDegenerate;
+        return false;
+      }
+    }
+    haveK = true;
+    return true;
+  };
+  // K u, whichever K there is.
+  const auto applyK = [&](const Eigen::VectorXd& u, Eigen::VectorXd& Ku) {
+    if (!haveK)
+      return ApplyElements(mesh, red, elementStiffness, u, Ku);
+    if (!orderedForm) {
+      Ku = K * u;
+      return true;
+    }
+    const Eigen::VectorXd up = ordered.P * u;
+    const Eigen::VectorXd y = ordered.K.selfadjointView<Eigen::Lower>() * up;
+    Ku = ordered.P.inverse() * y;
+    return true;
+  };
+  std::unique_ptr<TopoLinearSolver> external;
+  std::string declined;
+  if (iterative && options.makeExternal && anyFrame) {
+    // The GPU's SpMV applies each element matrix relative to its first
+    // node's translation, which holds only when every node is in x, y, z.
+    declined = "a pin support (or a roller, held or cylindrical one) holds "
+               "nodes in frames of their own, which the GPU solve does not "
+               "take";
+  } else if (gpuCandidate) {
+    // Every element checked before the device is handed them: the GPU
+    // would take a degenerate one's infinities for a system to solve.
+    std::vector<char> bad(mesh.tets.size(), 0);
+    parallel::For((mesh.tets.size() + 255) / 256, [&](size_t s) {
+      Eigen::Matrix<double, 30, 30> Ke;
+      for (size_t t = s * 256; t < std::min(mesh.tets.size(), (s + 1) * 256);
+           ++t)
+        bad[t] = !elementStiffness(t, Ke);
+    });
+    if (std::find(bad.begin(), bad.end(), 1) != bad.end())
+      return fail(kDegenerate);
+    // A GPU setup that will not fit leaves the CPU's smaller one to try.
+    declined = refusal(kGpuStaticSolveBytesPerTet, "set up its GPU solve");
+    if (declined.empty()) {
+      external = options.makeExternal(&declined);
+      if (external &&
+          !external->SetupDomains(mesh, byDomain, dofMap, nFree, &declined))
+        external.reset();
+    }
+  }
+  if (!external && !assembleK())
+    return fail(kWhy);
+
   // Consistent nodal load vector: the gravity body force every case shares,
   // then each case's face tractions (shared with the topology loop).
   // Loads are assembled over every node in x, y, z (the reactions need the
@@ -632,30 +1310,6 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
     Fprescribed = reduce(Fprescribed);
   }
 
-  // Direct below the threshold: factorise once, every case one right-hand
-  // side. Above it, each case solves iteratively -- the GPU first, else PCG
-  // on K with one incomplete-Cholesky preconditioner -- however many cases
-  // there are: the count never buys a factor. Both are held to the same
-  // residual below.
-  // An answer solved elsewhere (CalculiX) is checked, not solved for.
-  const bool given = options.given != nullptr;
-  const bool iterative = !given && nFree > options.iterativeAboveDofs;
-  // An iterative solve goes to the external (GPU) solver when one is
-  // offered and takes this system; the CPU's PCG is its fallback.
-  std::unique_ptr<TopoLinearSolver> external;
-  std::string declined;
-  if (iterative && options.makeExternal && anyFrame) {
-    // The GPU's SpMV applies each element matrix relative to its first
-    // node's translation, which holds only when every node is in x, y, z.
-    declined = "a pin support (or a roller, held or cylindrical one) holds "
-               "nodes in frames of their own, which the GPU solve does not "
-               "take";
-  } else if (iterative && options.makeExternal) {
-    external = options.makeExternal(&declined);
-    if (external &&
-        !external->SetupDomains(mesh, byDomain, dofMap, nFree, &declined))
-      external.reset();
-  }
   const char* solverName = !iterative ? kDirectSolverName
                            : external ? kGpuSolverName
                                       : kIterativeSolverName;
@@ -683,14 +1337,14 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
                   free);
   }
   Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> direct;
-  Eigen::IncompleteCholesky<double> ic;
+  // On `ordered`, which is in the order it wants.
+  IcFactor ic;
   bool icReady = false;
   // The CPU preconditioner, built when the CPU first needs it: a GPU solve
   // that succeeds never pays for it.
   const auto prepareIc = [&]() {
     if (!icReady) {
-      ic.compute(K);
-      icReady = ic.info() == Eigen::Success;
+      icReady = ic.Compute(ordered.K);
     }
     return icReady;
   };
@@ -874,6 +1528,9 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
         gpuWhy = "; the GPU solve before it: " + why;
         if (static_cast<int>(uv.size()) == nFree)
           u = Eigen::Map<const Eigen::VectorXd>(uv.data(), nFree);
+        // The GPU's setup is freed first: K is assembled in its place.
+        if (!assembleK())
+          return fail(kWhy + gpuWhy);
         if (!prepareIc())
           return fail("the CPU's preconditioner (an incomplete Cholesky "
                       "factor of K) could not be built" +
@@ -888,11 +1545,18 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
       std::function<void(int)> iterated;
       if (options.iterated)
         iterated = [&](int n) { options.iterated(iterationsSoFar + n); };
+      // In the preconditioner's order, and back.
+      const Eigen::VectorXd Fp = ordered.P * F;
+      Eigen::VectorXd up;
+      if (u.size() == nFree)
+        up = ordered.P * u;
       const PcgOutcome o =
-          Pcg(K, ic, F, u, 1e-8, maxIterations, options.cancelled, &its, &rel,
-              iterated,
+          Pcg(ordered.K.selfadjointView<Eigen::Lower>(), ic, Fp, up, 1e-8,
+              maxIterations, options.cancelled, &its, &rel, iterated,
               options.stallIterations > 0 ? options.stallIterations
                                           : kPcgStallIterations);
+      if (up.size() == nFree)
+        u = ordered.P.inverse() * up;
       iterationsSoFar += its;
       if (report)
         report->iterations += its;
@@ -920,8 +1584,10 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
     // answer is held to the same test, recomputed rather than trusted from
     // its recurrence.
     if (!given) {
-      const double residual =
-          F.norm() > 0 ? (K * u - F).norm() / F.norm() : 0.0;
+      Eigen::VectorXd Ku;
+      if (!applyK(u, Ku))
+        return fail(kDegenerate);
+      const double residual = F.norm() > 0 ? (Ku - F).norm() / F.norm() : 0.0;
       // The supports were checked above: a direct factor that misses is a
       // singular K they do not explain (a piece of the mesh nothing holds);
       // an iterative answer is held to its own tolerance before this.
@@ -1540,19 +2206,15 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
   // what a mode's effective mass is read against.
   std::vector<double> nodeMass(nNodes, 0.0);
 
-  // K and M are assembled in two SCOPED passes, each holding only the
-  // triplets of the matrix it builds, and only the LOWER triangle of it.
-  // Both matter at assembly-study size: the full 30x30 element block is 900
-  // triplets, 1.5 GB of scratch on a 100k-element bonded group, and Spectra
-  // reads both operands through selfadjointView<Lower> — so the upper half we
-  // used to assemble was built, stored and then ignored. A study that died
-  // without a word (the kernel kills the process; there is no bad_alloc to
-  // report) now has room to finish.
-  Eigen::SparseMatrix<double> K(nFree, nFree), M(nFree, nFree);
+  // K and M, only the LOWER triangle of each: Spectra reads both operands
+  // through selfadjointView<Lower>. K is built in place (AddElements); M
+  // from triplets in a scoped pass, a third of K's (one direction's pairs).
+  Eigen::SparseMatrix<double> K = ReducedPattern(mesh, red, true),
+                              M(nFree, nFree);
+  if (K.rows() != nFree)
+    return fail("the stiffness matrix has more entries than its indices hold");
   {
-    std::vector<Eigen::Triplet<double>> kt;
-    kt.reserve(mesh.tets.size() * 465); // 30*31/2, the lower block
-    for (size_t ti = 0; ti < mesh.tets.size(); ++ti) {
+    const auto element = [&](size_t ti, Eigen::Matrix<double, 30, 30>& Ke) {
       const auto& tet = mesh.tets[ti];
       const size_t dom =
           mesh.tetDomain.empty() ? 0 : (size_t)mesh.tetDomain[ti];
@@ -1562,31 +2224,18 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
         const auto& p = mesh.nodes[tet[i]];
         X[i] = Vector3d(p.x, p.y, p.z);
       }
-      Eigen::Matrix<double, 30, 30> Ke = Eigen::Matrix<double, 30, 30>::Zero();
+      Ke.setZero();
       for (const auto& g : kTetGauss) {
         Eigen::Matrix<double, 6, 30> B;
         const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
         if (std::abs(detJ) < 1e-12)
-          return fail("mesh has a degenerate element");
+          return false;
         Ke += (kTetW * std::abs(detJ)) * (B.transpose() * D * B);
       }
-      if (framed) {
-        red.Scatter(tet, Ke, kt, true);
-        continue;
-      }
-      for (int a = 0; a < 30; ++a) {
-        const int ga = dofMap[3 * tet[a / 3] + (a % 3)];
-        if (ga < 0)
-          continue;
-        for (int b = 0; b < 30; ++b) {
-          const int gb = dofMap[3 * tet[b / 3] + (b % 3)];
-          if (gb < 0 || gb > ga)
-            continue;
-          kt.emplace_back(ga, gb, Ke(a, b));
-        }
-      }
-    }
-    K.setFromTriplets(kt.begin(), kt.end());
+      return true;
+    };
+    if (!AddElements(mesh, red, true, element, K))
+      return fail("mesh has a degenerate element");
   }
   K.makeCompressed();
   {
@@ -1836,11 +2485,13 @@ SolveBuckling(const FemMesh& mesh, const std::vector<Material>& byDomain,
   // pass. K_G at each of the four Gauss points: the base state's stress
   // sigma = D B u_e, and for every pair of nodes grad N_a . sigma . grad N_b
   // dV on the identity block -- the rule CalculiX's C3D10 uses.
-  Eigen::SparseMatrix<double> K(nFree, nFree), A(nFree, nFree);
+  // Both in place on one pattern (AddElements).
+  Eigen::SparseMatrix<double> K = ReducedPattern(mesh, red, true);
+  if (K.rows() != nFree)
+    return fail("the stiffness matrix has more entries than its indices hold");
+  Eigen::SparseMatrix<double> A = K;
   for (int pass = 0; pass < 2; ++pass) {
-    std::vector<Eigen::Triplet<double>> trip;
-    trip.reserve(mesh.tets.size() * 465);
-    for (size_t ti = 0; ti < mesh.tets.size(); ++ti) {
+    const auto element = [&](size_t ti, Eigen::Matrix<double, 30, 30>& Ke) {
       const auto& tet = mesh.tets[ti];
       const size_t dom =
           mesh.tetDomain.empty() ? 0 : (size_t)mesh.tetDomain[ti];
@@ -1855,12 +2506,12 @@ SolveBuckling(const FemMesh& mesh, const std::vector<Material>& byDomain,
         ue(3 * i + 1) = d.y;
         ue(3 * i + 2) = d.z;
       }
-      Eigen::Matrix<double, 30, 30> Ke = Eigen::Matrix<double, 30, 30>::Zero();
+      Ke.setZero();
       for (const auto& g : kTetGauss) {
         Eigen::Matrix<double, 6, 30> B;
         const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
         if (std::abs(detJ) < 1e-12)
-          return fail("mesh has a degenerate element");
+          return false;
         const double w = kTetW * std::abs(detJ);
         if (pass == 0) {
           Ke += w * (B.transpose() * D * B);
@@ -1881,9 +2532,10 @@ SolveBuckling(const FemMesh& mesh, const std::vector<Material>& byDomain,
             for (int k = 0; k < 3; ++k)
               Ke(3 * a + k, 3 * b + k) -= w * S(a, b);
       }
-      red.Scatter(tet, Ke, trip, true);
-    }
-    (pass == 0 ? K : A).setFromTriplets(trip.begin(), trip.end());
+      return true;
+    };
+    if (!AddElements(mesh, red, true, element, pass == 0 ? K : A))
+      return fail("mesh has a degenerate element");
   }
   K.makeCompressed();
   A.makeCompressed();

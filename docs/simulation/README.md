@@ -1007,10 +1007,14 @@ curvature: Netgen keeps an element on a curved face to about 1 /
 there. A carbon front wing (2.2 L of 1.1-1.8 mm skin over 1.25 m², spline
 airfoils with tight leading edges) made 275-310 k surface triangles at a
 40, 20 and 10 mm size alike, and 517 k tets at 20 mm: 1.36 GB and 133 s to
-mesh. Its static solve is what does not fit: the in-house assembly takes
-30 KB an element (900 triplets, Eigen's transposed copy of them, K and its
-preconditioner; 29.4-29.6 KB measured from 1.5 k to 24 k elements, direct
-and iterative alike), 16 GB for that wing.
+mesh. Its static solve was what did not fit: the in-house assembly took
+30 KB an element (900 triplets and Eigen's transposed copy of them), 16 GB
+for that wing. Built in place
+([the stiffness assembly](#the-stiffness-assembly)) it takes 5-6 KB an
+element on the CPU and 7-8.5 KB on the GPU, and the wing solves as a solid
+on the GPU inside an 8 GB instance: 534 k tets (1.0 M nodes) at 20 mm,
+fixed at its endplates, the instance's peak 4.1 GB -- the mesh's, which
+the solve stayed under -- and 760 s with the mesh.
 
 **The estimate** (`fem::EstimateFromWalls`, `src/core/fem/FemMesher.cpp`)
 gives each face its share of the volume by area and the size there -- the
@@ -1029,8 +1033,9 @@ with), 2V/S where none was measured. After the surface phase the same sum
 is taken over the triangles Netgen made, each one's own edge for h, at 6.6
 a thin cell. Bytes are 3 KB a tet of a thin wall while meshing (2.1-3.0 KB
 measured past 10 k tets) and 0.9 KB a tet of a filled one (830 B
-measured), blended by the body's share of each, and 32 KB a tet for a
-static in-house solve (`fem::kStaticSolveBytesPerTet`). Fitted on plates,
+measured), blended by the body's share of each, and 8.5 KB a tet for a
+static in-house solve (`fem::kStaticSolveBytesPerTet`: the GPU's, which
+bounds the CPU's 6 KB). Fitted on plates,
 tubes and sealed box skins, walls 0.5-10 mm, sizes one wall to twenty, and
 a 10 mm plate meshed at a half to an eighth of its wall (the table is at
 the constants, and `[mesh-calibrate]` prints it): Netgen's count sits
@@ -1447,12 +1452,13 @@ shared with topology optimization), namespace `fem`, GUI-free. Gated
 buckling).
 
 - **Static** (`fem::Solve`, or `fem::SolveCases` for several load cases on
-  one K): tet10 isotropic elasticity, 4-point Gauss rule, triplet assembly
-  into a sparse K, fixed nodes eliminated (all three DOF), consistent nodal
-  loads from face tractions (equal splitting is visibly wrong on tet10).
-  Every answer is held to `‖Ku − F‖ ≤ 1e-6 ‖F‖`, recomputed on the
-  assembled K whichever solver produced it: an LDLT factorization can
-  report success on a singular K.
+  one K): tet10 isotropic elasticity, 4-point Gauss rule, a sparse K built
+  in place ([the stiffness assembly](#the-stiffness-assembly)), fixed nodes
+  eliminated (all three DOF), consistent nodal loads from face tractions
+  (equal splitting is visibly wrong on tet10). Every answer is held to
+  `‖Ku − F‖ ≤ 1e-6 ‖F‖`, recomputed on K whichever solver produced it
+  (applied element by element after a GPU solve, which assembles none): an
+  LDLT factorization can report success on a singular K.
   - **An under-constrained model** is refused before any solver is asked,
     from its supports (`fem::FreeRigidMotion`: each held direction against
     the six rigid motions), naming the motion they leave free -- "free to
@@ -1479,8 +1485,9 @@ buckling).
       ([../topopt/README.md](../topopt/README.md#the-gpu-solver)).
     - Otherwise, or when the GPU declines or falls short, on the CPU:
       preconditioned conjugate gradients with an incomplete-Cholesky
-      preconditioner, to 1e-8, written out so it can be cancelled and
-      judged by what CG minimises (`fem::internal::Pcg`). Its progress is
+      preconditioner, in the factor's order
+      ([the stiffness assembly](#the-stiffness-assembly)), to 1e-8,
+      written out so it can be cancelled and judged by what CG minimises (`fem::internal::Pcg`). Its progress is
       the potential energy, which every step lowers; the residual's 2-norm
       is not monotone, and on a 60 x 20 x 2 plate clamped at one end and
       meshed at 0.4 mm (890k DOF) it climbs to 19 times |F| in the first
@@ -1566,6 +1573,52 @@ buckling).
 - **Several materials in one mesh**: both solvers take one `Material` per
   mesh domain (`FemMesh::tetDomain`), which is what a bonded assembly group
   needs.
+
+### The stiffness assembly
+
+K is built in place, never from triplets (`src/core/fem/FemSolver.cpp`).
+900 Eigen triplets an element, and the transposed copy `setFromTriplets`
+makes of them, were ~30 KB an element at the assembly's peak against a K of
+about 4; Eigen's incomplete Cholesky then copied K twice more and kept a
+`std::list` node for every entry of its factor. That ran an 8 GB instance
+out of memory on a 517 k-element wing.
+
+- **The pattern first** (`ReducedPattern`): the free DOF of every two nodes
+  one element shares (zeros among them, as the triplets kept them), from
+  the mesh's node adjacency, plus every pair a tied element's expansion
+  names; counted, then filled, both passes threaded over node blocks.
+- **Then the values** (`AddElements`): element matrices computed in
+  parallel chunks, then each column block, in parallel, adds its own
+  entries element by element in element order -- the order
+  `setFromTriplets` summed them in, so K is the triplets' matrix to the bit
+  (`tests/test_fem_pin.cpp`, with frames, a prescribed direction, two ties
+  sharing a DOF and the lower triangle). The modal and buckling solves
+  build their K (and -K_G) the same way.
+- **A direct solve or an answer from elsewhere** takes K whole. **A CPU
+  iterative solve** takes its lower triangle in the order its
+  preconditioner wants (`BuildOrderedLower`): Eigen's AMD on K's pattern
+  alone, a byte an entry, which is the order `IncompleteCholesky` would
+  have taken from K; K is built lower and moved into that order, PCG runs
+  in it, and the factor is Eigen's algorithm step for step on flat arrays
+  (`IcFactor`), with no copy of K of its own. Its answers agree with the
+  old path's to the solver's tolerance (the same displacements to ten
+  digits on a clamped slab, 1148 iterations where it took 1162).
+- **A GPU solve assembles no K.** The device's fp32 element matrices are
+  written straight into its buffer, and the multigrid's coarse blocks read
+  them an element at a time; the host keeps its fp64 element matrices for
+  the residual. The residual every answer is held to is then applied
+  element by element (`ApplyElements`), threaded. A GPU that gives a case
+  up is freed before the CPU's system is built.
+
+Peak bytes over what was resident before the solve, an element: ~5.3 KB on
+the CPU and 7-8.4 KB on the GPU, from 30 KB on either; 2.8x faster on the
+CPU at 83 k elements and 1.9x on the GPU at 192 k (the table, with the
+cases, is at `fem::kCpuStaticSolveBytesPerTet`, `src/core/fem/FemMesher.h`;
+`[solve-calibrate]` and `[gpu-solve-calibrate]` print it).
+`fem::kStaticSolveBytesPerTet`, the larger, is what a run is estimated at
+before it starts ([the mesh estimate](#the-mesh-estimate)); the solve checks
+again with the path it takes, and a GPU setup that will not fit leaves the
+CPU's to try.
 
 ### Stress where materials meet
 

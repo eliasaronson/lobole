@@ -23,6 +23,9 @@
 #include "core/fem/FemTopo.h"
 #include "study_fixtures.h"
 #include "topo_testmesh.h"
+#ifdef HAVE_FEM_SOLVER
+#include "core/fem/FemSolverInternal.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -733,6 +736,87 @@ TEST_CASE("two ties that share their DOF both hold", "[fem][pin]") {
   // The end still moves the way it is pulled: the ties hold two sections
   // from sliding as a whole, not the beam.
   CHECK(res.maxDisplacement > 0.0);
+}
+
+// The reduced stiffness is built in place -- a pattern from the mesh's node
+// adjacency, the element matrices summed into it column block by column
+// block -- rather than from 900 triplets an element
+// (docs/simulation/README.md#the-stiffness-assembly). Each entry is summed
+// in element order, as setFromTriplets summed them, so it is the triplets'
+// matrix to the bit: here with nodes held in turned frames, a prescribed
+// direction, two ties sharing a DOF, and the lower triangle the modal and
+// buckling solves build. And K x applied element by element, never
+// assembled (a GPU solve's residual), is K x.
+TEST_CASE("the stiffness assembled in place is the triplets' to the bit",
+          "[fem][solver]") {
+  const fem::FemMesh mesh = GenerateBoxMesh(8, 3, 2, 40.0, 6.0, 4.0);
+  fem::Supports sup;
+  std::vector<int> atA, atB, atC;
+  for (int n = 0; n < (int)mesh.nodes.size(); ++n) {
+    const double x = mesh.nodes[n].x;
+    if (std::abs(x) < 1e-9)
+      sup.fixedNodes.push_back(n);
+    else if (std::abs(x - 15.0) < 1e-9)
+      atC.push_back(n);
+    else if (std::abs(x - 20.0) < 1e-9)
+      atA.push_back(n);
+    else if (std::abs(x - 30.0) < 1e-9)
+      atB.push_back(n);
+  }
+  REQUIRE(atA.size() > 3);
+  REQUIRE(atB.size() > 3);
+  REQUIRE(atC.size() > 3);
+  const double c = std::cos(0.5), s = std::sin(0.5);
+  const std::array<glm::dvec3, 3> turned{
+      glm::dvec3(1, 0, 0), glm::dvec3(0, c, s), glm::dvec3(0, -s, c)};
+  for (int n : atC) { // held along a turned direction, moved 0.01 mm
+    fem::HeldNode h;
+    h.node = n;
+    h.frame = turned;
+    h.held = {false, true, false};
+    h.value = {0.0, 0.01, 0.0};
+    sup.held.push_back(h);
+  }
+  fem::Tie a, b;
+  for (size_t i = 0; i < atA.size(); ++i)
+    a.entries.push_back({atA[i], 1, i == 0 ? 2.0 : 1.0});
+  for (int n : atB)
+    b.entries.push_back({n, 1, 1.0});
+  b.entries.push_back({atA[0], 1, 1.0});
+  b.entries.push_back({atA[1], 1, 10.0});
+  for (const auto* nodes : {&atA, &atB})
+    for (int n : *nodes) {
+      fem::HeldNode h;
+      h.node = n;
+      h.frame = turned;
+      sup.held.push_back(h);
+    }
+  sup.ties = {a, b};
+  const fem::Material steel{200000.0, 0.3};
+  for (const fem::Supports& held : {fem::Supports{{0, 1, 2}}, sup})
+    for (const bool lowerOnly : {false, true}) {
+      INFO((held.ties.empty() ? "fixed only" : "frames and ties")
+           << (lowerOnly ? ", lower triangle" : ", whole"));
+      const auto builds = fem::internal::BuildReducedStiffnessForTest(
+          mesh, steel, held, lowerOnly);
+      REQUIRE(builds.has_value());
+      Eigen::SparseMatrix<double> want = builds->fromTriplets;
+      want.makeCompressed();
+      const Eigen::SparseMatrix<double>& got = builds->inPlace;
+      REQUIRE(got.rows() == want.rows());
+      REQUIRE(got.nonZeros() == want.nonZeros());
+      size_t differ = 0;
+      for (Eigen::Index k = 0; k <= want.cols(); ++k)
+        differ += got.outerIndexPtr()[k] != want.outerIndexPtr()[k];
+      for (Eigen::Index k = 0; k < want.nonZeros(); ++k)
+        differ += got.innerIndexPtr()[k] != want.innerIndexPtr()[k] ||
+                  got.valuePtr()[k] != want.valuePtr()[k];
+      CHECK(differ == 0);
+      if (!lowerOnly) {
+        const Eigen::VectorXd Kx = want * builds->x;
+        CHECK((builds->applied - Kx).norm() <= 1e-12 * Kx.norm());
+      }
+    }
 }
 #endif // HAVE_FEM_SOLVER
 

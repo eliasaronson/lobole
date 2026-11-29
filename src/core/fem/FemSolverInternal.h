@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -230,8 +231,10 @@ inline std::string PcgFailure(PcgOutcome o, int iterations, double rel) {
   }
 }
 
-template <class Precond>
-inline PcgOutcome Pcg(const Eigen::SparseMatrix<double>& K, const Precond& M,
+// `K` is anything K * x reads: a sparse matrix, or the selfadjoint view of
+// a lower triangle (the static solve's CPU system).
+template <class Matrix, class Precond>
+inline PcgOutcome Pcg(const Matrix& K, const Precond& M,
                       const Eigen::VectorXd& f, Eigen::VectorXd& u, double tol,
                       int maxIterations, const std::function<bool()>& cancelled,
                       int* iterations, double* relResidual,
@@ -563,6 +566,20 @@ inline bool AssembleFaceLoads(const FemMesh& mesh,
   }
   return true;
 }
+
+// The static solve's reduced stiffness built both ways, for the test that
+// holds them equal (docs/simulation/README.md#the-stiffness-assembly): in
+// place, as the solves build it, and from triplets, as they did; and `x`'s
+// product with it applied element by element, never assembled. `lowerOnly`
+// as the modal and buckling solves build theirs. Empty on a degenerate
+// element.
+struct ReducedStiffnessBuilds {
+  Eigen::SparseMatrix<double> inPlace, fromTriplets;
+  Eigen::VectorXd x, applied;
+};
+std::optional<ReducedStiffnessBuilds>
+BuildReducedStiffnessForTest(const FemMesh& mesh, const Material& material,
+                             const Supports& supports, bool lowerOnly);
 
 } // namespace internal
 } // namespace fem

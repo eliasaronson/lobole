@@ -3,12 +3,14 @@
 
 #include "femgpu/TopoMultigrid.h"
 
+#include "core/Parallel.h"
 #include "femgpu/TopoCgSolver.h" // MgGpuData
 
 #include <Eigen/SparseCholesky>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 
 namespace gpu {
@@ -40,8 +42,9 @@ Eigen::SparseMatrix<double> AssembleA(const SpmvSystem& sys,
   trip.reserve(static_cast<size_t>(sys.nElems) * 400);
   for (int e = 0; e < sys.nElems; ++e) {
     const int32_t* dof = &sys.dof[static_cast<size_t>(e) * 30];
+    float scratch[900];
     const Eigen::Matrix<double, 30, 30> Ke =
-        RelativeKe(&sys.ke[static_cast<size_t>(e) * 900]);
+        RelativeKe(sys.KeOf(static_cast<size_t>(e), scratch));
     const double s = scales[e];
     for (int a = 0; a < 30; ++a) {
       if (dof[a] < 0)
@@ -135,31 +138,90 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
       if (dofMap[3 * n + k] >= 0)
         nodeOfFreeDof[dofMap[3 * n + k]] = n;
 
-  std::vector<std::vector<int>> elemNodes(sys.nElems);
+  // Each element's nodes that have a free DOF, sorted, flat: ten slots an
+  // element and a count (a vector each was ~90 bytes an element).
+  std::vector<int> elemNode(static_cast<size_t>(sys.nElems) * 10);
+  std::vector<uint8_t> elemCount(sys.nElems, 0);
   for (int e = 0; e < sys.nElems; ++e) {
-    std::vector<int>& en = elemNodes[e];
+    int* en = &elemNode[static_cast<size_t>(e) * 10];
+    int c = 0;
     for (int slot = 0; slot < 30; ++slot) {
       const int32_t g = sys.dof[static_cast<size_t>(e) * 30 + slot];
       if (g >= 0) {
         const int n = nodeOfFreeDof[g];
-        if (en.empty() || en.back() != n)
-          en.push_back(n);
+        if (c == 0 || en[c - 1] != n)
+          en[c++] = n;
       }
     }
-    std::sort(en.begin(), en.end());
-    en.erase(std::unique(en.begin(), en.end()), en.end());
+    std::sort(en, en + c);
+    c = static_cast<int>(std::unique(en, en + c) - en);
+    elemCount[e] = static_cast<uint8_t>(c);
   }
-  std::vector<std::vector<int>> adj(nNodes);
-  for (const auto& en : elemNodes)
-    for (size_t a = 0; a < en.size(); ++a)
-      for (size_t b = a + 1; b < en.size(); ++b) {
-        adj[en[a]].push_back(en[b]);
-        adj[en[b]].push_back(en[a]);
+  const auto nodesOf = [&](int e) {
+    const int* en = &elemNode[static_cast<size_t>(e) * 10];
+    return std::pair<const int*, const int*>(en, en + elemCount[e]);
+  };
+  // Node adjacency (every other node of an element it is in), compressed:
+  // the elements of each node, then each node's neighbours sorted and
+  // unique, two passes (count, fill) over them.
+  std::vector<int64_t> incStart(static_cast<size_t>(nNodes) + 1, 0);
+  for (int e = 0; e < sys.nElems; ++e)
+    for (auto [p, q] = nodesOf(e); p != q; ++p)
+      ++incStart[static_cast<size_t>(*p) + 1];
+  for (int n = 0; n < nNodes; ++n)
+    incStart[n + 1] += incStart[n];
+  std::vector<int> incElem(static_cast<size_t>(incStart[nNodes]));
+  {
+    std::vector<int64_t> at(incStart.begin(), incStart.end() - 1);
+    for (int e = 0; e < sys.nElems; ++e)
+      for (auto [p, q] = nodesOf(e); p != q; ++p)
+        incElem[static_cast<size_t>(at[*p]++)] = e;
+  }
+  std::vector<int64_t> adjStart(static_cast<size_t>(nNodes) + 1, 0);
+  std::vector<int> adjList;
+  const auto neighbours = [&](int n, std::vector<int>& nb) {
+    nb.clear();
+    for (int64_t k = incStart[n]; k < incStart[n + 1]; ++k)
+      for (auto [p, q] = nodesOf(incElem[k]); p != q; ++p)
+        if (*p != n)
+          nb.push_back(*p);
+    std::sort(nb.begin(), nb.end());
+    nb.erase(std::unique(nb.begin(), nb.end()), nb.end());
+  };
+  constexpr int kNodeBlock = 1024;
+  const size_t nodeBlocks =
+      (static_cast<size_t>(nNodes) + kNodeBlock - 1) / kNodeBlock;
+  for (int fill = 0; fill < 2; ++fill) {
+    if (fill) {
+      for (int n = 0; n < nNodes; ++n)
+        adjStart[n + 1] += adjStart[n];
+      adjList.resize(static_cast<size_t>(adjStart[nNodes]));
+    }
+    parallel::For(nodeBlocks, [&](size_t b) {
+      std::vector<int> nb;
+      const int lo = static_cast<int>(b) * kNodeBlock;
+      const int hi = std::min(nNodes, lo + kNodeBlock);
+      for (int n = lo; n < hi; ++n) {
+        neighbours(n, nb);
+        if (fill)
+          std::copy(nb.begin(), nb.end(), adjList.begin() + adjStart[n]);
+        else
+          adjStart[static_cast<size_t>(n) + 1] =
+              static_cast<int64_t>(nb.size());
       }
-  for (auto& v : adj) {
-    std::sort(v.begin(), v.end());
-    v.erase(std::unique(v.begin(), v.end()), v.end());
+    });
   }
+  std::vector<int>().swap(incElem);
+  std::vector<int64_t>().swap(incStart);
+  struct Span {
+    const int* b;
+    const int* e;
+    const int* begin() const { return b; }
+    const int* end() const { return e; }
+  };
+  const auto adj = [&](int n) {
+    return Span{adjList.data() + adjStart[n], adjList.data() + adjStart[n + 1]};
+  };
 
   // ---- Two-phase aggregation (standard smoothed-aggregation shape) --------
   // Phase 1: a seed only where the whole clique neighborhood is unclaimed —
@@ -174,7 +236,7 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
     if (out.aggOfNode[seed] >= 0)
       continue;
     bool clean = true;
-    for (int nb : adj[seed])
+    for (int nb : adj(seed))
       if (out.aggOfNode[nb] >= 0) {
         clean = false;
         break;
@@ -183,7 +245,7 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
       continue;
     const int a = nAgg++;
     out.aggOfNode[seed] = a;
-    for (int nb : adj[seed])
+    for (int nb : adj(seed))
       out.aggOfNode[nb] = a;
   }
   for (int n = 0; n < nNodes; ++n) {
@@ -191,12 +253,12 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
       continue;
     // Most-connected neighboring aggregate.
     int best = -1, bestCount = 0;
-    for (int nb : adj[n]) {
+    for (int nb : adj(n)) {
       const int a = out.aggOfNode[nb];
       if (a < 0)
         continue;
       int count = 0;
-      for (int nb2 : adj[n])
+      for (int nb2 : adj(n))
         if (out.aggOfNode[nb2] == a)
           ++count;
       if (count > bestCount) {
@@ -265,54 +327,144 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
   // ---- Per-element Galerkin blocks P^T Ke0 P ------------------------------
   // An element touches only the aggregates of its own nodes, so each block
   // is a small dense matrix scattered into (aggregate DOF) x (aggregate DOF)
-  // coordinates. Stored flat; per-SIMP-iteration reassembly is then a single
-  // weighted pass (no Eigen products).
-  out.blockRow.clear();
-  out.blockCol.clear();
-  out.blockVal.clear();
-  out.elemBlockOffset.assign(sys.nElems + 1, 0);
-  for (int e = 0; e < sys.nElems; ++e) {
-    const int32_t* dof = &sys.dof[static_cast<size_t>(e) * 30];
-    // Local coarse DOF set: aggregates of this element's nodes.
-    std::vector<int> coarse; // global coarse dof ids
-    coarse.reserve(24);
-    for (int n : elemNodes[e])
+  // coordinates. Only its LOWER triangle is kept -- all the coarse LDLT
+  // reads -- and each entry as (slot in A_c's pattern, value): reassembly
+  // per SIMP iteration is then one weighted pass into A_c's values, with no
+  // triplets (docs/topopt/README.md#the-gpu-solver). Computed in parallel,
+  // an element's entries at a bound of nc (nc + 1) / 2 and its zeros then
+  // dropped in element order, as the triplets dropped them.
+  const auto coarseOf = [&](int e, std::vector<int>& coarse) {
+    coarse.clear();
+    for (auto [p, q] = nodesOf(e); p != q; ++p)
       for (int k = 0; k < 6; ++k) {
-        const int cd = 6 * out.aggOfNode[n] + k;
+        const int cd = 6 * out.aggOfNode[*p] + k;
         if (std::find(coarse.begin(), coarse.end(), cd) == coarse.end())
           coarse.push_back(cd);
       }
     std::sort(coarse.begin(), coarse.end());
-    const int nc = static_cast<int>(coarse.size());
-
-    // Local P: rows = the element's 30 slots, cols = local coarse dofs.
-    Eigen::MatrixXd Pl = Eigen::MatrixXd::Zero(30, nc);
-    for (int slot = 0; slot < 30; ++slot) {
-      const int32_t g = dof[slot];
-      if (g < 0)
-        continue;
-      // Row g of P has <=6 entries, all within this element's coarse set.
-      for (int c = 0; c < nc; ++c)
-        Pl(slot, c) = out.P.coeff(g, coarse[c]);
+  };
+  std::vector<int64_t> bound(static_cast<size_t>(sys.nElems) + 1, 0);
+  {
+    std::vector<int> coarse;
+    for (int e = 0; e < sys.nElems; ++e) {
+      coarseOf(e, coarse);
+      const int64_t nc = static_cast<int64_t>(coarse.size());
+      bound[e + 1] = bound[e] + nc * (nc + 1) / 2;
     }
-    Eigen::MatrixXd Ke = RelativeKe(&sys.ke[static_cast<size_t>(e) * 900]);
-    // Zero the fixed slots (they are absent from the reduced system).
-    for (int slot = 0; slot < 30; ++slot)
-      if (dof[slot] < 0) {
-        Ke.row(slot).setZero();
-        Ke.col(slot).setZero();
-      }
-    const Eigen::MatrixXd B = Pl.transpose() * Ke * Pl; // nc x nc
-    for (int r = 0; r < nc; ++r)
-      for (int c = 0; c < nc; ++c)
-        if (B(r, c) != 0.0) {
-          out.blockRow.push_back(coarse[r]);
-          out.blockCol.push_back(coarse[c]);
-          out.blockVal.push_back(B(r, c));
+  }
+  constexpr uint64_t kNone = ~uint64_t(0); // a zero entry, dropped below
+  std::vector<uint64_t> key(static_cast<size_t>(bound[sys.nElems]));
+  out.blockVal.assign(key.size(), 0.0);
+  constexpr int kElemBlock = 64;
+  parallel::For((static_cast<size_t>(sys.nElems) + kElemBlock - 1) / kElemBlock,
+                [&](size_t blk) {
+                  std::vector<int> coarse;
+                  float scratch[900];
+                  const int lo = static_cast<int>(blk) * kElemBlock;
+                  const int hi = std::min(sys.nElems, lo + kElemBlock);
+                  for (int e = lo; e < hi; ++e) {
+                    const int32_t* dof = &sys.dof[static_cast<size_t>(e) * 30];
+                    coarseOf(e, coarse);
+                    const int nc = static_cast<int>(coarse.size());
+                    // Local P: rows = the element's 30 slots, cols = local
+                    // coarse dofs.
+                    Eigen::MatrixXd Pl = Eigen::MatrixXd::Zero(30, nc);
+                    for (int slot = 0; slot < 30; ++slot) {
+                      const int32_t g = dof[slot];
+                      if (g < 0)
+                        continue;
+                      // Row g of P has <=6 entries, all within this element's
+                      // coarse set.
+                      for (int c = 0; c < nc; ++c)
+                        Pl(slot, c) = out.P.coeff(g, coarse[c]);
+                    }
+                    Eigen::MatrixXd Ke =
+                        RelativeKe(sys.KeOf(static_cast<size_t>(e), scratch));
+                    // Zero the fixed slots (they are absent from the reduced
+                    // system).
+                    for (int slot = 0; slot < 30; ++slot)
+                      if (dof[slot] < 0) {
+                        Ke.row(slot).setZero();
+                        Ke.col(slot).setZero();
+                      }
+                    const Eigen::MatrixXd B =
+                        Pl.transpose() * Ke * Pl; // nc x nc
+                    int64_t at = bound[e];
+                    for (int r = 0; r < nc; ++r)
+                      for (int c = 0; c <= r; ++c, ++at)
+                        if (B(r, c) != 0.0) {
+                          key[at] = (static_cast<uint64_t>(coarse[r]) << 32) |
+                                    static_cast<uint32_t>(coarse[c]);
+                          out.blockVal[at] = B(r, c);
+                        } else
+                          key[at] = kNone;
+                  }
+                });
+  out.elemBlockOffset.assign(static_cast<size_t>(sys.nElems) + 1, 0);
+  {
+    int64_t w = 0;
+    for (int e = 0; e < sys.nElems; ++e) {
+      for (int64_t i = bound[e]; i < bound[e + 1]; ++i)
+        if (key[i] != kNone) {
+          key[w] = key[i];
+          out.blockVal[w++] = out.blockVal[i];
         }
-    out.elemBlockOffset[e + 1] = static_cast<int>(out.blockRow.size());
+      out.elemBlockOffset[e + 1] = w;
+    }
+    key.resize(w);
+    out.blockVal.resize(w);
+    out.blockVal.shrink_to_fit();
+    std::vector<int64_t>().swap(bound);
+  }
+  // A_c's pattern: every (row, col) a block names, column-major.
+  {
+    std::vector<uint64_t> cols(key.size());
+    for (size_t i = 0; i < key.size(); ++i)
+      cols[i] = (key[i] << 32) | (key[i] >> 32); // (col, row)
+    std::sort(cols.begin(), cols.end());
+    cols.erase(std::unique(cols.begin(), cols.end()), cols.end());
+    Eigen::SparseMatrix<double>& A = out.AcPattern;
+    A.resize(out.nCoarse, out.nCoarse);
+    A.makeCompressed();
+    A.resizeNonZeros(static_cast<Eigen::Index>(cols.size()));
+    int* outer = A.outerIndexPtr();
+    int* inner = A.innerIndexPtr();
+    std::fill(outer, outer + out.nCoarse + 1, 0);
+    for (size_t i = 0; i < cols.size(); ++i) {
+      ++outer[(cols[i] >> 32) + 1];
+      inner[i] = static_cast<int>(cols[i] & 0xffffffffu);
+    }
+    for (int c = 0; c < out.nCoarse; ++c)
+      outer[c + 1] += outer[c];
+    std::fill(A.valuePtr(), A.valuePtr() + cols.size(), 0.0);
+    // Each entry's slot in it.
+    out.blockSlot.resize(key.size());
+    parallel::For((key.size() + 4095) / 4096, [&](size_t blk) {
+      const size_t lo = blk * 4096, hi = std::min(key.size(), lo + 4096);
+      for (size_t i = lo; i < hi; ++i) {
+        const int row = static_cast<int>(key[i] >> 32);
+        const int col = static_cast<int>(key[i] & 0xffffffffu);
+        const int* p =
+            std::lower_bound(inner + outer[col], inner + outer[col + 1], row);
+        out.blockSlot[i] = static_cast<int32_t>(p - inner);
+      }
+    });
   }
   return true;
+}
+
+Eigen::SparseMatrix<double> AssembleCoarse(const MgSetup& mg,
+                                           const std::vector<float>& scales) {
+  Eigen::SparseMatrix<double> Ac = mg.AcPattern;
+  double* v = Ac.valuePtr();
+  std::fill(v, v + Ac.nonZeros(), 0.0);
+  const int nElems = static_cast<int>(mg.elemBlockOffset.size()) - 1;
+  for (int e = 0; e < nElems; ++e) {
+    const double s = scales[e];
+    for (int64_t i = mg.elemBlockOffset[e]; i < mg.elemBlockOffset[e + 1]; ++i)
+      v[mg.blockSlot[i]] += s * mg.blockVal[i];
+  }
+  return Ac;
 }
 
 bool MgCoarseSolver::UpdateScales(const std::vector<float>& scales,
@@ -321,23 +473,13 @@ bool MgCoarseSolver::UpdateScales(const std::vector<float>& scales,
   // factors before its first inner solve, which would otherwise again.
   if (m_ready && scales == m_factoredScales)
     return true;
-  std::vector<Eigen::Triplet<double>> ct;
-  ct.reserve(m_setup.blockVal.size());
   const int nElems = static_cast<int>(m_setup.elemBlockOffset.size()) - 1;
   if (static_cast<int>(scales.size()) != nElems) {
     if (error)
       *error = "coarse update: scale count mismatch";
     return false;
   }
-  for (int e = 0; e < nElems; ++e) {
-    const double s = scales[e];
-    for (int i = m_setup.elemBlockOffset[e]; i < m_setup.elemBlockOffset[e + 1];
-         ++i)
-      ct.emplace_back(m_setup.blockRow[i], m_setup.blockCol[i],
-                      s * m_setup.blockVal[i]);
-  }
-  Eigen::SparseMatrix<double> Ac(m_setup.nCoarse, m_setup.nCoarse);
-  Ac.setFromTriplets(ct.begin(), ct.end());
+  Eigen::SparseMatrix<double> Ac = AssembleCoarse(m_setup, scales);
   double tr = 0.0;
   for (int i = 0; i < m_setup.nCoarse; ++i)
     tr += Ac.coeff(i, i);
@@ -454,15 +596,7 @@ bool MgReferencePcg(const SpmvSystem& sys, const std::vector<float>& scales,
 
   // Coarse operator from the precomputed blocks + Tikhonov regularization
   // (partially-fixed aggregates leave semidefinite rigid modes).
-  std::vector<Eigen::Triplet<double>> ct;
-  ct.reserve(mg.blockVal.size());
-  for (int e = 0; e < sys.nElems; ++e) {
-    const double s = scales[e];
-    for (int i = mg.elemBlockOffset[e]; i < mg.elemBlockOffset[e + 1]; ++i)
-      ct.emplace_back(mg.blockRow[i], mg.blockCol[i], s * mg.blockVal[i]);
-  }
-  Eigen::SparseMatrix<double> Ac(mg.nCoarse, mg.nCoarse);
-  Ac.setFromTriplets(ct.begin(), ct.end());
+  Eigen::SparseMatrix<double> Ac = AssembleCoarse(mg, scales);
   double tr = 0.0;
   for (int i = 0; i < mg.nCoarse; ++i)
     tr += Ac.coeff(i, i);

@@ -13,6 +13,7 @@
 #include "femgpu/ComputeContext.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,24 @@ struct SpmvSystem {
   int nElems = 0;
   std::vector<int32_t> dof; // 30 * nElems
   std::vector<float> ke;    // 900 * nElems
+  // Instead of `ke` (left empty): element e's 900 written to `out` on
+  // demand, from any thread. The static solve's setup never holds every
+  // element's fp32 Ke on the host at once (docs/simulation/README.md
+  // #the-stiffness-assembly): the device's buffer is filled from this, and
+  // the multigrid's blocks read it an element at a time.
+  std::function<void(size_t e, float* out)> elementKe;
+  // Element e's 900, from `ke` or `elementKe`; `scratch` holds them for the
+  // latter.
+  const float* KeOf(size_t e, float* scratch) const {
+    if (!ke.empty())
+      return &ke[e * 900];
+    elementKe(e, scratch);
+    return scratch;
+  }
+  bool HasKe() const {
+    return ke.size() == static_cast<size_t>(nElems) * 900 ||
+           (ke.empty() && elementKe);
+  }
 };
 
 class TopoSpmv {

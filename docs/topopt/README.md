@@ -352,8 +352,9 @@ SIMP's solve accepts any progress; it polls a cancel between steps.
   aggregated once per run; each aggregate gets 6 coarse DOF (rigid-body
   modes about its centroid — piecewise-constant prolongation cannot represent
   rotation). The Galerkin coarse operator is reassembled each SIMP iteration
-  from per-element blocks precomputed at setup and factorized on the CPU in
-  fp64; Chebyshev on the Jacobi-scaled operator is the smoother, aimed by a
+  from per-element blocks precomputed at setup (the lower triangle of each,
+  all the factor reads, every entry a slot in the coarse matrix's pattern:
+  one weighted pass, no triplets) and factorized on the CPU in fp64; Chebyshev on the Jacobi-scaled operator is the smoother, aimed by a
   power-iteration estimate of λmax(D⁻¹K) started from a fixed pseudo-random
   vector. (Started from ones — the smoothest vector, nearly orthogonal to the
   top eigenvector — it read 3.35 on a real SIMP system whose λmax was 5.52;
@@ -365,7 +366,8 @@ SIMP's solve accepts any progress; it polls a cancel between steps.
 - **Element energies in fp64** (`TopoLinearSolver::ElementEnergies`): the
   sensitivities' `uₑᵀ Kₑ⁰ uₑ`, computed on the host from fp64 element
   matrices `TopoGpuSolver` keeps (the upper triangle, about the size of the
-  fp32 copy). `TopoCgSolver::ElementEnergies` (`fem_energy.comp`) still
+  fp32 copy, which is written straight into the device's buffer and never
+  held on the host whole: `SpmvSystem::elementKe`). `TopoCgSolver::ElementEnergies` (`fem_energy.comp`) still
   computes them on the device from fp32 Ke, but on a slender part that is
   the small difference of large terms (below) and sends SIMP to a different
   design, so the adapter does not use it. A solver may decline, and the CPU

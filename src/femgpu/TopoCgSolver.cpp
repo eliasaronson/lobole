@@ -3,6 +3,8 @@
 
 #include "femgpu/TopoCgSolver.h"
 
+#include "core/Parallel.h"
+
 #include "cg_copy_spv.h"
 #include "cg_diag_spv.h"
 #include "cg_dot_spv.h"
@@ -86,8 +88,7 @@ std::unique_ptr<TopoCgSolver> TopoCgSolver::Create(ComputeContext& ctx,
   };
   if (sys.nFree <= 0 || sys.nElems <= 0)
     return fail("empty CG system");
-  if (sys.dof.size() != static_cast<size_t>(sys.nElems) * 30 ||
-      sys.ke.size() != static_cast<size_t>(sys.nElems) * 900)
+  if (sys.dof.size() != static_cast<size_t>(sys.nElems) * 30 || !sys.HasKe())
     return fail("CG system arrays have the wrong size");
   if (options.chebDegree < 2 || options.chebRatio <= 1.0f)
     return fail("bad Chebyshev options (degree >= 2, ratio > 1 required)");
@@ -147,7 +148,7 @@ std::unique_ptr<TopoCgSolver> TopoCgSolver::Create(ComputeContext& ctx,
   };
   const VkDeviceSize vec = static_cast<VkDeviceSize>(sys.nFree) * sizeof(float);
   if (!make(s->m_dof, sys.dof.size() * sizeof(int32_t)) ||
-      !make(s->m_ke, sys.ke.size() * sizeof(float)) ||
+      !make(s->m_ke, static_cast<size_t>(sys.nElems) * 900 * sizeof(float)) ||
       !make(s->m_scale, sys.nElems * sizeof(float)) || !make(s->m_diagK, vec) ||
       !make(s->m_f, vec) || !make(s->m_x, vec) || !make(s->m_r, vec) ||
       !make(s->m_z, vec) || !make(s->m_p, vec) || !make(s->m_ap, vec) ||
@@ -156,7 +157,19 @@ std::unique_ptr<TopoCgSolver> TopoCgSolver::Create(ComputeContext& ctx,
       !make(s->m_se, sys.nElems * sizeof(float)))
     return nullptr;
   std::memcpy(s->m_dof.mapped, sys.dof.data(), s->m_dof.size);
-  std::memcpy(s->m_ke.mapped, sys.ke.data(), s->m_ke.size);
+  if (!sys.ke.empty())
+    std::memcpy(s->m_ke.mapped, sys.ke.data(), s->m_ke.size);
+  else {
+    // Straight into the mapped buffer, an element at a time, in parallel
+    // blocks: no host copy of every element's Ke.
+    float* dst = static_cast<float*>(s->m_ke.mapped);
+    constexpr size_t kBlock = 64;
+    const size_t nE = static_cast<size_t>(sys.nElems);
+    parallel::For((nE + kBlock - 1) / kBlock, [&](size_t b) {
+      for (size_t e = b * kBlock; e < std::min(nE, (b + 1) * kBlock); ++e)
+        sys.elementKe(e, dst + e * 900);
+    });
+  }
   {
     float* sc = static_cast<float*>(s->m_scale.mapped);
     for (int e = 0; e < sys.nElems; ++e)

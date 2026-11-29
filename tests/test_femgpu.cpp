@@ -15,9 +15,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;
@@ -1920,6 +1925,104 @@ TEST_CASE("femgpu bench: full SIMP loop GPU vs CPU on the bulky cube",
   WARN("cpu SIMP: " << cpuS << " s for " << cpuRes->iterations << " iters ("
                     << cpuS / cpuRes->iterations << " s/iter), compliance "
                     << cpuRes->complianceHistory.back());
+}
+
+namespace {
+// Resident bytes now and at the peak since the last reset (VmRSS, VmHWM).
+std::pair<uint64_t, uint64_t> ResidentNow() {
+  std::FILE* f = std::fopen("/proc/self/status", "r");
+  uint64_t rss = 0, hwm = 0;
+  if (!f)
+    return {0, 0};
+  char line[256];
+  while (std::fgets(line, sizeof line, f)) {
+    unsigned long long v = 0;
+    if (std::sscanf(line, "VmRSS: %llu", &v) == 1)
+      rss = v * 1024;
+    else if (std::sscanf(line, "VmHWM: %llu", &v) == 1)
+      hwm = v * 1024;
+  }
+  std::fclose(f);
+  return {rss, hwm};
+}
+} // namespace
+
+TEST_CASE("femgpu calibrate: the static solve's memory, GPU and CPU",
+          "[.][gpu-solve-calibrate]") {
+  // A clamped slab of n x n x n/2 cubes (6 tets each) pushed at its far end,
+  // solved iteratively on the GPU and on the CPU: each run's peak over what
+  // was resident before it, a tet. kGpuStaticSolveBytesPerTet and
+  // kStaticSolveBytesPerTet are read off it. Run under a MemoryMax scope.
+  std::string gerr;
+  const bool haveGpu =
+      gpu::TopoGpuSolver::Create(/*allowSoftware=*/false, &gerr) != nullptr;
+  std::printf("%5s %9s %9s %9s %8s %7s %6s %13s %s\n", "n", "tets", "dofs",
+              "peak_MB", "B/tet", "secs", "iters", "max_disp_mm", "solver");
+  const char* env = std::getenv("LOBOLE_CALIBRATE_N");
+  const char* which = std::getenv("LOBOLE_CALIBRATE_PATHS"); // gpu,cpu
+  const std::string paths = which ? which : "gpu,cpu";
+  std::string sizes = env ? env : "10,16,24";
+  for (size_t at = 0; at < sizes.size();) {
+    size_t comma = sizes.find(',', at);
+    if (comma == std::string::npos)
+      comma = sizes.size();
+    const int n = std::stoi(sizes.substr(at, comma - at));
+    at = comma + 1;
+    const int nz = std::max(1, n / 2);
+    const fem::FemMesh mesh =
+        GenerateBoxMesh(n, n, nz, 100.0, 100.0, 50.0 * nz / n);
+    const std::vector<int> fixed = NodesAtPlane(mesh, 0, 0.0, 1e-6);
+    fem::FaceLoad tip;
+    tip.type = fem::LoadType::Force;
+    tip.tris = TrisAtPlane(mesh, 0, 100.0, 1e-6);
+    tip.magnitude = 1000.0;
+    tip.direction = glm::dvec3(0, 0, -1);
+    const std::vector<fem::Material> mats{{200000.0, 0.30, 7.85e-9}};
+    for (const char* path : {"gpu", "cpu"}) {
+      if (paths.find(path) == std::string::npos)
+        continue;
+      const bool gpuPath = std::string(path) == "gpu";
+      if (gpuPath && !haveGpu) {
+        std::printf("no GPU: %s\n", gerr.c_str());
+        continue;
+      }
+      fem::SolveOptions o;
+      o.iterativeAboveDofs = 0;
+      if (gpuPath)
+        o.makeExternal = [](std::string* why) {
+          std::unique_ptr<fem::TopoLinearSolver> s =
+              gpu::TopoGpuSolver::Create(/*allowSoftware=*/false, why);
+          return s;
+        };
+#if defined(__GLIBC__)
+      malloc_trim(0);
+#endif
+      {
+        std::FILE* f = std::fopen("/proc/self/clear_refs", "w");
+        if (f) {
+          std::fputs("5", f);
+          std::fclose(f);
+        }
+      }
+      const uint64_t before = ResidentNow().first;
+      const auto t0 = std::chrono::steady_clock::now();
+      std::string err;
+      fem::SolveReport rep;
+      const auto r = fem::SolveCases(mesh, mats, fixed, {{tip}}, &err,
+                                     glm::dvec3(0), o, &rep);
+      const double secs =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+              .count();
+      const uint64_t hwm = ResidentNow().second;
+      const uint64_t peak = hwm > before ? hwm - before : 0;
+      std::printf("%5d %9zu %9zu %9.1f %8.0f %7.1f %6d %13.10f %s\n", n,
+                  mesh.tets.size(), 3 * mesh.nodes.size(), peak / 1e6,
+                  static_cast<double>(peak) / mesh.tets.size(), secs,
+                  rep.iterations, r ? (*r)[0].maxDisplacement : 0.0,
+                  r ? rep.solver.c_str() : err.c_str());
+      std::fflush(stdout);
+    }
+  }
 }
 
 #endif // HAVE_FEM_SOLVER

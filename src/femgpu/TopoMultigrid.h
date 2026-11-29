@@ -23,6 +23,7 @@
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseCore>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,12 +42,15 @@ struct MgSetup {
   std::vector<int> aggOfNode;      // mesh node -> aggregate (-1 = none)
   std::vector<double> aggCentroid; // 3 per aggregate
   Eigen::SparseMatrix<double> P;   // nFree x nCoarse prolongation
-  // Per-element Galerkin blocks: A_c(scales) = sum_e scale_e * block_e,
-  // stored as triplet runs so reassembly is a flat weighted accumulation.
-  // (elemBlockOffset[e]..elemBlockOffset[e+1]) indexes rows/cols/vals.
-  std::vector<int> blockRow, blockCol;
+  // Per-element Galerkin blocks: A_c(scales) = sum_e scale_e * block_e, the
+  // LOWER triangle of each (all the coarse LDLT reads), every entry a slot
+  // in A_c's pattern and a value, so reassembly is a flat weighted
+  // accumulation into the pattern's values (AssembleCoarse).
+  // (elemBlockOffset[e]..elemBlockOffset[e+1]) indexes slots/vals.
+  Eigen::SparseMatrix<double> AcPattern; // nCoarse x nCoarse, lower, zeros
+  std::vector<int32_t> blockSlot;        // into AcPattern's values
   std::vector<double> blockVal;
-  std::vector<int> elemBlockOffset; // size nElems+1
+  std::vector<int64_t> elemBlockOffset; // size nElems+1
 };
 
 // Builds aggregates (greedy BFS over the tet node-clique graph), the
@@ -56,6 +60,10 @@ struct MgSetup {
 bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
                   const std::vector<int>& dofMap, MgSetup& out,
                   std::string* error);
+
+// A_c at `scales` (one per element), its lower triangle, from the blocks.
+Eigen::SparseMatrix<double> AssembleCoarse(const MgSetup& mg,
+                                           const std::vector<float>& scales);
 
 // fp64 reference: V(1,1)-cycle preconditioned CG on the assembled system.
 // Chebyshev(smootherDegree) pre/post smoothing on the Jacobi-scaled operator

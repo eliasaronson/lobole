@@ -90,12 +90,40 @@ EstimateFromWalls(const MeshWalls& walls, double sizeMm,
 // `thinShare` of them in walls one element through (which cost more a tet
 // than a filled solid's).
 uint64_t MeshBytesForTets(double tets, double thinShare = 1.0);
-// The in-house static solve's peak a tet10, which its assembly sets: 900
-// triplets an element, Eigen's setFromTriplets' transposed copy of them,
-// then K and its incomplete Cholesky factor. Measured 29.4-29.6 KB an
-// element from 1.5k to 24k tets, the direct and the iterative solve alike
-// (tests/test_fem_mesh_estimate.cpp's hidden "[solve-calibrate]" case).
-inline constexpr uint64_t kStaticSolveBytesPerTet = 32000;
+// The in-house static solve's peak a tet10, which its assembly sets
+// (docs/simulation/README.md#the-stiffness-assembly). On the CPU: K's lower
+// triangle built in place in its preconditioner's order, and the
+// incomplete Cholesky factor beside it. On the GPU, which never assembles
+// K: the host's fp64 element matrices (for the residual) and the
+// multigrid's coarse blocks and factor; the fp32 element matrices go
+// straight to the device. MEASURED (peak over what was resident before the
+// solve, a tet; 22 threads, an RTX 4060 laptop GPU):
+//
+//                       CPU         GPU         before (either path)
+//   mesh        tets    B/tet    s  B/tet    s  B/tet  CPU s  GPU s
+//   plate 2.0   10128    5338  4.1              29472    9.6
+//   plate 1.2   24191    5573 18.0              29655   53.7
+//   plate 0.8   82847    5340 83.7              29531    236
+//   slab 24     41472    4778 29.0   8343  2.0  28970   38.6    3.9
+//   slab 32     98304    4771 76.3   8392  4.5  29114    111    9.8
+//   slab 40    192000    4804  162   6943  9.7  29196    257   18.4
+//
+// (plates: a 60 x 60 x 4 mm plate Netgen-meshed at h mm, CPU only,
+// tests/test_fem_mesh_estimate.cpp's hidden "[solve-calibrate]"; slabs: n x
+// n x n/2 cubes of six tets, both paths, tests/test_femgpu.cpp's hidden
+// "[gpu-solve-calibrate]"; "before" is the triplet assembly these replaced.)
+// The FS front wing's skin as a solid, 534 k tets at 20 mm, solved on the
+// GPU under MemoryMax=8G with the instance's peak at 4.1 GB, its mesh's. A
+// direct solve (up to kIterativeAboveDofs, a few thousand elements) is its
+// factor's, which BucklingMemoryEstimate bounds.
+inline constexpr uint64_t kCpuStaticSolveBytesPerTet = 6000;
+inline constexpr uint64_t kGpuStaticSolveBytesPerTet = 8500;
+// What a run that has not started yet is estimated at: the GPU's, which is
+// tried first where there is one, and bounds the CPU's.
+inline constexpr uint64_t kStaticSolveBytesPerTet =
+    kGpuStaticSolveBytesPerTet > kCpuStaticSolveBytesPerTet
+        ? kGpuStaticSolveBytesPerTet
+        : kCpuStaticSolveBytesPerTet;
 
 // Past this share of the instance's memory a mesh is refused before it is
 // started; past kMeshWarnShare it is made and the mesh report says so.
