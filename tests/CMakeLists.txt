@@ -38,6 +38,7 @@ add_executable(designer_tests
     test_regen_cache.cpp
     test_parts.cpp
     test_bearings.cpp
+    test_spherical.cpp
     test_retaining_rings.cpp
     test_snap_hook.cpp
     test_fits.cpp

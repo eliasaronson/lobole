@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-// Deep-groove ball bearings: the boundary dimensions of ISO 15 and the
-// normal-class bore and outside tolerances of ISO 492
-// (docs/parts/README.md#bearings).
+// Radial ball bearings — deep-groove, and single-row angular-contact on the
+// same boundary dimensions: ISO 15's plan and the normal-class bore and
+// outside tolerances of ISO 492 (docs/parts/README.md#bearings).
 //
 // Static data, like ThreadStandards and FitStandards, and a FIXED SCOPE like
 // the fastener tables: a designation the table does not carry is refused
@@ -25,12 +25,18 @@
 namespace parts {
 
 struct BearingRow {
-  const char* designation; // "6200", "608", "618/4"
-  const char* series;      // "62", "60", "618"
+  const char* designation; // "6200", "608", "618/4", "7208 B"
+  const char* series;      // "62", "60", "618", "72"
   double d;                // bore, mm
   double D;                // outside diameter, mm
   double B;                // width, mm
   double rMin;             // smallest single chamfer dimension r_s min, mm
+  // 0 for a deep-groove bearing; an angular-contact bearing's nominal
+  // contact angle, degrees — 15 (C), 25 (AC) or 40 (B), written in its
+  // designation because it decides which way, and how much, axial load it
+  // carries.
+  double contactDeg = 0.0;
+  [[nodiscard]] bool AngularContact() const { return contactDeg > 0.0; }
 };
 
 // Every row, in series then bore order.
@@ -43,8 +49,8 @@ struct BearingRow {
 [[nodiscard]] const BearingRow* FindBearing(const std::string& designation,
                                             std::string* why = nullptr);
 
-// The series this table carries ("618, 619, 60, 62, 63") and every
-// designation, for a refusal.
+// The series this table carries ("618, 619, 60, 62, 63, 718, 70, 72") and
+// every designation, for a refusal.
 [[nodiscard]] std::string KnownBearingSeries();
 [[nodiscard]] std::string KnownBearings();
 
@@ -94,6 +100,9 @@ struct BearingAbutment {
   const char* variant;
   double DaMax; // housing shoulder's bore: above it the ring is unsupported
   double raMax; // the largest fillet radius into either shoulder
+  // Where the row was read when it is not the 2018 print AbutmentSource()
+  // names (SKF's product pages, which corrected several rows), else null.
+  const char* source = nullptr;
   [[nodiscard]] static bool Has(double v) { return v == v; } // not NaN
 };
 
@@ -103,5 +112,7 @@ struct BearingAbutment {
 // The catalogue and edition the abutment rows were typed from — what a check
 // names as the source of a limit.
 [[nodiscard]] const char* AbutmentSource();
+// The source of one row: its own, else AbutmentSource().
+[[nodiscard]] const char* AbutmentSourceOf(const BearingAbutment& row);
 
 } // namespace parts

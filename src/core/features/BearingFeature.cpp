@@ -68,6 +68,11 @@ namespace {
 //    circle, which lands the mass within a few per cent of catalogue figures
 //    for a steel 608, 6200 and 6206 (the header lists them).
 constexpr double kLand = 0.3;
+// An angular-contact bearing's outer ring is low on its front face (side B):
+// its land there stands this much of the way out from the normal land to
+// the outside, so a pair's arrangement (back to back, face to face) reads
+// in the viewport. A drawing choice too.
+constexpr double kFrontRelief = 0.5;
 constexpr double kShieldRecess = 0.05;
 constexpr double kBallSpace = 0.6;
 
@@ -88,6 +93,10 @@ bool BearingFeature::Execute(RegenContext& ctx) {
   const double ri = ri0 + kLand * h;
   const double ro = ro0 - kLand * h;
   const double e = kShieldRecess * B;
+  // The outer ring's land on side B: lower on an angular-contact bearing's
+  // front face, the high shoulder (its back face) on side A.
+  const double roB =
+      row->AngularContact() ? ro + kFrontRelief * (ro0 - ro - c) : ro;
 
   CADShape solid;
   try {
@@ -103,8 +112,8 @@ bool BearingFeature::Execute(RegenContext& ctx) {
     at(ro0, c);
     at(ro0, B - c);
     at(ro0 - c, B);
-    at(ro, B);
-    at(ro, B - e);
+    at(roB, B);
+    at(roB, B - e);
     at(ri, B - e);
     at(ri, B);
     at(ri0 + c, B);

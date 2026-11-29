@@ -76,6 +76,8 @@ glm::dquat AlignZTo(const glm::dvec3& to) {
   return glm::normalize(glm::dquat(1.0 + dot, c.x, c.y, c.z));
 }
 
+} // namespace
+
 // A fastened mate between two faces in the pose they are ALREADY in: the
 // degrees of freedom measured through the solver's own connector frames, so
 // the solve that follows moves nothing. The fastener's JoinAcrossInterface
@@ -112,6 +114,8 @@ uint64_t AddMateAsPlaced(AppState& state, Mate mate) {
         return 0;
   return state.assembly->AddMate(mate);
 }
+
+namespace {
 
 // The BearingFeature an occurrence places, or null.
 const BearingFeature* BearingOn(AppState& state, const Occurrence& occ) {
@@ -477,7 +481,8 @@ nlohmann::json CheckSeat(AppState& state, uint64_t occurrence,
   // The supplier's abutment limits (docs/parts/README.md#abutment-limits);
   // null for a designation the catalogue does not list.
   const parts::BearingAbutment* abut = parts::AbutmentOf(row->designation);
-  const std::string source = parts::AbutmentSource();
+  const std::string source = abut != nullptr ? parts::AbutmentSourceOf(*abut)
+                                             : parts::AbutmentSource();
 
   json out = {{"occurrence", occurrence},
               {"designation", row->designation},
@@ -805,9 +810,18 @@ nlohmann::json CheckSeat(AppState& state, uint64_t occurrence,
                        "abutment limits are judged under `catalog`";
       } else {
         sh["status"] = "unverified";
-        sh["reason"] = std::string(source) + " lists no " + row->designation +
-                       ", so how far its shoulder may reach is not judged — "
-                       "pass an installed catalog to judge it";
+        // An angular-contact bearing's limits are a different table of the
+        // supplier's, which this build does not carry.
+        sh["reason"] =
+            row->AngularContact()
+                ? std::string("the abutment table carries SKF's deep-groove "
+                              "rows, not an angular-contact ") +
+                      row->designation +
+                      "'s, so how far its shoulder may reach is not judged — "
+                      "pass an installed catalog to judge it"
+                : std::string(source) + " lists no " + row->designation +
+                      ", so how far its shoulder may reach is not judged — "
+                      "pass an installed catalog to judge it";
       }
     }
     check(std::move(sh));

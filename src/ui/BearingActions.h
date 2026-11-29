@@ -33,6 +33,12 @@ uint64_t AddBearing(AppState& state, const std::string& designation,
                     const glm::dvec3& position, const glm::dquat& orientation,
                     std::string* error);
 
+// A mate between two faces in the pose they are ALREADY in: its
+// flip, twist and offsets measured through the solver's own connector
+// frames, so the solve that follows moves nothing. 0 when the two frames are
+// not square to one axis. A bearing's seat mate, a rod end's thread mate.
+uint64_t AddMateAsPlaced(AppState& state, Mate mate);
+
 struct BearingRequest {
   // Which bearing, when the seat's diameter fits several. Either names one
   // ("6200") or narrows to a series ("62"); both empty and one candidate is

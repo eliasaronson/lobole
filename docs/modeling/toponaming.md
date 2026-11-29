@@ -70,8 +70,11 @@ seed  := tag '/g' entityId       side face swept from sketch entity <entityId>
                                  its bore and outside as a bearing's), or a
                                  retaining ring groove's (groove_floor,
                                  groove_flank_a|b;
-                                 docs/parts/README.md#retaining-rings), or a
-                                 snap hook's (root_fillet_front|back, catch,
+                                 docs/parts/README.md#retaining-rings), a
+                                 swivel piece's (sphere, side_a|b, thread,
+                                 shank_end; its bore and outside as a
+                                 bearing's; docs/parts/README.md#two-pieces-and-a-swivel),
+                                 or a snap hook's (root_fillet_front|back, catch,
                                  land, ramp, tip, flank_front|back|left|right;
                                  README.md#snap-hook)
 step  := 'M' tag piece?         modified by feature <tag>

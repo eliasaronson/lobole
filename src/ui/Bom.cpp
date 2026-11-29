@@ -41,6 +41,7 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/RetainingRingFeature.h"
+#include "core/features/SphericalFeatures.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
 #include "core/io/ImportAssembly.h"
@@ -81,6 +82,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -132,9 +134,18 @@ BomTable ComputeBomOf(AppState& state,
   // placed twice doubles its parts' quantities. The per-unit BOM needs no
   // code of its own — it is this same function on that assembly's tab.
   std::vector<std::string> rowWears; // each row's material override
-  for (const assembly::FlatInstance& inst : leaves) {
+  // A swivel's ball is bought with its bearing or rod end
+  // (docs/parts/README.md#spherical-plain-bearings-and-rod-ends): folded
+  // into that row's mass, not a row of its own -- unless its bearing is not
+  // placed, when it is listed like any part.
+  struct Ball {
+    const assembly::FlatInstance* inst;
+    std::string designation;
+  };
+  std::vector<Ball> balls;
+  const auto addLeaf = [&](const assembly::FlatInstance& inst) {
     if (!inst.visible)
-      continue; // hidden or suppressed, here or above: out of the BOM
+      return; // hidden or suppressed, here or above: out of the BOM
     // One line per part, configuration and material: what is made, and
     // what it is made of.
     BomRow* row = nullptr;
@@ -148,7 +159,7 @@ BomTable ComputeBomOf(AppState& state,
     if (row) {
       row->quantity++;
       row->rootOccurrences.push_back(inst.rootOccurrenceId);
-      continue;
+      return;
     }
     BomRow fresh;
     fresh.partId = inst.partId;
@@ -169,6 +180,13 @@ BomTable ComputeBomOf(AppState& state,
     } else if (const BearingFeature* bearing = SoleBearingOf(part)) {
       fresh.standard = "iso15"; // docs/parts/README.md#bearings
       fresh.designation = bearing->designation;
+    } else if (const SphericalBearingFeature* ge =
+                   SoleSphericalBearingOf(part)) {
+      fresh.standard = "iso12240-1";
+      fresh.designation = ge->designation;
+    } else if (const RodEndFeature* rod = SoleRodEndOf(part)) {
+      fresh.standard = "iso12240-4";
+      fresh.designation = rod->designation;
     } else if (const RetainingRingFeature* ring = SoleRetainingRingOf(part)) {
       // docs/parts/README.md#retaining-rings: "din471", "25x1.2".
       parts::RetainingRingStandard which{};
@@ -263,6 +281,52 @@ BomTable ComputeBomOf(AppState& state,
     }
     table.rows.push_back(std::move(fresh));
     rowWears.push_back(inst.material);
+  };
+  for (const assembly::FlatInstance& inst : leaves) {
+    if (!inst.visible)
+      continue;
+    if (const SphericalInnerRingFeature* ball = SoleInnerRingOf(inst.part))
+      balls.push_back({&inst, ball->designation});
+    else
+      addLeaf(inst);
+  }
+  struct Folded {
+    int balls = 0;
+    double massG = 0.0, volume = 0.0;
+  };
+  std::map<size_t, Folded> folded; // by row index
+  for (const Ball& b : balls) {
+    std::optional<size_t> into;
+    for (size_t i = 0; i < table.rows.size(); i++)
+      if ((table.rows[i].standard == "iso12240-1" ||
+           table.rows[i].standard == "iso12240-4") &&
+          table.rows[i].designation == b.designation)
+        into = i;
+    if (!into) {
+      addLeaf(*b.inst);
+      continue;
+    }
+    Folded& f = folded[*into];
+    f.balls++;
+    const auto mass = Measure::MassOfBodies(b.inst->part->GetBodies(), nullptr,
+                                            b.inst->material);
+    if (!mass || !mass->massKnown) {
+      table.rows[*into].massKnown = false;
+      continue;
+    }
+    f.massG += mass->massG;
+    f.volume += mass->volume;
+  }
+  // Per unit: a bearing's balls over the bearings they belong to.
+  for (const auto& [i, f] : folded) {
+    BomRow& r = table.rows[i];
+    r.unitMassG += f.massG / r.quantity;
+    r.unitVolume += f.volume / r.quantity;
+    if (f.balls != r.quantity)
+      table.warnings.push_back(
+          "'" + r.partName + "': " + std::to_string(f.balls) +
+          " inner rings for " + std::to_string(r.quantity) +
+          " placed -- their mass is shared out over them");
   }
   for (const BomRow& r : table.rows) {
     if (r.massKnown)

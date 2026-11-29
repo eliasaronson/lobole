@@ -502,6 +502,7 @@ set(core_sources
     src/core/parts/BearingSeat.cpp
     src/core/parts/BearingTable.cpp
     src/core/parts/RetainingRingTable.cpp
+    src/core/parts/SphericalTable.cpp
     src/core/parts/FastenerProfile.cpp
     src/core/parts/FastenerTable.cpp
     src/core/io/AtomicWrite.cpp
@@ -540,6 +541,7 @@ set(core_sources
     src/core/sketch/ExternalPrint.cpp
     src/core/features/ExtrudeFeature.cpp
     src/core/features/BearingFeature.cpp
+    src/core/features/SphericalFeatures.cpp
     src/core/features/RetainingRingFeature.cpp
     src/core/features/RetainingRingGrooveFeature.cpp
     src/core/features/SnapHookFeature.cpp
@@ -1125,6 +1127,7 @@ set(app_sources
     src/ui/FlexibleActions.cpp
     src/ui/TessellationCache.cpp
     src/ui/BearingActions.cpp
+    src/ui/SphericalActions.cpp
     src/ui/RetainingRingActions.cpp
     src/ui/FastenerActions.cpp
     src/ui/MotionActions.cpp

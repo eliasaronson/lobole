@@ -527,12 +527,23 @@ typed `contract`: every field, its type and its enum values.
   "drive"?: str (omit for the drive the standard is made with)}} — in an
   ASSEMBLY, prefer the `add_fastener`/`fit_fastener` RPCs, which derive all
   of this from the hole you pick (docs/parts/README.md).
-- Bearing (an ISO 15 deep-groove ball bearing — d, D, B and the chamfer
-  come from the standard): {{"type": "Bearing", "name": str,
-  "designation": str (series 618/619/60/62/63, bores 3 to 30 mm: "6200",
-  "608", "618/4"; anything else is refused naming what is carried)}} — in
-  an ASSEMBLY, prefer `fit_bearing`, which reads the size off the shaft or
-  bore you pick and mates it there (docs/parts/README.md#bearings).
+- Bearing (an ISO 15 ball bearing — d, D, B and the chamfer come from the
+  standard): {{"type": "Bearing", "name": str, "designation": str
+  (deep-groove 618/619/60/62/63, bores 3 to 100 mm: "6200", "608",
+  "61814"; angular-contact 718/70/72, bores 10 to 100, angle written:
+  "7208 B" 40°, "7008 AC" 25°, "71816 C" 15°; anything else is refused
+  naming what is carried)}} — in an ASSEMBLY, prefer `fit_bearing`, which
+  reads the size off the shaft or bore you pick and mates it there
+  (docs/parts/README.md#bearings).
+- Rod ends and spherical plain bearings (SKF's catalogue rows, ISO 12240-4
+  and -1): place them in an ASSEMBLY with `add_rod_end` /
+  `add_spherical_bearing` {{designation: "SIKAC 8 M" (L in the prefix =
+  left-hand, "SILKAC 8 M"), "GE 12 E"}}, or screw a rod end into a tapped
+  hole with `fit_rod_end {{thread}}`: each is TWO occurrences (the housing
+  or outer ring, and its ball) joined by a ball mate `Swivel` whose cone is
+  the catalogue's tilt angle; mate the ball's bore to the pin.
+  `list_rod_ends` / `list_spherical_bearings` answer the tables
+  (docs/parts/README.md#spherical-plain-bearings-and-rod-ends).
 - RetainingRing (a DIN 471/472 circlip — thickness and free diameter come
   from the table): {{"type": "RetainingRing", "name": str, "standard":
   "din471" (external, a shaft, sizes 3-56) | "din472" (internal, a bore,

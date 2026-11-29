@@ -12,6 +12,7 @@
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
+#include "core/ThreadStandards.h"
 #include "core/WormGear.h"
 #include "core/catalog/Catalog.h"
 #include "core/features/FrameFeature.h"
@@ -19,6 +20,7 @@
 #include "core/io/Serialization.h"
 #include "core/parts/BearingTable.h"
 #include "core/parts/RetainingRingTable.h"
+#include "core/parts/SphericalTable.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h"
 #include "ui/DocumentSlots.h"
@@ -30,6 +32,7 @@
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/FlexibleActions.h"
 #include "ui/RetainingRingActions.h"
+#include "ui/SphericalActions.h"
 #include <map>
 #include <set>
 
@@ -647,12 +650,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "why:string}[], ok:bool, receipt:{claims:object[], schema:string, "
      "standing:string, summary:string}, skipped:int"},
     {"add_bearing",
-     "Place an ISO 15 deep-groove ball bearing in the active assembly where "
-     "told (docs/parts/README.md#bearings). `designation` is what a supplier "
-     "calls it — \"6200\", \"608\", \"618/4\" — from series 618, 619, 60, "
-     "62 and 63, bores 3 to 30 mm; d, D, B and the chamfer are READ from the "
-     "standard's table, and anything else is refused naming what is carried "
-     "(a shield/seal suffix like 6200-2Z is refused naming the bare one). "
+     "Place an ISO 15 ball bearing in the active assembly where told "
+     "(docs/parts/README.md#bearings). `designation` is what a supplier "
+     "calls it — deep-groove \"6200\", \"608\", \"61814\" from series "
+     "618, 619, 60, 62 and 63, bores 3 to 100 mm; or angular-contact "
+     "\"7208 B\" (40°), \"7008 AC\" (25°), \"71816 C\" (15°) from series "
+     "718, 70 and 72, bores 10 to 100, the angle required. d, D, B and the "
+     "chamfer are READ from the standard's table, and anything else is "
+     "refused naming what is carried (a shield/seal suffix like 6200-2Z, or "
+     "a supplier's 7208 BEP, is refused naming the bare one). An "
+     "angular-contact bearing's side A is its back face (the outer ring's "
+     "high shoulder): it carries the shaft's thrust toward side A. "
      "One generated part per designation (\"ISO 15 6200\"), so `bom` "
      "aggregates. Refused on a part tab. {position (model mm), orientation "
      "[x,y,z,w]} place it: the bearing's axis is its local +Z, side A on "
@@ -665,7 +673,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(docs/parts/README.md#bearings): {series?, min_bore_mm?} answers the "
      "rows of that series (every series when omitted) whose bore is at "
      "least min_bore_mm, SMALLEST BORE FIRST, each {designation, series, "
-     "d_mm, D_mm, B_mm, r_min_mm}. So a generator sizing a shaft from its "
+     "d_mm, D_mm, B_mm, r_min_mm, contact_deg (0 for deep-groove)}. So a "
+     "generator sizing a shaft from its "
      "load asks for the first row over the diameter it needs and models "
      "the journal and the housing bore from that row's d, D and B, instead "
      "of typing a table out of a catalogue. An unknown series is refused "
@@ -677,9 +686,88 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the shoulders are modelled inside them.",
      "min_bore_mm, series", remote::NoFlags,
      "bearings:{B_mm:number, D_a_max_mm:number|null, D_mm:number, "
-     "d_a_max_mm:number|null, d_a_min_mm:number|null, d_mm:number, "
-     "designation:string, r_a_max_mm:number|null, r_min_mm:number, "
-     "series:string}[]"},
+     "contact_deg:number, d_a_max_mm:number|null, d_a_min_mm:number|null, "
+     "d_mm:number, designation:string, r_a_max_mm:number|null, "
+     "r_min_mm:number, series:string}[]"},
+    {"list_spherical_bearings",
+     "The radial spherical plain bearings this build carries "
+     "(docs/parts/README.md#spherical-plain-bearings-and-rod-ends): ISO "
+     "12240-1 dimension series E, steel/steel, typed from SKF's catalogue "
+     "(GE 6 E to GE 80 ES). {min_bore_mm?} answers the rows whose bore is "
+     "at least that, smallest first, each {designation, d_mm, D_mm, B_mm "
+     "(inner ring width), C_mm (outer ring width), dk_mm (sphere), "
+     "alpha_deg (tilt angle), r1_min_mm, r2_min_mm, mass_kg (the "
+     "catalogue's)}. A bore past the largest is refused saying how far the "
+     "table reaches.",
+     "min_bore_mm", remote::NoFlags,
+     "bearings:{B_mm:number, C_mm:number, D_mm:number, alpha_deg:number, "
+     "d_mm:number, designation:string, dk_mm:number, mass_kg:number, "
+     "r1_min_mm:number, r2_min_mm:number}[], source:string"},
+    {"add_spherical_bearing",
+     "Place a radial spherical plain bearing in the active assembly where "
+     "told (docs/parts/README.md#spherical-plain-bearings-and-rod-ends). "
+     "`designation` as list_spherical_bearings writes it (\"GE 12 E\", "
+     "\"GE 20 ES\"); anything else is refused naming what is carried, a "
+     "suffix (2RS) naming the bare one. TWO occurrences: the outer ring "
+     "(\"ISO 12240-1 GE 12 E\") and its inner ring, the ball (\"... inner "
+     "ring\"), which the BOM folds into the bearing's row; and a BALL mate "
+     "`Swivel` between them at the sphere's centre, a = the ball, b = the "
+     "outer, its cone the catalogue's tilt angle. Mate the ball's bore "
+     "(`<id>/bore`) to the pin and the outer ring's outside to its housing. "
+     "{position (model mm): the sphere's centre, orientation [x,y,z,w]: the "
+     "bore axis is local +Z}. Refused on a part tab. One undo step.",
+     "designation, orientation, position", remote::NotInBatch,
+     "inner:int, mate:int, occurrence:int, part:string"},
+    {"list_rod_ends",
+     "The rod ends this build carries "
+     "(docs/parts/README.md#rod-ends): ISO 12240-4 dimension series K (SKF "
+     "SIKAC..M female, SAKAC..M male, d 5 to 30) and series E (SI..E(S) "
+     "female, SA..E(S) male, d 6 to 30), each right-hand and left-hand (an "
+     "L in the prefix: SILKAC 8 M). {thread?, male?, right_hand?, "
+     "min_bore_mm?} narrow it: `thread` as the thread tables read it "
+     "(\"M8\", \"M20x1.5\"; an unknown thread is refused). Each row "
+     "{designation, series, male, right_hand, thread, d_mm, B_mm, dk_mm, "
+     "C1_mm (housing width), d2_mm (eye), h_mm (eye centre to the shank's "
+     "end), thread_length_mm (l1 male, l3 female), alpha_deg, mass_kg}, "
+     "smallest bore first.",
+     "male, min_bore_mm, right_hand, thread", remote::NoFlags,
+     "rod_ends:{B_mm:number, C1_mm:number, alpha_deg:number, d2_mm:number, "
+     "d_mm:number, designation:string, dk_mm:number, h_mm:number, "
+     "male:bool, mass_kg:number, right_hand:bool, series:string, "
+     "thread:string, thread_length_mm:number}[], source:string"},
+    {"add_rod_end",
+     "Place a rod end in the active assembly where told "
+     "(docs/parts/README.md#rod-ends). `designation` as list_rod_ends "
+     "writes it (\"SIKAC 8 M\", \"SALKAC 10 M\", \"SI 12 E\"); anything "
+     "else is refused naming what is carried. TWO occurrences, the housing "
+     "(\"ISO 12240-4 SIKAC 8 M\") and its ball (\"... inner ring\", folded "
+     "into the housing's BOM row), and a BALL mate `Swivel` between them "
+     "(a = the ball, b = the housing) whose cone is the catalogue's tilt "
+     "angle. The shank's thread is a thread region of its hand: it engages "
+     "a tapped hole or stud of the same thread and hand, and clashes with "
+     "any other. {position (model mm): the eye's centre, orientation "
+     "[x,y,z,w]: the bore axis is local +Z, the shank local +X}. "
+     "fit_rod_end screws one into a picked thread instead.",
+     "designation, orientation, position", remote::NotInBatch,
+     "inner:int, mate:int, occurrence:int, part:string"},
+    {"fit_rod_end",
+     "Screw a rod end into (or onto) a picked THREADED face "
+     "(docs/parts/README.md#rod-ends): `thread` is {feature_id, element, "
+     "occurrence?, inner_path?} naming a face that carries a thread "
+     "engagement region — a tapped Hole's bore or a Thread feature with "
+     "engagement. An internal thread takes a MALE rod end, an external one "
+     "a FEMALE, of the same thread AND hand; `designation` of another size, "
+     "gender or hand is REFUSED naming the ones that fit, and several that "
+     "fit with no `designation` or `series` (K or E) is refused naming "
+     "them. The thread's open end says which way it goes in (a thread open "
+     "at both ends is refused: use add_rod_end); the shank goes in by the "
+     "shorter of the two threads (`engagement_mm`), and a fastened mate "
+     "`Thread` holds it there as placed. Placing is add_rod_end's: housing, "
+     "ball and `Swivel`. {dry_run: true} derives without placing.",
+     "designation, dry_run, series, thread", remote::NotInBatch,
+     "candidates:string[], designation:string, engagement_mm:number, "
+     "inner:int, male:bool, mate:int, occurrence:int, right_hand:bool, "
+     "summary:string, thread:string, thread_mate:int"},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
      "bore) retaining ring in the active assembly where told "
@@ -1991,7 +2079,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                   {"d_mm", r->d},
                   {"D_mm", r->D},
                   {"B_mm", r->B},
-                  {"r_min_mm", r->rMin}};
+                  {"r_min_mm", r->rMin},
+                  {"contact_deg", r->contactDeg}};
       // The supplier's abutment limits, so a generator models its shoulders
       // inside them; null where the catalogue prints none
       // (docs/parts/README.md#abutment-limits).
@@ -2007,6 +2096,131 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       out.push_back(std::move(row));
     }
     return json{{"bearings", std::move(out)}};
+  }
+  if (m == "list_spherical_bearings") {
+    const double minBore = p.value("min_bore_mm", 0.0);
+    json out = json::array();
+    for (const parts::SphericalBearingRow& r : parts::AllSphericalBearings())
+      if (r.d >= minBore - 1e-9)
+        out.push_back({{"designation", r.designation},
+                       {"d_mm", r.d},
+                       {"D_mm", r.D},
+                       {"B_mm", r.B},
+                       {"C_mm", r.C},
+                       {"dk_mm", r.dk},
+                       {"alpha_deg", r.alphaDeg},
+                       {"r1_min_mm", r.r1Min},
+                       {"r2_min_mm", r.r2Min},
+                       {"mass_kg", r.massKg}});
+    if (out.empty())
+      throw std::runtime_error(
+          "no spherical plain bearing has a " + std::to_string(minBore) +
+          " mm bore or larger: the largest carried is " +
+          parts::AllSphericalBearings().back().designation);
+    return json{{"bearings", std::move(out)},
+                {"source", parts::SphericalSource()}};
+  }
+  if (m == "list_rod_ends") {
+    std::optional<threads::Standard> thread;
+    if (p.contains("thread")) {
+      std::string why;
+      const std::string t = p.at("thread").get<std::string>();
+      const auto resolved = threads::Resolve(t, &why);
+      if (!resolved)
+        throw std::runtime_error(
+            "unknown thread \"" + t + "\"" +
+            (why.empty() ? std::string(" — give a metric thread (M8, M20x1.5)")
+                         : ": " + why));
+      thread = resolved->standard;
+    }
+    const double minBore = p.value("min_bore_mm", 0.0);
+    std::vector<const parts::RodEndRow*> rows;
+    for (const parts::RodEndRow& r : parts::AllRodEnds()) {
+      if (r.d < minBore - 1e-9)
+        continue;
+      if (p.contains("male") && r.male != p.at("male").get<bool>())
+        continue;
+      if (p.contains("right_hand") &&
+          r.rightHand != p.at("right_hand").get<bool>())
+        continue;
+      if (thread) {
+        const auto t = threads::Resolve(r.thread, nullptr);
+        if (!t || std::abs(t->standard.majorDia - thread->majorDia) > 1e-9 ||
+            std::abs(t->standard.pitch - thread->pitch) > 1e-9)
+          continue;
+      }
+      rows.push_back(&r);
+    }
+    if (rows.empty())
+      throw std::runtime_error("no rod end this build carries answers that — "
+                               "it carries " +
+                               parts::KnownRodEnds());
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const parts::RodEndRow* a, const parts::RodEndRow* b) {
+                       return a->d < b->d;
+                     });
+    json out = json::array();
+    for (const parts::RodEndRow* r : rows)
+      out.push_back({{"designation", r->designation},
+                     {"series", r->series},
+                     {"male", r->male},
+                     {"right_hand", r->rightHand},
+                     {"thread", r->thread},
+                     {"d_mm", r->d},
+                     {"B_mm", r->B},
+                     {"dk_mm", r->dk},
+                     {"C1_mm", r->C1},
+                     {"d2_mm", r->d2},
+                     {"h_mm", r->h},
+                     {"thread_length_mm", r->threadLen},
+                     {"alpha_deg", r->alphaDeg},
+                     {"mass_kg", r->massKg}});
+    return json{{"rod_ends", std::move(out)},
+                {"source", parts::SphericalSource()}};
+  }
+  if (m == "add_spherical_bearing" || m == "add_rod_end") {
+    glm::dvec3 position(0.0);
+    if (p.contains("position"))
+      position = remote::Vec3Param(p.at("position"), "position");
+    glm::dquat orientation(1.0, 0.0, 0.0, 0.0);
+    if (p.contains("orientation"))
+      orientation = remote::QuatParam(p.at("orientation"), "orientation");
+    std::string error;
+    const std::string designation = p.at("designation").get<std::string>();
+    const ui::SwivelPlacement placed =
+        m == "add_rod_end"
+            ? ui::AddRodEnd(state, designation, position, orientation, &error)
+            : ui::AddSphericalBearing(state, designation, position, orientation,
+                                      &error);
+    if (placed.outer == 0)
+      throw std::runtime_error(error);
+    return json{{"occurrence", placed.outer},
+                {"inner", placed.inner},
+                {"mate", placed.mate},
+                {"part", placed.part}};
+  }
+  if (m == "fit_rod_end") {
+    ui::RimPick thread;
+    const auto& r = p.at("thread");
+    std::tie(thread.element.featureId, thread.element.name) =
+        remote::ElementParam(r, "thread");
+    thread.occurrence = r.value("occurrence", uint64_t{0});
+    if (r.contains("inner_path"))
+      thread.innerPath = r.at("inner_path").get<std::vector<uint64_t>>();
+    ui::RodEndRequest request;
+    request.designation = p.value("designation", std::string{});
+    request.series = p.value("series", std::string{});
+    request.dryRun = p.value("dry_run", false);
+    const ui::RodEndFit fit = ui::FitRodEnd(state, thread, request);
+    if (!fit.ok)
+      throw std::runtime_error(fit.why);
+    return json{
+        {"designation", fit.designation}, {"candidates", fit.candidates},
+        {"thread", fit.thread},           {"male", fit.male},
+        {"right_hand", fit.rightHand},    {"engagement_mm", fit.engagementMm},
+        {"summary", fit.summary},         {"occurrence", fit.placed.outer},
+        {"inner", fit.placed.inner},      {"mate", fit.placed.mate},
+        {"thread_mate", fit.threadMate}};
   }
   if (m == "add_retaining_ring") {
     glm::dvec3 position(0.0);

@@ -44,6 +44,14 @@ enum class ElementRole {
   RingSide,
   GrooveFloor,
   GrooveFlank,
+  // A spherical plain bearing's or rod end's
+  // (docs/parts/README.md#spherical-plain-bearings-and-rod-ends): the ball
+  // or its seat, a piece's flat side (side_a, side_b), a rod end's thread and
+  // its shank's end face. Their bore and outside are Bore and Outside.
+  Sphere,
+  SwivelSide,
+  ThreadFace,
+  ShankEnd,
   // A snap hook's (docs/modeling/README.md#snap-hook): its two root
   // fillets, its nose's catch face, flat and ramp, its tip and its four
   // sides.

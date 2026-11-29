@@ -16,8 +16,8 @@ namespace {
 // datasheet_seeger-ringe_471.pdf from seeger-orbis.com). Ring: s, d3
 // (unstressed), a max, b ≈, d5 min. Groove: d2, m min, t, n min.
 //
-// Every size of that page is carried, so a shaft between the bearings' bores
-// (3 to 30 mm) and a little past them has its ring.
+// Every size of that page is carried, so a shaft for a bearing of 3 to 30 mm
+// bore and a little past has its ring (larger bearings have none yet).
 const std::vector<RetainingRingRow> kDin471 = {
     // d1, s, d3, a, b, d5, d2, m, t, n
     {3, 0.4, 2.7, 1.9, 0.8, 1, 2.8, 0.5, 0.1, 0.3},

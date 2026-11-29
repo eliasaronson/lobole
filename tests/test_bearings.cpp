@@ -41,11 +41,24 @@ TEST_CASE("The bearing table is ISO 15's", "[parts][bearing]") {
     double d, D, B, r;
   };
   const Want wants[] = {
-      {"6200", 10, 30, 9, 0.6},  {"608", 8, 22, 7, 0.3},
-      {"6206", 30, 62, 16, 1.0}, {"6000", 10, 26, 8, 0.3},
-      {"6006", 30, 55, 13, 1.0}, {"61804", 20, 32, 7, 0.3},
-      {"61905", 25, 42, 9, 0.3}, {"6304", 20, 52, 15, 1.1},
-      {"618/4", 4, 9, 2.5, 0.1}, {"623", 3, 10, 4, 0.15},
+      {"6200", 10, 30, 9, 0.6},
+      {"608", 8, 22, 7, 0.3},
+      {"6206", 30, 62, 16, 1.0},
+      {"6000", 10, 26, 8, 0.3},
+      {"6006", 30, 55, 13, 1.0},
+      {"61804", 20, 32, 7, 0.3},
+      {"61905", 25, 42, 9, 0.3},
+      {"6304", 20, 52, 15, 1.1},
+      {"618/4", 4, 9, 2.5, 0.1},
+      {"623", 3, 10, 4, 0.15},
+      // From 35 mm, against SKF's table 1.1 and product pages too.
+      {"6007", 35, 62, 14, 1.0},
+      {"61814", 70, 90, 10, 0.6},
+      {"61816", 80, 100, 10, 0.6},
+      {"6220", 100, 180, 34, 2.1},
+      {"6320", 100, 215, 47, 3.0},
+      {"61920", 100, 140, 20, 1.1},
+      {"6018", 90, 140, 24, 1.5},
   };
   for (const Want& w : wants) {
     INFO(w.designation);
@@ -56,14 +69,14 @@ TEST_CASE("The bearing table is ISO 15's", "[parts][bearing]") {
     CHECK(row->B == w.B);
     CHECK(row->rMin == w.r);
   }
-  // Every row is a real ring, the scope is bores 3..30, and no designation
+  // Every row is a real ring, the scope is bores 3..100, and no designation
   // is listed twice.
   std::set<std::string> seen;
   for (const parts::BearingRow& r : parts::AllBearings()) {
     INFO(r.designation);
     CHECK(seen.insert(r.designation).second);
     CHECK(r.d >= 3.0);
-    CHECK(r.d <= 30.0);
+    CHECK(r.d <= 100.0);
     CHECK(r.D > r.d);
     CHECK(r.rMin > 0.0);
     CHECK(r.rMin < r.B / 2.0);
@@ -73,9 +86,75 @@ TEST_CASE("The bearing table is ISO 15's", "[parts][bearing]") {
     CHECK(parts::FindBearing("600" + std::to_string(i)) != nullptr);
     CHECK(parts::FindBearing("620" + std::to_string(i)) != nullptr);
   }
-  // What fits a Ø10 shaft: one per series.
-  CHECK(parts::BearingsForBore(10.0).size() == 5);
-  CHECK(parts::BearingsForOutside(30.0).size() == 2); // 61903 and 6200
+  // What fits a Ø10 shaft: one per deep-groove series, and three angles
+  // for each angular-contact one.
+  CHECK(parts::BearingsForBore(10.0).size() == 5 + 3 * 3);
+  // 61903, 6200 and 7200 C/AC/B.
+  CHECK(parts::BearingsForOutside(30.0).size() == 5);
+}
+
+TEST_CASE("An angular-contact bearing is its deep-groove row with an angle",
+          "[parts][bearing]") {
+  // SKF 72..BE (Rolling bearings table 3.1) and 70/718 (Super-precision
+  // table 2.1) have the boundary dimensions of the 62, 60 and 618 rows.
+  struct Want {
+    const char* designation;
+    const char* deepGroove;
+    double angle;
+  };
+  for (const Want& w :
+       {Want{"7208 B", "6208", 40}, Want{"7014 AC", "6014", 25},
+        Want{"71816 C", "61816", 15}, Want{"7000 C", "6000", 15}}) {
+    INFO(w.designation);
+    const parts::BearingRow* a = parts::FindBearing(w.designation);
+    const parts::BearingRow* g = parts::FindBearing(w.deepGroove);
+    REQUIRE(a != nullptr);
+    REQUIRE(g != nullptr);
+    CHECK(a->AngularContact());
+    CHECK_FALSE(g->AngularContact());
+    CHECK(a->contactDeg == w.angle);
+    CHECK(a->d == g->d);
+    CHECK(a->D == g->D);
+    CHECK(a->B == g->B);
+    CHECK(a->rMin == g->rMin);
+  }
+  CHECK(std::string(parts::FindBearing("71816 C")->series) == "718");
+  // The angle is part of what is ordered: a bare size is refused naming the
+  // three, a supplier's suffix naming the bare designation.
+  std::string why;
+  CHECK(parts::FindBearing("7208", &why) == nullptr);
+  CHECK_THAT(why, ContainsSubstring("\"7208 C\" (15°)"));
+  CHECK_THAT(why, ContainsSubstring("\"7208 B\" (40°)"));
+  CHECK(parts::FindBearing("7208 BEP", &why) == nullptr);
+  CHECK_THAT(why, ContainsSubstring("\"7208 B\""));
+  CHECK_THAT(why, ContainsSubstring("suffix"));
+  CHECK(parts::FindBearing("71816 CDGB/P4", &why) == nullptr);
+  CHECK_THAT(why, ContainsSubstring("\"71816 C\""));
+  CHECK(parts::FindBearing("7208 D", &why) == nullptr);
+  CHECK_THAT(why, ContainsSubstring("angle this build does not carry"));
+  // Under 10 mm there is none.
+  CHECK(parts::FindBearing("708 C", &why) == nullptr);
+
+  // The body: the outer ring's land is lower on side B, its front face.
+  Document doc;
+  doc.AddFeature(std::make_unique<BearingFeature>("B", "7208 B"));
+  REQUIRE(doc.GetBodies().size() == 1);
+  Document deep;
+  deep.AddFeature(std::make_unique<BearingFeature>("B", "6208"));
+  REQUIRE(deep.GetBodies().size() == 1);
+  CHECK(doc.GetBodies()[0].shape.Volume() < deep.GetBodies()[0].shape.Volume());
+  const auto& f = static_cast<const BearingFeature&>(*doc.GetFeature(0));
+  const Body& body = doc.GetBodies()[0];
+  double areaA = 0, areaB = 0;
+  for (const auto& [index, name] : body.elementMap.names) {
+    if (name == f.FaceName(BearingFeature::kOuterSideA))
+      areaA = Measure::DescribeFaceAt(body, index)->area;
+    if (name == f.FaceName(BearingFeature::kOuterSideB))
+      areaB = Measure::DescribeFaceAt(body, index)->area;
+  }
+  CHECK(areaA > 0);
+  CHECK(areaB > 0);
+  CHECK(areaB < areaA);
 }
 
 TEST_CASE("The abutment limits are SKF's", "[parts][bearing]") {
@@ -96,6 +175,12 @@ TEST_CASE("The abutment limits are SKF's", "[parts][bearing]") {
       {"6306", 37, 44.5, 65, 1.0, "2Z"},
       // No 2Z listed: the sealed 2RS1 row.
       {"61804", 22, 23.6, 30, 0.3, "2RS1"},
+      // From 35 mm, SKF's product pages.
+      {"6008", 44.6, 49.2, 63.4, 1.0, "2Z"},
+      {"6220", 112, 124, 168, 2.0, "2Z"},
+      {"6320", 114, 135.9, 201, 2.5, "2Z"},
+      {"61814", 73.2, 76.5, 86.8, 0.6, "2RS1"},
+      {"61907", 38.2, 41.5, 51.8, 0.6, "2RS1"},
   };
   for (const Want& w : wants) {
     INFO(w.designation);
@@ -135,15 +220,30 @@ TEST_CASE("The abutment limits are SKF's", "[parts][bearing]") {
       CHECK(a->daMax >= a->daMin);
     CHECK(a->raMax <= r.rMin + 1e-9);
   }
-  CHECK(rows == static_cast<int>(parts::AllBearings().size()) - 4);
+  // Every deep-groove row but those four; no angular-contact row.
+  int deepGroove = 0;
+  for (const parts::BearingRow& r : parts::AllBearings())
+    deepGroove += r.AngularContact() ? 0 : 1;
+  CHECK(rows == deepGroove - 4);
+  // The rows read online name their source; the printed ones the 2018
+  // catalogue's.
+  CHECK_THAT(parts::AbutmentSourceOf(*parts::AbutmentOf("6008")),
+             ContainsSubstring("product pages"));
+  CHECK_THAT(parts::AbutmentSourceOf(*parts::AbutmentOf("61914")),
+             ContainsSubstring("17000"));
+  CHECK_THAT(parts::AbutmentSourceOf(*parts::AbutmentOf("6005")),
+             ContainsSubstring("17000"));
+  // No capped 61917: no d_a max.
+  CHECK_FALSE(parts::BearingAbutment::Has(parts::AbutmentOf("61917")->daMax));
 }
 
 TEST_CASE("An unknown bearing is refused naming what is carried",
           "[parts][bearing]") {
   std::string why;
-  CHECK(parts::FindBearing("6207", &why) == nullptr);
-  CHECK_THAT(why, ContainsSubstring("6206"));
+  CHECK(parts::FindBearing("6221", &why) == nullptr);
+  CHECK_THAT(why, ContainsSubstring("6220"));
   CHECK_THAT(why, ContainsSubstring("618, 619, 60, 62, 63"));
+  CHECK_THAT(why, ContainsSubstring("7208 C/AC/B"));
   // A suffix is a variant, and saying which bare designation it is beats a
   // list of sixty.
   CHECK(parts::FindBearing("6200-2Z", &why) == nullptr);
@@ -156,9 +256,9 @@ TEST_CASE("An unknown bearing is refused naming what is carried",
   CHECK_THAT(why, !ContainsSubstring("suffix"));
 
   Document doc;
-  doc.AddFeature(std::make_unique<BearingFeature>("B", "6207"));
+  doc.AddFeature(std::make_unique<BearingFeature>("B", "6221"));
   CHECK(doc.GetBodies().empty());
-  CHECK_THAT(doc.GetFeature(0)->GetError(), ContainsSubstring("6206"));
+  CHECK_THAT(doc.GetFeature(0)->GetError(), ContainsSubstring("6220"));
 }
 
 TEST_CASE("The table answers the smallest bearing over a bore",
@@ -188,8 +288,12 @@ TEST_CASE("The table answers the smallest bearing over a bore",
   CHECK(parts::BearingsFrom("64", 10.0, &why).empty());
   CHECK_THAT(why, ContainsSubstring("618, 619, 60, 62, 63"));
   why.clear();
-  CHECK(parts::BearingsFrom("62", 31.0, &why).empty());
-  CHECK_THAT(why, ContainsSubstring("largest bore carried is 30"));
+  CHECK(parts::BearingsFrom("62", 101.0, &why).empty());
+  CHECK_THAT(why, ContainsSubstring("largest bore carried is 100"));
+  // A hub bearing's bore: the first 618 row over 68 mm is the 61814.
+  CHECK(std::string(
+            parts::BearingsFrom("618", 68.0, &why).front()->designation) ==
+        "61814");
 }
 
 TEST_CASE("ISO 492 normal-class ring tolerances", "[parts][bearing]") {
@@ -198,6 +302,13 @@ TEST_CASE("ISO 492 normal-class ring tolerances", "[parts][bearing]") {
   CHECK_THAT(parts::BoreTolerance(30.0)->lower, WithinAbs(-0.010, 1e-12));
   CHECK_THAT(parts::OutsideTolerance(30.0)->lower, WithinAbs(-0.009, 1e-12));
   CHECK_THAT(parts::OutsideTolerance(62.0)->lower, WithinAbs(-0.013, 1e-12));
+  // The larger steps, as SKF reprints them.
+  CHECK_THAT(parts::BoreTolerance(70.0)->lower, WithinAbs(-0.015, 1e-12));
+  CHECK_THAT(parts::BoreTolerance(100.0)->lower, WithinAbs(-0.020, 1e-12));
+  CHECK_THAT(parts::OutsideTolerance(100.0)->lower, WithinAbs(-0.015, 1e-12));
+  CHECK_THAT(parts::OutsideTolerance(140.0)->lower, WithinAbs(-0.018, 1e-12));
+  CHECK_THAT(parts::OutsideTolerance(180.0)->lower, WithinAbs(-0.025, 1e-12));
+  CHECK_THAT(parts::OutsideTolerance(215.0)->lower, WithinAbs(-0.030, 1e-12));
   CHECK(parts::BoreTolerance(10.0)->upper == 0.0);
   // Every row has a band.
   for (const parts::BearingRow& r : parts::AllBearings()) {
@@ -387,7 +498,9 @@ TEST_CASE("A bearing is placed on a picked journal and mated there",
   CHECK_THAT(fit.why, ContainsSubstring("61800"));
   CHECK_THAT(fit.why, ContainsSubstring("6200 (10x30x9)"));
   CHECK_THAT(fit.why, ContainsSubstring("Say which"));
-  CHECK(fit.candidates.size() == 5);
+  // ...and the angular-contact 71800, 7000 and 7200 at each angle.
+  CHECK(fit.candidates.size() == 5 + 3 * 3);
+  CHECK_THAT(fit.why, ContainsSubstring("7200 B"));
 
   // A series narrows it to one.
   dry.series = "62";

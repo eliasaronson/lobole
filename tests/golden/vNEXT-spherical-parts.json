@@ -1,0 +1,24 @@
+{
+  "features": [
+    {
+      "designation": "SILKAC 8 M",
+      "id": 1,
+      "name": "ISO 12240-4 SILKAC 8 M",
+      "type": "RodEnd"
+    },
+    {
+      "designation": "GE 20 ES",
+      "id": 2,
+      "name": "ISO 12240-1 GE 20 ES",
+      "type": "SphericalBearing"
+    },
+    {
+      "designation": "SILKAC 8 M",
+      "id": 3,
+      "name": "ISO 12240-4 SILKAC 8 M inner ring",
+      "type": "SphericalInnerRing"
+    }
+  ],
+  "format": "designer-document",
+  "version": 245
+}

@@ -1,6 +1,7 @@
 # Standard parts
 
-Bought hardware — screws, nuts, washers, bearings, retaining rings —
+Bought hardware — screws, nuts, washers, bearings, rod ends and spherical
+plain bearings, retaining rings —
 generated from vendored ISO and DIN dimension tables and placed in assemblies, so the BOM lists what to buy, mass
 properties include the hardware, and interference and contact checks see it.
 A fastener's size and length are **derived** from the hole it is picked in,
@@ -366,7 +367,8 @@ the occurrence's designation — the same string the BOM carries.
 
 ## Bearings
 
-Deep-groove ball bearings, generated from their designation the way a
+Radial ball bearings — deep-groove, and single-row angular-contact —
+generated from their designation the way a
 fastener is from its standard and size: one part per designation, named
 `ISO 15 6200`, filed in "Standard parts", placed as an occurrence, counted by
 `bom` as a bought row (`standard` `iso15`, `designation` `6200`).
@@ -376,14 +378,18 @@ be sized to a bearing before one is placed: the pan/tilt head takes the first
 
 **The table** (`src/core/parts/BearingTable.{h,cpp}`) is ISO 15's boundary
 dimensions — d, D, B and the smallest chamfer r_s min — for series 618, 619,
-60, 62 and 63 at bores 3 to 30 mm, typed from the standard's tables
-and cross-checked against bd_warehouse's and BOSL2's bearing data. Like the
+60, 62 and 63 at bores 3 to 100 mm, typed from the standard's tables
+and cross-checked against bd_warehouse's and BOSL2's bearing data (to
+30 mm) and SKF's *Rolling bearings* catalogue table 1.1 and product pages
+(35 to 100 mm; four printed chamfers larger than SKF's own r_a max on the
+same row — 61815, 61816, 61817, 61915 — keep the ISO value, as SKF's
+corrected 61815 page and Schaeffler's datasheet do). Like the
 fastener tables it is a fixed scope: an unknown designation is refused
 naming every one carried, and a shield or seal suffix (`6200-2Z`, `608ZZ`)
 is refused naming the bare designation, since the BOM would otherwise call a
 sealed bearing open. It also carries ISO 492's normal-class tolerances on
-the mean bore and outside diameter (0/−8 µm on a 6200's bore), which is what
-`check_fits` reads for a ring. Abutment dimensions are a supplier's, not the
+the mean bore and outside diameter (0/−8 µm on a 6200's bore, 0/−20 on a
+6220's), which is what `check_fits` reads for a ring. Abutment dimensions are a supplier's, not the
 standard's, and are carried from one cited catalogue
 ([abutment limits](#abutment-limits)); load ratings and speeds come from an
 imported catalog ([catalogs.md](catalogs.md)).
@@ -406,13 +412,41 @@ Its faces are named by what they are: `<id>/bore`, `/outside`,
 `/inner_side_a|b` and `/outer_side_a|b` (a shaft shoulder bears on the inner
 ring, a housing's on the outer), `/shield_a|b`.
 
+### Angular-contact bearings
+
+Series 718, 70 and 72 at bores 10 to 100 mm. ISO 15 is one plan for every
+radial bearing, so an angular-contact bearing of a bore code has the d, D
+and B of the 618, 60 or 62 deep-groove row (checked against SKF's tables
+for 72..BE, and its super-precision tables for 70 and 718; r_s min is the
+back-face chamfer, the deep-groove row's). The table generates one row per
+contact angle, and **the angle is part of the designation**, as SKF and
+ISO write it: `7208 C` 15°, `7208 AC` 25°, `7208 B` 40° (`list_bearings`
+returns it as `contact_deg`, 0 for a deep-groove row). It decides how much
+thrust the bearing takes and how a pair is arranged, so a bare `7208` is
+refused naming the three, and a supplier's further code (`7208 BEP`,
+`71816 CDGB/P4`: design, preload, precision) is refused naming the bare one,
+as a shield suffix is. The BOM row is `iso15`, `7208 B`.
+
+The body is the same one solid, drawn with the outer ring's land lower on
+side B: **side A is the back face**, the outer ring's high shoulder, and the
+bearing carries the shaft's thrust toward side A. A pair is two placements
+facing each other (face to face) or away (back to back); `fit_bearing` puts
+side A on the shoulder, so a bearing facing the other way is placed with
+`add_bearing` and an orientation. The abutment table is SKF's deep-groove
+rows only, so `check_seat` leaves an angular-contact shoulder unverified,
+saying so, unless a catalog is passed.
+
 ### Abutment limits
 
 How far a shoulder must and may reach is not in ISO 15; each supplier
 publishes it. `parts::AbutmentOf` (`BearingTable`) carries, for every
-designation of the table SKF lists, the "Abutment and fillet dimensions" of
-SKF's *Rolling bearings* catalogue, PUB BU/P1 17000 EN (2018), product table
-1.1 "Single row deep groove ball bearings", pp. 260-273:
+deep-groove designation of the table SKF lists, the "Abutment and fillet
+dimensions" of SKF's *Rolling bearings* catalogue, PUB BU/P1 17000 EN
+(2018), product table 1.1 "Single row deep groove ball bearings",
+pp. 260-293 — from bore 35 read from SKF's product pages, which refine
+several printed values, and the row names that source
+(`parts::AbutmentSourceOf`; the three whose page did not load, and the open
+61920, are the print's):
 
 | limit | judges | too far means |
 |---|---|---|
@@ -424,8 +458,10 @@ SKF's *Rolling bearings* catalogue, PUB BU/P1 17000 EN (2018), product table
 - SKF prints d_a max only for a CAPPED bearing; the open row's column is a
   dash. The body is drawn shielded, so every limit of a row is read from
   the 2Z row, or from the capped row SKF lists where it lists no 2Z (2RS1
-  for 61804-61806 and 61904-61906), or from the open row with no d_a max
-  where it lists no capped one (618/4-618/9). The row names its `variant`.
+  for 61804-61806, 61904-61906 and the 618 and 619 sizes from 35), or
+  from the
+  open row with no d_a max where it lists no capped one (618/4-618/9,
+  61917, 61918, 61920). The row names its `variant`.
 - A value SKF does not publish is absent, not invented. SKF lists no 618/3,
   619/3, 605 or 606, so those have no row, and SKF gives no D_a min for a
   deep-groove ball bearing.
@@ -552,6 +588,117 @@ outer ring, a wrong-size bore failing, `mate_other`'s revolute moving
 nothing, and the answer when nothing is there), GUI `parts/a_bearing_is_placed_on_a_picked_shaft`.
 Golden `v141-bearing`.
 
+## Spherical plain bearings and rod ends
+
+What swivels: radial spherical plain bearings and rod ends, from one cited
+catalogue, SKF's *Spherical plain bearings and rod ends* (PUB BU/P1 06116/1
+EN, 2013), whose rows follow ISO 12240-1 and ISO 12240-4 and were checked
+against the standards' own tables (`src/core/parts/SphericalTable.{h,cpp}`;
+`parts::SphericalSource()`). A fixed scope like every table here: an
+unknown designation is refused naming the carried ones, a suffix (`2RS`,
+`/VZ019`) naming the bare one, and a spelling without the catalogue's
+spaces (`GE12E`) naming how it is written.
+
+- **Spherical plain bearings**: ISO 12240-1 dimension series E, steel/steel,
+  `GE 6 E` to `GE 80 ES` — d, D, B (inner ring), C (outer ring), dk
+  (sphere), the tilt angle α, the chamfers and the catalogue's mass (table
+  2.1). At d 25 and 30 SKF's dk (35.5, 40.7) is taken over ISO's reference
+  35 and 40: it is the ball that is bought.
+- **Rod ends**: ISO 12240-4 dimension series K (`SIKAC..M` female,
+  `SAKAC..M` male, d 5 to 30, steel/bronze, tables 6.6 and 6.7) and series
+  E (`SI..E(S)` female, `SA..E(S)` male, d 6 to 30, tables 6.1 and 6.3) —
+  bore, ball, housing width C1, eye d2, eye centre to the shank's end h,
+  thread and its length (l1 male, l3 female), the female's neck and shank,
+  α, mass. **The hand is in the designation**, as the catalogue writes it:
+  an L in the prefix is the left-hand thread of the same size and pitch
+  (`SILKAC 8 M`, `SAL 20 ES`), so a tie rod's two ends are two BOM rows.
+
+### Two pieces and a swivel
+
+A swivel is two pieces, so each is its own generated part and its own
+occurrence: the **outer** — a bearing's outer ring (`SphericalBearing`), a
+rod end's housing (`RodEnd`) — and the **ball**, the inner ring
+(`SphericalInnerRing`, named by the designation it belongs to). They are
+joined by a **ball mate `Swivel`** at the sphere's centre, a = the ball,
+b = the outer, its **cone the catalogue's α** ([mate
+limits](../assemblies/README.md#mate-limits)): a tilt inside it stands, one
+past it is outside the cone and said so. One solid could not swivel: a pin
+through its bore would clash with it the moment the housing tilted. So the
+pin is mated to the ball's bore, the housing to its rod, and the housing
+tilts about the ball with nothing overlapping (the ball is drawn 0.01 mm
+under its seat on the radius, `swivel::kBallClearance`, which keeps two
+coincident spheres out of a contact check's booleans).
+
+Every piece is built with the sphere's centre on the origin and the bore
+axis on +Z, and a rod end's shank along +X to its end face at x = h. Faces:
+`<id>/sphere` (the ball, or its seat), `/bore`, `/outside` (an outer ring,
+or the eye), `/side_a|b` (z < 0, z > 0), `/thread`, `/shank_end`. The
+drawing leaves out what the catalogue does not dimension or a contact check
+does not need — wrench flats, the grease nipple, lubrication grooves, the
+ball's chamfers — and a male shank's neck between eye and thread is drawn
+at the thread's minor diameter, the catalogue giving none. Steel: a
+GE 12 E's two pieces weigh within 15 % of its catalogued 17 g, and a rod
+end is HEAVY — a SIKAC 8 M 64 g against 43 g — because a female shank is
+drawn round at its d4 max, without its wrench flats.
+
+**The BOM** counts what is bought: a bearing or rod end is one row
+(`standard` `iso12240-1` or `iso12240-4`, `designation` `GE 12 E` or
+`SIKAC 8 M`), its ball folded into it — no row of its own, its mass in the
+row's unit mass. A ball whose bearing is not placed is listed as a part of
+its own, so nothing goes missing from the mass.
+
+`add_spherical_bearing` and `add_rod_end` {designation, position?,
+orientation?} (`ui::AddSphericalBearing`, `ui::AddRodEnd`,
+`src/ui/SphericalActions.{h,cpp}`) place both pieces and the swivel where
+told — one undo step, refused on a part tab and for an unknown designation
+before any tab is made. `list_spherical_bearings {min_bore_mm?}` and
+`list_rod_ends {thread?, male?, right_hand?, min_bore_mm?}` answer the
+tables.
+
+### Rod ends
+
+A rod end's shank carries its thread as a **thread region of its hand**
+(`ThreadRegion::rightHand`, `core/Feature.h`): external on a male, the
+tapped bore on a female, the catalogue's thread length. It engages a tapped
+hole or a Thread feature with engagement of the same thread AND hand, so
+the overlap is relieved as a screw's is, and clashes with any other — a
+left-hand shank in a right-hand hole is an interference of the thread's
+overlap. A Thread feature stamps its hand (`hand`), a tapped Hole and a
+generated screw are right-hand; the geometry cache carries the hand
+(`kGeometryFormat` 8).
+
+`fit_rod_end {thread, designation?, series?, dry_run?}` (`ui::FitRodEnd`)
+screws one into a picked threaded face, `thread` {feature_id, element,
+occurrence?, inner_path?} naming a face that carries a thread region:
+
+- **Which**: an internal thread takes a male rod end, an external one a
+  female, of the same thread and hand. Several fit (a tapped M8 LH hole
+  takes `SALKAC 8 M` and `SAL 8 E`), so `designation` or `series` (`K`,
+  `E`) says which, and neither is refused naming them. A designation of
+  another size, gender or hand is refused naming the ones that fit
+  (`SAKAC 8 M is right-hand, and this is a tapped M8 left-hand thread`).
+- **Which way in**: the thread's open end, found by probing just past each
+  end of it — outside a hole's wall, or on a stud's axis — for air. A
+  thread open at both ends, or neither, is refused (place it with
+  `add_rod_end`).
+- **How far**: the shorter of the two threads (`engagement_mm`), from the
+  open end, the shank's +X along the thread.
+- **Held**: a fastened mate `Thread` between the shank's thread and the
+  picked face, as placed, so the solve moves nothing; the swivel is
+  `add_rod_end`'s.
+
+`tests/test_spherical.cpp`: both tables against the catalogue rows and
+their refusals, every rod end's thread one the thread tables know, the
+bodies against their rows (an outer ring's volume against the ring less its
+chamfers and the sphere's zone, a housing's eye, shank end and thread, the
+thread region's hand and length), round trip, two pieces and a swivel
+placed and one BOM row per designation with the ball's mass in it, a rod end
+on a grounded pin tilted 10° within its 14° (the ball stays on the pin,
+nothing clashes) and 20° outside it, `fit_rod_end` on a tapped M8 LH hole
+(the candidates, a RH, an M10 and a female refused, the placement, the
+thread engaged), a RH shank in a RH hole engaged and in a LH hole a clash,
+and a face with no thread refused. Golden `vNEXT-spherical-parts`.
+
 ## Retaining rings
 
 DIN 471 rings for shafts and DIN 472 rings for bores, and the groove each
@@ -562,7 +709,7 @@ Seeger-Orbis's data charts, "Seeger-Rings for shafts A3 - A56 / DIN 471"
 and "Seeger-Rings for bores J8 - J58" and "J60 - J150 / DIN 472" (the
 Seeger catalogue's sections 10 and 11, the datasheet PDFs on
 seeger-orbis.com): DIN 471 sizes 3 to 56, DIN 472 sizes 8 to 72 (the
-largest outside diameter the bearing table carries, a 6306's, is 72). Per
+outside diameters of the bearings to 30 mm bore). Per
 size, the ring — thickness s, free diameter d3 (a 471 ring's inside, a 472
 ring's outside), lug height a, section b, lug hole d5 — and the groove —
 diameter d2, width m (min), depth t, edge distance n (min). A fixed scope:
@@ -688,13 +835,18 @@ once its seat is lost). Golden `v156-retaining-ring`.
 ## RPCs
 
 `list_bearings {series?, min_bore_mm?}` (the table's rows, smallest bore
-first, each with its abutment limits: what a generator sizes a journal, its
-shoulder and a housing from before anything is placed), `add_bearing
+first, each with its contact angle and abutment limits: what a generator
+sizes a journal, its shoulder and a housing from before anything is
+placed), `add_bearing
 {designation, position?, orientation?}`, `fit_bearing {seat,
 designation?, series?, dry_run?}`, `check_seat {occurrence, catalog?,
 revision?, hash?, designation?}`; `list_retaining_rings {standard,
 min_size_mm?}`, `add_retaining_ring {standard, size, position?,
 orientation?}`, `fit_retaining_ring {groove, dry_run?}`;
+`list_spherical_bearings {min_bore_mm?}`, `add_spherical_bearing
+{designation, position?, orientation?}`, `list_rod_ends {thread?, male?,
+right_hand?, min_bore_mm?}`, `add_rod_end {designation, position?,
+orientation?}`, `fit_rod_end {thread, designation?, series?, dry_run?}`;
 `add_fastener {standard, size, length?, drive?, position?, orientation?}`
 (places where told), `fit_fastener {rim, standard?, drive?, size?, nut?,
 washer_under_head?, washer_under_nut?, washer?, far_end?, dry_run?}`,
@@ -729,8 +881,17 @@ ghost count tracks the options, place, joined, check). Goldens
   cosmetic; a `Thread` feature on a part can model one).
 - Extrusions, motors, o-rings as generated parts; a searchable parts
   browser.
-- Bearings beyond deep-groove ball bearings at bores 3 to 30 mm; shield and
-  seal variants as their own designations; a bearing whose rings turn.
+- Bearings past 100 mm bore, and other kinds (roller, thrust, double-row);
+  shield and seal variants as their own designations; a bearing whose rings
+  turn; abutment limits for angular-contact bearings; `fit_bearing`
+  choosing which way an angular-contact bearing faces.
+- Spherical plain bearings of other series (ISO 12240-1 G, C, K; the
+  GEH/GEG rows) and maintenance-free rod ends (SIKB..F); a
+  `fit_spherical_bearing` on a seat; the ball deleted with its outer (they
+  are two occurrences, and deleting one leaves the other); a GUI tool for
+  either.
+- DIN 471/472 rings past 56 and 72 mm, which the bearings from 35 mm bore
+  would need.
 - A retaining ring's opening and lugs; DIN 6799 (E-clips) and heavy-duty
   rings; a ring tool in the GUI (`fit_retaining_ring` is an RPC); a grip
   carried through a pattern of grooves (a Pattern copies a body's threads,

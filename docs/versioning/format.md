@@ -384,6 +384,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Three standard-part feature types ([spherical plain bearings and rod ends](../parts/README.md#spherical-plain-bearings-and-rod-ends)): `SphericalBearing` {`designation`} (an ISO 12240-1 series E outer ring, `GE 12 E`), `RodEnd` {`designation`} (an ISO 12240-4 rod end's housing, `SIKAC 8 M`, `SALKAC 8 M`, `SI 10 E`) and `SphericalInnerRing` {`designation`} (the ball of either, by its bearing's designation). An unknown designation is refused on regeneration naming the carried ones; a build that does not know the types refuses the file. Golden `vNEXT-spherical-parts` |
 
 ## Paths in a project
 

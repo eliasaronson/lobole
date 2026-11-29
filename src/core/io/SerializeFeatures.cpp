@@ -47,6 +47,7 @@
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
+#include "core/features/SphericalFeatures.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/TemplateFeature.h"
@@ -1524,6 +1525,14 @@ json FeatureToJson(const Feature& feature) {
       j["drive"] = fastener->drive;
   } else if (auto* bearing = dynamic_cast<const BearingFeature*>(&feature)) {
     j["designation"] = bearing->designation; // v141
+  } else if (auto* ge =
+                 dynamic_cast<const SphericalBearingFeature*>(&feature)) {
+    j["designation"] = ge->designation; // vNEXT
+  } else if (auto* rod = dynamic_cast<const RodEndFeature*>(&feature)) {
+    j["designation"] = rod->designation; // vNEXT
+  } else if (auto* ball =
+                 dynamic_cast<const SphericalInnerRingFeature*>(&feature)) {
+    j["designation"] = ball->designation; // vNEXT
   } else if (auto* ring = dynamic_cast<const RetainingRingFeature*>(&feature)) {
     j["standard"] = ring->standard; // v156
     WriteExpr(j, "size", ring->size);
@@ -2370,12 +2379,39 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "pressure_angle_deg?:number, pressure_angle_deg_expr?:string, "
      "hand?:'right'|'left'"},
     {"Bearing", 141,
-     "designation: an ISO 15 deep-groove ball bearing, 618/619/60/62/63 "
-     "series, bores 3 to 30 mm (\"6200\", \"608\", \"618/4\"). d, D, B and "
-     "the chamfer are READ from the table; an unknown designation is refused "
-     "naming the ones carried. Faces are named <id>/bore, /outside, "
-     "/inner_side_a|b, /outer_side_a|b, /shield_a|b; side A on z = 0 "
+     "designation: an ISO 15 radial ball bearing — deep-groove series "
+     "618/619/60/62/63 at bores 3 to 100 mm (\"6200\", \"608\", "
+     "\"61814\"), or angular-contact 718/70/72 at bores 10 to 100 with its "
+     "contact angle written (\"7208 B\" 40, \"7008 AC\" 25, \"71816 C\" "
+     "15). d, D, B and the chamfer are READ from the table; an unknown "
+     "designation is refused naming the ones carried. Faces are named "
+     "<id>/bore, /outside, /inner_side_a|b, /outer_side_a|b, /shield_a|b; "
+     "side A on z = 0, an angular-contact bearing's back face "
      "(docs/parts/README.md#bearings)",
+     "designation:string"},
+    {"SphericalBearing", kVersionNEXT,
+     "designation: the OUTER RING of an ISO 12240-1 series E radial "
+     "spherical plain bearing (\"GE 12 E\", \"GE 20 ES\"; SKF's catalogue "
+     "rows). Its ball is a SphericalInnerRing of the same designation: "
+     "add_spherical_bearing places both and the ball mate between them. "
+     "Sphere centre on the origin, axis +Z; faces <id>/sphere, /outside, "
+     "/side_a|b (docs/parts/README.md#spherical-plain-bearings-and-rod-ends)",
+     "designation:string"},
+    {"RodEnd", kVersionNEXT,
+     "designation: the HOUSING of a rod end, ISO 12240-4 series K "
+     "(\"SIKAC 8 M\" female, \"SAKAC 8 M\" male) or E (\"SI 10 E\", "
+     "\"SA 10 E\"); an L in the prefix is the left-hand thread "
+     "(\"SILKAC 8 M\"). Eye centre on the origin, bore axis +Z, shank along "
+     "+X to its end at x = h. Its ball is a SphericalInnerRing of the same "
+     "designation; add_rod_end places both. Faces <id>/sphere, /outside, "
+     "/thread (a ThreadRegion of its hand), /shank_end "
+     "(docs/parts/README.md#rod-ends)",
+     "designation:string"},
+    {"SphericalInnerRing", kVersionNEXT,
+     "designation: the BALL (inner ring) of a spherical plain bearing or a "
+     "rod end, by that bearing's designation. Bought with it: the BOM folds "
+     "it into its bearing's row. Centre on the origin, bore axis +Z; faces "
+     "<id>/bore, /sphere, /side_a|b",
      "designation:string"},
     {"RetainingRing", 156,
      "standard: din471 (external, for a shaft, sizes 3-56) | din472 "
@@ -3009,6 +3045,9 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"Fastener",
              {"standard", "size", "length", "length_expr", "drive"}},
             {"Bearing", {"designation"}},
+            {"SphericalBearing", {"designation"}},
+            {"RodEnd", {"designation"}},
+            {"SphericalInnerRing", {"designation"}},
             {"RetainingRing", {"standard", "size", "size_expr"}},
             {"RetainingRingGroove",
              {"face", "from", "offset", "offset_expr", "standard"}},
@@ -3702,6 +3741,16 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     out = std::move(fastener);
   } else if (type == "Bearing") {
     out = std::make_unique<BearingFeature>(
+        name, j.at("designation").get<std::string>());
+  } else if (type == "SphericalBearing") { // vNEXT
+    // An unknown designation is refused by Execute, naming what is carried.
+    out = std::make_unique<SphericalBearingFeature>(
+        name, j.at("designation").get<std::string>());
+  } else if (type == "RodEnd") { // vNEXT
+    out = std::make_unique<RodEndFeature>(
+        name, j.at("designation").get<std::string>());
+  } else if (type == "SphericalInnerRing") { // vNEXT
+    out = std::make_unique<SphericalInnerRingFeature>(
         name, j.at("designation").get<std::string>());
   } else if (type == "RetainingRing") { // v156
     // An unknown standard or size is refused by Execute, naming what is

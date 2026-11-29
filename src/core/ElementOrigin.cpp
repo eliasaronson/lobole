@@ -42,6 +42,10 @@ constexpr RoleSpelling kRoles[] = {
     {ElementRole::RingSide, "ring_side"},
     {ElementRole::GrooveFloor, "groove_floor"},
     {ElementRole::GrooveFlank, "groove_flank"},
+    {ElementRole::Sphere, "sphere"},
+    {ElementRole::SwivelSide, "swivel_side"},
+    {ElementRole::ThreadFace, "thread"},
+    {ElementRole::ShankEnd, "shank_end"},
     {ElementRole::HookRootFillet, "hook_root_fillet"},
     {ElementRole::HookCatch, "hook_catch"},
     {ElementRole::HookLand, "hook_land"},
@@ -181,6 +185,16 @@ bool DecodeSeed(const std::vector<std::string>& words, ElementOrigin& o) {
       o.role = side == "ring_side"      ? ElementRole::RingSide
                : side == "groove_flank" ? ElementRole::GrooveFlank
                                         : ElementRole::GrooveFloor;
+      return true;
+    }
+    // A swivel's pieces (docs/parts/README.md#two-pieces-and-a-swivel):
+    // `side_a`/`side_b` are a spherical piece's flat sides.
+    if (last == "sphere" || last == "side_a" || last == "side_b" ||
+        last == "thread" || last == "shank_end") {
+      o.role = last == "sphere"      ? ElementRole::Sphere
+               : last == "thread"    ? ElementRole::ThreadFace
+               : last == "shank_end" ? ElementRole::ShankEnd
+                                     : ElementRole::SwivelSide;
       return true;
     }
   }
