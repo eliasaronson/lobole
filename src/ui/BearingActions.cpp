@@ -271,8 +271,10 @@ BearingFit FitBearing(AppState& state, const RimPick& pick,
   const std::vector<const parts::BearingRow*> rows =
       seat.shaft ? parts::BearingsForBore(seatDia)
                  : parts::BearingsForOutside(seatDia);
-  for (const parts::BearingRow* r : rows)
+  for (const parts::BearingRow* r : rows) {
     fit.candidates.push_back(Dims(*r));
+    fit.candidateDesignations.push_back(r->designation);
+  }
   const std::string what =
       (seat.shaft ? "a Ø" + Mm(seatDia) + " shaft"
                   : "a Ø" + Mm(seatDia) + " housing bore") +

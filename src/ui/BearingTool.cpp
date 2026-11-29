@@ -45,6 +45,7 @@ void RefreshBearingFit(AppState& state) {
   tool.summary.clear();
   tool.why.clear();
   tool.candidates.clear();
+  tool.candidateDesignations.clear();
   if (!tool.seatElement.IsSet())
     return;
   BearingRequest request;
@@ -56,6 +57,7 @@ void RefreshBearingFit(AppState& state) {
   tool.summary = fit.summary;
   tool.why = fit.why;
   tool.candidates = fit.candidates;
+  tool.candidateDesignations = fit.candidateDesignations;
   if (fit.ok) {
     tool.designation = fit.designation;
     tool.position = fit.position;
@@ -160,8 +162,14 @@ void DrawBearingToolWindow(AppState& state) {
   if (!tool.candidates.empty()) {
     ImGui::Separator();
     ImGui::TextDisabled("Bearing");
-    for (const std::string& c : tool.candidates) {
-      const std::string designation = c.substr(0, c.find(' '));
+    // The designation comes from the fit, not off the label: "7200 B (...)"
+    // read up to its first space is a bare 7200, which every angle's button
+    // would share and the table refuses.
+    for (size_t i = 0;
+         i < tool.candidates.size() && i < tool.candidateDesignations.size();
+         ++i) {
+      const std::string& c = tool.candidates[i];
+      const std::string designation = tool.candidateDesignations[i];
       const bool active = tool.ok && tool.designation == designation;
       ImGui::BeginDisabled(active);
       const std::string id = c + "###bearing_des_" + designation;
@@ -204,6 +212,7 @@ void DrawBearingToolWindow(AppState& state) {
       tool.seatOccurrence = 0;
       tool.designation.clear();
       tool.candidates.clear();
+      tool.candidateDesignations.clear();
       tool.summary.clear();
       tool.ok = false;
       ArmBearingSeat(state);

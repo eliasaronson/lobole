@@ -43,8 +43,9 @@ struct BearingRequest {
   // Which bearing, when the seat's diameter fits several. Either names one
   // ("6200") or narrows to a series ("62"); both empty and one candidate is
   // enough. Several candidates and neither is REFUSED naming them — a Ø10
-  // shaft takes five series, and taking the first would put a 61800 where a
-  // 6200 was meant.
+  // shaft takes five deep-groove series and three angular-contact ones at
+  // three angles each, and taking the first would put a 61800 where a 6200
+  // was meant.
   std::string designation;
   std::string series;
   bool dryRun = false;
@@ -66,6 +67,8 @@ struct BearingFit {
   // Every designation that fits the seat's diameter, as "6200 (10x30x9)".
   // Filled whenever the seat was read, so a picker can offer them.
   std::vector<std::string> candidates;
+  // The same rows' designations alone, in the same order ("6200", "7200 B").
+  std::vector<std::string> candidateDesignations;
   // The bore goes on a journal (else: the outside goes in a bore).
   bool shaft = false;
   double seatDiameter = 0.0;

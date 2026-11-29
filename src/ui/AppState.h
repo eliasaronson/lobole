@@ -2425,6 +2425,9 @@ struct AppState {
     // candidate button says which.
     std::string designation;
     std::vector<std::string> candidates; // "6200 (10x30x9)", from the seat
+    // Each candidate's designation, in the same order ("7200 B": one may
+    // hold a space, so it is not read back off the label).
+    std::vector<std::string> candidateDesignations;
     // The last dry run: what Place would do, or why it cannot.
     bool ok = false;
     std::string summary;

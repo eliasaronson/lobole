@@ -485,8 +485,10 @@ plane past the fillet. A face with a shoulder at both ends or neither is
 refused asking for the rim.
 
 - **Which bearing.** A shaft takes the rows whose d is its diameter, a
-  housing bore those whose D is. A Ø10 journal takes five (61800, 61900,
-  6000, 6200, 6300), so `designation` or `series` says which, and several
+  housing bore those whose D is. A Ø10 journal takes fourteen (61800, 61900,
+  6000, 6200, 6300, and 71800, 7000 and 7200 at each of C, AC and B), so
+  `designation` or `series` says which — a series of angular-contact rows
+  still holds three angles, so only a designation names one — and several
   with neither is refused naming them; a designation of another size is
   refused naming the ones that fit. A seat that is not a stocked size is
   refused: a fit is a tolerance class on the seat, not a different diameter.

@@ -3184,7 +3184,8 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
 
     // A Ø20 collar with a Ø10 journal on it: a 6200's seat, and four more
-    // series'. Built through the document API; the fixture is not under test.
+    // deep-groove series' and three angular-contact ones'. Built through the
+    // document API; the fixture is not under test.
     Document& doc = *Doc();
     doc.AddFeature(std::make_unique<CylinderFeature>(
         "Collar", glm::vec3(0.0f), glm::vec3(0, 0, 1), 10.0, 10.0));
@@ -3230,10 +3231,20 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->MouseClick(ImGuiMouseButton_Left);
     ctx->Yield(3);
     IM_CHECK(s_App->bearingTool.seatElement.IsSet());
-    // Five bearings fit a Ø10 journal, and none is chosen for you.
-    IM_CHECK_EQ(s_App->bearingTool.candidates.size(), (size_t)5);
+    // Fourteen bearings fit a Ø10 journal — one per deep-groove series, and
+    // three angles of each angular-contact one (parts::BearingsForBore) —
+    // and none is chosen for you.
+    IM_CHECK_EQ(s_App->bearingTool.candidates.size(), (size_t)(5 + 3 * 3));
     IM_CHECK(!s_App->bearingTool.ok);
     IM_CHECK(s_App->bearingTool.why.find("Say which") != std::string::npos);
+
+    // An angular-contact button names its angle: a designation with a space
+    // in it is still the one the button chooses, not the bare 7200 the table
+    // refuses.
+    ctx->ItemClick("//Bearing###ToolWindow/###bearing_des_7200 B");
+    ctx->Yield(3);
+    IM_CHECK(s_App->bearingTool.ok);
+    IM_CHECK_STR_EQ(s_App->bearingTool.designation.c_str(), "7200 B");
 
     ctx->ItemClick("//Bearing###ToolWindow/###bearing_des_6200");
     ctx->Yield(3);
