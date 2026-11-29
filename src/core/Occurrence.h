@@ -356,8 +356,8 @@ struct ExplodedView {
 // rotation-to-rotation with ratio -zA/zB, a rack is the pinion's rotation to
 // the rack's slide with the pitch radius as ratio (mm per radian), a screw
 // is one cylindrical mate's own rotation to its own offset (pitch / 2pi),
-// and linear is slide-to-slide. Enforced by propagation in a mate tree and
-// as a residual row inside a loop.
+// and linear is slide-to-slide or turn-to-turn. Enforced by propagation in
+// a mate tree and as a residual row inside a loop.
 // gear:  rotation -> rotation, ratio -zA/zB (meshing teeth reverse)
 // chain: rotation -> rotation, ratio +zA/zB (a chain or a belt does NOT)
 // rack:  rotation -> offset, ratio = pitch radius (mm per radian)

@@ -101,8 +101,10 @@ like every placement ([../conventions.md](../conventions.md#the-model-is-double)
 
 `DeriveMateDofs` inverts it: `add_mate {derive: "twist"}` reads `flipped` and
 `rotation` off where the two occurrences already lie (anchors coincident),
-`"pose"` reads all five so the mate holds the parts exactly where they are. It
-refuses when the two frames are not square to one axis — a nearest quarter
+`"pose"` reads all five so the mate holds the parts exactly where they are,
+between any two frames: what `flipped` and `rotation` cannot say of skew ones
+goes into `ballRotation`, which the composition carries for every mate. A
+twist refuses frames that are not square to one axis — a nearest quarter
 turn there would be a guess. `fit_fastener` builds its mates the same way.
 
 ## The placement pass
