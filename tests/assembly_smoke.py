@@ -143,7 +143,7 @@ def main():
             d.call("set_occurrence_transform", id=oid, transform={})
             raise AssertionError("an empty transform was accepted")
         except RuntimeError as e:
-            expect("omitting both" in str(e), f"the refusal explains: {e}")
+            expect("omitting them all" in str(e), f"the refusal explains: {e}")
         d.call("set_occurrence_transform", id=oid,
                transform={"position": [1, 2, 3], "orientation": [0, 0, 0, 1]})
 

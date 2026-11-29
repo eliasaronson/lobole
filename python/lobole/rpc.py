@@ -33,7 +33,7 @@ COLUMNS: dict[str, str] = {
     'add_configuration': 'name?:string',
     'add_feature': 'feature:object, fit?:string, expect_revision?:revision',
     'add_mate': "type?:@mate_types, a:object, b:object, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string",
-    'add_occurrence': 'part:string|int, name?:string, transform?:object, visible?:bool, fixed?:bool, configuration?:string|int|null, material?:string|null, flexible?:bool',
+    'add_occurrence': 'part?:string|int, name?:string, transform?:object, visible?:bool, fixed?:bool, configuration?:string|int|null, material?:string|null, flexible?:bool, mirror_of?:object',
     'add_part': 'name?:string',
     'align_import': 'feature_id:int>=0, mode:string, point_mm?:number[3], points_mm?:any[], distance_mm?:number, tolerance_mm?:number, onto?:int>=0, pairs_mm?:any[], region?:object',
     'autosave_now': '',
@@ -126,6 +126,7 @@ COLUMNS: dict[str, str] = {
     'set_active_configuration': 'id?:int>=0',
     'set_active_part': 'part?:string|int, name?:string|int, index?:int>=0',
     'set_assembly_sequence': 'steps:object[], allowance_mm?:number, allowance_mm_expr?:string',
+    'set_hand_names': 'part:string|int, as_modelled?:string, mirrored?:string',
     'set_mass_override': 'density_kg_m3?:number, mass_g?:number, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
     'set_mate': 'id:int>=0, path?:int[]|null, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string',
     'set_material': 'material?:string, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
@@ -187,7 +188,7 @@ class AddMateParams(TypedDict):
     cone_deg_expr: NotRequired[str]
 
 class AddOccurrenceParams(TypedDict):
-    part: str | int
+    part: NotRequired[str | int]
     name: NotRequired[str]
     transform: NotRequired[Mapping[str, Any]]
     visible: NotRequired[bool]
@@ -195,6 +196,7 @@ class AddOccurrenceParams(TypedDict):
     configuration: NotRequired[str | int | None]
     material: NotRequired[str | None]
     flexible: NotRequired[bool]
+    mirror_of: NotRequired[Mapping[str, Any]]
 
 class AddPartParams(TypedDict):
     name: NotRequired[str]
@@ -471,6 +473,11 @@ class SetAssemblySequenceParams(TypedDict):
     steps: Sequence[Mapping[str, Any]]
     allowance_mm: NotRequired[float]
     allowance_mm_expr: NotRequired[str]
+
+class SetHandNamesParams(TypedDict):
+    part: str | int
+    as_modelled: NotRequired[str]
+    mirrored: NotRequired[str]
 
 class SetMassOverrideParams(TypedDict):
     density_kg_m3: NotRequired[float]
@@ -1686,6 +1693,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'save_template': {'type': 'object', 'properties': {'suggestions': {'type': 'object', 'properties': {'literals': {'type': 'array', 'items': {}}, 'references': {'type': 'array', 'items': {'type': 'string'}}, 'variables': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['literals', 'references', 'variables'], 'additionalProperties': False}, 'template': {'type': 'object', 'properties': {'features': {'type': 'array', 'items': {'type': 'object'}}, 'name': {'type': 'string'}, 'parameters': {'type': 'array', 'items': {'type': 'object'}}, 'revision': {'type': 'integer'}, 'comment': {'type': 'string'}}, 'required': ['features', 'name', 'parameters', 'revision'], 'additionalProperties': False}, 'instances_marked': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'revision': {'type': 'integer'}, 'template_changed': {'type': 'boolean'}}, 'required': ['feature_id', 'name', 'part', 'part_id', 'revision', 'template_changed'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['template'], 'additionalProperties': False},
     'section_fit': {'type': 'object', 'properties': {'entities': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['entities'], 'additionalProperties': False},
     'set_assembly_sequence': {'type': 'object', 'properties': {'steps': {'type': 'array', 'items': {'type': 'object'}}, 'allowance_mm': {'type': 'number'}, 'allowance_mm_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['steps', 'allowance_mm'], 'additionalProperties': False},
+    'set_hand_names': {'type': 'object', 'properties': {'as_modelled': {'type': 'string'}, 'mirrored': {'type': 'string'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['as_modelled', 'mirrored', 'part'], 'additionalProperties': False},
     'set_job_fixture': {'type': 'object', 'properties': {'enabled': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part': {'type': 'integer'}, 'pos': {'type': 'array', 'items': {'type': 'number'}}, 'rot_z': {'type': 'number'}, 'safe_z': {'type': 'number'}, 'setup': {'type': 'integer'}, 'seat': {'type': 'object', 'properties': {'along_mm': {'type': 'number'}, 'edge': {'type': 'string'}, 'element': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'over_mm': {'type': 'number'}, 'spin_deg': {'type': 'number'}, 'along_mm_expr': {'type': 'string'}, 'over_mm_expr': {'type': 'string'}, 'spin_deg_expr': {'type': 'string'}}, 'required': ['along_mm', 'edge', 'element', 'feature_id', 'over_mm', 'spin_deg'], 'additionalProperties': False}, 'box': {'type': 'array', 'items': {'type': 'number'}}, 'box_expr': {'type': 'array', 'items': {'type': 'string'}}, 'pos_expr': {'type': 'array', 'items': {'type': 'string'}}, 'rot_z_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['enabled', 'id', 'name', 'pos', 'rot_z', 'safe_z', 'setup'], 'additionalProperties': False},
     'set_job_part': {'type': 'object', 'properties': {'configuration': {'type': 'integer'}, 'id': {'type': 'integer'}, 'moved': {'type': 'integer'}, 'configuration_name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration', 'id', 'moved'], 'additionalProperties': False},
     'set_print_process': {'type': 'object', 'properties': {'print': {'type': 'object', 'properties': {'material': {'type': 'string'}, 'process': {'type': 'string'}, 'stl_deflection_mm': {'type': 'number'}, 'match': {'type': 'string'}, 'profile': {'type': 'string'}, 'conditions': {'type': 'string'}, 'rows': {'type': 'array', 'items': {'type': 'object'}}, 'layer_height_mm': {'type': 'number'}, 'z_gap_mm': {'type': 'number'}, 'bed_mm': {'type': 'array', 'items': {'type': 'number'}}, 'bed_exclude_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'line_width_mm': {'type': 'number'}, 'slender_ratio': {'type': 'number'}, 'slender_ratio_source': {'type': 'string'}, 'snap_strain_in_layer_pct': {'type': 'number'}, 'snap_strain_across_layers_pct': {'type': 'number'}, 'snap_strain_source': {'type': 'string'}}, 'required': ['material', 'process', 'stl_deflection_mm'], 'additionalProperties': False}, 'threads': {'type': 'array', 'items': {'type': 'object'}}, 'confirm': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['print', 'threads'], 'additionalProperties': False},
@@ -4171,6 +4179,12 @@ SetAssemblySequenceResult = TypedDict('SetAssemblySequenceResult', {
     'allowance_mm_expr': NotRequired[str],
 })
 
+SetHandNamesResult = TypedDict('SetHandNamesResult', {
+    'as_modelled': str,
+    'mirrored': str,
+    'part': str,
+})
+
 SetJobFixtureResultSeat = TypedDict('SetJobFixtureResultSeat', {
     'along_mm': float,
     'edge': str,
@@ -4927,6 +4941,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def set_assembly_sequence(self, _timeout: float | None = None, **params: Unpack[SetAssemblySequenceParams]) -> SetAssemblySequenceResult:
+        raise NotImplementedError
+
+    def set_hand_names(self, _timeout: float | None = None, **params: Unpack[SetHandNamesParams]) -> SetHandNamesResult:
         raise NotImplementedError
 
     def set_job_fixture(self, _timeout: float | None = None, **params: Any) -> SetJobFixtureResult:
