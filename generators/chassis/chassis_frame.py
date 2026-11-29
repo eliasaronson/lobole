@@ -177,8 +177,30 @@ class Frame:
                 continue
             # Clear of the neighbour's own ends means it runs PAST: a side to
             # land on. At one of its ends, the two stop together: a corner.
-            return "against" if (rn < at < total - rn) else "mitre"
+            if rn < at < total - rn:
+                return "against"
+            # Unless a third tube runs THROUGH the node: then both ends land
+            # on its side and are coped to it, and they do not meet each
+            # other at all. Called a mitre, the two on opposite sides of
+            # that tube are refused ("in line"), and a few degrees off line
+            # the mitre is accepted and its member is drawn a diameter long
+            # past the node, standing proud of the frame.
+            if self._runs_through(e, rm, m):
+                continue
+            return "mitre"
         return None
+
+    def _runs_through(self, e, rm, m):
+        """Does a member `m` copes to (lower rank) run past the point `e`,
+        close enough for `m`'s end to land on its side?"""
+        for o in self.members:
+            if o is m or o["rank"] >= m["rank"]:
+                continue
+            ro = S.OD[o["size"]] / 2.0
+            dist, at, total = self._closest_on(self._metal(o), e)
+            if dist is not None and dist <= rm + ro and ro < at < total - ro:
+                return True
+        return False
 
     def meets(self, m, other):
         return self.fit(m, other) is not None
