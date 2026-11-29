@@ -117,3 +117,116 @@ assert min(TRACK_F_MM, TRACK_R_MM) / max(TRACK_F_MM, TRACK_R_MM) >= TRACK_RATIO_
 assert pack_voltage_max() <= VOLTAGE_MAX_V
 assert SERIES_PER_SECTION * CELL["v_max"] <= SECTION_V_MAX
 assert section_energy_mj() <= SECTION_MJ_MAX
+
+
+# --- frame ---------------------------------------------------------------
+# The frame's own top-level choices (fs_frame.py designs the node graph from
+# these, fs_templates.py places the driver templates). Owned by the frame
+# phase; other modules read them, nobody else edits them.
+
+# The lower rails' centreline. Their underside is then FRAME_FLOOR_Z - 12.7 =
+# 42.3 mm above the road, 12 mm over the 30 mm of T 2.2.1 for the floor panel
+# under them and for heave; the spec's ride-height target (35 mm) is the
+# undertray's to meet, below the frame.
+FRAME_FLOOR_Z = 55.0
+# Percy (T 4.3) sits on a seat shell this thick over the floor tubes' tops: a
+# 2 mm composite shell plus 8 mm of foam (a design choice; fs_controls.py
+# replaces it with the moulded seat). T 4.6.1 puts the seat no lower than
+# the upper face of the lowest SIS member, which this does by construction.
+SEAT_SHELL_MM = 10.0
+# The seat back, as the angle of Percy's hip-shoulder line from vertical
+# (T 5.1.3/4: over 30 deg is "reclined", lap belt 60-80 deg, T 5.4.5).
+# Reclined: it lowers the helmet, and with it the main hoop (T 4.3.1).
+SEAT_BACK_DEG = 35.0
+# The rearmost actuation face of the pedals in their FRONTMOST adjustment
+# (T 4.3.4), in the side plane: x ahead of the front axle (feet forward,
+# which moves the driver's mass forward toward the 45-49 % front target),
+# z the ball of the foot on the pedal pad. A design choice the cockpit and
+# the hoops are derived from; fs_controls.py builds the pedal box to it.
+PEDAL_FACE_X = -300.0
+PEDAL_FACE_Z = 220.0
+# Percy's hip centre is this much further than T 4.3.4's 915 mm from that
+# face, so a pedal box built 10 mm long still passes.
+HIP_TO_PEDAL_MARGIN_MM = 10.0
+# Pedal face to the front bulkhead's rear face: the pedal pivots, the master
+# cylinders and T 3.20.1's 25 mm behind the AIP (a design choice; FS pedal
+# boxes are 150-200 mm long ahead of the pad).
+PEDAL_TO_BULKHEAD_MM = 175.0
+# The head restraint stack between the helmet and the main hoop's front
+# surface: T 4.3.4 puts the helmet 25 mm from the restraint, T 5.7.2 asks
+# 40 mm of padding, then a 3 mm backing plate and a 15 mm bracket stand-off.
+HEAD_RESTRAINT_STACK_MM = 25.0 + 40.0 + 3.0 + 15.0
+# The steering wheel (fs_controls.py designs it; these place it so the front
+# hoop can be derived): a 260 mm wheel (FS quick-release wheels are
+# 250-270 mm) with a 30 mm grip, its plane tilted 20 deg from vertical, its
+# centre 520 mm ahead of and 80 mm below Percy's shoulder centre (a bent-arm
+# reach), and its forward-most surface 150 mm behind the front hoop's rear
+# surface (T 2.8.6 allows 250; the rest is the column's adjustment).
+WHEEL_DIAMETER_MM = 260.0
+WHEEL_GRIP_MM = 30.0
+WHEEL_TILT_DEG = 20.0
+WHEEL_REACH_MM = (520.0, -80.0)
+WHEEL_BEHIND_FRONT_HOOP_MM = 150.0
+# The front hoop's top surface stands this far over the wheel's top
+# (T 2.8.8 asks it be no lower).
+FRONT_HOOP_OVER_WHEEL_MM = 20.0
+# T 4.3.1 asks 50 mm between the helmet and the main hoop-front hoop line;
+# the main hoop is set for 55. A hoop 10 mm lower fails, which is the
+# receipt's negative control.
+HELMET_LINE_DESIGN_MM = 55.0
+
+# Tube per member ROLE (T 3.2.1 Table 2), from the app's stock table
+# (src/core/tube/Rules.cpp StructuralRounds), 4130-class steel. The lightest
+# stocked round that meets the role's row:
+#   hoops + shoulder harness bar (wall 2.0, A 173, I 11 320): 25.4 x 2.4
+#     A 173.4, I 11 592 (1" x 0.095"); 30 x 2 also passes at +1 % mass.
+#   impact, bulkhead, hoop bracing, harness (1.2, 119, 8 509): 25.4 x 1.65
+#     A 123.1, I 8 722 (1" x 0.065").
+#   bulkhead support, MH bracing support (1.2, 91, 6 695): 25.4 x 1.245
+#     A 94.5, I 6 909 (1" x 0.049").
+#   secondary (not primary structure: suspension bays' local members):
+#     19.05 x 1.245 (3/4" x 0.049").
+TUBE = {
+    "hoop": (25.4, 2.4),
+    "impact": (25.4, 1.65),
+    "support": (25.4, 1.245),
+    "secondary": (19.05, 1.245),
+    # the shoulder harness bar, its struts and its main hoop plane diagonals
+    # carry 2 x 13 kN (T 4.5.3): judged on the hoop row, a size up for
+    # margin: 25.4 x 2.6, A 186.2, I 12 260
+    "harness": (25.4, 2.6),
+}
+# The rules' steel (T 3.2.4) for the frame's analysis: the SES values, not
+# 4130's datasheet (which is stronger), because those are what is judged.
+STEEL = {"young_gpa": 200.0, "poisson": 0.29, "density_kg_m3": 7850.0,
+         "yield_mpa": 305.0, "yield_welded_mpa": 180.0}
+
+# The accumulator envelope (EV 5): 5 sections of 28s3p 21700 cells. Sized
+# from the cells: each SECTION is 3 cells across (one parallel group) by 14
+# along x, in two layers (28 groups in series), at a 22.5 mm pitch (the
+# 21.55 mm cell in a holder with 0.95 mm webs). Sections side by side
+# across the car, walled (EV 5.5.11) at 5 mm a wall (2.3 mm Al, EV 5.5.5,
+# plus insulation). Across: 5 x 3 x 22.5 + 6 x 5 = 367.5 + 2 x 16 clearance
+# = 400. Along: 14 x 22.5 + 2 x 5 = 325, + 95 at the front for the AIRs,
+# fuse, AMS and connectors (EV 5.4.1) = 420. Up: 2 x (70.15 cell + 8
+# holders) + 2 x 3 busbars + 3 separator + 3.2 bottom (EV 5.5.5, Al) + 2.3
+# lid + 9.7 = 200. fs_accumulator.py designs inside this box.
+ACCUMULATOR_SIZE_MM = (420.0, 400.0, 200.0)   # x, y, z
+# Its position: behind the main hoop (firewall between, T 4.8), on the rear
+# bay's floor, centred across. fs_frame.design() derives it and ASSERTS it
+# equals this, so the accumulator phase can read a number while the frame
+# stays the one that decides it.
+ACCUMULATOR_BOX = {"x": (1193.5, 1613.5), "y": (-200.0, 200.0),
+                   "z": (72.7, 272.7)}
+# Where the suspension's INBOARD pickups may go, one box per corner (left
+# side, y > 0; the right mirrors): the frame routes a node or a tab to any
+# point inside (fs_frame.route_pickups). The suspension phase picks the
+# points (generators/fs_ev/fs_hardpoints.py).
+PICKUP_ENVELOPE = {
+    # front: the footwell's side panels run y 185 (bulkhead) -> 240 (front
+    # hoop leg); a tab reaches 40 mm past a tube (fs_frame.TAB_REACH)
+    "front": {"x": (-200.0, 200.0), "y": (185.0, 250.0), "z": (70.0, 420.0)},
+    # rear: the side panels run y 300 -> 240 around the accumulator (its
+    # +-200 plus T 3.15.3's 12.5 mm plus a tube's radius)
+    "rear": {"x": (1250.0, 1700.0), "y": (235.0, 300.0), "z": (70.0, 400.0)},
+}

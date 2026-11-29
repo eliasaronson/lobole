@@ -1,0 +1,225 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The rulebook (FS Rules 2027 v1.1) as data: every rule a model can check.
+
+Each rule is an ID, a one-line summary, its values with their units, HOW it
+is checked and WHICH module checks it. A module reports against these ids
+(`report(id, passed, value, note)`), so the rules report in build.py is one
+table: every rule here, pass, fail, or not checked and why.
+
+Check kinds:
+  geo   a geometric measurement on the model (distance, angle, height)
+  koz   a keep-out body or template and a clearance / contact requirement
+  fem   a load case (an app study, or the generator's beam model, said which)
+  mass  a mass property
+  doc   documentation only (SES, IAD): listed, not checkable in CAD
+
+Values come from scratch/fs_ev/rules/digest.md, checked against rules.txt;
+figure-only numbers (Fig. 11, 13) were read from the rendered pages.
+"""
+from collections import namedtuple
+
+Rule = namedtuple("Rule", "id summary values kind module")
+
+RULES = [
+    # --- T 2: vehicle configuration ----------------------------------------
+    Rule("T 2.1.3b", "tire keep-out: nothing within 75 mm fore/aft of a tire, "
+         "outboard of its inboard plane; rear zone to 700 mm",
+         {"fore_aft_mm": 75.0, "rear_height_mm": 700.0}, "koz",
+         "fs_templates"),
+    Rule("T 2.1.3c", "rear keep-out above the rear tire to 700 mm, 150 mm "
+         "inboard of its inboard plane (suspension excepted)",
+         {"height_mm": 700.0, "inboard_mm": 150.0}, "koz", "fs_templates"),
+    Rule("T 2.2.1", "static ground clearance with driver, all but tires",
+         {"min_mm": 30.0}, "geo", "fs_frame"),
+    Rule("T 2.8.6", "steering wheel no more than 250 mm behind the front "
+         "hoop's rear surface", {"max_mm": 250.0}, "geo", "fs_frame"),
+    Rule("T 2.8.8", "steering wheel top no higher than the front hoop's top",
+         {}, "geo", "fs_frame"),
+    Rule("T 2.9.1", "wheelbase", {"min_mm": 1525.0}, "geo", "fs_spec"),
+    Rule("T 2.9.2", "smaller track over larger", {"min_ratio": 0.75}, "geo",
+         "fs_spec"),
+    # --- T 3: chassis --------------------------------------------------------
+    Rule("T 3.2.1 hoop", "main and front hoop, shoulder harness bar: steel "
+         "tube wall, area, second moment",
+         {"wall_mm": 2.0, "area_mm2": 173.0, "i_mm4": 11320.0}, "geo",
+         "fs_frame"),
+    Rule("T 3.2.1 impact", "impact structures, bulkhead, hoop bracing, harness "
+         "attachment", {"wall_mm": 1.2, "area_mm2": 119.0, "i_mm4": 8509.0},
+         "geo", "fs_frame"),
+    Rule("T 3.2.1 support", "front bulkhead support, main hoop bracing "
+         "supports", {"wall_mm": 1.2, "area_mm2": 91.0, "i_mm4": 6695.0},
+         "geo", "fs_frame"),
+    Rule("T 3.2.5", "a tube under 1.2 mm wall or 6 695 mm^4 is non-structural",
+         {"wall_mm": 1.2, "i_mm4": 6695.0}, "geo", "fs_frame"),
+    Rule("T 3.8.2", "hoop bend radius at the centreline >= 3 x OD",
+         {"factor": 3.0}, "geo", "fs_frame"),
+    Rule("T 3.8.3", "no primary structure more than 30 mm below a hoop's "
+         "lower endpoints in their transverse plane", {"max_mm": 30.0}, "geo",
+         "fs_frame"),
+    Rule("T 3.9.1", "main hoop one uncut continuous steel tube", {}, "geo",
+         "fs_frame"),
+    Rule("T 3.9.2", "main hoop above the upper SIS attachment < 10 deg from "
+         "vertical (side view)", {"max_deg": 10.0}, "geo", "fs_frame"),
+    Rule("T 3.9.4", "main hoop below it forward or <= 10 deg rearward",
+         {"max_deg": 10.0}, "geo", "fs_frame"),
+    Rule("T 3.10.3", "no part of the front hoop > 20 deg from vertical",
+         {"max_deg": 20.0}, "geo", "fs_frame"),
+    Rule("T 3.11.2", "main hoop and its braces not on the same side of the "
+         "vertical through the hoop top", {}, "geo", "fs_frame"),
+    Rule("T 3.11.3", "main hoop braces attach <= 160 mm below the hoop's top "
+         "surface, included angle >= 30 deg",
+         {"max_below_mm": 160.0, "min_angle_deg": 30.0}, "geo", "fs_frame"),
+    Rule("T 3.11.4", "main hoop braces straight", {}, "geo", "fs_frame"),
+    Rule("T 3.11.5", "brace lower ends triangulated back to the main hoop's "
+         "upper and lower SIS attachments", {}, "geo", "fs_frame"),
+    Rule("T 3.12.1", "front hoop bracing: >= 2 straight tubes, >= 100 mm "
+         "apart at the front hoop, to structure ahead of the feet",
+         {"min_apart_mm": 100.0}, "geo", "fs_frame"),
+    Rule("T 3.12.2", "front hoop bracing attached <= 50 mm below the hoop's "
+         "top surface", {"max_below_mm": 50.0}, "geo", "fs_frame"),
+    Rule("T 3.12.4", "front hoop inclined > 10 deg rearward needs rearward "
+         "braces", {"max_deg": 10.0}, "geo", "fs_frame"),
+    Rule("T 3.14.1", "bulkhead supported back to the front hoop by >= 3 tubes "
+         "a side; upper <= 50 mm below the bulkhead top and <= 50 mm below "
+         "the upper SIS member at the hoop; lower base to base; diagonal",
+         {"max_mm": 50.0, "triangulate_above_mm": 100.0}, "geo", "fs_frame"),
+    Rule("T 3.15.1", "side impact: >= 3 tubes a side; upper member "
+         "completely 240-320 mm above the lowest inside chassis point",
+         {"band_mm": (240.0, 320.0)}, "geo", "fs_frame"),
+    Rule("T 3.15.2", "accumulator impact structure: 3 tubes each side and "
+         "rearward, triangulated, upper <= 320 mm", {"max_mm": 320.0}, "geo",
+         "fs_frame"),
+    Rule("T 3.15.3", "TSAC >= 25 mm from the rear impact structure, >= 12.5 "
+         "mm from other impact structures",
+         {"rear_mm": 25.0, "other_mm": 12.5}, "geo", "fs_frame"),
+    Rule("T 3.15.5", "rear impact structure overlaps a 100 x 200 IA section at "
+         "every height 30-350 mm with one member's full section",
+         {"section_mm": (200.0, 100.0), "z_mm": (30.0, 350.0)}, "geo",
+         "fs_frame"),
+    Rule("T 3.17.2", "IA 100 x 200 x 200 ahead of the bulkhead, none of it "
+         "above 350 mm", {"max_z_mm": 350.0}, "geo", "fs_frame"),
+    Rule("T 3.17.7", "standard IA: a bulkhead over 400 wide or 350 high "
+         "needs a diagonal", {"width_mm": 400.0, "height_mm": 350.0}, "geo",
+         "fs_frame"),
+    Rule("T 3.20.1", "non-crushables >= 25 mm behind the AIP",
+         {"min_mm": 25.0}, "geo", "fs_frame"),
+    # --- T 4/T 5: cockpit and driver -----------------------------------------
+    Rule("T 4.1.1", "the cockpit opening template passes down to below the "
+         "upper SIS member", {}, "koz", "fs_templates"),
+    Rule("T 4.2.1", "the internal cross-section template passes from the "
+         "opening to 100 mm behind the pedal face", {"behind_pedal_mm": 100.0},
+         "koz", "fs_templates"),
+    Rule("T 4.3.1a", "helmet >= 50 mm from the main hoop top - front hoop top "
+         "line", {"min_mm": 50.0}, "geo", "fs_templates"),
+    Rule("T 4.3.1b", "helmet >= 50 mm from the main hoop top - brace lower "
+         "end line (rearward bracing)", {"min_mm": 50.0}, "geo",
+         "fs_templates"),
+    Rule("T 4.3.4", "Percy's hip centre >= 915 mm from the pedal face",
+         {"min_mm": 915.0}, "geo", "fs_templates"),
+    Rule("T 4.5.3", "shoulder and lap anchorages 13 kN, anti-sub 6.5 kN",
+         {"shoulder_n": 13000.0, "lap_n": 13000.0, "antisub_n": 6500.0},
+         "fem", "fs_frame_fem"),
+    Rule("T 4.5.4", "lap and anti-sub closer than 100 mm: 19.5 kN together",
+         {"apart_mm": 100.0, "n": 19500.0}, "fem", "fs_frame_fem"),
+    Rule("T 4.6.1", "seat lowest point not below the lowest SIS member's "
+         "upper face", {}, "geo", "fs_templates"),
+    Rule("T 5.1.3", "seat back (Percy's hip-shoulder line) from vertical: "
+         "<= 30 upright, > 30 reclined", {"upright_max_deg": 30.0}, "geo",
+         "fs_templates"),
+    Rule("T 5.4.5", "lap belt angle, reclined seat: 60-80 deg",
+         {"deg": (60.0, 80.0)}, "geo", "fs_frame"),
+    Rule("T 5.5.4", "shoulder harness mounts 180-230 mm apart",
+         {"mm": (180.0, 230.0)}, "geo", "fs_frame"),
+    Rule("T 5.5.5", "shoulder belt from the shoulder to the bar +10 to -20 "
+         "deg from horizontal", {"deg": (-20.0, 10.0)}, "geo", "fs_frame"),
+    Rule("T 5.6.1", "anti-sub vertical to 20 deg rearward from the groin",
+         {"max_deg": 20.0}, "geo", "fs_frame"),
+    Rule("T 5.7.3", "head restraint and mount: 890 N rearward",
+         {"n": 890.0}, "fem", "fs_frame_fem"),
+    Rule("T 5.5.2", "shoulder harness bar: 7 kN per attachment, < 180 MPa "
+         "(bent bars; ours is straight, checked anyway)",
+         {"n": 7000.0, "max_mpa": 180.0}, "fem", "fs_frame_fem"),
+    # --- T 8: aero box -----------------------------------------------------
+    Rule("T 8.2.1", "aero heights: < 350 ahead of the front tires, < 1100 "
+         "behind the head restraint, below the tire tops between",
+         {"front_mm": 350.0, "rear_mm": 1100.0}, "koz", "fs_templates"),
+    Rule("T 8.2.2", "aero widths: inside the outer tire planes; 150 mm "
+         "inboard of the rear tires from their tops to 700 mm",
+         {"inboard_mm": 150.0}, "koz", "fs_templates"),
+    Rule("T 8.2.3", "aero <= 250 mm behind the rear tires, <= 700 mm ahead "
+         "of the front tires", {"rear_mm": 250.0, "front_mm": 700.0}, "koz",
+         "fs_templates"),
+    # --- EV 5: accumulator container -----------------------------------------
+    Rule("EV 5.3.4", "per section: <= 120 V, <= 6 MJ, <= 12 kg",
+         {"v": 120.0, "mj": 6.0, "kg": 12.0}, "mass", "fs_accumulator"),
+    Rule("EV 5.5.1", "TSAC inside the primary structure, not above the "
+         "impact structure's upper member", {}, "geo", "fs_frame"),
+    Rule("EV 5.5.2", "TSAC protected per T 3.15 (3 tubes each side and "
+         "rearward), not part of the primary structure", {}, "geo",
+         "fs_frame"),
+    Rule("EV 5.5.5", "TSAC walls: bottom >= 1.25 steel / 3.2 Al, walls and "
+         "lid >= 0.9 steel / 2.3 Al", {"bottom_al_mm": 3.2, "wall_al_mm": 2.3},
+         "geo", "fs_accumulator"),
+    Rule("EV 5.5.8", "TSAC, its mounts and cell mounts: 40 g long, 40 g lat, "
+         "20 g vert", {"g": (40.0, 40.0, 20.0)}, "fem", "fs_accumulator"),
+    Rule("EV 5.5.9", ">= 2 attachments, brackets >= 1.6 steel / 4 Al",
+         {"min": 2}, "geo", "fs_accumulator"),
+    Rule("EV 4.4.2", "TS parts under 350 mm impact-protected per T 3.15",
+         {"z_mm": 350.0}, "geo", "fs_frame"),
+    # --- documentation only ----------------------------------------------
+    Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
+         "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",
+         "fs_frame"),
+    Rule("SES", "hoop, SIS and bulkhead load cases live in the SES "
+         "spreadsheet, not the rules text", {}, "doc", "fs_frame_fem"),
+]
+
+BY_ID = {r.id: r for r in RULES}
+assert len(BY_ID) == len(RULES), "a rule id appears twice"
+
+
+def rule(rid):
+    """The rule by id; refuses an id the table does not carry."""
+    if rid not in BY_ID:
+        raise KeyError(f"no rule {rid!r} in fs_rules; carried: "
+                       + ", ".join(sorted(BY_ID)))
+    return BY_ID[rid]
+
+
+def report(rid, passed, value=None, note="", by=None):
+    """One line of the rules report: the rule, pass/fail, the value that
+    decided it. `passed` None means not checked, and `note` says why."""
+    r = rule(rid)
+    return {"id": rid, "summary": r.summary, "kind": r.kind,
+            "module": by or r.module,
+            "result": ("not checked" if passed is None
+                       else "pass" if passed else "FAIL"),
+            "value": value, "limit": r.values, "note": note}
+
+
+def section_props(od, wall):
+    """Area (mm^2) and second moment (mm^4) of a round tube."""
+    import math
+    di = od - 2.0 * wall
+    return (math.pi / 4.0 * (od ** 2 - di ** 2),
+            math.pi / 64.0 * (od ** 4 - di ** 4))
+
+
+def table2_check(role, od, wall):
+    """T 3.2.1 Table 2 for one member role: (passes, area, I)."""
+    row = {"hoop": "T 3.2.1 hoop", "harness": "T 3.2.1 hoop",
+           "impact": "T 3.2.1 impact",
+           "support": "T 3.2.1 support"}.get(role)
+    a, i = section_props(od, wall)
+    if row is None:
+        return None, a, i      # not primary structure: no row applies
+    v = rule(row).values
+    return (wall >= v["wall_mm"] and a >= v["area_mm2"]
+            and i >= v["i_mm4"]), a, i
+
+
+if __name__ == "__main__":
+    for r in RULES:
+        print(f"{r.id:16s} {r.kind:5s} {r.module:15s} {r.summary[:70]}")
