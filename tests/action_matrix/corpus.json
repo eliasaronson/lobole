@@ -1187,6 +1187,21 @@
       "source": "tests/golden/v238-snap-hook.json"
     },
     {
+      "design": "golden/v239-materials-7075-pc-fr4",
+      "kind": "golden",
+      "source": "tests/golden/v239-materials-7075-pc-fr4.json"
+    },
+    {
+      "design": "golden/v240-mass-override",
+      "kind": "golden",
+      "source": "tests/golden/v240-mass-override.json"
+    },
+    {
+      "design": "golden/v241-insertion-axis",
+      "kind": "golden",
+      "source": "tests/golden/v241-insertion-axis.json"
+    },
+    {
       "design": "golden/v194-edge-names-by-geometry",
       "kind": "golden",
       "source": "tests/golden/v194-edge-names-by-geometry.json"
