@@ -61,5 +61,16 @@ and weighed by hand. A shell model of them needs the section a layup is.
   in `tests/test_fem_shell.cpp`).
 - **The convergence check on a shell**: `SolveConverged` reports it not
   checked; `MeshShellFaces` already sizes a refined face.
-- **A wall joined inside another's face** (a web in a skin, a rib) and
-  shell and solid elements in one body.
+- **Shell and solid elements in one body**: a filled root or a solid
+  trailing fill is left out of a shell model (the result says how much,
+  `over_fill`, `filled_volume_mm3`), and where the load goes through it
+  the model is too soft by however much the fill carries. Solid elements
+  for the fill, joined to the shells' nodes, would carry it.
+- **Junctions at the mid-surfaces**: a wall that meets another through
+  solid (a web's foot on a skin's far side, a skin's two sides at a filled
+  trailing edge) is tied node to nearest node, rigidly; a junction node
+  two faces share moves to the mean of their walls' offsets. Both are a
+  few percent at worst on the cases measured
+  (docs/simulation/README.md#shell-studies), and a T whose two walls'
+  thicknesses differ most (an 8 mm pylon on a 1.2 mm skin) does not
+  converge with the shell's mesh.

@@ -861,7 +861,10 @@ plates), and second-order tets with midside nodes on the true surface bend
 right with ONE element through a thin wall: a cantilever plate 60 x 20 x t
 at the auto size (4.2 mm), t = 2, 1 and 0.8 mm, has its tip deflection
 within 0.9 % and its mid-span bending stress within 0.6 % of a converged
-mesh. A thin wall needs no special sizing for a static study.
+mesh. A flat thin wall needs no special sizing for a static study; a
+curved one does: where Netgen holds the curvature and the size sets only
+the length along the wall, tets 10-20 walls long made a 1.2 mm tube twice
+as stiff as it is ([shell studies](#shell-studies), measured).
 
 **Refinements** (`MeshSettings::faceSizes`, a study's `refinements`) go
 through Netgen's shape properties: each sets
@@ -4188,19 +4191,33 @@ each listed face the same way; `thickness_mm` (+`_expr`). Resolved by
   there. A sheet-metal part's one side -- panels and the bends between them
   -- is one flood.
 - **The wall** is stated, or a sheet-metal part's gauge, or each face's
-  own: measured across it, from each point of a 7 x 7 grid over its
+  own: measured across it, from each point of an 11 x 11 grid over its
   parameters that the face holds along its inward normal to where the line
-  leaves the solid, the median of those (`WallsAcross`). One ray from the
-  face's middle, as [a Shell's wall](../modeling/README.md#a-shells-wall)
-  default reads it, read a wing's 1.3 mm main skin as 3.0 mm and a flap's
-  as 47 mm, wherever its middle was over a filled root. A stated wall more
-  than a tenth off the one measured under a face is refused, naming the
-  face and what was measured.
+  leaves the solid, the median of those weighed by the face's area at each
+  point (`WallsAcross`). One ray from the face's middle, as [a Shell's
+  wall](../modeling/README.md#a-shells-wall) default reads it, read a
+  wing's 1.2 mm main skin as 3.0 mm and a flap's as 47 mm, wherever its
+  middle was over a filled root; an unweighed 7 x 7 median read it as
+  1.27, because the skin's parameter crowds its trailing edge and three of
+  the seven columns lay over the filled trailing 15 % -- a shell 11 %
+  stiff. A stated wall more than a tenth off the one measured under a face
+  is refused, naming the face and what was measured.
+- **Both sides of one wall** picked -- two faces each the other's far
+  side, where most of each face's lines leave the solid -- is refused,
+  naming both: the wall would be two coincident sheets, twice as stiff as
+  the part (a pylon's two sides each picked made an 8 mm plate 16).
 - **What the faces model** is the sum of each face's area times its wall,
   against the body's volume (both from [the face-by-face
   integrator](../inspect/README.md#the-face-by-face-integrator): BRepGProp's
   fixed rule read the wing's 2.23 L as 1.6). Under half the body is refused ("over half
-  the body is not a wall of them"). Every face of the body that is neither
+  the body is not a wall of them"). Below 95 % the note says what share of
+  the material is not in the model, that it stiffens nothing, and that the
+  deflections are an upper bound -- many times the part's where that
+  material carries the load. The resolved shell also measures the solid
+  under the picked faces thicker than their walls, from the lines the
+  walls are measured with: each face's `over_fill` (the share of its area
+  over solid more than half again its wall) and `filled_volume_mm3` (that
+  fill past the walls: a filled trailing edge, a root). Every face of the body that is neither
   picked nor within one and a half walls (their mean by area) of a picked
   face (the wall's other
   side and its rims are) is listed as **left out**, with its element name,
@@ -4233,12 +4250,24 @@ the side the faces were picked on.
 
 **Joins.** Two picked faces that share a B-Rep edge share the mesh's nodes
 there: a sheet's bends, and a skin meeting an endplate along the loop the
-fusion cut in the endplate. A wall whose edge meets another only in that
-one's interior -- a web inside a skin, a rib -- is not connected, and is
-left out. Every piece of the mesh must reach a support, or the model is
-refused naming the faces of the piece that does not (a face that meets the
-rest only at a corner, or not at all). Mixed shell and solid elements in
-one body are not built.
+fusion cut in the endplate. Two walls the solid joins where the picked
+faces do not meet are **tied**: a node on the mesh's free edges is
+carried, as on a rigid link (`shell::Tie`, below), by the nearest
+node of another wall within three walls (their mean) and an edge length,
+when the solid holds the line between them and the mesh's own way between
+them is more than four times as long (else they are one wall's, round a
+corner). That closes a skin's section at a filled trailing edge, whose
+rounds and blunt face are rims of neither side -- without it every
+element of a wing was an open C in the shell and closed in the part --
+and joins a web or a rib whose foot is on the far side of a skin (a T:
+the skin's inner face is not meshed), and a plate's patch inside a
+cavity to the rest of the plate across the skin that cuts it (an
+endplate behind an element's hollow). A held node is never tied. Every
+piece of the mesh must reach a support, or the model is refused naming
+the faces of the piece that does not (a face that meets the rest only at
+a corner, or not at all). Mixed shell and solid elements in one body are
+not built: a fill is left out ([what the faces
+model](#which-faces-and-how-thick)).
 
 ### The element
 
@@ -4268,6 +4297,13 @@ A flat three-node triangle (`fem::shell`, `src/core/fem/FemShell.{h,cpp}`):
   stress stiffness), averaged to the nodes by area as world tensors.
 
 ### The solve
+
+A tied node (`shell::Tie`) has no DOF of its own: its six are its
+master's carried, u_s = u_m + theta_m x (x_s - x_m) and theta_s = theta_m,
+each element touching it assembled as T^T K T and a load on it moved to
+the master with its moment, so a tie adds no stiffness to choose and no
+conditioning to lose. A slave tied twice, a master that is a slave, and a
+held slave are refused.
 
 Direct, on the CPU (`shell::SolveStatic`, `shell::SolveModes`): a shell
 mesh is two-dimensional, so a factor fills in as n log n, and a thin
@@ -4356,37 +4392,76 @@ elements: the shell's deflection 1.404 mm against the solid's 1.417
 (-0.89 %). The solid's peak von Mises (108 MPa) is a corner of its clamp,
 the shell's (85 MPa) a nodal average of element centroids.
 
+**Tied sections and T-junctions against tet10** (`[shells]`, the study's
+own mesh and solve): a wedge tube, 1 mm walls, its trailing 4 mm filled to
+a 2 mm blunt face, cantilevered and pushed off its section's middle: tied
+0.313 mm against tet10's 0.301 at 1.5 mm (+4.1 %), untied (an open C)
+0.661. A T-beam, a 1.5 mm web on a 1 mm flange's far side: 0.1282 against
+0.1278 (+0.3 %); untied, the flange is a piece of its own and does not
+move.
+
+**Coarse tet10 on a thin curved wall is stiff.** A 20 mm radius tube, 1.2
+mm wall, 200 long, its ends clamped and pushed 50 N over a 15 mm patch:
+the shell 0.0147 mm at 2 and at 1 mm; tet10 0.0076 at 20 and 10 mm (the
+same 1.8 k tets: Netgen holds a curved face to its curvature, so the size
+there sets only the length along the tube, here 10-20 times the wall),
+0.0143 at 4, 0.0144 at 2, 1.2 and 0.6 (512 k tets). A flat plate at 20 mm
+is right one tet through ([meshing](#meshing)); a curved one at that
+length is half as soft as it should be, and does not say so. One element
+of the FS wing's main element, 120 long, its ends clamped (1.2 mm skin, its
+trailing 15 % filled): tet10 0.150, 0.161 and 0.162 mm at 8, 5 and 3 mm,
+the shell 0.1665 at 2.5 (+2.9 %).
+
 **The FS front wing** (`scratch/fs_ev/aero.lob`'s "Front wing", the fused
 skin, endplates and pylons; the stays are bodies of their own and in
 neither model), its T 8.3 loads (200 N down over a 225 cm^2 patch at the
 main element's and a flap's mid-span, 50 N at the flap's trailing edge
-and at the endplate's corner) and its pylon feet fixed, at 5 mm, in an
-instance under `MemoryMax=8G`. The shell is the three outer skins with
-their trailing-edge, end and pylon-root rounds, the endplates' inner faces
-and the pylons' sides (49 faces, walls measured: the skins 1.24-1.29 mm,
-the endplates 3, the pylons 8): 166 k triangles, 469 k DOF, its factor
-1.13 GB (93 M non-zeros) and 22 s, 45-56 s a case with the mesh. As tet10
-at 20 mm the same body is 341-426 k tets on the GPU, 260 s and 480 s a
-case. The deflections do not agree: the main element's patch 10.3 mm as
-shells against 4.27 as tets, the flap's 230 against 41.8 (each at the
-flap's free inner end, which only its endplate holds). Neither is the
-other's check here: the tet model is one flat tet through the skin (which
-on a flat 3 mm plate at a 20 mm size is within 0.6 % of the shell and of
-plate theory, so that is not where they part), and the shell model leaves
-out what the part fills -- the trailing 15 % of each element, filled
-behind its web, and the pylons' roots, which read as 10-60 mm walls -- and
-joins its pieces along their shared edges only. Picking the skins without
-their trailing-edge rounds (an open section: `left_out` lists them as
-`continues`) or without the pylon-root rounds (the pylons then hang on the
-skin at the rounds' corners, a hinge) gave 28.9 mm on the main element:
-the listing is what says so.
+and at the endplate's corner) and its pylon feet fixed, in an instance
+under `MemoryMax=8G`. The first shell model said 10.3 mm on the main
+element and 230 on the flap against tet10's 4.27 and 41.8 at 20 mm. What
+was measured, in order:
 
-Tests: `tests/test_fem_shell.cpp` (`[shells]`: the element's rigid modes
-and the structured benchmarks above; a Netgen plate clamped on its rims
-with a pressure on either side, and pulled in its plane, through the
-study's own mesh and solve), `tests/shell_study_smoke.py` (the bracket
+- *Its sections were open.* The shell mesh's free edges ran the whole
+  span along every trailing edge: the skins stopped at the rounds and the
+  blunt face between them, rims of neither side, so each element was a C.
+  Closing them (now the ties) took the flap from 221 to 112 mm.
+- *Each pylon was modelled twice*: both its sides were picked (the
+  modelled volume read 101 % of the body), two coincident 8 mm sheets.
+  Now refused.
+- *The skins' wall read 1.27 mm for 1.2* (the unweighed median above).
+- *Each pylon hung on the lower skin by a 35 mm junction*: its rib inside
+  the element's hollow, a face on the skin's far side, was left out.
+  Picked and tied, one element segment on its pylon went from 26.3 mm to
+  14.7 at 5 mm, 16.1 at 2.5 and 17.9 at 1.5, against tet10's 16.43 at 2
+  and 1.5 mm: a thick wall on a thin one meets it along a line, which
+  softens with the mesh, where the solid spreads it over the plate's
+  width.
+- *The endplates had holes*: their patches inside each element's hollow
+  are faces of their own, left out. Picked (tied across the skin that
+  cuts them) the flap went from 123 to 78.9 mm.
+
+With all of that -- the skins and their trailing-edge rounds, the
+endplates with their patches, one side of each pylon and its rib (25
+faces, 1.95 of the body's 2.23 L), 170 k triangles, 511 k DOF, a 1.38 GB
+factor, 2.5 k nodes tied (3 s), 70 s a case -- the shell says 12.4 mm on
+the main element, 78.4 on the flap, 23.3 at the flap's trailing edge and
+7.75 at the endplate. tet10 at 8 mm (514 k tets, 290 s and 370 s) says
+7.95 and 51.3, at 20 mm 4.27 and 41.8, and is still rising (the element
+above: +8 % from 8 to 5 mm): the shell is about a third softer than the
+part, not five times. What it still leaves out is 13 % of the material,
+which the result's note says: the trailing fills (the skin's `over_fill`
+0.28, 0.40 L of fill under its faces), the pylons' roots in them, and
+the flaps' free-end caps (picked, they left the factor singular: not yet
+diagnosed). It is not the wing's answer to a few percent; it is an upper
+bound, and the note says so.
+
+Tests: `tests/test_fem_shell.cpp` (`[shells]`: the element's rigid modes,
+a tie as a rigid link, and the structured benchmarks above; a Netgen plate
+clamped on its rims with a pressure on either side, and pulled in its
+plane, through the study's own mesh and solve; the tied wedge tube and the
+T-beam against tet10, `[slow]`), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
-result reopened, the refusals), the `shell_plate`, `shell_roof` and
+result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_roof` and
 `shell_modal` reference cases, and the golden
 `tests/golden/simulation/v247-shell-geometry.json`.
 
