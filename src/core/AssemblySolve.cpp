@@ -2519,7 +2519,9 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
                             const PartResolver& partById,
                             const AssemblyResolver& asmById) {
   AssemblyMass out;
-  glm::dvec3 weightedCom(0.0);
+  // By mass when every occurrence's is known; else the volume centroid,
+  // which `massKnown` false labels (the RPC says `center_of_mass_from`).
+  glm::dvec3 volumeMoment(0.0), massMoment(0.0);
   // A5: aggregate over the LEAF parts of the tree. A resolver that finds no
   // assemblies flattens to exactly the top-level occurrences, which is the
   // pre-A5 behaviour.
@@ -2575,14 +2577,19 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     out.occurrences.push_back(om);
 
     out.volume += mass->volume;
-    weightedCom += worldCom * mass->volume;
-    if (mass->massKnown)
+    volumeMoment += worldCom * mass->volume;
+    if (mass->massKnown) {
       out.massG += mass->massG;
-    else
+      massMoment += worldCom * mass->massG;
+    } else {
       out.massKnown = false;
+    }
   }
-  out.centerOfMass =
-      out.volume > 0.0 ? weightedCom / out.volume : glm::dvec3(0.0);
+  if (out.massKnown && out.massG > 0.0)
+    out.centerOfMass = massMoment / out.massG;
+  else
+    out.centerOfMass =
+        out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
   if (!out.massKnown)
     out.massG = 0.0;
   return out;

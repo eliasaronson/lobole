@@ -219,9 +219,14 @@ accepted, as is a datum with an `occurrence` (in an assembly, `frame`
 (`obox_mm`, [the oriented box](#the-oriented-box)), each row's `body` its index
 among the part's bodies (a Derived ghost is not weighed, and the rows after
 it keep their own indices and boxes); plus `total {volume_mm3,
-center_of_mass_mm, mass_g}` and `bbox_mm {min, max, size}`, the measured box
-of everything it weighed together (on an assembly, every visible leaf where
-the solve put it). A part's body row also carries
+center_of_mass_mm, center_of_mass_from, mass_g}` and `bbox_mm {min, max,
+size}`, the measured box of everything it weighed together (on an assembly,
+every visible leaf where the solve put it). The total's centre is weighted
+by MASS when every body's density is known (`center_of_mass_from: "mass"`);
+when one is not, `mass_g` is null and the centre is the VOLUME centroid,
+labelled `"volume"`, since it is the centre of mass only if everything
+shares one density. An assembly's occurrence rows say the same of each
+occurrence. A part's body row also carries
 `volume_uncertainty_mm3` and `area_uncertainty_mm2`, how far each figure
 can be off, where that is not zero: a body with a face
 [the integrator](#the-face-by-face-integrator) had to check. Past 1e-9 of

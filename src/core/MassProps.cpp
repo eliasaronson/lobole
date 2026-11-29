@@ -12,7 +12,10 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
                                          std::string* error,
                                          const std::string& materialOverride) {
   DocumentMass out;
-  glm::dvec3 weightedCom(0.0);
+  // Both moments, because which one is the centre is known only at the end:
+  // by mass when every body's density is known, else the volume centroid
+  // (and `massKnown` false says which it is).
+  glm::dvec3 volumeMoment(0.0), massMoment(0.0);
   for (const Body& body : bodies) {
     if (body.reference)
       continue; // a Derived ghost weighs nothing here (it is another part)
@@ -63,15 +66,19 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
       bm.massKnown = true;
       bm.massG = density * mp.volume * 1e-6;
       out.massG += bm.massG;
+      massMoment += bm.centerOfMass * bm.massG;
     } else {
       out.massKnown = false;
     }
     out.volume += mp.volume;
-    weightedCom += bm.centerOfMass * mp.volume;
+    volumeMoment += bm.centerOfMass * mp.volume;
     out.bodies.push_back(std::move(bm));
   }
-  out.centerOfMass =
-      out.volume > 0.0 ? weightedCom / out.volume : glm::dvec3(0.0);
+  if (out.massKnown && out.massG > 0.0)
+    out.centerOfMass = massMoment / out.massG;
+  else
+    out.centerOfMass =
+        out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
   if (!out.massKnown)
     out.massG = 0.0;
   return out;

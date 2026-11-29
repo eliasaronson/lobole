@@ -40,8 +40,10 @@ struct BodyMass {
 struct DocumentMass {
   std::vector<BodyMass> bodies;
   double volume = 0.0;
-  glm::dvec3 centerOfMass{0.0}; // volume-weighted
-  bool massKnown = true;        // false when any body's density is unknown
+  // Mass-weighted when massKnown; else the VOLUME centroid, which is the
+  // centre of mass only if the bodies share one density.
+  glm::dvec3 centerOfMass{0.0};
+  bool massKnown = true; // false when any body's density is unknown
   double massG = 0.0;
 };
 

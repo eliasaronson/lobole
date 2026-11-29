@@ -1334,7 +1334,12 @@ static constexpr MethodDoc InspectionMethods[] = {
      "`bbox_mm` {min, max, size} in mm of everything measured together "
      "(a body's `density` in kg/m^3, "
      "from "
-     "materials). The bbox here is MEASURED off the surfaces, the same box "
+     "materials). `total` (and each assembly occurrence row) says "
+     "`center_of_mass_from`: `mass` when every density is known, the centre "
+     "weighted by mass; `volume` when one is not (`mass_g` null), the "
+     "VOLUME centroid, which is the centre of mass only if everything "
+     "shares one density. The bbox here is MEASURED off the surfaces, the same "
+     "box "
      "get_state and the digest report. "
      "`part` reads another part without switching to it; from an assembly tab "
      "with no `part`, aggregates every visible occurrence in world space. "
@@ -1382,9 +1387,9 @@ static constexpr MethodDoc InspectionMethods[] = {
      "bbox_mm:{max:number[], min:number[], size:number[]}|null, "
      "obox_mm:{size:number[], axes:number[][], center:number[], "
      "axes_from:string, note?:string}|null, "
-     "total:{center_of_mass_mm:number[], mass_g:number|null, "
-     "volume_mm3:number, printed?:object}, "
-     "occurrences?:{center_of_mass_mm:number[], "
+     "total:{center_of_mass_mm:number[], center_of_mass_from:string, "
+     "mass_g:number|null, volume_mm3:number, printed?:object}, "
+     "occurrences?:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, name:string, occurrence:int, part_id:int, "
      "volume_mm3:number, mass_from:string, printed?:object}[]"},
     // This row said "point/distance/angle/radius" for a year and the handler
@@ -5729,6 +5734,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             {"center_of_mass_mm",
              {om.centerOfMass.x, om.centerOfMass.y, om.centerOfMass.z}}};
         entry["mass_g"] = om.massKnown ? json(om.massG) : json(nullptr);
+        entry["center_of_mass_from"] = om.massKnown ? "mass" : "volume";
         // The leaf's printed bodies, summed in the part's frame.
         std::vector<assembly::PointInertia> bodies;
         std::string why;
@@ -5836,6 +5842,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           {"total",
            {{"volume_mm3", am.volume},
             {"center_of_mass_mm", {com.x, com.y, com.z}},
+            {"center_of_mass_from", am.massKnown ? "mass" : "volume"},
             {"mass_g", am.massKnown ? json(am.massG) : json(nullptr)}}}};
       if (anyPrinted) {
         json tp = {{"printed", printedNames}, {"solid", solidNames}};
@@ -5975,6 +5982,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     AddMeasuredBox(all, only >= 0 ? subset : bodies, glm::dmat4(1.0));
     json total{{"volume_mm3", mass->volume},
                {"center_of_mass_mm", {com.x, com.y, com.z}},
+               {"center_of_mass_from", mass->massKnown ? "mass" : "volume"},
                {"mass_g", mass->massKnown ? json(mass->massG) : json(nullptr)}};
     if (anyPrinted) {
       if (printedWhy.empty() && printedG > 0.0) {

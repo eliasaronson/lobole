@@ -590,13 +590,15 @@ glm::dmat3 InertiaAbout(const std::vector<PointInertia>& parts,
 // breakdown, all in world space. Suppressed (by the active configuration) and
 // invisible occurrences are skipped — the BOM convention. `massKnown` is false
 // (and `massG` left 0) when any contributing occurrence's mass is unknown, but
-// volume and the world center of mass are always aggregated. An occurrence
+// volume and a world centre are always aggregated: the centre of MASS when
+// every mass is known, else the volume centroid (which `massKnown` false
+// labels). An occurrence
 // whose part is missing or fails its mass computation is skipped and named in
 // `skipped`.
 struct AssemblyMass {
   std::vector<OccurrenceMass> occurrences;
   double volume = 0.0;
-  glm::dvec3 centerOfMass{0.0}; // world, volume-weighted
+  glm::dvec3 centerOfMass{0.0}; // world; by mass when massKnown, else volume
   bool massKnown = true;
   double massG = 0.0;
   std::vector<std::string> skipped; // occurrences that could not be measured

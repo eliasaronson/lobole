@@ -7,6 +7,7 @@
 #include "core/AssemblyLoopSolve.h" // MateAdjustFor, DeriveMateDofs
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
+#include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
 #include "core/features/ExtrudeFeature.h"
@@ -299,6 +300,57 @@ TEST_CASE("Assembly mass properties aggregate occurrences in world space "
   REQUIRE(hidden.occurrences.size() == 1);
   CHECK_THAT(hidden.volume, WithinAbs(48.0, 1e-6));
   CHECK_THAT(hidden.centerOfMass.x, WithinAbs(2.0, 1e-5));
+}
+
+TEST_CASE("An assembly's centre of mass is weighted by mass, and a centre "
+          "with a mass unknown is the volume centroid, labelled",
+          "[assembly][solve]") {
+  // A steel and an aluminium box of equal volume, side by side: the centre
+  // of MASS sits toward the steel one, not midway (the volume centroid).
+  auto steel = BuildSteelBox(3.0); // CoM (2,2,1.5) local, 48 mm^3
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return steel.get();
+  };
+  AssemblyDocument asmDoc;
+  asmDoc.AddOccurrence(MakeOcc(1, {0, 0, 0}, true)); // steel at x 2
+  Occurrence alu = MakeOcc(1, {10, 0, 0});           // aluminium at x 12
+  alu.material = "aluminum_6061_t6";
+  asmDoc.AddOccurrence(alu);
+  const assembly::AssemblyMass am = assembly::MassProperties(asmDoc, resolve);
+  REQUIRE(am.massKnown);
+  const double ms = 7850.0 * 48.0 * 1e-6, ma = 2700.0 * 48.0 * 1e-6;
+  CHECK_THAT(am.massG, WithinAbs(ms + ma, 1e-9));
+  CHECK_THAT(am.centerOfMass.x,
+             WithinAbs((ms * 2.0 + ma * 12.0) / (ms + ma), 1e-5));
+  CHECK(am.centerOfMass.x < 7.0 - 1.0); // not the volume centroid
+
+  // One part with no material: no mass, and the centre is the volume
+  // centroid (massKnown false is what labels it so).
+  uint64_t ext = 0;
+  auto bare = BuildBox(3.0, ext);
+  const assembly::PartResolver mixed = [&](uint64_t id, uint64_t) {
+    return id == 1 ? steel.get() : bare.get();
+  };
+  AssemblyDocument asm2;
+  asm2.AddOccurrence(MakeOcc(1, {0, 0, 0}, true));
+  asm2.AddOccurrence(MakeOcc(2, {10, 0, 0}));
+  const assembly::AssemblyMass vm = assembly::MassProperties(asm2, mixed);
+  CHECK_FALSE(vm.massKnown);
+  CHECK_THAT(vm.centerOfMass.x, WithinAbs(7.0, 1e-5));
+
+  // Inside one part too: two bodies, steel and none, weigh as one part
+  // whose mass is unknown; two bodies both known weigh by mass.
+  std::vector<Body> bodies = steel->GetBodies();
+  Body second = bodies.front();
+  second.shape = second.shape.Transformed(
+      glm::translate(glm::dmat4(1.0), glm::dvec3(10, 0, 0)));
+  second.material = "aluminum_6061_t6";
+  bodies.push_back(second);
+  const auto both = Measure::MassOfBodies(bodies);
+  REQUIRE(both);
+  REQUIRE(both->massKnown);
+  CHECK_THAT(both->centerOfMass.x,
+             WithinAbs((ms * 2.0 + ma * 12.0) / (ms + ma), 1e-5));
 }
 
 TEST_CASE("Revolute rotation spins without translating an origin connector",
