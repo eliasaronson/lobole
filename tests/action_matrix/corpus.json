@@ -1207,6 +1207,16 @@
       "source": "tests/golden/v194-edge-names-by-geometry.json"
     },
     {
+      "design": "golden/v244-geometry-requirements",
+      "kind": "golden",
+      "source": "tests/golden/v244-geometry-requirements.json"
+    },
+    {
+      "design": "golden/vNEXT-spherical-parts",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-spherical-parts.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"
