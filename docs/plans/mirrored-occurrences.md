@@ -116,7 +116,9 @@ learning about reflections. The ones that use `CADShape::Transformed` /
 - **Drawings**: an assembly view projects the mirrored bodies at `P`
   (`DrawingActions.cpp` `GatherSourceBodies`, `DrawingProjection.cpp`'s
   `Moved(ToTrsf)` replaced by the rigid `P` on the cached bodies). Balloons
-  and the parts list follow the BOM.
+  and the parts list follow the BOM. A part drawing of a part that has a
+  mirrored occurrence carries the shop's note "<RH name> shown, <LH name>
+  opposite hand" instead of a second view.
 
 ### BOM: the pair
 
@@ -124,7 +126,10 @@ learning about reflections. The ones that use `CADShape::Transformed` /
 material AND hand, so `upright ×2` and `upright (mirrored) ×2` are two lines;
 each carries `hand` (`as_modelled` / `mirrored`) and `pair` (the other
 row's index), and the CSV a `hand` column after `configuration`. Mass is
-per row as now.
+per row as now. A part may declare its two hands' names (`hand_names:
+{as_modelled, mirrored}`, e.g. "upright LH" / "upright RH"), which the BOM,
+balloons and the drawing note use; without them the mirrored row reads
+`<part> (mirrored)`.
 
 ### The RPC and the GUI
 
@@ -142,7 +147,9 @@ per row as now.
   occurrence.
 - Sub-assemblies: `mirror` on an occurrence of an assembly is refused in
   this plan, naming why (its bought and standard parts would have to keep
-  their hand while the rest reflects).
+  their hand while the rest reflects). Mirrored sub-assemblies (a whole
+  corner) are the next piece after this one lands: the same `S` pushed
+  down the tree, standard parts keeping their hand.
 
 ## Files
 
