@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Beam elements for tube frames (docs/simulation/README.md#beam-studies):
+// the model a frame is read into, and the element against closed forms.
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "core/fem/FemBeam.h"
+
+#include <cmath>
+#include <numbers>
+#include <string>
+#include <vector>
+
+using namespace fem::beam;
+using Catch::Approx;
+
+namespace {
+
+const Material kSteel{210000.0, 0.30, 7850.0, 435.0, "steel"};
+
+// A member along `pts` (corners joined by straights, each straight cut into
+// `per` pieces), OD and wall.
+MemberInput Member(const std::string& name, std::vector<glm::dvec3> pts,
+                   double od = 25.4, double wall = 1.65, int per = 1) {
+  MemberInput m;
+  m.frame.name = name;
+  m.body = name;
+  m.frame.outerDiameter = od;
+  m.wall = wall;
+  m.material = kSteel;
+  for (size_t i = 0; i + 1 < pts.size(); i++)
+    for (int k = 0; k < per; k++)
+      m.frame.path.push_back(pts[i] +
+                             (pts[i + 1] - pts[i]) * (double(k) / per));
+  if (!pts.empty())
+    m.frame.path.push_back(pts.back());
+  m.frame.centreline = m.frame.path;
+  return m;
+}
+
+Support Fixed(int node, uint64_t id = 1) {
+  Support s;
+  s.node = node;
+  s.hold.fill(true);
+  s.id = id;
+  return s;
+}
+
+Support Pinned(int node, uint64_t id = 1) {
+  Support s;
+  s.node = node;
+  s.hold = {true, true, true, false, false, false};
+  s.id = id;
+  return s;
+}
+
+CaseResult SolveOne(const FrameModel& model, std::vector<Support> supports,
+                    std::vector<std::pair<int, std::array<double, 6>>> loads,
+                    glm::dvec3 gravity = glm::dvec3(0.0)) {
+  CaseLoads c;
+  c.name = "case";
+  c.nodal = std::move(loads);
+  c.gravity = gravity;
+  Solution sol;
+  std::string err;
+  const bool ok = Solve(model, supports, {c}, sol, &err);
+  INFO(err);
+  REQUIRE(ok);
+  REQUIRE(sol.cases.size() == 1);
+  return sol.cases[0];
+}
+
+FrameModel Build(const std::vector<MemberInput>& members,
+                 const std::vector<Anchor>& anchors) {
+  FrameModel model;
+  std::string err;
+  const bool ok = BuildFrameModel(members, anchors, model, &err);
+  INFO(err);
+  REQUIRE(ok);
+  return model;
+}
+
+Anchor At(glm::dvec3 p, bool link = false) {
+  Anchor a;
+  a.point = p;
+  a.link = link;
+  return a;
+}
+
+} // namespace
+
+TEST_CASE("Beam: a cantilever, a twisted and a pulled tube hold their closed "
+          "forms",
+          "[fem][beam]") {
+  const double L = 800.0, P = 200.0;
+  const Section s = Section::Tube(25.4, 1.65, kSteel.poisson);
+  const double E = kSteel.youngMPa, G = kSteel.ShearMPa();
+  for (const int per : {1, 7}) {
+    const FrameModel model =
+        Build({Member("Tube", {{0, 0, 0}, {L, 0, 0}}, 25.4, 1.65, per)},
+              {At({0, 0, 0}), At({L, 0, 0})});
+    const int root = model.anchorNodes[0], tip = model.anchorNodes[1];
+    // Tip force: bending plus the Timoshenko shear term, exact at the node.
+    const CaseResult bend =
+        SolveOne(model, {Fixed(root)}, {{tip, {0, 0, -P, 0, 0, 0}}});
+    const double want = P * L * L * L / (3 * E * s.inertia) +
+                        P * L / (s.shearFactor * G * s.area);
+    CHECK(-bend.u[tip][2] == Approx(want).epsilon(1e-9));
+    // The root's section: M = P L, its stress M c / I.
+    const std::vector<MemberPeak> peaks = MemberPeaks(model, bend);
+    CHECK(peaks[0].moment == Approx(P * L).epsilon(1e-9));
+    CHECK(peaks[0].bendingStress ==
+          Approx(P * L * 12.7 / s.inertia).epsilon(1e-9));
+    CHECK(peaks[0].combinedAtMm == Approx(0.0).margin(1e-9));
+    // The reaction holds the load.
+    REQUIRE(bend.reactions.size() == 1);
+    CHECK(bend.reactions[0].second[2] == Approx(P).epsilon(1e-9));
+    CHECK(bend.reactions[0].second[4] == Approx(-P * L).epsilon(1e-9));
+
+    const double T = 50000.0;
+    const CaseResult twist =
+        SolveOne(model, {Fixed(root)}, {{tip, {0, 0, 0, T, 0, 0}}});
+    CHECK(twist.u[tip][3] == Approx(T * L / (G * s.polar)).epsilon(1e-9));
+    CHECK(MemberPeaks(model, twist)[0].combined ==
+          Approx(std::sqrt(3.0) * T * 12.7 / s.polar).epsilon(1e-9));
+
+    const double F = 10000.0;
+    const CaseResult pull =
+        SolveOne(model, {Fixed(root)}, {{tip, {F, 0, 0, 0, 0, 0}}});
+    CHECK(pull.u[tip][0] == Approx(F * L / (E * s.area)).epsilon(1e-9));
+  }
+}
+
+TEST_CASE("Beam: gravity is a consistent line load", "[fem][beam]") {
+  // A cantilever under its own weight: q L^4 / 8EI + q L^2 / (2 k G A).
+  const double L = 1000.0;
+  const Section s = Section::Tube(25.4, 1.65, kSteel.poisson);
+  const FrameModel model =
+      Build({Member("Tube", {{0, 0, 0}, {L, 0, 0}}, 25.4, 1.65, 10)},
+            {At({0, 0, 0}), At({L, 0, 0})});
+  const int root = model.anchorNodes[0], tip = model.anchorNodes[1];
+  const CaseResult r =
+      SolveOne(model, {Fixed(root)}, {}, glm::dvec3(0, 0, -9.81));
+  const double q = 7850.0 * s.area * 9.81 * 1e-9; // N/mm
+  const double want =
+      q * std::pow(L, 4) / (8 * kSteel.youngMPa * s.inertia) +
+      q * L * L / (2 * s.shearFactor * kSteel.ShearMPa() * s.area);
+  CHECK(-r.u[tip][2] == Approx(want).epsilon(1e-9));
+  CHECK(r.reactions[0].second[2] == Approx(q * L).epsilon(1e-9));
+  CHECK(model.MassKg() == Approx(7850.0 * s.area * L * 1e-9).epsilon(1e-12));
+}
+
+TEST_CASE("Beam: a ring of bent tube under a diametral load", "[fem][beam]") {
+  // Two half rings, each a chain of chords, end to end: the bend
+  // discretisation against the ring's closed form by Castigliano, bending,
+  // stretch and shear, dD = (W R^3 / EI) (pi/4 (1 + a + b) - 2/pi),
+  // a = I / (A R^2), b = E I / (k G A R^2). Roark's thick ring (Table 9.2
+  // case 1) adds the curved beam's coupling of bending and stretch, which a
+  // chain of straight elements does not have: (1 - a + b) pi/4 - 2 (1 -
+  // a)^2 / pi, 0.2 % less here (R/OD = 10), and of order I / (A R^2).
+  const double R = 200.0, W = 1000.0, od = 20.0, wall = 2.0;
+  const int n = 90; // chords per half: 2 degrees each
+  std::vector<glm::dvec3> right, left;
+  for (int i = 0; i <= n; i++) {
+    const double t = -std::numbers::pi / 2 + std::numbers::pi * i / n;
+    right.push_back({R * std::cos(t), R * std::sin(t), 0});
+    left.push_back({-R * std::cos(t), R * std::sin(t), 0});
+  }
+  MemberInput a = Member("Right", {}, od, wall),
+              b = Member("Left", {}, od, wall);
+  a.frame.path = right;
+  b.frame.path = left;
+  a.frame.mitredTo = {"Left"};
+  const FrameModel model = Build({a, b}, {At({0, -R, 0}), At({0, R, 0})});
+  CHECK(model.joints.size() == 2);
+  const CaseResult r = SolveOne(model, {Fixed(model.anchorNodes[0])},
+                                {{model.anchorNodes[1], {0, -W, 0, 0, 0, 0}}});
+  const Section s = Section::Tube(od, wall, kSteel.poisson);
+  const double EI = kSteel.youngMPa * s.inertia;
+  const double al = s.inertia / (s.area * R * R);
+  const double be = EI / (s.shearFactor * kSteel.ShearMPa() * s.area * R * R);
+  const double base = W * R * R * R / EI;
+  const double want =
+      base * (std::numbers::pi / 4 * (1 + al + be) - 2 / std::numbers::pi);
+  const double roark = base * ((1 - al + be) * std::numbers::pi / 4 -
+                               2 * (1 - al) * (1 - al) / std::numbers::pi);
+  const double got = -r.u[model.anchorNodes[1]][1];
+  // Chords of 2 degrees: the polygon's error is 2e-4 of the answer.
+  CHECK(got == Approx(want).epsilon(5e-4));
+  CHECK(got == Approx(roark).epsilon(3e-3));
+}
+
+TEST_CASE("Beam: a portal frame sways as slope-deflection says",
+          "[fem][beam]") {
+  // Two columns h, a beam L, fixed feet, P across the top. Slope-deflection
+  // (bending only): theta = 3 a psi / (2a + 3b), (4a/h)(6 psi - 3 theta) = P,
+  // a = E Ic / h, b = E Ib / L. Slender members: the axial and shear
+  // deformation it leaves out are a few tenths of a percent.
+  const double h = 1500.0, L = 2000.0, P = 1000.0, od = 25.4, wall = 2.4;
+  MemberInput left = Member("Left", {{0, 0, 0}, {0, 0, h}}, od, wall);
+  MemberInput right = Member("Right", {{L, 0, 0}, {L, 0, h}}, od, wall);
+  MemberInput beam = Member("Beam", {{0, 0, h}, {L, 0, h}}, od, wall);
+  beam.frame.mitredTo = {"Left", "Right"};
+  const FrameModel model =
+      Build({left, right, beam}, {At({0, 0, 0}), At({L, 0, 0}), At({0, 0, h})});
+  const CaseResult r = SolveOne(
+      model, {Fixed(model.anchorNodes[0], 1), Fixed(model.anchorNodes[1], 2)},
+      {{model.anchorNodes[2], {P, 0, 0, 0, 0, 0}}});
+  const double EI = kSteel.youngMPa * Section::Tube(od, wall, 0.3).inertia;
+  const double a = EI / h, b = EI / L;
+  // psi from the shear equation with theta = c psi:
+  const double c = 3 * a / (2 * a + 3 * b);
+  const double psi = P * h / (4 * a * (6 - 3 * c));
+  CHECK(r.u[model.anchorNodes[2]][0] == Approx(psi * h).epsilon(5e-3));
+}
+
+TEST_CASE("Beam: an eccentric joint is an exact rigid link", "[fem][beam]") {
+  // An L-frame: an arm along x, fixed at its root; a second member along y
+  // whose path starts `e` above the arm's end (a gap joint). Loaded along x
+  // at its tip, by unit load: P b^3/3EI + P b/(kGA) (the second member
+  // bending), P a/EA (the arm pulled), and P a (e^2 + b^2)/EI (the arm bent
+  // by the moment the link carries, its rotation swinging the tip).
+  const double a = 600.0, b = 120.0, e = 25.0, P = 100.0, od = 40.0, wall = 2.0;
+  MemberInput arm = Member("Arm", {{0, 0, 0}, {a, 0, 0}}, od, wall);
+  MemberInput leg = Member("Leg", {{a, 0, e}, {a, b, e}}, od, wall);
+  const FrameModel model = Build({arm, leg}, {At({0, 0, 0}), At({a, b, e})});
+  REQUIRE(model.joints.size() == 1);
+  CHECK(model.joints[0].linked);
+  CHECK(model.joints[0].joint.eccentricity == Approx(e).epsilon(1e-9));
+  CHECK(model.links.size() == 1);
+  const CaseResult r = SolveOne(model, {Fixed(model.anchorNodes[0])},
+                                {{model.anchorNodes[1], {P, 0, 0, 0, 0, 0}}});
+  const Section s = Section::Tube(od, wall, kSteel.poisson);
+  const double E = kSteel.youngMPa, G = kSteel.ShearMPa();
+  const double want = P * b * b * b / (3 * E * s.inertia) +
+                      P * b / (s.shearFactor * G * s.area) +
+                      P * a / (E * s.area) +
+                      P * a * (e * e + b * b) / (E * s.inertia);
+  CHECK(r.u[model.anchorNodes[1]][0] == Approx(want).epsilon(1e-9));
+}
+
+TEST_CASE("Beam: the model is built from the design", "[fem][beam]") {
+  // A floor rectangle with a shallow diagonal coped onto the rails: the
+  // diagonal joins both corners, so the bay is braced.
+  const glm::dvec3 a{0, 0, 0}, b{1200, 0, 0}, c{1200, 780, 0}, d{0, 780, 0};
+  std::vector<MemberInput> frame = {
+      Member("Rail L", {a, b}), Member("Rail R", {d, c}),
+      Member("Front", {a, d}), Member("Rear", {b, c}),
+      Member("Diagonal", {a, c}, 19.05, 1.245)};
+  frame[2].frame.copedTo = {"Rail L", "Rail R"};
+  frame[3].frame.copedTo = {"Rail L", "Rail R"};
+  frame[4].frame.copedTo = {"Rail L", "Rail R"};
+  const FrameModel model = Build(frame, {});
+  int diagonal = 0;
+  for (const ModelJoint& j : model.joints)
+    if (j.joint.a == 4)
+      diagonal++;
+  CHECK(diagonal == 2);
+  CHECK(model.unattached.empty());
+  // Four corners, each one node: every joint merged.
+  for (const ModelJoint& j : model.joints)
+    CHECK(j.nodeA == j.nodeB);
+  CHECK(model.nodes.size() == 4);
+
+  // An end with no cope joins the nearest path within one OD.
+  std::vector<MemberInput> post = {
+      Member("Rail", {{0, 0, 0}, {1000, 0, 0}}),
+      Member("Post", {{500, 0, 10}, {500, 0, 600}})};
+  const FrameModel p = Build(post, {});
+  REQUIRE(p.joints.size() == 1);
+  CHECK(p.joints[0].joint.kind == tube::FrameJoint::Kind::Near);
+  CHECK(p.joints[0].linked);       // 10 mm off: an eccentric joint
+  CHECK(p.unattached.size() == 3); // the rail's ends and the post's top
+
+  // A point too far from every path is refused, unless it is a tab.
+  FrameModel m;
+  std::string err;
+  CHECK_FALSE(BuildFrameModel(post, {At({500, 200, 0})}, m, &err));
+  CHECK(err.find("link: true") != std::string::npos);
+  CHECK(BuildFrameModel(post, {At({500, 200, 0}, true)}, m, &err));
+  CHECK(m.links.size() == 2);
+  CHECK(m.nodes[m.anchorNodes[0]].member == -1);
+}
+
+TEST_CASE("Beam: a frame held on a line is refused, naming the axis",
+          "[fem][beam]") {
+  // Pinned at three points on one line, the frame turns about it.
+  const FrameModel model = Build(
+      {Member("Rail", {{0, 0, 0}, {1000, 0, 0}}, 25.4, 1.65, 4),
+       Member("Post", {{500, 0, 0}, {500, 0, 600}})},
+      {At({0, 0, 0}), At({500, 0, 0}), At({1000, 0, 0}), At({500, 0, 600})});
+  std::vector<Support> held = {Pinned(model.anchorNodes[0], 1),
+                               Pinned(model.anchorNodes[1], 2),
+                               Pinned(model.anchorNodes[2], 3)};
+  const std::string why = FreeRigidMotion(model, held);
+  CHECK(why.find("free to turn about an axis along (1, 0, 0)") !=
+        std::string::npos);
+  Solution sol;
+  std::string err;
+  CaseLoads c;
+  c.nodal = {{model.anchorNodes[3], {0, 100, 0, 0, 0, 0}}};
+  CHECK_FALSE(Solve(model, held, {c}, sol, &err));
+  CHECK(err == why);
+}
+
+TEST_CASE("Beam: a couple through points, and the rotation it reads back",
+          "[fem][beam]") {
+  std::string err;
+  // Vertical forces signed by their lever: the generator's torsion load.
+  const auto f =
+      CoupleForces({{0, -300, 50}, {0, 300, 50}, {0, -200, 0}}, {0, 0, 0},
+                   {1, 0, 0}, 1e6, glm::dvec3(0, 0, 1), &err);
+  REQUIRE(f.size() == 3);
+  double sum = 0.0;
+  const std::vector<glm::dvec3> p = {{0, -300, 50}, {0, 300, 50}, {0, -200, 0}};
+  for (size_t i = 0; i < 3; i++)
+    sum += glm::cross(p[i], f[i]).x;
+  CHECK(sum == Approx(1e6));
+  CHECK(glm::length(f[0]) == Approx(glm::length(f[2])));
+  // Square to the axis and the lever.
+  const auto g = CoupleForces({{0, 0, 100}, {0, 0, -100}}, {0, 0, 0}, {1, 0, 0},
+                              1e4, std::nullopt, &err);
+  REQUIRE(g.size() == 2);
+  CHECK(g[0].y == Approx(-50.0));
+  CHECK(g[1].y == Approx(50.0));
+}

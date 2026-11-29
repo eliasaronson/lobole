@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// Beam elements for tube frames (docs/simulation/README.md#beam-studies).
+//
+// A frame built with the tube system is a space frame of welded beams, and
+// this is the model of it: every member a chain of two-node Timoshenko beams
+// along its DESIGN path (line-arc-line, unclipped), joined where the joint
+// graph says (tube::FindJoints: the Copes, else the nearest path within one
+// OD), an eccentric joint tied by an exact rigid link rather than a stiff
+// beam. It is its own structure beside FemMesh, which is tet10 only and has
+// no rotation degree of freedom.
+//
+// Units: mm, N, MPa (N/mm^2), N*mm. Every node carries six DOF: the three
+// translations, then the three rotations (radians), world axes.
+
+#include "core/tube/Frame.h"
+
+#include <glm/glm.hpp>
+
+#include <array>
+#include <optional>
+#include <string>
+#include <vector>
+
+class Document;
+
+namespace fem::beam {
+
+// The program a beam study names as its solver.
+inline constexpr const char* kBeamSolverName = "cpu (beam, SimplicialLDLT)";
+
+// A thin- or thick-walled circular tube's section, from its OD and wall
+// (a wall of 0 or of half the OD is a solid bar). The shear coefficient is
+// Cowper's for a hollow circle (J. Appl. Mech. 1966), which tends to
+// 2(1+nu)/(4+3nu) for a thin wall.
+struct Section {
+  double od = 0.0, wall = 0.0;
+  double area = 0.0;    // mm^2
+  double inertia = 0.0; // mm^4, about any diameter
+  double polar = 0.0;   // mm^4, J = 2I
+  double shearFactor = 0.0;
+  static Section Tube(double od, double wall, double poisson);
+};
+
+struct Material {
+  double youngMPa = 0.0;
+  double poisson = 0.0;
+  double densityKgM3 = 0.0; // 0: no density (gravity refuses)
+  double yieldMPa = 0.0;    // 0: no factor of safety
+  std::string name;
+  double ShearMPa() const { return youngMPa / (2.0 * (1.0 + poisson)); }
+};
+
+// One member as the model reads it: the frame member (its design path,
+// OD and the Copes that name its neighbours) and what the model adds.
+struct MemberInput {
+  tube::FrameMember frame; // name = the member's (its Pipe's) name
+  std::string body;        // the body it is, as results name it
+  double wall = 0.0;
+  Material material;
+};
+
+// A point the study anchors a support or a load at, resolved onto the
+// model: the nearest point of the nearest member's path becomes a node. A
+// point farther than one OD from every path is refused unless `link`, which
+// ties a node AT the point to that nearest point by a rigid offset (a tab,
+// exact). `joint` names two members instead of a point: their joint's node.
+struct Anchor {
+  glm::dvec3 point{0.0};
+  bool link = false;
+  std::array<std::string, 2> joint; // both empty: a point anchor
+  bool IsJoint() const { return !joint[0].empty(); }
+};
+
+struct Node {
+  glm::dvec3 p{0.0};
+  int member = -1; // the member it lies on (-1: a linked anchor's own node)
+  double s = 0.0;  // its arc length along that member's path
+};
+
+struct Element {
+  int a = 0, b = 0; // node indices
+  int member = 0;
+  double sa = 0.0, sb = 0.0; // arc length along the member at a and b
+};
+
+// A rigid link: `slave`'s six DOF follow `master`'s through the offset
+// between them, u_s = u_m + theta_m x (x_s - x_m), theta_s = theta_m.
+struct Link {
+  int master = 0, slave = 0;
+};
+
+struct ModelJoint {
+  tube::FrameJoint joint;
+  int nodeA = -1, nodeB = -1; // equal when the paths meet (merged)
+  bool linked = false;        // the paths miss: a rigid link ties them
+};
+
+struct ModelMember {
+  std::string name, body;
+  Section section;
+  Material material;
+  std::vector<glm::dvec3> path;
+  double pathLength = 0.0;
+  std::array<double, 2> span{0.0, 0.0}; // the modelled stretch
+  std::vector<int> elements;            // in order along it
+};
+
+struct FrameModel {
+  std::vector<ModelMember> members;
+  std::vector<Node> nodes;
+  std::vector<Element> elements;
+  std::vector<Link> links;
+  std::vector<ModelJoint> joints;
+  // Ends that meet nothing (member_end_unattached), and bodies of the part
+  // that are not members, by name with why (a tab, a gusset, a plate:
+  // leaving one out is a lower bound on stiffness).
+  std::vector<tube::FrameJoints::Loose> unattached;
+  std::vector<std::pair<std::string, std::string>> notModelled;
+  // Per anchor given to the build, its node (-1: refused, see `error`), and
+  // how far the point was from the path it resolved onto.
+  std::vector<int> anchorNodes;
+  std::vector<double> anchorOffsets;
+  int FindMember(const std::string& name) const; // by member or body name
+  // The modelled mass, kg: each element's section times its length (node to
+  // node, the model's, not the cut list's).
+  double MassKg() const;
+};
+
+// Builds the model of `members`, with a node for every anchor. False with
+// the reason (an anchor too far from every path and not linked, a joint
+// that names members which do not meet) in `error`.
+bool BuildFrameModel(const std::vector<MemberInput>& members,
+                     const std::vector<Anchor>& anchors, FrameModel& out,
+                     std::string* error);
+
+// The members of part `doc` (every body whose provenance is a Pipe on a
+// bent path, with that Pipe's OD and wall and its Copes), each solved in
+// `materialOf(body)`; every other body goes to `notModelled`.
+struct PartMembers {
+  std::vector<MemberInput> members;
+  std::vector<std::pair<std::string, std::string>> notModelled;
+};
+PartMembers MembersOfPart(const Document& doc);
+
+// --- the solve -----------------------------------------------------------
+
+// A support at a node: which of its six DOF are held (x, y, z, rx, ry, rz).
+struct Support {
+  int node = 0;
+  std::array<bool, 6> hold{};
+  uint64_t id = 0; // the study's load id, for the reaction
+};
+
+// One load case: forces and moments at nodes, and gravity (m/s^2, world
+// axes) applied to every member's section as a consistent line load.
+struct CaseLoads {
+  std::string name;
+  std::vector<std::pair<int, std::array<double, 6>>> nodal;
+  glm::dvec3 gravity{0.0};
+};
+
+// Per element end, the section forces in the element's local axes: N
+// (along it), the two shears, the torque and the two bending moments. And
+// the stresses read off them (docs/simulation/README.md#beam-stresses).
+struct EndForces {
+  double axial = 0.0, shear = 0.0, torque = 0.0, moment = 0.0; // magnitudes
+  double axialSigned = 0.0;                                    // + tension
+  double axialStress = 0.0, bendingStress = 0.0, torsionStress = 0.0,
+         shearStress = 0.0, combined = 0.0;
+};
+
+struct CaseResult {
+  std::string name;
+  std::vector<std::array<double, 6>> u;       // per node
+  std::vector<std::array<EndForces, 2>> ends; // per element
+  std::vector<std::pair<uint64_t, std::array<double, 6>>>
+      reactions;         // per
+                         // support (by id, summed)
+  double residual = 0.0; // |K u - F| / |F|
+};
+
+struct Solution {
+  std::vector<CaseResult> cases;
+  std::string solver = kBeamSolverName;
+  int dof = 0;
+};
+
+// The rigid motion the supports leave free, in words; empty when none is.
+std::string FreeRigidMotion(const FrameModel& model,
+                            const std::vector<Support>& supports);
+
+// Solves every case on one factorisation. False with the reason: a free
+// rigid motion, two supports in one rigid group, a residual over 1e-6.
+bool Solve(const FrameModel& model, const std::vector<Support>& supports,
+           const std::vector<CaseLoads>& cases, Solution& out,
+           std::string* error);
+
+// Equal forces at `points` that sum to `torqueNmm` about the axis through
+// `origin` along `axis`. Without a `direction`, each is square to the axis
+// and to its lever; with one, each is along it, signed by its lever (how a
+// frame is twisted through vertical wheel loads). Empty with `error` when
+// no point has a lever.
+std::vector<glm::dvec3> CoupleForces(const std::vector<glm::dvec3>& points,
+                                     const glm::dvec3& origin,
+                                     const glm::dvec3& axis, double torqueNmm,
+                                     const std::optional<glm::dvec3>& direction,
+                                     std::string* error);
+
+// The least-squares rigid rotation (radians) of `nodes` about the axis:
+// sum u.(a x r) / sum |a x r|^2.
+double RotationAbout(const CaseResult& r, const FrameModel& model,
+                     const std::vector<int>& nodes, const glm::dvec3& origin,
+                     const glm::dvec3& axis);
+
+// Per member: the largest section forces, the combined stress and where
+// along the member it peaks (arc length from its path's start), the factor
+// of safety (0: the material has no yield).
+struct MemberPeak {
+  double axial = 0.0, shear = 0.0, torque = 0.0, moment = 0.0;
+  double combined = 0.0, combinedAtMm = 0.0;
+  double axialStress = 0.0, bendingStress = 0.0;
+  double factorOfSafety = 0.0;
+};
+std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
+                                    const CaseResult& r);
+
+} // namespace fem::beam

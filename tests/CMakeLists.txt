@@ -239,6 +239,7 @@ add_executable(designer_tests
     test_fem.cpp
     test_fem_loads.cpp
     test_fem_pin.cpp
+    test_fem_beam.cpp
     test_fem_free_modal.cpp
     test_fem_supports.cpp
     test_fem_buckling.cpp
