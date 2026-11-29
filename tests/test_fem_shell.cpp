@@ -684,8 +684,8 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
   // is open at the trailing edge (a C, soft in torsion); tied across the
   // fill it is closed, as the solid is. A cantilever 120 long, clamped at
   // its root, pushed down at its tip off the section's middle: twist and
-  // bend together. Measured: tied 0.309 mm against tet10's 0.301 at 1.5
-  // mm (+2.7 %); untied (the open C) 0.661.
+  // bend together. Measured: tied 0.313 mm against tet10's 0.301 at 1.5
+  // mm (+4.1 %); untied (the open C) 0.661.
   const double L = 120.0;
   const TopoDS_Shape outer =
       Prism({{{0, 0}}, {{40, 4}}, {{40, 6}}, {{0, 10}}}, L);

@@ -16,7 +16,6 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
-#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
@@ -925,9 +924,30 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     if (reach > 0.0)
       for (size_t i = 0; i < nn; ++i)
         grid[cell(surf->nodes[i])].push_back(static_cast<int>(i));
-    BRepClass3d_SolidClassifier inside(bp.shape);
+    // In the solid or on it: a line from the point crosses the solid's
+    // faces an odd number of times (one oblique direction, clear of the
+    // axes a part's faces lie along), or starts on one.
+    IntCurvesFace_ShapeIntersector crossing;
+    crossing.Load(bp.shape, Precision::Confusion());
+    const gp_Dir oblique(0.5773, 0.5774, 0.5775);
+    const auto inSolid = [&](const glm::dvec3& p) {
+      crossing.Perform(gp_Lin(gp_Pnt(p.x, p.y, p.z), oblique), -1e-4,
+                       Precision::Infinite());
+      if (!crossing.IsDone())
+        return false;
+      int n = 0;
+      for (int q = 1; q <= crossing.NbPnt(); ++q) {
+        const double w = crossing.WParameter(q);
+        if (std::abs(w) <= 1e-4)
+          return true; // on a face
+        if (w > 0.0)
+          ++n;
+      }
+      return n % 2 == 1;
+    };
     std::vector<int> role(nn, 0), masterOf(nn, -1); // 1 a master, 2 a slave
-    std::map<int, double> dist;
+    std::vector<double> dist(nn, -1.0);             // -1 not reached
+    std::vector<int> touched;
     for (const int s : freeNodes) {
       if (reach <= 0.0 || role[s] != 0 || isHeld[s])
         continue;
@@ -950,11 +970,14 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
         continue;
       std::sort(near.begin(), near.end());
       // The mesh's way from s, out to four reaches.
-      dist.clear();
+      for (const int t : touched)
+        dist[t] = -1.0;
+      touched.clear();
       {
         const double limit = 4.0 * reach;
         std::vector<std::pair<double, int>> heap{{0.0, s}};
         dist[s] = 0.0;
+        touched.push_back(s);
         while (!heap.empty()) {
           std::pop_heap(heap.begin(), heap.end(), std::greater<>());
           const auto [dn, n] = heap.back();
@@ -965,8 +988,9 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
             const double dq = dn + len;
             if (dq > limit)
               continue;
-            const auto it = dist.find(q);
-            if (it == dist.end() || dq < it->second) {
+            if (dist[q] < 0.0 || dq < dist[q]) {
+              if (dist[q] < 0.0)
+                touched.push_back(q);
               dist[q] = dq;
               heap.push_back({dq, q});
               std::push_heap(heap.begin(), heap.end(), std::greater<>());
@@ -974,15 +998,18 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
           }
         }
       }
+      int tried = 0;
       for (const auto& [dq, q] : near) {
-        const auto it = dist.find(q);
-        if (it != dist.end() && it->second <= 4.0 * dq)
+        if (dist[q] >= 0.0 && dist[q] <= 4.0 * dq)
           continue; // one wall's, the mesh's way round is short
+        // The nearest three across: past them the line runs through the
+        // same hollow (each test classifies a point against the solid).
+        if (++tried > 3)
+          break;
         const glm::dvec3 mid = 0.5 * (ps + surf->nodes[q]);
         // In the solid, or on a face of it (a blunt trailing edge's flat,
         // which the line between its two edges lies in).
-        inside.Perform(gp_Pnt(mid.x, mid.y, mid.z), 1e-6);
-        if (inside.State() != TopAbs_IN && inside.State() != TopAbs_ON)
+        if (!inSolid(mid))
           continue;
         int to = role[q] == 2 ? masterOf[q] : q;
         if (to == s)
