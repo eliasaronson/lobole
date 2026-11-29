@@ -374,6 +374,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Material slugs `aluminum_7075_t6`, `polycarbonate` and `fr4` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `vNEXT-materials-7075-pc-fr4` |
 
 ## Paths in a project
 

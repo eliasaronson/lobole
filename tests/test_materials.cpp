@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -247,14 +248,15 @@ TEST_CASE("Wood materials are physically usable", "[materials]") {
   }
 }
 
-TEST_CASE("Glass, and only glass, transmits light", "[materials]") {
+TEST_CASE("Glass and clear polycarbonate, and nothing else, transmit light",
+          "[materials]") {
   // The still refracts through a transmissive body and the viewport draws it
   // see-through (docs/rendering/materials.md#glass). A metal that picked up a
   // transmission by accident would vanish from every render, so the
   // partition is exact.
   for (MaterialType t : MaterialLibrary::AllTypes()) {
     const MaterialProperties& m = MaterialLibrary::GetMaterial(t);
-    if (t == MaterialType::GLASS) {
+    if (t == MaterialType::GLASS || t == MaterialType::POLYCARBONATE) {
       CHECK(m.transmission > 0.0f);
       CHECK(m.ior > 1.0f);
       CHECK(CADMaterials::ViewportAlpha(m) < 1.0f);
@@ -341,4 +343,36 @@ TEST_CASE("Building materials have a density, a look and a cut class",
   CHECK(brick.g > brick.b);
   CHECK(MaterialLibrary::GetMaterial(MT::PLASTER).baseColor.g > 0.6f);
   CHECK(MaterialLibrary::GetMaterial(MT::ROOFING_FELT).baseColor.r < 0.05f);
+}
+
+TEST_CASE("7075-T6, polycarbonate and FR4 carry their datasheets' numbers",
+          "[materials]") {
+  const MaterialProperties& a =
+      MaterialLibrary::GetMaterial(MaterialType::ALUMINUM_7075_T6);
+  CHECK(MaterialLibrary::GradeOf("aluminum_7075_t6") == "7075-T6");
+  CHECK(MaterialLibrary::FamilySlug("aluminum_7075_t6") == "aluminum");
+  CHECK(a.density == 2800.0);
+  CHECK(a.yieldMPa == 460.0);
+  CHECK(a.youngGPa == 72.0);
+  CHECK(ElasticDataRefusal(a).empty());
+
+  const MaterialProperties& pc =
+      MaterialLibrary::GetMaterial(MaterialType::POLYCARBONATE);
+  CHECK(pc.density == 1200.0);
+  CHECK(std::abs(pc.youngGPa - 2.344) < 1e-3);
+  CHECK(std::abs(pc.yieldMPa - 62.05) < 0.01);
+  CHECK(pc.transmission > 0.0f);
+  CHECK(ElasticDataRefusal(pc).empty());
+
+  // FR4 weighs as itself, and a study of it is refused: no Poisson's ratio
+  // is published for the laminate.
+  const MaterialProperties& fr4 =
+      MaterialLibrary::GetMaterial(MaterialType::FR4);
+  CHECK(fr4.density == 1900.0);
+  CHECK_FALSE(ElasticDataRefusal(fr4).empty());
+  for (const char* slug : {"aluminum_7075_t6", "polycarbonate", "fr4"}) {
+    MaterialType t{};
+    CHECK(MaterialLibrary::TryMaterialTypeFromString(slug, t));
+    CHECK(MaterialLibrary::Slug(t) == slug);
+  }
 }

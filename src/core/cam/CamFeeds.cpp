@@ -68,6 +68,7 @@ CutClass CutClassOf(const std::string& slug) {
       {"plastic_black", CutClass::Plastic},
       {"petg", CutClass::Plastic},
       {"pla", CutClass::Plastic},
+      {"polycarbonate", CutClass::Plastic},
       {"aluminum", CutClass::Aluminium},
       {"aluminium", CutClass::Aluminium},
       {"brass", CutClass::Brass},

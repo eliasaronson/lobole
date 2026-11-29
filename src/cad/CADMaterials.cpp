@@ -111,6 +111,9 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::ALUMINUM_6082_T6] =
       materials[MaterialType::ALUMINUM_6061_T6];
   materials[MaterialType::ALUMINUM_6082_T6].name = "Aluminium 6082-T6";
+  materials[MaterialType::ALUMINUM_7075_T6] =
+      materials[MaterialType::ALUMINUM_6061_T6];
+  materials[MaterialType::ALUMINUM_7075_T6].name = "Aluminium 7075-T6";
 
   // Non-metals - Low metallic, varied roughness
   materials[MaterialType::PLASTIC_WHITE] = {
@@ -209,6 +212,25 @@ void MaterialLibrary::InitializeMaterials() {
       0.6f,
       0.045f, // ((n-1)/(n+1))^2 at n = 1.55
       "Epoxy"};
+
+  // Clear polycarbonate sheet: shaded as glass is (it transmits), at its own
+  // index (below).
+  materials[MaterialType::POLYCARBONATE] = {
+      glm::vec3(0.95f, 0.97f, 0.98f), // Clear, the faintest cool tint
+      0.0f,
+      0.05f, // polished sheet
+      0.9f,
+      0.051f, // ((n-1)/(n+1))^2 at n = 1.586
+      "Polycarbonate"};
+  // FR4 laminate, unclad and unmasked: the translucent pale green-yellow of
+  // woven glass in epoxy.
+  materials[MaterialType::FR4] = {
+      glm::vec3(0.55f, 0.58f, 0.30f), // Pale green-yellow
+      0.0f,
+      0.35f, // a pressed laminate's satin face
+      0.5f,
+      0.045f, // epoxy's, n = 1.55
+      "FR4"};
 
   // Building materials. Linear base colours, tuned by eye under the corrected
   // tone curve, and matte: none of these has a gloss to speak of, and a felt
@@ -331,6 +353,9 @@ void MaterialLibrary::InitializeMaterials() {
   // body reports no mass instead of a silently-guessed aluminum one.
   materials[MaterialType::ALUMINUM_6061_T6].density = 2700.0f;
   materials[MaterialType::ALUMINUM_6082_T6].density = 2700.0f;
+  // 7075: BIKAR-METALLE, "Aluminium ::: EN AW-7075" datasheet (rev.
+  // 2025-05-23), physical properties: 2.80 g/cm^3.
+  materials[MaterialType::ALUMINUM_7075_T6].density = 2800.0f;
   materials[MaterialType::STEEL].density = 7850.0f;
   // Stainless 1.4301: SCI P413, Design Manual for Structural Stainless
   // Steel, 4th ed. (2017), Table 2.7: 7 900 kg/m^3.
@@ -362,6 +387,17 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::GLASS].ior = 1.52f;
   materials[MaterialType::CONCRETE].density = 2400.0f;
   materials[MaterialType::EPOXY].density = 1150.0f;
+  // Polycarbonate: Covestro (Sheffield Plastics), "Makrolon GP sheet"
+  // typical properties (2011): specific gravity 1.2 (ASTM D792).
+  materials[MaterialType::POLYCARBONATE].density = 1200.0f;
+  // FR4: Roechling, "Durostone EPF S3" technical data sheet (EPGC 202 per
+  // IEC 60893, FR-4 per NEMA; issued 02/09/2024, v1.0): 1.90 g/cm^3
+  // (ISO 1183).
+  materials[MaterialType::FR4].density = 1900.0f;
+  // Polycarbonate transmits, like glass; the same datasheet's refractive
+  // index, 1.586 (ASTM D542).
+  materials[MaterialType::POLYCARBONATE].transmission = 1.0f;
+  materials[MaterialType::POLYCARBONATE].ior = 1.586f;
   // Building materials, as the material of the body (not a wall's bulk with
   // its mortar and voids, which a model draws as separate bodies or not at
   // all). Handbook ranges, the value used in the middle of each:
@@ -409,6 +445,29 @@ void MaterialLibrary::InitializeMaterials() {
   // Moduli: the Aluminum Association's 68.9 GPa, EN 755-2's 70 GPa.
   elastic(MaterialType::ALUMINUM_6061_T6, 68.9f, 0.33f, 240.0f);
   elastic(MaterialType::ALUMINUM_6082_T6, 70.0f, 0.33f, 240.0f);
+  // 7075-T6/T651: EN 485-2's minimum Rp0.2 for plate is 460 MPa over 6-12.5
+  // and 25-50 mm (470 over 12.5-25 mm, 475 at 3-6 mm), taken as 460, the
+  // smallest over 3-50 mm; E 72 GPa and G 27.1 GPa, so nu = E / 2G - 1 =
+  // 0.328. All as BIKAR-METALLE's "Aluminium ::: EN AW-7075" datasheet
+  // (rev. 2025-05-23) reproduces EN 485-2's table and gives the physical
+  // properties; the standard itself was not read.
+  elastic(MaterialType::ALUMINUM_7075_T6, 72.0, 72.0 / (2.0 * 27.1) - 1.0,
+          460.0);
+  // Polycarbonate: Makrolon GP sheet typical properties (above), ASTM D638:
+  // tensile modulus 340 000 psi (2.344 GPa), tensile strength at yield
+  // 9 000 psi (62.05 MPa); Poisson's ratio 0.38 (ASTM E132). Typical
+  // values, "not intended for specification purposes", as the sheet says.
+  elastic(MaterialType::POLYCARBONATE, 340000.0 * 6.894757e-6, 0.38,
+          9000.0 * 6.894757e-3);
+  // FR4: Durostone EPF S3 (above), flexural modulus 24 000 MPa (ISO 178,
+  // loaded across the lamination: the sheet bending in its plane's
+  // stiffness). An isotropic approximation of a woven laminate, which is
+  // stiff in-plane and far softer through its thickness. No Poisson's ratio
+  // (the sheet gives none, and none is entered without a source), so a
+  // structural study of it is refused (ElasticDataRefusal) and the row is
+  // for mass; no yield, a laminate breaks without one (tensile strength 440
+  // MPa along the lamination, ISO 527).
+  elastic(MaterialType::FR4, 24.0, 0.0, 0.0);
   // Structural steel: EN 1993-1-1:2005 §3.2.6(1), E = 210 000 N/mm^2 and
   // nu = 0.3, the clause its expansion is cited from too (below); f_y 250
   // MPa, the generic structural grade the hardening curve applies to.
@@ -583,6 +642,15 @@ void MaterialLibrary::InitializeMaterials() {
   // it).
   thermal(MaterialType::ALUMINUM_6061_T6, 0.07 * 20.0 + 190.0, 23e-6);
   thermal(MaterialType::ALUMINUM_6082_T6, 0.07 * 20.0 + 190.0, 23e-6);
+  // 7075: BIKAR-METALLE's EN AW-7075 datasheet (above): conductivity
+  // 130-160 W/(m K) across tempers, the low end taken; expansion 23.4e-6
+  // per K over 20-100 C.
+  thermal(MaterialType::ALUMINUM_7075_T6, 130.0, 23.4e-6);
+  // Polycarbonate, BULK: Makrolon GP sheet (above): conductivity 1.35
+  // BTU in/(hr ft^2 F) (ASTM C177) = 0.1947 W/(m K); expansion 3.75e-5 per
+  // F (ASTM D696) = 6.75e-5 per K.
+  thermal(MaterialType::POLYCARBONATE, 1.35 * 0.144228, 3.75e-5 * 1.8);
+  materials[MaterialType::POLYCARBONATE].bulkConductivity = true;
   // PLA, BULK: NatureWorks, "Engineering Properties of Ingeo Biopolymer"
   // (NWPD001_080311), page 1: 0.130 W/(m K) at 25 C for amorphous sheet (a
   // printed part is amorphous). No expansion coefficient: NatureWorks
@@ -612,6 +680,12 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::PETG].serviceBasis =
       "heat deflection temperature, 0.45 MPa, ISO 75 (Prusament PETG "
       "datasheet v1.1)";
+  // Makrolon GP sheet (above): "Heat Deflection Temperature @ 66 psi" (0.45
+  // MPa), ASTM D648, 280 F.
+  materials[MaterialType::POLYCARBONATE].serviceMaxC = (280.0 - 32.0) / 1.8;
+  materials[MaterialType::POLYCARBONATE].serviceBasis =
+      "heat deflection temperature, 66 psi (0.45 MPa), ASTM D648 (Makrolon "
+      "GP sheet typical properties)";
 
   // Procedural surface figure: which pattern, its scale per local unit, and
   // its contrast (0..1). Shaded from local object-space position by
@@ -651,6 +725,7 @@ void MaterialLibrary::InitializeMaterials() {
   }
   materials[MaterialType::ALUMINUM_6061_T6].grade = "6061-T6";
   materials[MaterialType::ALUMINUM_6082_T6].grade = "6082-T6";
+  materials[MaterialType::ALUMINUM_7075_T6].grade = "7075-T6";
   materials[MaterialType::BIMETAL_KANTHAL_94S].grade = "KANTHAL 94S";
   materials[MaterialType::DEFAULT].grade.clear();
 }
@@ -701,6 +776,7 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
       {MaterialType::BIMETAL_KANTHAL_94S, "bimetal_kanthal_94s"},
       {MaterialType::ALUMINUM_6061_T6, "aluminum_6061_t6"},
       {MaterialType::ALUMINUM_6082_T6, "aluminum_6082_t6"},
+      {MaterialType::ALUMINUM_7075_T6, "aluminum_7075_t6"},
       {MaterialType::PLASTIC_WHITE, "plastic_white"},
       {MaterialType::PLASTIC_BLACK, "plastic_black"},
       {MaterialType::PETG, "petg"},
@@ -712,6 +788,8 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
       {MaterialType::RUBY, "ruby"},
       {MaterialType::CONCRETE, "concrete"},
       {MaterialType::EPOXY, "epoxy"},
+      {MaterialType::POLYCARBONATE, "polycarbonate"},
+      {MaterialType::FR4, "fr4"},
       {MaterialType::BRICK, "brick"},
       {MaterialType::ROOF_TILE, "roof_tile"},
       {MaterialType::PLASTER, "plaster"},
@@ -775,7 +853,8 @@ MaterialLibrary::GetMaterialOrDefault(const std::string& slug) {
 }
 
 std::string MaterialLibrary::FamilySlug(const std::string& slug) {
-  if (slug == "aluminum_6061_t6" || slug == "aluminum_6082_t6")
+  if (slug == "aluminum_6061_t6" || slug == "aluminum_6082_t6" ||
+      slug == "aluminum_7075_t6")
     return "aluminum";
   return slug;
 }

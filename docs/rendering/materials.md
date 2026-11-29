@@ -24,6 +24,13 @@ modulus of 7.8 MPa from Bambu Lab's datasheet, and no yield, since an
 elastomer has none; a study on it reports stress without a factor of
 safety, and its linear solve is honest only for small strains. A CAM job
 does not cut it (no chip-load band exists for an elastomer).
+`polycarbonate` is clear sheet (a guard, a cover): 1200 kg/m³, Makrolon GP
+sheet's typical modulus and yield, and it transmits like glass at its
+index, 1.586. `fr4` is the glass-epoxy laminate (EPGC 202): 1900 kg/m³ and
+a 24 GPa modulus from Röchling's Durostone EPF S3 sheet, an isotropic
+approximation of a woven laminate. No Poisson's ratio is published for
+it, so a structural study of an FR4 body is refused and the row is for its
+mass, as the bimetal's is.
 
 
 ### The feature that holds a material
@@ -64,13 +71,15 @@ cache hit) still reaches every body.
 ### Grades
 
 A shop orders an alloy and a temper, not "aluminium", so aluminium is
-graded rows only: `aluminum_6061_t6` and `aluminum_6082_t6`. There is no
+graded rows only: `aluminum_6061_t6`, `aluminum_6082_t6` and
+`aluminum_7075_t6`. There is no
 generic `aluminum`: across alloys the yield runs from under 100 MPa to over
 500 and the conductivity from 120 to 237 W/(m·K), so no one row is right,
 and a document naming it is refused at load, naming the grades. Each grade
 carries its specification's MINIMUM yield for plate (240 MPa: ASTM B209 for
-6061-T6/T651 at 6.3-100 mm, EN 485-2 for 6082-T6/T651 at 12.5-100 mm), which
-is what a design may count on; its modulus (68.9 and 70 GPa); its thermal
+6061-T6/T651 at 6.3-100 mm, EN 485-2 for 6082-T6/T651 at 12.5-100 mm; 460
+MPa, EN 485-2 for 7075-T6/T651 at 3-50 mm), which
+is what a design may count on; its modulus (68.9, 70 and 72 GPa); its thermal
 numbers ([../simulation/README.md](../simulation/README.md#thermal)); and
 one density and look. Every row has a `grade`,
 what a drawing's parts list and title block print: a grade row its grade
@@ -271,7 +280,8 @@ STEP ([assemblies](../assemblies/README.md#configurations-per-placement)).
 ## Glass
 
 `MaterialProperties::transmission` (0..1, 0 = opaque) and `ior`. `glass` is
-1.0 and 1.52; every other material is 0. It is a material property, not an
+1.0 and 1.52, `polycarbonate` 1.0 and 1.586 (clear sheet); every other
+material is 0. It is a material property, not an
 appearance field.
 
 ### In the viewport
@@ -318,8 +328,8 @@ A section cap of a transmissive body is drawn as glass too.
 
 - `tools/ctest -L materials` (`tests/test_materials.cpp`) — the pattern partition,
   `PatternAxis` (a long board picks its length, a sheet its thickness, a
-  cube is deterministic), slug refusal, that glass and only glass
-  transmits with an IOR over 1, and that each building material has its
+  cube is deterministic), slug refusal, that glass and clear
+  polycarbonate, and nothing else, transmit with an IOR over 1, and that each building material has its
   density in its handbook range, a matte look, a modulus where one is
   sourced and the `NotCut` class.
 - `tests/appearance_smoke.py` — override, clear, zero features executed.

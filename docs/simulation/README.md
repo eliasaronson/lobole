@@ -2696,6 +2696,8 @@ beside it in `src/cad/CADMaterials.cpp`:
 | `aluminum_6061_t6`, `aluminum_6082_t6` | 191.4 (at 20 °C) | 23e-6 | EN 1999-1-2:2007 §3.3.1.3(1), λ = 0.07 θ + 190 for 3xxx and 6xxx (read in the English column of its Ukrainian adoption, DSTU-N B EN 1999-1-2:2010; the 2023 edition was not checked); EN 1999-1-1 §3.2.5 (as SCIA's EN 1999-1-1 training manual quotes it) |
 | `pla` (bulk) | 0.130 (amorphous, 25 °C) | none | NatureWorks, *Engineering Properties of Ingeo Biopolymer* (NWPD001_080311). NatureWorks publishes no measured expansion coefficient (its Moldflow report's 8.5e-5 is marked a generic estimate), so a thermal load on PLA is refused |
 | `petg` (bulk) | 0.21 | 5.1e-5 (−30 to 40 °C) | Eastman, *Eastar copolyester 6763 technical information* (MBS-80Q 2/12), Table 2 (ASTM C177, ASTM D696) |
+| `aluminum_7075_t6` | 130 (the low end of 130–160 across tempers) | 23.4e-6 (20–100 °C) | BIKAR-METALLE, *Aluminium ::: EN AW-7075* datasheet (rev. 2025-05-23) |
+| `polycarbonate` (bulk) | 0.1947 | 6.75e-5 | Covestro (Sheffield Plastics), *Makrolon GP sheet* typical properties (2011): 1.35 BTU·in/(hr·ft²·°F), ASTM C177; 3.75e-5 per °F, ASTM D696 |
 
 Copper, bronze, titanium, the other plastics and the woods have none
 until one is cited (wood conducts differently along and across the grain,

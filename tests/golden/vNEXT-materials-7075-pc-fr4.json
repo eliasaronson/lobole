@@ -1,0 +1,48 @@
+{
+  "format": "designer-document",
+  "version": 239,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Upright",
+      "id": 1,
+      "material": "aluminum_7075_t6",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 10.0,
+      "height": 5.0,
+      "depth": 4.0
+    },
+    {
+      "type": "Box",
+      "name": "Cover",
+      "id": 2,
+      "material": "polycarbonate",
+      "position": [
+        20,
+        0,
+        0
+      ],
+      "width": 10.0,
+      "height": 5.0,
+      "depth": 4.0
+    },
+    {
+      "type": "Box",
+      "name": "Board",
+      "id": 3,
+      "material": "fr4",
+      "position": [
+        40,
+        0,
+        0
+      ],
+      "width": 10.0,
+      "height": 5.0,
+      "depth": 4.0
+    }
+  ]
+}

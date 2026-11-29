@@ -36,6 +36,9 @@ enum class MaterialType {
   // aluminium (FamilySlug).
   ALUMINUM_6061_T6,
   ALUMINUM_6082_T6,
+  // The high-strength plate alloy an upright, a hub or a rocker is machined
+  // from: about twice 6082's yield.
+  ALUMINUM_7075_T6,
 
   // Non-metals
   PLASTIC_WHITE,
@@ -74,6 +77,15 @@ enum class MaterialType {
   // pigmented black an inlay is poured in -- a clear pour is this with a
   // glass appearance.
   EPOXY,
+  // Polycarbonate sheet: a guard, a window, a battery box's cover. Its own
+  // row because PETG's 1270 kg/m3 reads it a twentieth heavy and its
+  // stiffness is another plastic's.
+  POLYCARBONATE,
+  // FR4 (EPGC 202) glass-epoxy laminate: a circuit board, an insulating
+  // barrier. A woven laminate, so its stiffness is a sheet's, in-plane; the
+  // row is an ISOTROPIC approximation and carries no Poisson's ratio (none
+  // is published for it), so a structural study of it is refused.
+  FR4,
 
   // Building materials (v165): what a house is made of, so its mass and its
   // parts list mean something and a finish is not an override on concrete.
