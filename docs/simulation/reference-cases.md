@@ -43,6 +43,10 @@ Published benchmarks and closed forms the solvers are run against, each through 
 | MacNeal and Harder's thick-walled cylinder, nearly incompressible (`mh_cylinder`) | u_r_nu_04999 | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 5(c) (thick-walled cylinder, nu = 0.4999) | 0.0050623 mm | 0.0050501 | -0.24 % | <!-- ccx -->0.0050501 | -0.24 %<!-- /ccx --> | 0.5 % |
 | A cantilever's first frequency (`modal_beam`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 835.52 Hz | 833.44 | -0.25 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A bar pressed past yield (`plastic_bar`) | plastic_strain | linear isotropic hardening under uniaxial stress: eps_p = (sigma - f_y) / H, H = E/99 (EN 1993-1-5:2006 Annex C.6(2), the library's curve) | 0.023571 | n/a |  | <!-- ccx -->0.023571 | 0.00 %<!-- /ccx --> | 0.2 % |
+| A cantilever strip's first frequency, as shells (`shell_modal`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 83.551 Hz | 84.098 | +0.65 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| A square plate under pressure, as shells (`shell_plate`) | simply_supported | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 8: the simply supported square plate under uniform load, w = 0.00406 q a^4 / D | 0.00406 | 0.0040726 | +0.31 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| A square plate under pressure, as shells (`shell_plate`) | clamped | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 35: the clamped square plate under uniform load, w = 0.00126 q a^4 / D | 0.00126 | 0.0012624 | +0.19 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| MacNeal and Harder's Scordelis-Lo roof, as shells (`shell_roof`) | w_free_edge | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the Scordelis-Lo roof | 0.3024 mm | 0.29948 | -0.97 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
 | Conduction through a pipe wall (`thermal_pipe`) | heat_w | steady radial conduction in series with a film: Q = 2 pi L (T_i - T_inf) / (ln(r_o/r_i)/k + 1/(h r_o)) (Incropera & DeWitt, Fundamentals of Heat and Mass Transfer, ch. 3, the cylindrical wall) | 9.9882 W | 9.9882 | 0.00 % | <!-- ccx -->9.9882 | 0.00 %<!-- /ccx --> | 0.1 % |
 
 ## The cases
@@ -176,6 +180,25 @@ Verifies modal tet10. a 100 x 10 x 10 mm steel cantilever (E 210 GPa, 7850 kg/m^
 Verifies plasticity (CalculiX). a 10 x 10 x 40 mm steel bar on rollers at x = 0, y = 0 and z = 0, 300 MPa on its top; the library's steel curve, linear hardening at E/100 (H = E/99 in plastic strain) from f_y 250 MPa; 5 mm elements, 6 increments.
 
 - **plastic_strain**, theory: the stress is uniform, so the element holds it exactly; what is left is CalculiX's increments, each converged to its residual, and the plastic strain carried from its integration points to the nodes.
+
+### A cantilever strip's first frequency, as shells (`shell_modal`)
+
+Verifies modal shell. a 100 x 10 x 1 mm steel strip (E 210 GPa, nu 0.3, 7850 kg/m^3) clamped at x = 0, its top face solved as shell elements; 2 mm elements.
+
+- **f1**, theory: a strip a tenth as wide as it is long bends nearly as a beam: the clamp's hold of its Poisson curvature stiffens it towards the plate's E / (1 - nu^2), 4.8 % for a wide plate and a fraction of a percent at b/L = 0.1; at nu = 0 the same strip is within 0.02 % (tests/test_fem_shell.cpp).
+
+### A square plate under pressure, as shells (`shell_plate`)
+
+Verifies static shell. a 100 x 100 x 1 mm steel plate (E 210 GPa, nu 0.3), its top face solved as shell elements, 0.01 MPa on it; simply supported (each rim held across the plate) and clamped (each rim fixed); 4 mm elements; the middle's deflection over q a^4 / D.
+
+- **simply_supported**, theory: thin-plate theory at a/t = 100, where Mindlin's shear adds under 0.1 %; the element converges to it from below as h^2 (0.02 % at 16 across on a structured mesh, tests/test_fem_shell.cpp), and Netgen's unstructured 25 across is within a percent.
+- **clamped**, theory: as simply supported; a clamped edge's moment gradient is steeper, 0.5 % at 16 across on a structured mesh.
+
+### MacNeal and Harder's Scordelis-Lo roof, as shells (`shell_roof`)
+
+Verifies static shell. a cylindrical roof, mid-surface radius 25, 50 long, 80 degrees of arc, 0.25 thick, E 4.32e8 and nu 0 stated by the study (its units read as mm and MPa); its outer face solved as shell elements under 90 a unit of mid-surface area downwards; its curved end held across the axis (a diaphragm), its straight sides free, half its length with a roller on the middle (a symmetry plane); 1.5 mm elements; the vertical motion of a free edge's middle.
+
+- **w_free_edge**, benchmark: the published value is a converged deep-shell answer, which converged shell elements put at 0.300-0.302; a flat facet converges to it as h^2 from below (-0.6 % at 24 x 24 on a quarter, tests/test_fem_shell.cpp).
 
 ### Conduction through a pipe wall (`thermal_pipe`)
 
