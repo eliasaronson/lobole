@@ -4,6 +4,7 @@
 #include "IconsFontAwesome6.h"
 #include "app/guitests/GuiTestsCommon.h"
 #include "core/Angles.h"
+#include "core/Command.h"
 #include "core/Measure.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
@@ -1394,6 +1395,61 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     // ...and it says WHICH leaf, which is what the connector needs.
     IM_CHECK_EQ(pick.innerPath.size(), (size_t)1);
     IM_CHECK(pick.innerPath[0] == innerId);
+  };
+
+  // A mirrored occurrence (docs/assemblies/README.md#mirrored-occurrences)
+  // is drawn and picked as its part's opposite hand: the box the renderer
+  // drew is the part's reflected about its XZ plane, a pick on it names its
+  // occurrence and a face, and a connector on that face stands on the
+  // mirror image.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_mirrored_occurrence_draws_and_picks_its_mirror");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    // Off its XZ plane, so its mirror image is somewhere else.
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::make_unique<BoxFeature>(
+            "Box", glm::dvec3(0.0, 3.0, 0.0), 2.0, 2.0, 2.0)),
+        *Doc());
+    ctx->Yield(2);
+    glm::dvec3 plo, phi;
+    IM_CHECK(
+        Measure::WorldBounds(Doc()->GetBodies(), glm::dmat4(1.0), plo, phi));
+    IM_CHECK(plo.y > 1.0); // wholly on the +y side of its XZ plane
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Mirror");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence box;
+    box.name = "Box RH";
+    box.partId = s_App->parts[0].id;
+    box.fixed = true;
+    box.mirror = true;
+    const uint64_t occId = s_App->assembly->AddOccurrence(box);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+
+    glm::vec3 lo, hi;
+    IM_CHECK(ui::VisibleSceneBounds(*s_App, lo, hi));
+    IM_CHECK(std::abs(lo.y + phi.y) < 1e-3); // drawn reflected
+    IM_CHECK(std::abs(hi.y + plo.y) < 1e-3);
+    ui::FitCameraToDocument(*s_App);
+    s_App->camera->StopAnimation();
+    ctx->Yield(3);
+    const glm::vec2 screen =
+        ui::WorldToScreen(*s_App, (lo + hi) * 0.5f) - s_App->viewportPos;
+    const Ray ray = s_App->faceSelector->ScreenToWorldRay(
+        screen.x, screen.y, static_cast<int>(s_App->viewportSize.x),
+        static_cast<int>(s_App->viewportSize.y), *s_App->camera);
+    ui::AssemblyFacePick pick;
+    IM_CHECK(ui::PickAssemblyFace(*s_App, ray, pick));
+    IM_CHECK(pick.occurrenceId == occId);
+    IM_CHECK(!pick.face.name.empty());
+    Connector c;
+    c.occurrenceId = occId;
+    c.anchor.face = pick.face;
+    const auto frame = ui::ConnectorWorldFrame(*s_App, c);
+    IM_CHECK(frame.has_value());
+    const glm::dvec3 at((*frame)[3]);
+    IM_CHECK(at.y < -plo.y + 1e-6 && at.y > -phi.y - 1e-6); // on the mirror
   };
 
   // Hovering an occurrence lights the WHOLE of it. It lit only the face
