@@ -93,7 +93,13 @@ TEST_CASE("a torque takes a cylinder's axis and refuses a face without one",
   CHECK(t == fem::LoadType::Torque);
   CHECK(fem::LoadTypeFromString("remote", t));
   CHECK(t == fem::LoadType::Remote);
-  CHECK_FALSE(fem::LoadTypeFromString("moment", t));
+  CHECK_FALSE(fem::LoadTypeFromString("twist", t));
+  // A moment is a beam study's load (docs/simulation/README.md#beam-studies)
+  // and refused on a solid one, which takes a torque on a face.
+  CHECK(fem::LoadTypeFromString("moment", t));
+  fem::Load moment;
+  moment.type = t;
+  CHECK_FALSE(fem::LoadModelRefusal(fem::StudyModel::Solid, moment).empty());
 }
 
 #if defined(HAVE_NETGEN) && defined(HAVE_FEM_SOLVER)

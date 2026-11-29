@@ -37,8 +37,11 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
 // A beam study's answer: per case its members, reactions, load points (and
 // with `nodes: true` every node), the frame's joints and what was not
 // modelled, the probes `rotation` asks for, and a receipt.
+// `probes`: read `nodes` and `rotation` (study_results; run_study takes
+// neither).
 nlohmann::json BeamResultsJson(const RpcParams& p, const fem::Study& study,
-                               const fem::StudyRuntime& rt, bool stale);
+                               const fem::StudyRuntime& rt, bool stale,
+                               bool probes);
 
 // study_probe / study_result on a beam study: `quantity` one of
 // member_stress, member_fos (with `member`) or displacement (at `at_mm`),

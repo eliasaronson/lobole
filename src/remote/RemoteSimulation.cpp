@@ -947,6 +947,19 @@ uint64_t MakeFirstSimulation(ui::AppState& state, const std::string& m,
           "solve heat yet (docs/simulation/README.md#not-done)");
     if (p.contains("material"))
       (void)StudyMaterialOf(p.at("material"));
+    if (p.contains("model")) {
+      fem::StudyModel model = fem::StudyModel::Solid;
+      const std::string want = p.at("model").get<std::string>();
+      if (!fem::StudyModelFromString(want, model))
+        throw std::runtime_error("model '" + want +
+                                 "' is not one of: " + fem::kStudyModelNames);
+      if (const std::string why = fem::StudyModelRefusal(model, type);
+          !why.empty())
+        throw std::runtime_error(why);
+      if (model == fem::StudyModel::Beam && state.assembly)
+        throw std::runtime_error("a beam study is a part's: it reads one "
+                                 "part's tube members");
+    }
   } else if (p.contains("study")) {
     throw std::runtime_error("no such study");
   }
@@ -4525,11 +4538,18 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       return stamp(out);
     }
 
-    // A beam study's answer (docs/simulation/README.md#beam-studies).
+    // A beam study's answer (docs/simulation/README.md#beam-studies); its
+    // probes are study_results' alone.
+    if (m == "study_results" && !s->IsBeam()) {
+      if (p.contains("nodes") || p.contains("rotation"))
+        throw std::runtime_error("nodes and rotation read a beam study's "
+                                 "result (model: beam)");
+    }
     if (s->IsBeam()) {
       if (!rt->beam)
         throw std::runtime_error("study has not been run");
-      return stamp(remote::BeamResultsJson(p, *s, *rt, host.Stale(id)));
+      return stamp(remote::BeamResultsJson(p, *s, *rt, host.Stale(id),
+                                           m == "study_results"));
     }
 
     // An assembly study's answer carries its role table (S1): the reader

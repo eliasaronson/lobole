@@ -241,10 +241,10 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
 }
 
 json BeamResultsJson(const RpcParams& p, const fem::Study& study,
-                     const fem::StudyRuntime& rt, bool stale) {
+                     const fem::StudyRuntime& rt, bool stale, bool probes) {
   const fem::beam::StudyRun& run = *rt.beam;
   const fem::beam::FrameModel& model = run.model;
-  const bool withNodes = p.value("nodes", false);
+  const bool withNodes = probes && p.value("nodes", false);
   // The probe: a least-squares rotation of points about an axis.
   struct Probe {
     std::vector<int> nodes;
@@ -252,7 +252,7 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
     glm::dvec3 origin{0.0}, axis{0.0};
   };
   std::optional<Probe> probe;
-  if (p.contains("rotation")) {
+  if (probes && p.contains("rotation")) {
     const json& r = p.at("rotation");
     if (!r.is_object() || !r.contains("points_mm") ||
         !r.contains("axis_origin_mm") || !r.contains("axis_dir"))
