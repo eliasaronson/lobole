@@ -94,21 +94,42 @@ def stage_key(script, projects):
     return h.hexdigest()[:16], [os.path.relpath(f, ROOT) for f in files]
 
 
-def run_stage(name, script, extra, port, cap):
+def run_stage(name, script, extra, port, cap, receipt):
+    """Run one stage; (rc, wall s, log, note). A stage that has written its
+    receipt and printed its `receipt:` line but does not exit within a
+    minute is stopped and counted as done (stage_aero has hung at exit
+    once, after its receipt, with one thread left), and says so."""
     log = os.path.join(OUT, f"stage_{name}.log")
     cmd = [sys.executable, os.path.join(HERE, script), "--port", str(port)] \
         + extra
     t = time.time()
+    note = None
     with open(log, "w") as fh:
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=fh,
                              stderr=subprocess.STDOUT)
-        try:
-            rc = p.wait(timeout=cap)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            rc = "timeout"
-    return rc, round(time.time() - t, 1), os.path.relpath(log, ROOT)
+        done_at = None
+        while True:
+            try:
+                rc = p.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if time.time() - t > cap:
+                p.kill()
+                p.wait()
+                rc = "timeout"
+                break
+            if done_at is None and os.path.exists(receipt) and \
+                    os.path.getmtime(receipt) > t and \
+                    "receipt:" in open(log).read():
+                done_at = time.time()
+            if done_at is not None and time.time() - done_at > 60:
+                p.kill()
+                p.wait()
+                rc = 0
+                note = "wrote its receipt, then did not exit: stopped"
+                break
+    return rc, round(time.time() - t, 1), os.path.relpath(log, ROOT), note
 
 
 # ---------------------------------------------------------------------------
@@ -359,8 +380,11 @@ def main():
                 raise SystemExit(f"{name} must run (its inputs changed): "
                                  "pass --port")
             print(f"== {name}: running {script}", flush=True)
-            rc, wall, log = run_stage(name, script, extra, args.port, cap)
+            rc, wall, log, note = run_stage(name, script, extra, args.port,
+                                            cap, rp)
             row.update({"ran": True, "rc": rc, "wall_s": wall, "log": log})
+            if note:
+                row["note"] = note
             if rc != 0:
                 summary["stages"].append(row)
                 summary["failed"] = name

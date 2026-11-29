@@ -168,10 +168,10 @@ target (205 kg without driver, 30 kg frame).
 on the built car, above) and 2 are documentation (the SES equivalency),
 which CAD cannot check. The stages checked 25 rules `fs_rules.py` does not
 carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.4.1, T 2.5.1, T 2.6.4, T 3.19.4,
-T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4, T 8.3.1, T 2.9.3 here, …):
-21 pass and 4 are not checked (T 2.3.4 nose radius: no nose yet; T 2.8.4
-steering free play, T 6.1.13 / T 6.2 / T 11.8.4 pedal electrics: not
-geometry; T 8.3.2's 50 N cases did not converge).
+T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4, T 8.3.1/2, T 2.9.3 here,
+…): 22 pass and 3 are not checked (T 2.3.4 nose radius: no nose yet;
+T 2.8.4 steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal
+electrics: not geometry).
 
 ### Clashes
 
