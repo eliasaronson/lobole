@@ -55,7 +55,9 @@ minute.
 | `fs_spec.py` | the top-level choices, the targets (`TARGET`), the cell, the accumulator's envelope, the suspension's pickup envelope |
 | `fs_rules.py` | the rulebook as data: each checkable rule's ID, values, how it is checked and which module checks it |
 | `fs_templates.py` | Percy (T 4.3), the cockpit opening and cross-section templates, the tire keep-out zones and the aero box, as bodies |
-| `fs_frame.py`, `fs_frame_fem.py` | the frame's node graph designed from the templates, the pickups and the accumulator; built with the tube system; the beam model (torsion, the rules' load cases, right-sizing per role) |
+| `fs_frame.py` (+ `fs_frame_sizes.json`) | the frame's node graph designed from the templates, the pickups and the accumulator, each member's role and its tube; built with the tube system |
+| `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, the car's design cases, every rule load case, the suspension's loads resolved to the pickups, the sizing |
+| `fs_frame_fem.py` | the generator's own beam model, kept for the torsion's cross-check |
 | `fs_hardpoints.py` (+ `.json`) | the suspension hardpoints, searched against kinematic targets inside the frame's pickup envelope |
 | `fs_suspension.py` | the suspension's parts and assembly, its mates and motion studies |
 | `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, brake; the upright's topology study and its machined form; the corners on the suspension |
@@ -153,6 +155,11 @@ correction (cells at their datasheet mass), the undertray by its layup
 | with driver (app) | 140 / 123 / 40 kg m^2 | | |
 | torsional stiffness (frame, beam model) | 2864 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 44.0 kg | <= 30 | miss |
+
+The table is the car stage's last run, before the frame round
+([The frame](#the-frame)): that round changed the frame, the seat (50 deg)
+and the accumulator's box, and the car's own rows follow when the car
+stage runs on them.
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
 7, cooling 6, wiring 6, LV electronics 3, the footwell's floor closeout and
@@ -258,6 +265,137 @@ steering column, firewall, the TSAC's cells), and `front_steer.mp4`, the
 front suspension steered lock to lock with its four corners (the
 suspension's own study; a study cannot be driven from the car's assembly).
 
+## The frame
+
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.3 kg with the
+accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3), 84
+members; torsional stiffness 3216 N m/deg (the app's beam study; the
+generator's own Euler-Bernoulli model reads 3068, 4.8 % less); every rule
+case passes.
+
+### The analysis is the app's beam study
+
+`fs_frame_beam.py`, on the frame as built (its Copes say which members
+meet) and on its structural members alone:
+
+| study | held | cases | judged at |
+|---|---|---|---|
+| torsion | the rear pickups, pinned (rigid tabs) | 1000 N m through the front pickups, vertical | >= 2500 N m/deg |
+| car braking 1.5 g, cornering 1.6 g, bump 3 g | three supports (3-2-1) that carry under 15 N | all four corners' tire forces resolved through the links to the pickups; the sprung car's inertia balancing them | 4130's 435 MPa over 1.5 |
+| rule cases, structural members only | the hoops' feet, the rear bay's lower corners | T 4.5.3 shoulder 2 x 13 kN at +10 and -20 deg, T 5.5.2 2 x 7 kN at both, T 4.5.4 2 x 19.5 kN, T 5.7.3 890 N, SES main hoop 5 / 6 / -9 kN, EV 5.5.8 40 / 40 / 20 g at the accumulator's mounts | T 3.2.4 welded: 300 MPa (ultimate) for T 4.5.3 / 4.5.4, 180 (yield) for the rest; SES top <= 25 mm |
+
+- **Which strength where.** T 3.2.4 takes the lower of its own values and
+  the material's, so 4130's 435 MPa never raises a rule allowable: the rule
+  cases use the welded 180 / 300 MPa (a beam's peak is at its end, a
+  weld). T 4.5.3 and T 4.5.4 ask the anchorages to support their loads, so
+  the welded ultimate; T 5.5.2 names the welded yield for 7 kN on the same
+  structure. The design cases are no rule's: 4130's own yield with a factor
+  of 1.5. 4130 is an alloyed steel by T 3.2.2, so the SES carries T 3.4.3's
+  tests.
+- **T 3.2.5**: a tube under 1.2 mm or 6695 mm^4 counts for no structural
+  rule, so the rule cases run on a part without the free members.
+- **Suspension loads**: fs_corner's tire forces resolved through the
+  upright, the links and the rocker (`corner_loads`: UCA legs, tie rod and
+  pushrod as two-force links, the LCA a rigid arm with the pushrod on it,
+  the rocker on its axis); each pickup's load put on the tube its tab is
+  welded to, with the moment of its offset.
+- **The car's inertia**: the driver (60 % at the lap anchors, 40 % at the
+  shoulder anchors), the accumulator (at its mounts, a rigid bolt group
+  about its centre of mass), the frame's own tubes (gravity) and the rest
+  at frame nodes weighted so the sprung CoG is the one the tire forces
+  assume.
+- **Buckling**: Euler, pinned-pinned over the longest run between joints;
+  least 2.2 (the MH brace, SES case).
+
+| case | largest combined stress | where | factor |
+|---|---|---|---|
+| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 165 MPa | shoulder harness bar | 1.82 on 300 |
+| T 5.5.2 2 x 7 kN at +10 deg | 89 MPa | shoulder harness bar | 2.03 on 180 |
+| T 4.5.4 lap + anti-sub 2 x 19.5 kN | 125 MPa | SIS diagonal | 2.40 on 300 |
+| T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.30 |
+| SES main hoop | 100 MPa (the hoop itself 69); top moves 1.05 mm | MH base | 1.81 |
+| EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 148 / 135 / 69 MPa | rear floor diagonals, firewall V | 1.21 / 1.34 / 2.62 |
+| car braking 1.5 g / cornering 1.6 g / bump 3 g | 267 / 151 / 280 MPa | footwell floor cross, bulkhead support upper | 1.63 / 2.88 / 1.55 on 435 |
+
+### Sizing
+
+Every member starts at its role's T 3.2.1 minimum (`fs_spec.TUBE`): 30 x 2
+hoops, 25.4 x 2.4 shoulder bar, 25.4 x 1.65 impact, bracing and harness
+attachment, 25.4 x 1.2 bulkhead support and the members a rule case loads
+("structural"), 16 x 1 the free members (pickup posts, floor crosses and
+diagonals). `stage_frame.py --size` steps a member (a left / right pair
+together) up its ladder while a case overloads it, round after round on
+the app, and writes `fs_frame_sizes.json`: seven members left their
+minimum (the bulkhead support's upper members and the front LCA's floor
+cross to 25.4 x 1.65 for the front rocker and the braking LCA, the
+footwell posts), 0.9 kg above the minimums in all. The torsion needed
+nothing: 3216 against 2500 with every member at its minimum.
+
+### What changed, and why
+
+- **The main hoop's top**: the SES load sits where the braces' heads and
+  the main hoop plane V's apex meet, one node at the top's centre (the
+  braces one bolted A-frame there). With the braces 18.5 mm off the
+  centre and the V's legs 90 mm apart, the top's transverse shear made
+  the section maximum 263 MPa against the welded 180. The V's feet moved
+  from the belt anchors to where the bar meets the hoop: the 6 kN across
+  goes down legs 23 deg off vertical, and the anchors' pull no longer
+  drags the top forward. The main hoop is 30 x 2 (it was 31.75 x 2.4).
+- **The harness**: the bar as low as T 5.5.5 allows with margin (the belt
+  15 deg down to its top), its struts back to the post that also carries
+  the accumulator's rear mounts (0.88 of a strut's force along x), and a
+  cross member tying the hoop's SIS nodes, which the bar's diagonals push
+  apart (336 MPa in the hoop's legs without it). The struts are bolted
+  for the lift-out (EV 5.3.1, checked).
+- **The rear impact structure** (T 3.15.5): an M of four legs, 1.20 m of
+  tube, for the three rungs' 1.44 m. Read in rear view with the section
+  square to each member, every 100 x 200 IA position from 30 to 350 mm
+  holds a full section with 3 mm to spare a side (the rungs had 1.4). An
+  X (1.00 m) passes by 0.3 mm, a tube's tolerance; a 1.5 mm steel plate
+  is 1.6 kg and an alternative structure (T 3.4.2).
+- **The side impact structure's diagonal** is a V from the lap anchor up
+  to both hoops' SIS nodes: one member a side fewer than a post with a
+  diagonal either side, and the lap belts' pull puts both legs in tension.
+- **The accumulator's mounts** (EV 5.5.8): four nodes the floor is
+  triangulated for (`fs_frame.tsac_mount_nodes`): the firewall V's feet on
+  the MH base with a diagonal each back to the first floor cross, and the
+  rear mount post's floor cross with one diagonal to the rear corner.
+- **The accumulator's box** grew to 480 x 431 x 200 (Power and the cells),
+  which moved the rear plane 32 mm back to x 1716.
+- **Pickup tabs** sit on rails, posts and panels, never on a floor
+  diagonal (a light floor tube carried the front LCA's front pivot and
+  bent at 2.3 times its allowable under braking).
+
+### What holds the frame above 30 kg
+
+Of 38.9 kg of tube (the tabs are 0.4): 48 members at the impact row's
+25.4 x 1.65 are 23.4 kg (the lower rails, SIS, bulkhead, both hoops'
+bracing, the accumulator's side and rear structure and the harness's
+members), the hoops and the shoulder bar 5.9, the bulkhead support 3.5,
+the rule-loaded "structural" members 3.7 (the firewall V, the MH base and
+plane cross, the rear floor for the accumulator's mounts), the free
+members 2.3; 0.9 kg is above the members' minimums. A 30 kg frame would
+have to drop a quarter of the impact-row tube the rules ask for in this
+layout: the rear bay's length (the accumulator box, 480 mm, sets it), the
+footwell's (the pedals moved 94 mm forward with the recline) and the
+harness and accumulator mounts' structure are where it is.
+
+### Centre of mass
+
+Seat back 50 deg (it was 35): the one lever that lowers both the driver
+and the main hoop, which already sits at the helmet line's design
+clearance (T 4.3.1, 55 mm), so lowering it alone gains 5 mm of hoop and
+0.1 mm of CoG. Against 35 deg the driver's centre of mass is 40 mm lower
+(Winter's segments on Percy), the helmet 86 mm and with it the main hoop
+(top 1116), the steering wheel 36 mm (raised 50 mm against the shoulder so
+its rim clears the thighs by 13 mm, as at 35 deg) and with it the front
+hoop's top (T 2.8.8). The pedals moved forward with the shoulders'
+rearward travel (94 mm), so the main hoop, the accumulator and the rear
+pickups stay where they were and the front share rises (~47 %). The
+generator's estimate on the car stage's last rows: CoG z 268.5 mm with the
+driver (289.1), of which the driver 11.7 mm and the frame (lower and 4.6
+kg lighter) 8.0 mm; at 45 deg it would be ~274. The car stage measures it.
+
 ## Power and the cells
 
 `fs_laptime.py` (generator model, not the app; run it with
@@ -322,8 +460,13 @@ gives +0.15 K/s at 16 A).
   at >= 0.10 W/K a cell (h ~35 W/m^2 K over 60 % of the can). The present
   22.5 mm pitch leaves ~1 mm between cans, which carries no air: the
   accumulator stage needs ~25 mm pitch, or an end-plate heat path, and
-  ducts and fans. That and the six sections are the accumulator stage's
-  rework; the container will grow (the frame's `ACCUMULATOR_BOX` with it).
+  ducts and fans. The frame reserves the box for it
+  (`fs_spec.ACCUMULATOR_SIZE_MM`, 480 x 431 x 200 mm, 60 longer and 31
+  wider than the 22.5 mm pack's): two sections abreast and three along,
+  the air running fore and aft in 3.45 mm lanes between the cells'
+  columns (25.0 mm across, 22.5 along), four 92 mm fans on the lid over
+  the front electronics bay, an outlet plenum at the rear. Its inside and
+  the six sections are the accumulator stage's.
 - If a cooling test misses 0.10 W/K, D (P50B 4p, eight sections) is the
   answer: it finishes uncooled at 30 kW.
 
@@ -363,10 +506,12 @@ every stage.
 
 ## What the app cannot do, and what the generator does instead
 
-- **Frame stiffness**: no beam elements, and a coped multi-body frame solves
-  body by body. The generator's own beam model gives the torsion and the
-  rules' load cases, labelled as such, cross-checked by one fused sub-frame
-  solved in the app.
+- **Beam studies**: one support set a study, one material, no member
+  subset, so the frame's analysis is five studies on two parts (the rule
+  cases on a second part of the structural members alone); the result's
+  `axial_n` is unsigned, so `fs_frame_beam` reads a member's compression
+  from its end nodes' motion, and no study buckles a member, so Euler's
+  load is checked beside it ([The frame](#the-frame)).
 - **Aero forces**: no CFD. The wings and the undertray are drawn and
   rule-checked; the wings' forces are a hand estimate labelled as one.
 - **Thin skins**: a Shell of a filleted loft does not build; the nose's
@@ -384,13 +529,13 @@ every stage.
 
 ## Open design questions
 
-- **CoG height** 289 mm with the driver against the 270 target: the driver
-  (75 kg at z 391, a 35 deg seat back) and the frame (43 kg at z 359) set it.
-  A more reclined seat, or a lower main hoop with it, is the lever.
+- **CoG height**: 289 mm as the car stage last measured it, ~268 mm by
+  the frame round's estimate with the 50 deg seat and the new frame
+  ([Centre of mass](#centre-of-mass)); the car stage's run decides it.
 - **Mass**: the modelled car is 186 kg; with the allowance for what is not
-  modelled it is 215 kg against 205. The frame is 14 kg over its 30 kg
-  target (the beam model's right-sizing put the main hoop a size up for the
-  SES and belt cases), and the corners are 15 kg each.
+  modelled it is 215 kg against 205. The frame is 9.3 kg over its 30 kg
+  target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
+  the corners are 15 kg each.
 - **The brake inside a real wheel**: the bought rim's joint puts the
   caliper's outboard limit at u 52, ~34 mm inboard of today's (Wheels and
   tires: bought); the corner stage's layout moves.
