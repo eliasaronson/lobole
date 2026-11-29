@@ -38,7 +38,9 @@ HUB_PASS_R = C.BEARING["d"] / 2 + 1.0        # 41: the hub passes the web
 BJ_BOLT_D = 12.0     # the GE 12 C's bore (SKF): the clevis bolt
 TRO_BOLT_D = 8.0     # the SIKAC 8 M rod end's bore (SKF)
 TOPO_ITERATIONS = 40   # SIMP settles in tens; each costs a GPU solve a case
-TOPO_VF = 0.30         # of what the keep-outs leave: ~1.3 kg of 7075
+TOPO_VF = 0.12         # of what the keep-outs leave: ~1.7 kg of 7075 of
+#                        the 14 kg domain (an FS hub-motor upright with its
+#                        gearbox housing is 1.5-2.5 kg)
 MESH_H = 5.0           # mm: ~3 tets through the 12 mm snout wall at tet10
 
 
@@ -78,28 +80,49 @@ def points(g_gear):
         "pad": np.array([r_cal * math.cos(th), r_cal * math.sin(th),
                          sum(C.LAYOUT["disc"]) / 2]),
         "cal_dir": np.array([math.cos(th), math.sin(th), 0.0]),
-        # the caliper's inboard face: half its (estimated) width inboard of
-        # the disc's mid-plane; lug-mounted, bolts along the spin axis
-        "cal_face_z": sum(C.LAYOUT["disc"]) / 2 - C.CALIPER["width_est"] / 2,
+        # the caliper's inboard face: the end wall's inboard plane (the
+        # disc sits half the caliper's estimated width outboard of it);
+        # lug-mounted, bolts along the spin axis
+        "cal_face_z": C.LAYOUT["end_wall"][0],
         "gear_r": g_gear["envelope_r"],
         "ring_r": g_gear["ring_od"] / 2,
     }
 
 
+SLEEVE_IN = C.MOTOR["od_mm"] / 2 + 1.0      # 49: round the motor
+BEARING_IN_R = C.BEARING_IN["D"] / 2          # 45: the inboard seat
+
+
 def profile(pts):
-    """The design domain's half-section (r, z), revolved about Z."""
+    """The design domain's half-section (r, z), revolved about Z: every
+    place the non-rotating upright may be, inside the rim less T 2.6.4's
+    5 mm, outside the motor, the carrier's bearings and boss, the gearbox
+    and the hub."""
     L = C.LAYOUT
-    z0 = L["upright_body"][0] - 4.0     # the motor's mounting flange
-    s2, s1 = L["stage2"], L["stage1"]
-    web0, web1 = s1[1] + 8.0, s1[1] + 16.0   # outboard of the carrier plate
-    sn1 = L["snout"][1]
+    z0 = L["motor"][0] - 4.0
     gr = pts["gear_r"] + WALL
-    motor_r = C.MOTOR["od_mm"] / 2 - 6.0       # a spigot inside the housing
-    return [(motor_r, z0), (R_OUT, z0), (R_OUT, web1), (SNOUT_R, web1),
-            (SNOUT_R, sn1), (BEARING_SEAT_R, sn1), (BEARING_SEAT_R, web1),
-            (HUB_PASS_R, web1), (HUB_PASS_R, web0), (gr, web0),
-            (gr, s2[1] + 2.0), (pts["ring_r"], s2[1] + 2.0),
-            (pts["ring_r"], s2[0]), (motor_r, s2[0])]
+    rr = pts["ring_r"]
+    return [(SLEEVE_IN, z0), (R_OUT, z0), (R_OUT, L["end_wall"][1]),
+            (SNOUT_R, L["end_wall"][1]), (SNOUT_R, L["snout"][1]),
+            (BEARING_SEAT_R, L["snout"][1]),
+            (BEARING_SEAT_R, L["end_wall"][1]),
+            (HUB_PASS_R, L["end_wall"][1]), (HUB_PASS_R, L["end_wall"][0]),
+            (rr, L["end_wall"][0]), (rr, L["stage1"][1] + 1.0),
+            (gr, L["stage1"][1] + 1.0), (gr, L["web"][1]),
+            (BEARING_IN_R, L["web"][1]), (BEARING_IN_R, L["web"][0]),
+            (SLEEVE_IN, L["web"][0])]
+
+
+def caliper_recess(part, pts, r_in):
+    """The room the caliper's inboard half takes out of the upright: a
+    sector from its mounting face (the end wall's inboard plane) outboard,
+    from just outside the snout to the rim limit."""
+    half = math.degrees(C.CALIPER["len_est"] / 2 / 90.0) + 6.0
+    z0 = pts["cal_face_z"]
+    return _revolve(part, "caliper room",
+                    [(r_in, z0), (R_OUT + 2.0, z0), (R_OUT + 2.0, z0 + 60),
+                     (r_in, z0 + 60)],
+                    sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
 
 
 def loads_local(pts):
@@ -226,7 +249,8 @@ def caliper_lug(part, pts):
 def domain(app, pts):
     part = fresh_part(app, "upright_domain")
     body = _revolve(part, "domain", profile(pts), Plane.xz().json())
-    body = _bool(part, "domain + lug", body, caliper_lug(part, pts), "union")
+    body = _bool(part, "domain - caliper", body,
+                 caliper_recess(part, pts, SNOUT_R + 1.0), "subtract")
     body = bolt_holes(part, body, pts)
     return part
 
@@ -234,7 +258,7 @@ def domain(app, pts):
 def keep_out_boxes(pts):
     """Room the wishbones' bearing housings, their legs and the rod end
     need, as boxes in UPRIGHT LOCAL: no material there."""
-    z0 = C.LAYOUT["upright_body"][0] - 5.0
+    z0 = C.LAYOUT["motor"][0] - 5.0
     out = []
     for k in ("UBJ", "LBJ"):
         c = pts[k]
@@ -253,11 +277,15 @@ def faces(part, pts):
     the bolt bores."""
     F = {}
     F["bearing"] = [f for f in part.faces(kind="cylinder")
-                    if abs(f.radius - BEARING_SEAT_R) < 0.05]
+                    if (abs(f.radius - BEARING_SEAT_R) < 0.05
+                        and f.centroid.z > C.LAYOUT["end_wall"][0])
+                    or (abs(f.radius - BEARING_IN_R) < 0.05
+                        and f.centroid.z < C.LAYOUT["stage1"][0])]
     zc = pts["cal_face_z"]
     F["caliper"] = [f for f in part.faces(kind="plane")
                     if f.normal and f.normal.z > 0.99
-                    and abs(f.centroid.z - zc) < 0.05]
+                    and abs(f.centroid.z - zc) < 0.05
+                    and math.hypot(f.centroid.x, f.centroid.y) > SNOUT_R]
     F["bolts"] = [f for f in part.faces(kind="cylinder")
                   if abs(f.radius - BJ_BOLT_D / 2) < 0.05
                   or abs(f.radius - TRO_BOLT_D / 2) < 0.05]
@@ -402,15 +430,17 @@ def machined_and_statics(app, pts, clock):
 # Machined from 7075-T6 plate on a 5-axis mill: a turned ring, the arms as
 # prismatic bosses, every internal corner a cutter radius.
 MACH = {
-    "ring_wall": 5.0,       # round the gearbox (>= WALL, T 7.3.2 shield)
+    "sleeve_wall": 3.0,     # round the motor: the T 7.3.4 scatter shield
+    #                         (7075-T6 3 mm >= 6061-T6 2 mm)
+    "ring_wall": 5.0,       # round the stage-1 planets (>= WALL, T 7.3.2)
     "flange_over_ring": 6.0,  # the ring gear's seat: 6 mm round the ring
-    "snout_wall": 7.0,      # round the bearings' 100 mm OD
-    "arm_w": 26.0,          # an arm's width (tangential), at its root
+    "snout_wall": 7.0,      # round the outboard bearing's 100 mm OD
+    "arm_w": 26.0,          # an arm's width at its root
     "ear_t": 9.0,           # each clevis ear along the bolt
-    "lug_depth": 26.0,      # the caliper lug, radially
-    "web_t": 6.0,
-    "front_wall": 5.0,      # the C round the front (topology)
-    "plate_t": 5.0,         # the motor flange plate under it
+    "front_wall": 4.0,      # the C round the front (topology)
+    "wall_z0": -60.0,       # the C from the arms' plane...
+    "web_z": -50.0,         # ...and a web at the arms' plane
+    "plate_t": 6.0,
 }
 
 
@@ -422,102 +452,89 @@ def _box_between(part, name, a, b, w):
 
 
 def machined(app, pts, name="upright_FL"):
-    """The machined upright, in UPRIGHT LOCAL, one body."""
+    """The machined upright, in UPRIGHT LOCAL, one body: a turned body (the
+    motor's sleeve, the web with the inboard bearing's seat, the gearbox's
+    wall, the ring gear's seat, the end wall and the outboard bearing's
+    snout), the arms to the ball joints and the tie rod, the caliper lug and
+    the front wall the optimiser kept."""
     L = C.LAYOUT
     part = fresh_part(app, name)
-    z0 = L["upright_body"][0] - 4.0
-    s2, s1 = L["stage2"], L["stage1"]
-    web0, web1 = s1[1] + 8.0, s1[1] + MACH["web_t"] + 8.0
-    sn1 = L["snout"][1]
+    z0 = L["motor"][0] - 4.0
     gr = pts["gear_r"] + WALL
-    ring_o = gr + MACH["ring_wall"] - WALL + 2.0
-    motor_r = C.MOTOR["od_mm"] / 2 - 6.0
-    flange_r = pts["ring_r"] + MACH["flange_over_ring"]
+    rr = pts["ring_r"]
+    sleeve_o = SLEEVE_IN + MACH["sleeve_wall"]
+    gear_o = gr + MACH["ring_wall"] - WALL
+    seat_o = rr + MACH["flange_over_ring"]
+    end_o = seat_o + 5.0
     snout_r = BEARING_SEAT_R + MACH["snout_wall"]
-    MACH["flange_r"] = flange_r
-    prof = [(motor_r, z0), (flange_r, z0),
-            (flange_r, s2[1] + 2.0), (ring_o, s2[1] + 2.0),
-            (ring_o, web1), (snout_r, web1), (snout_r, sn1),
-            (BEARING_SEAT_R, sn1), (BEARING_SEAT_R, web1),
-            (HUB_PASS_R, web1), (HUB_PASS_R, web0), (gr, web0),
-            # a 4 mm shoulder between the stages: the outside steps out to
-            # the stage-1 wall at s2[1] + 2, the bore steps in to the ring's
-            # seat 4 mm further in, so the two walls overlap
-            (gr, s2[1] + 6.0), (pts["ring_r"], s2[1] + 6.0),
-            (pts["ring_r"], s2[0]), (motor_r, s2[0])]
-    if flange_r >= gr:
+    s1e = L["stage1"][1] + 1.0
+    if seat_o >= gr:
         raise SystemExit("upright: the ring seat's wall reaches the stage-1 "
                          "bore; the profile would not be one solid")
-    body = _revolve(part, "ring", prof, Plane.xz().json())
+    prof = [(SLEEVE_IN, z0), (sleeve_o, z0), (sleeve_o, L["web"][0]),
+            (gear_o, L["web"][0]), (gear_o, s1e + 4.0), (seat_o, s1e + 4.0),
+            (seat_o, L["end_wall"][0]), (end_o, L["end_wall"][0]),
+            (end_o, L["end_wall"][1]), (snout_r, L["end_wall"][1]),
+            (snout_r, L["snout"][1]), (BEARING_SEAT_R, L["snout"][1]),
+            (BEARING_SEAT_R, L["end_wall"][1]),
+            (HUB_PASS_R, L["end_wall"][1]), (HUB_PASS_R, L["end_wall"][0]),
+            (rr, L["end_wall"][0]), (rr, s1e), (gr, s1e),
+            (gr, L["web"][1]), (BEARING_IN_R, L["web"][1]),
+            (BEARING_IN_R, L["web"][0]), (SLEEVE_IN, L["web"][0])]
+    body = _revolve(part, "turned body", prof, Plane.xz().json())
     kp = pts["kingpin"]
-
-    def body_r(z):
-        """The ring's outside at axial position z (an arm's root sits 5 mm
-        inside it, so the two overlap and nothing is tangent)."""
-        return (flange_r if z < s2[1] + 2.0 else ring_o) - 5.0
-    # arms: from the ring's surface out to each joint, the clevis ears
-    # round the bolt along the kingpin
+    root_r = (SLEEVE_IN + sleeve_o) / 2   # an arm starts inside the wall
     for k in ("UBJ", "LBJ"):
         c = pts[k]
         sgn = 1.0 if c[1] > 0 else -1.0
-        root = np.array([c[0], sgn * body_r(c[2]), c[2]])
-        tip = c + sgn * kp * (7.0 + MACH["ear_t"])
-        arm = _box_between(part, f"{k} arm", root, tip, MACH["arm_w"])
+        root = np.array([c[0], sgn * root_r, c[2]])
+        tip = c + sgn * kp * (6.0 + MACH["ear_t"])
+        arm = _rod(part, f"{k} arm", root, tip, MACH["arm_w"])
         body = _bool(part, f"+{k} arm", body, arm, "union")
-        # the clevis's back: the slot for the bearing housing cuts the arm
-        # through, so the outer ear hangs on a spine outboard of the slot
-        # (the wishbone's legs come from inboard)
+        # the clevis's back, outboard of the slot (the legs come from
+        # inboard)
         off = np.array([0, 0, 21.0])
-        spine = _box_between(part, f"{k} spine", root + off, tip + off, 16.0)
+        spine = _rod(part, f"{k} spine", root + off, tip + off, 16.0)
         body = _bool(part, f"+{k} spine", body, spine, "union")
     c = pts["TRO"]
     rd = np.array([c[0], c[1], 0.0])
     rd /= np.linalg.norm(rd)
-    root = np.array([rd[0] * body_r(c[2]), rd[1] * body_r(c[2]), c[2]])
-    arm = _box_between(part, "steering arm", root, c - rd * 12.0, 24.0)
+    root = np.array([rd[0] * root_r, rd[1] * root_r, c[2]])
+    arm = _rod(part, "steering arm", root, c - rd * 12.0, 24.0)
     body = _bool(part, "+steering arm", body, arm, "union")
-    # the ears: two bars above and below the rod end, from the arm out past
-    # the bolt
     for sy in (1.0, -1.0):
         dy = np.array([0, sy * 13.0, 0])
         ear = _rod(part, f"TRO ear {'up' if sy > 0 else 'down'}",
                    c - rd * 16.0 + dy, c + rd * 12.0 + dy, 12.0)
         body = _bool(part, f"+TRO ear {sy:+.0f}", body, ear, "union")
-    # caliper lug: the domain's sector, its outer part only
-    web_z = web1 - 0.5
-    z1 = pts["cal_face_z"]
-    half = 22.0
+    # the caliper lug: a sector off the gearbox wall out to the caliper's
+    # mounting face, the caliper's room left
+    zc = pts["cal_face_z"]
+    half = math.degrees(C.CALIPER["len_est"] / 2 / 90.0) + 4.0
     lug = _revolve(part, "caliper lug",
-                   [(R_OUT - MACH["lug_depth"], web_z), (R_OUT - 2.0, web_z),
-                    (R_OUT - 2.0, z1), (R_OUT - MACH["lug_depth"], z1)],
+                   [(seat_o - 3.0, s1e + 2.0), (R_OUT - 2.0, s1e + 2.0),
+                    (R_OUT - 2.0, zc), (seat_o - 3.0, zc)],
                    sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
     body = _bool(part, "+caliper lug", body, lug, "union")
-    # the lug's root: a web from the ring to it, at the web's plane
-    lugweb = _revolve(part, "lug web",
-                      [(ring_o - 2.0, web0), (R_OUT - 2.0, web0),
-                       (R_OUT - 2.0, web1), (ring_o - 2.0, web1)],
-                      sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
-    body = _bool(part, "+lug web", body, lugweb, "union")
-    # the front wall the optimiser kept: a C round the front half, from the
-    # upper ball joint past the caliper to the lower one, at the domain's
-    # outside (upright_topo_*.png)
+    # the front wall the optimiser kept: a C round the front half from the
+    # upper ball joint past the caliper lug to the lower one
     a0 = math.degrees(math.atan2(pts["LBJ"][1], pts["LBJ"][0])) - 4.0
     a1 = math.degrees(math.atan2(pts["UBJ"][1], pts["UBJ"][0])) + 4.0
     wall = _revolve(part, "front wall",
-                    [(R_OUT - MACH["front_wall"] - 2.0, z0),
-                     (R_OUT - 2.0, z0), (R_OUT - 2.0, web1),
-                     (R_OUT - MACH["front_wall"] - 2.0, web1)],
+                    [(R_OUT - MACH["front_wall"] - 2.0, MACH["wall_z0"]),
+                     (R_OUT - 2.0, MACH["wall_z0"]), (R_OUT - 2.0, s1e + 3.0),
+                     (R_OUT - MACH["front_wall"] - 2.0, s1e + 3.0)],
                     sector_plane(a0), a1 - a0)
     body = _bool(part, "+front wall", body, wall, "union")
-    # and the motor flange plate out to it (kept whole by the optimiser)
-    plate = _revolve(part, "flange plate",
-                     [(MACH["flange_r"] - 2.0, z0), (R_OUT - 2.0, z0),
-                      (R_OUT - 2.0, z0 + MACH["plate_t"]),
-                      (MACH["flange_r"] - 2.0, z0 + MACH["plate_t"])],
-                     sector_plane(a0), a1 - a0)
-    body = _bool(part, "+flange plate", body, plate, "union")
+    # a web from the sleeve out to the wall at the arms' plane
+    web = _revolve(part, "front web",
+                   [(sleeve_o - 1.0, MACH["web_z"] - MACH["plate_t"] / 2),
+                    (R_OUT - 4.0, MACH["web_z"] - MACH["plate_t"] / 2),
+                    (R_OUT - 4.0, MACH["web_z"] + MACH["plate_t"] / 2),
+                    (sleeve_o - 1.0, MACH["web_z"] + MACH["plate_t"] / 2)],
+                   sector_plane(a0), a1 - a0)
+    body = _bool(part, "+front web", body, web, "union")
     body = bolt_holes(part, body, pts)
-    # heal the seams twenty booleans leave (the mesher's own advice)
     _add(part, {"type": "Refine", "name": "refine", "body_id": body})
     return part
 

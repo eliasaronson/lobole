@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The front-left corner on the suspension: the machined upright, motor and
-its scatter shield, bearings, hub, disc and caliper, placed in the car frame
+"""The front-left corner on the suspension: the machined upright, the motor
+in its sleeve, bearings, hub, disc and caliper, placed in the car frame
 on the suspension's front-left upright stand-in (fastened to it), so the
 suspension's own heave and steer studies carry them. Then:
 
 - T 2.6.4: every non-rotating part >= 5 mm from the rim, a clearance
   requirement over the heave and steer studies;
-- the motor and its shield clear of the pushrod and the wishbones;
-- T 7.3.4: the motor's shield is 2 mm 6061-T6 (its wall measured from the
-  part's volume, an expression requirement); T 7.3.2: the planetary's
+- the motor clear of the pushrod, the tie rod and the wishbones;
+- T 7.3.4: the motor's scatter shield is the upright's 7075 sleeve (>= 2 mm
+  of 6061-T6 equivalent, an expression requirement); T 7.3.2: the planetary's
   housing (the upright's 7075 wall round it) >= 3 mm.
 
 Opens scratch/fs_ev/suspension.lob and saves the result as
@@ -80,35 +80,33 @@ def build_parts(app, pts):
     p = U.machined(app, pts, name="upright_mach_FL")
     spin_frame(p)
     made["upright_mach_FL"] = p
-    # motor (envelope: OD from the thesis, LENGTH ESTIMATED) and its shield
+    # motor (envelope: OD from the thesis, LENGTH ESTIMATED), in the
+    # upright's sleeve, which is its scatter shield (T 7.3.4)
     p = U.fresh_part(app, "motor_FL")
     r_m = C.MOTOR["od_mm"] / 2
     _ann(p, "motor housing", L["motor"][0], L["motor"][1], r_m, 0.0)
     spin_frame(p)
     made["motor_FL"] = p
-    p = U.fresh_part(app, "shield_FL")
-    ri = r_m + C.SHIELD_GAP
-    _ann(p, "scatter shield", L["motor"][0] + 2.0, L["motor"][1],
-         ri + C.SHIELD_T, ri)
-    p.material("aluminum_6061_t6")
-    spin_frame(p)
-    made["shield_FL"] = p
-    # bearings (SKF 71816 CDGB/P4 envelopes)
+    # bearings: SKF 61814-2RS1 inboard, 71816 CDGB/P4 outboard (envelopes)
     p = U.fresh_part(app, "bearings_FL")
-    b = C.BEARING
-    for i, zc in enumerate(L["bearings"]):
-        _ann(p, f"bearing {i + 1}", zc - b["B"] / 2, zc + b["B"] / 2,
-             b["D"] / 2, b["d"] / 2)
+    for nm, b, zz in (("inboard", C.BEARING_IN, L["bearing_in"]),
+                      ("outboard", C.BEARING, L["bearing_out"])):
+        _ann(p, f"bearing {nm}", zz[0], zz[1], b["D"] / 2, b["d"] / 2)
     p.material("steel")
     spin_frame(p)
     made["bearings_FL"] = p
-    # hub (rotating): a tube in the bearings, the disc's and the wheel's
-    # flanges
+    # hub = the carrier's output (rotating): its inboard boss in the
+    # inboard bearing, the tube through the outboard one, the disc's and
+    # the wheel's flanges
     p = U.fresh_part(app, "hub_FL")
-    _ann(p, "hub tube", C.LAYOUT["stage1"][1] + 2.0, L["hub_flange"][1],
+    b_in, b = C.BEARING_IN, C.BEARING
+    _ann(p, "inboard boss", L["bearing_in"][0], L["web"][1],
+         b_in["d"] / 2, b_in["d"] / 2 - 6.0)
+    _ann(p, "hub tube", L["carrier_plate"][0], L["hub_flange"][1],
          b["d"] / 2, b["d"] / 2 - 6.0)
-    _ann(p, "disc flange", L["disc"][0] - 6.0, L["disc"][0], 62.0, b["d"] / 2 - 1)
-    _ann(p, "wheel flange", L["hub_flange"][0], L["hub_flange"][1], 66.0,
+    _ann(p, "disc flange", L["disc"][0] - 6.0, L["disc"][0], 62.0,
+         b["d"] / 2 - 1)
+    _ann(p, "wheel flange", L["hub_flange"][0], L["hub_flange"][1], 56.0,
          b["d"] / 2 - 1)
     p.material("aluminum_6061_t6")
     spin_frame(p)
@@ -173,8 +171,7 @@ def run(d, g_gear, clock):
     asm_id = asm.id
     reqs = []
     t0 = time.time()
-    still = ("upright_mach_FL", "motor_FL", "shield_FL", "caliper_FL",
-             "bearings_FL")
+    still = ("upright_mach_FL", "motor_FL", "caliper_FL", "bearings_FL")
     for sname in ("front heave", "front steer_static", "front steer_bump"):
         for part in still:
             reqs.append(app.require(
@@ -185,8 +182,7 @@ def run(d, g_gear, clock):
                 at_least=5.0, source="T 2.6.4"))
     for sname in ("front heave", "front steer_bump", "front steer_droop"):
         for a_ in ("pushrod_FL", "lca_FL", "uca_FL", "tierod_FL"):
-            for part in ("motor_FL", "shield_FL", "upright_mach_FL",
-                         "caliper_FL"):
+            for part in ("motor_FL", "upright_mach_FL", "caliper_FL"):
                 if a_ in ("lca_FL", "uca_FL") and part == "upright_mach_FL":
                     continue    # they meet it at the ball joints
                 if a_ == "tierod_FL" and part == "upright_mach_FL":
@@ -197,17 +193,15 @@ def run(d, g_gear, clock):
                      "a": occs[a_], "b": new[part], "mode": "exact",
                      "motion_study": studies[sname]},
                     at_least=2.0, source="packaging"))
-    # T 7.3.4: the shield's wall, measured from its volume
-    sh = made["shield_FL"]
-    v = sh.volume()
-    L = C.LAYOUT
-    length = L["motor"][1] - L["motor"][0] - 2.0
-    ro = C.MOTOR["od_mm"] / 2 + C.SHIELD_GAP + C.SHIELD_T
-    wall = ro - math.sqrt(ro * ro - v / (math.pi * length))
+    # T 7.3.4: the motor's scatter shield is the upright's 7075 sleeve
+    wall = U.MACH["sleeve_wall"]
     d.call("set_variable", name="corner_shield_wall_mm",
            expression=f"{wall:.4f}", scope="project",
-           comment="the motor's 6061-T6 scatter shield, from its volume")
-    reqs.append(app.require("motor scatter shield >= 2 mm 6061-T6 (T 7.3.4)",
+           comment="the upright's 7075-T6 sleeve round the motor "
+                   "(corner_upright.MACH); 7075 is stronger than the rule's "
+                   "6061-T6")
+    reqs.append(app.require("motor scatter shield >= 2 mm 6061-T6 equiv. "
+                            "(T 7.3.4)",
                             {"kind": "expression",
                              "expression": "corner_shield_wall_mm"},
                             at_least=2.0, source="T 7.3.4"))
@@ -228,7 +222,12 @@ def run(d, g_gear, clock):
     for name, p in made.items():
         try:
             mp = d.call("mass_properties", part=p.id)
-            masses[name] = mp["total"]["mass_g"] / 1000.0
+            mg = mp["total"].get("mass_g")
+            if mg is None:     # no material: 7075 for the upright
+                mg = mp["total"]["volume_mm3"] * (
+                    U.AL7075["density_kg_m3"] if "upright" in name
+                    else 7850.0) * 1e-6
+            masses[name] = mg / 1000.0
         except Exception as e:  # noqa: BLE001 - a receipt row, not a stop
             masses[name] = f"unread: {e}"
     d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))

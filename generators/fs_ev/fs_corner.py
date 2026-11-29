@@ -6,13 +6,16 @@ bearings, brake disc and caliper, rim and tire, and the loads the upright
 is designed for. Pure python (no app); stage_corner.py builds it.
 
 Layout of a corner along the spin axis (LAYOUT below; u = mm outboard of
-the wheel-centre plane, left wheel): the motor inboard, bolted to the
-upright's inboard face; the upright's body round the gearbox with the ball
-joints at u = -62 / -40 (fs_hardpoints); the stepped-planet planetary, its
-ring FIXED in the upright, stage 2 (planet 2 + ring) under the ball joints
-and stage 1 (sun + the big planet 1) outboard of them; the carrier is the
-hub, on a pair of angular-contact bearings in the upright's snout; the
-brake disc and the wheel's centre-lock flange outboard.
+the wheel-centre plane, left wheel): the motor INSIDE the upright's sleeve,
+its inboard end at u = -108 (anything further inboard swings into the
+pushrod, the tie rod and the wishbones when the wheel steers and bumps:
+the first layout, motor inboard of the upright, failed exactly that in the
+app's clearance requirements); the ball joints and the tie-rod end on arms
+off the sleeve (u = -62 / -40 / -67, fs_hardpoints); the carrier's inboard
+bearing in the web outboard of the motor; the stepped-planet planetary
+(stage 1 then stage 2, the ring FIXED in the upright); the end wall and the
+outboard bearing; the brake disc on the hub, the caliper on a lug in a
+recess of the end wall; the wheel's centre-lock flange.
 
 Every number carries its source; the corner is the same at both axles (the
 rear upright differs only by the steering arm, which becomes a toe-link
@@ -38,8 +41,9 @@ G = S.G
 # 6003. Peak power 35 kW at 600 VDC (arXiv 2211.10476, text). Housing OD
 # 95.9 mm (IST Lisbon MSc thesis, Fernandes, Table 3.2). Shaft spline
 # W11x0.8x30x12 (DIN 5480; Waikato FS gearbox thesis). LENGTH is not
-# published in anything readable: 130 mm housing is an ESTIMATE from team
-# drawings of the AMK kit, marked as such.
+# published in anything readable. ESTIMATE: 3.55 kg in a 95.9 mm cylinder
+# at a motor's 4.5-6 kg/L (copper, steel, an aluminium jacket) is 82-109
+# mm; 102 mm with the shaft's spigot, marked as an estimate.
 MOTOR = {"name": "AMK DD5-14-10-POW-18600-B5", "T_max_nm": 21.0,
          "T_rated_nm": 9.8, "n_max_rpm": 20000.0, "n_rated_rpm": 12000.0,
          "P_rated_kw": 12.3, "P_peak_kw": 35.0, "mass_kg": 3.55,
@@ -228,12 +232,16 @@ def choose_gears():
 
 
 # --- bought parts (datasheets) ---------------------------------------------
-# Wheel bearings: SKF 71816 CDGB/P4, angular contact, 15 deg, a pair back
-# to back. SKF product datasheet (print of skf.com, RS-hosted, 17.11.2026):
-# d 80, D 100, B 10, C 15.3 kN, C0 18.3 kN, 0.151 kg, a = 17.1 mm.
+# The carrier (= the hub) runs on two bearings straddling the gearbox:
+# OUTBOARD SKF 71816 CDGB/P4, angular contact 15 deg (SKF product
+# datasheet, print of skf.com, RS-hosted, 17.11.2026): d 80, D 100, B 10,
+# C 15.3 kN, C0 18.3 kN, 0.151 kg, a = 17.1 mm.
+# INBOARD SKF 61814-2RS1 thin-section deep groove (distributor listing of
+# the SKF part, MROSupply): d 70, D 90, B 10, C 12.1 kN, C0 10 kN.
 BEARING = {"name": "SKF 71816 CDGB/P4", "d": 80.0, "D": 100.0, "B": 10.0,
            "C_kn": 15.3, "C0_kn": 18.3, "mass_kg": 0.151, "a_mm": 17.1}
-BEARING_SPAN = 30.0   # centre to centre of the pair (u -14..+16)
+BEARING_IN = {"name": "SKF 61814-2RS1", "d": 70.0, "D": 90.0, "B": 10.0,
+              "C_kn": 12.1, "C0_kn": 10.0}
 # Brake caliper: ISR 22-049 (FS 2-piston monoblock; HPS catalogue):
 # 2 x 25 mm pistons, disc 150-250 mm and 4.6-5.0 mm thick, mounting pitch
 # 56 mm (2 x M8), bolts 15 mm off the disc's centre plane, swept height
@@ -285,24 +293,30 @@ def load_cases():
 
 
 def bearing_life_check():
-    """Static safety of the bearing pair under each case: the contact-patch
-    force and its moment about the pair's centre, reacted by the two rows
-    BEARING_SPAN apart (radial), the axial load by one row. s0 = C0 / P0,
-    P0 = 0.5 Fr + 0.46 Fa (SKF, single angular contact 15 deg)."""
+    """Static safety of each bearing under each case. The contact-patch
+    force F at the wheel plane (u = 0, radius R below the axis) and its
+    moment about the axis's normal (Fy x R) are reacted by the two bearings
+    as a beam on two supports (inboard at u1, outboard at u2); the axial
+    force by the angular-contact outboard one. s0 = C0 / P0 with SKF's
+    P0 = 0.5 Fr + 0.46 Fa (angular 15 deg) or Fr (deep groove, no axial)."""
+    u1 = sum(LAYOUT["bearing_in"]) / 2
+    u2 = sum(LAYOUT["bearing_out"]) / 2
+    span = u2 - u1
+    r = WHEEL_R_M * 1000
     out = {}
     for k, c in load_cases().items():
         fx, fy, fz = c["F"]
-        r = WHEEL_R_M * 1000
-        # moment of the patch force about the pair's centre (at u = +1),
-        # the patch sits ~1 mm outboard of it: lateral force x radius
-        m_tilt = math.hypot(fy * r, 0.0)
-        fr_direct = math.hypot(fx, fz) / 2
-        fr_moment = m_tilt / BEARING_SPAN
-        fr = fr_direct + fr_moment
-        fa = abs(fy)
-        p0 = 0.5 * fr + 0.46 * fa
-        out[k] = {"Fr_N": fr, "Fa_N": fa, "P0_N": p0,
-                  "s0": BEARING["C0_kn"] * 1000 / p0}
+        fr = math.hypot(fx, fz)
+        m = fy * r                       # N mm, about the horizontal
+        # moments about each support: radial reactions (magnitudes)
+        r2 = abs(fr * (0 - u1) / span) + abs(m) / span
+        r1 = abs(fr * (u2 - 0) / span) + abs(m) / span
+        out[k] = {"inboard": {"Fr_N": r1, "P0_N": r1,
+                              "s0": BEARING_IN["C0_kn"] * 1000 / r1},
+                  "outboard": {"Fr_N": r2, "Fa_N": abs(fy),
+                               "P0_N": 0.5 * r2 + 0.46 * abs(fy),
+                               "s0": BEARING["C0_kn"] * 1000
+                               / (0.5 * r2 + 0.46 * abs(fy))}}
     return out
 
 
@@ -320,14 +334,19 @@ def brake_check():
 
 # --- axial layout (u, mm outboard of the wheel-centre plane) -------------
 LAYOUT = {
-    "motor": (-214.0, -84.0),        # MOTOR length (est.) inboard of its flange
-    "upright_body": (-80.0, -40.0),
-    "stage2": (-74.0, -50.0),        # b2 = 24 (choose_gears)
-    "stage1": (-44.0, -28.0),        # b1 = 16
-    "snout": (-20.0, 30.0),          # the bearings' seat
-    "bearings": (-6.0, 24.0),        # the pair's centres, BEARING_SPAN apart
-    "disc": (34.0, 34.0 + DISC_T),
-    "hub_flange": (45.0, 55.0),
+    "motor": (-108.0, -6.0),         # MOTOR length (est.), inside the sleeve
+    "web": (-6.0, 8.0),              # the inboard bearing's seat
+    "bearing_in": (-4.0, 6.0),
+    "stage1": (9.0, 25.0),           # b1 = 16 (choose_gears)
+    "stage2": (27.0, 51.0),          # b2 = 24
+    "carrier_plate": (51.0, 54.0),
+    "end_wall": (54.0, 58.0),
+    "bearing_out": (58.0, 68.0),
+    "snout": (58.0, 70.0),
+    # the caliper's inboard face on the end wall's plane (u 54): its
+    # (estimated) 46 mm width centred on the disc puts the disc at 77
+    "disc": (77.0 - DISC_T / 2, 77.0 + DISC_T / 2),
+    "hub_flange": (82.0, 90.0),      # the wheel's centre-lock flange
 }
 # The caliper sits ahead of the axle and above it (the tie rod is behind
 # and low, the ball joints top and bottom): its centre line at this angle
