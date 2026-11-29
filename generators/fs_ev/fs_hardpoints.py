@@ -1,0 +1,839 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Suspension hardpoints of the Formula Student EV, chosen by a search.
+
+Pure python (numpy), no app. Double wishbone at both ends, a PUSHROD from
+the lower wishbone to a rocker with an inboard damper at both ends, a
+U-bar anti-roll bar off each pair of rockers, a steering rack and tie rod at
+the front, a toe link at the rear.
+
+Why pushrod at both ends (not pullrod): the low space between the front
+wheels holds the driver's feet, the pedal box and (here) the steering rack,
+and the low space between the rear wheels is where the accumulator wants to
+sit (fs_accumulator.py, its CoG is the car's biggest lever). A pullrod puts
+the rocker and damper in exactly that low space. Pushrod rockers sit on the
+upper side rails, where a steel space frame has nodes anyway.
+
+Why the rack is low and BEHIND the front axle (rear steer): the feet sit
+ahead of the axle, the shins above it; under the calves, just above the
+floor, is the one clear lane across the car. The tie rod then runs a few
+cm above the lower wishbone's rear leg (checked in the app's bump/steer
+studies, fs_suspension.py).
+
+Coordinates: fs_spec's CAR frame. X rearward from the front axle, Y across
+(+Y the driver's left), Z up from the road. mm, degrees.
+
+The search is staged, each stage a Levenberg-Marquardt least squares over
+the residuals (achieved - target) / tolerance, from several starts:
+
+  A  wishbones: inboard pivot heights/widths, their side-view slopes, the
+     ball joints' lateral and fore-aft offsets -> camber gain, roll centre
+     and its migration, KPI, scrub, caster, trail, anti-dive/-squat.
+  B  tie rod / toe link: its inner point (and at the front the outer point's
+     lateral offset) -> bump steer over the travel, Ackermann.
+  C  rocker: the damper arm -> motion ratio.
+
+`python3 fs_hardpoints.py --search` runs it and rewrites fs_hardpoints.json;
+importing the module reads that file (the search is deterministic, ~1 min,
+and nothing should re-run it to read a point). `python3 fs_hardpoints.py`
+prints targets vs achieved.
+"""
+import json
+import math
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fs_spec as S  # noqa: E402
+
+JSON = os.path.join(HERE, "fs_hardpoints.json")
+
+# --- inputs from the spec and the rules -----------------------------------
+WHEEL_R = S.TIRE_LOADED_R_MM          # loaded radius, fs_spec (~197.2)
+STATIC_CAMBER_DEG = {"front": -1.0,   # FS slicks run -0.5..-1.5 static; the
+                     "rear": -1.0}    # roll compensation below is partial
+STATIC_TOE_DEG = {"front": 0.0, "rear": 0.0}
+JOUNCE_MM = 30.0     # T 2.5.1: jounce >= 25, total >= 50 -> 30 + 30 = 60
+DROOP_MM = 30.0
+CAR_KG = S.TARGET["car_mass_kg"] + S.DRIVER_KG       # 280, with driver
+COG_H = S.TARGET["cog_height_mm"]                     # 270
+FRONT_FRAC = sum(S.TARGET["front_weight_pct"]) / 2 / 100.0   # 0.47
+BRAKE_G = 1.5                          # the braking load case (brief)
+# Ideal front brake share at 1.5 g: static front share + h/L * a/g.
+BRAKE_BIAS_F = FRONT_FRAC + COG_H / S.WHEELBASE_MM * BRAKE_G   # ~0.733
+ACCEL_G = 1.0                          # a 4WD FS car's launch, roughly
+# 4WD torque split ~ the normal-load split under that acceleration.
+DRIVE_FRAC_R = (1 - FRONT_FRAC) + COG_H / S.WHEELBASE_MM * ACCEL_G  # ~0.705
+
+# Rim envelope. A 10" FS rim: bead seat 254 mm (fs_spec); the barrel's
+# inner radius is the bead seat less shell and well, ~10 mm on the FS rims
+# whose drawings are public (Braid/OZ 10x7) -> 117. T 2.6.4 wants 5 mm from
+# the rim to anything non-rotating, and the spherical bearing's housing
+# around a ball joint centre is ~17 mm in radius (a 12 mm-bore GE..E/COM
+# bearing is ~22-26 mm OD, plus the upright's wall): ball joint centres
+# stay inside r = 117 - 5 - 17 = 95 from the wheel axis. fs_corner.py
+# checks the real thing with a clearance requirement.
+RIM_INNER_R = S.RIM_DIAMETER_MM / 2 - 10.0        # 117, see above
+BJ_R_MAX = RIM_INNER_R - 5.0 - 17.0               # 95
+HALF_RIM_W = S.RIM_WIDTH_MM / 2                   # 88.9
+
+# Damper: Öhlins TTX25 MkII (the common FS damper): 200 mm eye-to-eye
+# extended, 57 mm stroke (Öhlins TTX25 MkII product sheet).
+DAMPER_EXT = 200.0
+DAMPER_STROKE = 57.0
+
+# --- targets ----------------------------------------------------------------
+# (value, tolerance): the search's residual is (achieved - value) / tol.
+# Each says why.
+TARGETS = {
+    "front": {
+        # -1.2 deg per 25 mm bump: in roll this recovers ~50 % of the body's
+        # roll at the outer wheel (track/2 ~ 10.7 mm per degree of roll).
+        "camber_gain_deg_per_mm": (-0.048, 0.004),
+        # Low roll centres, rising rearward (the rear carries 53 %).
+        "rc_height_mm": (35.0, 4.0),
+        "rc_heave_mm_per_mm": (0.0, 0.6),     # RC moves as little as can be
+        "rc_lat_mm_per_deg": (0.0, 15.0),     # lateral migration in roll
+        # KPI and scrub trade against each other inside a 10" rim with the
+        # motor on the axis and the disc outboard of the ball joints.
+        "kpi_deg": (7.0, 1.0),
+        "scrub_mm": (30.0, 6.0),
+        "caster_deg": (5.0, 0.7),
+        "trail_mm": (18.0, 4.0),              # light steering, some feel
+        "anti_pct": (20.0, 5.0),              # anti-dive at 1.5 g braking
+        "bump_steer_deg": (0.0, 0.03),        # toe change over the travel
+        "ackermann_pct": (50.0, 8.0),         # at 20 deg inner wheel
+        "motion_ratio": (0.85, 0.02),         # damper / wheel, static
+    },
+    "rear": {
+        "camber_gain_deg_per_mm": (-0.050, 0.004),
+        "rc_height_mm": (50.0, 4.0),
+        "rc_heave_mm_per_mm": (0.0, 0.6),
+        "rc_lat_mm_per_deg": (0.0, 15.0),
+        "kpi_deg": (5.0, 1.5),
+        "scrub_mm": (35.0, 10.0),
+        "caster_deg": (1.0, 1.0),
+        "trail_mm": (3.0, 5.0),
+        "anti_pct": (15.0, 5.0),              # anti-squat, outboard drive
+        "bump_steer_deg": (0.0, 0.03),
+        "motion_ratio": (0.85, 0.02),
+    },
+}
+
+# --- fixed layout choices (not searched) -------------------------------
+AXLE = {
+    "front": {"x": 0.0, "track": S.TRACK_F_MM,
+              # wishbone pivot x positions relative to the axle: a wide
+              # base for the brake/cornering moment, both legs clear of the
+              # wheel's swept circle in steer.
+              "uca_dx": (-130.0, 170.0), "lca_dx": (-150.0, 190.0),
+              # tie rod outer at lower-wishbone level, behind the axle
+              "tro_dx": 70.0, "tro_dz": -52.0,
+              # pushrod lower end on the LCA, this far inboard of the LBJ
+              "prl_in": 55.0,
+              # rocker pushrod point (packaging choice: on the upper side
+              # rail just behind the axle) and the damper's direction
+              "rkp": (25.0, 225.0, 405.0), "damper_dir": (1.0, 0.0, 0.0),
+              "arb_dir": -1.0},
+    "rear": {"x": S.WHEELBASE_MM, "track": S.TRACK_R_MM,
+             "uca_dx": (-170.0, 120.0), "lca_dx": (-200.0, 140.0),
+             # toe link at upper-wishbone level, behind the axle: clear of
+             # the accumulator below
+             "tro_dx": 75.0, "tro_dz": 60.0,
+             "prl_in": 55.0,
+             "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
+             "arb_dir": 1.0},
+}
+BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
+#               BJ_R_MAX with room for +/-25 mm of caster offset)
+ROCKER_PUSH_ARM = 50.0
+ARB_ARM = 60.0
+ARB_DROP = 90.0
+ROCKER_ARB_ARM = 40.0
+
+
+# --- geometry ----------------------------------------------------------------
+
+def rodrigues(w):
+    th = np.linalg.norm(w)
+    if th < 1e-14:
+        K = skew(w)
+        return np.eye(3) + K
+    k = w / th
+    K = skew(k)
+    return np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * K @ K
+
+
+def skew(v):
+    return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0.0]])
+
+
+def unit(v):
+    return v / np.linalg.norm(v)
+
+
+def rot_axis(p, a, u, ang):
+    """Rotate point p about the line through a with unit direction u."""
+    return a + rodrigues(u * ang) @ (p - a)
+
+
+def build_corner(axle, p):
+    """The left corner's static points from the search parameters `p`."""
+    L = AXLE[axle]
+    x0, half = L["x"], L["track"] / 2
+    cam = math.radians(STATIC_CAMBER_DEG[axle])
+    toe = math.radians(STATIC_TOE_DEG[axle])
+    # spin axis (outboard): camber negative = top inboard -> a_z > 0
+    a = np.array([-math.sin(toe) * math.cos(cam), math.cos(toe) * math.cos(cam),
+                  -math.sin(cam)])
+    # contact patch at half track, wheel centre above it along the plane
+    d_down = unit(np.array([0, 0, -1.0]) + a[2] * a)
+    P = np.array([x0, half, 0.0])
+    WC = P - WHEEL_R * d_down
+    g = {"axis": a, "WC": WC, "P": P}
+    yU, zU, yL, zL, sU, sL, dyU, dyL, dxU, dxL = p[:10]
+    for name, y, z, s, dx in (("U", yU, zU, sU, L["uca_dx"]),
+                              ("L", yL, zL, sL, L["lca_dx"])):
+        g[name + "IF"] = np.array([x0 + dx[0], y, z + s * dx[0]])
+        g[name + "IR"] = np.array([x0 + dx[1], y, z + s * dx[1]])
+    g["UBJ"] = np.array([WC[0] + dxU, WC[1] - dyU, WC[2] + BJ_H])
+    g["LBJ"] = np.array([WC[0] + dxL, WC[1] - dyL, WC[2] - BJ_H])
+    return g
+
+
+def add_steer(axle, g, q):
+    """Tie rod / toe link: q = (yTRI, zTRI, dyTRO)."""
+    L = AXLE[axle]
+    yI, zI, dyO = q
+    # outer point on the upright, behind the axle, offset from the kingpin
+    # line's lateral position at that height
+    zO = g["WC"][2] + L["tro_dz"]
+    t = (zO - g["LBJ"][2]) / (g["UBJ"][2] - g["LBJ"][2])
+    ykp = g["LBJ"][1] + t * (g["UBJ"][1] - g["LBJ"][1])
+    g["TRO"] = np.array([g["WC"][0] + L["tro_dx"], ykp - dyO, zO])
+    g["TRI"] = np.array([g["TRO"][0], yI, zI])
+    return g
+
+
+def add_rocker(axle, g, r2):
+    """Pushrod, rocker, damper and ARB link from the packaging choices."""
+    L = AXLE[axle]
+    # pushrod lower end on the LCA, `prl_in` inboard of the LBJ along the
+    # wishbone's centreline toward the pivots' midpoint, 12 mm above it
+    mid = (g["LIF"] + g["LIR"]) / 2
+    e = unit(mid - g["LBJ"])
+    g["PRL"] = g["LBJ"] + L["prl_in"] * e + np.array([0, 0, 12.0])
+    Q = np.array([L["x"] + L["rkp"][0], L["rkp"][1], L["rkp"][2]])
+    ep = unit(Q - g["PRL"])
+    ed = unit(np.array(L["damper_dir"]))
+    u = unit(np.cross(ep, ed))
+    n1 = np.cross(u, ep)
+    n2 = np.cross(u, ed)
+    g["RKP"] = Q
+    g["RKA"] = Q - ROCKER_PUSH_ARM * n1
+    g["RKU"] = u
+    g["RKD"] = g["RKA"] + r2 * n2
+    # static damper length: droop travel and 3 mm left before full extension
+    L0 = DAMPER_EXT - 3.0 - DROOP_MM * TARGETS[axle]["motion_ratio"][0]
+    g["DMF"] = g["RKD"] + ed * L0
+    g["DAMPER_L0"] = L0
+    # ARB drop link: from the rocker, opposite the damper arm, along the
+    # damper's line to an arm hanging down from a bar across the car
+    g["RKB"] = g["RKA"] - ROCKER_ARB_ARM * n2
+    g["ARBE"] = g["RKB"] + L["arb_dir"] * np.array([ARB_DROP, 0, 0])
+    # the arm stands UP from the bar (the bar under the rockers, inside the
+    # frame's top, not above it)
+    g["ARBC"] = g["ARBE"] - np.array([0, 0, ARB_ARM])  # bar axis, along Y
+    return g
+
+
+# --- the kinematic solve ---------------------------------------------------
+
+LINKS = (("LBJ", "LIF"), ("LBJ", "LIR"), ("UBJ", "UIF"), ("UBJ", "UIR"))
+
+
+def pose_points(g, x):
+    R = rodrigues(x[:3])
+    t = x[3:]
+
+    def f(p):
+        return R @ (p - g["WC"]) + g["WC"] + t
+    return R, f
+
+
+def solve_pose(g, travel=0.0, rack=0.0, x0=None):
+    """Upright pose (rotation vector about WC, WC displacement) at a wheel
+    centre travel (z, body frame) and a rack displacement (+Y).
+
+    With g["HOLD_TOE"] set (stage A, before the tie rod exists) the steering
+    constraint is the toe held at its static value instead -- the tie rod
+    stage B then finds is the one that holds it, so stage A's metrics are
+    the final ones (a placeholder tie rod's bump steer moves the contact
+    patch fore and aft by toe x scrub and corrupts the anti numbers)."""
+    lens = [np.linalg.norm(g[a] - g[b]) for a, b in LINKS]
+    hold = g.get("HOLD_TOE", False)
+    if not hold:
+        ltr = np.linalg.norm(g["TRO"] - g["TRI"])
+        tri = g["TRI"] + np.array([0, rack, 0.0])
+    a0 = g["axis"]
+
+    def res(x):
+        R, f = pose_points(g, x)
+        r = [np.linalg.norm(f(g[a]) - g[b]) - l
+             for (a, b), l in zip(LINKS, lens)]
+        if hold:
+            a = R @ a0
+            r.append(100.0 * (math.atan2(-a[0], a[1])
+                              - math.atan2(-a0[0], a0[1])))
+        else:
+            r.append(np.linalg.norm(f(g["TRO"]) - tri) - ltr)
+        r.append(x[5] - travel)
+        return np.array(r)
+
+    x = np.zeros(6) if x0 is None else np.array(x0, float)
+    for _ in range(40):
+        r = res(x)
+        if np.max(np.abs(r)) < 1e-9:
+            return x
+        J = np.empty((6, 6))
+        for i in range(6):
+            h = 1e-6 if i < 3 else 1e-4
+            dx = np.zeros(6)
+            dx[i] = h
+            J[:, i] = (res(x + dx) - r) / h
+        x = x - np.linalg.solve(J, r)
+    raise RuntimeError("pose did not converge at travel %.1f rack %.1f"
+                       % (travel, rack))
+
+
+def wheel_state(g, x):
+    R, f = pose_points(g, x)
+    a = R @ g["axis"]
+    camber = math.degrees(math.atan2(-a[2], a[1]))   # + = top outboard
+    toe = math.degrees(math.atan2(-a[0], a[1]))      # + = toe-in (left)
+    wc = f(g["WC"])
+    d = unit(np.array([0, 0, -1.0]) + a[2] * a)
+    return {"camber": camber, "toe": toe, "WC": wc, "P": wc + WHEEL_R * d,
+            "a": a, "f": f, "R": R}
+
+
+def contact_velocity(g, travel, rack=0.0, h=0.5, x0=None):
+    """Contact-patch point (fixed to the upright) and its velocity per mm of
+    wheel-centre travel."""
+    xm = solve_pose(g, travel - h, rack, x0)
+    xp = solve_pose(g, travel + h, rack, xm)
+    x = solve_pose(g, travel, rack, xm)
+    s = wheel_state(g, x)
+    P_local = g["P"]  # the static contact point, carried by the upright
+    pm = pose_points(g, xm)[1](P_local)
+    pp = pose_points(g, xp)[1](P_local)
+    return s["P"], (pp - pm) / (2 * h), x
+
+
+def rc_line(P, v):
+    """The front-view line through the contact patch perpendicular to its
+    velocity (the line to the instant centre)."""
+    return np.array([P[1], P[2]]), np.array([v[2], -v[1]])
+
+
+def intersect(p1, d1, p2, d2):
+    A = np.array([d1, -d2]).T
+    s = np.linalg.solve(A, p2 - p1)
+    return p1 + s[0] * d1
+
+
+def roll_centre(g, phi_deg):
+    """Kinematic roll centre (y, z, body frame) at a body roll angle: the
+    left wheel in bump (T/2 tan phi), the right in droop (the mirror of the
+    left at the opposite travel)."""
+    h = g["P"][1] * math.tan(math.radians(phi_deg))
+    PL, vL, _ = contact_velocity(g, h)
+    PR, vR, _ = contact_velocity(g, -h)
+    PR = PR * np.array([1, -1, 1])
+    vR = vR * np.array([1, -1, 1])
+    p1, d1 = rc_line(PL, vL)
+    p2, d2 = rc_line(PR, vR)
+    if abs(phi_deg) < 1e-9:
+        # symmetric: the line meets the centreline
+        s = -p1[0] / d1[0]
+        return np.array([0.0, p1[1] + s * d1[1]])
+    return intersect(p1, d1, p2, d2)
+
+
+# --- metrics -----------------------------------------------------------------
+
+def static_metrics(axle, g):
+    m = {}
+    U, Lb, P = g["UBJ"], g["LBJ"], g["P"]
+    dz = U[2] - Lb[2]
+    m["kpi_deg"] = math.degrees(math.atan2(Lb[1] - U[1], dz))
+    m["caster_deg"] = math.degrees(math.atan2(U[0] - Lb[0], dz))
+    s = -Lb[2] / dz
+    G = Lb + s * (U - Lb)
+    m["scrub_mm"] = P[1] - G[1]          # + = kingpin meets the road inboard
+    m["trail_mm"] = P[0] - G[0]          # + = kingpin meets it ahead
+    wc = g["WC"]
+    # spindle length: wheel centre to the kingpin axis, horizontal
+    t = (wc[2] - Lb[2]) / dz
+    m["kingpin_offset_at_wc_mm"] = wc[1] - (Lb[1] + t * (U[1] - Lb[1]))
+    m["bj_radius_mm"] = max(
+        math.hypot(p[0] - wc[0], p[2] - wc[2]) for p in (U, Lb))
+    return m
+
+
+def kin_metrics(axle, g):
+    m = static_metrics(axle, g)
+    xs = solve_pose(g, 0.0)
+    c0 = wheel_state(g, xs)["camber"]
+    h = 5.0
+    cp = wheel_state(g, solve_pose(g, h, 0, xs))["camber"]
+    cm = wheel_state(g, solve_pose(g, -h, 0, xs))["camber"]
+    m["camber_static_deg"] = c0
+    m["camber_gain_deg_per_mm"] = (cp - cm) / (2 * h)
+    m["camber_bump_deg"] = wheel_state(g, solve_pose(g, JOUNCE_MM, 0, xs))["camber"]
+    m["camber_droop_deg"] = wheel_state(g, solve_pose(g, -DROOP_MM, 0, xs))["camber"]
+    half = g["P"][1]
+    mm_per_deg = half * math.pi / 180
+    m["roll_camber_deg_per_deg"] = 1 + m["camber_gain_deg_per_mm"] * mm_per_deg
+    # roll centre: static, and its heave migration (both wheels at +-10)
+    rc0 = roll_centre(g, 0.0)
+    m["rc_height_mm"] = rc0[1]
+    rcs = []
+    for tz in (-10.0, 10.0):
+        P, v, _ = contact_velocity(g, tz)
+        p1, d1 = rc_line(P, v)
+        s = -p1[0] / d1[0]
+        # height relative to the road, which is now `tz` lower in the body
+        rcs.append(p1[1] + s * d1[1] - tz)
+    m["rc_heave_mm_per_mm"] = (rcs[1] - rcs[0]) / 20.0
+    rc1 = roll_centre(g, 1.0)
+    m["rc_lat_mm_per_deg"] = rc1[0]
+    m["rc_roll1_height_mm"] = rc1[1]
+    # anti features: side-view path of the contact patch
+    P, v, _ = contact_velocity(g, 0.0)
+    tan_sv = (-v[0] / v[2]) if axle == "front" else (v[0] / v[2])
+    frac = BRAKE_BIAS_F if axle == "front" else DRIVE_FRAC_R
+    m["anti_pct"] = tan_sv * S.WHEELBASE_MM / COG_H * frac * 100
+    m["sv_angle_deg"] = math.degrees(math.atan(tan_sv))
+    if axle == "front":
+        m["anti_lift_accel_pct"] = tan_sv * S.WHEELBASE_MM / COG_H \
+            * (1 - DRIVE_FRAC_R) * 100
+    else:
+        m["anti_lift_brake_pct"] = tan_sv * S.WHEELBASE_MM / COG_H \
+            * (1 - BRAKE_BIAS_F) * 100
+    m["scrub_lateral_mm_per_mm"] = v[1]
+    return m
+
+
+def bump_steer(g, n=13):
+    xs = solve_pose(g, 0.0)
+    t0 = wheel_state(g, xs)["toe"]
+    curve = []
+    x = xs
+    for tz in np.linspace(-DROOP_MM, JOUNCE_MM, n):
+        x = solve_pose(g, tz, 0, xs)
+        curve.append((float(tz), wheel_state(g, x)["toe"] - t0))
+    return curve
+
+
+def steer_angle(g, rack, travel=0.0, x0=None):
+    x = solve_pose(g, travel, rack, x0)
+    return wheel_state(g, x)["toe"], x
+
+
+def rack_for_inner(g, inner_deg):
+    """Rack travel (signed) that turns the left wheel, as the INNER wheel of
+    a left turn, by `inner_deg` (a left turn is negative toe-in on it)."""
+    # find the sign: which way of the rack gives toe-out of the left wheel
+    t1, _ = steer_angle(g, 1.0)
+    sgn = -1.0 if t1 > 0 else 1.0
+    lo, hi = 0.0, 80.0
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if -steer_angle(g, sgn * mid)[0] < inner_deg:
+            lo = mid
+        else:
+            hi = mid
+    return sgn * (lo + hi) / 2
+
+
+def ackermann(g, inner_deg=20.0):
+    s = rack_for_inner(g, inner_deg)
+    di = -steer_angle(g, s)[0]
+    do = steer_angle(g, -s)[0]
+    T = 2 * g["P"][1]
+    Lw = S.WHEELBASE_MM
+    do_ideal = math.degrees(math.atan(1 / (1 / math.tan(math.radians(di)) + T / Lw)))
+    return {"rack_mm": abs(s), "inner_deg": di, "outer_deg": do,
+            "outer_ideal_deg": do_ideal,
+            "ackermann_pct": (di - do) / (di - do_ideal) * 100}
+
+
+def lca_angle(g, lbj_now):
+    a, u = g["LIF"], unit(g["LIR"] - g["LIF"])
+    r0 = g["LBJ"] - a
+    r0 -= u * (r0 @ u)
+    r1 = lbj_now - a
+    r1 -= u * (r1 @ u)
+    return math.atan2(np.cross(r0, r1) @ u, r0 @ r1)
+
+
+def rocker_angle(g, prl_now, b0=0.0):
+    lp = np.linalg.norm(g["RKP"] - g["PRL"])
+    b = b0
+    for _ in range(30):
+        def fr(bb):
+            return np.linalg.norm(rot_axis(g["RKP"], g["RKA"], g["RKU"], bb)
+                                  - prl_now) - lp
+        r = fr(b)
+        if abs(r) < 1e-10:
+            break
+        d = (fr(b + 1e-6) - r) / 1e-6
+        b -= r / d
+    return b
+
+
+def rocker_state(g, travel, x0=None):
+    x = solve_pose(g, travel, 0, x0)
+    _, f = pose_points(g, x)
+    th = lca_angle(g, f(g["LBJ"]))
+    u = unit(g["LIR"] - g["LIF"])
+    prl = rot_axis(g["PRL"], g["LIF"], u, th)
+    b = rocker_angle(g, prl)
+    rkd = rot_axis(g["RKD"], g["RKA"], g["RKU"], b)
+    rkb = rot_axis(g["RKB"], g["RKA"], g["RKU"], b)
+    return {"damper_L": np.linalg.norm(rkd - g["DMF"]), "rocker": b,
+            "lca": th, "PRL": prl, "RKD": rkd, "RKB": rkb, "x": x}
+
+
+def motion_ratio_curve(g, n=13):
+    out = []
+    for tz in np.linspace(-DROOP_MM, JOUNCE_MM, n):
+        a = rocker_state(g, tz - 0.5)["damper_L"]
+        b = rocker_state(g, tz + 0.5)["damper_L"]
+        out.append((float(tz), a - b))   # compression per mm of bump
+    return out
+
+
+def arb_twist(g, phi_deg=1.0):
+    """ARB twist (deg) per degree of body roll: the arm angle about the bar
+    axis (along Y) of the left drop link in bump minus the right's (mirror,
+    in droop)."""
+    h = g["P"][1] * math.tan(math.radians(phi_deg))
+
+    def arm(tz):
+        rkb = rocker_state(g, tz)["RKB"]
+        c = g["ARBC"]
+        ld = np.linalg.norm(g["RKB"] - g["ARBE"])
+        # the arm end turns about the bar's axis (along Y)
+        def fr(gm):
+            e = rot_axis(g["ARBE"], c, np.array([0, 1.0, 0]), gm)
+            return np.linalg.norm(e - rkb) - ld
+        gm = 0.0
+        for _ in range(30):
+            r = fr(gm)
+            if abs(r) < 1e-10:
+                break
+            gm -= r / ((fr(gm + 1e-6) - r) / 1e-6)
+        return gm
+    return math.degrees(arm(h) - arm(-h)) / phi_deg
+
+
+# --- the search --------------------------------------------------------------
+
+def lm(fun, p0, lo, hi, iters=60, verbose=False):
+    """Levenberg-Marquardt with box bounds (clipped), forward differences."""
+    p = np.clip(np.array(p0, float), lo, hi)
+    r = fun(p)
+    cost = r @ r
+    lam = 1e-2
+    for it in range(iters):
+        J = np.empty((len(r), len(p)))
+        for i in range(len(p)):
+            h = 1e-4 * max(1.0, abs(p[i]))
+            dp = np.zeros(len(p))
+            dp[i] = h
+            J[:, i] = (fun(np.clip(p + dp, lo, hi)) - r) / h
+        A = J.T @ J
+        gr = J.T @ r
+        improved = False
+        for _ in range(12):
+            step = np.linalg.solve(A + lam * np.diag(np.diag(A) + 1e-9), -gr)
+            pn = np.clip(p + step, lo, hi)
+            try:
+                rn = fun(pn)
+            except (RuntimeError, np.linalg.LinAlgError):
+                lam *= 10
+                continue
+            cn = rn @ rn
+            if cn < cost:
+                p, r, cost = pn, rn, cn
+                lam = max(lam / 3, 1e-7)
+                improved = True
+                break
+            lam *= 10
+        if verbose:
+            print("  it %d cost %.4f" % (it, cost))
+        if not improved or cost < 1e-8:
+            break
+    return p, cost
+
+
+# Stage A parameters: yU, zU, yL, zL, sU, sL, dyU, dyL, dxU, dxL
+A_BOUNDS = {
+    # inboard pivots: the frame's reach. Lower at 80-140 (a bottom rail at
+    # ~70-90 with a tab); upper at 220-340; widths 190-330 (a frame ~400-
+    # 650 wide at the axles).
+    "front": (np.array([230, 220, 190, 80, -0.35, -0.35, 30, 35, -25, -25.]),
+              np.array([330, 340, 290, 140, 0.35, 0.35, 75, 75, 25, 25.])),
+    "rear": (np.array([220, 220, 180, 80, -0.35, -0.35, 30, 35, -25, -25.]),
+             np.array([320, 340, 280, 140, 0.35, 0.35, 75, 75, 25, 25.])),
+}
+PIVOT_Z_MIN = 75.0   # ground clearance 30 (T 2.2.1) + a 25.4 tube's radius
+#                      + a tab's edge distance
+PIVOT_Z_MAX = 360.0  # the upper side rails at the axles
+A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
+          "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
+          "trail_mm", "anti_pct")
+
+
+def stage_a(axle, starts=10, seed=7):
+    T = TARGETS[axle]
+    lo, hi = A_BOUNDS[axle]
+
+    def fun(p):
+        g = build_corner(axle, p)
+        g["HOLD_TOE"] = True
+        m = kin_metrics(axle, g)
+        r = [(m[k] - T[k][0]) / T[k][1] for k in A_KEYS]
+        # ball joints inside the rim envelope
+        r.append(max(0.0, m["bj_radius_mm"] - BJ_R_MAX) / 0.5)
+        # every inboard pivot reachable: no lower than PIVOT_Z_MIN (T 2.2.1's
+        # 30 mm ground clearance plus a frame tab), no higher than the
+        # upper side rail
+        zs = [g[k][2] for k in ("LIF", "LIR", "UIF", "UIR")]
+        r.append(max(0.0, PIVOT_Z_MIN - min(zs)) / 1.0)
+        r.append(max(0.0, max(zs) - PIVOT_Z_MAX) / 1.0)
+        return np.array(r)
+    rng = np.random.default_rng(seed)
+    best = None
+    for k in range(starts):
+        p0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(len(lo)))
+        try:
+            p, c = lm(fun, p0, lo, hi)
+        except (RuntimeError, np.linalg.LinAlgError):
+            continue
+        if best is None or c < best[1]:
+            best = (p, c)
+    return best
+
+
+def stage_b(axle, pa, starts=4, seed=11):
+    T = TARGETS[axle]
+    front = axle == "front"
+    # inner point: anywhere the frame can carry it; outer: its lateral
+    # offset from the kingpin (Ackermann at the front, free at the rear)
+    lo = np.array([150.0, 60.0, -10.0])
+    hi = np.array([340.0, 360.0, 60.0])
+
+    def fun(q):
+        g = add_steer(axle, build_corner(axle, pa), q)
+        curve = bump_steer(g, 9)
+        r = [toe / T["bump_steer_deg"][1] for _, toe in curve]
+        if front:
+            ak = ackermann(g)
+            r.append((ak["ackermann_pct"] - T["ackermann_pct"][0])
+                     / T["ackermann_pct"][1])
+        return np.array(r)
+    rng = np.random.default_rng(seed)
+    best = None
+    for k in range(starts):
+        q0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(3))
+        try:
+            q, c = lm(fun, q0, lo, hi)
+        except (RuntimeError, np.linalg.LinAlgError):
+            continue
+        if best is None or c < best[1]:
+            best = (q, c)
+    return best
+
+
+def stage_c(axle, pa, qb):
+    T = TARGETS[axle]
+    r2 = 50.0
+    for _ in range(20):
+        g = add_rocker(axle, add_steer(axle, build_corner(axle, pa), qb), r2)
+        mr = dict(motion_ratio_curve(g, 3))[0.0]
+        r2n = r2 * T["motion_ratio"][0] / mr
+        if abs(r2n - r2) < 1e-6:
+            break
+        r2 = r2n
+    return r2
+
+
+def corner(axle, sol):
+    g = build_corner(axle, sol["A"])
+    g = add_steer(axle, g, sol["B"])
+    return add_rocker(axle, g, sol["C"])
+
+
+def report(axle, g):
+    T = TARGETS[axle]
+    m = kin_metrics(axle, g)
+    bs = bump_steer(g)
+    m["bump_steer_deg"] = max(abs(t) for _, t in bs)
+    m["bump_steer_curve"] = bs
+    mr = motion_ratio_curve(g)
+    m["motion_ratio"] = dict(mr)[0.0]
+    m["motion_ratio_curve"] = mr
+    m["damper_stroke_used_mm"] = (rocker_state(g, -DROOP_MM)["damper_L"]
+                                  - rocker_state(g, JOUNCE_MM)["damper_L"])
+    m["arb_twist_deg_per_deg_roll"] = arb_twist(g)
+    if axle == "front":
+        ak = ackermann(g)
+        m.update({"ackermann_pct": ak["ackermann_pct"],
+                  "ackermann_at": ak})
+        # lock: rack travel for 27 deg inner (the 4.5 m hairpin's inner
+        # wheel needs ~25 deg at L = 1540; 2 deg margin)
+        s = rack_for_inner(g, 27.0)
+        m["rack_travel_lock_mm"] = abs(s)
+        m["outer_at_lock_deg"] = steer_angle(g, -s)[0]
+    out = {}
+    for k, v in m.items():
+        out[k] = v
+    return out, {k: (T[k][0], T[k][1], m.get(k)) for k in T}
+
+
+def search(verbose=True):
+    sols = {}
+    for axle in ("front", "rear"):
+        pa, ca = stage_a(axle)
+        if verbose:
+            print(axle, "A cost", round(ca, 4), np.round(pa, 2))
+        qb, cb = stage_b(axle, pa)
+        if verbose:
+            print(axle, "B cost", round(cb, 4), np.round(qb, 2))
+        r2 = stage_c(axle, pa, qb)
+        sols[axle] = {"A": [float(v) for v in pa], "B": [float(v) for v in qb],
+                      "C": float(r2), "cost_A": float(ca), "cost_B": float(cb)}
+    return sols
+
+
+# --- the exported dicts --------------------------------------------------
+
+PICKUP_NAMES = {
+    # inboard, on the frame (car frame, both sides)
+    "uca_front": "UIF", "uca_rear": "UIR", "lca_front": "LIF",
+    "lca_rear": "LIR", "rocker_pivot": "RKA", "damper_frame": "DMF",
+    "arb_bearing": "ARBC",
+}
+OUTBOARD_NAMES = {"ubj": "UBJ", "lbj": "LBJ", "tie_rod_outer": "TRO",
+                  "wheel_centre": "WC", "contact_patch": "P",
+                  "pushrod_lower": "PRL"}
+
+
+def mirror(p):
+    return [p[0], -p[1], p[2]]
+
+
+def _r(p):
+    return [round(float(v), 2) for v in p]
+
+
+def export(sols):
+    pick, outb, extra = {}, {}, {}
+    for axle, sol in sols.items():
+        g = corner(axle, sol)
+        sides = {}
+        for side, fn in (("left", lambda p: p), ("right", mirror)):
+            d = {k: _r(fn(list(g[v]))) for k, v in PICKUP_NAMES.items()}
+            d["tie_rod_inner" if axle == "front" else "toe_link_inner"] = \
+                _r(fn(list(g["TRI"])))
+            sides[side] = d
+        pick[axle] = sides
+        osides = {}
+        for side, fn in (("left", lambda p: p), ("right", mirror)):
+            d = {k: _r(fn(list(g[v]))) for k, v in OUTBOARD_NAMES.items()}
+            d["rocker_pushrod"] = _r(fn(list(g["RKP"])))
+            d["rocker_damper"] = _r(fn(list(g["RKD"])))
+            d["rocker_arb"] = _r(fn(list(g["RKB"])))
+            d["arb_arm_end"] = _r(fn(list(g["ARBE"])))
+            osides[side] = d
+        outb[axle] = osides
+        u = g["RKU"]
+        extra[axle] = {"rocker_axis_left": _r(u),
+                       "rocker_axis_right": _r(mirror(list(u))),
+                       "damper_static_len_mm": round(g["DAMPER_L0"], 2),
+                       "spin_axis_left": [round(float(v), 6) for v in g["axis"]]}
+    return pick, outb, extra
+
+
+def load():
+    with open(JSON) as fh:
+        return json.load(fh)
+
+
+_DATA = load() if os.path.exists(JSON) else None
+if _DATA:
+    PICKUPS = _DATA["PICKUPS"]
+    OUTBOARD = _DATA["OUTBOARD"]
+    AXES = _DATA["AXES"]
+    WHEEL_CENTRES = {a: {s: OUTBOARD[a][s]["wheel_centre"]
+                         for s in ("left", "right")} for a in OUTBOARD}
+    RIDE_HEIGHT_MM = _DATA["RIDE_HEIGHT_MM"]
+    ACHIEVED = _DATA["ACHIEVED"]
+
+
+def main():
+    if "--search" in sys.argv or "--export" in sys.argv:
+        # --export re-derives every point and metric from the stored
+        # solution (a change to the packaging code, not to the search)
+        import time
+        t0 = time.time()
+        sols = search() if "--search" in sys.argv else load()["solution"]
+        pick, outb, extra = export(sols)
+        ach = {}
+        for axle in sols:
+            full, tv = report(axle, corner(axle, sols[axle]))
+            ach[axle] = {"targets": {k: {"target": v[0], "tol": v[1],
+                                          "achieved": v[2]}
+                                     for k, v in tv.items()},
+                         "detail": full}
+        data = {"_doc": "generated by fs_hardpoints.py --search; car frame "
+                        "(fs_spec): X rearward from the front axle, Y left, "
+                        "Z up from the road, mm",
+                "solution": sols, "PICKUPS": pick, "OUTBOARD": outb,
+                "AXES": extra,
+                "RIDE_HEIGHT_MM": S.TARGET["ride_height_mm"],
+                "WHEEL_R_MM": WHEEL_R,
+                "JOUNCE_MM": JOUNCE_MM, "DROOP_MM": DROOP_MM,
+                "ACHIEVED": ach,
+                "search_s": round(time.time() - t0, 1) if "--search" in
+                sys.argv else load().get("search_s")}
+        with open(JSON, "w") as fh:
+            json.dump(data, fh, indent=1, default=float)
+        print("search took %.1f s" % (time.time() - t0))
+    d = load()
+    for axle, a in d["ACHIEVED"].items():
+        print("==", axle)
+        for k, v in a["targets"].items():
+            print("  %-26s target %8.3f +- %-6.3g achieved %8.3f"
+                  % (k, v["target"], v["tol"], v["achieved"]))
+        det = a["detail"]
+        for k in ("camber_static_deg", "camber_bump_deg", "camber_droop_deg",
+                  "roll_camber_deg_per_deg", "rc_roll1_height_mm",
+                  "sv_angle_deg", "anti_lift_accel_pct",
+                  "anti_lift_brake_pct", "kingpin_offset_at_wc_mm",
+                  "bj_radius_mm", "damper_stroke_used_mm",
+                  "arb_twist_deg_per_deg_roll", "rack_travel_lock_mm",
+                  "outer_at_lock_deg"):
+            if k in det:
+                print("  %-26s %8.3f" % (k, det[k]))
+
+
+if __name__ == "__main__":
+    main()
