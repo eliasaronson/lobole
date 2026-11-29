@@ -58,6 +58,17 @@ struct Section {
   static Section Isotropic(const Material& m, double t);
 };
 
+// A node carried by another as on a rigid link: its six DOF follow
+// `master`'s, u_s = u_m + theta_m x (x_s - x_m) and theta_s = theta_m
+// (eliminated, not penalised: no stiffness to pick). Two walls the solid
+// joins across a narrow rim the model does not mesh (a skin's upper and
+// lower sides at a filled trailing edge). A slave is never a master, nor
+// held.
+struct Tie {
+  int slave = 0;
+  int master = 0;
+};
+
 // The shell model: its mid-surface triangulated. `normals` point to the
 // side the wall was picked on (its top), unit, one a node; each element is
 // oriented by them.
@@ -68,6 +79,7 @@ struct Model {
   std::vector<int> triSection; // index into sections, one an element
   std::vector<int> triFace;    // the B-Rep face, -1 when none
   std::vector<Section> sections;
+  std::vector<Tie> ties;
 };
 
 // Six DOF a node: ux, uy, uz, rx, ry, rz.
@@ -140,8 +152,9 @@ struct SolveStats {
 
 // The static answer for every case on one factor. Refused (nullopt,
 // `error`) when the supports leave the shell a rigid motion (named), when
-// the factor would not fit the limit, when an element is degenerate, or
-// when an answer misses |K u - f| <= 1e-6 |f|.
+// the factor would not fit the limit, when an element is degenerate, when
+// a tie is malformed (a slave tied twice, a master that is a slave, a held
+// slave), or when an answer misses |K u - f| <= 1e-6 |f|.
 std::optional<std::vector<CaseResult>>
 SolveStatic(const Model& model, const std::vector<Hold>& holds,
             const std::vector<Case>& cases, std::string* error,

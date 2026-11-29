@@ -495,21 +495,81 @@ double Since(std::chrono::steady_clock::time_point t0) {
 
 // The free DOF of the model in the factor's order: nodes ordered by AMD on
 // the node graph, each node's free DOF consecutive.
+// A tied node's DOF are its master's (Model::ties): `master` is the node
+// that carries them (itself when untied) and `arm` x_s - x_m. The 6 x 6
+// that carries them is T = [[I, -[r]x], [0, I]].
 struct Numbering {
   std::vector<std::array<int, 6>> index;  // per node, -1 where held
   std::vector<int> nodeOrder;             // new position -> node
   std::vector<std::vector<int>> adjacent; // per node, its neighbours and itself
+  std::vector<int> master;
+  std::vector<glm::dvec3> arm;
+  bool tied = false;
   int dofs = 0;
 };
+
+// u_s = T u_m.
+void Carried(const glm::dvec3& r, const double* um, double* us) {
+  const glm::dvec3 d = glm::cross(glm::dvec3(um[3], um[4], um[5]), r);
+  for (int k = 0; k < 3; ++k) {
+    us[k] = um[k] + d[k];
+    us[3 + k] = um[3 + k];
+  }
+}
+
+// f_m += T^T f_s: the force, and its moment about the master.
+void CarryLoad(const glm::dvec3& r, const double* fs, double* fm) {
+  const glm::dvec3 mo = glm::cross(r, glm::dvec3(fs[0], fs[1], fs[2]));
+  for (int k = 0; k < 3; ++k) {
+    fm[k] += fs[k];
+    fm[3 + k] += fs[3 + k] + mo[k];
+  }
+}
+
+// Each tie well formed: one master a slave, a master never a slave itself,
+// a slave never held (its reaction would be its master's).
+bool CheckTies(const Model& m, const std::vector<Hold>& holds,
+               std::string* error) {
+  const int nn = static_cast<int>(m.nodes.size());
+  std::vector<char> slave(nn, 0), held(nn, 0);
+  for (const Hold& h : holds)
+    if (h.node >= 0 && h.node < nn &&
+        std::any_of(h.dof.begin(), h.dof.end(), [](bool b) { return b; }))
+      held[h.node] = 1;
+  for (const Tie& t : m.ties) {
+    if (t.slave < 0 || t.slave >= nn || t.master < 0 || t.master >= nn ||
+        t.slave == t.master)
+      return Fail(error, "a shell tie names a node the model does not have");
+    if (slave[t.slave]++)
+      return Fail(error, "shell node " + std::to_string(t.slave) +
+                             " is tied to two masters");
+    if (held[t.slave])
+      return Fail(error, "shell node " + std::to_string(t.slave) +
+                             " is both held and tied");
+  }
+  for (const Tie& t : m.ties)
+    if (slave[t.master])
+      return Fail(error, "shell node " + std::to_string(t.master) +
+                             " is a tie's master and another's slave");
+  return true;
+}
 
 Numbering Number(const Model& m, const std::vector<Hold>& holds) {
   Numbering n;
   const int nn = static_cast<int>(m.nodes.size());
+  n.master.resize(nn);
+  std::iota(n.master.begin(), n.master.end(), 0);
+  n.arm.assign(nn, glm::dvec3(0.0));
+  for (const Tie& t : m.ties) {
+    n.master[t.slave] = t.master;
+    n.arm[t.slave] = m.nodes[t.slave] - m.nodes[t.master];
+    n.tied = true;
+  }
   n.adjacent.assign(nn, {});
   for (const std::array<int, 3>& t : m.tris)
     for (int a = 0; a < 3; ++a)
       for (int b = 0; b < 3; ++b)
-        n.adjacent[t[a]].push_back(t[b]);
+        n.adjacent[n.master[t[a]]].push_back(n.master[t[b]]);
   for (int i = 0; i < nn; ++i) {
     std::vector<int>& a = n.adjacent[i];
     a.push_back(i);
@@ -537,9 +597,10 @@ Numbering Number(const Model& m, const std::vector<Hold>& holds) {
       held[h.node][k] = held[h.node][k] || h.dof[k];
   n.index.assign(nn, {-1, -1, -1, -1, -1, -1});
   for (int node : n.nodeOrder)
-    for (int k = 0; k < 6; ++k)
-      if (!held[node][k])
-        n.index[node][k] = n.dofs++;
+    if (n.master[node] == node)
+      for (int k = 0; k < 6; ++k)
+        if (!held[node][k])
+          n.index[node][k] = n.dofs++;
   return n;
 }
 
@@ -584,12 +645,42 @@ SpMat LowerPattern(const Numbering& n) {
 template <class Of>
 void AddLower(const Model& m, const Numbering& n, SpMat& K, Of of) {
   for (size_t e = 0; e < m.tris.size(); ++e) {
-    const std::array<double, 324> ke = of(static_cast<int>(e));
+    std::array<double, 324> ke = of(static_cast<int>(e));
     const std::array<int, 3>& t = m.tris[e];
     int idx[18];
     for (int k = 0; k < 3; ++k)
       for (int c = 0; c < 6; ++c)
-        idx[6 * k + c] = n.index[t[k]][c];
+        idx[6 * k + c] = n.index[n.master[t[k]]][c];
+    if (n.tied && (n.master[t[0]] != t[0] || n.master[t[1]] != t[1] ||
+                   n.master[t[2]] != t[2])) {
+      // T^T ke T, T the corners' carry (identity for an untied one).
+      double T[18][18]{};
+      for (int k = 0; k < 3; ++k) {
+        for (int c = 0; c < 6; ++c)
+          T[6 * k + c][6 * k + c] = 1.0;
+        const glm::dvec3 r = n.arm[t[k]];
+        // -[r]x on the rotations, into the translations.
+        const double A[3][3] = {{0, r.z, -r.y}, {-r.z, 0, r.x}, {r.y, -r.x, 0}};
+        for (int i = 0; i < 3; ++i)
+          for (int j = 0; j < 3; ++j)
+            T[6 * k + i][6 * k + 3 + j] = A[i][j];
+      }
+      double kt[18][18];
+      for (int a = 0; a < 18; ++a)
+        for (int b = 0; b < 18; ++b) {
+          double v = 0.0;
+          for (int c = 0; c < 18; ++c)
+            v += ke[a * 18 + c] * T[c][b];
+          kt[a][b] = v;
+        }
+      for (int a = 0; a < 18; ++a)
+        for (int b = 0; b < 18; ++b) {
+          double v = 0.0;
+          for (int c = 0; c < 18; ++c)
+            v += T[c][a] * kt[c][b];
+          ke[a * 18 + b] = v;
+        }
+    }
     for (int a = 0; a < 18; ++a) {
       if (idx[a] < 0)
         continue;
@@ -744,6 +835,8 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
     Fail(error, "the shell " + free + ": hold it with another support");
     return std::nullopt;
   }
+  if (!CheckTies(m, holds, error))
+    return std::nullopt;
   const auto t0 = std::chrono::steady_clock::now();
   const Numbering num = Number(m, holds);
   st.dofs = static_cast<size_t>(num.dofs);
@@ -814,11 +907,17 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
         for (int k = 0; k < 3; ++k)
           addForce(m.tris[e][k], w * c.gravity);
       }
+    // A tied node's load on its master.
+    std::vector<Dof6> fc = f;
+    for (const Tie& t : m.ties) {
+      CarryLoad(num.arm[t.slave], f[t.slave].data(), fc[t.master].data());
+      fc[t.slave] = Dof6{};
+    }
     Eigen::VectorXd F = Eigen::VectorXd::Zero(num.dofs);
     for (size_t i = 0; i < nn; ++i)
       for (int k = 0; k < 6; ++k)
         if (num.index[i][k] >= 0)
-          F(num.index[i][k]) += f[i][k];
+          F(num.index[i][k]) += fc[i][k];
     Eigen::VectorXd x = ldlt.solve(F);
     // Iterative refinement on the same factor: a wall many times another's
     // (an endplate beside a skin) puts K's condition where the factor's
@@ -850,6 +949,8 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       for (int k = 0; k < 6; ++k)
         if (num.index[i][k] >= 0)
           r.u[i][k] = x(num.index[i][k]);
+    for (const Tie& t : m.ties)
+      Carried(num.arm[t.slave], r.u[t.master].data(), r.u[t.slave].data());
 
     // Internal forces: the reactions, and each element's strains.
     std::vector<Dof6> fint(nn, Dof6{});
@@ -1011,6 +1112,8 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
     Fail(error, "the shell " + free + ": hold it with another support");
     return std::nullopt;
   }
+  if (!CheckTies(m, holds, error))
+    return std::nullopt;
   const auto t0 = std::chrono::steady_clock::now();
   const Numbering num = Number(m, holds);
   st.dofs = static_cast<size_t>(num.dofs);
@@ -1090,9 +1193,14 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
     double top = 0.0;
     glm::dvec3 part(0.0);
     for (size_t i = 0; i < nn; ++i) {
+      const int carrier = num.master[i];
+      Dof6 mine{};
       for (int k = 0; k < 6; ++k)
-        if (num.index[i][k] >= 0)
-          md.shape[i][k] = phi(num.index[i][k]);
+        if (num.index[carrier][k] >= 0)
+          mine[k] = phi(num.index[carrier][k]);
+      if (carrier != static_cast<int>(i))
+        Carried(num.arm[i], Dof6(mine).data(), mine.data());
+      md.shape[i] = mine;
       const glm::dvec3 u(md.shape[i][0], md.shape[i][1], md.shape[i][2]);
       top = std::max(top, glm::length(u));
       part += nodeMass[i] * u;

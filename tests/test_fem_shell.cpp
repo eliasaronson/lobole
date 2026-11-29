@@ -237,6 +237,90 @@ TEST_CASE("shell: a cantilever strip in bending, stretch and in-plane bending",
   CHECK(along == Approx(L / (E * b * t)).epsilon(1e-6));
 }
 
+TEST_CASE("shell: a tie carries a node on its master as a rigid link",
+          "[fem][shells]") {
+  // A cantilever strip cut across its middle, the outer half's cut nodes
+  // tied to the inner's: coincident, it is the uncut strip; lifted dz off
+  // it, the link turns with the joint and the tip's deflection is the
+  // same (a rigid offset moves the outer half, it does not strain it).
+  const double L = 100.0, b = 10.0, E = 200000.0;
+  const auto strip = [&](double dz, bool cut, glm::dvec3* tipU,
+                         glm::dvec3* jointSlaveU, glm::dvec3* jointMasterR) {
+    Grid g = MakeGrid(
+        40, 4,
+        [&](double u, double v) { return glm::dvec3(L * u, b * v, 0.0); },
+        Section::Isotropic(Mat(E, 0.3), 1.0));
+    Model& m = g.model;
+    const int half = g.nu / 2;
+    std::vector<int> dup(m.nodes.size(), -1);
+    if (cut) {
+      for (int j = 0; j <= g.nv; ++j) {
+        const int a = g.Node(half, j);
+        dup[a] = static_cast<int>(m.nodes.size());
+        m.nodes.push_back(m.nodes[a] + glm::dvec3(0, 0, dz));
+        m.normals.push_back(m.normals[a]);
+        m.ties.push_back({dup[a], a});
+      }
+      for (int j = 0; j <= g.nv; ++j)
+        for (int i = half + 1; i <= g.nu; ++i)
+          m.nodes[g.Node(i, j)].z += dz;
+      // The outer half's elements: every element right of the cut.
+      for (auto& t : m.tris) {
+        const double cx =
+            (m.nodes[t[0]].x + m.nodes[t[1]].x + m.nodes[t[2]].x) / 3.0;
+        if (cx > L / 2)
+          for (int& v : t)
+            if (dup[v] >= 0)
+              v = dup[v];
+      }
+    }
+    std::vector<Hold> holds;
+    for (int j = 0; j <= g.nv; ++j)
+      holds.push_back(HoldOf(g.Node(0, j), {0, 1, 2, 3, 4, 5}));
+    Case c;
+    for (int j = 0; j <= g.nv; ++j)
+      c.nodal.push_back({g.Node(g.nu, j), {0.2, 0, -1.0, 0, 0, 0}});
+    const auto r = Solve(m, holds, c);
+    *tipU = glm::dvec3(0.0);
+    for (int j = 0; j <= g.nv; ++j)
+      *tipU +=
+          glm::dvec3(r[0].u[g.Node(g.nu, j)][0], r[0].u[g.Node(g.nu, j)][1],
+                     r[0].u[g.Node(g.nu, j)][2]) /
+          double(g.nv + 1);
+    const int a = g.Node(half, 2);
+    const int s = cut ? dup[a] : a;
+    *jointSlaveU = glm::dvec3(r[0].u[s][0], r[0].u[s][1], r[0].u[s][2]);
+    // The master's motion carried to the slave: u + theta x r.
+    *jointMasterR =
+        glm::dvec3(r[0].u[a][0], r[0].u[a][1], r[0].u[a][2]) +
+        glm::cross(glm::dvec3(r[0].u[a][3], r[0].u[a][4], r[0].u[a][5]),
+                   m.nodes[s] - m.nodes[a]);
+  };
+  glm::dvec3 whole, cutTip, lifted, su, mu;
+  strip(0.0, false, &whole, &su, &mu);
+  strip(0.0, true, &cutTip, &su, &mu);
+  CHECK(cutTip.z == Approx(whole.z).epsilon(1e-9));
+  CHECK(cutTip.x == Approx(whole.x).epsilon(1e-9));
+  strip(2.0, true, &lifted, &su, &mu);
+  std::printf("tied strip: whole %.6g, cut %.6g, lifted 2 mm %.6g\n", whole.z,
+              cutTip.z, lifted.z);
+  // The axial load on the lifted half bends the inner one (its line is 2
+  // mm off), so only the transverse deflection's share of a pure bend is
+  // compared: the slave follows its master exactly.
+  CHECK(glm::length(su - mu) <= 1e-12 * (1.0 + glm::length(mu)));
+  CHECK(lifted.z == Approx(whole.z).epsilon(1e-3));
+
+  // Malformed ties are refused.
+  Grid g = MakeGrid(
+      2, 2, [&](double u, double v) { return glm::dvec3(u, v, 0.0); },
+      Section::Isotropic(Mat(E, 0.3), 1.0));
+  g.model.ties = {{1, 0}, {2, 1}};
+  std::string err;
+  CHECK_FALSE(
+      SolveStatic(g.model, {HoldOf(0, {0, 1, 2, 3, 4, 5})}, {Case{}}, &err));
+  CHECK(err.find("master and another's slave") != std::string::npos);
+}
+
 TEST_CASE("shell: Scordelis-Lo roof", "[fem][shells]") {
   // MacNeal & Harder (1985): R 25, L 50, 40 degrees, t 0.25, E 4.32e8,
   // nu 0, 90 per unit area of gravity; diaphragms at the ends. The free
