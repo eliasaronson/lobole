@@ -50,6 +50,25 @@ SetOccurrenceFlexible(AppState& state, uint64_t occId, bool flexible,
                                          const std::string& material,
                                          std::string* why);
 
+// Mirrored occurrences (docs/assemblies/README.md#mirrored-occurrences).
+// Why `occ` cannot be placed as its part's opposite hand, "" when it can: a
+// placed sub-assembly, or a standard part (bought in one hand).
+std::string MirrorRefusal(AppState& state, const Occurrence& occ);
+// Places an occurrence mirrored, or back as modelled, where it stands: one
+// undo step, then a solve (its connectors' frames are the mirror images
+// now). Refused per MirrorRefusal.
+[[nodiscard]] bool SetOccurrenceMirror(AppState& state, uint64_t occId,
+                                       bool mirror, std::string* why,
+                                       assembly::SolveReport* report = nullptr);
+// A new occurrence of `sourceOcc`'s part, configuration and material, of the
+// other hand, standing where the source's reflection about the plane through
+// `origin` with `normal` (world) stands. It places once and does not follow
+// the source afterwards; its mates place it from then on. One undo step.
+// Returns its id, or 0 with `why`.
+uint64_t AddMirrorCopy(AppState& state, uint64_t sourceOcc,
+                       const glm::dvec3& origin, const glm::dvec3& normal,
+                       const std::string& name, std::string* why);
+
 // A mate that turns or slides, as a study driver or a relation side names it:
 // {path, mate} -- this document's own (empty path) or one inside a flexible
 // placement (path = [placement], mate = the sub-assembly's id).

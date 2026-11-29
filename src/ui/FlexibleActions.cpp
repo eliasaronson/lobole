@@ -4,6 +4,11 @@
 #include "ui/FlexibleActions.h"
 
 #include "cad/CADMaterials.h"
+#include "core/Handedness.h"
+#include "core/features/BearingFeature.h"
+#include "core/features/FastenerFeature.h"
+#include "core/features/RetainingRingFeature.h"
+#include "core/features/SphericalFeatures.h"
 
 #include "ui/AppActionsInternal.h" // DisplayMatrix, ExplodeInnerOffset
 #include "ui/AssemblyActions.h"
@@ -111,6 +116,95 @@ bool SetOccurrenceMaterial(AppState& state, uint64_t occId,
   occ->material = material;
   state.assembly->BumpVersion();
   return true;
+}
+
+std::string MirrorRefusal(AppState& state, const Occurrence& occ) {
+  if (occ.refKind == OccurrenceRef::Assembly)
+    return "'" + occ.name + "': " + hand::kMirrorAssemblyRefusal;
+  const Document* part =
+      PartResolverFor(state)(occ.partId, occ.configurationId);
+  if (part == nullptr)
+    return "'" + occ.name + "': its part is not loaded";
+  if (SoleFastenerOf(part) || SoleBearingOf(part) ||
+      SoleSphericalBearingOf(part) || SoleRodEndOf(part) ||
+      SoleInnerRingOf(part) || SoleRetainingRingOf(part))
+    return "'" + occ.name + "' " + hand::kMirrorStandardRefusal;
+  return {};
+}
+
+bool SetOccurrenceMirror(AppState& state, uint64_t occId, bool mirror,
+                         std::string* why, assembly::SolveReport* report) {
+  const auto refuse = [why](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return false;
+  };
+  if (!state.assembly)
+    return refuse("the active document is not an assembly");
+  Occurrence* occ = state.assembly->FindById(occId);
+  if (occ == nullptr)
+    return refuse("no occurrence with id " + std::to_string(occId));
+  if (mirror)
+    if (std::string w = MirrorRefusal(state, *occ); !w.empty())
+      return refuse(std::move(w));
+  if (occ->mirror == mirror)
+    return true;
+  SnapshotAssembly(state);
+  occ->mirror = mirror;
+  state.assembly->BumpVersion();
+  const assembly::SolveReport rep = SolveActiveAssemblyReport(state);
+  if (report)
+    *report = rep;
+  return true;
+}
+
+uint64_t AddMirrorCopy(AppState& state, uint64_t sourceOcc,
+                       const glm::dvec3& origin, const glm::dvec3& normal,
+                       const std::string& name, std::string* why) {
+  const auto refuse = [why](std::string w) -> uint64_t {
+    if (why)
+      *why = std::move(w);
+    return 0;
+  };
+  if (!state.assembly)
+    return refuse("the active document is not an assembly");
+  const Occurrence* src = state.assembly->FindById(sourceOcc);
+  if (src == nullptr)
+    return refuse("no occurrence with id " + std::to_string(sourceOcc));
+  if (glm::length(normal) < 1e-9)
+    return refuse("the mirror plane's normal must be non-zero");
+  // The copy is of the other hand, so only a source that may be mirrored
+  // can be copied: a mirrored copy of an as-modelled source is mirrored.
+  if (!src->mirror)
+    if (std::string w = MirrorRefusal(state, *src); !w.empty())
+      return refuse(std::move(w));
+  // R, the reflection about the plane, in world.
+  const glm::dvec3 n = glm::normalize(normal);
+  glm::dmat4 refl(1.0);
+  for (int c = 0; c < 3; c++)
+    for (int r = 0; r < 3; r++)
+      refl[c][r] -= 2.0 * n[r] * n[c];
+  refl[3] = glm::dvec4(2.0 * glm::dot(n, origin) * n, 1.0);
+  // The source's world, its bodies' as built: its placement, times S when
+  // it is mirrored. The copy's world is R times that; its placement is that
+  // times S again when the copy is mirrored -- a rotation either way.
+  const glm::dmat4 s = hand::Reflection();
+  const glm::dmat4 srcWorld =
+      src->Rigid() * (src->mirror ? s : glm::dmat4(1.0));
+  Occurrence copy;
+  copy.name = name.empty() ? src->name + " (mirrored)" : name;
+  copy.partId = src->partId;
+  copy.refKind = src->refKind;
+  copy.configurationId = src->configurationId;
+  copy.material = src->material;
+  copy.mirror = !src->mirror;
+  assembly::DecomposeRigid(refl * srcWorld *
+                               (copy.mirror ? s : glm::dmat4(1.0)),
+                           copy.position, copy.orientation);
+  SnapshotAssembly(state);
+  const uint64_t id = state.assembly->AddOccurrence(copy);
+  state.assembly->BumpVersion();
+  return id;
 }
 
 bool SetOccurrenceConfiguration(AppState& state, uint64_t occId,

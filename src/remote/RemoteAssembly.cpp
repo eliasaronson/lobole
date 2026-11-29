@@ -80,10 +80,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "of that material (see set_occurrence_material). "
      "transform.position_expr ([x, y, z] texts, \"\" for a number of "
      "position) binds the coordinates to the project's variables "
-     "(docs/assemblies/README.md#numbers-that-are-expressions).",
-     "part:string|int, name?:string, transform?:object, visible?:bool, "
+     "(docs/assemblies/README.md#numbers-that-are-expressions). "
+     "transform.mirror: true places the part's OPPOSITE HAND -- its bodies "
+     "reflected about the part's own XZ plane, then placed by position and "
+     "orientation as usual (docs/assemblies/README.md#mirrored-occurrences); "
+     "refused for a standard part and a sub-assembly. {mirror_of: "
+     "{occurrence, plane}} instead of `part`/`transform` places a copy of "
+     "that occurrence's part, configuration and material, of the other "
+     "hand, where its reflection about `plane` stands -- \"XY\", \"XZ\" or "
+     "\"YZ\" (the assembly's planes through its origin) or {origin_mm, "
+     "normal}; it places once and does not follow the source.",
+     "part?:string|int, name?:string, transform?:object, visible?:bool, "
      "fixed?:bool, configuration?:string|int|null, material?:string|null, "
-     "flexible?:bool"},
+     "flexible?:bool, mirror_of?:object"},
     {"remove_occurrence",
      "Remove an occurrence. Takes `occurrence` as well as `id`.",
      "id, occurrence"},
@@ -114,7 +123,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "be omitted and keeps its current value, so sliding a part along one "
      "axis needs no quaternion. transform.position_expr binds the "
      "coordinates to the project's variables, on an occurrence nothing else "
-     "places (refused for one its mates place); a position alone unbinds.",
+     "places (refused for one its mates place); a position alone unbinds. "
+     "transform.mirror (bool) places it as its part's opposite hand or back "
+     "as modelled, where it stands (refused for a standard part and a "
+     "sub-assembly; docs/assemblies/README.md#mirrored-occurrences).",
      "id?:int>=0, occurrence?:int>=0, transform:object"},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
@@ -628,7 +640,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "pieces}]: the printed parts holding Derived copies of it. "
      "`total.made_mass_g` weighs the whole as made: printed rows printed, "
      "the rest solid. A row whose mass rests on a body's mass override "
-     "(set_mass_override) lists those bodies in `overridden`.",
+     "(set_mass_override) lists those bodies in `overridden`. A part placed "
+     "as modelled and mirrored is two rows, `hand` as_modelled / mirrored, "
+     "each the other's `pair` (its row index; absent when the part is "
+     "placed in one hand), the mirrored one named by the part's hand_names "
+     "or \"<part> (mirrored)\" "
+     "(docs/assemblies/README.md#mirrored-occurrences).",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -897,9 +914,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mate:int|null, occurrence:int, part:string, ring:string, "
      "shoulder:bool, shoulder_diameter?:number, found?:string, "
      "modelled_diameter?:number, retainer?:object}[], status:string"},
+    {"set_hand_names",
+     "What a part's two hands are called where they are listed apart -- the "
+     "BOM, balloons, a drawing's opposite-hand note {part: name|id, "
+     "as_modelled?: string, mirrored?: string} (\"upright LH\" / \"upright "
+     "RH\"). An omitted key keeps its value; \"\" clears it, and a "
+     "mirrored row without a name reads \"<part> (mirrored)\" "
+     "(docs/assemblies/README.md#mirrored-occurrences).",
+     "part:string|int, as_modelled?:string, mirrored?:string",
+     remote::NotInBatch, "as_modelled:string, mirrored:string, part:string"},
     {"export_bom",
      "Export the BOM as CSV {path}: the bom rows, with a `configuration` "
-     "column after `part`; for a printed part `printed_unit_mass_g` and "
+     "column after `part` and `hand` (as_modelled | mirrored) after it; for "
+     "a printed part `printed_unit_mass_g` and "
      "`printed_total_mass_g` (what it weighs as it prints) and `plates` "
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
      "The total row's printed column is the whole as made: printed rows "
@@ -2353,6 +2380,84 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
+    // A mirror copy of a placed occurrence: its part, configuration and
+    // material, the other hand, placed by the plane
+    // (docs/assemblies/README.md#mirrored-occurrences).
+    if (p.contains("mirror_of")) {
+      const json& mo = p.at("mirror_of");
+      if (!mo.is_object() || !mo.contains("occurrence") ||
+          !mo.contains("plane"))
+        throw std::runtime_error(
+            "mirror_of is {occurrence, plane}: the occurrence to copy and the "
+            "plane to reflect it about");
+      for (const char* clash :
+           {"part", "transform", "configuration", "material", "flexible"})
+        if (p.contains(clash))
+          throw std::runtime_error(
+              std::string("mirror_of takes the part, its configuration, "
+                          "material and placement from the source; drop `") +
+              clash + "`");
+      for (const auto& [key, value] : mo.items())
+        if (key != "occurrence" && key != "plane")
+          throw std::runtime_error("mirror_of: unknown key '" + key +
+                                   "' (it takes occurrence, plane)");
+      const uint64_t srcId = mo.at("occurrence").get<uint64_t>();
+      if (state.assembly->FindById(srcId) == nullptr)
+        throw std::runtime_error(
+            "mirror_of: no occurrence with id " + std::to_string(srcId) +
+            ". Occurrences: " + OccurrenceCandidates(*state.assembly));
+      glm::dvec3 origin(0.0), normal(0.0);
+      const json& pl = mo.at("plane");
+      if (pl.is_string()) {
+        const std::string name = pl.get<std::string>();
+        if (name == "XY")
+          normal = {0, 0, 1};
+        else if (name == "XZ")
+          normal = {0, 1, 0};
+        else if (name == "YZ")
+          normal = {1, 0, 0};
+        else
+          throw std::runtime_error("mirror_of.plane: unknown plane '" + name +
+                                   "' (accepted: \"XY\", \"XZ\", \"YZ\", "
+                                   "or {origin_mm, normal})");
+      } else if (pl.is_object()) {
+        for (const auto& [key, value] : pl.items())
+          if (key != "origin_mm" && key != "normal")
+            throw std::runtime_error("mirror_of.plane: unknown key '" + key +
+                                     "' (it takes origin_mm, normal)");
+        if (!pl.contains("normal"))
+          throw std::runtime_error("mirror_of.plane needs `normal`");
+        normal = remote::Vec3Param(pl.at("normal"), "mirror_of.plane.normal");
+        if (pl.contains("origin_mm"))
+          origin = remote::Vec3Param(pl.at("origin_mm"),
+                                     "mirror_of.plane.origin_mm");
+      } else {
+        throw std::runtime_error(
+            "mirror_of.plane is \"XY\", \"XZ\", \"YZ\" or {origin_mm, "
+            "normal}");
+      }
+      const bool visible = p.value("visible", true);
+      const bool fixed = p.value("fixed", false);
+      std::string why;
+      const uint64_t id = ui::AddMirrorCopy(
+          state, srcId, origin, normal, p.value("name", std::string()), &why);
+      if (id == 0)
+        throw std::runtime_error("cannot mirror: " + why);
+      Occurrence* placed = state.assembly->FindById(id);
+      placed->visible = visible;
+      placed->fixed = fixed;
+      json out{
+          {"id", id},
+          {"part_id", placed->partId},
+          {"ref_kind", "part"},
+          {"mirror", placed->mirror},
+          {"transform", DocumentIO::OccurrenceToJson(*placed)["transform"]}};
+      return out;
+    }
+    if (!p.contains("part"))
+      throw std::runtime_error(
+          "add_occurrence: which part? Pass `part` (a name or slot id; see "
+          "list_parts), or `mirror_of` to copy a placed one mirrored");
     // A5: `part` names a part OR another assembly. Parts are tried first (the
     // overwhelmingly common case and the pre-A5 meaning); an assembly of the
     // same name would need renaming, which is a better problem than silently
@@ -2455,6 +2560,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error("cannot place '" + refName +
                                  "' flexible: " + why);
     }
+    if (occ.mirror)
+      if (const std::string why = ui::MirrorRefusal(state, occ); !why.empty())
+        throw std::runtime_error("cannot place mirrored: " + why);
     for (int k = 0; k < 3; k++)
       ex.Bind("transform/position", occ.positionExpr[k], k);
     ui::SnapshotAssembly(state);
@@ -2638,8 +2746,24 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       }
       return out;
     }
+    // A refused call changes nothing: the hand is checked before the
+    // snapshot.
+    std::optional<bool> mirror;
+    if (m == "set_occurrence_transform" && p.at("transform").is_object() &&
+        p.at("transform").contains("mirror")) {
+      const json& mj = p.at("transform").at("mirror");
+      if (!mj.is_boolean())
+        throw std::runtime_error("transform.mirror must be true or false");
+      mirror = mj.get<bool>();
+      if (*mirror)
+        if (const std::string why = ui::MirrorRefusal(state, *occ);
+            !why.empty())
+          throw std::runtime_error("cannot place mirrored: " + why);
+    }
     ui::SnapshotAssembly(state);
     if (m == "set_occurrence_transform") {
+      if (mirror)
+        occ->mirror = *mirror;
       // EITHER HALF ALONE. `add_occurrence` treats `orientation` as optional
       // and places a part from `{position}` by itself; this threw the raw
       // nlohmann error `key 'orientation' not found`, which names neither
@@ -2676,11 +2800,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         occ->orientation =
             remote::QuatParam(t.at("orientation"), "transform.orientation");
       }
-      if (!t.contains("position") && !t.contains("orientation"))
+      if (!t.contains("position") && !t.contains("orientation") && !mirror)
         throw std::runtime_error(
             "set_occurrence_transform: give `position`, `orientation` "
-            "([x,y,z,w]) or `rotate` ({axis, angle_deg}) — whichever you "
-            "omit keeps its current value, but omitting both moves nothing");
+            "([x,y,z,w]), `rotate` ({axis, angle_deg}) or `mirror` — "
+            "whichever you omit keeps its current value, but omitting them "
+            "all changes nothing");
     } else if (m == "set_occurrence_visible") {
       occ->visible = p.at("visible").get<bool>();
     } else if (m == "set_occurrence_fixed") {
@@ -4705,6 +4830,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                   {"part", r.partName},
                   {"configuration", r.configuration},
                   {"configuration_id", r.configurationId},
+                  {"hand", r.mirrored ? "mirrored" : "as_modelled"},
                   {"quantity", r.quantity},
                   {"material", r.material},
                   {"standard", r.standard},
@@ -4730,6 +4856,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       for (const auto& [name, n] : r.plates)
         plates.push_back({{"plate", name}, {"pieces", n}});
       row["plates"] = plates;
+      if (r.pair >= 0)
+        row["pair"] = r.pair;
       rows.push_back(row);
     }
     json out = {
@@ -4741,6 +4869,31 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (!bom.warnings.empty())
       out["warnings"] = bom.warnings; // V2: WHY a mass went null
     return out;
+  }
+  if (m == "set_hand_names") {
+    Document* part = remote::ResolvePartParam(state, p.at("part"));
+    if (part == nullptr)
+      throw std::runtime_error("set_hand_names: no such part (see list_parts)");
+    Document::HandNames names = part->GetHandNames();
+    // rpc-params: as_modelled, mirrored
+    for (const auto& [key, out] : {std::pair<const char*, std::string*>{
+                                       "as_modelled", &names.asModelled},
+                                   {"mirrored", &names.mirrored}}) {
+      if (!p.contains(key))
+        continue;
+      if (!p.at(key).is_string())
+        throw std::runtime_error(std::string("set_hand_names: `") + key +
+                                 "` is a name (a string)");
+      *out = p.at(key).get<std::string>();
+    }
+    part->SetHandNames(names);
+    std::string partName;
+    for (const ui::PartSlot& slot : state.parts)
+      if (ui::PartDocById(state, slot.id) == part)
+        partName = slot.name;
+    return json{{"part", partName},
+                {"as_modelled", names.asModelled},
+                {"mirrored", names.mirrored}};
   }
   if (m == "export_bom") {
     // params: {path} — writes the BOM as CSV. Same rows as `bom`.
@@ -4792,6 +4945,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
+    if (const Occurrence* o =
+            state.assembly->FindById(p.at("occurrence").get<uint64_t>());
+        o != nullptr && o->mirror)
+      throw std::runtime_error(
+          "'" + o->name +
+          "' is placed mirrored; edit its part in context through an "
+          "occurrence of it as modelled, and the mirrored one follows");
     if (!ui::EnterInContextEdit(state, p.at("occurrence").get<uint64_t>()))
       throw std::runtime_error("no such occurrence (or its part is missing)");
     return json{{"active", state.activePart},

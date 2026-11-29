@@ -31,10 +31,11 @@ void DrawOccurrencePanel(AppState& state);
 // walking the occurrence list, which Open, Detach and Delete change. Apply
 // returns true when the active document changed under the caller.
 struct OccurrenceMenuChoice {
-  enum class Verb { None, Open, Detach, Delete };
+  enum class Verb { None, Open, Detach, Delete, MirrorCopy };
   Verb verb = Verb::None;
-  uint64_t occurrenceId = 0; // Detach
+  uint64_t occurrenceId = 0; // Detach, MirrorCopy
   size_t slot = 0;           // Open: the part/assembly tab
+  glm::dvec3 normal{0.0};    // MirrorCopy: the plane's, through the origin
 };
 OccurrenceMenuChoice DrawOccurrenceMenu(AppState& state, uint64_t occId);
 bool ApplyOccurrenceMenu(AppState& state, const OccurrenceMenuChoice& choice);

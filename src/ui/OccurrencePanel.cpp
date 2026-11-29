@@ -1500,6 +1500,23 @@ OccurrenceMenuChoice DrawOccurrenceMenu(AppState& state, uint64_t occId) {
     choice.verb = OccurrenceMenuChoice::Verb::Detach;
     choice.occurrenceId = occId;
   }
+  // A copy of the other hand where this one's reflection about one of the
+  // assembly's planes stands (docs/assemblies/README.md#mirrored-occurrences).
+  if (!isSub && ImGui::BeginMenu("Mirror copy###occ_mirror_copy")) {
+    static const struct {
+      const char* label;
+      glm::dvec3 normal;
+    } kPlanes[] = {{"About the XZ plane###occ_mirror_xz", {0, 1, 0}},
+                   {"About the YZ plane###occ_mirror_yz", {1, 0, 0}},
+                   {"About the XY plane###occ_mirror_xy", {0, 0, 1}}};
+    for (const auto& plane : kPlanes)
+      if (ImGui::MenuItem(plane.label)) {
+        choice.verb = OccurrenceMenuChoice::Verb::MirrorCopy;
+        choice.occurrenceId = occId;
+        choice.normal = plane.normal;
+      }
+    ImGui::EndMenu();
+  }
   ImGui::Separator();
   const std::string del =
       DeleteLabel(SelectedOccurrenceIds(state).size(), "occurrence") +
@@ -1529,6 +1546,19 @@ bool ApplyOccurrenceMenu(AppState& state, const OccurrenceMenuChoice& choice) {
   case OccurrenceMenuChoice::Verb::Delete:
     DeleteSelection(state);
     return true;
+  case OccurrenceMenuChoice::Verb::MirrorCopy: {
+    std::string why;
+    const uint64_t id = AddMirrorCopy(state, choice.occurrenceId,
+                                      glm::dvec3(0.0), choice.normal, {}, &why);
+    if (id == 0) {
+      EditAssemblyOccurrence(state, choice.occurrenceId); // where it shows
+      state.asmEditRefusalFor = choice.occurrenceId;
+      state.asmEditRefusal = "Mirror copy: " + why;
+      return false;
+    }
+    SelectOccurrence(state, id);
+    return true;
+  }
   case OccurrenceMenuChoice::Verb::None:
     break;
   }
@@ -1613,11 +1643,14 @@ void DrawOccurrencePanel(AppState& state) {
         row.tail = o.attachError.empty() ? "attached" : "hole lost";
       else if (o.flexible)
         row.tail = "flexible";
+      else if (o.mirror)
+        row.tail = "mirrored";
       row.tooltip = std::string(isSub ? "Assembly: " : "Part: ") +
                     RefNameById(state, o) +
                     (o.attachError.empty() ? "" : "\n" + o.attachError) +
                     (o.attachWarning.empty() ? "" : "\n" + o.attachWarning) +
                     (o.flexible ? "\nFlexible: its mechanism moves here" : "") +
+                    (o.mirror ? "\nMirrored: the part's opposite hand" : "") +
                     (o.fixed ? "\nFixed (grounded)" : "") +
                     (o.visible ? "" : "\nHidden") + "\nDouble-click to edit";
       row.menuId = "###occ_ctx_" + suffix;
@@ -2007,6 +2040,22 @@ void DrawPartPlacement(AppState& state, Occurrence& sel) {
       state.asmEditRefusal = why;
     return;
   }
+  // The opposite hand (docs/assemblies/README.md#mirrored-occurrences), the
+  // action set_occurrence_transform's `mirror` is.
+  bool mirror = sel.mirror;
+  if (ImGui::Checkbox("Mirrored###occ_mirror", &mirror)) {
+    std::string why;
+    state.asmEditRefusalFor = occId;
+    if (SetOccurrenceMirror(state, occId, mirror, &why))
+      state.asmEditRefusal.clear();
+    else
+      state.asmEditRefusal = why;
+    return;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Place the part's opposite hand here: its bodies "
+                      "reflected about the part's own XZ plane. The BOM "
+                      "lists the two hands apart.");
   if (refusedHere) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
     ImGui::TextWrapped("%s", state.asmEditRefusal.c_str());
@@ -2779,7 +2828,13 @@ void DrawAssemblyEditWindow(AppState& state) {
       DrawPartPlacement(state, *sel);
     ImGui::Separator();
     bool remove = false;
-    if (ImGui::Button("Edit in context###occ_in_context")) {
+    ImGui::BeginDisabled(sel->mirror);
+    const bool inContext = ImGui::Button("Edit in context###occ_in_context");
+    ImGui::EndDisabled();
+    if (sel->mirror)
+      ImGui::SetItemTooltip("Placed mirrored: edit the part through an "
+                            "occurrence of it as modelled");
+    if (inContext) {
       // A4: the part tab, with the assembly ghosted around it.
       const uint64_t id = sel->id;
       state.asmEditOccurrence = 0;

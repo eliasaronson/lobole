@@ -1592,6 +1592,13 @@ add_test(NAME bom_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(bom_smoke PROPERTIES TIMEOUT 120)
 
+# Mirrored occurrences: mirror_of, the BOM's pair, refusals, STEP products,
+# the drawing note (docs/assemblies/README.md#mirrored-occurrences). Headless.
+add_test(NAME mirror_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mirror_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mirror_smoke PROPERTIES TIMEOUT 120)
+
 # A body's mass override: the RPC, mass_properties' mass_source and
 # overridden, the assembly centre of mass, the BOM, refusals and undo
 # (docs/inspect/README.md#mass-overrides).
