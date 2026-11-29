@@ -44,8 +44,8 @@ TOPO_VF = 0.12         # of what the keep-outs leave: ~1.7 kg of 7075 of
 MESH_H = 5.0           # mm: ~3 tets through the 12 mm snout wall at tet10
 
 
-def frame_vectors():
-    g = H.corner("front", H.load()["solution"]["front"])
+def frame_vectors(axle="front"):
+    g = H.corner(axle, H.load()["solution"][axle])
     a = g["axis"]
     X = np.array([-1.0, 0, 0])
     Z = a / np.linalg.norm(a)
@@ -53,37 +53,43 @@ def frame_vectors():
     return g, X, Y, Z
 
 
-def to_local(p):
-    g, X, Y, Z = frame_vectors()
+def to_local(p, axle="front"):
+    g, X, Y, Z = frame_vectors(axle)
     v = np.asarray(p, float) - g["WC"]
     return np.array([v @ X, v @ Y, v @ Z])
 
 
-def vec_local(v):
-    _, X, Y, Z = frame_vectors()
+def vec_local(v, axle="front"):
+    _, X, Y, Z = frame_vectors(axle)
     v = np.asarray(v, float)
     return np.array([v @ X, v @ Y, v @ Z])
 
 
-def points(g_gear):
-    """Every point the upright is built around, in UPRIGHT LOCAL."""
-    g, X, Y, Z = frame_vectors()
+SUFFIX = {"front": "FL", "rear": "RL"}
+
+
+def points(g_gear, axle="front"):
+    """Every point the upright is built around, in UPRIGHT LOCAL. At the
+    rear "TRO" is the toe link's outer end."""
+    g, X, Y, Z = frame_vectors(axle)
     kp = g["UBJ"] - g["LBJ"]
     th = math.radians(C.CALIPER_ANGLE_DEG)
     r_cal = C.DISC_OD / 2 - C.CALIPER["swept_h"] / 2
     return {
-        "UBJ": to_local(g["UBJ"]), "LBJ": to_local(g["LBJ"]),
-        "TRO": to_local(g["TRO"]), "P": to_local(g["P"]),
-        "kingpin": vec_local(kp) / np.linalg.norm(kp),
+        "axle": axle,
+        "UBJ": to_local(g["UBJ"], axle), "LBJ": to_local(g["LBJ"], axle),
+        "TRO": to_local(g["TRO"], axle), "P": to_local(g["P"], axle),
+        "kingpin": vec_local(kp, axle) / np.linalg.norm(kp),
         # the pads' centre and the caliper's mounting face (bolts 15 mm
         # inboard of the disc's mid-plane, ISR)
         "pad": np.array([r_cal * math.cos(th), r_cal * math.sin(th),
                          sum(C.LAYOUT["disc"]) / 2]),
         "cal_dir": np.array([math.cos(th), math.sin(th), 0.0]),
-        # the caliper's inboard face: the end wall's inboard plane (the
-        # disc sits half the caliper's estimated width outboard of it);
-        # lug-mounted, bolts along the spin axis
-        "cal_face_z": C.LAYOUT["end_wall"][0],
+        # the caliper's inboard face, half its (estimated) width inboard
+        # of the disc's mid-plane. The ISR is radial-mounted (bolts 15 mm
+        # inboard of the disc's centre line); the lug carries it here on
+        # that face, which takes the same forces
+        "cal_face_z": sum(C.LAYOUT["disc"]) / 2 - C.CALIPER["width_est"] / 2,
         "gear_r": g_gear["envelope_r"],
         "ring_r": g_gear["ring_od"] / 2,
     }
@@ -102,15 +108,12 @@ def profile(pts):
     z0 = L["motor"][0] - 4.0
     gr = pts["gear_r"] + WALL
     rr = pts["ring_r"]
-    return [(SLEEVE_IN, z0), (R_OUT, z0), (R_OUT, L["end_wall"][1]),
-            (SNOUT_R, L["end_wall"][1]), (SNOUT_R, L["snout"][1]),
-            (BEARING_SEAT_R, L["snout"][1]),
-            (BEARING_SEAT_R, L["end_wall"][1]),
-            (HUB_PASS_R, L["end_wall"][1]), (HUB_PASS_R, L["end_wall"][0]),
-            (rr, L["end_wall"][0]), (rr, L["stage1"][1] + 1.0),
-            (gr, L["stage1"][1] + 1.0), (gr, L["web"][1]),
-            (BEARING_IN_R, L["web"][1]), (BEARING_IN_R, L["web"][0]),
-            (SLEEVE_IN, L["web"][0])]
+    e0, e1 = L["end_wall"]
+    return [(SLEEVE_IN, z0), (R_OUT, z0), (R_OUT, e1),
+            (BEARING_SEAT_R, e1), (BEARING_SEAT_R, e0), (rr, e0),
+            (rr, L["stage1"][1] + 1.0), (gr, L["stage1"][1] + 1.0),
+            (gr, L["web"][1]), (BEARING_IN_R, L["web"][1]),
+            (BEARING_IN_R, L["web"][0]), (SLEEVE_IN, L["web"][0])]
 
 
 def caliper_recess(part, pts, r_in):
@@ -127,24 +130,37 @@ def caliper_recess(part, pts, r_in):
 
 def loads_local(pts):
     """Per case: remote loads (force N, point mm, which face carries it) in
-    UPRIGHT LOCAL. The patch force is carried by the bearing seat; in
-    braking the brake torque goes to the caliper's mount instead (the
-    bearings carry no torque about the spin axis), so the longitudinal force
-    acts at the wheel centre and the caliper takes F = T / r_eff."""
+    UPRIGHT LOCAL. The patch force is carried by the bearing seats. The
+    torque about the spin axis never goes through the bearings: in braking
+    the caliper's mount takes it (F = T / r_eff at the pads); in traction
+    (and regen) the fixed ring gear's seat does, as a couple on that face
+    (the motor's own ~8 % through its flange is put on the ring too, the
+    conservative side for the seat). The longitudinal force then acts at
+    the wheel centre."""
+    axle = pts["axle"]
     out = {}
     R = C.WHEEL_R_M * 1000
-    for k, c in C.load_cases().items():
-        F = vec_local(c["F"])
+    for k, c in C.load_cases(axle).items():
+        F = vec_local(c["F"], axle)
         rows = []
+        fx_car = c["F"][0]
+        Mz = -R * fx_car             # about local Z (= the spin axis)
         if k == "braking":
-            fx_car = c["F"][0]
             rows.append({"force": F, "point": np.zeros(3), "face": "bearing"})
             r_eff = np.linalg.norm(pts["pad"][:2])
             th = math.atan2(pts["pad"][1], pts["pad"][0])
             t = np.array([-math.sin(th), math.cos(th), 0.0])
-            Mz = -R * fx_car         # about local Z (= the spin axis)
             rows.append({"force": Mz / r_eff * t, "point": pts["pad"],
                          "face": "caliper"})
+        elif k == "traction":
+            rows.append({"force": F, "point": np.zeros(3), "face": "bearing"})
+            r = pts["ring_r"]
+            zc = sum(C.LAYOUT["stage2"]) / 2
+            f = Mz / (2 * r)
+            rows.append({"force": np.array([0, f, 0.0]),
+                         "point": np.array([r, 0, zc]), "face": "ring"})
+            rows.append({"force": np.array([0, -f, 0.0]),
+                         "point": np.array([-r, 0, zc]), "face": "ring"})
         else:
             rows.append({"force": F, "point": pts["P"], "face": "bearing"})
         out[k] = rows
@@ -210,6 +226,18 @@ def sector_plane(angle_deg):
     return {"origin": [0, 0, 0], "normal": n, "uAxis": u}
 
 
+def tro_bolt_axis(pts):
+    """The tie rod's / toe link's clevis bolt. Front: vertical (local Y).
+    Rear: the toe link's end sits up and behind at r 96, where vertical
+    ears put one ear 13 mm further out, into T 2.6.4's 5 mm from the rim:
+    there the bolt runs along the tangent, so both ears stay at r 96."""
+    if pts["axle"] == "front":
+        return np.array([0, 1.0, 0])
+    c = pts["TRO"]
+    th = math.atan2(c[1], c[0])
+    return np.array([-math.sin(th), math.cos(th), 0.0])
+
+
 def bolt_holes(part, body, pts):
     """The clevis bolts: through the ball joints along the kingpin, through
     the tie-rod end vertically (local Y); returns the body."""
@@ -226,11 +254,10 @@ def bolt_holes(part, body, pts):
         slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 32.0)
         body = _bool(part, f"{k} clevis", body, slot, "subtract")
     c = pts["TRO"]
-    slot = _rod(part, "TRO slot", c - np.array([0, 8.0, 0]),
-                c + np.array([0, 8.0, 0]), 29.0)
+    b = tro_bolt_axis(pts)
+    slot = _rod(part, "TRO slot", c - b * 8.0, c + b * 8.0, 29.0)
     body = _bool(part, "TRO clevis", body, slot, "subtract")
-    tool = _rod(part, "TRO bolt", c - np.array([0, 25.0, 0]),
-                c + np.array([0, 25.0, 0]), TRO_BOLT_D)
+    tool = _rod(part, "TRO bolt", c - b * 25.0, c + b * 25.0, TRO_BOLT_D)
     return _bool(part, "TRO bore", body, tool, "subtract")
 
 
@@ -247,7 +274,8 @@ def caliper_lug(part, pts):
 
 
 def domain(app, pts):
-    part = fresh_part(app, "upright_domain")
+    part = fresh_part(app, "upright_domain" + (
+        "" if pts["axle"] == "front" else "_rear"))
     body = _revolve(part, "domain", profile(pts), Plane.xz().json())
     body = _bool(part, "domain - caliper", body,
                  caliper_recess(part, pts, SNOUT_R + 1.0), "subtract")
@@ -278,7 +306,7 @@ def faces(part, pts):
     F = {}
     F["bearing"] = [f for f in part.faces(kind="cylinder")
                     if (abs(f.radius - BEARING_SEAT_R) < 0.05
-                        and f.centroid.z > C.LAYOUT["end_wall"][0])
+                        and f.centroid.z > C.LAYOUT["end_wall"][0] - 0.5)
                     or (abs(f.radius - BEARING_IN_R) < 0.05
                         and f.centroid.z < C.LAYOUT["stage1"][0])]
     zc = pts["cal_face_z"]
@@ -286,11 +314,13 @@ def faces(part, pts):
                     if f.normal and f.normal.z > 0.99
                     and abs(f.centroid.z - zc) < 0.05
                     and math.hypot(f.centroid.x, f.centroid.y) > SNOUT_R]
+    F["ring"] = [f for f in part.faces(kind="cylinder")
+                 if abs(f.radius - pts["ring_r"]) < 0.05]
     F["bolts"] = [f for f in part.faces(kind="cylinder")
                   if abs(f.radius - BJ_BOLT_D / 2) < 0.05
                   or abs(f.radius - TRO_BOLT_D / 2) < 0.05]
     for k, v in F.items():
-        if not v:
+        if not v and (k != "ring" or pts["axle"] == "rear"):
             raise SystemExit(f"upright: no {k} face found")
     return F
 
@@ -339,7 +369,8 @@ def wait(app, sid, deadline_s, label):
 def topology(app, part, pts, clock, prev):
     F = faces(part, pts)
     part.activate()
-    sid = app.add_study(type="topology", name="upright topology")["id"]
+    sid = app.add_study(type="topology",
+                        name=f"upright topology {pts['axle']}")["id"]
     cases = list(loads_local(pts))
     app.set_study(id=sid, mesh_size=MESH_H, filter_radius=2.5 * MESH_H,
                   max_iterations=TOPO_ITERATIONS, volume_fraction=TOPO_VF,
@@ -354,7 +385,7 @@ def topology(app, part, pts, clock, prev):
     t0 = time.time()
     app.run_study(id=sid)
     st, solver, secs = wait(app, sid, 1800, "topology")
-    clock(f"upright topology ({solver})", t0)
+    clock(f"upright topology {pts['axle']} ({solver})", t0)
     if st.get("error"):
         raise SystemExit(f"topology: {st['error']}")
     r = app.study_results(id=sid)
@@ -368,9 +399,9 @@ def topology(app, part, pts, clock, prev):
         "max_iterations": TOPO_ITERATIONS}
 
 
-def run(d, g_gear, clock, prev):
+def run(d, g_gear, clock, prev, axle="front"):
     app = App(d)
-    pts = points(g_gear)
+    pts = points(g_gear, axle)
     if prev and prev.get("topology") and "--retopo" not in sys.argv:
         # The topology result is saved in corner.lob with its study: it is
         # never re-run when its inputs did not change (--retopo to force).
@@ -382,7 +413,8 @@ def run(d, g_gear, clock, prev):
     part = domain(app, pts)
     vol = part.volume()
     clock("upright domain", t0)
-    out = {"points_local": {k: [float(c) for c in v] if hasattr(v, "__len__")
+    out = {"points_local": {k: [float(c) for c in v]
+                            if hasattr(v, "__len__") and not isinstance(v, str)
                             else v for k, v in pts.items()},
            "domain_volume_mm3": vol,
            "domain_mass_kg_7075": vol * AL7075["density_kg_m3"] * 1e-9,
@@ -396,7 +428,8 @@ def run(d, g_gear, clock, prev):
     t0 = time.time()
     for v in ("iso", "front", "top"):
         try:
-            app.call("screenshot", path=str(_OUT / f"upright_topo_{v}.png"),
+            app.call("screenshot",
+                     path=str(_OUT / f"upright_{axle}_topo_{v}.png"),
                      view=v, fit=True)
         except Exception as e:  # noqa: BLE001 - a picture, not a check
             print("  screenshot:", e)
@@ -407,16 +440,17 @@ def run(d, g_gear, clock, prev):
 
 def machined_and_statics(app, pts, clock):
     t0 = time.time()
-    part = machined(app, pts)
+    part = machined(app, pts, name="upright_" + SUFFIX[pts["axle"]])
     vol = part.volume()
-    clock("machined upright", t0)
+    clock(f"machined upright {pts['axle']}", t0)
     for v in ("iso", "front"):
         try:
-            app.call("screenshot", path=str(_OUT / f"upright_machined_{v}.png"),
+            app.call("screenshot", path=str(
+                _OUT / f"upright_{pts['axle']}_machined_{v}.png"),
                      view=v, fit=True)
         except Exception as e:  # noqa: BLE001
             print("  screenshot:", e)
-    st = statics(app, part, pts, clock, "machined upright")
+    st = statics(app, part, pts, clock, f"machined upright {pts['axle']}")
     return {"machined": {"volume_mm3": vol,
                          "mass_kg_7075": vol * AL7075["density_kg_m3"] * 1e-9,
                          "static": st}}
@@ -466,7 +500,6 @@ def machined(app, pts, name="upright_FL"):
     gear_o = gr + MACH["ring_wall"] - WALL
     seat_o = rr + MACH["flange_over_ring"]
     end_o = seat_o + 5.0
-    snout_r = BEARING_SEAT_R + MACH["snout_wall"]
     s1e = L["stage1"][1] + 1.0
     if seat_o >= gr:
         raise SystemExit("upright: the ring seat's wall reaches the stage-1 "
@@ -474,10 +507,8 @@ def machined(app, pts, name="upright_FL"):
     prof = [(SLEEVE_IN, z0), (sleeve_o, z0), (sleeve_o, L["web"][0]),
             (gear_o, L["web"][0]), (gear_o, s1e + 4.0), (seat_o, s1e + 4.0),
             (seat_o, L["end_wall"][0]), (end_o, L["end_wall"][0]),
-            (end_o, L["end_wall"][1]), (snout_r, L["end_wall"][1]),
-            (snout_r, L["snout"][1]), (BEARING_SEAT_R, L["snout"][1]),
-            (BEARING_SEAT_R, L["end_wall"][1]),
-            (HUB_PASS_R, L["end_wall"][1]), (HUB_PASS_R, L["end_wall"][0]),
+            (end_o, L["end_wall"][1]), (BEARING_SEAT_R, L["end_wall"][1]),
+            (BEARING_SEAT_R, L["end_wall"][0]),
             (rr, L["end_wall"][0]), (rr, s1e), (gr, s1e),
             (gr, L["web"][1]), (BEARING_IN_R, L["web"][1]),
             (BEARING_IN_R, L["web"][0]), (SLEEVE_IN, L["web"][0])]
@@ -502,10 +533,15 @@ def machined(app, pts, name="upright_FL"):
     root = np.array([rd[0] * root_r, rd[1] * root_r, c[2]])
     arm = _rod(part, "steering arm", root, c - rd * 12.0, 24.0)
     body = _bool(part, "+steering arm", body, arm, "union")
+    # the ears reach 12 mm past the bolt, but never past R_OUT - 6: the
+    # rear's toe-link end sits at r 96 and the ears ran into the rim's
+    # 5 mm (T 2.6.4; the rear corner's clearance requirement found it)
+    reach = min(12.0, R_OUT - 6.0 - float(np.hypot(c[0], c[1])))
+    b = tro_bolt_axis(pts)
     for sy in (1.0, -1.0):
-        dy = np.array([0, sy * 13.0, 0])
+        dy = b * sy * 13.0
         ear = _rod(part, f"TRO ear {'up' if sy > 0 else 'down'}",
-                   c - rd * 16.0 + dy, c + rd * 12.0 + dy, 12.0)
+                   c - rd * 16.0 + dy, c + rd * reach + dy, 12.0)
         body = _bool(part, f"+TRO ear {sy:+.0f}", body, ear, "union")
     # the caliper lug: a sector off the gearbox wall out to the caliper's
     # mounting face, the caliper's room left
@@ -516,6 +552,9 @@ def machined(app, pts, name="upright_FL"):
                     (R_OUT - 2.0, zc), (seat_o - 3.0, zc)],
                    sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
     body = _bool(part, "+caliper lug", body, lug, "union")
+    # the caliper's room, out of the end wall's outside in its sector
+    body = _bool(part, "-caliper room", body,
+                 caliper_recess(part, pts, SNOUT_R + 1.0), "subtract")
     # the front wall the optimiser kept: a C round the front half from the
     # upper ball joint past the caliper lug to the lower one
     a0 = math.degrees(math.atan2(pts["LBJ"][1], pts["LBJ"][0])) - 4.0

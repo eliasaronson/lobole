@@ -266,7 +266,46 @@ T_F = S.TRACK_F_MM / 1000.0
 FZ_STATIC_F = M_CAR * G * H.FRONT_FRAC / 2        # ~645 N per front wheel
 
 
-def load_cases():
+def load_cases(axle="front"):
+    if axle == "rear":
+        return load_cases_rear()
+    return load_cases_front()
+
+
+FZ_STATIC_R = M_CAR * G * (1 - H.FRONT_FRAC) / 2   # ~728 N per rear wheel
+T_R = S.TRACK_R_MM / 1000.0
+ACCEL_G = 1.0     # fs_hardpoints.ACCEL_G: a 4WD launch
+
+
+def load_cases_rear():
+    """Forces ON the tire of the LEFT REAR wheel, car frame, as
+    load_cases_front:
+
+    - traction 1.0 g (and regen, its mirror): rear axle load = m g (rear
+      share + h/L a); Fx forward on the car (-X), the motor's peak torque
+      through the reduction at the tire (it is below mu Fz at mu 1.5), the
+      torque reacted by the fixed ring gear in the upright.
+    - cornering 1.6 g, the left wheel OUTER: the rear's share of the
+      lateral load transfer (by axle load), Fy = 1.6 Fz.
+    - bump 3 g: Fz = 3 x the rear static load.
+    """
+    g = choose_gears()
+    a, a_c, n_b = ACCEL_G, 1.6, 3.0
+    fz_t = M_CAR * G * ((1 - H.FRONT_FRAC) + H_COG / L_WB * a) / 2
+    fx_motor = g["wheel_torque_peak_nm"] / WHEEL_R_M
+    fx = min(fx_motor, 1.5 * fz_t)
+    dfz = M_CAR * G * a_c * H_COG / T_R * (1 - H.FRONT_FRAC)
+    fz_c = FZ_STATIC_R + dfz
+    return {
+        "traction": {"g": a, "F": [-fx, 0.0, fz_t],
+                     "limited_by": "motor" if fx_motor < 1.5 * fz_t
+                     else "grip"},
+        "cornering": {"g": a_c, "F": [0.0, -a_c * fz_c, fz_c]},
+        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * FZ_STATIC_R]},
+    }
+
+
+def load_cases_front():
     """Forces ON the tire at the contact patch, car frame (X rearward, Y
     left, Z up), on the LEFT front wheel, for each case; no aero (no CFD,
     plan), quasi-static, the spec's mass and CoG.
@@ -292,7 +331,7 @@ def load_cases():
     }
 
 
-def bearing_life_check():
+def bearing_life_check(axle="front"):
     """Static safety of each bearing under each case. The contact-patch
     force F at the wheel plane (u = 0, radius R below the axis) and its
     moment about the axis's normal (Fy x R) are reacted by the two bearings
@@ -304,7 +343,7 @@ def bearing_life_check():
     span = u2 - u1
     r = WHEEL_R_M * 1000
     out = {}
-    for k, c in load_cases().items():
+    for k, c in load_cases(axle).items():
         fx, fy, fz = c["F"]
         fr = math.hypot(fx, fz)
         m = fy * r                       # N mm, about the horizontal
@@ -322,7 +361,7 @@ def bearing_life_check():
 
 def brake_check():
     """Pressure for the braking case's torque at the effective radius."""
-    lc = load_cases()["braking"]
+    lc = load_cases("front")["braking"]
     r_eff = DISC_OD / 2 - CALIPER["swept_h"] / 2
     area = CALIPER["pistons"] * math.pi * CALIPER["piston_d"] ** 2 / 4
     # two pad faces, each pushed by the opposed pistons' area
@@ -334,20 +373,31 @@ def brake_check():
 
 # --- axial layout (u, mm outboard of the wheel-centre plane) -------------
 LAYOUT = {
-    "motor": (-108.0, -6.0),         # MOTOR length (est.), inside the sleeve
-    "web": (-6.0, 8.0),              # the inboard bearing's seat
-    "bearing_in": (-4.0, 6.0),
-    "stage1": (9.0, 25.0),           # b1 = 16 (choose_gears)
-    "stage2": (27.0, 51.0),          # b2 = 24
-    "carrier_plate": (51.0, 54.0),
-    "end_wall": (54.0, 58.0),
-    "bearing_out": (58.0, 68.0),
-    "snout": (58.0, 70.0),
-    # the caliper's inboard face on the end wall's plane (u 54): its
-    # (estimated) 46 mm width centred on the disc puts the disc at 77
-    "disc": (77.0 - DISC_T / 2, 77.0 + DISC_T / 2),
-    "hub_flange": (82.0, 90.0),      # the wheel's centre-lock flange
+    # Stacked so the caliper ends inside the wheel: the outboard bearing
+    # sits IN the end wall, and the whole stack moved 10 mm inboard of the
+    # first layout. The caliper (ISR 22-049, radial mount; its axial width
+    # is not published, CALIPER["width_est"]) is centred on the disc and
+    # must end 3 mm short of the wheel's centre (WHEEL_CENTRE_U), which a
+    # clearance requirement over the heave and steer studies proves
+    # (corner_assembly.py). The first layout put it 11 mm past the rim's
+    # outboard edge.
+    "motor": (-118.0, -16.0),        # MOTOR length (est.), inside the sleeve
+    "web": (-16.0, -2.0),            # the inboard bearing's seat
+    "bearing_in": (-14.0, -4.0),
+    "stage1": (-1.0, 15.0),          # b1 = 16 (choose_gears)
+    "stage2": (17.0, 41.0),          # b2 = 24
+    "carrier_plate": (41.0, 44.0),
+    "end_wall": (44.0, 56.0),        # carries the outboard bearing
+    "bearing_out": (45.0, 55.0),
+    "disc": (62.9 - DISC_T / 2, 62.9 + DISC_T / 2),
+    "hub_flange": (84.0, 90.0),      # the wheel's centre-lock flange
 }
+# The wheel's centre (its spokes, the centre-lock face): a 5 mm disc from
+# the hub flange out to the rim's barrel, just inside the tire's outboard
+# sidewall (u 95.25): envelope, u 90..95. A design constraint on the wheel:
+# its centre at the outboard lip, as hub-motor FS wheels have it.
+WHEEL_CENTRE_U = (90.0, 95.0)
+CALIPER_TO_WHEEL_MIN = 3.0   # mm, the caliper to the wheel's centre
 # The caliper sits ahead of the axle and above it (the tie rod is behind
 # and low, the ball joints top and bottom): its centre line at this angle
 # from +X_forward toward up, in the wheel plane.

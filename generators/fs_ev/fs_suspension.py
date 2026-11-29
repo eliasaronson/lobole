@@ -40,6 +40,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import fs_hardpoints as H  # noqa: E402
 import fs_spec as S  # noqa: E402
+from fs_corner import WHEEL_CENTRE_U  # noqa: E402
 
 # --- bought parts, as datasheet envelopes ----------------------------------
 # Spherical plain bearing in each wishbone's outer end (the ball joint):
@@ -230,6 +231,14 @@ def build_parts(B, axle, g):
         B.frame("spin", m("WC"), a)
         B.annulus("tire", m("WC"), a, *TIRE)
         B.annulus("rim", m("WC"), a, *RIM)
+        # --- the wheel's centre (spokes / centre-lock face), its own part
+        # so the rim's T 2.6.4 clearance and the caliper's axial clearance
+        # to the centre are separate requirements
+        B.part(f"wheelcentre_{ax}{s}")
+        B.frame("spin", m("WC"), a)
+        wu = WHEEL_CENTRE_U
+        B.annulus("centre", m("WC") + a * (wu[0] + wu[1]) / 2, a,
+                  RIM[1], 80.0, wu[1] - wu[0])
         # --- tie rod / toe link -------------------------------------------
         B.part(f"tierod_{ax}{s}")
         B.frame("inner", m("TRI"), [0, 0, 1])
@@ -297,7 +306,8 @@ def build_assembly(d, axle, g):
     if front:
         place("rack_front")
     for s in SIDES:
-        for p in ("lca", "uca", "upright", "wheel", "tierod", "pushrod",
+        for p in ("lca", "uca", "upright", "wheel", "wheelcentre", "tierod",
+                  "pushrod",
                   "rocker", "damper_body", "damper_shaft", "droplink", "arb"):
             place(f"{p}_{ax}{s}")
     mates = {}
@@ -326,6 +336,8 @@ def build_assembly(d, axle, g):
         mate(f"ubj_{s}", "ball", (o("uca"), "bj"), (o("upright"), "ubj"))
         mate(f"wheel_{s}", "fastened", (o("upright"), "spin"),
              (o("wheel"), "spin"))
+        mate(f"wheelcentre_{s}", "fastened", (o("upright"), "spin"),
+             (o("wheelcentre"), "spin"))
         mate(f"tro_{s}", "ball", (o("upright"), "tro"), (o("tierod"), "outer"))
         if front:
             mate(f"tri_{s}", "ball", ("rack_front", f"tri_{s}"),

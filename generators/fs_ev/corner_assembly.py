@@ -62,10 +62,10 @@ def _ann(part, name, z0, z1, ro, ri):
                       Plane.xz().json())
 
 
-def spin_frame(part):
+def spin_frame(part, axle):
     """The frame the stand-in's `spin` frame is, in UPRIGHT LOCAL: the
     fastened mate then holds the part exactly where it was placed."""
-    g, X, Y, Z = U.frame_vectors()
+    g, X, Y, Z = U.frame_vectors(axle)
     x_car = FS.any_perp(g["axis"])
     x_loc = np.array([x_car @ X, x_car @ Y, x_car @ Z])
     U._add(part, {"type": "Frame", "name": "spin", "kind": "explicit",
@@ -73,53 +73,53 @@ def spin_frame(part):
                   "x_axis": [float(c) for c in x_loc]})
 
 
-def build_parts(app, pts):
+def build_parts(app, pts, sx):
     L = C.LAYOUT
     made = {}
     # the machined upright
-    p = U.machined(app, pts, name="upright_mach_FL")
-    spin_frame(p)
-    made["upright_mach_FL"] = p
+    p = U.machined(app, pts, name=f"upright_mach_{sx}")
+    spin_frame(p, pts["axle"])
+    made[f"upright_mach_{sx}"] = p
     # motor (envelope: OD from the thesis, LENGTH ESTIMATED), in the
     # upright's sleeve, which is its scatter shield (T 7.3.4)
-    p = U.fresh_part(app, "motor_FL")
+    p = U.fresh_part(app, f"motor_{sx}")
     r_m = C.MOTOR["od_mm"] / 2
     _ann(p, "motor housing", L["motor"][0], L["motor"][1], r_m, 0.0)
-    spin_frame(p)
-    made["motor_FL"] = p
+    spin_frame(p, pts["axle"])
+    made[f"motor_{sx}"] = p
     # bearings: SKF 61814-2RS1 inboard, 71816 CDGB/P4 outboard (envelopes)
-    p = U.fresh_part(app, "bearings_FL")
+    p = U.fresh_part(app, f"bearings_{sx}")
     for nm, b, zz in (("inboard", C.BEARING_IN, L["bearing_in"]),
                       ("outboard", C.BEARING, L["bearing_out"])):
         _ann(p, f"bearing {nm}", zz[0], zz[1], b["D"] / 2, b["d"] / 2)
     p.material("steel")
-    spin_frame(p)
-    made["bearings_FL"] = p
+    spin_frame(p, pts["axle"])
+    made[f"bearings_{sx}"] = p
     # hub = the carrier's output (rotating): its inboard boss in the
     # inboard bearing, the tube through the outboard one, the disc's and
     # the wheel's flanges
-    p = U.fresh_part(app, "hub_FL")
+    p = U.fresh_part(app, f"hub_{sx}")
     b_in, b = C.BEARING_IN, C.BEARING
     _ann(p, "inboard boss", L["bearing_in"][0], L["web"][1],
          b_in["d"] / 2, b_in["d"] / 2 - 6.0)
     _ann(p, "hub tube", L["carrier_plate"][0], L["hub_flange"][1],
          b["d"] / 2, b["d"] / 2 - 6.0)
-    _ann(p, "disc flange", L["disc"][0] - 6.0, L["disc"][0], 62.0,
+    _ann(p, "disc flange", L["end_wall"][1] + 1.0, L["disc"][0], 62.0,
          b["d"] / 2 - 1)
     _ann(p, "wheel flange", L["hub_flange"][0], L["hub_flange"][1], 56.0,
          b["d"] / 2 - 1)
     p.material("aluminum_6061_t6")
-    spin_frame(p)
-    made["hub_FL"] = p
+    spin_frame(p, pts["axle"])
+    made[f"hub_{sx}"] = p
     # disc
-    p = U.fresh_part(app, "disc_FL")
+    p = U.fresh_part(app, f"disc_{sx}")
     _ann(p, "disc", L["disc"][0], L["disc"][1], C.DISC_OD / 2, 58.0)
     p.material("steel")
-    spin_frame(p)
-    made["disc_FL"] = p
+    spin_frame(p, pts["axle"])
+    made[f"disc_{sx}"] = p
     # caliper (ISR 22-049 envelope; length and width estimated): a C round
     # the disc, its two halves and the bridge over the disc's edge
-    p = U.fresh_part(app, "caliper_FL")
+    p = U.fresh_part(app, f"caliper_{sx}")
     r1 = C.DISC_OD / 2 - C.CALIPER["swept_h"] - 4.0
     r2 = C.DISC_OD / 2 + C.CALIPER["over_disc_est"]
     zc = sum(L["disc"]) / 2
@@ -136,24 +136,38 @@ def build_parts(app, pts):
                              (r2, zc - gap), (r2, zc + gap),
                              (C.DISC_OD / 2 + 2.0, zc + gap)], pl, ang)
     p.material("aluminum_6061_t6")
-    spin_frame(p)
-    made["caliper_FL"] = p
+    spin_frame(p, pts["axle"])
+    made[f"caliper_{sx}"] = p
     return made
 
 
-def run(d, g_gear, clock):
+def run(d, g_gear, clock, axles=("front", "rear")):
     app = App(d)
-    t0 = time.time()
     d.call("open_project", path=str(OUT / "suspension.lob"))
-    pts = U.points(g_gear)
-    made = build_parts(app, pts)
-    clock("corner: parts", t0)
+    out = {}
+    for axle in axles:
+        out[axle] = run_axle(app, d, g_gear, clock, axle)
+    d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
+    return out
+
+
+STUDIES = {"front": {"rim": ("heave", "steer_static", "steer_bump"),
+                     "members": ("heave", "steer_bump", "steer_droop")},
+           "rear": {"rim": ("heave", "roll"), "members": ("heave", "roll")}}
+
+
+def run_axle(app, d, g_gear, clock, axle):
+    sx = U.SUFFIX[axle]
     t0 = time.time()
-    asm = app.assembly("susp_front", create=False)
+    pts = U.points(g_gear, axle)
+    made = build_parts(app, pts, sx)
+    clock(f"corner {axle}: parts", t0)
+    t0 = time.time()
+    asm = app.assembly(f"susp_{axle}", create=False)
     asm.activate()
     occs = {o["name"]: o["id"] for o in
             d.call("list_occurrences")["occurrences"]}
-    g, X, Y, Z = U.frame_vectors()
+    g, X, Y, Z = U.frame_vectors(axle)
     q = quat_from_basis(X, Y, Z)
     new = {}
     for name in made:
@@ -162,30 +176,38 @@ def run(d, g_gear, clock):
                               "orientation": q})
         new[name] = r["id"]
         d.call("add_mate", type="fastened", name=f"{name} on upright",
-               a={"occurrence": occs["upright_FL"], "frame": "spin"},
+               a={"occurrence": occs[f"upright_{sx}"], "frame": "spin"},
                b={"occurrence": r["id"], "frame": "spin"}, flipped=False)
     sol = d.call("solve_assembly")
-    clock("corner: placed", t0)
+    clock(f"corner {axle}: placed", t0)
     studies = {s["name"]: s["id"] for s in
                d.call("list_motion_studies")["studies"]}
     asm_id = asm.id
     reqs = []
     t0 = time.time()
-    still = ("upright_mach_FL", "motor_FL", "caliper_FL", "bearings_FL")
-    for sname in ("front heave", "front steer_static", "front steer_bump"):
+    still = (f"upright_mach_{sx}", f"motor_{sx}", f"caliper_{sx}", f"bearings_{sx}")
+    for sname in (f"{axle} {k}" for k in STUDIES[axle]["rim"]):
         for part in still:
             reqs.append(app.require(
                 f"rim clears {part} ({sname}) T 2.6.4",
                 {"kind": "clearance", "document": asm_id,
-                 "a": occs["wheel_FL"], "b": new[part], "mode": "exact",
+                 "a": occs[f"wheel_{sx}"], "b": new[part], "mode": "exact",
                  "motion_study": studies[sname]},
                 at_least=5.0, source="T 2.6.4"))
-    for sname in ("front heave", "front steer_bump", "front steer_droop"):
-        for a_ in ("pushrod_FL", "lca_FL", "uca_FL", "tierod_FL"):
-            for part in ("motor_FL", "upright_mach_FL", "caliper_FL"):
-                if a_ in ("lca_FL", "uca_FL") and part == "upright_mach_FL":
+    # the caliper ends inside the wheel: >= 3 mm to the wheel's centre
+    for sname in (f"{axle} {k}" for k in STUDIES[axle]["rim"]):
+        reqs.append(app.require(
+            f"{sx} caliper clears the wheel centre ({sname})",
+            {"kind": "clearance", "document": asm_id,
+             "a": occs[f"wheelcentre_{sx}"], "b": new[f"caliper_{sx}"],
+             "mode": "exact", "motion_study": studies[sname]},
+            at_least=C.CALIPER_TO_WHEEL_MIN, source="packaging (wheel)"))
+    for sname in (f"{axle} {k}" for k in STUDIES[axle]["members"]):
+        for a_ in (f"pushrod_{sx}", f"lca_{sx}", f"uca_{sx}", f"tierod_{sx}"):
+            for part in (f"motor_{sx}", f"upright_mach_{sx}", f"caliper_{sx}"):
+                if a_ in (f"lca_{sx}", f"uca_{sx}") and part == f"upright_mach_{sx}":
                     continue    # they meet it at the ball joints
-                if a_ == "tierod_FL" and part == "upright_mach_FL":
+                if a_ == f"tierod_{sx}" and part == f"upright_mach_{sx}":
                     continue
                 reqs.append(app.require(
                     f"{a_} clears {part} ({sname})",
@@ -195,27 +217,27 @@ def run(d, g_gear, clock):
                     at_least=2.0, source="packaging"))
     # T 7.3.4: the motor's scatter shield is the upright's 7075 sleeve
     wall = U.MACH["sleeve_wall"]
-    d.call("set_variable", name="corner_shield_wall_mm",
+    d.call("set_variable", name=f"corner_{sx.lower()}_shield_wall_mm",
            expression=f"{wall:.4f}", scope="project",
            comment="the upright's 7075-T6 sleeve round the motor "
                    "(corner_upright.MACH); 7075 is stronger than the rule's "
                    "6061-T6")
-    reqs.append(app.require("motor scatter shield >= 2 mm 6061-T6 equiv. "
+    reqs.append(app.require(f"{sx} motor scatter shield >= 2 mm 6061-T6 equiv. "
                             "(T 7.3.4)",
                             {"kind": "expression",
-                             "expression": "corner_shield_wall_mm"},
+                             "expression": f"corner_{sx.lower()}_shield_wall_mm"},
                             at_least=2.0, source="T 7.3.4"))
     gw = U.MACH["ring_wall"]
-    d.call("set_variable", name="corner_gearbox_wall_mm",
+    d.call("set_variable", name=f"corner_{sx.lower()}_gearbox_wall_mm",
            expression=f"{gw:.4f}", scope="project",
            comment="the upright's 7075 wall round the planetary")
-    reqs.append(app.require("planetary housing >= 3 mm (T 7.3.2, 7075 >= "
+    reqs.append(app.require(f"{sx} planetary housing >= 3 mm (T 7.3.2, 7075 >= "
                             "6061-T6)",
                             {"kind": "expression",
-                             "expression": "corner_gearbox_wall_mm"},
+                             "expression": f"corner_{sx.lower()}_gearbox_wall_mm"},
                             at_least=3.0, source="T 7.3.2"))
     chk = d.request("check_requirements", {"ids": reqs}, timeout=3600)
-    clock("corner: requirements", t0)
+    clock(f"corner {axle}: requirements", t0)
     rows = [{"name": r.get("name"), "state": r.get("state"),
              "value": r.get("value")} for r in chk.get("requirements", [])]
     masses = {}
@@ -230,7 +252,6 @@ def run(d, g_gear, clock):
             masses[name] = mg / 1000.0
         except Exception as e:  # noqa: BLE001 - a receipt row, not a stop
             masses[name] = f"unread: {e}"
-    d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
     return {"solve": {k: sol.get(k) for k in ("errored_mates", "dof",
                                               "loops_closed")},
             "requirements": rows, "summary": chk.get("summary"),

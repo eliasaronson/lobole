@@ -111,6 +111,13 @@ def build_gearbox(d, g, clock):
     ph = planet_phases(g)
     s1, s2 = L["stage1"], L["stage2"]
     t0 = time.time()
+    # a rerun rebuilds the gearbox from empty, leaving the rest of the
+    # project (the uprights' cached topology) alone
+    have = {p["name"] for p in d.call("list_parts")["parts"]}
+    for nm in ("gearbox", "gearbox (control: planet 1 half a tooth off)",
+               "sun", "planet", "ring", "carrier"):
+        if nm in have:
+            d.call("delete_part", part=nm)
     d.call("add_part", name="sun")
     gear_body(d, "sun", g["m1"], g["zs"], s1[0], s1[1] - s1[0], 0.0,
               bore=C.MOTOR["spline_d_mm"])
@@ -245,7 +252,8 @@ def assemble_gearbox(d, g, ph, clock, name, planet1_off):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
-    ap.add_argument("--steps", default="gearbox,upright,corner")
+    ap.add_argument("--steps",
+                    default="gearbox,upright,upright_rear,corner")
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--retopo", action="store_true",
                     help="re-run the upright topology (its inputs changed)")
@@ -266,8 +274,11 @@ def main():
     rec["motor"] = C.MOTOR
     rec["ratio_target"] = C.RATIO_TARGET
     rec["gears"] = {k: v for k, v in g.items()}
-    rec["loads"] = C.load_cases()
-    rec["bearings"] = {"part": C.BEARING, "static_safety": C.bearing_life_check()}
+    rec["loads"] = {a: C.load_cases(a) for a in ("front", "rear")}
+    rec["bearings"] = {"outboard": C.BEARING, "inboard": C.BEARING_IN,
+                       "static_safety": {a: C.bearing_life_check(a)
+                                         for a in ("front", "rear")}}
+    rec["layout_u_mm"] = C.LAYOUT
     rec["brake"] = {"disc_od": C.DISC_OD, "caliper": C.CALIPER,
                     **C.brake_check()}
     if "gearbox" in steps:
@@ -276,6 +287,10 @@ def main():
     if "upright" in steps:
         import corner_upright as U
         rec["upright"] = U.run(d, g, clock, rec.get("upright"))
+    if "upright_rear" in steps:
+        import corner_upright as U
+        rec["upright_rear"] = U.run(d, g, clock, rec.get("upright_rear"),
+                                    axle="rear")
     t0 = time.time()
     d.call("save_project", path=str(proj))
     clock("save", t0)
@@ -283,6 +298,9 @@ def main():
         # on the suspension's project (saved under its own name there)
         import corner_assembly as CA
         rec["corner"] = CA.run(d, g, clock)
+        rec["corner_note"] = ("corner: both axles' corners placed on the "
+                              "suspension's left uprights, "
+                              "corner_on_suspension.lob")
     rec.setdefault("timing", []).extend(clock.rows)
     rec_path.write_text(json.dumps(rec, indent=1, default=float))
     print("receipt:", rec_path)

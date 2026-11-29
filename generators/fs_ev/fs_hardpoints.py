@@ -97,7 +97,12 @@ TARGETS = {
         # Low roll centres, rising rearward (the rear carries 53 %).
         "rc_height_mm": (35.0, 4.0),
         "rc_heave_mm_per_mm": (0.0, 0.6),     # RC moves as little as can be
-        "rc_lat_mm_per_deg": (0.0, 15.0),     # lateral migration in roll
+        # lateral migration in roll. MISSED inside the frame's envelope
+        # (34 front / 38 rear): stage A with the RC height and camber gain
+        # loosened buys 19 / 25 only at RC 63 / 83 mm, and 14 / 19 at RC
+        # 89 / 113 -- a jacking roll centre for a migration number. Kept
+        # on RC height; the trade is in suspension.json rc_migration_trade.
+        "rc_lat_mm_per_deg": (0.0, 15.0),
         # KPI and scrub trade against each other inside a 10" rim with the
         # motor on the axis and the disc outboard of the ball joints.
         "kpi_deg": (7.0, 1.0),
@@ -125,6 +130,7 @@ TARGETS = {
 }
 
 # --- fixed layout choices (not searched) -------------------------------
+PRL_IN = 95.0   # the pushrod's mount on the LCA, mm inboard of the LBJ
 AXLE = {
     "front": {"x": 0.0, "track": S.TRACK_F_MM,
               # wishbone pivot x positions relative to the axle: as wide a
@@ -137,10 +143,10 @@ AXLE = {
               # tie rod outer at lower-wishbone level, behind the axle
               "tro_dx": 70.0, "tro_dz": -52.0,
               # pushrod lower end on the LCA, this far inboard of the LBJ:
-              # at 55 the pushrod grazed the inboard end of the upright's
-              # motor sleeve in droop (fs_corner; the app's clearance over
-              # the heave study, -3.5 mm at -32 mm); 80 leaves >= 13 mm
-              "prl_in": 80.0,
+              # clear of the inboard end of the upright's motor sleeve
+              # (fs_corner.LAYOUT; at 55 the app's clearance over the heave
+              # study read -3.5 mm). 95 leaves >= 15 mm over +-32 mm
+              "prl_in": PRL_IN,
               # rocker pushrod point (packaging choice: on the upper side
               # rail just behind the axle) and the damper's direction
               "rkp": (25.0, 225.0, 405.0), "damper_dir": (1.0, 0.0, 0.0),
@@ -150,7 +156,7 @@ AXLE = {
              # toe link at upper-wishbone level, behind the axle: clear of
              # the accumulator below
              "tro_dx": 75.0, "tro_dz": 60.0,
-             "prl_in": 55.0,
+             "prl_in": PRL_IN,
              "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
              "arb_dir": 1.0},
 }
