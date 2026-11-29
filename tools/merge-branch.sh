@@ -325,6 +325,8 @@ elif [ "$(plan_get gui)" = yes ]; then
   ran+=("GUI suite")
 elif [ "$mode" != fast ]; then
   skipped+=("GUI suite: nothing the GUI tests run changed")
+else
+  skipped+=("GUI suite: not run by a default merge (--full runs it)")
 fi
 if [ "$(plan_get action_matrix)" = yes ] && stamped action_matrix; then
   :
