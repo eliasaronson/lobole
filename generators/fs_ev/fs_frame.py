@@ -723,6 +723,57 @@ def template_gap_cross_section(g, x_end, x_start, z_bottom):
     return worst
 
 
+def rack_box(g):
+    """The steering rack as the frame sees it before fs_controls.py builds
+    it: a 40 mm housing between the tie rods' inner points (from the
+    suspension's pickups), or None when there is none."""
+    tri = g.pickups.get("front", {}).get("tie_rod_inner")
+    if not tri:
+        return None
+    x, y, z = tri
+    return {"x": (x - 20.0, x + 20.0), "y": (-y, y), "z": (z - 20.0, z + 20.0)}
+
+
+def cross_section_path(g, extra=(), step=10.0, dz=4.0):
+    """T 4.2.1 lets the template move up and down as it travels: at each
+    station x (10 mm) from the opening forward, which bottom heights (4 mm
+    apart) are free of every member and of `extra` boxes (the rack); a path
+    exists when each station shares a height with the next. Returns (ok,
+    rows (x, lowest free, highest free)), the last row None where blocked."""
+    L = g.lay
+    zs = [L["lowest_inside"] + 1.0 + dz * k for k in range(int(240 / dz))]
+    x_end = T.cross_section_x_end()
+    pts = []
+    for m in g.members:
+        r = m["od"] / 2.0
+        pts += [(q, r) for q in _segments_of(m, 4.0)]
+    x = L["xs_x_start"]
+    prev, rows = None, []
+    while x >= x_end - 1e-9:
+        here = [(q[1], q[2], r) for q, r in pts if abs(q[0] - x) <= r + 4.0
+                and abs(q[1]) < T.XS_SIZE / 2.0 + r]
+        boxes = [bx for bx in extra
+                 if bx["x"][0] - 4.0 <= x <= bx["x"][1] + 4.0]
+        free = []
+        for zb in zs:
+            if any(not (zb > bx["z"][1] or zb + T.XS_SIZE < bx["z"][0])
+                   for bx in boxes):
+                continue
+            if any(zb - r < qz < zb + T.XS_SIZE + r for _, qz, r in here):
+                poly = T.cross_section_outline(zb, 4)
+                if any(_pip((qy, qz), poly) or
+                       _poly_edge_dist((qy, qz), poly) < r
+                       for qy, qz, r in here):
+                    continue
+            free.append(zb)
+        if not free or (prev is not None and not set(free) & set(prev)):
+            return False, rows + [(round(x, 1), None, None)]
+        rows.append((round(x, 1), free[0], free[-1]))
+        prev = free
+        x -= step
+    return True, rows
+
+
 def place_templates(g):
     """Where the cockpit templates are tried: the opening with its rear edge
     5 mm ahead of the main hoop (the cockpit is widest there), just below
@@ -967,11 +1018,19 @@ def check_rules(g):
                                          "nearest": og[1],
                                          "x_front": round(L["opening_x"], 1)},
                  by="fs_templates"))
-    rep(R.report("T 4.2.1", xg[0] > 0.0, {"gap_mm": round(xg[0], 1),
-                                         "nearest": xg[1],
-                                         "z_bottom": L["xs_z_bottom"]},
-                 "the steering rack and column are not modelled yet "
-                 "(fs_controls.py)", by="fs_templates"))
+    rb = rack_box(g)
+    ok_path, path = cross_section_path(g, [rb] if rb else [])
+    over = [r for r in path if rb and r[1] is not None
+            and rb["x"][0] - 4 <= r[0] <= rb["x"][1] + 4]
+    rep(R.report("T 4.2.1", xg[0] > 0.0 and ok_path,
+                 {"straight_sweep_gap_mm": round(xg[0], 1),
+                  "nearest": xg[1], "z_bottom": L["xs_z_bottom"],
+                  "path_with_rack": ok_path,
+                  "over_the_rack_z_bottom": over[0][1] if over else None},
+                 "the straight sweep is the frame alone (the app checks it);"
+                 " with the steering rack as a 40 mm housing between the "
+                 "tie rods' inner points the template passes by rising over "
+                 "it (T 4.2.1 lets it move up and down)", by="fs_templates"))
     rep(R.report("T 3.10.5", None, None, "welded steel front hoop: the SES "
                  "baseline [AMBIG]"))
     return out

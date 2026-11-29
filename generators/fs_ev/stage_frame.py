@@ -497,6 +497,20 @@ def main():
         occ, asm, reqs = assembly_and_requirements(d, g, rec, made)
     with rec.step("check requirements (exact clearances)"):
         rows = check_reqs(d, rec, reqs)
+        koz = [r for r in rows if r["requirement"].startswith("T 2.1.3")][0]
+        for rid in ("T 2.1.3b", "T 2.1.3c"):
+            rules.append(R.report(rid, koz["state"] == "pass",
+                                  {"frame_clearance_mm": koz["value"]},
+                                  "app clearance requirement, exact",
+                                  by="stage_frame (app)"))
+        for rid in ("T 8.2.1", "T 8.2.2", "T 8.2.3"):
+            rules.append(R.report(rid, None, None, "the aero box is built "
+                                  "(part 'Aero box'); fs_aero.py checks its "
+                                  "wings against it"))
+        for rid in ("EV 5.3.4", "EV 5.5.5", "EV 5.5.8", "EV 5.5.9"):
+            rules.append(R.report(rid, None, None, "fs_accumulator.py: the "
+                                  "frame reserves its envelope "
+                                  "(fs_spec.ACCUMULATOR_BOX)"))
         for r in rows:
             print(f"   {r['state']!s:8s} {r['value']!s:>10.10s}  "
                   f"{r['requirement']}")
@@ -531,6 +545,9 @@ def main():
                           S.TARGET["torsional_stiffness_nm_per_deg"]},
                    source="fs_spec TARGET; computed by fs_frame_fem.py "
                           "(beam model, generator)")
+        chk = d.request("check_requirements", {"ids": [r.get("id")]},
+                        timeout=120.0)
+        rec.r["checks"]["torsion_requirement"] = chk.get("rows") or chk
         print(f"   torsion {tor['stiffness_nm_per_deg']:.0f} N.m/deg "
               f"[{M.LABEL}]")
 
