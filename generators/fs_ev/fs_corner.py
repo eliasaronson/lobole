@@ -1,0 +1,355 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The wheel corner of the FS EV: motor, planetary reduction, hub, wheel
+bearings, brake disc and caliper, rim and tire, and the loads the upright
+is designed for. Pure python (no app); stage_corner.py builds it.
+
+Layout of a corner along the spin axis (LAYOUT below; u = mm outboard of
+the wheel-centre plane, left wheel): the motor inboard, bolted to the
+upright's inboard face; the upright's body round the gearbox with the ball
+joints at u = -62 / -40 (fs_hardpoints); the stepped-planet planetary, its
+ring FIXED in the upright, stage 2 (planet 2 + ring) under the ball joints
+and stage 1 (sun + the big planet 1) outboard of them; the carrier is the
+hub, on a pair of angular-contact bearings in the upright's snout; the
+brake disc and the wheel's centre-lock flange outboard.
+
+Every number carries its source; the corner is the same at both axles (the
+rear upright differs only by the steering arm, which becomes a toe-link
+arm; one design is checked here at the FRONT, the worst loads).
+"""
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fs_spec as S  # noqa: E402
+import fs_hardpoints as H  # noqa: E402
+
+G = S.G
+
+# --- the motor -----------------------------------------------------------
+# AMKmotion DD5-14-10-POW-18600-B5 (part A2370DD), the AMK FS racing-kit hub
+# motor. AMK motor data sheet A2370DD, 27.11.2018 (amk-motion.com, fse/
+# motor_data_sheet_a2370dd_dd5.pdf): torque max 21 Nm, rated 9.8 Nm,
+# continuous stall 13.8 Nm; speed rated 12000, mechanical limit 20000 rpm;
+# rated power 12.3 kW; mass 3.55 kg; inertia 2.74 kg cm^2; bearings 6005 /
+# 6003. Peak power 35 kW at 600 VDC (arXiv 2211.10476, text). Housing OD
+# 95.9 mm (IST Lisbon MSc thesis, Fernandes, Table 3.2). Shaft spline
+# W11x0.8x30x12 (DIN 5480; Waikato FS gearbox thesis). LENGTH is not
+# published in anything readable: 130 mm housing is an ESTIMATE from team
+# drawings of the AMK kit, marked as such.
+MOTOR = {"name": "AMK DD5-14-10-POW-18600-B5", "T_max_nm": 21.0,
+         "T_rated_nm": 9.8, "n_max_rpm": 20000.0, "n_rated_rpm": 12000.0,
+         "P_rated_kw": 12.3, "P_peak_kw": 35.0, "mass_kg": 3.55,
+         "od_mm": 95.9, "length_mm_est": 130.0, "spline_d_mm": 11.0}
+
+# --- the ratio ----------------------------------------------------------
+TOP_SPEED_KMH = S.TOP_SPEED_KMH
+WHEEL_R_M = S.TIRE_LOADED_R_MM / 1000.0
+WHEEL_RPM_TOP = (TOP_SPEED_KMH / 3.6) / WHEEL_R_M / (2 * math.pi) * 60
+RATIO_TARGET = MOTOR["n_max_rpm"] / WHEEL_RPM_TOP   # ~12.39 (fs_spec same)
+RATIO_TOL = 0.02          # +-2 %: +-2.4 km/h of top speed
+PLANETS = 3
+
+# --- gear strength: Lewis with AGMA factors ------------------------------
+# sigma = Ft Kv Ko Km / (b m Y)   (Shigley 10th ed., eq. 14-8 metric with
+# AGMA's Kv (2001-D04, Qv 10 ground teeth), Ko = 1.25 (light shock), Km =
+# 1.3 (load distribution, narrow face, straddle-mounted planets), and a load
+# sharing factor of 1.15 across 3 planets (floating sun).
+# Allowable: 18CrNiMo7-6 carburised and hardened ~ AGMA grade 2, St = 65 ksi
+# = 448 MPa (Shigley Table 14-3); a planet's teeth bend both ways (idler):
+# x 0.7 (AGMA 2001 note on reversed bending). Required SF >= 1.5 at the
+# motor's PEAK torque (21 Nm), without a life factor.
+ST_MPA = 448.0
+IDLER = 0.7
+KO, KM, K_SHARE = 1.25, 1.3, 1.15
+SF_MIN = 1.5
+# Lewis form factor, 20 deg full depth (Shigley Table 14-2)
+LEWIS_Y = [(12, .245), (13, .261), (14, .277), (15, .290), (16, .296),
+           (17, .303), (18, .309), (19, .314), (20, .322), (21, .328),
+           (22, .331), (24, .337), (26, .346), (28, .353), (30, .359),
+           (34, .371), (38, .384), (43, .397), (50, .409), (60, .422),
+           (75, .435), (100, .447), (150, .460), (300, .472), (400, .480)]
+
+
+def lewis_y(z):
+    for (z0, y0), (z1, y1) in zip(LEWIS_Y, LEWIS_Y[1:]):
+        if z0 <= z <= z1:
+            return y0 + (y1 - y0) * (z - z0) / (z1 - z0)
+    return LEWIS_Y[-1][1]
+
+
+def kv_agma(v_ms, qv=10):
+    B = 0.25 * (12 - qv) ** (2 / 3)
+    A = 50 + 56 * (1 - B)
+    return ((A + math.sqrt(200 * v_ms)) / A) ** B
+
+
+def gear_check(g):
+    """Bending SF of the weakest tooth in each stage at peak motor torque,
+    and the face widths that reach SF_MIN."""
+    zs, zp1, zp2, zr, m1, m2 = (g[k] for k in ("zs", "zp1", "zp2", "zr",
+                                              "m1", "m2"))
+    T = MOTOR["T_max_nm"] * 1000.0          # N mm
+    n_s = MOTOR["n_max_rpm"]
+    i = g["ratio"]
+    n_c = n_s / i
+    rs = m1 * zs / 2
+    # stage 1: sun <-> planet 1
+    ft1 = T / rs / PLANETS * K_SHARE
+    v1 = (n_s - n_c) * 2 * math.pi / 60 * rs / 1000
+    # stage 2: planet 2 <-> ring; planet torque = ft1 * r_p1
+    rp1, rp2 = m1 * zp1 / 2, m2 * zp2 / 2
+    ft2 = ft1 * rp1 / rp2
+    v2 = n_c * 2 * math.pi / 60 * (m2 * zr / 2) / 1000
+    out = {}
+    for st, ft, v, m, zw, idl in (("stage1", ft1, v1, m1, min(zs, zp1), 1.0),
+                                  ("stage1_planet", ft1, v1, m1, zp1, IDLER),
+                                  ("stage2_planet", ft2, v2, m2, zp2, IDLER)):
+        kv = kv_agma(v)
+        y = lewis_y(zw)
+        allow = ST_MPA * idl
+        b = SF_MIN * ft * kv * KO * KM / (m * y * allow)
+        out[st] = {"Ft_N": ft, "v_ms": v, "Kv": kv, "Y": y, "z": zw,
+                   "allow_mpa": allow, "b_min_mm": b}
+    return out
+
+
+# No undercut without a profile shift at 20 deg: z >= 2 / sin^2(20) = 17.1
+# (ISO 21771); 17 is the accepted practical floor.
+Z_MIN = 17
+# The planetary's axial room (u -66..-14, layout above) less a 2 mm gap
+# between the stages and the carrier plates' 6 mm each: 52 - 14 = 38 for
+# the two faces; no face wider than 24.
+FACE_MAX = 24
+
+
+def _frac(x):
+    return x - math.floor(x)
+
+
+def planet_phases(g, planets=None):
+    """Tooth phases (radians) that make the stepped set mesh with IDENTICAL
+    planets (both gears of a planet cut with tooth 0 on one radius): the
+    sun's at 0; each planet's turn about its own centre; the ring's. Returns
+    None when the planets ask the ring for different phases -- the set does
+    not assemble with identical planets."""
+    n = planets or PLANETS
+    zs, zp1, zp2, zr = g["zs"], g["zp1"], g["zp2"], g["zr"]
+    out = {"planets": []}
+    rings = []
+    for i in range(n):
+        th = 2 * math.pi * i / n
+        f = _frac(-th * zs / (2 * math.pi))
+        phi = th + math.pi + (0.5 - f) * 2 * math.pi / zp1
+        out["planets"].append((th, phi))
+        q = _frac((th - phi) * zp2 / (2 * math.pi))
+        rings.append(_frac((th - q * 2 * math.pi / zr) * zr / (2 * math.pi)))
+    for r in rings[1:]:
+        dd = abs(r - rings[0])
+        if min(dd, 1 - dd) > 1e-9:
+            return None
+    out["ring"] = rings[0] * 2 * math.pi / zr
+    return out
+
+
+def choose_gears():
+    """Stepped-planet (compound) planetary, sun in, ring fixed, carrier
+    out: i = 1 + (zr zp1)/(zs zp2). Searched over ISO 54 series-I modules (
+    0.8-2.5), tooth counts with the sun on the motor's spline
+    (root >= spline + 2 x 2.5 mm), the centre distances equal, the three
+    planets identical and assemblable (planet_phases) and
+    their tips clear of each other. Smallest radius wins (it sets the
+    upright's bore and how far the ball joints must stand off the axis),
+    then the narrowest faces."""
+    best = []
+    for m1 in (0.8, 1.0, 1.25, 1.5):
+        for m2 in (1.0, 1.25, 1.5, 2.0, 2.5):
+            for zs in range(Z_MIN, 30):
+                if m1 * zs - 2.5 * m1 < MOTOR["spline_d_mm"] + 5.0:
+                    continue
+                for zp1 in range(zs, 80):
+                    a = m1 * (zs + zp1) / 2
+                    for zp2 in range(Z_MIN, 45):
+                        zr2 = 2 * a / m2 + zp2
+                        if abs(zr2 - round(zr2)) > 1e-9:
+                            continue
+                        zr = int(round(zr2))
+                        i = 1 + zr * zp1 / (zs * zp2)
+                        if abs(i / RATIO_TARGET - 1) > RATIO_TOL:
+                            continue
+                        if 2 * a * math.sin(math.pi / PLANETS) < m1 * (zp1 + 2) + 2:
+                            continue
+                        if 2 * a * math.sin(math.pi / PLANETS) < m2 * (zp2 + 2) + 2:
+                            continue
+                        g = {"m1": m1, "m2": m2, "zs": zs, "zp1": zp1,
+                             "zp2": zp2, "zr": zr, "ratio": i, "a": a}
+                        # assembles with three IDENTICAL planets (checked
+                        # by the phases, not a counting rule)
+                        if planet_phases(g) is None:
+                            continue
+                        chk = gear_check(g)
+                        b1 = max(chk["stage1"]["b_min_mm"],
+                                 chk["stage1_planet"]["b_min_mm"])
+                        b2 = chk["stage2_planet"]["b_min_mm"]
+                        # faces: whole mm, no wider than 2.5x... 20 module
+                        b1 = math.ceil(b1)
+                        b2 = math.ceil(b2)
+                        if b1 > FACE_MAX or b2 > FACE_MAX:
+                            continue
+                        ring_od = m2 * zr + 2.5 * m2 + 2 * 5.0  # 5 mm wall
+                        # the gearbox's radius: the ring's outside, or the
+                        # stage-1 planets' tips (+3 mm running room) where
+                        # they turn beside the ring
+                        env_r = max(ring_od / 2, a + m1 * (zp1 + 2) / 2 + 3)
+                        best.append((round(env_r, 1), b1 + b2, g, b1, b2, chk,
+                                     ring_od))
+    best.sort(key=lambda t: (t[0], t[1]))
+    env_r, _, g, b1, b2, chk, od = best[0]
+    g.update({"b1": b1, "b2": b2, "ring_od": od, "envelope_r": env_r,
+              "check": chk})
+    # the SF the chosen faces give
+    for st, c in chk.items():
+        b = b1 if st.startswith("stage1") else b2
+        m = g["m1"] if st.startswith("stage1") else g["m2"]
+        sigma = c["Ft_N"] * c["Kv"] * KO * KM / (b * m * c["Y"])
+        c["sigma_mpa"] = sigma
+        c["SF"] = c["allow_mpa"] / sigma
+    g["wheel_torque_peak_nm"] = MOTOR["T_max_nm"] * g["ratio"] * 0.97
+    g["top_speed_kmh"] = MOTOR["n_max_rpm"] / g["ratio"] * 2 * math.pi \
+        / 60 * WHEEL_R_M * 3.6
+    g["candidates"] = len(best)
+    return g
+
+
+# --- bought parts (datasheets) ---------------------------------------------
+# Wheel bearings: SKF 71816 CDGB/P4, angular contact, 15 deg, a pair back
+# to back. SKF product datasheet (print of skf.com, RS-hosted, 17.11.2026):
+# d 80, D 100, B 10, C 15.3 kN, C0 18.3 kN, 0.151 kg, a = 17.1 mm.
+BEARING = {"name": "SKF 71816 CDGB/P4", "d": 80.0, "D": 100.0, "B": 10.0,
+           "C_kn": 15.3, "C0_kn": 18.3, "mass_kg": 0.151, "a_mm": 17.1}
+BEARING_SPAN = 30.0   # centre to centre of the pair (u -14..+16)
+# Brake caliper: ISR 22-049 (FS 2-piston monoblock; HPS catalogue):
+# 2 x 25 mm pistons, disc 150-250 mm and 4.6-5.0 mm thick, mounting pitch
+# 56 mm (2 x M8), bolts 15 mm off the disc's centre plane, swept height
+# 27 mm, 290 g with pads. Its body length and width are NOT published:
+# 80 x 46 mm here is an ESTIMATE from the photographs, marked as such.
+CALIPER = {"name": "ISR 22-049", "piston_d": 25.0, "pistons": 2,
+           "swept_h": 27.0, "pitch": 56.0, "bolt_offset": 15.0,
+           "mass_kg": 0.29, "len_est": 80.0, "width_est": 46.0,
+           "over_disc_est": 12.0}
+# Disc: as large as the rim allows with the caliper outside it inside the
+# non-rotating limit (rim inner radius 117 - 5 mm, T 2.6.4): caliper top =
+# disc radius + 12 (est.) <= 112 - 5 margin -> disc 190.
+DISC_OD = 2 * (H.RIM_INNER_R - 5.0 - CALIPER["over_disc_est"] - 5.0)  # 190
+DISC_T = 4.8          # inside ISR's 4.6-5.0
+MU_PAD = 0.45         # a typical race pad's friction coefficient
+
+# --- loads on a FRONT corner (the worst: braking puts 73 % on the front) --
+M_CAR = H.CAR_KG                 # 280 kg with driver
+H_COG = H.COG_H / 1000.0
+L_WB = S.WHEELBASE_MM / 1000.0
+T_F = S.TRACK_F_MM / 1000.0
+FZ_STATIC_F = M_CAR * G * H.FRONT_FRAC / 2        # ~645 N per front wheel
+
+
+def load_cases():
+    """Forces ON the tire at the contact patch, car frame (X rearward, Y
+    left, Z up), on the LEFT front wheel, for each case; no aero (no CFD,
+    plan), quasi-static, the spec's mass and CoG.
+
+    - braking 1.5 g: front axle load = m g (front share + h/L 1.5);
+      Fx = mu Fz with mu = 1.5, rearward on the car (+X); the brake torque
+      reacted by the caliper.
+    - cornering 1.6 g, the left wheel OUTER (a right turn): its share of the
+      lateral load transfer (front share of the roll moment, by axle load:
+      the ARBs set the split, about even here); Fy = 1.6 Fz toward the
+      turn's centre (-Y for a right turn).
+    - bump 3 g: Fz = 3 x static, nothing else.
+    """
+    a_b, a_c, n_b = 1.5, 1.6, 3.0
+    fz_b = M_CAR * G * (H.FRONT_FRAC + H_COG / L_WB * a_b) / 2
+    dfz = M_CAR * G * a_c * H_COG / T_F * H.FRONT_FRAC
+    fz_c = FZ_STATIC_F + dfz
+    return {
+        "braking": {"g": a_b, "F": [a_b * fz_b, 0.0, fz_b],
+                    "brake_torque_nm": a_b * fz_b * WHEEL_R_M},
+        "cornering": {"g": a_c, "F": [0.0, -a_c * fz_c, fz_c]},
+        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * FZ_STATIC_F]},
+    }
+
+
+def bearing_life_check():
+    """Static safety of the bearing pair under each case: the contact-patch
+    force and its moment about the pair's centre, reacted by the two rows
+    BEARING_SPAN apart (radial), the axial load by one row. s0 = C0 / P0,
+    P0 = 0.5 Fr + 0.46 Fa (SKF, single angular contact 15 deg)."""
+    out = {}
+    for k, c in load_cases().items():
+        fx, fy, fz = c["F"]
+        r = WHEEL_R_M * 1000
+        # moment of the patch force about the pair's centre (at u = +1),
+        # the patch sits ~1 mm outboard of it: lateral force x radius
+        m_tilt = math.hypot(fy * r, 0.0)
+        fr_direct = math.hypot(fx, fz) / 2
+        fr_moment = m_tilt / BEARING_SPAN
+        fr = fr_direct + fr_moment
+        fa = abs(fy)
+        p0 = 0.5 * fr + 0.46 * fa
+        out[k] = {"Fr_N": fr, "Fa_N": fa, "P0_N": p0,
+                  "s0": BEARING["C0_kn"] * 1000 / p0}
+    return out
+
+
+def brake_check():
+    """Pressure for the braking case's torque at the effective radius."""
+    lc = load_cases()["braking"]
+    r_eff = DISC_OD / 2 - CALIPER["swept_h"] / 2
+    area = CALIPER["pistons"] * math.pi * CALIPER["piston_d"] ** 2 / 4
+    # two pad faces, each pushed by the opposed pistons' area
+    f_clamp = lc["brake_torque_nm"] * 1000 / (2 * MU_PAD * r_eff)
+    return {"r_eff_mm": r_eff, "torque_nm": lc["brake_torque_nm"],
+            "clamp_N": f_clamp, "line_bar": f_clamp / area * 10,
+            "caliper_force_N": lc["brake_torque_nm"] * 1000 / r_eff}
+
+
+# --- axial layout (u, mm outboard of the wheel-centre plane) -------------
+LAYOUT = {
+    "motor": (-208.0, -78.0),        # MOTOR length (est.) inboard of its flange
+    "upright_body": (-80.0, -40.0),
+    "stage2": (-74.0, -52.0),        # b2 = 22 (choose_gears)
+    "stage1": (-46.0, -28.0),        # b1 = 18
+    "snout": (-20.0, 30.0),          # the bearings' seat
+    "bearings": (-6.0, 24.0),        # the pair's centres, BEARING_SPAN apart
+    "disc": (34.0, 34.0 + DISC_T),
+    "hub_flange": (45.0, 55.0),
+}
+# The caliper sits ahead of the axle and above it (the tie rod is behind
+# and low, the ball joints top and bottom): its centre line at this angle
+# from +X_forward toward up, in the wheel plane.
+CALIPER_ANGLE_DEG = 40.0
+
+# --- the scatter shield (T 7.3.4 / 7.3.2) ----------------------------------
+# T 7.3.4: the motor's housing or a separate shield of non-perforated 2 mm
+# Al 6061-T6 (or 2 x 1 mm). T 7.3.2/7.3.3: exposed rotating final drive
+# (here the planetary) shielded by 2 mm steel or 3 mm 6061-T6. The motor's
+# own housing is not published as 2 mm 6061: so a separate 2 mm 6061-T6
+# sleeve round the motor, and the planetary inside the upright's 7075 bore
+# wall (>= 3 mm, checked in the app) plus the hub.
+SHIELD_T = 2.0
+SHIELD_GAP = 1.5      # radial gap motor housing -> sleeve
+GEARBOX_WALL_MIN = 3.0
+
+
+if __name__ == "__main__":
+    import json
+    g = choose_gears()
+    print(json.dumps({k: v for k, v in g.items() if k != "check"},
+                     indent=1, default=float))
+    for st, c in g["check"].items():
+        print(st, {k: round(v, 3) for k, v in c.items()})
+    print("loads", json.dumps(load_cases(), indent=1))
+    print("bearings", json.dumps(bearing_life_check(), indent=1))
+    print("brake", brake_check(), "disc", DISC_OD)
