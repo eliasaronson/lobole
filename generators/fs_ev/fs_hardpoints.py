@@ -657,7 +657,9 @@ def envelope_violation(axle, pts):
 UCA_Y_MAX = {"rear": 280.0}
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
-TRO_DZ_RANGE = {"front": (-70.0, -15.0), "rear": (35.0, 70.0)}
+TRO_DZ_RANGE = {"front": (-70.0, -15.0), "rear": (35.0, 60.0)}
+# (the rear toe link at +70 came within 1 mm of the rim over the heave
+# study: the suspension stage's clearance requirement)
 A_BOUNDS = {a: _a_bounds(a) for a in ("front", "rear")}
 A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
           "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
