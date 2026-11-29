@@ -1185,8 +1185,13 @@ process's start: 5.7k DOF 45 MB, 31k 186 MB, 66k 423 MB, 143k 1.17 GB, 205k
 2.01 GB; the hidden `[buckling-calibrate]` case prints them): 1.1 × (60 MB +
 39 B × DOF^1.45), above every measured run. A run it says will not fit is
 refused before anything is solved, naming both numbers: "a buckling solve of
-N degrees of freedom would need about X GB, and Y GB is free". (A modal study
-has no such estimate.)
+N degrees of freedom would need about X GB, and Y GB is free". A modal
+study's shift-invert factors K - σM, a factor of the same pattern, at any
+size: it is refused on the same estimate ("a modal solve of N degrees of
+freedom ..."), an upper bound for it. So is a static study's direct solve,
+which only a caller that raises the iterative threshold gets near ("a
+direct solve of N degrees of freedom ..."): a factor that will not fit is
+never left to the OOM killer.
 
 ### What the result says
 
@@ -1359,9 +1364,10 @@ buckling).
     internal force less the load over its nodes.
   - **The linear solver** is chosen by K's size
     (`SolveOptions`, `src/core/fem/FemSolveOptions.h`). Up to
-    `kIterativeAboveDofs` (20k) free DOF it is `SimplicialLDLT`. Above it, a
-    direct factor of a tet10 mesh fills in steeply, so each case is solved
-    iteratively:
+    `kIterativeAboveDofs` (20k) free DOF it is `SimplicialLDLT`, one factor
+    for every load case. Above it, a direct factor of a tet10 mesh fills in
+    steeply, so each case is solved iteratively, however many cases a study
+    has -- the count never buys a factor:
     - On the GPU when the build has it and a hardware device exists, under
       topology's rules (`LOBOLE_TOPO_GPU`, the preferred device): the same
       mixed-precision refinement
@@ -1401,6 +1407,21 @@ buckling).
       iterates), which is how the clip was refused one run in a dozen. A
       CPU solve of the same study from zero ends at a true residual of
       7.6e-7, against a rounding floor (eps |K| |u| / |F|) of 1.7e-7.
+    - A thin wall meshed coarser than its thickness is solved with the
+      coarse space's share of each correction in fp64
+      ([../topopt/README.md](../topopt/README.md#mixed-precision-refinement)).
+      Before that, a wing with 3 mm endplates (one flat tet through, 1M
+      DOF) loaded sideways at an endplate's corner ran 26k inner iterations
+      over 20 minutes without converging; it now solves in 10 refinement
+      steps, 335 inner iterations, 18 s.
+    - A solve that is not getting anywhere is handed over rather than left
+      to run (`gpu::RefineHandover`): three steps running each worth under
+      5 % of their length (the energy-optimal step `alpha`; a working inner
+      solve gives ~1) read "its fp32 inner solve diverged", and 25 steps
+      without a tenfold fall of the best residual "stagnated at a relative
+      residual of ...". Each is the `GPU declined: <why>` the result names;
+      each step still lowered the energy, which the stall rule below counts
+      as progress.
     - So the GPU's refinement must not stop early. It stops after three
       steps in a row that neither lower the energy by more than 1e-13 of it
       nor halve the best residual (`gpu::RefineStall`). The energy alone
@@ -1425,7 +1446,9 @@ buckling).
     111k tets (512k DOF), meshing included: PCG 120 s, the GPU 31 s. At 47k
     tets, which LDLT took 15 minutes and 9 GB to factor, the GPU took 11 s.
   - `study_status.solver` names the solver a running job chose once its
-    mesh said how big K is, and `study_status.iterations` its iterations
+    mesh said how big K is -- absent before, while it meshes and assembles
+    (it once named the direct solver there, and a run that ran out of
+    memory while meshing read as a factorisation) -- and `study_status.iterations` its iterations
     so far (the GPU's inner iterations over its refinement steps, then the
     CPU's); the stored result names the one that ran, with `GPU declined:
     <why>` when a GPU was offered and not used. Stresses are evaluated at each

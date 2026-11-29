@@ -138,9 +138,12 @@ expression convention.
   drops the GPU and solves every case of that iteration again on the CPU,
   so no iteration mixes the two. The result keeps each case's last
   compliance beside the objective's history.
-- **Static** assembles and factorises K once (`fem::SolveCases`) and solves
-  one right-hand side per case, each its own loads plus the gravity they
-  share. `StudyBodyResult::cases` holds one result per case (`results` is
+- **Static** assembles K once (`fem::SolveCases`) and solves one
+  right-hand side per case, each its own loads plus the gravity they share:
+  on one factor of K below the iterative threshold, and above it each case
+  iteratively, the GPU first, as a study of one case would
+  ([../simulation/README.md](../simulation/README.md#the-solver)) -- the
+  count of cases never buys a factor. `StudyBodyResult::cases` holds one result per case (`results` is
   the first; `Case(k)` reads either), and the study's maxima are the worst
   over the cases.
 
@@ -227,7 +230,7 @@ volume solved and the tets dropped as not connected to a support.
 `check_topology {study, threshold?, recompute?, outlive_client?}` makes (or
 refreshes) two of them, '<name>: shape' and '<name>: solid', with the
 topology study's supports, loads and cases, and solves both as a job
-(`ui::StartTopologyCheck`, kind `check`; one factorisation each serves
+(`ui::StartTopologyCheck`, kind `check`; each one solve of K serving
 every case): it answers `{started, job, shape_study, solid_study}`,
 `study_status {job}` follows it, `cancel_study {job}` stops it between the
 two solves or after a factorization, and it is cancelled with its
@@ -440,6 +443,21 @@ repeat until |r|/|F| < 1e-5:
   energy-optimal factor for the new stiffness — never worse than it or zero.
 - The inner tolerance 1e-1 measured fastest: 1e-2 spent iterations solving
   the fp32 operator more exactly than it is worth.
+- **A static study's solve takes the coarse space's share in fp64**
+  (`SolveStrict`, with the multigrid preconditioner): each step first
+  computes c = P A_c⁻¹ Pᵀ r on the host (`MgCoarseSolver::Correct64`, the
+  same factor the V-cycle uses), hands the fp32 solve r − K c, and steps
+  along the sum. A thin wall's answer is mostly a large, nearly rigid swing
+  of its aggregates, which fp32 cannot hold to the precision its residual
+  needs: rounding a 300 × 200 × 3 mm plate's converged answer (Netgen at
+  10 mm, one flat tet through) to fp32 alone leaves |K (u₃₂ − u)| = 1.8
+  |K u|. Every inner solve then returned more rounding than correction
+  (`alpha` ~1e-4) while lowering the energy just enough to pass the stall
+  test: the plate took 2-3k inner iterations when it got there at all, a
+  1M-DOF wing with 3 mm endplates did not in 26k. With the swing in fp64,
+  the plate takes ~400 and the wing 335. SIMP's warm-started solves keep
+  the plain form. A static solve that still gets nowhere is handed to the
+  CPU ([../simulation/README.md](../simulation/README.md#the-solver)).
 
 A solve that ends no better than u = 0 (relative residual ≥ 0.99) still
 fails, naming it, and `TopologyOptimize` then drops the external solver and
