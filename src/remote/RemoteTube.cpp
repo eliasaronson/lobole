@@ -5,6 +5,7 @@
 
 #include "cad/CADKernel.h"
 #include "core/Document.h"
+#include "core/features/CopeFeature.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/PipeFeature.h"
 #include "core/tube/Check.h"
@@ -67,11 +68,18 @@ static constexpr MethodDoc TubeMethods[] = {
      "min_straight_expr?:string, tail_length_expr?:string, "
      "max_thinning_expr?:string}|null, stocked?:object"},
     {"check_frame",
-     "Is this frame a TRUSS? Three questions on the member graph: a member "
-     "welded to nothing at one end (a lever, and a space frame has none), a "
-     "joint landing on a neighbour's BEND (a torus, thinned by the bending, "
-     "with no straight to fit against), and a four-member bay with no "
-     "diagonal across it — which carries its load by BENDING its welds. "
+     "Is this frame a TRUSS, and can its nodes be built? On the member "
+     "graph: a member welded to nothing at one end (a lever, and a space "
+     "frame has none), a joint landing on a neighbour's BEND (a torus, "
+     "thinned by the bending, with no straight to fit against), a "
+     "four-member bay with no diagonal across it — which carries its load "
+     "by BENDING its welds — and, from the part's Copes, a NODE where three "
+     "or more ends meet with no member running through "
+     "(`node_without_through_member`: run one through, bent or capped "
+     "flush, and cope the others to it), a member mitred to two or more "
+     "neighbours at one end (`mitre_at_crowded_node`: the planes leave a "
+     "fin past the node), and a coped end drawn on past its neighbour "
+     "(`metal_past_node`: a cope cuts only to the node). "
      "`not_checked` names the two things it cannot answer: how STIFF the "
      "frame is, which is a beam model's question, and whether a PANEL braces "
      "a bay, which a floor or a firewall does as surely as a diagonal. So an "
@@ -354,6 +362,22 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
       for (const CurveFeature::Bend& b : curve->Bends()) {
         fm.bends.push_back({b.angleDeg, b.radius, b.straightBefore, b.rollDeg});
         fm.corners.push_back(b.corner);
+      }
+      // The joints the frame's Copes cut on this member: what tells a node
+      // with a member capped across it from five ends merely mitred.
+      for (size_t c = 0; c < subject.FeatureCount(); c++) {
+        const auto* cope =
+            dynamic_cast<const CopeFeature*>(subject.GetFeature(c));
+        if (cope == nullptr || cope->memberId != pipe->GetId())
+          continue;
+        for (const auto& [ids, into] :
+             {std::pair{&cope->against, &fm.copedTo},
+              std::pair{&cope->mitre, &fm.mitredTo}}) {
+          for (const uint64_t id : *ids) {
+            if (const Feature* f = subject.FindFeatureById(id))
+              into->push_back(f->GetName());
+          }
+        }
       }
       frame.push_back(std::move(fm));
     }
