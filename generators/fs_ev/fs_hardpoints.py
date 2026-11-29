@@ -680,10 +680,158 @@ def standoff(p):
     p = np.asarray(p, float)
     best = 1e9
     for m in FRAME_MEMBERS:
+        if m.get("bolted"):
+            continue
         pts = np.asarray(m["points"], float)
         d = min(_seg_dist(p, pts[i], pts[i + 1]) for i in range(len(pts) - 1))
         best = min(best, d - m["od"] / 2)
     return best
+
+
+# The moving parts the rocker search places (pushrod, rocker arms, damper
+# body and shaft, ARB drop link, arm and bar) keep PART_GAP from every frame
+# tube, welded or bolted: the whole car's clash sweep found the front damper
+# lying IN the footwell's side panel and the rocker and pushrod through its
+# upper member. Radii as fs_suspension builds them.
+PART_GAP = 3.0
+_SEGS = None
+
+
+def _frame_segs():
+    global _SEGS
+    if _SEGS is None:
+        a, b, r = [], [], []
+        for m in FRAME_MEMBERS:
+            pts = np.asarray(m["points"], float)
+            for i in range(len(pts) - 1):
+                a.append(pts[i]); b.append(pts[i + 1]); r.append(m["od"] / 2)
+        _SEGS = (np.array(a).reshape(-1, 3), np.array(b).reshape(-1, 3),
+                 np.array(r))
+    return _SEGS
+
+
+def _seg_clear(p0, p1, rad, n=16):
+    """Least (distance to a frame tube's axis - both radii) along p0-p1."""
+    A, B, R = _frame_segs()
+    if not len(R):
+        return 1e9
+    t = np.linspace(0.0, 1.0, n + 1)[:, None]
+    P = p0[None, :] + t * (p1 - p0)[None, :]            # samples
+    AB = B - A
+    L2 = np.maximum((AB * AB).sum(1), 1e-12)
+    s = ((P[:, None, :] - A[None]) * AB[None]).sum(2) / L2[None]
+    s = np.clip(s, 0.0, 1.0)
+    Q = A[None] + s[..., None] * AB[None]
+    d = np.linalg.norm(P[:, None, :] - Q, axis=2) - R[None] - rad
+    return float(d.min())
+
+
+def moving_parts(g):
+    """(name, a, b, radius) of the parts the rocker search places, left
+    side, at static: fs_suspension's rods."""
+    ed = unit(g["DMF"] - g["RKD"])
+    ep = unit(g["RKP"] - g["PRL"])
+    cbar = g["ARBC"].copy()
+    cbar[1] = 2.0
+    return [("pushrod", g["PRL"] + ep * 15, g["RKP"] - ep * 15, 15.88 / 2),
+            ("rocker arm p", g["RKA"], g["RKP"], 7.0),
+            ("rocker arm d", g["RKA"], g["RKD"], 7.0),
+            ("rocker arm b", g["RKA"], g["RKB"], 7.0),
+            ("damper body", g["DMF"] - ed * 12, g["DMF"] - ed * 117, 25.0),
+            ("damper shaft", g["RKD"] + ed * 10, g["RKD"] + ed * 70, 6.0),
+            ("drop link", g["RKB"], g["ARBE"], 4.0),
+            ("arb arm", g["ARBC"], g["ARBE"], 6.0),
+            ("arb bar", g["ARBC"], cbar, 15.88 / 2)]
+
+
+def _keep_out():
+    """Boxes the moving parts stay out of besides the frame: the wings'
+    pylons (fs_aero), which stand on the rear top and beside the bulkhead.
+    ((lo xyz), (hi xyz)) per box, both sides."""
+    import fs_aero as A
+    out = []
+    rw = A.rear_wing()
+    y0, y1 = rw["pylon_y"]
+    for sg in (1.0, -1.0):
+        ys = sorted((sg * y0, sg * y1))
+        out.append(((1575.0, ys[0], rw["pylon_foot_z"]),
+                    (1700.0, ys[1], 1100.0)))
+    return out
+
+
+_BOXES = None
+
+
+def _box_clear(p0, p1, rad, n=16):
+    global _BOXES
+    if _BOXES is None:
+        _BOXES = [(np.array(a, float), np.array(b, float))
+                  for a, b in _keep_out()]
+    best = 1e9
+    t = np.linspace(0.0, 1.0, n + 1)[:, None]
+    P = p0[None, :] + t * (p1 - p0)[None, :]
+    for lo, hi in _BOXES:
+        q = np.clip(P, lo, hi)
+        best = min(best, float(np.linalg.norm(P - q, axis=1).min()) - rad)
+    return best
+
+
+def _cyl_dist(P, b0, b1, rb):
+    """Signed distance from points P to a flat-ended cylinder b0-b1."""
+    ab = b1 - b0
+    L = max(float(np.linalg.norm(ab)), 1e-9)
+    u = ab / L
+    t = (P - b0) @ u
+    rho = np.linalg.norm((P - b0) - t[:, None] * u[None, :], axis=1)
+    ax = np.maximum(np.maximum(-t, t - L), 0.0)     # past an end
+    rad = rho - rb
+    out = np.where(ax > 0.0, np.where(rad > 0.0, np.hypot(rad, ax), ax),
+                   rad)
+    return out
+
+
+def _pair_clear(a0, a1, ra, b0, b1, rb, n=48):
+    """mm between two rods (flat-ended cylinders, as fs_suspension builds
+    them): each one's axis sampled against the other's cylinder, less its
+    own radius, the larger of the two readings (each over-reads only at
+    its own ends' rounded corners)."""
+    t = np.linspace(0.0, 1.0, n + 1)[:, None]
+    PA = a0[None, :] + t * (a1 - a0)[None, :]
+    PB = b0[None, :] + t * (b1 - b0)[None, :]
+    return max(float(_cyl_dist(PA, b0, b1, rb).min()) - ra,
+               float(_cyl_dist(PB, a0, a1, ra).min()) - rb)
+
+
+# pairs of moving parts that share no joint and must clear each other (the
+# pushrod's and the damper shaft's eyes share the rocker's pin envelope: the
+# car stage classes that pair as a joint)
+PART_PAIRS = (("pushrod", "damper body"),
+              ("pushrod", "drop link"), ("pushrod", "arb arm"),
+              ("pushrod", "arb bar"), ("pushrod", "rocker arm d"),
+              ("pushrod", "rocker arm b"),
+              ("damper body", "rocker arm p"), ("damper body", "rocker arm b"),
+              ("damper body", "drop link"), ("damper body", "arb arm"),
+              ("damper body", "arb bar"),
+              ("drop link", "damper shaft"), ("drop link", "rocker arm p"),
+              ("drop link", "rocker arm d"),
+              ("arb bar", "rocker arm p"), ("arb bar", "rocker arm d"),
+              ("arb bar", "rocker arm b"), ("arb bar", "damper shaft"))
+
+
+def part_clearance(g):
+    """{part: mm clear of the nearest frame tube or pylon, and pair: mm
+    between two moving parts} (negative: into it)."""
+    mp = {n: (np.asarray(a, float), np.asarray(b, float), r)
+          for n, a, b, r in moving_parts(g)}
+    out = {n: round(min(_seg_clear(a, b, r), _box_clear(a, b, r)), 1)
+           for n, (a, b, r) in mp.items()}
+    for x, y in PART_PAIRS:
+        out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
+    return out
+
+
+def clearance_violation(g):
+    return sum(max(0.0, PART_GAP - c) for c in part_clearance(g).values())
 
 
 def standoff_violation(pts):
@@ -804,41 +952,99 @@ def _solve_r2(axle, pa, qb, c):
     return c, g
 
 
-def stage_c(axle, pa, qb):
-    """The rocker: a grid over its pushrod point (y, z), the damper's yaw
-    and the ARB link's side, the damper arm solved for the motion ratio at
-    each; the first that puts the rocker pivot, the damper's frame eye and
-    the ARB bearing inside the frame's envelope, nearest the packaging
-    choice in AXLE."""
+# Where the rocker group (rocker pivot, damper eye, ARB bearing) may sit:
+# the frame carries each on a tab (STANDOFF_MM off a welded tube, which is
+# the real bound), so its envelope is wider than the wishbones' -- out to
+# beside the side panels and up to the hoop's height. Inside ENVELOPE the
+# front damper could only lie IN the footwell's side panel (the whole car's
+# clash sweep: 7000 mm^3 of damper in a tube); outboard of it, it is clear.
+ROCKER_ENVELOPE = {a: {"x": ENVELOPE[a]["x"], "y": (150.0, 330.0),
+                       "z": (70.0, 480.0)} for a in ENVELOPE}
+ROCKER_DX = (-60.0, -30.0, 0.0, 30.0, 60.0)   # the pushrod point's x moves
+
+
+def _c_cost(axle, pa, qb, c):
+    """(violation mm, the rocker solved, its geometry) for one choice."""
     L = AXLE[axle]
-    E = ENVELOPE[axle]
+    c, g = _solve_r2(axle, pa, qb, c)
+    E = ROCKER_ENVELOPE[axle]
+    pts = [g["RKA"], g["DMF"], g["ARBC"]]
+    v = 0.0
+    for p in pts:
+        for k, i in (("x", 0), ("y", 1), ("z", 2)):
+            lo, hi = E[k]
+            v += max(0.0, lo - p[i]) + max(0.0, p[i] - hi)
+    v += standoff_violation(pts) + clearance_violation(g)
+    if not 25.0 < c["r2"] < 90.0:
+        v += 100.0
+    # an ARB the rocker barely turns is no ARB: at least ARB_TWIST_MIN of
+    # bar twist per degree of roll
+    tw = abs(arb_twist(g))
+    if tw < ARB_TWIST_MIN:
+        v += 10.0 * (ARB_TWIST_MIN - tw)
+    return v, c, g
+
+
+def stage_c(axle, pa, qb, prev=None):
+    """The rocker: a grid over its pushrod point (x, y, z), the damper's
+    yaw and the ARB link's side, the damper arm solved for the motion ratio
+    at each; then a pattern search from the best few. The choice puts the
+    rocker pivot, the damper's frame eye and the ARB bearing on tabs
+    (STANDOFF_MM) inside ROCKER_ENVELOPE with every moving part PART_GAP
+    clear of the frame, nearest the packaging choice in AXLE."""
+    L = AXLE[axle]
+    E = ROCKER_ENVELOPE[axle]
+    x0 = L["rkp"][0]
+
+    # nearest the packaging choice; on a re-derive, nearest the rocker it
+    # had (the frame was routed to it: a far jump moves posts, which moves
+    # the next choice -- the two would chase each other)
+    home = tuple(prev["rkp"]) if prev else (x0, L["rkp"][1], L["rkp"][2])
+    home_yaw = prev["yaw"] if prev else 0.0
+    home_arb = prev["arb"] if prev else "opposite"
+
+    def dist(c):
+        return math.dist(c["rkp"], home) + abs(c["yaw"] - home_yaw) \
+            + (0 if c["arb"] == home_arb else 5)
+
+    cands = []
+    for dx in ROCKER_DX:
+        for y in np.linspace(E["y"][0], E["y"][1], 13):
+            for z in np.linspace(300.0, 500.0, 11):
+                for yaw in (0.0, 15.0, -15.0, 30.0, -30.0):
+                    for arb in ("opposite", "pushrod", "back"):
+                        c = {"rkp": (x0 + dx, float(y), float(z)),
+                             "yaw": yaw, "arb": arb}
+                        try:
+                            v, c, _ = _c_cost(axle, pa, qb, c)
+                        except (RuntimeError, np.linalg.LinAlgError):
+                            continue
+                        cands.append(((round(v, 1), dist(c)), c))
+    cands.sort(key=lambda kc: kc[0])
     best = None
-    for y in np.linspace(E["y"][0] - 30, E["y"][1], 8):
-        for z in np.linspace(330.0, E["z"][1] + 20, 5):
-            for yaw in (0.0, 15.0, -15.0):
-                for arb in ("opposite", "pushrod", "back"):
-                    c = {"rkp": (L["rkp"][0], float(y), float(z)),
-                         "yaw": yaw, "arb": arb}
-                    try:
-                        c, g = _solve_r2(axle, pa, qb, c)
-                    except (RuntimeError, np.linalg.LinAlgError):
-                        continue
-                    v = envelope_violation(axle, [g["RKA"], g["DMF"],
-                                                  g["ARBC"]]) \
-                        + standoff_violation([g["RKA"], g["DMF"], g["ARBC"]])
-                    if not 25.0 < c["r2"] < 90.0:
-                        v += 100.0
-                    # an ARB the rocker barely turns is no ARB: at least
-                    # ARB_TWIST_MIN of bar twist per degree of roll
-                    tw = abs(arb_twist(g))
-                    if tw < ARB_TWIST_MIN:
-                        v += 10.0 * (ARB_TWIST_MIN - tw)
-                    d = math.hypot(y - L["rkp"][1], z - L["rkp"][2]) \
-                        + abs(yaw) + (0 if arb == "opposite" else 5)
-                    key = (round(v, 1), d)
-                    if best is None or key < best[0]:
-                        best = (key, c)
-    c = best[1]
+    for key, c in cands[:6]:
+        # pattern search on the pushrod point, the yaw and ARB side held
+        cur, vk = dict(c), key
+        for h in (10.0, 5.0, 2.0, 1.0):
+            moved = True
+            while moved:
+                moved = False
+                for i in range(3):
+                    for sg in (1.0, -1.0):
+                        q = list(cur["rkp"])
+                        q[i] += sg * h
+                        t = dict(cur, rkp=tuple(q))
+                        try:
+                            v, t, _ = _c_cost(axle, pa, qb, t)
+                        except (RuntimeError, np.linalg.LinAlgError):
+                            continue
+                        k2 = (round(v, 1), dist(t))
+                        if k2 < vk:
+                            cur, vk, moved = t, k2, True
+        if best is None or vk < best[0]:
+            best = (vk, cur)
+    c = dict(best[1])
+    c["rkp"] = [float(v) for v in c["rkp"]]
     c["envelope_violation_mm"] = best[0][0]
     return c
 
@@ -872,14 +1078,21 @@ def stage_slide(axle, sol):
                                    sol["B"]), sol["C"])
     out = {}
     lo, hi = STANDOFF_MM
+    had = sol.get("slides") or {}
     for k, sign in (("UIF", -1), ("UIR", 1), ("LIF", -1), ("LIR", 1)):
         best = None
-        # outward first (a wider base); inward only if outward cannot
-        for sv in [x for v in np.arange(0.0, 60.5, 0.5)
-                   for x in (sign * v, -sign * v)]:
+        bj = "UBJ" if k[0] == "U" else "LBJ"
+        # the slide it has first (the frame was routed to it), then outward
+        # (a wider base), inward only if outward cannot; the leg from the
+        # pivot to its ball joint passes every tube by PART_GAP
+        order = [had.get(k, 0.0)] + [x for v in np.arange(0.0, 60.5, 0.5)
+                                     for x in (sign * v, -sign * v)]
+        for sv in order:
             gg = apply_slides(dict(g), {k: sv})
             d = standoff(gg[k])
-            if lo <= d <= hi:
+            leg = _seg_clear(np.asarray(gg[k], float),
+                             np.asarray(gg[bj], float), 15.88 / 2)
+            if lo <= d <= hi and leg >= PART_GAP:
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report
@@ -1015,12 +1228,16 @@ def frame_snapshot():
         g = F.design()
     mem = [{"name": m["name"], "od": m["od"],
             "points": [[float(c) for c in p] for p in m["points"]]}
-           for m in g.members + getattr(g, "_pending", [])
-           if not F.is_bolted(m)]
+           for m in g.members + getattr(g, "_pending", [])]
+    for m, row in zip(g.members + getattr(g, "_pending", []), mem):
+        if F.is_bolted(m):
+            row["bolted"] = True
     with open(_FRAME_JSON, "w") as fh:
-        json.dump({"_doc": "the frame's welded members (fs_frame.design()), "
-                           "the snapshot fs_hardpoints keeps its pickups' "
-                           "stand-off against; --frame-snapshot refreshes",
+        json.dump({"_doc": "the frame's members (fs_frame.design(); "
+                           "bolted ones flagged), the snapshot fs_hardpoints "
+                           "keeps its pickups' stand-off (welded) and its "
+                           "moving parts' clearance (all) against; "
+                           "--frame-snapshot refreshes",
                    "members": mem}, fh, indent=0)
     return g
 
@@ -1047,7 +1264,9 @@ def main():
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept
             for axle, sol in sols.items():
-                sol["C"] = stage_c(axle, sol["A"], sol["B"])
+                sol["C"] = stage_c(axle, sol["A"], sol["B"],
+                                   None if "--fresh-c" in sys.argv
+                                   else sol.get("C"))
         if "--stage-slide" in sys.argv or "--search" in sys.argv:
             for axle, sol in sols.items():
                 sol["slides"] = stage_slide(axle, sol)

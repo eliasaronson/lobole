@@ -628,7 +628,10 @@ def main():
         rec.r["layout"]["rear_rungs"] = g.rungs
         rec.r["pickups"] = {"source": g.pickup_source, "tabs": g.tabs,
                             "conflicts": g.conflicts,
-                            "posts": g.posts}
+                            "posts": g.posts,
+                            "post_shift_mm": getattr(g, "post_shift", {}),
+                            "post_fit_violation_mm":
+                                getattr(g, "fit_violation_mm", None)}
         rec.r["members"] = [{"name": m["name"], "role": m["role"],
                              "kind": m["kind"], "size": m["size"]}
                             for m in g.members]

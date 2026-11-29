@@ -561,6 +561,7 @@ def design(pickups=None):
     pickups, source = (pickups, "given") if pickups else load_pickups()
     g.pickup_source = source
     route_pickups(g, pickups)
+    settle_posts(g)
     finish_panels(g)
     return g
 
@@ -570,30 +571,154 @@ def _panel_lines(g, which):
     return pn["low"], pn["up"]
 
 
+# A post routed for a pickup stands BESIDE it, not through it: the pickup's
+# clevis needs its bolt STANDOFF_MIN off the tube's surface (a rod end's
+# head round the bolt), and the link leaving it (wishbone leg, tie rod, toe
+# link, pushrod) has to pass the post by LINK_GAP. A post at the pickup's
+# own x put the rear UCA front pivot and the toe link's inner end 11-12 mm
+# INSIDE their posts and the front tie rod through its post.
+STANDOFF_MIN = 15.0
+# the pickups the posts are placed for (the rocker group fits the frame)
+POST_PICKUPS = ("uca_front", "uca_rear", "lca_front", "lca_rear",
+                "tie_rod_inner", "toe_link_inner")
+LINK_GAP = 3.0
+POST_SHIFT_MAX = 60.0
+
+
+def load_links():
+    """The links leaving each inboard pickup (left side), from
+    fs_hardpoints' outboard points: {corner: [(pickup name, a, b,
+    radius)]}: the wishbones' legs and the tie rod / toe link. The rocker,
+    damper, pushrod and ARB are placed by fs_hardpoints' rocker search to
+    fit the frame (its own clearance check), so they do not move posts:
+    with both following each other, the two chased each other."""
+    try:
+        import fs_hardpoints as H
+        ob = H.OUTBOARD
+    except Exception:  # noqa: BLE001 - no suspension yet: no links
+        return {}
+    import fs_suspension as SU
+    out = {}
+    for axle, sides in ob.items():
+        o = sides["left"]
+        pk = H.PICKUPS[axle]["left"]
+        rows = []
+        for name, q in pk.items():
+            if name.startswith("uca"):
+                rows.append((name, q, o["ubj"], SU.WISHBONE_TUBE[0] / 2))
+            elif name.startswith("lca"):
+                rows.append((name, q, o["lbj"], SU.WISHBONE_TUBE[0] / 2))
+            elif name in ("tie_rod_inner", "toe_link_inner"):
+                rows.append((name, q, o["tie_rod_outer"],
+                             SU.TIE_ROD_TUBE[0] / 2))
+        out["front" if axle.startswith("f") else "rear"] = [
+            (n, tuple(map(float, a)), tuple(map(float, b)), r)
+            for n, a, b, r in rows]
+    return out
+
+
+def _seg_seg(a0, a1, b0, b1, n=24):
+    """Distance between two segments (sampled along the first, exact onto
+    the second): enough to say whether a link passes a post."""
+    best = 1e9
+    for i in range(n + 1):
+        p = lerp(a0, a1, i / n)
+        d, _ = seg_point_dist(p, b0, b1)
+        best = min(best, d)
+    return best
+
+
+def _fit_violation(g, links):
+    """mm by which the pickups miss their tab window (STANDOFF_MIN ..
+    TAB_REACH off the nearest welded tube) plus mm by which the links
+    leaving them cut into a welded tube (LINK_GAP included)."""
+    welded = [m for m in g.members if not is_bolted(m)]
+    v = 0.0
+    for corner, pts in g.pickups.items():
+        for name, q in pts.items():
+            if name not in POST_PICKUPS:
+                continue
+            d = _reach(g, q)[0]
+            v += max(0.0, STANDOFF_MIN - d) + max(0.0, d - TAB_REACH)
+        for _, a, b, r in links.get(corner, []):
+            lo = [min(a[i], b[i]) - 60.0 for i in range(3)]
+            hi = [max(a[i], b[i]) + 60.0 for i in range(3)]
+            for m in welded:
+                pts_m = m["points"]
+                if any(max(p[i] for p in pts_m) < lo[i] or
+                       min(p[i] for p in pts_m) > hi[i] for i in range(3)):
+                    continue
+                for k in range(len(pts_m) - 1):
+                    dd = _seg_seg(a, b, pts_m[k], pts_m[k + 1])
+                    v += max(0.0, r + m["od"] / 2.0 + LINK_GAP - dd)
+    return v
+
+
+def settle_posts(g):
+    """Slide each pickup post along its panel (up to POST_SHIFT_MAX) to the
+    place where every pickup sits in its tab window and every link passes:
+    the panels are rebuilt for each trial, since a post takes its
+    diagonals and floor cross with it. Records each post's shift."""
+    links = load_links()
+    base = list(g.members)
+
+    def trial(posts):
+        g.posts = {k: sorted(v) for k, v in posts.items()}
+        g.members = list(base)
+        finish_panels(g)
+        v = _fit_violation(g, links)
+        g.members = list(base)
+        return v
+
+    posts = {k: list(v) for k, v in g.posts.items()}
+    home = {k: list(v) for k, v in g.posts.items()}
+    movable = [(pn, i) for (pn, i) in g.post_for]
+    best = trial(posts)
+    for _ in range(2):
+        for pn, i in movable:
+            x0 = home[pn][i]
+            for k in range(-int(POST_SHIFT_MAX), int(POST_SHIFT_MAX) + 1, 4):
+                cand = {kk: list(vv) for kk, vv in posts.items()}
+                cand[pn][i] = x0 + k
+                others = [x for j, x in enumerate(cand[pn]) if j != i]
+                if any(abs(cand[pn][i] - o) < 40.0 for o in others):
+                    continue
+                v = trial(cand) + 0.01 * abs(k)
+                if v < best - 1e-6:
+                    best, posts = v, cand
+    g.post_shift = {f"{pn} post for {g.post_for[(pn, i)][0]} "
+                    f"{g.post_for[(pn, i)][1]}":
+                    round(posts[pn][i] - home[pn][i], 1)
+                    for pn, i in movable}
+    g.fit_violation_mm = round(best, 1)
+    g.posts = {k: sorted(v) for k, v in posts.items()}
+    g.members = base
+
+
 def route_pickups(g, pickups):
     """Give every inboard pickup a place on the frame: a tab on a member
     within TAB_REACH of the tube's surface, else a post across the side
-    panel at the pickup's station (posts within 40 mm of each other are
-    one), and what still cannot be reached is a CONFLICT for
-    scratch/fs_ev/coordination.md."""
+    panel BESIDE the pickup's station -- the nearest x that carries it on a
+    tab and lets every link of the corner pass (posts within 40 mm of each
+    other are one; settle_posts moves them) -- and what still cannot be
+    reached is a CONFLICT for scratch/fs_ev/coordination.md."""
     g.pickups = pickups
     g.posts = {"footwell": [], "rear": []}
+    g.post_for = {}
     for corner, pts in pickups.items():
         panel = "footwell" if corner == "front" else "rear"
         (lo_a, lo_b), (up_a, up_b) = _panel_lines(g, panel)
         for name, q in sorted(pts.items(), key=lambda kv: kv[1][0]):
-            if _reach(g, q)[0] <= TAB_REACH:
+            if name not in POST_PICKUPS or _reach(g, q)[0] <= TAB_REACH:
                 continue
-            x = q[0]
-            if not (lo_a[0] + 60.0 < x < lo_b[0] - 60.0):
+            if not (lo_a[0] + 60.0 < q[0] < lo_b[0] - 60.0):
                 continue      # outside the panel: a conflict, below
-            if any(abs(x - s) < 40.0 for s in g.posts[panel]):
+            if any(abs(q[0] - s) < 40.0 for s in g.posts[panel]):
                 continue
-            g.posts[panel].append(x)
+            g.posts[panel].append(q[0])
+            g.post_for[(panel, len(g.posts[panel]) - 1)] = (corner, name)
     if not any(abs(g.harness_x - x) < 40.0 for x in g.posts["rear"]):
         g.posts["rear"].append(g.harness_x)
-    for panel in g.posts:
-        g.posts[panel].sort()
 
 
 def is_bolted(m):
