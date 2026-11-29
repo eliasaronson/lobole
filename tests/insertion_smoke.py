@@ -225,6 +225,54 @@ def main(binary):
                          "a": occ["end ring"], "b": shaft},
                 bound={"kind": "pass"})
 
+        # ---- The requirement with an axis: two occurrences no mate joins,
+        # a module seated in its bay. The end ring slides off its own end;
+        # the middle ring, its negative control, is forced half the shaft.
+        loose = {k: d.call("add_occurrence", part=k, name="loose " + k,
+                           fixed=True,
+                           transform={"position": [0, 0, 0],
+                                      "orientation": [0, 0, 0, 1]})["id"]
+                 for k in ("end ring", "middle ring")}
+        up = {"origin_mm": [0, 0, 0], "direction": [0, 0, 1]}
+        refused(d, "check_insertion", "no mate joins a and b",
+                a=loose["end ring"], b=shaft, entry="positive")
+        out = d.call("add_requirement", name="loose end ring comes off",
+                     measure={"kind": "insertion", "document": asm,
+                              "a": loose["end ring"], "b": shaft,
+                              "entry": "positive", "axis": up},
+                     bound={"kind": "pass"})["id"]
+        stuck = d.call("add_requirement", name="loose middle ring comes off",
+                       measure={"kind": "insertion", "document": asm,
+                                "a": loose["middle ring"], "b": shaft,
+                                "entry": "either", "axis": up},
+                       bound={"kind": "pass"})["id"]
+        res = d.call("check_requirements", ids=[out, stuck])
+        state = {r["id"]: r for r in res["requirements"]}
+        expect(state[out]["state"] == "pass",
+               f"the loose end ring comes off along the axis: {state[out]}")
+        expect(state[stuck]["state"] == "fail",
+               f"the loose middle ring cannot: {state[stuck]}")
+        base = {"kind": "insertion", "document": asm, "a": loose["end ring"],
+                "b": shaft, "entry": "positive"}
+        for axis, needle in (
+                ({"origin_mm": [0, 0, 0]}, "`direction` is three numbers"),
+                ({"origin_mm": [0, 0], "direction": [0, 0, 1]},
+                 "`origin_mm` is three numbers"),
+                ({"origin_mm": [0, 0, 0], "direction": [0, 0, 0]},
+                 "no length"),
+                ({"origin_mm": [0, 0, 0], "direction": [0, 0, 1],
+                  "up": 1}, "accepted: origin_mm, direction"),
+                ([0, 0, 1], "{origin_mm")):
+            refused(d, "add_requirement", needle, name="x",
+                    measure=dict(base, axis=axis), bound={"kind": "pass"})
+        refused(d, "add_requirement", "ONE of `mate` and `axis`", name="x",
+                measure=dict(base, axis=up, mate=mate_id),
+                bound={"kind": "pass"})
+        for k in (out, stuck):
+            d.call("remove_requirement", id=k)
+        for k in loose.values():
+            d.call("remove_occurrence", id=k)
+
         # ---- Off the frame ----------------------------------------------
         other = Client(app.port, timeout=60)
         answer = {}

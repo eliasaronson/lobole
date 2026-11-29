@@ -650,7 +650,12 @@ forces something through on the way.
 
 - **The axis** is the Z of a mate's frame: `mate` (an id or name; a
   revolute, cylindrical, slider or fastened mate), else the one mate
-  joining `a` and `b`, else an explicit `axis {origin_mm, direction}`.
+  joining `a` and `b`, else an explicit `axis {origin_mm, direction}` in
+  the assembly's frame. The `insertion` requirement takes the same three:
+  an `axis` is how two fixed occurrences no mate joins -- a module seated
+  in its bay -- keep their removal path as a requirement, refused at
+  `add_requirement` when it is not two three-number lists with a
+  direction of some length, or when `mate` stands beside it.
   `entry` is the side `a` goes on from: `positive` (from the side the
   axis points to), `negative`, or `either` (both tried, the better
   reported). An unknown entry, a mate with no axis, a pair no mate joins

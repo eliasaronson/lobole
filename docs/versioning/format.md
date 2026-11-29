@@ -154,6 +154,7 @@ here; the golden corpus and git history cover them.
 
 | v | Change |
 |---|--------|
+| vNEXT | A requirement's measure kind `insertion` may take `axis` {`origin_mm`: [x, y, z], `direction`: [x, y, z]} in the assembly's frame in place of `mate`: the path for two occurrences no mate joins ([insertion](../inspect/README.md#insertion)). Both together, a key other than the two, a list that is not three numbers and a direction of no length are refused; an older build refuses the key. Golden `vNEXT-insertion-axis` |
 | 1 | First JSON format: Box/Sphere/Cylinder/Import, no ids |
 | 2 | Stable feature ids; Sketch + Extrude (by `sketch_id`) |
 | 3 | Sketch constraints (PlaneGCS) |

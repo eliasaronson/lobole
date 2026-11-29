@@ -59,8 +59,8 @@ const std::vector<KindSpec>& Specs() {
       {"insertion",
        false,
        "assembly",
-       {"document", "a", "b", "entry", "mate", "allowance_mm", "samples",
-        "rotations", "lead_in_mm"},
+       {"document", "a", "b", "entry", "mate", "axis", "allowance_mm",
+        "samples", "rotations", "lead_in_mm"},
        {"document", "a", "b", "entry"}},
       {"assembly_sequence", false, "assembly", {"document"}, {"document"}},
       {"mass", true, "part|assembly", {"document"}, {"document"}},
@@ -228,6 +228,40 @@ void ValidateTypes(const std::string& kind, const char* document,
       refuse(k, "text");
 }
 
+// An insertion's stated axis (docs/inspect/README.md#insertion): the path
+// out of a seat no mate joins, as check_insertion takes it. Checked here as
+// well as where it is measured, so a requirement that could never run is
+// refused when it is written, not on its first check.
+void ValidateInsertionAxis(const json& m) {
+  if (m.contains("mate"))
+    throw std::runtime_error("insertion takes its axis from ONE of `mate` and "
+                             "`axis`, not both");
+  const json& ax = m.at("axis");
+  if (!ax.is_object())
+    throw std::runtime_error("insertion axis is {origin_mm: [x, y, z], "
+                             "direction: [x, y, z]} in the assembly's frame, "
+                             "not " +
+                             ax.dump());
+  for (auto it = ax.begin(); it != ax.end(); ++it)
+    if (it.key() != "origin_mm" && it.key() != "direction")
+      throw std::runtime_error("insertion axis: unknown key '" + it.key() +
+                               "' (accepted: origin_mm, direction)");
+  for (const char* key : {"origin_mm", "direction"}) {
+    const json* v = ax.contains(key) ? &ax.at(key) : nullptr;
+    if (v == nullptr || !v->is_array() || v->size() != 3 ||
+        !std::all_of(v->begin(), v->end(),
+                     [](const json& c) { return c.is_number(); }))
+      throw std::runtime_error(std::string("insertion axis `") + key +
+                               "` is three numbers [x, y, z]" +
+                               (v ? ", not " + v->dump() : ": it is missing"));
+  }
+  const json& d = ax.at("direction");
+  if (!(std::hypot(d[0].get<double>(), d[1].get<double>(), d[2].get<double>()) >
+        1e-9))
+    throw std::runtime_error("insertion axis `direction` has no length: it "
+                             "is the way the part slides");
+}
+
 // Each kind's own refusals for values the vocabulary fixes.
 void ValidateValues(const std::string& kind, const json& m) {
   const auto oneOf = [&](const char* key,
@@ -305,9 +339,11 @@ void ValidateValues(const std::string& kind, const json& m) {
              kind == "insertion") {
     if (kind == "clearance")
       oneOf("mode", {"mesh", "exact"});
-    else if (kind == "insertion")
+    else if (kind == "insertion") {
       oneOf("entry", {"positive", "negative", "either"});
-    else if (kind == "contact")
+      if (m.contains("axis"))
+        ValidateInsertionAxis(m);
+    } else if (kind == "contact")
       oneOf("expect", {"clear", "touching", "not_clashing"});
     if (!m.at("a").is_number_integer() || !m.at("b").is_number_integer() ||
         m.at("a").get<int64_t>() < 0 || m.at("b").get<int64_t>() < 0)
