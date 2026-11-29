@@ -427,11 +427,16 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     }
     // What the faces model, against the body.
     rs.plan.bodyVolumeMm3 = body.shape.Volume();
-    double tMax = 0.0;
+    double pickedArea = 0.0;
     for (size_t i = 0; i < faces.size(); ++i) {
-      rs.plan.modelledVolumeMm3 += AreaOf(all[faces[i]]) * rs.plan.thickness[i];
-      tMax = std::max(tMax, rs.plan.thickness[i]);
+      const double a = AreaOf(all[faces[i]]);
+      rs.plan.modelledVolumeMm3 += a * rs.plan.thickness[i];
+      pickedArea += a;
     }
+    // The wall a face away from the picked ones is judged by: their mean
+    // by area (the largest let one filled root's 60 mm hide a web).
+    const double tMean =
+        pickedArea > 0.0 ? rs.plan.modelledVolumeMm3 / pickedArea : 0.0;
     if (rs.plan.modelledVolumeMm3 < 0.5 * rs.plan.bodyVolumeMm3) {
       char buf[400];
       std::snprintf(buf, sizeof buf,
@@ -457,7 +462,7 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
       const bool continues = continuing.count(static_cast<int>(f)) > 0;
       if (!continues) {
         const std::optional<glm::dvec3> p = PointInside(all[f]);
-        if (!p || Distance(*p, pickedFaces) <= 1.5 * tMax)
+        if (!p || Distance(*p, pickedFaces) <= 1.5 * tMean)
           continue;
       }
       StudyBodyResult::Shell::LeftOut lo;
