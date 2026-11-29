@@ -207,6 +207,12 @@ void ResetAppForTest() {
   s_App->pendingFeatureId = 0;
   s_App->editFeatureId = 0;
   s_App->mateTool = {};
+  // The standard-part sessions: a bearing or fastener window left open by a
+  // test that failed before its Done sits over the next test's viewport and
+  // panels (an exploded-view test once failed behind a bearing window).
+  // Their ghosts go with them on the next frame's sync.
+  s_App->bearingTool = {};
+  s_App->fastenerTool = {};
   s_App->dimTool = {};
   s_App->drawingNoteTool = {};
   s_App->detailTool = {};
