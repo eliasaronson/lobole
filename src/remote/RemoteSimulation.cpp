@@ -18,6 +18,7 @@
 #include "core/fem/FemTopo.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
+#include "remote/RemoteBeam.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // RequireFreshTabName
 #include "ui/AppState.h"
@@ -1335,8 +1336,15 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(struts, ribs, thin walls, tubes, levers in compression), with "
      "requirements on factor_of_safety and buckling_factor: a part that "
      "buckles passes its static study (docs/simulation/README.md#buckling). "
-     "`material` states the study's own material, as set_study takes it.",
-     "kind, material, name, type, simulation"},
+     "`material` states the study's own material, as set_study takes it. "
+     "`model: beam` (default solid) makes a BEAM study of a part's tube "
+     "frame (docs/simulation/README.md#beam-studies): every body a Pipe on "
+     "a bent path made is a chain of Timoshenko beams along its design "
+     "path, joined where the frame's Copes (else the nearest path within "
+     "one OD) say, an eccentric joint by an exact rigid link; static only "
+     "(modal and buckling on beams are refused), its loads at points "
+     "(add_load point_mm), solved in milliseconds on the call.",
+     "kind, material, model, name, type, simulation"},
     {"remove_study",
      "Remove a study {id}. `study` names the same thing here and in every "
      "verb that ACTS ON a study (set_study, mesh_study, run_study, "
@@ -1499,10 +1507,12 @@ static constexpr MethodDoc SimulationMethods[] = {
      "docs/simulation/README.md#a-full-result). Anything else is refused "
      "naming the two; refused on a topology study, whose result keeps its "
      "whole mesh already. Part of the study's input, so changing it makes "
-     "the result stale.",
+     "the result stale. `model` solid | beam changes what the study models "
+     "the part as (docs/simulation/README.md#beam-studies); a load that "
+     "does not belong on the model it becomes is refused, naming it.",
      "converge, filter_radius, filter_radius_expr, free, gravity, id, keep, "
-     "load_cases, material, max_iterations, mesh_size, mesh_size_expr, name, "
-     "nonlinear, num_modes, "
+     "load_cases, material, max_iterations, mesh_size, mesh_size_expr, "
+     "model, name, nonlinear, num_modes, "
      "participants, shape_from, solver, study, thermal_load, type, "
      "volume_fraction, volume_fraction_expr, simulation"},
     {"add_load",
@@ -1606,13 +1616,30 @@ static constexpr MethodDoc SimulationMethods[] = {
      "body named, spread over its volume. None has a default: each value "
      "is required, a temperature below -273.15 C and a film coefficient "
      "that is not positive are refused. All but heat_generation take "
-     "`region` (docs/simulation/README.md#thermal).",
+     "`region` (docs/simulation/README.md#thermal). A BEAM study's loads "
+     "(add_study model: beam; docs/simulation/README.md#beam-studies) sit "
+     "at a point on the frame, never a face: `point_mm` [x, y, z] (mm, the "
+     "part's frame; each coordinate a number or the text of an expression "
+     "of the variables, so a pickup variable moves the load with it) "
+     "resolves onto the nearest point of the nearest member's path, which "
+     "becomes a node; a point farther than one OD from every path is "
+     "refused unless `link: true`, which ties a node at the point to that "
+     "nearest point by a rigid offset (a tab, exact). `joint` [member, "
+     "member] (bodies' or Pipes' names) names their joint instead. Types: "
+     "`fixed` (six DOF), `pinned` (three translations), `held` {hold: any "
+     "of x, y, z, rx, ry, rz}, `force` {force_n [x, y, z] N}, `moment` "
+     "{moment_nmm [x, y, z] N*mm}, `couple` {points_mm [[x, y, z], ...], "
+     "torque_nmm (N*mm), axis_origin_mm, axis_dir, direction?}: equal "
+     "forces at the points summing to the torque about the axis, each "
+     "square to the axis and its lever, or with `direction` each along it "
+     "signed by its lever (a frame twisted through vertical wheel loads). "
+     "A load names its `case` as on a solid study.",
      "ambient_c, axis_dir, axis_origin_mm, body, case, contact_with, "
      "direction, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, dz_mm_expr, "
      "face, film_w_m2k, fix_rotation, flux_w_m2, force_n, force_n_expr, "
-     "frame, friction, hold, magnitude, magnitude_expr, occurrence, "
-     "point_mm, power_w, region, study, temperature_c, torque_nmm, "
-     "torque_nmm_expr, type, simulation"},
+     "frame, friction, hold, joint, link, magnitude, magnitude_expr, "
+     "moment_nmm, occurrence, point_mm, points_mm, power_w, region, study, "
+     "temperature_c, torque_nmm, torque_nmm_expr, type, simulation"},
     {"remove_load",
      "Remove a load from a study {study, id}. `load` is accepted for the "
      "same thing. It is the load's ID, as `add_load` and `list_studies` "
@@ -1944,8 +1971,28 @@ static constexpr MethodDoc SimulationMethods[] = {
      "support's reaction, and a result run in this session adds "
      "`applied_total` {force_n}, the resultant of everything applied "
      "(forces, pressures, gravity): the two cancel when the study is in "
-     "balance, so that check is one read (per case in `cases`).",
-     "id, layer_normal, study, simulation"},
+     "balance, so that check is one read (per case in `cases`). A BEAM "
+     "study's result (docs/simulation/README.md#beam-studies) is {model: "
+     "beam, solver, nodes, elements, dof, max_von_mises (MPa, the combined "
+     "stress), max_displacement (mm), frame {members [{name, member, od_mm, "
+     "wall_mm, material, path_length_mm, modelled_mm}], joints [{members, "
+     "kind: cope | mitre | near, at_mm, eccentricity_mm, linked}], "
+     "unattached, not_modelled [{body, why}], mass_kg (node to node), "
+     "path_mass_kg}, cases [{name, members [{name, axial_n, shear_n, "
+     "torque_nmm, moment_nmm, axial_stress_mpa, bending_stress_mpa, "
+     "combined_stress_mpa, at_mm (arc length along the member's path), "
+     "fibre_stress_mpa, fibre_at_mm, factor_of_safety}], "
+     "max_combined_stress_mpa, max_at, max_fibre_stress_mpa, max_fibre_at, "
+     "max_displacement_mm, reactions [{load, force_n, moment_nmm}], "
+     "load_points [{load, type, points [{at_mm, displacement_mm, "
+     "rotation_rad}]}], residual, nodes? (with `nodes: true`: every node's "
+     "at_mm, displacement_mm, rotation_rad), rotation?}], not_checked, "
+     "receipt}. `rotation` {points_mm, axis_origin_mm, axis_dir} is a "
+     "probe: per case the least-squares rigid rotation (rotation_deg) of "
+     "the nodes nearest those points about the axis, and, when the case "
+     "has one couple about the same axis, torsional_stiffness_nm_per_deg "
+     "(its torque over that rotation).",
+     "id, layer_normal, nodes, rotation, study, simulation"},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
      "the deformation {study, field, deform_scale?, mode? (0-based, which "
@@ -2918,16 +2965,34 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     const std::optional<fem::StudyMaterial> material =
         p.contains("material") ? StudyMaterialOf(p.at("material"))
                                : std::nullopt;
+    // A beam study of a tube frame (docs/simulation/README.md#beam-studies).
+    fem::StudyModel model = fem::StudyModel::Solid;
+    if (p.contains("model")) {
+      const std::string want = p.at("model").get<std::string>();
+      if (!fem::StudyModelFromString(want, model))
+        throw std::runtime_error("model '" + want +
+                                 "' is not one of: " + fem::kStudyModelNames);
+      if (const std::string why = fem::StudyModelRefusal(model, type);
+          !why.empty())
+        throw std::runtime_error(why);
+      if (model == fem::StudyModel::Beam && host.IsAssembly())
+        throw std::runtime_error(
+            "a beam study is a part's: it reads one part's tube members (an "
+            "assembly's frame is studied on the part that holds it)");
+    }
     const fem::Study* s = &host.Add(p.value("name", std::string{}), type);
-    if (material) {
+    if (material || model != fem::StudyModel::Solid) {
       fem::Study with = *s;
       with.material = material;
+      with.model = model;
       host.sim->ReplaceStudy(std::move(with));
       s = host.Find(s->id);
     }
     json out{{"id", s->id},
              {"name", s->name},
              {"type", fem::AnalysisTypeToString(s->type)}};
+    if (s->IsBeam())
+      out["model"] = "beam";
     if (s->material)
       out["material"] = DocumentIO::StudyMaterialToJson(*s->material);
     return out;
@@ -3147,6 +3212,29 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         throw std::runtime_error("analysis type '" +
                                  p.at("type").get<std::string>() +
                                  "' is not one of: " + fem::kAnalysisTypeNames);
+      // A beam or a solid model (docs/simulation/README.md#beam-studies):
+      // each load the study has must belong on the model it becomes, and a
+      // beam study is static.
+      if (p.contains("model")) {
+        const std::string want = p.at("model").get<std::string>();
+        if (!fem::StudyModelFromString(want, s.model))
+          throw std::runtime_error("model '" + want +
+                                   "' is not one of: " + fem::kStudyModelNames);
+        for (const fem::Load& l : s.loads)
+          if (const std::string why = fem::LoadModelRefusal(s.model, l);
+              !why.empty())
+            throw std::runtime_error("load " + std::to_string(l.id) + ": " +
+                                     why + " (remove it first)");
+        if (s.IsBeam() && host.IsAssembly())
+          throw std::runtime_error(
+              "a beam study is a part's: it reads one part's tube members");
+      }
+      if (const std::string why = fem::StudyModelRefusal(s.model, s.type);
+          !why.empty())
+        throw std::runtime_error(why);
+      if (s.IsBeam() && p.contains("solver") &&
+          p.at("solver").get<std::string>() == "calculix")
+        throw std::runtime_error(fem::kBeamCalculixRefusal);
       // A study made buckling takes its own default number of factors
       // unless the call gives one.
       if (s.type == fem::AnalysisType::Buckling &&
@@ -3685,6 +3773,22 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                                  "` is a thermal load's (" +
                                  fem::kThermalLoadTypeNames + "), not a " +
                                  fem::LoadTypeToString(l.type) + "'s");
+    // A beam study's load sits at a point on the frame
+    // (docs/simulation/README.md#beam-studies).
+    if (host.Require(id).IsBeam()) {
+      // rpc-params: force_n, joint, link, moment_nmm, point_mm, points_mm
+      remote::ReadBeamLoad(p, l, paramPart(), host.Require(id), host.Symbols());
+      modifyStudy(id, "Add load", [&](fem::Study& s) { s.loads.push_back(l); });
+      return json{{"id", l.id}};
+    }
+    for (const char* key : remote::kBeamLoadKeys)
+      if (p.contains(key) && std::string(key) != "point_mm")
+        throw std::runtime_error(std::string("`") + key +
+                                 "` anchors a beam study's load (add_study "
+                                 "model: beam); a solid study's is on a face");
+    if (fem::IsBeamOnlyLoad(l.type))
+      throw std::runtime_error(
+          fem::LoadModelRefusal(fem::StudyModel::Solid, l));
     // Each type's own keys; a key another type takes is refused rather than
     // ignored, because its unit is another unit (a torque's `magnitude`
     // read as newtons would be a thousand times off on a 1 m lever).
@@ -4244,6 +4348,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
               "timeout_s bounds a CalculiX run, and this study is solved "
               "in-house (set_study solver: calculix to run it on CalculiX)");
       }
+      if (s->IsBeam() && (p.contains("converge") || p.contains("layer_normal")))
+        throw std::runtime_error(
+            "converge and layer_normal settle a solid mesh's peak; a beam "
+            "study has no mesh to refine and no layers");
       // This run's convergence check (docs/simulation/README.md
       // #a-peak-that-has-settled), read before anything runs.
       if (p.contains("converge") || p.contains("layer_normal")) {
@@ -4293,6 +4401,18 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           throw std::runtime_error(err);
         if (!start.reused)
           return started("topo");
+      } else if (s->IsBeam()) {
+        // A beam study solves in milliseconds, on the call: `async` is
+        // read and answered with the result.
+        (void)p.value("async", false);
+        if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
+          std::string err;
+          if (!ui::RunSimStudyAndCache(state, host.simSlot, id, &err,
+                                       start.timeoutSeconds, &start))
+            throw std::runtime_error(err);
+          if (const fem::StudyRuntime* done = host.Results(id))
+            ui::RememberStudyResult(state, *done);
+        }
       } else if (p.value("async", false)) {
         // Static/modal: async on request (a big mesh can outlive a remote
         // client's socket timeout when solved synchronously).
@@ -4301,7 +4421,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
             ui::StartSimStudyRun(state, host.simSlot, id, &err, &start);
         if (!ok)
           throw std::runtime_error(err);
-        if (!start.reused)
+        if (!start.reused && !start.solvedInline)
           return started("study");
       } else if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
         std::string err;
@@ -4403,6 +4523,13 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                         {"keep_faces", rt->islands.keepFaces},
                         {"load_path_broken", rt->islands.loadPathBroken}};
       return stamp(out);
+    }
+
+    // A beam study's answer (docs/simulation/README.md#beam-studies).
+    if (s->IsBeam()) {
+      if (!rt->beam)
+        throw std::runtime_error("study has not been run");
+      return stamp(remote::BeamResultsJson(p, *s, *rt, host.Stale(id)));
     }
 
     // An assembly study's answer carries its role table (S1): the reader

@@ -1,0 +1,16 @@
+{
+  "title": "A ring of bent tube pinched across a diameter",
+  "procedure": "static beam",
+  "calculix": false,
+  "model": "two half rings of 20 x 2 steel tube on a 200 mm former, end to end, held at the bottom, 1 kN down at the top",
+  "quantities": {
+    "pinch": {
+      "kind": "theory",
+      "source": "Castigliano on a ring of radius R in bending, stretch and shear: dD = (W R^3 / EI) (pi/4 (1 + a + b) - 2/pi), a = I / (A R^2), b = E I / (k G A R^2); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335). Roark's thick ring (Table 9.2 case 1) adds the curved beam's coupling of bending and stretch, (1 - a + b) pi/4 - 2 (1 - a)^2 / pi, 0.20 % less here; a chain of straight elements has no such coupling",
+      "value": 1.2606845832685276,
+      "unit": "mm",
+      "tolerance": 0.003,
+      "reason": "each bend is a chain of chords whose sag is a hundredth of the OD (0.2 mm, 5.1 degrees a chord on R 200): the polygon is a little stiffer and shorter than the circle, about 1e-3 here"
+    }
+  }
+}

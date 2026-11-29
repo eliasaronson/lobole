@@ -165,3 +165,53 @@ def sample(d, sid, at):
 def radial(u, x):
     rr = math.hypot(x[0], x[1])
     return (u[0] * x[0] + u[1] * x[1]) / rr
+
+
+# --- beam studies (docs/simulation/README.md#beam-studies) -----------------
+
+def tube(d, name, points, od, wall, radius=None):
+    """A member: a bent path through `points` (corners turned on `radius`,
+    default 2 OD) and a Pipe of `od` x `wall` along it, in steel."""
+    path = d.call("add_feature", feature={
+        "type": "Curve3D", "name": name + " CL", "kind": "bent_path",
+        "radius": float(radius if radius is not None else 2.0 * od),
+        "points": [[float(c) for c in p] for p in points]})["id"]
+    pipe = d.call("add_feature", feature={
+        "type": "Pipe", "name": name, "path_id": path,
+        "outer_diameter": float(od), "wall_thickness": float(wall)})["id"]
+    d.call("set_material", feature_id=pipe, material="steel")
+    return pipe
+
+
+def beam_study(d, name, cases=None):
+    sid = d.call("add_study", name=name, model="beam")["id"]
+    if cases:
+        d.call("set_study", id=sid, load_cases=[{"name": n} for n in cases])
+    return sid
+
+
+def beam_load(d, sid, type_, **kw):
+    return d.call("add_load", study=sid, type=type_, **kw)["id"]
+
+
+def tube_section(od, wall, nu):
+    """A, I, J and Cowper's shear coefficient of a hollow circle."""
+    ro, ri = od / 2.0, od / 2.0 - wall
+    A = math.pi * (ro ** 2 - ri ** 2)
+    I = math.pi / 4.0 * (ro ** 4 - ri ** 4)
+    m2 = (ri / ro) ** 2
+    a = (1 + m2) ** 2
+    k = 6 * (1 + nu) * a / ((7 + 6 * nu) * a + (20 + 12 * nu) * m2)
+    return A, I, 2 * I, k
+
+
+def load_point(result, case, load):
+    """A beam result's load point: (displacement [x,y,z], rotation)."""
+    for c in result["cases"]:
+        if c["name"] != case:
+            continue
+        for lp in c["load_points"]:
+            if lp["load"] == load:
+                q = lp["points"][0]
+                return q["displacement_mm"], q["rotation_rad"]
+    raise AssertionError("no load %s in case %r" % (load, case))

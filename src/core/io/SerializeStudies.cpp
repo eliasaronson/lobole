@@ -151,6 +151,10 @@ json StudyToJson(const fem::Study& s) {
   // before -- and its input hash -- is what it was.
   if (s.solver != fem::Solver::Auto)
     j["solver"] = fem::SolverToString(s.solver);
+  // vNEXT: a beam study; absent for a solid one, so every study saved
+  // before re-saves (and hashes) as it was.
+  if (s.model != fem::StudyModel::Solid)
+    j["model"] = fem::StudyModelToString(s.model);
   // Buckling (v207): num_modes is its number of factors.
   if (s.type == fem::AnalysisType::Modal ||
       s.type == fem::AnalysisType::Buckling)
@@ -270,17 +274,40 @@ json StudyToJson(const fem::Study& s) {
       // assembly study says whose face it is.
       if (l.contactWith != 0)
         lj["contact_with"] = l.contactWith;
-      else if (l.type != fem::LoadType::HeatGeneration)
+      else if (s.IsBeam()) {
+        // vNEXT: a beam study's anchor, a point (or a couple's points) or a
+        // joint, and a tab's link.
+        if (l.OnJoint())
+          lj["joint"] = {l.joint[0], l.joint[1]};
+        if (!l.pointsMm.empty()) {
+          json pts = json::array(), exprs = json::array();
+          bool bound = false;
+          for (const auto& p : l.pointsMm) {
+            pts.push_back({p[0].value, p[1].value, p[2].value});
+            exprs.push_back({p[0].expr, p[1].expr, p[2].expr});
+            bound = bound || p[0].Bound() || p[1].Bound() || p[2].Bound();
+          }
+          lj["points_mm"] = std::move(pts);
+          if (bound)
+            lj["points_mm_expr"] = std::move(exprs);
+        }
+        if (l.link)
+          lj["link"] = true;
+      } else if (l.type != fem::LoadType::HeatGeneration)
         lj["face"] = ElementRefJson(l.face);
       if (l.occurrenceId != 0)
         lj["occurrence"] = l.occurrenceId;
       WriteExprText(lj, "magnitude", l.magnitude.expr);
       if (l.type == fem::LoadType::Force || l.type == fem::LoadType::Remote ||
-          l.type == fem::LoadType::Bearing) // v229: a bearing load's
+          l.type == fem::LoadType::Bearing || // v229: a bearing load's
+          l.type == fem::LoadType::Moment ||  // vNEXT
+          (l.type == fem::LoadType::Couple && l.hasDirection))
         lj["direction"] = {l.direction.x, l.direction.y, l.direction.z};
       // v170: a torque's axis (omitted: the cylindrical face's own), and a
       // remote load's point.
-      if (l.type == fem::LoadType::Torque && l.HasAxis()) {
+      if ((l.type == fem::LoadType::Torque ||
+           l.type == fem::LoadType::Couple) &&
+          l.HasAxis()) {
         lj["axis_origin"] = {l.axisOrigin.x, l.axisOrigin.y, l.axisOrigin.z};
         lj["axis_dir"] = {l.axisDirection.x, l.axisDirection.y,
                           l.axisDirection.z};
@@ -302,6 +329,9 @@ json StudyToJson(const fem::Study& s) {
         for (int k = 0; k < 3; ++k)
           if (l.hold[k])
             hold.push_back(names[k]);
+        for (int k = 0; k < 3; ++k) // vNEXT: a beam support's rotations
+          if (l.holdRotation[k])
+            hold.push_back(fem::kBeamDofNames[3 + k]);
         lj["hold"] = std::move(hold);
       }
       if (l.type == fem::LoadType::Held) {
@@ -402,6 +432,7 @@ fem::Study StudyFromJson(const json& j) {
                               "name",
                               "analysis",
                               "solver",
+                              "model",
                               "num_modes",
                               "free",
                               "keep",
@@ -455,6 +486,16 @@ fem::Study StudyFromJson(const json& j) {
     throw std::runtime_error("study num_modes is a modal study's (or a "
                              "buckling one's), and this one is " +
                              analysisStr);
+  if (j.contains("model")) { // vNEXT
+    const std::string modelStr = j.at("model").get<std::string>();
+    if (!fem::StudyModelFromString(modelStr, s.model))
+      throw std::runtime_error("unknown study model '" + modelStr +
+                               "' (expected one of: " + fem::kStudyModelNames +
+                               ")");
+    if (const std::string why = fem::StudyModelRefusal(s.model, s.type);
+        !why.empty())
+      throw std::runtime_error("study " + std::to_string(s.id) + ": " + why);
+  }
   if (j.contains("solver")) {
     const std::string solverStr = j.at("solver").get<std::string>();
     if (!fem::SolverFromString(solverStr, s.solver))
@@ -648,14 +689,15 @@ fem::Study StudyFromJson(const json& j) {
 
   for (const json& lj : j.value("loads", json::array())) {
     readctx::RefuseUnknownKeys(
-        lj, {"id",           "type",         "magnitude",  "magnitude_expr",
-             "contact_with", "face",         "occurrence", "direction",
-             "axis_origin",  "axis_dir",     "point",      "case",
-             "region",       "fix_rotation", "friction",   "temperature_c",
-             "power_w",      "flux_w_m2",    "film_w_m2k", "ambient_c",
-             "body",         "hold",         "dx_mm",      "dx_mm_expr",
-             "dy_mm",        "dy_mm_expr",   "dz_mm",      "dz_mm_expr",
-             "frame"},
+        lj, {"id",           "type",         "magnitude",      "magnitude_expr",
+             "contact_with", "face",         "occurrence",     "direction",
+             "axis_origin",  "axis_dir",     "point",          "case",
+             "region",       "fix_rotation", "friction",       "temperature_c",
+             "power_w",      "flux_w_m2",    "film_w_m2k",     "ambient_c",
+             "body",         "hold",         "dx_mm",          "dx_mm_expr",
+             "dy_mm",        "dy_mm_expr",   "dz_mm",          "dz_mm_expr",
+             "frame",        "points_mm",    "points_mm_expr", "joint",
+             "link"},
         "study load");
     fem::Load l;
     l.id = lj.at("id").get<uint64_t>();
@@ -666,7 +708,63 @@ fem::Study StudyFromJson(const json& j) {
                                ")");
     l.contactWith = lj.value("contact_with", uint64_t{0});
     l.occurrenceId = lj.value("occurrence", uint64_t{0});
-    if (l.type == fem::LoadType::HeatGeneration) {
+    if (s.IsBeam()) {
+      // vNEXT: a beam study's load sits at a point or a joint, never a face.
+      if (lj.contains("face") || l.contactWith != 0)
+        throw std::runtime_error("load " + std::to_string(l.id) +
+                                 ": a beam study's load is anchored at a "
+                                 "point (points_mm) or a joint, not a face");
+      if (lj.contains("joint")) {
+        const json& jt = lj.at("joint");
+        if (!jt.is_array() || jt.size() != 2 || !jt[0].is_string() ||
+            !jt[1].is_string())
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": joint is [member, member]");
+        l.joint = {jt[0].get<std::string>(), jt[1].get<std::string>()};
+      }
+      if (lj.contains("points_mm")) {
+        const json& pts = lj.at("points_mm");
+        const json* ex =
+            lj.contains("points_mm_expr") ? &lj.at("points_mm_expr") : nullptr;
+        if (!pts.is_array() ||
+            (ex && (!ex->is_array() || ex->size() != pts.size())))
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": points_mm is a list of [x, y, z]");
+        for (size_t i = 0; i < pts.size(); i++) {
+          const json& p = pts[i];
+          if (!p.is_array() || p.size() != 3)
+            throw std::runtime_error("load " + std::to_string(l.id) +
+                                     ": points_mm is a list of [x, y, z]");
+          std::array<ExprValue, 3> v;
+          for (int k = 0; k < 3; ++k) {
+            v[k] = p[k].get<double>();
+            if (ex) {
+              const json& e = (*ex)[i];
+              if (!e.is_array() || e.size() != 3 || !e[k].is_string())
+                throw std::runtime_error(
+                    "load " + std::to_string(l.id) +
+                    ": points_mm_expr is a list of three texts per point");
+              v[k].expr = e[k].get<std::string>();
+            }
+          }
+          l.pointsMm.push_back(v);
+        }
+      } else if (lj.contains("points_mm_expr")) {
+        throw std::runtime_error("load " + std::to_string(l.id) +
+                                 ": points_mm_expr without points_mm");
+      }
+      if (lj.contains("link")) {
+        if (!lj.at("link").is_boolean())
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": link is true or false");
+        l.link = lj.at("link").get<bool>();
+      }
+    } else if (lj.contains("points_mm") || lj.contains("points_mm_expr") ||
+               lj.contains("joint") || lj.contains("link")) {
+      throw std::runtime_error("load " + std::to_string(l.id) +
+                               ": points_mm, joint and link anchor a beam "
+                               "study's load (model: beam)");
+    } else if (l.type == fem::LoadType::HeatGeneration) {
       if (lj.contains("face") || l.contactWith != 0)
         throw std::runtime_error("load " + std::to_string(l.id) +
                                  ": a heat_generation heats a body, named by "
@@ -695,15 +793,19 @@ fem::Study StudyFromJson(const json& j) {
       l.direction = point("direction");
     // What a load type does not use is not written back: one stated on
     // another type would be dropped.
-    if (l.type != fem::LoadType::Torque &&
+    if (l.type != fem::LoadType::Torque && l.type != fem::LoadType::Couple &&
         (lj.contains("axis_origin") || lj.contains("axis_dir")))
       throw std::runtime_error("load " + std::to_string(l.id) +
-                               ": axis_origin and axis_dir are a torque's");
+                               ": axis_origin and axis_dir are a torque's "
+                               "or a couple's");
     if (l.type != fem::LoadType::Force && l.type != fem::LoadType::Remote &&
-        l.type != fem::LoadType::Bearing && lj.contains("direction"))
+        l.type != fem::LoadType::Bearing && l.type != fem::LoadType::Moment &&
+        l.type != fem::LoadType::Couple && lj.contains("direction"))
       throw std::runtime_error("load " + std::to_string(l.id) +
-                               ": direction is a force's, a remote load's or "
-                               "a bearing load's");
+                               ": direction is a force's, a remote load's, "
+                               "a bearing load's, a moment's or a couple's");
+    l.hasDirection =
+        l.type == fem::LoadType::Couple && lj.contains("direction");
     if (l.type == fem::LoadType::Bearing) { // v229
       if (!lj.contains("direction"))
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -741,6 +843,21 @@ fem::Study StudyFromJson(const json& j) {
         for (int i = 0; i < 3; ++i)
           if (d.is_string() && d.get<std::string>() == names[i])
             k = i;
+        // vNEXT: a beam study's held support holds rotations too.
+        if (k < 0 && held && s.IsBeam()) {
+          for (int i = 0; i < 3; ++i)
+            if (d.is_string() &&
+                d.get<std::string>() == fem::kBeamDofNames[3 + i]) {
+              if (l.holdRotation[i])
+                throw std::runtime_error("load " + std::to_string(l.id) +
+                                         ": hold names " +
+                                         fem::kBeamDofNames[3 + i] + " twice");
+              l.holdRotation[i] = true;
+              k = 3;
+            }
+          if (k == 3)
+            continue;
+        }
         if (k < 0)
           throw std::runtime_error(
               "load " + std::to_string(l.id) + ": hold names " + d.dump() +
@@ -780,7 +897,7 @@ fem::Study StudyFromJson(const json& j) {
                                  ": friction is not a number");
       l.friction = lj.at("friction").get<double>();
     }
-    if (l.type == fem::LoadType::Torque &&
+    if ((l.type == fem::LoadType::Torque || l.type == fem::LoadType::Couple) &&
         (lj.contains("axis_origin") || lj.contains("axis_dir"))) {
       if (!lj.contains("axis_origin") || !lj.contains("axis_dir"))
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -833,6 +950,8 @@ fem::Study StudyFromJson(const json& j) {
                                  ": body is a heat_generation's");
       l.body = lj.at("body").get<std::string>();
     }
+    if (const std::string why = fem::LoadModelRefusal(s.model, l); !why.empty())
+      throw std::runtime_error("load " + std::to_string(l.id) + ": " + why);
     s.loads.push_back(std::move(l));
   }
   // A nonlinear option or a contact the study cannot take (an in-house

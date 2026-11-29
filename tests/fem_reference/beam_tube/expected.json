@@ -1,0 +1,40 @@
+{
+  "title": "A tube bent, twisted and pulled",
+  "procedure": "static beam",
+  "calculix": false,
+  "model": "an 800 mm steel tube, 25.4 x 1.65, clamped at one end; three cases at the free end: 200 N across it, 50 N*m about it, 10 kN along it",
+  "quantities": {
+    "tip_bend": {
+      "kind": "theory",
+      "source": "Timoshenko beam: P L^3 / 3EI + P L / (k G A); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335)",
+      "value": 18.66527316205811,
+      "unit": "mm",
+      "tolerance": 1e-06,
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+    },
+    "twist": {
+      "kind": "theory",
+      "source": "theta = T L / (G J), J = 2I for a circular tube",
+      "value": 0.028389533546923366,
+      "unit": "rad",
+      "tolerance": 1e-06,
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+    },
+    "stretch": {
+      "kind": "theory",
+      "source": "Hooke's law: u = F L / (E A)",
+      "value": 0.30943772637294137,
+      "unit": "mm",
+      "tolerance": 1e-06,
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+    },
+    "root_stress": {
+      "kind": "theory",
+      "source": "sigma = M c / I at the clamp, M = P L, c = OD/2",
+      "value": 232.9688799065988,
+      "unit": "MPa",
+      "tolerance": 1e-06,
+      "reason": "the section forces are exact at the element's ends"
+    }
+  }
+}

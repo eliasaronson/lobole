@@ -382,6 +382,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A study may carry `model`: `beam` (absent: `solid`), a static study of a part's tube frame as Timoshenko beams ([beam studies](../simulation/README.md#beam-studies)). A beam study's loads carry no `face`: `points_mm` [[x, y, z], ...] (with `points_mm_expr`, three texts a point, where a coordinate is an expression) or `joint` [member, member], and `link`; its types are `fixed`, `pinned`, `held` (whose `hold` may name `rx`, `ry`, `rz` as well), `force` and `moment` (`magnitude` along `direction`) and `couple` (`magnitude` N*mm about `axis_origin`/`axis_dir`, with `direction` when its forces are along one). A `model` that is not one of the two, a beam study that is not static, a face on a beam study's load, a point, joint or link on a solid study's, and a `pinned`, `moment` or `couple` on a solid study are refused; an older build refuses the key. Golden `vNEXT-beam-study` |
 
 ## Paths in a project
 

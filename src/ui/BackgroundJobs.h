@@ -144,6 +144,8 @@ struct JobStart {
   int converge = -1;
   bool hasLayerNormal = false;
   double layerNormal[3] = {0.0, 0.0, 1.0};
+  // Solved on the call, no job started (a beam study: milliseconds).
+  bool solvedInline = false;
 };
 
 } // namespace ui

@@ -1,0 +1,16 @@
+{
+  "title": "A portal frame swayed at its top",
+  "procedure": "static beam",
+  "calculix": false,
+  "model": "two 1500 mm columns and a 2000 mm beam of 25.4 x 2.4 steel tube, the feet fixed, 1 kN across the top",
+  "quantities": {
+    "sway": {
+      "kind": "theory",
+      "source": "slope-deflection, fixed feet, rigid joints, bending only: theta = 3 a psi / (2a + 3b) and (4a/h)(6 psi - 3 theta) = P, a = E I / h, b = E I / L; the sway is psi h",
+      "value": 89.27741335149403,
+      "unit": "mm",
+      "tolerance": 0.005,
+      "reason": "slope-deflection leaves out the columns' stretch under the overturning moment and the members' shear, which the beams have: a few tenths of a percent at these proportions"
+    }
+  }
+}

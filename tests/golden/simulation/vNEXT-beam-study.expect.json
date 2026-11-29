@@ -1,0 +1,22 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Frame"},
+  "studies": [[10, "Frame torsion", true]],
+  "beam_studies": [[10, "beam", "static"]],
+  "beam_loads": [
+    [10, 11, "held", [[0.0, -300.0, 0.0]], false, ["", ""],
+     [true, true, true, false, false, true]],
+    [10, 12, "pinned", [[0.0, 300.0, -40.0]], true, ["", ""],
+     [false, false, false, false, false, false]],
+    [10, 13, "couple", [[1500.0, -300.0, 0.0], [1500.0, 300.0, 0.0]], false,
+     ["", ""], [false, false, false, false, false, false]],
+    [10, 14, "force", [], false, ["Rail L", "Cross"],
+     [false, false, false, false, false, false]],
+    [10, 15, "moment", [[750.0, 0.0, 0.0]], false, ["", ""],
+     [false, false, false, false, false, false]],
+    [10, 16, "fixed", [[0.0, 0.0, 0.0]], false, ["", ""],
+     [false, false, false, false, false, false]]
+  ],
+  "beam_point_exprs": [[10, 13, 0, 0, "length"]],
+  "beam_couple_direction": [[10, 13, true]],
+  "next_id_above": 16
+}

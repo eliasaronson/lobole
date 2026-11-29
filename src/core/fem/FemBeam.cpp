@@ -515,6 +515,10 @@ std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
       p.moment = std::max(p.moment, f.moment);
       p.axialStress = std::max(p.axialStress, f.axialStress);
       p.bendingStress = std::max(p.bendingStress, f.bendingStress);
+      if (f.fibre > p.fibre) {
+        p.fibre = f.fibre;
+        p.fibreAtMm = end == 0 ? el.sa : el.sb;
+      }
       if (f.combined > p.combined) {
         p.combined = f.combined;
         p.combinedAtMm = end == 0 ? el.sa : el.sb;
@@ -1027,6 +1031,8 @@ bool Solve(const FrameModel& model, const std::vector<Support>& supports,
         const double sigma = ef.axialStress + ef.bendingStress;
         const double tau = ef.torsionStress + ef.shearStress;
         ef.combined = std::sqrt(sigma * sigma + 3.0 * tau * tau);
+        ef.fibre = std::sqrt(sigma * sigma +
+                             3.0 * ef.torsionStress * ef.torsionStress);
       }
     }
     out.cases.push_back(std::move(r));

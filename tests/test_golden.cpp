@@ -2209,6 +2209,62 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             for (int k = 0; k < 3; ++k)
               CHECK(l->direction[k] == row[3][k].get<double>());
           }
+        // vNEXT: a beam study and its point loads
+        // (docs/simulation/README.md#beam-studies): [study, model, type],
+        // and per load [study, load, type, points, link, joint, the six
+        // held DOF].
+        if (expect.contains("beam_studies"))
+          for (const nlohmann::json& row : expect.at("beam_studies")) {
+            const fem::Study* s = sim.FindStudy(row[0].get<uint64_t>());
+            REQUIRE(s != nullptr);
+            CHECK(fem::StudyModelToString(s->model) ==
+                  row[1].get<std::string>());
+            CHECK(fem::AnalysisTypeToString(s->type) ==
+                  row[2].get<std::string>());
+          }
+        const auto loadOf = [&](uint64_t study,
+                                uint64_t load) -> const fem::Load* {
+          const fem::Study* s = sim.FindStudy(study);
+          if (s == nullptr)
+            return nullptr;
+          for (const fem::Load& x : s->loads)
+            if (x.id == load)
+              return &x;
+          return nullptr;
+        };
+        if (expect.contains("beam_loads"))
+          for (const nlohmann::json& row : expect.at("beam_loads")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(fem::LoadTypeToString(l->type) == row[2].get<std::string>());
+            REQUIRE(l->pointsMm.size() == row[3].size());
+            for (size_t i = 0; i < l->pointsMm.size(); ++i)
+              for (int k = 0; k < 3; ++k)
+                CHECK(l->pointsMm[i][k].value == row[3][i][k].get<double>());
+            CHECK(l->link == row[4].get<bool>());
+            CHECK(l->joint[0] == row[5][0].get<std::string>());
+            CHECK(l->joint[1] == row[5][1].get<std::string>());
+            for (int k = 0; k < 3; ++k) {
+              CHECK(l->hold[k] == row[6][k].get<bool>());
+              CHECK(l->holdRotation[k] == row[6][3 + k].get<bool>());
+            }
+          }
+        if (expect.contains("beam_point_exprs"))
+          for (const nlohmann::json& row : expect.at("beam_point_exprs")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(l->pointsMm[row[2].get<size_t>()][row[3].get<int>()].expr ==
+                  row[4].get<std::string>());
+          }
+        if (expect.contains("beam_couple_direction"))
+          for (const nlohmann::json& row : expect.at("beam_couple_direction")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(l->hasDirection == row[2].get<bool>());
+          }
         if (expect.contains("next_id_above"))
           CHECK(sim.NextId() > expect.at("next_id_above").get<uint64_t>());
       };

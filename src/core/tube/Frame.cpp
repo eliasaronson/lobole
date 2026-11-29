@@ -230,12 +230,15 @@ FrameJoints FindJoints(const std::vector<FrameMember>& members) {
     // The same joint found from both sides (a mitre listed by each member,
     // a cope and its neighbour's end there) is one joint.
     for (const FrameJoint& o : out.joints) {
-      const bool same =
-          (o.a == j.a && o.b == j.b) || (o.a == j.b && o.b == j.a);
       const double od =
           std::max(members[j.a].outerDiameter, members[j.b].outerDiameter);
-      if (same && glm::length(o.pa - j.pa) < od &&
-          glm::length(o.pb - j.pb) < od + j.eccentricity + o.eccentricity)
+      // Each side's point against the same member's side of the other.
+      const bool same = o.a == j.a && o.b == j.b;
+      const bool swapped = o.a == j.b && o.b == j.a;
+      if ((same && glm::length(o.pa - j.pa) < od &&
+           glm::length(o.pb - j.pb) < od) ||
+          (swapped && glm::length(o.pa - j.pb) < od &&
+           glm::length(o.pb - j.pa) < od))
         return;
     }
     out.joints.push_back(j);

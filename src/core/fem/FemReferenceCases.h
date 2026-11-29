@@ -32,6 +32,7 @@ inline constexpr ReferenceProcedure kReferenceProcedures[] = {
     {"thermal tet10", "thermal_pipe"},
     {"contact (CalculiX)", "contact_block"},
     {"plasticity (CalculiX)", "plastic_bar"},
+    {"static beam", "beam_tube, beam_ring, beam_portal, beam_offset"},
 };
 
 // The procedure that solves `study`: a contact or a plastic study's are
@@ -39,7 +40,9 @@ inline constexpr ReferenceProcedure kReferenceProcedures[] = {
 // a topology study, which no case verifies.
 inline const ReferenceProcedure* ReferenceProcedureOf(const Study& study) {
   std::string_view want;
-  if (study.nonlinear.plasticity)
+  if (study.IsBeam())
+    want = "static beam";
+  else if (study.nonlinear.plasticity)
     want = "plasticity (CalculiX)";
   else if (HasContact(study))
     want = "contact (CalculiX)";

@@ -73,7 +73,28 @@ enum class LoadType {
   HeatFlux,       // heat into a face: `powerW` in all, or `fluxWm2`
   Convection,     // a face cooled by a fluid: `filmWm2K` to `ambientC`
   HeatGeneration, // heat made through a body (`body`): `powerW` in all
+  // A beam study's (docs/simulation/README.md#beam-studies), at points on
+  // the frame (`pointsMm`, or a `joint`), each refused on a solid study:
+  Pinned, // a support holding the point's three translations
+  Moment, // a moment (N*mm) at the point, `magnitude` along `direction`
+  Couple, // `magnitude` (N*mm) about the axis, as equal forces at the points
 };
+// Whose load a type is: a beam study's alone, or one both models take
+// (fixed, force, held), anchored on a point on a beam study and a face on a
+// solid one.
+inline bool IsBeamOnlyLoad(LoadType t) {
+  return t == LoadType::Pinned || t == LoadType::Moment ||
+         t == LoadType::Couple;
+}
+inline bool IsBeamLoad(LoadType t) {
+  return IsBeamOnlyLoad(t) || t == LoadType::Fixed || t == LoadType::Force ||
+         t == LoadType::Held;
+}
+inline constexpr const char* kBeamLoadTypeNames =
+    "fixed, pinned, held, force, moment, couple";
+// The names of a beam support's six held DOF.
+inline constexpr const char* kBeamDofNames[6] = {"x",  "y",  "z",
+                                                 "rx", "ry", "rz"};
 // A thermal study's load, not a structural one.
 inline bool IsThermalLoad(LoadType t) {
   return t == LoadType::Temperature || t == LoadType::HeatFlux ||
@@ -83,9 +104,9 @@ inline bool IsThermalLoad(LoadType t) {
 inline constexpr double kAbsoluteZeroC = -273.15;
 // A support holds the part rather than loading it.
 inline bool IsSupport(LoadType t) {
-  return t == LoadType::Fixed || t == LoadType::Pin || t == LoadType::Contact ||
-         t == LoadType::Roller || t == LoadType::Held ||
-         t == LoadType::Cylindrical;
+  return t == LoadType::Fixed || t == LoadType::Pin || t == LoadType::Pinned ||
+         t == LoadType::Contact || t == LoadType::Roller ||
+         t == LoadType::Held || t == LoadType::Cylindrical;
 }
 // A support held in each node's own frame, both ways: a roller, held
 // directions or a cylindrical support.
@@ -249,6 +270,22 @@ struct Load {
   std::array<glm::dvec3, 3> frameAxes{glm::dvec3(1, 0, 0), glm::dvec3(0, 1, 0),
                                       glm::dvec3(0, 0, 1)};
   glm::dvec3 planeNormal{0.0};
+  // A beam study's anchor (docs/simulation/README.md#beam-studies): points
+  // in the part's frame, each coordinate value+expr (a pickup variable moves
+  // the load with the pickup); one for a support, a force or a moment,
+  // several for a couple. Or `joint`, two members by name: their joint.
+  // `link` ties a point off the frame to its nearest path point by a rigid
+  // offset (a tab) rather than refusing it.
+  std::vector<std::array<ExprValue, 3>> pointsMm;
+  std::array<std::string, 2> joint;
+  bool link = false;
+  bool OnJoint() const { return !joint[0].empty(); }
+  // A held beam support's rotations, beside `hold`'s translations.
+  std::array<bool, 3> holdRotation{false, false, false};
+  // A couple's forces along `direction`, each signed by its lever (how a
+  // frame is twisted through vertical wheel loads); false: each square to
+  // the axis and its lever.
+  bool hasDirection = false;
   // Derived where planned, never saved: a roller the symmetry cut put on
   // its plane (docs/simulation/README.md#the-symmetry-cut). Its edge is no
   // singularity, so the support-edge check leaves it out.
@@ -410,11 +447,21 @@ inline constexpr const char* kStudyMaterialName = "the study's own material";
 // negative or not a number.
 std::string StudyMaterialRefusal(const StudyMaterial& m);
 
+// What a study models the part as (docs/simulation/README.md#beam-studies):
+// tet10 solids meshed from its bodies, or a tube frame's members as beams.
+enum class StudyModel { Solid, Beam };
+inline constexpr const char* kStudyModelNames = "solid, beam";
+const char* StudyModelToString(StudyModel model);
+[[nodiscard]] bool StudyModelFromString(const std::string& s, StudyModel& out);
+
 // A single-part analysis definition (linear static or modal).
 struct Study {
   uint64_t id = 0;
   std::string name;
   AnalysisType type = AnalysisType::Static;
+  // Absent from the file when Solid (vNEXT). A beam study is static only.
+  StudyModel model = StudyModel::Solid;
+  bool IsBeam() const { return model == StudyModel::Beam; }
   // Absent from the file when Auto, so every study saved before it hashes
   // and re-saves as it did.
   Solver solver = Solver::Auto;
@@ -518,6 +565,20 @@ CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
 CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
                                                   const Body& body);
 
+// Empty when a study of `type` can model the part as `model`; otherwise why
+// not: a beam study is static (modal and buckling would need the element's
+// consistent mass and geometric stiffness, which it does not have yet).
+std::string StudyModelRefusal(StudyModel model, AnalysisType type);
+// A beam study is solved in-house: CalculiX's B32 beams are not written yet.
+inline constexpr const char* kBeamCalculixRefusal =
+    "a beam study is solved in-house (solver auto or in_house): the "
+    "CalculiX deck has no beam elements yet "
+    "(docs/simulation/README.md#not-done)";
+// Empty when `load` belongs on a study of `model`; otherwise why not, naming
+// the types the model takes and what anchors them (a point on a beam study,
+// a face on a solid one).
+std::string LoadModelRefusal(StudyModel model, const Load& load);
+
 // Empty when `solver` can solve a study of `type`; otherwise why not, naming
 // what can: CalculiX solves static and buckling studies (modal and topology
 // are in-house), and auto and in_house solve every type there is.
@@ -590,7 +651,8 @@ const char* LoadTypeToString(LoadType type);
 inline constexpr const char* kLoadTypeNames =
     "fixed, force, pressure, torque, remote, bearing, pin, contact, roller, "
     "held, "
-    "cylindrical, temperature, heat_flux, convection, heat_generation";
+    "cylindrical, temperature, heat_flux, convection, heat_generation, "
+    "pinned, moment, couple";
 inline constexpr const char* kThermalLoadTypeNames =
     "temperature, heat_flux, convection, heat_generation";
 [[nodiscard]] bool LoadTypeFromString(const std::string& s, LoadType& out);

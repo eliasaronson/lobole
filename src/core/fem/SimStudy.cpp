@@ -3,6 +3,8 @@
 
 #include "core/fem/SimStudy.h"
 
+#include "core/fem/FemBeamStudy.h"
+
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/Occurrence.h"
@@ -33,6 +35,17 @@ struct Route {
   int meshed = 0;
   int neighbours = 0;
 };
+
+// What a beam study refuses of its route.
+constexpr const char* kBeamOnAssembly =
+    "a beam study is a part's: it reads one part's tube members (an "
+    "assembly's frame is studied on the part that holds it)";
+constexpr const char* kBeamSymmetry =
+    "a beam study takes the whole frame: the symmetry cut is a solid "
+    "mesh's, so clear the simulation's symmetry plane to run it";
+constexpr const char* kBeamHasNoMesh =
+    "a beam study has no mesh: its members are beams along their paths, "
+    "solved by run_study";
 
 bool Refuse(std::string* error, const std::string& why) {
   if (error)
@@ -317,6 +330,8 @@ bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
   Route route;
   if (!RouteOf(ctx, studyId, route, error))
     return false;
+  if (route.study.IsBeam())
+    return Refuse(error, kBeamHasNoMesh);
   std::string err;
   const StudySiblings siblings = SiblingsOf(ctx);
   const bool ok = route.part
@@ -437,6 +452,24 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
     return Refuse(error,
                   "the simulation has no study " + std::to_string(studyId));
   std::string err;
+  if (study->IsBeam()) {
+    // A beam study (docs/simulation/README.md#beam-studies): the part's
+    // members as beams, no mesh, solved here in milliseconds.
+    Route route;
+    if (!RouteOf(ctx, studyId, route, &err))
+      return fail(err);
+    if (!route.part)
+      return fail(kBeamOnAssembly);
+    if (sim.Geometry().symmetry.On())
+      return fail(kBeamSymmetry);
+    rt = StudyRuntime{};
+    if (!beam::RunBeamStudy(*route.doc, route.study, rt, &err))
+      return fail(err);
+    rt.inputHash = SimStudyInputKey(ctx, studyId);
+    rt.solvedPartVersions = ctx.subjectStamps;
+    StoreSimStudyResult(sim, studyId, rt, rt.inputHash, ctx.subjectStamps);
+    return true;
+  }
   if (study->type == AnalysisType::Topology) {
     Route route;
     if (!RouteOf(ctx, studyId, route, &err))
@@ -577,6 +610,13 @@ std::vector<StudyProblem> CheckSimStudy(const SimContext& ctx, uint64_t studyId,
   std::string err;
   if (!RouteOf(ctx, studyId, route, &err))
     return plan(err);
+  if (route.study.IsBeam()) {
+    if (!route.part)
+      return plan(kBeamOnAssembly);
+    if (ctx.sim->Geometry().symmetry.On())
+      return plan(kBeamSymmetry);
+    return beam::CheckBeamStudy(*route.doc, route.study);
+  }
   if (route.part) {
     const StudySiblings siblings = SiblingsOf(ctx);
     // The symmetry cut refuses what it does not cut: said with the rest.

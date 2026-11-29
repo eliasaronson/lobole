@@ -234,7 +234,10 @@ bool RunSimStudyAndCache(AppState& state, uint64_t simSlotId, uint64_t studyId,
   }
   const fem::SimContext ctx = SimContextFor(state, *sim);
   const auto started = std::chrono::steady_clock::now();
-  if (!options.calculix && s->type == fem::AnalysisType::Topology) {
+  // A topology study, and a beam study (solved on the call, in
+  // milliseconds: docs/simulation/README.md#beam-studies).
+  if (!options.calculix &&
+      (s->type == fem::AnalysisType::Topology || effective.IsBeam())) {
     fem::StudyRuntime rt;
     if (!fem::RunSimStudy(*sim, ctx, studyId, rt, error))
       return false;
@@ -273,6 +276,14 @@ bool StartSimStudyRun(AppState& state, uint64_t simSlotId, uint64_t studyId,
     return Fail(error, "topology studies run through the topology path");
   if (ReuseSimStudyResult(state, simSlotId, studyId, jobStart))
     return true;
+  // A beam study has no job: it is solved here, on the call.
+  if (sim->Effective(*s).IsBeam()) {
+    if (jobStart)
+      jobStart->solvedInline = true;
+    return RunSimStudyAndCache(state, simSlotId, studyId, error,
+                               jobStart ? jobStart->timeoutSeconds : 0.0,
+                               jobStart);
+  }
   if (AStudyRunIsRunning(state))
     return Fail(error, "a study run is already in progress");
   const fem::Study effective = sim->Effective(*s);

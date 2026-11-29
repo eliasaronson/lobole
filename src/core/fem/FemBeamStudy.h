@@ -1,0 +1,64 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// A beam study of a part (docs/simulation/README.md#beam-studies): its tube
+// members read into a fem::beam frame model, the study's point supports and
+// loads resolved onto it, every case solved on one factor. The run's whole
+// answer is kept on the StudyRuntime (`beam`), which the results, the
+// probes and the drawing on the tubes read.
+
+#include "core/fem/FemBeam.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+class Document;
+
+#include "core/fem/FemCheck.h" // StudyProblem
+
+namespace fem {
+struct Study;
+struct StudyRuntime;
+} // namespace fem
+
+namespace fem::beam {
+
+struct StudyRun {
+  FrameModel model;
+  Solution solution;
+  // Per solved case, in the study's order: its name ("" when the study has
+  // no cases) and the couples in it, for a torsional stiffness.
+  struct Couple {
+    uint64_t id = 0;
+    glm::dvec3 origin{0.0}, axis{0.0};
+    double torqueNmm = 0.0;
+    std::vector<int> nodes;
+  };
+  std::vector<std::vector<Couple>> couples;
+  // Per load (by id): the nodes it acts at, in its points' order.
+  std::vector<std::pair<uint64_t, std::vector<int>>> loadNodes;
+  // The study's yield when it states its own material (else each
+  // member's), for the receipt.
+  std::string material;
+};
+
+// Solves beam study `study` on part `doc`, filling `rt` (its peaks, its
+// case names, `solver`, and `beam`). False with the reason.
+bool RunBeamStudy(const Document& doc, const Study& study, StudyRuntime& rt,
+                  std::string* error);
+
+// What a run of beam study `study` would refuse, before it runs: a load
+// that is not a beam study's or not anchored, a frame with no members or a
+// point too far from it, no support, a free rigid motion.
+std::vector<StudyProblem> CheckBeamStudy(const Document& doc,
+                                         const Study& study);
+
+// The node of the model nearest `p`, and how far it is.
+int NearestNode(const FrameModel& model, const glm::dvec3& p,
+                double* distance = nullptr);
+
+} // namespace fem::beam

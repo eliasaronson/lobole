@@ -31,6 +31,10 @@ namespace CADMaterials {
 struct MaterialProperties;
 }
 
+namespace fem::beam {
+struct StudyRun;
+} // namespace fem::beam
+
 namespace fem {
 
 // Isotropic linear-elastic material in solver units.
@@ -902,6 +906,11 @@ struct KeepOutReport {
 // minutes too.
 struct StudyRuntime {
   uint64_t solvedAtVersion = 0;
+  // A beam study's whole answer (docs/simulation/README.md#beam-studies):
+  // the frame model and every case's six DOF per node and section forces.
+  // `bodies` is empty beside it. Not saved: a beam study solves in
+  // milliseconds, and a reopened one is run again.
+  std::shared_ptr<const beam::StudyRun> beam;
   // The input hash of what produced it (fem::StudyInputKey,
   // docs/simulation/README.md#studies-as-jobs); 0 = unknown, never matched.
   // Saved with the result, so a reopened project can reuse it.

@@ -77,8 +77,84 @@ const char* LoadTypeToString(LoadType type) {
     return "convection";
   case LoadType::HeatGeneration:
     return "heat_generation";
+  case LoadType::Pinned:
+    return "pinned";
+  case LoadType::Moment:
+    return "moment";
+  case LoadType::Couple:
+    return "couple";
   }
   return "fixed";
+}
+
+const char* StudyModelToString(StudyModel model) {
+  return model == StudyModel::Beam ? "beam" : "solid";
+}
+
+bool StudyModelFromString(const std::string& s, StudyModel& out) {
+  if (s == "solid") {
+    out = StudyModel::Solid;
+    return true;
+  }
+  if (s == "beam") {
+    out = StudyModel::Beam;
+    return true;
+  }
+  return false;
+}
+
+std::string StudyModelRefusal(StudyModel model, AnalysisType type) {
+  if (model == StudyModel::Beam && type != AnalysisType::Static)
+    return std::string("a beam study is static: a ") +
+           AnalysisTypeToString(type) +
+           " study of beams needs the element's consistent mass or its "
+           "geometric stiffness, which this build does not have "
+           "(docs/simulation/README.md#not-done); study it as a solid "
+           "(model: solid)";
+  return {};
+}
+
+std::string LoadModelRefusal(StudyModel model, const Load& load) {
+  const std::string what =
+      std::string("a ") + LoadTypeToString(load.type) + " load";
+  if (model == StudyModel::Beam) {
+    if (!IsBeamLoad(load.type))
+      return what + " is a solid study's; a beam study takes " +
+             kBeamLoadTypeNames + ", each at a point on the frame";
+    if (load.pointsMm.empty() && !load.OnJoint())
+      return what + " on a beam study is anchored at a point (point_mm, "
+                    "or points_mm for a couple) or a joint (joint: [member, "
+                    "member])";
+    if (load.type == LoadType::Couple && load.OnJoint())
+      return "a couple acts through its points (points_mm), not a joint";
+    if (load.type != LoadType::Couple && load.pointsMm.size() > 1)
+      return what + " acts at one point (point_mm); points_mm is a "
+                    "couple's";
+    if (load.type == LoadType::Couple && load.pointsMm.size() < 2)
+      return "a couple needs two points or more (points_mm), whose forces "
+             "make its torque";
+    if (load.type == LoadType::Couple && !load.HasAxis())
+      return "a couple turns about an axis (axis_origin_mm, axis_dir)";
+    if (load.type == LoadType::Held && (load.frame != 0 || load.Prescribes()))
+      return "a held beam support holds world directions at zero: a datum "
+             "frame and a prescribed displacement are a solid study's";
+    if (load.type == LoadType::Held) {
+      bool any = false;
+      for (int k = 0; k < 3; ++k)
+        any = any || load.hold[k] || load.holdRotation[k];
+      if (!any)
+        return "a held support holds one direction or more: x, y, z, rx, "
+               "ry, rz";
+    }
+    return {};
+  }
+  if (IsBeamOnlyLoad(load.type))
+    return what + " is a beam study's (model: beam): on a solid study, a "
+                  "support or a load is anchored on a face";
+  if (!load.pointsMm.empty() || load.OnJoint() || load.link)
+    return what + " on a solid study is anchored on a face; a point "
+                  "(point_mm, joint, link) anchors a beam study's";
+  return {};
 }
 
 bool LoadTypeFromString(const std::string& s, LoadType& out) {
@@ -124,6 +200,18 @@ bool LoadTypeFromString(const std::string& s, LoadType& out) {
   }
   if (s == "cylindrical") {
     out = LoadType::Cylindrical;
+    return true;
+  }
+  if (s == "pinned") {
+    out = LoadType::Pinned;
+    return true;
+  }
+  if (s == "moment") {
+    out = LoadType::Moment;
+    return true;
+  }
+  if (s == "couple") {
+    out = LoadType::Couple;
     return true;
   }
   if (s == "temperature") {
@@ -755,6 +843,12 @@ void Study::VisitExprs(const ExprVisitor& visit) {
   for (size_t i = 0; i < loads.size(); i++) {
     visit({loads[i].magnitude, ExprQuantity::Other,
            "loads/" + std::to_string(i) + "/magnitude"});
+    // A beam study's anchor points, each coordinate.
+    for (size_t p = 0; p < loads[i].pointsMm.size(); p++)
+      for (int k = 0; k < 3; ++k)
+        visit({loads[i].pointsMm[p][k], ExprQuantity::Length,
+               "loads/" + std::to_string(i) + "/points_mm/" +
+                   std::to_string(p) + "/" + kHeldAxisNames[k]});
     // A held support's displacements, on the directions it holds.
     if (loads[i].type == LoadType::Held)
       for (int k = 0; k < 3; ++k)
@@ -784,7 +878,9 @@ std::string StudyFieldWords(const Study& study, const std::string& path) {
   if (head == "refinements")
     return "refinement size";
   if (head == "loads")
-    return path.ends_with("_mm") ? "held displacement" : "load magnitude";
+    return path.find("/points_mm/") != std::string::npos ? "load point"
+           : path.ends_with("_mm")                       ? "held displacement"
+                                                         : "load magnitude";
   if (head == "participants")
     return "participant mesh size";
   if (head == "load_cases") {

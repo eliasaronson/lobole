@@ -171,6 +171,11 @@ struct EndForces {
   double axialSigned = 0.0;                                    // + tension
   double axialStress = 0.0, bendingStress = 0.0, torsionStress = 0.0,
          shearStress = 0.0, combined = 0.0;
+  // The extreme fibre's von Mises with no transverse shear, sqrt((N/A +
+  // M c/I)^2 + 3 (T c/J)^2): where a thin tube's bending peaks its shear
+  // from V is zero, so this is the fibre's own (the measure an
+  // Euler-Bernoulli frame model reports); `combined` adds 2V/A on top.
+  double fibre = 0.0;
 };
 
 struct CaseResult {
@@ -222,6 +227,7 @@ double RotationAbout(const CaseResult& r, const FrameModel& model,
 struct MemberPeak {
   double axial = 0.0, shear = 0.0, torque = 0.0, moment = 0.0;
   double combined = 0.0, combinedAtMm = 0.0;
+  double fibre = 0.0, fibreAtMm = 0.0;
   double axialStress = 0.0, bendingStress = 0.0;
   double factorOfSafety = 0.0;
 };

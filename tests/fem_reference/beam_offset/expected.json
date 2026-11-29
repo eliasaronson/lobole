@@ -1,0 +1,16 @@
+{
+  "title": "An L-frame whose members miss",
+  "procedure": "static beam",
+  "calculix": false,
+  "model": "a 600 mm arm along x clamped at its root and a 120 mm leg along y starting 25 mm above the arm's end, both 40 x 2 steel tube, 100 N along x at the leg's tip",
+  "quantities": {
+    "tip": {
+      "kind": "theory",
+      "source": "unit load, the offset a member of infinite stiffness: P b^3/3EI + P b/(k G A) (the leg bent), P a/(E A) (the arm pulled) and P a (e^2 + b^2)/(E I) (the arm bent by the moments e P and b P the joint carries); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335). Without the offset it would be 3.8 % less",
+      "value": 0.10804656078603521,
+      "unit": "mm",
+      "tolerance": 1e-06,
+      "reason": "the rigid link is exact (the leg's six DOF are the arm's through the offset), and so is each element: what is left is rounding"
+    }
+  }
+}

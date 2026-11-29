@@ -1,0 +1,75 @@
+{
+  "format": "designer-document",
+  "version": 243,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Frame"
+  },
+  "mesh": {
+    "size": 0.0
+  },
+  "studies": [
+    {
+      "id": 10,
+      "load_cases": [
+        {"name": "Twist", "weight": 1.0},
+        {"name": "Push", "weight": 1.0}
+      ],
+      "loads": [
+        {
+          "hold": ["x", "y", "z", "rz"],
+          "id": 11,
+          "magnitude": 0.0,
+          "points_mm": [[0.0, -300.0, 0.0]],
+          "type": "held"
+        },
+        {
+          "id": 12,
+          "link": true,
+          "magnitude": 0.0,
+          "points_mm": [[0.0, 300.0, -40.0]],
+          "type": "pinned"
+        },
+        {
+          "axis_dir": [1.0, 0.0, 0.0],
+          "axis_origin": [0.0, 0.0, 0.0],
+          "case": "Twist",
+          "direction": [0.0, 0.0, 1.0],
+          "id": 13,
+          "magnitude": 1000000.0,
+          "points_mm": [[1500.0, -300.0, 0.0], [1500.0, 300.0, 0.0]],
+          "points_mm_expr": [["length", "", ""], ["length", "", ""]],
+          "type": "couple"
+        },
+        {
+          "case": "Push",
+          "direction": [0.0, 1.0, 0.0],
+          "id": 14,
+          "joint": ["Rail L", "Cross"],
+          "magnitude": 500.0,
+          "type": "force"
+        },
+        {
+          "case": "Push",
+          "direction": [0.0, 0.0, 1.0],
+          "id": 15,
+          "magnitude": 20000.0,
+          "points_mm": [[750.0, 0.0, 0.0]],
+          "type": "moment"
+        },
+        {
+          "id": 16,
+          "magnitude": 0.0,
+          "points_mm": [[0.0, 0.0, 0.0]],
+          "type": "fixed"
+        }
+      ],
+      "mesh_size": 0.0,
+      "model": "beam",
+      "name": "Frame torsion",
+      "type": "Study"
+    }
+  ]
+}
