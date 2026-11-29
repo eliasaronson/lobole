@@ -317,6 +317,10 @@ bool BuildMgSetup(const std::vector<double>& nodes, const SpmvSystem& sys,
 
 bool MgCoarseSolver::UpdateScales(const std::vector<float>& scales,
                                   std::string* error) {
+  // The same scales factor to the same matrix: a static solve's refinement
+  // factors before its first inner solve, which would otherwise again.
+  if (m_ready && scales == m_factoredScales)
+    return true;
   std::vector<Eigen::Triplet<double>> ct;
   ct.reserve(m_setup.blockVal.size());
   const int nElems = static_cast<int>(m_setup.elemBlockOffset.size()) - 1;
@@ -353,6 +357,7 @@ bool MgCoarseSolver::UpdateScales(const std::vector<float>& scales,
     return false;
   }
   m_ready = true;
+  m_factoredScales = scales;
   return true;
 }
 
@@ -369,6 +374,23 @@ bool MgCoarseSolver::Solve(const float* rc, float* ec,
   const Eigen::VectorXd e = m_ldlt.solve(r);
   for (int i = 0; i < m_setup.nCoarse; ++i)
     ec[i] = static_cast<float>(e[i]);
+  return true;
+}
+
+bool MgCoarseSolver::Correct64(const std::vector<double>& r,
+                               std::vector<double>& c,
+                               std::string* error) const {
+  if (!m_ready) {
+    if (error)
+      *error = "coarse solver not factorized (UpdateScales first)";
+    return false;
+  }
+  const Eigen::Map<const Eigen::VectorXd> rv(
+      r.data(), static_cast<Eigen::Index>(r.size()));
+  const Eigen::VectorXd rc = m_setup.P.transpose() * rv;
+  const Eigen::VectorXd e = m_ldlt.solve(rc);
+  const Eigen::VectorXd cv = m_setup.P * e;
+  c.assign(cv.data(), cv.data() + cv.size());
   return true;
 }
 
@@ -402,6 +424,10 @@ std::shared_ptr<MgGpuData> MakeMgGpuData(const std::vector<double>& nodes,
   };
   mg->coarseSolve = [coarse](const float* rc, float* ec, std::string* e) {
     return coarse->Solve(rc, ec, e);
+  };
+  mg->coarseCorrect64 = [coarse](const std::vector<double>& r,
+                                 std::vector<double>& c, std::string* e) {
+    return coarse->Correct64(r, c, e);
   };
   return mg;
 }

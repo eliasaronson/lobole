@@ -48,6 +48,31 @@ struct RefineStall {
   int stalls = 0;
 };
 
+// When a static study's (strict) refinement should stop and hand the solve
+// to the CPU, short of its tolerance (docs/simulation/README.md#the-solver).
+// RefineStall ends a solve that has reached a floor; this one ends a solve
+// that is not getting anywhere while each step still lowers the energy a
+// little, which RefineStall counts as progress. A thin endplate's solve
+// stepped 26k inner iterations over 20 minutes that way. Two signs:
+//   - Diverged: the energy-optimal length of a step (alpha) under 5 % of
+//     the inner solve's own, three steps running. An inner solve that
+//     solved its system at all is taken near whole (alpha ~1; 0.84 at
+//     worst measured, up to 3 with Jacobi); one under 5 % returned mostly
+//     what fp32 could not represent.
+//   - Stagnated: no tenfold fall of the best residual in 25 steps. A
+//     working refinement gains a decade every step or two.
+// Step() returns why the solve should stop, empty to go on.
+struct RefineHandover {
+  static constexpr double kWeakAlpha = 0.05;
+  static constexpr int kWeakSteps = 3;
+  static constexpr int kStepsPerDecade = 25;
+  explicit RefineHandover(double startRel) : mark(startRel) {}
+  std::string Step(int step, double alpha, double rel, int innerIters);
+  double mark;      // the best residual a decade was last gained at
+  int markStep = 0; // the step it was gained at
+  int weak = 0;     // weak steps in a row
+};
+
 class TopoGpuSolver : public fem::TopoLinearSolver {
 public:
   // Null + *error when no usable compute device exists. `allowSoftware`

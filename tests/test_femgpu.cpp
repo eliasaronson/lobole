@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "femgpu/ComputeContext.h"
 #include "femgpu/TopoSpmv.h"
@@ -18,6 +19,8 @@
 #include <string>
 #include <vector>
 
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
@@ -1993,3 +1996,105 @@ TEST_CASE("femgpu: a thin sheet's static solve reaches its tolerance on the "
     CHECK(report.externalDeclined.empty());
   }
 }
+
+TEST_CASE("femgpu: a static solve that is not getting anywhere hands over "
+          "promptly",
+          "[femgpu][cg][static]") {
+  // The rear wing's endplate, 50 N inboard at its top corner (1M DOF), as
+  // FEMGPU_SOLVE_TRACE printed it before the coarse correction moved to
+  // fp64: every inner solve's step length ~1e-4, the residual wandering
+  // above 1 while each step lowered the energy enough for RefineStall. It
+  // ran 26k inner iterations over 20 minutes. Now: three steps.
+  {
+    gpu::RefineHandover h(1.0);
+    const double rel[] = {1.395, 3.535, 3.862, 5.067};
+    std::string why;
+    int at = 0;
+    for (int k = 0; k < 4 && why.empty(); ++k) {
+      why = h.Step(k + 1, 1e-4, rel[k], 256 * (k + 1));
+      at = k + 1;
+    }
+    CHECK(at == 3);
+    CHECK_THAT(why, ContainsSubstring("diverged"));
+    CHECK_THAT(why, ContainsSubstring("step 3"));
+  }
+  // The same case under Jacobi: healthy steps (alpha 1-2) that never gain a
+  // decade, the energy creeping up a percent a step. Stagnated, at step 25.
+  {
+    gpu::RefineHandover h(1.0);
+    std::string why;
+    int at = 0;
+    for (int k = 0; k < 60 && why.empty(); ++k) {
+      why = h.Step(k + 1, 1.5, 0.75 + 0.05 * (k % 7), 256 * (k + 1));
+      at = k + 1;
+    }
+    CHECK(at == 25);
+    CHECK_THAT(why, StartsWith("stagnated at a relative residual"));
+  }
+  // A working solve -- a decade a step after a rise -- is never stopped.
+  {
+    gpu::RefineHandover h(1.0);
+    double rel = 70.0;
+    for (int k = 0; k < 12; ++k, rel *= 0.1)
+      CHECK(h.Step(k + 1, 1.0, rel, 40 * (k + 1)).empty());
+  }
+}
+
+#ifdef HAVE_NETGEN
+TEST_CASE("femgpu: a thin plate meshed coarser than its thickness solves on "
+          "the GPU",
+          "[femgpu][cg][static]") {
+  std::string gerr;
+  if (!gpu::TopoGpuSolver::Create(/*allowSoftware=*/true, &gerr))
+    SKIP("no usable compute device: " << gerr);
+  // 300 x 200 x 3 mm, Netgen at 10 mm (one flat element through the plate),
+  // clamped along one short edge and pushed 50 N out of its plane at the
+  // other: the rear wing's endplate in small. The converged answer rounded
+  // to fp32 alone leaves |K (u32 - u)| = 1.8 |K u|, so an fp32 inner solve
+  // of the whole correction returned mostly rounding (step length ~1e-4)
+  // and the refinement needed 2-3k inner iterations when it got there at
+  // all. With the coarse space's share in fp64, ~400.
+  CADShape box = CADKernel::Instance().CreateBox(300.0, 200.0, 3.0);
+  fem::MeshSettings ms;
+  ms.maxSize = 10.0;
+  std::string err;
+  auto mesh = fem::Mesh(box.GetShape(), ms, &err);
+  INFO(err);
+  REQUIRE(mesh.has_value());
+  const std::vector<fem::Material> mats{{6000.0, 0.3, 1.5e-9}};
+  const std::vector<int> fixed = NodesAtPlane(*mesh, 0, 0.0, 1e-6);
+  fem::FaceLoad tip;
+  tip.type = fem::LoadType::Force;
+  tip.tris = TrisAtPlane(*mesh, 0, 300.0, 1e-6);
+  tip.magnitude = 50.0;
+  tip.direction = glm::dvec3(0, 0, -1);
+  const std::vector<std::vector<fem::FaceLoad>> cases{{tip}};
+  fem::SolveOptions onGpu;
+  onGpu.iterativeAboveDofs = 0;
+  onGpu.makeExternal = [](std::string* why) {
+    std::unique_ptr<fem::TopoLinearSolver> s =
+        gpu::TopoGpuSolver::Create(/*allowSoftware=*/true, why);
+    return s;
+  };
+  fem::SolveOptions direct;
+  direct.iterativeAboveDofs = 1 << 30;
+  const auto exact =
+      fem::SolveCases(*mesh, mats, fixed, cases, &err, glm::dvec3(0), direct);
+  INFO(err);
+  REQUIRE(exact.has_value());
+  for (int run = 0; run < 3; ++run) {
+    fem::SolveReport report;
+    const auto solved = fem::SolveCases(*mesh, mats, fixed, cases, &err,
+                                        glm::dvec3(0), onGpu, &report);
+    INFO("run " << run << ": " << err << " declined '"
+                << report.externalDeclined << "', " << report.iterations
+                << " inner iterations");
+    REQUIRE(solved.has_value());
+    CHECK(report.solver == fem::kGpuSolverName);
+    CHECK(report.externalDeclined.empty());
+    CHECK(report.iterations < 1000);
+    CHECK_THAT((*solved)[0].maxDisplacement,
+               WithinRel((*exact)[0].maxDisplacement, 1e-5));
+  }
+}
+#endif // HAVE_NETGEN

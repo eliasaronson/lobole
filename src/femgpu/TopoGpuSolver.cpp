@@ -149,6 +149,7 @@ struct TopoGpuSolver::Impl {
   int nFree = 0;
   std::vector<float> scaleF, rF, dF; // fp32 staging
   bool haveWarmStart = false;
+  std::shared_ptr<MgGpuData> mg; // the hierarchy, when multigrid is the precond
 };
 
 TopoGpuSolver::TopoGpuSolver() : m_impl(new Impl) {}
@@ -260,6 +261,7 @@ bool TopoGpuSolver::SetupDomains(const fem::FemMesh& mesh,
       opts.precond = CgOptions::Precond::Multigrid;
       opts.chebDegree = 3;    // the SMOOTHER polynomial
       opts.chebRatio = 15.0f; // top-of-spectrum smoothing interval
+      im.mg = mg;
       opts.mg = std::move(mg);
     } // else: fall through to Jacobi
   }
@@ -394,10 +396,24 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
   double rel = std::sqrt(Dot(r, r)) / fNorm;
   const double relStart = rel;
 
-  std::vector<double> d(n), Kd, p, Kp;
+  std::vector<double> d(n), Kd, p, Kp, c, Kc, rIn(n);
   double pKp = 0.0;
   int steps = 0, innerIters = 0;
+  // A static solve takes the coarse space's share of each correction in
+  // fp64 on the host before the fp32 inner solve sees what is left. Without
+  // it a thin wall's answer -- mostly a large, nearly rigid swing of its
+  // aggregates -- was beyond fp32: rounding the converged answer of a 3 mm
+  // plate to fp32 alone left |K (u32 - u)| at 1.8 |K u|, so every inner
+  // solve returned more rounding than correction (step length ~1e-4) and
+  // the refinement crept on for 20 minutes (docs/topopt/README.md
+  // #mixed-precision-refinement). SIMP's warm-started solves keep the plain
+  // form.
+  const bool coarse64 = strict && im.mg && im.mg->coarseCorrect64;
+  if (coarse64 && !im.mg->updateScales(im.scaleF, error))
+    return false;
   RefineStall stall(rel);
+  RefineHandover handover(rel);
+  std::string handoverWhy;
   while (rel > kTol && steps < kMaxSteps) {
     if (strict && strict->cancelled && strict->cancelled()) {
       if (error)
@@ -408,9 +424,25 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
     // Rescale into fp32's comfortable range: r shrinks by orders of
     // magnitude over the run, and a tiny right-hand side wastes the
     // exponent range the solve needs.
-    const double rNorm = rel * fNorm;
+    // The coarse correction c = P A_c^-1 P^T r first, in fp64; the inner
+    // solve then corrects r - K c, and the step's direction is the sum.
+    const std::vector<double>* inner = &r;
+    if (coarse64) {
+      if (!im.mg->coarseCorrect64(r, c, error))
+        return false;
+      th = clk::now();
+      im.K.Apply(scale, c, Kc);
+      hostMs +=
+          std::chrono::duration<double, std::milli>(clk::now() - th).count();
+      for (int i = 0; i < n; ++i)
+        rIn[i] = r[i] - Kc[i];
+      inner = &rIn;
+    }
+    const double rNorm = std::sqrt(Dot(*inner, *inner));
+    if (!(rNorm > 0.0) || !std::isfinite(rNorm))
+      break; // nothing left for the inner solve (or a broken coarse solve)
     for (int i = 0; i < n; ++i)
-      im.rF[i] = static_cast<float>(r[i] / rNorm);
+      im.rF[i] = static_cast<float>((*inner)[i] / rNorm);
     std::fill(im.dF.begin(), im.dF.end(), 0.0f);
     // The inner solve returns where CG got to, not its best iterate by
     // residual norm: on a bending load that norm rises long before it falls,
@@ -429,6 +461,11 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
     im.K.Apply(scale, d, Kd);
     hostMs +=
         std::chrono::duration<double, std::milli>(clk::now() - th).count();
+    if (coarse64)
+      for (int i = 0; i < n; ++i) {
+        d[i] += c[i];
+        Kd[i] += Kc[i];
+      }
 
     // FCG(1): K-orthogonalize against the previous direction, then the
     // energy-optimal step.
@@ -467,6 +504,11 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
     // (RefineStall says why the residual counts too).
     if (stall.Step(gain, energy, rel))
       break;
+    if (strict && rel > kTol) {
+      handoverWhy = handover.Step(steps, alpha, rel, innerIters);
+      if (!handoverWhy.empty())
+        break;
+    }
   }
 
   if (trace)
@@ -480,6 +522,11 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
   if (strict) {
     strict->achieved = rel;
     strict->iterations = innerIters;
+    if (!(rel <= kTol) && !handoverWhy.empty()) {
+      if (error)
+        *error = handoverWhy;
+      return false;
+    }
     if (!(rel <= kTol)) {
       if (error)
         *error = "GPU solve reached a relative residual of " + Sci(rel) +
@@ -503,6 +550,27 @@ bool TopoGpuSolver::Refine(const std::vector<double>& scale,
   }
   im.haveWarmStart = true;
   return true;
+}
+
+std::string RefineHandover::Step(int step, double alpha, double rel,
+                                 int innerIters) {
+  weak = alpha < kWeakAlpha ? weak + 1 : 0;
+  if (rel < 0.1 * mark) {
+    mark = rel;
+    markStep = step;
+  }
+  const std::string at = "relative residual " + Sci(rel) + " at refinement " +
+                         "step " + std::to_string(step) + ", " +
+                         std::to_string(innerIters) + " inner iterations";
+  if (weak >= kWeakSteps)
+    return "its fp32 inner solve diverged: " + std::to_string(kWeakSteps) +
+           " refinement steps running were each worth under " +
+           std::to_string(static_cast<int>(kWeakAlpha * 100)) +
+           " % of their length (" + at + ")";
+  if (step - markStep >= kStepsPerDecade)
+    return "stagnated at a " + at + ": no tenfold gain in the last " +
+           std::to_string(kStepsPerDecade) + " steps";
+  return {};
 }
 
 bool TopoGpuSolver::ElementEnergies(const std::vector<double>& u,

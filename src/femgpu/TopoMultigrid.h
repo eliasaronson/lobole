@@ -82,12 +82,16 @@ public:
   const MgSetup& Setup() const { return m_setup; }
   bool UpdateScales(const std::vector<float>& scales, std::string* error);
   bool Solve(const float* rc, float* ec, std::string* error) const;
+  // The coarse-space correction P A_c^-1 P^T r, all in fp64.
+  bool Correct64(const std::vector<double>& r, std::vector<double>& c,
+                 std::string* error) const;
 
 private:
   MgSetup m_setup;
   Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> m_ldlt;
   bool m_analyzed = false;
   bool m_ready = false;
+  std::vector<float> m_factoredScales; // what m_ldlt was factored at
 };
 
 // One-call packaging for the GPU cycle: builds the hierarchy and returns the

@@ -45,6 +45,12 @@ struct MgGpuData {
   std::function<bool(const std::vector<float>& scales, std::string*)>
       updateScales; // reassemble + refactor A_c
   std::function<bool(const float* rc, float* ec, std::string*)> coarseSolve;
+  // c = P A_c^-1 P^T r in fp64 on the host, on the factor updateScales made
+  // (TopoGpuSolver's refinement:
+  // docs/topopt/README.md#mixed-precision-refinement).
+  std::function<bool(const std::vector<double>& r, std::vector<double>& c,
+                     std::string*)>
+      coarseCorrect64;
 };
 
 // Preconditioner selection. Chebyshev applies a degree-
