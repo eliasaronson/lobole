@@ -902,7 +902,7 @@ delivering.
 - Golden `v160-requirements` (a lone part's envelope) and
   `v163-bearing-bore-requirement` (the `bearing_bore` measure) and
   `v165-section-area-requirement` (`section_area`, on walls of the building
-  materials) and `vNEXT-geometry-requirements` (`motion_value`,
+  materials) and `v244-geometry-requirements` (`motion_value`,
   `min_radius`, `contained_in`).
 - The pan/tilt head (`generators/pantilt`) states its acceptance criteria as
   requirements and stops on any that does not pass.
