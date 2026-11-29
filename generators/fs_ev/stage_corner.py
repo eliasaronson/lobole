@@ -104,6 +104,9 @@ def gear_body(d, name, m, z, z0, b, phase, centre=(0.0, 0.0), bore=0.0):
     return body, radii
 
 
+PLANET_PIN_D = 8.0    # a K 8x12x10 needle cage's pin in the planet's bore
+
+
 def build_gearbox(d, g, clock):
     """Parts sun, planet (both stages, one part), ring, carrier (frames);
     the assembly `gearbox` and its carrier-turn study."""
@@ -115,7 +118,7 @@ def build_gearbox(d, g, clock):
     # project (the uprights' cached topology) alone
     have = {p["name"] for p in d.call("list_parts")["parts"]}
     for nm in ("gearbox", "gearbox (control: planet 1 half a tooth off)",
-               "sun", "planet", "ring", "carrier"):
+               "sun", "planet", "ring", "carrier", "gearbox ground"):
         if nm in have:
             d.call("delete_part", part=nm)
     d.call("add_part", name="sun")
@@ -151,12 +154,31 @@ def build_gearbox(d, g, clock):
         "type": "Boolean", "name": "ring", "target_id": blank,
         "tool_id": cutter, "op": "subtract"}), "ring teeth")
     set_mat(d, "steel")
+    # The carrier: the planets' pins (its plate is the hub's, u
+    # carrier_plate, built with the corner). Each planet runs on a needle
+    # cage (K 8x12x10 class: pin 8, the planet's 12 bore) on a steel pin
+    # from the stage-1 face through the plate. The frame it turns about is
+    # its own part, `gearbox ground`, held still: with the carrier as its
+    # own ground, a carrier with bodies would clash with itself.
     d.call("add_part", name="carrier")
     for i, (th, _) in enumerate(ph["planets"]):
+        c = (g["a"] * math.cos(th), g["a"] * math.sin(th))
         check(d.call("add_feature", feature={
             "type": "Frame", "name": f"planet {i + 1}", "kind": "explicit",
-            "origin": [g["a"] * math.cos(th), g["a"] * math.sin(th), 0.0],
+            "origin": [c[0], c[1], 0.0],
             "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}), "frame")
+        pl = plane_z(s1[0] - 1.0)
+        pl["origin"] = [c[0], c[1], s1[0] - 1.0]
+        sk = check(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"pin {i + 1}", "plane": pl,
+            "entities": [{"type": "circle", "center": [0.0, 0.0],
+                          "radius": PLANET_PIN_D / 2.0}]}), "pin sketch")
+        check(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"pin {i + 1}", "sketch_id": sk["id"],
+            "distance": L["carrier_plate"][1] - (s1[0] - 1.0),
+            "mode": "new_body"}), "pin")
+    set_mat(d, "steel")
+    d.call("add_part", name="gearbox ground")
     clock("gearbox: parts", t0)
     out = assemble_gearbox(d, g, ph, clock, "gearbox", 0.0)
     # The negative control: planet 1 turned half a stage-1 tooth off its
@@ -175,7 +197,8 @@ def build_gearbox(d, g, clock):
 def assemble_gearbox(d, g, ph, clock, name, planet1_off):
     t0 = time.time()
     asm = d.call("add_assembly", name=name)["id"]
-    occ = {"ground": d.call("add_occurrence", part="carrier", name="ground",
+    occ = {"ground": d.call("add_occurrence", part="gearbox ground",
+                            name="ground",
                             fixed=True)["id"]}
     for k in ("ring", "sun", "carrier"):
         occ[k] = d.call("add_occurrence", part=k, name=k)["id"]

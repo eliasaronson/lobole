@@ -564,6 +564,16 @@ def machined(app, pts, name="upright_FL"):
         spine = _rod(part, f"{k} spine", root + off, tip + off,
                      MACH["spine_d"])
         body = _bool(part, f"+{k} spine", body, spine, "union")
+        # the clevis's end: the outer ear joined to the spine. The slot
+        # (below) cuts the arm through between the ears; without this the
+        # front lower ear was a 2 cm^3 solid of its own, held by nothing
+        ear_c = c + sgn * kp * (6.0 + MACH["ear_t"] / 2.0)
+        # (1 mm under the ear's thickness: at full thickness its side ran
+        # tangent to the spine's end face, a zero-area face the mesher
+        # refused)
+        end = _rod(part, f"{k} clevis end", ear_c, ear_c + off,
+                   MACH["ear_t"] - 1.0)
+        body = _bool(part, f"+{k} clevis end", body, end, "union")
     c = pts["TRO"]
     rd = np.array([c[0], c[1], 0.0])
     rd /= np.linalg.norm(rd)
@@ -577,8 +587,13 @@ def machined(app, pts, name="upright_FL"):
     b = tro_bolt_axis(pts)
     for sy in (1.0, -1.0):
         dy = b * sy * 13.0
+        # the ear starts 16 mm back along the arm from the bolt whichever
+        # way the bolt axis leans along it (at the front it leans: the
+        # lower ear started 10 mm back and stood clear of the arm, a solid
+        # of its own)
+        back = 16.0 + max(0.0, float(dy @ rd))
         ear = _rod(part, f"TRO ear {'up' if sy > 0 else 'down'}",
-                   c - rd * 16.0 + dy, c + rd * reach + dy, MACH["tro_ear_d"])
+                   c - rd * back + dy, c + rd * reach + dy, MACH["tro_ear_d"])
         body = _bool(part, f"+TRO ear {sy:+.0f}", body, ear, "union")
     # the caliper lug: a sector off the gearbox wall out to the caliper's
     # mounting face, the caliper's room left
