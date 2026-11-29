@@ -240,3 +240,109 @@ PICKUP_ENVELOPE = {
     # +-200 plus T 3.15.3's 12.5 mm plus a tube's radius)
     "rear": {"x": (1250.0, 1700.0), "y": (235.0, 300.0), "z": (70.0, 400.0)},
 }
+
+
+# --- accumulator ---------------------------------------------------------------
+# Owned by the accumulator phase (fs_accumulator.py). The cell's datasheet
+# values replace the placeholders of CELL above (which are kept, as other
+# modules read them; they agree with the envelope values here):
+# Molicel "Cell Specifications of INR-21700-P45B", doc INR21700P45B-01
+# ver 0.2 (a public copy: scratch/fs_ev/vendor/molicel_p45b/), sections 2.4
+# and 4.
+CELL_P45B = {
+    "name": "Molicel INR-21700-P45B",
+    "diameter_mm": 21.40, "diameter_max_mm": 21.55,   # 2.4.2: 21.40 +- 0.15
+    "length_mm": 70.00, "length_max_mm": 70.15,       # 2.4.2: 70.00 +- 0.15
+    "mass_max_g": 70.0,                               # 2.4.2: 70.0 (max)
+    "capacity_ah": 4.5, "capacity_min_ah": 4.35,      # 4.3: typ / min
+    "capacity_20a_min_ah": 4.10,                      # 5.2: >= 4.10 at 20 A
+    "v_max": 4.20, "v_nom": 3.6, "v_min": 2.5,        # 4.7, 4.4, 4.8
+    "i_cont_a": 45.0,                                 # 4.10: max continuous
+    #                                                   discharge; NO pulse
+    #                                                   rating (7.2.3: "a
+    #                                                   peak higher ... may
+    #                                                   reduce the capacity")
+    "ir_ac_mohm": 8.0,                                # 4.6: <= 8 mOhm, 1 kHz
+    "t_discharge_max_c": 60.0,                        # 4.11.1 environment;
+    #                                                   EV 5.8.4's 60 deg C
+}
+assert abs(CELL["diameter_mm"] - CELL_P45B["diameter_max_mm"]) < 1e-9
+assert abs(CELL["length_mm"] - CELL_P45B["length_max_mm"]) < 1e-9
+
+
+def section_energy_mj_ev512(parallel=None, series=None):
+    """EV 5.1.2's cell energy: the MAXIMUM cell voltage times the nominal
+    capacity (section_energy_mj above uses the nominal voltage, which is not
+    the rule's number)."""
+    c = CELL_P45B
+    n = (series or SERIES_PER_SECTION) * (parallel or PARALLEL)
+    return n * c["v_max"] * c["capacity_ah"] * 3600.0 / 1e6
+
+
+# Endurance energy, the generator's estimate (no lap simulation in the app):
+# 22 km (D 8.x endurance distance) at FS-typical speeds. Per km: aero drag
+# 0.5 rho CdA v^2 at the 15 m/s mean (CdA 1.4 m^2 with wings, rho 1.2) =
+# 189 N, rolling 0.02 x (205 + 75) kg x g = 55 N, and 12 accelerations a km
+# from 11 to 22 m/s (0.5 x 280 x (22^2 - 11^2) = 50.8 kJ each); drive train
+# 0.85 each way; half the braking energy regenerated.
+ENDURANCE_KM = 22.0
+
+
+def endurance_kwh():
+    m = TARGET["car_mass_kg"] + DRIVER_KG
+    f = 0.5 * 1.2 * 1.4 * 15.0 ** 2 + 0.02 * m * G
+    kin = 12 * 0.5 * m * (22.0 ** 2 - 11.0 ** 2)
+    eta = 0.85
+    per_km = (f * 1000.0 + kin) / eta - 0.5 * kin * eta * eta
+    return ENDURANCE_KM * per_km / 3.6e6
+
+
+# Usable fraction of the nominal energy: the 20 A capacity over the typical
+# (4.10 / 4.5, the datasheet's 5.2) times a 5 % reserve kept at the end.
+USABLE_FRACTION = CELL_P45B["capacity_20a_min_ah"] / CELL_P45B["capacity_ah"] \
+    * 0.95
+
+
+def parallel_derivation():
+    """The parallel count from both sides: the endurance energy (the lowest
+    P that holds it) and EV 5.3.4's 6 MJ a section (the highest P a 28s
+    section may hold); the 80 kW / 500 A of EV 2.2 checked against the
+    datasheet's continuous current."""
+    c = CELL_P45B
+    n_s = SERIES_PER_SECTION * SECTIONS
+    need = endurance_kwh()
+    rows = []
+    for p in range(1, 6):
+        e_kwh = n_s * p * c["capacity_ah"] * c["v_nom"] / 1000.0
+        rows.append({"p": p, "nominal_kwh": round(e_kwh, 2),
+                     "usable_kwh": round(e_kwh * USABLE_FRACTION, 2),
+                     "section_mj_ev512": round(section_energy_mj_ev512(p), 3),
+                     "section_cell_kg": round(SERIES_PER_SECTION * p
+                                              * c["mass_max_g"] / 1000.0, 2),
+                     "continuous_a": p * c["i_cont_a"]})
+    p_energy = min(r["p"] for r in rows if r["usable_kwh"] >= need)
+    p_rule = max(r["p"] for r in rows if r["section_mj_ev512"] <= SECTION_MJ_MAX
+                 and r["section_cell_kg"] <= SECTION_KG_MAX)
+    v_load = n_s * 3.3     # loaded cell voltage near the end of endurance
+    return {
+        "endurance_need_kwh": round(need, 2), "usable_fraction":
+        round(USABLE_FRACTION, 3), "rows": rows,
+        "p_min_for_energy": p_energy, "p_max_for_ev534": p_rule,
+        "chosen": p_rule if p_energy <= p_rule else None,
+        "current_at_80kw_a": {"v_nominal": round(80000.0 / (n_s * c["v_nom"]),
+                                                1),
+                              "v_3v3_loaded": round(80000.0 / v_load, 1)},
+        "ev_2_2_2_500a": "never reached: 80 kW at the 350 V minimum is 229 A",
+        "power_note": "3 x 45 A = 135 A continuous: 68 kW at the 504 V "
+        "nominal, 62 kW at 3.3 V a cell. 80 kW needs 53-58 A a cell, 18-29 % "
+        "over the datasheet's continuous rating, which states no pulse "
+        "rating; the acceleration event (~4 s) is a pulse the datasheet "
+        "says may cost capacity. 4p is refused by 6 MJ a 28s section "
+        "(7.62 MJ); 80 kW continuous would need 7 sections of 20s4p "
+        "(560 cells, +9.3 kg of cells and two more walls).",
+    }
+
+
+PARALLEL_DERIVED = parallel_derivation()["chosen"]
+assert PARALLEL_DERIVED == PARALLEL, (PARALLEL_DERIVED, PARALLEL)
+assert section_energy_mj_ev512() <= SECTION_MJ_MAX
