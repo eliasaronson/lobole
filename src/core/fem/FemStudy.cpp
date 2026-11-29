@@ -3784,6 +3784,26 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       rt.residualFloor = std::max(rt.residualFloor, hs.residualFloor);
       rt.energyResidual = std::max(rt.energyResidual, hs.energyResidual);
     } else if (in.type == AnalysisType::Modal) {
+      // Shift-invert factors K - sigma M directly at any size: a run that
+      // will not fit is refused before it starts, on the buckling
+      // calibration (a factor of the same pattern, and more beside it).
+      const size_t n = jb.mesh.nodes.size();
+      const size_t dofs = 3 * (n - std::min(n, jb.fixedNodes.size()));
+      const uint64_t estimate = BucklingMemoryEstimate(dofs);
+      const uint64_t available = options.availableBytes
+                                     ? options.availableBytes
+                                     : AvailableMemoryBytes();
+      if (available > 0 && estimate > available) {
+        char buf[320];
+        std::snprintf(
+            buf, sizeof(buf),
+            "body '%s': a modal solve of %zu degrees of freedom would need "
+            "about %.2f GB, and %.2f GB is free -- its eigensolve factors the "
+            "stiffness directly, so it was not started. A coarser mesh_size "
+            "solves it",
+            jb.bodyName.c_str(), dofs, estimate / 1e9, available / 1e9);
+        return fail(buf);
+      }
       double massKg = 0.0;
       auto modes = SolveModal(
           jb.mesh,
@@ -3795,7 +3815,9 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       sbr.results.modalMassKg = massKg;
     } else {
       const glm::dvec3 g = in.gravity * 1000.0; // m/s^2 -> mm/s^2
-      // Every case on one factorisation; without cases, the one set of loads.
+      // Every case in one SolveCases (one factorisation below the iterative
+      // threshold, each case iterative above it); without cases, the one set
+      // of loads.
       const std::vector<std::vector<FaceLoad>> rhs =
           jb.caseLoads.empty()
               ? std::vector<std::vector<FaceLoad>>{jb.faceLoads}

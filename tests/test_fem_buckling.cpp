@@ -19,6 +19,7 @@
 #include "core/features/BooleanFeature.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
+#include "core/fem/FemTopo.h" // TopoLinearSolver, the GPU seam
 #include "core/io/Serialization.h"
 #include "study_fixtures.h"
 
@@ -38,6 +39,7 @@
 #endif
 
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using Catch::Matchers::WithinRel;
 
 #ifdef HAVE_NETGEN
@@ -343,6 +345,107 @@ TEST_CASE("a buckling run that will not fit in memory is refused, naming "
   fem::StudyRuntime rt;
   CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err, options));
   CHECK_THAT(err, ContainsSubstring("degrees of freedom would need about"));
+  CHECK_THAT(err, ContainsSubstring("GB is free"));
+  CHECK(rt.bodies.empty());
+}
+
+namespace {
+
+// A static study of the column with three load cases: each case's force on
+// the top face, in its own direction.
+fem::Study ColumnCases(Document& doc) {
+  fem::Study s = Column(doc, 10.0, 10.0, 100.0, 1000.0, 4.0);
+  s.type = fem::AnalysisType::Static;
+  const fem::Load top = s.loads.back();
+  s.loads.pop_back();
+  const glm::dvec3 dirs[] = {{0, 0, -1}, {1, 0, 0}, {0, 1, -1}};
+  for (int c = 0; c < 3; ++c) {
+    const std::string name = "case " + std::to_string(c);
+    s.loadCases.push_back({name, ExprValue{1.0}});
+    fem::Load l = top;
+    l.id = doc.AllocateId();
+    l.direction = dirs[c];
+    l.loadCase = name;
+    s.loads.push_back(l);
+  }
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("a study's load cases above the iterative threshold solve each "
+          "case iteratively, the GPU offered first, and never factor",
+          "[fem][solver]") {
+  // A study with several load cases once read as one factorisation shared by
+  // every case, and ran a machine out of memory. The count never chooses:
+  // above the threshold each case is iterative -- the GPU first -- and so
+  // a free memory a factor would not fit in does not matter.
+  Document doc;
+  fem::Study s = ColumnCases(doc);
+  fem::StudyPlan plan;
+  std::string err;
+  REQUIRE(fem::PlanStudy(doc, s, plan, &err));
+  fem::StudyJobInput in;
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  fem::SolveOptions options;
+  options.iterativeAboveDofs = 100; // the column is far above it
+  options.availableBytes = 1000;    // no factor would fit
+  int offered = 0;
+  options.makeExternal = [&](std::string* why) {
+    ++offered;
+    *why = "no device in this test";
+    return std::unique_ptr<fem::TopoLinearSolver>();
+  };
+  std::vector<std::string> told;
+  options.solving = [&](const char* name) { told.emplace_back(name); };
+  fem::StudyRuntime rt;
+  const bool ok = fem::SolvePreparedStudy(in, rt, &err, options);
+  INFO(err);
+  REQUIRE(ok);
+  REQUIRE(rt.bodies.size() == 1);
+  CHECK(rt.bodies[0].cases.size() == 3);
+  CHECK(offered == 1);
+  CHECK_THAT(rt.solver, StartsWith(fem::kIterativeSolverName));
+  CHECK_THAT(rt.solver, ContainsSubstring("GPU declined: no device"));
+  REQUIRE_FALSE(told.empty());
+  for (const std::string& t : told)
+    CHECK(t != fem::kDirectSolverName);
+
+  // Below the threshold the same study factors once for its three cases --
+  // and a factor that will not fit is refused before it starts, with the
+  // estimate, not left to the OOM killer.
+  fem::SolveOptions direct;
+  direct.iterativeAboveDofs = 1 << 30;
+  direct.availableBytes = 1000;
+  fem::StudyRuntime rd;
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err)); // a solve takes its mesh
+  CHECK_FALSE(fem::SolvePreparedStudy(in, rd, &err, direct));
+  CHECK_THAT(err, ContainsSubstring("a direct solve of"));
+  CHECK_THAT(err, ContainsSubstring("degrees of freedom would need about"));
+  CHECK_THAT(err, ContainsSubstring("GB is free"));
+  direct.availableBytes = 0; // what the machine has: it fits
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  CHECK(fem::SolvePreparedStudy(in, rd, &err, direct));
+  CHECK(rd.solver == fem::kDirectSolverName);
+}
+
+TEST_CASE("a modal run that will not fit in memory is refused, naming both "
+          "numbers",
+          "[fem][modal]") {
+  Document doc;
+  fem::Study s = Column(doc, 10.0, 10.0, 100.0, 1000.0, 4.0);
+  s.type = fem::AnalysisType::Modal;
+  s.loads.pop_back(); // a modal study takes its supports only
+  fem::StudyPlan plan;
+  std::string err;
+  REQUIRE(fem::PlanStudy(doc, s, plan, &err));
+  fem::StudyJobInput in;
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  fem::SolveOptions options;
+  options.availableBytes = 1000;
+  fem::StudyRuntime rt;
+  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err, options));
+  CHECK_THAT(err, ContainsSubstring("a modal solve of"));
   CHECK_THAT(err, ContainsSubstring("GB is free"));
   CHECK(rt.bodies.empty());
 }

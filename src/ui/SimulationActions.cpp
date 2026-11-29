@@ -329,8 +329,17 @@ StudyRunStatus GetStudyRunStatus(const AppState& state, uint64_t studyId,
   // From the PLAN, not job->input: the worker rebuilds `input` wholesale
   // (MeshPlannedStudy's first line) while this polls; the plan is written
   // here before the thread starts and the worker only reads it.
+  // Only a solver the run has chosen: a static or thermal study picks one
+  // once its mesh says how big K is, and until then names none. Naming the
+  // type's direct solver there read, in a run that ran out of memory while
+  // meshing, as a factorisation it never started.
   const char* now = job->solverNow.load();
-  st.solver = now != nullptr ? now : fem::CpuSolverName(job->plan.type);
+  const fem::AnalysisType type = job->plan.type;
+  st.solver =
+      now != nullptr ? now
+      : type == fem::AnalysisType::Modal || type == fem::AnalysisType::Buckling
+          ? fem::CpuSolverName(type)
+          : "";
   st.memoryEstimateBytes = job->memoryEstimate.load();
   st.loadFraction = job->loadFraction.load();
   st.iterations = job->iterations.load();

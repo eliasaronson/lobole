@@ -12,6 +12,7 @@
 #include <map>
 
 #ifdef HAVE_FEM_SOLVER
+#include "core/fem/Calculix.h" // AvailableMemoryBytes
 #include "core/fem/FemSolverInternal.h"
 #include "core/fem/FemTopo.h" // TopoLinearSolver, the external solver's seam
 
@@ -608,8 +609,10 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
   }
 
   // Direct below the threshold: factorise once, every case one right-hand
-  // side. Above it, PCG per case on K with one incomplete-Cholesky
-  // preconditioner. Both are held to the same residual below.
+  // side. Above it, each case solves iteratively -- the GPU first, else PCG
+  // on K with one incomplete-Cholesky preconditioner -- however many cases
+  // there are: the count never buys a factor. Both are held to the same
+  // residual below.
   // An answer solved elsewhere (CalculiX) is checked, not solved for.
   const bool given = options.given != nullptr;
   const bool iterative = !given && nFree > options.iterativeAboveDofs;
@@ -672,6 +675,23 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
       return fail("the CPU's preconditioner (an incomplete Cholesky factor "
                   "of K) could not be built");
   } else if (!given) {
+    // A factor that will not fit is refused before it is started, with the
+    // estimate, rather than left to the machine's OOM killer: the buckling
+    // calibration (its factor and more) bounds a static one from above.
+    // Only a caller that raises iterativeAboveDofs gets near it.
+    const uint64_t estimate =
+        BucklingMemoryEstimate(static_cast<size_t>(nFree));
+    const uint64_t available = options.availableBytes ? options.availableBytes
+                                                      : AvailableMemoryBytes();
+    if (available > 0 && estimate > available) {
+      char buf[320];
+      std::snprintf(buf, sizeof(buf),
+                    "a direct solve of %d degrees of freedom would need about "
+                    "%.2f GB, and %.2f GB is free -- it factors the stiffness, "
+                    "so it was not started. A coarser mesh_size solves it",
+                    nFree, estimate / 1e9, available / 1e9);
+      return fail(buf);
+    }
     direct.compute(K);
     if (direct.info() != Eigen::Success)
       return fail(kSingular);

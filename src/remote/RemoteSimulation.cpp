@@ -1391,9 +1391,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "expression): each force or pressure then names its case (add_load "
      "`case`) and the supports hold in all of them. A topology study "
      "minimises the weighted sum of its cases' compliances; a static study "
-     "solves every case on one factorisation and reports each "
-     "(docs/topopt/README.md#load-cases). `shape_from` makes a STATIC study "
-     "solve a topology study's result instead of meshing the body: {study, "
+     "solves every case on one K (one factor of it below the iterative "
+     "threshold, each case iteratively -- the GPU first -- above it) and "
+     "reports each (docs/topopt/README.md#load-cases). `shape_from` makes a "
+     "STATIC study solve a topology study's result instead of meshing the "
+     "body: {study, "
      "threshold? (0..1, 0 = the volume-matched level)} or {study, whole: "
      "true} (every tet of its design domain, the solid reference); null "
      "clears it "
@@ -1656,7 +1658,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "default the volume-matched level) connected to the supports, and "
      "'<name>: solid', every tet of the design domain -- with the topology "
      "study's supports, loads and load cases, and solves both as a JOB "
-     "(kind 'check'; one factorisation each serves every case): it answers "
+     "(kind 'check'; each one solve of K serving every case): it answers "
      "{started, job, kind, shape_study, solid_study}, study_status {job} "
      "follows it, cancel_study {job} stops it, and it is cancelled with "
      "its connection unless `outlive_client: true`. When both studies "
@@ -1770,7 +1772,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(the load reached over the load it runs to, from ccx's .sta, as each "
      "increment lands). A running in-house static study says `iterations`: "
      "its iterative solve's so far, on the CPU or the GPU (0 for a direct "
-     "one).",
+     "one), and `solver` only once it has chosen one (from its mesh's size: "
+     "absent while it meshes and assembles).",
      "id, job, study, simulation"},
     {"study_results",
      "Result summary: {type, elements, nodes, stale} plus a `bodies` "
@@ -4171,8 +4174,11 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       if (srs.running) {
         json out{{"running", true},
                  {"job", jobId},
-                 {"solver", srs.solver},
                  {"elapsed_seconds", srs.elapsedSeconds}};
+        // Absent until the run has chosen one: a static study chooses
+        // once its mesh says how big K is.
+        if (*srs.solver != '\0')
+          out["solver"] = srs.solver;
         // A CalculiX run's memory estimate, once its mesh said how big
         // (docs/simulation/README.md#calculix).
         if (srs.memoryEstimateBytes > 0)

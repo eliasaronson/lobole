@@ -40,7 +40,9 @@ struct TopoRunStatus {
 struct StudyRunStatus {
   bool running = false;
   double elapsedSeconds = 0.0;
-  const char* solver = ""; // fem::CpuSolverName of the running study's type
+  // The solver the run chose, "" before a static or thermal one has (its
+  // mesh says how big K is); a modal or buckling run's is its type's.
+  const char* solver = "";
   // A CalculiX run's memory estimate (bytes) once its mesh said how big it
   // is; 0 otherwise (docs/simulation/README.md#calculix).
   uint64_t memoryEstimateBytes = 0;
