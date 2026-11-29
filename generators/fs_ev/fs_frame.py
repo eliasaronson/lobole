@@ -977,6 +977,97 @@ def check_rules(g):
     return out
 
 
+def untriangulated_bays(g):
+    """check_frame's question on the DESIGN graph, with exact nodes: nodes
+    are member ends (1 mm), edges the members cut at every node on them, a
+    bay a flat (5 %) four-cycle with neither diagonal. Hoops are one member
+    through their bends (their corners are not nodes). Returns the bays'
+    corner node lists."""
+    pts = []
+
+    def nid(p):
+        for i, q in enumerate(pts):
+            if norm(sub(p, q)) < 1.0:
+                return i
+        pts.append(tuple(p))
+        return len(pts) - 1
+    for m in g.members:
+        nid(m["points"][0])
+        nid(m["points"][-1])
+    edges = set()
+    for m in g.members:
+        on = []
+        for i, q in enumerate(list(pts)):
+            d, at, _ = poly_dist(q, m["points"])
+            if d < 1.0:
+                on.append((at, i))
+        on.sort()
+        for (a1, i), (a2, j) in zip(on, on[1:]):
+            if i != j:
+                edges.add((min(i, j), max(i, j)))
+    adj = {}
+    for i, j in edges:
+        adj.setdefault(i, set()).add(j)
+        adj.setdefault(j, set()).add(i)
+
+    # two nodes on one STRAIGHT run of one member are braced by it, however
+    # many nodes lie between
+    straight = set()
+    for m in g.members:
+        P = m["points"]
+        for k in range(len(P) - 1):
+            on = [i for i, q in enumerate(pts)
+                  if seg_point_dist(q, P[k], P[k + 1])[0] < 1.0]
+            for i in on:
+                for j in on:
+                    if i < j:
+                        straight.add((i, j))
+
+    def joined(i, j):
+        key = (min(i, j), max(i, j))
+        return key in edges or key in straight
+    seen, out = set(), []
+    for u in adj:
+        for w in adj:
+            if w <= u or joined(u, w):
+                continue
+            sh = sorted(adj[u] & adj[w])
+            for a_ in range(len(sh)):
+                for b_ in range(a_ + 1, len(sh)):
+                    v, x = sh[a_], sh[b_]
+                    if joined(v, x):
+                        continue
+                    A, B, C, E = pts[u], pts[v], pts[w], pts[x]
+                    n = (
+                        (C[1] - A[1]) * (B[2] - A[2]) - (C[2] - A[2]) * (B[1] - A[1]),
+                        (C[2] - A[2]) * (B[0] - A[0]) - (C[0] - A[0]) * (B[2] - A[2]),
+                        (C[0] - A[0]) * (B[1] - A[1]) - (C[1] - A[1]) * (B[0] - A[0]))
+                    area = norm(n)
+                    span = max(norm(sub(C, A)), norm(sub(E, B)))
+                    if area < 1e-9:
+                        continue
+                    if abs(dot(unit(n), sub(E, A))) > 0.05 * span:
+                        continue
+                    # a "bay" with three corners on one straight is a
+                    # triangle with a node on its side: not a bay
+                    quad = [A, B, C, E]
+                    flat3 = False
+                    for k in range(4):
+                        p0, p1, p2 = quad[k - 1], quad[k], quad[(k + 1) % 4]
+                        e1, e2 = unit(sub(p0, p1)), unit(sub(p2, p1))
+                        if abs(dot(e1, e2)) > 0.995:
+                            flat3 = True
+                    if flat3:
+                        continue
+                    key = tuple(sorted((u, v, w, x)))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append([tuple(round(c, 1) for c in pts[k])
+                                for k in (u, v, w, x)])
+    return out
+
+
 def check_rear_ia(g):
     """T 3.15.5 in rear view: slide a 100 mm tall window from 30 to 350 mm;
     each position must hold the full section of one horizontal rear member.
