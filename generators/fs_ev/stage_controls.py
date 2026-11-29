@@ -60,10 +60,11 @@ FOOTWELL = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
 COCKPIT = ["Front hoop", "FH base", "SIS upper L", "SIS upper R",
            "Seat cross", "Seat post L", "Seat post R", "Main hoop",
            "Shoulder harness bar", "MH plane V L", "MH plane V R",
-           "MH plane diagonal L", "MH plane diagonal R"]
-THROUGH_FIREWALL = ["Harness strut L", "Harness strut R",
-                    "Harness plane V (bolted) L",
-                    "Harness plane V (bolted) R"]
+           "MH plane diagonal L", "MH plane diagonal R",
+           # the seat's sides run between these (the car's clash sweep
+           # found the seat through them when they were not here)
+           "SIS diagonal front L", "SIS diagonal front R",
+           "SIS diagonal rear L", "SIS diagonal rear R"]
 
 
 def ok(r, what):
@@ -322,7 +323,7 @@ def build_pedals(d, pd, L):
 
 def build_seat(d, se):
     part(d, "Seat")
-    w = C.SEAT_W_OUT
+    w = se["half_width"]
     sk = add(d, {"type": "Sketch", "name": "Seat profile",
                  "plane": T._plane_xz(w),
                  "entities": T._poly(se["profile"])})
@@ -338,12 +339,64 @@ def build_seat(d, se):
                 "mode": "new_body", "end_mode": "blind"})
 
 
+def firewall_crossings(fw, g):
+    """Every frame member that passes through the firewall's plane inside
+    its outline (grown by the tube's radius): the harness struts and their
+    V, and the rear bay's rails, diagonals and the rear top's V where they
+    leave the main hoop. Each gets a hole, sealed by a grommet."""
+    xa, xb = fw["x"], fw["x"] + C.FW_INSULATOR + C.FW_AL
+    out = []
+    for m in g.members:
+        pts = m["points"]
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            if min(a[0], b[0]) > xb or max(a[0], b[0]) < xa \
+                    or abs(b[0] - a[0]) < 1e-6:
+                continue
+            t = (0.5 * (xa + xb) - a[0]) / (b[0] - a[0])
+            y = a[1] + t * (b[1] - a[1])
+            z = a[2] + t * (b[2] - a[2])
+            r = m["od"] / 2.0 + C.FW_GROMMET
+            ys = [q[0] for q in fw["outline"]]
+            zs = [q[1] for q in fw["outline"]]
+            near = C._inside((y, z), fw["outline"]) or any(
+                C._inside((y + dy, z + dz), fw["outline"])
+                for dy, dz in ((r, 0), (-r, 0), (0, r), (0, -r)))
+            if near and min(ys) - r <= y <= max(ys) + r \
+                    and min(zs) - r <= z <= max(zs) + r:
+                out.append({"member": m["name"], "segment": [a, b],
+                            "at_yz": [round(y, 1), round(z, 1)]})
+    return out
+
+
+def firewall_notches(fw, g):
+    """The accumulator's front mounts (fs_accumulator.mounts: tab on the MH
+    base, the bracket's leg on it, two gussets) cross the firewall's plane:
+    a notch at its foot round each, the grommet's gap all round."""
+    import fs_accumulator as A
+    ms, _, _ = A.mounts(g)
+    out = []
+    for m in ms:
+        if m["member"] != "MH base":
+            continue
+        yc = m["position"][1]
+        h = A.BRACKET_W / 2.0 + A.GUSSET_T / 2.0 + C.FW_GROMMET
+        out.append({"mount": m["name"], "y": (yc - h, yc + h),
+                    "z": (g.lay["z_floor"] - A.S.TUBE["impact"][0],
+                          A.Z_BR + A.BRACKET_T + A.GUSSET + C.FW_GROMMET)})
+    return out
+
+
 def build_firewall(d, fw, g):
     """Two parts, a layer each: the driver-side insulator and the TS-side
-    aluminium (T 4.8.7), holes where the harness struts pass (sealed by
-    grommets)."""
-    by = {m["name"]: m for m in g.members}
+    aluminium (T 4.8.7); a hole wherever a frame member passes (sealed by
+    a grommet) and a notch at the foot round each of the accumulator's
+    front mounts."""
     x0 = fw["x"]
+    holes = firewall_crossings(fw, g)
+    notches = firewall_notches(fw, g)
+    fw["holes"] = [h["member"] for h in holes]
+    fw["notches"] = notches
     layers = (("Firewall insulator (FR4, driver side)", x0, C.FW_INSULATOR),
               ("Firewall aluminium (TS side)", x0 + C.FW_INSULATOR,
                C.FW_AL))
@@ -355,15 +408,25 @@ def build_firewall(d, fw, g):
         add(d, {"type": "Extrude", "name": nm, "sketch_id": sk,
                 "distance": float(t), "mode": "new_body",
                 "end_mode": "blind"})
-        for mn in THROUGH_FIREWALL:
-            m = by[mn]
+        od = {m["name"]: m["od"] for m in g.members}
+        for h in holes:
+            mn = h["member"]
+            a, b = h["segment"]
             cv = add(d, {"type": "Curve3D", "name": mn + " hole axis",
                          "kind": "bent_path", "radius": 10.0,
-                         "points": [list(m["points"][0]),
-                                    list(m["points"][-1])]})
+                         "points": [list(a), list(b)]})
             add(d, {"type": "Pipe", "name": mn + " hole", "path_id": cv,
-                    "outer_diameter": m["od"] + 2 * C.FW_GROMMET,
+                    "outer_diameter": od[mn] + 2 * C.FW_GROMMET,
                     "wall_thickness": 0.0, "mode": "cut"})
+        for n in notches:
+            (y0, y1), (z0, z1) = n["y"], n["z"]
+            sk = add(d, {"type": "Sketch", "name": n["mount"] + " notch",
+                         "plane": T._plane_yz(xa - 1.0),
+                         "entities": T._poly([(y0, z0), (y1, z0), (y1, z1),
+                                              (y0, z1)])})
+            add(d, {"type": "Extrude", "name": n["mount"] + " notch",
+                    "sketch_id": sk, "distance": float(t) + 2.0,
+                    "mode": "cut", "end_mode": "blind"})
 
 
 def build_head_restraint(d, hr):
@@ -525,7 +588,7 @@ def main():
         st["fh_x"] = L["x_fh"]
         st["fh_top_cl"] = L["z_fh_top"]
         pd = C.pedals(L)
-        se = C.seat(L["percy"])
+        se = C.seat(L["percy"], g)
         fw = C.firewall(L)
         by = {m["name"]: m for m in g.members}
         legs = []

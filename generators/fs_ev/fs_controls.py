@@ -300,8 +300,13 @@ def pedal_outline(pv, face, bar=None):
 
 
 # --- seat ------------------------------------------------------------------
-SEAT_W_OUT = 245.0           # half-width, outer: inside the lower rails
-#                              (y ~266 at the seat) less their radius and 8
+SEAT_W_OUT = 245.0           # half-width, outer, at most: inside the lower
+#                              rails (y ~266 at the seat) less their radius
+#                              and 8; seat_half_width narrows it to the
+#                              frame round the seat (the SIS diagonals come
+#                              in to y 248 at the pan's front edge)
+SEAT_FRAME_GAP = 8.0         # the seat's side walls clear every frame tube
+#                              by this much (a hand between for the fitting)
 SEAT_FRONT_X_BACK = 250.0    # the seat pan's front edge, ahead of the hip
 #                              (mid-thigh)
 SEAT_TOP_Z = 650.0           # the back's top: past Percy's shoulder top
@@ -310,7 +315,7 @@ SEAT_SKIN, SEAT_FOAM = 2.0, 8.0   # S.SEAT_SHELL_MM = 10: composite + foam
 SEAT_FOAM_KG_M3 = 40.0       # a seat foam (EPP / PU), density assumed
 
 
-def seat(p=None):
+def seat(p=None, g=None):
     """The seat's side profile: its inner surface tangent to Percy's hip
     circle at the bottom and to both circles along the back (the T 4.3.4
     placement), the shell 10 mm (fs_spec.SEAT_SHELL_MM) outside it."""
@@ -337,8 +342,62 @@ def seat(p=None):
     profile = [inner[0], inner[1], inner[2], outer[2], outer[1], outer[0]]
     side = [outer[0], outer[1], back_point(r + t, SEAT_SIDE_Z),
             (x0, SEAT_SIDE_Z)]
-    return {"profile": profile, "side": side, "inner": inner,
-            "outer": outer, "lowest_z": z_in - t}
+    out = {"profile": profile, "side": side, "inner": inner,
+           "outer": outer, "lowest_z": z_in - t, "half_width": SEAT_W_OUT}
+    if g is not None:
+        out["half_width"] = seat_half_width(g, out)
+    return out
+
+
+def seat_half_width(g, se, step=10.0):
+    """The widest the seat can be (<= SEAT_W_OUT) with every point of its
+    side view, at its outer half-width, SEAT_FRAME_GAP clear of every frame
+    tube. The shell is one extrusion across the car, so the narrowest
+    place along it sets the width."""
+    pts = []
+    for poly in (se["profile"], se["side"]):
+        xs = [q[0] for q in poly]
+        zs = [q[1] for q in poly]
+        x = min(xs)
+        while x <= max(xs):
+            z = min(zs)
+            while z <= max(zs):
+                if _inside((x, z), poly):
+                    pts.append((x, z))
+                z += step
+            x += step
+        pts.extend(poly)
+
+    lo_x = min(q[0] for q in pts) - 60.0
+    hi_x = max(q[0] for q in pts) + 60.0
+    segs = [(m["points"][i], m["points"][i + 1], m["od"] / 2.0)
+            for m in g.members
+            if max(q[0] for q in m["points"]) > lo_x
+            and min(q[0] for q in m["points"]) < hi_x
+            for i in range(len(m["points"]) - 1)]
+
+    z_pan = se["lowest_z"]
+
+    def clear(w):
+        for a, b, r in segs:
+            ab = [b[k] - a[k] for k in range(3)]
+            ll = sum(c * c for c in ab) or 1e-12
+            for x, z in pts:
+                for y in (w, -w):
+                    p = (x, y, z)
+                    t = max(0.0, min(1.0, sum((p[k] - a[k]) * ab[k]
+                                              for k in range(3)) / ll))
+                    q = [a[k] + t * ab[k] for k in range(3)]
+                    # the pan's underside sits ON the seat cross and the
+                    # floor (touching); everything above it keeps the gap
+                    gap = SEAT_FRAME_GAP if z > z_pan + 1.0 else -0.5
+                    if math.dist(p, q) < r + gap:
+                        return False
+        return True
+    w = SEAT_W_OUT
+    while w > 150.0 and not clear(w):
+        w -= 1.0
+    return w
 
 
 # --- firewall ----------------------------------------------------------------

@@ -348,7 +348,7 @@ def controls_design(g):
     st["fh_x"] = L["x_fh"]
     st["fh_top_cl"] = L["z_fh_top"]
     pd = C.pedals(L)
-    se = C.seat(L["percy"])
+    se = C.seat(L["percy"], g)
     fw = C.firewall(L)
     by = {m["name"]: m for m in g.members}
     legs = []
