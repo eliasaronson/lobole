@@ -178,9 +178,9 @@ def shop_checks(d, g, rec):
             "box: the same box argument",
             "main hoop braces + the rear top member + the hoop top: the "
             "usual open brace plane of a rearward-braced main hoop",
-            "the shoulder harness bar, its struts and the rear top cross: "
-            "the struts' plane; triangulating it is a candidate (one tube "
-            "bar-left to strut-node-right)"]}
+            "the main hoop's top between its V legs and braces, and the "
+            "harness and floor planes closed by V's or panels, where the "
+            "pin-jointed view counts a gap joint as two nodes"]}
     mass = d.call("mass_properties")
     rec.r["mass"] = {"frame_kg": round(mass["total"]["mass_g"] / 1000.0, 2),
                      "centre_of_mass_mm":
@@ -265,10 +265,9 @@ def check_reqs(d, rec, reqs):
 
 # ---------------------------------------------------------------------------
 def subframe_part(d, g, rec):
-    """The cross-check sub-frame as ONE body: main hoop, its braces, the
-    harness bar, its struts and main hoop plane diagonals, unioned (no weld
-    gap: the branches run into the hoop to its axis and the union fuses
-    them). Returns the part name and the faces the studies need."""
+    """The cross-check sub-frame as ONE body: the main hoop, its braces and
+    the shoulder harness bar, unioned (no weld gap: the branches run into
+    the hoop to its axis and the union fuses them)."""
     sf = M.subframe_ext(g)
     d.call("add_part", name="Sub-frame (fused)")
     d.call("set_active_part", part="Sub-frame (fused)")
@@ -445,11 +444,53 @@ def main():
     args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     rec = Receipt()
+    old = os.path.join(OUT, "frame.json")
+    if os.path.exists(old):
+        try:
+            rec.r["previous_run"] = {"mass_kg": json.load(open(old))
+                                     ["mass"]["frame_kg"]}
+        except (KeyError, ValueError):
+            pass
     d = Client(port=args.port, timeout=600.0)
 
-    with rec.step("design (node graph, rules)"):
+    with rec.step("design (node graph, right-sizing, rules)"):
         g = F.design()
+        # right-size every member on the beam model (fs_frame_fem): the
+        # lightest stocked tube per role that holds every load case
+        sizing = M.size_members(g)
+        rec.r["sizing"] = sizing
+        mh = g.find("Main hoop")
+        if (mh["od"], mh["wall"]) != tuple(S.TUBE["main_hoop"]):
+            raise SystemExit(f"the sizing put the main hoop at {mh['size']} "
+                             f"but the layout assumes fs_spec.TUBE"
+                             f"['main_hoop'] {S.TUBE['main_hoop']}: update it")
         F.place_templates(g)
+        rec.r["design_choices"] = [
+            {"choice": "main hoop braces land on the hoop's top cross bar "
+             "(26.5 mm apart, inside the main hoop V's legs) and run to the "
+             "rear plane's top corners; the rear plane moves back to keep 30 "
+             "deg in side view", "rule": "T 3.11.3",
+             "x_rear_mm": round(g.lay["x_rear"], 1),
+             "x_rear_tsac_mm": round(g.lay["x_rear_tsac"], 1)},
+            {"choice": "accumulator lift-out path: the main hoop braces are "
+             "BOLTED at both ends, one M10 8.8 on the tube centreline (T "
+             "3.16.4), as are the rear top cross, its V's and the harness "
+             "plane V; each bolted joint is checked at 30 kN (T 3.16.1) "
+             "against the beam model's largest axial force. Routing the "
+             "braces outboard of the box is not possible from the hoop's "
+             "top, so bolting is the compliant and lighter choice",
+             "rule": "T 3.16.4, T 3.16.1"},
+            {"choice": "a V in the main hoop's plane from the top cross bar "
+             "to the harness nodes, and one below the SIS (firewall plane)",
+             "rule": "SES MH (design requirement)"},
+            {"choice": "floor: cross members only at lower-wishbone "
+             "stations, diagonals only in the footwell; a bonded floor panel "
+             "closes the rest (not in the beam model: conservative)",
+             "rule": "T 4.7 floor closeout"},
+            {"choice": "the shoulder-belt whole-frame case and the SES main "
+             "hoop case are held at the hoops' feet and the rear bay's lower "
+             "corners (translations): the car's structural corners",
+             "rule": "T 4.5.3 whole frame, SES MH"}]
         rules = F.check_rules(g)
         L = g.lay
         rec.r["layout"] = {k: L[k] for k in (
@@ -520,13 +561,22 @@ def main():
         rec.r["torsion"] = tor
         cases = M.rule_cases(g)
         rec.r["load_cases"] = cases
+        bolted = [m["name"] for m in g.members
+                  if "bolted" in m["name"] or m["name"].startswith("MH brace")]
+        worst = max(((c["axial_n"].get(b, 0), b, c["case"]) for c in cases
+                     for b in bolted))
+        rules.append(R.report("T 3.16.1", worst[0] <= 30000.0,
+                              {"largest_axial_n": worst[0],
+                               "member": worst[1], "case": worst[2]},
+                              M.LABEL))
         for c in cases:
-            if "information" in c["case"]:
-                continue
             rid = c["rule"]
-            rules.append(R.report(rid, c["factor_of_safety"] >= 1.0,
+            ok = c["factor_of_safety"] >= 1.0 and c.get("passes", True)
+            rules.append(R.report(rid, ok,
                                   {"case": c["case"],
                                    "fos": c["factor_of_safety"],
+                                   "load_point_moved_mm":
+                                       c["load_point_displacement_mm"],
                                    "peak_mpa": c["max_von_mises_mpa"],
                                    "allowable_mpa": c["allowable_mpa"]},
                                   M.LABEL))

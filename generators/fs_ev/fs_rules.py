@@ -121,6 +121,22 @@ RULES = [
     Rule("T 4.5.3", "shoulder and lap anchorages 13 kN, anti-sub 6.5 kN",
          {"shoulder_n": 13000.0, "lap_n": 13000.0, "antisub_n": 6500.0},
          "fem", "fs_frame_fem"),
+    Rule("T 4.5.3 whole frame", "the shoulder belts' 2 x 13 kN carried by "
+         "the WHOLE frame to its supports without yield at the welds (a "
+         "design requirement set for this car, beyond the rule's anchorage "
+         "check)", {"n": 13000.0, "allowable_mpa": 180.0}, "fem",
+         "fs_frame_fem"),
+    Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
+         "down at the top) on the whole frame: no yield at the welds, top "
+         "deflection <= 25 mm (a design requirement here; the load is the "
+         "SES's, not the rules text's)", {"n": (5000.0, 6000.0, -9000.0),
+                                         "allowable_mpa": 180.0,
+                                         "max_mm": 25.0}, "fem",
+         "fs_frame_fem"),
+    Rule("T 3.16.1", "each bolted primary-structure attachment carries 30 kN "
+         "in any direction (one M10 8.8 on the tube's centreline suffices for "
+         "hoop bracing and its supports, T 3.16.4)", {"n": 30000.0}, "fem",
+         "fs_frame_fem"),
     Rule("T 4.5.4", "lap and anti-sub closer than 100 mm: 19.5 kN together",
          {"apart_mm": 100.0, "n": 19500.0}, "fem", "fs_frame_fem"),
     Rule("T 4.6.1", "seat lowest point not below the lowest SIS member's "
@@ -209,7 +225,8 @@ def section_props(od, wall):
 
 def table2_check(role, od, wall):
     """T 3.2.1 Table 2 for one member role: (passes, area, I)."""
-    row = {"hoop": "T 3.2.1 hoop", "harness": "T 3.2.1 hoop",
+    row = {"hoop": "T 3.2.1 hoop", "main_hoop": "T 3.2.1 hoop",
+           "harness": "T 3.2.1 hoop",
            "impact": "T 3.2.1 impact",
            "support": "T 3.2.1 support"}.get(role)
     a, i = section_props(od, wall)

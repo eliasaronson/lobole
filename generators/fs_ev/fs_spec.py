@@ -179,7 +179,7 @@ HELMET_LINE_DESIGN_MM = 55.0
 # (src/core/tube/Rules.cpp StructuralRounds), 4130-class steel. The lightest
 # stocked round that meets the role's row:
 #   hoops + shoulder harness bar (wall 2.0, A 173, I 11 320): 25.4 x 2.4
-#     A 173.4, I 11 592 (1" x 0.095"); 30 x 2 also passes at +1 % mass.
+#     A 173.4, I 11 592 (1" x 0.095"), or 30 x 2 (below).
 #   impact, bulkhead, hoop bracing, harness (1.2, 119, 8 509): 25.4 x 1.65
 #     A 123.1, I 8 722 (1" x 0.065").
 #   bulkhead support, MH bracing support (1.2, 91, 6 695): 25.4 x 1.245
@@ -187,7 +187,17 @@ HELMET_LINE_DESIGN_MM = 55.0
 #   secondary (not primary structure: suspension bays' local members):
 #     19.05 x 1.245 (3/4" x 0.049").
 TUBE = {
-    "hoop": (25.4, 2.4),
+    # hoops: 30 x 2 (A 175.9, I 17 329) rather than 25.4 x 2.4 (A 173.4,
+    # I 11 592): the same mass a metre, 1.5x the stiffness, and the 25.4
+    # members land on a LARGER tube (no equal-diameter tangent copes). The
+    # main hoop's top carries the SES load (fs_frame_fem). Bend >= 3 x 30 =
+    # 90 mm (T 3.8.2): the 101.6 die.
+    "hoop": (30.0, 2.0),
+    # the main hoop a size up, 31.75 x 2.4 (A 221, I 23 990): the beam
+    # model's right-sizing (fs_frame_fem.size_members) needs it for the
+    # whole-frame shoulder-belt and SES main hoop cases at the welded yield;
+    # bend >= 3 x 31.75 = 95.3 mm (T 3.8.2): still the 101.6 die
+    "main_hoop": (31.75, 2.4),
     "impact": (25.4, 1.65),
     "support": (25.4, 1.245),
     "secondary": (19.05, 1.245),
@@ -216,7 +226,7 @@ ACCUMULATOR_SIZE_MM = (420.0, 400.0, 200.0)   # x, y, z
 # bay's floor, centred across. fs_frame.design() derives it and ASSERTS it
 # equals this, so the accumulator phase can read a number while the frame
 # stays the one that decides it.
-ACCUMULATOR_BOX = {"x": (1193.5, 1613.5), "y": (-200.0, 200.0),
+ACCUMULATOR_BOX = {"x": (1199.8, 1619.8), "y": (-200.0, 200.0),
                    "z": (72.7, 272.7)}
 # Where the suspension's INBOARD pickups may go, one box per corner (left
 # side, y > 0; the right mirrors): the frame routes a node or a tab to any

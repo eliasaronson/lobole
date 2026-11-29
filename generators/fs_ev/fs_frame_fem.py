@@ -179,6 +179,8 @@ class Model:
             ue = np.r_[U[a], U[b]]
             f = k @ (Tm @ ue)
             worst = 0.0
+            self.axial = getattr(self, "axial", {})
+            self.axial[name] = max(self.axial.get(name, 0.0), abs(f[0]))
             for e in (0, 6):
                 N = f[e]
                 Tq = f[e + 3]
@@ -346,10 +348,19 @@ def _case(g, name, rid, points, forces, allow=SY_WELD, local=None):
         loads[at[k]] = loads.get(at[k], np.zeros(6)) + \
             np.r_[np.asarray(f, float), 0, 0, 0]
     U = mod.solve(fixed, loads)
+    mod.axial = {}
     st = mod.stresses(U)
     vm, member, _, _ = st[0]
+    per = {}
+    for s, nm, _, _ in st:
+        per[nm] = max(per.get(nm, 0.0), s)
     dmax = float(np.max(np.linalg.norm(U[:, :3], axis=1)))
+    dload = float(np.max([np.linalg.norm(U[at[k]][:3])
+                          for k in range(len(forces))]))
     return {"case": name, "rule": rid, "source": LABEL,
+            "per_member": {k: round(v, 1) for k, v in per.items()},
+            "axial_n": {k: round(v) for k, v in mod.axial.items()},
+            "load_point_displacement_mm": round(dload, 2),
             "held": ("the hoops' feet and the rear bay's lower corners"
                      if local is None else
                      "attachment structure alone, clamped at " +
@@ -413,9 +424,12 @@ def rule_cases(g):
         out.append(_case(g, f"harness bar 2 x 7 kN at {ang:+.0f} deg",
                          "T 5.5.2", anchors, [7000.0 * d] * 2,
                          local=HARNESS_LOCAL))
+        # ...and on the WHOLE frame, against the welded YIELD: a design
+        # requirement here (the belts' load reaching the frame's supports
+        # without yielding anything on the way)
         out.append(_case(g, f"shoulder belts 2 x 13 kN at {ang:+.0f} deg, "
-                         "whole frame (information)", "T 4.5.3", anchors,
-                         [13000.0 * d] * 2, allow=SU_WELD))
+                         "whole frame", "T 4.5.3 whole frame", anchors,
+                         [13000.0 * d] * 2, allow=SY_WELD))
     # lap and anti-sub belts at one anchorage (T 5.6.1's second setup):
     # T 4.5.4's 19.5 kN a side, 13 kN along the lap belt toward the hip and
     # 6.5 kN up toward the groin
@@ -441,40 +455,125 @@ def rule_cases(g):
                                                  np.asarray(a)))
     out.append(_case(g, "head restraint 890 N rearward", "T 5.7.3", legs,
                      [np.array([445.0, 0, 0])] * 2))
-    # The SES spreadsheet's main hoop case on the whole frame (information:
-    # the SES's load, not the rules text's, digest section 5 #21 [AMBIG])
+    # The SES spreadsheet's main hoop case on the whole frame: the SES's
+    # load, not the rules text's (digest section 5 #21 [AMBIG]), held here
+    # as a DESIGN requirement: no yield at the welds (180 MPa) and the
+    # hoop's top moving no more than 25 mm.
     mh_top = (L["x_mh"], 0.0, L["z_mh_top"])
-    c = _case(g, "SES main hoop reference 5/6/-9 kN at the top, whole "
-              "frame (information)", "SES", [mh_top],
-              [np.asarray(MH_TOP_LOAD)], allow=SY)
+    c = _case(g, "SES main hoop 5/6/-9 kN at the top, whole frame", "SES MH",
+              [mh_top], [np.asarray(MH_TOP_LOAD)], allow=SY_WELD)
+    c["max_top_deflection_mm"] = 25.0
+    c["passes"] = (c["factor_of_safety"] >= 1.0
+                   and c["load_point_displacement_mm"] <= 25.0)
     out.append(c)
     return out
+
+
+# ---------------------------------------------------------------------------
+# right-sizing: the lightest stocked tube per member that keeps its role's
+# T 3.2.1 row and every load case under its allowable
+LADDER = {
+    # a hoop is bent round the 101.6 die: T 3.8.2 caps its OD at 33.8
+    "hoop": [(30.0, 2.0), (31.75, 2.4)],
+    "main_hoop": [(30.0, 2.0), (31.75, 2.4)],
+    "harness": [(25.4, 2.4), (25.4, 2.6), (31.75, 2.4), (38.1, 2.6)],
+    "impact": [(25.4, 1.65), (25.4, 2.4), (25.4, 2.6), (31.75, 2.4),
+               (38.1, 2.6)],
+    "support": [(25.4, 1.245), (25.4, 1.65), (25.4, 2.4)],
+    "floor": [(19.05, 1.245), (25.4, 1.245), (25.4, 1.65)],
+    "secondary": [(19.05, 1.245), (25.4, 1.245), (25.4, 1.65)],
+}
+
+
+def _set_size(m, od, wall):
+    m["od"], m["wall"] = od, wall
+    m["size"] = f"{od:g}x{wall:g}"
+
+
+def size_members(g, target_k=None, max_iter=60):
+    """Start every member at its role's lightest stocked tube (the T 3.2.1
+    row's minimum for primary structure); step up, member by member (a
+    left/right pair together), the most overstressed member first, until
+    no load case overstresses any; then, while the torsional stiffness is under the
+    target, step up the floor's diagonals. Returns the log."""
+    target_k = target_k or S.TARGET["torsional_stiffness_nm_per_deg"]
+    before = frame_mass(g.members)
+    log = {"mass_before_kg": round(before, 2), "steps": []}
+    for m in g.members:
+        _set_size(m, *LADDER[m["role"]][0])
+
+    def pair(name):
+        base = name[:-2] if name[-2:] in (" L", " R") else name
+        return [m for m in g.members if m["name"] in
+                (name, base + " L", base + " R")]
+    for it in range(max_iter):
+        over = {}
+        for c in rule_cases(g):
+            for nm, s in c["per_member"].items():
+                if s > c["allowable_mpa"]:
+                    over[nm] = max(over.get(nm, 0.0), s / c["allowable_mpa"])
+        if not over:
+            break
+        moved = []
+        # one member (pair) a step: the worst first, since stiffening it
+        # unloads its neighbours; mass per metre breaks a near tie
+        worst = max(over, key=lambda n: over[n])
+        for nm in [worst]:
+            for m in pair(nm):
+                lad = LADDER[m["role"]]
+                k = lad.index((m["od"], m["wall"]))
+                if k + 1 < len(lad) and m["name"] not in moved:
+                    _set_size(m, *lad[k + 1])
+                    moved.append(m["name"])
+        log["steps"].append({"over": {k: round(v, 2) for k, v in
+                                      over.items()}, "upsized": moved})
+        if not moved:
+            log["unresolved"] = over
+            break
+    k = torsion(g)["stiffness_nm_per_deg"]
+    while k < target_k:
+        floor = [m for m in g.members if m["role"] == "floor"]
+        bumped = False
+        for m in floor:
+            lad = LADDER["floor"]
+            i = lad.index((m["od"], m["wall"]))
+            if i + 1 < len(lad):
+                _set_size(m, *lad[i + 1])
+                bumped = True
+        if not bumped:
+            log["torsion_short"] = k
+            break
+        k = torsion(g)["stiffness_nm_per_deg"]
+        log["steps"].append({"torsion": round(k), "upsized": "floor"})
+    log["mass_after_kg"] = round(frame_mass(g.members), 2)
+    log["torsion_nm_per_deg"] = round(k)
+    log["sizes"] = {m["name"]: m["size"] for m in g.members
+                    if (m["od"], m["wall"]) != LADDER[m["role"]][0]}
+    return log
 
 
 # ---------------------------------------------------------------------------
 # the sub-frame the app cross-checks: main hoop, its braces, harness bar
 def subframe(g):
     """The members of the cross-check sub-frame and where it is held: the
-    main hoop, its braces, the shoulder harness bar, the harness struts and
-    the main hoop plane diagonals. The braces and struts stop at their rear
-    ends, the hoop at its feet; all six ends are clamped (in the app on
-    their end faces, here on all six DOF)."""
-    names = ["Main hoop", "MH brace L", "MH brace R",
-             "Shoulder harness bar", "Harness strut L", "Harness strut R",
-             "MH plane diagonal L", "MH plane diagonal R"]
+    main hoop, its two braces and the shoulder harness bar (each branch
+    lands on the hoop alone: a node where three tubes meet a fourth makes
+    slivers a solid mesher cannot triangulate). The braces stop at their
+    rear ends, the hoop at its feet; all four ends are clamped (in the app
+    on their end faces, here on all six DOF)."""
+    names = ["Main hoop", "MH brace L", "MH brace R", "Shoulder harness bar"]
     mem = [g.find(n) for n in names]
     mh = mem[0]
     top = (mh["points"][2][0], 0.0, max(q[2] for q in mh["points"]))
     held = [mh["points"][0], mh["points"][-1], mem[1]["points"][-1],
-            mem[2]["points"][-1], mem[4]["points"][-1],
-            mem[5]["points"][-1]]
-    # The fused body's branches are a little under the hoop's OD, each its
-    # own: two equal tubes meeting at their axes are TANGENT at the joint's
-    # sides, which a boolean union cannot fuse into a valid solid. Both
-    # models use these diameters (0.1-0.5 mm under nominal, walls as built).
+            mem[2]["points"][-1]]
+    # The fused body's branches are a little under their nominal OD, each
+    # its own: two tubes meeting at their axes with one diameter are
+    # TANGENT at the joint's sides, which a boolean union cannot fuse into
+    # a valid solid. Both models use these diameters.
     mem = [dict(m) for m in mem]
     for k, m in enumerate(mem):
-        m["od"] = m["od"] if k == 0 else round(m["od"] - 0.1 - 0.06 * k, 2)
+        m["od"] = m["od"] if k == 0 else round(m["od"] - 0.1 - 0.11 * k, 2)
     return {"members": mem, "held": held, "top": top}
 
 

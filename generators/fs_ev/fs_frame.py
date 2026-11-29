@@ -46,7 +46,9 @@ TAB_REACH = 40.0              # a pickup on a tab: its bolt no further than
 #                               this from the tube's surface (a double-shear
 #                               clevis tab of 4 mm plate; FS tabs run 25-45)
 
-R_TUBE = S.TUBE["impact"][0] / 2.0   # every primary member is 25.4 OD
+R_TUBE = S.TUBE["impact"][0] / 2.0   # every primary member but the hoops
+RH = S.TUBE["hoop"][0] / 2.0         # the front hoop's radius
+RM = S.TUBE["main_hoop"][0] / 2.0    # the main hoop's
 
 
 def size_name(od, wall):
@@ -146,19 +148,19 @@ def layout():
     # Main hoop: behind the helmet by the head restraint stack (T 4.3.4's
     # 25 mm, T 5.7.2's 40 mm pad, plate, bracket), vertical in side view
     # (T 3.9.2 < 10 deg, T 3.9.4).
-    L["x_mh"] = p["head"][0] + p["r_head"] + S.HEAD_RESTRAINT_STACK_MM + r
+    L["x_mh"] = p["head"][0] + p["r_head"] + S.HEAD_RESTRAINT_STACK_MM + RM
     # Front hoop: the wheel's forward-most surface 150 mm behind its rear
     # surface (T 2.8.6: <= 250); its top the spec's margin over the wheel's
     # top (T 2.8.8). Vertical in side view (T 3.10.3 <= 20 deg).
-    L["x_fh"] = w["front_x"] - S.WHEEL_BEHIND_FRONT_HOOP_MM - r
-    L["z_fh_top"] = w["top_z"] + S.FRONT_HOOP_OVER_WHEEL_MM - r
+    L["x_fh"] = w["front_x"] - S.WHEEL_BEHIND_FRONT_HOOP_MM - RH
+    L["z_fh_top"] = w["top_z"] + S.FRONT_HOOP_OVER_WHEEL_MM - RH
     # Bulkhead: ahead of the pedal face by the pedal box (fs_spec).
     L["x_bulkhead"] = S.PEDAL_FACE_X - S.PEDAL_TO_BULKHEAD_MM
     # Accumulator: behind the main hoop's rear surface by the firewall and
     # its stand-off (30 mm), on the rear bay floor (5 mm of mounts over the
     # floor tubes' tops), centred across; sized in fs_spec from the cells.
     ax, ay, az = S.ACCUMULATOR_SIZE_MM
-    x0 = L["x_mh"] + r + 30.0
+    x0 = L["x_mh"] + RM + 30.0
     z0 = L["lowest_inside"] + 5.0
     L["accumulator"] = {"x": (x0, x0 + ax), "y": (-ay / 2.0, ay / 2.0),
                         "z": (z0, z0 + az)}
@@ -172,13 +174,14 @@ def layout():
                     f"phase reads it)")
     # Rear impact structure: 25 mm behind the TSAC (T 3.15.3) to its tubes'
     # front surface.
-    L["x_rear"] = x0 + ax + 25.0 + r
+    L["x_rear_tsac"] = x0 + ax + 25.0 + r
+    L["x_rear"] = L["x_rear_tsac"]
     # The main hoop's top: as low as T 4.3.1 allows with the spec's design
     # clearance (55 mm against the rule's 50), solved.
-    fh_top = (L["x_fh"], L["z_fh_top"] + r)
+    fh_top = (L["x_fh"], L["z_fh_top"] + RH)
 
     def clear(z_cl):
-        return T.helmet_clearance(p, (L["x_mh"], z_cl + r), fh_top,
+        return T.helmet_clearance(p, (L["x_mh"], z_cl + RM), fh_top,
                                   (L["x_rear"], 0.0))["front"]
     a, b = 600.0, 2000.0
     for _ in range(80):
@@ -188,6 +191,13 @@ def layout():
         else:
             b = m
     L["z_mh_top"] = b
+    # The main hoop braces land on the hoop's TOP cross bar (where the
+    # hoop is loaded) and run straight to the rear plane's top corners:
+    # T 3.11.3 asks >= 30 deg between hoop and brace, which in side view
+    # needs the rear plane at least tan(30.5 deg) x the drop behind the
+    # hoop. It moves the rear plane back past the TSAC's 25 mm.
+    L["x_rear"] = max(L["x_rear_tsac"], L["x_mh"] + math.tan(
+        math.radians(30.5)) * (L["z_mh_top"] - REAR_TOP_Z))
     return L
 
 
@@ -197,20 +207,31 @@ MH_HALF_FOOT = 300.0   # the cockpit opening template's 550 mm apexes sit
 #                        upper SIS member's radius + 12 mm
 MH_KNEE_Z = 430.0      # where the legs start leaning in: above the upper SIS
 #                        node (z_sis) by more than the bend's arc
-MH_HALF_TOP = 200.0    # a 400 mm top: the shoulder harness bar and the head
+MH_HALF_TOP = 160.0    # a 320 mm top: the braces land on its straight,
+#                        close to where the hoop is loaded; the shoulder
+#                        harness bar and the head
 #                        restraint mount between the legs
 FH_HALF_KNEE = 250.0   # the cross-section template (350 wide, T 4.2) passes
 #                        inside with 62 mm a side for the knees' padding
 FH_KNEE_Z = 520.0
-FH_HALF_TOP = 170.0
+FH_HALF_TOP = 150.0    # leaves the 30 mm hoop 70 mm of straight between its
+#                        knee and top bends (the clamp die needs 2 x OD = 60)
 FH_BRACE_HALF = 60.0   # T 3.12.1: braces >= 100 mm apart at the hoop: 120
 BULK_HALF = 185.0      # T 3.17.7: outside width 2 x 185 + 25.4 = 395.4 < 400
 BULK_TOP_Z = 370.0     # outside height 370 - 55 + 25.4 = 340.4 < 350
 REAR_HALF = 240.0      # the TSAC's 200 + 12.5 (T 3.15.3) + r + 15
 REAR_TOP_Z = 330.0     # the TSAC protection's upper member: <= 320 mm above
 #                        the lowest inside point (T 3.15.2) to its top
-MH_BRACE_BELOW = 130.0  # MH brace node below the hoop top centreline: T
-#                        3.11.3's 160 to the TOP SURFACE less r, less margin
+MH_V_HALF = 45.0       # the main hoop V's legs on the top cross bar,
+MH_BRACE_HALF = 18.5   # the braces inside them: 26.5 mm apart (more than
+#                        one diameter, so two copes and no mitre); the
+#                        beam model's shoulder-belt case wants them close
+FLOOR_DIAGONALS = {"footwell": True, "cockpit": False, "rear": False}
+#                        the beam model: the footwell's floor diagonals are
+#                        worth 350 N.m/deg; the cockpit's and the rear bay's
+#                        ~150 each, which the bonded floor panel gives back   # MH braces land on the top cross bar's straight,
+#                        90 mm apart (T 3.11.3: <= 160 mm below the top
+#                        surface: they are 12.7 below it)
 
 
 def rear_rungs(z_floor, z_top):
@@ -304,7 +325,7 @@ class Graph:
         return p
 
     def add(self, name, pts, role, kind, former=None, side=None):
-        od, wall = S.TUBE[role]
+        od, wall = S.TUBE["secondary" if role == "floor" else role]
         m = {"name": name, "points": [tuple(map(float, q)) for q in pts],
              "role": role, "kind": kind, "od": od, "wall": wall,
              "size": size_name(od, wall),
@@ -369,8 +390,8 @@ def design(pickups=None):
     sh = (p["shoulder"][0], p["shoulder"][1] + p["r_small"])
     z_bar = sh[1] - math.tan(math.radians(5.0)) * (xm - sh[0]) - R_TUBE
     MHb = g.node("MH harness", at_z(Mk, Mt, z_bar))
-    MB = g.node("MH brace", at_z(Mk, Mt, L["z_mh_top"] - MH_BRACE_BELOW))
-    g.add("Main hoop", hoop_points(M0, Mk, Mt), "hoop", "main hoop",
+    MB = g.node("MH brace", (xm, MH_BRACE_HALF, L["z_mh_top"]))
+    g.add("Main hoop", hoop_points(M0, Mk, Mt), "main_hoop", "main hoop",
           HOOP_FORMER)
     g.add("Shoulder harness bar", [mirror(MHb), MHb], "harness",
           "shoulder harness bar")
@@ -413,16 +434,20 @@ def design(pickups=None):
     FBb = g.node("bulkhead brace", (xb, BULK_HALF - 60.0, BULK_TOP_Z))
     g.pair("FH brace", [FB, FBb], "impact", "front hoop bracing")
 
-    # Diagonals in the two planes that close the cockpit's ends: the main
-    # hoop's plane below the SIS (the firewall's plane: the seat back is
-    # ahead of it, the accumulator behind) and the front bulkhead (the AIP
+    # Diagonals in the two planes that close the cockpit's ends: a V in the
+    # main hoop's plane below the SIS (the firewall's plane: the seat back is
+    # ahead of it, the accumulator behind; its legs 30 mm apart on the hoop's
+    # base) and a diagonal in the front bulkhead (the AIP
     # covers it; T 3.17.7 asks one only over 400 x 350, it is here for
     # torsion: the beam model gives +250 and +190 N.m/deg). Each lands 40 mm
     # clear of the crowded corner nodes, on one member's side, so it is a
     # cope against one tube and not a mitre among five.
-    g.add("MH plane lower diagonal",
-          [(xm, -MH_HALF_FOOT + 40.0, zf), at_z(M0, MS, zs - 45.0)],
-          "impact", "main hoop plane (firewall) diagonal")
+    for side, tag in ((1.0, "L"), (-1.0, "R")):
+        g.add(f"MH plane low V {tag}",
+              [(xm, side * MH_V_HALF, zf),
+               at_z(mirror(M0) if side < 0 else M0,
+                    mirror(MS) if side < 0 else MS, zs - 45.0)],
+              "impact", "main hoop plane (firewall) V")
     g.add("Bulkhead diagonal",
           [(xb, -BULK_HALF + 40.0, zf), at_z(BL, BU, BULK_TOP_Z - 40.0)],
           "impact", "front bulkhead diagonal")
@@ -449,6 +474,15 @@ def design(pickups=None):
     # lower half (the firewall's plane).
     g.pair("MH plane diagonal", [HS, MS], "harness", "harness attachment / "
            "main hoop plane")
+    # The main hoop's top is LOADED at its centre (rollover; the SES main
+    # hoop case puts 9 kN down, 6 kN across, 5 kN back there). The braces
+    # take the fore-aft part; a vertical or lateral load at mid-span would
+    # bend the top cross bar into the legs (the beam model: 490 MPa). An
+    # inverted V in the hoop's plane, behind the head restraint (which it
+    # also carries), takes it to the harness nodes as a truss. Its legs
+    # land 30 mm apart (a gap joint, not a mitre).
+    g.pair("MH plane V", [(xm, MH_V_HALF, L["z_mh_top"]), HS], "impact",
+           "main hoop plane (top load / head restraint)")
     g.harness_x = xm + 300.0
 
     # --- rear bay: the accumulator's impact structure (T 3.15.2) and the
@@ -481,14 +515,27 @@ def design(pickups=None):
     # join points of two straight uprights.
     # The rear bay's top, BOLTED (T 3.16.4 / T 3.16.1) so the accumulator
     # lifts out upward (EV 5.3.1): a cross member at the harness struts'
-    # node (it takes their inward pull) and a diagonal in each of the two
-    # bays it makes.
+    # node (it takes their inward pull) and a V in each of the two bays it
+    # makes.
     g.add("Rear top cross (bolted)", [mirror(HR), HR], "impact",
           "harness attachment / TSAC impact top, removable")
-    g.add("Rear top diagonal 1 (bolted)", [MS, mirror(HR)], "impact",
-          "TSAC impact top, removable")
-    g.add("Rear top diagonal 2 (bolted)", [HR, mirror(RU)], "impact",
-          "TSAC impact top, removable")
+    # Two V's, not one diagonal a bay: one diagonal sends the harness
+    # struts' pull to one side (the beam model: 340 MPa in the right rail,
+    # 270 in the left); the front V's legs land 30 mm apart on the cross
+    # member, the rear V's 150 (clear of the front V's by 43 mm).
+    g.pair("Rear top V front (bolted)", [(HR[0], 15.0, HR[2]), MS],
+           "impact", "TSAC impact top, removable")
+    g.pair("Rear top V rear (bolted)", [(HR[0], 75.0, HR[2]), RU],
+           "impact", "TSAC impact top, removable")
+    # The harness struts' plane (the bar, the two struts and the rear top
+    # cross) is a flat four-bar bay: a V across it, from the bar's middle
+    # (legs 30 mm apart) to the cross 30 mm inboard of each strut's node
+    # (gap joints: copes, no mitres), bolted at the cross like the rest of
+    # the rear top. A V, not one diagonal: one diagonal loads one side.
+    g.pair("Harness plane V (bolted)",
+           [(xm, 15.0, HS[2]), (HR[0], HR[1] - 30.0, HR[2])], "harness",
+           "harness attachment triangulation, removable")
+
     # The footwell's top: the front hoop braces and the two cross members
     # they land on make a flat four-bar bay; one diagonal over the legs
     # (above the cross-section template's top, T 4.2).
@@ -573,29 +620,38 @@ def finish_panels(g):
             a, b = (low[i], up[i + 1]) if i % 2 == 0 else (up[i], low[i + 1])
             g.pair(f"{tag} diagonal {i + 1}", [a, b], pn["role"],
                    pn["kind"] + " diagonal")
-        # floor: crosses at the posts, a diagonal per bay
-        fl = [lo_a] + [at_x(lo_a, lo_b, x) for x in g.posts[panel]] + [lo_b]
+        # floor: a cross member only where a LOWER wishbone's pivot is (its
+        # lateral load needs a tube across); the rest is closed out by the
+        # bonded floor panel, and diagonals only where FLOOR_DIAGONALS says
+        # the torsional stiffness needs them (the beam model ignores the
+        # panel, so it is conservative there)
+        keep = [x for x in g.posts[panel] if any(
+            "lca" in nm and abs(q[0] - x) < 60.0
+            for c in g.pickups.values() for nm, q in c.items())]
+        fl = [lo_a] + [at_x(lo_a, lo_b, x) for x in keep] + [lo_b]
         for i in range(1, len(fl) - 1):
             g.add(f"{tag} floor cross {i}", [mirror(fl[i]), fl[i]],
-                  "support", "floor (lower pickups' lateral load)")
-        for i in range(len(fl) - 1):
-            a, b = fl[i], fl[i + 1]
-            if i % 2 == 0:
-                g.add(f"{tag} floor diagonal {i + 1}", [mirror(a), b],
-                      "support", "floor")
-            else:
-                g.add(f"{tag} floor diagonal {i + 1}", [a, mirror(b)],
-                      "support", "floor")
+                  "support", "floor (lower wishbone's lateral load)")
+        if FLOOR_DIAGONALS[panel]:
+            for i in range(len(fl) - 1):
+                a, b = fl[i], fl[i + 1]
+                if i % 2 == 0:
+                    g.add(f"{tag} floor diagonal {i + 1}", [mirror(a), b],
+                          "floor", "floor")
+                else:
+                    g.add(f"{tag} floor diagonal {i + 1}", [a, mirror(b)],
+                          "floor", "floor")
     # the cockpit floor: FH base, seat cross, MH base; a diagonal per bay
     AS = g.lap
     F0, M0 = g.nodes["FH foot L"], g.nodes["MH foot L"]
-    for i, (a, b) in enumerate(((F0, AS), (AS, M0))):
+    for i, (a, b) in enumerate(((F0, AS), (AS, M0))
+                               if FLOOR_DIAGONALS["cockpit"] else ()):
         if i % 2 == 0:
             g.add(f"Cockpit floor diagonal {i + 1}", [mirror(a), b],
-                  "support", "floor")
+                  "floor", "floor")
         else:
             g.add(f"Cockpit floor diagonal {i + 1}", [a, mirror(b)],
-                  "support", "floor")
+                  "floor", "floor")
     # every pickup: on a tab, or a conflict
     g.tabs, g.conflicts = [], []
     for corner, pts in g.pickups.items():
@@ -626,8 +682,8 @@ def topology(g):
                 d, at, total = poly_dist(e, pts)
                 if d < 1.0 and 5.0 < at < total - 5.0:
                     before[i].add(j)      # i ends ON j's side: j first
-    order_key = {"hoop": 0, "harness": 1, "impact": 1, "support": 2,
-                 "secondary": 3}
+    order_key = {"hoop": 0, "main_hoop": 0, "harness": 1, "impact": 1, "support": 2,
+                 "floor": 3, "secondary": 3}
 
     def weight(k):
         m = ms[k]
@@ -781,9 +837,9 @@ def place_templates(g):
     as low as the floor allows, raised until it passes."""
     L = g.lay
     r = R_TUBE
-    L["opening_x"] = L["x_mh"] - r - 5.0 - 600.0
+    L["opening_x"] = L["x_mh"] - RM - 5.0 - 600.0
     L["opening_z_bottom"] = L["z_sis"] - r - 1.0
-    L["xs_x_start"] = L["x_mh"] - r - 5.0
+    L["xs_x_start"] = L["x_mh"] - RM - 5.0
     z = L["lowest_inside"] + 1.0
     best = None
     while z < L["lowest_inside"] + 120.0:
@@ -798,8 +854,8 @@ def place_templates(g):
     L["opening_gap"] = template_gap_opening(g, L["opening_x"],
                                             L["opening_z_bottom"])
     L["xs_gap"] = best[1]
-    L["mh_top"] = (L["x_mh"], L["z_mh_top"] + r)
-    L["fh_top"] = (L["x_fh"], L["z_fh_top"] + r)
+    L["mh_top"] = (L["x_mh"], L["z_mh_top"] + RM)
+    L["fh_top"] = (L["x_fh"], L["z_fh_top"] + RH)
     ru = g.nodes["rear top L"]
     L["brace_low"] = (ru[0], ru[2])
     L["head_support_x"] = L["head_restraint"]["support_face_x"]
@@ -813,7 +869,8 @@ def check_rules(g):
     out = []
     rep = out.append
     # T 3.2.1 per role, T 3.2.5
-    for role, rid in (("hoop", "T 3.2.1 hoop"), ("harness", "T 3.2.1 hoop"),
+    for role, rid in (("hoop", "T 3.2.1 hoop"), ("main_hoop", "T 3.2.1 hoop"),
+                      ("harness", "T 3.2.1 hoop"),
                       ("impact", "T 3.2.1 impact"),
                       ("support", "T 3.2.1 support")):
         od, wall = S.TUBE[role]
@@ -861,12 +918,13 @@ def check_rules(g):
     # T 3.11: main hoop bracing
     mb = g.nodes["MH brace L"]
     ru = g.nodes["rear top L"]
-    top_surface = L["z_mh_top"] + r
+    top_surface = L["z_mh_top"] + RM
     below = top_surface - mb[2]
     mh = g.find("Main hoop")
     # the hoop's local direction at the brace node (its upper straight)
-    Mk, Mt = mh["points"][4], mh["points"][3]
-    hoop_dir = unit(sub(Mt, Mk))
+    seg = min(range(len(mh["points"]) - 1), key=lambda i: seg_point_dist(
+        mb, mh["points"][i], mh["points"][i + 1])[0])
+    hoop_dir = unit(sub(mh["points"][seg + 1], mh["points"][seg]))
     brace_dir = unit(sub(ru, mb))
     incl = math.degrees(math.acos(abs(dot(hoop_dir, brace_dir))))
     side = math.degrees(math.atan2(ru[0] - mb[0], mb[2] - ru[2]))
@@ -883,7 +941,7 @@ def check_rules(g):
     # T 3.12: front hoop bracing
     fb = g.nodes["FH brace L"]
     apart = 2.0 * fb[1]
-    below = (L["z_fh_top"] + r) - fb[2]
+    below = (L["z_fh_top"] + RH) - fb[2]
     rep(R.report("T 3.12.1", apart >= 100.0, {"apart_mm": apart}))
     rep(R.report("T 3.12.2", below <= 50.0, {"below_top_mm": below}))
     # T 3.14.1: bulkhead support
@@ -965,11 +1023,11 @@ def check_rules(g):
                  ((L["z_floor"] + BULK_TOP_Z) / 2.0 + 50.0)))
     # T 2.8.6 / 2.8.8: the steering wheel against the front hoop
     w = L["wheel"]
-    behind = w["front_x"] - (L["x_fh"] + r)
+    behind = w["front_x"] - (L["x_fh"] + RH)
     rep(R.report("T 2.8.6", behind <= 250.0, {"behind_mm": round(behind, 1)}))
-    rep(R.report("T 2.8.8", w["top_z"] <= L["z_fh_top"] + r,
+    rep(R.report("T 2.8.8", w["top_z"] <= L["z_fh_top"] + RH,
                  {"wheel_top_mm": round(w["top_z"], 1),
-                  "hoop_top_mm": round(L["z_fh_top"] + r, 1)}))
+                  "hoop_top_mm": round(L["z_fh_top"] + RH, 1)}))
     # T 2.2.1: the frame's lowest surface
     rep(R.report("T 2.2.1", low - r >= 30.0, {"frame_lowest_mm": low - r},
                  "the frame only; the undertray and the car are build.py's"))
