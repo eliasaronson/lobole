@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """Phase 8 of the Formula Student EV (docs/plans/formula-student-ev.md):
-the wings, built and checked in the app.
+the wings and the bodywork, built and checked in the app.
 
     tools/nix-run 'python3 generators/fs_ev/stage_aero.py --port <port>'
 
 Builds the front and rear wings (fs_aero.py: S1223 sections, endplates,
-brackets, pylons, each wing ONE fused CFRP body), the rule bodies they are
+brackets, pylons, each wing ONE fused CFRP body) and the bodywork (fs_bodywork.py:
+the undertray and diffuser, the nose, the sidepods), the rule bodies they are
 judged against (T 8.2's limits as the volume OUTSIDE the allowed box, T
 2.1.3's tire keep-out zones from fs_templates, T 2.1.4's variable keep-out
 cuboids where this design leaves them, the ground, the impact attenuator's
@@ -41,6 +42,7 @@ import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
 import fs_templates as T           # noqa: E402
 import fs_aero as A                # noqa: E402
+import fs_bodywork as B            # noqa: E402
 from stage_frame import Receipt, _jsonable   # noqa: E402
 from lobole.client import Client   # noqa: E402
 
@@ -101,6 +103,10 @@ def forbidden_boxes(head_support_x):
          "tires (and outboard), tire top to 700 mm",
          "x": (head_support_x, rte + 250.0), "y": (ri - 150.0, ro + 400.0),
          "z": (top, 700.0)},
+        {"rule": "T 8.2.1c", "what": "above the tires' top plane between "
+         "the front tires' leading edge and the head restraint support",
+         "x": (fle, head_support_x), "y": (0.0, fo + 400.0),
+         "z": (top, top + 400.0)},
     ]
 
 
@@ -164,6 +170,13 @@ def build_refs(d, g, rec):
             m = by[n]
             T.rod(d, n, m["points"][0], m["points"][-1], m["od"] / 2.0)
         made[key] = nm
+    # every member (a bent one as its polyline's chords), for the bodywork
+    part(d, "Frame (centrelines)")
+    for m in g.members:
+        pts = m["points"]
+        for k in range(len(pts) - 1):
+            T.rod(d, f"{m['name']} {k}", pts[k], pts[k + 1], m["od"] / 2.0)
+    made["frame"] = "Frame (centrelines)"
     rec.r["reference_parts"] = made
     return made
 
@@ -276,6 +289,58 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
     return out
 
 
+def run_undertray_study(d, DB, cache, recompute):
+    """T 8.3.1 / 8.3.2 on the undertray's FEM model (fs_bodywork: the
+    panel solid at the 10 mm sandwich's bending stiffness, no rounds, no
+    vents), held at its mounts: one study per load, deflection read."""
+    pn = "Undertray (FEM model)"
+    d.call("set_active_part", part=pn)
+    faces = B.faces_of(d)
+    cases = B.undertray_cases(DB, faces)
+    sup = B.undertray_supports(DB, faces)
+    mat = B.fem_material()
+    design = B.geometry_key(DB)
+    percase = cache.setdefault("cases", {})
+    out = {"wing": "Undertray", "model": pn, "mesh_mm": MESH_MM,
+           "material": dict(mat, note="the panel SOLID, its modulus giving "
+                            "it the bending stiffness of a 10 mm sandwich "
+                            f"({B.FACE} mm CFRP faces, E {B.SKIN_E_GPA:.0f} "
+                            "GPa, on Nomex): the 5 mm centre and the 3 mm "
+                            "solid fences are softer than built, so the "
+                            "deflections are upper bounds, except that the "
+                            "core's shear compliance is not in it (it adds "
+                            "deflection under a point load); stress is not "
+                            "read"),
+           "e_equivalent_gpa": {"5 mm": round(B.sandwich_e_gpa(B.THIN), 2),
+                                "10 mm": round(B.sandwich_e_gpa(B.THICK),
+                                               2)},
+           "supports": [dict(s, face="(5 mm zone's top, at a mount)")
+                        for s in sup], "cases": []}
+    for cname, rid, ld, lim in cases:
+        ck = hashlib.sha1(json.dumps([design, MESH_MM, mat, sup, ld],
+                                     sort_keys=True, default=str).encode()
+                          ).hexdigest()
+        if not recompute and ck in percase:
+            r = dict(percase[ck], cached=True)
+        else:
+            r = solve_one(d, f"Undertray: {cname}", MESH_MM, mat, sup, ld)
+            if "error" not in r:
+                percase[ck] = r
+                os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+                with open(CACHE, "w") as fh:
+                    json.dump(cache, fh, indent=1, default=_jsonable)
+        r.update({"case": cname, "rule": rid, "load_n": ld["magnitude"],
+                  "direction": ld["direction"], "region": ld["region"],
+                  "limit_mm": lim,
+                  "pass": r["max_displacement_mm"] is not None and
+                  r["max_displacement_mm"] <= lim})
+        out["cases"].append(r)
+        print(f"   undertray {cname}: {r['max_displacement_mm']} mm "
+              f"(<= {lim}), {r.get('solver')}, {r.get('wall_s')} s "
+              f"{r.get('error', '')}", flush=True)
+    return out
+
+
 def t83_result(rows):
     """pass, FAIL (a case over its limit), or 'not checked' naming the
     cases the solver did not finish (a study cut off is not a failure of
@@ -338,6 +403,7 @@ def main():
         g = F.design()
         F.place_templates(g)
         D = A.design()
+        DB = B.design(g)
         sec_rows = []
         for wn, dw in D.items():
             for sn, s in dw["sections"].items():
@@ -376,17 +442,29 @@ def main():
                                  A.TE_ROUND >= A.EDGE_R_OTHER and
                                  A.PLATE_ROUND >= A.EDGE_R_OTHER and
                                  A.BEAD_D / 2 >= A.EDGE_R_FORWARD and
-                                 A.PYLON_ROUND >= A.EDGE_R_FORWARD)
+                                 A.PYLON_ROUND >= A.EDGE_R_FORWARD and
+                                 B.EDGE_R >= B.EDGE_OTHER and
+                                 B.POD_FRONT_R >= B.EDGE_FWD and
+                                 B.POD_REAR_R >= B.EDGE_OTHER)
             else "FAIL",
             "value": {"element_le_min_r_mm": le_min,
                       "te_fillet_mm": A.TE_ROUND,
                       "plate_edge_fillet_mm": A.PLATE_ROUND,
                       "endplate_front_bead_r_mm": A.BEAD_D / 2,
-                      "pylon_edge_fillet_mm": A.PYLON_ROUND},
+                      "pylon_edge_fillet_mm": A.PYLON_ROUND,
+                      "undertray_edges_mm": B.EDGE_R,
+                      "nose_tip_mm": B.NOSE_EDGE_R,
+                      "sidepod_front_mm": B.POD_FRONT_R,
+                      "sidepod_rear_mm": B.POD_REAR_R},
             "how": "generator: the LE radius on the app's own spline "
             "(fs_aero.le_radius); the rest are the fillets the build asks "
             "for, which the app either makes or refuses. The app has no "
-            "edge-radius measure (friction file)"}]
+            "edge-radius measure (friction file). [reading] The undertray's "
+            "edges are 1.2 mm: under the car, behind the front wheels and "
+            "inboard of every tire, a standing pedestrian reaches none of "
+            "them but the diffuser's trailing edge, which faces rearward "
+            "(>= 1 mm); the sidepods' open rims sit against the frame and "
+            "the floor"}]
         hs = g.lay["head_support_x"]
         rec.r["limits"] = {
             "front_tire_le_x": A.FRONT_TIRE_LE_X,
@@ -412,6 +490,25 @@ def main():
             ids[wn + " fem"] = A.build_wing(d, dw, fem=True)
             print(f"   {wn}: {time.time() - t:.1f} s")
 
+    with rec.step("bodywork (undertray and diffuser, nose, sidepods)"):
+        t = time.time()
+        part(d, "Undertray")
+        ids["Undertray"] = B.build_undertray(d, DB["undertray"])
+        part(d, "Nose")
+        ids["Nose"] = B.build_nose(d, DB["nose"])
+        part(d, "Sidepods")
+        ids["Sidepods"] = [B.build_sidepod(d, DB["sidepod"], sd)
+                           for sd in (1.0, -1.0)]
+        for pn in ("Undertray", "Nose", "Sidepods"):
+            d.call("set_active_part", part=pn)
+            for i in range(len(d.call("get_state")["bodies"])):
+                ok(d.call("set_material", body=i, material="carbon_fibre"),
+                   "material")
+        part(d, "Undertray (FEM model)")
+        ids["Undertray fem"] = B.build_undertray(d, DB["undertray"],
+                                                 fem=True)
+        print(f"   bodywork: {time.time() - t:.1f} s")
+
     with rec.step("geometry and mass"):
         geo = {}
         for wn in D:
@@ -436,6 +533,49 @@ def main():
             print(f"   {wn}: {geo[wn]['mass_kg_app']} kg, bbox "
                   f"{mp['bbox_mm']['min']} .. {mp['bbox_mm']['max']}")
         rec.r["wings"] = geo
+        body = {}
+        layup = B.undertray_layup_kg(DB["undertray"])
+        for pn in ("Undertray", "Nose", "Sidepods"):
+            d.call("set_active_part", part=pn)
+            cg = d.call("check_geometry")
+            mp = d.call("mass_properties")
+            app = sum(b["mass_g"] for b in mp["bodies"]) / 1000.0
+            body[pn] = {"valid": cg.get("ok"), "bodies": cg.get("body_count"),
+                        "volume_mm3": round(sum(b["volume_mm3"]
+                                                for b in mp["bodies"])),
+                        "mass_kg_app": round(app, 3),
+                        "mass_kg": round(layup if pn == "Undertray" else app,
+                                         3),
+                        "bbox_mm": mp["bbox_mm"]}
+            print(f"   {pn}: {body[pn]['mass_kg']} kg (app {app:.3f}), "
+                  f"bbox {mp['bbox_mm']['min']} .. {mp['bbox_mm']['max']}")
+        U = DB["undertray"]
+        body["Undertray"]["layup"] = {
+            "note": "the app weighs the panel as solid CFRP; the car weighs "
+            "it by its layup (fs_car_mass): zone areas (generator, from the "
+            "outlines it builds) x areal mass",
+            "areas_m2": {k: round(v, 4) for k, v in U["areas_m2"].items()},
+            "kg_m2": {"5 mm sandwich": round(B.sandwich_kg_m2(B.THIN), 3),
+                      "10 mm sandwich": round(B.sandwich_kg_m2(B.THICK), 3),
+                      "3 mm solid fence": round(B.FENCE * B.SKIN_KG_M3 *
+                                                1e-3, 3)},
+            "faces_mm": B.FACE, "core": f"Nomex {B.CORE_KG_M3:.0f} kg/m^3"}
+        body["Nose"]["construction"] = (
+            f"{B.SHELL} mm CFRP skin (solid: the app's mass is the part's)")
+        body["Sidepods"]["construction"] = (
+            f"{B.SHELL} mm CFRP skins, open to the frame and the floor")
+        rec.r["bodywork"] = body
+        rec.r["bodywork_design"] = {
+            "ride_z_mm": B.RIDE_Z, "floor_mm": [B.THIN, B.THICK],
+            "floor_x_mm": [B.X_FLOOR0, B.X_DIFF0], "floor_half_mm":
+            B.FLOOR_HALF, "diffuser_deg": B.DIFFUSER_DEG,
+            "diffuser_te": [round(U["x_te"], 1), round(U["z_te"], 1)],
+            "mounts_xy_mm": [[round(x, 1), round(y, 1)]
+                             for x, y in DB["mounts"]],
+            "nose": DB["nose"], "sidepods": DB["sidepod"],
+            "mount_note": "each mount: an M5 in a bonded insert, into a tab "
+            "welded to the tube beside it (the tabs are not modelled, as the "
+            "wings' are not); the panel's top is 1.3 mm under the rails"}
 
     with rec.step("reference bodies (rule volumes, frame near the wings)"):
         refs = build_refs(d, g, rec)
@@ -445,7 +585,10 @@ def main():
         d.call("set_active_part", part="Aero in the car")
         occ = {}
         for key, pn in list(refs.items()) + [("front", "Front wing"),
-                                             ("rear", "Rear wing")]:
+                                             ("rear", "Rear wing"),
+                                             ("under", "Undertray"),
+                                             ("nose", "Nose"),
+                                             ("pods", "Sidepods")]:
             r = d.call("add_occurrence", part=pn, name=pn, fixed=True)
             occ[key] = r["id"]
         top = rec.r["wings"]["Rear wing"]["bbox_mm"]["max"][2]
@@ -455,6 +598,10 @@ def main():
                    "control)", fixed=True,
                    transform={"position": [0.0, 0.0, raise_mm]})
         occ["raised"] = r["id"]
+        r = d.call("add_occurrence", part="Undertray",
+                   name="Undertray lowered 10 mm (negative control)",
+                   fixed=True, transform={"position": [0.0, 0.0, -10.0]})
+        occ["lowered"] = r["id"]
         rec.r["negative_control_raise_mm"] = raise_mm
         doc = [p["id"] for p in d.call("list_parts")["parts"]
                if p["name"] == "Aero in the car"][0]
@@ -483,6 +630,31 @@ def main():
             "var", 0.5, "T 2.1.4")
         req("front wing clear of the IA envelope", "front", "ia", 0.5,
             "T 3.17.2 / T 3.19.4")
+        # the bodywork: the undertray and the sidepods are aero devices
+        # (T 8.1.1: they guide the air under and round the car), the nose
+        # is bodywork in front of the wheels
+        for w, W in (("under", "undertray"), ("pods", "sidepods")):
+            req(f"T 8.2 {W} inside the aero box", w, "box", 0.5,
+                "T 8.2.1/8.2.2/8.2.3")
+        for w, W in (("under", "undertray"), ("pods", "sidepods"),
+                     ("nose", "nose")):
+            req(f"T 2.1.3 {W} clear of the tire keep-out zones", w, "koz",
+                0.5, "T 2.1.3b/c")
+            req(f"T 2.2.1 {W} >= 30 mm above the road", w, "ground", 30.0,
+                "T 2.2.1")
+        req("undertray clear of the frame (1.3 mm under the rails)", "under",
+            "frame", 1.0, "fit (tabs bridge the gap)")
+        req("sidepods clear of the frame", "pods", "frame", 5.0, "fit")
+        req("nose clear of the frame (ahead of the AIP)", "nose", "frame",
+            2.0, "fit")
+        req("nose clear of the IA envelope", "nose", "ia", 5.0,
+            "T 3.17.2 (the IA under the nose)")
+        req("nose clear of the front wing", "nose", "front", 5.0, "fit")
+        req("undertray clear of the rear wing", "under", "rear", 5.0, "fit")
+        req("sidepods clear of the undertray (they sit on it)", "pods",
+            "under", 0.5, "fit")
+        req("T 2.2.1 undertray lowered 10 mm (negative control)", "lowered",
+            "ground", 30.0, "T 2.2.1", "fail")
         req(f"T 8.2.1b rear wing raised {raise_mm:.0f} mm (negative "
             "control)", "raised", "box", 0.5, "T 8.2.1b", "fail")
         res = d.request("check_requirements", {}, timeout=1800.0)
@@ -509,14 +681,14 @@ def main():
         rows = got(key)
         rules.append(R.report(rid, all(q["state"] == "pass" for q in rows),
                               {q["name"]: q["value"] for q in rows},
-                              "the wings (app clearance requirements)",
+                              "the wings and the bodywork (app clearance "
+                              "requirements)",
                               by="fs_aero"))
     rec.r["negative_controls"] = [{
-        "control": f"rear wing raised {raise_mm:.0f} mm, its top past "
-        "1100 mm", "rule": "T 8.2.1b",
-        "result": ("FAIL (as it must)" if got("negative control")[0][
-            "state"] == "fail" else "DID NOT FAIL"),
-        "value": got("negative control")[0]["value"]}]
+        "control": q["name"], "rule": q["rule"],
+        "result": ("FAIL (as it must)" if q["state"] == "fail" else
+                   "DID NOT FAIL"), "value": q["value"]}
+        for q in got("negative control")]
 
     if not args.no_studies:
         with rec.step("T 8.3 strength cases (static FEM)"):
@@ -524,6 +696,8 @@ def main():
             for wn, dw in D.items():
                 studies.append(run_wing_study(d, dw, ids[wn + " fem"], rec,
                                               cache, args.recompute, D))
+            studies.append(run_undertray_study(d, DB, cache,
+                                               args.recompute))
             rec.r["studies"] = studies
         rec.r["t83"] = []
         for s in rec.r["studies"]:
@@ -538,9 +712,9 @@ def main():
                     "direction: deflection <= 25 mm") + " (not in "
                 "fs_rules)", "result": t83_result(rows),
                 "value": {c["case"]: c["max_displacement_mm"] for c in rows},
-                "how": "app static study per load on each wing's FEM "
-                "model (equivalent-stiffness solid sections, an upper "
-                "bound on deflection); max displacement anywhere"})
+                "how": "app static study per load on each wing's and the "
+                "undertray's FEM model (equivalent-stiffness solids, an "
+                "upper bound on deflection); max displacement anywhere"})
 
     rec.r["extra_rules"].append({
         "id": "T 3.19.4", "summary": "aero ahead of the bulkhead: standard "
@@ -558,13 +732,38 @@ def main():
         "value": {"front_pylon_bolt_x": D["Front wing"]["wing"]["pylon_fix"]
                   [0], "aip_x": g.lay["x_bulkhead"] - F.R_TUBE},
         "how": "geometry"})
+    N = DB["nose"]
+    nose_bb = rec.r["bodywork"]["Nose"]["bbox_mm"]
+    ok234 = (N["edge_r"] >= B.NOSE_EDGE_MIN and N["corner_r"] >=
+             B.NOSE_EDGE_MIN and max(N["slopes"].values()) <
+             B.NOSE_SLOPE_MAX and nose_bb["max"][0] < A.FRONT_TIRE_LE_X)
     rec.r["extra_rules"].append({
-        "id": "T 2.3.4", "summary": "nose bodywork ahead of the front "
-        "wheels R >= 38 mm", "result": "not checked",
-        "note": "no nose bodywork is built in this phase"})
-    rec.r["not_built"] = ["undertray / diffuser and sidepods: not built "
-                          "this round (time); the frame floor's 42 mm is "
-                          "the lowest point behind the front wing"]
+        "id": "T 2.3.4", "summary": "bodywork ahead of the front wheels "
+        "whose surface faces more than 45 deg forward: R >= 38 mm on the "
+        "top, sides and bottom of its edges (not in fs_rules)",
+        "result": "pass" if ok234 else "FAIL",
+        "value": {"tip_perimeter_fillet_mm": N["edge_r"],
+                  "section_corner_r_mm": N["corner_r"],
+                  "other_surfaces_slope_deg": {k: round(v, 1) for k, v in
+                                               N["slopes"].items()},
+                  "nose_x_mm": [round(nose_bb["min"][0], 1),
+                                round(nose_bb["max"][0], 1)],
+                  "front_tire_le_x_mm": A.FRONT_TIRE_LE_X},
+        "how": "generator: the nose is a loft whose every side surface "
+        "slopes under 45 deg from the forward direction (its stations), so "
+        "only the tip faces forward; the tip's whole perimeter is the "
+        "fillet the build asks for (the app makes it or refuses), and the "
+        "sections' corners are 45 mm. The app has no edge-radius measure"})
+    rec.r["extra_rules"].append({
+        "id": "T 2.3.3", "summary": "structures between the chassis and "
+        "the ground: two vents >= 25 mm at the lowest part (not in "
+        "fs_rules)", "result": "pass" if (len(B.VENTS) >= 2 and B.VENT_D >=
+                                          B.VENT_D_MIN) else "FAIL",
+        "value": {"vents_xy_mm": B.VENTS, "d_mm": B.VENT_D},
+        "how": "geometry: the undertray is flat, so its whole floor is the "
+        "lowest part; two vents under the cockpit and one under each "
+        "sidepod (each sidepod's floor is its own lowest part)"})
+    rec.r["not_built"] = []
     rec.r["aero_forces"] = hand_estimate(D)
     rec.r["rules"] = rules
     rec.r["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
