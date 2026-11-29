@@ -145,6 +145,14 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     bool followModified = false,
                     ConnectorPrints* prints = nullptr);
 
+// A placement matrix back to position + orientation -- the one write-back
+// every solve, attachment and flexible pose goes through. A reflection here
+// is a bug, never an input (a mirrored occurrence's reflection lives in its
+// geometry), so it throws (hand::RequireProper) rather than turning a
+// det -1 matrix into some rotation.
+void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
+                    glm::dquat& orientation);
+
 // Re-places every mated, non-`fixed` occurrence and writes the result back to
 // its transform (position + orientation). `fixed` occurrences and occurrences
 // in no mate keep their stored transforms. Clears then re-stamps each mate's

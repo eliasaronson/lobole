@@ -333,11 +333,6 @@ std::string WhyNot(const AssemblyDocument& asmDoc, const MotionStudy& study,
 
 namespace {
 
-glm::dmat4 OccurrenceWorld(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
-
 // What a clash check keys a body by: its top-level occurrence and, inside a
 // FLEXIBLE placement (v129), the occurrence of that placement's sub-assembly
 // it belongs to — a plunger and its barrel are two keys under one root, and
@@ -363,7 +358,7 @@ public:
     for (const Occurrence& o : ex.doc.GetOccurrences()) {
       const auto it = ex.occOf.find(o.id);
       const Key k = it != ex.occOf.end() ? it->second : Key{o.id, 0};
-      track_[k].push_back(OccurrenceWorld(o));
+      track_[k].push_back(o.Rigid());
     }
   }
   // True when the transform taking one into the other is not the same at
@@ -1404,13 +1399,13 @@ Result Run(const AssemblyDocument& asmDocIn,
     // Placements: one per top-level occurrence, from the solved document,
     // and one per moving occurrence inside a flexible placement.
     for (const Occurrence& o : solved.GetOccurrences())
-      s.worlds.emplace_back(o.id, OccurrenceWorld(o));
+      s.worlds.emplace_back(o.id, o.Rigid());
     for (const assembly::FlexibleUnit& u : ex.units)
       if (u.error.empty())
         for (uint64_t k : u.moving)
           s.leaves.push_back(
               {u.root, k,
-               OccurrenceWorld(*ex.doc.FindById(ex.occIdOf.at({u.root, k})))});
+               ex.doc.FindById(ex.occIdOf.at({u.root, k}))->Rigid()});
     // The bodies placed here, for the checks: single-threaded, since a world
     // box fills a cache on the shape.
     placed.push_back(study.checkClash ? PlaceBodies(solved, *flat, flexible)

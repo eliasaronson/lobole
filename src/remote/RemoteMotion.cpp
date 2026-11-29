@@ -970,11 +970,6 @@ MotionStudy& NeedStudy(AssemblyDocument& asmDoc, const RpcParams& p) {
 
 // ---- check_followers -------------------------------------------------------
 
-glm::dmat4 OccWorld(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
-
 // An occurrence's mass as built — printed where its part is printed, else
 // solid from its materials — in its part's frame: grams, the centre (mm)
 // and the inertia about it (g mm^2, part axes).
@@ -1105,7 +1100,7 @@ std::function<follower::MassAt(double)> MassFunction(ui::AppState& state,
     assembly::Solve(doc, parts, asms, {r.mateB, r.dofB, {}}, false);
     std::map<uint64_t, glm::dmat4> out;
     for (const Occurrence& o : doc.GetOccurrences())
-      out[o.id] = OccWorld(o);
+      out[o.id] = o.Rigid();
     return out;
   };
   for (int k = 0; k < grid; k++) {
@@ -1191,7 +1186,7 @@ glm::dmat4 WorldAt(const AssemblyDocument& asmDoc, const motion::Sample& smp,
     if (id == occ)
       return w;
   const Occurrence* o = asmDoc.FindById(occ);
-  return o ? OccWorld(*o) : glm::dmat4(1.0);
+  return o ? o->Rigid() : glm::dmat4(1.0);
 }
 
 json RangesJson(const std::vector<follower::Range>& rs) {

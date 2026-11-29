@@ -11,6 +11,7 @@
 #include "core/sketch/ExternalPrint.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
@@ -43,6 +44,10 @@ struct InnerPose {
   uint64_t occurrence = 0;
   glm::dvec3 position{0.0};
   glm::dquat orientation{1.0, 0.0, 0.0, 0.0};
+  glm::dmat4 Rigid() const { // as Occurrence::Rigid
+    return glm::translate(glm::dmat4(1.0), position) *
+           glm::mat4_cast(orientation);
+  }
 };
 
 // A mate of a flexible placement's sub-assembly as THIS placement has it
@@ -88,6 +93,14 @@ struct Occurrence {
   // occurrence nothing else places takes one -- a fixed one, or one no mate
   // reaches; a mated one is where its mates put it.
   std::array<std::string, 3> positionExpr;
+
+  // The placement as a matrix, translate(position) * rotate(orientation):
+  // the one builder, so a second copy of the composition cannot drift from
+  // this one (tests/test_conventions.cpp holds the rest of src/ to it).
+  glm::dmat4 Rigid() const {
+    return glm::translate(glm::dmat4(1.0), position) *
+           glm::mat4_cast(orientation);
+  }
 
   bool visible = true;
   bool fixed = false; // grounded flag; an anchor for the placement pass

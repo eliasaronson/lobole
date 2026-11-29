@@ -2295,10 +2295,11 @@ TEST_CASE("a deliberate refusal throws std::runtime_error", "[convention]") {
   // (remote/RpcErrors.h, docs/scripting/rpc.md#structured-errors). So code
   // that refuses a caller throws runtime_error, and a logic_error is thrown
   // only where reaching it IS a bug: an enum value no table names, a
-  // MethodDoc row the grammar cannot read.
-  const std::set<std::string> internalOnly = {"src/core/cam/CamNames.cpp",
-                                              "src/remote/RpcContract.cpp",
-                                              "src/remote/RemoteDispatch.cpp"};
+  // MethodDoc row the grammar cannot read, a reflection handed to a
+  // placement write-back (hand::RequireProper).
+  const std::set<std::string> internalOnly = {
+      "src/core/Handedness.h", "src/core/cam/CamNames.cpp",
+      "src/remote/RpcContract.cpp", "src/remote/RemoteDispatch.cpp"};
   static const std::regex logicThrow(
       R"(throw\s+std::(logic_error|invalid_argument|out_of_range|)"
       R"(length_error|domain_error)\b)");
@@ -2975,5 +2976,68 @@ TEST_CASE("a test case that reads CPU time states its budget with CHECK_COST",
            s += "  " + o + "\n";
          return s;
        }());
+  CHECK(offenders.empty());
+}
+
+// Mirrored occurrences (docs/assemblies/README.md#mirrored-occurrences): a
+// placement is a rotation and a translation, and the reflection a mirrored
+// occurrence means lives in its GEOMETRY (Document::Mirrored) and its
+// connector frames (hand::MirroredFrame), never in a placement matrix. Eight
+// copies of translate(position) * mat4_cast(orientation) had grown in the
+// solver, the motion code and the UI; one of them composing S, or a
+// quat_cast handed a det -1 matrix, would turn a reflection into some
+// rotation silently. So: one builder, and S applied in the places that are
+// about geometry.
+TEST_CASE("an occurrence's placement matrix is built by Occurrence::Rigid",
+          "[convention][mirror]") {
+  const std::regex composed(
+      R"(translate\([^;]{0,80}position\)\s*\*\s*(glm::)?mat4_cast\([^;]{0,40}orientation\))");
+  // Not occurrence placements: a Derived feature's own placement in its
+  // part, and two tools' preview poses.
+  const std::set<std::string> allowed = {
+      "src/core/Occurrence.h", "src/core/features/DerivedFeature.cpp",
+      "src/ui/BearingTool.cpp", "src/ui/FastenerTool.cpp"};
+  std::vector<std::string> offenders;
+  for (const char* ext : {".cpp", ".h"})
+    for (const SourceFile& f : SourcesUnder("src", ext))
+      if (std::regex_search(f.text, composed) &&
+          allowed.count(Relative(f.path)) == 0)
+        offenders.push_back(Relative(f.path));
+  INFO([&] {
+    std::string s = "compose an occurrence's placement with o.Rigid():\n";
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(offenders.empty());
+}
+
+TEST_CASE("the mirror reflection is applied only to geometry",
+          "[convention][mirror]") {
+  // Document::Mirrored reflects a part's bodies; hand::MirroredFrame a
+  // connector's frame; AddMirrorCopy composes it to place a copy and
+  // decomposes the (proper) product at once through DecomposeRigid.
+  const std::set<std::string> allowed = {"src/core/Handedness.h",
+                                         "src/core/Document.cpp",
+                                         "src/ui/FlexibleActions.cpp"};
+  // And no file keeps a write-back of its own: DecomposeRigid refuses a
+  // reflection, a local copy would not.
+  const std::regex localDecompose(R"(\bvoid\s+Decompose\s*\()");
+  std::vector<std::string> offenders;
+  for (const char* ext : {".cpp", ".h"})
+    for (const SourceFile& f : SourcesUnder("src", ext)) {
+      if (f.text.find("hand::Reflection()") != std::string::npos &&
+          allowed.count(Relative(f.path)) == 0)
+        offenders.push_back(Relative(f.path) + ": hand::Reflection()");
+      if (std::regex_search(f.text, localDecompose))
+        offenders.push_back(Relative(f.path) +
+                            ": a local Decompose (use DecomposeRigid)");
+    }
+  INFO([&] {
+    std::string s;
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
   CHECK(offenders.empty());
 }

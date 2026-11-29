@@ -4,6 +4,7 @@
 #include "core/AssemblySolve.h"
 #include "core/CamProfileMath.h"
 #include "core/ContactFollower.h"
+#include "core/Handedness.h"
 #include "core/features/CamProfileFeature.h"
 
 #include "core/Angles.h"
@@ -37,14 +38,14 @@
 
 namespace assembly {
 
-namespace {
-// The same composition ui::OccurrenceMatrix does; duplicated here (four
-// lines) rather than pulling the UI layer into core, which is where every
-// other assembly walk already lives.
-glm::dmat4 PlacementOf(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
+void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
+                    glm::dquat& orientation) {
+  hand::RequireProper(m, "assembly::DecomposeRigid");
+  position = glm::dvec3(m[3]);
+  orientation = glm::normalize(glm::quat_cast(glm::dmat3(m)));
 }
+
+namespace {
 
 struct FlattenCtx {
   const PartResolver& partById;
@@ -119,7 +120,7 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
         parentVisible && occ.visible &&
         !asmDoc.OccurrenceSuppressedIn(configurationId, occ.id);
     const glm::dmat4 local =
-        owner != nullptr ? InnerPlacement(*owner, occ) : PlacementOf(occ);
+        owner != nullptr ? InnerPlacement(*owner, occ) : occ.Rigid();
     const glm::dmat4 world = parentWorld * local;
     // The TOP-LEVEL occurrence owns everything below it — that is what makes
     // a sub-assembly one contact node, one explode step, one drawing ref.
@@ -243,7 +244,7 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
     hit.occ = occ;
     hit.world = hit.world * (owner != nullptr && owner->flexible
                                  ? InnerPlacement(*owner, *occ)
-                                 : PlacementOf(*occ));
+                                 : occ->Rigid());
     owner = occ;
     if (i == 0)
       hit.rootId = occ->id;
@@ -362,13 +363,6 @@ SubtreePartConfigurations(const AssemblyDocument& top,
 
 namespace {
 
-// The occurrence's own placement matrix (translation + orientation). Mirrors
-// ui::OccurrenceMatrix, kept here so the solver has no UI dependency.
-glm::dmat4 OccMatrix(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
-
 // The one frame builder (core/FrameMath.h): origin, in-plane X hint, primary
 // Z, columns X Y Z origin, exactly orthonormal.
 glm::dmat4 FrameMatrix(const glm::dvec3& origin, const glm::dvec3& xHint,
@@ -389,12 +383,6 @@ glm::dmat4 MateAdjust(const Mate& m) {
   // copy of a transform in this codebase has drifted from the first before.
   return MateAdjustFor(m.flipped, m.rotation, m.offset, m.dx, m.dy,
                        m.ballRotation);
-}
-
-void Decompose(const glm::dmat4& m, glm::dvec3& position,
-               glm::dquat& orientation) {
-  position = glm::dvec3(m[3]);
-  orientation = glm::normalize(glm::quat_cast(glm::dmat3(m)));
 }
 
 // Short, stable rendering of a millimetre figure for a mate error message.
@@ -662,7 +650,7 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
       // A flexible placement (v129) places what is inside it at its own
       // poses, and a connector reads the unit as it stands.
       innerXf = innerXf * (owner->flexible ? InnerPlacement(*owner, *inner)
-                                           : OccMatrix(*inner));
+                                           : inner->Rigid());
       owner = inner;
       doc = inner->refKind == OccurrenceRef::Assembly && asmById
                 ? asmById(inner->partId)
@@ -959,8 +947,8 @@ bool SeatRider(const AssemblyDocument& asmDoc, Occurrence& rider,
     return false;
   glm::dvec3 pos;
   glm::dquat rot;
-  Decompose(glm::inverse(PlacementOf(*parent) * *frame) * PlacementOf(rider),
-            pos, rot);
+  DecomposeRigid(glm::inverse(parent->Rigid() * *frame) * rider.Rigid(), pos,
+                 rot);
   rider.attachSeat = seat;
   rider.seatCacheDoc = 0; // a new seat: resolve it afresh
   rider.attachOffset = pos;
@@ -994,7 +982,7 @@ std::vector<HoleLeaf> LeavesOf(const AssemblyDocument& asmDoc,
   const auto flat = Flatten(asmDoc, partById, asmById);
   if (!flat)
     return out;
-  const glm::dmat4 toUnit = glm::inverse(PlacementOf(parent));
+  const glm::dmat4 toUnit = glm::inverse(parent.Rigid());
   for (const FlatInstance& inst : *flat)
     if (inst.rootOccurrenceId == parent.id && inst.part != nullptr)
       out.push_back({inst.part, toUnit * inst.world, inst.innerIds});
@@ -1017,7 +1005,7 @@ FindHoleSeat(const AssemblyDocument& asmDoc, const Occurrence& parent,
     return fail("its part is not loaded");
   // The piece's axis in the parent's space: a fastener's origin is its
   // bearing face and its Z the axis it sits on.
-  const glm::dmat4 rider = glm::inverse(PlacementOf(parent)) * riderWorld;
+  const glm::dmat4 rider = glm::inverse(parent.Rigid()) * riderWorld;
   const glm::dvec3 at(rider[3]);
   const glm::dvec3 axis = glm::normalize(glm::dvec3(rider[2]));
   // Coincidence, not a design size: what OCC's exact geometry and a pose
@@ -1133,8 +1121,8 @@ bool BindRiderToHole(const AssemblyDocument& asmDoc, Occurrence& rider,
   if (parent == nullptr)
     return false;
   std::string why;
-  const auto seat = FindHoleSeat(asmDoc, *parent, PlacementOf(rider), partById,
-                                 asmById, &why);
+  const auto seat =
+      FindHoleSeat(asmDoc, *parent, rider.Rigid(), partById, asmById, &why);
   if (!seat || !SeatRider(asmDoc, rider, *seat, partById, asmById, &why)) {
     rider.attachWarning = "rides " + parent->name +
                           " at a fixed offset: " + why +
@@ -1155,10 +1143,10 @@ int BindRidersToHoles(AssemblyDocument& asmDoc, const PartResolver& partById,
       continue; // ApplyAttachments leaves these alone too
     // Where the old offset puts it NOW: the parent may have moved since the
     // rider's pose was written.
-    Decompose(PlacementOf(*parent) *
-                  glm::translate(glm::dmat4(1.0), o.attachOffset) *
-                  glm::mat4_cast(o.attachRotation),
-              o.position, o.orientation);
+    DecomposeRigid(parent->Rigid() *
+                       glm::translate(glm::dmat4(1.0), o.attachOffset) *
+                       glm::mat4_cast(o.attachRotation),
+                   o.position, o.orientation);
     if (BindRiderToHole(asmDoc, o, partById, asmById))
       bound++;
   }
@@ -1213,12 +1201,12 @@ int ApplyAttachments(AssemblyDocument& asmDoc, const PartResolver& partById,
         }
       }
     }
-    const glm::dmat4 world = PlacementOf(*parent) * seat *
+    const glm::dmat4 world = parent->Rigid() * seat *
                              glm::translate(glm::dmat4(1.0), o.attachOffset) *
                              glm::mat4_cast(o.attachRotation);
     glm::dvec3 pos;
     glm::dquat rot;
-    Decompose(world, pos, rot);
+    DecomposeRigid(world, pos, rot);
     if (pos != o.position || rot != o.orientation) {
       o.position = pos;
       o.orientation = rot;
@@ -2104,7 +2092,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
   // the active configuration hides it.
   for (const Occurrence& o : asmDoc.GetOccurrences())
     if (o.fixed && !asmDoc.OccurrenceSuppressed(o.id))
-      pin(o.id, OccMatrix(o));
+      pin(o.id, o.Rigid());
 
   // Propagate to a fixpoint, anchoring the lowest-id occurrence of each
   // still-unplaced floating component in between.
@@ -2161,7 +2149,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     if (floatingAnchor == 0)
       break;
     if (const Occurrence* o = asmDoc.FindById(floatingAnchor))
-      pin(floatingAnchor, OccMatrix(*o));
+      pin(floatingAnchor, o->Rigid());
     else
       break; // shouldn't happen (mate referenced a real occurrence)
   }
@@ -2335,7 +2323,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       continue;
     glm::dvec3 pos;
     glm::dquat rot;
-    Decompose(it->second, pos, rot);
+    DecomposeRigid(it->second, pos, rot);
     if (pos != o.position || rot != o.orientation)
       report.placed++;
     o.position = pos;

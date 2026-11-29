@@ -521,10 +521,7 @@ void MaterializeImportedAssembly(AppState& state,
 // they are defined here now, with the assembly they describe.
 
 // An occurrence's placement as a model matrix (translate ∘ rotate).
-glm::dmat4 OccurrenceMatrix(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
+glm::dmat4 OccurrenceMatrix(const Occurrence& o) { return o.Rigid(); }
 
 // Exploded-view display (A4): the occurrence's factor-scaled world offset in
 // the active exploded view (zero when none / no step). PURE VIEW STATE —

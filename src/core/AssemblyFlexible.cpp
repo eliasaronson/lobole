@@ -19,17 +19,6 @@ namespace assembly {
 
 namespace {
 
-glm::dmat4 OccMatrix(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
-
-void Decompose(const glm::dmat4& m, glm::dvec3& position,
-               glm::dquat& orientation) {
-  position = glm::dvec3(m[3]);
-  orientation = glm::normalize(glm::quat_cast(glm::dmat3(m)));
-}
-
 // Synthetic ids: far above anything a document's counter reaches, so an
 // expanded id can never be mistaken for one of the parent's.
 constexpr uint64_t kSyntheticBase = uint64_t{1} << 56;
@@ -62,9 +51,8 @@ std::string Quoted(const std::string& name, uint64_t id) {
 glm::dmat4 InnerPlacement(const Occurrence& owner, const Occurrence& inner) {
   if (owner.flexible)
     if (const InnerPose* p = owner.FindInnerPose(inner.id))
-      return glm::translate(glm::dmat4(1.0), p->position) *
-             glm::mat4_cast(p->orientation);
-  return OccMatrix(inner);
+      return p->Rigid();
+  return inner.Rigid();
 }
 
 std::string FlexibleRefusal(const Occurrence& owner,
@@ -182,7 +170,7 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
           moving.count(o.attachedTo))
         moving.insert(o.id);
 
-    const glm::dmat4 rootWorld = OccMatrix(F);
+    const glm::dmat4 rootWorld = F.Rigid();
     for (const Occurrence& k : sub.GetOccurrences()) {
       if (!moving.count(k.id))
         continue;
@@ -193,7 +181,8 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
       o.innerPoses.clear();
       o.innerMateDofs.clear();
       o.visible = true;
-      Decompose(rootWorld * InnerPlacement(F, k), o.position, o.orientation);
+      DecomposeRigid(rootWorld * InnerPlacement(F, k), o.position,
+                     o.orientation);
       unit.moving.push_back(k.id);
       ex.occOf[o.id] = {F.id, k.id};
       ex.occIdOf[{F.id, k.id}] = o.id;
@@ -415,13 +404,13 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       }
       continue;
     }
-    const glm::dmat4 inv = glm::inverse(OccMatrix(*F));
+    const glm::dmat4 inv = glm::inverse(F->Rigid());
     F->innerPoses.clear();
     for (uint64_t k : u.moving) {
       const Occurrence* e = occ.at(ex.occIdOf.at({u.root, k}));
       InnerPose p;
       p.occurrence = k;
-      Decompose(inv * OccMatrix(*e), p.position, p.orientation);
+      DecomposeRigid(inv * e->Rigid(), p.position, p.orientation);
       F->innerPoses.push_back(p);
     }
     F->innerMateDofs.clear();

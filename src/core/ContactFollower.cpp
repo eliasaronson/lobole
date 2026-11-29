@@ -709,11 +709,6 @@ double TableValue(const Table& t, double a, double* slope) {
 
 namespace {
 
-glm::dmat4 OccMatrix(const Occurrence& o) {
-  return glm::translate(glm::dmat4(1.0), o.position) *
-         glm::mat4_cast(o.orientation);
-}
-
 struct UnionFind {
   std::map<uint64_t, uint64_t> parent;
   uint64_t Find(uint64_t x) {
@@ -958,15 +953,15 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
   const auto extra = [&](uint64_t mov, uint64_t occ) {
     if (mov == occ)
       return glm::dmat4(1.0);
-    return glm::inverse(OccMatrix(*asmDoc.FindById(mov))) *
-           OccMatrix(*asmDoc.FindById(occ));
+    return glm::inverse(asmDoc.FindById(mov)->Rigid()) *
+           asmDoc.FindById(occ)->Rigid();
   };
   s.camExtra = extra(s.movA, s.cam);
   s.folExtra = extra(s.movB, s.follower);
   const glm::dmat4 planeWorld =
-      OccMatrix(*asmDoc.FindById(s.baseA)) * (s.aBaseIsA ? s.faA : s.fbA);
+      asmDoc.FindById(s.baseA)->Rigid() * (s.aBaseIsA ? s.faA : s.fbA);
   const glm::dmat4 bBaseWorld =
-      OccMatrix(*asmDoc.FindById(s.baseB)) * (s.bBaseIsA ? s.faB : s.fbB);
+      asmDoc.FindById(s.baseB)->Rigid() * (s.bBaseIsA ? s.faB : s.fbB);
   s.planeToB = glm::inverse(planeWorld) * bBaseWorld;
   return s;
 }
@@ -1235,7 +1230,7 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     return 0;
   const Occurrence* base = asmDoc.FindById(p->s.baseA);
   const glm::dmat4 planeWorld =
-      OccMatrix(*base) * (p->s.aBaseIsA ? p->s.faA : p->s.fbA);
+      base->Rigid() * (p->s.aBaseIsA ? p->s.faA : p->s.fbA);
   const glm::dvec3 g = conv::kGravity;
   double q = 0.0, scale = 0.0;
   for (uint64_t id : RigidGroup(asmDoc, p->s.movB)) {
@@ -1253,7 +1248,7 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     // is all that is wanted, and one density cancels).
     const double w = mass->massKnown ? mass->massG : mass->volume;
     const glm::dvec3 com =
-        glm::dvec3(OccMatrix(*o) * glm::dvec4(mass->centerOfMass, 1.0));
+        glm::dvec3(o->Rigid() * glm::dvec4(mass->centerOfMass, 1.0));
     glm::dvec3 dx;
     if (!p->path.turn) {
       dx = glm::dvec3(planeWorld * glm::dvec4(p->path.dir, 0.0, 0.0));
