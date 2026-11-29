@@ -226,6 +226,7 @@ MH_V_HALF = 45.0       # the main hoop V's legs on the top cross bar,
 MH_BRACE_HALF = 18.5   # the braces inside them: 26.5 mm apart (more than
 #                        one diameter, so two copes and no mitre); the
 #                        beam model's shoulder-belt case wants them close
+HARNESS_DX = 300.0     # the harness struts land this far behind the main hoop
 FLOOR_DIAGONALS = {"footwell": True, "cockpit": False, "rear": False}
 #                        the beam model: the footwell's floor diagonals are
 #                        worth 350 N.m/deg; the cockpit's and the rear bay's
@@ -483,7 +484,7 @@ def design(pickups=None):
     # land 30 mm apart (a gap joint, not a mitre).
     g.pair("MH plane V", [(xm, MH_V_HALF, L["z_mh_top"]), HS], "impact",
            "main hoop plane (top load / head restraint)")
-    g.harness_x = xm + 300.0
+    g.harness_x = xm + HARNESS_DX
 
     # --- rear bay: the accumulator's impact structure (T 3.15.2) and the
     # main hoop's bracing supports (T 3.11.5).
@@ -495,7 +496,13 @@ def design(pickups=None):
            "bracing support")
     g.pair("MH brace", [MB, RU], "impact", "main hoop bracing")
     HR = g.node("harness strut rear", at_x(MS, RU, g.harness_x))
-    g.pair("Harness strut", [HS, HR], "harness", "harness attachment")
+    # BOLTED at both ends (T 3.16.1/3.16.3: two M8 8.8 and 2 mm backing
+    # plates an attachment, 30 kN each): welded, they cross over the
+    # accumulator's footprint and it could not lift out (EV 5.3.1). The name
+    # stays (other modules use it); is_bolted() says so.
+    for m in g.pair("Harness strut", [HS, HR], "harness",
+                    "harness attachment, removable"):
+        m["bolted"] = True
     # rear impact structure: verticals, rungs (T 3.15.5), diagonals
     g.pair("Rear upright", [RL, RU], "impact", "rear impact")
     g.add("Rear bottom", [mirror(RL), RL], "impact", "rear impact")
@@ -589,10 +596,21 @@ def route_pickups(g, pickups):
         g.posts[panel].sort()
 
 
+def is_bolted(m):
+    """A member that unbolts (the accumulator's lift-out path): the rear
+    bay's top, the main hoop braces and the harness struts."""
+    return bool(m.get("bolted")) or "(bolted)" in m["name"] \
+        or m["name"].startswith("MH brace")
+
+
 def _reach(g, q):
-    """The nearest member to q, as (distance from its SURFACE, member)."""
+    """The nearest WELDED member to q, as (distance from its SURFACE,
+    member): a pickup does not hang on a member that comes off for the
+    accumulator."""
     best = (1e9, None)
     for m in g.members + getattr(g, "_pending", []):
+        if is_bolted(m):
+            continue
         d, _, _ = poly_dist(q, m["points"])
         d -= m["od"] / 2.0
         if d < best[0]:

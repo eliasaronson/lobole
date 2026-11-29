@@ -170,6 +170,8 @@ RULES = [
     # --- EV 5: accumulator container -----------------------------------------
     Rule("EV 5.3.4", "per section: <= 120 V, <= 6 MJ, <= 12 kg",
          {"v": 120.0, "mj": 6.0, "kg": 12.0}, "mass", "fs_accumulator"),
+    Rule("EV 5.3.1", "each TSAC removable from the vehicle", {}, "koz",
+         "stage_frame"),
     Rule("EV 5.5.1", "TSAC inside the primary structure, not above the "
          "impact structure's upper member", {}, "geo", "fs_frame"),
     Rule("EV 5.5.2", "TSAC protected per T 3.15 (3 tubes each side and "

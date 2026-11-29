@@ -416,6 +416,130 @@ def run_subframe_study(d, sf, name, loads, rec, cache, recompute):
 
 
 # ---------------------------------------------------------------------------
+def accumulator_tabs(d, g, rec, asm):
+    """The accumulator's weld-on tabs (fs_accumulator.mounts reads them off
+    this graph; built by its build_tab, not copied): one part per shape,
+    placed in the frame's assembly on the member each is welded to, and
+    listed with the frame's plates for the shop."""
+    import fs_accumulator as A
+    ms, shapes, _ = A.mounts(g)
+    for i, key in enumerate(shapes):
+        A.build_tab(d, i, key)
+    d.call("set_active_part", part="Frame and templates")
+    rows, per = [], {}
+    for m in ms:
+        part = A.tab_part(m["tab"])
+        r = d.call("add_occurrence", part=part, name="Tab " + m["name"],
+                   fixed=True, transform={
+                       "position": [float(v) for v in m["position"]],
+                       "orientation": [float(v) for v in m["orientation"]]})
+        rows.append({"tab": m["name"], "part": part, "welded_to": m["member"],
+                     "node": [round(c, 1) for c in m["node"]],
+                     "bolt_offset_from_node_mm":
+                         m["bolt_offset_from_node_mm"],
+                     "occurrence": r.get("id")})
+        per[part] = per.get(part, 0) + 1
+    shop = os.path.join(OUT, "frame")
+    os.makedirs(os.path.join(shop, "plates"), exist_ok=True)
+    plates, kg = [], 0.0
+    for part, n in sorted(per.items()):
+        mp = d.call("mass_properties", part=part)
+        g1 = mp["total"]["mass_g"]
+        kg += n * g1 / 1000.0
+        d.call("set_active_part", part=part)
+        step = os.path.join(shop, "plates", part.replace(" ", "_")
+                            .replace("(", "").replace(")", "") + ".step")
+        d.call("export_step", path=step)
+        size = [round(v, 1) for v in mp.get("bbox_mm", {})
+                .get("size", [])]
+        plates.append([os.path.relpath(step, shop), part, "steel",
+                       f"{A.TAB_T:g} mm plate", "x".join(map(str, size)),
+                       n, round(g1, 1)])
+    with open(os.path.join(shop, "plates.csv"), "w", newline="") as fh:
+        import csv
+        w = csv.writer(fh)
+        w.writerow(["file", "part", "material", "stock", "bbox_mm",
+                    "quantity", "mass_g_each"])
+        w.writerows(plates)
+    rec.r["accumulator_tabs"] = {"tabs": rows, "count": len(rows),
+                                 "mass_kg": round(kg, 3),
+                                 "plates_csv": "scratch/fs_ev/frame/"
+                                               "plates.csv"}
+    return kg
+
+
+def lift_check(d, g, rec):
+    """EV 5.3.1: the accumulator comes out of the car STRAIGHT UP once the
+    bolted members are off. fs_accumulator's container shell (floor, walls,
+    lid and what is fixed outside them) and its brackets, built by its own
+    functions, against the WELDED members near it (each built un-coped
+    against what is not in the set, so the check is conservative), by
+    check_insertion along +z. The negative control keeps the harness struts
+    welded and must fail."""
+    import copy
+    import fs_accumulator as A
+    import stage_accumulator as SA
+    ms, shapes, _ = A.mounts(g)
+    for fn in (A.build_floor, A.build_u, A.build_side, A.build_lid,
+               A.build_envelopes):
+        fn(d)
+    for i, key in enumerate(shapes):
+        A.build_bracket(d, i, key)
+        A.build_gusset(d, i, key)
+    SA.place_shell(d)
+    SA.place_mounts(d, ms)
+    box = S.ACCUMULATOR_BOX
+
+    def near(m):
+        xs = [q[0] for q in m["points"]]
+        ys = [abs(q[1]) for q in m["points"]]
+        return (max(xs) > box["x"][0] - 60.0 and min(xs) < box["x"][1] + 60.0
+                and min(ys) < box["y"][1] + 80.0)
+    parts = {}
+    for tag, keep in (("welded", lambda m: not F.is_bolted(m)),
+                      ("control", lambda m: not F.is_bolted(m) or
+                       m["name"].startswith("Harness strut"))):
+        sub = copy.copy(g)
+        sub.members = [copy.deepcopy(m) for m in g.members
+                       if near(m) and keep(m)]
+        name = f"Frame near the accumulator ({tag})"
+        d.call("add_part", name=name)
+        d.call("set_active_part", part=name)
+        d.call("set_tube_rules", material=F.MATERIAL,
+               former_radii_mm=F.FORMERS)
+        F.build(d, sub)
+        parts[tag] = (name, [m["name"] for m in sub.members])
+    d.call("add_assembly", name="Accumulator lift-out")
+    d.call("set_active_part", part="Accumulator lift-out")
+    o = {"shell": SA.occ(d, "TSAC shell", "TSAC shell"),
+         "mounts": SA.occ(d, "TSAC mounts", "TSAC mounts")}
+    for tag, (name, _) in parts.items():
+        o[tag] = SA.occ(d, name, name)
+    ax = {"origin_mm": [0, 0, 0], "direction": [0, 0, 1]}
+    rows = []
+    for what in ("shell", "mounts"):
+        for tag in ("welded", "control"):
+            t = time.time()
+            r = d.call("check_insertion", a=o[what], b=o[tag],
+                       entry="positive", axis=ax, rotations=1)
+            rows.append({"lifted": "TSAC " + what, "past": parts[tag][0],
+                         "pass": r.get("pass"),
+                         "interfering_mm": r.get("interfering_mm"),
+                         "travel_mm": r.get("travel_mm"),
+                         "error": r.get("error"),
+                         "expected": tag == "welded",
+                         "wall_s": round(time.time() - t, 1)})
+            print(f"   {what} past {tag}: pass={r.get('pass')} "
+                  f"({time.time() - t:.1f} s)")
+    rec.r["lift_check"] = {"rows": rows, "members": {k: v[1] for k, v in
+                                                      parts.items()},
+                           "ok": all(bool(x["pass"]) == x["expected"]
+                                     for x in rows if x["lifted"] ==
+                                     "TSAC shell")}
+    return rec.r["lift_check"]["ok"]
+
+
+# ---------------------------------------------------------------------------
 def negative_controls(g, rec):
     L = g.lay
     p = L["percy"]
@@ -475,11 +599,13 @@ def main():
             {"choice": "accumulator lift-out path: the main hoop braces are "
              "BOLTED at both ends, one M10 8.8 on the tube centreline (T "
              "3.16.4), as are the rear top cross, its V's and the harness "
-             "plane V; each bolted joint is checked at 30 kN (T 3.16.1) "
+             "plane V, and the harness struts (two M8 8.8 + 2 mm backing "
+             "plates an end, T 3.16.3: they crossed over the container); "
+             "each bolted joint is checked at 30 kN (T 3.16.1) "
              "against the beam model's largest axial force. Routing the "
              "braces outboard of the box is not possible from the hoop's "
              "top, so bolting is the compliant and lighter choice",
-             "rule": "T 3.16.4, T 3.16.1"},
+             "rule": "T 3.16.4, T 3.16.3, T 3.16.1, EV 5.3.1"},
             {"choice": "a V in the main hoop's plane from the top cross bar "
              "to the harness nodes, and one below the SIS (firewall plane)",
              "rule": "SES MH (design requirement)"},
@@ -536,6 +662,11 @@ def main():
         made["Helmet line front (MH -10)"] = "negative control"
     with rec.step("assembly and requirements"):
         occ, asm, reqs = assembly_and_requirements(d, g, rec, made)
+    with rec.step("accumulator tabs (fs_accumulator.mounts)"):
+        tabs_kg = accumulator_tabs(d, g, rec, "Frame and templates")
+        rec.r["mass"]["tabs_kg"] = round(tabs_kg, 3)
+        rec.r["mass"]["frame_with_tabs_kg"] = round(
+            rec.r["mass"]["frame_kg"] + tabs_kg, 2)
     with rec.step("check requirements (exact clearances)"):
         rows = check_reqs(d, rec, reqs)
         koz = [r for r in rows if r["requirement"].startswith("T 2.1.3")][0]
@@ -561,8 +692,7 @@ def main():
         rec.r["torsion"] = tor
         cases = M.rule_cases(g)
         rec.r["load_cases"] = cases
-        bolted = [m["name"] for m in g.members
-                  if "bolted" in m["name"] or m["name"].startswith("MH brace")]
+        bolted = [m["name"] for m in g.members if F.is_bolted(m)]
         worst = max(((c["axial_n"].get(b, 0), b, c["case"]) for c in cases
                      for b in bolted))
         rules.append(R.report("T 3.16.1", worst[0] <= 30000.0,
@@ -601,6 +731,14 @@ def main():
         print(f"   torsion {tor['stiffness_nm_per_deg']:.0f} N.m/deg "
               f"[{M.LABEL}]")
 
+    with rec.step("accumulator lift-out (check_insertion, shell)"):
+        ok = lift_check(d, g, rec)
+        rules.append(R.report("EV 5.3.1", ok, {
+            "rows": [(x["lifted"], x["past"], x["pass"])
+                     for x in rec.r["lift_check"]["rows"]]},
+            "the TSAC shell lifts straight up past every welded member "
+            "once the bolted ones are off; with the harness struts welded "
+            "it does not (the control)", by="stage_frame (app)"))
     if not args.no_studies:
         cache = {}
         if os.path.exists(CACHE):
