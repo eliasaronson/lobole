@@ -394,43 +394,76 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
       "bay it spans as surely as a diagonal does, and nothing here can see "
       "one");
 
-  // --- the joints ------------------------------------------------------
-  // A node is where member ends meet. Ends within a tube's width of each
-  // other are the same joint.
-  struct Node {
-    glm::dvec3 p{0.0};
-    int count = 0;
-    std::vector<size_t> enders; // members with an end here (once per end)
-  };
-  std::vector<Node> nodes;
+  // The joint graph, on the members' PATHS and their Copes: the one a beam
+  // model is built on (docs/tube/README.md#the-joint-graph). Its nodes are
+  // its joints, each a point on two members' paths; joints within a tube's
+  // width along one member are one node.
+  const FrameJoints graph = FindJoints(members);
   double widest = 0.0;
   for (const FrameMember& m : members)
     widest = std::max(widest, m.outerDiameter);
   const double weld = std::max(widest, 1.0);
-
-  const auto nodeFor = [&](const glm::dvec3& p) {
-    for (size_t i = 0; i < nodes.size(); i++) {
-      if (glm::length(nodes[i].p - p) < weld)
-        return i;
-    }
-    nodes.push_back({p, 0, {}});
-    return nodes.size() - 1;
+  struct Station {
+    size_t member = 0;
+    double s = 0.0;
+    glm::dvec3 p{0.0};
   };
-
-  for (size_t k = 0; k < members.size(); k++) {
-    const FrameMember& m = members[k];
-    if (m.centreline.size() < 2)
-      continue;
-    for (const glm::dvec3& end : {m.centreline.front(), m.centreline.back()}) {
-      Node& n = nodes[nodeFor(end)];
-      n.count++;
-      n.enders.push_back(k);
-    }
+  std::vector<Station> stations;
+  std::vector<size_t> parent;
+  const auto find = [&](size_t i) {
+    while (parent[i] != i)
+      i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const auto unite = [&](size_t i, size_t j) { parent[find(i)] = find(j); };
+  for (const FrameJoint& j : graph.joints) {
+    stations.push_back({j.a, j.sa, j.pa});
+    stations.push_back({j.b, j.sb, j.pb});
+    parent.push_back(parent.size());
+    parent.push_back(parent.size());
+    unite(parent.size() - 2, parent.size() - 1);
   }
-
-  // The joint graph, on the members' PATHS and their Copes: the one a beam
-  // model is built on (docs/tube/README.md#the-joint-graph).
-  const FrameJoints graph = FindJoints(members);
+  for (size_t i = 0; i < stations.size(); i++)
+    for (size_t k = i + 1; k < stations.size(); k++)
+      if (stations[i].member == stations[k].member &&
+          std::abs(stations[i].s - stations[k].s) <
+              std::max(members[stations[i].member].outerDiameter, 1.0))
+        unite(i, k);
+  std::map<size_t, size_t> nodeOf; // root station -> node index
+  std::vector<glm::dvec3> nodeP;
+  std::vector<int> nodeN;
+  for (size_t i = 0; i < stations.size(); i++) {
+    const size_t r = find(i);
+    auto [it, fresh] = nodeOf.try_emplace(r, nodeP.size());
+    if (fresh) {
+      nodeP.push_back(glm::dvec3(0.0));
+      nodeN.push_back(0);
+    }
+    nodeP[it->second] += stations[i].p;
+    nodeN[it->second]++;
+  }
+  for (size_t i = 0; i < nodeP.size(); i++)
+    nodeP[i] /= static_cast<double>(nodeN[i]);
+  // Each node with the members that END at it (an end a joint joined, a
+  // mitre's both ends, a neighbour's end the joint lands on): the nodes a
+  // frame is built at.
+  struct Node {
+    glm::dvec3 p{0.0};
+    std::vector<size_t> enders;
+  };
+  std::vector<Node> nodes(nodeP.size());
+  for (size_t i = 0; i < nodeP.size(); i++)
+    nodes[i].p = nodeP[i];
+  for (size_t i = 0; i < graph.joints.size(); i++) {
+    const FrameJoint& j = graph.joints[i];
+    const double touch =
+        0.5 * (members[j.a].outerDiameter + members[j.b].outerDiameter);
+    nodes[nodeOf[find(2 * i)]].enders.push_back(j.a);
+    const double len = graph.length[j.b];
+    if (j.kind == FrameJoint::Kind::Mitre || j.sb <= touch ||
+        j.sb >= len - touch)
+      nodes[nodeOf[find(2 * i + 1)]].enders.push_back(j.b);
+  }
 
   // --- 1. a member welded to nothing at one end ------------------------
   for (const FrameJoints::Loose& l : graph.unattached) {
@@ -623,51 +656,9 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
   }
 
   // --- 5. a bay with nothing across it ---------------------------------
-  // The graph's nodes are its joints, each a point on two members' paths;
-  // a member is cut at every joint on it, so a T-joint makes two edges out
-  // of one tube and the graph is the frame a pin-jointed analysis would
-  // see. Joints within a tube's width along one member are one node.
-  struct Station {
-    size_t member = 0;
-    double s = 0.0;
-    glm::dvec3 p{0.0};
-  };
-  std::vector<Station> stations;
-  std::vector<size_t> parent;
-  const auto find = [&](size_t i) {
-    while (parent[i] != i)
-      i = parent[i] = parent[parent[i]];
-    return i;
-  };
-  const auto unite = [&](size_t i, size_t j) { parent[find(i)] = find(j); };
-  for (const FrameJoint& j : graph.joints) {
-    stations.push_back({j.a, j.sa, j.pa});
-    stations.push_back({j.b, j.sb, j.pb});
-    parent.push_back(parent.size());
-    parent.push_back(parent.size());
-    unite(parent.size() - 2, parent.size() - 1);
-  }
-  for (size_t i = 0; i < stations.size(); i++)
-    for (size_t k = i + 1; k < stations.size(); k++)
-      if (stations[i].member == stations[k].member &&
-          std::abs(stations[i].s - stations[k].s) <
-              std::max(members[stations[i].member].outerDiameter, 1.0))
-        unite(i, k);
-  std::map<size_t, size_t> nodeOf; // root station -> node index
-  std::vector<glm::dvec3> nodeP;
-  std::vector<int> nodeN;
-  for (size_t i = 0; i < stations.size(); i++) {
-    const size_t r = find(i);
-    auto [it, fresh] = nodeOf.try_emplace(r, nodeP.size());
-    if (fresh) {
-      nodeP.push_back(glm::dvec3(0.0));
-      nodeN.push_back(0);
-    }
-    nodeP[it->second] += stations[i].p;
-    nodeN[it->second]++;
-  }
-  for (size_t i = 0; i < nodeP.size(); i++)
-    nodeP[i] /= static_cast<double>(nodeN[i]);
+  // On the joint graph's nodes: a member is cut at every joint on it, so a
+  // T-joint makes two edges out of one tube and the graph is the frame a
+  // pin-jointed analysis would see.
   std::set<std::pair<size_t, size_t>> edges;
   for (size_t k = 0; k < members.size(); k++) {
     std::vector<std::pair<double, size_t>> on;

@@ -210,8 +210,10 @@ on a part with no tube rules.
 member graph rather than the geometry (`src/core/tube/Frame.cpp`). Each
 member carries its design path, its centreline clipped to where its metal
 is (members are swept long), and the joints its part's Copes cut on it;
-loose ends and bays are read on [the joint graph](#the-joint-graph), the
-node checks on the clipped centrelines. Kinds:
+loose ends, bays and the nodes are read on [the joint
+graph](#the-joint-graph) (a node is a cluster of joints; the members that
+end there are the ends its joints join), the metal checks
+(`joint_on_a_bend`, `metal_past_node`) on the clipped centrelines. Kinds:
 `member_end_unattached`, `joint_on_a_bend`, `bay_not_triangulated` (a
 four-member loop with no diagonal, flat to 5% of its own diagonal, remembered
 by its four corners; past twelve, the rest are counted in `not_checked`),
