@@ -339,10 +339,89 @@ def parallel_derivation():
         "rating; the acceleration event (~4 s) is a pulse the datasheet "
         "says may cost capacity. 4p is refused by 6 MJ a 28s section "
         "(7.62 MJ); 80 kW continuous would need 7 sections of 20s4p "
-        "(560 cells, +9.3 kg of cells and two more walls).",
+        "(560 cells, +9.3 kg of cells and two more walls). Decided in "
+        "README.md#power-and-the-cells: the P50B (CELL_P50B, "
+        "ACCUMULATOR_PLAN) and POWER_MAP.",
     }
 
 
 PARALLEL_DERIVED = parallel_derivation()["chosen"]
 assert PARALLEL_DERIVED == PARALLEL, (PARALLEL_DERIVED, PARALLEL)
 assert section_energy_mj_ev512() <= SECTION_MJ_MAX
+
+
+# --- power and the cells (README.md#power-and-the-cells) --------------------
+# Owned by the vehicle-performance study (fs_laptime.py, the generator's
+# point-mass lap model; receipt scratch/fs_ev/laptime.json).
+#
+# EV 5.8.10 makes the AMS open the shutdown circuit when a cell's current
+# passes the datasheet's for 500 ms. The P45B's sheet gives 45 A discharge
+# and 9 A charge with no pulse rating, so the as-built 140s3p may draw
+# 135 A (64 kW at full charge, 52 kW at 20 %) and take 27 A of regen
+# (14 kW): 80 kW (56 A a cell) is not available to it at all. The P50B is
+# the same can (21.55 x 70.15, 71 g max) with 60 A discharge and 25 A
+# charge: the same 420 cells make 80 kW legal and 40 kW of regen. In the
+# lap model it gains 31 points over the five dynamic events for 1.4 kg;
+# 4p packs (P45B or P50B) gain the same or 1 more for 13 kg and a third
+# more cells, and stay the fallback if the container's cooling misses its
+# 0.10 W/K a cell. The accumulator stage adopts this plan; until it does,
+# CELL / SECTIONS / PARALLEL above describe the pack as built.
+# Molicel "Product data sheet, model INR-21700-P50B", version 1.1
+# (scratch/fs_ev/vendor/molicel_p50b/, a copy hosted at fsaeonline.com).
+CELL_P50B = {
+    "name": "Molicel INR-21700-P50B",
+    "diameter_max_mm": 21.55, "length_max_mm": 70.15, "mass_max_g": 71.0,
+    "capacity_ah": 5.0, "capacity_min_ah": 4.85,
+    "v_max": 4.2, "v_nom": 3.6, "v_min": 2.5,
+    "i_cont_a": 60.0,            # continuous discharge (80 C cut-off)
+    "i_charge_max_a": 25.0,      # maximum charge (70 C cut-off)
+    "ir_ac_mohm": 6.5,           # typical, 30 % SOC
+    "ir_dc_mohm": 12.8,          # typical, 50 % SOC
+    "t_discharge_max_c": 60.0,   # ambient; EV 5.8.4's 60 C is the AMS limit
+}
+# 21 Wh a cell by EV 5.1.2 caps a 3p section at 26s (6 MJ, EV 5.3.4), so
+# 140s is six sections, not five of 28s. Each section is 23 or 24 groups of
+# three, 5.2-5.4 MJ and 4.9-5.1 kg of cells; 7.56 kWh nominal in all.
+ACCUMULATOR_PLAN = {"cell": "P50B", "series": 140, "parallel": 3,
+                    "sections": (24, 24, 23, 23, 23, 23),
+                    # forced air through the container: the lap model's
+                    # endurance needs >= 0.10 W/K from each cell to the air
+                    # (fs_laptime.HA_FORCED); the 22.5 mm pitch leaves ~1 mm
+                    # between cans, so the pitch goes to ~25 mm (or the heat
+                    # leaves through the cell ends)
+                    "cooling_w_per_k_cell": 0.10}
+
+
+def plan_section_mj(n_series):
+    c = CELL_P50B
+    return n_series * ACCUMULATOR_PLAN["parallel"] * c["v_max"] \
+        * c["capacity_ah"] * 3600.0 / 1e6
+
+
+assert sum(ACCUMULATOR_PLAN["sections"]) == ACCUMULATOR_PLAN["series"]
+assert ACCUMULATOR_PLAN["series"] * CELL_P50B["v_max"] <= VOLTAGE_MAX_V
+for _n in ACCUMULATOR_PLAN["sections"]:
+    assert _n * CELL_P50B["v_max"] <= SECTION_V_MAX
+    assert plan_section_mj(_n) <= SECTION_MJ_MAX
+    assert _n * ACCUMULATOR_PLAN["parallel"] * CELL_P50B["mass_max_g"] \
+        / 1000.0 <= SECTION_KG_MAX
+del _n
+
+# The power map the inverters hold at the TSAC outlet (EV 2.2.1 is the
+# ceiling; the AMS's current limit, less 5 % for the sensor, is the other).
+# Endurance at 35 kW with regen-first braking (the motors take the braking
+# up to the charge current, the driver brakes earlier, ~0.7 g): the lap
+# model's mean cell reaches 50 C from a 30 C start with the forced-air
+# cooling (52 C is its design limit, 8 K under the AMS's 60 C for the
+# hottest cell); 40 kW scores 4 points more and lands on the limit. The
+# derate makes a hot pack slow the car rather than open the SDC.
+POWER_MAP = {
+    "acceleration_kw": 80.0, "skidpad_kw": 80.0, "autocross_kw": 80.0,
+    "endurance_kw": 35.0,
+    "ams_discharge_a": 3 * CELL_P50B["i_cont_a"] * 0.95,       # 171 A
+    "ams_charge_a": 3 * CELL_P50B["i_charge_max_a"] * 0.95,    # 71 A
+    "derate_start_c": 50.0, "derate_zero_c": 58.0,
+}
+assert max(POWER_MAP[k] for k in POWER_MAP if k.endswith("_kw")) \
+    <= POWER_MAX_KW
+

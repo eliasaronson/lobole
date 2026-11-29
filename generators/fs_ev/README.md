@@ -64,6 +64,7 @@ minute.
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
+| `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
 | `fs_car_mass.py` | the car's mass model: the app's per-part rows, corrected where a solid is an envelope, combined into mass, CoG and inertia |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
 | `build.py` | every stage in order, the overall receipt, the rules report |
@@ -84,6 +85,8 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   splits, tilt, ground clearance, the clash sweep, the BOM, the renders.
 - `car.lob` (the car), `fs_ev_bom.csv`, `renders/` (3/4 front, side, top, a
   section through the cockpit, `front_steer.mp4`).
+- `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
+  braking strategy x cooling), points and sensitivities.
 - `friction-*.md`: what the app made hard, per stage; `coordination.md`:
   what the stages asked of each other.
 
@@ -255,6 +258,81 @@ steering column, firewall, the TSAC's cells), and `front_steer.mp4`, the
 front suspension steered lock to lock with its four corners (the
 suspension's own study; a study cannot be driven from the car's assembly).
 
+## Power and the cells
+
+`fs_laptime.py` (generator model, not the app; run it with
+`tools/nix-run "python3 generators/fs_ev/fs_laptime.py"`, ~40 s, writes
+`scratch/fs_ev/laptime.json`). A point mass on a curvature track: grip
+with downforce on a friction circle, 4WD traction per axle with load
+transfer, the AMK motors' 21 Nm through 12.43:1, the pack as an OCV curve
+plus series resistance, the TSAC outlet held to the power map and to the
+AMS current limit, each cell one lumped thermal mass. The car: 214.9 kg +
+75 kg driver, CoG 289 mm, ClA 2.41 m^2 (aero.json's hand estimate, wings
+only), CdA 1.09 m^2 (L/D 2.2, assumed), mu 1.6 (1.47 in endurance), drive
+efficiency 0.87 each way. Tracks: 75 m acceleration, the skidpad circle
+(R 8.5 m), a 1004 m FSG-style lap (straights <= 80 m, 12-15 m slaloms,
+a 9 m hairpin) for autocross and 22 laps of endurance with a 3 min driver
+change. Every assumption is a named constant in the file.
+
+**What decides it is EV 5.8.10, not EV 2.2.1.** The AMS must open the
+shutdown circuit when a cell current exceeds the datasheet's for 500 ms.
+The P45B's datasheet gives 45 A continuous discharge, no pulse rating, and
+9 A continuous charge, so the as-built 140s3p may draw 135 A out and 27 A
+in, whatever the power map says: 64 kW at full charge, 52 kW at 20 %
+(at 13 mOhm DC a cell, the P45B's 8 mOhm AC x ~1.6-2, as the P50B's sheet
+shows), and 14 kW of regen. 80 kW needs 56 A a cell at full charge.
+
+| pack (140s, 6 MJ a section) | accel | skidpad | autocross lap | endurance at its best map, forced air | cells / mass |
+|---|---|---|---|---|---|
+| A: P45B 3p, 5 x 28s (as built) | 3.63 s (64 kW, 42.8 A) | 4.47 s | 54.0 s | 35 kW: 1293 s, 5.2 kWh, 50.9 C, 12 % left; **no map finishes without cooling** | 420 |
+| B: P45B 4p, 7 x 20s | 3.54 s | 4.47 s | 53.5 s | 50 kW: 1261 s, 6.3 kWh, 51.2 C; 30 kW finishes uncooled (49.7 C) | 560, +12.8 kg |
+| **C: P50B 3p, 6 x 23-24s** | **3.50 s (80 kW, 56 A)** | 4.47 s | **53.3 s** | **35 kW, regen-first: 1321 s, 3.0 kWh scored (5.0 out, 2.3 regen), 50.3 C, 56 % left** | 420, +1.4 kg |
+| D: P50B 4p, 8 x 17-18s | 3.54 s | 4.47 s | 53.5 s | 50 kW: 1295 s, 3.3 kWh, 49.6 C; 30 kW finishes uncooled | 560, +13.4 kg |
+
+Points over the five dynamic events (D 9.1.1, D 9.4; the winner assumed
+4 % quicker than the best modelled time and 15 % better in EF, which moves
+every row together): A 349, B 377, **C 380**, D 381 with forced air;
+without cooling A and C do not finish endurance (156 / 166), B 341, D 364.
+
+Per cell, the chosen pack (C): acceleration 56 A peak, 47 A RMS over the
+3.5 s, +1.4 K; autocross 57 A peak (the AMS limit less 5 %), 33 A RMS;
+endurance at 35 kW 24 A peak, 16 A RMS, 50 C from a 30 C start with forced
+air (72 C adiabatic). Energy is not the constraint: C ends endurance with
+56 % of its charge; A at 35 kW ends at 12 % and at 50 kW runs flat. Heat
+is: I^2 R at 13 mOhm for 22 minutes, in a 70 g cell (66 J/K adiabatic
+gives +0.15 K/s at 16 A).
+
+**Decision.**
+- **Cell: Molicel P50B** (product data sheet v1.1, `scratch/fs_ev/vendor/molicel_p50b/`):
+  the same 21.55 x 70.15 can and 70-71 g, 60 A continuous discharge, 25 A
+  charge, 12.8 mOhm DC. **Still 140s3p, 420 cells**, 7.56 kWh, but its
+  21 Wh (EV 5.1.2) caps a 3p section at 26s, so **six sections** (2 x 24s
+  + 4 x 23s, 5.44 MJ and 5.1 kg each) instead of five of 28s. It makes
+  80 kW legal under EV 5.8.10 and triples the regen (40 kW). It gains 31
+  points over A for 1.4 kg; B and D gain the same or 1 point more for
+  13 kg and a third more cells, so they are the fallback, not the choice.
+- **Power map** (`fs_spec.POWER_MAP`): 80 kW for acceleration, skidpad
+  and autocross; **35 kW in endurance with regen-first braking** (the
+  motors take the braking up to the AMS's charge current, the driver
+  brakes earlier at ~0.7 g); a cell-temperature derate from 50 C to 0 at
+  58 C, so a hot pack slows the car instead of the AMS's 60 C opening the
+  shutdown circuit. 40 kW scores 4 points more in the model and lands on
+  the 52 C design limit; the margin is worth more.
+- **Cooling is part of the decision**: forced air through the container
+  at >= 0.10 W/K a cell (h ~35 W/m^2 K over 60 % of the can). The present
+  22.5 mm pitch leaves ~1 mm between cans, which carries no air: the
+  accumulator stage needs ~25 mm pitch, or an end-plate heat path, and
+  ducts and fans. That and the six sections are the accumulator stage's
+  rework; the container will grow (the frame's `ACCUMULATOR_BOX` with it).
+- If a cooling test misses 0.10 W/K, D (P50B 4p, eight sections) is the
+  answer: it finishes uncooled at 30 kW.
+
+Sensitivity (A at 35 kW, regen-first): mu 1.5-1.7 moves endurance
+-34/+37 s and the cell temperature 0.5 K; the DC resistance 9-16 mOhm
+moves it -6/+4 K with forced air; CdA x 1.3 costs 0.29 kWh. The thermal
+numbers are the uncertain ones: measure a cell's DC resistance and the
+container's conductance before the container is built.
+
 ## What the app cannot do, and what the generator does instead
 
 - **Frame stiffness**: no beam elements, and a coped multi-body frame solves
@@ -285,9 +363,8 @@ suspension's own study; a study cannot be driven from the car's assembly).
   modelled it is 215 kg against 205. The frame is 14 kg over its 30 kg
   target (the beam model's right-sizing put the main hoop a size up for the
   SES and belt cases), and the corners are 15 kg each.
-- **80 kW at 3p**: the cells' datasheet continuous rating gives 68 kW at the
-  nominal voltage (accumulator stage, `design_findings`): accept a cited
-  pulse rating, or limit the power.
+- **80 kW at 3p**: decided (Power and the cells): the P50B in six
+  sections and a power map; the accumulator stage has to adopt it.
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
   the cost of keeping the pickups inside the frame's narrow pickup envelope
   (suspension stage, `rc_migration_trade`).
