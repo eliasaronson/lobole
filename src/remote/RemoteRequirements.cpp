@@ -94,8 +94,16 @@ const MethodDoc RequirementMethods[] = {
      "variables), "
      "study_result {document, study, quantity: max_displacement|"
      "max_von_mises|factor_of_safety|buckling_factor|max_plastic_strain|"
-     "max_temperature|temperature_margin, "
-     "case?} (on a buckling study buckling_factor and factor_of_safety "
+     "max_temperature|temperature_margin|member_stress|member_fos|"
+     "torsional_stiffness|displacement_at, member?, rotation?, at?, "
+     "case?} (on a BEAM study, docs/simulation/README.md#beam-studies: the "
+     "worst over its cases unless `case` names one; max_von_mises is the "
+     "largest combined stress, factor_of_safety the least member's, "
+     "member_stress MPa and member_fos with `member` (a body's name), "
+     "torsional_stiffness N*m/deg with `rotation` {points_mm, "
+     "axis_origin_mm, axis_dir}, the least over the cases with one couple "
+     "about that axis, displacement_at mm at the node nearest `at`; on a "
+     "buckling study buckling_factor and factor_of_safety "
      "both read its governing factor; max_plastic_strain, unitless, is a "
      "plastic study's -- nonlinear plasticity: true -- and refused on any "
      "other; max_temperature, degrees C, and temperature_margin, K -- the "
@@ -1316,6 +1324,157 @@ Taken MeasureStudyProbe(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
+// A beam study's reading (docs/simulation/README.md#beam-studies), over
+// the case `src` when the requirement names one (else every case, the
+// worst): the peaks, a member's stress or factor of safety, the frame's
+// torsional stiffness through the rotation probe, a point's motion.
+Taken MeasureBeamResult(ui::AppState& state, const json& m, const json& r,
+                        const json* src, uint64_t sid) {
+  Taken t;
+  const std::string q = m.at("quantity").get<std::string>();
+  std::vector<const json*> cases;
+  if (src != &r)
+    cases.push_back(src);
+  else
+    for (const json& c : r.at("cases"))
+      cases.push_back(&c);
+  t.detail = json::object();
+  const auto worst = [&](auto read, bool least) {
+    double best = least ? std::numeric_limits<double>::infinity() : 0.0;
+    std::string at;
+    for (const json* c : cases) {
+      const std::optional<double> v = read(*c);
+      if (!v)
+        continue;
+      if (least ? *v < best : *v > best) {
+        best = *v;
+        at = c->at("name").get<std::string>();
+      }
+    }
+    if (!at.empty() || cases.size() == 1)
+      t.detail["case"] = at;
+    return best;
+  };
+  if (q == "max_displacement") {
+    t.value = worst(
+        [](const json& c) -> std::optional<double> {
+          return c.at("max_displacement_mm").get<double>();
+        },
+        false);
+    t.unit = "mm";
+  } else if (q == "max_von_mises") {
+    t.value = worst(
+        [](const json& c) -> std::optional<double> {
+          return c.at("max_combined_stress_mpa").get<double>();
+        },
+        false);
+    t.unit = "MPa";
+  } else if (q == "factor_of_safety" || q == "member_fos" ||
+             q == "member_stress") {
+    const std::string want = m.value("member", std::string());
+    bool found = want.empty();
+    const bool fos = q != "member_stress";
+    t.value = worst(
+        [&](const json& c) -> std::optional<double> {
+          std::optional<double> v;
+          for (const json& row : c.at("members")) {
+            if (!want.empty() && row.at("name") != want)
+              continue;
+            found = true;
+            if (fos) {
+              if (row.at("factor_of_safety").is_null())
+                continue;
+              const double f = row.at("factor_of_safety").get<double>();
+              v = v ? std::min(*v, f) : f;
+            } else {
+              const double sv = row.at("combined_stress_mpa").get<double>();
+              v = v ? std::max(*v, sv) : sv;
+            }
+          }
+          return v;
+        },
+        fos);
+    if (!found)
+      throw std::runtime_error("the beam study has no member '" + want +
+                               "' (its members are named by their bodies)");
+    if (fos && (!t.value || !std::isfinite(*t.value)))
+      throw std::runtime_error("no factor of safety: no member's material "
+                               "has a yield strength");
+    t.unit = fos ? "" : "MPa";
+    if (!want.empty())
+      t.detail["member"] = want;
+  } else if (q == "torsional_stiffness") {
+    const json pr = Call(state, "study_results",
+                         {{"id", sid}, {"rotation", m.at("rotation")}});
+    std::vector<const json*> probed;
+    for (const json& c : pr.at("cases"))
+      for (const json* want : cases)
+        if (c.at("name") == want->at("name"))
+          probed.push_back(&c);
+    double least = std::numeric_limits<double>::infinity();
+    std::string why;
+    for (const json* c : probed) {
+      const json& rot = c->at("rotation");
+      if (rot.at("torsional_stiffness_nm_per_deg").is_null()) {
+        why = rot.value("why_no_stiffness", std::string());
+        continue;
+      }
+      const double k =
+          std::abs(rot.at("torsional_stiffness_nm_per_deg").get<double>());
+      if (k < least) {
+        least = k;
+        t.detail["case"] = c->at("name");
+        t.detail["rotation_deg"] = rot.at("rotation_deg");
+      }
+    }
+    if (!std::isfinite(least))
+      throw std::runtime_error("no torsional stiffness: " +
+                               (why.empty() ? std::string("no case") : why));
+    t.value = least;
+    t.unit = "N*m/deg";
+  } else if (q == "displacement_at") {
+    const glm::dvec3 p = *PointOf(state, m.at("at"));
+    const json nr =
+        Call(state, "study_results", {{"id", sid}, {"nodes", true}});
+    double best = 0.0, off = std::numeric_limits<double>::infinity();
+    for (const json& c : nr.at("cases")) {
+      bool mine = false;
+      for (const json* want : cases)
+        mine = mine || c.at("name") == want->at("name");
+      if (!mine)
+        continue;
+      // The node nearest the point.
+      const json* closest = nullptr;
+      double nd = std::numeric_limits<double>::infinity();
+      for (const json& n : c.at("nodes")) {
+        const json& a = n.at("at_mm");
+        const double d =
+            glm::length(glm::dvec3(a[0].get<double>(), a[1].get<double>(),
+                                   a[2].get<double>()) -
+                        p);
+        if (d < nd) {
+          nd = d;
+          closest = &n;
+        }
+      }
+      if (closest == nullptr)
+        continue;
+      off = nd;
+      best = std::max(best, Magnitude(closest->at("displacement_mm")));
+    }
+    t.value = best;
+    t.unit = "mm";
+    t.detail["node_offset_mm"] = std::isfinite(off) ? json(off) : json(nullptr);
+  } else {
+    throw std::runtime_error(
+        "a beam study answers max_displacement, max_von_mises, "
+        "factor_of_safety, member_stress, member_fos, torsional_stiffness and "
+        "displacement_at; " +
+        q + " is not one of them");
+  }
+  return t;
+}
+
 Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   const uint64_t sid = m.at("study").get<uint64_t>();
@@ -1337,6 +1496,13 @@ Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
       throw std::runtime_error("the study has no load case " + want.dump());
   }
   const std::string q = m.at("quantity").get<std::string>();
+  const bool beamOnly = q == "member_stress" || q == "member_fos" ||
+                        q == "torsional_stiffness" || q == "displacement_at";
+  if (r.value("model", std::string()) == "beam")
+    return MeasureBeamResult(state, m, r, src, sid);
+  if (beamOnly)
+    throw std::runtime_error(q + " is read from a beam study (model: beam), "
+                                 "and this one is a solid study");
   const bool buckling = r.value("type", std::string()) == "buckling";
   const bool thermal = r.value("type", std::string()) == "thermal";
   // A thermal study's (docs/simulation/README.md#thermal): the peak
@@ -3634,6 +3800,9 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
         why = std::string("a sweep solves a static study at each point; "
                           "this one is ") +
               fem::AnalysisTypeToString(st->type);
+      else if (st->IsBeam())
+        why = "a beam study is not swept yet: the sweep solves a solid "
+              "study at each point";
       else if (fem::EffectiveSolver(*st) == fem::Solver::Calculix)
         why = "a CalculiX study per point (an external program, run again "
               "at each); a sweep solves in-house";

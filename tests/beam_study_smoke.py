@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""A beam study of a tube frame over the RPC, headless
+(docs/simulation/README.md#beam-studies).
+
+A small box frame of tubes with a diagonal in each side, twisted through a
+couple: the run's own answer says what it modelled (joints, unattached ends,
+bodies left out); requirements read a member's factor of safety, the frame's
+torsional stiffness and a point's motion; a saved and reopened project says
+its beam study has not been run rather than reading another's numbers; and
+the refusals change nothing.
+
+Usage: beam_study_smoke.py <path-to-designer-binary>
+"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from smoke_app import launch  # noqa: E402
+
+
+def expect(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def refused(d, method, needle, **params):
+    try:
+        d.call(method, **params)
+    except RuntimeError as e:
+        expect(needle in str(e), f"{method} refused without '{needle}': {e}")
+        return
+    raise AssertionError(f"{method} {params} was accepted")
+
+
+def tube(d, name, a, b, od=25.4, wall=1.65):
+    path = d.call("add_feature", feature={
+        "type": "Curve3D", "name": name + " CL", "kind": "bent_path",
+        "radius": 2 * od, "points": [list(a), list(b)]})["id"]
+    pipe = d.call("add_feature", feature={
+        "type": "Pipe", "name": name, "path_id": path,
+        "outer_diameter": od, "wall_thickness": wall})["id"]
+    d.call("set_material", feature_id=pipe, material="steel_4130_normalized")
+    return pipe
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    work = tempfile.mkdtemp(prefix="designer_beam_")
+    with launch(binary) as app:
+        d = app.client
+        d.call("new_project")
+        L, W, H = 1200.0, 600.0, 400.0
+        c = [(0, 0, 0), (L, 0, 0), (L, W, 0), (0, W, 0)]
+        top = [(x, y, H) for x, y, _ in c]
+        for i in range(4):
+            tube(d, f"Low {i}", c[i], c[(i + 1) % 4])
+            tube(d, f"High {i}", top[i], top[(i + 1) % 4])
+            tube(d, f"Post {i}", c[i], top[i])
+            tube(d, f"Side diag {i}", c[i], top[(i + 1) % 4], od=19.05,
+                 wall=1.245)
+        tube(d, "Floor diag", c[0], c[2], od=19.05, wall=1.245)
+        tube(d, "Roof diag", top[1], top[3], od=19.05, wall=1.245)
+        doc = d.call("list_parts")["parts"][0]["id"]
+
+        # --- refusals that change nothing --------------------------------
+        refused(d, "add_study", "a beam study is static", name="M",
+                model="beam", type="modal")
+        refused(d, "add_study", "solid, beam", name="T", model="truss")
+        sims = d.call("list_simulations")
+        expect(not (sims.get("simulations") if isinstance(sims, dict)
+                    else sims),
+               f"a refused add_study leaves no simulation: {sims}")
+        sid = d.call("add_study", name="Twist", model="beam")["id"]
+        refused(d, "add_load", "a beam study takes", study=sid,
+                type="pressure", point_mm=[0, 0, 0])
+        refused(d, "add_load", "farther than one OD", study=sid,
+                type="fixed", point_mm=[600, 300, 200])
+        refused(d, "add_load", "anchored by exactly one", study=sid,
+                type="fixed")
+        refused(d, "set_study", "in-house", id=sid, solver="calculix")
+        solid = d.call("add_study", name="Solid")["id"]
+        refused(d, "add_load", "a beam study's", study=solid, type="pinned",
+                point_mm=[0, 0, 0])
+        d.call("remove_study", id=solid)
+        expect(not d.call("list_studies")["studies"][0]["loads"],
+               "every refused add_load left the study as it was")
+
+        # --- the study ----------------------------------------------------
+        for p in (c[0], c[3]):
+            d.call("add_load", study=sid, type="pinned", point_mm=list(p))
+        d.call("add_load", study=sid, type="held", point_mm=list(c[0]),
+               hold=["ry"])
+        front = [list(c[1]), list(c[2])]
+        d.call("add_load", study=sid, type="couple", points_mm=front,
+               torque_nmm=1e5, axis_origin_mm=[0, W / 2, 0],
+               axis_dir=[1, 0, 0], direction=[0, 0, 1])
+        refused(d, "run_study", "no mesh to refine", id=sid,
+                converge="always")
+        r = d.call("run_study", id=sid, recompute=True)
+        expect(r["model"] == "beam" and r["solver"].startswith("cpu (beam"),
+               f"a beam answer: {r.get('model')} {r.get('solver')}")
+        frame = r["frame"]
+        expect(len(frame["members"]) == 18 and frame["unattached"] == [] and
+               frame["not_modelled"] == [],
+               f"every member in, nothing loose, nothing left out: "
+               f"{len(frame['members'])} {frame['unattached']}")
+        expect(r["receipt"]["claims"][0]["basis"] == "predicted",
+               "a prediction")
+        refused(d, "run_study", "", id=sid, rotation={})  # study_results'
+
+        rot = {"points_mm": front, "axis_origin_mm": [0, W / 2, 0],
+               "axis_dir": [1, 0, 0]}
+        k = d.call("study_results", id=sid, rotation=rot)["cases"][0][
+            "rotation"]["torsional_stiffness_nm_per_deg"]
+        expect(k and k > 0, f"a torsional stiffness: {k}")
+
+        # --- requirements on it --------------------------------------------
+        refused(d, "add_requirement", "with quantity member_stress",
+                name="x", measure={"kind": "study_result", "document": doc,
+                                   "study": sid, "quantity": "member_fos"},
+                bound={"kind": "at_least", "value": 1.0})
+        d.call("add_requirement", name="the posts hold",
+               measure={"kind": "study_result", "document": doc,
+                        "study": sid, "quantity": "member_fos",
+                        "member": "Post 1"},
+               bound={"kind": "at_least", "value": 1.0})
+        d.call("add_requirement", name="stiff enough",
+               measure={"kind": "study_result", "document": doc,
+                        "study": sid, "quantity": "torsional_stiffness",
+                        "rotation": rot},
+               bound={"kind": "at_least", "value": 0.5 * k})
+        d.call("add_requirement", name="the corner moves",
+               measure={"kind": "study_result", "document": doc,
+                        "study": sid, "quantity": "displacement_at",
+                        "at": list(c[1])},
+               bound={"kind": "at_most", "value": 100.0})
+        rows = d.call("check_requirements")["requirements"]
+        expect(all(row["state"] == "pass" for row in rows),
+               f"all three pass: {rows}")
+        stiff = [row for row in rows if row["name"] == "stiff enough"][0]
+        expect(abs(stiff["value"] - k) < 1e-6 * k,
+               f"the requirement reads the probe: {stiff['value']} vs {k}")
+
+        # --- a reopened beam study has not been run -------------------------
+        path = os.path.join(work, "frame.lob")
+        d.call("save_project", path=path)
+        d.call("open_project", path=path)
+        studies = d.call("list_studies")["studies"]
+        expect(not studies[0]["has_results"],
+               "a beam result is not saved, and the study says so")
+        refused(d, "study_results", "has not been run", id=sid)
+        # Run again: solved, or reused from this session's run of the same
+        # inputs; either way the same numbers.
+        r2 = d.call("study_results", id=sid, rotation=rot) if d.call(
+            "run_study", id=sid) else None
+        expect(abs(r2["cases"][0]["rotation"]["torsional_stiffness_nm_per_deg"]
+                   - k) < 1e-9 * k, "the same frame, the same stiffness")
+        print(f"beam_study_smoke: OK -- {k:.0f} N*m/deg, "
+              f"{r['nodes']} nodes, {r['elements']} elements")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,7 +39,7 @@ const std::vector<KindSpec>& Specs() {
       {"study_result",
        true,
        "part",
-       {"document", "study", "case", "quantity"},
+       {"document", "study", "case", "quantity", "member", "rotation", "at"},
        {"document", "study", "quantity"}},
       {"clearance",
        true,
@@ -334,7 +334,35 @@ void ValidateValues(const std::string& kind, const json& m) {
   } else if (kind == "study_result") {
     oneOf("quantity", {"max_displacement", "max_von_mises", "factor_of_safety",
                        "buckling_factor", "max_plastic_strain",
-                       "max_temperature", "temperature_margin"});
+                       "max_temperature", "temperature_margin", "member_stress",
+                       "member_fos", "torsional_stiffness", "displacement_at"});
+    // A beam study's (docs/simulation/README.md#beam-studies): a member by
+    // name, the twist probe, a point's motion; each key with its quantity
+    // only.
+    const std::string q = m.value("quantity", std::string());
+    const bool member = q == "member_stress" || q == "member_fos";
+    if (member != m.contains("member"))
+      throw std::runtime_error("study_result takes `member` (a beam study's "
+                               "member, by body or Pipe name) with quantity "
+                               "member_stress or member_fos, and only with "
+                               "them");
+    if ((q == "torsional_stiffness") != m.contains("rotation"))
+      throw std::runtime_error(
+          "study_result takes `rotation` {points_mm, axis_origin_mm, "
+          "axis_dir} with quantity torsional_stiffness, and only with it");
+    if ((q == "displacement_at") != m.contains("at"))
+      throw std::runtime_error("study_result takes `at` ([x, y, z] mm, or a "
+                               "named point) with quantity displacement_at, "
+                               "and only with it");
+    if (member && !m.at("member").is_string())
+      throw std::runtime_error("study_result member is a name");
+    if (m.contains("rotation")) {
+      const json& r = m.at("rotation");
+      if (!r.is_object() || !r.contains("points_mm") ||
+          !r.contains("axis_origin_mm") || !r.contains("axis_dir"))
+        throw std::runtime_error("study_result rotation is {points_mm, "
+                                 "axis_origin_mm, axis_dir}");
+    }
   } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
              kind == "insertion") {
     if (kind == "clearance")

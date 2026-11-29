@@ -43,11 +43,4 @@ nlohmann::json BeamResultsJson(const RpcParams& p, const fem::Study& study,
                                const fem::StudyRuntime& rt, bool stale,
                                bool probes);
 
-// study_probe / study_result on a beam study: `quantity` one of
-// member_stress, member_fos (with `member`) or displacement (at `at_mm`),
-// the worst over the cases. Refused naming what is accepted.
-double BeamProbe(const fem::StudyRuntime& rt, const std::string& quantity,
-                 const std::string& member, const glm::dvec3* at,
-                 std::string* unit);
-
 } // namespace remote

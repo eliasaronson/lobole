@@ -893,6 +893,14 @@ add_test(NAME frame_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(frame_smoke PROPERTIES TIMEOUT 120)
 
+# A beam study of a tube frame (docs/simulation/README.md#beam-studies):
+# refusals that change nothing, requirements on a member, the twist and a
+# point, and a reopened study that says it has not been run.
+add_test(NAME beam_study_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/beam_study_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(beam_study_smoke PROPERTIES TIMEOUT 120 LABELS "fem;beam")
+
 # Derived (v84): a jaw derives a servo as a ghost over the RPC — refusals,
 # stale reported and never auto-resolved, update as one undo step, the
 # in-context placement, the round trip through disk.
