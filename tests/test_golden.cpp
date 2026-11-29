@@ -2209,7 +2209,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             for (int k = 0; k < 3; ++k)
               CHECK(l->direction[k] == row[3][k].get<double>());
           }
-        // vNEXT: a beam study and its point loads
+        // v243: a beam study and its point loads
         // (docs/simulation/README.md#beam-studies): [study, model, type],
         // and per load [study, load, type, points, link, joint, the six
         // held DOF].

@@ -459,7 +459,7 @@ struct Study {
   uint64_t id = 0;
   std::string name;
   AnalysisType type = AnalysisType::Static;
-  // Absent from the file when Solid (vNEXT). A beam study is static only.
+  // Absent from the file when Solid (v243). A beam study is static only.
   StudyModel model = StudyModel::Solid;
   bool IsBeam() const { return model == StudyModel::Beam; }
   // Absent from the file when Auto, so every study saved before it hashes

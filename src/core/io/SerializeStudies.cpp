@@ -151,7 +151,7 @@ json StudyToJson(const fem::Study& s) {
   // before -- and its input hash -- is what it was.
   if (s.solver != fem::Solver::Auto)
     j["solver"] = fem::SolverToString(s.solver);
-  // vNEXT: a beam study; absent for a solid one, so every study saved
+  // v243: a beam study; absent for a solid one, so every study saved
   // before re-saves (and hashes) as it was.
   if (s.model != fem::StudyModel::Solid)
     j["model"] = fem::StudyModelToString(s.model);
@@ -275,7 +275,7 @@ json StudyToJson(const fem::Study& s) {
       if (l.contactWith != 0)
         lj["contact_with"] = l.contactWith;
       else if (s.IsBeam()) {
-        // vNEXT: a beam study's anchor, a point (or a couple's points) or a
+        // v243: a beam study's anchor, a point (or a couple's points) or a
         // joint, and a tab's link.
         if (l.OnJoint())
           lj["joint"] = {l.joint[0], l.joint[1]};
@@ -300,7 +300,7 @@ json StudyToJson(const fem::Study& s) {
       WriteExprText(lj, "magnitude", l.magnitude.expr);
       if (l.type == fem::LoadType::Force || l.type == fem::LoadType::Remote ||
           l.type == fem::LoadType::Bearing || // v229: a bearing load's
-          l.type == fem::LoadType::Moment ||  // vNEXT
+          l.type == fem::LoadType::Moment ||  // v243
           (l.type == fem::LoadType::Couple && l.hasDirection))
         lj["direction"] = {l.direction.x, l.direction.y, l.direction.z};
       // v170: a torque's axis (omitted: the cylindrical face's own), and a
@@ -329,7 +329,7 @@ json StudyToJson(const fem::Study& s) {
         for (int k = 0; k < 3; ++k)
           if (l.hold[k])
             hold.push_back(names[k]);
-        for (int k = 0; k < 3; ++k) // vNEXT: a beam support's rotations
+        for (int k = 0; k < 3; ++k) // v243: a beam support's rotations
           if (l.holdRotation[k])
             hold.push_back(fem::kBeamDofNames[3 + k]);
         lj["hold"] = std::move(hold);
@@ -486,7 +486,7 @@ fem::Study StudyFromJson(const json& j) {
     throw std::runtime_error("study num_modes is a modal study's (or a "
                              "buckling one's), and this one is " +
                              analysisStr);
-  if (j.contains("model")) { // vNEXT
+  if (j.contains("model")) { // v243
     const std::string modelStr = j.at("model").get<std::string>();
     if (!fem::StudyModelFromString(modelStr, s.model))
       throw std::runtime_error("unknown study model '" + modelStr +
@@ -709,7 +709,7 @@ fem::Study StudyFromJson(const json& j) {
     l.contactWith = lj.value("contact_with", uint64_t{0});
     l.occurrenceId = lj.value("occurrence", uint64_t{0});
     if (s.IsBeam()) {
-      // vNEXT: a beam study's load sits at a point or a joint, never a face.
+      // v243: a beam study's load sits at a point or a joint, never a face.
       if (lj.contains("face") || l.contactWith != 0)
         throw std::runtime_error("load " + std::to_string(l.id) +
                                  ": a beam study's load is anchored at a "
@@ -843,7 +843,7 @@ fem::Study StudyFromJson(const json& j) {
         for (int i = 0; i < 3; ++i)
           if (d.is_string() && d.get<std::string>() == names[i])
             k = i;
-        // vNEXT: a beam study's held support holds rotations too.
+        // v243: a beam study's held support holds rotations too.
         if (k < 0 && held && s.IsBeam()) {
           for (int i = 0; i < 3; ++i)
             if (d.is_string() &&
