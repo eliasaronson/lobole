@@ -165,6 +165,8 @@ ROCKER_PUSH_ARM = 50.0
 ARB_ARM = 60.0
 ARB_DROP = 90.0
 ROCKER_ARB_ARM = 40.0
+ARB_TWIST_MIN = 6.0   # deg of bar twist per deg of roll: a bar that twists
+#                       less needs an impractically stiff section
 
 
 # --- geometry ----------------------------------------------------------------
@@ -231,8 +233,20 @@ def add_steer(axle, g, q):
 
 
 def add_rocker(axle, g, r2):
-    """Pushrod, rocker, damper and ARB link from the packaging choices."""
-    L = AXLE[axle]
+    """Pushrod, rocker, damper and ARB link from the packaging choices.
+    `r2` is the damper arm (mm), or stage C's dict {r2, rkp, yaw, arb}:
+    the rocker's pushrod point, the damper's yaw off the car's X axis
+    (deg) and which way the ARB link leaves the rocker."""
+    L = dict(AXLE[axle])
+    arb_side = "opposite"
+    if isinstance(r2, dict):
+        c = r2
+        r2 = c["r2"]
+        L["rkp"] = tuple(c["rkp"])
+        yaw = math.radians(c.get("yaw", 0.0))
+        sx = L["damper_dir"][0]
+        L["damper_dir"] = (sx * math.cos(yaw), math.sin(yaw), 0.0)
+        arb_side = c.get("arb", "opposite")
     # pushrod lower end on the LCA, `prl_in` inboard of the LBJ along the
     # wishbone's centreline toward the pivots' midpoint, 12 mm above it
     mid = (g["LIF"] + g["LIR"]) / 2
@@ -254,7 +268,8 @@ def add_rocker(axle, g, r2):
     g["DAMPER_L0"] = L0
     # ARB drop link: from the rocker, opposite the damper arm, along the
     # damper's line to an arm hanging down from a bar across the car
-    g["RKB"] = g["RKA"] - ROCKER_ARB_ARM * n2
+    g["RKB"] = g["RKA"] + ROCKER_ARB_ARM * {
+        "opposite": -n2, "pushrod": n1, "back": -n1}[arb_side]
     g["ARBE"] = g["RKB"] + L["arb_dir"] * np.array([ARB_DROP, 0, 0])
     # the arm stands UP from the bar (the bar under the rockers, inside the
     # frame's top, not above it)
@@ -595,18 +610,40 @@ def lm(fun, p0, lo, hi, iters=60, verbose=False):
 
 
 # Stage A parameters: yU, zU, yL, zL, sU, sL, dyU, dyL, dxU, dxL
-A_BOUNDS = {
-    # inboard pivots: the frame's reach. Lower at 80-140 (a bottom rail at
-    # ~70-90 with a tab); upper at 220-340; widths 190-330 (a frame ~400-
-    # 650 wide at the axles).
-    "front": (np.array([230, 220, 190, 80, -0.35, -0.35, 30, 35, -25, -25.]),
-              np.array([330, 340, 290, 140, 0.35, 0.35, 75, 75, 25, 25.])),
-    "rear": (np.array([220, 220, 180, 80, -0.35, -0.35, 30, 35, -25, -25.]),
-             np.array([320, 340, 280, 140, 0.35, 0.35, 75, 75, 25, 25.])),
-}
+def _a_bounds(axle):
+    """Stage A's box: the inboard pivots' widths inside the frame's
+    envelope (ENVELOPE), lower at 80-140 (a bottom rail with a tab), upper
+    at 200-340; the slopes; the ball joints' offsets."""
+    y0, y1 = ENVELOPE[axle]["y"]
+    return (np.array([y0, 200, y0, 80, -0.35, -0.35, 30, 35, -25, -25.]),
+            np.array([y1, 340, y1, 140, 0.35, 0.35, 75, 75, 25, 25.]))
+
+
+
 PIVOT_Z_MIN = 75.0   # ground clearance 30 (T 2.2.1) + a 25.4 tube's radius
 #                      + a tab's edge distance
 PIVOT_Z_MAX = 360.0  # the upper side rails at the axles
+# Where the FRAME can carry a pickup (fs_spec.PICKUP_ENVELOPE, the frame
+# agent's: front y 185-250 -- the footwell's side panels; rear y 235-300 --
+# the side panels outside the accumulator). Every frame pickup -- wishbone
+# pivots, toe link, rocker pivot, damper eye, ARB bearing -- is held to it.
+ENVELOPE = getattr(S, "PICKUP_ENVELOPE", {
+    "front": {"x": (-200.0, 200.0), "y": (185.0, 250.0), "z": (70.0, 420.0)},
+    "rear": {"x": (1250.0, 1700.0), "y": (235.0, 300.0), "z": (70.0, 400.0)}})
+
+
+def envelope_violation(axle, pts):
+    """mm outside the frame's envelope, summed over points."""
+    E = ENVELOPE[axle]
+    v = 0.0
+    for p in pts:
+        for k, i in (("x", 0), ("y", 1), ("z", 2)):
+            lo, hi = E[k]
+            v += max(0.0, lo - p[i]) + max(0.0, p[i] - hi)
+    return v
+
+
+A_BOUNDS = {a: _a_bounds(a) for a in ("front", "rear")}
 A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
           "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
           "trail_mm", "anti_pct")
@@ -650,6 +687,11 @@ def stage_b(axle, pa, starts=4, seed=11):
     # offset from the kingpin (Ackermann at the front, free at the rear)
     lo = np.array([150.0, 60.0, -10.0])
     hi = np.array([340.0, 360.0, 60.0])
+    if not front:
+        # the toe link's inner end is a frame pickup: inside the envelope
+        lo[0], hi[0] = ENVELOPE[axle]["y"]
+        lo[1], hi[1] = max(lo[1], ENVELOPE[axle]["z"][0] + 5), \
+            min(hi[1], ENVELOPE[axle]["z"][1] - 5)
 
     def fun(q):
         g = add_steer(axle, build_corner(axle, pa), q)
@@ -673,17 +715,55 @@ def stage_b(axle, pa, starts=4, seed=11):
     return best
 
 
-def stage_c(axle, pa, qb):
+def _solve_r2(axle, pa, qb, c):
     T = TARGETS[axle]
-    r2 = 50.0
+    c = dict(c, r2=50.0)
     for _ in range(20):
-        g = add_rocker(axle, add_steer(axle, build_corner(axle, pa), qb), r2)
+        g = add_rocker(axle, add_steer(axle, build_corner(axle, pa), qb), c)
         mr = dict(motion_ratio_curve(g, 3))[0.0]
-        r2n = r2 * T["motion_ratio"][0] / mr
-        if abs(r2n - r2) < 1e-6:
+        r2n = c["r2"] * T["motion_ratio"][0] / mr
+        if abs(r2n - c["r2"]) < 1e-6:
             break
-        r2 = r2n
-    return r2
+        c["r2"] = r2n
+    return c, g
+
+
+def stage_c(axle, pa, qb):
+    """The rocker: a grid over its pushrod point (y, z), the damper's yaw
+    and the ARB link's side, the damper arm solved for the motion ratio at
+    each; the first that puts the rocker pivot, the damper's frame eye and
+    the ARB bearing inside the frame's envelope, nearest the packaging
+    choice in AXLE."""
+    L = AXLE[axle]
+    E = ENVELOPE[axle]
+    best = None
+    for y in np.linspace(E["y"][0] - 30, E["y"][1], 8):
+        for z in np.linspace(330.0, E["z"][1] + 20, 5):
+            for yaw in (0.0, 15.0, -15.0):
+                for arb in ("opposite", "pushrod", "back"):
+                    c = {"rkp": (L["rkp"][0], float(y), float(z)),
+                         "yaw": yaw, "arb": arb}
+                    try:
+                        c, g = _solve_r2(axle, pa, qb, c)
+                    except (RuntimeError, np.linalg.LinAlgError):
+                        continue
+                    v = envelope_violation(axle, [g["RKA"], g["DMF"],
+                                                  g["ARBC"]])
+                    if not 25.0 < c["r2"] < 90.0:
+                        v += 100.0
+                    # an ARB the rocker barely turns is no ARB: at least
+                    # ARB_TWIST_MIN of bar twist per degree of roll
+                    tw = abs(arb_twist(g))
+                    if tw < ARB_TWIST_MIN:
+                        v += 10.0 * (ARB_TWIST_MIN - tw)
+                    d = math.hypot(y - L["rkp"][1], z - L["rkp"][2]) \
+                        + abs(yaw) + (0 if arb == "opposite" else 5)
+                    key = (round(v, 1), d)
+                    if best is None or key < best[0]:
+                        best = (key, c)
+    c = best[1]
+    c["envelope_violation_mm"] = best[0][0]
+    return c
 
 
 def corner(axle, sol):
@@ -729,7 +809,7 @@ def search(verbose=True):
             print(axle, "B cost", round(cb, 4), np.round(qb, 2))
         r2 = stage_c(axle, pa, qb)
         sols[axle] = {"A": [float(v) for v in pa], "B": [float(v) for v in qb],
-                      "C": float(r2), "cost_A": float(ca), "cost_B": float(cb)}
+                      "C": r2, "cost_A": float(ca), "cost_B": float(cb)}
     return sols
 
 
@@ -809,7 +889,7 @@ def main():
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept
             for axle, sol in sols.items():
-                sol["C"] = float(stage_c(axle, sol["A"], sol["B"]))
+                sol["C"] = stage_c(axle, sol["A"], sol["B"])
         pick, outb, extra = export(sols)
         ach = {}
         for axle in sols:
