@@ -30,6 +30,7 @@ struct ShellPlan {
   double modelledVolumeMm3 = 0.0;
   double bodyVolumeMm3 = 0.0;
   std::vector<StudyBodyResult::Shell::LeftOut> leftOut;
+  double meanWallMm = 0.0; // the picked faces' walls' mean by area
 };
 
 struct ShellJob {

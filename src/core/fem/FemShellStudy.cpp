@@ -16,6 +16,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
@@ -31,10 +32,12 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt2d.hxx>
@@ -126,10 +129,20 @@ std::optional<glm::dvec3> PointInside(const TopoDS_Face& face) {
 // normal to where the line leaves the solid; the median of those (a face
 // over a filled root or round a pylon reads its skin, not the root). -1
 // where no point measured.
-std::vector<double> WallsAcross(const TopoDS_Shape& shape,
-                                const std::vector<TopoDS_Face>& all,
-                                const std::vector<int>& faces) {
+// With `exits`, each face's rays' far faces too (indices into `all`, -1
+// where the face hit is not one of them): which face is the wall's other
+// side.
+std::vector<double>
+WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
+            const std::vector<int>& faces,
+            std::vector<std::vector<int>>* exits = nullptr) {
   std::vector<double> out(faces.size(), -1.0);
+  if (exits)
+    exits->assign(faces.size(), {});
+  TopTools_IndexedMapOfShape index;
+  if (exits)
+    for (const TopoDS_Face& f : all)
+      index.Add(f);
   IntCurvesFace_ShapeIntersector hit;
   hit.Load(shape, Precision::Confusion());
   for (size_t k = 0; k < faces.size(); ++k) {
@@ -160,11 +173,17 @@ std::vector<double> WallsAcross(const TopoDS_Shape& shape,
         if (!hit.IsDone())
           continue;
         double w = -1.0;
+        int far = 0;
         for (int q = 1; q <= hit.NbPnt(); ++q)
-          if (hit.WParameter(q) > 1e-5 && (w < 0 || hit.WParameter(q) < w))
+          if (hit.WParameter(q) > 1e-5 && (w < 0 || hit.WParameter(q) < w)) {
             w = hit.WParameter(q);
-        if (w > 0)
+            far = q;
+          }
+        if (w > 0) {
           got.push_back(w);
+          if (exits)
+            (*exits)[k].push_back(index.FindIndex(hit.Face(far)) - 1);
+        }
       }
     if (got.empty())
       continue;
@@ -403,7 +422,35 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     double stated = region.thickness.value;
     if (!(stated > 0.0) && part.SheetMetal())
       stated = part.SheetMetal()->thickness;
-    const std::vector<double> walls = WallsAcross(shape, all, faces);
+    std::vector<std::vector<int>> exits;
+    const std::vector<double> walls = WallsAcross(shape, all, faces, &exits);
+    // Two picked faces each the other's far side are both sides of one
+    // wall: modelled twice over (two coincident sheets), refused. Where
+    // most of a face's lines leave the solid.
+    const auto farSide = [&](size_t i) {
+      std::map<int, int> count;
+      for (const int e : exits[i])
+        ++count[e];
+      for (const auto& [e, n] : count)
+        if (2 * n > static_cast<int>(exits[i].size()))
+          return e;
+      return -1;
+    };
+    for (size_t i = 0; i < faces.size(); ++i) {
+      const int j = farSide(i);
+      if (j < 0 || j == faces[i])
+        continue;
+      const auto at = std::lower_bound(faces.begin(), faces.end(), j);
+      if (at == faces.end() || *at != j ||
+          farSide(at - faces.begin()) != faces[i])
+        continue;
+      return Refuse(error, what + ": " + FaceLabel(body, faces[i]) + " and " +
+                               FaceLabel(body, j) +
+                               " are the two sides of one wall (" +
+                               Mm(walls[i]) +
+                               " across): a shell is one side of it, so it "
+                               "would be modelled twice. Pick one of them");
+    }
     rs.plan.faces = faces;
     for (size_t i = 0; i < faces.size(); ++i) {
       const std::optional<double> measured =
@@ -438,6 +485,7 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     // by area (the largest let one filled root's 60 mm hide a web).
     const double tMean =
         pickedArea > 0.0 ? rs.plan.modelledVolumeMm3 / pickedArea : 0.0;
+    rs.plan.meanWallMm = tMean;
     if (rs.plan.modelledVolumeMm3 < 0.5 * rs.plan.bodyVolumeMm3) {
       char buf[400];
       std::snprintf(buf, sizeof buf,
@@ -781,6 +829,132 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       h.dof = held[i];
       job->holds.push_back(h);
     }
+  // Walls the solid joins across a gap the model leaves open: the upper
+  // and lower skin at a filled trailing edge, whose rounds and blunt face
+  // are rims of neither. Two nodes on the mesh's free edges are joined
+  // when they lie within three walls (their mean) and an edge apart,
+  // the solid holds the line between them, and the mesh's own way
+  // between them is more than four times as long (else they are one
+  // wall's, round a corner). The nearer is tied to the other, a rigid
+  // link: the solid there is many walls thick. A held node is never tied.
+  {
+    std::map<std::pair<int, int>, int> uses;
+    std::vector<std::vector<std::pair<int, double>>> nbr(nn);
+    for (const auto& t : tris)
+      for (int k = 0; k < 3; ++k) {
+        const int a = t[k], b = t[(k + 1) % 3];
+        if (uses[{std::min(a, b), std::max(a, b)}]++ == 0) {
+          const double len = glm::length(surf->nodes[a] - surf->nodes[b]);
+          nbr[a].push_back({b, len});
+          nbr[b].push_back({a, len});
+        }
+      }
+    std::vector<int> freeNodes;
+    double freeLength = 0.0;
+    int freeCount = 0;
+    {
+      std::vector<char> isFree(nn, 0);
+      for (const auto& [e, n] : uses)
+        if (n == 1) {
+          isFree[e.first] = isFree[e.second] = 1;
+          freeLength +=
+              glm::length(surf->nodes[e.first] - surf->nodes[e.second]);
+          ++freeCount;
+        }
+      for (size_t i = 0; i < nn; ++i)
+        if (isFree[i])
+          freeNodes.push_back(static_cast<int>(i));
+    }
+    const double reach =
+        3.0 * sp.meanWallMm + (freeCount > 0 ? freeLength / freeCount : 0.0);
+    std::vector<char> isHeld(nn, 0);
+    for (const shell::Hold& h : job->holds)
+      isHeld[h.node] = 1;
+    // The free nodes by cell, a cell the reach.
+    std::map<std::array<long long, 3>, std::vector<int>> grid;
+    const auto cell = [&](const glm::dvec3& p) {
+      return std::array<long long, 3>{(long long)std::floor(p.x / reach),
+                                      (long long)std::floor(p.y / reach),
+                                      (long long)std::floor(p.z / reach)};
+    };
+    if (reach > 0.0)
+      for (const int i : freeNodes)
+        grid[cell(surf->nodes[i])].push_back(i);
+    BRepClass3d_SolidClassifier inside(bp.shape);
+    std::vector<int> role(nn, 0), masterOf(nn, -1); // 1 a master, 2 a slave
+    std::map<int, double> dist;
+    for (const int s : freeNodes) {
+      if (reach <= 0.0 || role[s] != 0 || isHeld[s])
+        continue;
+      const glm::dvec3& ps = surf->nodes[s];
+      std::vector<std::pair<double, int>> near;
+      const auto c = cell(ps);
+      for (long long dx = -1; dx <= 1; ++dx)
+        for (long long dy = -1; dy <= 1; ++dy)
+          for (long long dz = -1; dz <= 1; ++dz) {
+            const auto it = grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
+            if (it == grid.end())
+              continue;
+            for (const int q : it->second) {
+              const double dq = glm::length(surf->nodes[q] - ps);
+              if (q != s && dq <= reach)
+                near.push_back({dq, q});
+            }
+          }
+      if (near.empty())
+        continue;
+      std::sort(near.begin(), near.end());
+      // The mesh's way from s, out to four reaches.
+      dist.clear();
+      {
+        const double limit = 4.0 * reach;
+        std::vector<std::pair<double, int>> heap{{0.0, s}};
+        dist[s] = 0.0;
+        while (!heap.empty()) {
+          std::pop_heap(heap.begin(), heap.end(), std::greater<>());
+          const auto [dn, n] = heap.back();
+          heap.pop_back();
+          if (dn > dist[n])
+            continue;
+          for (const auto& [q, len] : nbr[n]) {
+            const double dq = dn + len;
+            if (dq > limit)
+              continue;
+            const auto it = dist.find(q);
+            if (it == dist.end() || dq < it->second) {
+              dist[q] = dq;
+              heap.push_back({dq, q});
+              std::push_heap(heap.begin(), heap.end(), std::greater<>());
+            }
+          }
+        }
+      }
+      for (const auto& [dq, q] : near) {
+        const auto it = dist.find(q);
+        if (it != dist.end() && it->second <= 4.0 * dq)
+          continue; // one wall's, the mesh's way round is short
+        const glm::dvec3 mid = 0.5 * (ps + surf->nodes[q]);
+        // In the solid, or on a face of it (a blunt trailing edge's flat,
+        // which the line between its two edges lies in).
+        inside.Perform(gp_Pnt(mid.x, mid.y, mid.z), 1e-6);
+        if (inside.State() != TopAbs_IN && inside.State() != TopAbs_ON)
+          continue;
+        int to = role[q] == 2 ? masterOf[q] : q;
+        if (to == s)
+          break;
+        role[to] = 1;
+        role[s] = 2;
+        masterOf[s] = to;
+        m.ties.push_back({s, to});
+        break;
+      }
+    }
+    if (!m.ties.empty())
+      LOG_INFO("fem shell: {} nodes of the shell's open edges tied across "
+               "the solid between them",
+               m.ties.size());
+  }
+
   // Every piece of the mesh is held: a picked face that joins the others
   // only at a corner, or not at all, is its own piece, which no support
   // holds and the factor would find singular. Refused naming its faces.
@@ -795,6 +969,8 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     for (const auto& t : tris)
       for (int k = 1; k < 3; ++k)
         root[find(t[k])] = find(t[0]);
+    for (const shell::Tie& t : m.ties)
+      root[find(t.slave)] = find(t.master);
     std::set<int> heldPieces;
     for (const shell::Hold& h : job->holds)
       heldPieces.insert(find(h.node));

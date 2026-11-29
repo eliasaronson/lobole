@@ -14,7 +14,7 @@ tet10 solids, and the two deflections agree; the result says what the
 model is and what it leaves out, and survives a save and reopen. Refused,
 changing nothing: a stated wall the bracket does not have, a buckling
 study, a load a shell does not take, a shell modelling under half of a
-block.
+block, and both sides of one wall picked.
 
 Skips (exit 77) on a build without Netgen.
 
@@ -195,6 +195,13 @@ def main():
         refused(d, "set_sim_geometry", "over half the body",
                 shells=[{"faces": [{"feature_id": blk["created_by"],
                                     "element": flange["name"]}]}])
+        # Both sides of the flange: the one wall modelled twice over.
+        under = [f for f in blk["faces"] if f.get("kind") == "plane" and
+                 abs(f["centroid"][1]) < 1e-6 and f["normal"][1] < -0.5][0]
+        refused(d, "set_sim_geometry", "the two sides of one wall",
+                shells=[{"faces": [{"feature_id": blk["created_by"],
+                                    "element": g["name"]}
+                                   for g in (flange, under)]}])
     print("shell_study_smoke: ok")
     return 0
 

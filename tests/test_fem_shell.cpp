@@ -14,7 +14,11 @@
 #include "core/fem/FemShellStudy.h"
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
@@ -628,4 +632,130 @@ TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
   // The clamp holds the root's Poisson contraction: a little stiffer.
   CHECK(tip == Approx(1000.0 * 100.0 / (210000.0 * 100.0)).epsilon(0.02));
   CHECK(b.results.reactions[0].forceN.x == Approx(-1000.0).epsilon(1e-6));
+}
+
+namespace {
+
+// A prism of the polygon `p` (x, z), `len` along +y.
+TopoDS_Shape Prism(const std::vector<std::array<double, 2>>& p, double len) {
+  BRepBuilderAPI_MakePolygon poly;
+  for (const auto& q : p)
+    poly.Add(gp_Pnt(q[0], 0.0, q[1]));
+  poly.Close();
+  const TopoDS_Face f = BRepBuilderAPI_MakeFace(poly.Wire()).Face();
+  return BRepPrimAPI_MakePrism(f, gp_Vec(0.0, len, 0.0)).Shape();
+}
+
+// The face of `s` whose outward normal is `n` and whose middle is nearest
+// `near`.
+int FaceNear(const TopoDS_Shape& s, const glm::dvec3& n,
+             const glm::dvec3& near) {
+  int i = 0, best = -1;
+  double bestD = 1e300;
+  for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next(), ++i) {
+    const TopoDS_Face f = TopoDS::Face(ex.Current());
+    BRepAdaptor_Surface a(f);
+    if (a.GetType() != GeomAbs_Plane)
+      continue;
+    gp_Dir d = a.Plane().Axis().Direction();
+    if (f.Orientation() == TopAbs_REVERSED)
+      d.Reverse();
+    if (glm::dot(glm::dvec3(d.X(), d.Y(), d.Z()), glm::normalize(n)) < 0.999)
+      continue;
+    const gp_Pnt c = a.Value(0.5 * (a.FirstUParameter() + a.LastUParameter()),
+                             0.5 * (a.FirstVParameter() + a.LastVParameter()));
+    const double dd = glm::length(glm::dvec3(c.X(), c.Y(), c.Z()) - near);
+    if (dd < bestD) {
+      bestD = dd;
+      best = i;
+    }
+  }
+  return best;
+}
+
+} // namespace
+
+TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
+          "shut, and matches its solid",
+          "[fem][shells][slow]") {
+  // A wedge-section tube, 1 mm walls, its trailing 4 mm filled and ending
+  // in a 2 mm blunt face: the shell is the outer upper and lower walls and
+  // the nose, the blunt face a rim of neither. Untied, the shell's section
+  // is open at the trailing edge (a C, soft in torsion); tied across the
+  // fill it is closed, as the solid is. A cantilever 120 long, clamped at
+  // its root, pushed down at its tip off the section's middle: twist and
+  // bend together. Measured: tied 0.309 mm against tet10's 0.301 at 1.5
+  // mm (+2.7 %); untied (the open C) 0.661.
+  const double L = 120.0;
+  const TopoDS_Shape outer =
+      Prism({{{0, 0}}, {{40, 4}}, {{40, 6}}, {{0, 10}}}, L);
+  const double off = 1.0 / std::cos(std::atan(0.1));
+  const TopoDS_Shape inner = Prism({{{1, 0.1 + off}},
+                                    {{36, 3.6 + off}},
+                                    {{36, 10 - 3.6 - off}},
+                                    {{1, 10 - 0.1 - off}}},
+                                   L);
+  const TopoDS_Shape body = BRepAlgoAPI_Cut(outer, inner).Shape();
+  const glm::dvec3 upN(0.1, 0.0, 1.0), downN(0.1, 0.0, -1.0);
+  const int top = FaceNear(body, upN, {20, L / 2, 8});
+  const int bottom = FaceNear(body, downN, {20, L / 2, 2});
+  const int nose = FaceNear(body, {-1, 0, 0}, {0, L / 2, 5});
+  const int root = FaceNear(body, {0, -1, 0}, {35, 0, 5});
+  REQUIRE(top >= 0);
+  REQUIRE(bottom >= 0);
+  REQUIRE(nose >= 0);
+  REQUIRE(root >= 0);
+  const auto run = [&](bool asShell, double size, size_t* ties) {
+    fem::StudyPlan plan;
+    plan.type = fem::AnalysisType::Static;
+    fem::StudyBodyPlan bp;
+    bp.bodyName = "Wedge";
+    bp.shape = body;
+    bp.settings.maxSize = size;
+    bp.mat = Mat(70000.0, 0.3, 1.6e-9);
+    bp.mat.yieldMPa = 600.0;
+    if (asShell) {
+      auto sp = std::make_shared<fem::ShellPlan>();
+      sp->faces = {top, bottom, nose};
+      std::sort(sp->faces.begin(), sp->faces.end());
+      sp->thickness = {1.0, 1.0, 1.0};
+      sp->meanWallMm = 1.0;
+      sp->modelledVolumeMm3 = sp->bodyVolumeMm3 = 1e4;
+      bp.shell = sp;
+    }
+    bp.loads.push_back({root, LoadOf(fem::LoadType::Fixed, 1)});
+    fem::Load push = LoadOf(fem::LoadType::Force, 2, 20.0, {0, 0, -1});
+    push.region.kind = fem::LoadRegion::Kind::Sphere;
+    push.region.center = {36.0, L - 5.0, 6.4};
+    push.region.radiusMm = 6.0;
+    bp.loads.push_back({top, push});
+    plan.bodies.push_back(bp);
+    fem::StudyJobInput in;
+    std::string err;
+    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    if (ties)
+      *ties = in.bodies[0].shell ? in.bodies[0].shell->model.ties.size() : 0;
+    fem::StudyRuntime rt;
+    const bool ok = fem::SolvePreparedStudy(in, rt, &err);
+    INFO(err);
+    REQUIRE(ok);
+    // The tip's trailing edge, down.
+    const fem::StudyBodyResult& b = rt.bodies[0];
+    double w = 0.0, best = 1e300;
+    for (size_t i = 0; i < b.mesh.nodes.size(); ++i) {
+      const double d = glm::length(b.mesh.nodes[i] - glm::dvec3(40, L, 5));
+      if (d < best) {
+        best = d;
+        w = b.results.displacement[i].z;
+      }
+    }
+    return w;
+  };
+  size_t ties = 0;
+  const double shell = run(true, 2.0, &ties);
+  const double solid = run(false, 1.5, nullptr);
+  std::printf("wedge: shell %.5f (%zu nodes tied), tet10 %.5f\n", shell, ties,
+              solid);
+  CHECK(ties > 0);
+  CHECK(shell == Approx(solid).epsilon(0.05));
 }

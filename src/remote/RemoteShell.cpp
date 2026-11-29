@@ -55,8 +55,10 @@ LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
     s += "; " + std::to_string(cont) +
          (cont == 1 ? " face joins" : " faces join") +
          " a picked face smoothly and is not picked (left_out, continues): "
-         "the model's wall stops there, and a section the part closes "
-         "(a skin round its trailing edge) is open in it";
+         "the model's wall stops there. Where the solid fills the gap "
+         "between two of its open edges (a skin's upper and lower side at "
+         "a filled trailing edge) they are tied across it; anywhere else a "
+         "section the part closes is open in it";
   if (l.size() > cont)
     s += "; " + std::to_string(l.size() - cont) +
          (l.size() - cont == 1 ? " face is" : " faces are") +
