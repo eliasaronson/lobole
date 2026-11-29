@@ -601,6 +601,9 @@ struct AssemblyMass {
   glm::dvec3 centerOfMass{0.0}; // world; by mass when massKnown, else volume
   bool massKnown = true;
   double massG = 0.0;
+  // Every occurrence's inertiaGmm2 carried to centerOfMass (parallel axis),
+  // g mm^2, world axes; valid when massKnown.
+  glm::dmat3 inertiaGmm2{0.0};
   std::vector<std::string> skipped; // occurrences that could not be measured
 };
 

@@ -189,6 +189,14 @@ def main():
         expect(surface > 0, "surface area computed")
         inertia = b["inertia"]
         expect(len(inertia) == 3 and len(inertia[0]) == 3, "inertia is 3x3")
+        # `inertia` is the volume's (mm^5); `inertia_g_mm2` the mass's.
+        rho = b["mass_g"] / b["volume_mm3"]
+        expect(all(abs(b["inertia_g_mm2"][r][c] - inertia[r][c] * rho) <=
+                   1e-9 * max(1.0, abs(inertia[r][c] * rho))
+                   for r in range(3) for c in range(3)),
+               "body mass inertia = density x volume inertia")
+        expect(mp["total"]["inertia_g_mm2"] == b["inertia_g_mm2"],
+               "one body: the total's inertia is the body's")
 
         phase("Unassigned material -> mass is null, never guessed")
         # Unassigned material -> mass is null, never guessed
@@ -196,6 +204,11 @@ def main():
         mp = d.call("mass_properties")
         expect(mp["bodies"][0]["mass_g"] is None, "unknown density: no mass")
         expect(mp["total"]["mass_g"] is None, "unknown density: no total")
+        expect("inertia_g_mm2" not in mp["bodies"][0] and
+               mp["bodies"][0].get("inertia_why"),
+               "unknown density: no mass inertia, and why")
+        expect("inertia_g_mm2" not in mp["total"] and
+               mp["total"].get("inertia_why"), "unknown density: no total inertia")
 
         phase("Measure over element names")
         # Measure over element names (I1): the pad's cap face area, and a

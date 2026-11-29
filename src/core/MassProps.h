@@ -24,7 +24,9 @@ struct BodyMass {
   double volume = 0.0;  // mm^3
   double surfaceArea = 0.0;
   glm::dvec3 centerOfMass{0.0};
-  double inertia[3][3] = {}; // unit-density, about the CoM (world axes)
+  // The VOLUME's second moment (mm^5, i.e. unit density), about the CoM,
+  // world axes: what mass_properties reports as `inertia`.
+  double inertia[3][3] = {};
   // How far the volume (mm^3) and the area (mm^2) can be off, and the faces
   // (explorer order) whose second estimate did not settle: zero and empty on
   // a body with no face in doubt, and on a mesh body
@@ -35,6 +37,9 @@ struct BodyMass {
   double density = 0.0;      // kg/m^3; 0 = unknown
   bool massKnown = false;
   double massG = 0.0; // valid when massKnown
+  // The MASS's: `inertia` x density, g mm^2, about the CoM, world axes;
+  // valid when massKnown (glm, column-major: inertiaGmm2[col][row]).
+  glm::dmat3 inertiaGmm2{0.0};
 };
 
 struct DocumentMass {
@@ -45,6 +50,9 @@ struct DocumentMass {
   glm::dvec3 centerOfMass{0.0};
   bool massKnown = true; // false when any body's density is unknown
   double massG = 0.0;
+  // Every body's mass inertia carried to `centerOfMass` (parallel axis),
+  // g mm^2, world axes; valid when massKnown.
+  glm::dmat3 inertiaGmm2{0.0};
 };
 
 // Unit-density OCC mass properties x material density for every body --

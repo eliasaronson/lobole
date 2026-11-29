@@ -353,6 +353,79 @@ TEST_CASE("An assembly's centre of mass is weighted by mass, and a centre "
              WithinAbs((ms * 2.0 + ma * 12.0) / (ms + ma), 1e-5));
 }
 
+TEST_CASE("A body's and an assembly's mass inertia: the volume's times the "
+          "density, carried to the common centre of mass",
+          "[assembly][solve]") {
+  // Box 4 x 4 x 3 (x, y, z): about its centre, Ixx = Iyy = m (16 + 9) / 12,
+  // Izz = m (16 + 16) / 12, no products.
+  auto steel = BuildSteelBox(3.0);
+  const double vol = 48.0, rhoS = 7850.0, rhoA = 2700.0;
+  const double ms = rhoS * vol * 1e-6, ma = rhoA * vol * 1e-6;
+
+  // The body: the mass inertia is m/V times the volume's.
+  const auto one = Measure::MassOfBodies(steel->GetBodies());
+  REQUIRE(one);
+  REQUIRE(one->bodies.size() == 1);
+  const Measure::BodyMass& bm = one->bodies[0];
+  REQUIRE(bm.massKnown);
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++)
+      CHECK_THAT(bm.inertiaGmm2[c][r],
+                 WithinAbs(bm.inertia[r][c] * bm.massG / bm.volume, 1e-9));
+  CHECK_THAT(bm.inertiaGmm2[0][0], WithinAbs(ms * 25.0 / 12.0, 1e-6));
+  CHECK_THAT(bm.inertiaGmm2[2][2], WithinAbs(ms * 32.0 / 12.0, 1e-6));
+  // One body: the part's total is the body's.
+  CHECK_THAT(one->inertiaGmm2[0][0], WithinAbs(bm.inertiaGmm2[0][0], 1e-9));
+
+  // Steel at the origin (centre (2,2,1.5)), aluminium at (10,5,0) (centre
+  // (12,7,1.5)).
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return steel.get();
+  };
+  AssemblyDocument asmDoc;
+  asmDoc.AddOccurrence(MakeOcc(1, {0, 0, 0}, true));
+  Occurrence alu = MakeOcc(1, {10, 5, 0});
+  alu.material = "aluminum_6061_t6";
+  asmDoc.AddOccurrence(alu);
+  const assembly::AssemblyMass am = assembly::MassProperties(asmDoc, resolve);
+  REQUIRE(am.massKnown);
+  REQUIRE(am.occurrences.size() == 2);
+  CHECK_THAT(am.occurrences[1].inertiaGmm2[0][0],
+             WithinAbs(ma * 25.0 / 12.0, 1e-6));
+
+  // By hand: the centre of mass, then each box's own plus m (|d|^2 I - d d^T).
+  const glm::dvec3 cs(2, 2, 1.5), ca(12, 7, 1.5);
+  const glm::dvec3 c = (ms * cs + ma * ca) / (ms + ma);
+  const glm::dvec3 ds = cs - c, da = ca - c;
+  const double own[3] = {25.0 / 12.0, 25.0 / 12.0, 32.0 / 12.0};
+  auto shift = [](double m, const glm::dvec3& d, int r, int k) {
+    return m * ((r == k ? glm::dot(d, d) : 0.0) - d[r] * d[k]);
+  };
+  for (int r = 0; r < 3; r++)
+    for (int k = 0; k < 3; k++) {
+      const double expect = (r == k ? (ms + ma) * own[r] : 0.0) +
+                            shift(ms, ds, r, k) + shift(ma, da, r, k);
+      CHECK_THAT(am.inertiaGmm2[k][r], WithinAbs(expect, 1e-6));
+    }
+  // The yaw (about Z) is dominated by the 10 x 5 offset: not the steel box's.
+  CHECK(am.inertiaGmm2[2][2] > 5.0 * (ms + ma) * own[2]);
+  // And the products are there: the boxes sit off both X and Y.
+  CHECK(std::abs(am.inertiaGmm2[1][0]) > 1.0);
+
+  // A part with no material: the total's inertia is not known.
+  uint64_t ext = 0;
+  auto bare = BuildBox(3.0, ext);
+  const assembly::PartResolver mixed = [&](uint64_t id, uint64_t) {
+    return id == 1 ? steel.get() : bare.get();
+  };
+  AssemblyDocument asm2;
+  asm2.AddOccurrence(MakeOcc(1, {0, 0, 0}, true));
+  asm2.AddOccurrence(MakeOcc(2, {10, 0, 0}));
+  const assembly::AssemblyMass vm = assembly::MassProperties(asm2, mixed);
+  CHECK_FALSE(vm.massKnown);
+  CHECK(vm.inertiaGmm2[0][0] == 0.0);
+}
+
 TEST_CASE("Revolute rotation spins without translating an origin connector",
           "[assembly][solve]") {
   uint64_t ext = 0;

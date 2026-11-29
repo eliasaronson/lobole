@@ -65,6 +65,10 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
       bm.density = density;
       bm.massKnown = true;
       bm.massG = density * mp.volume * 1e-6;
+      // g/mm^3 = kg/m^3 * 1e-6.
+      for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+          bm.inertiaGmm2[c][r] = mp.inertia[r][c] * density * 1e-6;
       out.massG += bm.massG;
       massMoment += bm.centerOfMass * bm.massG;
     } else {
@@ -74,9 +78,16 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
     volumeMoment += bm.centerOfMass * mp.volume;
     out.bodies.push_back(std::move(bm));
   }
-  if (out.massKnown && out.massG > 0.0)
+  if (out.massKnown && out.massG > 0.0) {
     out.centerOfMass = massMoment / out.massG;
-  else
+    // Each body's own, carried to the common centre (parallel axis).
+    for (const BodyMass& bm : out.bodies) {
+      const glm::dvec3 d = bm.centerOfMass - out.centerOfMass;
+      out.inertiaGmm2 +=
+          bm.inertiaGmm2 + bm.massG * (glm::dot(d, d) * glm::dmat3(1.0) -
+                                       glm::outerProduct(d, d));
+    }
+  } else
     out.centerOfMass =
         out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
   if (!out.massKnown)

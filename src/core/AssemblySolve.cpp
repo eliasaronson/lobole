@@ -2560,19 +2560,9 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     om.massKnown = mass->massKnown; // mass is rigid-transform invariant
     om.massG = mass->massG;
     if (om.massKnown) {
-      // Each body's own, by its density (g/mm^3 = kg/m^3 * 1e-6), about the
-      // part's centre, then turned with the placement.
-      std::vector<PointInertia> bodies;
-      for (const Measure::BodyMass& bm : mass->bodies) {
-        glm::dmat3 own(0.0);
-        for (int r = 0; r < 3; r++)
-          for (int c = 0; c < 3; c++)
-            own[c][r] = bm.inertia[r][c] * bm.density * 1e-6;
-        bodies.push_back({bm.massG, bm.centerOfMass, own});
-      }
+      // The part's own, about its centre, turned with the placement.
       const glm::dmat3 rot(xf);
-      om.inertiaGmm2 =
-          rot * InertiaAbout(bodies, mass->centerOfMass) * glm::transpose(rot);
+      om.inertiaGmm2 = rot * mass->inertiaGmm2 * glm::transpose(rot);
     }
     out.occurrences.push_back(om);
 
@@ -2585,9 +2575,13 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
       out.massKnown = false;
     }
   }
-  if (out.massKnown && out.massG > 0.0)
+  if (out.massKnown && out.massG > 0.0) {
     out.centerOfMass = massMoment / out.massG;
-  else
+    std::vector<PointInertia> parts;
+    for (const OccurrenceMass& om : out.occurrences)
+      parts.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
+    out.inertiaGmm2 = InertiaAbout(parts, out.centerOfMass);
+  } else
     out.centerOfMass =
         out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
   if (!out.massKnown)

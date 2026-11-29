@@ -1344,7 +1344,15 @@ static constexpr MethodDoc InspectionMethods[] = {
      "`center_of_mass_from`: `mass` when every density is known, the centre "
      "weighted by mass; `volume` when one is not (`mass_g` null), the "
      "VOLUME centroid, which is the centre of mass only if everything "
-     "shares one density. The bbox here is MEASURED off the surfaces, the same "
+     "shares one density. A body's `inertia` is the VOLUME's second "
+     "moment (mm^5, unit density), about its centre, world axes: do NOT "
+     "divide it by the mass. `inertia_g_mm2` (each body, the part's "
+     "`total`, each assembly occurrence and the assembly's `total`) is the "
+     "MASS's, g mm^2, about that row's centre of mass, world axes, the "
+     "total's every body or occurrence carried to the common centre "
+     "(parallel axis); absent with `inertia_why` when a mass is unknown "
+     "(docs/inspect/README.md#mass-properties). The bbox here is MEASURED off "
+     "the surfaces, the same "
      "box "
      "get_state and the digest report. "
      "`part` reads another part without switching to it; from an assembly tab "
@@ -1386,6 +1394,7 @@ static constexpr MethodDoc InspectionMethods[] = {
      "part?:string|int, body?:int", remote::NoFlags,
      "bodies?:{bbox_max:number[], bbox_min:number[], body:int, "
      "center_of_mass_mm:number[], inertia:number[][], "
+     "inertia_g_mm2?:number[][], inertia_why?:string, "
      "mass_g:number|null, material:string, name:string, "
      "surface_area_mm2:number, volume_mm3:number, density?:number, "
      "volume_uncertainty_mm3?:number, area_uncertainty_mm2?:number, "
@@ -1394,9 +1403,11 @@ static constexpr MethodDoc InspectionMethods[] = {
      "obox_mm:{size:number[], axes:number[][], center:number[], "
      "axes_from:string, note?:string}|null, "
      "total:{center_of_mass_mm:number[], center_of_mass_from:string, "
-     "mass_g:number|null, volume_mm3:number, printed?:object}, "
+     "mass_g:number|null, volume_mm3:number, inertia_g_mm2?:number[][], "
+     "inertia_why?:string, printed?:object}, "
      "occurrences?:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, name:string, occurrence:int, part_id:int, "
+     "inertia_g_mm2?:number[][], inertia_why?:string, "
      "volume_mm3:number, mass_from:string, printed?:object}[]"},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
@@ -2426,6 +2437,14 @@ void AddMeasuredBox(Bnd_Box& box, const std::vector<Body>& bodies,
     box.Add(gp_Pnt(lo.x, lo.y, lo.z));
     box.Add(gp_Pnt(hi.x, hi.y, hi.z));
   }
+}
+
+// A glm (column-major) 3x3 as rows: out[r] = {m[0][r], m[1][r], m[2][r]}.
+json Mat3Json(const glm::dmat3& m) {
+  json rows = json::array();
+  for (int r = 0; r < 3; r++)
+    rows.push_back({m[0][r], m[1][r], m[2][r]});
+  return rows;
 }
 
 json BoxJson(const Bnd_Box& box) {
@@ -5794,6 +5813,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
              {om.centerOfMass.x, om.centerOfMass.y, om.centerOfMass.z}}};
         entry["mass_g"] = om.massKnown ? json(om.massG) : json(nullptr);
         entry["center_of_mass_from"] = om.massKnown ? "mass" : "volume";
+        if (om.massKnown)
+          entry["inertia_g_mm2"] = Mat3Json(om.inertiaGmm2);
+        else
+          entry["inertia_why"] = "its mass is unknown (a body with no "
+                                 "material)";
         // The leaf's printed bodies, summed in the part's frame.
         std::vector<assembly::PointInertia> bodies;
         std::string why;
@@ -5903,6 +5927,21 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             {"center_of_mass_mm", {com.x, com.y, com.z}},
             {"center_of_mass_from", am.massKnown ? "mass" : "volume"},
             {"mass_g", am.massKnown ? json(am.massG) : json(nullptr)}}}};
+      // The solid total's inertia about that centre of mass: each
+      // occurrence's own carried there (parallel axis).
+      if (am.massKnown) {
+        out["total"]["inertia_g_mm2"] = Mat3Json(am.inertiaGmm2);
+      } else {
+        std::string why;
+        for (const assembly::OccurrenceMass& om : am.occurrences)
+          if (!om.massKnown) {
+            why = om.name + ": its mass is unknown (a body with no material)";
+            break;
+          }
+        if (why.empty() && !am.skipped.empty())
+          why = am.skipped.front() + " could not be weighed";
+        out["total"]["inertia_why"] = why;
+      }
       if (anyPrinted) {
         json tp = {{"printed", printedNames}, {"solid", solidNames}};
         if (builtWhy.empty()) {
@@ -6009,8 +6048,12 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       if (bm.massKnown) {
         entry["density"] = bm.density;
         entry["mass_g"] = bm.massG;
+        entry["inertia_g_mm2"] = Mat3Json(bm.inertiaGmm2);
       } else {
         entry["mass_g"] = nullptr;
+        entry["inertia_why"] = "no density: the body has no material "
+                               "(set_material), so only the volume's "
+                               "`inertia` (mm^5) is known";
       }
       // v181: what it weighs PRINTED (walls, shells, infill), beside the
       // solid; null for a part that is not printed.
@@ -6043,6 +6086,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                {"center_of_mass_mm", {com.x, com.y, com.z}},
                {"center_of_mass_from", mass->massKnown ? "mass" : "volume"},
                {"mass_g", mass->massKnown ? json(mass->massG) : json(nullptr)}};
+    if (mass->massKnown)
+      total["inertia_g_mm2"] = Mat3Json(mass->inertiaGmm2);
+    else
+      total["inertia_why"] = "a body has no material (set_material), so its "
+                             "mass and the total's inertia are unknown";
     if (anyPrinted) {
       if (printedWhy.empty() && printedG > 0.0) {
         const glm::dvec3 c = printedMoment / printedG;

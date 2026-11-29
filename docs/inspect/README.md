@@ -226,7 +226,19 @@ by MASS when every body's density is known (`center_of_mass_from: "mass"`);
 when one is not, `mass_g` is null and the centre is the VOLUME centroid,
 labelled `"volume"`, since it is the centre of mass only if everything
 shares one density. An assembly's occurrence rows say the same of each
-occurrence. A part's body row also carries
+occurrence.
+
+**Two inertias, and only one is a mass's.** A body's `inertia` is the
+VOLUME's second moment -- mm^5, unit density -- about the body's centre,
+world axes; dividing it by `mass_g` gives a number with no meaning. `inertia_g_mm2` is the
+MASS's, g mm^2, world axes, about the centre of mass of its row: on each
+body (its `inertia` times its density), on the part's `total` (every body
+carried to the common centre by the parallel-axis theorem), on each
+assembly occurrence (its part's, turned with its placement) and on the
+assembly's `total` (every occurrence carried to the assembly's centre of
+mass). Where a mass is unknown it is absent and `inertia_why` says which
+row has no material; `total.printed` keeps its own as-built inertia.
+A part's body row also carries
 `volume_uncertainty_mm3` and `area_uncertainty_mm2`, how far each figure
 can be off, where that is not zero: a body with a face
 [the integrator](#the-face-by-face-integrator) had to check. Past 1e-9 of
