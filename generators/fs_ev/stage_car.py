@@ -263,11 +263,16 @@ def measure(d, rec):
         b = budget.setdefault(s, {"mass_kg": 0.0, "app_mass_kg": 0.0,
                                   "bought_kg": 0.0, "parts": 0})
         b["mass_kg"] += r["mass_kg"]
+        b.setdefault("_mom", np.zeros(3))
+        for m_, c_, _, _ in r["bodies"]:
+            b["_mom"] = b["_mom"] + m_ * c_
         b["app_mass_kg"] += r["app_mass_kg"]
         b["parts"] += 1
         if KM.is_bought(r["part"]):
             b["bought_kg"] += r["mass_kg"]
     for b in budget.values():
+        b["cog_mm"] = [round(v, 1) for v in b.pop("_mom") / max(
+            b["mass_kg"], 1e-9)]
         for k in ("mass_kg", "app_mass_kg", "bought_kg"):
             b[k] = round(b[k], 2)
     res["by_system"] = budget
@@ -337,6 +342,13 @@ def clearance(d, rec, rows):
     low.sort()
     import fs_hardpoints as H
     z0, who = low[0]
+    # the frame stage's own `overruns` check lists the tube ends that stand
+    # proud of their node (an uncoped end past the rail): metal the model
+    # has, so the rule reads it; the floor as designed is the next one
+    fr = json.load(open(os.path.join(OUT, "frame.json")))
+    over = {o["member"] for o in fr.get("checks", {}).get("overruns", [])}
+    designed = [(z, n) for z, n in low
+                if not any(f"[{m}]" in n for m in over)]
     rec.r["ground_clearance"] = {
         "lowest_non_tire_mm": round(z0, 1), "part": who,
         "next": [(round(z, 1), n) for z, n in low[1:10]],
@@ -345,7 +357,19 @@ def clearance(d, rec, rows):
         "target_ride_height_mm": S.TARGET["ride_height_mm"],
         "ride_height_target_met": z0 >= S.TARGET["ride_height_mm"],
         "how": "each body's measured box (app mass_properties) placed by "
-        "its occurrence; the tires excluded"}
+        "its occurrence; the tires excluded",
+        "without_the_frame_overruns_mm": round(designed[0][0], 1),
+        "without_the_frame_overruns_part": designed[0][1],
+        "overruns_below_30_mm": sorted({n for z, n in low
+                                        if z < S.GROUND_CLEARANCE_MIN_MM
+                                        and any(f"[{m}]" in n
+                                                for m in over)}),
+        "finding": "the lowest metal is tube ENDS standing proud of their "
+        "floor nodes (frame.json checks.overruns: up to 15.5 mm past the "
+        "rail): the frame stage judged T 2.2.1 on the rails' centreline "
+        "(42.3 mm); the built frame puts metal at the value above. Trimming "
+        "those ends to the node (a cope against both members) gives the "
+        "number without the overruns"}
     sh = {}
     for axle in ("front", "rear"):
         g = H.corner(axle, H.load()["solution"][axle])

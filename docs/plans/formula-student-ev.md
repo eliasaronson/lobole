@@ -1,118 +1,50 @@
-# A Formula Student EV to the 2027 rules
+# A Formula Student EV: what is left to build
+
+The car is built and checked in `generators/fs_ev/`
+([its README](../../generators/fs_ev/README.md): how to run it, what each
+module does, the measured car and the rules report). This plan is the part
+not built yet.
 
 ## The problem
 
-Every showcase so far is one mechanism done deeply (the OM615, the clock,
-the Strandbeest) or one subsystem done broadly (the FS chassis, the grill).
-None of them is a whole product whose every area has to be right at once
-and against an outside authority. A Formula Student car is that: a steel
-space frame, suspension, four wheel corners with hub motors and planetary
-reductions, an accumulator, aero, controls, and a rulebook (FS Rules 2027
-v1.1) that says what the design must satisfy, in numbers.
+The car has no bodywork below or around it: no undertray or diffuser, no
+sidepods, no nose. That leaves three things unanswered. T 2.3.4 (the nose's
+forward radius) cannot be checked without a nose. The ride-height target
+(35 mm, the lowest non-tire point) is meant to be the undertray's, and the
+undertray's mass and its mounts are in the car only as an allowance. And
+the bought parts are datasheet envelopes where a vendor's STEP exists.
 
-The aim is a car that is competitive in what the app can measure — mass,
-centre-of-gravity height, weight split, yaw inertia, chassis torsional
-stiffness, suspension kinematics, stiffness per kilogram of the loaded parts —
-and that passes every rule a model can check, proved by the app, not
-asserted. What it cannot measure (aero forces, lap time, the electrical
-system) is said so, never implied.
+The whole-car pass also found integration faults that belong to the stages
+that own the parts (scratch/fs_ev/coordination.md, "Whole car"): frame tube
+ends 15 mm proud of the floor nodes (T 2.2.1 fails at 26.8 mm on the built
+car), the front dampers lying in a frame tube, the seat through a cockpit
+tube, the firewall through the accumulator's front mounts.
 
-## The shape of it
+## The shape of the fix
 
-One generator, `generators/fs_ev/`, writing to `scratch/fs_ev/`. Every
-dimension derives from a few top-level choices in `fs_spec.py` (wheelbase,
-tracks, wheel size, the driver template, the cell, the motor) and carries
-its provenance — a rule ID, a datasheet, or the computation it came from.
-
-| module | what |
-|---|---|
-| `fs_spec.py` | the top-level choices, the targets, and every derived number |
-| `fs_rules.py` | the rulebook as data: each checkable rule's ID, value and how it is checked (geometry, keep-out body, FEM load case, mass) |
-| `fs_templates.py` | the 95th-percentile driver template, the cockpit opening and cross-section templates, the tire keep-out zones and the aero box, as bodies |
-| `fs_frame.py` | the frame's node graph, DESIGNED from the template, the suspension pickups and the accumulator, then built with the tube system (reusing `generators/chassis/chassis_frame.Frame`) |
-| `fs_frame_fem.py` | torsional stiffness, and the hoop, harness and bulkhead load cases |
-| `fs_suspension.py` | hardpoints, chosen by a search against kinematic targets; wishbones, push/pullrods, rockers, dampers, anti-roll bars; motion studies in bump, roll and steer |
-| `fs_corner.py` | upright, hub, bearings, the motor and its planetary reduction, brake disc and caliper, wheel and tire |
-| `fs_accumulator.py` | cells, segments and sections to the EV 5 limits, the container in sheet metal, its 40/40/20 g load cases |
-| `fs_controls.py` | steering rack and column, pedal box, master cylinders, seat, harness mounts |
-| `fs_aero.py` | front and rear wings and the undertray from published airfoil sections, inside the T 8 box |
-| `fs_parts.py` | bought parts: a vendor STEP where one can be fetched, otherwise a datasheet envelope named as such |
-| `build.py` | builds everything, runs every check, writes the receipt and the rules report |
-
-The FEM runs on the GPU wherever the app can: every static study large
-enough for the iterative solver and every topology study. The receipt
-records the solver each study reports, so a CPU fallback is visible.
-
-## Top-level choices
-
-- **EV, four-wheel drive, a hub motor in each upright with a planetary
-  reduction.** It is where the competitive cars are, and it puts the design
-  work into parts the app can design and measure.
-- **Steel space frame**, not a monocoque: the app has no laminate FEM.
-- **Manual driving only.** The 150 driverless points are given up and said so.
-- **10-inch wheels.**
-- **Cells: a 21700 cell, 140 in series** (5 sections of 28s at 117.6 V, under
-  the 120 V per section limit), with the parallel count set by the energy
-  target and the 6 MJ / 12 kg limits per section.
-- **80 kW at the accumulator** (EV 2.2); the motor and the reduction ratio are
-  sized from the tire radius and the top speed.
-
-## Phases
-
-Each phase ends with something built, checked and in the receipt.
-
-1. **Spec, rules and templates.** `fs_spec`, `fs_rules`, `fs_templates`.
-   Verified by placing the templates at the spec's positions and checking
-   the geometric rules that need only those (wheelbase, track ratio, the
-   template's hip-to-pedal distance).
-2. **Frame.** Node graph designed to T 3 (hoop heights, angles and bracing,
-   the side impact zone, the bulkhead and its supports, the impact
-   attenuator's mount) and built as tubes. Verified by `check_tube` and
-   `check_frame`, the template clearances, the tube sizes against T 3.2's
-   table per member role, and the mass.
-3. **Frame stiffness and load cases.** See "What the app cannot do yet".
-4. **Suspension.** Hardpoints searched against the targets (camber gain,
-   roll centre height, scrub and kingpin, bump steer, Ackermann, motion
-   ratio); built as an assembly, with motion studies over bump, roll and
-   steer. The kinematic curves come from `include_poses` and `trace`.
-5. **Wheel corners.** Planetary reduction sized by the epicyclic relation;
-   the upright topology-optimised on the GPU under braking, cornering and
-   bump, then verified by a static study; the hub, bearings, disc and
-   caliper. Rim clearance ≥ 5 mm to everything non-rotating (EV 4.4.3).
-6. **Accumulator.** Sections, cell layout, the container in sheet metal,
-   FEM at 40/40/20 g, the placement rules (inside the primary structure, the
-   impact-structure distances), the segment removal path.
-7. **Controls and cockpit.** Steering, pedal box (2 kN brake pedal case),
-   seat, harness mounts (13/13/6.5 kN), firewall, head restraint.
-8. **Aero.** Wings and undertray inside the T 8.2 box and the keep-out
-   zones, mounts checked at 200 N / 225 cm² and 50 N point loads. Drawn and
-   rule-checked, not evaluated.
-9. **Whole car.** Assembly of everything; mass, CoG, weight split, yaw
-   inertia, the tilt criterion; the rules report (every checkable rule:
-   pass, fail, or not checkable and why); BOM; renders and a film.
-
-## What the app cannot do yet
-
-These are app decisions held for the user; the generator works around each
-one and says so in the receipt.
-
-- **Frame stiffness.** There are no beam elements, and a coped multi-body
-  frame is solved body by body. Until beam elements exist, the generator
-  computes torsional stiffness with its own 3D frame model from the node
-  graph and labels it as the generator's number, cross-checked against one
-  solid FEM study of a fused sub-frame on the GPU.
-- **Aero forces.** No CFD. An OpenFOAM hand-off would be the way
-  (drive the external tool, don't rebuild it).
-- **Kinematic requirements.** No requirement measures a motion-derived value;
-  the generator writes each into a project variable checked by an
-  `expression` requirement.
-- **Bought hardware.** No rod ends, spherical bearings or hub-sized bearings
-  in the standard parts; they are modelled from datasheets.
+- **Undertray and diffuser** (`fs_aero.py`, `stage_aero.py`): a flat floor
+  from behind the front wheels to the rear axle with a diffuser behind it,
+  inside T 8.2's box and the tire keep-outs, its lowest point the car's at
+  static ride height (>= 30 mm, T 2.2.1; 35 mm target), mounted to the lower
+  rails with the T 8.3 point loads checked like the wings'. Drawn and
+  rule-checked, not evaluated (no CFD).
+- **Nose and sidepods** (`fs_aero.py`): the nose over the impact attenuator,
+  its forward edges at T 2.3.4's radius; sidepods round the side impact
+  structure, inside the aero box.
+- **Bought parts** (`fs_parts.py`): a vendor STEP where one can be fetched
+  (motor, caliper, damper, rod ends), imported in place of the envelope and
+  checked against the envelope it replaces.
+- **The integration faults**: each in its owner's stage (frame: trim the
+  floor diagonals' ends to their nodes; suspension and frame: the front
+  damper's line; controls: the seat's outline over the cockpit tubes and the
+  firewall's cut-outs at the accumulator's front mounts).
+- **The car** (`fs_car.py`) places the new parts; its receipt's clash table
+  must have no row left to resolve.
 
 ## Verification
 
-`python3 generators/fs_ev/build.py --port <port>` builds the car and writes
-`scratch/fs_ev/fs_ev.json`, the receipt: every check, every study with its
-solver, every target against its achieved number, and the rules report.
-Negative controls must fail: a main hoop 10 mm too short (the helmet line),
-a 1.0 mm hoop wall (T 3.2), an accumulator section over 120 V.
+`python3 generators/fs_ev/build.py --port <port>`: the aero stage's receipt
+carries the undertray's T 8.2 / T 2.2.1 clearances and its T 8.3 cases;
+the rules report has T 2.3.4 and T 2.2.1 passing; the car's receipt has the
+lowest non-tire point from the undertray at >= 35 mm and `clash.to_resolve`
+at 0.

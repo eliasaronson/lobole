@@ -314,6 +314,9 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--only", help="comma list of stages (or 'report')")
     ap.add_argument("--force", default="", help="comma list: run anyway")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="run nothing: say which stages are fresh and which "
+                    "would run, and write the report from the receipts")
     args = ap.parse_args()
     only = args.only.split(",") if args.only else NAMES + ["report"]
     for s in only:
@@ -343,6 +346,14 @@ def main():
             row["ran"] = False
             row["why"] = "receipt newer than every input (adopted)"
             keys[name] = key
+        elif args.dry_run:
+            rmt = os.path.getmtime(rp) if os.path.exists(rp) else 0.0
+            row["ran"] = False
+            row["why"] = "STALE: built from inputs that changed since its " \
+                "receipt; not run (--dry-run)"
+            row["newer_than_receipt"] = [
+                f for f in files if os.path.getmtime(os.path.join(ROOT, f))
+                > rmt]
         else:
             if args.port is None:
                 raise SystemExit(f"{name} must run (its inputs changed): "
