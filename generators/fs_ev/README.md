@@ -333,6 +333,34 @@ moves it -6/+4 K with forced air; CdA x 1.3 costs 0.29 kWh. The thermal
 numbers are the uncertain ones: measure a cell's DC resistance and the
 container's conductance before the container is built.
 
+## Wheels and tires: bought
+
+`scratch/fs_ev/wheels.md` has the sources and the reasoning;
+`fs_spec.TIRE_BOUGHT` / `RIM_BOUGHT` hold the numbers. The stages still
+build the envelope (`TIRE_OD_MM` and the rest); switching them re-runs
+every stage.
+
+- **Tire: Hoosier 43075, 16.0 x 7.5-10, R20** (LC0 for a cold event), the
+  tire of the FS hub-motor cars. Hoosier 2026 catalogue: OD 411 mm,
+  section 213 mm on an 8 in rim (~211 on ours), tread 185 mm, rim 6-8 in,
+  3.6 kg. Loaded radius ~200 mm, estimated from Hoosier's spring rate.
+- **Rim: Keizer 10 in 12-bolt spun shells**, outer 10x1.25 and inner 10x6
+  brake-clearance half (drawings and STEP in `vendor/keizer/`): bead
+  253.4 mm, barrel ID 244.5 mm over the inner half, 12 x 6.750 in PCD,
+  7.5 in wide with our centre ring between the halves, 2.5 kg with the
+  centre. **The team machines the centre** (7075, ~0.6 kg) to the hub
+  carrier's flange, and the centre-lock nut. OZ's CL 7 x 10 is lighter
+  (1.35-1.66 kg) but has one offset, ET 22, and a smaller barrel (Ø232);
+  a CFRP rim of our own, as the top hub-motor teams have, is the
+  upgrade, not a purchase.
+- **What the corner has to change**: the shells' mounting flanges reach
+  r 79.4 at the joint (u 57-63 mm outboard of the wheel-centre plane), so
+  the disc and caliper move ~37 mm inboard to end at u <= 52
+  (`RIM_NONROT_U_MAX_MM`); the hub face stays at u 84-90 on a centre dished
+  outboard. In exchange the non-rotating radius grows 112 -> 117 mm. The
+  wider tire (+20 mm) puts the undertray's edge ~0.5 mm into the rear
+  tires' inboard plane, which the aero stage has to recheck.
+
 ## What the app cannot do, and what the generator does instead
 
 - **Frame stiffness**: no beam elements, and a coped multi-body frame solves
@@ -363,6 +391,9 @@ container's conductance before the container is built.
   modelled it is 215 kg against 205. The frame is 14 kg over its 30 kg
   target (the beam model's right-sizing put the main hoop a size up for the
   SES and belt cases), and the corners are 15 kg each.
+- **The brake inside a real wheel**: the bought rim's joint puts the
+  caliper's outboard limit at u 52, ~34 mm inboard of today's (Wheels and
+  tires: bought); the corner stage's layout moves.
 - **80 kW at 3p**: decided (Power and the cells): the P50B in six
   sections and a power map; the accumulator stage has to adopt it.
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,

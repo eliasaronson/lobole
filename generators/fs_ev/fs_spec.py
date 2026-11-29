@@ -425,3 +425,76 @@ POWER_MAP = {
 assert max(POWER_MAP[k] for k in POWER_MAP if k.endswith("_kw")) \
     <= POWER_MAX_KW
 
+
+# --- wheels and tires: bought (scratch/fs_ev/wheels.md) ---------------------
+# Owned by the wheel study; the corner stage adopts them. The envelope
+# numbers in "wheel and tire" above (TIRE_OD_MM, TIRE_WIDTH_MM,
+# TIRE_LOADED_R_MM, RIM_WIDTH_MM, fs_hardpoints.RIM_INNER_R) are what the
+# suspension, the frame's keep-outs and the aero box were built on; moving
+# them to these numbers re-runs every stage, so it is the coordinator's
+# call (wheels.md lists what each one moves).
+#
+# Tire: Hoosier 43075, 16.0 x 7.5-10, FSAE slick, R20 (LC0 for cold
+# events). Hoosier 2026 Spec Tire Catalog, FSAE table (scratch/fs_ev/
+# vendor/hoosier/): OD 16.2 in / 411 mm, tread 7.3 in / 185 mm, section
+# width 8.4 in / 213 mm ON ITS 8 in MEASURING RIM, recommended rim 6-8 in,
+# 8 lb. The common tire of the FS hub-motor cars (FSG 2026 team pages,
+# vendor/teams/).
+TIRE_BOUGHT = {
+    "name": "Hoosier 43075 16.0x7.5-10 R20",
+    "od_mm": 411.5,                 # 16.2 in
+    "section_width_mm": 213.4,      # 8.4 in on an 8 in rim
+    # on the 7.5 in rim below: ~0.1 in narrower per 0.5 in of rim (the
+    # usual bias-ply rule; ESTIMATE)
+    "section_width_on_rim_mm": 211.0,
+    "tread_width_mm": 185.4,        # 7.3 in
+    "rim_width_range_in": (6.0, 8.0),
+    "mass_kg": 3.63,                # 8 lb
+    # Loaded radius: ESTIMATE. Hoosier's published spring rate for this
+    # tire on an 8 in rim is 652-748 lb/in at 10 psi over 200-400 lb
+    # (archived contingency page, vendor/hoosier/): ~114 N/mm, so ~6 mm
+    # under the ~700 N static corner load.
+    "loaded_radius_mm": 411.5 / 2 - 6.0,     # 199.75
+    "pressure_psi": 10.0,
+}
+# Rim: Keizer 10 in 12-bolt spun-aluminium shells (3003, 3.2 mm wall) with
+# a centre the team machines to its hub. Keizer drawings KA-08-08-9 and
+# KA-08-07-8 (vendor/keizer/, STEP in the CAD zips): outer half 10x1.25
+# (1.25 in from its mating face to the bead flange's inner face, 1.128 lb),
+# inner "brake clearance" half 10x6 (6.000 in, 2.888 lb), bead diameter
+# 9.975 in, brake clearance (the inner half's barrel ID) 9.625 in, flange
+# OD 10.933 in, 12 x 0.281 in holes on a 6.750 in PCD, the flanges' bore
+# 6.255 in. The halves mate face to face at the STEP's z = 0; our centre's
+# 0.25 in clamp ring goes between them, which makes the rim 7.5 in between
+# the bead flanges (inside the tire's 6-8 in).
+RIM_BOUGHT = {
+    "name": "Keizer 10in 12-bolt shells, outer 10x1.25 + inner 10x6 bc",
+    "bead_diameter_mm": 253.4,            # 9.975 in
+    "width_mm": 190.5,                    # 1.25 + 6.0 + 0.25 in
+    "brake_clearance_d_mm": 244.5,        # 9.625 in, the inner half
+    "flange_od_mm": 277.7,                # 10.933 in
+    "flange_bore_d_mm": 158.9,            # 6.255 in: the halves' mounting
+    #                                       flanges reach down to r 79.4
+    "bolt_pcd_mm": 171.45, "bolts": 12, "bolt_hole_mm": 7.14,
+    "shell_t_mm": 3.2,
+    "outer_half_in": 1.25, "inner_half_in": 6.0, "centre_ring_mm": 6.35,
+    # u = mm outboard of the rim's centre plane (the wheel-centre plane):
+    # the joint (outer half's mating face, centre ring, inner half's)
+    "joint_u_mm": (95.25 - 31.75 - 6.35, 95.25 - 31.75),     # 57.15..63.5
+    "outer_half_kg": 0.512, "inner_half_kg": 1.310,
+    "centre_kg_est": 0.60,    # ESTIMATE: our 7075 centre (Keizer's CL-10
+    #                           blank is 0.72 kg in 6061)
+    "fasteners_kg_est": 0.10,
+}
+RIM_BOUGHT["mass_kg"] = round(RIM_BOUGHT["outer_half_kg"]
+                              + RIM_BOUGHT["inner_half_kg"]
+                              + RIM_BOUGHT["centre_kg_est"]
+                              + RIM_BOUGHT["fasteners_kg_est"], 2)   # 2.52
+# T 2.6.4: non-rotating parts 5 mm from the rim. Inside the inner half that
+# is r <= 122.25 - 5 = 117.2 (was 112 on the generic envelope); at the
+# joint, the flanges come down to r 79.4, so nothing non-rotating may be
+# within 5 mm of u 57 at r > 74 -- the disc and caliper sit inboard of it.
+RIM_NONROT_R_MAX_MM = RIM_BOUGHT["brake_clearance_d_mm"] / 2 - 5.0
+RIM_NONROT_U_MAX_MM = RIM_BOUGHT["joint_u_mm"][0] - 5.0      # 52.2
+assert TIRE_BOUGHT["rim_width_range_in"][0] * 25.4 <= RIM_BOUGHT["width_mm"] \
+    <= TIRE_BOUGHT["rim_width_range_in"][1] * 25.4
