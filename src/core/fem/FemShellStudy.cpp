@@ -124,11 +124,13 @@ std::optional<glm::dvec3> PointInside(const TopoDS_Face& face) {
   return std::nullopt;
 }
 
-// The wall under each of `faces`, measured across it: from points of a 7 x
-// 7 grid over the face's parameters that the face holds, along the inward
-// normal to where the line leaves the solid; the median of those (a face
-// over a filled root or round a pylon reads its skin, not the root). -1
-// where no point measured.
+// The wall under each of `faces`, measured across it: from points of an
+// 11 x 11 grid over the face's parameters that the face holds, along the
+// inward normal to where the line leaves the solid; the median of those,
+// each weighed by the face's area at it (a face over a filled root or
+// round a pylon reads its skin, not the root; unweighed, a wing skin whose
+// parameter crowds its trailing edge read 1.27 mm for its 1.2, its filled
+// trailing 15 % three of seven columns). -1 where no point measured.
 // With `exits`, each face's rays' far faces too (indices into `all`, -1
 // where the face hit is not one of them): which face is the wall's other
 // side.
@@ -153,11 +155,12 @@ WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
     double u0, u1, v0, v1;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
     const double tol = BRep_Tool::Tolerance(face);
-    std::vector<double> got;
-    for (int i = 0; i < 7; ++i)
-      for (int j = 0; j < 7; ++j) {
-        const gp_Pnt2d uv(u0 + (i + 0.5) / 7.0 * (u1 - u0),
-                          v0 + (j + 0.5) / 7.0 * (v1 - v0));
+    std::vector<std::pair<double, double>> got; // (wall, area weight)
+    constexpr int kGrid = 11;
+    for (int i = 0; i < kGrid; ++i)
+      for (int j = 0; j < kGrid; ++j) {
+        const gp_Pnt2d uv(u0 + (i + 0.5) / kGrid * (u1 - u0),
+                          v0 + (j + 0.5) / kGrid * (v1 - v0));
         BRepClass_FaceClassifier cls(face, uv, tol);
         if (cls.State() != TopAbs_IN)
           continue;
@@ -180,15 +183,26 @@ WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
             far = q;
           }
         if (w > 0) {
-          got.push_back(w);
+          got.push_back({w, n.Magnitude()});
           if (exits)
             (*exits)[k].push_back(index.FindIndex(hit.Face(far)) - 1);
         }
       }
     if (got.empty())
       continue;
-    std::nth_element(got.begin(), got.begin() + got.size() / 2, got.end());
-    out[k] = got[got.size() / 2];
+    std::sort(got.begin(), got.end());
+    double total = 0.0;
+    for (const auto& [w, a] : got)
+      total += a;
+    double below = 0.0;
+    out[k] = got.back().first;
+    for (const auto& [w, a] : got) {
+      below += a;
+      if (below >= 0.5 * total) {
+        out[k] = w;
+        break;
+      }
+    }
   }
   return out;
 }
@@ -829,14 +843,15 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       h.dof = held[i];
       job->holds.push_back(h);
     }
-  // Walls the solid joins across a gap the model leaves open: the upper
+  // Walls the solid joins where the model leaves them apart: the upper
   // and lower skin at a filled trailing edge, whose rounds and blunt face
-  // are rims of neither. Two nodes on the mesh's free edges are joined
-  // when they lie within three walls (their mean) and an edge apart,
-  // the solid holds the line between them, and the mesh's own way
-  // between them is more than four times as long (else they are one
-  // wall's, round a corner). The nearer is tied to the other, a rigid
-  // link: the solid there is many walls thick. A held node is never tied.
+  // are rims of neither, and a web or a rib whose edge ends on the other
+  // side of a skin (a T, the skin's inner face not meshed). A node on the
+  // mesh's free edges is joined to the nearest node within three walls
+  // (their mean) and an edge when the solid holds the line between them
+  // and the mesh's own way between them is more than four times as long
+  // (else they are one wall's, round a corner): tied, a rigid link, the
+  // solid there being many walls thick. A held node is never tied.
   {
     std::map<std::pair<int, int>, int> uses;
     std::vector<std::vector<std::pair<int, double>>> nbr(nn);
@@ -870,7 +885,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     std::vector<char> isHeld(nn, 0);
     for (const shell::Hold& h : job->holds)
       isHeld[h.node] = 1;
-    // The free nodes by cell, a cell the reach.
+    // Every node by cell, a cell the reach.
     std::map<std::array<long long, 3>, std::vector<int>> grid;
     const auto cell = [&](const glm::dvec3& p) {
       return std::array<long long, 3>{(long long)std::floor(p.x / reach),
@@ -878,8 +893,8 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
                                       (long long)std::floor(p.z / reach)};
     };
     if (reach > 0.0)
-      for (const int i : freeNodes)
-        grid[cell(surf->nodes[i])].push_back(i);
+      for (size_t i = 0; i < nn; ++i)
+        grid[cell(surf->nodes[i])].push_back(static_cast<int>(i));
     BRepClass3d_SolidClassifier inside(bp.shape);
     std::vector<int> role(nn, 0), masterOf(nn, -1); // 1 a master, 2 a slave
     std::map<int, double> dist;
