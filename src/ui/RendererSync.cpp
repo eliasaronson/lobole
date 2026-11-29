@@ -642,6 +642,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     std::string material; // the placement's, overriding the body's
     uint64_t partVersion = 0;
     size_t bodyIndex = 0;
+    bool mirrored = false; // the opposite hand: another cache entry
   };
   std::vector<RTItem> rtItems;
   // Section caps are computed per PART (Measure::SectionCaps takes a body
@@ -671,7 +672,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       for (size_t bi = 0; bi < bodies.size(); bi++)
         rtItems.push_back({&bodies[bi], world, inst.partId,
                            inst.configurationId, inst.material,
-                           PartStamp(*inst.part), bi});
+                           PartStamp(*inst.part), bi, inst.mirrored});
       capSources.push_back({&bodies, world});
     }
   } else if (state.job) {
@@ -701,7 +702,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     if (it.partId == 0 || !state.partRenderCache)
       return nullptr;
     const auto entry = state.partRenderCache->parts.find(
-        PartRenderKey{it.partId, it.configuration, it.material});
+        PartRenderKey{it.partId, it.configuration, it.material, it.mirrored});
     if (entry == state.partRenderCache->parts.end())
       return nullptr;
     // Version-checked, not merely present: a stale tessellation in a render
@@ -1537,8 +1538,8 @@ void FollowPlaybackCaps(AppState& state) {
             inst.innerIds != leaf.innerPath || !inst.visible ||
             inst.part == nullptr)
           continue;
-        const auto it = cache.parts.find(
-            PartRenderKey{inst.partId, inst.configurationId, inst.material});
+        const auto it = cache.parts.find(PartRenderKey{
+            inst.partId, inst.configurationId, inst.material, inst.mirrored});
         if (it == cache.parts.end())
           break;
         AddLeafCaps(state, *inst.part, it->second.bodies, glm::mat4(nowAt[i]),
@@ -1603,7 +1604,8 @@ void SyncAssemblyRenderers(AppState& state) {
     std::vector<PartRenderKey> missing;
     std::unordered_set<PartRenderKey, PartRenderKeyHash> seen;
     for (const assembly::FlatInstance& inst : flat) {
-      const PartRenderKey key{inst.partId, inst.configurationId, inst.material};
+      const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
+                              inst.mirrored};
       if (!inst.visible || !seen.insert(key).second)
         continue;
       const Document* part = inst.part;
@@ -1632,7 +1634,8 @@ void SyncAssemblyRenderers(AppState& state) {
     const Document* part = inst.part;
     if (!part)
       continue; // dangling reference (part deleted) — skip
-    const PartRenderKey key{inst.partId, inst.configurationId, inst.material};
+    const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
+                            inst.mirrored};
     // The occurrence this leaf belongs to at the TOP level: what selection,
     // explode and picking address. A leaf inside a sub-assembly reports its
     // sub-assembly's occurrence, which is what makes it one unit.
@@ -1785,7 +1788,7 @@ void SyncAssemblyRenderers(AppState& state) {
       state.gpu.documentMeshes.push_back(
           {meshId, outlineId, bi, occ.id,
            glm::inverse(OccurrenceMatrix(occ)) * inst.world, inst.partId,
-           inst.innerIds, sb.tess->edges, inst.configurationId});
+           inst.innerIds, sb.tess->edges, inst.configurationId, inst.mirrored});
     }
 
     // Section caps (I3), recorded with where the leaf stood, so a playback
@@ -1931,7 +1934,8 @@ void SyncInContextGhosts(AppState& state) {
     const Document* part = inst.part;
     if (!part)
       continue;
-    const PartRenderKey key{inst.partId, inst.configurationId, inst.material};
+    const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
+                            inst.mirrored};
     auto it = byPart.find(key);
     if (it == byPart.end()) {
       // Cached by shape identity (AppActionsInternal.h): the neighbour was

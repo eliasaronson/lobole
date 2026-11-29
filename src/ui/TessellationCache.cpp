@@ -411,6 +411,8 @@ void PrewarmTessellations(AppState& state,
   const assembly::PartResolver resolve = PartResolverFor(state);
   for (const PartRenderKey& partId : parts) {
     const Document* part = resolve(partId.part, partId.configuration);
+    if (part != nullptr && partId.mirrored)
+      part = &part->Mirrored();
     if (part == nullptr)
       continue;
     const auto& partBodies = part->GetBodies();

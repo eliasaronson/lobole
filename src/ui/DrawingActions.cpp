@@ -1417,7 +1417,7 @@ std::optional<BomTable> ViewBom(AppState& state, const DrawingView& view,
              std::to_string(inst.part ? inst.part->Version() : 0) + ":" +
              std::to_string(inst.configurationId) + ":" + inst.material + ":" +
              std::to_string(inst.rootOccurrenceId) + ":" +
-             (inst.visible ? "v" : "h");
+             (inst.visible ? "v" : "h") + (inst.mirrored ? "m" : "");
       shown.push_back(std::move(inst));
     }
   static std::map<std::string, BomTable> cache;
@@ -1703,6 +1703,36 @@ Sheet DrawingSheetForOutput(AppState& state) {
           slug == "mixed" ? std::string("MIXED")
                           : CADMaterials::MaterialLibrary::GradeOf(slug);
     }
+  // A part some assembly places MIRRORED is drawn once, as modelled, with
+  // the shop's note naming the other hand
+  // (docs/assemblies/README.md#mirrored-occurrences) -- not a second view.
+  if (const Document* part = DrawingSourceDocument(state, first.sourceDocId)) {
+    bool mirroredSomewhere = false;
+    for (const PartSlot& slot : state.parts) {
+      if (slot.kind != DocKind::Assembly)
+        continue;
+      if (const AssemblyDocument* a = AssemblyDocById(state, slot.id))
+        for (const Occurrence& o : a->GetOccurrences())
+          if (o.mirror && o.refKind == OccurrenceRef::Part &&
+              o.partId == first.sourceDocId)
+            mirroredSomewhere = true;
+    }
+    if (mirroredSomewhere) {
+      std::string name;
+      for (const PartSlot& slot : state.parts)
+        if (slot.id == first.sourceDocId)
+          name = slot.name;
+      const Document::HandNames& hands = part->GetHandNames();
+      const std::string shown =
+          hands.asModelled.empty() ? name : hands.asModelled;
+      const std::string other =
+          hands.mirrored.empty() ? name + " (mirrored)" : hands.mirrored;
+      const std::string note = shown + " shown, " + other + " opposite hand";
+      if (sheet.titleBlock.notes.find(note) == std::string::npos)
+        sheet.titleBlock.notes +=
+            (sheet.titleBlock.notes.empty() ? "" : "; ") + note;
+    }
+  }
   return sheet;
 }
 

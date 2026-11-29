@@ -270,6 +270,11 @@ bool EnterInContextEdit(AppState& state, uint64_t occurrenceId) {
   const Occurrence* occ = state.assembly->FindById(occurrenceId);
   if (!occ)
     return false;
+  // The part tab draws the part as modelled; around the opposite hand its
+  // context would be the mirror image of the assembly. Edit it through an
+  // occurrence of it as modelled: the mirrored one follows.
+  if (occ->mirror)
+    return false;
   std::optional<size_t> partIndex;
   for (size_t i = 0; i < state.parts.size(); i++)
     if (state.parts[i].kind == DocKind::Part &&
@@ -610,14 +615,17 @@ assembly::PartResolver PartResolverFor(AppState& state) {
   };
 }
 const Document* OccurrencePartDoc(AppState& state, const Occurrence& occ) {
-  return PartResolverFor(state)(occ.partId, occ.configurationId);
+  return assembly::PlacedPartOf(PartResolverFor(state), occ);
 }
 
 const Document* MeshPartDoc(AppState& state, const DocumentRenderMesh& mesh,
                             const Occurrence& occ) {
-  return mesh.leafPartId != 0
-             ? PartResolverFor(state)(mesh.leafPartId, mesh.leafConfiguration)
-             : OccurrencePartDoc(state, occ);
+  return mesh.leafPartId != 0 ? [&]() -> const Document* {
+    const Document* part =
+        PartResolverFor(state)(mesh.leafPartId, mesh.leafConfiguration);
+    return part != nullptr && mesh.leafMirrored ? &part->Mirrored() : part;
+  }()
+                              : OccurrencePartDoc(state, occ);
 }
 
 assembly::AssemblyResolver AssemblyResolverFor(AppState& state) {

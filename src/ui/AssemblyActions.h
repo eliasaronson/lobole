@@ -56,6 +56,13 @@ struct BomRow {
   // or a maple pawn and a walnut one -- are two lines.
   uint64_t configurationId = 0;
   std::string configuration; // its name; "" = the part's active one
+  // Which hand (vNEXT, docs/assemblies/README.md#mirrored-occurrences): a
+  // part placed as modelled and placed mirrored is two rows, a left and a
+  // right, each the other's `pair` (its index in the BOM; -1 when the part
+  // is placed in one hand only). `partName` is then the hand's name: the
+  // part's declared one (Document::HandNames), or "<part> (mirrored)".
+  bool mirrored = false;
+  int pair = -1;
   int quantity = 0;
   std::string material;    // slug; "" = none, "mixed" when bodies differ
   double unitVolume = 0.0; // mm^3, all bodies of the part

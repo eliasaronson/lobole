@@ -182,13 +182,15 @@ struct PartRenderKey {
   uint64_t part = 0;
   uint64_t configuration = 0;
   std::string material;
+  bool mirrored = false; // the opposite hand is another shape (vNEXT)
   bool operator==(const PartRenderKey&) const = default;
 };
 struct PartRenderKeyHash {
   size_t operator()(const PartRenderKey& k) const {
     return std::hash<uint64_t>()(k.part) ^
            (std::hash<uint64_t>()(k.configuration) * 0x9E3779B97F4A7C15ull) ^
-           (std::hash<std::string>()(k.material) * 0xC2B2AE3D27D4EB4Full);
+           (std::hash<std::string>()(k.material) * 0xC2B2AE3D27D4EB4Full) ^
+           (k.mirrored ? 0x165667B19E3779F9ull : 0ull);
   }
 };
 

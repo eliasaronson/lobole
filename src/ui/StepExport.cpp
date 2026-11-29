@@ -133,10 +133,14 @@ BuildAssemblyStepModel(AppState& state) {
   // One product per part, configuration and material (v135): a pawn and a
   // rook of one piece part are two shapes, a maple pawn and a walnut one two
   // products. -1: nothing to write.
-  std::map<std::tuple<uint64_t, uint64_t, std::string>, long> partIndex;
+  // And per hand (docs/assemblies/README.md#mirrored-occurrences): a
+  // mirrored placement is a second product holding the reflected bodies,
+  // placed by its rigid placement -- a receiving system sees the two real
+  // parts the shop makes, never a reflected instance.
+  std::map<std::tuple<uint64_t, uint64_t, std::string, bool>, long> partIndex;
   const auto partFor = [&](const assembly::FlatInstance& inst) -> long {
-    const auto key =
-        std::make_tuple(inst.partId, inst.configurationId, inst.material);
+    const auto key = std::make_tuple(inst.partId, inst.configurationId,
+                                     inst.material, inst.mirrored);
     const auto it = partIndex.find(key);
     if (it != partIndex.end())
       return it->second;
@@ -146,6 +150,13 @@ BuildAssemblyStepModel(AppState& state) {
     long index = -1;
     if (!bodies.empty()) {
       std::string name = SlotName(state, inst.partId);
+      const Document::HandNames& hands = inst.part->GetHandNames();
+      if (const std::string& named =
+              inst.mirrored ? hands.mirrored : hands.asModelled;
+          !named.empty())
+        name = named;
+      else if (inst.mirrored)
+        name += " (mirrored)";
       if (inst.configurationId != 0)
         if (const Configuration* c =
                 inst.part->FindConfiguration(inst.configurationId))

@@ -20,6 +20,7 @@
 #include "core/FitBands.h"
 #include "core/FitStandards.h"
 #include "core/FrameMath.h"
+#include "core/Handedness.h"
 #include "core/InputHash.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
@@ -4903,7 +4904,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                   }
             }
           } else if (const Document* pd =
-                         ui::PartDocById(state, hit->occ->partId)) {
+                         ui::OccurrencePartDoc(state, *hit->occ)) {
             for (const Body& b : pd->GetBodies()) {
               if (b.reference)
                 continue;
@@ -8366,12 +8367,18 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
               "'" + label +
               "' is a sub-assembly, which has no frames or faces of its own: "
               "address the part inside it by path (\"Unit/Part\")");
-        const Document* part = ui::OccurrencePartDoc(state, *occ);
+        // Resolved on the part as modelled and, on a mirrored occurrence,
+        // handed back as a mate connector there reads it: the mirror image,
+        // made proper (hand::MirroredFrame).
+        const Document* part =
+            ui::PartResolverFor(state)(occ->partId, occ->configurationId);
         if (part == nullptr)
           throw std::runtime_error("the part of '" + label + "' is not loaded");
         std::string inner;
         local = localFrame(*part, inner);
-        source = inner + " on " + label;
+        if (occ->mirror)
+          local = hand::MirroredFrame(local);
+        source = inner + " on " + label + (occ->mirror ? " (mirrored)" : "");
       }
       json out = frameJson(world * local, "world", source);
       out["occurrence"] = label;

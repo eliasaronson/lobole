@@ -111,9 +111,20 @@ assembly::AssemblyResolver AssembliesOf(MotionRun& run) {
 // (BRepMesh attaches it), so it happens here, on the main thread, before any
 // worker exists.
 void PrebuildMeshes(MotionRun& run) {
+  // A mirrored placement's opposite hand (Document::Mirrored) is built here,
+  // on the main thread, like everything else the worker reads: built in the
+  // worker it would reflect shapes while the tab meshes the same ones.
+  std::vector<const Document*> docs;
+  for (const auto& [id, doc] : run.parts)
+    docs.push_back(doc.get());
+  if (const auto flat =
+          assembly::Flatten(run.asmCopy, PartsOf(run), AssembliesOf(run)))
+    for (const assembly::FlatInstance& inst : *flat)
+      if (inst.mirrored && inst.part != nullptr)
+        docs.push_back(inst.part);
   if (!run.study.checkClash || run.study.clashMode != "mesh")
     return;
-  for (const auto& [id, doc] : run.parts)
+  for (const Document* doc : docs)
     for (const Body& b : doc->GetBodies()) {
       if (b.reference || !b.shape.IsValid())
         continue;

@@ -152,6 +152,7 @@ BomTable ComputeBomOf(AppState& state,
     for (size_t i = 0; i < table.rows.size(); i++)
       if (table.rows[i].partId == inst.partId &&
           table.rows[i].configurationId == inst.configurationId &&
+          table.rows[i].mirrored == inst.mirrored &&
           rowWears[i] == inst.material) {
         row = &table.rows[i];
         break;
@@ -170,6 +171,19 @@ BomTable ComputeBomOf(AppState& state,
       if (slot.kind == DocKind::Part && slot.id == inst.partId)
         fresh.partName = slot.name;
     const Document* part = inst.part; // in the placement's configuration
+    // The hand (docs/assemblies/README.md#mirrored-occurrences): the part's
+    // own names for its two hands, else "<part> (mirrored)" for the
+    // opposite one.
+    fresh.mirrored = inst.mirrored;
+    if (part != nullptr) {
+      const Document::HandNames& hands = part->GetHandNames();
+      const std::string& named =
+          inst.mirrored ? hands.mirrored : hands.asModelled;
+      if (!named.empty())
+        fresh.partName = named;
+      else if (inst.mirrored)
+        fresh.partName += " (mirrored)";
+    }
     if (part != nullptr && inst.configurationId != 0)
       if (const Configuration* cfg =
               part->FindConfiguration(inst.configurationId))
@@ -317,6 +331,14 @@ BomTable ComputeBomOf(AppState& state,
     f.massG += mass->massG;
     f.volume += mass->volume;
   }
+  // Each hand's row names the other's, when the part is placed in both.
+  for (size_t i = 0; i < table.rows.size(); i++)
+    for (size_t k = 0; k < table.rows.size(); k++)
+      if (k != i && table.rows[k].partId == table.rows[i].partId &&
+          table.rows[k].configurationId == table.rows[i].configurationId &&
+          table.rows[k].mirrored != table.rows[i].mirrored &&
+          rowWears[k] == rowWears[i])
+        table.rows[i].pair = static_cast<int>(k);
   // Per unit: a bearing's balls over the bearings they belong to.
   for (const auto& [i, f] : folded) {
     BomRow& r = table.rows[i];
@@ -605,7 +627,9 @@ std::string BomToCsv(const BomTable& bom) {
   // The printed columns weigh a printed part as it prints (blank for one
   // not printed, or whose print is not stated), and `plates` says where
   // its pieces print ("plate 1 x16; plate 2 x2").
-  std::string csv = "part,configuration,quantity,standard,designation,"
+  // `hand` is as_modelled or mirrored: a left and a right of one part are
+  // two rows (docs/assemblies/README.md#mirrored-occurrences).
+  std::string csv = "part,configuration,hand,quantity,standard,designation,"
                     "material,unit_volume_mm3,unit_mass_g,total_mass_g,"
                     "printed_unit_mass_g,printed_total_mass_g,plates\n";
   char buf[64];
@@ -615,6 +639,7 @@ std::string BomToCsv(const BomTable& bom) {
   };
   for (const BomRow& r : bom.rows) {
     csv += field(r.partName) + "," + field(r.configuration) + "," +
+           (r.mirrored ? "mirrored" : "as_modelled") + "," +
            std::to_string(r.quantity) + "," + field(r.standard) + "," +
            field(r.designation) + "," + field(r.material) + "," +
            num(r.unitVolume) + ",";
@@ -635,7 +660,7 @@ std::string BomToCsv(const BomTable& bom) {
   }
   // The printed total is the whole as made: printed rows printed, the
   // rest solid; blank when any row's is unknown.
-  csv += "total,,,,,,,,";
+  csv += "total,,,,,,,,,";
   if (bom.massKnown)
     csv += num(bom.totalMassG);
   csv += ",,";

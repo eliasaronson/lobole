@@ -982,10 +982,9 @@ struct OwnMass {
 };
 OwnMass MassOf(ui::AppState& state, const Occurrence& o) {
   OwnMass out;
-  const Document* part =
-      o.refKind == OccurrenceRef::Part
-          ? ui::PartResolverFor(state)(o.partId, o.configurationId)
-          : nullptr;
+  const Document* part = o.refKind == OccurrenceRef::Part
+                             ? ui::OccurrencePartDoc(state, o)
+                             : nullptr;
   if (part == nullptr) {
     out.why = "it is not a part that is loaded";
     return out;

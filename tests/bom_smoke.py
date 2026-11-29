@@ -103,7 +103,7 @@ def main():
         expect(out["rows"] == 2, f"export row count: {out}")
         lines = open(csv_path).read().strip().splitlines()
         expect(lines[0] ==
-               "part,configuration,quantity,standard,designation,material,"
+               "part,configuration,hand,quantity,standard,designation,material,"
                "unit_volume_mm3,"
                "unit_mass_g,total_mass_g,printed_unit_mass_g,"
                "printed_total_mass_g,plates",
