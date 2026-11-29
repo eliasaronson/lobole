@@ -495,8 +495,11 @@ class App(_RpcSurface):
         - `part(name, create=False)` opens an existing part, and refuses when
           there is none.
         - `part(name, reuse=True)` opens the part if it exists and creates it
-          if not — for a generator that deliberately rebuilds its OWN part in
-          place (an `--update-component` flow).
+          if not. It OPENS it as it stands: what the script then adds goes
+          after the features already there, so running a builder twice
+          builds a second copy beside the first. To rebuild a part in place,
+          build it through `lobole.components.plan` (which stages the new
+          build and swaps it in), or delete the old part first.
 
         `name` may be a slot ID, which is the only address that works when
         names repeat — as they do after any STEP import; an id always opens.

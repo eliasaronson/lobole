@@ -267,7 +267,11 @@ is meant:
 - `app.part(name, create=False)` opens an existing part, and refuses when
   there is none — for a script that reads or edits a part it did not build.
 - `app.part(name, reuse=True)` opens the part if it exists and creates it if
-  not — for a generator that deliberately rebuilds its own part in place.
+  not. It opens the part AS IT STANDS: features the script adds go after the
+  ones already there, so a builder run twice leaves two builds in the part.
+  Rebuilding a part in place is
+  [generator-owned components](#generator-owned-components)' job (the new
+  build is staged and swapped in), or delete the part first.
 
 `app.assembly(name, ...)` follows the same rule. A slot id (`app.part(7)`)
 and `app.part()` with no name always open. The rule exists because a pump
