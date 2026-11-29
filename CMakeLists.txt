@@ -411,6 +411,8 @@ set(core_sources
     src/core/SequenceTimeline.cpp
     src/core/MeasureSections.cpp
     src/core/MeasureExtents.cpp
+    src/core/MeasureRadius.cpp
+    src/core/MeasureContainment.cpp
     src/core/PrintSplit.cpp
     src/core/ThreadStandards.cpp
     src/core/FitStandards.cpp
@@ -571,6 +573,7 @@ set(core_sources
     src/core/mesh/Deviation.cpp
     src/core/io/RecognitionJson.cpp
     src/core/MotionStudy.cpp
+    src/core/MotionValue.cpp
     src/core/InputHash.cpp
     src/core/io/GlbAnimation.cpp
     src/core/BodyMode.cpp

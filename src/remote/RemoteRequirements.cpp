@@ -14,9 +14,11 @@
 #include "core/Expression.h"
 #include "core/InputHash.h"
 #include "core/Measure.h"
+#include "core/MeasureContainment.h"
 #include "core/MeasureSeal.h"
 #include "core/MeshCollide.h"
 #include "core/MotionStudy.h"
+#include "core/MotionValue.h"
 #include "core/Occurrence.h"
 #include "core/PartMeasures.h"
 #include "core/Receipt.h"
@@ -167,6 +169,21 @@ const MethodDoc RequirementMethods[] = {
      "study driver's rpm above which gravity loses the follower, the "
      "slowest drop's landing speed, the worst pressure angle, the realised "
      "motion against the CamProfile's, the worst stand-off or entry), "
+     "motion_value {document: assembly, study: a motion study id, "
+     "reading, against?, take: at|slope|min|max|span, at?} (a reading at "
+     "every sample of the study and one number of its curve: camber, toe, "
+     "a damper's length as a function of the driver or of a wheel centre's "
+     "height, its slope there for a camber gain or a motion ratio, its span "
+     "for bump steer; the reading, against and at are motion_value's, "
+     "docs/requirements/README.md#motion-values; the study is run or its "
+     "result reused first, and an unsolved sample is unresolved), "
+     "min_radius {document: part, bodies?, facing?: [x, y, z], "
+     "within_deg?} (mm: the sharpest convex turn of the surface, 0 at a "
+     "sharp edge, holes not counted, only where the surface faces within "
+     "within_deg of facing when given; nothing facing that way reads the "
+     "largest number there is: min_radius), contained_in {document: "
+     "assembly, a, b: top-level occurrence ids} (mm: how far a reaches "
+     "outside the volume b, 0 inside, bounded at_most; check_containment), "
      "cam_verify {document: job, setup, resolution?, "
      "allow_uncut?: [what prefixes]}. A number is bounded at_most, at_least "
      "or within; a verdict is bounded pass. A bound value may be an "
@@ -789,7 +806,8 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       h.U64(fem::SimStudyInputKey(ui::SimContextFor(state, *sim), sid));
     } else if (kind == "check_literals") {
       HashLiteralsInputs(h, state, *doc);
-    } else if (kind == "section_area" && m.contains("bodies")) {
+    } else if ((kind == "section_area" || kind == "min_radius") &&
+               m.contains("bodies")) {
       // A wall renamed or deleted is a reference gone, not a smaller area.
       try {
         (void)ResolvePartBodies(*doc, m.at("bodies"), "bodies");
@@ -827,9 +845,18 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       return s;
     };
     if (kind == "clearance" || kind == "contact" || kind == "seal" ||
-        kind == "insertion") {
+        kind == "insertion" || kind == "contained_in") {
       if (!needOcc("a") || !needOcc("b"))
         return 0;
+    }
+    if (kind == "motion_value") {
+      // The points, directions and mates it reads (the spec itself was
+      // checked when it was written).
+      why = motionvalue::WhyNot(*a, motionvalue::ParseSpec(m, true));
+      if (!why.empty()) {
+        why += " in '" + state.parts[*slot].name + "'";
+        return 0;
+      }
     }
     if (kind == "check_seat" || kind == "bearing_bore")
       for (const json& o : m.at("occurrences"))
@@ -852,6 +879,7 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       return 0;
     }
     if (kind == "motion_clean" || kind == "follower" ||
+        kind == "motion_value" ||
         ((kind == "clearance" || kind == "seal") &&
          m.contains("motion_study"))) {
       study = needStudy(kind == "clearance" || kind == "seal" ? "motion_study"
@@ -863,7 +891,7 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       h.U64(motion::InputKey(*a, ui::PartResolverFor(state),
                              ui::AssemblyResolverFor(state), *study));
     } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
-               kind == "insertion") {
+               kind == "insertion" || kind == "contained_in") {
       // Only what the gap is between: each side's placement and what it
       // places. A part moved elsewhere in the assembly is not this answer's
       // business, and a key that said it was would cry wolf.
@@ -2428,6 +2456,91 @@ Taken MeasureFollower(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
+// A reading over a motion study's run, and one number of its curve
+// (docs/requirements/README.md#motion-values): the study is run, or its
+// result reused, then read by motion_value.
+Taken MeasureMotionValue(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const uint64_t sid = m.at("study").get<uint64_t>();
+  if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+    return t;
+  json p = {{"study", sid}};
+  for (const char* k : {"reading", "against", "take", "at"})
+    if (m.contains(k))
+      p[k] = m.at(k);
+  const json r = Call(state, "motion_value", p);
+  t.value = r.at("value").get<double>();
+  t.unit = r.at("unit").get<std::string>();
+  // What a reader needs beside the number: where on the curve it was
+  // taken, and what the curve spans. The curve itself is the RPC's.
+  t.detail = json::object();
+  for (const char* k : {"take", "at", "sample", "at_driver", "driver_unit",
+                        "x_unit", "y_unit", "x_range", "y_range"})
+    if (r.contains(k))
+      t.detail[k] = r.at(k);
+  t.detail["samples"] = r.at("samples").size();
+  return t;
+}
+
+// The sharpest convex turn of a part's surface
+// (docs/requirements/README.md#edge-radius).
+Taken MeasureMinRadius(ui::AppState& state, const json& m) {
+  Taken t;
+  const partmeasure::RadiusReading r =
+      partmeasure::MinRadius(PartToMeasure(state, m), m);
+  t.value = r.value;
+  t.unit = "mm";
+  t.detail = r.detail;
+  return t;
+}
+
+// How far a lies outside the volume b, through check_containment's own
+// function (docs/requirements/README.md#inside-a-volume). Off the frame on a
+// worker's copies, as a clearance is: the cut writes into its arguments.
+struct ContainmentInputs {
+  std::vector<Body> A, B;
+};
+
+void ContainmentOf(const ContainmentInputs& in, Taken& t,
+                   const std::atomic<bool>& cancel) {
+  const auto r = Measure::Containment(in.A, in.B, &cancel);
+  if (!r)
+    throw std::runtime_error("contained_in: " + r.error());
+  t.unit = "mm";
+  t.value = r->protrusionMm;
+  t.detail = ContainmentJson(*r);
+}
+
+Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  t.unit = "mm";
+  auto in = std::make_shared<ContainmentInputs>();
+  for (const auto& [key, side] :
+       {std::pair{"a", &in->A}, std::pair{"b", &in->B}})
+    for (const Body& body :
+         ui::OccurrenceSubtreeBodies(state, m.at(key).get<uint64_t>())) {
+      Body nb = body;
+      if (ctx.async)
+        nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
+      side->push_back(std::move(nb));
+    }
+  if (in->A.empty() || in->B.empty())
+    throw std::runtime_error("one side places no visible matter (hidden, or "
+                             "a part with no bodies), so nothing is inside "
+                             "anything");
+  if (ctx.async) {
+    t.work = [in](Taken& out, const std::atomic<bool>& cancel,
+                  std::atomic<double>& fraction) {
+      ContainmentOf(*in, out, cancel);
+      fraction.store(1.0);
+    };
+    return t;
+  }
+  std::atomic<bool> never{false};
+  ContainmentOf(*in, t, never);
+  return t;
+}
+
 Taken MeasureMotionClean(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   const uint64_t sid = m.at("study").get<uint64_t>();
@@ -2667,6 +2780,12 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")
     return MeasureFollower(state, m, ctx);
+  if (kind == "motion_value")
+    return MeasureMotionValue(state, m, ctx);
+  if (kind == "min_radius")
+    return MeasureMinRadius(state, m);
+  if (kind == "contained_in")
+    return MeasureContainedIn(state, m, ctx);
   if (kind == "cam_verify")
     return MeasureCamVerify(state, m, ctx);
   throw std::runtime_error("unknown measure kind '" + kind + "'");
@@ -3774,7 +3893,7 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
         why = "its part is not rebuilt, so none of the swept variables "
               "reaches it";
     } else if (kind == "mass" || kind == "volume" || kind == "section_area" ||
-               kind == "body_count" || kind == "bbox") {
+               kind == "body_count" || kind == "bbox" || kind == "min_radius") {
       const auto slot = ui::SlotIndexById(state, r.Document());
       if (slot && state.parts[*slot].kind == ui::DocKind::Assembly)
         why = "an assembly reads every part it places; the sweep rebuilds "
@@ -3843,7 +3962,8 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
         plan.studyRows.push_back(std::move(row));
         continue;
       }
-    } else if (kind == "motion_clean" || kind == "follower") {
+    } else if (kind == "motion_clean" || kind == "follower" ||
+               kind == "motion_value") {
       why = "a motion study per point is minutes";
     } else if (kind == "cam_verify") {
       why = "a CAM job's verification per point is minutes";

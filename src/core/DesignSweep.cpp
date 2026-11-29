@@ -480,6 +480,9 @@ json MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
         const std::string axis = r.measure.at("axis").get<std::string>();
         value = axis == "x" ? size.x : axis == "y" ? size.y : size.z;
         unit = "mm";
+      } else if (kind == "min_radius") {
+        value = partmeasure::MinRadius(*doc, r.measure).value;
+        unit = "mm";
       } else if (kind == "study_result" || kind == "study_probe") {
         for (size_t i = 0; i < in.studies.size(); ++i)
           if (in.studies[i].requirement.id == r.id)

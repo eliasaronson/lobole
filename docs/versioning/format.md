@@ -383,6 +383,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Three requirement measure kinds ([measures](../requirements/README.md#measures)): `motion_value` {`document` (an assembly), `study` (a motion study), `reading`, `against`?, `take`: `at`\|`slope`\|`min`\|`max`\|`span`, `at`?}, a reading {`quantity`: `angle` {`a`, `b`, `about`?} \| `distance` {`a`, `b`, `along`?} \| `position` {`a`, `along`} \| `mate` {`mate`}} whose points are {`occurrence`, `point_mm` \| `anchor`} and directions [x, y, z] \| {`occurrence`, `direction` \| `anchor`}, `anchor` a mate anchor ([motion values](../requirements/README.md#motion-values)); `min_radius` {`document` (a part), `bodies`?, `facing`? with `within_deg`?} ([edge radius](../requirements/README.md#edge-radius)); `contained_in` {`document` (an assembly), `a`, `b`} ([inside a volume](../requirements/README.md#inside-a-volume)). An unknown quantity or take, `at` with a take that does not read it, and `facing` without `within_deg` are refused on load; a build that does not know a kind refuses the file. Golden `vNEXT-geometry-requirements` |
 
 ## Paths in a project
 

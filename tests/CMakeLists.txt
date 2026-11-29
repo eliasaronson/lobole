@@ -46,6 +46,9 @@ add_executable(designer_tests
     test_print_allowance.cpp
     test_print_check.cpp
     test_measure_seal.cpp
+    test_measure_radius.cpp
+    test_measure_containment.cpp
+    test_motion_value.cpp
     test_measure_extents.cpp
     test_measure_insertion.cpp
     test_print_job.cpp
@@ -1088,6 +1091,13 @@ add_test(NAME insertion_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/insertion_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(insertion_smoke PROPERTIES TIMEOUT 180)
+
+# Requirements on a motion value, an edge radius and a volume
+# (docs/requirements/README.md#motion-values). Headless.
+add_test(NAME geometry_requirements_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/geometry_requirements_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(geometry_requirements_smoke PROPERTIES TIMEOUT 240)
 
 # Assembly sequences: each step slid home against everything placed before
 # it (docs/assemblies/README.md#assembly-sequences). Headless.

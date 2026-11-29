@@ -23,6 +23,7 @@
 #include "core/InputHash.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/MeasureContainment.h"
 #include "core/MeasureExtents.h"
 #include "core/MeasureSeal.h"
 #include "core/MeasureSections.h"
@@ -1810,6 +1811,42 @@ static constexpr MethodDoc InspectionMethods[] = {
      "axis_point_mm:number[], axis_dir:number[], axis_from:string, "
      "samples:int, touch_tol_mm:number, contact_area_mm2:number, "
      "overlap_volume_mm3:number, note?:string"},
+    {"check_containment",
+     "Whether occurrence a lies inside occurrence b, an ALLOWED volume "
+     "(docs/inspect/README.md#containment) {a, b: top-level occurrence ids "
+     "or names}: an aero package inside the box the rules allow it. What "
+     "lies outside is the cut a - b (non-destructive); answers {inside, "
+     "protrusion_mm (how far the outside piece reaches from b: the largest "
+     "distance over its vertices and samples along its edges and inside its "
+     "faces, exact where that is a vertex; 0 inside), outside_volume_mm3, "
+     "worst_at_mm (where), points (how many were measured)}. Flush with a "
+     "wall is inside. Refused when b has no solid. Runs on the frame. The "
+     "requirement kind `contained_in` bounds protrusion_mm.",
+     "a:int|string, b:int|string", remote::NoFlags,
+     "inside:bool, protrusion_mm:number, outside_volume_mm3:number, "
+     "worst_at_mm?:number[], points:int"},
+    {"min_radius",
+     "The sharpest convex turn of a part's surface "
+     "(docs/inspect/README.md#edge-radius) {part?, bodies?: names or "
+     "creating-feature ids, facing?: [x, y, z], within_deg?}: what a rule "
+     "like \"forward-facing edges rounded to 3 mm\" asks. A rounded edge is "
+     "a face (a fillet's cylinder, a torus, a spline) read by its least "
+     "principal radius on a 9 x 9 grid inside it; a convex edge whose two "
+     "faces are not within 1 degree of tangent is sharp and reads 0; "
+     "concave curvature (a hole, an inside fillet) is not an edge and is "
+     "not counted. With `facing` (unitless) and `within_deg` (both or "
+     "neither), only a sample whose outward normal -- an edge's two faces' "
+     "mean -- is within within_deg of facing counts. Answers {radius_mm, "
+     "sharp, at_mm, normal, body, face_index? | edge_index?, element? "
+     "{feature_id, element}, faces, edges}; nothing convex facing that way "
+     "answers {none: true, why} and no radius. Reference bodies are left "
+     "out. The requirement kind `min_radius` bounds radius_mm.",
+     "part?:string|int, bodies?:any[], facing?:number[3], "
+     "within_deg?:number>0",
+     remote::NoFlags,
+     "radius_mm?:number, sharp?:bool, at_mm?:number[], normal?:number[], "
+     "body?:string, face_index?:int, edge_index?:int, element?:object, "
+     "faces:int, edges:int, none?:bool, why?:string"},
     {"interference",
      "Pairwise check between bodies or occurrences: {clash, volume_mm3, "
      "distance, "
@@ -3942,6 +3979,16 @@ json ComputeSequenceCheck(const SequenceCheck& c,
 
 } // namespace
 
+json ContainmentJson(const Measure::ContainmentReport& r) {
+  json j{{"inside", r.inside},
+         {"protrusion_mm", r.protrusionMm},
+         {"outside_volume_mm3", r.outsideVolumeMm3},
+         {"points", r.points}};
+  if (!r.inside)
+    j["worst_at_mm"] = {r.worstAt.x, r.worstAt.y, r.worstAt.z};
+  return j;
+}
+
 json SealJson(const Measure::SealReport& r) {
   json rings = json::array();
   for (const Measure::SealRing& g : r.rings)
@@ -4714,6 +4761,56 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     if (!r)
       throw std::runtime_error("check_seal: " + r.error());
     return SealJson(*r);
+  }
+  if (m == "check_containment") {
+    // rpc-params: a, b
+    // rpc-returns-from: src/remote/RemoteInspection.cpp
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("check_containment runs on an assembly tab: "
+                               "it is between two placed occurrences");
+    const auto side = [&](const char* key) -> uint64_t {
+      const json& v = p.at(key);
+      if (v.is_number_integer()) {
+        if (state.assembly->FindById(v.get<uint64_t>()) == nullptr)
+          throw std::runtime_error(std::string(key) + ": occurrence id " +
+                                   v.dump() +
+                                   " not found (see list_occurrences)");
+        return v.get<uint64_t>();
+      }
+      if (!v.is_string())
+        throw std::runtime_error(std::string(key) +
+                                 " is a top-level occurrence id or name");
+      if (const Occurrence* o = UniqueNamed(
+              state.assembly->GetOccurrences(), v.get<std::string>(), key,
+              [](const Occurrence& x) -> const std::string& { return x.name; },
+              [](const Occurrence& x) { return x.id; }))
+        return o->id;
+      throw std::runtime_error(std::string(key) +
+                               ": no top-level occurrence is called " +
+                               v.dump() + " (see list_occurrences)");
+    };
+    const uint64_t a = side("a"), b = side("b");
+    if (a == b)
+      throw std::runtime_error("a and b are the same occurrence");
+    const auto r = Measure::Containment(ui::OccurrenceSubtreeBodies(state, a),
+                                        ui::OccurrenceSubtreeBodies(state, b));
+    if (!r)
+      throw std::runtime_error("check_containment: " + r.error());
+    return ContainmentJson(*r);
+  }
+  if (m == "min_radius") {
+    // rpc-params: part, bodies, facing, within_deg
+    // rpc-returns-from: src/remote/RemoteInspection.cpp
+    const Document& part = SubjectPart(state, doc, p);
+    json q = json::object();
+    for (const char* k : {"bodies", "facing", "within_deg"})
+      if (p.contains(k))
+        q[k] = p.at(k);
+    const partmeasure::RadiusReading r = partmeasure::MinRadius(part, q);
+    json out = r.detail;
+    if (!r.detail.contains("none"))
+      out["radius_mm"] = r.value;
+    return out;
   }
   if (m == "interference") {
     // Clash detection (inspection I4). Part tab: two bodies interfere when

@@ -160,6 +160,10 @@ Occurrence OccurrenceFromJson(const nlohmann::json& j);
 // set_mate RPCs. Throws on malformed input.
 nlohmann::json MateToJson(const Mate& mate);
 Mate MateFromJson(const nlohmann::json& j);
+// One side of a mate, {occurrence, inner_path?, anchor}, as a mate holds it
+// (and a motion value's point or direction names its anchor). Throws on
+// malformed input, naming the keys accepted.
+Connector ParseConnector(const nlohmann::json& j);
 
 // The vocabulary itself, from the SAME table the parser refuses against, so
 // `describe` cannot drift from what add_mate/add_relation accept. An agent

@@ -66,6 +66,9 @@ inline constexpr const char* kMeasureKinds[] = {
     "follower",          // check_followers: liftoff, pressure angle, gap
     "body_count",        // a part's bodies (not reference ones): a count
     "bbox",              // a part's measured box along one axis, mm
+    "motion_value",      // a reading over a motion study: at, slope, span
+    "min_radius",        // a part's sharpest convex turn, mm (0: sharp)
+    "contained_in",      // how far a lies outside the volume b, mm
 };
 inline constexpr const char* kBoundKinds[] = {"at_most", "at_least", "within",
                                               "pass"};

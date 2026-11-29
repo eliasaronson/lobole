@@ -4,7 +4,11 @@
 #include "core/PartMeasures.h"
 
 #include "core/Measure.h"
+#include "core/MeasureRadius.h"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace partmeasure {
@@ -168,6 +172,72 @@ glm::dvec3 BoxSize(const Document& doc) {
   if (!any)
     throw std::runtime_error("the part has no body to measure a box of");
   return hi - lo;
+}
+
+RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
+  Measure::RadiusQuery q;
+  if (m.contains("facing") != m.contains("within_deg"))
+    throw std::runtime_error(
+        "min_radius takes `facing` ([x, y, z], the way the surface faces) "
+        "with `within_deg` (how far from it a normal may lean), both or "
+        "neither");
+  if (m.contains("facing")) {
+    const nlohmann::json& f = m.at("facing");
+    if (!f.is_array() || f.size() != 3 ||
+        !std::all_of(f.begin(), f.end(),
+                     [](const nlohmann::json& c) { return c.is_number(); }))
+      throw std::runtime_error("min_radius facing is a direction [x, y, z], "
+                               "not " +
+                               f.dump());
+    const glm::dvec3 d(f[0].get<double>(), f[1].get<double>(),
+                       f[2].get<double>());
+    if (!(glm::length(d) > 1e-12))
+      throw std::runtime_error("min_radius facing has no length: it is the "
+                               "way the surface faces");
+    const nlohmann::json& w = m.at("within_deg");
+    if (!w.is_number() || !(w.get<double>() > 0.0 && w.get<double>() <= 180.0))
+      throw std::runtime_error("min_radius within_deg is an angle above 0 and "
+                               "up to 180, not " +
+                               w.dump());
+    q.facing = glm::normalize(d);
+    q.withinDeg = w.get<double>();
+  }
+  std::vector<Body> chosen;
+  const std::vector<Body>* bodies = &doc.GetBodies();
+  if (m.contains("bodies")) {
+    const std::set<uint64_t> ids = ResolveBodies(doc, m.at("bodies"), "bodies");
+    for (const Body& b : doc.GetBodies())
+      if (ids.count(b.createdBy) != 0)
+        chosen.push_back(b);
+    bodies = &chosen;
+  }
+  const auto r = Measure::MinConvexRadius(*bodies, q);
+  if (!r)
+    throw std::runtime_error("min_radius: " + r.error());
+  RadiusReading out;
+  out.detail["faces"] = r->faces;
+  out.detail["edges"] = r->edges;
+  if (!r->found) {
+    // Nothing convex faces that way: no edge there is too sharp.
+    out.value = std::numeric_limits<double>::max();
+    out.detail["none"] = true;
+    out.detail["why"] = q.facing ? "nothing convex faces that way"
+                                 : "nothing on the surface is convex";
+    return out;
+  }
+  out.value = r->radiusMm;
+  out.detail["sharp"] = r->sharp;
+  out.detail["at_mm"] = {r->at.x, r->at.y, r->at.z};
+  out.detail["normal"] = {r->normal.x, r->normal.y, r->normal.z};
+  out.detail["body"] = r->body;
+  if (r->faceIndex >= 0)
+    out.detail["face_index"] = r->faceIndex;
+  if (r->edgeIndex >= 0)
+    out.detail["edge_index"] = r->edgeIndex;
+  if (r->element.IsSet())
+    out.detail["element"] = {{"feature_id", r->element.featureId},
+                             {"element", r->element.name}};
+  return out;
 }
 
 } // namespace partmeasure

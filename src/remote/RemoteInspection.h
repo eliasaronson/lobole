@@ -16,7 +16,8 @@
 class Document;
 namespace Measure {
 struct SealReport;
-}
+struct ContainmentReport;
+} // namespace Measure
 namespace ui {
 struct AppState;
 struct PrintedDiameter;
@@ -64,6 +65,10 @@ nlohmann::json PrintedThreadJson(const ui::PrintedThread& t);
 // least_width_mm (the widest closed ring's narrowest; 0 when none closes),
 // rings[], open[] (arcs with no contact), the axis and how it was found.
 nlohmann::json SealJson(const Measure::SealReport& r);
+
+// check_containment's answer (docs/inspect/README.md#containment): inside,
+// protrusion_mm (0 inside), outside_volume_mm3, worst_at_mm, points.
+nlohmann::json ContainmentJson(const Measure::ContainmentReport& r);
 
 // check_insertion's reading of everything but its two sides
 // (docs/inspect/README.md#insertion), shared with the `insertion`

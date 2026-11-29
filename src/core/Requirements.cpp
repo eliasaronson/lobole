@@ -5,6 +5,7 @@
 #include "core/io/ReadContext.h"
 
 #include "core/InputHash.h"
+#include "core/MotionValue.h"
 
 #include <algorithm>
 #include <cctype>
@@ -113,6 +114,27 @@ const std::vector<KindSpec>& Specs() {
        {"document", "relation", "study", "quantity", "speed_rpm",
         "max_pressure_angle_deg"},
        {"document", "relation", "study", "quantity"}},
+      // A reading over a motion study's samples, and one number of its
+      // curve (docs/requirements/README.md#motion-values).
+      {"motion_value",
+       true,
+       "assembly",
+       {"document", "study", "reading", "against", "take", "at"},
+       {"document", "study", "reading", "take"}},
+      // The sharpest convex turn of a part's surface, mm
+      // (docs/requirements/README.md#edge-radius).
+      {"min_radius",
+       true,
+       "part",
+       {"document", "bodies", "facing", "within_deg"},
+       {"document"}},
+      // How far a lies outside the volume b, mm
+      // (docs/requirements/README.md#inside-a-volume).
+      {"contained_in",
+       true,
+       "assembly",
+       {"document", "a", "b"},
+       {"document", "a", "b"}},
       {"cam_verify",
        false,
        "job",
@@ -216,7 +238,7 @@ void ValidateTypes(const std::string& kind, const char* document,
     if (m.contains(k) && !m.at(k).is_boolean())
       refuse(k, "true or false");
   for (const char* k : {"offset", "resolution", "allowance_mm", "lead_in_mm",
-                        "speed_rpm", "max_pressure_angle_deg"})
+                        "speed_rpm", "max_pressure_angle_deg", "within_deg"})
     if (m.contains(k) && !m.at(k).is_number())
       refuse(k, "a number");
   for (const char* k : {"samples", "rotations"})
@@ -363,8 +385,32 @@ void ValidateValues(const std::string& kind, const json& m) {
         throw std::runtime_error("study_result rotation is {points_mm, "
                                  "axis_origin_mm, axis_dir}");
     }
+  } else if (kind == "motion_value") {
+    (void)motionvalue::ParseSpec(m, true);
+  } else if (kind == "min_radius") {
+    if (m.contains("facing") != m.contains("within_deg"))
+      throw std::runtime_error(
+          "min_radius takes `facing` ([x, y, z], the way the surface faces, "
+          "unitless) with `within_deg` (how far from it a normal may lean), "
+          "both or neither");
+    if (m.contains("facing")) {
+      const json& v = m.at("facing");
+      if (!v.is_array() || v.size() != 3 ||
+          !std::all_of(v.begin(), v.end(),
+                       [](const json& c) { return c.is_number(); }) ||
+          !(std::hypot(v[0].get<double>(), v[1].get<double>(),
+                       v[2].get<double>()) > 1e-12))
+        throw std::runtime_error("min_radius facing is a direction [x, y, z] "
+                                 "of some length, not " +
+                                 v.dump());
+      const double w = m.at("within_deg").get<double>();
+      if (!(w > 0.0 && w <= 180.0))
+        throw std::runtime_error("min_radius within_deg is an angle above 0 "
+                                 "and up to 180, not " +
+                                 m.at("within_deg").dump());
+    }
   } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
-             kind == "insertion") {
+             kind == "insertion" || kind == "contained_in") {
     if (kind == "clearance")
       oneOf("mode", {"mesh", "exact"});
     else if (kind == "insertion") {
@@ -379,8 +425,13 @@ void ValidateValues(const std::string& kind, const json& m) {
                                       "ids (list_occurrences), not names: a "
                                       "name repoints silently on a rename");
     if (m.at("a") == m.at("b"))
-      throw std::runtime_error(kind + ": an occurrence cannot clear itself "
-                                      "-- `a` and `b` are the same");
+      throw std::runtime_error(kind +
+                               (kind == "contained_in"
+                                    ? ": an occurrence is not a volume "
+                                      "round itself"
+                                    : ": an occurrence cannot clear "
+                                      "itself") +
+                               " -- `a` and `b` are the same");
   } else if (kind == "fit_class") {
     oneOf("class", {"clearance", "transition", "interference"});
   } else if (kind == "check_seat" || kind == "bearing_bore") {

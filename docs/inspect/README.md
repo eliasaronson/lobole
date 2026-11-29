@@ -637,6 +637,24 @@ What it does not judge: whether the ring is pressed enough. It reports the
 overlap's depth and leaves the pressure to the material: no study models a
 25 % elastomer strain here, and a linear one would not be honest at it.
 
+### Containment
+
+`check_containment {a, b}` (assembly tab, top-level occurrences by id or
+name) answers whether `a` lies inside `b`, an ALLOWED volume: an aero
+package inside the box a rule lets it occupy, modelled as a part. What lies
+outside is the cut a - b (`Measure::Containment`,
+`src/core/MeasureContainment.{h,cpp}`, built non-destructive); its volume
+is `outside_volume_mm3`, and `protrusion_mm` is how far it reaches: the
+largest distance from b over the outside piece's vertices, 8 points along
+each of its edges and a 5 x 5 grid inside each of its faces, with
+`worst_at_mm` where. The reach is exact where the farthest point is a
+vertex (a flat-faced part out of a convex volume: the distance from a
+convex set is convex, so its maximum over a polytope is at a corner) and
+sampled otherwise, at or under the true reach. A part flush with a wall
+is inside. Refused when b has no solid. The requirement kind
+`contained_in` ([requirements](../requirements/README.md#inside-a-volume))
+bounds `protrusion_mm`, off the frame on copies.
+
 ### Insertion
 
 A part must be able to reach where it is mated. The motion studies start
@@ -964,6 +982,31 @@ which bounds nothing, and counting it called that closed solid open. A
 boolean, sweep or direct-edit feature runs the same check on its own
 result and fails, naming the reasons, rather than handing an invalid solid to
 every later measurement — `CADShape::IsValid` is only a null check.
+
+### Edge radius
+
+`min_radius {part?, bodies?, facing?, within_deg?}` answers the sharpest
+convex turn of a part's surface (`Measure::MinConvexRadius`,
+`src/core/MeasureRadius.{h,cpp}`): what a rule like "forward-facing edges
+rounded to at least 3 mm" asks. In the B-Rep a rounded edge is a FACE — a
+fillet's cylinder, a torus, a spline — and its radius is its least
+principal radius of curvature, read on a 9 x 9 grid inside the face
+(`BRepLProp_SLProps`, exact at each sample on an analytic face); a sharp
+edge is two faces meeting at an angle, and reads 0. An edge is sharp when
+`BRepOffset_Analyse` calls it convex with its faces more than 1 degree off
+tangent. Concave curvature — a hole, an inside fillet — turns the surface
+away from the outside, is not an edge a person catches, and is not counted.
+
+With `facing` (a direction, unitless) and `within_deg` (both or neither),
+only a face sample whose outward normal is within `within_deg` of
+`facing`, and an edge sample whose two faces' mean normal is, counts.
+The answer: `radius_mm`, `sharp`, `at_mm`, `normal`, the `body` and its
+`face_index` or `edge_index` with the `element` name when the body names
+it, and how many faces and edges were examined; nothing convex facing that
+way answers `none: true` and why, with no radius. Reference bodies are
+left out. A spline face's least radius is sampled, so read at or above the
+true one between the samples. The requirement kind `min_radius`
+([requirements](../requirements/README.md#edge-radius)) bounds it.
 
 ## Finding and naming geometry
 
@@ -1349,7 +1392,16 @@ synchronous report, and ending `cancelled` when cancelled; a test-only
 running on any machine), `compare_smoke`,
 `query_smoke`, `strict_inputs_smoke`, `papercuts_smoke`,
 `sweep_parallel_smoke` (a one-thread sweep and an all-thread sweep give
-byte-identical reports). Seals: `test_measure_seal.cpp` (a skirt flat on a
+byte-identical reports). Edge radius: `test_measure_radius.cpp` (a box's sharp edge reads 0; every
+edge rounded 2 reads 2 and 4 reads 4; facing +X within 30 degrees reads
+the one rounded front edge's 4 and within 60 the front's sharp edges; a
+flat back faces nothing convex; a pin's side reads its radius and the
+same cylinder as a hole reads nothing). Containment:
+`test_measure_containment.cpp` (a box inside and one flush with a wall
+read 0; one 7 out reads 7 and 7 x 12 x 12 mm3, out past a corner reads the
+corner's distance, a round pin out of the top reads 3; a volume with no
+solid is refused). Both through the RPCs and requirements in
+`geometry_requirements_smoke`. Seals: `test_measure_seal.cpp` (a skirt flat on a
 shoulder is a ring as wide as it lands, a notch opens it where it is, a
 pressed gasket is a ring with its interference, and two that do not touch
 are refused); the jar generator states two and fails a notched skirt.
@@ -1396,6 +1448,7 @@ GUI suite, and the measure parity phase in `remote_smoke`.
   convention does); the set is derivable — a part whose only feature is one
   Fastener.
 - Hatched cut faces (drawings section independently).
-- Draft, wall-thickness or curvature analysis. (A printed part's
+- Draft, wall-thickness or curvature analysis beyond the sharpest convex
+  radius ([edge radius](#edge-radius)). (A printed part's
   overhangs are measured on the B-Rep by `check_print`,
   [../tolerances/README.md#checking-a-print](../tolerances/README.md#checking-a-print).)

@@ -70,4 +70,17 @@ size_t BodyCount(const Document& doc);
 // when the part has no such body.
 glm::dvec3 BoxSize(const Document& doc);
 
+// A min_radius requirement's measure ({bodies?, facing?, within_deg?}) on a
+// part (docs/inspect/README.md#edge-radius): the least convex radius of its
+// bodies' surface, mm, 0 at a sharp edge, Measure::MinConvexRadius; what
+// the min_radius RPC, the requirement and a sweep's point read. Nothing
+// convex facing the way asked reads the largest number there is, with
+// `detail.none`: no edge there is too sharp. Throws on a malformed facing
+// or within_deg, naming what is accepted, and when there is no face.
+struct RadiusReading {
+  double value = 0.0;
+  nlohmann::json detail = nlohmann::json::object();
+};
+RadiusReading MinRadius(const Document& doc, const nlohmann::json& measure);
+
 } // namespace partmeasure

@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Requirements on a motion value, an edge radius and a volume, over the RPC
+(docs/requirements/README.md#motion-values, #edge-radius,
+#inside-a-volume).
+
+- On the slider-crank (crank 20, rod 70): the piston's speed per degree of
+  crank at 90 degrees is -R pi / 180, the rod's angle spans 2 asin(R / L),
+  the crank pin (read through its Frame, an anchor) stands R above the
+  bore's axis where the piston is sqrt(L^2 - R^2) out, and the driver mate
+  spans the study. A requirement holding the speed passes; the crank's
+  radius moved to 22 makes it stale, and checking again FAILS it. A value
+  outside the sampled range reads unresolved, saying it is not
+  extrapolated; motion_value refuses a study with no current run.
+- A plate with every edge filleted 2 mm reads 2 and fails `at_least 3`;
+  the fillet's variable at 4 makes it stale and then pass. Unrounded, it
+  reads 0 (sharp); facing a way nothing convex faces reads none.
+- A pod 12 mm on a side, 7 mm out of a 100 mm box, fails `contained_in`
+  at_most 0 by 7 (outside 1008 mm3); moved 10 mm in, it passes with 0.
+
+Usage: geometry_requirements_smoke.py <path-to-designer-binary>
+"""
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "generators"))
+sys.path.insert(0, HERE)
+from lobole.client import Client  # noqa: E402
+from lobole.sdk import connect  # noqa: E402
+from slider_crank import build as build_crank  # noqa: E402
+from smoke_app import launch  # noqa: E402
+from smoke_shapes import box  # noqa: E402
+
+R, L = 20.0, 70.0
+
+
+def expect(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def close(a, b, tol, what):
+    expect(a is not None and abs(a - b) <= tol, f"{what}: {a} vs {b}")
+
+
+def refused(d, method, needle, **params):
+    try:
+        r = d.call(method, **params)
+    except Exception as e:  # noqa: BLE001
+        expect(needle in str(e), f"{method}: refusal names {needle!r}: {e}")
+        return
+    raise AssertionError(f"{method} {params} was not refused: {r}")
+
+
+def rows(d):
+    return {r["name"]: r for r in d.call("list_requirements")["requirements"]}
+
+
+def check(d, *ids):
+    return {r["name"]: r
+            for r in d.call("check_requirements", ids=list(ids))["requirements"]}
+
+
+def add(d, name, measure, bound):
+    return d.call("add_requirement", name=name, measure=measure,
+                  bound=bound)["id"]
+
+
+def motion_values(d, app):
+    rig, axle, _, _ = build_crank(connect(app.port), R, L)
+    parts = d.call("list_parts")["parts"]
+    asm = next(p["id"] for p in parts if p["type"] == "assembly")
+    crank_part = next(p["id"] for p in parts if p["name"] == "crank")
+    d.call("set_active_part", part=asm)
+    occ = {o["name"]: o["id"]
+           for o in d.call("list_occurrences")["occurrences"]}
+    crank = next(v for k, v in occ.items() if "crank" in k)
+    rod = next(v for k, v in occ.items() if "rod" in k)
+    piston = next(v for k, v in occ.items() if "piston" in k)
+    # The crank pin's Frame, as the mate to the rod's big end holds it.
+    pin = None
+    for m in d.call("list_mates")["mates"]:
+        for side in ("a", "b"):
+            c = m[side]
+            if c["occurrence"] == crank and "frame" in c.get("anchor", {}):
+                if m["id"] != axle:
+                    pin = c["anchor"]
+    expect(pin is not None, "the crank pin's frame anchor")
+    half = d.call("add_motion_study", driver=axle, dof="rotation", to=180,
+                  samples=73, name="half turn", check_clash=False,
+                  **{"from": 0})["id"]
+    full = d.call("add_motion_study", driver=axle, dof="rotation", to=360,
+                  samples=73, name="full turn", check_clash=False,
+                  **{"from": 0})["id"]
+    piston_x = {"quantity": "position",
+                "a": {"occurrence": piston, "point_mm": [0, 0, 0]},
+                "along": [1, 0, 0]}
+    rod_angle = {"quantity": "angle",
+                 "a": {"occurrence": rod, "direction": [1, 0, 0]},
+                 "b": [1, 0, 0], "about": [0, 1, 0]}
+    pin_z = {"quantity": "position",
+             "a": {"occurrence": crank, "anchor": pin}, "along": [0, 0, 1]}
+
+    refused(d, "motion_value", "run_motion_study first", study=half,
+            reading=piston_x)
+    d.call("run_motion_study", study=half)
+    d.call("run_motion_study", study=full)
+    r = d.call("motion_value", study=half, reading=piston_x, take="slope",
+               at=90)
+    speed = -R * math.pi / 180
+    close(r["value"], speed, 2e-3, "piston speed at 90 deg, mm/deg")
+    expect(r["unit"] == "mm/deg" and len(r["samples"]) == 73, r["unit"])
+    r = d.call("motion_value", study=full, reading=rod_angle, take="span")
+    close(r["value"], 2 * math.degrees(math.asin(R / L)), 0.05,
+          "the rod's swing, deg")
+    r = d.call("motion_value", study=half, reading=pin_z, against=piston_x,
+               take="at", at=math.sqrt(L * L - R * R))
+    close(abs(r["value"]), R, 0.05, "the pin's height where the rod is "
+          "square to it")
+    r = d.call("motion_value", study=half,
+               reading={"quantity": "mate", "mate": axle}, take="span")
+    close(r["value"], 180.0, 1e-6, "the driver's own span")
+    refused(d, "motion_value", "accepted: at, slope, min, max, span",
+            study=half, reading=piston_x, take="mean")
+    refused(d, "motion_value", "unknown parameter 'step'", study=half, reading=piston_x,
+            take="max", step=2)
+
+    # ---- As requirements -------------------------------------------------
+    sp = add(d, "piston speed at 90", {
+        "kind": "motion_value", "document": asm, "study": half,
+        "reading": piston_x, "take": "slope", "at": 90},
+        {"kind": "within", "min": speed - 0.01, "max": speed + 0.01})
+    far = add(d, "past the study", {
+        "kind": "motion_value", "document": asm, "study": half,
+        "reading": piston_x, "take": "at", "at": 200},
+        {"kind": "at_most", "value": 1000})
+    refused(d, "add_requirement", "at: is required", name="x",
+            measure={"kind": "motion_value", "document": asm, "study": half,
+                     "reading": piston_x, "take": "slope"},
+            bound={"kind": "at_most", "value": 1})
+    refused(d, "add_requirement", "accepted: angle, distance, position, mate",
+            name="x",
+            measure={"kind": "motion_value", "document": asm, "study": half,
+                     "reading": {"quantity": "camber"}, "take": "max"},
+            bound={"kind": "at_most", "value": 1})
+    got = check(d, sp, far)
+    expect(got["piston speed at 90"]["state"] == "pass",
+           got["piston speed at 90"])
+    expect(got["past the study"]["state"] == "unresolved" and
+           "not extrapolated" in got["past the study"].get("note", ""),
+           got["past the study"])
+
+    # The crank's radius moved: the requirement no longer stands on its
+    # evidence, and checked again it fails by the new speed.
+    d.call("set_active_part", part=crank_part)
+    d.call("set_variable", name="crank_r", expression="22", scope="part")
+    d.call("set_active_part", part=asm)
+    now = rows(d)["piston speed at 90"]
+    expect(now["state"] == "stale", f"a moved pickup is stale: {now}")
+    got = check(d, sp)["piston speed at 90"]
+    expect(got["state"] == "fail", got)
+    close(got["value"], -22 * math.pi / 180, 2e-3, "the new speed")
+
+
+def edge_radius(d):
+    d.call("add_part", name="plate")
+    plate = next(p["id"] for p in d.call("list_parts")["parts"]
+                 if p["name"] == "plate")
+    d.call("set_active_part", part=plate)
+    blk = box(d, (0, 0, 0), (40, 20, 10), "Plate")["id"]
+    r = d.call("min_radius")
+    expect(r["sharp"] and r["radius_mm"] == 0.0, f"unrounded is sharp: {r}")
+    r = d.call("min_radius", facing=[0, 0, -1], within_deg=10)
+    expect(r.get("none") is True and "radius_mm" not in r,
+           f"nothing convex faces down within 10 deg of a flat bottom: {r}")
+    refused(d, "min_radius", "both or neither", facing=[1, 0, 0])
+    d.call("set_variable", name="round_r", expression="2", scope="part")
+    edges = d.call("list_elements", body=0)["bodies"][0]["edges"]
+    d.call("add_feature", feature={
+        "type": "Fillet", "name": "Round", "radius": 2,
+        "radius_expr": "round_r",
+        "edges": [{"feature_id": blk, "element": e["name"]} for e in edges]})
+    r = d.call("min_radius")
+    close(r["radius_mm"], 2.0, 1e-3, "every edge rounded 2")
+    expect(not r["sharp"], r)
+    rid = add(d, "edges rounded (T 2.4.1)", {
+        "kind": "min_radius", "document": plate, "facing": [1, 0, 0],
+        "within_deg": 60}, {"kind": "at_least", "value": 3})
+    got = check(d, rid)["edges rounded (T 2.4.1)"]
+    expect(got["state"] == "fail", got)
+    close(got["value"], 2.0, 1e-3, "the 2 mm round fails a 3 mm minimum")
+    d.call("set_variable", name="round_r", expression="4", scope="part")
+    expect(rows(d)["edges rounded (T 2.4.1)"]["state"] == "stale",
+           "the fillet moved")
+    got = check(d, rid)["edges rounded (T 2.4.1)"]
+    expect(got["state"] == "pass", got)
+    close(got["value"], 4.0, 1e-3, "rounded 4")
+
+
+def containment(d):
+    d.call("add_part", name="aero box")
+    box(d, (0, 0, 0), (100, 100, 100), "Allowed")
+    d.call("add_part", name="pod")
+    box(d, (95, 20, 20), (12, 12, 12), "Pod")
+    d.call("add_assembly", name="car")
+    asm = next(p["id"] for p in d.call("list_parts")["parts"]
+               if p["name"] == "car")
+    d.call("set_active_part", part=asm)
+    allowed = d.call("add_occurrence", part="aero box", fixed=True)["id"]
+    pod = d.call("add_occurrence", part="pod", name="pod",
+                 transform={"position": [0, 0, 0],
+                            "orientation": [0, 0, 0, 1]})["id"]
+    r = d.call("check_containment", a=pod, b=allowed)
+    expect(not r["inside"], r)
+    close(r["protrusion_mm"], 7.0, 1e-6, "the pod's reach out of the box")
+    close(r["outside_volume_mm3"], 7 * 12 * 12, 1e-3, "what lies outside")
+    refused(d, "check_containment", "same occurrence", a=pod, b=pod)
+    rid = add(d, "inside the aero box (T 8.2)", {
+        "kind": "contained_in", "document": asm, "a": pod, "b": allowed},
+        {"kind": "at_most", "value": 0})
+    got = check(d, rid)["inside the aero box (T 8.2)"]
+    expect(got["state"] == "fail", got)
+    close(got["value"], 7.0, 1e-6, "contained_in reads the reach")
+    d.call("set_occurrence_transform", id=pod,
+           transform={"position": [-10, 0, 0]})
+    expect(rows(d)["inside the aero box (T 8.2)"]["state"] == "stale",
+           "the pod moved")
+    got = check(d, rid)["inside the aero box (T 8.2)"]
+    expect(got["state"] == "pass" and got["value"] == 0.0, got)
+
+
+def main():
+    binary = sys.argv[1]
+    with launch(binary) as app:
+        d = Client(app.port, timeout=300)
+        motion_values(d, app)
+        d.call("new_project")
+        edge_radius(d)
+        containment(d)
+    print("geometry_requirements_smoke: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

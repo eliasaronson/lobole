@@ -431,6 +431,8 @@ Connector ConnectorFromJson(const json& j) {
 
 } // namespace
 
+Connector ParseConnector(const json& j) { return ConnectorFromJson(j); }
+
 json MateToJson(const Mate& m) {
   json j;
   j["type"] = "Mate";

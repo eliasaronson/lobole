@@ -59,14 +59,18 @@ and the call a person would make agree by construction.
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
+| `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
+| `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] with `within_deg?` ([edge radius](#edge-radius)) |
+| `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` (top-level occurrences) ([inside a volume](#inside-a-volume)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
 | `expression` | none, or a part | the evaluator (`req::EvaluateIn`) | as `unit` says (default mm) | `expression`, `unit?`, `document?` (a part), `configuration?` (that part's; 0 = base) ([expression](#expression)) |
 
-A part's `mass`, `volume`, `section_area`, `body_count` and `bbox` go
-through the functions `mass_properties`, `section` and the digest answer
-with, on a `const Document&` (`partmeasure::MassOf`,
-`partmeasure::SectionAreaMeasure`, `partmeasure::BodyCount`,
-`partmeasure::BoxSize` in `src/core/PartMeasures.{h,cpp}`), which a [design
+A part's `mass`, `volume`, `section_area`, `body_count`, `bbox` and
+`min_radius` go through the functions `mass_properties`, `section`,
+`min_radius` and the digest answer with, on a `const Document&`
+(`partmeasure::MassOf`, `partmeasure::SectionAreaMeasure`,
+`partmeasure::BodyCount`, `partmeasure::BoxSize`, `partmeasure::MinRadius`
+in `src/core/PartMeasures.{h,cpp}`), which a [design
 sweep](#design-sweep)'s point reads too, so they agree by construction. "Fits
 a 256 mm bed" is a `bbox` requirement per axis, `at_most` 256. A batch's
 [`expect`](../scripting/rpc.md#expect) is judged by the same kinds, as
@@ -213,6 +217,97 @@ what a body held by several faces did: the pan/tilt head's lens, carried by
 two bearing bores, a shoulder and a worm on a ledge
 ([generators/pantilt](../../generators/pantilt/README.md#requirements)).
 An `at` component may be an expression too.
+
+### Motion values
+
+What a suspension is designed to — camber and its gain, toe and bump
+steer, a damper's motion ratio — is a number read off a motion study, not
+a number in a variable a script wrote after reading the study once. A
+`motion_value` requirement is that reading, taken by the app at every
+sample of the study's run each time it is checked, so a pickup moved in
+the app moves it (`src/core/MotionValue.{h,cpp}`, the `motion_value` RPC
+in `src/remote/RemoteMotion.cpp`).
+
+It is one concept: a **reading** at every sample, as a function of the
+driver or of a second reading (`against`), and one number **taken** from
+that curve.
+
+| quantity | keys | reads |
+|---|---|---|
+| `angle` | `a`, `b` (directions), `about?` [x, y, z] | deg: the angle between; with `about`, the signed angle from b to a seen along it (right-handed), followed through 180 so the curve stays one curve |
+| `distance` | `a`, `b` (points), `along?` [x, y, z] | mm: between them; with `along`, the signed component of a - b |
+| `position` | `a` (a point), `along` [x, y, z] | mm: its coordinate along `along` (a wheel centre's height: wheel travel) |
+| `mate` | `mate` | a revolute's deg or a slider's mm at the sample |
+
+A point is `{occurrence, point_mm}` in the part's own coordinates (as a
+study's `trace` takes it) or `{occurrence, anchor}`, a mate anchor — `{frame:
+id}`, `{origin: true}`, `{face: {feature_id, element}, snap_edge?,
+snap_edge2?}` — whose origin it is. A direction is `[x, y, z]` in the
+assembly's frame (fixed), `{occurrence, direction}` in the part's
+coordinates, or `{occurrence, anchor}`, its Z. An anchor resolves through
+`ConnectorLocalFrame`, as a mate's does, so a face or a Frame moved in its
+part moves the reading; a literal `point_mm` stays where it was written in
+the part.
+
+`take` is what is held: `at` (the reading where `against` is `at`, linear
+between the samples either side), `slope` (d reading / d against at `at`,
+from the parabola through the three samples round it: a camber gain in
+deg/mm, a motion ratio in mm/mm), `min`, `max`, or `span` (max - min:
+bump steer over the travel). `at` is in the against reading's unit (the
+driver's, deg or mm, when there is none), required by `at` and `slope` and
+refused by the rest. A value outside the sampled range is unresolved, never
+extrapolated, and so is one an `against` that turns back over the samples
+passes twice (read it over a study that moves it one way).
+
+The sampling is a clearance over a motion study's (above): the study is run,
+or its result reused, first; a sample that did not solve makes the reading
+unresolved; only top-level placements are followed. The input hash is the
+study's, which covers every part it places, so a pickup moved anywhere in
+the mechanism makes the requirement stale.
+
+Camber gain at ride height, on a left wheel whose hub bore is the spin
+axis (`face` its cylinder), against the wheel centre's height:
+
+```
+{kind: motion_value, document: car, study: heave,
+ reading: {quantity: angle, a: {occurrence: upright_L, anchor: {face: bore}},
+           b: [0, 1, 0], about: [1, 0, 0]},
+ against: {quantity: position, a: {occurrence: upright_L, anchor: {face: bore}},
+           along: [0, 0, 1]},
+ take: slope, at: 230}            bound within -0.03..-0.01 (deg/mm)
+```
+
+A motion ratio is the slope of the damper's length (`distance` between its
+two eyes) against the same height; bump steer the `span` of toe (`angle`
+about Z) over a heave study. Not covered: a roll centre and other points
+constructed from the links (an instant centre is the intersection of two
+lines through four moving points), and a reading inside a flexible
+placement. A sweep does not measure it.
+
+### Edge radius
+
+A rule such as "forward-facing edges rounded to at least 3 mm" is a
+`min_radius` requirement on a part: the sharpest convex turn of its
+bodies' surface, mm ([edge radius](../inspect/README.md#edge-radius)). A
+sharp edge reads 0; a hole or an inside fillet turns the other way and is
+not counted. `facing` and `within_deg` (both or neither) keep only the
+surface whose outward normal is within `within_deg` of `facing`, so
+`{facing: [1, 0, 0], within_deg: 60}` bounded `at_least 3` holds the front
+of a nose cone and leaves its back alone. Nothing convex facing that way
+reads the largest number there is (no edge there is too sharp), with
+`detail.none`. `bodies` names some bodies, as `section_area`'s does. A
+sweep measures it at every point.
+
+### Inside a volume
+
+An ALLOWED volume — the box a rule lets an aero package occupy — is a
+`contained_in` requirement: `a` (the package) inside `b` (the volume, a
+modelled part), top-level occurrences of an assembly. It reads how far a's
+material reaches outside b, mm ([containment](../inspect/README.md#containment)),
+0 inside, and is bounded `at_most` 0 (or a tolerance); its detail says
+`outside_volume_mm3` and where the worst point is. The volume must be a
+solid and visible (a hidden occurrence places no matter). It is not taken
+over a motion study.
 
 ## Expression
 
@@ -786,10 +881,29 @@ delivering.
 - The engine (`generators/engine`) states its valve clearances and both
   studies clean as requirements, and reopens the saved project to see every
   one read `pass` unmeasured (`generator_engine`).
+- `tests/test_motion_value.cpp` (`[motion][requirements]`): on a run
+  written by hand (an arm turning about Z), a position is its sine and its
+  slope the cosine per degree, one reading's slope on another is -cot t, an
+  angle about an axis is signed and followed through 180 (a span of 360
+  over a turn), and a value outside the samples, one an against passes
+  twice, an unsolved sample and an occurrence that is gone are refused, as
+  is every malformed spec, naming what is accepted.
+- `tests/test_measure_radius.cpp` and `tests/test_measure_containment.cpp`
+  ([inspect](../inspect/README.md#how-it-is-tested)).
+- `tests/geometry_requirements_smoke.py`: on the slider-crank, the
+  piston's speed at 90 degrees is -R pi/180 per degree, the rod's swing
+  2 asin(R/L), the crank pin through its Frame stands R above the axis
+  where the piston is sqrt(L^2 - R^2) out, and a mate's span is the
+  study's; the speed requirement passes, the crank's radius moved makes it
+  stale and checking again fails it, and a value past the study reads
+  unresolved. A plate rounded 2 mm fails `min_radius at_least 3` and passes
+  once its fillet's variable is 4; a pod 7 mm out of a box fails
+  `contained_in at_most 0` by 7 and passes moved inside.
 - Golden `v160-requirements` (a lone part's envelope) and
   `v163-bearing-bore-requirement` (the `bearing_bore` measure) and
   `v165-section-area-requirement` (`section_area`, on walls of the building
-  materials).
+  materials) and `vNEXT-geometry-requirements` (`motion_value`,
+  `min_radius`, `contained_in`).
 - The pan/tilt head (`generators/pantilt`) states its acceptance criteria as
   requirements and stops on any that does not pass.
 
@@ -797,8 +911,11 @@ delivering.
 
 - A study on an assembly cannot be measured: `probe_study` reads part
   studies only, and an assembly study's input hash needs its context.
-- A clearance over a motion study does not follow a flexible placement's
-  inner poses.
+- A clearance over a motion study, and a motion value, do not follow a
+  flexible placement's inner poses.
+- A motion value reads points and directions on the links, not points
+  constructed from them: no roll centre or instant centre.
+- `contained_in` is not taken over a motion study.
 - The panel shows and checks; it does not state or edit a requirement.
 - A formula's `unit` is declared, not derived from its expression, and a
   sweep's progress label shows a variable's value without one (a variable
