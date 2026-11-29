@@ -654,6 +654,49 @@ def envelope_violation(axle, pts):
     return v
 
 
+# --- stand-off from the frame's tubes ----------------------------------------
+# A pickup's clevis bolt must sit OUTSIDE the tube it tabs to (the frame
+# agent's tab check measured six pickups 2-12 mm INSIDE theirs). Every frame
+# pickup keeps STANDOFF_MM from the nearest welded tube's surface: at least
+# 15 (the rod end's head round the bolt clears the tube), at most 38 (the
+# frame's 40 mm tab reach). Measured against a snapshot of the frame's
+# welded members (fs_hardpoints_frame.json, from fs_frame.design();
+# `--frame-snapshot` refreshes it); the frame then re-routes to the new
+# points and stage_frame.py confirms.
+STANDOFF_MM = (15.0, 38.0)
+_FRAME_JSON = os.path.join(HERE, "fs_hardpoints_frame.json")
+FRAME_MEMBERS = json.load(open(_FRAME_JSON))["members"] \
+    if os.path.exists(_FRAME_JSON) else []
+
+
+def _seg_dist(p, a, b):
+    ab = b - a
+    t = np.clip((p - a) @ ab / max(ab @ ab, 1e-12), 0.0, 1.0)
+    return np.linalg.norm(p - (a + t * ab))
+
+
+def standoff(p):
+    """mm from p to the nearest welded tube's surface (negative: inside)."""
+    p = np.asarray(p, float)
+    best = 1e9
+    for m in FRAME_MEMBERS:
+        pts = np.asarray(m["points"], float)
+        d = min(_seg_dist(p, pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+        best = min(best, d - m["od"] / 2)
+    return best
+
+
+def standoff_violation(pts):
+    if not FRAME_MEMBERS:
+        return 0.0
+    lo, hi = STANDOFF_MM
+    v = 0.0
+    for p in pts:
+        d = standoff(p)
+        v += max(0.0, lo - d) + max(0.0, d - hi)
+    return v
+
+
 UCA_Y_MAX = {"rear": 280.0}
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
@@ -673,6 +716,12 @@ A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
 def stage_a(axle, starts=10, seed=7):
     T = TARGETS[axle]
     lo, hi = A_BOUNDS[axle]
+    if "--pin-outboard" in sys.argv and os.path.exists(JSON):
+        # the ball joints stay where the uprights (and their cached
+        # topology) were designed around: only the inboard pivots move
+        prev = load()["solution"][axle]["A"]
+        lo, hi = lo.copy(), hi.copy()
+        lo[6:10] = hi[6:10] = prev[6:10]
 
     def fun(p):
         g = build_corner(axle, p)
@@ -775,7 +824,8 @@ def stage_c(axle, pa, qb):
                     except (RuntimeError, np.linalg.LinAlgError):
                         continue
                     v = envelope_violation(axle, [g["RKA"], g["DMF"],
-                                                  g["ARBC"]])
+                                                  g["ARBC"]]) \
+                        + standoff_violation([g["RKA"], g["DMF"], g["ARBC"]])
                     if not 25.0 < c["r2"] < 90.0:
                         v += 100.0
                     # an ARB the rocker barely turns is no ARB: at least
@@ -793,10 +843,57 @@ def stage_c(axle, pa, qb):
     return c
 
 
+def apply_slides(g, slides):
+    """Slide pivots along their own axes (the wishbone's axis is unchanged,
+    so is every kinematic number) and the tie rod's / toe link's inner end
+    along the link (its line is unchanged; its length moves with it)."""
+    for k, sv in (slides or {}).items():
+        if k in ("UIF", "UIR"):
+            u = unit(g["UIR"] - g["UIF"])
+        elif k in ("LIF", "LIR"):
+            u = unit(g["LIR"] - g["LIF"])
+        elif k == "TRI":
+            u = unit(g["TRI"] - g["TRO"])
+        else:
+            continue
+        g[k] = g[k] + sv * u
+    return g
+
+
+def stage_slide(axle, sol):
+    """Stand each frame pickup the wishbones and the steering own off the
+    tube it tabs to (STANDOFF_MM), by the smallest slide along its own line
+    (outward -- the front pivot forward, the rear rearward -- before
+    inward). The tie rod's / toe link's inner end is not slid: along the
+    link it moved the rear bump steer to 0.12 deg, and held off its tube
+    inside stage B it cost 0.14 deg; where it sits inside a tube it needs an
+    offset bracket (coordination.md), as the damper eyes do."""
+    g = add_rocker(axle, add_steer(axle, build_corner(axle, sol["A"]),
+                                   sol["B"]), sol["C"])
+    out = {}
+    lo, hi = STANDOFF_MM
+    for k, sign in (("UIF", -1), ("UIR", 1), ("LIF", -1), ("LIR", 1)):
+        best = None
+        # outward first (a wider base); inward only if outward cannot
+        for sv in [x for v in np.arange(0.0, 60.5, 0.5)
+                   for x in (sign * v, -sign * v)]:
+            gg = apply_slides(dict(g), {k: sv})
+            d = standoff(gg[k])
+            if lo <= d <= hi:
+                best = sv
+                break
+        if best is None:      # no slide in reach: keep, report
+            best = 0.0
+        if best:
+            out[k] = float(best)
+    return out
+
+
 def corner(axle, sol):
     g = build_corner(axle, sol["A"])
     g = add_steer(axle, g, sol["B"])
-    return add_rocker(axle, g, sol["C"])
+    g = add_rocker(axle, g, sol["C"])
+    return apply_slides(g, sol.get("slides"))
 
 
 def report(axle, g):
@@ -882,6 +979,9 @@ def export(sols):
             osides[side] = d
         outb[axle] = osides
         u = g["RKU"]
+        extra.setdefault("standoff_mm", {})[axle] = {
+            k: round(standoff(g[v]), 1) for k, v in PICKUP_NAMES.items()}
+        extra["standoff_mm"][axle]["tri"] = round(standoff(g["TRI"]), 1)
         extra[axle] = {"rocker_axis_left": _r(u),
                        "rocker_axis_right": _r(mirror(list(u))),
                        "damper_static_len_mm": round(g["DAMPER_L0"], 2),
@@ -905,7 +1005,30 @@ if _DATA:
     ACHIEVED = _DATA["ACHIEVED"]
 
 
+def frame_snapshot():
+    """Refresh fs_hardpoints_frame.json from the frame agent's design (it
+    routes to the pickups in fs_hardpoints.json as they stand)."""
+    import contextlib
+    import io
+    import fs_frame as F
+    with contextlib.redirect_stdout(io.StringIO()):
+        g = F.design()
+    mem = [{"name": m["name"], "od": m["od"],
+            "points": [[float(c) for c in p] for p in m["points"]]}
+           for m in g.members + getattr(g, "_pending", [])
+           if not F.is_bolted(m)]
+    with open(_FRAME_JSON, "w") as fh:
+        json.dump({"_doc": "the frame's welded members (fs_frame.design()), "
+                           "the snapshot fs_hardpoints keeps its pickups' "
+                           "stand-off against; --frame-snapshot refreshes",
+                   "members": mem}, fh, indent=0)
+    return g
+
+
 def main():
+    if "--frame-snapshot" in sys.argv:
+        frame_snapshot()
+        return
     if "--search" in sys.argv or "--export" in sys.argv:
         # --export re-derives every point and metric from the stored
         # solution (a change to the packaging code, not to the search)
@@ -925,6 +1048,10 @@ def main():
             # and the steering kept
             for axle, sol in sols.items():
                 sol["C"] = stage_c(axle, sol["A"], sol["B"])
+        if "--stage-slide" in sys.argv or "--search" in sys.argv:
+            for axle, sol in sols.items():
+                sol["slides"] = stage_slide(axle, sol)
+                print(axle, "slides", sol["slides"])
         pick, outb, extra = export(sols)
         ach = {}
         for axle in sols:

@@ -23,7 +23,10 @@ from pathlib import Path
 _OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
 
 # 7075-T6 plate (ASM / MatWeb: E 71.7 GPa, nu 0.33, 2810 kg/m3, Rp0.2 503
-# MPa): the slugs have no 7075, so the studies carry it.
+# MPa). The app's `aluminum_7075_t6` slug (v239) is used for the machined
+# parts' static studies; the topology studies (run before it existed, and
+# cached) carry these numbers as a study material.
+MATERIAL_SLUG = "aluminum_7075_t6"
 AL7075 = {"young_gpa": 71.7, "poisson": 0.33, "density_kg_m3": 2810.0,
           "yield_mpa": 503.0}
 R_OUT = H.RIM_INNER_R - 5.0 - 1.0  # 111: T 2.6.4's 5 mm, 1 mm for the
@@ -406,6 +409,9 @@ def run(d, g_gear, clock, prev, axle="front"):
         # The topology result is saved in corner.lob with its study: it is
         # never re-run when its inputs did not change (--retopo to force).
         out = {k: prev[k] for k in prev if k != "machined"}
+        # the first machined upright stays in the receipt beside the thinned
+        if "machined_first" not in out and "machined" in prev:
+            out["machined_first"] = prev["machined"]
         out["topology_reused_from_receipt"] = True
         out.update(machined_and_statics(app, pts, clock))
         return out
@@ -451,8 +457,11 @@ def machined_and_statics(app, pts, clock):
         except Exception as e:  # noqa: BLE001
             print("  screenshot:", e)
     st = statics(app, part, pts, clock, f"machined upright {pts['axle']}")
+    mp = app.call("mass_properties", part=part.id)["total"]
     return {"machined": {"volume_mm3": vol,
                          "mass_kg_7075": vol * AL7075["density_kg_m3"] * 1e-9,
+                         "mass_kg_app": (mp.get("mass_g") or 0) / 1000.0,
+                         "mach": dict(MACH),
                          "static": st}}
 
 
@@ -464,18 +473,36 @@ def machined_and_statics(app, pts, clock):
 # Machined from 7075-T6 plate on a 5-axis mill: a turned ring, the arms as
 # prismatic bosses, every internal corner a cutter radius.
 MACH = {
-    "sleeve_wall": 3.0,     # round the motor: the T 7.3.4 scatter shield
-    #                         (7075-T6 3 mm >= 6061-T6 2 mm)
-    "ring_wall": 5.0,       # round the stage-1 planets (>= WALL, T 7.3.2)
-    "flange_over_ring": 6.0,  # the ring gear's seat: 6 mm round the ring
-    "snout_wall": 7.0,      # round the outboard bearing's 100 mm OD
-    "arm_w": 26.0,          # an arm's width at its root
-    "ear_t": 9.0,           # each clevis ear along the bolt
-    "front_wall": 4.0,      # the C round the front (topology)
+    # Thinned over the topology result to a minimum factor of safety of
+    # about 2 against 7075-T6's yield in the worst case (the first machined
+    # uprights, 2.3 kg, sat at 5.4 front / 6.5 rear: corner.json keeps both)
+    "sleeve_wall": 2.5,     # round the motor: the T 7.3.4 scatter shield
+    #                         (7075-T6 2.5 mm >= 6061-T6 2 mm)
+    "ring_wall": 3.0,       # round the stage-1 planets (T 7.3.2: 3 mm Al)
+    "flange_over_ring": 4.0,  # the ring gear's seat
+    "end_over": 3.0,        # the end wall over the ring seat
+    "snout_wall": 7.0,      # (unused since the bearing moved into the wall)
+    "arm_w": 18.0,          # an arm's width at its root
+    "spine_d": 12.0,        # the clevis's back
+    "ear_t": 7.0,           # each clevis ear along the bolt
+    "tro_arm_d": 18.0,      # the steering / toe-link arm
+    "tro_ear_d": 10.0,
+    "front_wall": 3.0,      # the C round the front (topology)
     "wall_z0": -60.0,       # the C from the arms' plane...
     "web_z": -50.0,         # ...and a web at the arms' plane
-    "plate_t": 6.0,
+    "plate_t": 4.0,
+    "web_chamfer": 10.0,
 }
+# per axle: the front's arms carry less than the rear's toe-link ears (its
+# minimum sat at 3.3 with MACH), so they thin further
+MACH_AXLE = {"front": {"front_wall": 2.0,
+                       "plate_t": 3.0, "tro_ear_d": 9.0},
+             "rear": {}}
+MACH_BASE = dict(MACH)
+MACH_FIRST = {"sleeve_wall": 3.0, "ring_wall": 5.0, "flange_over_ring": 6.0,
+              "end_over": 5.0, "arm_w": 26.0, "spine_d": 16.0, "ear_t": 9.0,
+              "tro_arm_d": 24.0, "tro_ear_d": 12.0, "front_wall": 4.0,
+              "plate_t": 6.0}   # the first machined uprights
 
 
 def _box_between(part, name, a, b, w):
@@ -493,18 +520,27 @@ def machined(app, pts, name="upright_FL"):
     the front wall the optimiser kept."""
     L = C.LAYOUT
     part = fresh_part(app, name)
+    MACH.update(MACH_BASE)
+    MACH.update(MACH_AXLE.get(pts["axle"], {}))
     z0 = L["motor"][0] - 4.0
     gr = pts["gear_r"] + WALL
     rr = pts["ring_r"]
     sleeve_o = SLEEVE_IN + MACH["sleeve_wall"]
-    gear_o = gr + MACH["ring_wall"] - WALL
+    # the stage-1 bore is gr (the planets' tips + their running room +
+    # WALL); the wall round it is ring_wall. (The first machined uprights
+    # subtracted WALL here: their wall was 2 mm, not the 5 the receipt said.)
+    gear_o = gr + MACH["ring_wall"]
     seat_o = rr + MACH["flange_over_ring"]
-    end_o = seat_o + 5.0
+    end_o = seat_o + MACH["end_over"]
     s1e = L["stage1"][1] + 1.0
     if seat_o >= gr:
         raise SystemExit("upright: the ring seat's wall reaches the stage-1 "
                          "bore; the profile would not be one solid")
-    prof = [(SLEEVE_IN, z0), (sleeve_o, z0), (sleeve_o, L["web"][0]),
+    ch = MACH["web_chamfer"]
+    prof = [(SLEEVE_IN, z0), (sleeve_o, z0), (sleeve_o, L["web"][0] - ch),
+            # a 45-degree chamfer where the sleeve meets the web: the
+            # braking case's peak sat in that re-entrant corner (272 MPa)
+            (sleeve_o + ch, L["web"][0]),
             (gear_o, L["web"][0]), (gear_o, s1e + 4.0), (seat_o, s1e + 4.0),
             (seat_o, L["end_wall"][0]), (end_o, L["end_wall"][0]),
             (end_o, L["end_wall"][1]), (BEARING_SEAT_R, L["end_wall"][1]),
@@ -525,13 +561,14 @@ def machined(app, pts, name="upright_FL"):
         # the clevis's back, outboard of the slot (the legs come from
         # inboard)
         off = np.array([0, 0, 21.0])
-        spine = _rod(part, f"{k} spine", root + off, tip + off, 16.0)
+        spine = _rod(part, f"{k} spine", root + off, tip + off,
+                     MACH["spine_d"])
         body = _bool(part, f"+{k} spine", body, spine, "union")
     c = pts["TRO"]
     rd = np.array([c[0], c[1], 0.0])
     rd /= np.linalg.norm(rd)
     root = np.array([rd[0] * root_r, rd[1] * root_r, c[2]])
-    arm = _rod(part, "steering arm", root, c - rd * 12.0, 24.0)
+    arm = _rod(part, "steering arm", root, c - rd * 12.0, MACH["tro_arm_d"])
     body = _bool(part, "+steering arm", body, arm, "union")
     # the ears reach 12 mm past the bolt, but never past R_OUT - 6: the
     # rear's toe-link end sits at r 96 and the ears ran into the rim's
@@ -541,7 +578,7 @@ def machined(app, pts, name="upright_FL"):
     for sy in (1.0, -1.0):
         dy = b * sy * 13.0
         ear = _rod(part, f"TRO ear {'up' if sy > 0 else 'down'}",
-                   c - rd * 16.0 + dy, c + rd * reach + dy, 12.0)
+                   c - rd * 16.0 + dy, c + rd * reach + dy, MACH["tro_ear_d"])
         body = _bool(part, f"+TRO ear {sy:+.0f}", body, ear, "union")
     # the caliper lug: a sector off the gearbox wall out to the caliper's
     # mounting face, the caliper's room left
@@ -586,7 +623,10 @@ def statics(app, part, pts, clock, label):
     part.activate()
     sid = app.add_study(type="static", name=f"{label} static")["id"]
     cases = list(loads_local(pts))
-    app.set_study(id=sid, mesh_size=3.0, material=AL7075,
+    # 7075-T6 as the part's material (the slug arrived in v239); the
+    # study reads it from the part
+    part.material(MATERIAL_SLUG)
+    app.set_study(id=sid, mesh_size=3.0,
                   load_cases=[{"name": c} for c in cases])
     add_loads(app, sid, F, pts)
     t0 = time.time()
@@ -601,6 +641,7 @@ def statics(app, part, pts, clock, label):
         vm = rc["max_von_mises_mpa"]["value"]
         rows[c] = {"max_von_mises_mpa": vm,
                    "fos": AL7075["yield_mpa"] / vm,
+                   "fos_app": rc.get("factor_of_safety"),
                    "max_displacement_mm": rc.get("max_displacement_mm", {}).get("value")}
     return {"study": sid, "solver": r.get("solver") or solver,
             "dof": r.get("dof") or r.get("free_dof"),
