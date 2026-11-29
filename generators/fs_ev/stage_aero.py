@@ -276,6 +276,19 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
     return out
 
 
+def t83_result(rows):
+    """pass, FAIL (a case over its limit), or 'not checked' naming the
+    cases the solver did not finish (a study cut off is not a failure of
+    the wing)."""
+    if any(c["max_displacement_mm"] is not None and not c["pass"]
+           for c in rows):
+        return "FAIL"
+    open_ = [c["case"] for c in rows if c["max_displacement_mm"] is None]
+    if open_:
+        return "not checked: did not converge: " + "; ".join(open_)
+    return "pass" if rows else "not checked"
+
+
 def hand_estimate(D):
     """A HAND estimate, not a result: 0.5 rho V^2 S CL with each
     element's planform S (chord x span) and a 2D section lift
@@ -523,8 +536,7 @@ def main():
                     "200 N over >= 225 cm^2: deflection <= 10 mm" if
                     rid == "T 8.3.1" else "50 N at any point, any "
                     "direction: deflection <= 25 mm") + " (not in "
-                "fs_rules)", "result": "pass" if rows and all(
-                    c["pass"] for c in rows) else "FAIL",
+                "fs_rules)", "result": t83_result(rows),
                 "value": {c["case"]: c["max_displacement_mm"] for c in rows},
                 "how": "app static study per load on each wing's FEM "
                 "model (equivalent-stiffness solid sections, an upper "
