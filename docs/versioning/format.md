@@ -366,6 +366,7 @@ here; the golden corpus and git history cover them.
 | 237 | A print profile's `snap_strain_in_layer_pct` and `snap_strain_across_layers_pct` with their `snap_strain_source` ([the snap coupon](../tolerances/README.md#the-snap-coupon)): the root strain, percent, a member meant to bend survived, flexing in the layer plane and across the layers. Each is omitted when not stated and the source is written with either, in the store and in a part's embedded copy; a strain without the source, the source without a strain, or a strain below 0 is refused on load. An older build refuses the unknown keys. Golden `v237-print-snap-strain` |
 | 238 | A feature type `SnapHook` {face {feature_id, element}, at_mm? [x, y, z], toward [x, y, z], and its sizes, each with `_expr` and each written only when given: length_mm, thickness_mm, tip_thickness_mm, width_mm, undercut_mm, lip_mm, root_radius_mm, catch_thickness_mm, insertion_deg, retention_deg, design_factor, friction}: a cantilever snap hook fused onto a flat face, the sizes left out derived from the catch and the print ([snap hook](../modeling/README.md#snap-hook)). An older build refuses the unknown type; an unknown key, a vector that is not three numbers and a size that is not a number are refused. Golden `v238-snap-hook` |
 | 239 | Material slugs `aluminum_7075_t6`, `polycarbonate` and `fr4` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `v239-materials-7075-pc-fr4` |
+| 240 | A feature's `mass_override` ({`density_kg_m3`} or {`mass_g`}): what the bodies it creates weigh over their material's density, and a Derived snapshot body's too ([mass overrides](../inspect/README.md#mass-overrides)); the `steel_4130_normalized` material. Golden `v240-mass-override`. |
 
 ## Pending changes
 
@@ -375,7 +376,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A feature's `mass_override` ({`density_kg_m3`} or {`mass_g`}): what the bodies it creates weigh over their material's density, and a Derived snapshot body's too ([mass overrides](../inspect/README.md#mass-overrides)); the `steel_4130_normalized` material. Golden `vNEXT-mass-override`. |
 
 ## Paths in a project
 

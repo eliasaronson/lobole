@@ -53,7 +53,7 @@ struct DerivedBody {
   // DerivedName, so a press fit on the source is one on the copy an
   // assembly places (docs/modeling/derived.md).
   std::vector<FitBand> fitBands;
-  // vNEXT: what the source body weighs over its material (MassOverride),
+  // v240: what the source body weighs over its material (MassOverride),
   // carried to the copy as the material is.
   MassOverride massOverride;
 };

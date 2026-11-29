@@ -971,7 +971,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     std::sort(got.begin(), got.end());
     CHECK(got == expect.at("body_materials").get<std::vector<std::string>>());
   }
-  // vNEXT: what each body weighs, its mass override's where it has one.
+  // v240: what each body weighs, its mass override's where it has one.
   if (expect.contains("body_masses_g")) {
     const auto mass = Measure::MassOfBodies(doc.GetBodies());
     REQUIRE(mass.has_value());

@@ -1308,7 +1308,7 @@ centre of mass move to the overridden body; a density continues through a
 Boolean set after it and a mass does not; a Derived copy carries its
 source's through the snapshot; the round trip and the refusals; a study's
 density), `mass_override_smoke` (the RPC, the reports and the BOM, and a
-refused call that changes nothing), the `vNEXT-mass-override` golden,
+refused call that changes nothing), the `v240-mass-override` golden,
 `test_integrate.cpp` (`cad::Integrate` against closed forms: a bar through
 a tube's wall and nine of them, a cylinder cut on a slant with its ellipse
 as a conic and as a rational B-spline, an extruded 24-span spline loop, a

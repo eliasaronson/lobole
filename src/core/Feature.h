@@ -51,7 +51,7 @@ struct Appearance {
 // material, through a re-owning feature and into a Derived copy) or `massG`
 // (this body weighs exactly this, spread evenly over its volume: a property
 // of that one body, so a Boolean, a pattern or a Split does not carry it).
-// Held on the creating feature (vNEXT), stamped onto Body::massOverride, and
+// Held on the creating feature (v240), stamped onto Body::massOverride, and
 // out of the regen chain hash like the material. Measure::MassOfBodies is
 // the one reader.
 struct MassOverride {
@@ -496,7 +496,7 @@ public:
   virtual uint64_t MaterialSource() const { return 0; }
 
   // What the bodies this feature creates weigh, over their material's
-  // density (MassOverride; persistent, vNEXT). Empty = the material's.
+  // density (MassOverride; persistent, v240). Empty = the material's.
   // REFUSES an override MassOverrideRefusal refuses, as SetMaterial refuses
   // a slug: the one funnel set_mass_override and FeatureFromJson share.
   const MassOverride& GetMassOverride() const { return m_massOverride; }

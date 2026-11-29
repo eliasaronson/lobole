@@ -1275,7 +1275,7 @@ Appearance AppearanceFromJson(const json& a) {
 } // namespace
 
 namespace {
-// vNEXT: {density_kg_m3} or {mass_g} (docs/inspect/README.md
+// v240: {density_kg_m3} or {mass_g} (docs/inspect/README.md
 // #mass-overrides); absent = the material's density.
 json MassOverrideToJson(const MassOverride& o) {
   json j = json::object();
@@ -1313,7 +1313,7 @@ json FeatureToJson(const Feature& feature) {
   if (!feature.GetMaterial().empty()) { // omit default to keep JSON compact
     j["material"] = feature.GetMaterial();
   }
-  if (feature.GetMassOverride().Any()) // vNEXT; omit when the material's
+  if (feature.GetMassOverride().Any()) // v240; omit when the material's
     j["mass_override"] = MassOverrideToJson(feature.GetMassOverride());
   if (feature.GetAppearance().Any()) // v54; omit when pure material
     j["appearance"] = AppearanceToJson(feature.GetAppearance());
@@ -1621,7 +1621,7 @@ json FeatureToJson(const Feature& feature) {
               {"element_map", ElementMapToJson(b.elementMap)}};
       if (b.hasDisplayColor)
         bj["display_color"] = Vec3ToJson(b.displayColor);
-      if (b.massOverride.Any()) // vNEXT
+      if (b.massOverride.Any()) // v240
         bj["mass_override"] = MassOverrideToJson(b.massOverride);
       // v182: the source's size bands, as it read them.
       if (!b.fitBands.empty()) {
@@ -3957,7 +3957,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
           b.hasDisplayColor = true;
           b.displayColor = Vec3FromJson(bj.at("display_color"));
         }
-        if (bj.contains("mass_override")) // vNEXT
+        if (bj.contains("mass_override")) // v240
           b.massOverride = MassOverrideFromJson(bj.at("mass_override"),
                                                 "snapshot body mass_override");
         for (const json& fj : bj.value("fit_bands", json::array())) { // v182
@@ -4896,7 +4896,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       j.value("id", uint64_t{0})); // v1 files have no id; Document assigns
   out->SetMaterial(
       j.value("material", std::string{})); // absent (pre-v10) = default
-  if (j.contains("mass_override")) // absent (pre-vNEXT) = the material's
+  if (j.contains("mass_override"))         // absent (pre-v240) = the material's
     out->SetMassOverride(
         MassOverrideFromJson(j.at("mass_override"), "mass_override"));
   if (j.contains("appearance")) {          // absent (pre-v54) = pure material
