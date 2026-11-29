@@ -32,6 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HEADER = "src/core/io/SerializationInternal.h"
+BASELINE = "tests/action_matrix/baseline.json"
 FORMAT_MD = "docs/versioning/format.md"
 GOLDEN_DIRS = ["tests/golden", "tests/golden/assembly", "tests/golden/job",
                "tests/golden/drawing", "tests/golden/simulation"]
@@ -311,6 +312,12 @@ def land(base: str, label: str) -> int:
     text = LANDED.sub(lambda m: f"{m.group(1)}{landed + pending};", text)
     text = PENDING.sub(lambda m: f"{m.group(1)}0;", text)
     (ROOT / HEADER).write_text(text, encoding="utf-8")
+
+    # 5. A renamed golden moves in the action matrix baseline's key order:
+    # put it back in the shape dump_baseline writes (action_matrix_selftest).
+    if git("diff", "--name-only", "--", BASELINE).strip():
+        subprocess.run([sys.executable, str(ROOT / "tools/action_matrix.py"),
+                        "reformat-baseline"], cwd=ROOT, check=True)
 
     git("add", "-u")  # the tree was clean when this began
     format_staged()
