@@ -42,15 +42,15 @@ TRACK_F_MM = 1230.0
 TRACK_R_MM = 1190.0
 
 # --- wheel and tire -------------------------------------------------------
-# A 10-inch FS slick (16.0 x 7.5-10 class, the common size on competitive
-# cars). Unloaded diameter is the tire's nominal 16.0 in; the loaded radius
-# under a quarter of the car is about 6 mm less (tire datasheets give
-# 196-200 mm for this class; confirmed or replaced by fs_parts.py).
-TIRE_OD_MM = 16.0 * 25.4                  # 406.4, nominal
-TIRE_WIDTH_MM = 7.5 * 25.4                # 190.5 section width, nominal
-TIRE_LOADED_R_MM = TIRE_OD_MM / 2 - 6.0   # ~197
-RIM_DIAMETER_MM = 10.0 * 25.4             # bead seat, 254
-RIM_WIDTH_MM = 7.0 * 25.4                 # 177.8
+# A 10-inch FS slick (16.0 x 7.5-10 class): the bought Hoosier 43075 on
+# Keizer shells (TIRE_BOUGHT / RIM_BOUGHT below set the envelope's numbers
+# there). The wheel centre's height is the DESIGN's: the suspension's
+# hardpoints were searched round 197.2 (the nominal 16 in less 6 mm under a
+# quarter of the car). The Hoosier's loaded radius is ~199.75 by an
+# estimate from its spring rate at 10 psi; the 2.5 mm is the pushrods'
+# ride-height adjustment (their LH/RH rod ends) and the tire's pressure,
+# not a new set of hardpoints.
+TIRE_LOADED_R_MM = 16.0 * 25.4 / 2 - 6.0  # 197.2, the design wheel centre
 
 # --- driver ----------------------------------------------------------------
 DRIVER_KG = 75.0     # the mass the tilt and ground clearance are judged with
@@ -456,12 +456,8 @@ assert max(POWER_MAP[k] for k in POWER_MAP if k.endswith("_kw")) \
 
 
 # --- wheels and tires: bought (scratch/fs_ev/wheels.md) ---------------------
-# Owned by the wheel study; the corner stage adopts them. The envelope
-# numbers in "wheel and tire" above (TIRE_OD_MM, TIRE_WIDTH_MM,
-# TIRE_LOADED_R_MM, RIM_WIDTH_MM, fs_hardpoints.RIM_INNER_R) are what the
-# suspension, the frame's keep-outs and the aero box were built on; moving
-# them to these numbers re-runs every stage, so it is the coordinator's
-# call (wheels.md lists what each one moves).
+# The car's wheel (the corner stage models it: corner_wheel.py); the
+# envelope numbers every stage reads are set from these below.
 #
 # Tire: Hoosier 43075, 16.0 x 7.5-10, FSAE slick, R20 (LC0 for cold
 # events). Hoosier 2026 Spec Tire Catalog, FSAE table (scratch/fs_ev/
@@ -523,6 +519,12 @@ RIM_BOUGHT["mass_kg"] = round(RIM_BOUGHT["outer_half_kg"]
 # is r <= 122.25 - 5 = 117.2 (was 112 on the generic envelope); at the
 # joint, the flanges come down to r 79.4, so nothing non-rotating may be
 # within 5 mm of u 57 at r > 74 -- the disc and caliper sit inboard of it.
+# The envelope every stage reads (the frame's tire keep-outs, the aero box,
+# the undertray's edge): the bought tire's and rim's
+TIRE_OD_MM = TIRE_BOUGHT["od_mm"]                        # 411.5
+TIRE_WIDTH_MM = TIRE_BOUGHT["section_width_on_rim_mm"]   # 211
+RIM_DIAMETER_MM = RIM_BOUGHT["bead_diameter_mm"]         # 253.4
+RIM_WIDTH_MM = RIM_BOUGHT["width_mm"]                    # 190.5
 RIM_NONROT_R_MAX_MM = RIM_BOUGHT["brake_clearance_d_mm"] / 2 - 5.0
 RIM_NONROT_U_MAX_MM = RIM_BOUGHT["joint_u_mm"][0] - 5.0      # 52.2
 assert TIRE_BOUGHT["rim_width_range_in"][0] * 25.4 <= RIM_BOUGHT["width_mm"] \

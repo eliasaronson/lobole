@@ -29,8 +29,11 @@ _OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
 MATERIAL_SLUG = "aluminum_7075_t6"
 AL7075 = {"young_gpa": 71.7, "poisson": 0.33, "density_kg_m3": 2810.0,
           "yield_mpa": 503.0}
-R_OUT = H.RIM_INNER_R - 5.0 - 1.0  # 111: T 2.6.4's 5 mm, 1 mm for the
-#                                    facets of the rim's real profile
+import fs_spec as S  # noqa: E402
+# The upright's outer radius, as its topology domain was drawn (5 mm inside
+# the generic rim's 117 and 1 mm for facets). The bought rim's barrel
+# allows 117.25 (fs_spec RIM_NONROT_R_MAX_MM): the upright keeps 6 mm more.
+R_OUT = S.RIM_NONROT_R_MAX_MM - 6.0
 GEARBOX_R = None                   # set from the gears
 WALL = C.GEARBOX_WALL_MIN          # 3 mm round the gearbox (T 7.3.2: the
 #                                    planetary's shield is the upright, 7075
@@ -241,6 +244,26 @@ def tro_bolt_axis(pts):
     return np.array([-math.sin(th), math.cos(th), 0.0])
 
 
+# The bought joints the clevises carry (fs_suspension.JOINTS): the ball of a
+# GE 12 E (B 10) at the ball joints, of a SAKAC 8 M rod end (B 12) at the
+# tie rod / toe link. Each ear has a boss (an integral misalignment spacer)
+# that the ball's faces bear on, narrower than the ball's land, so the
+# housing round the ball tilts inside the slot to the bearing's own angle.
+BJ_BALL_W, BJ_BOSS_D = 10.0, 14.4
+TRO_BALL_W, TRO_BOSS_D = 12.0, 12.0
+
+
+def bosses(part, k, body, c, axis, half_slot, half_ball, d):
+    """A boss on each ear's inner face, from the slot's face to the ball's."""
+    if half_slot - half_ball < 0.05:
+        return body
+    for sg in (1.0, -1.0):
+        b = _rod(part, f"{k} boss {sg:+.0f}", c + sg * axis * half_ball,
+                 c + sg * axis * (half_slot + 0.5), d)
+        body = _bool(part, f"+{k} boss {sg:+.0f}", body, b, "union")
+    return body
+
+
 def bolt_holes(part, body, pts):
     """The clevis bolts: through the ball joints along the kingpin, through
     the tie-rod end vertically (local Y); returns the body."""
@@ -249,19 +272,35 @@ def bolt_holes(part, body, pts):
         c = pts[k]
         # from the gearbox's wall outward (a blind bore at the inner ear)
         sgn = 1.0 if c[1] > 0 else -1.0
+        # the slot between the clevis ears for the wishbone's bearing
+        # housing (OD 28, C 7: it tilts 10 deg inside the 12 mm slot)
+        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 32.0)
+        body = _bool(part, f"{k} clevis", body, slot, "subtract")
+        body = bosses(part, k, body, c, kp, 6.0, BJ_BALL_W / 2, BJ_BOSS_D)
+        # the bolt goes in from outside and is tapped into the inner ear (a
+        # nut there would sit inside the gearbox's wall)
         tool = _rod(part, f"{k} bolt", c - sgn * kp * 12.0,
                     c + sgn * kp * 40.0, BJ_BOLT_D)
         body = _bool(part, f"{k} bore", body, tool, "subtract")
-        # the slot between the clevis ears for the wishbone's bearing
-        # housing (OD 28, B 10; +2 mm all round)
-        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 32.0)
-        body = _bool(part, f"{k} clevis", body, slot, "subtract")
+        # a spot face for the head (an M12 hex's 20.9 across corners) on
+        # the outer ear: the arm's end is oblique to the bolt
+        spot = _rod(part, f"{k} spot face", c + sgn * kp * (6.0 + MACH["ear_t"]),
+                    c + sgn * kp * 45.0, 24.0)
+        body = _bool(part, f"{k} spot", body, spot, "subtract")
     c = pts["TRO"]
     b = tro_bolt_axis(pts)
     slot = _rod(part, "TRO slot", c - b * 8.0, c + b * 8.0, 29.0)
     body = _bool(part, "TRO clevis", body, slot, "subtract")
+    body = bosses(part, "TRO", body, c, b, 8.0, TRO_BALL_W / 2, TRO_BOSS_D)
     tool = _rod(part, "TRO bolt", c - b * 25.0, c + b * 25.0, TRO_BOLT_D)
-    return _bool(part, "TRO bore", body, tool, "subtract")
+    body = _bool(part, "TRO bore", body, tool, "subtract")
+    # spot faces for the head and the nut (M8: 14.4 across corners): the
+    # ears are rods across the bolt, round where they bear
+    for sg in (1.0, -1.0):
+        spot = _rod(part, f"TRO spot face {sg:+.0f}", c + sg * b * 18.0,
+                    c + sg * b * 40.0, 16.0)
+        body = _bool(part, f"TRO spot {sg:+.0f}", body, spot, "subtract")
+    return body
 
 
 def caliper_lug(part, pts):
@@ -281,7 +320,8 @@ def domain(app, pts):
         "" if pts["axle"] == "front" else "_rear"))
     body = _revolve(part, "domain", profile(pts), Plane.xz().json())
     body = _bool(part, "domain - caliper", body,
-                 caliper_recess(part, pts, SNOUT_R + 1.0), "subtract")
+                 caliper_recess(part, pts, C.BRAKE["cal_r"][0] - 1.0),
+                 "subtract")
     body = bolt_holes(part, body, pts)
     return part
 
@@ -479,8 +519,9 @@ MACH = {
     "sleeve_wall": 2.5,     # round the motor: the T 7.3.4 scatter shield
     #                         (7075-T6 2.5 mm >= 6061-T6 2 mm)
     "ring_wall": 3.0,       # round the stage-1 planets (T 7.3.2: 3 mm Al)
-    "flange_over_ring": 4.0,  # the ring gear's seat
-    "end_over": 3.0,        # the end wall over the ring seat
+    "flange_over_ring": C.SEAT_OVER_RING,  # the ring gear's seat
+    "end_over": C.END_OVER_SEAT,   # the end wall over the ring seat: 1 mm,
+    #                         so the disc's bell passes over it (it was 3)
     "snout_wall": 7.0,      # (unused since the bearing moved into the wall)
     "arm_w": 18.0,          # an arm's width at its root
     "spine_d": 12.0,        # the clevis's back
@@ -494,10 +535,18 @@ MACH = {
     "web_chamfer": 10.0,
 }
 # per axle: the front's arms carry less than the rear's toe-link ears (its
-# minimum sat at 3.3 with MACH), so they thin further
+# minimum sat at 3.3 with MACH), so they thin further. The rear sat at 7.5
+# once its lower ear joined its spine; on the bought rim's layout (the
+# stack 29 mm inboard, the caliper's lug over the stage-1 wall) its
+# toe-link arm and ears thin to the front's, for 1.88 kg (was 2.05) and a
+# minimum of 3.35 (cornering), beside the front's 3.13. Thinner tried and
+# refused by the study: arms 16 / spines 11 put 308 MPa at the upper ball
+# joint's outer ear in traction (1.49); arms 14 with a 3 mm web, 257 MPa at
+# the web's top edge in cornering (1.79). The target is >= 2 against 7075's
+# yield in the worst case; the arms' sizes stay the base's.
 MACH_AXLE = {"front": {"front_wall": 2.0,
                        "plate_t": 3.0, "tro_ear_d": 9.0},
-             "rear": {}}
+             "rear": {"tro_ear_d": 9.0, "tro_arm_d": 16.0}}
 MACH_BASE = dict(MACH)
 MACH_FIRST = {"sleeve_wall": 3.0, "ring_wall": 5.0, "flange_over_ring": 6.0,
               "end_over": 5.0, "arm_w": 26.0, "spine_d": 16.0, "ear_t": 9.0,
@@ -599,14 +648,19 @@ def machined(app, pts, name="upright_FL"):
     # mounting face, the caliper's room left
     zc = pts["cal_face_z"]
     half = math.degrees(C.CALIPER["len_est"] / 2 / 90.0) + 4.0
+    # (it starts over the stage-1 wall: the caliper sits just outboard of
+    # that wall since the bought rim moved the brake inboard, and a lug as
+    # thin as the gap between them would bend under the caliper's torque)
+    lz0 = min(s1e + 2.0, L["stage1"][0])
     lug = _revolve(part, "caliper lug",
-                   [(seat_o - 3.0, s1e + 2.0), (R_OUT - 2.0, s1e + 2.0),
+                   [(seat_o - 3.0, lz0), (R_OUT - 2.0, lz0),
                     (R_OUT - 2.0, zc), (seat_o - 3.0, zc)],
                    sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
     body = _bool(part, "+caliper lug", body, lug, "union")
     # the caliper's room, out of the end wall's outside in its sector
     body = _bool(part, "-caliper room", body,
-                 caliper_recess(part, pts, SNOUT_R + 1.0), "subtract")
+                 caliper_recess(part, pts, C.BRAKE["cal_r"][0] - 1.0),
+                 "subtract")
     # the front wall the optimiser kept: a C round the front half from the
     # upper ball joint past the caliper lug to the lower one
     a0 = math.degrees(math.atan2(pts["LBJ"][1], pts["LBJ"][0])) - 4.0

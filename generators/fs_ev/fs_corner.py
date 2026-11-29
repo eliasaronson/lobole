@@ -251,10 +251,14 @@ CALIPER = {"name": "ISR 22-049", "piston_d": 25.0, "pistons": 2,
            "swept_h": 27.0, "pitch": 56.0, "bolt_offset": 15.0,
            "mass_kg": 0.29, "len_est": 80.0, "width_est": 46.0,
            "over_disc_est": 12.0}
-# Disc: as large as the rim allows with the caliper outside it inside the
-# non-rotating limit (rim inner radius 117 - 5 mm, T 2.6.4): caliper top =
-# disc radius + 12 (est.) <= 112 - 5 margin -> disc 190.
-DISC_OD = 2 * (H.RIM_INNER_R - 5.0 - CALIPER["over_disc_est"] - 5.0)  # 190
+# The disc and the caliper inside the BOUGHT wheel (fs_spec RIM_BOUGHT,
+# scratch/fs_ev/wheels.md): brake_layout() below sets the disc's size and
+# where the stack sits. CAL_R_IN_MARGIN: the caliper's body reaches 2 mm
+# under the pads' swept band (radially); a 2.5 mm steel bell carries the
+# disc from the hub over the upright's end wall, 2 mm clear of both.
+CAL_R_IN_MARGIN = 2.0
+BELL_T = 2.5
+RUN_GAP = 2.0          # a rotating part to a still one, radially
 DISC_T = 4.8          # inside ISR's 4.6-5.0
 MU_PAD = 0.45         # a typical race pad's friction coefficient
 
@@ -372,15 +376,11 @@ def brake_check():
 
 
 # --- axial layout (u, mm outboard of the wheel-centre plane) -------------
-LAYOUT = {
-    # Stacked so the caliper ends inside the wheel: the outboard bearing
-    # sits IN the end wall, and the whole stack moved 10 mm inboard of the
-    # first layout. The caliper (ISR 22-049, radial mount; its axial width
-    # is not published, CALIPER["width_est"]) is centred on the disc and
-    # must end 3 mm short of the wheel's centre (WHEEL_CENTRE_U), which a
-    # clearance requirement over the heave and steer studies proves
-    # (corner_assembly.py). The first layout put it 11 mm past the rim's
-    # outboard edge.
+# The stack as first laid out (motor in the upright's sleeve, the inboard
+# bearing's web, the stepped planetary, the carrier plate, the end wall with
+# the outboard bearing), before the bought wheel moved it: STACK_SHIFT
+# (brake_layout) moves all of it inboard together.
+_STACK = {
     "motor": (-118.0, -16.0),        # MOTOR length (est.), inside the sleeve
     "web": (-16.0, -2.0),            # the inboard bearing's seat
     "bearing_in": (-14.0, -4.0),
@@ -389,14 +389,98 @@ LAYOUT = {
     "carrier_plate": (41.0, 44.0),
     "end_wall": (44.0, 56.0),        # carries the outboard bearing
     "bearing_out": (45.0, 55.0),
-    "disc": (62.9 - DISC_T / 2, 62.9 + DISC_T / 2),
-    "hub_flange": (84.0, 90.0),      # the wheel's centre-lock flange
 }
-# The wheel's centre (its spokes, the centre-lock face): a 5 mm disc from
-# the hub flange out to the rim's barrel, just inside the tire's outboard
-# sidewall (u 95.25): envelope, u 90..95. A design constraint on the wheel:
-# its centre at the outboard lip, as hub-motor FS wheels have it.
-WHEEL_CENTRE_U = (90.0, 95.0)
+# the upright's walls round the gearbox (corner_upright.MACH: 3 mm round
+# the stage-1 planets' running room, 4 mm over the ring gear's seat, 1 mm
+# more for the end wall that holds the ring)
+STAGE1_WALL_END_OVER = 5.0       # stage1's end + 1 + 4: the wall's end
+SEAT_OVER_RING = 4.0
+END_OVER_SEAT = 1.0
+NONROT_TO_RIM = 5.0 + 0.5        # T 2.6.4, and 0.5 mm for the facets
+
+
+def shell_inboard_surface():
+    """The inner Keizer half's section in (u, r): what the caliper keeps
+    T 2.6.4's 5 mm from (its mounting flange comes down to r 79.4 at the
+    joint and its cone runs back inboard to the barrel: at r 114 it is at
+    u 45, not the joint's 57)."""
+    import corner_wheel as W
+    return [(W.JOINT_U[0] + z, r) for r, z in W.INNER_RZ]
+
+
+def _seg_dist(p, a, b):
+    ax, ay = a
+    dx, dy = b[0] - ax, b[1] - ay
+    t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy)
+                     / (dx * dx + dy * dy or 1.0)))
+    return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy)
+
+
+def _box_to_poly(u0, u1, r0, r1, poly, n=40):
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        pts += [(u0 + t * (u1 - u0), r0), (u0 + t * (u1 - u0), r1),
+                (u0, r0 + t * (r1 - r0)), (u1, r0 + t * (r1 - r0))]
+    return min(_seg_dist(p, a, b) for p in pts
+               for a, b in zip(poly, poly[1:] + poly[:1]))
+
+
+def brake_layout(g=None):
+    """The disc's size and the stack's shift, from three things in the way:
+
+    - the caliper's body reaches under the pads to r1 = disc r - swept band
+      - 2; the disc's bell must pass under its outboard half, over the
+      upright's end wall (the ring gear's seat + 1 mm): so r1 >= end wall
+      + 2 + bell + 2. That sets the SMALLEST disc: 204 mm.
+    - the caliper (its width an estimate) keeps NONROT_TO_RIM from the
+      inner shell's section: that sets how far outboard its face may be.
+    - the stage-1 gear wall (r 80.5, the planets' tips) is wider than the
+      caliper's inner radius, so the caliper sits wholly outboard of it,
+      2 mm clear: that sets the stack's shift inboard.
+    A bigger disc moves the caliper's top out into the shell's cone and the
+    stack further in; the smallest that passes the bell is the choice."""
+    g = g or choose_gears()
+    ring_r = g["ring_od"] / 2
+    end_r = ring_r + SEAT_OVER_RING + END_OVER_SEAT
+    bell_in = end_r + RUN_GAP
+    bell_out = bell_in + BELL_T
+    r1_min = bell_out + RUN_GAP
+    disc_r = math.ceil(r1_min + CAL_R_IN_MARGIN + CALIPER["swept_h"])
+    r1 = disc_r - CALIPER["swept_h"] - CAL_R_IN_MARGIN
+    r2 = disc_r + CALIPER["over_disc_est"]
+    shell = shell_inboard_surface()
+    w = CALIPER["width_est"]
+    u_out = 60.0
+    while _box_to_poly(u_out - w, u_out, r1, r2, shell) < NONROT_TO_RIM:
+        u_out -= 0.5
+    wall_end0 = _STACK["stage1"][1] + STAGE1_WALL_END_OVER
+    shift = math.floor((u_out - w) - RUN_GAP - wall_end0)
+    return {"disc_od": 2.0 * disc_r, "cal_r": (r1, r2),
+            "cal_u": (u_out - w, u_out), "disc_u": u_out - w / 2,
+            "bell_r": (bell_in, bell_out), "end_wall_r": end_r,
+            "stack_shift": float(shift),
+            "to_shell_mm": round(_box_to_poly(u_out - w, u_out, r1, r2,
+                                              shell), 2)}
+
+
+BRAKE = brake_layout()
+DISC_OD = BRAKE["disc_od"]
+STACK_SHIFT = BRAKE["stack_shift"]
+_zc = BRAKE["disc_u"]
+LAYOUT = {k: (a + STACK_SHIFT, b + STACK_SHIFT) for k, (a, b) in _STACK.items()}
+LAYOUT.update({
+    "disc": (_zc - DISC_T / 2, _zc + DISC_T / 2),
+    # the hub's flange for the disc's bell, just outboard of the end wall
+    "disc_flange": (LAYOUT["end_wall"][1] + 1.0, LAYOUT["end_wall"][1] + 5.0),
+    "hub_flange": (84.0, 90.0),      # the wheel centre's face bolts here
+})
+# The bell: from the hub's disc flange inboard over the end wall to the
+# disc's inner edge, rotating with it
+BELL_U = (LAYOUT["disc"][0], LAYOUT["disc_flange"][1] + 3.0)
+# The wheel's centre (corner_wheel.CENTRE): its clamp ring between the
+# shells at the joint, its face on the hub flange
+WHEEL_CENTRE_U = (S.RIM_BOUGHT["joint_u_mm"][0], 95.0)
 CALIPER_TO_WHEEL_MIN = 3.0   # mm, the caliper to the wheel's centre
 # The caliper sits ahead of the axle and above it (the tie rod is behind
 # and low, the ball joints top and bottom): its centre line at this angle

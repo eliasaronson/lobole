@@ -77,7 +77,10 @@ DRIVE_FRAC_R = (1 - FRONT_FRAC) + COG_H / S.WHEELBASE_MM * ACCEL_G  # ~0.705
 # bearing is ~22-26 mm OD, plus the upright's wall): ball joint centres
 # stay inside r = 117 - 5 - 17 = 95 from the wheel axis. fs_corner.py
 # checks the real thing with a clearance requirement.
-RIM_INNER_R = S.RIM_DIAMETER_MM / 2 - 10.0        # 117, see above
+# (The bought Keizer shells' barrel is r 122.25: fs_spec RIM_BOUGHT. The
+# search's bound stays the generic rim's, which the hardpoints were found
+# inside; corner_assembly checks the real rim with T 2.6.4's requirement.)
+RIM_INNER_R = 254.0 / 2 - 10.0                    # 117, see above
 BJ_R_MAX = RIM_INNER_R - 5.0 - 17.0               # 95
 HALF_RIM_W = S.RIM_WIDTH_MM / 2                   # 88.9
 
@@ -130,7 +133,12 @@ TARGETS = {
 }
 
 # --- fixed layout choices (not searched) -------------------------------
-PRL_IN = 95.0   # the pushrod's mount on the LCA, mm inboard of the LBJ
+# The pushrod's mount on the LCA, mm inboard of the LBJ. 135, not 95: the
+# bought rim moved the gear stack and the motor 29 mm inboard
+# (fs_corner.brake_layout), and the motor's inboard end then swung through
+# the pushrod's lower rod end at lock (-16 mm by a python sweep; the app's
+# clearance requirement read a clash). At 135 it passes ~7 mm clear.
+PRL_IN = 135.0
 AXLE = {
     "front": {"x": 0.0, "track": S.TRACK_F_MM,
               # wishbone pivot x positions relative to the axle: as wide a
@@ -140,8 +148,13 @@ AXLE = {
               # (stage_suspension's clearance requirements found it). 220-
               # 250 leaves >= 3.5 mm.
               "uca_dx": (-100.0, 120.0), "lca_dx": (-110.0, 140.0),
-              # tie rod outer at lower-wishbone level, behind the axle
-              "tro_dx": 70.0, "tro_dz": -52.0,
+              # tie rod outer at lower-wishbone level, behind the axle.
+              # 85, not 70: the bought rim's shells put the brake 29 mm
+              # further inboard and the motor with it (fs_corner.LAYOUT),
+              # and at 70 its inboard end swung into the tie rod at lock
+              # (-0.4 mm by a python sweep with the sleeve); at 85 the rod
+              # passes ~6 mm behind it, for bump steer 0.034 -> 0.048 deg
+              "tro_dx": 85.0, "tro_dz": -52.0,
               # pushrod lower end on the LCA, this far inboard of the LBJ:
               # clear of the inboard end of the upright's motor sleeve
               # (fs_corner.LAYOUT; at 55 the app's clearance over the heave
@@ -1260,6 +1273,13 @@ def main():
                 sol["cost_B"] = float(cb)
                 sol["C"] = stage_c(axle, sol["A"], sol["B"])
                 print(axle, "B", round(cb, 4), np.round(qb, 2))
+        if "--stage-b-front" in sys.argv:
+            # the front steering re-searched alone (its arm moved), the
+            # wishbones and the rockers kept
+            sol = sols["front"]
+            qb, cb = stage_b("front", sol["A"])
+            sol["B"], sol["cost_B"] = [float(v) for v in qb], float(cb)
+            print("front B", round(cb, 4), np.round(qb, 2))
         if "--stage-c" in sys.argv:
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept

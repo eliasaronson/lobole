@@ -104,24 +104,30 @@ def build_parts(app, pts, sx):
          b_in["d"] / 2, b_in["d"] / 2 - 6.0)
     _ann(p, "hub tube", L["carrier_plate"][0], L["hub_flange"][1],
          b["d"] / 2, b["d"] / 2 - 6.0)
-    _ann(p, "disc flange", L["end_wall"][1] + 1.0, L["disc"][0], 62.0,
-         b["d"] / 2 - 1)
+    # the disc's flange, just outboard of the end wall: the bell bolts on
+    _ann(p, "disc flange", L["disc_flange"][0], L["disc_flange"][1],
+         C.BRAKE["bell_r"][0] - 4.0, b["d"] / 2 - 1)
     _ann(p, "wheel flange", L["hub_flange"][0], L["hub_flange"][1], 56.0,
          b["d"] / 2 - 1)
     p.material("aluminum_6061_t6")
     spin_frame(p, pts["axle"])
     made[f"hub_{sx}"] = p
-    # disc
+    # disc on its bell: the friction ring (inside the rim's brake clearance
+    # since the bought wheel, fs_corner.brake_layout), the bell back over
+    # the upright's end wall to the hub's disc flange
     p = U.fresh_part(app, f"disc_{sx}")
-    _ann(p, "disc", L["disc"][0], L["disc"][1], C.DISC_OD / 2, 58.0)
+    b0, b1 = C.BRAKE["bell_r"]
+    _ann(p, "disc", L["disc"][0], L["disc"][1], C.DISC_OD / 2, b0)
+    _ann(p, "bell", L["disc"][1], C.BELL_U[1], b1, b0)
+    _ann(p, "bell flange", L["disc_flange"][1], C.BELL_U[1],
+         b0, C.BRAKE["bell_r"][0] - 4.0)
     p.material("steel")
     spin_frame(p, pts["axle"])
     made[f"disc_{sx}"] = p
     # caliper (ISR 22-049 envelope; length and width estimated): a C round
     # the disc, its two halves and the bridge over the disc's edge
     p = U.fresh_part(app, f"caliper_{sx}")
-    r1 = C.DISC_OD / 2 - C.CALIPER["swept_h"] - 4.0
-    r2 = C.DISC_OD / 2 + C.CALIPER["over_disc_est"]
+    r1, r2 = C.BRAKE["cal_r"]
     zc = sum(L["disc"]) / 2
     half_w = C.CALIPER["width_est"] / 2
     r_mid = (r1 + r2) / 2
@@ -147,8 +153,68 @@ def run(d, g_gear, clock, axles=("front", "rear")):
     out = {}
     for axle in axles:
         out[axle] = run_axle(app, d, g_gear, clock, axle)
+        t0 = time.time()
+        out[axle]["right"] = right_corner(d, axle)
+        clock(f"corner {axle}: right corner (mirrored occurrences)", t0)
+        t0 = time.time()
+        out[axle]["upright_joints"] = upright_contacts(app, d, axle)
+        clock(f"corner {axle}: the joints on the uprights", t0)
     d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
     return out
+
+
+def right_corner(d, axle):
+    """The right corner: every left corner part placed again as its
+    mirror image (add_occurrence mirror_of, about the car's centre plane:
+    the right upright IS the left one, reflected, not a second part), then
+    fastened where it stands to the right stand-in upright's `spin` frame
+    (add_mate derive: pose), so the suspension's studies carry it. A
+    standard part keeps its hand and cannot be mirrored: the corner has
+    none (its bearings are envelopes)."""
+    sx = U.SUFFIX[axle]
+    rx = sx[0] + "R"
+    d.call("set_active_part", part=f"susp_{axle}")
+    occs = {o["name"]: o for o in d.call("list_occurrences")["occurrences"]}
+    stand_in = occs[f"upright_{rx}"]["id"]
+    made = {}
+    for base in ("upright_mach", "motor", "bearings", "hub", "disc",
+                 "caliper"):
+        src = occs[f"{base}_{sx}"]
+        r = d.call("add_occurrence", name=f"{base}_{rx}",
+                   mirror_of={"occurrence": src["id"], "plane": "XZ"})
+        if r.get("error"):
+            raise SystemExit(f"{base}_{rx}: {r}")
+        m = d.call("add_mate", type="fastened", name=f"{base}_{rx} on upright",
+                   a={"occurrence": stand_in, "frame": "spin"},
+                   b={"occurrence": r["id"], "frame": "spin"}, derive="pose")
+        if m.get("error"):
+            raise SystemExit(f"{base}_{rx} mate: {m}")
+        made[base] = r["id"]
+    before = {o["name"]: o["transform"] for o in
+              d.call("list_occurrences")["occurrences"]}
+    sol = d.call("solve_assembly")
+    now = {o["name"]: o for o in d.call("list_occurrences")["occurrences"]}
+    hold = {}
+    for base in made:
+        a = np.array(before[f"{base}_{rx}"]["position"])
+        b = np.array(now[f"{base}_{rx}"]["transform"]["position"])
+        qa = np.array(before[f"{base}_{rx}"]["orientation"])
+        qb = np.array(now[f"{base}_{rx}"]["transform"]["orientation"])
+        hold[f"{base}_{rx}"] = {
+            "moved_mm": round(float(np.linalg.norm(a - b)), 4),
+            "turned_deg": round(float(np.degrees(
+                2 * np.arccos(min(1.0, abs(qa @ qb))))), 4),
+            "mirrored": bool(now[f"{base}_{rx}"]["transform"].get(
+                "mirror", now[f"{base}_{rx}"].get("mirrored")))}
+        if hold[f"{base}_{rx}"]["moved_mm"] > 0.01 or \
+                hold[f"{base}_{rx}"]["turned_deg"] > 0.01:
+            raise SystemExit(f"{base}_{rx}: the fastened mate moved it "
+                             f"{hold[f'{base}_{rx}']}")
+    return {"how": "add_occurrence mirror_of {occurrence: left, plane: XZ}, "
+            "fastened to the right stand-in upright with derive: pose",
+            "solve": {k: sol.get(k) for k in ("errored_mates", "dof",
+                                              "loops_closed")},
+            "hold": hold}
 
 
 STUDIES = {"front": {"rim": ("heave", "steer_static", "steer_bump"),
@@ -186,22 +252,22 @@ def run_axle(app, d, g_gear, clock, axle):
     reqs = []
     t0 = time.time()
     still = (f"upright_mach_{sx}", f"motor_{sx}", f"caliper_{sx}", f"bearings_{sx}")
-    for sname in (f"{axle} {k}" for k in STUDIES[axle]["rim"]):
-        for part in still:
-            reqs.append(app.require(
-                f"rim clears {part} ({sname}) T 2.6.4",
-                {"kind": "clearance", "document": asm_id,
-                 "a": occs[f"wheel_{sx}"], "b": new[part], "mode": "exact",
-                 "motion_study": studies[sname]},
-                at_least=5.0, source="T 2.6.4"))
-    # the caliper ends inside the wheel: >= 3 mm to the wheel's centre
-    for sname in (f"{axle} {k}" for k in STUDIES[axle]["rim"]):
+    # The wheel turns on the upright and everything below is fastened to
+    # it: the rim's distance to each still part is the same at every pose
+    # of the suspension, so each is one exact check (it was one per study)
+    for part in still:
         reqs.append(app.require(
-            f"{sx} caliper clears the wheel centre ({sname})",
+            f"rim clears {part} T 2.6.4",
             {"kind": "clearance", "document": asm_id,
-             "a": occs[f"wheelcentre_{sx}"], "b": new[f"caliper_{sx}"],
-             "mode": "exact", "motion_study": studies[sname]},
-            at_least=C.CALIPER_TO_WHEEL_MIN, source="packaging (wheel)"))
+             "a": occs[f"wheel_{sx}"], "b": new[part], "mode": "exact"},
+            at_least=5.0, source="T 2.6.4"))
+    # the caliper ends inside the wheel: >= 3 mm to the wheel's centre
+    reqs.append(app.require(
+        f"{sx} caliper clears the wheel centre",
+        {"kind": "clearance", "document": asm_id,
+         "a": occs[f"wheelcentre_{sx}"], "b": new[f"caliper_{sx}"],
+         "mode": "exact"},
+        at_least=C.CALIPER_TO_WHEEL_MIN, source="packaging (wheel)"))
     for sname in (f"{axle} {k}" for k in STUDIES[axle]["members"]):
         for a_ in (f"pushrod_{sx}", f"lca_{sx}", f"uca_{sx}", f"tierod_{sx}"):
             for part in (f"motor_{sx}", f"upright_mach_{sx}", f"caliper_{sx}"):
@@ -215,6 +281,17 @@ def run_axle(app, d, g_gear, clock, axle):
                      "a": occs[a_], "b": new[part], "mode": "exact",
                      "motion_study": studies[sname]},
                     at_least=2.0, source="packaging"))
+    # the disc runs clear of the upright and through the caliper's slot
+    reqs.append(app.require(
+        f"{sx} disc clears the upright", {
+            "kind": "clearance", "document": asm_id,
+            "a": new[f"disc_{sx}"], "b": new[f"upright_mach_{sx}"],
+            "mode": "exact"}, at_least=1.5, source="packaging (brake)"))
+    reqs.append(app.require(
+        f"{sx} disc clears the caliper", {
+            "kind": "clearance", "document": asm_id,
+            "a": new[f"disc_{sx}"], "b": new[f"caliper_{sx}"],
+            "mode": "exact"}, at_least=1.0, source="packaging (brake)"))
     # T 7.3.4: the motor's scatter shield is the upright's 7075 sleeve
     wall = U.MACH["sleeve_wall"]
     d.call("set_variable", name=f"corner_{sx.lower()}_shield_wall_mm",
@@ -256,3 +333,34 @@ def run_axle(app, d, g_gear, clock, axle):
                                               "loops_closed")},
             "requirements": rows, "summary": chk.get("summary"),
             "shield_wall_mm": wall, "masses_kg_as_modelled": masses}
+
+
+def upright_contacts(app, d, axle):
+    """The joints on the machined uprights, both sides: each bolt in its
+    clevis, each ball on its bosses (the suspension stage holds the rest of
+    each joint: suspension.json `joints`)."""
+    import json
+    sx = U.SUFFIX[axle]
+    sj = json.loads((OUT / "suspension.json").read_text())["axles"][axle]
+    asm = app.assembly(f"susp_{axle}", create=False)
+    asm.activate()
+    occs = {o["name"]: o["id"] for o in
+            d.call("list_occurrences")["occurrences"]}
+    ids = []
+    for side in ("L", "R"):
+        up = occs[f"upright_mach_{sx[0]}{side}"]
+        for k in ("lbj", "ubj", "tro"):
+            jr = sj["joints"][f"{k} {sx[0]}{side}"]
+            for nm, o in ((f"{k} {sx[0]}{side}: bolt in the upright's clevis",
+                           jr["bolt"][0]),
+                          (f"{k} {sx[0]}{side}: ball on the upright's "
+                           "bosses", jr["ball"])):
+                ids.append(app.require(
+                    f"contact {nm}", {"kind": "contact", "document": asm.id,
+                                      "a": o, "b": up, "expect": "touching"},
+                    source="joint"))
+    chk = d.request("check_requirements", {"ids": ids}, timeout=1800)
+    rows = [{"name": r.get("name"), "state": r.get("state"),
+             "detail": r.get("detail") if r.get("state") != "pass" else None}
+            for r in chk.get("requirements", [])]
+    return {"requirements": rows, "summary": chk.get("summary")}

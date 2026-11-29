@@ -303,7 +303,16 @@ def main():
                                          for a in ("front", "rear")}}
     rec["layout_u_mm"] = C.LAYOUT
     rec["brake"] = {"disc_od": C.DISC_OD, "caliper": C.CALIPER,
-                    **C.brake_check()}
+                    "layout": C.BRAKE, **C.brake_check()}
+    import corner_wheel as W
+    rec["wheel"] = {
+        "tire": W.TIRE["name"], "rim": W.RIM["name"],
+        "shell_volumes_mm3_revolved": W.shell_volumes(),
+        "shell_volumes_mm3_keizer_step": {"inner": 485092.2,
+                                          "outer": 189523.8},
+        "note": "the shells are revolved from sections of Keizer's own STEP "
+                "(traced through the axis by project_section); the STEP's "
+                "volumes by the app's import"}
     if "gearbox" in steps:
         rec["gearbox"] = build_gearbox(d, g, clock)
         print(json.dumps(rec["gearbox"], indent=1, default=str))
