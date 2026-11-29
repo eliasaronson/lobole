@@ -144,6 +144,11 @@ struct Answer {
   // SearchOptions::least: the size nothing under was tried.
   double least = 0.0;
   std::optional<Bound> bound;
+  // A size the search's bracket said could not build, which did: the
+  // builder is not consistent on these edges (OpenCASCADE fails a blend at
+  // scattered sizes where its ends meet free-form faces at shallow angles).
+  // The one nearest the asked size that was found (ProbeOutside).
+  std::optional<double> alsoBuilds;
 };
 
 // Thrown by a search's `builds` when its build was stopped part way (a
@@ -161,6 +166,16 @@ struct SearchOptions {
   // No candidate under it is built (a Shell's search passes 0).
   double least = kLeastBlend;
 };
+
+// After a search that found no bound: tries a few sizes the bracket says
+// cannot build -- above the asked size when nothing built, between the
+// largest that built and the asked size otherwise -- and keeps in
+// `alsoBuilds` the one nearest the asked size that does. A builder that
+// fails at scattered sizes otherwise gets a sentence saying nothing builds,
+// or naming a largest when a larger one builds. `cap`, when set, is a size
+// past which nothing is tried (a bound that refuses). Up to three builds.
+void ProbeOutside(Answer& a, const std::function<bool(double)>& builds,
+                  const std::function<bool()>& stop, std::optional<double> cap);
 
 // The largest size that builds, given that `asked` does not. The first
 // candidate sits just under `bound` when it is below the asked size (where

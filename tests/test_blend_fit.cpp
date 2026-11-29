@@ -682,3 +682,55 @@ TEST_CASE("The size that fits a tee's joint builds a round's volume",
           std::string::npos);
   }
 }
+
+// The search assumes a size that fails above fails below. OpenCASCADE does
+// not always oblige: on a wrench outline drawn with splines a fillet built
+// at 0.09, 0.15 and 0.7 mm and failed at 0.1, 0.04 and 1.5 mm, and the
+// sentence said no radius builds down to a thousandth of a millimetre, or
+// named 0.457 mm the largest when 1.2 mm built. A few sizes outside the
+// bracket are tried, and the one that builds is said and offered.
+TEST_CASE("A builder that fails at scattered sizes is said so, with a size "
+          "that builds",
+          "[fillet][fit]") {
+  const auto never = [] { return false; };
+  SECTION("nothing below the size asked, something above") {
+    const auto builds = [](double c) { return c > 0.14 && c < 0.16; };
+    fit::Answer a = fit::LargestThatBuilds(0.1, std::nullopt, builds, never,
+                                           {.seedIsBound = false});
+    CHECK_FALSE(a.fits);
+    fit::ProbeOutside(a, builds, never, std::nullopt);
+    REQUIRE(a.alsoBuilds);
+    CHECK(*a.alsoBuilds == 0.15);
+    const std::string s = fit::Sentence(EdgeBlendOp::Fillet, a, "", "");
+    CHECK(s.find("but 0.15 mm does") != std::string::npos);
+    CHECK(fit::HintOf(a).fitsMm == 0.15);
+    // A refusing bound under it: nothing past it is tried.
+    fit::Answer capped = fit::LargestThatBuilds(0.1, std::nullopt, builds,
+                                                never, {.seedIsBound = false});
+    fit::ProbeOutside(capped, builds, never, 0.12);
+    CHECK_FALSE(capped.alsoBuilds);
+  }
+  SECTION("a largest found, and a larger that builds") {
+    const auto builds = [](double c) {
+      return c <= 0.457 || (c > 1.1 && c < 1.25);
+    };
+    fit::Answer a = fit::LargestThatBuilds(1.5, std::nullopt, builds, never,
+                                           {.seedIsBound = false});
+    REQUIRE(a.fits);
+    fit::ProbeOutside(a, builds, never, std::nullopt);
+    REQUIRE(a.alsoBuilds);
+    CHECK(*a.alsoBuilds == 1.2);
+    const std::string s = fit::Sentence(EdgeBlendOp::Fillet, a, "", "");
+    CHECK(s.find("but 1.2 mm builds too") != std::string::npos);
+    CHECK(fit::HintOf(a).fitsMm == 1.2);
+  }
+  SECTION("a consistent builder keeps the plain sentence") {
+    const auto builds = [](double c) { return c <= 0.5; };
+    fit::Answer a = fit::LargestThatBuilds(1.0, std::nullopt, builds, never,
+                                           {.seedIsBound = false});
+    fit::ProbeOutside(a, builds, never, std::nullopt);
+    CHECK_FALSE(a.alsoBuilds);
+    const std::string s = fit::Sentence(EdgeBlendOp::Fillet, a, "", "");
+    CHECK(s.find("the largest radius that fits is") != std::string::npos);
+  }
+}

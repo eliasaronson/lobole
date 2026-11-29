@@ -472,25 +472,31 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     // the one build under it (100 rims of a plate: 0.35 s against 0.3 s).
     const std::optional<fit::Bound> least =
         past ? past : fit::Least(fit::BlendBounds(base, onBase, op));
+    const auto builds = [&](double size) {
+      // A size builds as the feature builds it: on the body as it is,
+      // or else on the merged copy; the copy first, which builds more.
+      const CADShape built =
+          topo::EdgeBlendUnnamed(base.shape, onBase, op, size, /*merge=*/false);
+      if (built.IsValid() && unkept(built, size).empty())
+        return true;
+      if (!merges)
+        return false;
+      const CADShape asIs = topo::EdgeBlendUnnamed(body->shape, indices, op,
+                                                   size, /*merge=*/false);
+      return asIs.IsValid() && unkept(asIs, size).empty();
+    };
+    const auto stop = [] { return heavy::Cancelled(); };
     answer = fit::LargestThatBuilds(
-        asked, least,
-        [&](double size) {
-          // A size builds as the feature builds it: on the body as it is,
-          // or else on the merged copy; the copy first, which builds more.
-          const CADShape built = topo::EdgeBlendUnnamed(base.shape, onBase, op,
-                                                        size, /*merge=*/false);
-          if (built.IsValid() && unkept(built, size).empty())
-            return true;
-          if (!merges)
-            return false;
-          const CADShape asIs = topo::EdgeBlendUnnamed(body->shape, indices, op,
-                                                       size, /*merge=*/false);
-          return asIs.IsValid() && unkept(asIs, size).empty();
-        },
-        [] { return heavy::Cancelled(); },
+        asked, least, builds, stop,
         // A bound OpenCASCADE has been seen to build past is a first
         // guess, and the search goes on above it when it builds.
         {.seedIsBound = least && fit::Refuses(least->kind)});
+    // The search assumes what fails above fails below. Where the builder
+    // is not consistent, say so, with a size that builds.
+    fit::ProbeOutside(*answer, builds, stop,
+                      least && fit::Refuses(least->kind)
+                          ? std::optional<double>(least->size)
+                          : std::nullopt);
     fitMemo = fit::Memo{body->shape, indices, static_cast<int>(op), *answer};
   }
   if (past)

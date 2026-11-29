@@ -1706,6 +1706,19 @@ OpenCASCADE 7.9, so the search is bounded by its count; it asks
 `heavy::Cancelled()` before each candidate, and a stopped search reports
 the bracket it has.
 
+**A builder that is not consistent** (`fit::ProbeOutside`). The search
+assumes what fails above fails below, and OpenCASCADE does not always
+oblige: on a wrench outline drawn with splines, whose ends meet the lines
+at shallow angles, a fillet built at 0.09, 0.15 and 0.7 mm and failed at
+0.04, 0.1 and 1.5 mm. So after a search with no bound, up to three sizes
+the bracket ruled out are tried -- 1.5, 2 and 3 times the asked size when
+nothing built, 0.8, 0.6 and 0.45 of it when something did -- and the one
+nearest the asked size that builds is said ("no smaller radius builds on
+these edges, down to 0.00102 mm, but 0.15 mm does: the builder fails at
+some sizes on these edges and not at others ...") and is the size the
+tool window's **Use** button and `fits_mm` offer. Nothing past a bound
+that refuses is tried.
+
 A feature that stays broken is regenerated again and again. Its answer is
 kept on the feature (`FilletFeature::fitMemo`, restored by
 `CopyDerivedState` with the rest of the executed state), keyed on the input

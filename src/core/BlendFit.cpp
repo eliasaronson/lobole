@@ -970,7 +970,7 @@ Answer LargestThatBuilds(double asked, const std::optional<Bound>& bound,
   Answer a;
   a.asked = asked;
   a.fails = asked;
-  double lo = 0.0; // the largest that built; 0 = none yet
+  double lo = 0.0;        // the largest that built; 0 = none yet
   double seedBuilt = 0.0; // the seed's candidate, when it built
   // A candidate whose build was stopped part way (`builds` threw Stopped)
   // is neither: the search ends with the bracket it had.
@@ -1043,6 +1043,37 @@ Answer LargestThatBuilds(double asked, const std::optional<Bound>& bound,
   return a;
 }
 
+void ProbeOutside(Answer& a, const std::function<bool(double)>& builds,
+                  const std::function<bool()>& stop,
+                  std::optional<double> cap) {
+  if (a.stopped || a.bound)
+    return;
+  // Nearest the asked size first, so the first that builds is the answer.
+  std::vector<double> sizes;
+  if (!a.fits)
+    sizes = {1.5 * a.asked, 2.0 * a.asked, 3.0 * a.asked};
+  else
+    for (const double f : {0.8, 0.6, 0.45})
+      if (f * a.asked > 1.05 * *a.fits)
+        sizes.push_back(f * a.asked);
+  for (double c : sizes) {
+    c = RoundDown3(c);
+    if (cap && c > *cap)
+      continue;
+    if (stop())
+      return;
+    g_built.fetch_add(1, std::memory_order_relaxed);
+    try {
+      if (builds(c)) {
+        a.alsoBuilds = c;
+        return;
+      }
+    } catch (const Stopped&) {
+      return;
+    }
+  }
+}
+
 std::uint64_t CandidatesBuilt() { return g_built.load(); }
 
 std::optional<Answer> Memo::For(const CADShape& input,
@@ -1071,12 +1102,22 @@ std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
       s += Mm(a.fails) + " mm does not build either (the search was stopped)";
     return s + places;
   }
+  const std::string erratic =
+      ": the builder fails at some sizes on these edges and not at others, "
+      "so a size near the one wanted may build";
+  if (a.fits && a.alsoBuilds)
+    return s + "a search down from it found " + Mm(*a.fits) + " mm, but " +
+           Mm(*a.alsoBuilds) + " mm builds too" + erratic + places;
   if (a.fits) {
     s += "the largest " + param + " that fits is " + Mm(*a.fits) + " mm";
     if (a.bound)
       s += " (" + a.bound->why + ")";
     return s + places;
   }
+  if (a.alsoBuilds)
+    return s + "no smaller " + param + " builds on these edges, down to " +
+           Mm(a.fails) + " mm, but " + Mm(*a.alsoBuilds) + " mm does" +
+           erratic + places;
   s += "no " + param + " builds on these edges, down to " + Mm(a.fails) + " mm";
   if (!cause.empty())
     s += " (" + cause + ")";
@@ -1087,7 +1128,8 @@ FitHint HintOf(const Answer& a) {
   FitHint h;
   h.param = "radius";
   h.askedMm = a.asked;
-  h.fitsMm = a.fits;
+  // The one to use: a size that builds, nearest the one asked.
+  h.fitsMm = a.alsoBuilds ? a.alsoBuilds : a.fits;
   h.failsMm = a.fails;
   h.basis = "built";
   if (a.bound)
