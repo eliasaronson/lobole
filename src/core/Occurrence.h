@@ -490,7 +490,7 @@ struct Relation {
   // linear_n, epicyclic and planet (v171): the members, and mateA/mateB are
   // unused (0). `phase` is the relation's constant.
   std::vector<RelationTerm> terms;
-  // An epicyclic's STEPPED planets (vNEXT2): each planet is two gears on one
+  // An epicyclic's STEPPED planets (v242): each planet is two gears on one
   // shaft, the one with `planetTeethSun` meshing the sun and the one with
   // `planetTeethRing` the ring, so Willis reads
   // zs*sun + zr*(zp1/zp2)*ring - (zs + zr*zp1/zp2)*carrier = constant

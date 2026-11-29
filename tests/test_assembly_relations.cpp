@@ -1639,7 +1639,7 @@ TEST_CASE("A stepped planet: the carrier turns at the stepped Willis ratio "
   // The golden: the sun at 0.7 rad, the ring held, the carrier at the
   // stepped ratio (zs 14, zr 40, planet 18 at the sun and 13 at the ring).
   const fs::path golden = fs::path(TestSourceDir()) /
-                          "tests/golden/assembly/vNEXT2-stepped-epicyclic.json";
+                          "tests/golden/assembly/v242-stepped-epicyclic.json";
   auto gd = DocumentIO::LoadAssembly(golden.string());
   REQUIRE(gd.has_value());
   assembly::Solve(**gd, NoParts());

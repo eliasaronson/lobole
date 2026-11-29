@@ -916,7 +916,7 @@ json RelationToJson(const Relation& r) {
     }
     j["terms"] = std::move(terms);
     WriteExpr(j, "constant", r.phase);
-    if (r.planetTeethSun > 0 && r.planetTeethRing > 0) { // vNEXT2: stepped
+    if (r.planetTeethSun > 0 && r.planetTeethRing > 0) { // v242: stepped
       j["teeth_planet_sun"] = r.planetTeethSun;
       j["teeth_planet_ring"] = r.planetTeethRing;
     }
@@ -1237,7 +1237,7 @@ Relation RelationFromJson(const json& j) {
     }
     ReadExpr(j, "constant", r.phase);
     r.ratio = 1.0;
-    // vNEXT2: a stepped planet's two counts, as a pair and only on an
+    // v242: a stepped planet's two counts, as a pair and only on an
     // epicyclic. The coefficients above are what the solve reads; the
     // counts are what they came from, so set_relation can edit them.
     r.planetTeethSun = TeethOf(j, "teeth_planet_sun");

@@ -367,6 +367,8 @@ here; the golden corpus and git history cover them.
 | 238 | A feature type `SnapHook` {face {feature_id, element}, at_mm? [x, y, z], toward [x, y, z], and its sizes, each with `_expr` and each written only when given: length_mm, thickness_mm, tip_thickness_mm, width_mm, undercut_mm, lip_mm, root_radius_mm, catch_thickness_mm, insertion_deg, retention_deg, design_factor, friction}: a cantilever snap hook fused onto a flat face, the sizes left out derived from the catch and the print ([snap hook](../modeling/README.md#snap-hook)). An older build refuses the unknown type; an unknown key, a vector that is not three numbers and a size that is not a number are refused. Golden `v238-snap-hook` |
 | 239 | Material slugs `aluminum_7075_t6`, `polycarbonate` and `fr4` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `v239-materials-7075-pc-fr4` |
 | 240 | A feature's `mass_override` ({`density_kg_m3`} or {`mass_g`}): what the bodies it creates weigh over their material's density, and a Derived snapshot body's too ([mass overrides](../inspect/README.md#mass-overrides)); the `steel_4130_normalized` material. Golden `v240-mass-override`. |
+| 241 | A requirement's measure kind `insertion` may take `axis` {`origin_mm`: [x, y, z], `direction`: [x, y, z]} in the assembly's frame in place of `mate`: the path for two occurrences no mate joins ([insertion](../inspect/README.md#insertion)). Both together, a key other than the two, a list that is not three numbers and a direction of no length are refused; an older build refuses the key. Golden `v241-insertion-axis` |
+| 242 | An `epicyclic` relation may carry `teeth_planet_sun` and `teeth_planet_ring`, a stepped planet's gear meshing the sun and the one meshing the ring, written as a pair and only when the planets are stepped ([stepped planets](../assemblies/relations.md#stepped-planets)); its `terms`' coefficients are the stepped Willis ones. One without the other, either on another kind, and a count that is not a whole number above 0 are refused; an older build refuses the keys. Golden `v242-stepped-epicyclic` |
 
 ## Pending changes
 
@@ -376,8 +378,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A requirement's measure kind `insertion` may take `axis` {`origin_mm`: [x, y, z], `direction`: [x, y, z]} in the assembly's frame in place of `mate`: the path for two occurrences no mate joins ([insertion](../inspect/README.md#insertion)). Both together, a key other than the two, a list that is not three numbers and a direction of no length are refused; an older build refuses the key. Golden `vNEXT-insertion-axis` |
-| vNEXT2 | An `epicyclic` relation may carry `teeth_planet_sun` and `teeth_planet_ring`, a stepped planet's gear meshing the sun and the one meshing the ring, written as a pair and only when the planets are stepped ([stepped planets](../assemblies/relations.md#stepped-planets)); its `terms`' coefficients are the stepped Willis ones. One without the other, either on another kind, and a count that is not a whole number above 0 are refused; an older build refuses the keys. Golden `vNEXT2-stepped-epicyclic` |
 
 ## Paths in a project
 
