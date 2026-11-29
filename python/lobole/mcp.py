@@ -535,13 +535,17 @@ typed `contract`: every field, its type and its enum values.
   naming what is carried)}} — in an ASSEMBLY, prefer `fit_bearing`, which
   reads the size off the shaft or bore you pick and mates it there
   (docs/parts/README.md#bearings).
-- Rod ends and spherical plain bearings (SKF's catalogue rows, ISO 12240-4
-  and -1): place them in an ASSEMBLY with `add_rod_end` /
-  `add_spherical_bearing` {{designation: "SIKAC 8 M" (L in the prefix =
-  left-hand, "SILKAC 8 M"), "GE 12 E"}}, or screw a rod end into a tapped
-  hole with `fit_rod_end {{thread}}`: each is TWO occurrences (the housing
-  or outer ring, and its ball) joined by a ball mate `Swivel` whose cone is
-  the catalogue's tilt angle; mate the ball's bore to the pin.
+- RodEnd, SphericalBearing, SphericalInnerRing (a rod end's housing, a
+  spherical plain bearing's outer ring, and the ball of either — SKF's
+  catalogue rows, ISO 12240-4 and -1): {{"type": "RodEnd", "name": str,
+  "designation": str ("SIKAC 8 M"; an L in the prefix is left-hand,
+  "SILKAC 8 M")}}, {{"type": "SphericalBearing", "name": str,
+  "designation": "GE 12 E"}}, {{"type": "SphericalInnerRing", "name": str,
+  "designation": the bearing's or rod end's}} — in an ASSEMBLY use
+  `add_rod_end` / `add_spherical_bearing`, which place the outer and its
+  ball as TWO occurrences joined by a ball mate `Swivel` whose cone is the
+  catalogue's tilt angle (mate the ball's bore to the pin), or
+  `fit_rod_end {{thread}}` to screw one into a tapped hole;
   `list_rod_ends` / `list_spherical_bearings` answer the tables
   (docs/parts/README.md#spherical-plain-bearings-and-rod-ends).
 - RetainingRing (a DIN 471/472 circlip — thickness and free diameter come
