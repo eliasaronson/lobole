@@ -4,12 +4,13 @@ A whole car, designed and checked against FS Rules 2027 v1.1: a steel space
 frame, pushrod suspension on double wishbones, four corners with a hub motor
 and a planetary reduction in a machined upright, a 140s3p accumulator in a
 welded aluminium container, steering, pedals, seat, firewall and head
-restraint, front and rear wings, and the assembled car with a driver in it.
+restraint, front and rear wings, the undertray with its diffuser, the nose
+and the sidepods, and the assembled car with a driver in it.
 Every dimension comes from a few choices in `fs_spec.py` and carries its
 source: a rule ID, a datasheet, or the computation it came from. What the app
 measures is the app's; what the generator computes itself is labelled so.
 
-What is not built yet (the undertray, sidepods, nose) is in
+What is not built yet (vendor STEPs for the bought parts) is in
 [the plan](../../docs/plans/formula-student-ev.md).
 
 ## Running it
@@ -61,6 +62,7 @@ minute.
 | `fs_accumulator.py` | cells, segments, the container in sheet metal, its mounts on the frame |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
+| `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
 | `fs_car_mass.py` | the car's mass model: the app's per-part rows, corrected where a solid is an envelope, combined into mass, CoG and inertia |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
@@ -92,10 +94,11 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
 its uprights, mates and motion studies included) and calls each stage's own
 build functions into it: `stage_frame.build_frame`, `stage_accumulator`'s
 part builders and assemblies, `stage_controls`' builders,
-`fs_aero.build_wing`. The top assembly `Car` places sub-assemblies at the
-identity (every stage models in the car frame): `Frame (car)` (the frame
-and the accumulator's weld-on tabs), `susp_front`, `susp_rear`,
-`Accumulator`, `Cockpit (car)`, `Aero (car)`, and a `Driver`. The
+`fs_aero.build_wing`, `fs_bodywork`'s builders. The top assembly `Car`
+places sub-assemblies at the identity (every stage models in the car
+frame): `Frame (car)` (the frame and the accumulator's weld-on tabs),
+`susp_front`, `susp_rear`, `Accumulator`, `Cockpit (car)`, `Aero (car)`,
+`Bodywork (car)` (undertray, nose, sidepods), and a `Driver`. The
 suspension's frame and upright stand-ins are hidden, which also takes them
 out of the mass.
 
@@ -114,10 +117,10 @@ out of the mass.
   them as a point mass at each wheel centre (sun, 3 planets on their pins,
   ring: 1.81 kg a corner; the carrier's plate is the hub's).
 
-## The car as measured (2026-11-29, after the integration pass)
+## The car as measured (2026-11-29, with the bodywork)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
-because the app's assembly total weighs envelopes as solids (303.5 kg).
+because the app's assembly total weighs envelopes as solids (324.8 kg).
 The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
 as-modelled car's mass centre) moved to the car's origin, each corrected
 body's difference (corrected minus as modelled) added there with the
@@ -129,27 +132,31 @@ Corrections: tires 3.8 kg
 and wheels 2.4 kg (class estimates, not datasheets: the model's tire is a
 solid torus), the motor 3.55 kg (AMK datasheet), the seat by its layup, the
 head restraint pad as foam, the accumulator by `stage_accumulator`'s own
-correction (cells at their datasheet mass).
+correction (cells at their datasheet mass), the undertray by its layup
+(the app weighs its 5 / 10 mm sandwich as solid CFRP).
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 179.9 kg | <= 205 | pass |
-| the same plus a 36 kg allowance for what is not modelled | 215.9 kg | <= 205 | miss |
-| mass with driver | 254.9 kg | | |
-| CoG with driver (x from the front axle, z up) | 824.8, 0.4, 293.2 mm | z <= 270 | miss |
-| CoG without driver | 922.6, 0.6, 252.3 mm | | |
+| mass without driver, modelled parts | 185.9 kg | <= 205 | pass |
+| the same plus a 29 kg allowance for what is not modelled | 214.9 kg | <= 205 | miss |
+| mass with driver | 260.9 kg | | |
+| CoG with driver (x from the front axle, z up) | 826.1, 0.4, 289.1 mm | z <= 270 | miss |
+| CoG without driver | 921.2, 0.6, 247.9 mm | | |
 | front / rear, with driver | 46.4 / 53.6 % | 45-49 % front | pass |
 | left / right | 50.0 / 50.0 % | | |
-| tilt (T 2.9.3), static rigid criterion | h 293 < 344 mm (0.289 x 1190); tips at 63.8 deg | 60 deg | pass |
-| lowest non-tire point, static with driver | 38.8 mm (front wing; the frame's lowest is 42.3, the rails' underside) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 123 / 103 / 35 kg m^2 | | |
-| with driver (app) | 137 / 120 / 39 kg m^2 | | |
+| tilt (T 2.9.3), static rigid criterion | h 289 < 344 mm (0.289 x 1190); tips at 64.1 deg | 60 deg | pass |
+| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside; next the front wing's endplate bead, 38.8) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 126 / 106 / 35 kg m^2 | | |
+| with driver (app) | 140 / 123 / 40 kg m^2 | | |
 | torsional stiffness (frame, beam model) | 2864 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 44.0 kg | <= 30 | miss |
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
-7, cooling 6, wiring 6, LV electronics 3, bodywork/undertray/floor 8, brake
-lines and fasteners 3, belts and impact attenuator 3 kg.
+7, cooling 6, wiring 6, LV electronics 3, the footwell's floor closeout and
+the bodywork's fixings 1, brake lines and fasteners 3, belts and impact
+attenuator 3 kg. The bodywork row was 8 kg ("bodywork, undertray, floor
+panel"); the modelled undertray, nose and sidepods (6.0 kg) replace all of
+it but the footwell floor ahead of the undertray and the fixings.
 
 ### Mass budget per system
 
@@ -161,6 +168,7 @@ lines and fasteners 3, belts and impact attenuator 3 kg.
 | accumulator (cells, container, mounts) | 45.4 | 44.9 | 37.5 | 156 |
 | controls and cockpit | 11.7 | 21.0 | 2.1 | 339 |
 | aero (two wings) | 9.2 | 9.2 | 0 | 472 |
+| bodywork (undertray 3.8, sidepods 1.7, nose 0.6) | 6.0 | 21.3 | 0 | 115 |
 | driver | 75.0 | 64.0 | | 391 |
 
 "Bought" is the motors, bearings, calipers, wheels and tires, dampers,
@@ -171,12 +179,43 @@ target (205 kg without driver, 30 kg frame).
 ### Rules
 
 `rules_report.md`: of the 63 rows in `fs_rules.py`, 61 pass and 2 are
-documentation (the SES equivalency), which CAD cannot check. The stages checked 25 rules `fs_rules.py` does not
-carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.4.1, T 2.5.1, T 2.6.4, T 3.19.4,
-T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4, T 8.3.1/2, T 2.9.3 here,
-…): 22 pass and 3 are not checked (T 2.3.4 nose radius: no nose yet;
-T 2.8.4 steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal
-electrics: not geometry).
+documentation (the SES equivalency), which CAD cannot check. The stages checked 26 rules `fs_rules.py` does not
+carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.3.3, T 2.3.4, T 2.4.1, T 2.5.1,
+T 2.6.4, T 3.19.4, T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4,
+T 8.3.1/2, T 2.9.3 here, …): 24 pass and 2 are not checked (T 2.8.4
+steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal electrics: not
+geometry).
+
+### Bodywork
+
+`fs_bodywork.py`, checked in the aero stage (`aero.json` `bodywork`,
+`requirements`, `studies`), placed in the car as `Bodywork (car)`.
+
+- **Undertray**: its underside at z 36 (T 2.2.1's 30, 1 mm over the 35 mm
+  target) from x 290 (behind the front tires' keep-out) to the frame's rear
+  plane, |y| <= 490 (9.75 mm inside the rear tires' inboard plane). A 5 mm
+  CFRP/Nomex sandwich under the frame (its top 1.3 mm under the rails'
+  42.3), 10 mm outboard of it; a 12 deg diffuser ramp to x 1950 (T 8.2.3a's
+  limit less 43 mm) with a 3 mm fence on each side; four 30 mm vents
+  (T 2.3.3). 3.8 kg by its layup. Held at 18 mounts on the lower rails and
+  the floor crosses (fixed patches in the FEM; the tabs are not modelled).
+- **T 8.3 on the undertray** (GPU, ~20 s a case, 720k DOF): 200 N over
+  225 cm^2 deflects 1.0-1.6 mm (<= 10), 50 N at a point 1.1-2.6 mm (<= 25).
+  The model is the panel solid at the 10 mm sandwich's bending stiffness:
+  upper bounds, except that core shear is not in it.
+- **Nose**: a 1.2 mm CFRP skin over the impact attenuator from x -730 to
+  4.3 mm ahead of the bulkhead, its tip's whole perimeter rounded 40 mm and
+  every other surface sloping under 23 deg from the forward direction
+  (T 2.3.4). 0.55 kg; 21 mm clear of the IA envelope, 7 mm of the front
+  wing.
+- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1130, 8 mm outboard of the
+  side impact structure's tubes to |y| 480, open toward the frame and onto
+  the undertray. 1.7 kg the pair.
+- Aero box: the undertray and sidepods are held to T 8.2 like the wings
+  (the box now carries T 8.2.1c, the tire-top plane between the front
+  tires and the head restraint). A copy of the undertray lowered 10 mm is
+  the negative control: it fails T 2.2.1 at 26 mm, as it must.
+- No downforce is claimed or estimated for the floor (no CFD).
 
 ### Clashes
 
@@ -219,8 +258,11 @@ suspension's own study; a study cannot be driven from the car's assembly).
   body by body. The generator's own beam model gives the torsion and the
   rules' load cases, labelled as such, cross-checked by one fused sub-frame
   solved in the app.
-- **Aero forces**: no CFD. The wings are drawn and rule-checked; their
-  forces are a hand estimate labelled as one.
+- **Aero forces**: no CFD. The wings and the undertray are drawn and
+  rule-checked; the wings' forces are a hand estimate labelled as one.
+- **Thin skins**: a Shell of a filleted loft does not build; the nose's
+  and sidepods' skins are the outer solid less an inner one
+  (`scratch/fs_ev/friction-bodywork.md`).
 - **Motion-derived requirements**: none measure a camber or a roll centre;
   the suspension stage writes each into a project variable an `expression`
   requirement holds.
@@ -233,11 +275,11 @@ suspension's own study; a study cannot be driven from the car's assembly).
 
 ## Open design questions
 
-- **CoG height** 293 mm with the driver against the 270 target: the driver
+- **CoG height** 289 mm with the driver against the 270 target: the driver
   (75 kg at z 391, a 35 deg seat back) and the frame (43 kg at z 359) set it.
   A more reclined seat, or a lower main hoop with it, is the lever.
-- **Mass**: the modelled car is 180 kg; with the allowance for what is not
-  modelled it is 216 kg against 205. The frame is 14 kg over its 30 kg
+- **Mass**: the modelled car is 186 kg; with the allowance for what is not
+  modelled it is 215 kg against 205. The frame is 14 kg over its 30 kg
   target (the beam model's right-sizing put the main hoop a size up for the
   SES and belt cases), and the corners are 15 kg each.
 - **80 kW at 3p**: the cells' datasheet continuous rating gives 68 kW at the
