@@ -1,0 +1,269 @@
+{
+ "format": "designer-document",
+ "kind": "assembly",
+ "mates": [
+  {
+   "a": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 1
+   },
+   "b": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 2
+   },
+   "flipped": false,
+   "id": 3,
+   "mate_type": "revolute",
+   "name": "sun axis",
+   "offset": 0.0,
+   "rotation": 0.7,
+   "type": "Mate"
+  },
+  {
+   "a": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 1
+   },
+   "b": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 7
+   },
+   "flipped": false,
+   "id": 4,
+   "mate_type": "revolute",
+   "name": "ring axis",
+   "offset": 0.0,
+   "rotation": 0.0,
+   "type": "Mate"
+  },
+  {
+   "a": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 1
+   },
+   "b": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 8
+   },
+   "flipped": false,
+   "id": 5,
+   "mate_type": "revolute",
+   "name": "carrier axis",
+   "offset": 0.0,
+   "rotation": 0.0,
+   "type": "Mate"
+  },
+  {
+   "a": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 8
+   },
+   "b": {
+    "anchor": {
+     "origin": true
+    },
+    "occurrence": 9
+   },
+   "flipped": false,
+   "id": 6,
+   "mate_type": "revolute",
+   "name": "planet axis",
+   "offset": 0.0,
+   "rotation": 0.0,
+   "type": "Mate"
+  }
+ ],
+ "occurrences": [
+  {
+   "configuration_id": 0,
+   "fixed": true,
+   "id": 1,
+   "name": "Housing",
+   "part_id": 1,
+   "part_version": null,
+   "ref_kind": "part",
+   "transform": {
+    "orientation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "type": "Occurrence",
+   "visible": true
+  },
+  {
+   "configuration_id": 0,
+   "fixed": false,
+   "id": 2,
+   "name": "Sun",
+   "part_id": 2,
+   "part_version": null,
+   "ref_kind": "part",
+   "transform": {
+    "orientation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "type": "Occurrence",
+   "visible": true
+  },
+  {
+   "configuration_id": 0,
+   "fixed": false,
+   "id": 7,
+   "name": "Ring",
+   "part_id": 3,
+   "part_version": null,
+   "ref_kind": "part",
+   "transform": {
+    "orientation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "type": "Occurrence",
+   "visible": true
+  },
+  {
+   "configuration_id": 0,
+   "fixed": false,
+   "id": 8,
+   "name": "Carrier",
+   "part_id": 4,
+   "part_version": null,
+   "ref_kind": "part",
+   "transform": {
+    "orientation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "type": "Occurrence",
+   "visible": true
+  },
+  {
+   "configuration_id": 0,
+   "fixed": false,
+   "id": 9,
+   "name": "Planet",
+   "part_id": 5,
+   "part_version": null,
+   "ref_kind": "part",
+   "transform": {
+    "orientation": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "type": "Occurrence",
+   "visible": true
+  }
+ ],
+ "relations": [
+  {
+   "constant": 0.0,
+   "id": 10,
+   "kind": "epicyclic",
+   "name": "stepped train",
+   "teeth_planet_ring": 13,
+   "teeth_planet_sun": 18,
+   "terms": [
+    {
+     "coefficient": 14.0,
+     "dof": "rotation",
+     "mate": 3,
+     "teeth": 14
+    },
+    {
+     "coefficient": 55.38461538461539,
+     "dof": "rotation",
+     "mate": 4,
+     "teeth": 40
+    },
+    {
+     "coefficient": -69.38461538461539,
+     "dof": "rotation",
+     "mate": 5
+    }
+   ],
+   "type": "Relation"
+  },
+  {
+   "constant": 0.0,
+   "id": 11,
+   "kind": "planet",
+   "name": "planet 1",
+   "terms": [
+    {
+     "coefficient": 0.7777777777777778,
+     "dof": "rotation",
+     "mate": 3,
+     "teeth": 14
+    },
+    {
+     "coefficient": -0.7777777777777778,
+     "dof": "rotation",
+     "mate": 5
+    },
+    {
+     "coefficient": 1.0,
+     "dof": "rotation",
+     "mate": 6,
+     "teeth": 18
+    }
+   ],
+   "type": "Relation"
+  }
+ ],
+ "version": 242
+}

@@ -3190,11 +3190,15 @@ class Asm(_Tab):
                                      teeth_b=teeth_b, **kw)
 
     def epicyclic(self, sun, ring, carrier, teeth_sun, teeth_ring,
-                  planets=(), **kw) -> dict[str, Any]:
+                  planets=(), stepped=None, **kw) -> dict[str, Any]:
         """An epicyclic train by Willis (v171): sun, ring and carrier are
         their revolute mates, all turning about one axis in one frame.
         `planets` is [(planet_mate, teeth), ...], each planet's mate on the
         carrier; every one gets its own relation for its turn there.
+        `stepped=(at_sun, at_ring)` makes the planets STEPPED: two gears on
+        one shaft, the first meshing the sun and the second the ring, given
+        as they are cut (docs/assemblies/relations.md#stepped-planets); a
+        planet's teeth may then be None, they are `at_sun`.
         Driving one member holds the next in term order (the ring before the
         carrier) where it stands, and the relation's `held` says so
         (docs/assemblies/relations.md#relations-over-several-mates)."""
@@ -3202,6 +3206,9 @@ class Asm(_Tab):
         args = dict(type="epicyclic", sun=_member(sun), ring=_member(ring),
                     carrier=_member(carrier), teeth_sun=teeth_sun,
                     teeth_ring=teeth_ring)
+        if stepped is not None:
+            at_sun, at_ring = stepped
+            args.update(teeth_planet_sun=at_sun, teeth_planet_ring=at_ring)
         if planets:
             args["planets"] = [_member(m, teeth=z) for m, z in planets]
         return self.app.add_relation(**args, **kw)

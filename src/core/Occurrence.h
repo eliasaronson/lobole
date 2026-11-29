@@ -362,7 +362,8 @@ struct ExplodedView {
 // chain: rotation -> rotation, ratio +zA/zB (a chain or a belt does NOT)
 // rack:  rotation -> offset, ratio = pitch radius (mm per radian)
 // screw: one cylindrical mate's rotation -> its own offset, pitch/2pi
-// linear: offset -> offset
+// linear: offset -> offset or rotation -> rotation, unitless; or across
+//        kinds, mm per radian or radians per mm (stated with its unit)
 // cam:   rotation -> offset OR rotation through a LIFT TABLE, not a ratio
 //        (v102: a follower may turn — a rocker, a pallet fork)
 // freewheel: rotation -> rotation that drives ONE way and slips the other
@@ -375,7 +376,8 @@ struct ExplodedView {
 // linear_n: sum of coefficient * dof over SEVERAL mates = constant (v171,
 //        docs/assemblies/relations.md#relations-over-several-mates)
 // epicyclic: Willis over {sun, ring, carrier}, stored as that linear_n
-//        relation with the tooth counts it came from
+//        relation with the tooth counts it came from (and, for stepped
+//        planets, the planet's two counts)
 // planet: a planet's own turn on its carrier, over {sun, carrier, planet}
 // intermittent: rotation -> rotation OR offset that steps ONCE per period of
 //        a, during a window, and stands still otherwise: a carry, a Geneva
@@ -488,6 +490,13 @@ struct Relation {
   // linear_n, epicyclic and planet (v171): the members, and mateA/mateB are
   // unused (0). `phase` is the relation's constant.
   std::vector<RelationTerm> terms;
+  // An epicyclic's STEPPED planets (vNEXT2): each planet is two gears on one
+  // shaft, the one with `planetTeethSun` meshing the sun and the one with
+  // `planetTeethRing` the ring, so Willis reads
+  // zs*sun + zr*(zp1/zp2)*ring - (zs + zr*zp1/zp2)*carrier = constant
+  // (docs/assemblies/relations.md#stepped-planets). Both 0: simple planets,
+  // one gear meshing both.
+  int planetTeethSun = 0, planetTeethRing = 0;
   // Intermittent only (v174): b advances `step` (the FOLLOWER's unit,
   // DEGREES for a turn, mm for a slide, as a cam's lift) once per
   // `periodDeg` of a, during the window [startDeg, startDeg + durationDeg)

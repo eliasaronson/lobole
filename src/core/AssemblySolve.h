@@ -420,7 +420,8 @@ bool SetMateDofAt(AssemblyDocument& doc, const std::vector<uint64_t>& path,
 // (docs/assemblies/relations.md#relations-over-several-mates)
 //
 // What a kind's tooth counts make of it: an epicyclic's Willis equation
-// zs*sun + zr*ring - (zs+zr)*carrier = constant, a planet's
+// zs*sun + zr*ring - (zs+zr)*carrier = constant (with stepped planets the
+// ring's count is zr*zp1/zp2, planetTeethSun over planetTeethRing), a planet's
 // planet + (zs/zp)*(sun - carrier) = constant, and a gear's or a chain's
 // ratio (-za/zb, an internal gear's and a chain's +za/zb). False, changing
 // nothing, when the counts it needs are not all positive.
@@ -428,8 +429,11 @@ bool DeriveFromTeeth(Relation& r);
 // An epicyclic {sun, ring, carrier} and a planet {planet, sun, carrier},
 // their coefficients derived from the teeth. The members' dof is rotation;
 // a planet relation stores its terms as {sun, carrier, planet}.
+// `planetTeethSun` / `planetTeethRing` are a stepped planet's two counts,
+// both 0 for a simple one.
 Relation MakeEpicyclic(RelationTerm sun, RelationTerm ring,
-                       RelationTerm carrier, int teethSun, int teethRing);
+                       RelationTerm carrier, int teethSun, int teethRing,
+                       int planetTeethSun = 0, int planetTeethRing = 0);
 Relation MakePlanet(RelationTerm planet, RelationTerm sun, RelationTerm carrier,
                     int teethPlanet, int teethSun);
 // Whether `r` can be made as it stands, before it is added: every member a

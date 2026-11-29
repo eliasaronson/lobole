@@ -36,9 +36,19 @@ bool DeriveFromTeeth(Relation& r) {
   case RelationKind::Epicyclic: {
     if (r.terms.size() != 3 || r.terms[0].teeth <= 0 || r.terms[1].teeth <= 0)
       return false;
+    if ((r.planetTeethSun > 0) != (r.planetTeethRing > 0) ||
+        r.planetTeethSun < 0 || r.planetTeethRing < 0)
+      return false;
     // Willis: (sun - carrier) / (ring - carrier) = -zr/zs, so
-    // zs*sun + zr*ring - (zs + zr)*carrier = 0.
-    const double zs = r.terms[0].teeth, zr = r.terms[1].teeth;
+    // zs*sun + zr*ring - (zs + zr)*carrier = 0. A stepped planet meshes the
+    // sun with zp1 and the ring with zp2 on one shaft: on the carrier the
+    // planet turns -(zs/zp1) of the sun and the ring zp2/zr of the planet,
+    // so the ring counts as zr*zp1/zp2.
+    const double zs = r.terms[0].teeth;
+    const double zr = r.planetTeethSun > 0
+                          ? static_cast<double>(r.terms[1].teeth) *
+                                r.planetTeethSun / r.planetTeethRing
+                          : r.terms[1].teeth;
     r.terms[0].coefficient = zs;
     r.terms[1].coefficient = zr;
     r.terms[2].coefficient = -(zs + zr);
@@ -61,9 +71,12 @@ bool DeriveFromTeeth(Relation& r) {
 }
 
 Relation MakeEpicyclic(RelationTerm sun, RelationTerm ring,
-                       RelationTerm carrier, int teethSun, int teethRing) {
+                       RelationTerm carrier, int teethSun, int teethRing,
+                       int planetTeethSun, int planetTeethRing) {
   Relation r;
   r.kind = RelationKind::Epicyclic;
+  r.planetTeethSun = planetTeethSun;
+  r.planetTeethRing = planetTeethRing;
   r.mateA = r.mateB = 0;
   sun.teeth = teethSun;
   ring.teeth = teethRing;
@@ -149,6 +162,12 @@ std::string RelationProblem(const AssemblyDocument& doc, const Relation& r,
                       "nothing is not a member — leave it out";
       if (fixed3 && RelationTermHasTeeth(r, i) && t.teeth <= 0)
         return "the " + role + "'s tooth count must be positive";
+      if (r.kind == RelationKind::Epicyclic && i == 0 &&
+          ((r.planetTeethSun > 0) != (r.planetTeethRing > 0) ||
+           r.planetTeethSun < 0 || r.planetTeethRing < 0))
+        return "a stepped planet has two tooth counts, the gear meshing the "
+               "sun and the one meshing the ring, both whole numbers above "
+               "zero";
       sides.push_back({role, t.mate, &t.path, t.dof});
     }
   } else {
@@ -161,6 +180,9 @@ std::string RelationProblem(const AssemblyDocument& doc, const Relation& r,
     if (r.internal && r.kind != RelationKind::Gear)
       return "internal is a gear's: a gear meshing inside a ring";
   }
+  if (r.kind != RelationKind::Epicyclic &&
+      (r.planetTeethSun != 0 || r.planetTeethRing != 0))
+    return "stepped planet teeth are an epicyclic's";
   for (size_t i = 0; i < sides.size(); i++) {
     const Side& s = sides[i];
     std::string why;

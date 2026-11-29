@@ -154,7 +154,6 @@ here; the golden corpus and git history cover them.
 
 | v | Change |
 |---|--------|
-| vNEXT | A requirement's measure kind `insertion` may take `axis` {`origin_mm`: [x, y, z], `direction`: [x, y, z]} in the assembly's frame in place of `mate`: the path for two occurrences no mate joins ([insertion](../inspect/README.md#insertion)). Both together, a key other than the two, a list that is not three numbers and a direction of no length are refused; an older build refuses the key. Golden `vNEXT-insertion-axis` |
 | 1 | First JSON format: Box/Sphere/Cylinder/Import, no ids |
 | 2 | Stable feature ids; Sketch + Extrude (by `sketch_id`) |
 | 3 | Sketch constraints (PlaneGCS) |
@@ -377,6 +376,8 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A requirement's measure kind `insertion` may take `axis` {`origin_mm`: [x, y, z], `direction`: [x, y, z]} in the assembly's frame in place of `mate`: the path for two occurrences no mate joins ([insertion](../inspect/README.md#insertion)). Both together, a key other than the two, a list that is not three numbers and a direction of no length are refused; an older build refuses the key. Golden `vNEXT-insertion-axis` |
+| vNEXT2 | An `epicyclic` relation may carry `teeth_planet_sun` and `teeth_planet_ring`, a stepped planet's gear meshing the sun and the one meshing the ring, written as a pair and only when the planets are stepped ([stepped planets](../assemblies/relations.md#stepped-planets)); its `terms`' coefficients are the stepped Willis ones. One without the other, either on another kind, and a count that is not a whole number above 0 are refused; an older build refuses the keys. Golden `vNEXT2-stepped-epicyclic` |
 
 ## Paths in a project
 

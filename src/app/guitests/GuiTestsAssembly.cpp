@@ -1855,6 +1855,98 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  // Stepped planets, made in the window
+  // (docs/assemblies/relations.md#stepped-planets): the planet's two gears
+  // are given as they are cut, and the carrier turns at
+  // 1 + zr*zp1/(zs*zp2) with the ring held.
+  t = IM_REGISTER_TEST(engine, "assembly", "add_relation_stepped_planets");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const std::vector<uint64_t> m = RelationRig(ctx, 3, true);
+    ctx->ItemClick("//###Model/###rel_add");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###rel_kind/###rel_kind_epicyclic");
+    ctx->ComboClick(RelCombo("rel_sun", m[0]).c_str());
+    ctx->ComboClick(RelCombo("rel_ring", m[1]).c_str());
+    ctx->ComboClick(RelCombo("rel_carrier", m[2]).c_str());
+    ctx->ItemInputValue("###rel_teeth_sun", "18");
+    ctx->ItemInputValue("###rel_teeth_ring", "72");
+    ctx->ItemClick("###rel_stepped");
+    ctx->Yield(2);
+    ctx->ItemInputValue("###rel_teeth_planet_sun", "30");
+    ctx->Yield(2);
+    // One count alone is not a stepped planet: said, and not accepted.
+    IM_CHECK(s_App->asmEditRefusal.find("ring's") != std::string::npos);
+    ctx->ItemInputValue("###rel_teeth_planet_ring", "18");
+    ctx->ItemClick("###rel_planet_add");
+    ctx->Yield(2);
+    // A stepped planet's row has no teeth of its own: they are the sun's.
+    IM_CHECK(!ctx->ItemExists("###rel_planet_teeth"));
+    ctx->ComboClick(RelCombo("rel_planet_mate", m[3]).c_str());
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(s_App->asmEditRefusal.c_str(), "");
+    ctx->ItemClick("###rel_new_accept");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->RelationCount(), (size_t)2);
+    const Relation willis = s_App->assembly->GetRelations()[0];
+    IM_CHECK_EQ(willis.planetTeethSun, 30);
+    IM_CHECK_EQ(willis.planetTeethRing, 18);
+    IM_CHECK_EQ(s_App->assembly->GetRelations()[1].terms[2].teeth, 30);
+    s_App->assembly->FindMateById(m[0])->rotation = 1.2;
+    ui::SolveActiveAssemblyDriven(*s_App, m[0], MateDof::Rotation);
+    ctx->Yield(2);
+    const auto rot = [](uint64_t id) {
+      return s_App->assembly->FindMateById(id)->rotation;
+    };
+    const double design = 1.0 + 72.0 * 30.0 / (18.0 * 18.0);
+    IM_CHECK(std::abs(rot(m[1])) < 1e-12);
+    IM_CHECK(std::abs(rot(m[2]) * design - 1.2) < 1e-9);
+    IM_CHECK(std::abs(rot(m[3]) + 18.0 / 30.0 * (1.2 - rot(m[2]))) < 1e-9);
+    // The editor shows the two counts and edits them.
+    ctx->ItemDoubleClick(
+        ("//###Model/###rel_row_" + std::to_string(willis.id)).c_str());
+    ctx->Yield(2);
+    ctx->ItemInputValue("//###ToolWindow/###rel_teeth_planet_ring", "20");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetRelations()[0].planetTeethRing, 20);
+    IM_CHECK(std::abs(s_App->assembly->GetRelations()[0].terms[1].coefficient -
+                      72.0 * 30.0 / 20.0) < 1e-9);
+    ctx->ItemClick("//###ToolWindow/###rel_edit_done");
+    ctx->Yield();
+  };
+
+  // A linear between two TURNS, made in the window: two arms' pivots, -1:1,
+  // as a roll coupling (docs/assemblies/relations.md#linear).
+  t = IM_REGISTER_TEST(engine, "assembly", "add_relation_linear_turns");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const std::vector<uint64_t> m = RelationRig(ctx, 2, false);
+    ctx->ItemClick("//###Model/###rel_add");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###rel_kind/###rel_kind_linear");
+    ctx->ComboClick("###rel_linear_moves/Turns");
+    ctx->Yield(2);
+    ctx->ComboClick(RelCombo("rel_new_a", m[0]).c_str());
+    ctx->ComboClick(RelCombo("rel_new_b", m[1]).c_str());
+    ctx->ItemInputValue("###rel_new_ratio", "-1");
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(s_App->asmEditRefusal.c_str(), "");
+    ctx->ItemClick("###rel_new_accept");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->RelationCount(), (size_t)1);
+    const Relation& r = s_App->assembly->GetRelations()[0];
+    IM_CHECK(r.kind == RelationKind::Linear);
+    IM_CHECK(r.dofA == MateDof::Rotation && r.dofB == MateDof::Rotation);
+    s_App->assembly->FindMateById(m[0])->rotation = 0.25;
+    ui::SolveActiveAssemblyDriven(*s_App, m[0], MateDof::Rotation);
+    ctx->Yield(2);
+    IM_CHECK(std::abs(s_App->assembly->FindMateById(m[1])->rotation + 0.25) <
+             1e-9);
+    IM_CHECK_STR_EQ(s_App->assembly->GetRelations()[0].error.c_str(), "");
+  };
+
   // What the window refuses, it says on its red line, and Accept makes
   // nothing: a member not picked, one mate used twice.
   t = IM_REGISTER_TEST(engine, "assembly", "add_relation_refusals");

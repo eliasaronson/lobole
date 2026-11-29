@@ -1714,9 +1714,14 @@ struct AppState {
     Kind kind = Kind::Gear;
     Member a, b;        // gear, internal gear, linear
     double ratio = 1.0; // linear
+    bool linearTurns = false; // a linear between two turns, else two slides
     double phase = 0.0; // b's unit; an epicyclic's constant
     Member sun, ring, carrier;
     std::vector<Member> planets;
+    // Stepped planets: the planet's gear meshing the sun and the one meshing
+    // the ring (0 = not given yet); the planets then all turn by the first.
+    bool stepped = false;
+    double planetTeethSun = 0.0, planetTeethRing = 0.0;
     int planetPick = -1; // the planet row whose mate and teeth are shown
     // A Geneva carry (v173): its slot count (0 = not given yet) and where
     // in the driver's turn its window opens, degrees.

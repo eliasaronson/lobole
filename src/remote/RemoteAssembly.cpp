@@ -295,7 +295,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "but the ratio KEEPS its sign, because a chain or belt turns both "
      "sprockets the same way; rack: {pitch_radius} mm (a's rotation drives "
      "b's slide); screw: {pitch} mm per turn on ONE cylindrical mate (pass "
-     "the same id as a and b); linear: a bare {ratio}; WORM: {starts, teeth, "
+     "the same id as a and b); LINEAR couples a turn or a slide to a turn or "
+     "a slide, each side's DOF its mate's (a revolute turns, a slider "
+     "slides, a cylindrical names {dof_a | dof_b: rotation|offset}): like "
+     "to like takes a bare {ratio}, unitless (deg per deg, mm per mm) — "
+     "two wishbones' revolutes 1:1 in heave, -1:1 in roll; a turn to a "
+     "slide takes {ratio_mm_per_deg} and a slide to a turn "
+     "{ratio_deg_per_mm}, a bare ratio refused there "
+     "(docs/assemblies/relations.md#linear); WORM: {starts, teeth, "
      "hand: right|left}, a the worm's mate and b the wheel's, on crossed "
      "axes — the ratio is starts/teeth and its SIGN is read from the hand "
      "and the side the worm sits on (a ratio is refused; `warnings` names "
@@ -398,9 +405,16 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mate); EPICYCLIC {sun, ring, carrier, teeth_sun, teeth_ring, planets?: "
      "[{mate, teeth, constant?}]} — Willis, teeth_sun*sun + teeth_ring*ring "
      "- (teeth_sun+teeth_ring)*carrier = constant, all three revolute "
-     "rotations measured in one frame; each planet adds a PLANET relation "
+     "rotations measured in one frame; STEPPED planets "
+     "(docs/assemblies/relations.md#stepped-planets) — two gears on one "
+     "planet shaft, one meshing the sun and one the ring — take "
+     "{teeth_planet_sun, teeth_planet_ring} (both, the gears' real counts) "
+     "and Willis counts the ring as teeth_ring*teeth_planet_sun/"
+     "teeth_planet_ring; each planet adds a PLANET relation "
      "for its own turn on the carrier (planet + (teeth_sun/teeth)*(sun - "
-     "carrier) = constant), returned in `planets`; PLANET {planet, sun, "
+     "carrier) = constant; a stepped planet's teeth are teeth_planet_sun, "
+     "so its own `teeth` may be left out), returned in `planets`; PLANET "
+     "{planet, sun, "
      "carrier, teeth_planet, teeth_sun} is that one alone. `constant` "
      "(radians) defaults to where the members stand, so adding one moves "
      "nothing; ratio and phase are refused. In a mate tree the last "
@@ -409,13 +423,15 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "when the sun is driven), and the relation's `held` says which.",
      "thread_part, thread_feature, a, a_path, b, b_path, cam, cam_body, "
      "carrier, constant, "
-     "dof_b, drives, follower, follower_body, toward, duration_deg, hand, "
+     "dof_a, dof_b, drives, follower, follower_body, toward, duration_deg, "
+     "hand, "
      "internal, lead, "
      "lift, motion, name, period_deg, planet, planets, profile, ride_deg, "
      "ride_dof, "
      "ride_mate, ride_mm, "
      "ring, slots, step_deg, step_mm, sun, table, teeth, teeth_planet, "
-     "teeth_ring, teeth_sun, terms, "
+     "teeth_planet_ring, teeth_planet_sun, teeth_ring, teeth_sun, terms, "
+     "ratio_deg_per_mm, ratio_mm_per_deg, "
      "phase, pitch, pitch_radius, ratio, "
      "rise, rise_deg, start_deg, starts, teeth_a, teeth_b, type, "
      "ratio_expr, phase_expr, constant_expr, start_deg_expr, step_deg_expr, "
@@ -425,26 +441,34 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "{lead?} too (b's unit, radians), which moves b onto a's drive line "
      "at that lead — re-engaging it by hand. A gear or chain made from "
      "teeth takes {teeth_a?, teeth_b?} (and a gear {internal?}) instead of "
-     "a ratio; an epicyclic {teeth_sun?, teeth_ring?}, a planet "
+     "a ratio; an epicyclic {teeth_sun?, teeth_ring?, teeth_planet_sun?, "
+     "teeth_planet_ring?} (both of the last to step simple planets), a "
+     "planet "
      "{teeth_planet?, teeth_sun?}, and every relation over several mates "
      "{constant?} (radians) instead of a phase. An intermittent relation "
      "takes {start_deg?} (its window's timing) and {phase?}, and refuses a "
      "ratio. A contact relation takes {toward?, cam_body?, follower_body?} "
-     "and refuses a ratio or a phase. ratio_expr, phase_expr (degrees for "
+     "and refuses a ratio or a phase. A linear between a turn and a slide "
+     "takes its ratio as ratio_mm_per_deg or ratio_deg_per_mm, as made, and "
+     "refuses a bare one. ratio_expr, phase_expr (degrees for "
      "a turning b), constant_expr (degrees) and start_deg_expr bind those "
      "to the project's variables "
      "(docs/assemblies/README.md#numbers-that-are-expressions); a number "
      "alone unbinds.",
      "cam_body, constant, follower_body, id, internal, lead, name, phase, "
-     "ratio, start_deg, teeth_a, teeth_b, teeth_planet, teeth_ring, "
-     "teeth_sun, toward, ratio_expr, phase_expr, constant_expr, "
+     "ratio, ratio_deg_per_mm, ratio_mm_per_deg, start_deg, teeth_a, "
+     "teeth_b, teeth_planet, teeth_planet_ring, teeth_planet_sun, "
+     "teeth_ring, teeth_sun, toward, ratio_expr, phase_expr, constant_expr, "
      "start_deg_expr"},
     {"remove_relation", "Remove a relation by id.", "id"},
     {"list_relations",
      "List relations with status/errors. A relation over several mates "
      "(linear_n, epicyclic, planet) lists `terms` and `constant` in place "
      "of mate_a/mate_b/ratio/phase, and `held` names a member the last "
-     "solve held where it stood because nothing drove it. An intermittent "
+     "solve held where it stood because nothing drove it; a stepped "
+     "epicyclic lists teeth_planet_sun and teeth_planet_ring, and a linear "
+     "between a turn and a slide its ratio_mm_per_deg or ratio_deg_per_mm "
+     "beside `ratio` (mm per radian or radians per mm). An intermittent "
      "relation lists its step (b's unit, degrees for a turn), period_deg, "
      "start_deg, duration_deg, motion and, for a Geneva, slots, for a table "
      "its table (fractions of the window and the step). A freewheel "
@@ -470,7 +494,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "follower?:int, cam_body?:int, follower_body?:int, contact?:object, "
      "ratio_expr?:string, phase_expr?:string, constant_expr?:string, "
      "start_deg_expr?:string, step_expr?:string, period_deg_expr?:string, "
-     "duration_deg_expr?:string, lift_expr?:any}[]"},
+     "duration_deg_expr?:string, lift_expr?:any, ratio_mm_per_deg?:number, "
+     "ratio_deg_per_mm?:number, teeth_planet_sun?:int, "
+     "teeth_planet_ring?:int}[]"},
     {"select_mate", "Select a mate in the UI.", "id"},
     {"solve_assembly",
      "Run the mate solver. Returns every mate with a `status` (satisfied | "
@@ -1556,6 +1582,25 @@ RelationTerm TermFromRequest(ui::AppState& state, const json& j,
 }
 
 // A tooth count: a whole positive number.
+// A linear between a turn and a slide (docs/assemblies/relations.md#linear)
+// states its ratio with its unit; the solve holds it in mm per radian or
+// radians per mm, b's unit per a's.
+const char* LinearRatioKey(const Relation& r) {
+  return r.dofA == MateDof::Rotation ? "ratio_mm_per_deg" : "ratio_deg_per_mm";
+}
+double LinearRatioFromUnit(const Relation& r, double v) {
+  return r.dofA == MateDof::Rotation ? v / angles::ToRadians(1.0)
+                                     : angles::ToRadians(v);
+}
+// The reply's ratio in the unit it was stated in, beside the solve's.
+void AddLinearUnitRatio(json& j, const Relation& r) {
+  if (r.kind != RelationKind::Linear || r.dofA == r.dofB)
+    return;
+  j[LinearRatioKey(r)] = r.dofA == MateDof::Rotation
+                             ? r.ratio * angles::ToRadians(1.0)
+                             : r.ratio / angles::ToRadians(1.0);
+}
+
 int TeethFromRequest(const json& j, const std::string& key) {
   const double z = j.get<double>();
   if (!(z > 0.0) || z != std::floor(z) || z > 1e6)
@@ -2920,6 +2965,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     Relation r;
     r.kind =
         DocumentIO::RelationKindFromString(p.at("type").get<std::string>());
+    if (r.kind != RelationKind::Epicyclic)
+      for (const char* k : {"teeth_planet_sun", "teeth_planet_ring"})
+        if (p.contains(k))
+          throw std::runtime_error(std::string(k) +
+                                   " is an epicyclic's (a stepped planet's "
+                                   "gear meshing the sun or the ring), not a " +
+                                   DocumentIO::RelationKindToString(r.kind) +
+                                   "'s");
     if (r.HasTerms()) {
       // Over several mates (v171,
       // docs/assemblies/relations.md#relations-over-several-mates): the
@@ -2966,9 +3019,21 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         r.ratio = 1.0;
         made.push_back(std::move(r));
       } else if (r.kind == RelationKind::Epicyclic) {
+        // rpc-params: teeth_planet_sun, teeth_planet_ring
+        // Stepped planets (docs/assemblies/relations.md#stepped-planets):
+        // the planet's gear meshing the sun and the one meshing the ring,
+        // given as a pair.
+        if (p.contains("teeth_planet_sun") != p.contains("teeth_planet_ring"))
+          throw std::runtime_error(
+              "a stepped planet has two counts: teeth_planet_sun (its gear "
+              "meshing the sun) and teeth_planet_ring (the one meshing the "
+              "ring); give both, or neither for a simple planet");
+        const bool stepped = p.contains("teeth_planet_sun");
         made.push_back(assembly::MakeEpicyclic(
             member("sun"), member("ring"), member("carrier"),
-            teeth("teeth_sun"), teeth("teeth_ring")));
+            teeth("teeth_sun"), teeth("teeth_ring"),
+            stepped ? teeth("teeth_planet_sun") : 0,
+            stepped ? teeth("teeth_planet_ring") : 0));
         // Each planet's own turn on the carrier, which the Willis
         // equation does not give: a planet relation per planet.
         if (p.contains("planets")) {
@@ -2979,17 +3044,31 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           for (size_t i = 0; i < planets.size(); i++) {
             const json& pj = planets.at(i);
             const std::string role = "planet " + std::to_string(i + 1);
-            if (!pj.is_object() || !pj.contains("teeth"))
+            if (!pj.is_object() || (!stepped && !pj.contains("teeth")))
               throw std::runtime_error(role +
                                        " is {mate, teeth, path?, constant?}");
+            // A stepped planet turns on its carrier by the gear that meshes
+            // the sun: its count is the relation's, and a different one is
+            // a second statement of it that disagrees.
+            int zp = stepped ? made[0].planetTeethSun : 0;
+            if (pj.contains("teeth")) {
+              const int given =
+                  TeethFromRequest(pj.at("teeth"), role + " teeth");
+              if (stepped && given != zp)
+                throw std::runtime_error(
+                    role + " has " + std::to_string(given) +
+                    " teeth, but a stepped planet meshes the sun with "
+                    "teeth_planet_sun (" +
+                    std::to_string(zp) +
+                    "): leave teeth out, it is that count");
+              zp = given;
+            }
             json bare = pj;
             bare.erase("teeth");
             bare.erase("constant");
             Relation planet = assembly::MakePlanet(
                 TermFromRequest(state, bare, role, false), made[0].terms[0],
-                made[0].terms[2],
-                TeethFromRequest(pj.at("teeth"), role + " teeth"),
-                made[0].terms[0].teeth);
+                made[0].terms[2], zp, made[0].terms[0].teeth);
             planet.name = p.value("name", std::string{}).empty()
                               ? std::string{}
                               : p.value("name", std::string{}) + " / " + role;
@@ -3098,6 +3177,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             "history (lead) would be per-placement state — gear, chain, "
             "rack, screw, linear and cam relations can name an inner mate");
     const bool samePath = r.mateAPath == r.mateBPath;
+    if (r.kind != RelationKind::Linear)
+      for (const char* k : {"dof_a", "ratio_mm_per_deg", "ratio_deg_per_mm"})
+        if (p.contains(k))
+          throw std::runtime_error(
+              std::string(k) + " is a linear relation's, not a " +
+              DocumentIO::RelationKindToString(r.kind) +
+              "'s: the kind fixes which DOF of a it drives from");
     if (r.kind != RelationKind::Contact)
       for (const char* k :
            {"cam", "follower", "cam_body", "follower_body", "toward"})
@@ -3190,9 +3276,70 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         r.ratio = pitch / (2.0 * M_PI);
       }
       break;
-    case RelationKind::Linear:
-      r.dofA = r.dofB = MateDof::Offset;
+    case RelationKind::Linear: {
+      // rpc-params: dof_a, dof_b, ratio_mm_per_deg, ratio_deg_per_mm
+      // Each side's DOF is its mate's: a revolute turns, a slider slides,
+      // and a cylindrical, which does both, names the one it couples
+      // (docs/assemblies/relations.md#linear).
+      const auto side = [&](const Mate* m, const char* key) {
+        const bool turns = assembly::MateHasDof(m->type, MateDof::Rotation);
+        const bool slides = assembly::MateHasDof(m->type, MateDof::Offset);
+        if (p.contains(key))
+          return DocumentIO::MateDofFromString(p.at(key).get<std::string>());
+        if (turns && slides)
+          throw std::runtime_error(
+              std::string("mate ") + std::to_string(m->id) +
+              " is cylindrical, so it both turns and slides: give " + key +
+              ": rotation or offset");
+        if (!turns && !slides)
+          throw std::runtime_error(
+              std::string("mate ") + std::to_string(m->id) + " (" +
+              DocumentIO::MateToJson(*m).at("mate_type").get<std::string>() +
+              ") has neither a turn nor a slide for a linear relation to "
+              "couple — a revolute turns, a slider slides");
+        return turns ? MateDof::Rotation : MateDof::Offset;
+      };
+      r.dofA = side(a, "dof_a");
+      r.dofB = side(b, "dof_b");
+      const bool mixed = r.dofA != r.dofB;
+      const char* unitKey = LinearRatioKey(r);
+      for (const char* k : {"ratio_mm_per_deg", "ratio_deg_per_mm"})
+        if (p.contains(k) && (!mixed || std::string(unitKey) != k))
+          throw std::runtime_error(
+              std::string(k) + " is the ratio of a linear from a " +
+              (std::string(k) == "ratio_mm_per_deg" ? "turn to a slide"
+                                                    : "slide to a turn") +
+              "; this one couples a " +
+              (r.dofA == MateDof::Rotation ? "turn" : "slide") + " to a " +
+              (r.dofB == MateDof::Rotation ? "turn" : "slide") +
+              (mixed ? std::string(": give ") + unitKey
+                     : std::string(": give a bare ratio (") +
+                           (r.dofA == MateDof::Rotation ? "deg per deg"
+                                                        : "mm per mm") +
+                           ")"));
+      if (mixed) {
+        if (p.contains("ratio") || p.contains("ratio_expr"))
+          throw std::runtime_error(
+              std::string("this linear couples a ") +
+              (r.dofA == MateDof::Rotation ? "turn to a slide"
+                                           : "slide to a turn") +
+              ", so a bare ratio has no unit: give " + unitKey +
+              " (or couple like with like: two turns or two slides take a "
+              "bare ratio)");
+        if (!p.contains(unitKey))
+          throw std::runtime_error(std::string("a linear from a ") +
+                                   (r.dofA == MateDof::Rotation
+                                        ? "turn to a slide"
+                                        : "slide to a turn") +
+                                   " needs " + unitKey);
+        const double v = p.at(unitKey).get<double>();
+        if (!(v != 0.0) || !std::isfinite(v))
+          throw std::runtime_error(std::string(unitKey) +
+                                   " cannot be zero: it would couple nothing");
+        r.ratio = LinearRatioFromUnit(r, v);
+      }
       break;
+    }
     case RelationKind::Freewheel:
       // A one-way clutch (docs/assemblies/relations.md#freewheel). Its
       // direction is the whole of it, so it is required: a default would be a
@@ -3593,7 +3740,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
              r.kind != RelationKind::Intermittent &&
              r.kind != RelationKind::Contact &&
              !(p.contains("teeth_a") || p.contains("pitch_radius") ||
-               p.contains("pitch") || r.threadPart))
+               p.contains("pitch") || p.contains("ratio_mm_per_deg") ||
+               p.contains("ratio_deg_per_mm") || r.threadPart))
       throw std::runtime_error(
           "give the ratio, or what it is derived from: teeth_a + teeth_b for "
           "a gear or a chain, pitch_radius for a rack, pitch for a screw, a "
@@ -3712,6 +3860,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::SolveActiveAssembly(state);
     json out =
         DocumentIO::RelationToJson(*state.assembly->FindRelationById(id));
+    AddLinearUnitRatio(out, *state.assembly->FindRelationById(id));
     if (const Relation* made = state.assembly->FindRelationById(id);
         made != nullptr && !made->error.empty())
       out["error"] = made->error;
@@ -3776,6 +3925,42 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       refuse("teeth_ring", "only an epicyclic's");
     if (p.contains("teeth_planet") && r->kind != RelationKind::Planet)
       refuse("teeth_planet", "only a planet's");
+    // rpc-params: teeth_planet_sun, teeth_planet_ring
+    for (const char* k : {"teeth_planet_sun", "teeth_planet_ring"})
+      if (p.contains(k) && r->kind != RelationKind::Epicyclic)
+        refuse(k, "only an epicyclic's: a stepped planet's gear meshing the "
+                  "sun or the ring");
+    if (r->kind == RelationKind::Epicyclic && r->planetTeethSun <= 0 &&
+        p.contains("teeth_planet_sun") != p.contains("teeth_planet_ring"))
+      throw std::runtime_error(
+          "this epicyclic's planets are simple: stepping them takes both "
+          "teeth_planet_sun and teeth_planet_ring");
+    // rpc-params: ratio_mm_per_deg, ratio_deg_per_mm
+    // A linear across kinds says its ratio with its unit
+    // (docs/assemblies/relations.md#linear); a bare one would be read in
+    // radians and mm, a unit nobody meant.
+    const bool mixedLinear =
+        r->kind == RelationKind::Linear && r->dofA != r->dofB;
+    if (mixedLinear && p.contains("ratio"))
+      refuse("ratio", std::string("it couples a ") +
+                          (r->dofA == MateDof::Rotation ? "turn to a slide"
+                                                        : "slide to a turn") +
+                          ": give " + LinearRatioKey(*r) +
+                          ", whose unit is in its name");
+    for (const char* k : {"ratio_mm_per_deg", "ratio_deg_per_mm"}) {
+      if (!p.contains(k))
+        continue;
+      if (!mixedLinear || std::string(LinearRatioKey(*r)) != k)
+        refuse(k, mixedLinear
+                      ? std::string("its ratio is ") + LinearRatioKey(*r)
+                      : "a unit-carrying ratio is a linear's "
+                        "between a turn and a slide; this one "
+                        "takes a bare ratio");
+      if (const double v = p.at(k).get<double>();
+          !(v != 0.0) || !std::isfinite(v))
+        throw std::runtime_error(std::string(k) +
+                                 " cannot be zero: it would couple nothing");
+    }
     if (p.contains("start_deg") && r->kind != RelationKind::Intermittent)
       refuse("start_deg", "only an intermittent relation's");
     if (p.contains("ratio") && r->kind == RelationKind::Intermittent)
@@ -3830,6 +4015,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (p.contains("teeth_planet"))
       edited.terms[2].teeth =
           TeethFromRequest(p.at("teeth_planet"), "teeth_planet");
+    if (p.contains("teeth_planet_sun"))
+      edited.planetTeethSun =
+          TeethFromRequest(p.at("teeth_planet_sun"), "teeth_planet_sun");
+    if (p.contains("teeth_planet_ring"))
+      edited.planetTeethRing =
+          TeethFromRequest(p.at("teeth_planet_ring"), "teeth_planet_ring");
     if (edited.teethA > 0 || !edited.terms.empty())
       (void)assembly::DeriveFromTeeth(edited);
     if (p.contains("constant"))
@@ -3844,6 +4035,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     r->teethB = edited.teethB;
     r->internal = edited.internal;
     r->terms = edited.terms;
+    r->planetTeethSun = edited.planetTeethSun;
+    r->planetTeethRing = edited.planetTeethRing;
     if (r->teethA > 0 || r->HasTerms()) {
       r->ratio = edited.ratio;
       r->phase = edited.phase;
@@ -3861,6 +4054,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     }
     if (p.contains("ratio"))
       r->ratio = p.at("ratio").get<double>();
+    for (const char* k : {"ratio_mm_per_deg", "ratio_deg_per_mm"})
+      if (p.contains(k))
+        r->ratio = LinearRatioFromUnit(*r, p.at(k).get<double>());
     if (p.contains("phase"))
       r->phase = p.at("phase").get<double>();
     if (p.contains("start_deg")) // the carry's timing (v174)
@@ -3876,6 +4072,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     state.assembly->BumpVersion();
     ui::SolveActiveAssembly(state);
     json out = DocumentIO::RelationToJson(*r);
+    AddLinearUnitRatio(out, *r);
     if (!r->error.empty())
       out["error"] = r->error;
     if (!r->held.empty())
@@ -3903,6 +4100,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     json arr = json::array();
     for (const Relation& r : state.assembly->GetRelations()) {
       json rj = DocumentIO::RelationToJson(r);
+      AddLinearUnitRatio(rj, r);
       if (!r.error.empty())
         rj["error"] = r.error;
       if (!r.held.empty()) // a member nothing drove, held where it stood

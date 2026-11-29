@@ -39,6 +39,12 @@ def origin_mate(d, kind, a, b, **kw):
                   flipped=False, **kw)["id"]
 
 
+def turns(sample):
+    """A motion-study sample's mates that turn, {mate id: degrees}."""
+    return {m["mate"]: m["rotation_deg"] for m in sample["mates"]
+            if "rotation_deg" in m}
+
+
 def mate(d, mid):
     return next(m for m in d.call("list_mates")["mates"] if m["id"] == mid)
 
@@ -382,6 +388,133 @@ def main():
         rels = {r["id"]: r for r in d.call("list_relations")["relations"]}
         expect(rels[epi["id"]]["terms"][2]["coefficient"] == -60,
                f"new teeth, new coefficients: {rels[epi['id']]}")
+
+        # Stepped planets (docs/assemblies/relations.md#stepped-planets): a
+        # hub reduction whose planet meshes the sun with 30 teeth and the
+        # ring with 18. The counts given are the gears' own, and a motion
+        # study of the sun turns the carrier at the stepped Willis ratio at
+        # every sample, the planet by its sun gear.
+        so = {k: d.call("add_occurrence", part="gear", name="hub " + k)["id"]
+              for k in ("sun", "ring", "arm", "planet")}
+        sm = {k: origin_mate(d, "revolute", carrier, so[k], name="hub " + k)
+              for k in ("sun", "ring", "arm")}
+        sm["planet"] = origin_mate(d, "revolute", so["arm"], so["planet"],
+                                   name="hub planet")
+        zs, zr, zp1, zp2 = 18, 72, 30, 18
+        hub = dict(type="epicyclic", sun=sm["sun"], ring=sm["ring"],
+                   carrier=sm["arm"], teeth_sun=zs, teeth_ring=zr)
+        before = len(d.call("list_relations")["relations"])
+        refused(d, "add_relation", "give both, or neither",
+                teeth_planet_sun=zp1, **hub)
+        refused(d, "add_relation", "leave teeth out", teeth_planet_sun=zp1,
+                teeth_planet_ring=zp2,
+                planets=[{"mate": sm["planet"], "teeth": 17}], **hub)
+        refused(d, "add_relation", "whole number", teeth_planet_sun=zp1,
+                teeth_planet_ring=0, **hub)
+        refused(d, "add_relation", "an epicyclic's", type="gear",
+                a=sm["sun"], b=sm["ring"], teeth_a=18, teeth_b=72,
+                teeth_planet_sun=30)
+        expect(len(d.call("list_relations")["relations"]) == before,
+               "a refused stepped train was added anyway")
+        step = d.call("add_relation", teeth_planet_sun=zp1,
+                      teeth_planet_ring=zp2,
+                      planets=[{"mate": sm["planet"]}], name="hub", **hub)
+        expect(step["teeth_planet_sun"] == zp1
+               and step["teeth_planet_ring"] == zp2
+               and [t["teeth"] for t in step["terms"][:2]] == [zs, zr],
+               f"the gears' own counts are kept: {step}")
+        expect(step["planets"][0]["terms"][2]["teeth"] == zp1,
+               f"the planet turns by its sun gear: {step['planets']}")
+        design = 1 + zr * zp1 / (zs * zp2)
+        study = d.call("add_motion_study", driver=sm["sun"], dof="rotation",
+                       **{"from": 0.0, "to": 360.0}, samples=7,
+                       check_clash=False, name="hub turn")
+        run = d.call("run_motion_study", study=study["id"],
+                     include_poses=True)
+        expect(len(run["samples"]) == 7, f"seven samples: {run}")
+        for smp in run["samples"]:
+            at = turns(smp)
+            sun_deg = at[sm["sun"]]
+            expect(abs(at[sm["ring"]]) < 1e-6, f"the ring held: {at}")
+            expect(abs(at[sm["arm"]] * design - sun_deg) < 1e-3,
+                   f"the carrier turns 1/{design:.4f} of the sun: {at}")
+            expect(abs(at[sm["planet"]]
+                       + zs / zp1 * (sun_deg - at[sm["arm"]])) < 1e-3,
+                   f"the planet by its sun gear: {at}")
+        last = turns(run["samples"][-1])
+        expect(abs(last[sm["sun"]] - 360.0) < 1e-6,
+               f"the study ran the sun a whole turn: {last}")
+        d.call("set_relation", id=step["id"], teeth_planet_ring=20)
+        rels = {r["id"]: r for r in d.call("list_relations")["relations"]}
+        expect(abs(rels[step["id"]]["terms"][1]["coefficient"]
+                   - zr * zp1 / 20) < 1e-9,
+               f"a new ring gear, new coefficients: {rels[step['id']]}")
+        refused(d, "set_relation", "only an epicyclic's",
+                id=step["planets"][0]["id"], teeth_planet_sun=20)
+        for r in [step] + step["planets"]:
+            d.call("remove_relation", id=r["id"])
+
+        # A linear between two TURNS (docs/assemblies/relations.md#linear):
+        # two wishbones' pivots, 1:1 in heave and -1:1 in roll, through a
+        # motion study of the left one.
+        arms = {k: d.call("add_occurrence", part="gear", name=k + " arm")["id"]
+                for k in ("left", "right")}
+        piv = {k: origin_mate(d, "revolute", carrier, arms[k],
+                              name=k + " pivot") for k in arms}
+        for ratio, word in ((1.0, "heave"), (-1.0, "roll")):
+            lin = d.call("add_relation", type="linear", a=piv["left"],
+                         b=piv["right"], ratio=ratio, name=word)
+            expect(lin["dof_a"] == "rotation" and lin["dof_b"] == "rotation"
+                   and "error" not in lin, f"{word}: two turns: {lin}")
+            study = d.call("add_motion_study", driver=piv["left"],
+                           dof="rotation", **{"from": -12.0, "to": 12.0},
+                           samples=5, check_clash=False, name=word)
+            run = d.call("run_motion_study", study=study["id"],
+                         include_poses=True)
+            for smp in run["samples"]:
+                at = turns(smp)
+                expect(abs(at[piv["right"]] - ratio * at[piv["left"]]) < 1e-6,
+                       f"{word}: the right arm follows {ratio}:1: {at}")
+            ends = [turns(smp)
+                    for smp in (run["samples"][0], run["samples"][-1])]
+            expect(abs(ends[0][piv["right"]] + 12.0 * ratio) < 1e-6
+                   and abs(ends[1][piv["right"]] - 12.0 * ratio) < 1e-6,
+                   f"{word}: the right arm swept {ratio * 24} degrees: {ends}")
+            d.call("remove_relation", id=lin["id"])
+        # A turn driving a slide says its unit; a bare ratio there has none.
+        lift = d.call("add_occurrence", part="gear", name="lift")["id"]
+        slide = origin_mate(d, "slider", carrier, lift, name="lift slide")
+        before = len(d.call("list_relations")["relations"])
+        refused(d, "add_relation", "ratio_mm_per_deg", type="linear",
+                a=piv["left"], b=slide, ratio=0.5)
+        refused(d, "add_relation", "needs ratio_mm_per_deg", type="linear",
+                a=piv["left"], b=slide)
+        refused(d, "add_relation", "give ratio_mm_per_deg", type="linear",
+                a=piv["left"], b=slide, ratio_deg_per_mm=2.0)
+        refused(d, "add_relation", "bare ratio (deg per deg)",
+                type="linear", a=piv["left"], b=piv["right"],
+                ratio_mm_per_deg=1.0)
+        refused(d, "add_relation", "a linear relation's", type="gear",
+                a=piv["left"], b=piv["right"], teeth_a=10, teeth_b=10,
+                dof_a="rotation")
+        expect(len(d.call("list_relations")["relations"]) == before,
+               "a refused linear was added anyway")
+        mixed = d.call("add_relation", type="linear", a=piv["left"],
+                       b=slide, ratio_mm_per_deg=0.5, name="lift")
+        expect(abs(mixed["ratio_mm_per_deg"] - 0.5) < 1e-12
+               and mixed["dof_b"] == "offset",
+               f"the ratio in the unit it was given: {mixed}")
+        d.call("set_mate", id=piv["left"], rotation_deg=10.0)
+        expect(abs(mate(d, slide)["offset"] - 5.0) < 1e-6,
+               f"10 degrees lift 5 mm: {mate(d, slide)['offset']}")
+        refused(d, "set_relation", "ratio_mm_per_deg", id=mixed["id"],
+                ratio=1.0)
+        d.call("set_relation", id=mixed["id"], ratio_mm_per_deg=1.0)
+        d.call("set_mate", id=piv["left"], rotation_deg=8.0)
+        expect(abs(mate(d, slide)["offset"] - 8.0) < 1e-6,
+               f"1 mm a degree: {mate(d, slide)['offset']}")
+        d.call("remove_relation", id=mixed["id"])
+        d.call("set_mate", id=piv["left"], rotation_deg=0.0)
 
         # A carry (docs/assemblies/relations.md#intermittent): a Geneva of
         # three slots steps the transfer 120 degrees once a turn of the

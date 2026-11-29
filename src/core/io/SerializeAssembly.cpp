@@ -916,6 +916,10 @@ json RelationToJson(const Relation& r) {
     }
     j["terms"] = std::move(terms);
     WriteExpr(j, "constant", r.phase);
+    if (r.planetTeethSun > 0 && r.planetTeethRing > 0) { // vNEXT2: stepped
+      j["teeth_planet_sun"] = r.planetTeethSun;
+      j["teeth_planet_ring"] = r.planetTeethRing;
+    }
     return j;
   }
   j["mate_a"] = r.mateA;
@@ -1174,6 +1178,8 @@ Relation RelationFromJson(const json& j) {
                               "ratio",
                               "teeth_a",
                               "teeth_b",
+                              "teeth_planet_sun",
+                              "teeth_planet_ring",
                               "internal",
                               "thread_part",
                               "thread_feature",
@@ -1231,8 +1237,28 @@ Relation RelationFromJson(const json& j) {
     }
     ReadExpr(j, "constant", r.phase);
     r.ratio = 1.0;
+    // vNEXT2: a stepped planet's two counts, as a pair and only on an
+    // epicyclic. The coefficients above are what the solve reads; the
+    // counts are what they came from, so set_relation can edit them.
+    r.planetTeethSun = TeethOf(j, "teeth_planet_sun");
+    r.planetTeethRing = TeethOf(j, "teeth_planet_ring");
+    if ((r.planetTeethSun > 0) != (r.planetTeethRing > 0))
+      throw std::runtime_error(
+          "relation: teeth_planet_sun and teeth_planet_ring come as a pair; "
+          "this one has only " +
+          std::string(r.planetTeethSun > 0 ? "teeth_planet_sun"
+                                           : "teeth_planet_ring"));
+    if (r.planetTeethSun > 0 && r.kind != RelationKind::Epicyclic)
+      throw std::runtime_error(
+          "relation: stepped planet teeth are an epicyclic's; this one is a " +
+          std::string(RelationKindToString(r.kind)));
     return r;
   }
+  for (const char* k : {"teeth_planet_sun", "teeth_planet_ring"})
+    if (j.contains(k))
+      throw std::runtime_error(std::string("relation: ") + k +
+                               " is an epicyclic's; this one is a " +
+                               RelationKindToString(r.kind));
   r.mateA = j.at("mate_a").get<uint64_t>();
   r.mateB = j.at("mate_b").get<uint64_t>();
   if (j.contains("mate_a_path")) // v129

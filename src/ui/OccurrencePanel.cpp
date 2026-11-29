@@ -116,8 +116,13 @@ std::string RelationTail(const Relation& r) {
     return buf;
   }
   if (r.kind == RelationKind::Epicyclic && r.terms.size() == 3) {
-    std::snprintf(buf, sizeof(buf), "epicyclic %d/%d", r.terms[0].teeth,
-                  r.terms[1].teeth);
+    if (r.planetTeethSun > 0)
+      std::snprintf(buf, sizeof(buf), "epicyclic %d/%d stepped %d:%d",
+                    r.terms[0].teeth, r.terms[1].teeth, r.planetTeethSun,
+                    r.planetTeethRing);
+    else
+      std::snprintf(buf, sizeof(buf), "epicyclic %d/%d", r.terms[0].teeth,
+                    r.terms[1].teeth);
     return buf;
   }
   if (r.kind == RelationKind::Planet && r.terms.size() == 3) {
@@ -2236,8 +2241,9 @@ DraftRelations(AppState& state) {
     Relation r;
     r.kind = d.kind == Draft::Kind::Linear ? RelationKind::Linear
                                            : RelationKind::Gear;
-    r.dofA = r.dofB =
-        d.kind == Draft::Kind::Linear ? MateDof::Offset : MateDof::Rotation;
+    r.dofA = r.dofB = d.kind == Draft::Kind::Linear && !d.linearTurns
+                          ? MateDof::Offset
+                          : MateDof::Rotation;
     r.mateA = d.a.mate;
     r.mateAPath = d.a.path;
     r.mateB = d.b.mate;
@@ -2285,19 +2291,30 @@ DraftRelations(AppState& state) {
               "' is both the " + all[k].role + " and the " + all[i].role +
               " — each member turns on a mate of its own");
     for (const Named& n : all)
-      if (n.m != &d.carrier)
+      if (n.m != &d.carrier && !(d.stepped && n.role.starts_with("planet")))
         if (std::string why = TeethProblem(n.m->teeth, n.role + "'s");
             !why.empty())
           return std::unexpected(why);
+    // Stepped planets all turn by the gear that meshes the sun, so the rows
+    // carry no teeth of their own.
+    if (d.stepped)
+      for (const auto& [z, what] :
+           {std::pair{d.planetTeethSun, "planet's gear at the sun's"},
+            std::pair{d.planetTeethRing, "planet's gear at the ring's"}})
+        if (std::string why = TeethProblem(z, what); !why.empty())
+          return std::unexpected(why);
     Relation willis = assembly::MakeEpicyclic(
         TermOf(d.sun), TermOf(d.ring), TermOf(d.carrier),
-        static_cast<int>(d.sun.teeth), static_cast<int>(d.ring.teeth));
+        static_cast<int>(d.sun.teeth), static_cast<int>(d.ring.teeth),
+        d.stepped ? static_cast<int>(d.planetTeethSun) : 0,
+        d.stepped ? static_cast<int>(d.planetTeethRing) : 0);
     willis.phase = ConstantAsItStands(state, willis);
     out.push_back(std::move(willis));
     for (const Draft::Member& p : d.planets) {
       Relation planet = assembly::MakePlanet(
           TermOf(p), TermOf(d.sun), TermOf(d.carrier),
-          static_cast<int>(p.teeth), static_cast<int>(d.sun.teeth));
+          static_cast<int>(d.stepped ? d.planetTeethSun : p.teeth),
+          static_cast<int>(d.sun.teeth));
       planet.phase = ConstantAsItStands(state, planet);
       out.push_back(std::move(planet));
     }
@@ -2327,8 +2344,9 @@ void DrawAddRelationWindow(AppState& state) {
       if (ImGui::Selectable(item.c_str(), i == kind)) {
         // The sides read a different DOF for a linear relation: a mate
         // picked for a gear's turn is not a slide.
-        const bool slides = i == static_cast<int>(Draft::Kind::Linear);
-        if (slides != (d.kind == Draft::Kind::Linear))
+        const bool slides =
+            i == static_cast<int>(Draft::Kind::Linear) && !d.linearTurns;
+        if (slides != (d.kind == Draft::Kind::Linear && !d.linearTurns))
           d.a = d.b = {};
         d.kind = static_cast<Draft::Kind>(i);
       }
@@ -2338,7 +2356,9 @@ void DrawAddRelationWindow(AppState& state) {
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Gear: meshing outside, the pair counter-rotates. "
                       "Internal gear: one meshing inside a ring, the same "
-                      "way round. Linear: one slide drives another. "
+                      "way round. Linear: one slide drives another, or one "
+                      "turn another (a ratio of 1 or -1 couples two arms "
+                      "in heave or roll). "
                       "Epicyclic: sun, ring and carrier by Willis, and each "
                       "planet's own turn. Geneva carry: the driver steps the "
                       "wheel once a turn, and it stands still between. Cam "
@@ -2348,8 +2368,23 @@ void DrawAddRelationWindow(AppState& state) {
   case Draft::Kind::Gear:
   case Draft::Kind::InternalGear:
   case Draft::Kind::Linear: {
-    const MateDof dof =
-        d.kind == Draft::Kind::Linear ? MateDof::Offset : MateDof::Rotation;
+    if (d.kind == Draft::Kind::Linear) {
+      LeftLabel("Couples");
+      const char* what[] = {"Slides", "Turns"};
+      int sel = d.linearTurns ? 1 : 0;
+      if (ImGui::Combo("###rel_linear_moves", &sel, what, 2) &&
+          (sel == 1) != d.linearTurns) {
+        d.linearTurns = sel == 1;
+        d.a = d.b = {}; // a mate picked for a slide is not a turn
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Two slides (mm per mm) or two turns (degrees "
+                          "per degree). A turn driving a slide is a rack, "
+                          "or add_relation's ratio_mm_per_deg.");
+    }
+    const MateDof dof = d.kind == Draft::Kind::Linear && !d.linearTurns
+                            ? MateDof::Offset
+                            : MateDof::Rotation;
     MemberCombo(state, "Drives", "rel_new_a", dof, d.a.path, d.a.mate,
                 "The mate that drives.");
     MemberCombo(state, "Driven", "rel_new_b", dof, d.b.path, d.b.mate,
@@ -2427,6 +2462,17 @@ void DrawAddRelationWindow(AppState& state) {
                 "The carrier's mate, turning on the same axis.");
     NumberField(state, "Teeth (sun)", "rel_teeth_sun", &d.sun.teeth, "%.0f");
     NumberField(state, "Teeth (ring)", "rel_teeth_ring", &d.ring.teeth, "%.0f");
+    LeftLabel("Stepped planets");
+    ImGui::Checkbox("###rel_stepped", &d.stepped);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Each planet is two gears on one shaft: one meshes "
+                        "the sun, the other the ring.");
+    if (d.stepped) {
+      NumberField(state, "Planet teeth (at sun)", "rel_teeth_planet_sun",
+                  &d.planetTeethSun, "%.0f");
+      NumberField(state, "Planet teeth (at ring)", "rel_teeth_planet_ring",
+                  &d.planetTeethRing, "%.0f");
+    }
     ImGui::SeparatorText("Planets");
     int remove = -1;
     for (size_t i = 0; i < d.planets.size(); i++) {
@@ -2437,7 +2483,7 @@ void DrawAddRelationWindow(AppState& state) {
                                 : MateLabelAt(state, pm.path, pm.mate)) +
                   "###rel_planet_row_" + std::to_string(i);
       row.selected = d.planetPick == static_cast<int>(i);
-      if (pm.teeth > 0.0)
+      if (pm.teeth > 0.0 && !d.stepped)
         row.tail = std::to_string(static_cast<int>(pm.teeth)) + " teeth";
       row.menuId = "###rel_planet_ctx_" + std::to_string(i);
       row.menu = [&remove, i]() {
@@ -2467,8 +2513,9 @@ void DrawAddRelationWindow(AppState& state) {
                   pm.path, pm.mate,
                   "The planet's mate on the carrier: its turn is relative "
                   "to the carrier.");
-      NumberField(state, "Teeth (planet)", "rel_planet_teeth", &pm.teeth,
-                  "%.0f");
+      if (!d.stepped)
+        NumberField(state, "Teeth (planet)", "rel_planet_teeth", &pm.teeth,
+                    "%.0f");
     }
     break;
   }
@@ -2547,7 +2594,29 @@ void DrawRelationTerms(AppState& state, Relation& r) {
       asmDoc.BumpVersion();
       SolveActiveAssembly(state);
     }
-  else
+  if (r.kind == RelationKind::Epicyclic && r.planetTeethSun > 0) {
+    // A stepped planet's two gears, edited as the sun's and the ring's
+    // teeth are (docs/assemblies/relations.md#stepped-planets).
+    for (const auto& [count, what, id] :
+         {std::tuple{&r.planetTeethSun, "Planet teeth (at sun)",
+                     "rel_teeth_planet_sun"},
+          std::tuple{&r.planetTeethRing, "Planet teeth (at ring)",
+                     "rel_teeth_planet_ring"}}) {
+      double z = *count;
+      if (!NumberField(state, what, id, &z, "%.0f") || z == *count)
+        continue;
+      state.asmEditRefusalFor = r.id;
+      state.asmEditRefusal = TeethProblem(z, "stepped planet's");
+      if (!state.asmEditRefusal.empty())
+        continue;
+      SnapshotAssembly(state);
+      *count = static_cast<int>(z);
+      (void)assembly::DeriveFromTeeth(r);
+      asmDoc.BumpVersion();
+      SolveActiveAssembly(state);
+    }
+  }
+  if (r.kind == RelationKind::LinearN)
     for (size_t i = 0; i < r.terms.size(); i++)
       ImGui::TextDisabled("%s: coefficient %.5g on its %s",
                           assembly::RelationTermRole(r, i).c_str(),
@@ -2825,6 +2894,21 @@ void DrawAssemblyEditWindow(AppState& state) {
           ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
           ImGui::TextWrapped("%s", state.asmEditRefusal.c_str());
           ImGui::PopStyleColor();
+        }
+      } else if (r->kind == RelationKind::Linear && r->dofA != r->dofB) {
+        // A turn to a slide or back: the ratio in the unit it was stated in
+        // (docs/assemblies/relations.md#linear), never the solve's radians.
+        const bool turnDrives = r->dofA == MateDof::Rotation;
+        const double perDeg = glm::radians(1.0);
+        double shown = turnDrives ? r->ratio * perDeg : r->ratio / perDeg;
+        if (NumberField(
+                state, turnDrives ? "Ratio (mm per deg)" : "Ratio (deg per mm)",
+                "rel_ratio_unit", &shown, "%.5g") &&
+            shown != 0.0) {
+          SnapshotAssembly(state);
+          r->ratio = turnDrives ? shown / perDeg : shown * perDeg;
+          asmDoc.BumpVersion();
+          SolveActiveAssembly(state);
         }
       } else if (r->kind != RelationKind::Intermittent &&
                  r->kind != RelationKind::Contact) {

@@ -1563,6 +1563,119 @@ TEST_CASE("A planet turns on its carrier by -(zs/zp) of the sun's turn "
   CHECK_THAT(e.Rot(e.carrier), WithinAbs(carrier, 1e-9));
 }
 
+TEST_CASE("A stepped planet: the carrier turns at the stepped Willis ratio "
+          "and both meshes hold",
+          "[assembly][relations][epicyclic]") {
+  // A two-stage hub reduction: the sun meshes the planet's 30-tooth gear,
+  // the planet's 18-tooth gear meshes the ring
+  // (docs/assemblies/relations.md#stepped-planets). The counts are the
+  // gears' own.
+  constexpr int zs = 18, zr = 72, zp1 = 30, zp2 = 18;
+  Rig r = MakeRig();
+  const uint64_t sun = r.Add("Sun", 2, MateType::Revolute);
+  const uint64_t ring = r.Add("Ring", 3, MateType::Revolute);
+  const uint64_t carrier = r.Add("Carrier", 4, MateType::Revolute);
+  const uint64_t carrierOcc = r.d.FindMateById(carrier)->b.occurrenceId;
+  Relation w = assembly::MakeEpicyclic(Term(sun), Term(ring), Term(carrier), zs,
+                                       zr, zp1, zp2);
+  CHECK_THAT(w.terms[1].coefficient, WithinAbs(double(zr) * zp1 / zp2, 1e-12));
+  CHECK(assembly::RelationProblem(r.d, w).empty());
+  const uint64_t willis = r.d.AddRelation(w);
+  Occurrence o;
+  o.name = "Planet";
+  o.partId = 5;
+  const uint64_t planetOcc = r.d.AddOccurrence(std::move(o));
+  const uint64_t planet = r.d.AddMate(Revolute(carrierOcc, planetOcc));
+  r.d.AddRelation(
+      assembly::MakePlanet(Term(planet), Term(sun), Term(carrier), zp1, zs));
+
+  const double sunTurn = 1.3;
+  r.d.FindMateById(sun)->rotation = sunTurn;
+  assembly::PropagateRelations(r.d, sun);
+  assembly::Solve(r.d, NoParts(), nullptr, {sun, MateDof::Rotation, {}});
+  for (const Relation& rel : r.d.GetRelations())
+    CHECK(rel.error.empty());
+  const auto rot = [&](uint64_t m) { return r.d.FindMateById(m)->rotation; };
+  // Ring held: the design ratio 1 + zr*zp1/(zs*zp2) = 7.667.
+  const double design = 1.0 + double(zr) * zp1 / (double(zs) * zp2);
+  CHECK_THAT(rot(ring), WithinAbs(0.0, 1e-12));
+  CHECK_THAT(sunTurn / rot(carrier), WithinAbs(design, 1e-9));
+  CHECK_THAT(ZRotationOf(r.d, carrierOcc), WithinAbs(sunTurn / design, 1e-5));
+  // The outcome, by each mesh on its own, in the carrier's frame: the sun
+  // turns the planet's sun gear, and the planet's ring gear turns the ring.
+  const double sunRel = sunTurn - rot(carrier);
+  const double ringRel = rot(ring) - rot(carrier);
+  CHECK_THAT(rot(planet), WithinAbs(-double(zs) / zp1 * sunRel, 1e-9));
+  CHECK_THAT(ringRel, WithinAbs(double(zp2) / zr * rot(planet), 1e-9));
+
+  // Saved and read back: the counts and the coefficients they made.
+  const fs::path tmp = fs::temp_directory_path() / "stepped_rt.json";
+  REQUIRE(DocumentIO::SaveAssembly(r.d, tmp.string()).has_value());
+  auto back = DocumentIO::LoadAssembly(tmp.string());
+  REQUIRE(back.has_value());
+  const Relation* bw = (*back)->FindRelationById(willis);
+  REQUIRE(bw != nullptr);
+  CHECK(bw->planetTeethSun == zp1);
+  CHECK(bw->planetTeethRing == zp2);
+  CHECK_THAT(bw->terms[2].coefficient,
+             WithinAbs(-(zs + double(zr) * zp1 / zp2), 1e-9));
+  fs::remove(tmp);
+
+  // One count alone, or on another kind, is refused on load and before it
+  // is made.
+  nlohmann::json bad = DocumentIO::RelationToJson(*bw);
+  bad.erase("teeth_planet_ring");
+  CHECK_THROWS_WITH(DocumentIO::RelationFromJson(bad),
+                    Catch::Matchers::ContainsSubstring("pair"));
+  nlohmann::json other = DocumentIO::RelationToJson(Gear(sun, ring, 2.0));
+  other["teeth_planet_sun"] = 3;
+  CHECK_THROWS_WITH(DocumentIO::RelationFromJson(other),
+                    Catch::Matchers::ContainsSubstring("epicyclic"));
+  Relation half = w;
+  half.planetTeethRing = 0;
+  CHECK_THAT(assembly::RelationProblem(r.d, half),
+             Catch::Matchers::ContainsSubstring("two tooth counts"));
+
+  // The golden: the sun at 0.7 rad, the ring held, the carrier at the
+  // stepped ratio (zs 14, zr 40, planet 18 at the sun and 13 at the ring).
+  const fs::path golden = fs::path(TestSourceDir()) /
+                          "tests/golden/assembly/vNEXT2-stepped-epicyclic.json";
+  auto gd = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(gd.has_value());
+  assembly::Solve(**gd, NoParts());
+  for (const Relation& rel : (*gd)->GetRelations())
+    CHECK(rel.error.empty());
+  CHECK_THAT((*gd)->FindMateById(5)->rotation,
+             WithinAbs(0.7 / (1.0 + 40.0 * 18.0 / (14.0 * 13.0)), 1e-9));
+}
+
+TEST_CASE("A linear relation couples two turns: heave 1:1, roll -1:1",
+          "[assembly][relations]") {
+  // Two wishbones on revolutes, coupled the way a suspension's anti-roll
+  // or heave link is (docs/assemblies/relations.md#linear).
+  for (const double ratio : {1.0, -1.0}) {
+    Train t = MakeTrain();
+    Relation l;
+    l.kind = RelationKind::Linear;
+    l.mateA = t.axleA;
+    l.mateB = t.axleB;
+    l.dofA = l.dofB = MateDof::Rotation;
+    l.ratio = ratio;
+    CHECK(assembly::RelationProblem(t.asmDoc, l).empty());
+    const uint64_t rel = t.asmDoc.AddRelation(l);
+    t.asmDoc.FindMateById(t.axleA)->rotation = 0.3;
+    assembly::Solve(t.asmDoc, NoParts());
+    CHECK(t.asmDoc.FindRelationById(rel)->error.empty());
+    CHECK_THAT(ZRotationOf(t.asmDoc, t.wheel), WithinAbs(0.3 * ratio, 1e-5));
+    // Driven from the other arm, the first follows.
+    t.asmDoc.FindMateById(t.axleB)->rotation = -0.2;
+    assembly::PropagateRelations(t.asmDoc, t.axleB);
+    assembly::Solve(t.asmDoc, NoParts(), nullptr,
+                    {t.axleB, MateDof::Rotation, {}});
+    CHECK_THAT(ZRotationOf(t.asmDoc, t.pinion), WithinAbs(-0.2 / ratio, 1e-5));
+  }
+}
+
 TEST_CASE("A differential: two members driven set the third, one driven "
           "holds the next and says so",
           "[assembly][relations][epicyclic]") {

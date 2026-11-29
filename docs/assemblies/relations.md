@@ -37,13 +37,13 @@ or `offset`). Most kinds are one equation:
 | `chain` | rotation → rotation | `+teeth_a / teeth_b` (a chain or belt keeps the sense) |
 | `rack` | rotation → offset | the pinion's `pitch_radius`, mm per radian |
 | `screw` | one cylindrical mate's rotation → its own offset (a = b) | `pitch / 2π`; or from a Thread feature (`thread_part`, `thread_feature`), re-read on every solve: a table designation's pitch or a custom thread's own (a printed thread is a custom one), negative for a left-hand thread |
-| `linear` | offset → offset | a bare `ratio` |
+| `linear` | offset → offset, or rotation → rotation; across kinds with a unit ([Linear](#linear)) | a bare `ratio` (mm per mm, deg per deg), or `ratio_mm_per_deg` / `ratio_deg_per_mm` |
 | `cam` | rotation → offset or rotation | none: a lift table |
 | `freewheel` | rotation → rotation | a bare `ratio`, plus `drives` and `lead` |
 | `click` | one mate's rotation (a = b) | none: a one-way hold |
 | `worm` | the worm's rotation → the wheel's, on crossed axes | `±starts / teeth`, the sign from the hand and the geometry ([Worm](#worm)) |
 | `linear_n` | Σ coefficient · dof = constant, over two or more mates | none: a coefficient per term ([below](#relations-over-several-mates)) |
-| `epicyclic` | sun, ring and carrier rotations, by Willis | from `teeth_sun`, `teeth_ring` |
+| `epicyclic` | sun, ring and carrier rotations, by Willis | from `teeth_sun`, `teeth_ring` (and a [stepped planet](#stepped-planets)'s `teeth_planet_sun`, `teeth_planet_ring`) |
 | `planet` | a planet's turn on its carrier, from the sun's and the carrier's | from `teeth_sun` and the planet's teeth |
 | `intermittent` | rotation → rotation or offset, one step a turn | none: a step, a window and a law ([Intermittent](#intermittent)) |
 | `contact` | rotation → offset or rotation | none: the shapes of the cam and the follower ([Contact](#contact)) |
@@ -62,6 +62,24 @@ slider runs *along* the pinion's axis (a slider slides along its connector
 Z, and origin frames are Z-up). A gear pair whose axles are more than 5° off
 parallel is accepted with a `warnings` entry (bevel and crossed pairs are
 real), and so is a worm pair more than 5° off square.
+
+### Linear
+
+A linear couples a turn or a slide to a turn or a slide, `dof_b = ratio ·
+dof_a + phase`. Each side's DOF is its mate's: a revolute turns, a slider
+slides, and a cylindrical, which does both, names it (`dof_a`, `dof_b`:
+`rotation` | `offset`). Like to like takes a bare `ratio`, which is unitless
+either way (mm per mm, degrees per degree): a suspension's two wishbone
+pivots coupled 1:1 move together in heave, -1:1 against each other in roll.
+Across kinds a bare ratio would be read in the solve's radians and mm, a
+unit nobody meant, so it is refused there, naming the key that carries its
+unit: `ratio_mm_per_deg` for a turn driving a slide, `ratio_deg_per_mm` for a
+slide driving a turn (the other one, given, is refused too). The solve holds
+it as mm per radian or radians per mm; `list_relations`, `add_relation` and
+`set_relation` answer with the stated key beside `ratio`, `set_relation`
+takes it and refuses a bare ratio on such a relation, and the editor shows
+it as "Ratio (mm per deg)". A unit key on any other kind, or `dof_a` on a
+kind whose DOFs are fixed, is refused.
 
 ## Enforcement
 
@@ -143,6 +161,28 @@ place of a and b, ratio and phase; `ratio` and `phase` are refused, and the
 `constant` (in the members' units) defaults to where they stand, so adding
 one moves nothing.
 
+### Stepped planets
+
+A stepped (compound) planet is two gears on one shaft: one meshes the sun
+(zp1), the other the ring (zp2) — the usual two-stage hub reduction.
+`add_relation {type: "epicyclic", …, teeth_planet_sun: zp1,
+teeth_planet_ring: zp2}` takes the gears' real counts, both or neither, and
+Willis becomes
+
+    zs · sun + zr·zp1/zp2 · ring − (zs + zr·zp1/zp2) · carrier = constant
+
+so with the ring held the carrier turns 1 / (1 + zr·zp1/(zs·zp2)) of the
+sun. Each of `planets` turns on the carrier by the gear that meshes the sun,
+−(zs/zp1)(sun − carrier), so its `teeth` may be left out (a different count
+is refused); the ring then turns zp2/zr of the planet, which the relation
+holds without a fifth term. The counts are written with the relation
+(`teeth_planet_sun`, `teeth_planet_ring`), listed, shown in the row's tail
+("epicyclic 18/72 stepped 30:18") and edited in the editor or by
+`set_relation` (both to step a simple train), which derives the
+coefficients again; the planet relations keep the count they were made
+with. `tests/assembly_relations_smoke.py` runs a motion study of the sun and
+checks the carrier and the planet at every sample.
+
 The three members' rotations must be measured about one axis in one frame:
 the sun, ring and carrier each on a revolute to the housing, the planets on
 revolutes to the carrier. A member more than 5° off the sun's axis is named
@@ -191,7 +231,8 @@ each member to every other.
 
 The occurrence panel's Relations section lists each relation with what it
 was made from as its tail — "gear 14:13", "internal 13:40",
-"epicyclic 14/40", "planet 13 on 14", "geneva 3" — and its members, ratio or
+"epicyclic 14/40", "epicyclic 18/72 stepped 30:18", "planet 13 on 14",
+"geneva 3" — and its members, ratio or
 coefficients, `held` and any error in the tooltip; a relation that is not
 satisfied keeps its red glyph. A double-click opens it in the tool window:
 a pair's Drives and Driven combos, its teeth when it was made from teeth
@@ -205,10 +246,13 @@ opens the same window in create mode. Its Kind combo lists what the window
 can make: Gear, Internal gear, Linear, Epicyclic, Geneva carry and Cam
 contact; the other kinds are made by `add_relation` or the SDK. A gear takes its two sides (started on
 the first two mates that turn), both tooth counts (no default: a count is
-read off the part) and a phase; Linear takes two slides, a ratio and a
-phase; Epicyclic takes Sun, Ring and Carrier combos over the mates that
-turn, their teeth, and a Planets list — a row per planet, Add planet, and
-the picked one's mate and teeth below it. A Geneva carry takes the driving
+read off the part) and a phase; Linear takes whether it couples slides or
+turns, the two sides, a ratio and a phase (a turn to a slide is
+`add_relation`'s); Epicyclic takes Sun, Ring and Carrier combos over the mates that
+turn, their teeth, a Stepped planets check (with the planet's two counts,
+at the sun and at the ring), and a Planets list — a row per planet, Add
+planet, and the picked one's mate and teeth (none for a stepped planet)
+below it. A Geneva carry takes the driving
 mate, the Geneva's, its slots (no default) and where the window opens; its
 step and window are shown, derived, and it is made where the parts stand.
 A cam contact takes the mate the cam turns on, whether the follower slides
