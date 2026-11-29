@@ -171,7 +171,8 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
     CHECK_THAT(err, ContainsSubstring("over 0.50 m2"));
     CHECK_THAT(err, ContainsSubstring("1.20 mm at the thinnest"));
     CHECK_THAT(err, ContainsSubstring("one element through"));
-    CHECK_THAT(err, ContainsSubstring("shell elements are not built yet"));
+    // It names the shell model that solves such a wall.
+    CHECK_THAT(err, ContainsSubstring("set_sim_geometry {shells"));
   }
   SECTION("a mesh alone: the mesh does not fit") {
     Document doc;

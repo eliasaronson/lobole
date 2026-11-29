@@ -5,6 +5,7 @@
 
 #include "cad/Integrate.h"
 #include "common/Logger.h"
+#include "core/Angles.h"
 #include "core/Document.h"
 #include "core/ElementOrigin.h"
 #include "core/Feature.h"
@@ -69,9 +70,9 @@ std::vector<TopoDS_Face> FacesOf(const TopoDS_Shape& shape) {
   return out;
 }
 
-// The face-by-face integrator (docs/inspect/README.md#the-face-by-face-
-// integrator): BRepGProp's fixed rule misses a spline skin's area and
-// volume by a third.
+// The face-by-face integrator
+// (docs/inspect/README.md#the-face-by-face-integrator): BRepGProp's fixed
+// rule read a spline wing's 2.23 L as 1.6.
 double AreaOf(const TopoDS_Shape& s) { return cad::Integrate(s).area; }
 
 // The outward normal of `face` at the point of it nearest `p` (unit; zero
@@ -208,7 +209,7 @@ std::vector<int> SmoothSide(const TopoDS_Shape& shape, int seed) {
   };
   std::set<int> in{seed};
   std::vector<int> todo{seed};
-  const double cosMax = std::cos(5.0 * M_PI / 180.0);
+  const double cosMax = std::cos(angles::ToRadians(5.0));
   while (!todo.empty()) {
     const int f = todo.back();
     todo.pop_back();
@@ -245,7 +246,7 @@ std::set<int> SmoothNeighbours(const TopoDS_Shape& shape,
                                const std::vector<int>& picked) {
   TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
   TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-  const double cosMax = std::cos(5.0 * M_PI / 180.0);
+  const double cosMax = std::cos(angles::ToRadians(5.0));
   std::set<int> out;
   for (const int f : picked)
     for (TopExp_Explorer ex(faces[f], TopAbs_EDGE); ex.More(); ex.Next()) {

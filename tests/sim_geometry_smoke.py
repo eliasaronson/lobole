@@ -101,7 +101,8 @@ def main():
         # pad everything stands on, a datum that is no plane, flip with no
         # plane, an unknown key in the plane, `part` on a part simulation.
         sim = d.call("list_simulations")["simulations"][0]
-        expect(sim["geometry"] == {"suppressed": [], "symmetry": None},
+        expect(sim["geometry"] == {"suppressed": [], "symmetry": None,
+                                   "shells": []},
                sim["geometry"])
         for needle, params in [
                 ("no feature", {"suppress": ["Nope"]}),
@@ -164,7 +165,8 @@ def main():
         # Removed, the study is whole again and mirror is refused.
         d.call("set_sim_geometry", symmetry=None, unsuppress=[holes])
         sim = d.call("list_simulations")["simulations"][0]
-        expect(sim["geometry"] == {"suppressed": [], "symmetry": None},
+        expect(sim["geometry"] == {"suppressed": [], "symmetry": None,
+                                   "shells": []},
                sim["geometry"])
         refused(d, "set_result_display", "no symmetry plane", study=sid,
                 field="von_mises", mirror=True)
