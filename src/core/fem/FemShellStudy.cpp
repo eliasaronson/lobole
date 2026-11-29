@@ -180,17 +180,17 @@ WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
         if (!hit.IsDone())
           continue;
         double w = -1.0;
-        int far = 0;
+        int farHit = 0;
         for (int q = 1; q <= hit.NbPnt(); ++q)
           if (hit.WParameter(q) > 1e-5 && (w < 0 || hit.WParameter(q) < w)) {
             w = hit.WParameter(q);
-            far = q;
+            farHit = q;
           }
         if (w > 0) {
           got.push_back({w, n.Magnitude()});
           if (rays)
             (*rays)[k].push_back(
-                {w, n.Magnitude(), index.FindIndex(hit.Face(far)) - 1});
+                {w, n.Magnitude(), index.FindIndex(hit.Face(farHit)) - 1});
         }
       }
     if (got.empty())
@@ -952,7 +952,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       if (reach <= 0.0 || role[s] != 0 || isHeld[s])
         continue;
       const glm::dvec3& ps = surf->nodes[s];
-      std::vector<std::pair<double, int>> near;
+      std::vector<std::pair<double, int>> candidates;
       const auto c = cell(ps);
       for (long long dx = -1; dx <= 1; ++dx)
         for (long long dy = -1; dy <= 1; ++dy)
@@ -963,12 +963,12 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
             for (const int q : it->second) {
               const double dq = glm::length(surf->nodes[q] - ps);
               if (q != s && dq <= reach)
-                near.push_back({dq, q});
+                candidates.push_back({dq, q});
             }
           }
-      if (near.empty())
+      if (candidates.empty())
         continue;
-      std::sort(near.begin(), near.end());
+      std::sort(candidates.begin(), candidates.end());
       // The mesh's way from s, out to four reaches.
       for (const int t : touched)
         dist[t] = -1.0;
@@ -999,7 +999,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
         }
       }
       int tried = 0;
-      for (const auto& [dq, q] : near) {
+      for (const auto& [dq, q] : candidates) {
         if (dist[q] >= 0.0 && dist[q] <= 4.0 * dq)
           continue; // one wall's, the mesh's way round is short
         // The nearest three across: past them the line runs through the
