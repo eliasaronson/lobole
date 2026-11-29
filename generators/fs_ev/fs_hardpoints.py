@@ -127,10 +127,13 @@ TARGETS = {
 # --- fixed layout choices (not searched) -------------------------------
 AXLE = {
     "front": {"x": 0.0, "track": S.TRACK_F_MM,
-              # wishbone pivot x positions relative to the axle: a wide
-              # base for the brake/cornering moment, both legs clear of the
-              # wheel's swept circle in steer.
-              "uca_dx": (-130.0, 170.0), "lca_dx": (-150.0, 190.0),
+              # wishbone pivot x positions relative to the axle: as wide a
+              # base as the wheel allows. At full lock (25 deg inner) and
+              # +-30 mm travel the rim and tire sweep inboard over the legs;
+              # a 300-340 base put the rear legs 2-3 mm INTO the rim there
+              # (stage_suspension's clearance requirements found it). 220-
+              # 250 leaves >= 3.5 mm.
+              "uca_dx": (-100.0, 120.0), "lca_dx": (-110.0, 140.0),
               # tie rod outer at lower-wishbone level, behind the axle
               "tro_dx": 70.0, "tro_dz": -52.0,
               # pushrod lower end on the LCA, this far inboard of the LBJ
@@ -148,6 +151,11 @@ AXLE = {
              "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
              "arb_dir": 1.0},
 }
+# Steering lock at the inner wheel. The tightest FS hairpin is ~4.5 m
+# outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
+# 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
+# the lock (the rack's stops, T 2.8.2).
+STEER_LOCK_DEG = 25.0
 BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
 #               BJ_R_MAX with room for +/-25 mm of caster offset)
 ROCKER_PUSH_ARM = 50.0
@@ -697,9 +705,8 @@ def report(axle, g):
         ak = ackermann(g)
         m.update({"ackermann_pct": ak["ackermann_pct"],
                   "ackermann_at": ak})
-        # lock: rack travel for 27 deg inner (the 4.5 m hairpin's inner
-        # wheel needs ~25 deg at L = 1540; 2 deg margin)
-        s = rack_for_inner(g, 27.0)
+        # lock: rack travel for STEER_LOCK_DEG at the inner wheel
+        s = rack_for_inner(g, STEER_LOCK_DEG)
         m["rack_travel_lock_mm"] = abs(s)
         m["outer_at_lock_deg"] = steer_angle(g, -s)[0]
     out = {}
