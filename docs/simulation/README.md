@@ -4223,12 +4223,15 @@ each listed face the same way; `thickness_mm` (+`_expr`). Resolved by
   side and its rims are) is listed as **left out**, with its element name,
   the feature that made it and its area: a web inside a skin, a rib, a
   solid fill. So is every face that joins a picked one smoothly and is not
-  picked (`continues`): the wall goes on there and the model stops, and a
-  section the part closes is open in the model -- a wing skin picked
-  without its trailing edge's rounds is a C section, which twists under a
-  load the closed skin carries in torsion. `list_simulations` answers each shell with what it resolves
-  to now (`resolved`: body, faces and walls, the volumes, `left_out` and a
-  note), and so does every result's body (`shell`). What is left out does
+  picked (`continues`): the wall goes on there and the model stops. Where
+  the solid fills between two walls' open edges (a skin's two sides at a
+  filled trailing edge, its rounds not picked) the model ties them
+  ([joins](#the-model)); anywhere else a section the part closes is open
+  in the model, and twists under a load the closed one carries in
+  torsion. `list_simulations` answers each shell with what it resolves
+  to now (`resolved`: body, faces and walls with each one's `over_fill`,
+  the volumes and `filled_volume_mm3`, `left_out` and a note), and so does
+  every result's body (`shell`, without the fill). What is left out does
   not stiffen the model, so its stiffness is a lower bound.
 - `check_study` does not estimate a shell body's tets (no `mesh_memory`)
   and says what a shell refuses instead.
