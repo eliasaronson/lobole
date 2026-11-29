@@ -717,6 +717,13 @@ paths this way (`tests/test_motion.cpp`, `tests/motion_smoke.py`). The
 Motion window does not draw a path: a trace is a request parameter with no
 definition in the document for the window to show.
 
+A number read off the run — an angle between two links, a distance, a
+point's coordinate, a mate's value, as a function of the driver or of
+another such reading, and its value, slope or span — is `motion_value`
+over a stored run, and the requirement kind of that name holds one so it
+is read again whenever the mechanism changes
+([motion values](../requirements/README.md#motion-values)).
+
 ### Motion video
 
 `export_motion_video {study, path, format?, width?, height?, fps?, frames?,
