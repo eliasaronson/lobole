@@ -5,6 +5,7 @@
 #include "core/ElementHistory.h"
 #include "core/MassProps.h"
 #include "core/PrintedMass.h"
+#include "core/fem/FemMeshEstimate.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -1547,7 +1548,7 @@ bool MeshPlanned(const MeshPlan& plan, std::vector<StudyBodyMesh>& out,
   out.clear();
   std::string err;
   for (const MeshBodyPlan& b : plan.bodies) {
-    auto mesh = Mesh(b.shape, b.settings, &err);
+    auto mesh = MeshWithinMemory(b.shape, b.settings, &err);
     if (!mesh) {
       if (error)
         *error = "body '" + b.bodyName + "': " + err;
@@ -2285,7 +2286,15 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
     else if (bp.stored)
       mesh = *bp.stored;
     else {
-      mesh = Mesh(bp.shape, bp.settings, &err);
+      // A run that solves statically in-house assembles 30 KB an element:
+      // the estimate counts it, and refuses a mesh whose solve would not
+      // fit before Netgen starts (docs/simulation/README.md
+      // #the-mesh-estimate).
+      MeshSettings settings = bp.settings;
+      if (!plan.meshOnly && plan.type == AnalysisType::Static &&
+          plan.solver != Solver::Calculix)
+        settings.solveBytesPerTet = kStaticSolveBytesPerTet;
+      mesh = MeshWithinMemory(bp.shape, settings, &err);
       if (mesh && bp.meshKey != 0)
         out.madeMeshes.emplace_back(bp.meshKey,
                                     std::make_shared<const FemMesh>(*mesh));
@@ -2344,7 +2353,7 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
       const StudyBodyPlan::ContactPartner& pt = bp.partners[k];
       if (pt.rigid)
         continue;
-      auto m = Mesh(pt.shape, pt.settings, &err);
+      auto m = MeshWithinMemory(pt.shape, pt.settings, &err);
       if (!m)
         return fail("contact participant '" + pt.name + "': " + err);
       if (materials.empty()) {
@@ -2755,7 +2764,7 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
           pair.slaveTris.push_back(t);
       if (pt.rigid) {
         if (rigidIndex[c.partner] < 0) {
-          auto m = Mesh(pt.shape, pt.settings, &err);
+          auto m = MeshWithinMemory(pt.shape, pt.settings, &err);
           if (!m)
             return fail("body '" + bp.bodyName + "': the rigid partner '" +
                         pt.name + "' of its contact: " + err);
@@ -4638,8 +4647,8 @@ bool PrepareTopology(const Document& doc, Study& study, TopoInput& out,
   // A deep copy, as a static plan meshes: Netgen writes triangulation into
   // the faces it meshes and clears their flags, and the document's shape is
   // what the renderer draws and the project saves.
-  auto meshed =
-      Mesh(BRepBuilderAPI_Copy(body.shape.GetShape()).Shape(), settings, &err);
+  auto meshed = MeshWithinMemory(
+      BRepBuilderAPI_Copy(body.shape.GetShape()).Shape(), settings, &err);
   if (!meshed)
     return fail("body '" + body.name + "': " + err);
 

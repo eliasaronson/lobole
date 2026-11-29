@@ -355,6 +355,8 @@ MeshRunStatus GetMeshRunStatus(const AppState& state, uint64_t studyId,
     return st;
   st.running = true;
   st.elapsedSeconds = Elapsed(job->started);
+  st.estimateTets = job->estimateTets.load();
+  st.estimateBytes = job->estimateBytes.load();
   return st;
 }
 

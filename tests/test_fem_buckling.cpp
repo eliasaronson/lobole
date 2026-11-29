@@ -387,9 +387,16 @@ TEST_CASE("a study's load cases above the iterative threshold solve each "
   REQUIRE(fem::PlanStudy(doc, s, plan, &err));
   fem::StudyJobInput in;
   REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  // Memory its assembly fits in (docs/simulation/README.md
+  // #the-mesh-estimate) and no factor does.
+  const size_t tets = in.bodies[0].mesh.tets.size();
+  const uint64_t available =
+      static_cast<uint64_t>(1.3 * fem::kStaticSolveBytesPerTet * tets);
+  REQUIRE(available <
+          fem::BucklingMemoryEstimate(3 * in.bodies[0].mesh.nodes.size() / 2));
   fem::SolveOptions options;
   options.iterativeAboveDofs = 100; // the column is far above it
-  options.availableBytes = 1000;    // no factor would fit
+  options.availableBytes = available; // no factor would fit
   int offered = 0;
   options.makeExternal = [&](std::string* why) {
     ++offered;
@@ -416,7 +423,7 @@ TEST_CASE("a study's load cases above the iterative threshold solve each "
   // estimate, not left to the OOM killer.
   fem::SolveOptions direct;
   direct.iterativeAboveDofs = 1 << 30;
-  direct.availableBytes = 1000;
+  direct.availableBytes = available;
   fem::StudyRuntime rd;
   REQUIRE(fem::MeshPlannedStudy(plan, in, &err)); // a solve takes its mesh
   CHECK_FALSE(fem::SolvePreparedStudy(in, rd, &err, direct));

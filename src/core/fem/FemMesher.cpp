@@ -20,8 +20,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -163,7 +165,247 @@ std::string DescribeFace(const TopTools_IndexedMapOfShape& faceMap,
   return out;
 }
 
+// ---- The mesh estimate (docs/simulation/README.md#the-mesh-estimate) ----
+//
+// Netgen meshes a wall thinner than its element size ONE element through
+// (flat tets, not tets the wall's size), and holds its size on a curved face
+// to about 1 / (curvature x curvaturesafety), graded from there. So each
+// face gets its share of the volume (by area) and the size there, h =
+// min(maxh, a refinement, its curvature's size at each sample:
+// MeshWalls::faceCurveSizes), and the cells of that share are counted, one
+// layer through its wall t at least:
+//   cells = sum_f (A_f / S) V / (h_f^2 min(h_f, t_f)),
+// kTetsPerCell a cell of a wall no thicker than h (one layer of flat tets)
+// and kTetsPerCellThick a cell of one that is filled.
+// After the surface phase the same sum is taken over the triangles Netgen
+// made (each one's own edge for h, its face's wall for t), with
+// kTetsPerCellSurface.
+//
+// FITTED to Netgen 6.2.2605 (tests/test_fem_mesh_estimate.cpp's hidden
+// "[mesh-calibrate]" case prints the table; peak bytes are the process's
+// VmHWM over the call, malloc trimmed first). A 60 x 60 plate, a tube of
+// 15 mm radius and 80 long, and an 80 x 40 x 20 sealed box skin, each wall
+// t thick, meshed at h (t @ h: made, and made / estimated before / after
+// the surface):
+//   plate 0.5 @ 0.5: 111 k tets, 289 MB  1.29 / 1.29  @ 1.5: 1.19 / 1.18
+//   plate 1   @ 1:    25 k,       74 MB  1.16 / 1.16  @ 3:   1.25 / 1.17
+//   plate 2   @ 2:   6.2 k,       18 MB  1.16 / 1.17  @ 6:   1.46 / 1.19
+//   tube  0.5 @ 0.5: 203 k,      557 MB  1.14 / 1.15  @ 1.5: 1.16 / 1.16
+//   tube  1   @ 10:  1.0 k (its curvature sets it)    1.21 / 1.20
+//   tube  2   @ 20:  0.9 k (the same)                 1.07 / 1.17
+//   skin  0.5 @ 0.5: 304 k,      627 MB  1.16 / 1.15  @ 1.5: 1.16 / 1.16
+//   skin  1   @ 1:    74 k,      187 MB  1.15 / 1.15  @ 3:   1.13 / 1.17
+// with the constants at 6 (the table's ratios: kTetsPerCell = 7 and
+// kTetsPerCellSurface = 6.6 centre them), and a carbon front wing (2.2 L of
+// 1.1-1.8 mm skin over 1.25 m2, spline airfoils): at h 40, 20 and 10 its
+// surface was 275-310 k triangles whatever h said, 517 k tets at h 20 (peak
+// 1.36 GB, 133 s), 562 k estimated before and 673 k after the surface. A
+// mesh under ~1000 tets is set by the part's faces and edges, not h (a
+// plate 2 mm thick at h 40: 300 tets): kMinTetsPerFace. Peak bytes ran
+// 2.1-3.0 KB a tet past 10 k tets (the wing 2.6 KB): kBytesPerTet = 3 KB.
+// A filled wall, the plate 10 mm thick meshed finer than it (made /
+// estimated at 6 a cell, before / after): h 5 1.1 k tets 0.56 / 0.65,
+// h 3 6.0 k 0.64 / 0.69, h 2 23 k 0.72 / 0.78, h 1.2 69 k (57 MB) 0.48 /
+// 0.51 -- about 4 a cell, kTetsPerCellThick, and 830 B a tet,
+// kBytesPerTetThick; a body's bytes a tet are blended by its thin share.
+constexpr double kTetsPerCell = 7.0;
+constexpr double kTetsPerCellSurface = 6.6;
+constexpr double kTetsPerCellThick = 4.0;
+constexpr double kMinTetsPerFace = 20.0;
+constexpr double kNodesPerTet = 2.0;
+constexpr double kBaseBytes = 5e6;
+constexpr double kBytesPerTet = 3000.0;
+constexpr double kBytesPerTetThick = 900.0;
+
+std::atomic<std::size_t> gNetgenRuns{0};
+
+std::string Count(double n) {
+  char buf[32];
+  if (n >= 1e6)
+    std::snprintf(buf, sizeof buf, "%.1fM", n / 1e6);
+  else if (n >= 1e4)
+    std::snprintf(buf, sizeof buf, "%.0fk", n / 1e3);
+  else
+    std::snprintf(buf, sizeof buf, "%.0f", n);
+  return buf;
+}
+
+std::string Bytes(double bytes) {
+  char buf[32];
+  if (bytes >= 1e9)
+    std::snprintf(buf, sizeof buf, "%.1f GB", bytes / 1e9);
+  else
+    std::snprintf(buf, sizeof buf, "%.0f MB", bytes / 1e6);
+  return buf;
+}
+
+std::string Area(double mm2) {
+  char buf[32];
+  if (mm2 >= 1e4)
+    std::snprintf(buf, sizeof buf, "%.2f m2", mm2 / 1e6);
+  else
+    std::snprintf(buf, sizeof buf, "%.0f mm2", mm2);
+  return buf;
+}
+
+// The cells of each face's share of the volume over the cell its size and
+// wall set: a wall no thicker than the size is one layer (thin), a thicker
+// one is filled (thick), and Netgen puts a different number of tets in a
+// cell of each.
+struct Cells {
+  double thin = 0.0, thick = 0.0;
+  void Add(double shareVolume, double h, double t) {
+    if (!(h > 0.0) || !(t > 0.0))
+      return;
+    const double c = shareVolume / (h * h * std::min(h, t));
+    (h >= t ? thin : thick) += c;
+  }
+  double Total() const { return thin + thick; }
+  double Tets(double perThinCell) const {
+    return perThinCell * thin + kTetsPerCellThick * thick;
+  }
+  // The share of the tets that are in thin walls.
+  double ThinShare(double perThinCell) const {
+    const double all = Tets(perThinCell);
+    return all > 0.0 ? perThinCell * thin / all : 1.0;
+  }
+};
+
 } // namespace
+
+std::size_t NetgenRuns() { return gNetgenRuns.load(); }
+
+uint64_t MeshBytesForTets(double tets, double thinShare) {
+  const double perTet = kBytesPerTetThick + (kBytesPerTet - kBytesPerTetThick) *
+                                                std::clamp(thinShare, 0.0, 1.0);
+  return static_cast<uint64_t>(kBaseBytes + perTet * std::max(0.0, tets));
+}
+
+MeshEstimate
+EstimateFromWalls(const MeshWalls& walls, double sizeMm,
+                  const std::vector<std::pair<int, double>>& faceSizes) {
+  MeshEstimate e;
+  e.sizeMm = sizeMm;
+  e.meanWallMm = walls.MeanWallMm();
+  e.thinnestMm = walls.thinnestMm;
+  e.thinnestAt = walls.thinnestAt;
+  e.sheetAreaMm2 = 0.5 * walls.areaMm2;
+  if (!(sizeMm > 0.0) || !(walls.volumeMm3 > 0.0))
+    return e;
+  std::map<int, double> refined;
+  for (const auto& [face, size] : faceSizes)
+    if (size > 0.0) {
+      auto [it, fresh] = refined.emplace(face, size);
+      if (!fresh)
+        it->second = std::min(it->second, size);
+    }
+  const double S = walls.areaMm2;
+  Cells cells, flatCells;
+  if (S > 0.0 && !walls.faceAreaMm2.empty()) {
+    for (size_t f = 0; f < walls.faceAreaMm2.size(); ++f) {
+      const double t = f < walls.faceWallMm.size() && walls.faceWallMm[f] > 0.0
+                           ? walls.faceWallMm[f]
+                           : e.meanWallMm;
+      double h = sizeMm;
+      if (auto it = refined.find(static_cast<int>(f)); it != refined.end())
+        h = std::min(h, it->second);
+      const double share = walls.faceAreaMm2[f] / S * walls.volumeMm3;
+      flatCells.Add(share, h, t);
+      if (f < walls.faceCurveSizes.size() && !walls.faceCurveSizes[f].empty())
+        for (const auto& [weight, curveH] : walls.faceCurveSizes[f])
+          cells.Add(weight * share, std::min(h, curveH), t);
+      else
+        cells.Add(share, h, t);
+    }
+  } else {
+    cells.thick = walls.volumeMm3 / (sizeMm * sizeMm * sizeMm);
+    flatCells = cells;
+  }
+  e.curveFactor = flatCells.Total() > 0.0
+                      ? cells.Tets(kTetsPerCell) / flatCells.Tets(kTetsPerCell)
+                      : 1.0;
+  const double wall = walls.thinnestMm > 0.0 ? walls.thinnestMm : e.meanWallMm;
+  e.wallSizeMm = wall > 0.0 && wall < sizeMm ? wall : 0.0;
+  // A coarse mesh of a small part is set by its faces and edges, not its
+  // size: a floor of kMinTetsPerFace a face.
+  e.tets =
+      std::max(cells.Tets(kTetsPerCell),
+               kMinTetsPerFace * static_cast<double>(walls.faceAreaMm2.size()));
+  e.nodes = kNodesPerTet * e.tets;
+  e.bytes = MeshBytesForTets(e.tets, cells.ThinShare(kTetsPerCell));
+  return e;
+}
+
+std::string MeshMemoryRefusal(const MeshEstimate& e, uint64_t availableBytes) {
+  const uint64_t peak = std::max(e.bytes, e.solveBytes);
+  if (availableBytes == 0 || peak == 0 ||
+      static_cast<double>(peak) <=
+          kMeshRefuseShare * static_cast<double>(availableBytes))
+    return {};
+  const std::string from = e.fromSurface ? " (estimated from the " +
+                                               Count(e.surfaceTriangles) +
+                                               " surface triangles Netgen made)"
+                                         : std::string();
+  char buf[400];
+  std::snprintf(buf, sizeof buf, "~%s tets%s: ~%s to mesh",
+                Count(e.tets).c_str(), from.c_str(),
+                Bytes(static_cast<double>(e.bytes)).c_str());
+  std::string out = buf;
+  if (e.solveBytes > 0) {
+    std::snprintf(buf, sizeof buf,
+                  " and ~%s for the static solve to assemble its "
+                  "stiffness (%.0f KB an element)",
+                  Bytes(static_cast<double>(e.solveBytes)).c_str(),
+                  e.tets > 0.0 ? e.solveBytes / e.tets / 1e3 : 0.0);
+    out += buf;
+  }
+  std::snprintf(buf, sizeof buf,
+                ", and this instance has %s (past %.0f %% of it the "
+                "mesh is not started)",
+                Bytes(static_cast<double>(availableBytes)).c_str(),
+                100.0 * kMeshRefuseShare);
+  out += buf;
+  // What sets the count.
+  const bool thin = e.wallSizeMm > 0.0;
+  const bool curved = e.curveFactor > 2.0;
+  if (thin) {
+    std::snprintf(buf, sizeof buf,
+                  "; its walls are %.2f mm (twice its volume over its area) "
+                  "over %s",
+                  e.meanWallMm, Area(e.sheetAreaMm2).c_str());
+    out += buf;
+    if (e.thinnestMm > 0.0) {
+      std::snprintf(buf, sizeof buf, ", %.2f mm at the thinnest", e.thinnestMm);
+      out += buf;
+      if (!e.thinnestAt.empty())
+        out += " (under " + e.thinnestAt + ")";
+    }
+    out += ", which Netgen meshes one element through";
+  }
+  if (curved) {
+    std::snprintf(buf, sizeof buf,
+                  "%s its curved faces hold Netgen's elements finer than "
+                  "the mesh size (%.3g mm), %.0f times the elements that "
+                  "size alone gives, so a coarser mesh_size barely shrinks "
+                  "it",
+                  thin ? ", and" : ";", e.sizeMm, e.curveFactor);
+    out += buf;
+  } else {
+    std::snprintf(buf, sizeof buf,
+                  "%s the mesh size (%.3g mm) sets the count: a coarser "
+                  "mesh_size, with refinements where the stress is, "
+                  "shrinks it",
+                  thin ? ", and" : ";", e.sizeMm);
+    out += buf;
+  }
+  if (thin)
+    out += ". A wall this thin is a shell's to model, and shell elements "
+           "are not built yet; a symmetry cut (set_sim_geometry) halves "
+           "the model";
+  else
+    out += ". A symmetry cut (set_sim_geometry) halves the model";
+  return out;
+}
 
 double AutoMeshSize(const TopoDS_Shape& shape) { return AutoSize(shape); }
 
@@ -215,6 +457,51 @@ void ForgetNetgenProperties(const TopoDS_Shape& shape) {
   }
   index = std::move(keptIndex);
   props = std::move(keptProps);
+}
+
+// The estimate from the surface Netgen made: each triangle's share of the
+// volume over the cell its own edge and its face's wall set.
+MeshEstimate SurfaceEstimate(const netgen::Mesh& m, const MeshWalls& walls,
+                             const MeshEstimate& before) {
+  MeshEstimate e = before;
+  e.fromSurface = true;
+  const int nse = m.GetNSE();
+  std::vector<double> area(static_cast<size_t>(std::max(nse, 0)));
+  std::vector<double> edge(area.size());
+  std::vector<int> face(area.size());
+  double S = 0.0;
+  for (netgen::SurfaceElementIndex si(0); si < nse; ++si) {
+    const netgen::Element2d& se = m[si];
+    if (se.GetNP() < 3)
+      continue;
+    const netgen::Point<3> a = m[se.PNum(1)], b = m[se.PNum(2)],
+                           c = m[se.PNum(3)];
+    const netgen::Vec<3> ab = b - a, ac = c - a, bc = c - b;
+    const size_t i = static_cast<size_t>(int(si));
+    area[i] = 0.5 * Cross(ab, ac).Length();
+    edge[i] = (ab.Length() + ac.Length() + bc.Length()) / 3.0;
+    face[i] = m.GetFaceDescriptor(se.GetIndex()).SurfNr() - 1;
+    S += area[i];
+  }
+  if (!(S > 0.0))
+    return e;
+  const double V = walls.volumeMm3;
+  const double mean = walls.MeanWallMm();
+  Cells cells;
+  for (size_t i = 0; i < area.size(); ++i) {
+    const int f = face[i];
+    const double t = f >= 0 &&
+                             static_cast<size_t>(f) < walls.faceWallMm.size() &&
+                             walls.faceWallMm[f] > 0.0
+                         ? walls.faceWallMm[f]
+                         : mean;
+    cells.Add(area[i] / S * V, edge[i], t);
+  }
+  e.surfaceTriangles = static_cast<double>(std::max(nse, 0));
+  e.tets = cells.Tets(kTetsPerCellSurface);
+  e.nodes = kNodesPerTet * e.tets;
+  e.bytes = MeshBytesForTets(e.tets, cells.ThinShare(kTetsPerCellSurface));
+  return e;
 }
 
 } // namespace
@@ -284,6 +571,7 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
     if (refined)
       mp.grading = 0.2;
 
+    gNetgenRuns.fetch_add(1);
     netgen::OCCGeometry geo(shape);
 
     auto ngmesh = std::make_shared<netgen::Mesh>();
@@ -312,6 +600,21 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
                     "mesh size may not suit its smallest features. Refine "
                     "the model there, or Refine the body to heal the seams "
                     "a long boolean chain leaves");
+    // The estimate again, from the triangles Netgen made, and the volume
+    // phase not started past the limit
+    // (docs/simulation/README.md#the-mesh-estimate).
+    MeshEstimate before, after;
+    if (settings.walls) {
+      before = EstimateFromWalls(*settings.walls, mp.maxh, settings.faceSizes);
+      before.solveBytes = static_cast<uint64_t>(
+          before.tets * static_cast<double>(settings.solveBytesPerTet));
+      after = SurfaceEstimate(*ngmesh, *settings.walls, before);
+      after.solveBytes = static_cast<uint64_t>(
+          after.tets * static_cast<double>(settings.solveBytesPerTet));
+      if (std::string why = MeshMemoryRefusal(after, settings.availableBytes);
+          !why.empty())
+        return fail(why);
+    }
     mp.perfstepsstart = netgen::MESHCONST_MESHVOLUME;
     mp.perfstepsend = netgen::MESHCONST_OPTVOLUME;
     rc = geo.GenerateMesh(ngmesh, mp);
@@ -395,6 +698,13 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
     out.stats.nodeCount = std::size_t(np);
     out.stats.tetCount = std::size_t(ne);
     out.stats.worstQuality = worst;
+    out.stats.estimate = before;
+    out.stats.surfaceEstimate = after;
+    out.stats.availableBytes = settings.availableBytes;
+    if (settings.walls)
+      LOG_INFO("fem mesh: estimated {:.0f} tets ({:.0f} from the surface), "
+               "made {}",
+               before.tets, after.tets, ne);
     return out;
   } catch (const std::exception& e) {
     return fail(std::string("meshing failed: ") + e.what());

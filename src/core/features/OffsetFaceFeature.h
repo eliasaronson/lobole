@@ -79,5 +79,8 @@ struct WallUnder {
 };
 std::vector<std::optional<WallUnder>>
 WallsUnder(const Body& body, const std::vector<int>& faceIndices);
+// The same on a bare shape (the FEM mesh estimate's, on a study's copy).
+std::vector<std::optional<WallUnder>>
+WallsUnder(const TopoDS_Shape& shape, const std::vector<int>& faceIndices);
 
 } // namespace directedit

@@ -452,6 +452,30 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
   // The triplet scratch is SCOPED: 900 of them per element is 1.5 GB on a
   // 100k-element bonded group, and holding it through the factorization is
   // what puts an assembly study out of memory.
+  // The assembly is the static solve's peak (kStaticSolveBytesPerTet): one
+  // that will not fit is refused before it is started, with the mesh's real
+  // count, rather than left to the machine's OOM killer
+  // (docs/simulation/README.md#the-mesh-estimate).
+  {
+    const uint64_t need = kStaticSolveBytesPerTet * mesh.tets.size();
+    const uint64_t available = options.availableBytes ? options.availableBytes
+                                                      : AvailableMemoryBytes();
+    if (available > 0 &&
+        static_cast<double>(need) >
+            kMeshRefuseShare * static_cast<double>(available)) {
+      char buf[400];
+      std::snprintf(buf, sizeof(buf),
+                    "a static solve of %zu elements would need about %.1f GB "
+                    "to assemble its stiffness (%.0f KB an element), and this "
+                    "instance has %.1f GB -- it was not started. A coarser "
+                    "mesh_size, or a symmetry cut (set_sim_geometry), "
+                    "shrinks it; the mesh report's estimate says what sets "
+                    "its count",
+                    mesh.tets.size(), need / 1e9, kStaticSolveBytesPerTet / 1e3,
+                    available / 1e9);
+      return fail(buf);
+    }
+  }
   Eigen::SparseMatrix<double> K(nFree, nFree);
   {
     std::vector<Eigen::Triplet<double>> triplets;

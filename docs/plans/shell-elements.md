@@ -1,27 +1,22 @@
-# Shell elements, and a mesh that is estimated before it is made
+# Shell elements
 
 Thin walls (sheet metal, a shelled housing, a wing's skin, a laminated or
 sandwich panel) studied as shells: a surface with a thickness, six DOF a
-node. And, for every solid study, an estimate of the mesh before Netgen
-starts, which refuses a mesh the machine cannot hold and names the wall
-that makes it so.
+node. The mesh estimate that refuses a solid model the instance cannot
+hold, naming the wall, has landed
+(docs/simulation/README.md#the-mesh-estimate); its refusal says shell
+elements are not built yet, and B changes that sentence to point at
+`set_sim_geometry {shells}`.
 
 ## The problem
 
-- **A thin wall meshed as tets costs its thickness cubed.** Netgen sizes
-  tets to the wall, so a 1.2 mm skin over ~1.3 m² of front wing is millions
-  of tets whatever `mesh_size` says: a static study of it passed 8 GB while
-  still MESHING and earlyoom killed the instance; at a 10 mm size it did the
-  same (scratch friction-controls-aero, "Meshing a 1.2 mm skin"). Nothing
-  said so first. The only memory estimates are before a SOLVE
-  (`BucklingMemoryEstimate`, `CalculixStaticMemoryEstimate`,
-  `src/core/fem/Calculix.h`); `fem::Mesh` (`FemMesher.cpp:237`) runs the
-  surface phase and then the volume phase with nothing between them but a
-  check that every face meshed. A synchronous `mesh_study` does it on the
-  frame thread.
-- **`AvailableMemoryBytes` reads `MemAvailable` only.** An instance run
-  under `systemd-run -p MemoryMax=8G` (how agents are told to launch one)
-  sees the whole machine's free memory, not its own 8 GB.
+- **A thin curved skin as tets is a big solid model.** Netgen meshes a
+  thin wall one element through, but holds its elements to a curved
+  face's curvature whatever the mesh size: the FS front wing (1.1-1.8 mm
+  skin over 1.25 m²) is ~520 k tets at any size from 10 to 40 mm, and its
+  static solve assembles ~16 GB, which ran an 8 GB instance out of memory
+  (scratch friction-controls-aero, "Meshing a 1.2 mm skin"). The estimate
+  now refuses that run up front; it does not make the wing solvable.
 - **And a wall's answer is a shell's.** Even where a tet mesh fits, a skin
   one or two tets through is solved at its worst conditioning (the endplate
   case in the same file took a solver fix to converge), and a layup cannot
@@ -31,36 +26,7 @@ that makes it so.
 
 ## The shape of the fix
 
-Three pieces, each landing on its own: the estimate (A), isotropic shells
-(B), layups (C).
-
-### A. The mesh estimate
-
-- `fem::EstimateMesh(shape, settings)` (`FemMesher.{h,cpp}`), before Netgen
-  sees the shape: per body, the wall it is made of, from the thin-wall
-  identity t ≈ 2V/S (volume over half the surface area: exact for a
-  uniform sheet, and cheap) and the sampled walls `ThinnestWall`
-  (`ShellFeature.cpp:240`) already ray-casts; the local size Netgen will
-  use, min(mesh size, a multiple of the wall); and from those the tet
-  count, nodes, DOF and peak bytes (Netgen's while meshing, then the
-  solve's: LDLT, PCG or the GPU's). The constants are FIT to measured
-  Netgen runs (plates, tubes and a skin, each wall from 0.5 to 10 mm and
-  each size from one wall to twenty) and the fit's table is the comment at
-  their definition, as `CalculixStaticMemoryEstimate`'s is.
-- **After the surface phase it is estimated again** from what Netgen made
-  (surface triangles, their sizes, the volume they close), which is the
-  better number, and the volume phase is not started past the limit.
-- **The limit is the instance's**: `AvailableMemoryBytes` takes the lower
-  of `MemAvailable` and the cgroup's `memory.max − memory.current`
-  (`/proc/self/cgroup` → `/sys/fs/cgroup/…`).
-- **Past 80 % of it the mesh is refused**, before any memory is spent,
-  naming the estimate, the limit and the wall: "body 'front wing': ~6.1M
-  tets, ~11 GB (this instance has 7.4 GB); its walls are 1.2 mm over
-  1.3 m², which sets the tet size whatever the mesh size; study it as a
-  shell (set_sim_geometry {shells})". Past 40 % it meshes and says so in
-  the mesh report. `check_study` lists the estimate per body, `study_status`
-  shows it while meshing, and the result keeps the estimate beside the
-  actual counts so the fit can be audited from any run.
+Two pieces, each landing on its own: isotropic shells (B) and layups (C).
 
 ### B. Isotropic shells
 
@@ -100,8 +66,9 @@ Three pieces, each landing on its own: the estimate (A), isotropic shells
   product (30 DOF slots an element, `src/femgpu/TopoSpmv.h`) with a
   multigrid built on the tet mesh; it is not offered. Before the numeric
   factor, `SimplicialLDLT::analyzePattern` gives the factor's exact
-  non-zeros, so its memory is refused against the same limit as A, exactly
-  rather than estimated. The FS front wing at a 5 mm size is ~60 k
+  non-zeros, so its memory is refused against the mesh estimate's limit
+  (`fem::kMeshRefuseShare` of `AvailableMemoryBytes`), exactly rather than
+  estimated. The FS front wing at a 5 mm size is ~60 k
   triangles, ~180 k DOF.
 - **Supports and loads are the faces' as now**: a fixed or held face holds
   its shell nodes (and rotations: `fixed` all six, `pinned` translations
@@ -146,11 +113,10 @@ Three pieces, each landing on its own: the estimate (A), isotropic shells
 
 ## Files
 
-- `src/core/fem/FemMesher.{h,cpp}` (A: `EstimateMesh`, the check between the
-  phases; B: a surface-only `MeshShell` returning tri3 with each face's
-  index), `src/core/fem/Calculix.{h,cpp}` (`AvailableMemoryBytes` reads the
-  cgroup; the S3/S6 deck), `FemMeshReport.{h,cpp}` (the estimate row, the
-  shell volume row, what is left out).
+- `src/core/fem/FemMesher.{h,cpp}` (a surface-only `MeshShell` returning
+  tri3 with each face's index), `src/core/fem/Calculix.{h,cpp}` (the S3/S6
+  deck), `FemMeshReport.{h,cpp}` (the shell volume row, what is left out);
+  `MeshMemoryRefusal`'s shell sentence.
 - `src/core/fem/FemShell.{h,cpp}` (new): the shell model (its own structure
   beside the tet10-only `FemMesh`), MITC3+, the layup's ABD and shear,
   assembly, recovery, its result type; `FemSolver.cpp` dispatch and the
@@ -161,25 +127,17 @@ Three pieces, each landing on its own: the estimate (A), isotropic shells
 - `src/core/io/` simulation and study serialization: `geometry.shells`,
   `layup`; `kVersionPending`, goldens `vNEXT-shell-geometry.json` and
   `vNEXT-layup.json`, *Pending changes* rows.
-- `src/remote/RemoteSimulation.cpp`: `set_sim_geometry {shells}`,
-  `check_study`'s estimate, `mesh_study`'s refusal and `study_status`,
-  result rows; `MethodDoc` rows with units. `RemoteRequirements.cpp`:
+- `src/remote/RemoteSimulation.cpp`: `set_sim_geometry {shells}`, result
+  rows; `MethodDoc` rows with units. `RemoteRequirements.cpp`:
   `surface` on `study_probe`/`study_result`.
 - `src/ui/SimulationView.cpp` and the simulation toolbar: a **Shell** tool
   in the geometry step (pick faces, thickness defaulted as above).
 - `src/core/fem/FemReferenceCases.h`: `static shell`, `modal shell` and
   `laminate` procedures.
-- Docs: docs/simulation/README.md (meshing: the estimate; a *Shell studies*
-  section; *Not done*), docs/sheetmetal/README.md, docs/roadmap.md.
+- Docs: docs/simulation/README.md (a *Shell studies* section; *Not done*), docs/sheetmetal/README.md, docs/roadmap.md.
 
 ## Verification
 
-- **A, the estimate**: a test over the calibration set holds every predicted
-  tet count within a factor of 1.5 of Netgen's and the peak bytes within 2;
-  a 1.2 mm skin over 0.5 m² is refused in under a second with Netgen never
-  called (the test counts calls into the mesher); `AvailableMemoryBytes`
-  under a cgroup limit reads the limit (a test points it at a fake
-  cgroup tree); `refused_calls_smoke` rows for the refusal.
 - **B, reference cases** (`tests/fem_reference/`, run through the RPC, on
   docs/simulation/reference-cases.md):
   - a simply supported square plate under pressure, w = 0.00406 q a⁴ / D,
@@ -208,6 +166,6 @@ Three pieces, each landing on its own: the estimate (A), isotropic shells
 - GUI: `simulation/shell_from_sheet_metal` picks a sheet part's side with
   the Shell tool, runs, and shows the top-surface field.
 
-Size: A ~0.6 k lines (one week-sized piece, no format change); B ~2.5 k
+Size: B ~2.5 k
 (element, mesh path, geometry step, display, six reference cases; one bump);
 C ~1.2 k (one bump).

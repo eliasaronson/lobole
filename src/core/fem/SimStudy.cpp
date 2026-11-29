@@ -523,6 +523,7 @@ bool MeshSimPlanned(SimMeshRun& run, std::string* error) {
   run.reports.clear();
   StudyJobInput input;
   std::string err;
+  run.plan.meshOnly = true; // the mesh is estimated without a solve
   if (!MeshPlannedStudy(run.plan, input, &err))
     return Refuse(error, err.empty() ? "meshing failed" : err);
   run.madeMeshes = std::move(input.madeMeshes);

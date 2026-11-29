@@ -250,6 +250,7 @@ add_executable(designer_tests
     test_fem_calculix.cpp
     test_fem_converge.cpp
     test_fem_mesh_report.cpp
+    test_fem_mesh_estimate.cpp
     test_fem_fields.cpp
     test_topopt.cpp
     test_topo_build.cpp

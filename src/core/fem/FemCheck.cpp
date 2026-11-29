@@ -5,6 +5,8 @@
 
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
+#include "core/fem/Calculix.h" // AvailableMemoryBytes
+#include "core/fem/FemMeshEstimate.h"
 #include "core/fem/FemSolver.h"
 
 #include <TopExp_Explorer.hxx>
@@ -339,6 +341,28 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
       // the ones shared with it.
     } else if (!PlanStudy(doc, scratch, plan, &err, siblings)) {
       add("plan", err);
+    } else {
+      // The mesh each body would be, against the instance's memory
+      // (docs/simulation/README.md#the-mesh-estimate): what a run refuses
+      // before Netgen starts.
+      const uint64_t available = AvailableMemoryBytes();
+      for (const StudyBodyPlan& bp : plan.bodies) {
+        if (bp.premeshed || bp.stored || bp.shape.IsNull())
+          continue;
+        MeshSettings settings = bp.settings;
+        if (plan.type == AnalysisType::Static &&
+            plan.solver != Solver::Calculix)
+          settings.solveBytesPerTet = kStaticSolveBytesPerTet;
+        const MeshEstimate e = EstimateMesh(bp.shape, settings);
+        if (std::string why = MeshMemoryRefusal(e, available); !why.empty()) {
+          StudyProblem& p = add("mesh_memory", "body '" + bp.bodyName +
+                                                   "': " + std::move(why));
+          p.body = bp.bodyName;
+          p.fixNote = "the message names the wall that sets the mesh; a "
+                      "symmetry cut (set_sim_geometry) or a coarser "
+                      "mesh_size where the size is what sets it";
+        }
+      }
     }
   }
   return out;

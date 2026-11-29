@@ -963,6 +963,7 @@ a row with a place frames it in the viewport when clicked
 | straightened | how many midside nodes the fold check moved back to their straight edges |
 | refinement did not take | a refined face whose element edges average half again what it asked for, or which asked for no less than the study's own size |
 | members | on a bonded group: the element faces each pair of members shares, a member that shares none, and nodes that coincide without being shared |
+| estimate | what the mesh was [estimated](#the-mesh-estimate) to be before Netgen started and after its surface, beside what was made, and the instance's memory; a warning past 40 % of it |
 
 A wall one element through is information, not an error: a tet10 bends
 right one through (above), and a contact or a stress gradient through the
@@ -984,6 +985,103 @@ slack. Past it the mesh is refused, with both volumes and which way it is
 off: the mesher left a region empty or dropped a solid, and an answer on it
 would be an answer about another part. It is measured before any folded
 element is straightened, which moves the boundary off the surface.
+
+### The mesh estimate
+
+A study whose mesh, or whose solve, needs more than the instance has was
+killed by the machine's OOM killer with nothing said first. Every study
+mesh goes through `fem::MeshWithinMemory`
+(`src/core/fem/FemMeshEstimate.{h,cpp}`), which estimates the mesh before
+Netgen is handed the shape and again between Netgen's surface and volume
+phases, and refuses it past 80 % of the memory the instance has
+(`fem::kMeshRefuseShare`): the mesh's own peak, or on a run that solves
+statically in-house the solve's, whichever is larger.
+
+**What sets the count, measured.** Netgen meshes a wall thinner than its
+element size ONE element through, with flat tets, not tets the wall's size:
+a 60 x 60 x 0.5 mm plate at a 10 mm size is 683 tets. So a sheet's count
+goes as its area over the size squared, and a thin wall alone is cheap at a
+coarse size. What holds the size down whatever `mesh_size` says is
+curvature: Netgen keeps an element on a curved face to about 1 /
+(curvature x 2) (its `curvaturesafety`), grading by 0.3 a millimetre from
+there. A carbon front wing (2.2 L of 1.1-1.8 mm skin over 1.25 m², spline
+airfoils with tight leading edges) made 275-310 k surface triangles at a
+40, 20 and 10 mm size alike, and 517 k tets at 20 mm: 1.36 GB and 133 s to
+mesh. Its static solve is what does not fit: the in-house assembly takes
+30 KB an element (900 triplets, Eigen's transposed copy of them, K and its
+preconditioner; 29.4-29.6 KB measured from 1.5 k to 24 k elements, direct
+and iterative alike), 16 GB for that wing.
+
+**The estimate** (`fem::EstimateFromWalls`, `src/core/fem/FemMesher.cpp`)
+gives each face its share of the volume by area and the size there -- the
+mesh size, a refinement, and the curvature's size sampled on a 12 x 12 grid
+over the face (`fem::MeasureWalls`, graded within the face as Netgen grades)
+-- and counts the cells of that share, one layer through its wall at least:
+
+    cells = sum_f (A_f / S) V / (h^2 min(h, t_f))
+
+at 7 tets a cell where the wall is no thicker than h (one layer of flat
+tets) and 4 where it is filled. t_f is the wall under the face: one ray
+from a point well inside it along its inward normal
+(`directedit::WallsUnder`, the ray
+[a Shell's wall](../modeling/README.md#a-shells-wall) default is measured
+with), 2V/S where none was measured. After the surface phase the same sum
+is taken over the triangles Netgen made, each one's own edge for h, at 6.6
+a thin cell. Bytes are 3 KB a tet of a thin wall while meshing (2.1-3.0 KB
+measured past 10 k tets) and 0.9 KB a tet of a filled one (830 B
+measured), blended by the body's share of each, and 32 KB a tet for a
+static in-house solve (`fem::kStaticSolveBytesPerTet`). Fitted on plates,
+tubes and sealed box skins, walls 0.5-10 mm, sizes one wall to twenty, and
+a 10 mm plate meshed at a half to an eighth of its wall (the table is at
+the constants, and `[mesh-calibrate]` prints it): Netgen's count sits
+within 1.3x of both estimates past a thousand tets, and the wing's 517 k
+against 562 k before and 673 k after the surface. Under a thousand tets the faces
+and edges set the count, not the size (a floor of 20 a face). The tests
+hold a subset within 1.5x and the peak bytes within 2
+(`tests/test_fem_mesh_estimate.cpp`).
+
+**The static solve is checked again before it assembles**, against the
+same limit, with the mesh's real element count (`SolveCases`): the
+estimate before the mesh is the cheap one, and the run's is exact. A mesh
+made by `mesh_study` alone is estimated without the solve
+(`StudyPlan::meshOnly`).
+
+**The memory the instance has** is `fem::AvailableMemoryBytes`
+(`src/core/fem/Calculix.{h,cpp}`): the lower of the machine's
+`MemAvailable` and, for every cgroup the process is in from its own up to
+the root (`/proc/self/cgroup`'s unified line, then
+`/sys/fs/cgroup/<path>/memory.max` or `memory.high`), the limit less what
+the cgroup uses (`memory.current` less its `inactive_file`, the cache the
+kernel takes back before it kills). An instance under
+`systemd-run --user --scope -p MemoryMax=8G` -- how agents run one -- sees
+its 8 GB, not the machine's free memory. The solve's own refusals
+(`BucklingMemoryEstimate`, the CalculiX estimates) read the same number.
+
+**The refusal** names the estimate (the mesh's bytes, and the solve's when
+one follows), the limit and what sets the count: for a wall thinner than
+the mesh size, the body's mean wall (2V/S), its sheet area (half its
+surface), and its thinnest measured wall with the face it was measured
+under; then either its curved faces, when they hold the elements finer
+than the mesh size (more than twice what the size alone gives), or the
+mesh size. A wall that thin is a shell's to model, and shell elements are not
+built yet ([not done](#not-done)); the message says so rather than naming a
+tool that does not exist. Where it is reported:
+
+- `mesh_study` and `run_study` fail with it, the body named, before any
+  memory is spent (the pre-estimate) or after the surface only (the second);
+- `check_study` lists it per body as `mesh_memory` (its backstop, once the
+  planner accepts the study);
+- `study_status` of a `mesh_study {async}` run carries `estimate {tets,
+  bytes}` while it meshes;
+- the mesh report's `estimate` keeps both estimates and the instance's
+  memory beside the counts made (`FemMesh::Stats::estimate`,
+  `surfaceEstimate`; not saved with a stored mesh), and its `estimate`
+  finding turns to a warning past 40 % (`fem::kMeshWarnShare`). Every mesh
+  also logs `fem mesh: estimated N tets (M from the surface), made K`, so
+  the fit can be audited from any run's log.
+
+`fem::NetgenRuns` counts the shapes handed to Netgen, so a test sees that a
+refused mesh never reached it (`tests/test_fem_mesh_estimate.cpp`).
 
 ## Checking a study
 
@@ -1010,6 +1108,7 @@ it.
 | `load_cases`, `setup`, `expression` | what `ValidateLoadCases`, `ContactRefusal`, `ThermalRefusal` and the expression pass refuse | `set_study` |
 | `stale_mesh` | the [kept mesh](#the-mesh-you-look-at) is no longer the study's | `mesh_study` |
 | `solver` | the study solves on CalculiX and no ccx is found | `set_study {solver: in_house}` where one exists |
+| `mesh_memory` | a body's mesh, or its static solve, is [estimated](#the-mesh-estimate) past 80 % of the memory this instance has | -- (the message names the wall and the size that set it) |
 | `plan` | what the planner refuses that is not itemised above | -- |
 
 `fix.params` is the call to make, with `null` where the caller chooses (a
@@ -1841,7 +1940,8 @@ deck per body and per load case; `NotInBatch`).
   naming the limit. It is refused on an in-house study. Without it a run goes
   until it is done or cancelled.
 - **Memory.** SPOOLES factorises in core, and an out-of-memory host takes the
-  agent with it, so a run whose estimate exceeds `MemAvailable` is refused
+  agent with it, so a run whose estimate exceeds the memory the instance
+  has ([its cgroup's, under one](#the-mesh-estimate)) is refused
   before ccx starts, naming both numbers. `study_status` reports
   `memory_estimate_bytes` once the mesh is made. The estimate
   (`fem::CalculixStaticMemoryEstimate`) is 55 MB + 166 B × DOF^1.3: a
@@ -2789,7 +2889,7 @@ fluxes and peaks are then computed by the in-house code. The memory
 estimate `fem::CalculixHeatMemoryEstimate` (55 MB + 45.7 B × nodes^1.39) is
 fitted to two measured ccx 2.23 runs (a 100 × 20 × 20 bar held at its ends:
 44 541 nodes, 187 MB; 337 881 nodes, 2.29 GB), and a run past
-`MemAvailable` is refused as a static one is. `export_study_inp` writes the
+the instance's memory is refused as a static one is. `export_study_inp` writes the
 heat deck of a thermal study, and a thermally loaded static study's deck
 with its temperatures (a `from_study` field solved in-house for it).
 

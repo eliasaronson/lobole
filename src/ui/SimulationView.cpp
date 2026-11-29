@@ -198,6 +198,32 @@ std::vector<MeshFinding> MeshFindings(const AppState& state,
       f.at = at;
       f.radiusMm = r;
     };
+    // The estimate it was let through on, beside what was made
+    // (docs/simulation/README.md#the-mesh-estimate): a warning past
+    // kMeshWarnShare of the instance's memory, half the share it is refused
+    // past.
+    if (const fem::MeshEstimate& e =
+            r.surfaceEstimate.tets > 0.0 ? r.surfaceEstimate : r.estimate;
+        e.tets > 0.0) {
+      const bool pastWarn =
+          r.availableBytes > 0 &&
+          static_cast<double>(e.bytes) >
+              fem::kMeshWarnShare * static_cast<double>(r.availableBytes);
+      std::string text = Fmt("Estimated %.3g tets", e.tets) +
+                         Fmt(" and %.2g GB to mesh", e.bytes / 1e9) +
+                         Fmt(" (made %zu)", r.tets);
+      if (r.availableBytes > 0)
+        text +=
+            Fmt(", of the %.2g GB this instance has", r.availableBytes / 1e9);
+      if (pastWarn)
+        text +=
+            Fmt(": past %.0f %% of it", 100.0 * fem::kMeshWarnShare) +
+            (e.wallSizeMm > 0.0
+                 ? Fmt(", its %.2g mm walls one element through", e.meanWallMm)
+                 : std::string());
+      add(pastWarn ? MeshFinding::Level::Warning : MeshFinding::Level::Info,
+          "estimate", std::move(text));
+    }
     // The volume check: Mesh() refuses past the slack, so this row is the
     // margin it passed with.
     if (r.shapeVolumeMm3 > 0.0)

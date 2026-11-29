@@ -155,6 +155,9 @@ TopoRunStatus GetTopologyStatus(const AppState& state, uint64_t studyId,
 struct MeshRunStatus {
   bool running = false;
   double elapsedSeconds = 0.0;
+  // The mesh's estimate, once the worker has made it (0 before).
+  double estimateTets = 0.0;
+  uint64_t estimateBytes = 0;
 };
 MeshRunStatus GetMeshRunStatus(const AppState& state, uint64_t studyId,
                                uint64_t simSlotId = 0);

@@ -204,19 +204,93 @@ uint64_t CalculixStaticMemoryEstimate(size_t dofs) {
       kCoefficient * std::pow(static_cast<double>(dofs), kExponent));
 }
 
+namespace {
+
+// One number from a cgroup file: memory.max's "max" (no limit) and an
+// unreadable file are nullopt.
+std::optional<uint64_t> CgroupNumber(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  std::string word;
+  if (!(in >> word) || word == "max")
+    return std::nullopt;
+  try {
+    return std::stoull(word);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+// What the kernel can take back without the cgroup's OOM killer: its
+// inactive file cache (memory.stat), as a container's working set counts.
+uint64_t CgroupReclaimable(const std::filesystem::path& dir) {
+  std::ifstream in(dir / "memory.stat");
+  std::string key;
+  uint64_t v = 0;
+  while (in >> key >> v)
+    if (key == "inactive_file")
+      return v;
+  return 0;
+}
+
+} // namespace
+
+uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
+                                   const std::string& cgroupRoot) {
+  namespace fs = std::filesystem;
+  uint64_t best = 0;
+  {
+    std::ifstream in(fs::path(procRoot) / "meminfo");
+    std::string key;
+    uint64_t kb = 0;
+    std::string unit;
+    while (in >> key >> kb) {
+      std::getline(in, unit);
+      if (key == "MemAvailable:") {
+        best = kb * 1024;
+        break;
+      }
+    }
+  }
+  // The unified hierarchy's line, "0::/user.slice/.../run-r1.scope": every
+  // cgroup from it up to the root limits the process, and the tightest
+  // headroom of any of them is what it has (an agent's instance under
+  // systemd-run -p MemoryMax=8G sees 8 GB, not the machine's).
+  std::ifstream cg(fs::path(procRoot) / "self" / "cgroup");
+  std::string line;
+  std::string path;
+  while (std::getline(cg, line))
+    if (line.rfind("0::", 0) == 0)
+      path = line.substr(3);
+  if (path.empty())
+    return best;
+  fs::path rel = fs::path(path).relative_path();
+  for (;;) {
+    const fs::path dir = fs::path(cgroupRoot) / rel;
+    std::optional<uint64_t> limit = CgroupNumber(dir / "memory.max");
+    if (const auto high = CgroupNumber(dir / "memory.high"))
+      limit = limit ? std::min(*limit, *high) : *high;
+    if (limit) {
+      const uint64_t current = CgroupNumber(dir / "memory.current").value_or(0);
+      const uint64_t reclaimable = std::min(current, CgroupReclaimable(dir));
+      const uint64_t used = current - reclaimable;
+      const uint64_t headroom = *limit > used ? *limit - used : 0;
+      best = best == 0 ? headroom : std::min(best, headroom);
+      if (headroom == 0)
+        return 1; // known, and none: not "unknown"
+    }
+    if (rel.empty() || rel == rel.root_path())
+      break;
+    rel = rel.parent_path();
+  }
+  return best;
+}
+
 uint64_t AvailableMemoryBytes() {
 #if defined(__linux__)
-  std::ifstream in("/proc/meminfo");
-  std::string key;
-  uint64_t kb = 0;
-  std::string unit;
-  while (in >> key >> kb) {
-    std::getline(in, unit);
-    if (key == "MemAvailable:")
-      return kb * 1024;
-  }
-#endif
+  return AvailableMemoryBytesUnder("/proc", "/sys/fs/cgroup");
+#else
   return 0;
+#endif
 }
 
 bool NodalForces(const FemMesh& mesh, const std::vector<Material>& byDomain,

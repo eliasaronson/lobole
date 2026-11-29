@@ -1230,6 +1230,9 @@ struct BondPatch {
   std::vector<int> facesA, facesB;
 };
 struct StudyPlan {
+  // Meshed and not solved (mesh_study): the mesh estimate leaves the solve
+  // out (docs/simulation/README.md#the-mesh-estimate).
+  bool meshOnly = false;
   AnalysisType type = AnalysisType::Static;
   Solver solver = Solver::Auto; // EffectiveSolver: a nonlinear auto is calculix
   Nonlinear nonlinear;

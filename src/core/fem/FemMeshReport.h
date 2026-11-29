@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,6 +77,14 @@ struct MeshBodyReport {
   double volumeMm3 = 0.0;
   double shapeVolumeMm3 = 0.0;
   double volumeSlackMm3 = 0.0;
+
+  // What the mesh was estimated to be before Netgen started and after its
+  // surface phase, and the memory the instance had
+  // (docs/simulation/README.md#the-mesh-estimate); tets = 0 on a mesh made
+  // without one (read back from a file, built by hand).
+  MeshEstimate estimate;
+  MeshEstimate surfaceEstimate;
+  uint64_t availableBytes = 0;
 
   // A mesh over several glued solids: each pair of domains and the element
   // faces they share, and nodes that coincide without being shared (a seam

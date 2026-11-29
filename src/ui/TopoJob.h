@@ -98,6 +98,11 @@ struct MeshJob {
   std::string settingsKey;
   std::string error;
   std::chrono::steady_clock::time_point started;
+  // The estimate the worker made before handing Netgen the shapes
+  // (docs/simulation/README.md#the-mesh-estimate), summed over the bodies:
+  // what study_status shows while it meshes. 0 until it is made.
+  std::atomic<double> estimateTets{0.0};
+  std::atomic<uint64_t> estimateBytes{0};
 };
 
 // The mesh the Mesh action made, kept so it can be looked at

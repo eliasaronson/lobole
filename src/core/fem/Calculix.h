@@ -70,7 +70,8 @@ struct CalculixRun {
   int threads = 1; // OMP_NUM_THREADS and CCX_NPROC_*
   // Past it the process is killed and the run refused (0 = none).
   double timeoutSeconds = 0.0;
-  // What the machine has free (0 = read MemAvailable now). A test sets it.
+  // What the instance has free (0 = AvailableMemoryBytes() now). A test
+  // sets it.
   uint64_t availableBytes = 0;
   // Told each run's memory estimate (bytes) before ccx starts.
   std::function<void(uint64_t)> estimated;
@@ -90,8 +91,15 @@ uint64_t CalculixNonlinearMemoryEstimate(size_t dofs);
 // The same for a steady heat run of `nodes` nodes (one degree of freedom
 // each), which ccx solves as Newton iterations on the same solver.
 uint64_t CalculixHeatMemoryEstimate(size_t nodes);
-// MemAvailable, in bytes; 0 when the platform does not say.
+// The memory this instance has, in bytes: the lower of the machine's
+// MemAvailable and, for every cgroup the process is in up to the root, its
+// memory.max (or memory.high) less what it uses (memory.current, less its
+// inactive file cache). 0 when the platform does not say.
 uint64_t AvailableMemoryBytes();
+// The same, read from a /proc and a /sys/fs/cgroup at the given roots (a
+// test's fake tree; /proc/self/cgroup is read from `procRoot`/self/cgroup).
+uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
+                                   const std::string& cgroupRoot);
 
 // The forces SolveCases applies for one case, at every node in x, y, z
 // (N): the gravity body force (`gravityAccel` mm/s^2) and the face

@@ -58,7 +58,8 @@ struct MeshFinding {
   enum class Level { Info, Warning };
   Level level = Level::Info;
   std::string code; // worst_element | thin_wall | straightened |
-                    // refinement | volume | interface | unshared | loose
+                    // refinement | volume | interface | unshared | loose |
+                    // estimate
   std::string text;
   std::string body;
   bool hasPlace = false;

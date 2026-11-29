@@ -25,7 +25,7 @@ struct StudySiblings; // FemSolver.h
 struct StudyProblem {
   // expression | load_cases | setup | no_loads | anchor | refinement_anchor |
   // material | no_support | load_geometry | region | stale_mesh | solver |
-  // plan
+  // mesh_memory | plan
   std::string code;
   std::string message;
   uint64_t loadId = 0; // the load it is about; 0 = none

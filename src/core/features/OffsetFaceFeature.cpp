@@ -190,8 +190,12 @@ struct OffsetHistory {
 
 std::vector<std::optional<WallUnder>>
 WallsUnder(const Body& body, const std::vector<int>& faceIndices) {
+  return WallsUnder(body.shape.GetShape(), faceIndices);
+}
+
+std::vector<std::optional<WallUnder>>
+WallsUnder(const TopoDS_Shape& shape, const std::vector<int>& faceIndices) {
   std::vector<std::optional<WallUnder>> out(faceIndices.size());
-  const TopoDS_Shape& shape = body.shape.GetShape();
   if (shape.IsNull())
     return out;
   TopTools_IndexedMapOfShape faces;

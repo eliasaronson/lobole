@@ -1727,10 +1727,17 @@ static constexpr MethodDoc SimulationMethods[] = {
      "thin_walls -- a wall crossed by ONE element, straightened_nodes -- "
      "what the fold check flattened, refinement_misses, volume {mesh_mm3, "
      "body_mm3, apart_mm3, allowed_mm3}, and on a bonded group its "
-     "interfaces, unshared_nodes and loose_members), and `findings`, the "
+     "interfaces, unshared_nodes and loose_members, and `estimate` {tets, "
+     "nodes, bytes, mean_wall_mm, thinnest_wall_mm?, wall_size_mm?, "
+     "from_surface?: {tets, nodes, bytes}, available_bytes?} -- what the "
+     "mesh was estimated to be before Netgen started and after its surface "
+     "phase), and `findings`, the "
      "same as rows {level, code, text, at?, radius_mm?}. A mesh whose "
      "volume is not its body's, past what its curved faces' deflection "
-     "allows, is refused. "
+     "allows, is refused. A mesh estimated past 80 % of the memory this "
+     "instance has (its cgroup's limit when it runs under one) is refused "
+     "before Netgen starts, naming the wall that sets its size; past 40 % "
+     "it is made and its `estimate` finding is a warning. "
      "Synchronous by default — a fine mesh takes minutes, so either give the "
      "client a long timeout (the server finishes even if the client gives "
      "up) or pass `async: true`: the mesh then runs on a background job and "
@@ -2060,7 +2067,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "load with no point, a pin on a flat face) | region (a load region "
      "holding no facet of its face: found once mesh_study has kept a mesh) | "
      "load_cases | setup | expression | stale_mesh | solver (CalculiX is not "
-     "installed) | plan (what the planner refuses that is not itemised; on "
+     "installed) | mesh_memory (a body's mesh estimated past 80 % of the "
+     "memory this instance has, naming the wall that sets it) | plan (what the "
+     "planner refuses that is not itemised; on "
      "an assembly study every refusal is this one row). `fix.params` is the "
      "call to make, with null where the caller chooses (a face, a "
      "material). run_study refuses the first of these; this is the list.",
@@ -2382,6 +2391,24 @@ json MeshReportJson(ui::AppState& state, const ui::MeshReport& mr,
           {"body_mm3", r.shapeVolumeMm3},
           {"apart_mm3", std::abs(r.volumeMm3 - r.shapeVolumeMm3)},
           {"allowed_mm3", r.volumeSlackMm3}};
+    if (r.estimate.tets > 0.0) {
+      const auto est = [](const fem::MeshEstimate& e) {
+        return json{{"tets", std::llround(e.tets)},
+                    {"nodes", std::llround(e.nodes)},
+                    {"bytes", e.bytes}};
+      };
+      json ej = est(r.estimate);
+      ej["mean_wall_mm"] = r.estimate.meanWallMm;
+      if (r.estimate.thinnestMm > 0.0)
+        ej["thinnest_wall_mm"] = r.estimate.thinnestMm;
+      if (r.estimate.wallSizeMm > 0.0)
+        ej["wall_size_mm"] = r.estimate.wallSizeMm;
+      if (r.surfaceEstimate.tets > 0.0)
+        ej["from_surface"] = est(r.surfaceEstimate);
+      if (r.availableBytes > 0)
+        ej["available_bytes"] = r.availableBytes;
+      report["estimate"] = ej;
+    }
     if (r.domains > 1) {
       report["members"] = r.domains;
       report["interfaces"] = interfaces;
@@ -4281,11 +4308,18 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       const uint64_t jobId = job ? job->id : 0;
       const ui::MeshRunStatus mrs =
           ui::GetMeshRunStatus(state, id, host.simSlot);
-      if (mrs.running)
-        return json{{"running", true},
-                    {"job", jobId},
-                    {"meshing", true},
-                    {"elapsed_seconds", mrs.elapsedSeconds}};
+      if (mrs.running) {
+        json out{{"running", true},
+                 {"job", jobId},
+                 {"meshing", true},
+                 {"elapsed_seconds", mrs.elapsedSeconds}};
+        // What the mesh was estimated to be before Netgen started
+        // (docs/simulation/README.md#the-mesh-estimate).
+        if (mrs.estimateTets > 0.0)
+          out["estimate"] = {{"tets", std::llround(mrs.estimateTets)},
+                             {"bytes", mrs.estimateBytes}};
+        return out;
+      }
       const ui::StudyRunStatus srs =
           ui::GetStudyRunStatus(state, id, host.simSlot);
       if (srs.running) {

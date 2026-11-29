@@ -17,12 +17,94 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace fem {
+
+// The walls a shape is made of, measured before it is meshed
+// (docs/simulation/README.md#the-mesh-estimate): what MeasureWalls
+// (FemMeshEstimate.h) ray-casts, kept as plain data so Mesh() can estimate
+// the mesh again between its surface and volume phases.
+struct MeshWalls {
+  double volumeMm3 = 0.0;
+  double areaMm2 = 0.0;
+  // Per face, in TopExp_Explorer order: its area and the wall under it, from
+  // a point well inside the face along its inward normal to where the line
+  // leaves the solid; 0 where it could not be measured (the mean wall is
+  // taken there).
+  std::vector<double> faceAreaMm2;
+  std::vector<double> faceWallMm;
+  // Per face, the size its curvature lets Netgen use, sampled over it:
+  // {share of the face's area, size mm}, each sample's size 1 / (curvature
+  // x Netgen's curvaturesafety) graded from its neighbours' as Netgen
+  // grades its local size. Empty for a face with no curvature to speak of
+  // (a plane): the mesh size is its size.
+  std::vector<std::vector<std::pair<double, double>>> faceCurveSizes;
+  // 2V/S: the thin-wall identity, exact for a uniform sheet.
+  double MeanWallMm() const {
+    return areaMm2 > 0.0 ? 2.0 * volumeMm3 / areaMm2 : 0.0;
+  }
+  // The thinnest measured wall, and the face it was measured from
+  // (described: its kind, area and middle); -1 / empty when none was.
+  int thinnestFace = -1;
+  double thinnestMm = 0.0;
+  std::string thinnestAt;
+};
+
+// What a mesh is estimated to cost before it is made, and again after the
+// surface phase from what Netgen made.
+struct MeshEstimate {
+  double sizeMm = 0.0;     // the global size Netgen is given
+  double wallSizeMm = 0.0; // the size the thinnest wall sets, when smaller
+  double tets = 0.0;
+  double nodes = 0.0; // tet10 nodes
+  uint64_t bytes = 0; // Mesh()'s peak, Netgen's and the result's
+  // The solve that follows, when the caller says one does
+  // (MeshSettings::solveBytesPerTet): its peak, which on a static study is
+  // the stiffness's assembly.
+  uint64_t solveBytes = 0;
+  bool fromSurface = false;
+  // The estimate over what the mesh size alone would give: past 1, the
+  // body's curved faces hold Netgen's elements finer than the size.
+  double curveFactor = 1.0;
+  double surfaceTriangles = 0.0; // fromSurface: how many Netgen made
+  double meanWallMm = 0.0;
+  double thinnestMm = 0.0;
+  std::string thinnestAt;
+  // The area the thin walls cover: half the surface, a sheet's one side.
+  double sheetAreaMm2 = 0.0;
+};
+
+// The arithmetic of the estimate, fitted to measured Netgen runs (the
+// table is at the constants' definition, FemMesher.cpp). `faceSizes` are a
+// study's refinements, by face index, as MeshSettings holds them.
+MeshEstimate
+EstimateFromWalls(const MeshWalls& walls, double sizeMm,
+                  const std::vector<std::pair<int, double>>& faceSizes = {});
+// The bytes a mesh of `tets` tet10 takes at its peak while Mesh() makes it,
+// `thinShare` of them in walls one element through (which cost more a tet
+// than a filled solid's).
+uint64_t MeshBytesForTets(double tets, double thinShare = 1.0);
+// The in-house static solve's peak a tet10, which its assembly sets: 900
+// triplets an element, Eigen's setFromTriplets' transposed copy of them,
+// then K and its incomplete Cholesky factor. Measured 29.4-29.6 KB an
+// element from 1.5k to 24k tets, the direct and the iterative solve alike
+// (tests/test_fem_mesh_estimate.cpp's hidden "[solve-calibrate]" case).
+inline constexpr uint64_t kStaticSolveBytesPerTet = 32000;
+
+// Past this share of the instance's memory a mesh is refused before it is
+// started; past kMeshWarnShare it is made and the mesh report says so.
+inline constexpr double kMeshRefuseShare = 0.8;
+inline constexpr double kMeshWarnShare = 0.4;
+// The refusal for `e` against `availableBytes` (the instance's memory:
+// AvailableMemoryBytes); empty when it fits, or when nothing is known.
+[[nodiscard]] std::string MeshMemoryRefusal(const MeshEstimate& e,
+                                            uint64_t availableBytes);
 
 // Meshing controls for one body. Sizes are in millimetres (the document unit).
 struct MeshSettings {
@@ -35,6 +117,16 @@ struct MeshSettings {
   // edges and the volume behind it; any refinement also takes Netgen's
   // grading from 0.3 to 0.2.
   std::vector<std::pair<int, double>> faceSizes;
+  // Not what the mesh is (no mesh key reads them): with `walls` set, Mesh()
+  // estimates the mesh again after its surface phase and does not start the
+  // volume phase past kMeshRefuseShare of `availableBytes`
+  // (docs/simulation/README.md#the-mesh-estimate). MeshWithinMemory
+  // (FemMeshEstimate.h) sets both.
+  std::shared_ptr<const MeshWalls> walls;
+  uint64_t availableBytes = 0;
+  // The bytes a tet the run that follows takes (kStaticSolveBytesPerTet for
+  // an in-house static study); 0 for a mesh alone.
+  uint64_t solveBytesPerTet = 0;
 };
 
 // A second-order tetrahedral mesh. Node coordinates are millimetres. Element
@@ -78,6 +170,13 @@ struct FemMesh {
     // How well the B-Rep's own volume is known (mm^3): the error its
     // integration over curved faces reports.
     double shapeVolumeErrorMm3 = 0.0;
+    // What the mesh was estimated to be before it was made, and after its
+    // surface phase (docs/simulation/README.md#the-mesh-estimate), beside
+    // the counts above so the fit can be audited from any run; tets = 0
+    // when no estimate was made (MeshSettings::walls unset). Not saved.
+    MeshEstimate estimate;
+    MeshEstimate surfaceEstimate;
+    uint64_t availableBytes = 0;
   } stats;
 };
 
@@ -85,6 +184,10 @@ struct FemMesh {
 // sets *error (when non-null) on failure or when built without Netgen.
 std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
                             const MeshSettings& settings, std::string* error);
+
+// How many times this process has handed a shape to Netgen: a test's way
+// to see that a refused mesh never reached it.
+std::size_t NetgenRuns();
 
 // True when the build links Netgen; lets callers surface a clear message
 // instead of a generic meshing failure.

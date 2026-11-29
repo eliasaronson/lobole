@@ -43,6 +43,9 @@ MeshBodyReport ReportMesh(const FemMesh& mesh, const MeshSettings& asked,
   if (r.shapeVolumeMm3 > 0.0)
     r.volumeSlackMm3 =
         MeshVolumeSlack(mesh, r.shapeVolumeMm3, mesh.stats.shapeVolumeErrorMm3);
+  r.estimate = mesh.stats.estimate;
+  r.surfaceEstimate = mesh.stats.surfaceEstimate;
+  r.availableBytes = mesh.stats.availableBytes;
   r.worstQuality = 1.0;
 
   // --- Every element's measures, and the worst of them.

@@ -9,6 +9,7 @@
 #include "core/Document.h"
 #include "core/Occurrence.h"
 #include "core/fem/FemCheck.h"
+#include "core/fem/FemMeshEstimate.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
 #include "core/io/Serialization.h"
@@ -506,6 +507,22 @@ bool StartSimMeshRun(AppState& state, uint64_t simSlotId, uint64_t studyId,
   BackgroundJob* raw = bg.get();
   bg->thread = std::thread([run, job, raw]() {
     ArmOccSignalHandlers();
+    // The estimate first, on this thread (its walls are ray-cast), kept on
+    // each body for the mesher and summed for study_status
+    // (docs/simulation/README.md#the-mesh-estimate).
+    double tets = 0.0;
+    uint64_t bytes = 0;
+    for (fem::StudyBodyPlan& bp : run->plan.bodies) {
+      if (bp.premeshed || bp.stored || bp.shape.IsNull())
+        continue;
+      bp.settings.walls =
+          std::make_shared<const fem::MeshWalls>(fem::MeasureWalls(bp.shape));
+      const fem::MeshEstimate e = fem::EstimateMesh(bp.shape, bp.settings);
+      tets += e.tets;
+      bytes += e.bytes;
+    }
+    job->estimateBytes.store(bytes);
+    job->estimateTets.store(tets);
     std::string err;
     if (!fem::MeshSimPlanned(*run, &err))
       job->error = err.empty() ? "meshing failed" : err;
