@@ -828,7 +828,7 @@ ThreadSpans(const Body& body, const TopLoc_Location& loc) {
     out.push_back(
         {*spec, glm::dvec3(origin.X(), origin.Y(), origin.Z()) + lo * axis,
          axis, hi - lo, std::max(region.minimumEngagement, spec->pitch),
-         region.external});
+         region.external, region.rightHand});
   }
   return out;
 }
@@ -839,7 +839,7 @@ static TopoDS_Shape RemoveThreadEngagement(
   for (const auto& x : a)
     for (const auto& y : b) {
       if (x.external == y.external || x.spec.majorDia != y.spec.majorDia ||
-          x.spec.pitch != y.spec.pitch)
+          x.spec.pitch != y.spec.pitch || x.rightHand != y.rightHand)
         continue;
       // Measured in the EXTERNAL thread's own frame, whichever body was
       // passed first. Working in x's frame made the answer depend on the

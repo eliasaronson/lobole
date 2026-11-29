@@ -88,6 +88,10 @@ struct ThreadRegion {
   std::string designation;
   double length = 0.0, minimumEngagement = 0.0;
   bool external = false;
+  // A left-hand thread engages only a left-hand one: a rod end's LH shank in
+  // a RH tapped hole is a clash, never relieved
+  // (docs/parts/README.md#rod-ends).
+  bool rightHand = true;
 };
 
 // A retaining ring's GRIP, stamped on both sides of it by the feature that

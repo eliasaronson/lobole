@@ -211,6 +211,8 @@ void Hasher::Bodies(const std::vector<Body>& bodies) {
       F64(t.length);
       F64(t.minimumEngagement);
       U64(t.external ? 1 : 0);
+      if (!t.rightHand) // appended only when left, so every RH hash stands
+        Str("left_hand");
     }
     U64(b.ringGrips.size());
     for (const RingGrip& g : b.ringGrips) {

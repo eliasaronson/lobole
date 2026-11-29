@@ -346,8 +346,8 @@ bool ThreadFeature::Execute(RegenContext& ctx) {
                  "minimum length");
         return false;
       }
-      body->threadRegions.push_back(
-          {face, designation, length, minimumEngagement, external});
+      body->threadRegions.push_back({face, designation, length,
+                                     minimumEngagement, external, rightHanded});
     }
     return true;
   } catch (const Standard_Failure& e) {

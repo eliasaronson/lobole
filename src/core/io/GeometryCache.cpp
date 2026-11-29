@@ -66,7 +66,10 @@ namespace {
 // (docs/interchange/README.md#mesh-bodies) is `N.mesh` -- its own triangles --
 // not `N.brep`, named in the index by `mesh` where a B-Rep is named by `brep`;
 // a 6 reader would have found no shape in it and rebuilt.
-constexpr int kGeometryFormat = 7;
+// 8: thread hand. A ThreadRegion says whether it is left-hand
+// (`right_hand`); a 7 blob does not, and read as right-hand a left-hand
+// Thread would have engaged a right-hand screw.
+constexpr int kGeometryFormat = 8;
 
 // A mesh body's blob: a header, the counts, double positions and uint32
 // triangles, little-endian as written (the blob is this machine's cache,
@@ -214,11 +217,10 @@ json BendToJson(const BendRegion& b) {
 }
 
 json ThreadRegionToJson(const ThreadRegion& t) {
-  return json{{"face", RefJson(t.face)},
-              {"designation", t.designation},
-              {"length", t.length},
-              {"minimum_engagement", t.minimumEngagement},
-              {"external", t.external}};
+  return json{
+      {"face", RefJson(t.face)}, {"designation", t.designation},
+      {"length", t.length},      {"minimum_engagement", t.minimumEngagement},
+      {"external", t.external},  {"right_hand", t.rightHand}};
 }
 
 ThreadRegion ThreadRegionFromJson(const json& j) {
@@ -228,6 +230,7 @@ ThreadRegion ThreadRegionFromJson(const json& j) {
   t.length = j.value("length", 0.0);
   t.minimumEngagement = j.value("minimum_engagement", 0.0);
   t.external = j.value("external", false);
+  t.rightHand = j.value("right_hand", true);
   return t;
 }
 

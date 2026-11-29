@@ -33,6 +33,7 @@ struct ThreadSpan {
   glm::dvec3 start, axis;
   double length = 0.0, minimum = 0.0;
   bool external = false;
+  bool rightHand = true;
 };
 
 // Every thread `body` carries, in world coordinates.
