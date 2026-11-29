@@ -14,7 +14,9 @@
 #include <utility>
 #include <vector>
 
+class CurveFeature;
 class Document;
+class PipeFeature;
 
 // How much of a member's path still has metal on it
 // (docs/tube/README.md#the-cut-list-and-the-bend-schedule).
@@ -53,6 +55,20 @@ struct MemberRow {
   std::vector<Bend> bends;
   uint64_t curveId = 0;
 };
+
+// One body of `doc` that is a length of tube: the body, the Pipe its
+// provenance leads back to (through a Cope, which leaves the member's own
+// Pipe in place, or a Pattern, which names its source), and the bent path
+// that Pipe was swept along. A body that leads to no Pipe, or to one on a
+// sketch or a spline, is not a member. The one walk the cut list and a beam
+// model share (fem::beam::MembersOfPart), so the two cannot disagree on
+// what a member is.
+struct MemberBody {
+  const Body* body = nullptr;
+  const PipeFeature* pipe = nullptr;
+  const CurveFeature* curve = nullptr;
+};
+[[nodiscard]] std::vector<MemberBody> MemberBodies(const Document& doc);
 
 // Every tube member of `doc`, as the cut list and the bend schedule both read
 // it — ONE derivation, so the schedule an agent queries and the CSV a shop is

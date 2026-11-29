@@ -6,7 +6,9 @@
 #include "core/Angles.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -60,7 +62,319 @@ Hit Closest(const std::vector<glm::dvec3>& line, const glm::dvec3& p) {
   return best;
 }
 
+// A member's line with each point's arc length from its start.
+struct Line {
+  const std::vector<glm::dvec3>* pts = nullptr;
+  std::vector<double> s;
+  double length = 0.0;
+};
+
+Line LineOf(const FrameMember& m) {
+  Line l;
+  l.pts = m.path.size() >= 2 ? &m.path : &m.centreline;
+  l.s.resize(l.pts->size(), 0.0);
+  for (size_t i = 1; i < l.pts->size(); i++)
+    l.s[i] = l.s[i - 1] + glm::length((*l.pts)[i] - (*l.pts)[i - 1]);
+  l.length = l.s.empty() ? 0.0 : l.s.back();
+  return l;
+}
+
+// The closest points of segments [p1, q1] and [p2, q2]: the parameters
+// along each (Ericson, Real-Time Collision Detection 5.1.9).
+void SegmentClosest(const glm::dvec3& p1, const glm::dvec3& q1,
+                    const glm::dvec3& p2, const glm::dvec3& q2, double& s,
+                    double& t) {
+  const glm::dvec3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+  const double a = glm::dot(d1, d1), e = glm::dot(d2, d2), f = glm::dot(d2, r);
+  constexpr double eps = 1e-18;
+  if (a <= eps && e <= eps) {
+    s = t = 0.0;
+    return;
+  }
+  if (a <= eps) {
+    s = 0.0;
+    t = std::clamp(f / e, 0.0, 1.0);
+    return;
+  }
+  const double c = glm::dot(d1, r);
+  if (e <= eps) {
+    t = 0.0;
+    s = std::clamp(-c / a, 0.0, 1.0);
+    return;
+  }
+  const double b = glm::dot(d1, d2);
+  const double denom = a * e - b * b;
+  s = denom > eps * a * e ? std::clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
+  t = (b * s + f) / e;
+  if (t < 0.0) {
+    t = 0.0;
+    s = std::clamp(-c / a, 0.0, 1.0);
+  } else if (t > 1.0) {
+    t = 1.0;
+    s = std::clamp((b - c) / a, 0.0, 1.0);
+  }
+}
+
+struct Approach {
+  bool valid = false;
+  double d = 0.0, sa = 0.0, sb = 0.0;
+  glm::dvec3 pa{0.0}, pb{0.0};
+};
+
+// The closest approach of line `a` over arc length [a0, a1] to line `b`
+// over [b0, b1]. Of two approaches equally close (a member running along
+// its neighbour), the one nearer `prefer` on `a` wins.
+Approach Closest(const Line& a, double a0, double a1, const Line& b, double b0,
+                 double b1, double prefer) {
+  Approach best;
+  const auto& A = *a.pts;
+  const auto& B = *b.pts;
+  for (size_t i = 0; i + 1 < A.size(); i++) {
+    const double s0 = std::max(a.s[i], a0), s1 = std::min(a.s[i + 1], a1);
+    if (s1 < s0)
+      continue;
+    const double la = a.s[i + 1] - a.s[i];
+    const auto at = [&](double s) {
+      return la <= 0.0 ? A[i] : A[i] + (A[i + 1] - A[i]) * ((s - a.s[i]) / la);
+    };
+    const glm::dvec3 p1 = at(s0), q1 = at(s1);
+    for (size_t j = 0; j + 1 < B.size(); j++) {
+      const double t0 = std::max(b.s[j], b0), t1 = std::min(b.s[j + 1], b1);
+      if (t1 < t0)
+        continue;
+      const double lb = b.s[j + 1] - b.s[j];
+      const auto bt = [&](double s) {
+        return lb <= 0.0 ? B[j]
+                         : B[j] + (B[j + 1] - B[j]) * ((s - b.s[j]) / lb);
+      };
+      const glm::dvec3 p2 = bt(t0), q2 = bt(t1);
+      double u = 0.0, v = 0.0;
+      SegmentClosest(p1, q1, p2, q2, u, v);
+      Approach h;
+      h.valid = true;
+      h.pa = p1 + (q1 - p1) * u;
+      h.pb = p2 + (q2 - p2) * v;
+      h.sa = s0 + (s1 - s0) * u;
+      h.sb = t0 + (t1 - t0) * v;
+      h.d = glm::length(h.pa - h.pb);
+      // Closer by more than a micron wins outright; within it, nearer the
+      // end it was asked about.
+      if (!best.valid || h.d < best.d - 1e-6 ||
+          (h.d < best.d + 1e-6 &&
+           std::abs(h.sa - prefer) < std::abs(best.sa - prefer)))
+        best = h;
+    }
+  }
+  return best;
+}
+
 } // namespace
+
+const char* FrameJointKindName(FrameJoint::Kind kind) {
+  switch (kind) {
+  case FrameJoint::Kind::Cope:
+    return "cope";
+  case FrameJoint::Kind::Mitre:
+    return "mitre";
+  case FrameJoint::Kind::Near:
+    return "near";
+  }
+  return "near";
+}
+
+glm::dvec3 PointAlong(const std::vector<glm::dvec3>& line, double s) {
+  if (line.empty())
+    return glm::dvec3(0.0);
+  double run = 0.0;
+  for (size_t i = 0; i + 1 < line.size(); i++) {
+    const double len = glm::length(line[i + 1] - line[i]);
+    if (s <= run + len || i + 2 == line.size()) {
+      const double t = len <= 0.0 ? 0.0 : std::clamp((s - run) / len, 0.0, 1.0);
+      return line[i] + (line[i + 1] - line[i]) * t;
+    }
+    run += len;
+  }
+  return line.front();
+}
+
+FrameJoints FindJoints(const std::vector<FrameMember>& members) {
+  FrameJoints out;
+  std::vector<Line> lines;
+  lines.reserve(members.size());
+  for (const FrameMember& m : members)
+    lines.push_back(LineOf(m));
+  for (const Line& l : lines)
+    out.length.push_back(l.length);
+  const auto index = [&](const std::string& name) -> int {
+    for (size_t k = 0; k < members.size(); k++)
+      if (members[k].name == name)
+        return static_cast<int>(k);
+    return -1;
+  };
+  // The stretch of a member's path its end can meet something along: past
+  // a mitred end's overrun (one OD) and a neighbour's radius, never past
+  // the member's middle.
+  const auto window = [&](size_t k, int end, double otherOd) {
+    const double reach = std::min(2.0 * members[k].outerDiameter + otherOd,
+                                  0.5 * lines[k].length);
+    return end == 0 ? std::array<double, 2>{0.0, reach}
+                    : std::array<double, 2>{lines[k].length - reach,
+                                            lines[k].length};
+  };
+  const auto endAt = [&](size_t k, int end) {
+    return end == 0 ? 0.0 : lines[k].length;
+  };
+  // Which ends are joined, and by what.
+  std::vector<std::array<bool, 2>> joined(members.size(), {false, false});
+  const auto add = [&](FrameJoint j) {
+    // The same joint found from both sides (a mitre listed by each member,
+    // a cope and its neighbour's end there) is one joint.
+    for (const FrameJoint& o : out.joints) {
+      const bool same =
+          (o.a == j.a && o.b == j.b) || (o.a == j.b && o.b == j.a);
+      const double od =
+          std::max(members[j.a].outerDiameter, members[j.b].outerDiameter);
+      if (same && glm::length(o.pa - j.pa) < od &&
+          glm::length(o.pb - j.pb) < od + j.eccentricity + o.eccentricity)
+        return;
+    }
+    out.joints.push_back(j);
+  };
+
+  for (size_t k = 0; k < members.size(); k++) {
+    const FrameMember& m = members[k];
+    if (lines[k].length <= 0.0)
+      continue;
+    for (const bool mitre : {false, true}) {
+      for (const std::string& name : mitre ? m.mitredTo : m.copedTo) {
+        const int n = index(name);
+        if (n < 0 || static_cast<size_t>(n) == k || lines[n].length <= 0.0)
+          continue;
+        const double od = members[n].outerDiameter;
+        // Each end of this member against the neighbour (a mitre: against
+        // each of ITS ends too); the closer end is the joined one, and both
+        // are when both touch it (a member coped to the same rail at each
+        // end).
+        Approach hit[2];
+        for (int end = 0; end < 2; end++) {
+          const auto wa = window(k, end, od);
+          if (!mitre) {
+            hit[end] = Closest(lines[k], wa[0], wa[1], lines[n], 0.0,
+                               lines[n].length, endAt(k, end));
+            continue;
+          }
+          for (int other = 0; other < 2; other++) {
+            const auto wb = window(n, other, m.outerDiameter);
+            const Approach h = Closest(lines[k], wa[0], wa[1], lines[n], wb[0],
+                                       wb[1], endAt(k, end));
+            if (h.valid && (!hit[end].valid || h.d < hit[end].d))
+              hit[end] = h;
+          }
+        }
+        // Joined where the metal touches (the axes within the two radii);
+        // where neither end does, the closer one within the two diameters
+        // (an eccentric joint: a support landing off its node). Farther,
+        // the Cope's neighbour is not at this member's ends at all -- a
+        // mirrored body of the same Pipe, on the far side of the frame.
+        const double touch = 0.5 * (m.outerDiameter + od);
+        const double reach = m.outerDiameter + od;
+        const bool anyTouch = (hit[0].valid && hit[0].d <= touch) ||
+                              (hit[1].valid && hit[1].d <= touch);
+        for (int end = 0; end < 2; end++) {
+          const Approach& h = hit[end];
+          const Approach& o = hit[1 - end];
+          if (!h.valid)
+            continue;
+          const bool closer = !o.valid || h.d <= o.d;
+          if (!(h.d <= touch || (!anyTouch && closer && h.d <= reach)))
+            continue;
+          FrameJoint j;
+          j.kind = mitre ? FrameJoint::Kind::Mitre : FrameJoint::Kind::Cope;
+          j.a = k;
+          j.b = static_cast<size_t>(n);
+          j.endA = end;
+          j.sa = h.sa;
+          j.sb = h.sb;
+          j.pa = h.pa;
+          j.pb = h.pb;
+          j.eccentricity = h.d;
+          joined[k][end] = true;
+          add(j);
+        }
+      }
+    }
+  }
+  // A neighbour's joint at THIS member's end joins that end too: a cross
+  // member coped onto a rail where the rail itself ends (a corner).
+  for (const FrameJoint& j : out.joints) {
+    const double touch =
+        0.5 * (members[j.a].outerDiameter + members[j.b].outerDiameter);
+    for (int end = 0; end < 2; end++)
+      if (std::abs(j.sb - endAt(j.b, end)) <= touch)
+        joined[j.b][end] = true;
+  }
+  // An end no Cope names joins the nearest path within one OD of it.
+  for (size_t k = 0; k < members.size(); k++) {
+    if (lines[k].length <= 0.0)
+      continue;
+    for (int end = 0; end < 2; end++) {
+      if (joined[k][end])
+        continue;
+      Approach best;
+      size_t who = 0;
+      for (size_t n = 0; n < members.size(); n++) {
+        if (n == k || lines[n].length <= 0.0)
+          continue;
+        const auto wa = window(k, end, members[n].outerDiameter);
+        // From the END to the path: the nearest the end's own stretch comes.
+        const Approach h = Closest(lines[k], wa[0], wa[1], lines[n], 0.0,
+                                   lines[n].length, endAt(k, end));
+        if (h.valid && (!best.valid || h.d < best.d)) {
+          best = h;
+          who = n;
+        }
+      }
+      if (best.valid && best.d <= members[k].outerDiameter) {
+        FrameJoint j;
+        j.kind = FrameJoint::Kind::Near;
+        j.a = k;
+        j.b = who;
+        j.endA = end;
+        j.sa = best.sa;
+        j.sb = best.sb;
+        j.pa = best.pa;
+        j.pb = best.pb;
+        j.eccentricity = best.d;
+        joined[k][end] = true;
+        add(j);
+      } else {
+        out.unattached.push_back(
+            {k, end,
+             best.valid ? best.d : std::numeric_limits<double>::infinity()});
+      }
+    }
+  }
+  // Each member's span between its end joints.
+  out.span.assign(members.size(), {0.0, 0.0});
+  for (size_t k = 0; k < members.size(); k++) {
+    double lo = lines[k].length, hi = 0.0;
+    for (const FrameJoint& j : out.joints) {
+      if (j.a == k) {
+        lo = std::min(lo, j.sa);
+        hi = std::max(hi, j.sa);
+      }
+      if (j.b == k) {
+        lo = std::min(lo, j.sb);
+        hi = std::max(hi, j.sb);
+      }
+    }
+    out.span[k] = {joined[k][0] && lo <= hi ? lo : 0.0,
+                   joined[k][1] && lo <= hi ? hi : lines[k].length};
+    if (out.span[k][1] < out.span[k][0])
+      out.span[k] = {0.0, lines[k].length};
+  }
+  return out;
+}
 
 CheckResult CheckFrame(const std::vector<FrameMember>& members) {
   CheckResult out;
@@ -69,9 +383,9 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
     out.bendsChecked += static_cast<int>(m.bends.size());
 
   out.notChecked.emplace_back(
-      "how STIFF the frame is: that is a beam model's question and this "
-      "build meshes solids, so an empty violations list is not a claim about "
-      "torsional stiffness");
+      "how STIFF the frame is: that is a beam study's question "
+      "(add_study model: beam, docs/simulation/README.md#beam-studies), so an "
+      "empty violations list is not a claim about torsional stiffness");
   out.notChecked.emplace_back(
       "whether a PANEL braces a bay: a floor or a firewall triangulates the "
       "bay it spans as surely as a diagonal does, and nothing here can see "
@@ -111,30 +425,18 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
     }
   }
 
+  // The joint graph, on the members' PATHS and their Copes: the one a beam
+  // model is built on (docs/tube/README.md#the-joint-graph).
+  const FrameJoints graph = FindJoints(members);
+
   // --- 1. a member welded to nothing at one end ------------------------
-  for (const FrameMember& m : members) {
-    if (m.centreline.size() < 2)
-      continue;
-    const double rm = m.outerDiameter * 0.5;
-    for (const glm::dvec3& end : {m.centreline.front(), m.centreline.back()}) {
-      bool held = false;
-      for (const FrameMember& o : members) {
-        if (&o == &m)
-          continue;
-        const Hit h = Closest(o.centreline, end);
-        if (h.valid && h.distance < rm + o.outerDiameter * 0.5) {
-          held = true;
-          break;
-        }
-      }
-      if (!held) {
-        out.violations.push_back(
-            {"member_end_unattached",
-             m.name + " is welded to nothing at one end — a member carried at "
-                      "one end is a lever, and a space frame has no levers",
-             m.name, 0, 0.0, 0.0});
-      }
-    }
+  for (const FrameJoints::Loose& l : graph.unattached) {
+    const FrameMember& m = members[l.member];
+    out.violations.push_back(
+        {"member_end_unattached",
+         m.name + " is welded to nothing at one end — a member carried at "
+                  "one end is a lever, and a space frame has no levers",
+         m.name, 0, 0.0, 0.0});
   }
 
   // --- 2. a joint landing on a neighbour's bend ------------------------
@@ -318,19 +620,57 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
   }
 
   // --- 5. a bay with nothing across it ---------------------------------
-  // Edges: a member is cut at every node that lies on it, so a T-joint makes
-  // two edges out of one tube and the graph is the frame a pin-jointed
-  // analysis would see.
-  std::set<std::pair<size_t, size_t>> edges;
-  for (const FrameMember& m : members) {
-    if (m.centreline.size() < 2)
-      continue;
-    std::vector<std::pair<double, size_t>> on;
-    for (size_t i = 0; i < nodes.size(); i++) {
-      const Hit h = Closest(m.centreline, nodes[i].p);
-      if (h.valid && h.distance < weld)
-        on.push_back({h.at, i});
+  // The graph's nodes are its joints, each a point on two members' paths;
+  // a member is cut at every joint on it, so a T-joint makes two edges out
+  // of one tube and the graph is the frame a pin-jointed analysis would
+  // see. Joints within a tube's width along one member are one node.
+  struct Station {
+    size_t member = 0;
+    double s = 0.0;
+    glm::dvec3 p{0.0};
+  };
+  std::vector<Station> stations;
+  std::vector<size_t> parent;
+  const auto find = [&](size_t i) {
+    while (parent[i] != i)
+      i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const auto unite = [&](size_t i, size_t j) { parent[find(i)] = find(j); };
+  for (const FrameJoint& j : graph.joints) {
+    stations.push_back({j.a, j.sa, j.pa});
+    stations.push_back({j.b, j.sb, j.pb});
+    parent.push_back(parent.size());
+    parent.push_back(parent.size());
+    unite(parent.size() - 2, parent.size() - 1);
+  }
+  for (size_t i = 0; i < stations.size(); i++)
+    for (size_t k = i + 1; k < stations.size(); k++)
+      if (stations[i].member == stations[k].member &&
+          std::abs(stations[i].s - stations[k].s) <
+              std::max(members[stations[i].member].outerDiameter, 1.0))
+        unite(i, k);
+  std::map<size_t, size_t> nodeOf; // root station -> node index
+  std::vector<glm::dvec3> nodeP;
+  std::vector<int> nodeN;
+  for (size_t i = 0; i < stations.size(); i++) {
+    const size_t r = find(i);
+    auto [it, fresh] = nodeOf.try_emplace(r, nodeP.size());
+    if (fresh) {
+      nodeP.push_back(glm::dvec3(0.0));
+      nodeN.push_back(0);
     }
+    nodeP[it->second] += stations[i].p;
+    nodeN[it->second]++;
+  }
+  for (size_t i = 0; i < nodeP.size(); i++)
+    nodeP[i] /= static_cast<double>(nodeN[i]);
+  std::set<std::pair<size_t, size_t>> edges;
+  for (size_t k = 0; k < members.size(); k++) {
+    std::vector<std::pair<double, size_t>> on;
+    for (size_t i = 0; i < stations.size(); i++)
+      if (stations[i].member == k)
+        on.push_back({stations[i].s, nodeOf[find(i)]});
     std::sort(on.begin(), on.end());
     for (size_t i = 0; i + 1 < on.size(); i++) {
       if (on[i].second == on[i + 1].second)
@@ -373,10 +713,10 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
           // FINDING it is noise: a dense frame has combinatorially many, and
           // a check that reports forty of them on a frame somebody just
           // triangulated teaches nothing. Flat to 5% of its own diagonal.
-          const glm::dvec3& a = nodes[u].p;
-          const glm::dvec3& b = nodes[shared[i]].p;
-          const glm::dvec3& c = nodes[w].p;
-          const glm::dvec3& e = nodes[shared[j]].p;
+          const glm::dvec3& a = nodeP[u];
+          const glm::dvec3& b = nodeP[shared[i]];
+          const glm::dvec3& c = nodeP[w];
+          const glm::dvec3& e = nodeP[shared[j]];
           const glm::dvec3 n = glm::cross(c - a, b - a);
           const double area = glm::length(n);
           const double span = std::max(glm::length(c - a), glm::length(e - b));
@@ -397,9 +737,9 @@ CheckResult CheckFrame(const std::vector<FrameMember>& members) {
                  "a four-member bay has no diagonal across it: it carries its "
                  "load by BENDING its welds, which is what a space frame "
                  "exists not to do. Its corners are near (" +
-                     Mm(nodes[u].p.x) + ", " + Mm(nodes[u].p.y) + ", " +
-                     Mm(nodes[u].p.z) + ") and (" + Mm(nodes[w].p.x) + ", " +
-                     Mm(nodes[w].p.y) + ", " + Mm(nodes[w].p.z) + ")",
+                     Mm(nodeP[u].x) + ", " + Mm(nodeP[u].y) + ", " +
+                     Mm(nodeP[u].z) + ") and (" + Mm(nodeP[w].x) + ", " +
+                     Mm(nodeP[w].y) + ", " + Mm(nodeP[w].z) + ")",
                  {},
                  0,
                  0.0,

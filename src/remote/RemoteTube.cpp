@@ -337,6 +337,10 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
       // and nothing between, and both of those are in the overrun — filtering
       // would drop the member entirely rather than shorten it.
       const auto samples = tube::SampleCurve(curve->EdgeShape(), 1.0);
+      // And the DESIGN path, whole: the joints are found on it
+      // (tube::FindJoints), not on the metal a cope left.
+      for (const auto& [pt, at] : samples)
+        fm.path.push_back(pt);
       for (size_t k = 0; k < samples.size(); k++) {
         const auto& [pt, at] = samples[k];
         if (k + 1 < samples.size()) {

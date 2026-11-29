@@ -177,8 +177,8 @@ MetalAlongPath(const Body& body, const CADShape& pathEdge) {
   }
 }
 
-std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
-  std::vector<MemberRow> rows;
+std::vector<MemberBody> MemberBodies(const Document& doc) {
+  std::vector<MemberBody> out;
   for (const Body& body : doc.GetBodies()) {
     // Breadth-first back through the features that made this body until a
     // Pipe turns up.
@@ -205,6 +205,17 @@ std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
         dynamic_cast<const CurveFeature*>(doc.FindFeatureById(pipe->pathId));
     if (curve == nullptr || curve->kind != Curve3DKind::BentPath)
       continue; // a tube on a sketch or a spline has no former to quote
+    out.push_back({&body, pipe, curve});
+  }
+  return out;
+}
+
+std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
+  std::vector<MemberRow> rows;
+  for (const MemberBody& mb : MemberBodies(doc)) {
+    const Body& body = *mb.body;
+    const PipeFeature* pipe = mb.pipe;
+    const CurveFeature* curve = mb.curve;
     if (onlyCurve != 0 && curve->GetId() != onlyCurve)
       continue;
 

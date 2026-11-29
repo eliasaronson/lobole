@@ -187,3 +187,44 @@ TEST_CASE("A coped end drawn past its neighbour is found", "[tube][frame]") {
   frame[3].copedTo = {"Bottom"};
   CHECK(Count(tube::CheckFrame(frame), "metal_past_node") == 0);
 }
+
+TEST_CASE("A shallow coped diagonal triangulates its bay", "[tube][frame]") {
+  // A floor rectangle 1200 x 780 with a diagonal coped onto the two rails at
+  // 33 degrees. A cope at that angle leaves the diagonal's METAL far short of
+  // its node (the centreline, clipped to the metal, stops ~43 mm out), so a
+  // graph built from the metal left it hanging and the bay a mechanism. The
+  // joints are found on the PATHS, as the Copes state them.
+  const glm::dvec3 a{0, 0, 0}, b{1200, 0, 0}, c{1200, 780, 0}, d{0, 780, 0};
+  std::vector<tube::FrameMember> frame = {
+      Bar("Rail L", a, b), Bar("Rail R", d, c), Bar("Front", a, d),
+      Bar("Rear", b, c), Bar("Diagonal", a, c, 19.05)};
+  frame[2].copedTo = {"Rail L", "Rail R"};
+  frame[3].copedTo = {"Rail L", "Rail R"};
+  // The diagonal's design path runs corner to corner; its metal is clipped
+  // 43 mm short at each end.
+  frame[4].path = frame[4].centreline;
+  const glm::dvec3 along = glm::normalize(c - a);
+  frame[4].centreline = {a + along * 43.0, c - along * 43.0};
+  frame[4].copedTo = {"Rail L", "Rail R"};
+  const tube::FrameMember diag = frame[4];
+  const tube::CheckResult r = tube::CheckFrame(frame);
+  CHECK(Count(r, "bay_not_triangulated") == 0);
+  CHECK(Count(r, "member_end_unattached") == 0);
+
+  // Without it, the same rectangle is a bay.
+  frame.pop_back();
+  CHECK(Count(tube::CheckFrame(frame), "bay_not_triangulated") == 1);
+
+  // The joints it is found on: the diagonal's two ends, at the corners.
+  frame.push_back(diag);
+  const tube::FrameJoints g = tube::FindJoints(frame);
+  int diagonal = 0;
+  for (const tube::FrameJoint& j : g.joints)
+    if (j.a == 4) {
+      diagonal++;
+      CHECK(j.kind == tube::FrameJoint::Kind::Cope);
+      CHECK(j.eccentricity < 1e-6);
+    }
+  CHECK(diagonal == 2);
+  CHECK(g.unattached.empty());
+}
