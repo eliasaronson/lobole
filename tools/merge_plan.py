@@ -9,6 +9,12 @@
   merge_plan.py select --build BUILD CHANGED OUT
       writes the headless tests a subset plan runs, one exact name a line
       (ctest --tests-from-file), and prints how many and why
+  merge_plan.py reuse --mode M --stamps WT_BUILD --build BUILD --tree TREE
+                      --delta OUT
+      which of the worktree's passing suites (WT_BUILD/suite-stamps) stand
+      for TREE, main's tree after the pick; one `reuse-SUITE=` line each:
+      `yes` (reuse it), `subset` (the headless tests OUT's paths reach, OUT
+      being the difference between the stamped tree and TREE) or `no`
 
 CHANGED is a file of repo-relative paths, one a line. M is `fast` (a plain
 merge: tools/test-fast.sh), `full` (the headless suite and the GUI suite,
@@ -257,6 +263,9 @@ def select(build, changed, out_path):
     py_sources = [os.path.join(tests_dir, f) for f in os.listdir(tests_dir)
                   if f.endswith(".py")]
     cmake = os.path.join(tests_dir, "CMakeLists.txt")
+    tools_dir = os.path.join(ROOT, "tools")
+    selftests = [os.path.join(tools_dir, f) for f in os.listdir(tools_dir)
+                 if "selftest" in f and f.endswith(".py")]
 
     def by_script(script):
         return [t["name"] for t in tests
@@ -330,6 +339,12 @@ def select(build, changed, out_path):
             got = by_scripts(set(mentions(base, py_sources) + (
                 mentions(stem, py_sources) if len(stem) > 5 else [])))
             got += named_in_cmake(base)
+            # A tool's selftest is a tools/ script of its own; only its
+            # registered entries, never every python test.
+            for f in selftests:
+                if f != full and (mentions(base, [f]) or (
+                        len(stem) > 5 and mentions(stem, [f]))):
+                    got += by_script(f)
             got = sorted(set(got))
             names.update(got)
             why.append("%s: %d test(s) name it" % (p, len(got)))
@@ -341,6 +356,122 @@ def select(build, changed, out_path):
         for n in sorted(names):
             f.write(n + "\n")
     return len(names), why
+
+
+# The stamp keys (tools/suite_stamp.py) that stand for each suite a merge
+# runs, best first. The fast lane is the headless suite less `slow`, so a
+# pass of the whole headless suite covers it too.
+STAMP_KEYS = {
+    "headless": {"fast": [["-LE", "gui|slow"], ["-LE", "gui"]],
+                 "full": [["-LE", "gui"]], "release": [["-LE", "gui"]]},
+    "gui": [["gui-suite"]],
+    "generators": [["-C", "generators", "-L", "generators"]],
+    "action_matrix": [["-C", "action_matrix", "-L", "action_matrix"]],
+    "reader_fuzz_all": [["-C", "reader_fuzz", "-L", "reader_fuzz_all"]],
+    "fem_reference": [["-C", "fem_reference", "-L", "fem_reference"]],
+}
+
+
+def git(*args):
+    return subprocess.run(["git"] + list(args), capture_output=True,
+                          text=True)
+
+
+def reuse(mode, stamps, build, tree, delta_path):
+    """Whether a worktree's pass stands for TREE, suite by suite.
+
+    A pass on tree S says every test of the suite passed on S's bytes. On
+    TREE, a test whose inputs are the same bytes gives the same verdict, so
+    only the tests the difference S..TREE can reach need to run -- and
+    `classify`/`select` already say what a set of paths can reach, for the
+    branch's own changes. The same map applied to S..TREE: nothing changed
+    reuses the pass; docs, tests, python or tools run the subset those
+    paths reach; code reaches the whole suite, so it runs whole. The
+    branch's own changes need no second look: they are in S, and passed
+    there. What main gained since S is the difference, and every test it
+    can reach runs on TREE, beside the branch's change -- the interaction
+    a merge exists to catch."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import suite_stamp
+    tc = suite_stamp.toolchain(build)
+    out, why = {}, []
+    diffs = {}
+    for suite in ("headless", "gui", "generators", "action_matrix",
+                  "reader_fuzz_all", "fem_reference"):
+        keys = STAMP_KEYS[suite]
+        if isinstance(keys, dict):
+            keys = keys[mode]
+        found, reason = None, "no stamp"
+        for key in keys:
+            s = suite_stamp.load(stamps, key)
+            if s is None:
+                continue
+            if s.get("toolchain") != tc or not tc:
+                reason = "stamped on another toolchain"
+                continue
+            found = s
+            break
+        label = "%-15s" % suite
+        if found is None:
+            out[suite] = "no"
+            why.append("reuse %s no   %s" % (label, reason))
+            continue
+        st = found["tree"]
+        what = "pass of `%s` on %s" % (" ".join(found["key"]), st[:12])
+        if st == tree:
+            out[suite] = "yes"
+            why.append("reuse %s yes  %s: main's tree" % (label, what))
+            continue
+        if st not in diffs:
+            r = git("diff", "--name-only", "--no-renames", st, tree)
+            diffs[st] = (None if r.returncode != 0 else
+                         [ln for ln in r.stdout.splitlines() if ln])
+        delta = diffs[st]
+        if delta is None:
+            out[suite] = "no"
+            why.append("reuse %s no   %s: that tree is not in this "
+                       "repository" % (label, what))
+            continue
+        shown = " ".join(delta[:3]) + (" ..." if len(delta) > 3 else "")
+        if not delta:
+            out[suite] = "yes"
+            why.append("reuse %s yes  %s: the same files" % (label, what))
+            continue
+        if mode == "release":
+            # Every suite, unnarrowed: the map's judgement is what
+            # --release exists to do without.
+            out[suite] = "no"
+            why.append("reuse %s no   %s; --release reuses only a pass on "
+                       "the same files (the tree after the pick differs in %s)"
+                       % (label, what, shown))
+            continue
+        plan, _ = classify("full", False, delta)
+        if suite == "headless":
+            if plan["headless"] == "subset":
+                with open(delta_path, "w") as f:
+                    f.write("\n".join(delta) + "\n")
+                out[suite] = "subset"
+                why.append("reuse %s part %s; the tree after the pick differs in %d "
+                           "path(s) that are not code (%s): only what "
+                           "they reach runs" % (label, what, len(delta),
+                                                shown))
+            else:
+                code = [p for p in delta if kind(p) == "code"]
+                out[suite] = "no"
+                why.append("reuse %s no   %s; the tree after the pick differs in code "
+                           "(%s%s), which reaches the whole suite"
+                           % (label, what, " ".join(code[:3]),
+                              " ..." if len(code) > 3 else ""))
+            continue
+        if plan[suite] == "no":
+            out[suite] = "yes"
+            why.append("reuse %s yes  %s; nothing it covers differs (%s)"
+                       % (label, what, shown))
+        else:
+            out[suite] = "no"
+            why.append("reuse %s no   %s; the tree after the pick differs where it "
+                       "reaches (%s)" % (label, what, shown))
+    return out, why
 
 
 def main():
@@ -374,6 +505,19 @@ def main():
             print("merge-plan: the subset cannot be named; the whole suite runs")
             return 3
         print("merge-plan: %d headless test(s) in the subset" % n)
+        return 0
+    if a[:1] == ["reuse"]:
+        opts = dict(zip(a[1::2], a[2::2]))
+        need = ("--mode", "--stamps", "--build", "--tree", "--delta")
+        if len(a) != 11 or any(k not in opts for k in need) or \
+                opts["--mode"] not in ("fast", "full", "release"):
+            sys.exit(__doc__)
+        out, why = reuse(opts["--mode"], opts["--stamps"], opts["--build"],
+                         opts["--tree"], opts["--delta"])
+        for w in why:
+            print("merge-plan: " + w)
+        for k, v in out.items():
+            print("reuse-%s=%s" % (k, v))
         return 0
     sys.exit(__doc__)
 

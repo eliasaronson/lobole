@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""`tools/merge_plan.py reuse` in a scratch repository: a worktree's pass on
+one tree is reused for main's tree after the pick only where the difference
+between the two cannot reach the suite (docs/ui/testing.md#what-a-merge-runs).
+
+Each case stamps a tree, moves "main" by some paths, and checks the verdict
+per suite: the same files reuse everything; docs or a test file leave the
+headless suite to the subset they reach and reuse the rest; code anywhere
+runs the headless and GUI suites whole, and the heavy suites whose ground it
+is; another toolchain, a tree the repository lacks, or --release with any
+difference reuses nothing.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import suite_stamp  # noqa: E402
+
+FAILS = []
+
+
+def run(cmd, cwd):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("merge_reuse_selftest: %s failed:\n%s%s"
+                 % (" ".join(cmd), r.stdout, r.stderr))
+    return r.stdout.strip()
+
+
+def commit(repo, files):
+    for path, text in files.items():
+        full = os.path.join(repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write(text)
+    run(["git", "add", "-A"], repo)
+    run(["git", "commit", "-qm", "x", "--allow-empty"], repo)
+    return run(["git", "rev-parse", "HEAD^{tree}"], repo)
+
+
+def build_dir(path, src, build_type="Release"):
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, "CMakeCache.txt"), "w") as f:
+        f.write("CMAKE_BUILD_TYPE:STRING=%s\n" % build_type)
+        f.write("CMAKE_HOME_DIRECTORY:INTERNAL=%s\n" % src)
+    return path
+
+
+def stamp(build, tree, *key):
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools",
+                                                 "suite_stamp.py"),
+                    "write", build, tree] + list(key), check=True)
+
+
+def reuse(repo, mode, stamps, build, tree):
+    delta = os.path.join(os.path.dirname(repo), "delta.txt")
+    if os.path.exists(delta):
+        os.remove(delta)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tools",
+                                                     "merge_plan.py"),
+                        "reuse", "--mode", mode, "--stamps", stamps,
+                        "--build", build, "--tree", tree, "--delta", delta],
+                       cwd=repo, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("merge_reuse_selftest: reuse failed:\n" + r.stderr)
+    out = {}
+    for line in r.stdout.splitlines():
+        if line.startswith("reuse-"):
+            k, v = line[len("reuse-"):].split("=", 1)
+            out[k] = v
+    paths = open(delta).read().split() if os.path.exists(delta) else None
+    return out, paths, r.stdout
+
+
+def expect(name, got, want, paths=None, want_paths=None, log=""):
+    bad = {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v}
+    if want_paths is not None and sorted(paths or []) != sorted(want_paths):
+        bad["delta"] = (paths, want_paths)
+    if bad:
+        FAILS.append("%s: %s\n%s" % (name, bad, log))
+    else:
+        print("ok   %s" % name)
+
+
+ALL = ("headless", "gui", "generators", "action_matrix", "reader_fuzz_all",
+       "fem_reference")
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(repo)
+        run(["git", "init", "-q", "-b", "main"], repo)
+        run(["git", "config", "user.email", "t@t"], repo)
+        run(["git", "config", "user.name", "t"], repo)
+        base = {"src/core/Feature.cpp": "1", "guide/a.md": "a",
+                "tests/test_sketch.cpp": "1", "python/lobole/x.py": "1",
+                "src/core/io/Serialize.cpp": "1"}
+        s = commit(repo, base)
+        wt = build_dir(os.path.join(tmp, "wt-build"), repo)
+        main = build_dir(os.path.join(tmp, "main-build"), repo)
+        for key in (["-LE", "gui|slow"], ["gui-suite"],
+                    ["-C", "generators", "-L", "generators"],
+                    ["-C", "action_matrix", "-L", "action_matrix"],
+                    ["-C", "reader_fuzz", "-L", "reader_fuzz_all"],
+                    ["-C", "fem_reference", "-L", "fem_reference"]):
+            stamp(wt, s, *key)
+
+        got, _, log = reuse(repo, "fast", wt, main, s)
+        expect("the same tree reuses every suite", got,
+               {k: "yes" for k in ALL}, log=log)
+
+        t = commit(repo, {"guide/a.md": "b"})
+        got, paths, log = reuse(repo, "fast", wt, main, t)
+        expect("docs since: the headless subset they reach, the rest reused",
+               got, dict({k: "yes" for k in ALL}, headless="subset"),
+               paths, ["guide/a.md"], log)
+
+        t = commit(repo, {"tests/test_sketch.cpp": "2"})
+        got, paths, log = reuse(repo, "fast", wt, main, t)
+        expect("a test file since: its cases, not the suite", got,
+               dict({k: "yes" for k in ALL}, headless="subset"), paths,
+               ["guide/a.md", "tests/test_sketch.cpp"], log)
+
+        t = commit(repo, {"python/lobole/x.py": "2"})
+        got, paths, log = reuse(repo, "fast", wt, main, t)
+        expect("python since: the python tests, and the generators run",
+               got, {"headless": "subset", "gui": "yes",
+                     "generators": "no", "action_matrix": "no",
+                     "reader_fuzz_all": "yes", "fem_reference": "yes"},
+               log=log)
+
+        t = commit(repo, {"src/core/Feature.cpp": "2"})
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("code since: headless and GUI whole; heavy by their ground",
+               got, {"headless": "no", "gui": "no", "generators": "no",
+                     "action_matrix": "no", "reader_fuzz_all": "yes",
+                     "fem_reference": "yes"}, log=log)
+
+        t = commit(repo, {"src/core/io/Serialize.cpp": "2"})
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("the readers since: the reader fuzz runs", got,
+               {"reader_fuzz_all": "no", "fem_reference": "yes"}, log=log)
+
+        # Undone on main: the bytes the suite saw are back.
+        t = commit(repo, base)
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("a tree with the stamped tree's files reuses everything", got,
+               {k: "yes" for k in ALL}, log=log)
+
+        t2 = commit(repo, {"guide/a.md": "c"})
+        got, _, log = reuse(repo, "release", wt, main, t2)
+        expect("--release: any difference runs every suite", got,
+               {k: "no" for k in ALL}, log=log)
+        got, _, log = reuse(repo, "release", wt, main, s)
+        expect("--release: the same tree is still reused", got,
+               {"gui": "yes", "generators": "yes"}, log=log)
+
+        other = build_dir(os.path.join(tmp, "other-build"), repo, "Debug")
+        got, _, log = reuse(repo, "fast", wt, other, s)
+        expect("another toolchain reuses nothing", got,
+               {k: "no" for k in ALL}, log=log)
+
+        gone = "0123456789abcdef0123456789abcdef01234567"
+        wt2 = build_dir(os.path.join(tmp, "wt2-build"), repo)
+        stamp(wt2, gone, "gui-suite")
+        got, _, log = reuse(repo, "fast", wt2, main, s)
+        expect("a stamped tree the repository lacks reuses nothing", got,
+               {k: "no" for k in ALL}, log=log)
+
+        # The fast lane is the headless suite less `slow`: a pass of the
+        # whole headless suite covers a plain merge, not the reverse.
+        wt3 = build_dir(os.path.join(tmp, "wt3-build"), repo)
+        stamp(wt3, s, "-LE", "gui")
+        got, _, log = reuse(repo, "fast", wt3, main, s)
+        expect("the whole headless suite stands for the fast lane", got,
+               {"headless": "yes"}, log=log)
+        got, _, log = reuse(repo, "full", wt, main, s)
+        expect("the fast lane does not stand for the headless suite", got,
+               {"headless": "no", "gui": "yes"}, log=log)
+
+        # The loader agrees with the stamp the writer made.
+        assert suite_stamp.load(wt3, ["-LE", "gui"])["tree"] == s
+
+    for f in FAILS:
+        print("FAIL " + f)
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -29,6 +29,10 @@
 # they now run on --full only when the branch touches what they cover, and
 # always on --release.
 #
+# A suite the worktree passed (its stamp) is reused where main's tree after
+# the pick differs from the stamped one only in what that suite cannot reach
+# (tools/merge_plan.py reuse): rebase, run tools/test-fast.sh, then land.
+#
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -84,22 +88,19 @@ if [ "$dry" = 1 ]; then
   for k in build headless gui generators action_matrix reader_fuzz_all fem_reference; do
     printf '  %-16s %s\n' "$k" "$(plan_get "$k")"
   done
-  # Main's tree after the pick is the branch's own only when the branch is
-  # main plus its commits, and no vNEXT is numbered on the way.
-  if [ -n "$wt" ] && git merge-base --is-ancestor main "$branch" &&
-     [ "$(git rev-list --count main.."$branch")" = "$(echo "${pending:-}" | sed '/^$/d' | wc -l)" ]; then
-    t="$(git rev-parse "$branch^{tree}")"
-    echo "  stamps against $branch's tree $(echo "$t" | cut -c1-12) (if nothing is numbered):"
-    for key in "-LE gui|slow" "-LE gui" gui-suite "-C generators -L generators" \
-               "-C action_matrix -L action_matrix" "-C reader_fuzz -L reader_fuzz_all" \
-               "-C fem_reference -L fem_reference"; do
-      # shellcheck disable=SC2086
-      if [ "$key" = "-LE gui|slow" ]; then set -- -LE 'gui|slow'; else set -- $key; fi
-      printf '    %-34s %s\n' "$key" \
-        "$(python3 "$root/tools/suite_stamp.py" find "$wt/build" "$root/build" "$t" "$@" || true)"
-    done
+  # Main's tree after the pick, predicted by a three-way merge of the
+  # branch onto main (before any vNEXT is numbered), against the stamps.
+  if [ -z "$wt" ] || [ ! -d "$wt/build/suite-stamps" ]; then
+    echo "  no stamp can be reused: $branch has no worktree with stamps"
+  elif t="$(git merge-tree --write-tree main "$branch" 2>/dev/null | head -1)" &&
+       [ -n "$t" ]; then
+    echo "  stamps against the predicted tree $(echo "$t" | cut -c1-12):"
+    python3 "$root/tools/merge_plan.py" reuse --mode "$mode" --stamps "$wt/build" \
+      --build "$root/build" --tree "$t" --delta "$state/$branch.delta.dry" |
+      sed -n 's/^merge-plan: reuse /    /p'
+    rm -f "$state/$branch.delta.dry"
   else
-    echo "  no stamp can be reused: $branch is not rebased onto main"
+    echo "  no stamp predicted: $branch does not merge onto main cleanly"
   fi
   exit 0
 fi
@@ -203,20 +204,19 @@ git -C "$root" submodule status | awk '/^-/ { print $2 }' | while read -r sub; d
   git -C "$root" submodule update --init -- "$sub"
 done
 ran=() skipped=() reused=()
-# A suite that already passed in the worktree on EXACTLY the tree main now
-# has, on the toolchain main's build/ has, is not run again
-# (tools/suite_stamp.py). Only a branch rebased onto main before it is
-# landed gives main that tree; a format bump numbered here changes it.
+# A suite the worktree already passed is not run again in full
+# (tools/suite_stamp.py, docs/ui/testing.md#what-a-merge-runs): on exactly
+# main's tree it is reused; on another tree, the difference between the two
+# is mapped as a branch's changes are, and only what it can reach runs --
+# nothing when it reaches nothing, the headless tests it reaches when it is
+# not code, the whole suite when it is.
 main_tree="$(git rev-parse 'HEAD^{tree}')"
-stamped() { # what... (the key the worktree's run was stamped with)
-  local why
-  [ -n "$wt" ] && [ -d "$wt/build/suite-stamps" ] || return 1
-  if why="$(python3 "$root/tools/suite_stamp.py" find "$wt/build" "$root/build" \
-              "$main_tree" "$@")"; then
-    reused+=("$* ($why)")
-    return 0
-  fi
-  return 1
+delta_file="$state/$branch.delta"
+reuse_get() { echo "$reuse_out" | sed -n "s/^reuse-$1=//p"; }
+stamped() { # suite: 0 when the worktree's pass stands for main's tree
+  [ "$(reuse_get "$1")" = yes ] || return 1
+  reused+=("$(echo "$reuse_out" |
+    sed -n "s/^merge-plan: reuse $1 *yes *//p")")
 }
 if [ "$(plan_get build)" = if-stale ] &&
    "$root/tools/nix-run" "$(printf '%q %q' "$root/tools/stale-binaries.sh" "$root/build")" >/dev/null; then
@@ -225,6 +225,14 @@ else
   "$root/tools/build.sh"
   ran+=(build)
 fi
+# After the build: the toolchain is read from the tree it configured.
+reuse_out=""
+if [ -n "$wt" ] && [ -d "$wt/build/suite-stamps" ]; then
+  reuse_out="$(python3 "$root/tools/merge_plan.py" reuse --mode "$mode" \
+    --stamps "$wt/build" --build "$root/build" --tree "$main_tree" \
+    --delta "$delta_file")" || reuse_out=""
+  echo "$reuse_out" | grep '^merge-plan: reuse' || true
+fi
 # The suite's whole output, a failing test's own included, is kept: the
 # summary below is all that is printed, and a failure that passes on the
 # rerun is otherwise gone (LastTest.log is the next run's).
@@ -232,27 +240,34 @@ suite_log="$root/build/merge-branch-suite.log"
 echo "merge-branch: the suite's whole output goes to $suite_log"
 : > "$suite_log"
 headless="$(plan_get headless)"
-if [ "$headless" = subset ] && stamped -LE gui; then
-  headless=reused
-elif [ "$headless" = subset ]; then
+subset_from="$changed_file" subset_what="the changed paths"
+case "$(reuse_get headless)" in
+  yes) stamped headless; headless=reused ;;
+  subset)
+    # The worktree's pass holds for everything main's difference from the
+    # stamped tree cannot reach: that difference picks the subset, not the
+    # branch's changes (which passed in the stamped tree).
+    headless=subset subset_from="$delta_file"
+    subset_what="main's difference from the tree the worktree passed on" ;;
+esac
+if [ "$headless" = subset ]; then
   names="$state/$branch.tests"
   if "$root/tools/nix-run" "$(printf 'python3 %q select --build %q %q %q' \
-       "$root/tools/merge_plan.py" "$root/build" "$changed_file" "$names")"; then
+       "$root/tools/merge_plan.py" "$root/build" "$subset_from" "$names")"; then
     "$root/tools/ctest" --tests-from-file "$names" \
       -j"$("$root/tools/build-jobs" 700)" --output-on-failure 2>&1 |
       tee -a "$suite_log" | grep -E 'tests passed|\(Failed\)'
     ran+=("headless subset ($(wc -l < "$names") tests)")
-    skipped+=("the rest of the headless suite (the changed paths cannot reach it)")
+    skipped+=("the rest of the headless suite ($subset_what cannot reach it)")
+    [ "$subset_from" = "$changed_file" ] || reused+=("$(echo "$reuse_out" |
+      sed -n 's/^merge-plan: reuse headless *part *//p')")
   else
     headless=all
   fi
   rm -f "$names"
 fi
-if [ "$headless" = all ] && [ "$mode" = fast ] && stamped -LE 'gui|slow'; then
-  :
-elif [ "$headless" = all ] && [ "$mode" != fast ] && stamped -LE gui; then
-  :
-elif [ "$headless" = all ]; then
+rm -f "$delta_file"
+if [ "$headless" = all ]; then
   if [ "$mode" = fast ]; then
     "$root/tools/test-fast.sh" 2>&1 | tee -a "$suite_log" |
       grep -E 'tests passed|\(Failed\)'
@@ -263,7 +278,7 @@ elif [ "$headless" = all ]; then
     ran+=("headless suite")
   fi
 fi
-if [ "$(plan_get generators)" = yes ] && stamped -C generators -L generators; then
+if [ "$(plan_get generators)" = yes ] && stamped generators; then
   :
 elif [ "$(plan_get generators)" = yes ]; then
   # The big generators, each from nothing on its own instance
@@ -280,7 +295,7 @@ elif [ "$(plan_get generators)" = yes ]; then
 else
   skipped+=("big generators: $(echo "$plan" | sed -n 's/^merge-plan: generators *no *//p')")
 fi
-if [ "$(plan_get gui)" = yes ] && stamped gui-suite; then
+if [ "$(plan_get gui)" = yes ] && stamped gui; then
   :
 elif [ "$(plan_get gui)" = yes ]; then
   # The verdict, and on a failure what failed and where it is archived with
@@ -293,7 +308,7 @@ elif [ "$(plan_get gui)" = yes ]; then
 elif [ "$mode" != fast ]; then
   skipped+=("GUI suite: nothing the GUI tests run changed")
 fi
-if [ "$(plan_get action_matrix)" = yes ] && stamped -C action_matrix -L action_matrix; then
+if [ "$(plan_get action_matrix)" = yes ] && stamped action_matrix; then
   :
 elif [ "$(plan_get action_matrix)" = yes ]; then
   # The full action matrix (docs/modeling/README.md#action-matrix) against
@@ -307,7 +322,7 @@ elif [ "$(plan_get action_matrix)" = yes ]; then
 else
   skipped+=("full action matrix: $(echo "$plan" | sed -n 's/^merge-plan: action_matrix *no *//p')")
 fi
-if [ "$(plan_get reader_fuzz_all)" = yes ] && stamped -C reader_fuzz -L reader_fuzz_all; then
+if [ "$(plan_get reader_fuzz_all)" = yes ] && stamped reader_fuzz_all; then
   :
 elif [ "$(plan_get reader_fuzz_all)" = yes ]; then
   # Every reader-fuzz case (docs/versioning/README.md#reader-fuzzing), by
@@ -319,7 +334,7 @@ elif [ "$(plan_get reader_fuzz_all)" = yes ]; then
 else
   skipped+=("every reader-fuzz case: $(echo "$plan" | sed -n 's/^merge-plan: reader_fuzz_all *no *//p')")
 fi
-if [ "$(plan_get fem_reference)" = yes ] && stamped -C fem_reference -L fem_reference; then
+if [ "$(plan_get fem_reference)" = yes ] && stamped fem_reference; then
   :
 elif [ "$(plan_get fem_reference)" = yes ]; then
   # The FEM reference cases (docs/simulation/README.md#reference-cases):
@@ -335,11 +350,11 @@ fi
 echo "merge-branch: ran: $(IFS=,; echo "${ran[*]:-nothing}" | sed 's/,/, /g')"
 for k in "${skipped[@]}"; do echo "merge-branch: skipped $k"; done
 for k in "${reused[@]}"; do
-  echo "merge-branch: reused the worktree's pass of $k"
+  echo "merge-branch: reused the worktree's $k"
 done
 [ "${#reused[@]}" -gt 0 ] || [ -z "$wt" ] ||
-  echo "merge-branch: no stamp reused (main's tree $(echo "$main_tree" | cut -c1-12)" \
-       "is not one the worktree passed a suite on, or it ran none)"
+  echo "merge-branch: no stamp reused (the worktree passed no suite on this" \
+       "toolchain, or main differs from its tree where each suite reaches)"
 
 # Every commit of the branch now on main (by patch), and nothing uncommitted.
 if [ -n "$wt" ] && [ -d "$wt" ]; then

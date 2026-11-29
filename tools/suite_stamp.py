@@ -36,6 +36,11 @@ merge reuses a stamp only when everything a result depends on matches:
 
 Stamps live in BUILD_DIR/suite-stamps/, one file per key, overwritten by
 the next pass and deleted by a failure of the same key.
+
+A stamp on another tree can still stand for main's: tools/merge_plan.py
+`reuse` diffs the stamped tree against main's after the pick and keeps the
+pass for whatever that difference cannot reach
+(docs/ui/testing.md#what-a-merge-runs).
 """
 
 import hashlib
@@ -130,6 +135,16 @@ def clean(repo):
 def stamp_path(build_dir, key):
     name = hashlib.sha256("\0".join(key).encode()).hexdigest()[:16]
     return os.path.join(build_dir, "suite-stamps", name + ".json")
+
+
+def load(build_dir, key):
+    """The stamp BUILD_DIR holds for KEY (already normalized), or None."""
+    try:
+        with open(stamp_path(build_dir, key)) as f:
+            s = json.load(f)
+    except (FileNotFoundError, ValueError):
+        return None
+    return s if s.get("key") == key else None
 
 
 def main():

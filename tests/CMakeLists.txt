@@ -1540,6 +1540,11 @@ add_test(NAME format_version_land_selftest
          COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/format_version_selftest.py)
 set_tests_properties(format_version_land_selftest PROPERTIES TIMEOUT 60
                      SKIP_RETURN_CODE 77)
+# A worktree's passing suite stands for main's tree after the pick only where
+# their difference cannot reach it (docs/ui/testing.md#what-a-merge-runs).
+add_test(NAME merge_reuse_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/merge_reuse_selftest.py)
+set_tests_properties(merge_reuse_selftest PROPERTIES TIMEOUT 60)
 
 # The LGPL-family dependencies are linked as SEPARATE SHARED OBJECTS, which is
 # the whole reason this project's own licence stays a choice: LGPL-2.1 s6 lets
