@@ -657,9 +657,13 @@ def envelope_violation(axle, pts):
 UCA_Y_MAX = {"rear": 280.0}
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
-TRO_DZ_RANGE = {"front": (-70.0, -15.0), "rear": (35.0, 60.0)}
-# (the rear toe link at +70 came within 1 mm of the rim over the heave
-# study: the suspension stage's clearance requirement)
+TRO_DZ_RANGE = {"front": (-70.0, -35.0), "rear": (35.0, 60.0)}
+# The rear toe link at +70 came within 1 mm of the rim over the heave study
+# (the suspension stage's clearance requirement). The front tie rod at -15
+# (bump steer 0.011 deg) went through the motor at full lock in bump and
+# droop (the corner's clearance requirements; -2.6 mm by the python sweep):
+# at -35 it clears it by 3.9 mm and the bump steer is 0.034 deg, a 0.004
+# deg miss of the 0.03 target, left in the receipt.
 A_BOUNDS = {a: _a_bounds(a) for a in ("front", "rear")}
 A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
           "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
