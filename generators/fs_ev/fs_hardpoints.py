@@ -225,12 +225,13 @@ def build_corner(axle, p):
 
 
 def add_steer(axle, g, q):
-    """Tie rod / toe link: q = (yTRI, zTRI, dyTRO)."""
+    """Tie rod / toe link: q = (yTRI, zTRI, dyTRO[, dzTRO])."""
     L = AXLE[axle]
-    yI, zI, dyO = q
+    yI, zI, dyO = q[:3]
+    dz = q[3] if len(q) > 3 else L["tro_dz"]
     # outer point on the upright, behind the axle, offset from the kingpin
     # line's lateral position at that height
-    zO = g["WC"][2] + L["tro_dz"]
+    zO = g["WC"][2] + dz
     t = (zO - g["LBJ"][2]) / (g["UBJ"][2] - g["LBJ"][2])
     ykp = g["LBJ"][1] + t * (g["UBJ"][1] - g["LBJ"][1])
     g["TRO"] = np.array([g["WC"][0] + L["tro_dx"], ykp - dyO, zO])
@@ -621,8 +622,12 @@ def _a_bounds(axle):
     envelope (ENVELOPE), lower at 80-140 (a bottom rail with a tab), upper
     at 200-340; the slopes; the ball joints' offsets."""
     y0, y1 = ENVELOPE[axle]["y"]
+    # The rear UCA's rear pivot (x 1660) is behind the side panel, on the
+    # rear plane's uprights (y 240): fs_frame's own tab check (40 mm reach)
+    # takes it at y <= 280, not the envelope's 300.
+    yu1 = min(y1, UCA_Y_MAX.get(axle, y1))
     return (np.array([y0, 200, y0, 80, -0.35, -0.35, 30, 35, -25, -25.]),
-            np.array([y1, 340, y1, 140, 0.35, 0.35, 75, 75, 25, 25.]))
+            np.array([yu1, 340, y1, 140, 0.35, 0.35, 75, 75, 25, 25.]))
 
 
 
@@ -649,6 +654,10 @@ def envelope_violation(axle, pts):
     return v
 
 
+UCA_Y_MAX = {"rear": 280.0}
+# the tie rod's / toe link's outer point, mm from the wheel centre's height:
+# inside the upright's reach (its ears <= R_OUT - 6 from the axis)
+TRO_DZ_RANGE = {"front": (-70.0, -15.0), "rear": (35.0, 70.0)}
 A_BOUNDS = {a: _a_bounds(a) for a in ("front", "rear")}
 A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
           "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
@@ -691,11 +700,17 @@ def stage_b(axle, pa, starts=4, seed=11):
     front = axle == "front"
     # inner point: anywhere the frame can carry it; outer: its lateral
     # offset from the kingpin (Ackermann at the front, free at the rear)
-    lo = np.array([150.0, 60.0, -10.0])
-    hi = np.array([340.0, 360.0, 60.0])
+    # the outer point's height (below the wheel centre at the front, above
+    # at the rear) is the fourth: with the rack's ends held to the frame's
+    # envelope it is what can still zero the bump steer
+    dz = TRO_DZ_RANGE[axle]
+    lo = np.array([150.0, 60.0, -10.0, dz[0]])
+    hi = np.array([340.0, 360.0, 60.0, dz[1]])
+    # the rack's ends (front) and the toe link's inner end (rear) are
+    # frame pickups too (fs_frame mounts the rack there): inside the
+    # envelope
+    lo[0], hi[0] = ENVELOPE[axle]["y"]
     if not front:
-        # the toe link's inner end is a frame pickup: inside the envelope
-        lo[0], hi[0] = ENVELOPE[axle]["y"]
         lo[1], hi[1] = max(lo[1], ENVELOPE[axle]["z"][0] + 5), \
             min(hi[1], ENVELOPE[axle]["z"][1] - 5)
 
@@ -711,7 +726,7 @@ def stage_b(axle, pa, starts=4, seed=11):
     rng = np.random.default_rng(seed)
     best = None
     for k in range(starts):
-        q0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(3))
+        q0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(len(lo)))
         try:
             q, c = lm(fun, q0, lo, hi)
         except (RuntimeError, np.linalg.LinAlgError):
@@ -891,6 +906,14 @@ def main():
         import time
         t0 = time.time()
         sols = search() if "--search" in sys.argv else load()["solution"]
+        if "--stage-bc" in sys.argv:
+            # the steering re-searched (its bounds moved), wishbones kept
+            for axle, sol in sols.items():
+                qb, cb = stage_b(axle, sol["A"])
+                sol["B"] = [float(v) for v in qb]
+                sol["cost_B"] = float(cb)
+                sol["C"] = stage_c(axle, sol["A"], sol["B"])
+                print(axle, "B", round(cb, 4), np.round(qb, 2))
         if "--stage-c" in sys.argv:
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept
