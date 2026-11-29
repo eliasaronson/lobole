@@ -269,7 +269,15 @@ def fmt(v):
 
 
 def pct(err):
-    return "-" if err is None else "%+.2f %%" % (100 * err)
+    """An error as a signed percentage, to two places. One that rounds to
+    zero has no sign: -1e-7 and +1e-7 are both "0.00 %", where the sign of a
+    rounding residue would flip the page between two runs that agree."""
+    if err is None:
+        return "-"
+    text = "%+.2f" % (100 * err)
+    if float(text) == 0.0:
+        text = "0.00"
+    return text + " %"
 
 
 def render(results, partial=False):
