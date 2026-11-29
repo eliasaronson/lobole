@@ -483,7 +483,13 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
   overlap cost one box test; the rest are checked closest-first up to
   `max_pairs` (4000) or `deadline_s` (20, checked between pairs — one boolean
   can overrun it). The response says what it checked, box-cleared and left
-  unchecked, and a truncated sweep's receipt is `unverified`.
+  unchecked, and a truncated sweep's receipt is `unverified`. It sweeps every
+  level of the tree: the top-level occurrences against each other, a placed
+  sub-assembly as one unit, and inside each sub-assembly its own
+  occurrences against each other, named by path (`"Box/Open/Lid"`), so any
+  two parts are paired once, at the level where their branches part
+  (`occurrences` counts the units). `contact_report` still pairs top-level
+  occurrences only.
 - Each clash carries `centroid_mm` and `bbox_min_mm` / `bbox_max_mm` of the
   overlap in world millimetres — where the solid-in-solid is, not just which
   two parts — in the named-pair check, the sweep and `contact_report` alike,

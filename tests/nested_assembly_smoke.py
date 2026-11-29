@@ -264,6 +264,37 @@ def main(binary):
         occs = d.call("list_occurrences")["occurrences"]
         expect(sum(1 for o in occs if o.get("ref_kind") == "assembly") == 2,
                "ref_kind survives the round trip")
+
+        # --- the clash sweep looks inside sub-assemblies --------------------
+        # A unit whose two boards overlap (10 mm of their 20, 100 x 10 x 10 =
+        # 10 000 mm^3), placed well clear of the rest. Only a sweep that pairs
+        # the unit's OWN occurrences sees it. (What the dock already has --
+        # the loose board the mate above seated on a gangway -- stays as it
+        # was; only the unit's pair is new.)
+        before = {mode: d.call("interference", mode=mode)["clashes"]
+                  for mode in ("exact", "mesh")}
+        expect(not any(h["a"].startswith("Stack/") for h in before["exact"]),
+               "no unit yet")
+        d.call("add_assembly", name="Stack")
+        d.call("set_active_part", name="Stack")
+        d.call("add_occurrence", part="Board", transform={"position": [0, 0, 0]})
+        d.call("add_occurrence", part="Board",
+               transform={"position": [0, 0, 10]})
+        d.call("set_active_part", name="Dock")
+        d.call("add_occurrence", part="Stack",
+               transform={"position": [0, -500, 0]})
+        for mode in ("exact", "mesh"):
+            sw = d.call("interference", mode=mode)
+            seen = {(h["a"], h["b"]) for h in before[mode]}
+            hits = [h for h in sw["clashes"] if (h["a"], h["b"]) not in seen]
+            expect(len(hits) == 1 and hits[0]["a"] == "Stack/Board"
+                   and hits[0]["b"] == "Stack/Board"
+                   and "a_id" not in hits[0],
+                   f"{mode}: the clash inside the unit is found, by path "
+                   f"({hits})")
+            if mode == "exact" and hits:
+                expect(abs(hits[0].get("volume_mm3", 0) - 10000.0) < 1.0,
+                       f"its volume ({hits[0].get('volume_mm3')})")
     finally:
         app.terminate()
 

@@ -648,9 +648,13 @@ size_t RunSweep(SweepPlan& plan, double deadlineSeconds, C&& compute,
   return checked;
 }
 
+// `group`, when given, pairs only entities of the same group: a sweep over
+// a tree pairs the units of one level (one assembly's occurrences), not a
+// unit with what is inside it.
 SweepPlan PlanSweep(const std::vector<glm::dvec3>& mins,
                     const std::vector<glm::dvec3>& maxs, double gapTol,
-                    size_t maxPairs) {
+                    size_t maxPairs,
+                    const std::vector<size_t>* group = nullptr) {
   struct Cand {
     double gap;
     size_t i, j;
@@ -659,6 +663,8 @@ SweepPlan PlanSweep(const std::vector<glm::dvec3>& mins,
   SweepPlan plan;
   for (size_t i = 0; i < mins.size(); ++i)
     for (size_t j = i + 1; j < mins.size(); ++j) {
+      if (group != nullptr && (*group)[i] != (*group)[j])
+        continue;
       const glm::dvec3 d = glm::max(
           glm::max(mins[i] - maxs[j], mins[j] - maxs[i]), glm::dvec3(0.0));
       const double gap = static_cast<double>(glm::length(d));
@@ -1797,7 +1803,12 @@ static constexpr MethodDoc InspectionMethods[] = {
      "checked closest-first up to max_pairs (4000) or deadline_s (20 s, "
      "checked between pairs — a single boolean can overrun it) and the "
      "response "
-     "says what it checked, box-cleared and left unchecked. A part INSIDE a "
+     "says what it checked, box-cleared and left unchecked. It sweeps every "
+     "level of the tree: the top-level occurrences against each other (a "
+     "sub-assembly as one unit), and inside each placed sub-assembly its "
+     "own occurrences against each other, named by path (\"Box/Lid\"), so "
+     "every two parts are paired once, where their branches part; "
+     "`occurrences` counts the units swept. A part INSIDE a "
      "sub-assembly is "
      "addressed by path — \"Gangway/Board 19\", or the id chain \"2/17\" "
      "when a name repeats — which is the only way to ask a question that "
@@ -4863,16 +4874,62 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         // pairs whose boxes OVERLAP can clash, and only clashing pairs are
         // reported: this used to run a boolean for all 31,878 pairs of a
         // 253-occurrence arm and return every one of them.
+        //
+        // Every level of the tree: the top-level occurrences pair with each
+        // other (a sub-assembly as one unit, its whole subtree), and inside
+        // each placed sub-assembly its own occurrences pair with each other,
+        // labelled by path ("TSAC box/TSAC open/Lid"). So every two leaves
+        // are paired once, at the level where their branches part, and the
+        // pairs are each level's, not every leaf against every leaf. A lid
+        // overlapping a wall inside a sub-assembly was invisible here.
         std::vector<Target> occs;
-        for (const Occurrence& o : state.assembly->GetOccurrences()) {
-          if (!o.visible || state.assembly->OccurrenceSuppressed(o.id))
-            continue;
-          Target t;
-          t.occ = &o;
-          t.label = o.name;
-          t.bodies = subtreeOf(o.id);
-          if (!t.bodies.empty())
-            occs.push_back(std::move(t));
+        std::vector<size_t> groupOf; // the assembly level a unit pairs in
+        {
+          // A unit by its id chain from the top, and a level by its
+          // parent's chain (the top: empty).
+          std::map<std::vector<uint64_t>, size_t> unitAt, levelAt;
+          for (const assembly::FlatInstance& inst :
+               ui::FlattenActiveAssembly(state)) {
+            if (!inst.visible || inst.part == nullptr)
+              continue;
+            std::vector<Body> placed;
+            for (const Body& b : inst.part->GetBodies()) {
+              if (b.reference)
+                continue; // a derived ghost is not the occurrence's matter
+              placed.push_back(PlacedBody(b, inst.world));
+            }
+            if (placed.empty())
+              continue;
+            std::vector<uint64_t> chain{inst.rootOccurrenceId};
+            chain.insert(chain.end(), inst.innerIds.begin(),
+                         inst.innerIds.end());
+            std::vector<std::string> names;
+            for (const assembly::FlatInstance::Level& l : inst.levels)
+              names.push_back(l.name);
+            names.push_back(inst.name);
+            std::string label;
+            for (size_t d = 0; d < chain.size(); ++d) {
+              label += (d ? "/" : "") + (d < names.size() ? names[d] : "?");
+              const std::vector<uint64_t> unit(chain.begin(),
+                                               chain.begin() + d + 1);
+              auto [it, fresh] = unitAt.try_emplace(unit, occs.size());
+              if (fresh) {
+                const std::vector<uint64_t> level(chain.begin(),
+                                                  chain.begin() + d);
+                const size_t g =
+                    levelAt.try_emplace(level, levelAt.size()).first->second;
+                Target t;
+                // Only a top-level unit is an occurrence of THIS assembly
+                // (nameSides gives its id); an inner one is its path.
+                t.occ = d == 0 ? state.assembly->FindById(chain[0]) : nullptr;
+                t.label = d == 0 && t.occ ? t.occ->name : label;
+                occs.push_back(std::move(t));
+                groupOf.push_back(g);
+              }
+              std::vector<Body>& into = occs[it->second].bodies;
+              into.insert(into.end(), placed.begin(), placed.end());
+            }
+          }
         }
         std::vector<glm::dvec3> mins(occs.size()), maxs(occs.size());
         std::vector<size_t> keep;
@@ -4881,13 +4938,15 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                                    maxs[i]))
             keep.push_back(i);
         std::vector<glm::dvec3> km, kx;
+        std::vector<size_t> kg;
         for (size_t i : keep) {
           km.push_back(mins[i]);
           kx.push_back(maxs[i]);
+          kg.push_back(groupOf[i]);
         }
         const size_t maxPairs = p.value("max_pairs", size_t{4000});
         const double deadline = p.value("deadline_s", 20.0);
-        SweepPlan plan = PlanSweep(km, kx, 0.0, maxPairs);
+        SweepPlan plan = PlanSweep(km, kx, 0.0, maxPairs, &kg);
         json pairs = json::array();
         bool any = false;
         // A pair's answer. In mesh mode a hit carries no volume and no
