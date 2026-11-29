@@ -100,8 +100,11 @@ FLOOR_T = 3.264
 WALL_GAUGE = "2.5mm"   # metric 2.5 >= 2.3 (EV 5.5.5); 10ga B&S is 2.588
 WALL_T = 2.5
 LID_T = 2.5            # EV 5.5.5 covers and lids >= 2.3
-BRACKET_GAUGE = "4mm"  # EV 5.5.9: brackets >= 4 mm aluminium WITH gussets
-BRACKET_T = 4.0
+BRACKET_GAUGE = "5mm"  # EV 5.5.9: brackets >= 4 mm aluminium WITH gussets;
+#                        5 (the brake's stock maximum): at 4 mm x 40 the
+#                        legs reached 136-177 MPa away from the bolts at
+#                        40/40/20 g, over the welded 89.6
+BRACKET_T = 5.0
 SHEET_MATERIAL = "aluminum_6061_t6"   # the app's aluminium sheet (its
 #                        bend table is 5052-class: SheetMetal.cpp says so)
 LINER = 0.5            # Nomex 410 class liner on every compartment wall
@@ -127,9 +130,14 @@ BOX = S.ACCUMULATOR_BOX
 X0, X1 = BOX["x"]
 Z0 = BOX["z"][0]       # 72.7: the frame's 5 mm over the floor tubes' tops
 assert abs((X1 - X0) - S.ACCUMULATOR_SIZE_MM[0]) < 1e-6
-XW0 = X0 + LID_T                  # walls' outer face, front
-XW1 = X1 - LID_T                  # and rear: 415 mm of walls
-BAY = (XW1 - XW0) - 3 * WALL_T - COMP_X   # 87.5: AIRs, fuse, precharge,
+LID_GAP = 1.5 * LID_T             # the lid flange's inside bend radius: the
+#                                   flange stands this far off the walls so
+#                                   its bend clears their top edges (flush,
+#                                   it overlapped them by 3 370 mm^3); the
+#                                   lid bolts down to clips inside the walls
+XW0 = X0 + LID_T + LID_GAP        # walls' outer face, front
+XW1 = X1 - LID_T - LID_GAP        # and rear: 407.5 mm of walls
+BAY = (XW1 - XW0) - 3 * WALL_T - COMP_X   # 80.0: AIRs, fuse, precharge,
 #                                   AMS master, IMD, HV/LV connectors
 #                                   (EV 5.4.1, 5.8.2) ahead of the cells
 X_PART = XW0 + WALL_T + BAY       # the partition's front face
@@ -139,7 +147,7 @@ assert abs(X_COMP1 - (XW1 - WALL_T)) < 1e-6
 # Across y: 5 compartments, 4 internal walls, 2 outer walls.
 W_IN = SECTIONS * COMP_Y + (SECTIONS - 1) * WALL_T   # 372.5
 YO = W_IN / 2.0 + WALL_T          # 188.75: the walls' outer faces
-YL = YO + LID_T                   # 191.25: the lid flange's outer face
+YL = YO + LID_GAP + LID_T         # 195.0: the lid flange's outer face
 assert YL <= BOX["y"][1], "the container is wider than the frame's envelope"
 Z_FLOOR = Z0 + FLOOR_T            # floor's top face
 Z_LID = Z_FLOOR + WALL_H          # lid's underside = the walls' tops
@@ -224,10 +232,13 @@ EDGE = 14.0            # hole centre to the leg's / tab's end: e/D = 14/9 =
 #                        1.56 >= 1.5 (T 10.1.4, on the hole; 1.75 on the bolt)
 BOLT_IN = 14.0         # bolt centre inboard of the tube's inner surface: an
 #                        ISO 7093 M8 washer (24 OD) under the tab clears it
-BRACKET_W = 40.0       # along x: e = 20 from the hole to each side
+BRACKET_W = 60.0       # along x: e = 30 from the hole to each side
 BRACKET_UP = 57.7      # the leg up the container's side wall, from its
 #                        underside: 45 mm of it over the floor's underside
-GUSSET = 30.0          # gusset legs (two per bracket, at its x edges: the
+GUSSET = 40.0          # gusset height up the wall; along the leg it runs
+#                        to 1 mm short of the leg's end, past the bolt, so
+#                        no gusset toe sits between the bolt and the wall
+#                        (two per bracket, at its x edges: the
 #                        bolt head and washer sit between them)
 GUSSET_T = BRACKET_T
 
@@ -267,8 +278,15 @@ def mounts(g):
             xs = [q[0] for q in c["points"]]
             if max(xs) - min(xs) < 1.0 and "floor" in c["kind"] \
                     and abs(xs[0] - xb) < BRACKET_W / 2 + c["od"] / 2 + 2.0:
-                sgn = 1.0 if xs[0] < (XW0 + XW1) / 2 else -1.0
-                xb = xs[0] + sgn * (BRACKET_W / 2 + c["od"] / 2 + 2.0)
+                # the side with more room from the other posts' nodes
+                others = [q[0] for n2, q in g.nodes.items()
+                          if n2.startswith("rear post") and
+                          n2.endswith("low L") and n2 != name]
+                off = BRACKET_W / 2 + c["od"] / 2 + 2.0
+                cands = [x for x in (xs[0] - off, xs[0] + off)
+                         if XW0 + BRACKET_W / 2 <= x <= XW1 - BRACKET_W / 2]
+                xb = max(cands, key=lambda x: min(
+                    [abs(x - o) for o in others] or [1e9]))
                 why = f"off the node: {c['name']} lands there"
         if xb != p[0] and why == "at the node":
             why = "off the node: past the walls' end"
@@ -307,6 +325,12 @@ def mounts(g):
                     "orientation": _q_z(90.0)})
     if len(out) < 2:
         raise SystemExit(f"fewer than 2 mounts (EV 5.5.9): {out}")
+    side = sorted(m["position"][0] for m in out if m["name"].endswith(" L")
+                  and m["member"].startswith("Rear"))
+    for a_, b_ in zip(side, side[1:]):
+        if b_ - a_ < BRACKET_W + 2.0:
+            raise SystemExit(f"side brackets at x {a_:.1f} and {b_:.1f} "
+                             f"overlap ({BRACKET_W} wide)")
     # one bracket shape per distinct reach
     for m in out:
         m.setdefault("leg_r", None)
@@ -482,7 +506,6 @@ PARTS = {
     "wall": "TSAC internal wall",
     "partition": "TSAC partition",
     "lid": "TSAC lid",
-    "gusset": "TSAC bracket gusset",
     "liners": "TSAC insulation liners",
     "envelopes": "TSAC electrical envelopes",
     "plugs": "TSAC maintenance plugs",
@@ -491,6 +514,10 @@ PARTS = {
 
 def bracket_part(i):
     return f"TSAC bracket {i + 1}"
+
+
+def gusset_part(i):
+    return f"TSAC bracket {i + 1} gusset"
 
 
 def tab_part(i):
@@ -708,17 +735,20 @@ def build_bracket(d, i, key):
     return {"base": b, **gm}
 
 
-def gusset_profile():
+def gusset_profile(key):
     r = 1.5 * BRACKET_T          # the bracket's inside bend radius
     y0, z0 = YO + BRACKET_T, Z_BR + BRACKET_T
-    return [(y0 + r, z0), (y0 + GUSSET, z0), (y0, z0 + GUSSET), (y0, z0 + r)]
+    y1 = bracket_geometry(*key)["y_end"] - 1.0
+    return [(y0 + r, z0), (y1, z0), (y1, z0 + 3.0), (y0, z0 + GUSSET),
+            (y0, z0 + r)]
 
 
-def build_gusset(d):
-    """One gusset, 4 mm, centred on x = 0; two per bracket at its x edges."""
-    _new_part(d, PARTS["gusset"])
+def build_gusset(d, i, key):
+    """Bracket shape i's gusset, centred on x = 0; two per bracket at its
+    x edges, the length of its leg."""
+    _new_part(d, gusset_part(i))
     fid = _extrude(d, "Gusset", _plane_x(-GUSSET_T / 2.0),
-                   _poly(gusset_profile()), GUSSET_T)
+                   _poly(gusset_profile(key)), GUSSET_T)
     d.call("set_material", feature_id=fid, material="aluminum_6061_t6")
     return {"body": fid}
 
@@ -752,8 +782,16 @@ def build_liners(d):
     for k in range(SECTIONS):
         y0, y1 = comp_y(k)
         zt = (Z_FLOOR + FLOOR_LINER, Z_LID)
-        out.append(_box(d, f"Floor liner {k + 1} (FR4)", (X_COMP0, X_COMP1),
-                        (y0, y1), (Z_FLOOR, Z_FLOOR + FLOOR_LINER), "epoxy"))
+        if k == 0:
+            fid = _extrude(d, "Floor liner 1 (FR4)", _plane_z(Z_FLOOR), _poly(
+                [(X_COMP0, y0), (X_COMP1 - r_in, y0), (X_COMP1, y0 + r_in),
+                 (X_COMP1, y1), (X_COMP0, y1)]), FLOOR_LINER)
+            d.call("set_material", feature_id=fid, material="epoxy")
+            out.append(fid)
+        else:
+            out.append(_box(d, f"Floor liner {k + 1} (FR4)",
+                            (X_COMP0, X_COMP1), (y0, y1),
+                            (Z_FLOOR, Z_FLOOR + FLOOR_LINER), "epoxy"))
         cut = r_in if k == 0 else 0.0     # the rear right corner is a bend
         out.append(_box(d, f"Liner {k + 1} front", (X_COMP0, X_COMP0 + LINER),
                         (y0, y1), zt, "epoxy"))
