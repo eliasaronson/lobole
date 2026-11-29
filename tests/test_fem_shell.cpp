@@ -759,3 +759,87 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
   CHECK(ties > 0);
   CHECK(shell == Approx(solid).epsilon(0.05));
 }
+
+TEST_CASE("shell study: a web standing on a flange's far side is tied to "
+          "it, and the T matches its solid",
+          "[fem][shells][slow]") {
+  // A T-beam: a 40 x 1 flange and a 1.5 mm web 19 tall standing on it,
+  // one solid, 150 long, clamped at its root and pushed down at the
+  // web's tip. The shell is the flange's bottom (outer) face and one side
+  // of the web: the web's foot is an edge on the flange's top face, which
+  // is not meshed, so the web meets the flange's mid-surface only through
+  // the solid between them -- a T-junction. Tied, the two act as one
+  // section: measured 0.1282 mm at the flange's tip against tet10's
+  // 0.1278 at 1.5 mm (+0.3 %). Untied, the flange is a piece of its own
+  // and does not move.
+  const double L = 150.0;
+  const TopoDS_Shape body = Prism({{{-20, 0}},
+                                   {{20, 0}},
+                                   {{20, 1}},
+                                   {{0.75, 1}},
+                                   {{0.75, 20}},
+                                   {{-0.75, 20}},
+                                   {{-0.75, 1}},
+                                   {{-20, 1}}},
+                                  L);
+  const int flange = FaceNear(body, {0, 0, -1}, {0, L / 2, 0});
+  const int web = FaceNear(body, {1, 0, 0}, {0.75, L / 2, 10});
+  const int root = FaceNear(body, {0, -1, 0}, {0, 0, 1});
+  const int top = FaceNear(body, {0, 0, 1}, {0, L / 2, 20});
+  REQUIRE(flange >= 0);
+  REQUIRE(web >= 0);
+  REQUIRE(root >= 0);
+  REQUIRE(top >= 0);
+  const auto run = [&](bool asShell, double size, size_t* ties) {
+    fem::StudyPlan plan;
+    plan.type = fem::AnalysisType::Static;
+    fem::StudyBodyPlan bp;
+    bp.bodyName = "T";
+    bp.shape = body;
+    bp.settings.maxSize = size;
+    bp.mat = Mat(70000.0, 0.3, 2.7e-9);
+    bp.mat.yieldMPa = 300.0;
+    if (asShell) {
+      auto sp = std::make_shared<fem::ShellPlan>();
+      sp->faces = {std::min(flange, web), std::max(flange, web)};
+      sp->thickness = {flange < web ? 1.0 : 1.5, flange < web ? 1.5 : 1.0};
+      sp->meanWallMm = 1.2;
+      sp->modelledVolumeMm3 = sp->bodyVolumeMm3 = 1e4;
+      bp.shell = sp;
+    }
+    bp.loads.push_back({root, LoadOf(fem::LoadType::Fixed, 1)});
+    fem::Load push = LoadOf(fem::LoadType::Force, 2, 20.0, {0, 0, -1});
+    push.region.kind = fem::LoadRegion::Kind::Sphere;
+    push.region.center = {0.0, L - 3.0, 20.0};
+    push.region.radiusMm = 4.0;
+    bp.loads.push_back({top, push});
+    plan.bodies.push_back(bp);
+    fem::StudyJobInput in;
+    std::string err;
+    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    if (ties)
+      *ties = in.bodies[0].shell ? in.bodies[0].shell->model.ties.size() : 0;
+    fem::StudyRuntime rt;
+    const bool ok = fem::SolvePreparedStudy(in, rt, &err);
+    INFO(err);
+    REQUIRE(ok);
+    // The tip of the flange, down.
+    const fem::StudyBodyResult& b = rt.bodies[0];
+    double w = 0.0, best = 1e300;
+    for (size_t i = 0; i < b.mesh.nodes.size(); ++i) {
+      const double d = glm::length(b.mesh.nodes[i] - glm::dvec3(0, L, 0));
+      if (d < best) {
+        best = d;
+        w = b.results.displacement[i].z;
+      }
+    }
+    return w;
+  };
+  size_t ties = 0;
+  const double shell = run(true, 2.0, &ties);
+  const double solid = run(false, 1.5, nullptr);
+  std::printf("T-beam: shell %.5f (%zu nodes tied), tet10 %.5f\n", shell, ties,
+              solid);
+  CHECK(ties > 0);
+  CHECK(shell == Approx(solid).epsilon(0.05));
+}
