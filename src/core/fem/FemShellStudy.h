@@ -31,6 +31,12 @@ struct ShellPlan {
   double bodyVolumeMm3 = 0.0;
   std::vector<StudyBodyResult::Shell::LeftOut> leftOut;
   double meanWallMm = 0.0; // the picked faces' walls' mean by area
+  // Under each picked face, the share of its area over solid more than
+  // half again its wall (a filled trailing edge, a root), and the volume
+  // of that fill past the walls (mm^3): material the model leaves out
+  // that no left-out face names.
+  std::vector<double> overFill;
+  double filledVolumeMm3 = 0.0;
 };
 
 struct ShellJob {

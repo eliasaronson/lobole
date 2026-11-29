@@ -131,18 +131,23 @@ std::optional<glm::dvec3> PointInside(const TopoDS_Face& face) {
 // round a pylon reads its skin, not the root; unweighed, a wing skin whose
 // parameter crowds its trailing edge read 1.27 mm for its 1.2, its filled
 // trailing 15 % three of seven columns). -1 where no point measured.
-// With `exits`, each face's rays' far faces too (indices into `all`, -1
-// where the face hit is not one of them): which face is the wall's other
-// side.
+// With `rays`, each face's lines too: how far each went, its share of the
+// face's area, and the face it left through (an index into `all`, -1 when
+// not one of them): which face is the wall's other side, and what under
+// the face is thicker than its wall.
+struct WallRay {
+  double wall = 0.0, weight = 0.0;
+  int exit = -1;
+};
 std::vector<double>
 WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
             const std::vector<int>& faces,
-            std::vector<std::vector<int>>* exits = nullptr) {
+            std::vector<std::vector<WallRay>>* rays = nullptr) {
   std::vector<double> out(faces.size(), -1.0);
-  if (exits)
-    exits->assign(faces.size(), {});
+  if (rays)
+    rays->assign(faces.size(), {});
   TopTools_IndexedMapOfShape index;
-  if (exits)
+  if (rays)
     for (const TopoDS_Face& f : all)
       index.Add(f);
   IntCurvesFace_ShapeIntersector hit;
@@ -184,8 +189,9 @@ WallsAcross(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& all,
           }
         if (w > 0) {
           got.push_back({w, n.Magnitude()});
-          if (exits)
-            (*exits)[k].push_back(index.FindIndex(hit.Face(far)) - 1);
+          if (rays)
+            (*rays)[k].push_back(
+                {w, n.Magnitude(), index.FindIndex(hit.Face(far)) - 1});
         }
       }
     if (got.empty())
@@ -436,17 +442,17 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     double stated = region.thickness.value;
     if (!(stated > 0.0) && part.SheetMetal())
       stated = part.SheetMetal()->thickness;
-    std::vector<std::vector<int>> exits;
-    const std::vector<double> walls = WallsAcross(shape, all, faces, &exits);
+    std::vector<std::vector<WallRay>> rays;
+    const std::vector<double> walls = WallsAcross(shape, all, faces, &rays);
     // Two picked faces each the other's far side are both sides of one
     // wall: modelled twice over (two coincident sheets), refused. Where
     // most of a face's lines leave the solid.
     const auto farSide = [&](size_t i) {
       std::map<int, int> count;
-      for (const int e : exits[i])
-        ++count[e];
+      for (const WallRay& r : rays[i])
+        ++count[r.exit];
       for (const auto& [e, n] : count)
-        if (2 * n > static_cast<int>(exits[i].size()))
+        if (2 * n > static_cast<int>(rays[i].size()))
           return e;
       return -1;
     };
@@ -494,6 +500,30 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
       const double a = AreaOf(all[faces[i]]);
       rs.plan.modelledVolumeMm3 += a * rs.plan.thickness[i];
       pickedArea += a;
+    }
+    // What lies under the picked faces thicker than their walls: a filled
+    // trailing edge, a root. Each line across a face that went more than
+    // half again its wall stands for its share of the face's area, filled
+    // to the depth past the wall (and past the far wall, halved, when it
+    // left through a picked face, whose own lines measure the same fill).
+    for (size_t i = 0; i < faces.size(); ++i) {
+      double total = 0.0, over = 0.0, depth = 0.0;
+      const double t = rs.plan.thickness[i];
+      for (const WallRay& r : rays[i]) {
+        total += r.weight;
+        if (r.wall <= 1.5 * t)
+          continue;
+        over += r.weight;
+        const auto at = std::lower_bound(faces.begin(), faces.end(), r.exit);
+        const bool picked = r.exit >= 0 && at != faces.end() && *at == r.exit;
+        const double d =
+            picked ? 0.5 * (r.wall - t - rs.plan.thickness[at - faces.begin()])
+                   : r.wall - t;
+        depth += r.weight * std::max(0.0, d);
+      }
+      const double a = AreaOf(all[faces[i]]);
+      rs.plan.overFill.push_back(total > 0.0 ? over / total : 0.0);
+      rs.plan.filledVolumeMm3 += total > 0.0 ? a * depth / total : 0.0;
     }
     // The wall a face away from the picked ones is judged by: their mean
     // by area (the largest let one filled root's 60 mm hide a web).

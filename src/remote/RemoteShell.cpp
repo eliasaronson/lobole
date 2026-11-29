@@ -43,12 +43,30 @@ json LeftOutJson(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
 
 std::string
 LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
-            double modelled, double body) {
-  char buf[400];
+            double modelled, double body, double filled = -1.0) {
+  char buf[600];
+  const double share = body > 0 ? 100.0 * modelled / body : 0.0;
   std::snprintf(buf, sizeof buf,
                 "the shell models %.4g mm^3 of the body's %.4g mm^3 (%.0f %%)",
-                modelled, body, body > 0 ? 100.0 * modelled / body : 0.0);
+                modelled, body, share);
   std::string s = buf;
+  if (share < 95.0) {
+    std::snprintf(buf, sizeof buf,
+                  "; the other %.0f %% of its material is not in the model "
+                  "and stiffens nothing, so its deflections are an upper "
+                  "bound (where that material carries the load, a filled "
+                  "root under a junction, many times the part's)",
+                  100.0 - share);
+    s += buf;
+    if (filled > 0.01 * body) {
+      std::snprintf(buf, sizeof buf,
+                    "; %.4g mm^3 of it (%.0f %% of the body) is solid under "
+                    "the picked faces thicker than their walls (over_fill "
+                    "says which, and how much of each)",
+                    filled, 100.0 * filled / body);
+      s += buf;
+    }
+  }
   const size_t cont = std::count_if(l.begin(), l.end(),
                                     [](const auto& x) { return x.continues; });
   if (cont > 0)
@@ -64,12 +82,9 @@ LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
          (l.size() - cont == 1 ? " face is" : " faces are") +
          " away from the wall, neither its other side nor its rim, and not "
          "modelled (a web, a rib: left_out)";
-  if (!l.empty())
+  if (!l.empty() && share >= 95.0)
     s += "; what the model leaves out it does not stiffen, so its "
          "stiffness is a lower bound";
-  else if (modelled < 0.95 * body)
-    s += "; the rest is material the faces do not cover (a fill thicker "
-         "than the wall), left out: a lower bound on stiffness";
   return s;
 }
 
@@ -79,19 +94,24 @@ json ShellPlanJson(const Document& part, const fem::ResolvedShell& r) {
   json faces = json::array();
   for (size_t i = 0; i < r.plan.faces.size(); ++i) {
     json f = {{"face", r.plan.faces[i]}, {"thickness_mm", r.plan.thickness[i]}};
+    if (i < r.plan.overFill.size() && r.plan.overFill[i] > 0.0)
+      f["over_fill"] = r.plan.overFill[i];
     const std::string n = FaceName(&part, r.bodyIndex, r.plan.faces[i]);
     if (!n.empty())
       f["element"] = n;
     faces.push_back(std::move(f));
   }
+  const std::string note =
+      LeftOutNote(r.plan.leftOut, r.plan.modelledVolumeMm3,
+                  r.plan.bodyVolumeMm3, r.plan.filledVolumeMm3);
   return {{"body", part.GetBodies()[r.bodyIndex].name},
           {"faces", std::move(faces)},
           {"modelled_volume_mm3", r.plan.modelledVolumeMm3},
           {"body_volume_mm3", r.plan.bodyVolumeMm3},
+          {"filled_volume_mm3", r.plan.filledVolumeMm3},
           {"left_out", LeftOutJson(r.plan.leftOut, r.plan.modelledVolumeMm3,
                                    r.plan.bodyVolumeMm3)},
-          {"note", LeftOutNote(r.plan.leftOut, r.plan.modelledVolumeMm3,
-                               r.plan.bodyVolumeMm3)}};
+          {"note", note}};
 }
 
 json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
