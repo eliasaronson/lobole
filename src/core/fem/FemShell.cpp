@@ -819,12 +819,21 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       for (int k = 0; k < 6; ++k)
         if (num.index[i][k] >= 0)
           F(num.index[i][k]) += f[i][k];
-    const Eigen::VectorXd x = ldlt.solve(F);
+    Eigen::VectorXd x = ldlt.solve(F);
+    // Iterative refinement on the same factor: a wall many times another's
+    // (an endplate beside a skin) puts K's condition where the factor's
+    // rounding shows; a step or two takes it back to the arithmetic's.
+    const double fn = F.norm();
+    for (int step = 0; step < 3 && x.allFinite() && fn > 0.0; ++step) {
+      const Eigen::VectorXd res = F - K.selfadjointView<Eigen::Lower>() * x;
+      if (res.norm() <= 1e-12 * fn)
+        break;
+      x += ldlt.solve(res);
+    }
     if (!x.allFinite()) {
       Fail(error, "the shell's solve did not finish (a value not finite)");
       return std::nullopt;
     }
-    const double fn = F.norm();
     const Eigen::VectorXd res = K.selfadjointView<Eigen::Lower>() * x - F;
     r.residual = fn > 0.0 ? res.norm() / fn : 0.0;
     if (r.residual > 1e-6) {

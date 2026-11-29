@@ -66,6 +66,9 @@ std::array<double, 3> Principals(const Stress& s);
 // none).
 struct FieldInputs {
   glm::dvec3 layerNormal{0.0};
+  // A shell result's surface (docs/simulation/README.md#shell-studies);
+  // a solid's has one stress, read whichever is asked.
+  ShellSurface surface = ShellSurface::Worst;
   double yieldMPa = 0.0;
   double interlayerMPa = 0.0;
   // The result is of a bonded group, several materials in one mesh: its

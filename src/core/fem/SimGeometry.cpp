@@ -792,6 +792,7 @@ uint64_t GeometryHash(const SimGeometry& geometry) {
         h.Str(f.name);
       }
       h.F64(r.thickness.value);
+      h.U64(r.smooth ? 1 : 0);
     }
   }
   const uint64_t d = h.Digest();

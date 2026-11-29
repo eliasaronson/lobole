@@ -516,6 +516,7 @@ fem::FieldInputs InputsFor(AppState& state, const StudyHost& host,
                            fem::ResultField f) {
   fem::FieldInputs in;
   in.layerNormal = state.simulation.layerNormal;
+  in.surface = state.simulation.shellSurface;
   in.severalMaterials = SolvedOnSeveral(host, s);
   if (f == fem::ResultField::FactorOfSafety ||
       f == fem::ResultField::InterlayerFactor) {

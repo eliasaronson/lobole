@@ -37,6 +37,12 @@ struct StudyRun;
 
 namespace fem {
 
+// The surface of a shell result a stress is read at
+// (docs/simulation/README.md#shell-studies): at each node the worse of the
+// top and the bottom, the top (the side the wall was picked on), the
+// mid-surface or the bottom.
+enum class ShellSurface { Worst, Top, Mid, Bottom };
+
 // A body modelled as a shell: its plan and its job (FemShellStudy.h).
 struct ShellPlan;
 struct ShellJob;
@@ -900,6 +906,10 @@ struct StudyBodyResult {
       std::string element; // its stable name, "" when it has none
       std::string feature; // the feature that made it
       double areaMm2 = 0.0;
+      // It joins a picked face smoothly: the wall goes on there and the
+      // model stops (an open section where the part's is closed), not a
+      // face away from the wall.
+      bool continues = false;
     };
     std::vector<LeftOut> leftOut;
   };

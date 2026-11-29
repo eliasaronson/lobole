@@ -1398,6 +1398,8 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
       lj["element"] = l.element;
     if (!l.feature.empty())
       lj["feature"] = l.feature;
+    if (l.continues)
+      lj["continues"] = true;
     left.push_back(std::move(lj));
   }
   return {{"elements", s.elements},
@@ -1430,13 +1432,15 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
         {f.at("face").get<int>(), f.at("thickness_mm").get<double>()});
   }
   for (const json& l : j.value("left_out", json::array())) {
-    readctx::RefuseUnknownKeys(l, {"face", "area_mm2", "element", "feature"},
-                               at + "'s left_out");
+    readctx::RefuseUnknownKeys(
+        l, {"face", "area_mm2", "element", "feature", "continues"},
+        at + "'s left_out");
     fem::StudyBodyResult::Shell::LeftOut lo;
     lo.face = l.at("face").get<int>();
     lo.areaMm2 = l.value("area_mm2", 0.0);
     lo.element = l.value("element", std::string());
     lo.feature = l.value("feature", std::string());
+    lo.continues = l.value("continues", false);
     s.leftOut.push_back(std::move(lo));
   }
   return s;

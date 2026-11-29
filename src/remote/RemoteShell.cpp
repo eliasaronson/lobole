@@ -33,6 +33,7 @@ json LeftOutJson(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
       j["element"] = lo.element;
     if (!lo.feature.empty())
       j["feature"] = lo.feature;
+    j["continues"] = lo.continues;
     out.push_back(std::move(j));
     area += lo.areaMm2;
   }
@@ -48,12 +49,22 @@ LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
                 "the shell models %.4g mm^3 of the body's %.4g mm^3 (%.0f %%)",
                 modelled, body, body > 0 ? 100.0 * modelled / body : 0.0);
   std::string s = buf;
+  const size_t cont = std::count_if(l.begin(), l.end(),
+                                    [](const auto& x) { return x.continues; });
+  if (cont > 0)
+    s += "; " + std::to_string(cont) +
+         (cont == 1 ? " face joins" : " faces join") +
+         " a picked face smoothly and is not picked (left_out, continues): "
+         "the model's wall stops there, and a section the part closes "
+         "(a skin round its trailing edge) is open in it";
+  if (l.size() > cont)
+    s += "; " + std::to_string(l.size() - cont) +
+         (l.size() - cont == 1 ? " face is" : " faces are") +
+         " away from the wall, neither its other side nor its rim, and not "
+         "modelled (a web, a rib: left_out)";
   if (!l.empty())
-    s += "; " + std::to_string(l.size()) +
-         (l.size() == 1 ? " face is" : " faces are") +
-         " neither the wall's picked side, its other side nor its rim and "
-         "is not modelled (a web, a fill: left_out); what the model leaves "
-         "out it does not stiffen, so its stiffness is a lower bound";
+    s += "; what the model leaves out it does not stiffen, so its "
+         "stiffness is a lower bound";
   else if (modelled < 0.95 * body)
     s += "; the rest is material the faces do not cover (a fill thicker "
          "than the wall), left out: a lower bound on stiffness";

@@ -104,6 +104,8 @@ json GeometryJson(const fem::SimGeometry& g) {
       }
       if (r.thickness.value != 0.0 || !r.thickness.expr.empty())
         WriteExpr(rj, "thickness_mm", r.thickness);
+      if (r.smooth)
+        rj["smooth"] = true;
       out["shells"].push_back(std::move(rj));
     }
   }
@@ -197,7 +199,8 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
       if (!rj.is_object())
         throw std::runtime_error(at + " is not an object");
       readctx::RefuseUnknownKeys(
-          rj, {"body", "faces", "thickness_mm", "thickness_mm_expr"}, at);
+          rj, {"body", "faces", "thickness_mm", "thickness_mm_expr", "smooth"},
+          at);
       fem::ShellRegion r;
       if (rj.contains("body")) {
         if (!rj.at("body").is_string())
@@ -218,6 +221,11 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
         throw std::runtime_error(at + ": names its faces, or the body whose "
                                       "sheet it is");
       ReadExpr(rj, "thickness_mm", r.thickness);
+      if (rj.contains("smooth")) {
+        if (!rj.at("smooth").is_boolean())
+          throw std::runtime_error(at + ": smooth is true or false");
+        r.smooth = rj.at("smooth").get<bool>();
+      }
       if (!(r.thickness.value >= 0.0) || !std::isfinite(r.thickness.value))
         throw std::runtime_error(at + ": thickness_mm is 0 (measured) or "
                                       "above");

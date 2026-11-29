@@ -329,7 +329,7 @@
   "set_relation": ["cam_body", "constant", "constant_expr", "follower_body", "id", "internal", "lead", "name", "phase", "phase_expr", "ratio", "ratio_deg_per_mm", "ratio_expr", "ratio_mm_per_deg", "start_deg", "start_deg_expr", "teeth_a", "teeth_b", "teeth_planet", "teeth_planet_ring", "teeth_planet_sun", "teeth_ring", "teeth_sun", "toward"],
   "set_render_options": ["shadow_map", "shadows", "ssao"],
   "set_requirement": ["bound", "id", "measure", "name", "source"],
-  "set_result_display": ["case", "deform_scale", "field", "layer_normal", "markers", "mirror", "mode", "range_max", "range_min", "simulation", "study", "threshold"],
+  "set_result_display": ["case", "deform_scale", "field", "layer_normal", "markers", "mirror", "mode", "range_max", "range_min", "simulation", "study", "surface", "threshold"],
   "set_rollback": ["feature_id", "index"],
   "set_scan_deviation": ["body", "box_mm", "clear", "scan", "tolerance_mm"],
   "set_section": ["add", "base_plane", "enabled", "offset", "reverse"],

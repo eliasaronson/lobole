@@ -92,13 +92,18 @@ struct SymmetryPlane {
 // faces of one side of it on one body, and its thickness. `faces` empty:
 // the body's (`body`, by name) largest face and every face joined to it
 // smoothly, one side of a sheet. `thickness` 0: each face's own wall,
-// measured across it. A part's only, on the subject.
+// measured across it. `smooth`: each face listed with the faces joined to
+// it smoothly. A part's only, on the subject.
 struct ShellRegion {
   std::string body;
   std::vector<ElementRef> faces;
   ExprValue thickness{0.0}; // mm
+  // Each listed face with every face joined to it smoothly (a skin's TE
+  // round, a sheet's bends), as `body` alone takes its largest face's.
+  bool smooth = false;
   bool operator==(const ShellRegion& o) const {
-    if (body != o.body || faces.size() != o.faces.size() ||
+    if (body != o.body || smooth != o.smooth ||
+        faces.size() != o.faces.size() ||
         thickness.value != o.thickness.value ||
         thickness.expr != o.thickness.expr)
       return false;

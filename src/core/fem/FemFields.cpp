@@ -83,6 +83,32 @@ std::array<double, 3> Principals(const Stress& s) {
 
 std::vector<double> NodalField(const FemResults& r, ResultField f,
                                const FieldInputs& in, std::string* why) {
+  // A shell result read at one surface: its stress there, and the factor
+  // read off that von Mises (docs/simulation/README.md#shell-studies).
+  if (in.surface != ShellSurface::Worst && !r.stressTop.empty() &&
+      r.stressTop.size() == r.stressBottom.size() &&
+      f != ResultField::Displacement) {
+    FemResults at;
+    at.stress.resize(r.stressTop.size());
+    for (size_t i = 0; i < at.stress.size(); ++i)
+      for (int k = 0; k < 6; ++k)
+        at.stress[i][k] =
+            in.surface == ShellSurface::Top ? r.stressTop[i][k]
+            : in.surface == ShellSurface::Bottom
+                ? r.stressBottom[i][k]
+                : 0.5 * (r.stressTop[i][k] + r.stressBottom[i][k]);
+    at.vonMises.resize(at.stress.size());
+    for (size_t i = 0; i < at.stress.size(); ++i) {
+      const Stress& s = at.stress[i];
+      const double a = s[0] - s[1], b = s[1] - s[2], c = s[2] - s[0];
+      at.vonMises[i] =
+          std::sqrt(0.5 * (a * a + b * b + c * c) +
+                    3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
+    }
+    FieldInputs worst = in;
+    worst.surface = ShellSurface::Worst;
+    return NodalField(at, f, worst, why);
+  }
   const auto none = [&](const char* m) {
     if (why)
       *why = m;

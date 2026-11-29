@@ -3,11 +3,11 @@
 
 #include "core/fem/FemShellStudy.h"
 
+#include "cad/Integrate.h"
 #include "common/Logger.h"
 #include "core/Document.h"
 #include "core/ElementOrigin.h"
 #include "core/Feature.h"
-#include "core/features/OffsetFaceFeature.h"
 #include "core/fem/Calculix.h"
 #include "core/fem/FemMesher.h"
 
@@ -25,6 +25,8 @@
 #include <GProp_GProps.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_SurfaceType.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -32,11 +34,14 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Pnt2d.hxx>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <set>
@@ -64,11 +69,10 @@ std::vector<TopoDS_Face> FacesOf(const TopoDS_Shape& shape) {
   return out;
 }
 
-double AreaOf(const TopoDS_Shape& s) {
-  GProp_GProps p;
-  BRepGProp::SurfaceProperties(s, p);
-  return p.Mass();
-}
+// The face-by-face integrator (docs/inspect/README.md#the-face-by-face-
+// integrator): BRepGProp's fixed rule misses a spline skin's area and
+// volume by a third.
+double AreaOf(const TopoDS_Shape& s) { return cad::Integrate(s).area; }
 
 // The outward normal of `face` at the point of it nearest `p` (unit; zero
 // where it cannot be read).
@@ -116,6 +120,59 @@ std::optional<glm::dvec3> PointInside(const TopoDS_Face& face) {
   return std::nullopt;
 }
 
+// The wall under each of `faces`, measured across it: from points of a 7 x
+// 7 grid over the face's parameters that the face holds, along the inward
+// normal to where the line leaves the solid; the median of those (a face
+// over a filled root or round a pylon reads its skin, not the root). -1
+// where no point measured.
+std::vector<double> WallsAcross(const TopoDS_Shape& shape,
+                                const std::vector<TopoDS_Face>& all,
+                                const std::vector<int>& faces) {
+  std::vector<double> out(faces.size(), -1.0);
+  IntCurvesFace_ShapeIntersector hit;
+  hit.Load(shape, Precision::Confusion());
+  for (size_t k = 0; k < faces.size(); ++k) {
+    const TopoDS_Face& face = all[faces[k]];
+    const Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
+    if (surf.IsNull())
+      continue;
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const double tol = BRep_Tool::Tolerance(face);
+    std::vector<double> got;
+    for (int i = 0; i < 7; ++i)
+      for (int j = 0; j < 7; ++j) {
+        const gp_Pnt2d uv(u0 + (i + 0.5) / 7.0 * (u1 - u0),
+                          v0 + (j + 0.5) / 7.0 * (v1 - v0));
+        BRepClass_FaceClassifier cls(face, uv, tol);
+        if (cls.State() != TopAbs_IN)
+          continue;
+        gp_Pnt p;
+        gp_Vec du, dv;
+        surf->D1(uv.X(), uv.Y(), p, du, dv);
+        gp_Vec n = du.Crossed(dv);
+        if (n.Magnitude() < 1e-300)
+          continue;
+        if (face.Orientation() != TopAbs_REVERSED)
+          n.Reverse(); // inward
+        hit.Perform(gp_Lin(p, gp_Dir(n)), 1e-6, Precision::Infinite());
+        if (!hit.IsDone())
+          continue;
+        double w = -1.0;
+        for (int q = 1; q <= hit.NbPnt(); ++q)
+          if (hit.WParameter(q) > 1e-5 && (w < 0 || hit.WParameter(q) < w))
+            w = hit.WParameter(q);
+        if (w > 0)
+          got.push_back(w);
+      }
+    if (got.empty())
+      continue;
+    std::nth_element(got.begin(), got.begin() + got.size() / 2, got.end());
+    out[k] = got[got.size() / 2];
+  }
+  return out;
+}
+
 double Distance(const glm::dvec3& p, const TopoDS_Shape& s) {
   BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(p.x, p.y, p.z)),
                                s);
@@ -129,9 +186,18 @@ std::string FaceLabel(const ::Body& body, int face) {
 
 // One side of a sheet: `seed` and every face joined to it across an edge
 // where the two meet smoothly (their outward normals within 5 degrees at
-// the edge's middle).
+// the edge's middle) over a wall within a tenth of the seed's: a round
+// where a rib or a pylon meets a skin is tangent to it too, and over a
+// filled root, not the skin's wall.
 std::vector<int> SmoothSide(const TopoDS_Shape& shape, int seed) {
   const std::vector<TopoDS_Face> faces = FacesOf(shape);
+  std::vector<int> every(faces.size());
+  std::iota(every.begin(), every.end(), 0);
+  const std::vector<double> walls = WallsAcross(shape, faces, every);
+  const auto wallOf = [&](int f) {
+    return f < static_cast<int>(walls.size()) ? walls[f] : -1.0;
+  };
+  const double seedWall = wallOf(seed);
   TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
   TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
   const auto indexOf = [&](const TopoDS_Shape& f) {
@@ -158,6 +224,10 @@ std::vector<int> SmoothSide(const TopoDS_Shape& shape, int seed) {
         const int g = indexOf(other);
         if (g < 0 || in.count(g))
           continue;
+        const double w = wallOf(g);
+        if (seedWall > 0.0 &&
+            !(w > 0.0 && std::abs(w - seedWall) <= 0.1 * seedWall))
+          continue;
         if (glm::dot(nf, OutwardNormal(faces[g], mid)) >= cosMax) {
           in.insert(g);
           todo.push_back(g);
@@ -166,6 +236,37 @@ std::vector<int> SmoothSide(const TopoDS_Shape& shape, int seed) {
     }
   }
   return {in.begin(), in.end()};
+}
+
+// The faces not in `picked` that join one of them smoothly across an edge
+// (outward normals within 5 degrees at the edge's middle).
+std::set<int> SmoothNeighbours(const TopoDS_Shape& shape,
+                               const std::vector<TopoDS_Face>& faces,
+                               const std::vector<int>& picked) {
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  const double cosMax = std::cos(5.0 * M_PI / 180.0);
+  std::set<int> out;
+  for (const int f : picked)
+    for (TopExp_Explorer ex(faces[f], TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e) || !edgeFaces.Contains(e))
+        continue;
+      BRepAdaptor_Curve c(e);
+      const gp_Pnt m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+      const glm::dvec3 mid(m.X(), m.Y(), m.Z());
+      const glm::dvec3 nf = OutwardNormal(faces[f], mid);
+      for (const TopoDS_Shape& other : edgeFaces.FindFromKey(e))
+        for (size_t g = 0; g < faces.size(); ++g)
+          if (faces[g].IsSame(other)) {
+            if (!std::binary_search(picked.begin(), picked.end(),
+                                    static_cast<int>(g)) &&
+                glm::dot(nf, OutwardNormal(faces[g], mid)) >= cosMax)
+              out.insert(static_cast<int>(g));
+            break;
+          }
+    }
+  return out;
 }
 
 bool LoadAccepted(LoadType t) {
@@ -224,9 +325,6 @@ std::string ShellStudyRefusal(const Study& study) {
     if (l.type == LoadType::Held && (l.frame != 0 || l.Prescribes()))
       return std::string(kAccepted) + "; held support " + std::to_string(l.id) +
              (l.frame != 0 ? " is in a datum's frame" : " prescribes a motion");
-    if (!l.region.IsWhole())
-      return "a shell model loads whole faces: load " + std::to_string(l.id) +
-             " is on part of one";
   }
   return {};
 }
@@ -284,6 +382,14 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
         return Refuse(error, what + ": body '" + body.name + "' has no faces");
       faces = SmoothSide(shape, seed);
     }
+    if (region.smooth) {
+      std::vector<int> grown;
+      for (const int f : faces) {
+        const std::vector<int> side = SmoothSide(shape, f);
+        grown.insert(grown.end(), side.begin(), side.end());
+      }
+      faces = std::move(grown);
+    }
     std::sort(faces.begin(), faces.end());
     faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
     for (const ResolvedShell& o : out)
@@ -296,11 +402,11 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     double stated = region.thickness.value;
     if (!(stated > 0.0) && part.SheetMetal())
       stated = part.SheetMetal()->thickness;
-    const auto walls = directedit::WallsUnder(shape, faces);
+    const std::vector<double> walls = WallsAcross(shape, all, faces);
     rs.plan.faces = faces;
     for (size_t i = 0; i < faces.size(); ++i) {
       const std::optional<double> measured =
-          walls[i] ? std::optional<double>(walls[i]->thickness) : std::nullopt;
+          walls[i] > 0.0 ? std::optional<double>(walls[i]) : std::nullopt;
       if (stated > 0.0) {
         if (measured && std::abs(*measured - stated) > 0.1 * stated)
           return Refuse(error, what + ": the wall under " +
@@ -320,9 +426,7 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
       }
     }
     // What the faces model, against the body.
-    GProp_GProps vp;
-    BRepGProp::VolumeProperties(shape, vp);
-    rs.plan.bodyVolumeMm3 = vp.Mass();
+    rs.plan.bodyVolumeMm3 = body.shape.Volume();
     double tMax = 0.0;
     for (size_t i = 0; i < faces.size(); ++i) {
       rs.plan.modelledVolumeMm3 += AreaOf(all[faces[i]]) * rs.plan.thickness[i];
@@ -346,13 +450,18 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     bb.MakeCompound(pickedFaces);
     for (const int f : faces)
       bb.Add(pickedFaces, all[f]);
+    const std::set<int> continuing = SmoothNeighbours(shape, all, faces);
     for (size_t f = 0; f < all.size(); ++f) {
       if (std::binary_search(faces.begin(), faces.end(), static_cast<int>(f)))
         continue;
-      const std::optional<glm::dvec3> p = PointInside(all[f]);
-      if (!p || Distance(*p, pickedFaces) <= 1.5 * tMax)
-        continue;
+      const bool continues = continuing.count(static_cast<int>(f)) > 0;
+      if (!continues) {
+        const std::optional<glm::dvec3> p = PointInside(all[f]);
+        if (!p || Distance(*p, pickedFaces) <= 1.5 * tMax)
+          continue;
+      }
       StudyBodyResult::Shell::LeftOut lo;
+      lo.continues = continues;
       lo.face = static_cast<int>(f);
       lo.areaMm2 = AreaOf(all[f]);
       if (const std::string* n = body.elementMap.NameOf(static_cast<int>(f))) {
@@ -484,16 +593,20 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     std::vector<std::pair<int, int>> edges;
     double area = 0.0, length = 0.0;
   };
-  std::map<int, Reach> reachOf;
-  const auto reach = [&](int face) -> const Reach& {
-    auto it = reachOf.find(face);
-    if (it != reachOf.end())
-      return it->second;
+  // A load on part of a face (LoadRegion) reaches the nodes, and the
+  // elements whose middles, it holds where the faces were picked.
+  const auto reach = [&](int face, const LoadRegion& region) -> Reach {
     Reach r;
     std::vector<char> on(nn, 0);
+    const auto inside = [&](const glm::dvec3& p) {
+      return region.IsWhole() || region.Contains(p);
+    };
     if (faceT.count(face)) {
       for (size_t t = 0; t < tris.size(); ++t)
-        if (surf->triFace[t] == face) {
+        if (surf->triFace[t] == face &&
+            inside((surf->nodes[tris[t][0]] + surf->nodes[tris[t][1]] +
+                    surf->nodes[tris[t][2]]) /
+                   3.0)) {
           r.tris.push_back(static_cast<int>(t));
           for (int k = 0; k < 3; ++k)
             on[tris[t][k]] = 1;
@@ -509,7 +622,8 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
         const glm::dvec3& p = m.nodes[i];
         if (box.IsOut(gp_Pnt(p.x, p.y, p.z)))
           continue;
-        if (Distance(p, all[face]) <= 0.55 * wall[i] + 1e-6 * (1.0 + wall[i]))
+        if (inside(surf->nodes[i]) &&
+            Distance(p, all[face]) <= 0.55 * wall[i] + 1e-6 * (1.0 + wall[i]))
           on[i] = 1;
       }
       for (size_t t = 0; t < tris.size(); ++t)
@@ -533,7 +647,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       r.area += area[t];
     for (const auto& [a, b] : r.edges)
       r.length += glm::length(m.nodes[b] - m.nodes[a]);
-    return reachOf.emplace(face, std::move(r)).first->second;
+    return r;
   };
 
   job->cases.resize(std::max<size_t>(1, plan.caseNames.size()));
@@ -547,13 +661,17 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       return Refuse(error, who + kAccepted + "; load " +
                                std::to_string(load.id) + " is a " +
                                LoadTypeToString(load.type));
-    const Reach& r = reach(face);
+    const Reach r = reach(face, load.region);
     if (r.nodes.empty())
-      return Refuse(error, who + LoadTypeToString(load.type) + " " +
-                               std::to_string(load.id) +
-                               "'s face reaches none of the shell: it is "
+      return Refuse(error,
+                    who + LoadTypeToString(load.type) + " " +
+                        std::to_string(load.id) +
+                        (load.region.IsWhole()
+                             ? "'s face reaches none of the shell: it is "
                                "neither a picked face, the wall's other side "
-                               "under one, nor a rim of it");
+                               "under one, nor a rim of it"
+                             : "'s region holds none of the shell under its "
+                               "face"));
     if (load.type == LoadType::Fixed || load.type == LoadType::Held ||
         load.type == LoadType::Roller) {
       ShellJob::Support s{load.id, load.type, r.nodes};
@@ -657,6 +775,49 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       h.dof = held[i];
       job->holds.push_back(h);
     }
+  // Every piece of the mesh is held: a picked face that joins the others
+  // only at a corner, or not at all, is its own piece, which no support
+  // holds and the factor would find singular. Refused naming its faces.
+  {
+    std::vector<int> root(nn);
+    std::iota(root.begin(), root.end(), 0);
+    const std::function<int(int)> find = [&](int a) {
+      while (root[a] != a)
+        a = root[a] = root[root[a]];
+      return a;
+    };
+    for (const auto& t : tris)
+      for (int k = 1; k < 3; ++k)
+        root[find(t[k])] = find(t[0]);
+    std::set<int> heldPieces;
+    for (const shell::Hold& h : job->holds)
+      heldPieces.insert(find(h.node));
+    std::map<int, std::set<int>> freeFaces; // piece -> its faces
+    for (size_t t = 0; t < tris.size(); ++t) {
+      const int piece = find(tris[t][0]);
+      if (!heldPieces.count(piece))
+        freeFaces[piece].insert(surf->triFace[t]);
+    }
+    if (!job->holds.empty() && !freeFaces.empty()) {
+      std::string names;
+      int shown = 0;
+      for (const auto& [piece, fs] : freeFaces)
+        for (const int f : fs)
+          if (shown++ < 6) {
+            const std::string* n = nullptr;
+            (void)n;
+            names += (names.empty() ? "" : ", ") + std::string("face ") +
+                     std::to_string(f);
+          }
+      return Refuse(error,
+                    who + std::to_string(freeFaces.size()) +
+                        (freeFaces.size() == 1 ? " piece" : " pieces") +
+                        " of the shell joins no support (" + names +
+                        (shown > 6 ? ", ..." : "") +
+                        "): its faces meet the rest at a corner or not at "
+                        "all. Pick the faces between, or leave it out");
+    }
+  }
 
   // The drawn mesh: the picked faces where they were picked, tri6 with
   // straight midsides.

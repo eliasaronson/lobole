@@ -1165,6 +1165,8 @@ json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
       faces.push_back({{"feature_id", f.featureId}, {"element", f.name}});
     rj["faces"] = std::move(faces);
     rj["measured"] = !(r.thickness.value > 0.0);
+    if (r.smooth)
+      rj["smooth"] = true;
     if (r.thickness.value > 0.0)
       rj["thickness_mm"] = r.thickness.value;
     if (!r.thickness.expr.empty())
@@ -1284,7 +1286,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "datum?:{id:int, name:string}, face?:{feature_id:int, "
      "element:string}}|null, shells:{body?:string, faces:{feature_id:int, "
      "element:string}[], thickness_mm?:number, thickness_mm_expr?:string, "
-     "measured:bool, resolved?:object, error?:string}[]}}[]"},
+     "measured:bool, smooth?:bool, resolved?:object, error?:string}[]}}[]"},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1349,7 +1351,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "name, alone meaning its largest face and every face joined to it "
      "smoothly -- a sheet's one side; thickness_mm? (+_expr): the wall, "
      "checked against what is measured across each face (within a tenth), "
-     "default each face's own measured wall or a sheet-metal part's gauge}. "
+     "default each face's own measured wall or a sheet-metal part's gauge; "
+     "smooth?: true adds to each listed face every face joined to it "
+     "smoothly}. "
      "A body with a shell is meshed as shells, all of it: the picked faces "
      "triangulated and moved half a wall in, and what they do not cover is "
      "not modelled -- the answer's `shells[].left_out` names those faces "
@@ -2097,9 +2101,13 @@ static constexpr MethodDoc SimulationMethods[] = {
      "undeformed part in its own material and looks like the call silently "
      "did nothing. A static study with load cases shows `case` (its name or "
      "0-based index). `mirror` (a simulation with a symmetry plane's) "
-     "draws the half model with its mirror image.",
+     "draws the half model with its mirror image. `surface` (a shell "
+     "result's: docs/simulation/README.md#shell-studies): worst (default, "
+     "the worse of the wall's two surfaces at each node), top (the side its "
+     "faces were picked on), mid or bottom, which every stress field and "
+     "the factor of safety read.",
      "case, deform_scale, field, layer_normal, markers, mirror, mode, "
-     "range_max, range_min, study, threshold, simulation"},
+     "range_max, range_min, study, surface, threshold, simulation"},
     {"set_mesh_display",
      "Draw the mesh mesh_study kept in place of the body {study?, view: off "
      "| edges | quality | size}: its element edges, alone or over a colour "
@@ -2997,10 +3005,13 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                                      e.dump());
           for (const auto& [k, x] : e.items())
             if (k != "faces" && k != "body" && k != "thickness_mm" &&
-                k != "thickness_mm_expr")
+                k != "thickness_mm_expr" && k != "smooth")
               throw std::runtime_error(at + ": unknown key '" + k +
                                        "' (accepted: faces, body, "
-                                       "thickness_mm, thickness_mm_expr)");
+                                       "thickness_mm, thickness_mm_expr, "
+                                       "smooth)");
+          if (e.contains("smooth") && !e.at("smooth").is_boolean())
+            throw std::runtime_error(at + ": smooth is true or false");
           fem::ShellRegion r;
           if (e.contains("body")) {
             if (!e.at("body").is_string())
@@ -3037,6 +3048,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           if (r.faces.empty() && r.body.empty())
             throw std::runtime_error(at + ": name its faces, or the body "
                                           "whose sheet it is");
+          r.smooth = e.value("smooth", false);
           ExprValue t;
           bool given = false;
           if (e.contains("thickness_mm") || e.contains("thickness_mm_expr")) {
@@ -6426,6 +6438,24 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           throw std::runtime_error("field " + f + ": " + why);
       }
     }
+    // A shell result's surface (docs/simulation/README.md#shell-studies).
+    std::optional<fem::ShellSurface> surface;
+    if (p.contains("surface")) {
+      const json& v = p.at("surface");
+      const std::string w = v.is_string() ? v.get<std::string>() : "";
+      if (w == "worst")
+        surface = fem::ShellSurface::Worst;
+      else if (w == "top")
+        surface = fem::ShellSurface::Top;
+      else if (w == "mid")
+        surface = fem::ShellSurface::Mid;
+      else if (w == "bottom")
+        surface = fem::ShellSurface::Bottom;
+      else
+        throw std::runtime_error("surface is worst, top, mid or bottom (a "
+                                 "shell result's); got " +
+                                 v.dump());
+    }
     std::optional<float> deformScale, threshold;
     std::optional<int> mode, caseIndex;
     // Float on the display side: a scale past its range would be infinity,
@@ -6478,6 +6508,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     if (layerNormal)
       state.simulation.layerNormal = *layerNormal;
+    if (surface)
+      state.simulation.shellSurface = *surface;
     if (markers)
       state.simulation.showExtremes = *markers;
     if (mirror)
@@ -6490,8 +6522,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       state.simulation.activeCase = *caseIndex;
     if (threshold)
       state.simulation.topoThreshold = *threshold;
+    const char* kSurfaces[] = {"worst", "top", "mid", "bottom"};
     json out{
         {"field", f},
+        {"surface", kSurfaces[static_cast<int>(state.simulation.shellSurface)]},
         {"deform_scale", state.simulation.deformScale},
         {"mode", state.simulation.activeMode},
         {"case", state.simulation.activeCase},

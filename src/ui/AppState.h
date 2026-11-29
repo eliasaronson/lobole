@@ -922,6 +922,10 @@ struct SimulationState {
   // the part's frame. A question asked of the result, not a study input
   // (docs/simulation/README.md#printed-layers); it starts as the world's up.
   glm::dvec3 layerNormal{0.0, 0.0, 1.0};
+  // A shell result's surface the stress fields read
+  // (docs/simulation/README.md#shell-studies): the worse of the two at each
+  // node, the top (the side the wall was picked on) or the bottom.
+  fem::ShellSurface shellSurface = fem::ShellSurface::Worst;
   // The legend's range clamp, in the field's own unit: a bound that is set
   // replaces that end of the field's range, and values past it take the
   // over or under colour. Cleared when the field changes.

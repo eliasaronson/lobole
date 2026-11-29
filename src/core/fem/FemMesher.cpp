@@ -716,11 +716,11 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
   }
 }
 
-std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape& shape,
-                                           const std::vector<int>& faces,
-                                           const MeshSettings& settings,
-                                           std::string* error) {
-  auto fail = [&](const std::string& m) -> std::optional<ShellSurface> {
+std::optional<ShellFaceMesh> MeshShellFaces(const TopoDS_Shape& shape,
+                                            const std::vector<int>& faces,
+                                            const MeshSettings& settings,
+                                            std::string* error) {
+  auto fail = [&](const std::string& m) -> std::optional<ShellFaceMesh> {
     if (error)
       *error = m;
     return std::nullopt;
@@ -789,7 +789,7 @@ std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape& shape,
           original[k - 1] = f;
           break;
         }
-    ShellSurface out;
+    ShellFaceMesh out;
     const int np = ngmesh->GetNP();
     out.nodes.resize(np);
     for (int i = 1; i <= np; ++i) {
@@ -880,10 +880,10 @@ std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape& shape,
 
 bool Available() { return false; }
 
-std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape&,
-                                           const std::vector<int>&,
-                                           const MeshSettings&,
-                                           std::string* error) {
+std::optional<ShellFaceMesh> MeshShellFaces(const TopoDS_Shape&,
+                                            const std::vector<int>&,
+                                            const MeshSettings&,
+                                            std::string* error) {
   if (error)
     *error = "built without FEM support (Netgen not found at build time)";
   return std::nullopt;

@@ -219,15 +219,15 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
 // from (docs/simulation/README.md#shell-studies). Corners lie on the faces
 // (mm); each triangle carries its face's index. `settings`' size and its
 // refinements of those faces apply.
-struct ShellSurface {
+struct ShellFaceMesh {
   std::vector<glm::dvec3> nodes;
   std::vector<std::array<int, 3>> tris;
   std::vector<int> triFace;
 };
-std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape& shape,
-                                           const std::vector<int>& faces,
-                                           const MeshSettings& settings,
-                                           std::string* error);
+std::optional<ShellFaceMesh> MeshShellFaces(const TopoDS_Shape& shape,
+                                            const std::vector<int>& faces,
+                                            const MeshSettings& settings,
+                                            std::string* error);
 
 // How many times this process has handed a shape to Netgen: a test's way
 // to see that a refused mesh never reached it.
