@@ -172,9 +172,11 @@ them:
 - **Tolerances:** an inferred stack-up chain (`stack_up` sums a chain the
   caller states), and general-tolerance tables (ISO 2768).
 - **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
-  drawing the result on the tubes, CalculiX `B32` as a cross-check, modal
-  and buckling on beams, and a bent tube's flexibility (Karman) and
-  thinning.
+  drawing the result on the tubes, the panel and CalculiX `B32` as a
+  cross-check are planned
+  ([plans/beam-elements-display.md](plans/beam-elements-display.md));
+  modal and buckling on beams, and a bent tube's flexibility (Karman) and
+  thinning, are not.
 
 ## 5. Interchange
 
