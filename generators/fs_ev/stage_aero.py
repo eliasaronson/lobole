@@ -57,7 +57,7 @@ FRONT_MEMBERS = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
 REAR_MEMBERS = ["Rear top", "Rear top V rear (bolted) L",
                 "Rear top V rear (bolted) R", "MH brace L", "MH brace R",
                 "Rear upper rail L", "Rear upper rail R", "Rear upright L",
-                "Rear upright R", "Rear bay post 3 L", "Rear bay post 3 R"]
+                "Rear upright R", "Rear bay post 2 L", "Rear bay post 2 R"]
 
 
 def ok(r, what):

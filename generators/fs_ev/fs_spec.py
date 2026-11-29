@@ -136,14 +136,25 @@ FRAME_FLOOR_Z = 55.0
 SEAT_SHELL_MM = 10.0
 # The seat back, as the angle of Percy's hip-shoulder line from vertical
 # (T 5.1.3/4: over 30 deg is "reclined", lap belt 60-80 deg, T 5.4.5).
-# Reclined: it lowers the helmet, and with it the main hoop (T 4.3.1).
-SEAT_BACK_DEG = 35.0
+# 50 deg, the CoG round's choice (README "Centre of mass"): against 35 it
+# lowers the driver's own centre of mass 38 mm (Winter's segments on
+# Percy, the steering wheel raised with it, below), the helmet 86 mm and
+# with it the main hoop (T 4.3.1). It is the one lever that lowers both:
+# the main hoop already sits at the helmet line's design clearance, so it
+# cannot come down on its own (5 mm to the rule's 50 is 0.1 mm of CoG).
+SEAT_BACK_DEG = 50.0
 # The rearmost actuation face of the pedals in their FRONTMOST adjustment
 # (T 4.3.4), in the side plane: x ahead of the front axle (feet forward,
 # which moves the driver's mass forward toward the 45-49 % front target),
 # z the ball of the foot on the pedal pad. A design choice the cockpit and
 # the hoops are derived from; fs_controls.py builds the pedal box to it.
-PEDAL_FACE_X = -300.0
+# Moved forward with the recline by what it moves the shoulders back,
+# 490 (sin 45 - sin 35) = 65.4 mm: the shoulders, the helmet and so the main
+# hoop and everything behind it stay where they were (the rear bay, the
+# accumulator, the rear pickups), and the driver's mass goes forward, not
+# back (front share 45-49 %).
+PEDAL_FACE_X = -300.0 - 490.0 * (math.sin(math.radians(SEAT_BACK_DEG)) -
+                                 math.sin(math.radians(35.0)))
 PEDAL_FACE_Z = 220.0
 # Percy's hip centre is this much further than T 4.3.4's 915 mm from that
 # face, so a pedal box built 10 mm long still passes.
@@ -159,13 +170,16 @@ HEAD_RESTRAINT_STACK_MM = 25.0 + 40.0 + 3.0 + 15.0
 # The steering wheel (fs_controls.py designs it; these place it so the front
 # hoop can be derived): a 260 mm wheel (FS quick-release wheels are
 # 250-270 mm) with a 30 mm grip, its plane tilted 20 deg from vertical, its
-# centre 520 mm ahead of and 80 mm below Percy's shoulder centre (a bent-arm
-# reach), and its forward-most surface 150 mm behind the front hoop's rear
-# surface (T 2.8.6 allows 250; the rest is the column's adjustment).
+# centre 520 mm ahead of and 30 mm below Percy's shoulder centre (a bent-arm
+# reach; 80 below at the 35 deg seat back, raised with the recline: at 80
+# below the rim's lower half came down into the driver stand-in's thighs,
+# 28 mm, at 30 it clears them by 13, as it did by 11 at 35 deg), and its
+# forward-most surface 150 mm behind the front hoop's rear surface (T 2.8.6
+# allows 250; the rest is the column's adjustment).
 WHEEL_DIAMETER_MM = 260.0
 WHEEL_GRIP_MM = 30.0
 WHEEL_TILT_DEG = 20.0
-WHEEL_REACH_MM = (520.0, -80.0)
+WHEEL_REACH_MM = (520.0, -30.0)
 WHEEL_BEHIND_FRONT_HOOP_MM = 150.0
 # The front hoop's top surface stands this far over the wheel's top
 # (T 2.8.8 asks it be no lower).
@@ -175,58 +189,73 @@ FRONT_HOOP_OVER_WHEEL_MM = 20.0
 # receipt's negative control.
 HELMET_LINE_DESIGN_MM = 55.0
 
-# Tube per member ROLE (T 3.2.1 Table 2), from the app's stock table
-# (src/core/tube/Rules.cpp StructuralRounds), 4130-class steel. The lightest
-# stocked round that meets the role's row:
+# Tube per member ROLE: the T 3.2.1 Table 2 row it is judged on, and the
+# lightest round in the app's stock table (src/core/tube/Rules.cpp
+# StructuralRounds) that meets that row. Every member STARTS here; the beam
+# study's sizing (fs_frame_beam.size, stage_frame.py --size) steps a member
+# up only where a load needs it, and its answer is fs_frame_sizes.json.
 #   hoops + shoulder harness bar (wall 2.0, A 173, I 11 320): 25.4 x 2.4
-#     A 173.4, I 11 592 (1" x 0.095"), or 30 x 2 (below).
-#   impact, bulkhead, hoop bracing, harness (1.2, 119, 8 509): 25.4 x 1.65
-#     A 123.1, I 8 722 (1" x 0.065").
-#   bulkhead support, MH bracing support (1.2, 91, 6 695): 25.4 x 1.245
-#     A 94.5, I 6 909 (1" x 0.049").
-#   secondary (not primary structure: suspension bays' local members):
-#     19.05 x 1.245 (3/4" x 0.049").
+#     (A 173.4, I 11 592) or 30 x 2 (A 175.9, I 17 329), the same mass a
+#     metre within 1.4 %; the hoops take 30 x 2 so the 25.4 members land on
+#     a LARGER tube (no equal-diameter tangent copes) and for its stiffness.
+#     Bend >= 3 x 30 = 90 mm (T 3.8.2): the 101.6 die.
+#   impact structures, bulkhead, hoop bracing, harness attachment (1.2,
+#     119, 8 509): 25.4 x 1.65 (A 123.1, I 8 722).
+#   bulkhead support, MH bracing support (1.2, 91, 6 695): 25.4 x 1.2
+#     (A 91.2, I 6 695.05: the row's own reference tube).
+#   "structural": in no Table 2 row but carrying a rule's load case (the
+#     SES top load's V, the accumulator mounts' floor), so T 3.2.5 must
+#     count it: >= 1.2 mm and 6695 mm^4, 25.4 x 1.2.
+#   "free": not primary structure and in no rule case (pickup posts,
+#     floor crosses and diagonals, the firewall V): the lightest tube its
+#     own loads (the car's design cases) allow, from 16 x 1.
 TUBE = {
-    # hoops: 30 x 2 (A 175.9, I 17 329) rather than 25.4 x 2.4 (A 173.4,
-    # I 11 592): the same mass a metre, 1.5x the stiffness, and the 25.4
-    # members land on a LARGER tube (no equal-diameter tangent copes). The
-    # main hoop's top carries the SES load (fs_frame_fem). Bend >= 3 x 30 =
-    # 90 mm (T 3.8.2): the 101.6 die.
     "hoop": (30.0, 2.0),
-    # the main hoop a size up, 31.75 x 2.4 (A 221, I 23 990): the beam
-    # model's right-sizing (fs_frame_fem.size_members) needs it for the
-    # whole-frame shoulder-belt and SES main hoop cases at the welded yield;
-    # bend >= 3 x 31.75 = 95.3 mm (T 3.8.2): still the 101.6 die
-    "main_hoop": (31.75, 2.4),
+    "main_hoop": (30.0, 2.0),
+    "harness_bar": (25.4, 2.4),
     "impact": (25.4, 1.65),
-    "support": (25.4, 1.245),
-    "secondary": (19.05, 1.245),
-    # the shoulder harness bar, its struts and its main hoop plane diagonals
-    # carry 2 x 13 kN (T 4.5.3): judged on the hoop row, a size up for
-    # margin: 25.4 x 2.6, A 186.2, I 12 260
-    "harness": (25.4, 2.6),
+    "harness": (25.4, 1.65),
+    "support": (25.4, 1.2),
+    "structural": (25.4, 1.2),
+    "free": (16.0, 1.0),
+    "floor": (16.0, 1.0),
 }
 # The rules' steel (T 3.2.4) for the frame's analysis: the SES values, not
 # 4130's datasheet (which is stronger), because those are what is judged.
 STEEL = {"young_gpa": 200.0, "poisson": 0.29, "density_kg_m3": 7850.0,
          "yield_mpa": 305.0, "yield_welded_mpa": 180.0}
 
-# The accumulator envelope (EV 5): 5 sections of 28s3p 21700 cells. Sized
-# from the cells: each SECTION is 3 cells across (one parallel group) by 14
-# along x, in two layers (28 groups in series), at a 22.5 mm pitch (the
-# 21.55 mm cell in a holder with 0.95 mm webs). Sections side by side
-# across the car, walled (EV 5.5.11) at 5 mm a wall (2.3 mm Al, EV 5.5.5,
-# plus insulation). Across: 5 x 3 x 22.5 + 6 x 5 = 367.5 + 2 x 16 clearance
-# = 400. Along: 14 x 22.5 + 2 x 5 = 325, + 95 at the front for the AIRs,
-# fuse, AMS and connectors (EV 5.4.1) = 420. Up: 2 x (70.15 cell + 8
-# holders) + 2 x 3 busbars + 3 separator + 3.2 bottom (EV 5.5.5, Al) + 2.3
-# lid + 9.7 = 200. fs_accumulator.py designs inside this box.
-ACCUMULATOR_SIZE_MM = (420.0, 400.0, 200.0)   # x, y, z
+# The accumulator envelope (EV 5), for ACCUMULATOR_PLAN: P50B 140s3p in six
+# sections (2 x 24s + 4 x 23s) with forced air at >= 0.10 W/K a cell
+# (README "Power and the cells"; the container's inside is the accumulator
+# stage's to design, this is the box the frame reserves). The cells stand
+# upright in two layers, as before. The air runs FORE AND AFT in lanes
+# between the cells' columns: across the car the pitch is 25.0 mm (a 3.45 mm
+# lane between 21.55 mm cans, where 22.5 left ~1 mm that carries no air),
+# along the lane 22.5 (the holder's 0.95 mm webs: a lane needs no gap that
+# way). Sections: two abreast, three along the car, each 8 columns by 5 rows
+# by 2 layers (80 places for 72 or 69 cells; the spare places carry the
+# busbars' turns), walled (EV 5.5.11) at 5 mm.
+#   Across: 16 x 25.0 + 3 walls x 5 = 415 + 2 x 8 clearance = 431.
+#   Along: 15 rows x 22.5 + 4 walls x 5 = 357.5 of cells, + 95 at the front
+#   for the AIRs, fuse, AMS and connectors (EV 5.4.1), its lid carrying the
+#   fans (4 x 92 mm, pushing down through that bay into the lanes), + 25 at
+#   the rear for the outlet plenum (louvred to the lid) + 2.5 = 480.
+#   Up: unchanged, 2 x (70.15 cell + 8 holders) + 2 x 3 busbars + 3
+#   separator + 3.2 bottom (EV 5.5.5, Al) + 2.3 lid + 9.7 = 200.
+# Air: ~840 W leaves the cells at 35 kW in endurance (0.10 W/K x 20 K a
+# cell, fs_laptime); held to 10 K of rise across the pack that is ~70 L/s,
+# within four 92 mm fans' free flow (~160 L/s) against the lanes' drop.
+# The lap model takes the air at 30 C everywhere (fs_laptime.T_AIR): the
+# last rows run warmer than it says by up to the air's rise, which the
+# accumulator stage's thermal design has to bound.
+# Against the 22.5 mm box: 60 mm longer, 31 mm wider, the same height.
+ACCUMULATOR_SIZE_MM = (480.0, 431.0, 200.0)   # x, y, z
 # Its position: behind the main hoop (firewall between, T 4.8), on the rear
 # bay's floor, centred across. fs_frame.design() derives it and ASSERTS it
 # equals this, so the accumulator phase can read a number while the frame
 # stays the one that decides it.
-ACCUMULATOR_BOX = {"x": (1199.8, 1619.8), "y": (-200.0, 200.0),
+ACCUMULATOR_BOX = {"x": (1198.1, 1678.1), "y": (-215.5, 215.5),
                    "z": (72.7, 272.7)}
 # Where the suspension's INBOARD pickups may go, one box per corner (left
 # side, y > 0; the right mirrors): the frame routes a node or a tab to any
