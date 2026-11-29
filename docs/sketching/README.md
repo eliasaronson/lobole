@@ -243,6 +243,14 @@ Notes on how they map to PlaneGCS (`Solver::Load`):
   (`addConstraintTangent(Line&, Ellipse&)`, unsigned: a line cannot cross
   an ellipse without cutting it, so it keeps its side), or two circles/arcs
   (inside or outside as they are at load).
+- A spline and a line, circle or arc with no shared end are tangent where
+  the spline's END LIES ON the other curve: a point-on-curve holds it there
+  (dragging the end onto the curve makes one), and Tangent turns the end leg
+  to the curve's tangent at that point (`addConstraintAngleViaPoint`, 0 or
+  π as it already is) -- a spline leaving a round without an arc's end to
+  join. With no end on the curve it is refused, saying to put one there
+  ("the spline's end is not on the circle: ..."). The GUI's Tangent takes
+  the two curves; the end on the curve is found.
 - Angle is stored in **radians**; its expression is written in degrees
   (`VisitExprs` converts).
 - Radius/Diameter accept circles and arcs; Equal two lines, two
@@ -321,7 +329,7 @@ and are all driven anyway ([drawings](../drawings/README.md)).
 #### Refusals
 
 A constraint the solver cannot represent — a radius on an ellipse, a
-tangent between a circle and a spline, a ref to a point an entity does not
+tangent between a circle and a spline whose end is not on it, a ref to a point an entity does not
 have — is never added to nothing. `Solver::Load` records each one with the
 reason and what its kind takes (`UnsupportedConstraints()`); the dispatch IS
 the validator, so what is refused and what is solved cannot drift apart.

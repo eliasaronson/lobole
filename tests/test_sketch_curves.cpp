@@ -536,8 +536,9 @@ TEST_CASE("A constraint the solver cannot hold is refused, naming what its "
   CHECK_THAT(bad[0].reason,
              ContainsSubstring("radius takes a circle or an arc") &&
                  ContainsSubstring("[" + std::to_string(el) + ", 3]"));
-  CHECK_THAT(bad[1].reason, ContainsSubstring("tangent takes") &&
-                                ContainsSubstring("a spline is tangent only"));
+  CHECK_THAT(bad[1].reason,
+             ContainsSubstring("tangent takes") &&
+                 ContainsSubstring("the spline's end is not on the circle"));
   CHECK_THAT(bad[2].reason,
              ContainsSubstring("a point and a line, circle, arc, ellipse"));
   CHECK_THAT(bad[3].reason, ContainsSubstring("two lines, two circles/arcs"));
@@ -712,4 +713,47 @@ TEST_CASE("Three clicks with the third outside the second make the second "
       sketch::EllipseAxisEndUV(e.center, e.rMajor, e.rMinor, e.rotation, 3);
   CHECK_THAT(std::abs(end.y), WithinAbs(3.0, 1e-12));
   CHECK_THAT(end.x, WithinAbs(0.0, 1e-12));
+}
+
+// A spline leaving a circle tangentially: its end lies on the circle (a
+// point-on-curve; a circle has no end to share) and Tangent turns its end
+// leg square to the radius there. Without it a spline could meet a round
+// only at an arc's end.
+TEST_CASE("A spline whose end lies on a circle is made tangent to it there",
+          "[sketch][spline][tangent]") {
+  using K = sketch::ConstraintKind;
+  SketchFeature s("S", SketchPlane(PlaneType::XY));
+  const uint32_t ci = s.AddEntity(sketch::Circle{{0, 0}, 5.0});
+  // Starts on the circle at (5, 0) and leaves it at about 45 degrees.
+  const uint32_t sp =
+      s.AddEntity(sketch::BSpline{{{5, 0}, {7, 2}, {10, 2}, {12, 4}}});
+  s.constraints.push_back({K::Radius, {ci, 0}, {}, 5.0});
+  s.constraints.push_back({K::Fixed, {ci, 0}, {}, 0.0});
+  s.constraints.push_back({K::PointOnLine, {sp, 0}, {ci, 0}, 0.0});
+  s.constraints.push_back({K::Tangent, {sp, 0}, {ci, 0}, 0.0});
+  sketch::Solver solver;
+  solver.Load(s);
+  REQUIRE(solver.UnsupportedConstraints().empty());
+  REQUIRE(solver.Solve().ok);
+  solver.WriteBack(s.entities);
+  const auto& c = std::get<sketch::Circle>(s.entities[s.IndexOfEntity(ci)]);
+  const auto& b = std::get<sketch::BSpline>(s.entities[s.IndexOfEntity(sp)]);
+  const glm::dvec2 end = b.poles[0], legDir = b.poles[1] - b.poles[0];
+  CHECK_THAT(glm::length(end - c.center), WithinAbs(5.0, 1e-7));
+  // Square to the radius: the circle's tangent there.
+  CHECK_THAT(glm::dot(glm::normalize(legDir), glm::normalize(end - c.center)),
+             WithinAbs(0.0, 1e-7));
+
+  // Without the end on the circle there is no point to be tangent at, and
+  // the refusal says what to do.
+  SketchFeature loose("L", SketchPlane(PlaneType::XY));
+  const uint32_t c2 = loose.AddEntity(sketch::Circle{{0, 0}, 5.0});
+  const uint32_t s2 =
+      loose.AddEntity(sketch::BSpline{{{6, 0}, {7, 2}, {10, 2}, {12, 4}}});
+  loose.constraints.push_back({K::Tangent, {s2, 0}, {c2, 0}, 0.0});
+  sketch::Solver refusing;
+  refusing.Load(loose);
+  REQUIRE(refusing.UnsupportedConstraints().size() == 1);
+  CHECK_THAT(refusing.UnsupportedConstraints()[0].reason,
+             ContainsSubstring("put the end on it first"));
 }

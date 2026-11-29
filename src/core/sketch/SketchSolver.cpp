@@ -1073,6 +1073,56 @@ void Solver::Impl::LoadFrom(const SketchFeature& sketch,
           why = "two lines meeting at an end are not tangent; use collinear";
         else if (!addJointTangent(*joint, eb))
           why = "a circle-shaped elliptical arc is rigid";
+      } else if (isSpline(ea) != isSpline(eb)) {
+        // A spline end that LIES ON the other curve (a point-on-curve holds
+        // it there: a circle has no end to share) leaves it tangentially:
+        // the end leg at the angle the curve's tangent makes there, 0 or pi
+        // as they already are.
+        const uint32_t sp = isSpline(ea) ? ea : eb;
+        const uint32_t other = sp == ea ? eb : ea;
+        GCS::Curve* oc = nullptr;
+        if (isLine(other))
+          oc = &im.lines[im.lineOf[other]];
+        else if (isCircle(other))
+          oc = &im.circles[im.circleOf[other]];
+        else if (isArc(other))
+          oc = &im.arcs[im.arcOf[other]];
+        const PointRef& spRef = sp == con.a.entity ? con.a : con.b;
+        std::optional<PointRef> end;
+        for (const uint8_t w : im.EndsOf(sp)) {
+          const bool on =
+              std::any_of(sketch.constraints.begin(), sketch.constraints.end(),
+                          [&](const Constraint& c) {
+                            return c.kind == ConstraintKind::PointOnLine &&
+                                   c.a.entity == sp && c.a.which == w &&
+                                   c.b.entity == other;
+                          });
+          // The end the reference names, when it names one; else the end
+          // that is on the curve.
+          if (on && (!end || spRef.which == w))
+            end = PointRef{sp, w};
+        }
+        GCS::Point* p = end ? im.Resolve(*end) : nullptr;
+        if (oc == nullptr) {
+          why = "got " + describe({ea, 0}) + " and " + describe({eb, 0}) +
+                "; a spline is tangent to a line, a circle or an arc, or at "
+                "an end it shares with another curve";
+        } else if (p == nullptr) {
+          why = "the spline's end is not on the " +
+                std::string(isLine(other)     ? "line"
+                            : isCircle(other) ? "circle"
+                                              : "arc") +
+                ": put the end on it first (point on curve, or drag the end "
+                "onto it), or join it to the other curve's end";
+        } else {
+          GCS::Curve* leg = im.TangentCurveAt(*end);
+          const double now = im.sys.calculateAngleViaPoint(*leg, *oc, *p);
+          im.params.push_back(
+              std::abs(std::remainder(now, 2.0 * M_PI)) < M_PI / 2.0 ? 0.0
+                                                                     : M_PI);
+          im.sys.addConstraintAngleViaPoint(*leg, *oc, *p, &im.params.back(),
+                                            tag++);
+        }
       } else if (isLine(ea) && (isCircle(eb) || isArc(eb))) {
         // The vendored PlaneGCS tangent is a *signed* point-to-line distance,
         // so pick the side the circle is already on and keep it there rather
@@ -1111,10 +1161,7 @@ void Solver::Impl::LoadFrom(const SketchFeature& sketch,
                                       im.arcs[im.arcOf[ea]], tag++);
       } else {
         why = "got " + describe({ea, 0}) + " and " + describe({eb, 0});
-        if (isSpline(ea) || isSpline(eb))
-          why += "; a spline is tangent only at an end a coincident joins to "
-                 "the other curve's end";
-        else if (isEllipseShaped(ea) || isEllipseShaped(eb))
+        if (isEllipseShaped(ea) || isEllipseShaped(eb))
           why += "; an ellipse is tangent to a line, or at an end it shares "
                  "with another curve";
       }

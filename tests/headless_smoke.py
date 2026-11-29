@@ -551,7 +551,7 @@ def main():
         expect_error(d, "add_constraint", "dimension `distance` from its "
                      "centre", sketch_id=sk["id"], kind="radius",
                      refs=[[el, 0]], value=5)
-        expect_error(d, "add_constraint", "a spline is tangent only",
+        expect_error(d, "add_constraint", "the spline's end is not on the circle",
                      sketch_id=sk["id"], kind="tangent",
                      refs=[[ci, 0], [sp, 0]])
         expect_error(d, "add_constraint", "Known kinds:", sketch_id=sk["id"],
