@@ -42,6 +42,13 @@ void MaterialLibrary::InitializeMaterials() {
       0.04f,                          // Standard metal reflectance
       "Stainless Steel"};
 
+  // 4130 looks like the steel it is (a tube is painted or powder coated,
+  // which is an appearance override).
+  materials[MaterialType::STEEL_4130_NORMALIZED] =
+      materials[MaterialType::STEEL];
+  materials[MaterialType::STEEL_4130_NORMALIZED].name =
+      "Steel AISI 4130 (normalized)";
+
   materials[MaterialType::BRASS] = {
       glm::vec3(0.91f, 0.78f, 0.35f), // Golden yellow
       1.0f,                           // Fully metallic
@@ -357,6 +364,10 @@ void MaterialLibrary::InitializeMaterials() {
   // 2025-05-23), physical properties: 2.80 g/cm^3.
   materials[MaterialType::ALUMINUM_7075_T6].density = 2800.0f;
   materials[MaterialType::STEEL].density = 7850.0f;
+  // AISI 4130 normalized: MatWeb, "AISI 4130 Steel, normalized at 870°C
+  // (1600°F)" (ASM data; matguid e1ccebe90cf94502b35c2a4745f63593): 7.85
+  // g/cc.
+  materials[MaterialType::STEEL_4130_NORMALIZED].density = 7850.0f;
   // Stainless 1.4301: SCI P413, Design Manual for Structural Stainless
   // Steel, 4th ed. (2017), Table 2.7: 7 900 kg/m^3.
   materials[MaterialType::STAINLESS_STEEL].density = 7900.0f;
@@ -472,6 +483,14 @@ void MaterialLibrary::InitializeMaterials() {
   // nu = 0.3, the clause its expansion is cited from too (below); f_y 250
   // MPa, the generic structural grade the hardening curve applies to.
   elastic(MaterialType::STEEL, 210.0, 0.30, 250.0);
+  // AISI 4130 normalized at 870 C: the MatWeb/ASM sheet above, E = 205 GPa
+  // (typical for steel), nu = 0.29 (calculated), yield 435 MPa, ultimate
+  // 670 MPa (which the library does not hold), elongation 25.5 % in 50 mm.
+  // A typical value, not a specification minimum: AMS 6360's tube minimum
+  // is not public, and a typical figure is what the sheet states. No
+  // thermal row: the sheet gives a conductivity (42.7 W/(m K) at 100 C) but
+  // no expansion, and a thermal study wants both.
+  elastic(MaterialType::STEEL_4130_NORMALIZED, 205.0, 0.29, 435.0);
   // Stainless 1.4301: SCI P413, Design Manual for Structural Stainless
   // Steel, 4th ed. (2017), §2.3.1: E = 200 GPa, nu = 0.3 (G = 76.9 GPa);
   // Table 2.2: f_y = 230 MPa for 1.4301 cold-rolled strip, t <= 8 mm (f_u
@@ -727,6 +746,7 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::ALUMINUM_6082_T6].grade = "6082-T6";
   materials[MaterialType::ALUMINUM_7075_T6].grade = "7075-T6";
   materials[MaterialType::BIMETAL_KANTHAL_94S].grade = "KANTHAL 94S";
+  materials[MaterialType::STEEL_4130_NORMALIZED].grade = "AISI 4130 N";
   materials[MaterialType::DEFAULT].grade.clear();
 }
 
@@ -766,6 +786,7 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
   static const std::vector<std::pair<MaterialType, const char*>> table = {
       {MaterialType::STEEL, "steel"},
       {MaterialType::STAINLESS_STEEL, "stainless_steel"},
+      {MaterialType::STEEL_4130_NORMALIZED, "steel_4130_normalized"},
       {MaterialType::BRASS, "brass"},
       {MaterialType::BRONZE, "bronze"},
       {MaterialType::COPPER, "copper"},
@@ -856,6 +877,8 @@ std::string MaterialLibrary::FamilySlug(const std::string& slug) {
   if (slug == "aluminum_6061_t6" || slug == "aluminum_6082_t6" ||
       slug == "aluminum_7075_t6")
     return "aluminum";
+  if (slug == "steel_4130_normalized")
+    return "steel";
   return slug;
 }
 

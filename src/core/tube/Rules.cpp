@@ -61,7 +61,8 @@ const std::vector<SizeRow>& StructuralRounds() {
 }
 
 const std::vector<std::string>& TubeMaterials() {
-  static const std::vector<std::string> m = {"steel", "stainless_steel",
+  static const std::vector<std::string> m = {"steel", "steel_4130_normalized",
+                                             "stainless_steel",
                                              "aluminum_6061_t6", "titanium"};
   return m;
 }
@@ -111,7 +112,9 @@ double MaterialFactor(const std::string& material) {
     return 1.15;
   if (material == "titanium")
     return 1.5;
-  return 1.0; // steel, and anything unrecognised: the plain rule
+  // steel and 4130 normalized (which bends as a mild steel does: 25 %
+  // elongation), and anything unrecognised: the plain rule.
+  return 1.0;
 }
 
 // The D/t band, as a multiple of OD. A thin wall has nothing holding the

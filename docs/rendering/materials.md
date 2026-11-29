@@ -24,6 +24,14 @@ modulus of 7.8 MPa from Bambu Lab's datasheet, and no yield, since an
 elastomer has none; a study on it reports stress without a factor of
 safety, and its linear solve is honest only for small strains. A CAM job
 does not cut it (no chip-load band exists for an elastomer).
+`steel_4130_normalized` is AISI 4130 chromium-molybdenum steel,
+normalized, the tube of a space frame or a wishbone: 7850 kg/m³, E 205 GPa,
+ν 0.29 and a yield of 435 MPa, from MatWeb's "AISI 4130 Steel, normalized
+at 870°C (1600°F)" (ASM data; the ultimate is 670 MPa), a typical figure
+where the aluminium grades carry their specification's minimum, since
+AMS 6360's tube minimum is not public. It looks like `steel`, cuts and
+bends as steel (`FamilySlug`), prints `AISI 4130 N` on a drawing, and
+has no thermal row (the sheet gives no expansion).
 `polycarbonate` is clear sheet (a guard, a cover): 1200 kg/m³, Makrolon GP
 sheet's typical modulus and yield, and it transmits like glass at its
 index, 1.586. `fr4` is the glass-epoxy laminate (EPGC 202): 1900 kg/m³ and

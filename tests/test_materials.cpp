@@ -6,6 +6,7 @@
 #include "cad/CADMaterials.h"
 #ifdef HAVE_CAM
 #include "core/cam/CamFeeds.h"
+#include "core/tube/Rules.h"
 #endif
 
 #include <algorithm>
@@ -375,4 +376,24 @@ TEST_CASE("7075-T6, polycarbonate and FR4 carry their datasheets' numbers",
     CHECK(MaterialLibrary::TryMaterialTypeFromString(slug, t));
     CHECK(MaterialLibrary::Slug(t) == slug);
   }
+}
+
+// MatWeb's "AISI 4130 Steel, normalized at 870 C" (ASM data), as cited in
+// CADMaterials.cpp; a steel to CAM and the tube table.
+TEST_CASE("AISI 4130 normalized is a steel, a tube material, and cited "
+          "values",
+          "[materials][tube]") {
+  const auto& m =
+      MaterialLibrary::GetMaterialOrDefault("steel_4130_normalized");
+  CHECK(m.density == 7850.0);
+  CHECK(m.youngGPa == 205.0);
+  CHECK(std::abs(m.poisson - 0.29) < 1e-6);
+  CHECK(m.yieldMPa == 435.0);
+  CHECK(MaterialLibrary::FamilySlug("steel_4130_normalized") == "steel");
+  CHECK(MaterialLibrary::GradeOf("steel_4130_normalized") == "AISI 4130 N");
+  std::string why;
+  const auto size =
+      tube::LookupSize("steel_4130_normalized", "25.4x1.65", &why);
+  INFO(why);
+  REQUIRE(size.has_value());
 }

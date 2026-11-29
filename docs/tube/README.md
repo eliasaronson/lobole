@@ -71,14 +71,16 @@ and refused naming the key when they do not; a number alone unbinds.
 them; a value `tube::Validate` refuses keeps the last good ones and is
 reported as `{owner: "tube rules", error}` in the regen's `owners`.
 
-The stock table (`tube::SizeTable`) carries `steel`, `stainless_steel`,
-`aluminum_6061_t6` and `titanium`, each size designated `ODxwall` ("25.4x2.4") the way
+The stock table (`tube::SizeTable`) carries `steel`,
+`steel_4130_normalized` (the chromoly a space frame, a wishbone or a
+steering column is drawn from), `stainless_steel`, `aluminum_6061_t6` and
+`titanium`, each size designated `ODxwall` ("25.4x2.4") the way
 round tube is ordered. `LookupSize` refuses an unstocked size naming the
 nearest ones; it never rounds to a neighbour.
 
 The minimum former is set by D/t, not D — a thin wall folds on the inside of
 the bend where a thick one bends. `tube::MinBendRadius` takes 2, 3 or 4 × OD
-for D/t < 15, 15–30 and ≥ 30, times a material factor (steel 1, aluminium
+for D/t < 15, 15–30 and ≥ 30, times a material factor (steel and 4130 1, aluminium
 1.15, stainless 1.2, titanium 1.5), and every bend carries where its limit
 came from ("table:steel D/t<15"). The outer wall after a bend is
 t·R/(R + D/2) (`WallAfterBend`, `WallThinning`).

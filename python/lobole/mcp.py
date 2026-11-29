@@ -630,7 +630,8 @@ and "0.785rad" all mean 45 degrees. distance_pl is the perpendicular
 point-to-line distance: refs = [[point entity, which], [line entity, 0]] —
 also the parallel-lines distance (use an endpoint of the first line)."""
 
-MATERIAL_SLUGS = ("steel, stainless_steel, brass, bronze, copper, "
+MATERIAL_SLUGS = ("steel, stainless_steel, steel_4130_normalized, brass, "
+                  "bronze, copper, "
                   "chrome, gold, silver, titanium, bimetal_kanthal_94s, "
                   "aluminum_6061_t6, "
                   "aluminum_6082_t6, aluminum_7075_t6, plastic_white, "

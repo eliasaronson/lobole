@@ -15,6 +15,12 @@ enum class MaterialType {
   // Metals
   STEEL,
   STAINLESS_STEEL,
+  // AISI 4130 (UNS G41300) chromium-molybdenum steel, normalized: the tube
+  // a space frame, a wishbone or a steering column is drawn from (AMS 6360
+  // tubing is normalized 4130). Its own row because its yield is 1.7 times
+  // the generic steel's 250 MPa, which is what a study's factor of safety
+  // reads. Cuts and bends as steel.
+  STEEL_4130_NORMALIZED,
   BRASS,
   BRONZE,
   COPPER,
