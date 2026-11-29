@@ -42,6 +42,28 @@ struct Appearance {
   }
 };
 
+// What a body WEIGHS, when its material's density does not say it: an
+// envelope (a solid tyre torus, a cell block modelled as one prism, a
+// sandwich panel no library row is) (docs/inspect/README.md#mass-overrides).
+// The material still says what the body IS (look, stiffness, grade, CAM
+// class); this says what it weighs, in one of two forms, never both:
+// `densityKgM3` (its stuff weighs this per volume: continued like the
+// material, through a re-owning feature and into a Derived copy) or `massG`
+// (this body weighs exactly this, spread evenly over its volume: a property
+// of that one body, so a Boolean, a pattern or a Split does not carry it).
+// Held on the creating feature (vNEXT), stamped onto Body::massOverride, and
+// out of the regen chain hash like the material. Measure::MassOfBodies is
+// the one reader.
+struct MassOverride {
+  std::optional<double> densityKgM3;
+  std::optional<double> massG;
+  bool Any() const { return densityKgM3.has_value() || massG.has_value(); }
+  bool operator==(const MassOverride&) const = default;
+};
+// "" when `o` is one a body may carry (at most one form, positive and
+// finite), else why not.
+std::string MassOverrideRefusal(const MassOverride& o);
+
 // An appearance override on ONE face of a body (v164,
 // docs/rendering/materials.md#a-face-of-its-own): a wall brick outside and
 // plaster inside. Held on the body's CREATING feature beside the body-level
@@ -327,6 +349,9 @@ struct Body {
   // MeshBodyRefusal names, since the way on then is to move the B-Rep work
   // before it (docs/modeling/README.md#after-a-cradle). Transient.
   std::string meshSince;
+  // What it weighs when not its material's density (MassOverride, above),
+  // stamped from the creating feature beside `material`. Transient.
+  MassOverride massOverride;
 };
 
 // Why `what` (a feature, a tool, an RPC: "Fillet", "a mate") cannot use
@@ -469,6 +494,13 @@ public:
   // followed back through a chain of them
   // (docs/rendering/materials.md#the-feature-that-holds-a-material). 0 = none.
   virtual uint64_t MaterialSource() const { return 0; }
+
+  // What the bodies this feature creates weigh, over their material's
+  // density (MassOverride; persistent, vNEXT). Empty = the material's.
+  // REFUSES an override MassOverrideRefusal refuses, as SetMaterial refuses
+  // a slug: the one funnel set_mass_override and FeatureFromJson share.
+  const MassOverride& GetMassOverride() const { return m_massOverride; }
+  void SetMassOverride(const MassOverride& o);
 
   // Visual override applied to this feature's bodies on top of the material
   // (persistent + serialized, v54). Empty (no field set) = pure material.
@@ -748,15 +780,18 @@ protected:
     std::vector<FaceAppearance> faces = std::move(m_faceAppearances);
     std::vector<std::string> unresolved = std::move(m_unresolvedFaceLooks);
     std::string material = std::move(m_material);
+    MassOverride massOverride = m_massOverride;
     static_cast<T&>(*this) = static_cast<const T&>(executed);
     m_appearance = std::move(appearance);
     m_faceAppearances = std::move(faces);
     m_unresolvedFaceLooks = std::move(unresolved);
     m_material = std::move(material);
+    m_massOverride = massOverride;
   }
 
   std::string m_name;
   std::string m_material;
+  MassOverride m_massOverride;
   Appearance m_appearance;
   std::vector<FaceAppearance> m_faceAppearances;
   std::vector<std::string> m_unresolvedFaceLooks;

@@ -548,8 +548,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "hidden bodies, the measure session and the explode state, which on "
      "somebody's running instance is their work. `revision` is what a "
      "guarded write (add_feature, modify_feature, delete_feature, "
-     "set_material, batch) names as expect_revision. A datum fitted to a "
-     "body (from_fit) carries `fitted`, what its last regeneration fitted "
+     "set_material, set_mass_override, batch) names as expect_revision. A "
+     "datum fitted to a body (from_fit) carries `fitted`, what its last "
+     "regeneration fitted "
      "(fit_primitive's reply).",
      "part?:string|int", remote::NoFlags,
      "bodies:{bbox_max:number[], bbox_min:number[], created_by:int, "

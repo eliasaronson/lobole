@@ -1729,6 +1729,17 @@ _reference("set_material", "Assign a material — it drives mass, BOM and FEM as
           "unrecognised slug is refused.")
 
 
+_reference("set_mass_override", "Say what a body WEIGHS when its material's "
+          "density does not: an envelope (a solid tyre, a cell block as one "
+          "prism, a sandwich panel). Address it as set_material. "
+          "density_kg_m3 (its stuff's density; carried through Booleans, "
+          "patterns and Derived copies like the material) OR mass_g (this "
+          "one body weighs exactly this, spread evenly). Neither clears it. "
+          "mass_properties then says mass_source per body and lists the "
+          "bodies in `overridden`; the BOM, the assembly centre of mass and "
+          "a study's density follow it.")
+
+
 # ---------------------------------------------------------------------------
 # Sketch
 # ---------------------------------------------------------------------------

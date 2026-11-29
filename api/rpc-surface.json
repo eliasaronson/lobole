@@ -302,6 +302,7 @@
   "set_job_part": ["configuration", "id", "job"],
   "set_job_placement": ["enabled", "job", "lay_face_up", "part", "pos", "pos_expr", "rot_z", "rot_z_expr", "setup"],
   "set_keybinding": ["chord", "command", "reset"],
+  "set_mass_override": ["body", "body_name", "density_kg_m3", "expect_revision", "feature_id", "mass_g"],
   "set_mate": ["ball_rotation", "cone_deg", "cone_deg_expr", "dx", "dx_expr", "dx_range_mm", "dx_range_mm_expr", "dy", "dy_expr", "dy_range_mm", "dy_range_mm_expr", "flipped", "id", "name", "offset", "offset_expr", "offset_range_mm", "offset_range_mm_expr", "path", "rotation_deg", "rotation_deg_expr", "rotation_range_deg", "rotation_range_deg_expr"],
   "set_material": ["body", "body_name", "expect_revision", "feature_id", "material"],
   "set_mesh_display": ["simulation", "study", "view"],

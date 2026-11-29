@@ -27,6 +27,7 @@
 #include <vector>
 
 class Document;
+struct Body;
 namespace CADMaterials {
 struct MaterialProperties;
 }
@@ -510,6 +511,12 @@ struct Study {
 // refused where the library's would be, and solved where it would be.
 CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
                                                   const std::string& slug);
+// The row `body` is solved with: the one above for its material, its
+// density then the body's mass override's when it has one
+// (docs/inspect/README.md#mass-overrides) -- what a modal study and gravity
+// weigh it by. A study's own material still replaces everything.
+CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
+                                                  const Body& body);
 
 // Empty when `solver` can solve a study of `type`; otherwise why not, naming
 // what can: CalculiX solves static and buckling studies (modal and topology

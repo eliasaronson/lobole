@@ -505,6 +505,31 @@ bool Document::Regenerate() {
       }
       return std::nullopt;
     };
+    // The mass override (MassOverride) by the same key and the same chain,
+    // with one difference: a DENSITY is the stuff's and continues through a
+    // re-owning feature as the material does, a MASS is the one body's and
+    // does not (a Split of a 9 kg tyre is not two 9 kg halves). nullopt where
+    // the chain ends at a feature that works its material out itself.
+    const auto overrideOf =
+        [this](const Feature* f) -> std::optional<MassOverride> {
+      if (f->GetMassOverride().Any())
+        return f->GetMassOverride();
+      for (size_t hops = 0; hops <= m_features.size(); hops++) {
+        const uint64_t source = f->MaterialSource();
+        if (source == 0)
+          return f->StampsOwnMaterial()
+                     ? std::nullopt
+                     : std::optional<MassOverride>(MassOverride{});
+        f = FindFeatureById(source);
+        if (f == nullptr)
+          return std::nullopt;
+        if (f->GetMassOverride().densityKgM3)
+          return MassOverride{f->GetMassOverride().densityKgM3, {}};
+        if (f->GetMassOverride().massG)
+          return MassOverride{};
+      }
+      return std::nullopt;
+    };
     for (Body& b : m_bodies) {
       const Feature* f = FindFeatureById(b.createdBy);
       if (f == nullptr) {
@@ -513,8 +538,24 @@ bool Document::Regenerate() {
         const int owner = OwnerIndex(b.createdBy);
         if (owner >= 0 && !m_features[owner]->GetMaterial().empty())
           b.material = m_features[owner]->GetMaterial();
+        if (owner >= 0 && m_features[owner]->GetMassOverride().Any())
+          b.massOverride = m_features[owner]->GetMassOverride();
         continue;
       }
+      // Always written, so a cached body never keeps a cleared override. A
+      // Derived copy with none of its own takes its source body's; a chain
+      // that ends anywhere else without one has none.
+      std::optional<MassOverride> o = overrideOf(f);
+      if (!o) {
+        o = MassOverride{};
+        if (const auto* d = dynamic_cast<const DerivedFeature*>(f))
+          for (const DerivedBody& sb : d->snapshot)
+            if (sb.name == b.name) {
+              o = sb.massOverride;
+              break;
+            }
+      }
+      b.massOverride = *o;
       if (!f->StampsOwnMaterial() || !f->GetMaterial().empty()) {
         if (const std::optional<std::string> m = materialOf(f))
           b.material = *m;
@@ -611,6 +652,7 @@ bool Document::Regenerate() {
     fj.erase("appearance");
     fj.erase("face_appearance");
     fj.erase("material");
+    fj.erase("mass_override"); // what the bodies weigh, never their shape
     // An import is WHAT it imports, not where the file sits: a save adopts
     // staged files into the project directory and rewrites the path, which
     // must not read as a changed part (every Derived copy of an imported

@@ -195,6 +195,13 @@ void Hasher::Bodies(const std::vector<Body>& bodies) {
     F64(m.youngGPa);
     F64(m.poisson);
     F64(m.yieldMPa);
+    // What it weighs over its material (a study's density reads it); only
+    // when set, so every body without one keeps the key it had.
+    if (b.massOverride.Any()) {
+      Str("mass_override");
+      F64(b.massOverride.densityKgM3.value_or(0.0));
+      F64(b.massOverride.massG.value_or(0.0));
+    }
     U64(b.reference ? 1 : 0);
     U64(b.threadRegions.size());
     for (const ThreadRegion& t : b.threadRegions) {

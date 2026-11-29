@@ -1,0 +1,38 @@
+{
+  "format": "designer-document",
+  "version": 240,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Tyre envelope",
+      "id": 1,
+      "material": "rubber",
+      "mass_override": {"mass_g": 9000.0},
+      "position": [0, 0, 0],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 10.0
+    },
+    {
+      "type": "Box",
+      "name": "Sandwich panel",
+      "id": 2,
+      "material": "carbon_fibre",
+      "mass_override": {"density_kg_m3": 400.0},
+      "position": [200, 0, 0],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 10.0
+    },
+    {
+      "type": "Box",
+      "name": "Tube stub",
+      "id": 3,
+      "material": "steel_4130_normalized",
+      "position": [400, 0, 0],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 10.0
+    }
+  ]
+}

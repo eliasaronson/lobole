@@ -1050,7 +1050,10 @@ rook of one piece part are two lines, named `piece (pawn)` -- so a
 sub-assembly placed twice doubles its parts' quantities; hidden or suppressed occurrences (at any level) are left
 out. A row carries `configuration` (its name, `""` for the part's active
 one) and `configuration_id`, quantity, material, unit and total mass (null
-when a body has no density), and for a generated standard part its
+when a body has no density; a body's
+[mass override](../inspect/README.md#mass-overrides) counts, and the row
+names those bodies in `overridden`, the panel starring its mass), and for a
+generated standard part its
 `standard` and `designation`; the CSV has a `configuration` column after
 `part`. A printed part's row also weighs it as it prints (`printed`
 {unit_mass_g, total_mass_g}, or {why}: its walls, shells and infill, as

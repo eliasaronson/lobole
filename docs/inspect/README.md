@@ -246,8 +246,8 @@ the figure (the kernel cases' floor) `warnings` names the body and the faces
 whose estimate did not settle, and `compare_geometry` repeats the warning
 beside its volumes. `get_state`'s digest stays a bare `volume_mm3`; an
 assembly's occurrence rows carry no uncertainty yet. Density comes from
-the body's material; a body with
-no material has no mass rather than an assumed density, and the BOM names it
+the body's material, or its [mass override](#mass-overrides); a body with
+neither has no mass rather than an assumed density, and the BOM names it
 in `warnings`. On an assembly tab without `part` it aggregates every visible
 occurrence in world space. Its bbox is measured off the surfaces, and so are
 `get_state`'s and every mutating reply's `digest`: the conservative bound
@@ -266,6 +266,56 @@ that centre (`inertia_g_mm2`).
 The Properties dock shows the same numbers for the active part (cached by
 document version), and a centre-of-gravity marker can be drawn in the
 viewport.
+
+### Mass overrides
+
+A model is often an ENVELOPE of the thing: a solid tyre torus (a real tyre
+is a few kilograms of rubber and cord), a cell block as one prism, a
+CFRP/Nomex sandwich panel that no library row is, a seat's solid shell. Its
+volume times its material's density is then wrong, and so is every centre
+of mass and inertia built on it. A body's mass override says what it weighs
+instead; the material still says what it IS (its look, a study's
+stiffness, its grade on a drawing, its CAM class).
+
+`set_mass_override {feature_id | body | body_name, density_kg_m3? |
+mass_g?}` addresses a body as `set_material` does and writes its creating
+feature (`Feature::MassOverride`, saved as `mass_override`). One form,
+never both; neither clears it; a value that is not positive is refused.
+The body context menu in the feature tree has the same (Mass override:
+none, a density or a mass, the fields starting at what the body weighs
+now).
+
+- `density_kg_m3`: its stuff weighs this per volume. A property of the
+  stuff, so it is continued exactly as the material is
+  ([the feature that holds a material](../rendering/materials.md#the-feature-that-holds-a-material)):
+  through a Boolean, a body pattern or mirror and a Split, and into a
+  Derived copy.
+- `mass_g`: this one body weighs exactly this, spread evenly over its
+  volume. A property of that body, so a feature that re-owns it does not
+  carry it (a Split of a 9 kg tyre is not two 9 kg halves); a Derived
+  copy, which is the same body, does.
+
+`Measure::MassOfBodies` is the one reader, so everything that weighs a
+body follows it: `mass_properties` (a body, a part, an occurrence, an
+assembly's total, with its centre of mass and `inertia_g_mm2`), the BOM,
+requirements and design sweeps on a mass, motion and contact. An override
+makes the mass known on a body with no material, and wins over an
+occurrence's material (that changes what the bodies are made of, not
+what an envelope was declared to weigh). A study weighs the body's
+elements by the override's density (a `mass_g`'s over the body's volume)
+where it needs one, modal or under gravity (`fem::StudyMaterialRow`), and
+its input key hashes it; a study's own material still replaces everything.
+
+**A report says when a number is an override.** Each body row of
+`mass_properties` has `mass_source`: `material`, `density_override` or
+`mass_override`, beside the `mass_override` it was given (and `density`,
+the effective one). A part's `total`, each assembly occurrence row and the
+assembly's `total` list the overridden bodies in `overridden`; a BOM row
+does too, and the BOM panel stars its mass and names them in the hover.
+The Properties dock says "Includes a mass override" with the names.
+
+The override is out of the regen chain hash, as the material is: setting
+one is a cache hit and a restamp, never a rebuild.
 
 ### The oriented box
 
@@ -1250,6 +1300,15 @@ exact to rounding, not to the decimal a person would write.
 
 ## How it is tested
 
+`test_mass_override.cpp` (a mass override is what the body weighs, its
+inertia scaled with it and its density the effective one; a density
+override; clearing one through the cache; it wins over an occurrence's
+material and weighs a body with no material; a part's and an assembly's
+centre of mass move to the overridden body; a density continues through a
+Boolean set after it and a mass does not; a Derived copy carries its
+source's through the snapshot; the round trip and the refusals; a study's
+density), `mass_override_smoke` (the RPC, the reports and the BOM, and a
+refused call that changes nothing), the `vNEXT-mass-override` golden,
 `test_integrate.cpp` (`cad::Integrate` against closed forms: a bar through
 a tube's wall and nine of them, a cylinder cut on a slant with its ellipse
 as a conic and as a rational B-spline, an extruded 24-span spline loop, a

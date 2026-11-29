@@ -190,6 +190,7 @@ BomTable ComputeBomOf(AppState& state,
       fresh.unitVolume = mass->volume;
       fresh.massKnown = mass->massKnown;
       fresh.unitMassG = mass->massG;
+      fresh.overridden = mass->overridden;
       for (size_t i = 0; i < mass->bodies.size(); i++) {
         if (i == 0)
           fresh.material = mass->bodies[i].material;

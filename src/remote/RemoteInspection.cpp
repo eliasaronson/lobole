@@ -1351,7 +1351,13 @@ static constexpr MethodDoc InspectionMethods[] = {
      "MASS's, g mm^2, about that row's centre of mass, world axes, the "
      "total's every body or occurrence carried to the common centre "
      "(parallel axis); absent with `inertia_why` when a mass is unknown "
-     "(docs/inspect/README.md#mass-properties). The bbox here is MEASURED off "
+     "(docs/inspect/README.md#mass-properties). Each body row says "
+     "`mass_source`: `material`, or `density_override` / `mass_override` "
+     "with the `mass_override` it was given (set_mass_override; "
+     "`density` is then the effective one, a mass_g's over the volume); "
+     "a part's `total`, an assembly occurrence row and the assembly's "
+     "`total` list the bodies so weighed in `overridden` "
+     "(docs/inspect/README.md#mass-overrides). The bbox here is MEASURED off "
      "the surfaces, the same "
      "box "
      "get_state and the digest report. "
@@ -1398,17 +1404,20 @@ static constexpr MethodDoc InspectionMethods[] = {
      "mass_g:number|null, material:string, name:string, "
      "surface_area_mm2:number, volume_mm3:number, density?:number, "
      "volume_uncertainty_mm3?:number, area_uncertainty_mm2?:number, "
-     "printed?:object|null, obox_mm?:object|null}[], warnings?:string[], "
+     "printed?:object|null, obox_mm?:object|null, mass_source:string, "
+     "mass_override?:{density_kg_m3?:number, mass_g?:number}}[], "
+     "warnings?:string[], "
      "bbox_mm:{max:number[], min:number[], size:number[]}|null, "
      "obox_mm:{size:number[], axes:number[][], center:number[], "
      "axes_from:string, note?:string}|null, "
      "total:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, volume_mm3:number, inertia_g_mm2?:number[][], "
-     "inertia_why?:string, printed?:object}, "
+     "inertia_why?:string, printed?:object, overridden?:string[]}, "
      "occurrences?:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, name:string, occurrence:int, part_id:int, "
      "inertia_g_mm2?:number[][], inertia_why?:string, "
-     "volume_mm3:number, mass_from:string, printed?:object}[]"},
+     "volume_mm3:number, mass_from:string, printed?:object, "
+     "overridden?:string[]}[]"},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -5813,6 +5822,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
              {om.centerOfMass.x, om.centerOfMass.y, om.centerOfMass.z}}};
         entry["mass_g"] = om.massKnown ? json(om.massG) : json(nullptr);
         entry["center_of_mass_from"] = om.massKnown ? "mass" : "volume";
+        if (!om.overridden.empty())
+          entry["overridden"] = om.overridden; // weighed by their override
         if (om.massKnown)
           entry["inertia_g_mm2"] = Mat3Json(om.inertiaGmm2);
         else
@@ -5927,6 +5938,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             {"center_of_mass_mm", {com.x, com.y, com.z}},
             {"center_of_mass_from", am.massKnown ? "mass" : "volume"},
             {"mass_g", am.massKnown ? json(am.massG) : json(nullptr)}}}};
+      if (!am.overridden.empty())
+        out["total"]["overridden"] = am.overridden;
       // The solid total's inertia about that centre of mass: each
       // occurrence's own carried there (parallel axis).
       if (am.massKnown) {
@@ -6045,6 +6058,17 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           entry["obox_mm"] = OrientedBoxJson({pieces.back()});
         }
       }
+      // Where the mass came from: the material, or the body's override
+      // (set_mass_override), whose value is beside it.
+      entry["mass_source"] = bm.massSource;
+      if (bm.massSource != "material" && i < weighed.size()) {
+        json o = json::object();
+        if (weighed[i]->massOverride.densityKgM3)
+          o["density_kg_m3"] = *weighed[i]->massOverride.densityKgM3;
+        if (weighed[i]->massOverride.massG)
+          o["mass_g"] = *weighed[i]->massOverride.massG;
+        entry["mass_override"] = std::move(o);
+      }
       if (bm.massKnown) {
         entry["density"] = bm.density;
         entry["mass_g"] = bm.massG;
@@ -6052,7 +6076,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       } else {
         entry["mass_g"] = nullptr;
         entry["inertia_why"] = "no density: the body has no material "
-                               "(set_material), so only the volume's "
+                               "(set_material) and no mass override "
+                               "(set_mass_override), so only the volume's "
                                "`inertia` (mm^5) is known";
       }
       // v181: what it weighs PRINTED (walls, shells, infill), beside the
@@ -6086,6 +6111,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                {"center_of_mass_mm", {com.x, com.y, com.z}},
                {"center_of_mass_from", mass->massKnown ? "mass" : "volume"},
                {"mass_g", mass->massKnown ? json(mass->massG) : json(nullptr)}};
+    if (!mass->overridden.empty())
+      total["overridden"] = mass->overridden; // weighed by their override
     if (mass->massKnown)
       total["inertia_g_mm2"] = Mat3Json(mass->inertiaGmm2);
     else

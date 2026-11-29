@@ -9,6 +9,7 @@
 #include "core/ElementHistory.h"
 #include "core/HeavyBuild.h"
 #include "core/ImportAlign.h"
+#include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/Primitives.h"
 #include "core/PrintAllowance.h"
@@ -713,6 +714,44 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
     IM_CHECK_EQ(Doc()->GetFeature(0)->GetName(), a);
     IM_CHECK_EQ(Doc()->GetFeature(1)->GetName(), b);
+  };
+
+  // A body's mass override from its own menu
+  // (docs/inspect/README.md#mass-overrides): a typed mass is what the body
+  // then weighs, and undo takes it back.
+  t = IM_REGISTER_TEST(engine, "document", "body_menu_mass_override");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    Doc()->GetFeature(0)->SetMaterial("steel");
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    const auto weigh = [] {
+      const auto m = Measure::MassOfBodies(Doc()->GetBodies());
+      return m && m->massKnown ? m->massG : -1.0;
+    };
+    const double steel = weigh();
+    IM_CHECK_GT(steel, 0.0);
+
+    const std::string row =
+        "//###Model/**/" + Doc()->GetBodies().at(0).name + "##body";
+    ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/Mass override");
+    ctx->Yield(2);
+    // The submenu is a window of its own, named by its depth.
+    ctx->ItemInputValue("//###Menu_00/Mass (g)##massov", "250");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->GetFeature(0)->GetMassOverride().massG.has_value());
+    IM_CHECK_LT(std::abs(weigh() - 250.0), 1e-9);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield();
+
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("Edit/Undo");
+    ctx->Yield(2);
+    IM_CHECK(!Doc()->GetFeature(0)->GetMassOverride().Any());
+    IM_CHECK_LT(std::abs(weigh() - steel), 1e-9);
   };
 
   t = IM_REGISTER_TEST(engine, "properties", "edit_box_width_undo");

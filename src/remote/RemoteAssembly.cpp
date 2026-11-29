@@ -596,7 +596,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "prints) or {why}, null when not printed, and `plates` [{plate, "
      "pieces}]: the printed parts holding Derived copies of it. "
      "`total.made_mass_g` weighs the whole as made: printed rows printed, "
-     "the rest solid.",
+     "the rest solid. A row whose mass rests on a body's mass override "
+     "(set_mass_override) lists those bodies in `overridden`.",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -4293,6 +4294,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       row["unit_mass_g"] = r.massKnown ? json(r.unitMassG) : json(nullptr);
       row["total_mass_g"] =
           r.massKnown ? json(r.unitMassG * r.quantity) : json(nullptr);
+      // The bodies whose mass is an override, not their material's.
+      if (!r.overridden.empty())
+        row["overridden"] = r.overridden;
       // A printed part: what one weighs as it prints, or why that is not
       // known; null for a part not printed. And the plates it prints on.
       if (r.printed)

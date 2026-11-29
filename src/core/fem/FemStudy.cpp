@@ -3,6 +3,7 @@
 
 #include "core/fem/FemStudy.h"
 #include "core/ElementHistory.h"
+#include "core/MassProps.h"
 #include "core/PrintedMass.h"
 
 #include <BRepAdaptor_Surface.hxx>
@@ -401,6 +402,15 @@ CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
   row.yieldMPa = m.yieldMPa;
   row.conductivityWmK = m.conductivityWmK;
   row.expansionPerK = m.expansionPerK;
+  return row;
+}
+
+CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
+                                                  const Body& body) {
+  CADMaterials::MaterialProperties row = StudyMaterialRow(study, body.material);
+  if (!study.material)
+    if (const std::optional<double> d = Measure::OverrideDensity(body))
+      row.density = *d;
   return row;
 }
 
@@ -1836,7 +1846,7 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
 
     // Material must have stiffness data (0 = unknown, like density); a
     // thermal study's, a conductivity instead.
-    const auto mp = StudyMaterialRow(study, body.material);
+    const auto mp = StudyMaterialRow(study, body);
     if (!thermalStudy)
       if (const std::string why = CADMaterials::ElasticDataRefusal(mp);
           !why.empty())
@@ -4466,7 +4476,7 @@ bool PrepareTopology(const Document& doc, Study& study, TopoInput& out,
       settings.faceSizes.push_back({rf.faceIndex, study.refinements[i].size});
   }
 
-  const auto mp = StudyMaterialRow(study, body.material);
+  const auto mp = StudyMaterialRow(study, body);
   if (const std::string why = CADMaterials::ElasticDataRefusal(mp);
       !why.empty())
     return fail("body '" + body.name + "': material '" +

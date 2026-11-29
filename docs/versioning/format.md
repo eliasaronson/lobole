@@ -375,6 +375,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A feature's `mass_override` ({`density_kg_m3`} or {`mass_g`}): what the bodies it creates weigh over their material's density, and a Derived snapshot body's too ([mass overrides](../inspect/README.md#mass-overrides)); the `steel_4130_normalized` material. Golden `vNEXT-mass-override`. |
 
 ## Paths in a project
 

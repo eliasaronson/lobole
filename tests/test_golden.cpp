@@ -10,6 +10,7 @@
 #include "TestIO.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/MassProps.h"
 #include "core/Occurrence.h"
 #include "core/PrintAllowance.h"
 #include "core/Requirements.h"
@@ -969,6 +970,22 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       got.push_back(body.material);
     std::sort(got.begin(), got.end());
     CHECK(got == expect.at("body_materials").get<std::vector<std::string>>());
+  }
+  // vNEXT: what each body weighs, its mass override's where it has one.
+  if (expect.contains("body_masses_g")) {
+    const auto mass = Measure::MassOfBodies(doc.GetBodies());
+    REQUIRE(mass.has_value());
+    std::vector<double> got;
+    for (const Measure::BodyMass& bm : mass->bodies) {
+      REQUIRE(bm.massKnown);
+      got.push_back(bm.massG);
+    }
+    auto want = expect.at("body_masses_g").get<std::vector<double>>();
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    REQUIRE(got.size() == want.size());
+    for (size_t i = 0; i < got.size(); i++)
+      CHECK_THAT(got[i], Catch::Matchers::WithinRel(want[i], 1e-6));
   }
   // v182: a Derived copy's size bands, carried from its source in the
   // snapshot and stamped on the copy under its own face names.

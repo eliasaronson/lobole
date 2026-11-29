@@ -6,6 +6,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/DerivedActions.h"
 #include "ui/DockLayout.h" // PanelHeading
+#include "ui/ExprInput.h"
 #include "ui/FeatureBuildJob.h"
 #include "ui/PanelTitles.h"
 #include "ui/TemplateActions.h"
@@ -89,6 +90,13 @@ void DrawMassPropertiesSection(AppState& state) {
     ImGui::Text("Mass: %.3f g", cache.massG);
   else
     ImGui::TextDisabled("Mass: unknown (assign a material)");
+  // Say when the number is not the materials' alone.
+  if (!cache.overridden.empty()) {
+    std::string names;
+    for (const std::string& n : cache.overridden)
+      names += (names.empty() ? "" : ", ") + n;
+    TextDisabledWrapped("Includes a mass override: " + names);
+  }
   ImGui::Text("Center of mass:");
   ImGui::Text("  (%.3f, %.3f, %.3f)", cache.centerOfMass.x,
               cache.centerOfMass.y, cache.centerOfMass.z);
@@ -826,6 +834,56 @@ void DrawFeatureTreePanel(AppState& state) {
             if (ImGui::MenuItem(mat.name.c_str(), nullptr,
                                 current == MaterialLibrary::Slug(type)))
               setMaterial(MaterialLibrary::Slug(type));
+          }
+          ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Mass override")) {
+          // What the body WEIGHS over its material
+          // (docs/inspect/README.md#mass-overrides): a density, or the one
+          // body's mass. The fields start at what it weighs now, so a value
+          // is edited from the body's own and never from a literal.
+          size_t creatorIndex = 0;
+          Feature* creator = doc->FindFeatureById(createdBy, &creatorIndex);
+          if (creator != nullptr) {
+            const MassOverride current = creator->GetMassOverride();
+            static double s_density = 0.0, s_mass = 0.0;
+            if (!ImGui::IsAnyItemActive()) {
+              const auto now =
+                  Measure::MassOfBodies({doc->GetBodies()[bi]}, nullptr);
+              const bool known =
+                  now && !now->bodies.empty() && now->bodies.front().massKnown;
+              s_density = known ? now->bodies.front().density : 0.0;
+              s_mass = known ? now->bodies.front().massG : 0.0;
+            }
+            const auto setOverride = [&](const MassOverride& next) {
+              nlohmann::json before = DocumentIO::FeatureToJson(*creator);
+              creator->SetMassOverride(next);
+              doc->Regenerate(); // cache hit: a restamp
+              nlohmann::json after = DocumentIO::FeatureToJson(*creator);
+              state.commands->PushApplied(
+                  std::make_unique<ModifyFeatureCommand>(creatorIndex, before,
+                                                         after));
+              committed = true; // bodies vector rebuilt: restart the loop
+            };
+            if (ImGui::MenuItem("None (the material's density)", nullptr,
+                                !current.Any()) &&
+                current.Any())
+              setOverride({});
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+            ExprInputDouble(state, "Density (kg/m\xc2\xb3)##massov", &s_density,
+                            "%.1f");
+            if (ImGui::IsItemDeactivatedAfterEdit() && s_density > 0.0 &&
+                std::isfinite(s_density))
+              setOverride({s_density, {}});
+            if (current.densityKgM3)
+              ImGui::TextDisabled("(set)");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+            ExprInputDouble(state, "Mass (g)##massov", &s_mass, "%.2f");
+            if (ImGui::IsItemDeactivatedAfterEdit() && s_mass > 0.0 &&
+                std::isfinite(s_mass))
+              setOverride({{}, s_mass});
+            if (current.massG)
+              ImGui::TextDisabled("(set)");
           }
           ImGui::EndMenu();
         }

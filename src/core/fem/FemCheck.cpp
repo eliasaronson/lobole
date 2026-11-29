@@ -102,7 +102,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
     for (const Body& body : doc.GetBodies()) {
       if (body.reference)
         continue;
-      const auto mp = StudyMaterialRow(study, body.material);
+      const auto mp = StudyMaterialRow(study, body);
       std::string why = CADMaterials::ElasticDataRefusal(mp);
       if (why.empty() && mp.density <= 0.0f)
         why = "has no density (needed for modal analysis)";
@@ -189,7 +189,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
       study.gravity.x != 0 || study.gravity.y != 0 || study.gravity.z != 0;
   for (const auto& [bodyIndex, placed] : perBody) {
     const Body& body = bodies[bodyIndex];
-    const auto mp = StudyMaterialRow(study, body.material);
+    const auto mp = StudyMaterialRow(study, body);
     const auto material = [&](std::string why) {
       StudyProblem& p = add("material", std::move(why));
       p.body = body.name;

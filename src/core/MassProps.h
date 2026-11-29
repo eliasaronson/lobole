@@ -34,7 +34,13 @@ struct BodyMass {
   double volumeUncertainty = 0.0;
   double areaUncertainty = 0.0;
   std::vector<int> unconvergedFaces;
-  double density = 0.0;      // kg/m^3; 0 = unknown
+  // kg/m^3; 0 = unknown. The EFFECTIVE one: the material's, or the body's
+  // mass override's (a mass_g's is mass / volume).
+  double density = 0.0;
+  // Where the mass came from: "material", "density_override" (the body's
+  // MassOverride::densityKgM3) or "mass_override" (its massG). An override
+  // wins over the material, an occurrence's included.
+  std::string massSource = "material";
   bool massKnown = false;
   double massG = 0.0; // valid when massKnown
   // The MASS's: `inertia` x density, g mm^2, about the CoM, world axes;
@@ -50,6 +56,9 @@ struct DocumentMass {
   glm::dvec3 centerOfMass{0.0};
   bool massKnown = true; // false when any body's density is unknown
   double massG = 0.0;
+  // The bodies whose mass is an override (BodyMass::massSource not
+  // "material"), by name: what every total that sums them names.
+  std::vector<std::string> overridden;
   // Every body's mass inertia carried to `centerOfMass` (parallel axis),
   // g mm^2, world axes; valid when massKnown.
   glm::dmat3 inertiaGmm2{0.0};
@@ -59,6 +68,14 @@ struct DocumentMass {
 // `materialOverride`'s density for all of them when it is set (an
 // occurrence made of another material than its part). nullopt (with `error`
 // set) when a shape's computation fails.
+// The density `body`'s mass override gives it, kg/m^3: its density_kg_m3,
+// or its mass_g over `volumeMm3` (the body's own volume, computed when
+// negative). nullopt when it has none -- the material's density stands.
+// What a study weighs a body's elements by (docs/inspect/README.md
+// #mass-overrides).
+std::optional<double> OverrideDensity(const Body& body,
+                                      double volumeMm3 = -1.0);
+
 std::optional<DocumentMass>
 MassOfBodies(const std::vector<Body>& bodies, std::string* error = nullptr,
              const std::string& materialOverride = {});

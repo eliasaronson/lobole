@@ -340,6 +340,8 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
     {"*/id", "an id"},
     {"*/appearance/**", "a colour, cosmetic"},
     {"*/face_appearance/**", "a colour, cosmetic"},
+    {"*/mass_override/**", "what the body weighs, beside its material: not "
+                           "geometry, and the material slug is no slot either"},
     {"*/rollback_before", "an index"},
     // Sketches.
     {"Sketch/plane/**",

@@ -1274,6 +1274,35 @@ Appearance AppearanceFromJson(const json& a) {
 }
 } // namespace
 
+namespace {
+// vNEXT: {density_kg_m3} or {mass_g} (docs/inspect/README.md
+// #mass-overrides); absent = the material's density.
+json MassOverrideToJson(const MassOverride& o) {
+  json j = json::object();
+  if (o.densityKgM3)
+    j["density_kg_m3"] = *o.densityKgM3;
+  if (o.massG)
+    j["mass_g"] = *o.massG;
+  return j;
+}
+
+// Refuses an unknown key, both forms, and a value that is not positive.
+MassOverride MassOverrideFromJson(const json& j, std::string_view what) {
+  readctx::RefuseUnknownKeys(j, {"density_kg_m3", "mass_g"}, what);
+  MassOverride o;
+  if (j.contains("density_kg_m3"))
+    o.densityKgM3 = j.at("density_kg_m3").get<double>();
+  if (j.contains("mass_g"))
+    o.massG = j.at("mass_g").get<double>();
+  if (!o.Any())
+    throw std::runtime_error(std::string(what) +
+                             " sets neither density_kg_m3 nor mass_g");
+  if (std::string why = MassOverrideRefusal(o); !why.empty())
+    throw std::runtime_error(std::string(what) + ": " + why);
+  return o;
+}
+} // namespace
+
 json FeatureToJson(const Feature& feature) {
   json j;
   j["type"] = feature.TypeName();
@@ -1284,6 +1313,8 @@ json FeatureToJson(const Feature& feature) {
   if (!feature.GetMaterial().empty()) { // omit default to keep JSON compact
     j["material"] = feature.GetMaterial();
   }
+  if (feature.GetMassOverride().Any()) // vNEXT; omit when the material's
+    j["mass_override"] = MassOverrideToJson(feature.GetMassOverride());
   if (feature.GetAppearance().Any()) // v54; omit when pure material
     j["appearance"] = AppearanceToJson(feature.GetAppearance());
   if (!feature.GetFaceAppearances().empty()) { // v164; omit when none
@@ -1590,6 +1621,8 @@ json FeatureToJson(const Feature& feature) {
               {"element_map", ElementMapToJson(b.elementMap)}};
       if (b.hasDisplayColor)
         bj["display_color"] = Vec3ToJson(b.displayColor);
+      if (b.massOverride.Any()) // vNEXT
+        bj["mass_override"] = MassOverrideToJson(b.massOverride);
       // v182: the source's size bands, as it read them.
       if (!b.fitBands.empty()) {
         json bands = json::array();
@@ -3130,9 +3163,14 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
               "angle_expr"}},
             {"Cope", {"member_id", "against", "mitre", "gap", "gap_expr"}},
         };
-    std::vector<std::string_view> accepted = {
-        "type",      "name", "id", "material", "appearance", "face_appearance",
-        "suppressed"};
+    std::vector<std::string_view> accepted = {"type",
+                                              "name",
+                                              "id",
+                                              "material",
+                                              "mass_override",
+                                              "appearance",
+                                              "face_appearance",
+                                              "suppressed"};
     const auto it = kTypeKeys.find(type);
     if (it == kTypeKeys.end())
       throw std::runtime_error("feature type '" + type +
@@ -3903,11 +3941,11 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         if (!seenBodies.insert(bj.dump()).second)
           throw std::runtime_error("Derived '" + name +
                                    "': its snapshot holds one body twice");
-        readctx::RefuseUnknownKeys(bj,
-                                   {"asset", "name", "material",
-                                    "source_created_by", "element_map",
-                                    "display_color", "fit_bands"},
-                                   "snapshot body");
+        readctx::RefuseUnknownKeys(
+            bj,
+            {"asset", "name", "material", "source_created_by", "element_map",
+             "display_color", "fit_bands", "mass_override"},
+            "snapshot body");
         DerivedBody b;
         b.asset = CheckedAssetName(bj.at("asset").get<std::string>());
         b.name = bj.value("name", std::string{});
@@ -3919,6 +3957,9 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
           b.hasDisplayColor = true;
           b.displayColor = Vec3FromJson(bj.at("display_color"));
         }
+        if (bj.contains("mass_override")) // vNEXT
+          b.massOverride = MassOverrideFromJson(bj.at("mass_override"),
+                                                "snapshot body mass_override");
         for (const json& fj : bj.value("fit_bands", json::array())) { // v182
           readctx::RefuseUnknownKeys(fj,
                                      {"face", "lower", "upper", "side",
@@ -4855,6 +4896,9 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       j.value("id", uint64_t{0})); // v1 files have no id; Document assigns
   out->SetMaterial(
       j.value("material", std::string{})); // absent (pre-v10) = default
+  if (j.contains("mass_override")) // absent (pre-vNEXT) = the material's
+    out->SetMassOverride(
+        MassOverrideFromJson(j.at("mass_override"), "mass_override"));
   if (j.contains("appearance")) {          // absent (pre-v54) = pure material
     readctx::RefuseUnknownKeys(
         j.at("appearance"), {"color", "roughness", "metallic"}, "appearance");

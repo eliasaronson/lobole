@@ -2564,6 +2564,9 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
       const glm::dmat3 rot(xf);
       om.inertiaGmm2 = rot * mass->inertiaGmm2 * glm::transpose(rot);
     }
+    om.overridden = mass->overridden;
+    for (const std::string& body : mass->overridden)
+      out.overridden.push_back(inst.path + "/" + body);
     out.occurrences.push_back(om);
 
     out.volume += mass->volume;

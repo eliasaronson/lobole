@@ -246,7 +246,7 @@ bool MaterialOf(const Body& body, const std::string& label, const Study& study,
   const AnalysisType type = study.type;
   const glm::dvec3& gravity = study.gravity;
   const bool plastic = study.nonlinear.plasticity;
-  const auto mp = StudyMaterialRow(study, body.material);
+  const auto mp = StudyMaterialRow(study, body);
   if (const std::string why = CADMaterials::ElasticDataRefusal(mp);
       !why.empty()) {
     if (error)
@@ -637,7 +637,7 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   std::set<std::pair<size_t, int>> touchingPlaced; // (set, body)
   for (auto& [bi, planning] : perBody) {
     const Body& body = meshedBodies[bi];
-    const auto mp = StudyMaterialRow(study, body.material);
+    const auto mp = StudyMaterialRow(study, body);
     const std::string bodyLabel =
         meshedOcc->name + (meshedBodies.size() > 1 ? "/" + body.name : "");
     if (const std::string why = CADMaterials::ElasticDataRefusal(mp);

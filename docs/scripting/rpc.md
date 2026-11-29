@@ -1024,8 +1024,9 @@ a comment — does not invalidate a reading. A guarded call answers with the
 `revision` it left, so a chain of writes guards each against the last.
 
 Guarded: `add_feature`, `modify_feature`, `delete_feature`, `set_material`,
-and `batch`, which checks once before its first call and answers with the
-revision after its last. The key is the dispatcher's, not the handler's: a
+`set_mass_override`, and `batch`, which checks once before its first call
+and answers with the revision after its last. The key is the dispatcher's,
+not the handler's: a
 row lists it as `expect_revision?:revision` and `rpc_params_gate` knows no
 branch reads it.
 

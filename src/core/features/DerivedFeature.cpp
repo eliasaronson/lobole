@@ -169,6 +169,7 @@ bool DerivedFeature::Execute(RegenContext& ctx) {
     body.name = sb.name;
     body.shape = std::move(placed);
     body.material = m_material.empty() ? sb.material : m_material;
+    body.massOverride = m_massOverride.Any() ? m_massOverride : sb.massOverride;
     body.createdBy = GetId();
     body.derivedFrom = sb.sourceCreatedBy;
     body.reference = reference;
@@ -208,6 +209,12 @@ void HashBody(inputhash::Hasher& h, const DerivedBody& b,
   h.Shape(shape);
   h.Str(b.name);
   h.Str(b.material);
+  // Only when there is one, so a copy without keeps the key it had.
+  if (b.massOverride.Any()) {
+    h.Str("mass_override");
+    h.F64(b.massOverride.densityKgM3.value_or(0.0));
+    h.F64(b.massOverride.massG.value_or(0.0));
+  }
   h.U64(b.sourceCreatedBy);
   h.U64(b.elementMap.names.size());
   for (const auto& [index, name] : b.elementMap.names) {
@@ -473,6 +480,7 @@ std::string Take(const DerivedFeature& feature, const Document& source,
     db.asset = AssetNameFor(bytes);
     db.name = b.name;
     db.material = b.material;
+    db.massOverride = b.massOverride;
     db.sourceCreatedBy = b.createdBy;
     db.elementMap = b.elementMap;
     db.hasDisplayColor = b.hasDisplayColor;

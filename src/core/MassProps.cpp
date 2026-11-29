@@ -8,6 +8,26 @@
 
 namespace Measure {
 
+std::optional<double> OverrideDensity(const Body& body, double volumeMm3) {
+  if (body.massOverride.densityKgM3)
+    return body.massOverride.densityKgM3;
+  if (!body.massOverride.massG)
+    return std::nullopt;
+  if (volumeMm3 < 0.0) {
+    if (body.IsMesh())
+      volumeMm3 = mesh::ComputeMassProperties(*body.mesh).volume;
+    else {
+      CADShape::MassProps mp;
+      if (!body.shape.ComputeMassProps(mp))
+        return std::nullopt;
+      volumeMm3 = mp.volume;
+    }
+  }
+  if (!(volumeMm3 > 0.0))
+    return std::nullopt;
+  return *body.massOverride.massG / (volumeMm3 * 1e-6);
+}
+
 std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
                                          std::string* error,
                                          const std::string& materialOverride) {
@@ -58,13 +78,29 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
     for (int r = 0; r < 3; r++)
       for (int c = 0; c < 3; c++)
         bm.inertia[r][c] = mp.inertia[r][c];
-    const double density =
-        CADMaterials::MaterialLibrary::GetMaterialOrDefault(bm.material)
-            .density;
-    if (!bm.material.empty() && density > 0.0) {
+    // The material's density, unless the body says what it weighs
+    // (MassOverride): an override wins over the material, an occurrence's
+    // included, and makes the mass known on a body with no material.
+    double density =
+        bm.material.empty()
+            ? 0.0
+            : CADMaterials::MaterialLibrary::GetMaterialOrDefault(bm.material)
+                  .density;
+    if (body.massOverride.densityKgM3) {
+      density = *body.massOverride.densityKgM3;
+      bm.massSource = "density_override";
+    } else if (body.massOverride.massG && mp.volume > 0.0) {
+      density = *body.massOverride.massG / (mp.volume * 1e-6);
+      bm.massSource = "mass_override";
+    }
+    if (bm.massSource != "material")
+      out.overridden.push_back(bm.name);
+    if (density > 0.0) {
       bm.density = density;
       bm.massKnown = true;
-      bm.massG = density * mp.volume * 1e-6;
+      // A mass override's mass is the one asked, not a round trip of it.
+      bm.massG = bm.massSource == "mass_override" ? *body.massOverride.massG
+                                                  : density * mp.volume * 1e-6;
       // g/mm^3 = kg/m^3 * 1e-6.
       for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++)

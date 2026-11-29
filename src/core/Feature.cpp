@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "cad/CADMaterials.h"
 #include "core/AxisRef.h"
@@ -988,4 +989,26 @@ void Feature::SetMaterial(const std::string& material) {
   // cannot reach this.
   (void)CADMaterials::MaterialLibrary::MaterialTypeFromString(material);
   m_material = material;
+}
+
+std::string MassOverrideRefusal(const MassOverride& o) {
+  if (o.densityKgM3 && o.massG)
+    return "a mass override is a density_kg_m3 OR a mass_g, not both: a "
+           "density says what the body's stuff weighs, a mass what the one "
+           "body weighs";
+  const auto bad = [](double v) { return !std::isfinite(v) || v <= 0.0; };
+  if (o.densityKgM3 && bad(*o.densityKgM3))
+    return "density_kg_m3 must be a positive number (kg/m^3: water is 1000), "
+           "got " +
+           std::to_string(*o.densityKgM3);
+  if (o.massG && bad(*o.massG))
+    return "mass_g must be a positive number (grams), got " +
+           std::to_string(*o.massG);
+  return {};
+}
+
+void Feature::SetMassOverride(const MassOverride& o) {
+  if (std::string why = MassOverrideRefusal(o); !why.empty())
+    throw std::runtime_error(why);
+  m_massOverride = o;
 }

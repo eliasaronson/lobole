@@ -73,6 +73,9 @@ cache hit) still reaches every body.
   null that way). A feature a body's material is continued from (a
   Boolean's target, through `MaterialSource`) is accepted, since its
   material reaches that body.
+- A body's [mass override](../inspect/README.md#mass-overrides) is held
+  beside the material and stamped by the same key: a density override is
+  continued as the material is, a mass override (one body's mass) is not.
 - The appearance override is not continued the same way: a Boolean's body
   shows the Boolean's appearance, which is empty unless one was set on it.
 

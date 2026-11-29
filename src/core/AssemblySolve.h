@@ -573,6 +573,8 @@ struct OccurrenceMass {
   double massG = 0.0;           // valid when massKnown
   // About centerOfMass, world axes, in g mm^2; valid when massKnown.
   glm::dmat3 inertiaGmm2{0.0};
+  // Its bodies whose mass is an override (Measure::DocumentMass::overridden).
+  std::vector<std::string> overridden;
 };
 
 // The inertia of masses about their common centre, world axes, g mm^2: each
@@ -605,6 +607,8 @@ struct AssemblyMass {
   // g mm^2, world axes; valid when massKnown.
   glm::dmat3 inertiaGmm2{0.0};
   std::vector<std::string> skipped; // occurrences that could not be measured
+  // "<occurrence path>/<body>" for every body weighed by its mass override.
+  std::vector<std::string> overridden;
 };
 
 // Aggregate every visible, non-suppressed occurrence's part mass into world

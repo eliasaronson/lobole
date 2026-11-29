@@ -61,6 +61,9 @@ struct BomRow {
   double unitVolume = 0.0; // mm^3, all bodies of the part
   bool massKnown = false;
   double unitMassG = 0.0; // valid when massKnown
+  // The part's bodies weighed by their mass override, not their material
+  // (docs/inspect/README.md#mass-overrides): what the row's mass rests on.
+  std::vector<std::string> overridden;
   // A BOUGHT part, and what to order it as: the standard's name ("iso4762")
   // and the designation ("ISO 4762 M6x50"). Both empty for a part somebody
   // modelled (docs/parts/README.md#bom-and-drawings).

@@ -948,6 +948,25 @@ static constexpr MethodDoc ModelingMethods[] = {
      "material?:string, feature_id?:int>=0, body?:int>=0, "
      "body_name?:string, expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable},
+    {"set_mass_override",
+     "What a body WEIGHS when its material's density does not say it: an "
+     "envelope (a solid tyre, a cell block as one prism, a sandwich panel). "
+     "Addressed as set_material (feature_id | body | body_name, written on "
+     "the creating feature). density_kg_m3: its stuff weighs this per "
+     "volume (continued like the material through a Boolean, a body "
+     "pattern or mirror, a Split, and into a Derived copy). mass_g: this "
+     "one body weighs exactly this, spread evenly over its volume (NOT "
+     "continued through a feature that re-owns the body). Neither clears "
+     "the override; both, or a value that is not positive, is refused. The "
+     "material stays what the body IS (look, FEM stiffness, grade, CAM "
+     "class); the override wins over it for mass_properties (mass, centre "
+     "of mass, inertia_g_mm2; each body row says mass_source: material | "
+     "density_override | mass_override, a total lists `overridden`), the "
+     "BOM, requirements, motion, an occurrence's material, and a study's "
+     "density (modal, gravity). Returns regen and digest.",
+     "density_kg_m3?:number, mass_g?:number, feature_id?:int>=0, "
+     "body?:int>=0, body_name?:string, expect_revision?:revision",
+     remote::NeedsPart | remote::Deferrable},
     {"set_appearance",
      "Visual override SEPARATE from the physical material (v54): "
      "{feature_id|body|body_name (as set_material), color?: [r,g,b] LINEAR "
@@ -2857,6 +2876,31 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // are unchanged and SyncDocumentRenderers would skip the re-push. Force a
     // resync so the shaded body recolors immediately (no other edit needed).
     state.gpu.syncedDocumentVersion = UINT64_MAX;
+    json out = json::object();
+    AttachRegen(out, doc, preDigest);
+    return out;
+  }
+  if (m == "set_mass_override") {
+    // What a body weighs over its material (MassOverride,
+    // docs/inspect/README.md#mass-overrides), on its creating feature, by the
+    // same addressing as set_material. Every parameter is read and checked
+    // before anything changes; neither form clears.
+    size_t index = 0;
+    Feature* f = BodyOwnerFor(*doc, p, "set_mass_override", index);
+    MassOverride o;
+    if (p.contains("density_kg_m3"))
+      o.densityKgM3 = p.at("density_kg_m3").get<double>();
+    if (p.contains("mass_g"))
+      o.massG = p.at("mass_g").get<double>();
+    if (std::string why = MassOverrideRefusal(o); !why.empty())
+      throw std::runtime_error(why);
+    const json preDigest = BodyDigestJson(*doc);
+    json before = DocumentIO::FeatureToJson(*f);
+    f->SetMassOverride(o);
+    doc->Regenerate(); // out of the chain hash: a cache hit and a restamp
+    json after = DocumentIO::FeatureToJson(*f);
+    state.commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
     json out = json::object();
     AttachRegen(out, doc, preDigest);
     return out;

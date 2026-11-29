@@ -1304,18 +1304,28 @@ void DrawBomWindow(AppState& state) {
     for (const BomRow* rp : rows) {
       const BomRow& r = *rp;
       const std::string material = r.material.empty() ? "-" : r.material;
-      const std::string unit = r.massKnown ? MassText(state, r.unitMassG) : "?";
+      // A mass that rests on a body's mass override is starred, and the
+      // hover names the bodies (docs/inspect/README.md#mass-overrides).
+      const char* star = r.overridden.empty() ? "" : "*";
+      const std::string unit =
+          r.massKnown ? MassText(state, r.unitMassG) + star : "?";
       const std::string total =
-          r.massKnown ? MassText(state, r.unitMassG * r.quantity) : "?";
+          r.massKnown ? MassText(state, r.unitMassG * r.quantity) + star : "?";
+      std::string overriddenText;
+      for (const std::string& b : r.overridden)
+        overriddenText += (overriddenText.empty() ? "" : ", ") + b;
       // Everything about the row, for the hover — the escape hatch for
       // whatever the column still cannot hold.
       // "piece (pawn)": one part in two configurations is two lines
       const std::string label = r.configuration.empty()
                                     ? r.partName
                                     : r.partName + " (" + r.configuration + ")";
-      const std::string full = label + "  x" + std::to_string(r.quantity) +
-                               "  " + material + "  " + unit + " each, " +
-                               total + " total";
+      const std::string full =
+          label + "  x" + std::to_string(r.quantity) + "  " + material + "  " +
+          unit + " each, " + total + " total" +
+          (overriddenText.empty()
+               ? std::string()
+               : "\n* weighed by its mass override: " + overriddenText);
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::TextUnformatted(label.c_str());
