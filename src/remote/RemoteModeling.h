@@ -62,8 +62,12 @@ std::vector<std::pair<std::string, std::string>> ConstraintValueUnits();
 // handler throws this with the build to run, before any edit; the server
 // parks the call on that build (ui::StartTrialBuild) and dispatches it
 // again once it is done, when the trial answers from the store. Only while
-// a HeavyTrialScope says the caller can park: inside a batch, or on the
-// second dispatch, the edit is committed and built as before.
+// a HeavyTrialScope says the caller can park: inside a batch the edit is
+// committed and built as before. A call parks on at most kTrialBuilds
+// trials: fit "reduce" tries the size asked and then up to two sizes that
+// fit (ReduceToFit), each a build no store holds until it has run, and the
+// dispatch after the last trial answers every one of them from the store.
+inline constexpr int kTrialBuilds = 3;
 struct HeavyTrialNeeded {
   std::shared_ptr<heavy::Request> request;
 };

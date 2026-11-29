@@ -1365,9 +1365,12 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                                       : json();
       json result;
       try {
+        // A resumed call may park on a further trial: fit "reduce" tries a
+        // size the first trial named, which no store holds yet.
         const remote::HeavyTrialScope trial(
-            !request.resumed && (request.method == "add_feature" ||
-                                 request.method == "modify_feature"));
+            request.trials < remote::kTrialBuilds &&
+            (request.method == "add_feature" ||
+             request.method == "modify_feature"));
         result = HandleSemantic(request, state, handled, params);
       } catch (const remote::HeavyTrialNeeded& need) {
         // Thrown before the handler's first edit; nothing to take back, but
@@ -1377,6 +1380,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         const uint64_t job =
             ui::StartTrialBuild(state, need.request, request.connection);
         auto parked = std::make_shared<Parked>();
+        request.trials++;
         parked->request = std::move(request);
         parked->params =
             std::make_unique<remote::RpcParams>(parked->request.params);

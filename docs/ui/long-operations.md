@@ -578,7 +578,11 @@ caller's connection) that builds it on the copy and files the result in the
 store, and the call is dispatched again when it lands. Its own error then
 refuses it with nothing moved, the revision included; otherwise it commits
 and the commit's regeneration takes the build from the store. Until then
-the part does not have it. A batch commits and builds it as any heavy
+the part does not have it. A dispatched-again call may park on another
+trial, up to `remote::kTrialBuilds` (3): `fit: "reduce"` on a heavy Fillet
+or Shell tries the size asked, and then the size its refusal named, a build
+no store holds until it has run (`sdk_smoke`'s braced panel). A
+batch commits and builds it as any heavy
 feature, and a call whose own build fails is refused then, the batch
 rolled back. While the active part builds, every request that
 reads its geometry -- a `NeedsPart` method that is not `Deferrable` --

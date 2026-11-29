@@ -146,6 +146,9 @@ private:
     uint64_t connection = 0;
     // Came back from parking (below): dispatch it, do not park it again.
     bool resumed = false;
+    // The trial builds it has parked on (remote::HeavyTrialNeeded): a
+    // resumed call may park on another, up to remote::kTrialBuilds.
+    int trials = 0;
     // What the gate before it took (ui::RefreshLinks), answered as the
     // response's `links_updated` (docs/modeling/derived.md#reporting).
     nlohmann::json linksUpdated;
