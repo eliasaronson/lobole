@@ -85,8 +85,10 @@ the way `tube::Members` does (`src/core/tube/CutList.cpp`) and builds:
   circular section), torsion T c / J, transverse shear 2V/A; combined von
   Mises √(σ² + 3τ²) with σ = N/A + |M| c/I and τ the torsion plus shear
   stress at that fibre (conservative: both at their peak). Factor of safety
-  is the study's (or the body's) yield over it, so a welded yield is stated
-  the way 4130 is today, by the study's own material.
+  is the study's (or the body's) yield over it. 4130 is the library row
+  `steel_4130_normalized` (yield 435 MPa, normalized, per MatWeb/ASM); a
+  welded yield, which the heat-affected zone lowers below that, is stated by
+  the study's own material.
 
 ### The study
 
