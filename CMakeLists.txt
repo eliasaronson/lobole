@@ -625,6 +625,7 @@ set(core_sources
     src/core/fem/AssemblyStudy.cpp
     src/core/fem/FemSolver.cpp
     src/core/fem/FemBeam.cpp
+    src/core/fem/FemShell.cpp
     src/core/fem/FemBeamStudy.cpp
     src/core/fem/FemTopo.cpp
     src/core/fem/FemThermal.cpp

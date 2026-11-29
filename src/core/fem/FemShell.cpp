@@ -1,0 +1,1124 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "core/fem/FemShell.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <numeric>
+
+#ifdef HAVE_FEM_SOLVER
+#include <Eigen/Dense>
+#include <Eigen/OrderingMethods>
+#include <Eigen/Sparse>
+#include <Eigen/SparseCholesky>
+#endif
+#ifdef HAVE_SPECTRA
+#include <Spectra/MatOp/SparseSymMatProd.h>
+#include <Spectra/SymGEigsShiftSolver.h>
+#endif
+
+namespace fem::shell {
+
+namespace {
+
+// The shear stabilisation of Lyly, Stenberg and Vihinen (Comput. Mech. 1993):
+// the transverse shear stiffness scaled by t^2 / (t^2 + alpha h^2), h the
+// element's longest edge. A thick element keeps its shear; a thin one's
+// shear energy becomes a penalty that converges with the mesh instead of
+// locking it.
+constexpr double kShearStabilisation = 0.1;
+// The drilling penalty: alpha G t A (omega_mean - theta_membrane)^2, which
+// holds the one motion Allman's membrane leaves free (every corner turning
+// alike with no displacement) and ties a corner's drilling rotation to the
+// membrane's, which is what a neighbour out of the element's plane bends
+// with. Measured (tests/test_fem_shell.cpp): flat plates, the
+// Scordelis-Lo roof, the pinched cylinder and the hemisphere move under
+// 0.3 % between 1e-3 and 1; the twisted beam, all warped facets, is 14 %
+// flexible at 1e-3 and within 0.7 % of MacNeal and Harder from 0.1.
+constexpr double kDrillPenalty = 0.1;
+
+using M3 = std::array<double, 9>;
+
+M3 PlaneStress(double e, double nu) {
+  const double c = e / (1.0 - nu * nu);
+  return {c, c * nu, 0.0, c * nu, c, 0.0, 0.0, 0.0, c * (1.0 - nu) / 2.0};
+}
+
+// An element in its own axes: the corners' local coordinates, the frame
+// (rows e1, e2, e3: local = R world) and the corner order that makes the
+// frame's normal agree with the model's normals.
+struct Frame {
+  std::array<int, 3> order{0, 1, 2}; // local corner k is the element's order[k]
+  double x[3]{}, y[3]{};
+  glm::dvec3 e1{0.0}, e2{0.0}, e3{0.0};
+  double area = 0.0;
+  double longest = 0.0;
+};
+
+bool FrameOf(const Model& m, int e, Frame& f) {
+  const std::array<int, 3>& t = m.tris[e];
+  glm::dvec3 p[3] = {m.nodes[t[0]], m.nodes[t[1]], m.nodes[t[2]]};
+  glm::dvec3 n = glm::cross(p[1] - p[0], p[2] - p[0]);
+  glm::dvec3 hint(0.0);
+  if (!m.normals.empty())
+    hint = m.normals[t[0]] + m.normals[t[1]] + m.normals[t[2]];
+  if (glm::dot(n, hint) < 0.0) {
+    f.order = {0, 2, 1};
+    std::swap(p[1], p[2]);
+    n = -n;
+  }
+  const double twiceArea = glm::length(n);
+  const double l01 = glm::length(p[1] - p[0]);
+  if (!(twiceArea > 0.0) || !(l01 > 0.0))
+    return false;
+  f.e3 = n / twiceArea;
+  f.e1 = (p[1] - p[0]) / l01;
+  f.e2 = glm::cross(f.e3, f.e1);
+  for (int k = 0; k < 3; ++k) {
+    f.x[k] = glm::dot(p[k] - p[0], f.e1);
+    f.y[k] = glm::dot(p[k] - p[0], f.e2);
+  }
+  f.area = 0.5 * twiceArea;
+  f.longest =
+      std::max({l01, glm::length(p[2] - p[1]), glm::length(p[0] - p[2])});
+  // A sliver the frame cannot carry: its area under a millionth of its
+  // longest edge squared.
+  return f.area > 1e-9 * f.longest * f.longest;
+}
+
+const Section& SectionOf(const Model& m, int e) {
+  const int s = m.triSection.empty() ? 0 : m.triSection[e];
+  return m.sections[s];
+}
+
+// The element's strain operators at area coordinates L, on its local DOF
+// (corner-major, six a corner: u v w rx ry rz in its own axes).
+struct Ops {
+  double bm[3][18]{}; // membrane strain exx, eyy, gxy
+  double th[18]{};    // the membrane's own rotation, (dv/dx - du/dy) / 2
+};
+
+// Allman's membrane: the quadratic (LST) field whose midside displacements
+// the corner rotations set, u_m = (u_i + u_j)/2 + (w_j - w_i)/8 (y_j - y_i,
+// x_i - x_j) on the edge from corner i to corner j.
+void MembraneAt(const Frame& f, const double L[3], Ops& o) {
+  const double b[3] = {f.y[1] - f.y[2], f.y[2] - f.y[0], f.y[0] - f.y[1]};
+  const double c[3] = {f.x[2] - f.x[1], f.x[0] - f.x[2], f.x[1] - f.x[0]};
+  const double inv = 1.0 / (2.0 * f.area);
+  // dN/dx, dN/dy of the six LST functions: corners, then edges 01, 12, 20.
+  double dx[6], dy[6];
+  for (int i = 0; i < 3; ++i) {
+    dx[i] = (4.0 * L[i] - 1.0) * b[i] * inv;
+    dy[i] = (4.0 * L[i] - 1.0) * c[i] * inv;
+  }
+  const int ei[3] = {0, 1, 2}, ej[3] = {1, 2, 0};
+  for (int k = 0; k < 3; ++k) {
+    const int i = ei[k], j = ej[k];
+    dx[3 + k] = 4.0 * (L[j] * b[i] + L[i] * b[j]) * inv;
+    dy[3 + k] = 4.0 * (L[j] * c[i] + L[i] * c[j]) * inv;
+  }
+  // Each LST node's (u, v) on the corner DOF: coefficient rows.
+  for (int n = 0; n < 6; ++n) {
+    // (dof, coefficient) pairs for u and for v of LST node n.
+    std::array<std::pair<int, double>, 4> cu{}, cv{};
+    int nu = 0, nv = 0;
+    if (n < 3) {
+      cu[nu++] = {6 * n + 0, 1.0};
+      cv[nv++] = {6 * n + 1, 1.0};
+    } else {
+      const int i = ei[n - 3], j = ej[n - 3];
+      const double dyij = f.y[j] - f.y[i], dxij = f.x[j] - f.x[i];
+      cu[nu++] = {6 * i + 0, 0.5};
+      cu[nu++] = {6 * j + 0, 0.5};
+      cu[nu++] = {6 * j + 5, dyij / 8.0};
+      cu[nu++] = {6 * i + 5, -dyij / 8.0};
+      cv[nv++] = {6 * i + 1, 0.5};
+      cv[nv++] = {6 * j + 1, 0.5};
+      cv[nv++] = {6 * j + 5, -dxij / 8.0};
+      cv[nv++] = {6 * i + 5, dxij / 8.0};
+    }
+    for (int q = 0; q < nu; ++q) {
+      const auto [d, a] = cu[q];
+      o.bm[0][d] += dx[n] * a;
+      o.bm[2][d] += dy[n] * a;
+      o.th[d] -= 0.5 * dy[n] * a;
+    }
+    for (int q = 0; q < nv; ++q) {
+      const auto [d, a] = cv[q];
+      o.bm[1][d] += dy[n] * a;
+      o.bm[2][d] += dx[n] * a;
+      o.th[d] += 0.5 * dx[n] * a;
+    }
+  }
+}
+
+// The curvature (kxx, kyy, 2kxy), constant: beta_x = ry, beta_y = -rx.
+void CurvatureOf(const Frame& f, double bk[3][18]) {
+  const double b[3] = {f.y[1] - f.y[2], f.y[2] - f.y[0], f.y[0] - f.y[1]};
+  const double c[3] = {f.x[2] - f.x[1], f.x[0] - f.x[2], f.x[1] - f.x[0]};
+  const double inv = 1.0 / (2.0 * f.area);
+  for (int r = 0; r < 3; ++r)
+    for (int d = 0; d < 18; ++d)
+      bk[r][d] = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    bk[0][6 * i + 4] = b[i] * inv;
+    bk[1][6 * i + 3] = -c[i] * inv;
+    bk[2][6 * i + 4] = c[i] * inv;
+    bk[2][6 * i + 3] = -b[i] * inv;
+  }
+}
+
+// MITC3's transverse shear at natural coordinates (r, s) = (L1, L2) (corner
+// 0 at the origin): the covariant shears tied at the edge midpoints, the
+// field e_r = e_r(A) + c s, e_s = e_s(B) - c r whose tangential shear along
+// each edge is the compatible one at its middle (Lee & Bathe, Comput.
+// Struct. 82 (2004) 945).
+void ShearAt(const Frame& f, double r, double s, double bs[2][18]) {
+  const double gr[2] = {f.x[1] - f.x[0], f.y[1] - f.y[0]};
+  const double gs[2] = {f.x[2] - f.x[0], f.y[2] - f.y[0]};
+  // A covariant shear e_g = dw/dg + beta . g with beta the mean of corners
+  // i, j: w from corner 0 to `to`.
+  const auto tied = [&](const double g[2], int to, int i, int j,
+                        double out[18]) {
+    for (int d = 0; d < 18; ++d)
+      out[d] = 0.0;
+    out[6 * 0 + 2] -= 1.0;
+    out[6 * to + 2] += 1.0;
+    for (const int k : {i, j}) {
+      out[6 * k + 4] += 0.5 * g[0];  // beta_x = ry
+      out[6 * k + 3] += -0.5 * g[1]; // beta_y = -rx
+    }
+  };
+  double erA[18], esB[18], erC[18], esC[18];
+  tied(gr, 1, 0, 1, erA);
+  tied(gs, 2, 0, 2, esB);
+  tied(gr, 1, 1, 2, erC);
+  tied(gs, 2, 1, 2, esC);
+  double er[18], es[18];
+  for (int d = 0; d < 18; ++d) {
+    const double cc = (esB[d] - erA[d]) - (esC[d] - erC[d]);
+    er[d] = erA[d] + cc * s;
+    es[d] = esB[d] - cc * r;
+  }
+  // [e_r; e_s] = J gamma, J's rows g_r and g_s.
+  const double det = gr[0] * gs[1] - gr[1] * gs[0];
+  const double ji[2][2] = {{gs[1] / det, -gr[1] / det},
+                           {-gs[0] / det, gr[0] / det}};
+  for (int d = 0; d < 18; ++d) {
+    bs[0][d] = ji[0][0] * er[d] + ji[0][1] * es[d];
+    bs[1][d] = ji[1][0] * er[d] + ji[1][1] * es[d];
+  }
+}
+
+// The three midside points, weight A/3 each: exact for a quadratic.
+constexpr double kMid[3][3] = {
+    {0.5, 0.5, 0.0}, {0.0, 0.5, 0.5}, {0.5, 0.0, 0.5}};
+
+using Mat18 = std::array<double, 324>;
+
+// K in the element's own axes and corner order.
+Mat18 LocalStiffness(const Frame& f, const Section& sec) {
+  Mat18 k{};
+  const auto addBtDB = [&](const double* const* bRow, int nr, const double* Dm,
+                           const double* const* cRow, int nc, double w) {
+    // k += w B^T D C, B (nr x 18), D (nr x nc), C (nc x 18).
+    double dc[3][18];
+    for (int r = 0; r < nr; ++r)
+      for (int d = 0; d < 18; ++d) {
+        double s = 0.0;
+        for (int q = 0; q < nc; ++q)
+          s += Dm[r * nc + q] * cRow[q][d];
+        dc[r][d] = s;
+      }
+    for (int a = 0; a < 18; ++a)
+      for (int r = 0; r < nr; ++r) {
+        const double ba = bRow[r][a] * w;
+        if (ba == 0.0)
+          continue;
+        for (int d = 0; d < 18; ++d)
+          k[a * 18 + d] += ba * dc[r][d];
+      }
+  };
+  double bk[3][18];
+  CurvatureOf(f, bk);
+  const double* kRows[3] = {bk[0], bk[1], bk[2]};
+  // Bending: constant curvature.
+  addBtDB(kRows, 3, sec.D.data(), kRows, 3, f.area);
+  const bool coupled = std::any_of(sec.B.begin(), sec.B.end(),
+                                   [](double v) { return v != 0.0; });
+  const double t = sec.thicknessMm;
+  const double stab =
+      t * t / (t * t + kShearStabilisation * f.longest * f.longest);
+  std::array<double, 4> S = sec.S;
+  for (double& v : S)
+    v *= stab;
+  const double drillG = sec.A[8]; // the in-plane shear stiffness, G t
+  double gMean[18]{};
+  for (int q = 0; q < 3; ++q) {
+    const double* L = kMid[q];
+    Ops o;
+    MembraneAt(f, L, o);
+    const double* mRows[3] = {o.bm[0], o.bm[1], o.bm[2]};
+    const double w = f.area / 3.0;
+    addBtDB(mRows, 3, sec.A.data(), mRows, 3, w);
+    if (coupled) {
+      addBtDB(mRows, 3, sec.B.data(), kRows, 3, w);
+      addBtDB(kRows, 3, sec.B.data(), mRows, 3, w);
+    }
+    double bs[2][18];
+    ShearAt(f, L[1], L[2], bs);
+    const double* sRows[2] = {bs[0], bs[1]};
+    addBtDB(sRows, 2, S.data(), sRows, 2, w);
+    for (int d = 0; d < 18; ++d)
+      gMean[d] += o.th[d] / 3.0;
+  }
+  // The drilling penalty on (mean corner rotation - the membrane's own
+  // rotation), its mean over the element.
+  double g[18];
+  for (int d = 0; d < 18; ++d)
+    g[d] = -gMean[d];
+  for (int i = 0; i < 3; ++i)
+    g[6 * i + 5] += 1.0 / 3.0;
+  const double kd = kDrillPenalty * drillG * f.area;
+  for (int a = 0; a < 18; ++a)
+    for (int d = 0; d < 18; ++d)
+      k[a * 18 + d] += kd * g[a] * g[d];
+  return k;
+}
+
+// Local (own axes, own corner order) to world (the element's corner order).
+Mat18 ToWorld(const Frame& f, const Mat18& kl) {
+  // T: local DOF = T world DOF, per corner blockdiag(R, R); local corner k
+  // is element corner order[k].
+  const double R[3][3] = {{f.e1.x, f.e1.y, f.e1.z},
+                          {f.e2.x, f.e2.y, f.e2.z},
+                          {f.e3.x, f.e3.y, f.e3.z}};
+  // kt = kl T (18 x 18, columns in world DOF of local corner order).
+  Mat18 kt{};
+  for (int a = 0; a < 18; ++a)
+    for (int cb = 0; cb < 6; ++cb)  // corner and block
+      for (int j = 0; j < 3; ++j) { // world component
+        double s = 0.0;
+        for (int i = 0; i < 3; ++i) // local component
+          s += kl[a * 18 + 3 * cb + i] * R[i][j];
+        kt[a * 18 + 3 * cb + j] = s;
+      }
+  Mat18 kw{};
+  // T^T kt, and the corners back to the element's order.
+  int pos[3];
+  for (int k = 0; k < 3; ++k)
+    pos[k] = f.order[k];
+  for (int rb = 0; rb < 6; ++rb)
+    for (int j = 0; j < 3; ++j)
+      for (int c = 0; c < 18; ++c) {
+        double s = 0.0;
+        for (int i = 0; i < 3; ++i)
+          s += R[i][j] * kt[(3 * rb + i) * 18 + c];
+        const int row = 6 * pos[rb / 2] + 3 * (rb % 2) + j;
+        const int col = 6 * pos[c / 6] + c % 6;
+        kw[row * 18 + col] = s;
+      }
+  return kw;
+}
+
+void VecToWorld(const Frame& f, const double* local, double* world) {
+  // world = R^T local per 3-block; local corner k -> element corner order[k].
+  for (int k = 0; k < 3; ++k)
+    for (int b = 0; b < 2; ++b) {
+      const double* l = local + 6 * k + 3 * b;
+      double* w = world + 6 * f.order[k] + 3 * b;
+      const glm::dvec3 v = l[0] * f.e1 + l[1] * f.e2 + l[2] * f.e3;
+      w[0] = v.x;
+      w[1] = v.y;
+      w[2] = v.z;
+    }
+}
+
+void VecToLocal(const Frame& f, const double* world, double* local) {
+  for (int k = 0; k < 3; ++k)
+    for (int b = 0; b < 2; ++b) {
+      const double* w = world + 6 * f.order[k] + 3 * b;
+      const glm::dvec3 v(w[0], w[1], w[2]);
+      double* l = local + 6 * k + 3 * b;
+      l[0] = glm::dot(v, f.e1);
+      l[1] = glm::dot(v, f.e2);
+      l[2] = glm::dot(v, f.e3);
+    }
+}
+
+bool Fail(std::string* error, const std::string& m) {
+  if (error)
+    *error = m;
+  return false;
+}
+
+// A direction with its largest component positive, so a free motion reads
+// the same whichever sign the eigensolver gave it.
+glm::dvec3 Canonical(glm::dvec3 v) {
+  int k = 0;
+  for (int i = 1; i < 3; ++i)
+    if (std::abs(v[i]) > std::abs(v[k]))
+      k = i;
+  return v[k] < 0.0 ? -v : v;
+}
+
+std::string Vec(const glm::dvec3& v) {
+  char buf[96];
+  std::snprintf(
+      buf, sizeof buf, "(%.4g, %.4g, %.4g)", std::abs(v.x) < 1e-12 ? 0.0 : v.x,
+      std::abs(v.y) < 1e-12 ? 0.0 : v.y, std::abs(v.z) < 1e-12 ? 0.0 : v.z);
+  return buf;
+}
+
+} // namespace
+
+Section Section::Isotropic(const Material& m, double t) {
+  Section s;
+  s.thicknessMm = t;
+  s.material = m;
+  s.Q = PlaneStress(m.youngMPa, m.poisson);
+  for (int i = 0; i < 9; ++i) {
+    s.A[i] = t * s.Q[i];
+    s.D[i] = t * t * t / 12.0 * s.Q[i];
+  }
+  const double g = m.youngMPa / (2.0 * (1.0 + m.poisson));
+  s.S = {5.0 / 6.0 * g * t, 0.0, 0.0, 5.0 / 6.0 * g * t};
+  s.massPerArea = m.densityTPerMM3 * t;
+  s.rotaryPerArea = m.densityTPerMM3 * t * t * t / 12.0;
+  return s;
+}
+
+double VonMises(const Stress& s) {
+  const double a = s[0] - s[1], b = s[1] - s[2], c = s[2] - s[0];
+  return std::sqrt(0.5 * (a * a + b * b + c * c) +
+                   3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
+}
+
+std::array<double, 324> ElementStiffness(const Model& model, int element) {
+  Frame f;
+  if (!FrameOf(model, element, f))
+    return {};
+  return ToWorld(f, LocalStiffness(f, SectionOf(model, element)));
+}
+
+std::array<double, 324> ElementMass(const Model& model, int element) {
+  std::array<double, 324> m{};
+  const std::array<int, 3>& t = model.tris[element];
+  const double area =
+      0.5 * glm::length(glm::cross(model.nodes[t[1]] - model.nodes[t[0]],
+                                   model.nodes[t[2]] - model.nodes[t[0]]));
+  const Section& s = SectionOf(model, element);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) {
+      const double w = area / 12.0 * (i == j ? 2.0 : 1.0);
+      for (int c = 0; c < 3; ++c) {
+        m[(6 * i + c) * 18 + 6 * j + c] = w * s.massPerArea;
+        m[(6 * i + 3 + c) * 18 + 6 * j + 3 + c] = w * s.rotaryPerArea;
+      }
+    }
+  return m;
+}
+
+std::string FreeRigidMotion(const Model& model,
+                            const std::vector<Hold>& holds) {
+  if (holds.empty())
+    return "has no support: nothing holds it";
+  glm::dvec3 c(0.0);
+  for (const glm::dvec3& p : model.nodes)
+    c += p;
+  c /= std::max<size_t>(1, model.nodes.size());
+  double size = 0.0;
+  for (const glm::dvec3& p : model.nodes)
+    size = std::max(size, glm::length(p - c));
+  if (!(size > 0.0))
+    size = 1.0;
+  double G[6][6]{};
+  const auto addRow = [&](const double r[6]) {
+    for (int i = 0; i < 6; ++i)
+      for (int j = 0; j < 6; ++j)
+        G[i][j] += r[i] * r[j];
+  };
+  for (const Hold& h : holds) {
+    const glm::dvec3 p = (model.nodes[h.node] - c) / size;
+    for (int k = 0; k < 3; ++k) {
+      glm::dvec3 e(0.0);
+      e[k] = 1.0;
+      if (h.dof[k]) {
+        const glm::dvec3 pe = glm::cross(p, e);
+        const double r[6] = {e.x, e.y, e.z, pe.x, pe.y, pe.z};
+        addRow(r);
+      }
+      if (h.dof[3 + k]) {
+        // A rotation, scaled as the translations are (omega = theta / size).
+        const double r[6] = {0, 0, 0, e.x, e.y, e.z};
+        addRow(r);
+      }
+    }
+  }
+#ifdef HAVE_FEM_SOLVER
+  Eigen::Matrix<double, 6, 6> g;
+  for (int i = 0; i < 6; ++i)
+    for (int j = 0; j < 6; ++j)
+      g(i, j) = G[i][j];
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> es(g);
+  const double top = std::max(es.eigenvalues().maxCoeff(), 1e-300);
+  if (es.eigenvalues()(0) > 1e-10 * top)
+    return {};
+  const Eigen::Matrix<double, 6, 1> v = es.eigenvectors().col(0);
+  const glm::dvec3 t(v(0), v(1), v(2));
+  const glm::dvec3 w(v(3), v(4), v(5));
+  if (glm::length(w) < 1e-6 * std::max(1e-300, glm::length(t)))
+    return "is free to move along " + Vec(Canonical(glm::normalize(t)));
+  const glm::dvec3 axis = Canonical(glm::normalize(w));
+  const glm::dvec3 through = c + size * glm::cross(w, t) / glm::dot(w, w);
+  return "is free to turn about an axis along " + Vec(axis) + " through " +
+         Vec(through) + " mm";
+#else
+  (void)G;
+  return {};
+#endif
+}
+
+#ifdef HAVE_FEM_SOLVER
+
+namespace {
+
+using SpMat = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
+
+double Since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+      .count();
+}
+
+// The free DOF of the model in the factor's order: nodes ordered by AMD on
+// the node graph, each node's free DOF consecutive.
+struct Numbering {
+  std::vector<std::array<int, 6>> index;  // per node, -1 where held
+  std::vector<int> nodeOrder;             // new position -> node
+  std::vector<std::vector<int>> adjacent; // per node, its neighbours and itself
+  int dofs = 0;
+};
+
+Numbering Number(const Model& m, const std::vector<Hold>& holds) {
+  Numbering n;
+  const int nn = static_cast<int>(m.nodes.size());
+  n.adjacent.assign(nn, {});
+  for (const std::array<int, 3>& t : m.tris)
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b)
+        n.adjacent[t[a]].push_back(t[b]);
+  for (int i = 0; i < nn; ++i) {
+    std::vector<int>& a = n.adjacent[i];
+    a.push_back(i);
+    std::sort(a.begin(), a.end());
+    a.erase(std::unique(a.begin(), a.end()), a.end());
+  }
+  // AMD on the node graph.
+  {
+    std::vector<Eigen::Triplet<double>> t;
+    for (int i = 0; i < nn; ++i)
+      for (int j : n.adjacent[i])
+        t.emplace_back(i, j, 1.0);
+    SpMat g(nn, nn);
+    g.setFromTriplets(t.begin(), t.end());
+    Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> pinv;
+    Eigen::AMDOrdering<int> amd;
+    amd(g, pinv); // pinv.indices()[new] = old
+    n.nodeOrder.assign(pinv.indices().data(), pinv.indices().data() + nn);
+  }
+  std::vector<std::array<bool, 6>> held(nn);
+  for (std::array<bool, 6>& h : held)
+    h.fill(false);
+  for (const Hold& h : holds)
+    for (int k = 0; k < 6; ++k)
+      held[h.node][k] = held[h.node][k] || h.dof[k];
+  n.index.assign(nn, {-1, -1, -1, -1, -1, -1});
+  for (int node : n.nodeOrder)
+    for (int k = 0; k < 6; ++k)
+      if (!held[node][k])
+        n.index[node][k] = n.dofs++;
+  return n;
+}
+
+// The lower triangle of the pattern, built in place: every free DOF pair
+// two adjacent nodes share.
+SpMat LowerPattern(const Numbering& n) {
+  SpMat K(n.dofs, n.dofs);
+  Eigen::VectorXi count = Eigen::VectorXi::Zero(n.dofs);
+  const int nn = static_cast<int>(n.index.size());
+  for (int j = 0; j < nn; ++j)
+    for (int b = 0; b < 6; ++b) {
+      const int col = n.index[j][b];
+      if (col < 0)
+        continue;
+      for (int i : n.adjacent[j])
+        for (int a = 0; a < 6; ++a)
+          if (n.index[i][a] >= col)
+            ++count(col);
+    }
+  K.reserve(count);
+  // Rows in increasing order a column: collect then insert.
+  std::vector<int> rows;
+  for (int j = 0; j < nn; ++j)
+    for (int b = 0; b < 6; ++b) {
+      const int col = n.index[j][b];
+      if (col < 0)
+        continue;
+      rows.clear();
+      for (int i : n.adjacent[j])
+        for (int a = 0; a < 6; ++a)
+          if (n.index[i][a] >= col)
+            rows.push_back(n.index[i][a]);
+      std::sort(rows.begin(), rows.end());
+      for (int r : rows)
+        K.insert(r, col) = 0.0;
+    }
+  K.makeCompressed();
+  return K;
+}
+
+// Adds every element's matrix (`of`) into the lower triangle `K`.
+template <class Of>
+void AddLower(const Model& m, const Numbering& n, SpMat& K, Of of) {
+  for (size_t e = 0; e < m.tris.size(); ++e) {
+    const std::array<double, 324> ke = of(static_cast<int>(e));
+    const std::array<int, 3>& t = m.tris[e];
+    int idx[18];
+    for (int k = 0; k < 3; ++k)
+      for (int c = 0; c < 6; ++c)
+        idx[6 * k + c] = n.index[t[k]][c];
+    for (int a = 0; a < 18; ++a) {
+      if (idx[a] < 0)
+        continue;
+      for (int b = 0; b < 18; ++b) {
+        if (idx[b] < 0 || idx[a] < idx[b])
+          continue;
+        const double v = ke[a * 18 + b];
+        if (v != 0.0)
+          K.coeffRef(idx[a], idx[b]) += v;
+      }
+    }
+  }
+}
+
+// The exact non-zeros of K's LDLT factor in the natural order (the order
+// K is built in): Eigen's own elimination-tree count, without allocating
+// the factor.
+uint64_t FactorNonZeros(const SpMat& lower) {
+  const int n = static_cast<int>(lower.rows());
+  // The upper triangle's columns: the lower's rows.
+  std::vector<int> start(n + 1, 0);
+  for (int c = 0; c < n; ++c)
+    for (SpMat::InnerIterator it(lower, c); it; ++it)
+      if (it.row() > c)
+        ++start[it.row() + 1];
+  for (int i = 0; i < n; ++i)
+    start[i + 1] += start[i];
+  std::vector<int> rows(start[n]);
+  std::vector<int> fill(start.begin(), start.end() - 1);
+  for (int c = 0; c < n; ++c)
+    for (SpMat::InnerIterator it(lower, c); it; ++it)
+      if (it.row() > c)
+        rows[fill[it.row()]++] = c;
+  std::vector<int> parent(n, -1), tags(n);
+  uint64_t total = 0;
+  for (int k = 0; k < n; ++k) {
+    tags[k] = k;
+    for (int p = start[k]; p < start[k + 1]; ++p) {
+      int i = rows[p];
+      for (; tags[i] != k; i = parent[i]) {
+        if (parent[i] == -1)
+          parent[i] = k;
+        ++total;
+        tags[i] = k;
+      }
+    }
+  }
+  return total;
+}
+
+uint64_t FactorBytes(uint64_t nonZeros, size_t dofs) {
+  // L's values and row indices, its column starts, D, and the factor's
+  // per-column workspace.
+  return nonZeros * 12 + static_cast<uint64_t>(dofs) * 40;
+}
+
+std::string Gb(double bytes) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.2f GB", bytes / 1e9);
+  return b;
+}
+
+using Ldlt =
+    Eigen::SimplicialLDLT<SpMat, Eigen::Lower, Eigen::NaturalOrdering<int>>;
+
+// Factors K, refusing one that will not fit or does not hold.
+bool Factor(const Model& m, const std::vector<Hold>& holds, const SpMat& K,
+            Ldlt& ldlt, const Options& options, SolveStats& st,
+            std::string* error) {
+  st.factorNonZeros = FactorNonZeros(K);
+  st.factorBytes = FactorBytes(st.factorNonZeros, st.dofs);
+  if (options.sized)
+    options.sized(st.factorBytes, st.dofs);
+  const uint64_t kBytes = static_cast<uint64_t>(K.nonZeros()) * 12;
+  if (options.factorLimitBytes > 0 &&
+      st.factorBytes + kBytes > options.factorLimitBytes) {
+    char buf[400];
+    std::snprintf(buf, sizeof buf,
+                  "the shell model's direct factor (%zu degrees of freedom, "
+                  "%llu non-zeros) would take %s with its stiffness, over the "
+                  "%s this run may use; a coarser mesh size solves it",
+                  st.dofs, static_cast<unsigned long long>(st.factorNonZeros),
+                  Gb(double(st.factorBytes + kBytes)).c_str(),
+                  Gb(double(options.factorLimitBytes)).c_str());
+    return Fail(error, buf);
+  }
+  if (options.cancelled && options.cancelled())
+    return Fail(error, "cancelled");
+  const auto t0 = std::chrono::steady_clock::now();
+  ldlt.compute(K);
+  st.factorSeconds = Since(t0);
+  const auto singular = [&]() {
+    const std::string free = FreeRigidMotion(m, holds);
+    return Fail(error,
+                free.empty()
+                    ? std::string("the shell's stiffness did not "
+                                  "factor: a part of it the supports "
+                                  "do not hold (a piece the mesh left "
+                                  "unconnected)")
+                    : "the shell " + free + ": hold it with another support");
+  };
+  if (ldlt.info() != Eigen::Success)
+    return singular();
+  const Eigen::VectorXd d = ldlt.vectorD();
+  if (d.size() > 0) {
+    const double top = d.cwiseAbs().maxCoeff();
+    if (!(d.minCoeff() > 1e-13 * top))
+      return singular();
+  }
+  return true;
+}
+
+// Every element in its frame, checked.
+bool Frames(const Model& m, std::vector<Frame>& frames, std::string* error) {
+  if (m.sections.empty())
+    return Fail(error, "the shell model has no section");
+  frames.resize(m.tris.size());
+  for (size_t e = 0; e < m.tris.size(); ++e)
+    if (!FrameOf(m, static_cast<int>(e), frames[e])) {
+      const std::array<int, 3>& t = m.tris[e];
+      return Fail(
+          error,
+          "shell element " + std::to_string(e) + " at " +
+              Vec((m.nodes[t[0]] + m.nodes[t[1]] + m.nodes[t[2]]) / 3.0) +
+              " mm is degenerate (no area)");
+    }
+  return true;
+}
+
+Stress Tensor(const Frame& f, const double s[3]) {
+  // sigma_world = R^T sigma_local R, sigma_local in-plane only.
+  const glm::dvec3 a = f.e1, b = f.e2;
+  glm::dmat3 out(0.0);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      out[i][j] = s[0] * a[i] * a[j] + s[1] * b[i] * b[j] +
+                  s[2] * (a[i] * b[j] + b[i] * a[j]);
+  return {out[0][0], out[1][1], out[2][2], out[0][1], out[1][2], out[2][0]};
+}
+
+} // namespace
+
+std::optional<std::vector<CaseResult>>
+SolveStatic(const Model& m, const std::vector<Hold>& holds,
+            const std::vector<Case>& cases, std::string* error,
+            const Options& options, SolveStats* statsOut) {
+  SolveStats st;
+  std::vector<Frame> frames;
+  if (!Frames(m, frames, error))
+    return std::nullopt;
+  if (const std::string free = FreeRigidMotion(m, holds); !free.empty()) {
+    Fail(error, "the shell " + free + ": hold it with another support");
+    return std::nullopt;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  const Numbering num = Number(m, holds);
+  st.dofs = static_cast<size_t>(num.dofs);
+  std::vector<Mat18> ke(m.tris.size());
+  for (size_t e = 0; e < m.tris.size(); ++e)
+    ke[e] = ToWorld(frames[e], LocalStiffness(frames[e], SectionOf(m, int(e))));
+  SpMat K = LowerPattern(num);
+  AddLower(m, num, K, [&](int e) { return ke[e]; });
+  st.assembleSeconds = Since(t0);
+  Ldlt ldlt;
+  if (!Factor(m, holds, K, ldlt, options, st, error))
+    return std::nullopt;
+
+  const size_t nn = m.nodes.size();
+  std::vector<CaseResult> out;
+  for (const Case& c : cases) {
+    if (options.cancelled && options.cancelled()) {
+      Fail(error, "cancelled");
+      return std::nullopt;
+    }
+    std::vector<Dof6> f(nn, Dof6{});
+    CaseResult r;
+    r.name = c.name;
+    const auto addForce = [&](int node, const glm::dvec3& F) {
+      for (int k = 0; k < 3; ++k)
+        f[node][k] += F[k];
+      r.appliedN += F;
+      r.appliedMomentNmm += glm::cross(m.nodes[node], F);
+    };
+    for (const auto& [node, v] : c.nodal) {
+      addForce(node, glm::dvec3(v[0], v[1], v[2]));
+      for (int k = 0; k < 3; ++k)
+        f[node][3 + k] += v[3 + k];
+      r.appliedMomentNmm += glm::dvec3(v[3], v[4], v[5]);
+    }
+    // A force per length along an edge: half to each end, and the moments
+    // Allman's membrane takes it with (its midside share through the
+    // drilling rotations), so an edge in tension is the uniform stress
+    // exactly.
+    for (const EdgeLoad& el : c.edges) {
+      const glm::dvec3 d = m.nodes[el.b] - m.nodes[el.a];
+      const double len = glm::length(d);
+      const glm::dvec3 F = 0.5 * len * el.forcePerMm;
+      addForce(el.a, F);
+      addForce(el.b, F);
+      glm::dvec3 n = m.normals.empty() ? glm::dvec3(0.0)
+                                       : m.normals[el.a] + m.normals[el.b];
+      if (glm::dot(n, n) > 0.0) {
+        n = glm::normalize(n);
+        const glm::dvec3 q = el.forcePerMm - glm::dot(el.forcePerMm, n) * n;
+        const glm::dvec3 mb = (len / 12.0) * glm::dot(glm::cross(q, d), n) * n;
+        for (int k = 0; k < 3; ++k) {
+          f[el.b][3 + k] += mb[k];
+          f[el.a][3 + k] -= mb[k];
+        }
+      }
+    }
+    for (const auto& [e, p] : c.pressure) {
+      const Frame& fr = frames[e];
+      const glm::dvec3 F = -p * fr.area / 3.0 * fr.e3;
+      for (int k = 0; k < 3; ++k)
+        addForce(m.tris[e][k], F);
+    }
+    if (glm::dot(c.gravity, c.gravity) > 0.0)
+      for (size_t e = 0; e < m.tris.size(); ++e) {
+        const double w =
+            SectionOf(m, int(e)).massPerArea * frames[e].area / 3.0;
+        for (int k = 0; k < 3; ++k)
+          addForce(m.tris[e][k], w * c.gravity);
+      }
+    Eigen::VectorXd F = Eigen::VectorXd::Zero(num.dofs);
+    for (size_t i = 0; i < nn; ++i)
+      for (int k = 0; k < 6; ++k)
+        if (num.index[i][k] >= 0)
+          F(num.index[i][k]) += f[i][k];
+    const Eigen::VectorXd x = ldlt.solve(F);
+    if (!x.allFinite()) {
+      Fail(error, "the shell's solve did not finish (a value not finite)");
+      return std::nullopt;
+    }
+    const double fn = F.norm();
+    const Eigen::VectorXd res = K.selfadjointView<Eigen::Lower>() * x - F;
+    r.residual = fn > 0.0 ? res.norm() / fn : 0.0;
+    if (r.residual > 1e-6) {
+      char buf[240];
+      std::snprintf(buf, sizeof buf,
+                    "the shell's solve left a residual of %.3g of the load "
+                    "(accepted: 1e-6): its stiffness is near singular",
+                    r.residual);
+      Fail(error, buf);
+      return std::nullopt;
+    }
+    r.u.assign(nn, Dof6{});
+    for (size_t i = 0; i < nn; ++i)
+      for (int k = 0; k < 6; ++k)
+        if (num.index[i][k] >= 0)
+          r.u[i][k] = x(num.index[i][k]);
+
+    // Internal forces: the reactions, and each element's strains.
+    std::vector<Dof6> fint(nn, Dof6{});
+    r.membrane.resize(m.tris.size());
+    r.bending.resize(m.tris.size());
+    r.shear.resize(m.tris.size());
+    std::vector<Stress> sT(nn, Stress{}), sM(nn, Stress{}), sB(nn, Stress{});
+    std::vector<double> wsum(nn, 0.0);
+    for (size_t e = 0; e < m.tris.size(); ++e) {
+      const std::array<int, 3>& t = m.tris[e];
+      double ug[18], ul[18];
+      for (int k = 0; k < 3; ++k)
+        for (int d = 0; d < 6; ++d)
+          ug[6 * k + d] = r.u[t[k]][d];
+      for (int a = 0; a < 18; ++a) {
+        double s = 0.0;
+        for (int b = 0; b < 18; ++b)
+          s += ke[e][a * 18 + b] * ug[b];
+        fint[t[a / 6]][a % 6] += s;
+      }
+      const Frame& fr = frames[e];
+      VecToLocal(fr, ug, ul);
+      const Section& sec = SectionOf(m, int(e));
+      Ops o;
+      const double cen[3] = {1.0 / 3, 1.0 / 3, 1.0 / 3};
+      MembraneAt(fr, cen, o);
+      double bk[3][18];
+      CurvatureOf(fr, bk);
+      double bs[2][18];
+      ShearAt(fr, 1.0 / 3, 1.0 / 3, bs);
+      double eps[3]{}, kap[3]{}, gam[2]{};
+      for (int d = 0; d < 18; ++d) {
+        for (int q = 0; q < 3; ++q) {
+          eps[q] += o.bm[q][d] * ul[d];
+          kap[q] += bk[q][d] * ul[d];
+        }
+        gam[0] += bs[0][d] * ul[d];
+        gam[1] += bs[1][d] * ul[d];
+      }
+      const double tt = sec.thicknessMm;
+      const double stab =
+          tt * tt / (tt * tt + kShearStabilisation * fr.longest * fr.longest);
+      for (int q = 0; q < 3; ++q) {
+        double nq = 0.0, mq = 0.0;
+        for (int p = 0; p < 3; ++p) {
+          nq += sec.A[3 * q + p] * eps[p] + sec.B[3 * q + p] * kap[p];
+          mq += sec.B[3 * q + p] * eps[p] + sec.D[3 * q + p] * kap[p];
+        }
+        r.membrane[e][q] = nq;
+        r.bending[e][q] = mq;
+      }
+      for (int q = 0; q < 2; ++q)
+        r.shear[e][q] =
+            stab * (sec.S[2 * q] * gam[0] + sec.S[2 * q + 1] * gam[1]);
+      // Surface stresses: the strain at z = +-t/2 through Q.
+      double sl[3][3]; // top, mid, bottom; local xx yy xy
+      const double zs[3] = {0.5 * tt, 0.0, -0.5 * tt};
+      for (int s = 0; s < 3; ++s) {
+        double ez[3];
+        for (int q = 0; q < 3; ++q)
+          ez[q] = eps[q] + zs[s] * kap[q];
+        for (int q = 0; q < 3; ++q) {
+          double v = 0.0;
+          for (int p = 0; p < 3; ++p)
+            v += sec.Q[3 * q + p] * ez[p];
+          sl[s][q] = v;
+        }
+      }
+      const Stress gT = Tensor(fr, sl[0]), gM = Tensor(fr, sl[1]),
+                   gB = Tensor(fr, sl[2]);
+      for (int k = 0; k < 3; ++k) {
+        const int nd = t[k];
+        wsum[nd] += fr.area;
+        for (int q = 0; q < 6; ++q) {
+          sT[nd][q] += fr.area * gT[q];
+          sM[nd][q] += fr.area * gM[q];
+          sB[nd][q] += fr.area * gB[q];
+        }
+      }
+    }
+    r.reaction.assign(nn, Dof6{});
+    for (const Hold& h : holds)
+      for (int k = 0; k < 6; ++k)
+        if (h.dof[k])
+          r.reaction[h.node][k] = fint[h.node][k] - f[h.node][k];
+    r.top.resize(nn);
+    r.mid.resize(nn);
+    r.bottom.resize(nn);
+    r.vmTop.resize(nn);
+    r.vmMid.resize(nn);
+    r.vmBottom.resize(nn);
+    for (size_t i = 0; i < nn; ++i) {
+      const double w = wsum[i] > 0.0 ? 1.0 / wsum[i] : 0.0;
+      for (int q = 0; q < 6; ++q) {
+        r.top[i][q] = sT[i][q] * w;
+        r.mid[i][q] = sM[i][q] * w;
+        r.bottom[i][q] = sB[i][q] * w;
+      }
+      r.vmTop[i] = VonMises(r.top[i]);
+      r.vmMid[i] = VonMises(r.mid[i]);
+      r.vmBottom[i] = VonMises(r.bottom[i]);
+    }
+    out.push_back(std::move(r));
+  }
+  if (statsOut)
+    *statsOut = st;
+  return out;
+}
+
+#ifdef HAVE_SPECTRA
+namespace {
+// (K - sigma M)^-1, both lower triangles, as Spectra's shift-invert takes it.
+class ShiftInvert {
+public:
+  using Scalar = double;
+  ShiftInvert(const SpMat& k, const SpMat& m) : k_(k), m_(m) {}
+  Eigen::Index rows() const { return k_.rows(); }
+  Eigen::Index cols() const { return k_.rows(); }
+  void set_shift(const Scalar& sigma) {
+    if (sigma == 0.0)
+      solver_.compute(k_);
+    else {
+      const SpMat a = k_ - sigma * m_;
+      solver_.compute(a);
+    }
+    ok_ = solver_.info() == Eigen::Success;
+  }
+  bool ok() const { return ok_; }
+  void perform_op(const Scalar* xIn, Scalar* yOut) const {
+    Eigen::Map<const Eigen::VectorXd> x(xIn, k_.rows());
+    Eigen::Map<Eigen::VectorXd> y(yOut, k_.rows());
+    y = solver_.solve(x);
+  }
+
+private:
+  const SpMat& k_;
+  const SpMat& m_;
+  Ldlt solver_;
+  bool ok_ = false;
+};
+} // namespace
+#endif
+
+std::optional<std::vector<Mode>>
+SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
+           std::string* error, const Options& options, double* massKg,
+           SolveStats* statsOut) {
+#ifndef HAVE_SPECTRA
+  (void)m, (void)holds, (void)numModes, (void)options, (void)massKg,
+      (void)statsOut;
+  Fail(error, "built without Spectra: no modal solve");
+  return std::nullopt;
+#else
+  SolveStats st;
+  std::vector<Frame> frames;
+  if (!Frames(m, frames, error))
+    return std::nullopt;
+  if (const std::string free = FreeRigidMotion(m, holds); !free.empty()) {
+    Fail(error, "the shell " + free + ": hold it with another support");
+    return std::nullopt;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  const Numbering num = Number(m, holds);
+  st.dofs = static_cast<size_t>(num.dofs);
+  SpMat K = LowerPattern(num);
+  SpMat M = K;
+  AddLower(m, num, K, [&](int e) {
+    return ToWorld(frames[e], LocalStiffness(frames[e], SectionOf(m, e)));
+  });
+  AddLower(m, num, M, [&](int e) { return ElementMass(m, e); });
+  st.assembleSeconds = Since(t0);
+  // The factor is the shift-invert's; sized and refused as a static one.
+  st.factorNonZeros = FactorNonZeros(K);
+  st.factorBytes = FactorBytes(st.factorNonZeros, st.dofs);
+  const uint64_t kBytes = static_cast<uint64_t>(K.nonZeros()) * 24;
+  if (options.factorLimitBytes > 0 &&
+      st.factorBytes + kBytes > options.factorLimitBytes) {
+    Fail(error, "the shell model's modal solve (" + std::to_string(st.dofs) +
+                    " degrees of freedom) would take " +
+                    Gb(double(st.factorBytes + kBytes)) + ", over the " +
+                    Gb(double(options.factorLimitBytes)) +
+                    " this run may use; a coarser mesh size solves it");
+    return std::nullopt;
+  }
+  const int n = num.dofs;
+  const int nev = std::min(numModes, n - 1);
+  if (nev < 1) {
+    Fail(error, "the shell model is too small for the modes asked");
+    return std::nullopt;
+  }
+  const int ncv = std::min(std::max(2 * nev + 1, 20), n);
+  ShiftInvert op(K, M);
+  Spectra::SparseSymMatProd<double> bop(M);
+  Spectra::SymGEigsShiftSolver<ShiftInvert, Spectra::SparseSymMatProd<double>,
+                               Spectra::GEigsMode::ShiftInvert>
+      geigs(op, bop, nev, ncv, 0.0);
+  if (!op.ok()) {
+    Fail(error, "the shell's stiffness did not factor: a part the supports "
+                "do not hold");
+    return std::nullopt;
+  }
+  try {
+    geigs.init();
+    geigs.compute(Spectra::SortRule::LargestMagn, 1000, 1e-10,
+                  Spectra::SortRule::SmallestAlge);
+  } catch (const std::exception& e) {
+    Fail(error, std::string("the shell's eigensolve failed: ") + e.what());
+    return std::nullopt;
+  }
+  if (geigs.info() != Spectra::CompInfo::Successful) {
+    Fail(error, "the shell's eigensolve did not converge");
+    return std::nullopt;
+  }
+  const Eigen::VectorXd evals = geigs.eigenvalues();
+  const Eigen::MatrixXd evecs = geigs.eigenvectors();
+  // Each node's translational mass (the consistent mass's row sum).
+  const size_t nn = m.nodes.size();
+  std::vector<double> nodeMass(nn, 0.0);
+  double total = 0.0;
+  for (size_t e = 0; e < m.tris.size(); ++e) {
+    const double w = SectionOf(m, int(e)).massPerArea * frames[e].area / 3.0;
+    for (int k = 0; k < 3; ++k)
+      nodeMass[m.tris[e][k]] += w;
+    total += 3.0 * w;
+  }
+  if (massKg)
+    *massKg = total * 1000.0;
+  std::vector<Mode> modes;
+  std::vector<int> order(evals.size());
+  std::iota(order.begin(), order.end(), 0);
+  std::sort(order.begin(), order.end(),
+            [&](int a, int b) { return evals(a) < evals(b); });
+  for (int q : order) {
+    const Eigen::VectorXd phi = evecs.col(q);
+    Mode md;
+    md.frequencyHz = std::sqrt(std::max(evals(q), 0.0)) / (2.0 * M_PI);
+    md.shape.assign(nn, Dof6{});
+    double top = 0.0;
+    glm::dvec3 part(0.0);
+    for (size_t i = 0; i < nn; ++i) {
+      for (int k = 0; k < 6; ++k)
+        if (num.index[i][k] >= 0)
+          md.shape[i][k] = phi(num.index[i][k]);
+      const glm::dvec3 u(md.shape[i][0], md.shape[i][1], md.shape[i][2]);
+      top = std::max(top, glm::length(u));
+      part += nodeMass[i] * u;
+    }
+    const double modal = phi.dot(M.selfadjointView<Eigen::Lower>() * phi);
+    if (modal > 0.0)
+      md.effectiveMassKg = 1000.0 * part * part / modal;
+    if (top > 0.0)
+      for (Dof6& d : md.shape)
+        for (double& v : d)
+          v /= top;
+    modes.push_back(std::move(md));
+  }
+  if (statsOut)
+    *statsOut = st;
+  return modes;
+#endif
+}
+
+#else // !HAVE_FEM_SOLVER
+
+std::optional<std::vector<CaseResult>>
+SolveStatic(const Model&, const std::vector<Hold>&, const std::vector<Case>&,
+            std::string* error, const Options&, SolveStats*) {
+  Fail(error, "built without Eigen: no shell solve");
+  return std::nullopt;
+}
+std::optional<std::vector<Mode>> SolveModes(const Model&,
+                                            const std::vector<Hold>&, int,
+                                            std::string* error, const Options&,
+                                            double*, SolveStats*) {
+  Fail(error, "built without Eigen: no shell solve");
+  return std::nullopt;
+}
+
+#endif
+
+} // namespace fem::shell
