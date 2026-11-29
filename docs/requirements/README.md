@@ -138,6 +138,19 @@ result reused, first; a sample that did not solve makes the measure
 unresolved, since the gap there is unknown. Only top-level placements move:
 a flexible placement's inner poses are not followed.
 
+**An exact clearance on two bodies that overlap has no value.** The exact
+check measures the overlap's volume, not how deep it goes, so the reading
+carries no number (it was -1.0 for every clash, which read as a depth) and
+its detail says `clash: true`, `overlap_volume_mm3` and a `reason`; over a
+study, `smallest_at_driver_*` names the first clashing sample the walk
+reached, not necessarily the deepest. Every negative gap answers some
+bounds alike, and those are judged: `at_least` 0 or more (and a `within`
+whose min is 0 or more) fails, `at_most` 0 or more holds. A bound that
+lets some overlap through (`at_least -0.5`) turns on the depth, and is
+unresolved, saying so. Mesh mode is unchanged: its value is the
+tessellations' distance less both deflections, a floor, which on an
+overlap is about minus those deflections.
+
 **A seal** (`seal`) is a contact that closes all the way round
 ([seals](../inspect/README.md#seals)): bounded `at_least` the width the
 seal needs, it fails on a contact that is open anywhere (a notch reads 0,

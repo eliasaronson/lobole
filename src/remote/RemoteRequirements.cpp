@@ -1429,9 +1429,12 @@ Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
 
 // The gap between two placed body sets, the tessellations' combined
 // deflection subtracted in mesh mode. nullopt when it cannot be measured.
+// Exact mode on a pair that OVERLAPS answers -infinity and the overlap's
+// volume in `overlap`: how deep it goes is not measured, and a number in mm
+// there would be read as a depth (it was -1.0 for every clash).
 std::optional<double> Gap(const std::vector<Body>& A, const glm::dmat4& xa,
                           const std::vector<Body>& B, const glm::dmat4& xb,
-                          bool mesh) {
+                          bool mesh, double* overlap = nullptr) {
   if (mesh) {
     // Two deflections can point opposite ways, so the SUM is what
     // |mesh - exact| is bounded by. Subtracting it is what makes a mesh
@@ -1458,7 +1461,12 @@ std::optional<double> Gap(const std::vector<Body>& A, const glm::dmat4& xa,
       Measure::ContactBetween(A, xa, B, xb, true);
   if (!c || !c->distanceKnown)
     return std::nullopt;
-  return c->volume > 1e-9 ? -1.0 : c->distance;
+  if (c->volume > 1e-9) {
+    if (overlap)
+      *overlap = c->volume;
+    return -std::numeric_limits<double>::infinity();
+  }
+  return c->distance;
 }
 
 // How long a clearance measure holds before it measures (tests only:
@@ -1535,15 +1543,18 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
   const size_t n = in.poses.size();
   double worst = std::numeric_limits<double>::infinity();
   size_t worstAt = 0, measured = 0, exact = 0;
+  double clashVolume = 0.0; // exact mode: the first clash found, by volume
   const auto take = [&](size_t i) {
     const ClearanceInputs::Pose& p = in.poses[i];
-    const auto g = Gap(in.A, p.xa, in.B, p.xb, in.mesh);
+    double overlap = 0.0;
+    const auto g = Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap);
     if (!g)
       return;
     measured++;
     if (*g < worst) {
       worst = *g;
       worstAt = i;
+      clashVolume = overlap;
     }
   };
   const auto stopped = [&] {
@@ -1591,9 +1602,25 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
     throw std::runtime_error("no sample of motion study " +
                              std::to_string(in.studyId) + " could be measured");
   }
-  t.value = worst;
   t.unit = "mm";
   t.detail = {{"mode", in.mesh ? "mesh" : "exact"}};
+  if (clashVolume > 0.0) {
+    // A clash: no value, because its depth is not measured (Judge decides
+    // the bounds every negative gap answers alike). Over a study the walk stops
+    // at the first clashing sample it reaches (in order of its meshes' floor),
+    // which need not be the deepest.
+    t.pass = false;
+    t.detail["clash"] = true;
+    t.detail["overlap_volume_mm3"] = clashVolume;
+    // `reason`, so the finding line (req::FindingLines) says it.
+    t.detail["reason"] = std::format(
+        "clashing: the two overlap by {:.6g} mm^3 (the exact check's "
+        "intersection); how deep is not measured, so there is no gap to "
+        "report",
+        clashVolume);
+  } else {
+    t.value = worst;
+  }
   if (!in.overStudy)
     return;
   // Every pose is accounted for: measured, or proved no closer than the
@@ -2492,7 +2519,11 @@ void Judge(ui::AppState& state, const req::Requirement& r, const Taken& t,
     e.pass = t.pass;
     return;
   }
-  if (!t.value)
+  // An exact clearance on two bodies that overlap: the gap is below zero by
+  // a depth not measured, and no number stands in for it.
+  const bool clash =
+      !t.value && t.detail.is_object() && t.detail.value("clash", false);
+  if (!t.value && !clash)
     throw std::runtime_error("the measure returned no value");
   const req::Bound& b = r.bound;
   double lim = b.value, lo = b.min, hi = b.max;
@@ -2524,6 +2555,25 @@ void Judge(ui::AppState& state, const req::Requirement& r, const Taken& t,
     e.limitMax = hi;
   } else {
     e.limit = lim;
+  }
+  if (clash) {
+    // Decided only where every negative gap gives one answer: at least a
+    // gap of zero or more fails, at most one passes. A bound that lets an
+    // overlap through (at_least -0.5) turns on the depth, which is unknown.
+    if ((b.kind == "at_least" && lim >= 0.0) ||
+        (b.kind == "within" && lo >= 0.0)) {
+      e.pass = false;
+      return;
+    }
+    if (b.kind == "at_most" && lim >= 0.0) {
+      e.pass = true;
+      return;
+    }
+    throw std::runtime_error(
+        "the two overlap (" +
+        std::format("{:.6g}", t.detail.value("overlap_volume_mm3", 0.0)) +
+        " mm^3) by a depth that is not measured, and this bound allows "
+        "some overlap, so it cannot be judged");
   }
   e.pass = req::Holds(b, *t.value, lim, lo, hi);
 }
@@ -4525,12 +4575,16 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                          row.at("standing") == "holds"
                              ? receipt::Verdict::Pass
                              : receipt::Verdict::Fail);
-        c.value = row.value("measured_mm", 0.0);
+        // No number for a clash: its depth is not measured.
+        if (row.contains("measured_mm"))
+          c.value = row.at("measured_mm").get<double>();
         c.unit = "mm";
         c.note = row.at("mode") == "mesh"
                      ? "off the tessellations, with the combined deflection "
                        "already subtracted"
                      : "exact, on the B-Rep";
+        if (!c.value)
+          c.note += "; the two overlap, by a depth that is not measured";
         rec.Add(std::move(c));
       } else {
         rec.Unverifiable(r.name, oracle, row.value("note", std::string()));

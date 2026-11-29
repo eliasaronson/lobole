@@ -690,6 +690,43 @@ def off_frame(binary):
                "a cancelled check keeps what was measured")
 
 
+def clash_clearance(d):
+    """An exact clearance between two bodies that overlap has no gap to
+    report: no value (it was -1.0, read as a depth), the overlap's volume in
+    its detail, failed against `at_least 1`, held by `at_most 5`, and
+    unresolved by a bound that allows some overlap."""
+    d.call("new_project")
+    d.call("add_part", name="A")
+    d.call("set_active_part", name="A")
+    box(d, (0, 0, 0), (10, 10, 10), "A")
+    d.call("add_part", name="B")
+    d.call("set_active_part", name="B")
+    box(d, (8, 0, 0), (18, 10, 10), "B")  # 2 x 10 x 10 inside A
+    d.call("add_assembly", name="Pair")
+    d.call("set_active_part", name="Pair")
+    a = d.call("add_occurrence", part="A")["id"]
+    b = d.call("add_occurrence", part="B")["id"]
+    asm = [p for p in d.call("list_parts")["parts"]
+           if p["type"] == "assembly"][0]["id"]
+    measure = {"kind": "clearance", "document": asm, "a": a, "b": b,
+               "mode": "exact"}
+    add(d, "clears", measure, {"kind": "at_least", "value": 1.0})
+    add(d, "near", measure, {"kind": "at_most", "value": 5.0})
+    add(d, "may overlap", measure, {"kind": "at_least", "value": -0.5})
+    got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
+    c = got["clears"]
+    expect(c["state"] == "fail" and "value" not in c,
+           f"a clash fails, with no number for its depth: {c}")
+    det = c.get("detail", {})
+    expect(det.get("clash") is True
+           and abs(det.get("overlap_volume_mm3", 0) - 200.0) < 1.0,
+           f"the detail names the clash and its volume: {det}")
+    expect(got["near"]["state"] == "pass", f"at_most 5 holds: {got['near']}")
+    expect(got["may overlap"]["state"] == "unresolved"
+           and "not measured" in got["may overlap"].get("note", ""),
+           f"a bound allowing overlap cannot be judged: {got['may overlap']}")
+
+
 def main():
     binary = sys.argv[1]
     off_frame(binary)
@@ -817,6 +854,7 @@ def main():
         section_area(d)
         count_and_box(d)
         expression(d)
+        clash_clearance(d)
     print("requirements_smoke: ok")
     return 0
 
