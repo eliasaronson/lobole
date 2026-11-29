@@ -27,7 +27,9 @@ the history) nor a configuration (it is not a variant).
 (`sheet::GaugeTable`) carries `aluminum_6061_t6`, `steel`, `stainless_steel`,
 `brass` and `copper`, each designated either as a US gauge ("16ga") or a
 metric thickness ("1.5mm"); a gauge differs by material (16ga steel is
-1.519 mm, 16ga aluminium 1.291). An unstocked designation is refused naming
+1.519 mm, 16ga aluminium 1.291). Aluminium's metric column also stocks
+"3.2mm" (1/8"), between 3 and 4: a stock aluminium sheet, and the floor a
+rule can ask for, which Brown & Sharpe 8ga (3.264) only comes near. An unstocked designation is refused naming
 what is stocked. A derived field left unset follows a later correction to the
 tables; a set one stays put. `sheet::Validate` refuses an unknown material,
 an unstocked gauge, a radius under the material's minimum and a K outside

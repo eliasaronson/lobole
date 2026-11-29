@@ -250,3 +250,15 @@ TEST_CASE("setting rules undoes as one step", "[sheetmetal]") {
   stack.Undo(doc);
   CHECK_FALSE(doc.SheetMetal().has_value());
 }
+
+TEST_CASE("3.2 mm is stocked in aluminium sheet, between 3 and 4",
+          "[sheetmetal]") {
+  std::string why;
+  const auto t = sheet::LookupGauge("aluminum_6061_t6", "3.2mm", &why);
+  INFO(why);
+  REQUIRE(t.has_value());
+  CHECK(*t == 3.2);
+  // An aluminium stock size, not a steel one: refused there, naming the rest.
+  CHECK_FALSE(sheet::LookupGauge("steel", "3.2mm", &why).has_value());
+  CHECK(why.find("3mm") != std::string::npos);
+}

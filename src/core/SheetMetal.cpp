@@ -19,12 +19,17 @@ const std::vector<std::string>& SheetMaterials() {
   return v;
 }
 
-// Metric stock, every material. A shop outside the US orders by thickness and
-// the gauge column is noise to them.
-const std::vector<double>& MetricThicknesses() {
+// Metric stock. A shop outside the US orders by thickness and the gauge
+// column is noise to them. Aluminium adds 3.2 mm (1/8"), between 3 and 4: a
+// stock aluminium sheet on both sides of the Atlantic, and the thickness a
+// rule asks for (an FS accumulator floor), which the B&S column misses by
+// 0.06 mm (8ga is 3.264).
+const std::vector<double>& MetricThicknesses(const std::string& material) {
   static const std::vector<double> v = {5.0, 4.0, 3.0, 2.5, 2.0,
                                         1.5, 1.2, 1.0, 0.8, 0.5};
-  return v;
+  static const std::vector<double> aluminium = {5.0, 4.0, 3.2, 3.0, 2.5, 2.0,
+                                                1.5, 1.2, 1.0, 0.8, 0.5};
+  return material == "aluminum_6061_t6" ? aluminium : v;
 }
 
 // US gauge is three different systems wearing one name, which is exactly the
@@ -160,7 +165,7 @@ const std::vector<Gauge>& GaugeTable() {
     for (const std::string& material : SheetMaterials()) {
       for (const GaugeRow& row : GaugesForMaterial(material))
         v.push_back({material, row.designation, row.mm});
-      for (double mm : MetricThicknesses())
+      for (double mm : MetricThicknesses(material))
         v.push_back({material, MetricDesignation(mm), mm});
     }
     return v;
