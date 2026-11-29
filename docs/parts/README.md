@@ -697,7 +697,7 @@ on a grounded pin tilted 10° within its 14° (the ball stays on the pin,
 nothing clashes) and 20° outside it, `fit_rod_end` on a tapped M8 LH hole
 (the candidates, a RH, an M10 and a female refused, the placement, the
 thread engaged), a RH shank in a RH hole engaged and in a LH hole a clash,
-and a face with no thread refused. Golden `vNEXT-spherical-parts`.
+and a face with no thread refused. Golden `v245-spherical-parts`.
 
 ## Retaining rings
 

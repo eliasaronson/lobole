@@ -1212,9 +1212,9 @@
       "source": "tests/golden/v244-geometry-requirements.json"
     },
     {
-      "design": "golden/vNEXT-spherical-parts",
+      "design": "golden/v245-spherical-parts",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-spherical-parts.json"
+      "source": "tests/golden/v245-spherical-parts.json"
     },
     {
       "design": "generator/gear",

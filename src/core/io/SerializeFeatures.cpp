@@ -1527,12 +1527,12 @@ json FeatureToJson(const Feature& feature) {
     j["designation"] = bearing->designation; // v141
   } else if (auto* ge =
                  dynamic_cast<const SphericalBearingFeature*>(&feature)) {
-    j["designation"] = ge->designation; // vNEXT
+    j["designation"] = ge->designation; // v245
   } else if (auto* rod = dynamic_cast<const RodEndFeature*>(&feature)) {
-    j["designation"] = rod->designation; // vNEXT
+    j["designation"] = rod->designation; // v245
   } else if (auto* ball =
                  dynamic_cast<const SphericalInnerRingFeature*>(&feature)) {
-    j["designation"] = ball->designation; // vNEXT
+    j["designation"] = ball->designation; // v245
   } else if (auto* ring = dynamic_cast<const RetainingRingFeature*>(&feature)) {
     j["standard"] = ring->standard; // v156
     WriteExpr(j, "size", ring->size);
@@ -2389,7 +2389,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "side A on z = 0, an angular-contact bearing's back face "
      "(docs/parts/README.md#bearings)",
      "designation:string"},
-    {"SphericalBearing", kVersionNEXT,
+    {"SphericalBearing", 245,
      "designation: the OUTER RING of an ISO 12240-1 series E radial "
      "spherical plain bearing (\"GE 12 E\", \"GE 20 ES\"; SKF's catalogue "
      "rows). Its ball is a SphericalInnerRing of the same designation: "
@@ -2397,7 +2397,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "Sphere centre on the origin, axis +Z; faces <id>/sphere, /outside, "
      "/side_a|b (docs/parts/README.md#spherical-plain-bearings-and-rod-ends)",
      "designation:string"},
-    {"RodEnd", kVersionNEXT,
+    {"RodEnd", 245,
      "designation: the HOUSING of a rod end, ISO 12240-4 series K "
      "(\"SIKAC 8 M\" female, \"SAKAC 8 M\" male) or E (\"SI 10 E\", "
      "\"SA 10 E\"); an L in the prefix is the left-hand thread "
@@ -2407,7 +2407,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "/thread (a ThreadRegion of its hand), /shank_end "
      "(docs/parts/README.md#rod-ends)",
      "designation:string"},
-    {"SphericalInnerRing", kVersionNEXT,
+    {"SphericalInnerRing", 245,
      "designation: the BALL (inner ring) of a spherical plain bearing or a "
      "rod end, by that bearing's designation. Bought with it: the BOM folds "
      "it into its bearing's row. Centre on the origin, bore axis +Z; faces "
@@ -3742,14 +3742,14 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "Bearing") {
     out = std::make_unique<BearingFeature>(
         name, j.at("designation").get<std::string>());
-  } else if (type == "SphericalBearing") { // vNEXT
+  } else if (type == "SphericalBearing") { // v245
     // An unknown designation is refused by Execute, naming what is carried.
     out = std::make_unique<SphericalBearingFeature>(
         name, j.at("designation").get<std::string>());
-  } else if (type == "RodEnd") { // vNEXT
+  } else if (type == "RodEnd") { // v245
     out = std::make_unique<RodEndFeature>(
         name, j.at("designation").get<std::string>());
-  } else if (type == "SphericalInnerRing") { // vNEXT
+  } else if (type == "SphericalInnerRing") { // v245
     out = std::make_unique<SphericalInnerRingFeature>(
         name, j.at("designation").get<std::string>());
   } else if (type == "RetainingRing") { // v156
