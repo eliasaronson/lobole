@@ -308,7 +308,8 @@ the whole run, before ctest starts, and says it is waiting.
 
 `tools/merge-branch.sh` decides what to run from the paths the branch
 changes (`tools/merge_plan.py`), prints the decision before it runs anything
-and lists at the end what it skipped and why; `--dry-run` prints the plan
+and lists at the end what it skipped and why; `--dry-run` prints the plan,
+and the stamps' verdicts against a three-way merge of the branch onto main,
 and changes nothing. The map is conservative: a path it does not know is
 code, and code runs everything the mode runs.
 
@@ -333,17 +334,43 @@ only when the branch reaches what they cover, and always on `--release`:
 They ran on every `--full` merge before: an hour of six to twelve busy cores,
 the main source of the load every other agent's suites ran under.
 
-**A suite is not run twice on the same tree.** `tools/ctest` and the GUI
+**A suite is not run twice on the same files.** `tools/ctest` and the GUI
 runner stamp a run that passes on a committed tree (`build/suite-stamps/`,
 `tools/suite_stamp.py`): the tree hash, read before and after the run with
 no tracked file modified and nothing untracked under the source
 directories, the toolchain (every store path the build was configured
 against and the suites' environment holds, the build type and options), and
-which tests ran. The merge reuses a worktree's stamp only when main's tree
-after the pick IS the stamped tree and main's `build/` has the same
-toolchain, and says which it reused. Main's tree is the worktree's only when
-the branch was rebased onto main before landing; a format bump numbered by
-the landing changes it, so that merge runs its suites.
+which tests ran (the ctest arguments; `-LE gui` stands for the fast lane
+too, not the reverse). The merge builds, then reads the worktree's stamps
+against main's tree after the pick (`tools/merge_plan.py reuse`) and says,
+suite by suite, what it reused and why:
+
+| main's tree against the stamped one | the suite |
+|---|---|
+| the same files | reused |
+| differs only in docs, tests, `tools/**` or `python/lobole/**` | headless: only the tests those paths reach (the subset rule above); the GUI and heavy suites: reused when the plan would not run them for those paths |
+| differs in code | headless and GUI: run whole; a heavy suite: run when the difference touches its ground |
+| another toolchain, a tree the repository lacks, or `--release` with any difference | run |
+
+Why this is sound: the stamp says every test passed on the stamped tree's
+bytes, and a test whose inputs are the same bytes gives the same verdict.
+The map that decides what a branch's changes can reach decides it for the
+difference between the stamped tree and main's, and every test that
+difference can reach runs on main's tree, beside the branch's change: the
+interaction between the branch and what landed since is exactly what that
+difference holds. The branch's own changes need no second run: they are in
+the stamped tree and passed there. The difference is taken between trees,
+so it holds whatever main gained since the branch's base, the branch's own
+commits after the run, and a format bump this landing numbers (code: its merge
+runs its suites).
+
+Code is not narrowed further. A change under `src/` is linked into every
+test, so no map of paths to labels says which of them can observe it; a
+merge whose window holds code runs the whole lane, as it did. The reuse
+pays when the worktree's last run is on main's current code: the agent
+rebases onto main and runs `tools/test-fast.sh` before reporting, and main
+moves only in docs, tools or tests before the landing. That saves the fast
+lane (minutes of every free core) for a test subset of seconds.
 
 ## Recording a scene
 

@@ -136,6 +136,10 @@ by name, while you iterate on it.
 `-LE 'gui|slow'`. Tag a new heavy test `[slow]` where you write it — a by-name
 list kept elsewhere drifts.
 
+While iterating, run the area's tags (`tools/ctest -L <tag>`); before
+reporting a branch, run `tools/test-fast.sh` once on it rebased onto main —
+the merge reuses that pass (docs/ui/testing.md#what-a-merge-runs).
+
 - Entering `nix-shell` costs ~5 s; `tools/nix-run 'cmd'` runs a command in
   the same environment from a cache (what `nix-shell` adds, keyed on
   shell.nix, the OpenCASCADE overlay and its patches, and nixpkgs) in ~0.1 s, and `tools/build.sh`, `tools/ctest` and
