@@ -629,7 +629,15 @@ leader ending in a filled triangle on the feature. A leader ref may name an
 on a bearing seen end-on landed in its bore). Both, and tables, are
 `NoteGraphics` — the one description every surface draws. The table is
 computed once per set of leaves (part, version, configuration, material,
-occurrence): seventeen balloons on a 60-part head each re-ran the masses.
+hand, occurrence): seventeen balloons on a 60-part head each re-ran the masses.
+
+A [mirrored occurrence](../assemblies/README.md#mirrored-occurrences) is drawn
+as what it is -- an assembly view projects its reflected bodies at its rigid
+placement -- and listed as its own row, the other hand's name in `PART`. A
+part drawing is of the part as modelled: when an assembly places the part
+mirrored, the sheet's title-block notes carry the shop's "`<part>` shown,
+`<part> (mirrored)` opposite hand" (the part's `hand_names` when it has
+them) instead of a second view (`ui::DrawingSheetForOutput`).
 
 ### Balloon layout
 

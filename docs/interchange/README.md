@@ -1152,7 +1152,10 @@ file carries the same structure whichever way it was asked for.
   named `part (configuration) material` -- plain `part` for a placement in
   the part's active configuration and its own material -- and placed per
   occurrence under the occurrence's name, each placement in its own
-  configuration (v135); each
+  configuration (v135); a [mirrored occurrence](../assemblies/README.md#mirrored-occurrences)
+  is a product of its own holding the reflected bodies (named by the part's
+  `hand_names`, else `part (mirrored)`) placed rigidly, so a receiving
+  system sees the two real parts the shop makes; each
   (sub-assembly document, configuration) is one nested STEP assembly, since
   one sub-assembly in two configurations has two contents. Hidden and
   suppressed occurrences are left out.

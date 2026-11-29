@@ -82,6 +82,72 @@ Rendering is instanced: every occurrence of a part draws the part's one
 tessellation with its own transform -- one per configuration and material it
 is placed in (below).
 
+### Mirrored occurrences
+
+`transform.mirror: true` (vNEXT) places the part's OPPOSITE HAND: the
+right-hand upright is the left-hand part placed again, mirrored, rather than
+a second part made of a Derived copy and a mirror Pattern. The reflection is
+one constant, S = diag(1, -1, 1), about the part's own XZ plane -- any
+reflection about any plane is a rotation and a translation times S -- and it
+lives in the GEOMETRY, never in a matrix:
+
+- **The placement stays rigid.** `position` / `orientation` are the
+  occurrence's ordinary placement; the solver, the loop solver, the gizmo,
+  attachments, flexible poses, explode and playback blends move it as they
+  move any other, and no `quat_cast` is ever handed a reflection.
+  `Occurrence::Rigid()` is the one matrix builder (every other copy of
+  `translate(position) * mat4_cast(orientation)` is gone, and
+  `tests/test_conventions.cpp` keeps it so), and `assembly::DecomposeRigid`,
+  the one write-back, throws on a det -1 matrix: that class of bug is loud.
+- **The bodies are reflected, once per part.** `Document::Mirrored()` is
+  the part's opposite hand: a copy whose bodies are reflected by S through a
+  copying transform that keeps every sub-shape's order, so every face, edge
+  and element name is the same name. It is cached on the part until it
+  regenerates, and carries the part's `Version`, so every stamp restales
+  with the source. `assembly::Flatten` (`FlatInstance::part`, with
+  `FlatInstance::mirrored`) and `ui::OccurrencePartDoc` hand it out in the
+  part's place, so every consumer of placed geometry -- clash, contact and
+  interference, the measures, mass properties, assembly studies, the
+  renderers and picking, STEP and mesh export, drawings -- reads the true
+  mirror image at a rigid placement and needs to know nothing about
+  reflections. Volume and mass are the part's; the centre of mass and the
+  inertia come out reflected (S I S) because the bodies are. The keys that
+  cache by part (the render cache, the in-context ghosts, a pick's
+  `DocumentRenderMesh::leafMirrored`) take the hand too.
+- **Connector frames are made proper.** A connector frame F of the part,
+  on the mirror image, is S F -- left-handed -- so it is handed out with X
+  negated: `hand::MirroredFrame(F) = S F diag(-1, 1, 1)`. The origin and Z
+  (every mate's axis) are the reflected ones exactly. `ConnectorLocalFrame`
+  resolves the face, Frame or origin on the part as modelled and applies it,
+  so the solver, a seat (`SeatFrame`), `frame {occurrence}` and `add_mate
+  {derive}` compose proper frames only. The physics follows: a revolute on
+  a mirrored part reads opposite in sense -- the right-hand corner, hung on
+  the mirrored rail, steers to -10 deg where the left steers to +10.
+- **Riders keep their hand.** A screw seated on a mirrored plate sits in the
+  reflected hole, its pose the seat's frame made proper; its own geometry is
+  as modelled. A standard part (fastener, bearing, rod end, ring) cannot be
+  mirrored (a right-hand thread is never left-hand by placement), nor can a
+  placed sub-assembly (its bought parts would have to keep their hand while
+  the rest reflects): both are refused at every entry point, naming why --
+  the file refuses a mirrored sub-assembly occurrence.
+- **Placing one.** `add_occurrence {mirror_of: {occurrence, plane}}` copies
+  an occurrence's part, configuration and material as the other hand,
+  standing where its reflection about `plane` stands (`"XY"`, `"XZ"`,
+  `"YZ"`, or `{origin_mm, normal}`): P' = R World(src) S, a rotation. It
+  places once and does not follow the source (steering is not symmetric);
+  mates place it from then on. `transform.mirror` on `add_occurrence` and
+  `set_occurrence_transform` sets the hand where an occurrence stands, and
+  `list_occurrences` reports it. In the GUI: **Mirror copy** in an
+  occurrence's context menu (about one of the assembly's three planes), a
+  **Mirrored** checkbox in the occurrence editor, and `mirrored` on its row.
+- **Names.** A part may declare its two hands' names (`hand_names`
+  {`as_modelled`, `mirrored`}, `set_hand_names`: "upright LH" / "upright
+  RH"), which the BOM, balloons, STEP products and the drawing note use;
+  without them the mirrored hand reads `<part> (mirrored)`.
+- In-context editing of a mirrored occurrence is refused (its context would
+  be the mirror image of the assembly): edit the part through an occurrence
+  of it as modelled.
+
 ### Configurations per placement
 
 `configuration_id` says which configuration of the placed document an
@@ -1052,8 +1118,11 @@ session state (`set_explode`), not saved.
 ## Bill of materials
 
 Derived every time, never stored. `ComputeBom` (`src/ui/Bom.cpp`) groups the
-flattened leaf parts by part, configuration and material -- a pawn and a
-rook of one piece part are two lines, named `piece (pawn)` -- so a
+flattened leaf parts by part, configuration, material and hand -- a pawn and a
+rook of one piece part are two lines, named `piece (pawn)`, and a part placed
+as modelled and [mirrored](#mirrored-occurrences) is a left and a right, each
+row's `hand` (`as_modelled` / `mirrored`) and `pair` (the other row's index)
+saying so -- so a
 sub-assembly placed twice doubles its parts' quantities; hidden or suppressed occurrences (at any level) are left
 out. A row carries `configuration` (its name, `""` for the part's active
 one) and `configuration_id`, quantity, material, unit and total mass (null
@@ -1062,7 +1131,7 @@ when a body has no density; a body's
 names those bodies in `overridden`, the panel starring its mass), and for a
 generated standard part its
 `standard` and `designation`; the CSV has a `configuration` column after
-`part`. A printed part's row also weighs it as it prints (`printed`
+`part` and a `hand` column after that. A printed part's row also weighs it as it prints (`printed`
 {unit_mass_g, total_mass_g}, or {why}: its walls, shells and infill, as
 `mass_properties` weighs it, [printed mass](../tolerances/README.md#printed-mass))
 and names its `plates`: each printed part holding Derived copies of it,
@@ -1259,7 +1328,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `set_occurrence_fixed`, `rename_occurrence`,
   `set_occurrence_configuration`, `set_occurrence_material`,
   `set_occurrence_flexible`, `select_occurrence`. `add_occurrence` takes
-  `configuration` and `material` too.
+  `configuration` and `material` too, and `mirror_of`; `transform.mirror`
+  and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers
   off the current placement), `set_mate`, `remove_mate`, `list_mates`,
   `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
@@ -1392,6 +1462,9 @@ one.
   ms early in a film at 60 rpm, against the 108 ms `check_followers` times
   its fall at (generators/woodcutter/README.md#the-films).
 - A version pin on an occurrence's part (`part_version`).
+- A mirrored sub-assembly (a whole corner as the other hand): the same S
+  pushed down the tree, its standard parts keeping their hand. Refused today
+  ([mirrored occurrences](#mirrored-occurrences)).
 - More than one level of flexibility; a GUI drag of a flexible unit's
   planar or ball mates (`set_mate` with a path poses a turn and a slide
   only).
