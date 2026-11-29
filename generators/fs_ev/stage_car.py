@@ -1,0 +1,678 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Phase 9 of the Formula Student EV: the whole car (fs_car.py builds it).
+
+    tools/nix-run 'python3 generators/fs_ev/stage_car.py --port <port>'
+
+Builds the car in one project (scratch/fs_ev/car.lob) from every stage's
+build functions, then asks the app for what a whole car is judged on: mass
+with and without the driver, the centre of mass and the weight splits at
+static ride height, the inertia (combined here from the app's per-part rows
+with the parallel axis theorem), the tilt criterion, the ground clearance,
+a clash sweep, the BOM, renders and a film. Writes scratch/fs_ev/car.json.
+
+The built project is cached on everything it is built from (every source in
+generators/fs_ev and the stage projects it opens): an unchanged car is
+opened, not rebuilt (`--rebuild` forces it). Renders and the film are cached
+on the same key (`--rerender`).
+"""
+import argparse
+import csv
+import glob
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "python"))
+
+import fs_spec as S              # noqa: E402
+import fs_car as K               # noqa: E402
+import fs_car_mass as KM          # noqa: E402
+from lobole.client import Client  # noqa: E402
+
+OUT = K.OUT
+PROJECT = os.path.join(OUT, "car.lob")
+KEYFILE = os.path.join(OUT, "cache", "car_key.json")
+RENDERS = os.path.join(OUT, "renders")
+
+
+class Receipt:
+    def __init__(self):
+        self.r = {"rules_edition": S.RULES, "steps": []}
+        self.t0 = time.time()
+
+    def step(self, name):
+        rec = self
+
+        class _S:
+            def __enter__(s):
+                s.t = time.time()
+                print(f"-- {name}", flush=True)
+                return s
+
+            def __exit__(s, *exc):
+                dt = time.time() - s.t
+                rec.r["steps"].append({"step": name, "wall_s": round(dt, 1),
+                                       "ok": exc[0] is None})
+                print(f"   {name}: {dt:.1f} s", flush=True)
+                return False
+        return _S()
+
+    def write(self, path):
+        self.r["total_wall_s"] = round(time.time() - self.t0, 1)
+        with open(path, "w") as fh:
+            json.dump(self.r, fh, indent=1, default=_jsonable)
+        print(f"receipt: {path}")
+
+
+def _jsonable(o):
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, (set, tuple)):
+        return list(o)
+    return str(o)
+
+
+def input_key():
+    """What the car is built from: every generator source and the stage
+    projects it opens (their file lists, sizes and mtimes)."""
+    h = hashlib.sha256()
+    for f in sorted(glob.glob(os.path.join(HERE, "*.py")) +
+                    glob.glob(os.path.join(HERE, "*.json"))):
+        if os.path.basename(f) in ("stage_car.py", "build.py",
+                                   "fs_car_mass.py"):
+            continue     # measuring and reporting, not building
+        h.update(f.encode())
+        h.update(open(f, "rb").read())
+    for lob in ("corner_on_suspension.lob", "corner.lob"):
+        for f in sorted(glob.glob(os.path.join(OUT, lob, "**"),
+                                  recursive=True)):
+            if os.path.isfile(f):
+                st = os.stat(f)
+                h.update(f"{f}{st.st_size}{st.st_mtime_ns}".encode())
+    return h.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+def build(d, rec):
+    out = rec.r.setdefault("build", {})
+    with rec.step("gearbox masses (corner.lob)"):
+        out["gearbox"] = K.gearbox_masses(d)
+    with rec.step("open the suspension + left corners"):
+        K.ok(d.call("open_project", path=os.path.join(
+            OUT, "corner_on_suspension.lob")), "open")
+    with rec.step("suspension materials"):
+        names = K.part_ids(d)
+        mats = {}
+        for pn in names:
+            for pre, mat in K.SUSP_MATERIALS:
+                if pn.startswith(pre):
+                    K.set_part_material(d, pn, mat)
+                    mats[pn] = mat
+            if pn.startswith("wheel_") and not pn.startswith("wheelcentre"):
+                d.call("set_active_part", part=pn)
+                for i, b in enumerate(d.call("get_state")["bodies"]):
+                    K.ok(d.call("set_material", body=i, material=(
+                        "rubber" if b.get("name") == "tire"
+                        else "aluminum_6061_t6")), pn)
+                mats[pn] = "tire rubber, rim aluminium"
+        out["suspension_materials"] = mats
+    with rec.step("right corners (mirrored)"):
+        K.build_right_corners(d, out)
+    g_frame = K.frame_graph()
+    g = K.stage_graph()
+    with rec.step("frame"):
+        K.build_frame(d, g_frame, out)
+    with rec.step("accumulator"):
+        K.build_accumulator(d, g, out)
+    with rec.step("frame assembly (frame + weld-on tabs)"):
+        K.frame_assembly(d, g_frame, out)
+    with rec.step("controls and cockpit"):
+        st = K.build_controls(d, g, out)
+    with rec.step("aero"):
+        K.build_aero(d, out)
+    with rec.step("driver"):
+        K.build_driver(d, g.lay, st, out)
+    with rec.step("car assembly"):
+        d.call("add_assembly", name="Car")
+        d.call("set_active_part", part="Car")
+        for sub in ("Frame (car)", "susp_front", "susp_rear", "Accumulator",
+                    "Cockpit (car)", "Aero (car)", "Driver"):
+            K.ok(d.call("add_occurrence", part=sub, name=sub, fixed=True),
+                 sub)
+        hidden = []
+        for asm in ("susp_front", "susp_rear"):
+            d.call("set_active_part", part=asm)
+            for o in d.call("list_occurrences")["occurrences"]:
+                if o["name"] in K.HIDDEN_PREFIX:
+                    K.ok(d.call("set_occurrence_visible", id=o["id"],
+                                visible=False), o["name"])
+                    hidden.append(f"{asm}/{o['name']}")
+        out["hidden"] = hidden
+        d.call("set_active_part", part="Car")
+    with rec.step("save"):
+        K.ok(d.call("save_project", path=PROJECT), "save")
+
+
+# ---------------------------------------------------------------------------
+def measure(d, rec):
+    ids = d.call("list_parts")["parts"]
+    by_id = {p["id"]: p["name"] for p in ids}
+    kinds = {p["name"]: p["type"] for p in ids}
+    lv = KM.leaves(d, "Car", by_id, kinds)
+    import stage_accumulator as SA
+    import fs_accumulator as A
+    acc_parts = {lf["part"] for lf in lv if KM.system_of(lf) == "accumulator"}
+    acc_corr = {}
+    for pn in acc_parts:
+        try:
+            acc_corr[pn] = SA.mass_corrected(d, pn)
+        except Exception as e:     # noqa: BLE001 - a receipt row
+            print(f"   {pn}: no correction ({e})")
+    cache = {}
+    unweighed = set()
+    rows = []
+    for lf in lv:
+        mp = KM.body_rows(d, lf["part"], cache)
+        br = KM.corrected_bodies(lf["part"], mp, acc_corr)
+        for r in br:
+            if r[3] == "no material":
+                unweighed.add(lf["part"])
+        lf["bodies"] = KM.world_bodies(lf, br)
+        lf["low"] = []
+        for b in mp["bodies"]:
+            lo_, hi_ = np.array(b["bbox_min"]), np.array(b["bbox_max"])
+            corners = np.array([[x, y, z] for x in (lo_[0], hi_[0])
+                                for y in (lo_[1], hi_[1])
+                                for z in (lo_[2], hi_[2])])
+            w = (lf["R"] @ corners.T).T + lf["p"]
+            lf["low"].append((float(w[:, 2].min()), b.get("name", "")))
+            bx = (w.min(axis=0), w.max(axis=0))
+            lf["box"] = bx if "box" not in lf else (
+                np.minimum(lf["box"][0], bx[0]), np.maximum(lf["box"][1],
+                                                            bx[1]))
+        lf["system"] = KM.system_of(lf)
+        lf["mass_kg"] = sum(r[0] for r in br)
+        lf["app_mass_kg"] = (mp["total"].get("mass_g") or 0.0) / 1000.0
+        rows.append(lf)
+    # the planetary: a point mass at each wheel centre (not placed)
+    import fs_hardpoints as H
+    gb = rec.r["build"]["gearbox"]["kg_per_corner"] if "build" in rec.r \
+        else json.load(open(KEYFILE)).get("gearbox_kg", 0.0)
+    for axle in ("front", "rear"):
+        wc = H.corner(axle, H.load()["solution"][axle])["WC"]
+        for sgn, sd in ((1, "L"), (-1, "R")):
+            c = np.array([wc[0], sgn * wc[1], wc[2]], float)
+            rows.append({"occurrence": f"gearbox {axle[0].upper()}{sd}",
+                         "part": "planetary (corner.lob, as a point mass)",
+                         "path": ("susp_" + axle,), "system": "corners",
+                         "bodies": [[gb, c, np.zeros((3, 3)),
+                                     "corner.lob app mass"]],
+                         "mass_kg": gb, "app_mass_kg": gb})
+    res = {}
+    for label, keep in (("without_driver", lambda r: r["system"] !=
+                         "driver"), ("with_driver", lambda r: True)):
+        sel = [r for r in rows if keep(r)]
+        M, cg, I = KM.mass_model(sel)
+        res[label] = {"mass_kg": round(M, 2),
+                      "cog_mm": [round(v, 1) for v in cg],
+                      "inertia_about_cog_kg_m2": {
+                          "roll_xx": round(I[0, 0] * 1e-6, 2),
+                          "pitch_yy": round(I[1, 1] * 1e-6, 2),
+                          "yaw_zz": round(I[2, 2] * 1e-6, 2),
+                          "full_kg_mm2": I.round(0).tolist()}}
+    # the app's own total on the Car tab, for comparison
+    d.call("set_active_part", part="Car")
+    mp = d.call("mass_properties")
+    tot = mp["total"]
+    res["app_total"] = {
+        "mass_kg": None if tot.get("mass_g") is None else round(
+            tot["mass_g"] / 1000.0, 2),
+        "center_of_mass_mm": [round(v, 1) for v in tot["center_of_mass_mm"]],
+        "center_of_mass_from": tot.get("center_of_mass_from"),
+        "bbox_mm": mp.get("bbox_mm"),
+        "note": "the app's assembly total over every visible leaf, as "
+        "modelled (solid tires, a solid seat, cells as the segment's "
+        "bodies, no driver segment masses): the corrected rows above "
+        "replace the envelope parts' masses"}
+    res["unweighed_parts"] = sorted(unweighed)
+    res["inertia_note"] = (
+        "combined HERE (the app gives per-part body inertia, not an "
+        "assembly's): each body's inertia about its own centre, from the "
+        "app's mass_properties (the volume's second moment: per unit volume "
+        "it is the radius-of-gyration tensor), rotated into the car frame by its "
+        "occurrence's placement and scaled to the row's mass, then moved to "
+        "the car's CoG by the parallel axis theorem. Axes: x rearward, y "
+        "left, z up; roll about x, pitch about y, yaw about z, all through "
+        "the CoG. The planetaries are point masses at the wheel centres")
+    # per system
+    budget = {}
+    for r in rows:
+        s = r["system"]
+        b = budget.setdefault(s, {"mass_kg": 0.0, "app_mass_kg": 0.0,
+                                  "bought_kg": 0.0, "parts": 0})
+        b["mass_kg"] += r["mass_kg"]
+        b["app_mass_kg"] += r["app_mass_kg"]
+        b["parts"] += 1
+        if KM.is_bought(r["part"]):
+            b["bought_kg"] += r["mass_kg"]
+    for b in budget.values():
+        for k in ("mass_kg", "app_mass_kg", "bought_kg"):
+            b[k] = round(b[k], 2)
+    res["by_system"] = budget
+    res["corrections"] = sorted({(r["part"], br[3]) for r in rows
+                                 for br in r["bodies"]
+                                 if br[3] not in ("app",)})
+    allowance = sum(KM.NOT_MODELLED_KG.values())
+    res["not_modelled_allowance_kg"] = dict(KM.NOT_MODELLED_KG,
+                                            total=allowance)
+    res["estimated_complete_without_driver_kg"] = round(
+        res["without_driver"]["mass_kg"] + allowance, 1)
+    rec.r["mass"] = res
+    return rows
+
+
+def splits(rec):
+    """Static weight splits from the CoG with driver (rigid car on four
+    contact patches at the wheel centres' x and the tracks' y)."""
+    m = rec.r["mass"]["with_driver"]
+    x, y, z = m["cog_mm"]
+    wb = S.WHEELBASE_MM
+    front = (wb - x) / wb
+    t = S.TRACK_F_MM + (S.TRACK_R_MM - S.TRACK_F_MM) * x / wb
+    left = 0.5 + y / t
+    tmin = min(S.TRACK_F_MM, S.TRACK_R_MM)
+    lim = 0.289 * tmin
+    tilt_cog = z
+    tilt_deg = math.degrees(math.atan((tmin / 2.0) / z))
+    lo, hi = S.TARGET["front_weight_pct"]
+    rec.r["splits"] = {
+        "front_pct": round(100 * front, 2), "rear_pct": round(100 * (1 - front),
+                                                              2),
+        "left_pct": round(100 * left, 2), "right_pct": round(100 * (1 - left),
+                                                             2),
+        "how": "front = (wheelbase - x_cog) / wheelbase; left = 0.5 + "
+        "y_cog / track at the CoG's x (tracks interpolated front to rear)",
+        "target_front_pct": [lo, hi],
+        "front_in_target": lo <= 100 * front <= hi}
+    rec.r["tilt"] = {
+        "rule": "T 2.9.3 (60 deg tilt table, IN 7.1.3)",
+        "criterion": "STATIC, rigid car: no wheel lifts at 60 deg if h_cog < "
+        "(t/2) / tan 60 = 0.289 x the smaller track",
+        "h_cog_mm": round(tilt_cog, 1), "limit_mm": round(lim, 1),
+        "smaller_track_mm": tmin,
+        "rigid_tip_angle_deg": round(tilt_deg, 1),
+        "pass": tilt_cog < lim,
+        "caveat": "the tilt test is physical: suspension and tire "
+        "compliance lower the real tipping angle; the car's margin to 60 "
+        "deg is the static number's"}
+
+
+def clearance(d, rec, rows):
+    """The lowest point of every body but the tires, at static ride height
+    with the driver (the suspension's static pose is the with-driver one):
+    each body's measured box (mass_properties) through its occurrence's
+    placement, the corners of a turned box taken (conservative for a turned
+    body, exact for the frame, the floor and the wings, which are not)."""
+    low = []
+    for lf in rows:
+        for z, bn in lf.get("low", []):
+            if lf["part"].startswith("wheel_") and bn == "tire":
+                continue
+            if lf["system"] == "driver":
+                continue
+            low.append((z, "/".join(lf["path"] + (lf["occurrence"],))
+                        + f" [{bn}]"))
+    low.sort()
+    import fs_hardpoints as H
+    z0, who = low[0]
+    rec.r["ground_clearance"] = {
+        "lowest_non_tire_mm": round(z0, 1), "part": who,
+        "next": [(round(z, 1), n) for z, n in low[1:10]],
+        "rule": "T 2.2.1: >= 30 mm static with driver, all but the tires",
+        "pass": z0 >= S.GROUND_CLEARANCE_MIN_MM,
+        "target_ride_height_mm": S.TARGET["ride_height_mm"],
+        "ride_height_target_met": z0 >= S.TARGET["ride_height_mm"],
+        "how": "each body's measured box (app mass_properties) placed by "
+        "its occurrence; the tires excluded"}
+    sh = {}
+    for axle in ("front", "rear"):
+        g = H.corner(axle, H.load()["solution"][axle])
+        sh[axle] = {"wheel_centre_z_mm": round(float(g["WC"][2]), 1)}
+    rec.r["ride_height"] = {
+        "static_with_driver": sh,
+        "frame_lower_rail_underside_mm": S.FRAME_FLOOR_Z - 12.7,
+        "fs_hardpoints_ride_height_mm": getattr(H, "RIDE_HEIGHT_MM", None),
+        "note": "the suspension's static pose is designed at the car's "
+        "target with driver (fs_hardpoints.CAR_KG); with no springs in the "
+        "app the static pose does not move with the measured mass"}
+
+
+# Pairs that overlap BY DESIGN in this model: joint envelopes (a ball
+# joint's housing in its clevis, a rod end on its stud, a damper's shaft in
+# its body), parts that are bolted or sit on each other, and the driver body
+# in the seat and on the pedals. Each is still listed with its volume.
+DESIGNED = [
+    (("rack_front", "tierod_"), "the rack's ball joints: the tie rod's inner "
+     "end inside the rack's end envelope"),
+    (("lca_", "upright_mach_"), "the lower ball joint: the wishbone's housing "
+     "in the upright's clevis"),
+    (("uca_", "upright_mach_"), "the upper ball joint: the wishbone's housing "
+     "in the upright's clevis"),
+    (("tierod_R", "upright_mach_R"), "the toe link's rod end in the upright's "
+     "clevis"),
+    (("damper_body_", "damper_shaft_"), "the damper's shaft inside its body "
+     "(telescopic)"),
+    (("pushrod_", "damper_shaft_"), "pushrod and damper eyes on the rocker "
+     "(rod-end envelopes at one pin)"),
+    (("Brake pedal", "Master cylinders"), "the pedal's balance bar on the "
+     "master cylinders' push rods"),
+    (("Pedal box", "Master cylinders"), "the master cylinders bolted through "
+     "the pedal box's front plate (envelopes)"),
+    (("Driver", ""), "the driver body sits on the seat, holds the wheel and "
+     "rests on the pedals: a stand-in mass, not a fit check"),
+    (("TSAC box", "TSAC mounts"), "the brackets bolted to the container's "
+     "walls"),
+]
+
+
+def designed(a, b):
+    for (x, y), why in DESIGNED:
+        for p, q in ((a, b), (b, a)):
+            if x in p and y in q:
+                return why
+    return None
+
+
+def clash(d, rec, rows):
+    """The whole car at static, mesh-screened (cheap), then the exact
+    boolean only for the pairs the screen flags. A flagged pair of two
+    placed sub-assemblies is resolved to its leaves: every leaf pair whose
+    world boxes overlap gets the exact named check."""
+    d.call("set_active_part", part="Car")
+    t = time.time()
+    r = d.request("interference", {"mode": "mesh", "deadline_s": 500,
+                                   "max_pairs": 20000}, timeout=900)
+    sweep_s = time.time() - t
+    cl = r.get("clashes") or []
+    keep = {k: r.get(k) for k in r if k not in ("clashes", "pairs")}
+    flagged = [(c.get("a"), c.get("b")) for c in cl]
+    path = {}
+    for lf in rows:
+        if "box" in lf:
+            path["/".join(lf["path"] + (lf["occurrence"],))] = lf
+    todo = []
+    for a, b in flagged:
+        la = [k for k in path if k == a or k.startswith(a + "/")]
+        lb = [k for k in path if k == b or k.startswith(b + "/")]
+        if len(la) == 1 and len(lb) == 1:
+            todo.append((la[0], lb[0]))
+            continue
+        for x in la:
+            for y in lb:
+                A, B = path[x]["box"], path[y]["box"]
+                if np.all(A[0] <= B[1] + 0.01) and np.all(B[0] <= A[1] +
+                                                          0.01):
+                    todo.append((x, y))
+    exact = []
+    t = time.time()
+    for a, b in todo:
+        try:
+            e = d.request("interference", {"a": a, "b": b}, timeout=600)
+        except Exception as ex:   # noqa: BLE001 - a receipt row
+            exact.append({"a": a, "b": b, "error": str(ex)})
+            continue
+        if e.get("state") == "clear":
+            continue
+        why = designed(a, b)
+        exact.append({"a": a, "b": b, "state": e.get("state"),
+                      "volume_mm3": round(e.get("volume_mm3") or 0.0, 1),
+                      "centroid_mm": [round(v, 1) for v in
+                                      (e.get("centroid_mm") or [])],
+                      "class": ("touching" if e.get("state") == "touching"
+                                else "designed" if why else "TO RESOLVE"),
+                      "why": why})
+    open_ = [x for x in exact if x.get("class") == "TO RESOLVE"]
+    rec.r["clash"] = {"mode": "mesh sweep over every level of the tree, then "
+                      "the exact boolean for each flagged pair, resolved to "
+                      "leaf pairs with overlapping boxes",
+                      "why": "the mesh screen settles a clear pair by its "
+                      "exact distance without a boolean; only a pair whose "
+                      "triangles cross needs one, so the exact check runs on "
+                      "those alone",
+                      "sweep": keep, "sweep_s": round(sweep_s, 1),
+                      "flagged_units": [list(x) for x in flagged],
+                      "leaf_pairs_checked": len(todo),
+                      "exact": exact, "exact_s": round(time.time() - t, 1),
+                      "to_resolve": len(open_),
+                      "designed": sum(1 for x in exact
+                                      if x.get("class") == "designed"),
+                      "touching": sum(1 for x in exact
+                                      if x.get("class") == "touching")}
+
+
+def bom(d, rec):
+    d.call("set_active_part", part="Car")
+    path = os.path.join(OUT, "fs_ev_bom.csv")
+    r = d.call("export_bom", path=path)
+    b = d.call("bom")
+    rec.r["bom"] = {"csv": "scratch/fs_ev/fs_ev_bom.csv",
+                    "rows": len(b.get("rows") or b.get("items") or []),
+                    "warnings": b.get("warnings"),
+                    "export": {k: v for k, v in r.items()
+                               if k not in ("rows",)}}
+
+
+def renders(d, rec, key, force):
+    os.makedirs(RENDERS, exist_ok=True)
+    stamp = os.path.join(RENDERS, "key.txt")
+    if not force and os.path.exists(stamp) and open(stamp).read() == key:
+        rec.r["renders"] = json.load(open(os.path.join(RENDERS,
+                                                       "renders.json")))
+        rec.r["renders"]["reused"] = True
+        return
+    d.call("set_active_part", part="Car")
+    ping = d.call("ping")
+    out = {"files": {}}
+    mode = "path"
+    cg = rec.r["mass"]["with_driver"]["cog_mm"]
+    tgt = [770.0, 0.0, 350.0]
+    views = {
+        "car_34_front": {"eye": [-2600.0, 2300.0, 1500.0]},
+        "car_side": {"eye": [770.0, 4800.0, 450.0]},
+        "car_top": {"eye": [770.0, 0.0, 5200.0], "up": [-1.0, 0.0, 0.0]},
+    }
+    for name, v in views.items():
+        d.call("set_camera", eye=v["eye"], target=tgt,
+               up=v.get("up", [0.0, 0.0, 1.0]))
+        path = os.path.join(RENDERS, name + ".png")
+        t = time.time()
+        args = {"path": path, "width": 1600, "height": 1000, "fit": True,
+                "mode": mode}
+        if mode == "path":
+            args["samples"] = 128
+        r = d.request("render_still", args, timeout=900)
+        if not r.get("ok", True) and mode == "path":
+            out["path_refused"] = r
+            mode = "quick"
+            args = {"path": path, "width": 1600, "height": 1000,
+                    "fit": True, "mode": "quick"}
+            r = d.request("render_still", args, timeout=900)
+        out["files"][name] = {"png": os.path.relpath(path, ROOT),
+                              "mode": args["mode"], "s":
+                              round(time.time() - t, 1)}
+    # a section through the cockpit: the centre plane, the right half kept
+    d.call("set_section", base_plane="xz", offset=0.0, enabled=True)
+    # the kept half is y <= 0 (the plane's normal is +y): look at the cut
+    # face from +y
+    d.call("set_camera", eye=[600.0, 4200.0, 600.0], target=[600.0, 0.0,
+                                                             450.0],
+           up=[0.0, 0.0, 1.0])
+    path = os.path.join(RENDERS, "car_section_cockpit.png")
+    t = time.time()
+    args = {"path": path, "width": 1600, "height": 1000, "fit": True,
+            "mode": mode}
+    if mode == "path":
+        args["samples"] = 128
+    r = d.request("render_still", args, timeout=900)
+    out["files"]["car_section_cockpit"] = {
+        "png": os.path.relpath(path, ROOT), "mode": mode,
+        "s": round(time.time() - t, 1), "section": "xz plane, y = 0"}
+    d.call("set_section", enabled=False)
+    out["cog_mm"] = cg
+    json.dump(out, open(os.path.join(RENDERS, "renders.json"), "w"),
+              indent=1)
+    open(stamp, "w").write(key)
+    rec.r["renders"] = out
+
+
+def film(d, rec, key, force):
+    """The front suspension steering at static ride height, its corners
+    fastened to it (the suspension's own study, in its own assembly)."""
+    path = os.path.join(RENDERS, "front_steer.mp4")
+    stamp = os.path.join(RENDERS, "film_key.txt")
+    if not force and os.path.exists(stamp) and open(stamp).read() == key \
+            and os.path.exists(path):
+        rec.r["film"] = {"file": os.path.relpath(path, ROOT), "reused": True}
+        return
+    d.call("set_active_part", part="susp_front")
+    studies = {s["name"]: s for s in
+               d.call("list_motion_studies")["studies"]}
+    src = studies["front steer_static"]
+    # the suspension's own study has 25 samples (one second of film); the
+    # film's copy has four times as many, the same mate, range and pose
+    name = "car film: steer lock to lock"
+    if name in studies:
+        sid = studies[name]["id"]
+    else:
+        sid = K.ok(d.call("add_motion_study", name=name,
+                          driver=src["driver_mate"], dof=src["driver_dof"],
+                          **{"from": src["from"], "to": src["to"]},
+                          samples=97, configuration=src["configuration"]),
+                   "film study")["id"]
+    d.call("set_camera", eye=[-1500.0, 1250.0, 1000.0], target=[0.0, 0.0,
+                                                                200.0],
+           up=[0.0, 0.0, 1.0])
+    t = time.time()
+    fmt = "mp4" if d.call("ping").get("features", {}).get("ffmpeg") \
+        else "png"
+    if fmt == "png":
+        path = os.path.join(RENDERS, "front_steer_frames")
+    r = d.request("export_motion_video", {"study": sid, "path": path,
+                                          "format": fmt, "width": 1280,
+                                          "height": 720}, timeout=900)
+    rec.r["film"] = {"file": os.path.relpath(path, ROOT), "format": fmt,
+                     "study": "front steer_static's range, 97 samples "
+                     "(susp_front)",
+                     "answer": {k: v for k, v in r.items()
+                                if k != "frames"},
+                     "s": round(time.time() - t, 1),
+                     "why_not_the_car": "a motion study drives a mate of its "
+                     "own assembly; the steering lives in susp_front"}
+    open(stamp, "w").write(key)
+
+
+def targets(rec):
+    m = rec.r["mass"]
+    T_ = S.TARGET
+    rows = []
+
+    def row(name, value, target, ok, note=""):
+        rows.append({"what": name, "value": value, "target": target,
+                     "result": "pass" if ok else "miss", "note": note})
+    mm = m["without_driver"]["mass_kg"]
+    row("car mass without driver, as modelled (kg)", mm,
+        f"<= {T_['car_mass_kg']}", mm <= T_["car_mass_kg"],
+        "the modelled parts only")
+    est = m["estimated_complete_without_driver_kg"]
+    row("car mass without driver, with the not-modelled allowance (kg)",
+        est, f"<= {T_['car_mass_kg']}", est <= T_["car_mass_kg"],
+        "allowance = generator estimates (fs_car.NOT_MODELLED_KG)")
+    h = m["with_driver"]["cog_mm"][2]
+    row("CoG height with driver (mm)", h, f"<= {T_['cog_height_mm']}",
+        h <= T_["cog_height_mm"])
+    sp = rec.r["splits"]
+    row("front weight with driver (%)", sp["front_pct"],
+        T_["front_weight_pct"], sp["front_in_target"])
+    gc = rec.r["ground_clearance"]
+    row("lowest non-tire point (mm)", gc["lowest_non_tire_mm"],
+        f">= {T_['ride_height_mm']}", gc["ride_height_target_met"],
+        gc["part"])
+    fr = json.load(open(os.path.join(OUT, "frame.json")))
+    tor = fr["torsion"]["stiffness_nm_per_deg"]
+    row("torsional stiffness (Nm/deg, frame receipt, beam model)",
+        round(tor), f">= {T_['torsional_stiffness_nm_per_deg']}",
+        tor >= T_["torsional_stiffness_nm_per_deg"],
+        "the generator's beam model, not the app")
+    fk = fr["mass"]["frame_with_tabs_kg"]
+    row("frame mass (kg, frame receipt)", fk, f"<= {T_['frame_mass_kg']}",
+        fk <= T_["frame_mass_kg"])
+    rec.r["targets"] = rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--rerender", action="store_true")
+    ap.add_argument("--no-renders", action="store_true")
+    ap.add_argument("--no-clash", action="store_true")
+    args = ap.parse_args()
+    rec = Receipt()
+    d = Client(port=args.port, timeout=900.0)
+    key = input_key()
+    old = json.load(open(KEYFILE)) if os.path.exists(KEYFILE) else {}
+    rec.r["input_key"] = key
+    if args.rebuild or old.get("key") != key or not os.path.exists(PROJECT):
+        build(d, rec)
+        os.makedirs(os.path.dirname(KEYFILE), exist_ok=True)
+        json.dump({"key": key, "gearbox_kg":
+                   rec.r["build"]["gearbox"]["kg_per_corner"],
+                   "build": rec.r["build"]}, open(KEYFILE, "w"), indent=1,
+                  default=_jsonable)
+        rec.r["built"] = True
+    else:
+        with rec.step("open the cached car (inputs unchanged)"):
+            K.ok(d.call("open_project", path=PROJECT), "open")
+        rec.r["build"] = old.get("build", {})
+        rec.r["built"] = False
+    with rec.step("mass, CoG, inertia"):
+        rows = measure(d, rec)
+        splits(rec)
+    with rec.step("ground clearance"):
+        clearance(d, rec, rows)
+    targets(rec)
+    rec.write(os.path.join(OUT, "car.json"))
+    cpath = os.path.join(OUT, "cache", "car_clash.json")
+    cached = json.load(open(cpath)) if os.path.exists(cpath) else {}
+    if not args.no_clash:
+        with rec.step("clash sweep"):
+            clash(d, rec, rows)
+        json.dump({"key": key, "clash": rec.r["clash"]}, open(cpath, "w"),
+                  indent=1, default=_jsonable)
+        rec.write(os.path.join(OUT, "car.json"))
+    elif cached.get("key") == key:
+        rec.r["clash"] = dict(cached["clash"], reused=True)
+    with rec.step("BOM"):
+        bom(d, rec)
+    if not args.no_renders:
+        with rec.step("renders"):
+            renders(d, rec, key, args.rerender)
+        with rec.step("film"):
+            film(d, rec, key, args.rerender)
+    rec.write(os.path.join(OUT, "car.json"))
+
+
+if __name__ == "__main__":
+    main()
