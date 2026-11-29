@@ -1,29 +1,32 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Phases 1-3 of the Formula Student EV (docs/plans/formula-student-ev.md):
-the rules' templates, the frame, and the frame's stiffness and load cases.
+"""The frame stage of the Formula Student EV (generators/fs_ev/README.md):
+the rules' templates, the frame, and the frame's analysis.
 
     tools/nix-run 'python3 generators/fs_ev/stage_frame.py --port <port>'
 
-Builds, in the app: the frame (one part, a body per member, coped), every
-template as its own part, an assembly placing them, and the requirements
-that hold the frame to the templates. Then asks the app what a shop and a
-scrutineer ask (check_geometry, check_tube, check_frame, the requirements,
-mass_properties, the cut list and bend schedule), runs the generator's beam
-model (fs_frame_fem.py: torsional stiffness, the rules' load cases), builds
-the cross-check sub-frame as ONE fused body and solves it in the app on the
-GPU, and writes the receipt scratch/fs_ev/frame.json: every check, every
-rule id with pass/fail/value, the mass, the stiffness from both models,
-each study's solver and wall time, a timing line per step, and the negative
-controls (a main hoop 10 mm too low fails T 4.3.1, a 1.0 mm hoop wall fails
-T 3.2.1).
+Builds, in the app: the frame (one part, a body per member, coped), its
+structural members again as their own part (T 3.2.5: the rule cases count
+only those), every template as its own part, an assembly placing them, and
+the requirements that hold the frame to the templates and to its load
+cases. Then asks the app what a shop and a scrutineer ask (check_geometry,
+check_tube, check_frame, the requirements, mass_properties, the cut list
+and bend schedule) and solves the frame's beam studies (fs_frame_beam.py:
+the torsion, the car's braking / cornering / bump, every rule load case),
+each answer held by a requirement. Writes the receipt
+scratch/fs_ev/frame.json: every check, every rule id with pass/fail/value,
+the mass, the studies, a timing line per step, and the negative controls
+(a main hoop 10 mm too low fails T 4.3.1, a 1.0 mm hoop wall fails
+T 3.2.1). The generator's own beam model (fs_frame_fem.py) is kept for one
+line: the torsion, as a cross-check.
 
-The app studies are cached (scratch/fs_ev/cache/frame_studies.json, keyed
-on everything that defines them); `--recompute` runs them again.
+`--size` re-sizes every member on the beam studies first (from its role's
+T 3.2.1 minimum, fs_spec.TUBE) and writes fs_frame_sizes.json; without it
+the stage builds the sizes that file holds, and the requirements say
+whether they still hold.
 """
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -39,13 +42,11 @@ import fs_spec as S            # noqa: E402
 import fs_rules as R           # noqa: E402
 import fs_templates as T       # noqa: E402
 import fs_frame as F           # noqa: E402
+import fs_frame_beam as B      # noqa: E402
 import fs_frame_fem as M       # noqa: E402
 from lobole.client import Client  # noqa: E402
 
 OUT = os.path.join(ROOT, "scratch", "fs_ev")
-CACHE = os.path.join(OUT, "cache", "frame_studies.json")
-SUBFRAME_MESH_MM = 4.0      # one tet through a 2.4 mm wall is quadratic in
-#                             bending; finer is not affordable on 7 m of tube
 
 
 class Receipt:
@@ -178,17 +179,16 @@ def shop_checks(d, g, rec):
     rec.r["checks"]["design_graph_bays"] = {
         "untriangulated": bays,
         "why_open": [
-            "rear plane (x = x_rear) between the T 3.15.5 rungs: a diagonal "
-            "would cross the rungs; the rear bay is a box whose sides, floor "
-            "and top are triangulated, so the rear plane's corners are fixed "
-            "and its rungs join points of two straight uprights",
-            "transverse ring at the harness/post station inside the rear bay "
-            "box: the same box argument",
+            "the rear bay's top between the bolted cross and the hoop: its "
+            "V's legs meet the cross, the hoop's SIS nodes are tied by the "
+            "MH plane cross, the pin-jointed view counts gap joints as two "
+            "nodes",
             "main hoop braces + the rear top member + the hoop top: the "
             "usual open brace plane of a rearward-braced main hoop",
-            "the main hoop's top between its V legs and braces, and the "
-            "harness and floor planes closed by V's or panels, where the "
-            "pin-jointed view counts a gap joint as two nodes"]}
+            "the cockpit's floor between the hoops' bases and the seat "
+            "cross, and the rear bay's floor bays without a diagonal: the "
+            "bonded floor panel closes them (left out of the beam study: "
+            "conservative)"]}
     mass = d.call("mass_properties")
     rec.r["mass"] = {"frame_kg": round(mass["total"]["mass_g"] / 1000.0, 2),
                      "centre_of_mass_mm":
@@ -253,8 +253,10 @@ def assembly_and_requirements(d, g, rec, made):
     return occ, asm, out
 
 
-def check_reqs(d, rec, reqs):
-    res = d.request("check_requirements", {}, timeout=1800.0)
+def check_reqs(d, rec, reqs, key="requirements"):
+    res = d.request("check_requirements",
+                    {"ids": [r[0] for r in reqs if r[0] is not None]},
+                    timeout=1800.0)
     rows = res.get("rows") or res.get("requirements") or []
     by = {r.get("id"): r for r in rows}
     out = []
@@ -267,159 +269,196 @@ def check_reqs(d, rec, reqs):
         out.append({"requirement": name, "state": state, "value": val,
                     "expected": expect,
                     "as_expected": (state == expect)})
-    rec.r["checks"]["requirements"] = out
+    rec.r["checks"][key] = out
     return out
 
 
 # ---------------------------------------------------------------------------
-def subframe_part(d, g, rec):
-    """The cross-check sub-frame as ONE body: the main hoop, its braces and
-    the shoulder harness bar, unioned (no weld gap: the branches run into
-    the hoop to its axis and the union fuses them)."""
-    sf = M.subframe_ext(g)
-    d.call("add_part", name="Sub-frame (fused)")
-    d.call("set_active_part", part="Sub-frame (fused)")
-    ids = []
-    for m in sf["members"]:
-        od = m["od"]
-        c = _check(d.call("add_feature", feature={
-            "type": "Curve3D", "name": m["name"] + " CL", "kind": "bent_path",
-            "radius": m["former"],
-            "points": [list(p) for p in m["points"]]}), m["name"])
-        p = _check(d.call("add_feature", feature={
-            "type": "Pipe", "name": m["name"], "path_id": c["id"],
-            "outer_diameter": od, "wall_thickness": m["wall"]}), m["name"])
-        ids.append(p["id"])
-    target = ids[0]
-    for i, tool in enumerate(ids[1:]):
-        r = _check(d.call("add_feature", feature={
-            "type": "Boolean", "name": f"Weld {i + 1}", "op": "union",
-            "target_id": target, "tool_id": tool}), f"union {i + 1}")
-        target = r["id"]
-        for b in r.get("digest", {}).get("bodies", []):
-            target = b["created_by"]
-    st = d.call("get_state")["bodies"]
-    if len(st) != 1:
-        raise SystemExit(f"the sub-frame is {len(st)} bodies, not one")
-    d.call("set_material", body=0, material="steel")
-    return sf
+def size_members(d):
+    """Every member from its role's T 3.2.1 minimum (fs_spec.TUBE), stepped
+    up on the beam study until every case holds it (fs_frame_beam.size):
+    the frame and its structural members built in a scratch project, the
+    studies run, the Pipes resized in place, round after round. Writes
+    fs_frame_sizes.json (the members above their minimum) and makes
+    fs_frame.design() use it from here on."""
+    F.SIZES.clear()
+    g = F.design()
+    F.place_templates(g)
+    d.call("new_project")
+    parts = {"full": "Frame (sizing)", "rules": "Frame (sizing, structural)"}
+    ids = {"full": B.build_analysis_part(d, g, g.members, parts["full"])}
+    st = [m for m in g.members if m["role"] not in ("free", "floor")]
+    ids["rules"] = B.build_analysis_part(d, g, st, parts["rules"])
+    sids, _ = B.add_studies(d, g, parts["full"], parts["rules"])
+    log = B.size(d, g, parts, ids, sids)
+    sizes = {m["name"]: [m["od"], m["wall"]] for m in g.members
+             if (m["od"], m["wall"]) != tuple(S.TUBE[m["role"]])}
+    with open(F.SIZES_JSON, "w") as fh:
+        json.dump({"what": "the FS EV frame's members above their role's "
+                   "T 3.2.1 minimum (fs_spec.TUBE), from the app's beam "
+                   "study: stage_frame.py --size writes it",
+                   "rounds": len(log["rounds"]),
+                   "torsion_nm_per_deg": log["final"]["torsion_nm_per_deg"],
+                   "mass_kg_centrelines": log["final"]["mass_kg"],
+                   "left_over": log["final"]["over"],
+                   "sizes": sizes}, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    F.SIZES.clear()
+    F.SIZES.update({k: tuple(v) for k, v in sizes.items()})
+    return {"rounds": log["rounds"], "sizes": sizes}
 
 
-def _faces(d):
-    body = d.call("list_elements")["bodies"][0]
-    return body["created_by"], body["faces"]
+# ---------------------------------------------------------------------------
+STRUCTURAL_PART = "Frame (T 3.2.5 structural members)"
 
 
-def _end_face(faces, p):
-    best = None
-    for f in faces:
-        if f["kind"] != "plane":
-            continue
-        dd = math.dist(f["centroid"], p)
-        if best is None or dd < best[0]:
-            best = (dd, f["name"])
-    if best is None or best[0] > 15.0:
-        raise SystemExit(f"no end face at {p}: nearest {best}")
-    return best[1]
-
-
-def _outer_faces_near(faces, p, radius):
-    cands = [f for f in faces if f["kind"] == "cylinder"
-             and abs(f.get("radius", 0.0) - radius) < 0.05]
-    return [f["name"] for f in sorted(cands, key=lambda f:
-                                      math.dist(f["centroid"], p))]
-
-
-def run_subframe_study(d, sf, name, loads, rec, cache, recompute):
-    """One static study of the fused sub-frame: its six free ends clamped on
-    their end faces; `loads` [(point, force vector N)] each spread over the
-    tube's outer surface within 20 mm of the point. Cached on its inputs."""
-    key = hashlib.sha256(json.dumps(
-        [name, [m["points"] for m in sf["members"]],
-         [m["od"] for m in sf["members"]],
-         [(list(ld[0]), list(ld[1])) + tuple(ld[2:]) for ld in loads],
-         SUBFRAME_MESH_MM,
-         S.STEEL], default=list).encode()).hexdigest()
-    if not recompute and key in cache:
-        print(f"   {name}: cached")
-        out = dict(cache[key], cached=True)
-        rec.r["studies"].append(out)
-        return out
-    d.call("set_active_part", part="Sub-frame (fused)")
-    body, faces = _faces(d)
-    st = d.call("add_study", type="static", name=name)
-    sid = st.get("id", st.get("study"))
-    d.call("set_study", study=sid, mesh_size=SUBFRAME_MESH_MM,
-           material={"young_gpa": S.STEEL["young_gpa"],
-                     "poisson": S.STEEL["poisson"],
-                     "density_kg_m3": S.STEEL["density_kg_m3"],
-                     "yield_mpa": S.STEEL["yield_welded_mpa"]})
-    for p in sf["held"]:
-        d.call("add_load", study=sid, type="fixed", face=_end_face(faces, p))
-    def radius_at(p):
-        best = None
-        for m in sf["members"]:
-            dd, _, _ = F.poly_dist(tuple(p), m["points"])
-            if best is None or dd < best[0]:
-                best = (dd, m["od"] / 2.0)
-        return best[1]
-
-    for load in loads:
-        p, f = load[0], load[1]
-        kind = load[2] if len(load) > 2 else "region"
-        mag = math.sqrt(sum(c * c for c in f))
-        cands = _outer_faces_near(faces, p, radius_at(p))
-        if not cands:
-            raise SystemExit(f"{name}: no outer face near {p}")
-        if kind == "remote":
-            # the force AT the point, carried by the nearest piece of the
-            # tube's outer face (RBE3-like: statically the same load)
-            d.call("add_load", study=sid, type="remote", face=cands[0],
-                   force_n=mag, direction=[c / mag for c in f],
-                   point_mm=list(p))
-        else:
-            d.call("add_load", study=sid, type="force", face=cands[0],
-                   magnitude=mag, direction=[c / mag for c in f],
-                   region={"center_mm": list(p), "radius_mm": 20.0})
+def beam_studies(d, g, rec, rules):
+    """The frame's analysis, the app's beam study (fs_frame_beam): the
+    torsion and the car's design cases on the frame as built, the rule
+    cases on its structural members (built beside it as their own part),
+    each held by requirements; the numbers read back into the receipt and
+    the rules report."""
+    st = [m for m in g.members if m["role"] not in ("free", "floor")]
+    left_out = [m["name"] for m in g.members if m not in st]
+    B.build_analysis_part(d, g, st, STRUCTURAL_PART)
+    sids, cases = B.add_studies(d, g, "Frame", STRUCTURAL_PART)
+    parts = {"full": "Frame", "rules": STRUCTURAL_PART}
     t = time.time()
-    d.call("run_study", study=sid, **{"async": True})
-    solver = None
-    while True:
-        s = d.call("study_status", study=sid)
-        solver = s.get("solver") or solver
-        if not s.get("running"):
-            break
-        if time.time() - t > 1500.0:
-            d.call("cancel_study", study=sid)
-            raise SystemExit(f"{name}: ran past 25 min, cancelled")
-        time.sleep(1.0)
+    results = B.run_all(d, sids, parts)
     wall = time.time() - t
-    if s.get("error") or not s.get("has_results"):
-        raise SystemExit(f"{name}: did not solve: {s}")
-    res = d.call("study_results", study=sid)
-    # the top (or the first load point) as the comparison's probe
-    probe_pt = loads[0][0]
-    pf = _outer_faces_near(faces, probe_pt, radius_at(probe_pt))[0]
-    pr = d.call("probe_study", study=sid, face=pf, at=list(probe_pt))
-    out = {"study": name, "id": sid, "source": "app (solid tet10 FEM)",
-           "solver": res.get("solver") or solver, "wall_s": round(wall, 1),
-           "nodes": res.get("nodes"), "elements": res.get("elements"),
-           "max_von_mises_mpa": res.get("max_von_mises_mpa"),
-           "max_displacement_mm": res.get("max_displacement_mm"),
-           "factor_of_safety": res.get("factor_of_safety"),
-           "probe_at_mm": list(probe_pt),
-           "probe_displacement_mm": pr.get("displacement_at_mm"),
-           "reaction_total": res.get("reaction_total"),
-           "applied_total": res.get("applied_total"),
-           "mesh_mm": SUBFRAME_MESH_MM, "cached": False}
-    print(f"   {name}: {out['solver']}, {wall:.0f} s, top moved "
-          f"{out['probe_displacement_mm']}, peak "
-          f"{out['max_von_mises_mpa']} MPa")
-    cache[key] = out
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    with open(CACHE, "w") as fh:
-        json.dump(cache, fh, indent=1, default=_jsonable)
-    rec.r["studies"].append(out)
+    k = B.torsion_of(results)
+    need = B.need_ratios(results, g.members)
+    out = {"source": "app beam study (Timoshenko, in-house)",
+           "solve_wall_s": round(wall, 2), "studies": {},
+           "structural_part": {"members": len(st), "left_out": left_out,
+                               "why": "T 3.2.5: the free members are "
+                               "under 1.2 mm or 6695 mm^4, or carry no "
+                               "rule's load; a rule case does not count "
+                               "them"},
+           "criteria": {
+               "rule cases": "T 3.2.4 welded: E 200 GPa, yield 180 MPa; "
+               "T 4.5.3 / T 4.5.4 against the welded ultimate 300 MPa "
+               "(the anchorages must SUPPORT the load), the rest against "
+               "the welded yield",
+               "design cases": f"4130 normalized, yield {B.YIELD_4130:g} MPa "
+               f"over a factor of {B.DESIGN_FOS:g}",
+               "buckling": "Euler, pinned-pinned over the longest run "
+               "between joints, >= 1 (rule cases) and >= 1.5 (design)"}}
+    for key, (res, kind) in results.items():
+        rows = B.member_rows(res, kind, g.members)
+        cs = []
+        for c in res["cases"]:
+            allow = (B.rule_allowable(c["name"]) if kind == "rule"
+                     else B.YIELD_4130 / B.DESIGN_FOS)
+            row = {"case": c["name"] or key,
+                   "max_combined_stress_mpa":
+                       round(c["max_combined_stress_mpa"], 1),
+                   "at": c["max_at"], "allowable_mpa": allow,
+                   "factor": round(allow / c["max_combined_stress_mpa"], 2),
+                   "max_fibre_stress_mpa":
+                       round(c["max_fibre_stress_mpa"], 1),
+                   "max_displacement_mm": round(c["max_displacement_mm"], 2),
+                   "reaction_sum_n": round(sum(
+                       math.sqrt(sum(f * f for f in r["force_n"]))
+                       for r in c["reactions"]))}
+            if c.get("rotation"):
+                row["torsional_stiffness_nm_per_deg"] = round(
+                    c["rotation"]["torsional_stiffness_nm_per_deg"], 1)
+            cs.append(row)
+        worst_b = min(((r["buckling_ratio"], nm, r["buck_case"])
+                       for nm, r in rows.items() if r["buckling_ratio"]),
+                      default=None)
+        out["studies"][key] = {
+            "id": sids[key], "kind": kind, "nodes": res["nodes"],
+            "elements": res["elements"], "solver": res["solver"],
+            "unattached": res["frame"]["unattached"],
+            "not_modelled": [n["body"] for n in res["frame"]["not_modelled"]],
+            "linked_joints": sum(1 for j in res["frame"]["joints"]
+                                 if j["linked"]),
+            "cases": cs,
+            "least_buckling_ratio": None if worst_b is None else
+            {"ratio": round(worst_b[0], 2), "member": worst_b[1],
+             "case": worst_b[2]}}
+    out["torsion_nm_per_deg"] = round(k, 1)
+    out["over"] = {nm: [round(v[0], 3)] + list(v[1])
+                   for nm, v in need.items() if v[0] > 1.0 + 1e-9}
+    out["worst_members"] = sorted(
+        ([nm, round(v[0], 3)] + list(v[1]) for nm, v in need.items()),
+        key=lambda r: -r[1])[:12]
+    # T 3.16.1: every bolted primary-structure joint 30 kN in any direction:
+    # the largest axial force a bolted member carries in a rule case
+    rule_rows = B.member_rows(results["rules"][0], "rule", g.members)
+    bolted = [(rule_rows[m["name"]]["axial_n"], m["name"])
+              for m in g.members if F.is_bolted(m) and m["name"] in rule_rows]
+    worst = max(bolted)
+    rules.append(R.report("T 3.16.1", worst[0] <= 30000.0,
+                          {"largest_axial_n": round(worst[0]),
+                           "member": worst[1]},
+                          "app beam study, rule cases", by="stage_frame (app)"))
+    # requirements: the study's own answers held in the project
+    reqs = []
+    doc = slot_id(d, "Frame")
+    sdoc = slot_id(d, STRUCTURAL_PART)
+
+    def req(name, doc_id, study, quantity, bound, source, **extra):
+        m = {"kind": "study_result", "document": doc_id, "study": study,
+             "quantity": quantity}
+        m.update(extra)
+        r = d.call("add_requirement", name=name, measure=m, bound=bound,
+                   source=source)
+        reqs.append((r.get("id"), name, "pass"))
+    req("frame torsional stiffness (beam study)", doc, sids["torsion"],
+        "torsional_stiffness", {"kind": "at_least",
+                                "value": B.TORSION_TARGET},
+        "fs_spec TARGET: the front axle twisted against the rear",
+        rotation=sids["rotation"])
+    for key in [k for k in sids if str(k).startswith("car ")]:
+        req(f"{key}: least member factor (4130, beam study)", doc, sids[key],
+            "factor_of_safety", {"kind": "at_least", "value": B.DESIGN_FOS},
+            "a design case: 4130's 435 MPa over 1.5")
+    for name in cases["rules"]:
+        rid = sids["rule_ids"][name]
+        if name.startswith(B.ULTIMATE_RULES):
+            req(f"{name}: combined stress (welded ultimate)", sdoc,
+                sids["rules"], "max_von_mises",
+                {"kind": "at_most", "value": B.WELDED_ULTIMATE},
+                f"{rid}: the anchorage supports its load (T 3.2.4 welded "
+                "ultimate)", case=name)
+        else:
+            req(f"{name}: least member factor (welded yield)", sdoc,
+                sids["rules"], "factor_of_safety",
+                {"kind": "at_least", "value": B.RULE_FOS},
+                f"{rid}, T 3.2.4 welded yield 180 MPa", case=name)
+    ses = [n for n in cases["rules"] if n.startswith("SES")][0]
+    req("SES main hoop: the main hoop itself (member factor)", sdoc,
+        sids["rules"], "member_fos", {"kind": "at_least", "value": 1.0},
+        "SES MH at the welded yield", member="Main hoop", case=ses)
+    req("SES main hoop: the top moves <= 25 mm", sdoc, sids["rules"],
+        "displacement_at", {"kind": "at_most", "value": B.SES_MH_MAX_MM},
+        "SES MH deflection limit", at=list(B.ses_point(g)), case=ses)
+    rows = check_reqs(d, rec, reqs, key="beam_requirements")
+    out["requirements"] = rows
+    for c_name in cases["rules"]:
+        rid = sids["rule_ids"][c_name]
+        r_ = [x for x in rows if x["requirement"].startswith(c_name)]
+        c = [x for x in out["studies"]["rules"]["cases"]
+             if x["case"] == c_name][0]
+        b_ok = all(r["buckling_ratio"] is None or r["buckling_ratio"] >= 1.0
+                   for nm, r in rule_rows.items() if r["buck_case"] == c_name)
+        rules.append(R.report(
+            rid, bool(r_) and all(x["state"] == "pass" for x in r_) and b_ok,
+            {"case": c_name, "max_mpa": c["max_combined_stress_mpa"],
+             "at": c["at"], "allowable_mpa": c["allowable_mpa"],
+             "factor": c["factor"],
+             "load_point_moved_mm": c["max_displacement_mm"]},
+            "app beam study (rule cases, T 3.2.5 structural members)",
+            by="stage_frame (app)"))
+    out["need_ok"] = not out["over"]
+    rec.r["beam"] = out
+    rec.r["torsion"] = {"stiffness_nm_per_deg": round(k, 1),
+                        "source": "app beam study", "torque_nm": B.TORQUE_NM,
+                        "held": "rear inboard pickups pinned (rigid tabs)",
+                        "twisted": "front inboard pickups, vertical couple"}
     return out
 
 
@@ -569,9 +608,10 @@ def negative_controls(g, rec):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--recompute", action="store_true",
-                    help="run the app studies again even when cached")
-    ap.add_argument("--no-studies", action="store_true")
+    ap.add_argument("--size", action="store_true",
+                    help="re-size the members on the beam study (every "
+                    "member from its role's T 3.2.1 minimum) and write "
+                    "fs_frame_sizes.json before building")
     ap.add_argument("--save", help="save the project here")
     args = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
@@ -585,17 +625,17 @@ def main():
             pass
     d = Client(port=args.port, timeout=600.0)
 
-    with rec.step("design (node graph, right-sizing, rules)"):
+    d = Client(port=args.port, timeout=600.0)
+    if args.size:
+        with rec.step("sizing on the beam study (fs_frame_sizes.json)"):
+            rec.r["sizing"] = size_members(d)
+    with rec.step("design (node graph, sizes, rules)"):
         g = F.design()
-        # right-size every member on the beam model (fs_frame_fem): the
-        # lightest stocked tube per role that holds every load case
-        sizing = M.size_members(g)
-        rec.r["sizing"] = sizing
-        mh = g.find("Main hoop")
-        if (mh["od"], mh["wall"]) != tuple(S.TUBE["main_hoop"]):
-            raise SystemExit(f"the sizing put the main hoop at {mh['size']} "
-                             f"but the layout assumes fs_spec.TUBE"
-                             f"['main_hoop'] {S.TUBE['main_hoop']}: update it")
+        rec.r["sizes"] = {"source": os.path.relpath(F.SIZES_JSON, ROOT),
+                          "stepped_up": {m["name"]: m["size"]
+                                         for m in g.members
+                                         if (m["od"], m["wall"]) !=
+                                         tuple(S.TUBE[m["role"]])}}
         F.place_templates(g)
         rec.r["design_choices"] = [
             {"choice": "main hoop braces land on the hoop's top cross bar "
@@ -621,10 +661,23 @@ def main():
              "stations, diagonals only in the footwell; a bonded floor panel "
              "closes the rest (not in the beam model: conservative)",
              "rule": "T 4.7 floor closeout"},
-            {"choice": "the shoulder-belt whole-frame case and the SES main "
-             "hoop case are held at the hoops' feet and the rear bay's lower "
-             "corners (translations): the car's structural corners",
-             "rule": "T 4.5.3 whole frame, SES MH"}]
+            {"choice": "every rule case on the whole structural frame, held "
+             "at the hoops' feet and the rear bay's lower corners "
+             "(translations): the car's structural corners",
+             "rule": "T 4.5.3, T 4.5.4, T 5.5.2, T 5.7.3, SES MH, EV 5.5.8"},
+            {"choice": "the main hoop braces and the main hoop plane V meet "
+             "at the top's centre, where the SES load is put; the V's feet "
+             "on the hoop's legs at the harness bar", "rule": "SES MH"},
+            {"choice": "the shoulder harness bar as low as T 5.5.5 allows "
+             f"with 3 deg to spare ({F.BELT_DEG:g} deg down): its struts "
+             "take more of the belts' pull along their length",
+             "rule": "T 4.5.3, T 5.5.5"},
+            {"choice": "the rear plane an M of four legs, not three rungs "
+             "(T 3.15.5 holds with 3 mm to spare; 1.20 m of tube for "
+             "1.44)", "rule": "T 3.15.5"},
+            {"choice": "the accumulator bolts to the frame at four nodes "
+             "(fs_frame.tsac_mount_nodes), each a truss node of the rear "
+             "bay's floor", "rule": "EV 5.5.8, EV 5.5.9"}]
         rules = F.check_rules(g)
         L = g.lay
         rec.r["layout"] = {k: L[k] for k in (
@@ -690,7 +743,7 @@ def main():
             rules.append(R.report(rid, None, None, "the aero box is built "
                                   "(part 'Aero box'); fs_aero.py checks its "
                                   "wings against it"))
-        for rid in ("EV 5.3.4", "EV 5.5.5", "EV 5.5.8", "EV 5.5.9"):
+        for rid in ("EV 5.3.4", "EV 5.5.5", "EV 5.5.9"):
             rules.append(R.report(rid, None, None, "fs_accumulator.py: the "
                                   "frame reserves its envelope "
                                   "(fs_spec.ACCUMULATOR_BOX)"))
@@ -698,50 +751,21 @@ def main():
             print(f"   {r['state']!s:8s} {r['value']!s:>10.10s}  "
                   f"{r['requirement']}")
 
-    with rec.step("beam model: torsion and the rule load cases"):
+    with rec.step("beam study: torsion, the car's design cases, the rule "
+                  "cases"):
+        beam = beam_studies(d, g, rec, rules)
+        print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; over: "
+              f"{beam['over'] or 'none'}")
+    with rec.step("torsion cross-check (fs_frame_fem, the generator's "
+                  "Euler-Bernoulli model)"):
         tor = M.torsion(g)
-        rec.r["torsion"] = tor
-        cases = M.rule_cases(g)
-        rec.r["load_cases"] = cases
-        bolted = [m["name"] for m in g.members if F.is_bolted(m)]
-        worst = max(((c["axial_n"].get(b, 0), b, c["case"]) for c in cases
-                     for b in bolted))
-        rules.append(R.report("T 3.16.1", worst[0] <= 30000.0,
-                              {"largest_axial_n": worst[0],
-                               "member": worst[1], "case": worst[2]},
-                              M.LABEL))
-        for c in cases:
-            rid = c["rule"]
-            ok = c["factor_of_safety"] >= 1.0 and c.get("passes", True)
-            rules.append(R.report(rid, ok,
-                                  {"case": c["case"],
-                                   "fos": c["factor_of_safety"],
-                                   "load_point_moved_mm":
-                                       c["load_point_displacement_mm"],
-                                   "peak_mpa": c["max_von_mises_mpa"],
-                                   "allowable_mpa": c["allowable_mpa"]},
-                                  M.LABEL))
-        d.call("set_variable", name="frame_torsion_nm_per_deg",
-               expression=f"{tor['stiffness_nm_per_deg']:.1f}",
-               scope="project",
-               comment="frame torsional stiffness, N.m/deg: the "
-                       "generator's beam model (fs_frame_fem.py), not the "
-                       "app's")
-        r = d.call("add_requirement",
-                   name="frame torsional stiffness (beam model)",
-                   measure={"kind": "expression",
-                            "expression": "frame_torsion_nm_per_deg",
-                            "unit": "N.m/deg"},
-                   bound={"kind": "at_least", "value":
-                          S.TARGET["torsional_stiffness_nm_per_deg"]},
-                   source="fs_spec TARGET; computed by fs_frame_fem.py "
-                          "(beam model, generator)")
-        chk = d.request("check_requirements", {"ids": [r.get("id")]},
-                        timeout=120.0)
-        rec.r["checks"]["torsion_requirement"] = chk.get("rows") or chk
-        print(f"   torsion {tor['stiffness_nm_per_deg']:.0f} N.m/deg "
-              f"[{M.LABEL}]")
-
+        rec.r["torsion"]["cross_check"] = {
+            "generator_nm_per_deg": round(tor["stiffness_nm_per_deg"], 1),
+            "app_over_generator": round(beam["torsion_nm_per_deg"] /
+                                        tor["stiffness_nm_per_deg"], 3),
+            "note": "the generator measures the twist by sum(uz y)/sum(y^2) "
+            "and models tabs as 1000x-stiff beams; the app by a least-"
+            "squares rotation and exact rigid links"}
     with rec.step("accumulator lift-out (check_insertion, shell)"):
         ok = lift_check(d, g, rec)
         rules.append(R.report("EV 5.3.1", ok, {
@@ -750,46 +774,6 @@ def main():
             "the TSAC shell lifts straight up past every welded member "
             "once the bolted ones are off; with the harness struts welded "
             "it does not (the control)", by="stage_frame (app)"))
-    if not args.no_studies:
-        cache = {}
-        if os.path.exists(CACHE):
-            cache = json.load(open(CACHE))
-        with rec.step("sub-frame: fused body"):
-            sf = subframe_part(d, g, rec)
-        with rec.step("sub-frame: app studies"):
-            app1 = run_subframe_study(
-                d, sf, "Sub-frame: main hoop top load (SES reference)",
-                [(sf["top"], M.MH_TOP_LOAD)], rec, cache, args.recompute)
-            a = math.radians(10.0)
-            belt = [-13000.0 * math.cos(a), 0.0, -13000.0 * math.sin(a)]
-            anchors = [(g.shoulder[0], s * g.shoulder[1], g.shoulder[2])
-                       for s in (1, -1)]
-            app2 = run_subframe_study(
-                d, sf, "Sub-frame: shoulder belts 2 x 13 kN (T 4.5.3)",
-                [(p, belt, "remote") for p in anchors], rec, cache,
-                args.recompute)
-        with rec.step("sub-frame: beam model, same members and loads"):
-            b1 = M.subframe_beam(g, load=M.MH_TOP_LOAD)
-            b2 = M.subframe_beam(g, load=belt, at_bar=anchors)
-            rec.r["cross_check"] = []
-            for name, app, beam in (("main hoop top load", app1, b1),
-                                    ("shoulder belts", app2, b2)):
-                ad = app.get("probe_displacement_mm") or [0, 0, 0]
-                an = math.sqrt(sum(c * c for c in ad))
-                bn = beam["probe_displacement_norm_mm"]
-                rec.r["cross_check"].append({
-                    "case": name,
-                    "app_probe_displacement_mm": ad,
-                    "beam_probe_displacement_mm":
-                        beam["probe_displacement_mm"],
-                    "app_norm_mm": round(an, 3),
-                    "beam_norm_mm": round(bn, 3),
-                    "beam_over_app": round(bn / an, 3) if an else None,
-                    "app_peak_mpa": app.get("max_von_mises_mpa"),
-                    "beam_peak_mpa": round(beam["max_von_mises_mpa"], 1),
-                    "app_solver": app.get("solver")})
-                print(f"   {name}: app {an:.2f} mm, beam {bn:.2f} mm")
-
     rec.r["rules"] = rules
     fails = [r for r in rules if r["result"] == "FAIL"]
     rec.r["rules_summary"] = {

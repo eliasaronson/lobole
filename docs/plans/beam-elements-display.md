@@ -62,4 +62,5 @@ three.
   `combined_stress_mpa`.
 - `tests/render_pixel_smoke.py` if `RendererSync.cpp` changes.
 - The beam reference cases on CalculiX within their tolerances, and the FS
-  frame (`generators/fs_ev/beam_compare.py`) on both programs.
+  frame's beam studies (`generators/fs_ev/stage_frame.py` builds them in
+  `scratch/fs_ev/frame.lob`) on both programs.

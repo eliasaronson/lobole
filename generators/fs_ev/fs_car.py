@@ -103,17 +103,16 @@ def set_part_material(d, part, material):
 # ---------------------------------------------------------------------------
 # the design inputs, exactly as each stage computes them
 def frame_graph():
-    """stage_frame's graph: designed, right-sized, templates placed."""
-    import fs_frame_fem as M
+    """stage_frame's graph: designed (its members at fs_frame_sizes.json's
+    sizes), templates placed."""
     g = F.design()
-    M.size_members(g)
     F.place_templates(g)
     return g
 
 
 def stage_graph():
-    """The graph the accumulator, controls and aero stages read (designed,
-    templates placed, not right-sized: their parts were checked on it)."""
+    """The graph the accumulator, controls and aero stages read (the same
+    as frame_graph's now: the sizes are part of the design)."""
     g = F.design()
     F.place_templates(g)
     return g

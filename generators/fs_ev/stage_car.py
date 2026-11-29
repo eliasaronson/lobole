@@ -722,10 +722,10 @@ def targets(rec):
         gc["part"])
     fr = json.load(open(os.path.join(OUT, "frame.json")))
     tor = fr["torsion"]["stiffness_nm_per_deg"]
-    row("torsional stiffness (Nm/deg, frame receipt, beam model)",
+    row("torsional stiffness (Nm/deg, frame receipt, app beam study)",
         round(tor), f">= {T_['torsional_stiffness_nm_per_deg']}",
         tor >= T_["torsional_stiffness_nm_per_deg"],
-        "the generator's beam model, not the app")
+        fr["torsion"].get("source", ""))
     fk = fr["mass"]["frame_with_tabs_kg"]
     row("frame mass (kg, frame receipt)", fk, f"<= {T_['frame_mass_kg']}",
         fk <= T_["frame_mass_kg"])

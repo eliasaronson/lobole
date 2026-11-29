@@ -120,25 +120,20 @@ RULES = [
          {"min_mm": 915.0}, "geo", "fs_templates"),
     Rule("T 4.5.3", "shoulder and lap anchorages 13 kN, anti-sub 6.5 kN",
          {"shoulder_n": 13000.0, "lap_n": 13000.0, "antisub_n": 6500.0},
-         "fem", "fs_frame_fem"),
-    Rule("T 4.5.3 whole frame", "the shoulder belts' 2 x 13 kN carried by "
-         "the WHOLE frame to its supports without yield at the welds (a "
-         "design requirement set for this car, beyond the rule's anchorage "
-         "check)", {"n": 13000.0, "allowable_mpa": 180.0}, "fem",
-         "fs_frame_fem"),
+         "fem", "fs_frame_beam"),
     Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
          "down at the top) on the whole frame: no yield at the welds, top "
          "deflection <= 25 mm (a design requirement here; the load is the "
          "SES's, not the rules text's)", {"n": (5000.0, 6000.0, -9000.0),
                                          "allowable_mpa": 180.0,
                                          "max_mm": 25.0}, "fem",
-         "fs_frame_fem"),
+         "fs_frame_beam"),
     Rule("T 3.16.1", "each bolted primary-structure attachment carries 30 kN "
          "in any direction (one M10 8.8 on the tube's centreline suffices for "
          "hoop bracing and its supports, T 3.16.4)", {"n": 30000.0}, "fem",
-         "fs_frame_fem"),
+         "fs_frame_beam"),
     Rule("T 4.5.4", "lap and anti-sub closer than 100 mm: 19.5 kN together",
-         {"apart_mm": 100.0, "n": 19500.0}, "fem", "fs_frame_fem"),
+         {"apart_mm": 100.0, "n": 19500.0}, "fem", "fs_frame_beam"),
     Rule("T 4.6.1", "seat lowest point not below the lowest SIS member's "
          "upper face", {}, "geo", "fs_templates"),
     Rule("T 5.1.3", "seat back (Percy's hip-shoulder line) from vertical: "
@@ -153,10 +148,10 @@ RULES = [
     Rule("T 5.6.1", "anti-sub vertical to 20 deg rearward from the groin",
          {"max_deg": 20.0}, "geo", "fs_frame"),
     Rule("T 5.7.3", "head restraint and mount: 890 N rearward",
-         {"n": 890.0}, "fem", "fs_frame_fem"),
+         {"n": 890.0}, "fem", "fs_frame_beam"),
     Rule("T 5.5.2", "shoulder harness bar: 7 kN per attachment, < 180 MPa "
          "(bent bars; ours is straight, checked anyway)",
-         {"n": 7000.0, "max_mpa": 180.0}, "fem", "fs_frame_fem"),
+         {"n": 7000.0, "max_mpa": 180.0}, "fem", "fs_frame_beam"),
     # --- T 8: aero box -----------------------------------------------------
     Rule("T 8.2.1", "aero heights: < 350 ahead of the front tires, < 1100 "
          "behind the head restraint, below the tire tops between",
@@ -191,7 +186,7 @@ RULES = [
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",
          "fs_frame"),
     Rule("SES", "hoop, SIS and bulkhead load cases live in the SES "
-         "spreadsheet, not the rules text", {}, "doc", "fs_frame_fem"),
+         "spreadsheet, not the rules text", {}, "doc", "fs_frame_beam"),
 ]
 
 BY_ID = {r.id: r for r in RULES}
@@ -225,12 +220,18 @@ def section_props(od, wall):
             math.pi / 64.0 * (od ** 4 - di ** 4))
 
 
+TABLE2_ROW = {"hoop": "T 3.2.1 hoop", "main_hoop": "T 3.2.1 hoop",
+              "harness_bar": "T 3.2.1 hoop", "harness": "T 3.2.1 impact",
+              "impact": "T 3.2.1 impact", "support": "T 3.2.1 support"}
+
+
+def table2_row(role):
+    return TABLE2_ROW.get(role)
+
+
 def table2_check(role, od, wall):
     """T 3.2.1 Table 2 for one member role: (passes, area, I)."""
-    row = {"hoop": "T 3.2.1 hoop", "main_hoop": "T 3.2.1 hoop",
-           "harness": "T 3.2.1 hoop",
-           "impact": "T 3.2.1 impact",
-           "support": "T 3.2.1 support"}.get(role)
+    row = TABLE2_ROW.get(role)
     a, i = section_props(od, wall)
     if row is None:
         return None, a, i      # not primary structure: no row applies
