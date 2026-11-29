@@ -1,0 +1,276 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The suspension's joints as what they are: bought spherical bearings and
+rod ends (the app's ISO 12240 standard parts), bolts and nuts (ISO 4017 /
+4032), double-shear tabs welded to the frame's tubes, clevises on the
+moving parts, bearing housings welded to the wishbones' ends, threaded
+inserts in the links.
+
+JOINTS(axle, g) lists every joint of the LEFT corner (the right is its
+mirror in y; a bought part keeps its hand, so the right's are placed, not
+mirrored). Each joint names:
+
+- `a`: the part that holds the pin (a frame tab, the upright's clevis, the
+  rocker's plates, the LCA's pushrod clevis, the rack's end, the ARB arm's
+  end): the bearing's ball (or a deep-groove bearing) is fastened to it,
+  and so is the bolt through it;
+- `b`: the part that carries the bearing's outer ring or the rod end (a
+  wishbone's welded housing, a link's threaded insert, a damper's eye, the
+  rocker's hub, the ARB's journal);
+- the bought part, its centre `c`, the bolt's axis `axis` and, for a rod
+  end, `shank` (the direction from its eye into its link);
+- `gap`: the clevis's inside width. A ball is clamped between bosses
+  (integral misalignment spacers, narrower than the ball's land) so the
+  housing round it tilts inside the gap to the bearing's own angle.
+
+The joint is a ball (Swivel) mate between the bought part's two pieces --
+the kinematic joint itself: what was a bare ball mate between the parts is
+now the bearing. Where the parts turn about one axis (a wishbone's pivots,
+the rocker, the ARB) the revolute stays the study's driver and the bearings
+ride on it (their swivels are consistent with it). A contact requirement
+holds each joint together: the ball on its bolt, the bolt in its clevis,
+the outer ring in its housing (the rod end on its link), each tab on its
+tube -- a gap anywhere fails a check.
+
+Sizing (corner_loads, the frame's beam study resolves the same forces):
+see `joint_loads`. The rod ends' and spherical bearings' load ratings are
+not in the app's tables (SKF's catalogue has them); the bolts are checked in
+double shear and the tabs in bearing, at the corner's worst case.
+"""
+import math
+
+import numpy as np
+
+
+# --- what each joint is ----------------------------------------------------
+# GE 12 E at the wishbones' six ends: the bore the uprights' clevises were
+# drilled for (BJ_BOLT_D 12), 10 deg of tilt. GE 8 E in the damper's eyes
+# (an Öhlins TTX25's 8 mm eye bolts). Male rod ends, K series: M8 on the
+# tie rods, toe links and pushrods, M6 on the ARB drop links; right hand at
+# one end, left at the other, so turning the link sets its length (toe, ride
+# height, the ARB's preload). Deep-groove 6001 pair in the rocker's hub,
+# 61802 under the ARB's journal.
+GE_WISHBONE = "GE 12 E"
+GE_DAMPER = "GE 8 E"
+ROD_M8 = ("SAKAC 8 M", "SALKAC 8 M")
+ROD_M6 = ("SAKAC 6 M", "SALKAC 6 M")
+ROCKER_BEARING = "6001"
+ARB_BEARING = "61802"
+TAB_T = 4.0            # 4130 plate, each ear of a frame tab
+CLEVIS_T = 4.0         # each ear of a clevis welded to a moving part
+ROCKER_PLATE_T = 5.0   # 7075 plate, each side of the rocker
+ROCKER_GAP = 16.0      # between the plates: the hub's two 6001s (2 x 8)
+# Housings round an outer ring: 3 mm of wall, as wide as the ring (C)
+HOUSING_WALL = 3.0
+# ISO 4017 lengths (the table's series; a length nobody makes is refused)
+ISO4017_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)
+NUT_M = {"M6": 5.2, "M8": 6.8, "M12": 10.8}     # ISO 4032 m
+PITCH = {"M6": 1.0, "M8": 1.25, "M12": 1.75}
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def perp(v, to):
+    """v with its component along `to` removed, unit."""
+    v, to = np.asarray(v, float), unit(to)
+    return unit(v - (v @ to) * to)
+
+
+def mir(p, side):
+    p = np.asarray(p, float)
+    return p if side == "L" else p * np.array([1, -1, 1.0])
+
+
+def bolt_length(grip, size, nut=True):
+    need = grip + (NUT_M[size] + 2 * PITCH[size] if nut else 0.0)
+    for L in ISO4017_L:
+        if L >= need:
+            return L
+    raise SystemExit(f"no ISO 4017 {size} long enough for {need:.1f} mm")
+
+
+def upright_tro_axis(axle):
+    """The upright's tie-rod / toe-link clevis bolt, in the car frame
+    (corner_upright.tro_bolt_axis, which is in UPRIGHT LOCAL)."""
+    import corner_upright as U
+    import fs_corner as C
+    _, X, Y, Z = U.frame_vectors(axle)
+    pts = U.points(C.choose_gears(), axle)
+    b = U.tro_bolt_axis(pts)
+    return unit(b[0] * X + b[1] * Y + b[2] * Z)
+
+
+def joints(axle, g):
+    """Every joint of the LEFT corner (see the module's doc)."""
+    kp = unit(g["UBJ"] - g["LBJ"])
+    u_l = unit(g["LIR"] - g["LIF"])
+    u_u = unit(g["UIR"] - g["UIF"])
+    ru = unit(g["RKU"])
+    ed = unit(g["DMF"] - g["RKD"])
+    front = axle == "front"
+    out = []
+
+    def j(key, c, axis, a, b, part, **kw):
+        out.append(dict(key=key, c=np.asarray(c, float), axis=unit(axis),
+                        a=a, b=b, part=part, **kw))
+    # the wishbones' inboard pivots: a GE 12 E in a housing welded to the
+    # wishbone, on a bolt along the pivot axis through a double-shear tab
+    for key, p, ax_, wb in (("lca_f", "LIF", u_l, "lca"),
+                            ("lca_r", "LIR", u_l, "lca"),
+                            ("uca_f", "UIF", u_u, "uca"),
+                            ("uca_r", "UIR", u_u, "uca")):
+        j(key, g[p], ax_, "tab", wb, GE_WISHBONE, gap="B")
+    # the ball joints: the same bearing, in the upright's clevis along the
+    # kingpin (the machined upright's slot, 12 wide, its bosses 1 mm), the
+    # bolt in from outside and tapped into the inner ear
+    j("lbj", g["LBJ"], kp, "upright", "lca", GE_WISHBONE, gap=12.0,
+      out_dir=-kp, tapped=True)
+    j("ubj", g["UBJ"], kp, "upright", "uca", GE_WISHBONE, gap=12.0,
+      out_dir=kp, tapped=False)
+    # tie rod / toe link: RH rod end at the upright, LH at the rack / frame
+    e = unit(g["TRI"] - g["TRO"])
+    j("tro", g["TRO"], upright_tro_axis(axle), "upright", "tierod",
+      ROD_M8[0], shank=e, gap=16.0, ear_t=10.0)
+    tri_axis = perp([0, 0, 1.0], e)
+    j("tri", g["TRI"], tri_axis, "rack" if front else "tab", "tierod",
+      ROD_M8[1], shank=-e)
+    # pushrod: RH at the LCA's clevis, LH at the rocker (ride height)
+    ep = unit(g["RKP"] - g["PRL"])
+    # the clevis on the LCA is drilled square to the pushrod (its bolt the
+    # LCA's axis made square to the rod): no tilt at ride height
+    j("prl", g["PRL"], perp(u_l, ep), "lca", "pushrod", ROD_M8[0], shank=ep)
+    j("rkp", g["RKP"], ru, "rocker", "pushrod", ROD_M8[1], shank=-ep,
+      gap=ROCKER_GAP)
+    # the rocker on two 6001s on an M12 through its tab
+    j("rka", g["RKA"], ru, "tab", "rocker", ROCKER_BEARING, bearing=2,
+      gap=ROCKER_GAP + 2 * ROCKER_PLATE_T + 2.0)
+    # the damper's eyes: GE 8 E, frame end on a tab, shaft end in the rocker
+    j("dmf", g["DMF"], perp(ru, ed), "tab", "damper_body", GE_DAMPER,
+      gap=10.0)
+    j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
+      gap=ROCKER_GAP)
+    # ARB drop link: RH at the rocker, LH at the ARB arm's clevis
+    el = unit(g["ARBE"] - g["RKB"])
+    # The drop link leaves the rocker 10-15 deg off its plane (it runs
+    # along x to the ARB's arm; the rocker turns about RKU): on a bolt
+    # along RKU its rod end sat at 11-15 deg of its 13 at ride height and
+    # the rear's roll study stopped at the cone. Its bolt is square to the
+    # link instead, through bosses that stand proud of both plates.
+    j("rkb", g["RKB"], perp(ru, el), "rocker", "droplink", ROD_M6[0],
+      shank=el, gap=ROCKER_GAP, oblique=ru)
+    j("arbe", g["ARBE"], perp([0, 1.0, 0], el), "arb", "droplink",
+      ROD_M6[1], shank=-el)
+    # the ARB's journal in a 61802, in a housing on its tab: inboard of the
+    # arm, which stands on the bar at ARBC
+    j("arbc", g["ARBC"] - np.array([0, ARB_BEARING_IN, 0]), [0, 1.0, 0],
+      "tab", "arb", ARB_BEARING, bearing=1)
+    return out
+
+
+ARB_BEARING_IN = 12.0     # the bearing's centre inboard of the arm
+
+
+def mirror_joint(jt):
+    """The right corner's joint: points and axes mirrored in y. The bought
+    part is the SAME designation (a hand is a thread, not a side)."""
+    m = dict(jt)
+    for k in ("c", "axis", "shank", "out_dir", "oblique"):
+        if k in m and m[k] is not None:
+            m[k] = mir(m[k], "R")
+    return m
+
+
+# --- the loads the joints carry ----------------------------------------------
+def joint_loads(axle):
+    """The largest force (N) each frame-side joint carries over the
+    corner's load cases (fs_corner.load_cases: braking or traction,
+    cornering, bump), from fs_frame_beam.corner_loads' equilibrium of the
+    upright, the links, the LCA and the rocker. A link is a two-force
+    member, so its outer joint carries the same: the tie rod's TRO, the
+    damper's shaft eye."""
+    import fs_corner as C
+    import fs_frame_beam as FB
+    keys = ("uca_f", "uca_r", "tri", "lca_f", "lca_r", "dmf", "rka")
+    worst = {}
+    for case, lc in C.load_cases(axle).items():
+        for k, (p, f, mom) in zip(keys, FB.corner_loads(axle, lc["F"])):
+            n = float(np.linalg.norm(f))
+            if n > worst.get(k, (0.0, ""))[0]:
+                worst[k] = (n, case)
+    worst["tro"] = worst["tri"]
+    worst["rkd"] = worst["dmf"]
+    return {k: {"force_n": round(v[0], 1), "case": v[1]}
+            for k, v in worst.items()}
+
+
+def bolt_shear_check(force_n, d):
+    """Double shear on an 8.8 bolt's shank: tau = F / (2 A); the
+    allowable 0.6 x 640 MPa (ISO 898-1 yield, von Mises shear) over 1.5."""
+    tau = force_n / (2 * math.pi * d * d / 4)
+    allow = 0.6 * 640.0 / 1.5
+    return {"tau_mpa": round(tau, 1), "allow_mpa": round(allow, 1),
+            "factor": round(allow / tau, 2) if tau else None}
+
+
+def tab_bearing_check(force_n, d, t):
+    """Bearing on a tab's two ears (4130, 435 MPa yield; bearing allowable
+    1.5 x yield over 1.5): sigma = F / (2 d t)."""
+    s = force_n / (2 * d * t)
+    allow = 1.5 * 435.0 / 1.5
+    return {"sigma_mpa": round(s, 1), "allow_mpa": allow,
+            "factor": round(allow / s, 2) if s else None}
+
+
+def quat_from_basis(X, Y, Z):
+    """(x, y, z, w) of the rotation whose columns are X, Y, Z."""
+    R = np.column_stack([X, Y, Z])
+    t = np.trace(R)
+    if t > 0:
+        s = math.sqrt(t + 1.0) * 2
+        w, x = 0.25 * s, (R[2, 1] - R[1, 2]) / s
+        y, z = (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s
+    else:
+        i = int(np.argmax(np.diag(R)))
+        if i == 0:
+            s = math.sqrt(1 + R[0, 0] - R[1, 1] - R[2, 2]) * 2
+            w, x = (R[2, 1] - R[1, 2]) / s, 0.25 * s
+            y, z = (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s
+        elif i == 1:
+            s = math.sqrt(1 + R[1, 1] - R[0, 0] - R[2, 2]) * 2
+            w, x = (R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s
+            y, z = 0.25 * s, (R[1, 2] + R[2, 1]) / s
+        else:
+            s = math.sqrt(1 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
+            w, x = (R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s
+            y, z = (R[1, 2] + R[2, 1]) / s, 0.25 * s
+    return [float(x), float(y), float(z), float(w)]
+
+
+def any_x(z):
+    z = unit(z)
+    a = np.array([0, 0, 1.0]) if abs(z[2]) < 0.9 else np.array([1.0, 0, 0])
+    return unit(a - z * (a @ z))
+
+
+def quat_z(z, x=None):
+    """A rotation taking local +Z to `z` (and +X to `x`, made square)."""
+    z = unit(z)
+    x = any_x(z) if x is None else perp(x, z)
+    return quat_from_basis(x, np.cross(z, x), z)
+
+
+def qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz]
+
+
+def qinv(q):
+    return [-q[0], -q[1], -q[2], q[3]]

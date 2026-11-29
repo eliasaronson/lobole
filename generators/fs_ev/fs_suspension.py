@@ -39,36 +39,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import fs_hardpoints as H  # noqa: E402
-import fs_spec as S  # noqa: E402
-from fs_corner import WHEEL_CENTRE_U  # noqa: E402
+import susp_hardware as HW  # noqa: E402
+from _lib import arc_through  # noqa: E402
 
-# --- bought parts, as datasheet envelopes ----------------------------------
-# Spherical plain bearing in each wishbone's outer end (the ball joint):
-# SKF GE 12 C class (d 12, D 22, B 10, C 7; SKF catalogue). The housing
-# around it is the bearing OD + 2 x 3 mm wall.
-BJ = {"d": 12.0, "D": 22.0, "B": 10.0, "housing_wall": 3.0}
-# Rod ends on tie rods, toe links, pushrods, drop links: SKF SIKAC 8 M class
-# (d 8, ball dk 15.9, head ~24 OD, B 12; SKF catalogue). Envelope only.
-ROD_END = {"d": 8.0, "head_D": 24.0, "B": 12.0}
+# --- tubes and envelopes --------------------------------------------------
+# The joints are bought parts (susp_hardware: ISO 12240 bearings and rod
+# ends, ISO 4017 bolts); what is built here is what the team welds and
+# machines round them.
 # Tubes: 4130 chromoly, the FS norm for wishbones and pushrods.
 WISHBONE_TUBE = (15.88, 0.89)     # 5/8" x 0.035" (tube stock tables)
 PUSHROD_TUBE = (15.88, 1.24)      # 5/8" x 0.049": the pushrod buckles first
 TIE_ROD_TUBE = (12.7, 1.24)       # 1/2" x 0.049"
-DROP_LINK_D = 8.0                 # solid rod
+DROP_LINK_TUBE = (10.0, 1.5)      # the M6 drop link: a 10 x 1.5 tube
 ARB_BAR = (15.88, 1.65)           # 5/8" x 0.065" torsion tube
-ROCKER_D = 14.0                   # rocker arms as solid rods (envelope)
+ARB_JOURNAL_D = 15.0              # the bar's end, turned to the 61802's bore
+ARB_ARM_D = 12.0
 RACK_D = 20.0                     # the rack bar
 RACK_HOUSING = (40.0, 5.0)        # a rack housing's OD / wall (envelope)
 # Damper: Öhlins TTX25 MkII envelope (fs_hardpoints: 200 eye-to-eye
-# extended, 57 stroke); body ~50 across with its piggy-back, shaft 12.
+# extended, 57 stroke); body ~50 across with its piggy-back, shaft 12; its
+# eyes carry a GE 8 E each (susp_hardware).
 DAMPER_BODY_D = 50.0
 DAMPER_BODY_L = 105.0
 DAMPER_SHAFT_D = 12.0
-# Wheel envelope: the tire (fs_spec OD/width, bead seat ID) and the rim's
-# barrel (bead seat 254 outside, fs_hardpoints.RIM_INNER_R inside), centred
-# on the wheel plane (a centred rim; fs_corner.py sets the real offset).
-TIRE = (S.TIRE_OD_MM, S.RIM_DIAMETER_MM, S.TIRE_WIDTH_MM)
-RIM = (S.RIM_DIAMETER_MM, 2 * H.RIM_INNER_R, S.RIM_WIDTH_MM)
+DAMPER_EYE_LUG_D = 8.0
+# The wheel is the bought one (corner_wheel: Hoosier on Keizer shells, our
+# centre), one part placed at all four corners.
 
 SIDES = ("L", "R")
 
@@ -90,7 +86,7 @@ def L(v):
 
 
 class Builder:
-    """Parts from rods, annuli and frames, through the raw client."""
+    """Parts from rods, extrusions and frames, through the raw client."""
 
     def __init__(self, d):
         self.d = d
@@ -120,13 +116,66 @@ class Builder:
                        "points": [L(a), L(b)]}, name + " path")
         return self._add({"type": "Pipe", "name": name,
                           "path_id": p["id"], "outer_diameter": float(od),
-                          "wall_thickness": float(wall)}, name)
+                          "wall_thickness": float(wall)}, name)["id"]
 
-    def annulus(self, name, c, axis, od, idia, width):
+    def extrude(self, name, origin, normal, u, ents, dist):
+        sk = self._add({"type": "Sketch", "name": name + " sketch",
+                        "plane": {"origin": L(origin), "normal": L(normal),
+                                  "uAxis": L(u)},
+                        "entities": ents}, name + " sketch")
+        return self._add({"type": "Extrude", "name": name,
+                          "sketch_id": sk["id"], "distance": float(dist),
+                          "mode": "new_body"}, name)["id"]
+
+    def ring(self, name, c, axis, od, idia, width):
+        """An annulus centred on c along axis (analytic cylinders, so a
+        bearing's ring sits on its bore exactly)."""
         axis = H.unit(np.asarray(axis, float))
-        c = np.asarray(c, float)
-        return self.rod(name, c - axis * width / 2, c + axis * width / 2,
-                        od, (od - idia) / 2)
+        ents = [{"type": "circle", "center": [0.0, 0.0], "radius": od / 2}]
+        if idia > 0:
+            ents.append({"type": "circle", "center": [0.0, 0.0],
+                         "radius": idia / 2})
+        return self.extrude(name, np.asarray(c, float) - axis * width / 2,
+                            axis, any_perp(axis), ents, width)
+
+    def cyl(self, name, a, b, d, bore=0.0):
+        """A solid (or bored) cylinder from a to b, analytic."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        ax = H.unit(b - a)
+        ents = [{"type": "circle", "center": [0.0, 0.0], "radius": d / 2}]
+        if bore > 0:
+            ents.append({"type": "circle", "center": [0.0, 0.0],
+                         "radius": bore / 2})
+        return self.extrude(name, a, ax, any_perp(ax), ents,
+                            float(np.linalg.norm(b - a)))
+
+    def boolean(self, name, target, tool, op):
+        return self._add({"type": "Boolean", "name": name, "target_id": target,
+                          "tool_id": tool, "op": op}, name)["id"]
+
+    def ear(self, name, c, axis, s0, t, r_eye, hole_d, toward, reach,
+            sgn=None):
+        """One ear of a clevis or tab: a plate square to `axis`, from s0
+        (its face nearer the joint's centre plane, signed along axis) out
+        by t; an eye of radius r_eye round c with the bolt's hole, and a
+        neck of the eye's width `reach` mm toward `toward` (in its plane)."""
+        axis = H.unit(np.asarray(axis, float))
+        sg = sgn if sgn is not None else (1.0 if s0 >= 0 else -1.0)
+        n = axis * sg
+        w = HW.perp(toward, axis)
+        o = np.asarray(c, float) + axis * s0
+        # 2D: u along w, v = n x w
+        r = r_eye
+        P1, P2, P3, P4 = (0.0, r), (reach, r), (reach, -r), (0.0, -r)
+        v = np.cross(n, w)
+        # the arc's middle on the far side from the neck
+        ents = [_line(P1, P2), _line(P2, P3), _line(P3, P4),
+                arc_through(P4, (-r, 0.0), P1)]
+        if hole_d > 0:
+            ents.append({"type": "circle", "center": [0.0, 0.0],
+                         "radius": hole_d / 2})
+        del v
+        return self.extrude(name, o, n, w, ents, t)
 
     def short(self, a, b, cut):
         """b moved `cut` mm toward a: a rod that stops at a housing."""
@@ -134,14 +183,9 @@ class Builder:
         return b - H.unit(b - a) * cut
 
 
-def housing(B, name, c, axis, spec=BJ):
-    od = spec["D"] + 2 * spec["housing_wall"]
-    return B.annulus(name, c, axis, od, spec["d"], spec["B"])
-
-
-def rod_end(B, name, c, axis):
-    return B.annulus(name, c, axis, ROD_END["head_D"], ROD_END["d"],
-                     ROD_END["B"])
+def _line(a, b):
+    return {"type": "line", "a": [float(a[0]), float(a[1])],
+            "b": [float(b[0]), float(b[1])]}
 
 
 def corner_geometry(axle):
@@ -149,31 +193,213 @@ def corner_geometry(axle):
     return H.corner(axle, sol)
 
 
-def build_parts(B, axle, g):
-    """Every part of one axle; returns the frame names per part."""
+# --- the frame's tubes near the axle (the tabs are welded to them) ----------
+_FRAME = []
+
+
+def frame_graph():
+    if not _FRAME:
+        import contextlib
+        import io
+        import fs_frame as F
+        with contextlib.redirect_stdout(io.StringIO()):
+            _FRAME.append(F.design())
+    return _FRAME[0]
+
+
+def _seg_near(p, a, b):
+    a, b, p = (np.asarray(x, float) for x in (a, b, p))
+    ab = b - a
+    t = float(np.clip((p - a) @ ab / (ab @ ab), 0.0, 1.0))
+    q = a + t * ab
+    return float(np.linalg.norm(p - q)), q, a, b
+
+
+def nearest_tube(p):
+    """The welded, structural member a tab at p is welded to (fs_frame's
+    own choice, _reach: never a bolted member or a floor diagonal), and the
+    straight segment of it nearest p: (member, point on axis, a, b)."""
+    import fs_frame as F
+    g = frame_graph()
+    _, m = F._reach(g, [float(v) for v in p])
+    pts = m["points"]
+    best = min((_seg_near(p, pts[i], pts[i + 1]) for i in range(len(pts) - 1)),
+               key=lambda r: r[0])
+    return m, best[1], best[2], best[3]
+
+
+def frame_members_near(points, reach=160.0):
+    """Every welded member with a straight segment within `reach` of any
+    of `points`: (name, a, b, od, wall) per segment."""
+    import fs_frame as F
+    g = frame_graph()
+    out = []
+    for m in g.members:
+        if F.is_bolted(m):
+            continue
+        pts = m["points"]
+        for i in range(len(pts) - 1):
+            if any(_seg_near(p, pts[i], pts[i + 1])[0] < reach
+                   for p in points):
+                out.append((f"{m['name']} {i}", np.asarray(pts[i], float),
+                            np.asarray(pts[i + 1], float), m["od"],
+                            m.get("wall", 1.0)))
+    return out
+
+
+# --- the bought rows, read from the app's tables (never typed here) ---------
+_ROWS = {}
+
+
+def rows(d):
+    if not _ROWS:
+        for r in d.call("list_spherical_bearings")["bearings"]:
+            _ROWS[r["designation"]] = dict(r, kind="spherical")
+        for r in d.call("list_rod_ends")["rod_ends"]:
+            _ROWS[r["designation"]] = dict(r, kind="rod_end")
+        for r in d.call("list_bearings")["bearings"]:
+            _ROWS[r["designation"]] = dict(r, kind="ball")
+    return _ROWS
+
+
+def bolt_size(row):
+    return {6.0: "M6", 8.0: "M8", 12.0: "M12"}[float(row["d_mm"])]
+
+
+R_EYE = {"M6": 8.5, "M8": 10.0, "M12": 12.5}
+BOSS_D = {"M6": 9.0, "M8": 12.0, "M12": 14.4}
+
+
+def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=()):
+    """The two ears of a clevis (or a frame tab) round joint `jt`, the
+    bosses its ball bears on, and -- for a tab -- cut to the tube it is
+    welded to (`tube` = (a, b, od): each ear's neck runs to where that
+    tube's axis crosses the ear's plane, and every tube near it is cut out
+    of it, so the ear ends ON the tube's surface)."""
+    c, ax = jt["c"], jt["axis"]
+    size = bolt_size(row)
+    gap = jt["gap_mm"]
+    ids = []
+    for sg in (1.0, -1.0):
+        if tube is not None:
+            toward, reach = _to_tube(c, ax, sg * (gap / 2 + ear_t / 2),
+                                     tube)
+        e = B.ear(f"{name} ear {'+' if sg > 0 else '-'}", c, ax,
+                  sg * gap / 2, ear_t, R_EYE[size], row["d_mm"], toward,
+                  reach)
+        half_ball = row["B_mm"] / 2
+        if gap / 2 - half_ball > 0.05:
+            bo = B.cyl(f"{name} boss {'+' if sg > 0 else '-'}",
+                       c + ax * sg * half_ball, c + ax * sg * (gap / 2 + 0.5),
+                       BOSS_D[size], bore=row["d_mm"])
+            e = B.boolean(f"{name} ear+boss {'+' if sg > 0 else '-'}", e, bo,
+                          "union")
+        for i, (a, b, od) in enumerate(([tube] if tube is not None else [])
+                                       + list(tubes)):
+            ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
+            t_ = B.rod(f"{name} tube {i} {'+' if sg > 0 else '-'}", a - ext,
+                       b + ext, od)
+            e = B.boolean(f"{name} cut {i} {'+' if sg > 0 else '-'}", e,
+                          t_, "subtract")
+        ids.append(e)
+    return ids
+
+
+def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
+    """A tab whose tube lies beyond one ear along the bolt: one block from
+    the far ear's outside to the tube's axis (the eye round the bolt and a
+    neck toward the tube in the plane), the clevis's gap cut out of it round
+    the housing (a cylinder 2 mm over the housing's radius), the bosses, and
+    every nearby tube cut out of it."""
+    c, ax = jt["c"], jt["axis"]
+    size = bolt_size(row)
+    gap = jt["gap_mm"]
+    sg = 1.0 if a_q > 0 else -1.0
+    w = (q - c) - ((q - c) @ ax) * ax
+    reach = float(np.linalg.norm(w))
+    if reach < 1.0:
+        w, reach = any_perp(ax), 0.0
+    s_far = -sg * (gap / 2 + HW.TAB_T)
+    depth = gap / 2 + HW.TAB_T + abs(a_q)
+    e = B.ear(f"{name} bracket", c, ax, s_far, depth, R_EYE[size] + 2.0,
+              row["d_mm"], w, reach + 1.0, sgn=sg)
+    r_slot = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
+    slot = B.cyl(f"{name} gap", c - ax * gap / 2, c + ax * gap / 2,
+                 2 * r_slot)
+    e = B.boolean(f"{name} clevis gap", e, slot, "subtract")
+    half_ball = row["B_mm"] / 2
+    if gap / 2 - half_ball > 0.05:
+        for s2 in (1.0, -1.0):
+            bo = B.cyl(f"{name} boss {'+' if s2 > 0 else '-'}",
+                       c + ax * s2 * half_ball, c + ax * s2 * (gap / 2 + 0.5),
+                       BOSS_D[size], bore=row["d_mm"])
+            e = B.boolean(f"{name} +boss {'+' if s2 > 0 else '-'}", e, bo,
+                          "union")
+    for i, (a, b, od) in enumerate([tube] + list(tubes)):
+        ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
+        t_ = B.rod(f"{name} tube {i}", a - ext, b + ext, od)
+        e = B.boolean(f"{name} cut {i}", e, t_, "subtract")
+    return e
+
+
+def _to_tube(c, ax, s_mid, tube):
+    """(direction, reach) in an ear's plane (offset s_mid along ax from c)
+    to where the tube's axis crosses that plane (its nearest point when it
+    runs nearly along the plane): the ear's neck ends past the axis and the
+    tube is then cut out of it."""
+    a, b, od = tube
+    o = c + ax * s_mid
+    dvec = b - a
+    den = float(dvec @ ax)
+    if abs(den) > 0.35 * np.linalg.norm(dvec):
+        p = a + dvec * float((o - a) @ ax) / den
+    else:
+        p = _seg_near(o, a - H.unit(dvec) * 80, b + H.unit(dvec) * 80)[1]
+    w = (p - c) - ((p - c) @ ax) * ax
+    return w, float(np.linalg.norm(w)) + 1.0
+
+
+def resolve_joints(d, axle, g):
+    """The joints of both sides, each with its bought row and gap."""
+    R = rows(d)
+    out = {}
+    for s in SIDES:
+        for jt in HW.joints(axle, g):
+            j = HW.mirror_joint(jt) if s == "R" else dict(jt)
+            row = R[j["part"]]
+            if row["kind"] == "spherical":
+                gap = row["B_mm"] if j.get("gap") == "B" else \
+                    j.get("gap", row["B_mm"] + 2.0)
+            elif row["kind"] == "rod_end":
+                gap = j.get("gap", row["B_mm"] + 3.0)
+            else:
+                gap = j.get("gap", 0.0)
+            j["gap_mm"] = float(gap)
+            j["row"] = row
+            j["side"] = s
+            out[(j["key"], s)] = j
+    return out
+
+
+def build_parts(B, axle, g, J):
+    """Every part of one axle (both sides), in the car frame."""
     ax = axle[0].upper()
     front = axle == "front"
+    d = B.d
     names = {}
-    # --- chassis: frames at every pickup, tabs as small housings -----------
+    # --- chassis: the frame's tubes near the axle, the mates' frames ------
     ch = B.part(f"chassis_{axle}")
+    tabs = [j["c"] for j in J.values() if j["a"] == "tab"]
+    stubs = frame_members_near(tabs)
+    for nm, a, b, od, wall in stubs:
+        B.rod(nm, a, b, od, wall)
     for s in SIDES:
         u_l = H.unit(g["LIR"] - g["LIF"])
         u_u = H.unit(g["UIR"] - g["UIF"])
         B.frame(f"lca_{s}", mir(g["LIF"], s), mir(u_l, s))
         B.frame(f"uca_{s}", mir(g["UIF"], s), mir(u_u, s))
         B.frame(f"rocker_{s}", mir(g["RKA"], s), mir(g["RKU"], s))
-        B.frame(f"damper_{s}", mir(g["DMF"], s), [0, 0, 1])
         B.frame(f"arb_{s}", mir(g["ARBC"], s), mir([0, 1.0, 0], s))
-        for k, p in (("lf", "LIF"), ("lr", "LIR"), ("uf", "UIF"),
-                     ("ur", "UIR")):
-            u = u_l if p[0] == "L" else u_u
-            B.annulus(f"tab {k} {s}", mir(g[p], s), mir(u, s), 26.0, 8.0, 8.0)
-        B.annulus(f"rocker tab {s}", mir(g["RKA"], s), mir(g["RKU"], s),
-                  30.0, 8.0, 6.0)
-        B.annulus(f"arb bearing {s}", mir(g["ARBC"], s), [0, 1.0, 0],
-                  30.0, ARB_BAR[0] + 1.0, 12.0)
-        if not front:
-            B.frame(f"toe_{s}", mir(g["TRI"], s), [0, 0, 1])
     if front:
         c = np.array([g["TRI"][0], 0.0, g["TRI"][2]])
         B.frame("rack_slide", c, [0, 1.0, 0])
@@ -181,135 +407,299 @@ def build_parts(B, axle, g):
         B.rod("rack housing", c - [0, half, 0], c + [0, half, 0],
               RACK_HOUSING[0], RACK_HOUSING[1])
     names["chassis"] = ch
-
+    # --- the tabs, one part each (each must touch its tube) ---------------
+    for (key, s), j in sorted(J.items()):
+        if j["a"] != "tab":
+            continue
+        pn = B.part(f"tab_{key}_{ax}{s}")
+        m, q, a, b = nearest_tube(j["c"])
+        row = j["row"]
+        reach = float((q - j["c"]) @ HW.perp(q - j["c"], j["axis"]))
+        if row["kind"] == "ball" and j["key"] == "arbc":
+            # a single plate IS the bearing's housing: as wide as the
+            # bearing, its hole the bearing's outside
+            # (as deep along the bar as it takes to reach the tube's axis
+            # when the tube lies beyond the plate)
+            a_q = float((q - j["c"]) @ j["axis"])
+            sg = 1.0 if a_q >= 0 else -1.0
+            depth = max(row["B_mm"], row["B_mm"] / 2 + abs(a_q))
+            w, rch = _to_tube(j["c"], j["axis"], 0.0, (a, b, m["od"]))
+            if abs(a_q) > row["B_mm"] / 2 + m["od"] / 4:
+                w, rch = (q - j["c"]) - a_q * j["axis"], reach
+            e = B.ear(f"{key} housing", j["c"], j["axis"],
+                      -sg * row["B_mm"] / 2, depth, row["D_mm"] / 2 + 4.0,
+                      row["D_mm"], w, rch, sgn=sg)
+            near = [(sa, sb, od) for nm_, sa, sb, od, _ in stubs
+                    if min(_seg_near(j["c"], sa, sb)[0],
+                           _seg_near(q, sa, sb)[0]) < 45.0]
+            for i, (ta, tb, tod) in enumerate(near):
+                t_ = B.rod(f"{key} tube {i}", ta - H.unit(tb - ta) * 80,
+                           tb + H.unit(tb - ta) * 80, tod)
+                e = B.boolean(f"{key} housing cut {i}", e, t_, "subtract")
+            j["tab_shape"] = "plate housing"
+        else:
+            prow = row if row["kind"] != "ball" else dict(
+                row, B_mm=2 * row["B_mm"])          # the 6001 pair
+            if row["kind"] == "ball":
+                prow["d_mm"] = row["d_mm"]
+            near = [(sa, sb, od) for nm_, sa, sb, od, _ in stubs
+                    if min(_seg_near(j["c"], sa, sb)[0],
+                           _seg_near(q, sa, sb)[0]) < 45.0
+                    and not (np.allclose(sa, a) and np.allclose(sb, b))]
+            a_q = float((q - j["c"]) @ j["axis"])
+            if abs(a_q) > j["gap_mm"] / 2 + HW.TAB_T + m["od"] / 4:
+                # the tube lies beyond one ear along the bolt (a pivot
+                # whose axis runs at the tube): a U-bracket, its base
+                # reaching along the bolt to the tube
+                u_bracket(B, key, j, prow, a_q, q, (a, b, m["od"]), near)
+                j["tab_shape"] = "U-bracket"
+                # its base is solid to the tube on that side: the bolt goes
+                # in from the far ear and is tapped into the base
+                j["tapped_toward"] = 1.0 if a_q > 0 else -1.0
+            else:
+                clevis(B, key, j, prow, HW.TAB_T, q - j["c"], reach,
+                       tube=(a, b, m["od"]), tubes=near)
+                j["tab_shape"] = "two ears"
+        j["tab_part"] = pn
+        j["tube"] = m["name"]
+    # --- rack -------------------------------------------------------------
     if front:
         B.part("rack_front")
         c = np.array([g["TRI"][0], 0.0, g["TRI"][2]])
         B.frame("rack_slide", c, [0, 1.0, 0])
+        end = g["TRI"][1] - 14.0
+        B.rod("rack bar", c - [0, end, 0], c + [0, end, 0], RACK_D)
         for s in SIDES:
-            B.frame(f"tri_{s}", mir(g["TRI"], s), [0, 0, 1])
-        B.rod("rack bar", mir(g["TRI"], "R"), g["TRI"], RACK_D)
+            j = J[("tri", s)]
+            tip = mir(c + np.array([0, end - 6.0, 0]), s)
+            clevis(B, f"rack end {s}", j, j["row"], 5.0, tip - j["c"],
+                   float(np.linalg.norm(tip - j["c"])))
         names["rack"] = "rack_front"
 
     for s in SIDES:
         m = lambda k: mir(g[k], s)  # noqa: E731
-        # --- lower wishbone ------------------------------------------------
-        B.part(f"lca_{ax}{s}")
-        u_l = mir(H.unit(g["LIR"] - g["LIF"]), s)
-        B.frame("axis", m("LIF"), u_l)
-        kp = H.unit(g["UBJ"] - g["LBJ"])
-        B.frame("bj", m("LBJ"), mir(kp, s))
-        B.frame("prl", m("PRL"), [0, 0, 1])
-        for leg in ("LIF", "LIR"):
-            B.rod(f"leg {leg[2]}", m(leg), m("LBJ"), *WISHBONE_TUBE)
-        housing(B, "ball joint", m("LBJ"), mir(kp, s))
-        rod_end(B, "pushrod mount", m("PRL"), u_l)
-        # --- upper wishbone ------------------------------------------------
-        B.part(f"uca_{ax}{s}")
-        u_u = mir(H.unit(g["UIR"] - g["UIF"]), s)
-        B.frame("axis", m("UIF"), u_u)
-        B.frame("bj", m("UBJ"), mir(kp, s))
-        for leg in ("UIF", "UIR"):
-            B.rod(f"leg {leg[2]}", m(leg), m("UBJ"), *WISHBONE_TUBE)
-        housing(B, "ball joint", m("UBJ"), mir(kp, s))
+        jt = lambda k: J[(k, s)]  # noqa: E731
+        kp = mir(H.unit(g["UBJ"] - g["LBJ"]), s)
+        # --- wishbones: legs welded to the GE 12 E housings ----------------
+        for wb, pivots, bj in (("lca", ("lca_f", "lca_r"), "lbj"),
+                               ("uca", ("uca_f", "uca_r"), "ubj")):
+            B.part(f"{wb}_{ax}{s}")
+            pv = [jt(k) for k in pivots]
+            jb = jt(bj)
+            B.frame("axis", pv[0]["c"], H.unit(pv[1]["c"] - pv[0]["c"]))
+            B.frame("bj", jb["c"], kp)
+            row = jb["row"]
+            od = row["D_mm"] + 2 * HW.HOUSING_WALL
+            for j in pv + [jb]:
+                B.ring(f"housing {j['key']}", j["c"], j["axis"], od,
+                       row["D_mm"], row["C_mm"])
+            for j in pv:
+                # each leg from its pivot's housing to the ball joint's,
+                # ending 1.5 mm into each housing's wall
+                a = j["c"] + H.unit(jb["c"] - j["c"]) * (od / 2 - 1.5)
+                b = jb["c"] + H.unit(j["c"] - jb["c"]) * (od / 2 - 1.5)
+                B.rod(f"leg {j['key']}", a, b, *WISHBONE_TUBE)
+            if wb == "lca":
+                # the pushrod's clevis, welded across the legs
+                B.frame("prl", m("PRL"), [0, 0, 1])
+                jp = jt("prl")
+                # its neck to the nearer leg's axis
+                dist, q = min((_seg_near(jp["c"], jt(k)["c"], jb["c"])[:2]
+                               for k in pivots), key=lambda r: r[0])
+                clevis(B, "pushrod clevis", jp, jp["row"], HW.CLEVIS_T,
+                       q - jp["c"], dist + 2.0)
         # --- upright stand-in ----------------------------------------------
         B.part(f"upright_{ax}{s}")
-        B.frame("ubj", m("UBJ"), mir(kp, s))
-        B.frame("lbj", m("LBJ"), mir(kp, s))
+        B.frame("ubj", m("UBJ"), kp)
+        B.frame("lbj", m("LBJ"), kp)
         B.frame("tro", m("TRO"), [0, 0, 1])
         a = mir(g["axis"], s)
-        B.frame("spin", m("WC"), a)
+        names[f"spin_{s}"] = B.frame("spin", m("WC"), a)
         hub = m("WC") - a * 25.0
-        cut = BJ["D"] / 2 + BJ["housing_wall"] + 1.0
-        B.rod("arm upper", hub, B.short(hub, m("UBJ"), cut), 24.0)
-        B.rod("arm lower", hub, B.short(hub, m("LBJ"), cut), 24.0)
-        B.rod("steering arm", hub, B.short(hub, m("TRO"), ROD_END["head_D"] / 2 + 1),
-              18.0)
+        cut = 14.0 + 1.0
+        B.rod("arm upper", hub, B.short(hub, m("UBJ"), cut + 8), 24.0)
+        B.rod("arm lower", hub, B.short(hub, m("LBJ"), cut + 8), 24.0)
+        B.rod("steering arm", hub, B.short(hub, m("TRO"), 20.0), 18.0)
         B.rod("spindle", hub, m("WC") + a * 30.0, 40.0)
-        # --- wheel and tire envelope ----------------------------------------
-        B.part(f"wheel_{ax}{s}")
-        B.frame("spin", m("WC"), a)
-        B.annulus("tire", m("WC"), a, *TIRE)
-        B.annulus("rim", m("WC"), a, *RIM)
-        # --- the wheel's centre (spokes / centre-lock face), its own part
-        # so the rim's T 2.6.4 clearance and the caliper's axial clearance
-        # to the centre are separate requirements
-        B.part(f"wheelcentre_{ax}{s}")
-        B.frame("spin", m("WC"), a)
-        wu = WHEEL_CENTRE_U
-        B.annulus("centre", m("WC") + a * (wu[0] + wu[1]) / 2, a,
-                  RIM[1], 80.0, wu[1] - wu[0])
-        # --- tie rod / toe link -------------------------------------------
-        B.part(f"tierod_{ax}{s}")
-        B.frame("inner", m("TRI"), [0, 0, 1])
-        B.frame("outer", m("TRO"), [0, 0, 1])
-        e = H.unit(m("TRO") - m("TRI"))
-        B.rod("tube", m("TRI") + e * 20, m("TRO") - e * 20, *TIE_ROD_TUBE)
-        rod_end(B, "outer end", m("TRO"), any_perp(e))
-        rod_end(B, "inner end", m("TRI"), any_perp(e))
-        # --- pushrod ----------------------------------------------------------
-        B.part(f"pushrod_{ax}{s}")
-        B.frame("lower", m("PRL"), [0, 0, 1])
-        B.frame("upper", m("RKP"), [0, 0, 1])
-        e = H.unit(m("RKP") - m("PRL"))
-        B.rod("tube", m("PRL") + e * 15, m("RKP") - e * 15, *PUSHROD_TUBE)
-        # --- rocker -------------------------------------------------------------
+        # --- links: tube, threaded inserts, a rod end in each end ----------
+        for link, ends, tube in (("tierod", ("tro", "tri"), TIE_ROD_TUBE),
+                                 ("pushrod", ("prl", "rkp"), PUSHROD_TUBE),
+                                 ("droplink", ("rkb", "arbe"),
+                                  DROP_LINK_TUBE)):
+            B.part(f"{link}_{ax}{s}")
+            inner = []
+            for k in ends:
+                j = jt(k)
+                row = j["row"]
+                h, tl = row["h_mm"], row["thread_length_mm"]
+                e = j["shank"]
+                # the insert: from 2 mm of the shank's thread out to 5 mm
+                # past its end; its bore the thread's major diameter (the
+                # shank's thread drawn at it)
+                x0, x1 = h - tl + 2.0, h + 6.0
+                major = float(row["thread"][1:])
+                B.cyl(f"insert {k}", j["c"] + e * x0, j["c"] + e * (h + 1.0),
+                      tube[0], bore=major)
+                B.cyl(f"insert {k} end", j["c"] + e * (h + 1.0),
+                      j["c"] + e * x1, tube[0])
+                inner.append(j["c"] + e * x1)
+                j["insert"] = (x0, x1)
+            B.rod("tube", inner[0], inner[1], *tube)
+            # frames at the joints (the kinematics' reference points)
+            for k in ends:
+                B.frame(k, jt(k)["c"], [0, 0, 1])
+        # --- rocker: two plates and the hub ---------------------------------
         B.part(f"rocker_{ax}{s}")
-        B.frame("axis", m("RKA"), mir(g["RKU"], s))
+        u = mir(g["RKU"], s)
+        B.frame("axis", m("RKA"), u)
         for k in ("RKP", "RKD", "RKB"):
             B.frame(k.lower(), m(k), [0, 0, 1])
-            B.rod(f"arm {k[2].lower()}", m("RKA"), m(k), ROCKER_D)
-        # --- damper: body and shaft on a slider ---------------------------
+        rocker_plates(B, m, u, J, s)
+        oblique_bosses(B, J, s)
+        rb = rows(d)[HW.ROCKER_BEARING]
+        B.ring("hub", m("RKA"), u, rb["D_mm"] + 6.0, rb["D_mm"], HW.ROCKER_GAP)
+        # --- damper: body and shaft on a slider, a GE 8 E in each eye ----
         ed = H.unit(g["DMF"] - g["RKD"])
-        B.part(f"damper_body_{ax}{s}")
-        B.frame("eye", m("DMF"), [0, 0, 1])
-        B.frame("slide", m("DMF"), mir(-ed, s))
-        B.rod("body", m("DMF") - mir(ed, s) * 12,
-              m("DMF") - mir(ed, s) * (12 + DAMPER_BODY_L), DAMPER_BODY_D)
-        B.part(f"damper_shaft_{ax}{s}")
-        B.frame("eye", m("RKD"), [0, 0, 1])
-        B.frame("slide", m("DMF"), mir(-ed, s))
-        B.rod("shaft", m("RKD") + mir(ed, s) * 10,
-              m("RKD") + mir(ed, s) * 70, DAMPER_SHAFT_D)
-        # --- ARB drop link and arm ----------------------------------------
-        B.part(f"droplink_{ax}{s}")
-        B.frame("top", m("RKB"), [0, 0, 1])
-        B.frame("bottom", m("ARBE"), [0, 0, 1])
-        e = H.unit(m("ARBE") - m("RKB"))
-        B.rod("link", m("RKB") + e * 8, m("ARBE") - e * 8, DROP_LINK_D)
+        for part, k, sg, len_ in (("damper_body", "dmf", -1.0, None),
+                                  ("damper_shaft", "rkd", 1.0, None)):
+            B.part(f"{part}_{ax}{s}")
+            j = jt(k)
+            row = j["row"]
+            od = row["D_mm"] + 2 * HW.HOUSING_WALL
+            names[f"{k}_eye_{s}"] = B.frame("eye", j["c"], [0, 0, 1])
+            B.frame("slide", m("DMF"), mir(-ed, s))
+            B.ring("eye", j["c"], j["axis"], od, row["D_mm"], row["B_mm"])
+            dirn = mir(ed, s) * sg
+            B.rod("eye lug", j["c"] + dirn * (od / 2 - 1.0),
+                  j["c"] + dirn * (od / 2 + 3.0), DAMPER_EYE_LUG_D)
+            if part == "damper_body":
+                B.rod("body", j["c"] + dirn * (od / 2 + 2.0),
+                      j["c"] + dirn * (od / 2 + 2.0 + DAMPER_BODY_L),
+                      DAMPER_BODY_D)
+            else:
+                B.rod("shaft", j["c"] + dirn * (od / 2 + 2.0),
+                      j["c"] + dirn * 70.0, DAMPER_SHAFT_D)
+        # --- ARB: the arm, its clevis, the bar on its journal --------------
         B.part(f"arb_{ax}{s}")
         B.frame("axis", m("ARBC"), mir([0, 1.0, 0], s))
         B.frame("end", m("ARBE"), [0, 0, 1])
-        B.rod("arm", m("ARBC"), m("ARBE"), 12.0)
+        je = jt("arbe")
+        top = m("ARBE") - np.array([0, 0, je["row"]["d2_mm"] / 2 + 3.0])
+        B.rod("arm", m("ARBC"), top, ARB_ARM_D)
+        clevis(B, "arm end", je, je["row"], HW.CLEVIS_T, top - je["c"],
+               float(np.linalg.norm(top - je["c"])) + 2.0)
+        jc = jt("arbc")
+        yin = mir([0, -1.0, 0], s)             # inboard
+        jr = jc["c"] + yin * 6.0
+        B.rod("journal", m("ARBC") - yin * ARB_ARM_D / 2, jr, ARB_JOURNAL_D)
         cbar = m("ARBC").copy()
         cbar[1] = 2.0 if s == "L" else -2.0   # the halves meet at y = 0
-        B.rod("bar", m("ARBC"), cbar, *ARB_BAR)
+        B.rod("bar", jr, cbar, *ARB_BAR)
     return names
 
 
-def build_assembly(d, axle, g):
-    """Place every part at identity, mate it, relate the two sides."""
+def rocker_plates(B, m, u, J, s):
+    """The rocker's two plates square to its axis, ROCKER_GAP apart: the
+    hull of its four eyes, a hole at each (the hub's at the pivot)."""
+    c0 = m("RKA")
+    w = HW.perp(m("RKP") - c0, u)
+    v = np.cross(u, w)
+    pts2 = []
+    holes = []
+    jb = J[("rkb", s)]
+    tilt = math.acos(min(1.0, abs(float(jb["axis"] @ u))))
+    # the drop link's bolt crosses the plates at `tilt`: their holes clear
+    # it, and its bosses (oblique_bosses) carry it
+    hb = jb["row"]["d_mm"] + 2 * ((HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
+                                  * math.tan(tilt) + 1.0)
+    for k, r, hd in (("RKA", 18.0, 22.0), ("RKP", 11.0, 8.0),
+                     ("RKD", 11.0, 8.0), ("RKB", 12.0, hb)):
+        p = m(k) - c0
+        x, y = float(p @ w), float(p @ v)
+        for i in range(24):
+            a = 2 * math.pi * i / 24
+            pts2.append((x + r * math.cos(a), y + r * math.sin(a)))
+        holes.append((x, y, hd))
+    hull = _hull(pts2)
+    ents = [_line(hull[i], hull[(i + 1) % len(hull)]) for i in range(len(hull))]
+    for x, y, hd in holes:
+        ents.append({"type": "circle", "center": [x, y], "radius": hd / 2})
+    # both plates sketched on planes facing +u (a plane facing -u would
+    # mirror the outline: v = normal x u), the minus one from its outside
+    for sg in (1.0, -1.0):
+        o = c0 + u * (HW.ROCKER_GAP / 2 if sg > 0
+                      else -(HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T))
+        B.extrude(f"plate {'+' if sg > 0 else '-'}", o, u, w, ents,
+                  HW.ROCKER_PLATE_T)
+
+
+def oblique_bosses(B, J, s):
+    """A joint whose bolt crosses the rocker's plates at an angle (the
+    drop link's): a boss along the bolt through each plate, bored for it,
+    standing 2 mm proud of the plate so the head and the nut bear square;
+    the plates' own holes clear it."""
+    for (key, side), j in J.items():
+        if side != s or j.get("oblique") is None:
+            continue
+        b, c, row = j["axis"], j["c"], j["row"]
+        cos = abs(float(b @ H.unit(j["oblique"])))
+        half_out = (j["gap_mm"] / 2 + HW.ROCKER_PLATE_T) / cos + 2.0
+        j["bolt_half"] = half_out
+        for sg in (1.0, -1.0):
+            B.cyl(f"{key} boss {'+' if sg > 0 else '-'}",
+                  c + b * sg * row["B_mm"] / 2, c + b * sg * half_out,
+                  row["d_mm"] + 10.0, bore=row["d_mm"])
+
+
+def _hull(pts):
+    pts = sorted(set(pts))
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]
+
+
+def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
+    """Place every part at identity (the wheels at their corners), mate
+    the kinematics, relate the two sides; then the bought joints."""
     ax = axle[0].upper()
     front = axle == "front"
     name = f"susp_{axle}"
     asm_id = d.call("add_assembly", name=name)["id"]
     occ = {"_assembly": asm_id}
 
-    def place(part, fixed=False):
-        r = d.call("add_occurrence", part=part, name=part, fixed=fixed,
-                   transform={"position": [0, 0, 0],
-                              "orientation": [0, 0, 0, 1]})
-        occ[part] = r["id"]
+    def place(part, fixed=False, nm=None, transform=None):
+        r = d.call("add_occurrence", part=part, name=nm or part, fixed=fixed,
+                   transform=transform or {"position": [0, 0, 0],
+                                           "orientation": [0, 0, 0, 1]})
+        occ[nm or part] = r["id"]
         return r["id"]
 
     place(f"chassis_{axle}", fixed=True)
+    for (key, s), j in sorted(J.items()):
+        if j.get("tab_part"):
+            place(j["tab_part"], fixed=True)
     if front:
         place("rack_front")
     for s in SIDES:
-        for p in ("lca", "uca", "upright", "wheel", "wheelcentre", "tierod",
-                  "pushrod",
-                  "rocker", "damper_body", "damper_shaft", "droplink", "arb"):
+        for p in ("lca", "uca", "upright", "tierod", "pushrod", "rocker",
+                  "damper_body", "damper_shaft", "droplink", "arb"):
             place(f"{p}_{ax}{s}")
+        a = mir(H.corner(axle, H.load()["solution"][axle])["axis"], s)
+        wc = mir(g["WC"], s)
+        q = HW.quat_from_basis(any_perp(a), np.cross(a, any_perp(a)), a)
+        tr = {"position": L(wc), "orientation": q}
+        for wp in wheel_parts:
+            place(wp, nm=f"{wp}_{ax}{s}", transform=tr)
     mates = {}
     calls = []
 
@@ -323,8 +713,7 @@ def build_assembly(d, axle, g):
     lim = math.degrees(math.radians(12.0))
     if front:
         lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
-        # positive steering stops ON THE RACK (T 2.8.2): 1 mm past the
-        # 27-degree lock the hardpoints were set for
+        # positive steering stops ON THE RACK (T 2.8.2): 1 mm past the lock
         mate("rack", "slider", (ch, "rack_slide"), ("rack_front", "rack_slide"),
              offset_range_mm=[-(lock + 1.0), lock + 1.0])
     for s in SIDES:
@@ -332,27 +721,13 @@ def build_assembly(d, axle, g):
         mate(f"lca_{s}", "revolute", (ch, f"lca_{s}"), (o("lca"), "axis"),
              rotation_range_deg=[-lim, lim])
         mate(f"uca_{s}", "revolute", (ch, f"uca_{s}"), (o("uca"), "axis"))
-        mate(f"lbj_{s}", "ball", (o("lca"), "bj"), (o("upright"), "lbj"))
-        mate(f"ubj_{s}", "ball", (o("uca"), "bj"), (o("upright"), "ubj"))
-        mate(f"wheel_{s}", "fastened", (o("upright"), "spin"),
-             (o("wheel"), "spin"))
-        mate(f"wheelcentre_{s}", "fastened", (o("upright"), "spin"),
-             (o("wheelcentre"), "spin"))
-        mate(f"tro_{s}", "ball", (o("upright"), "tro"), (o("tierod"), "outer"))
-        if front:
-            mate(f"tri_{s}", "ball", ("rack_front", f"tri_{s}"),
-                 (o("tierod"), "inner"))
-        else:
-            mate(f"tri_{s}", "ball", (ch, f"toe_{s}"), (o("tierod"), "inner"))
-        mate(f"prl_{s}", "ball", (o("lca"), "prl"), (o("pushrod"), "lower"))
-        mate(f"rkp_{s}", "ball", (o("rocker"), "rkp"), (o("pushrod"), "upper"))
-        mate(f"rocker_{s}", "revolute", (ch, f"rocker_{s}"), (o("rocker"), "axis"))
-        mate(f"dmf_{s}", "ball", (ch, f"damper_{s}"), (o("damper_body"), "eye"))
-        mate(f"rkd_{s}", "ball", (o("rocker"), "rkd"), (o("damper_shaft"), "eye"))
+        for wp in wheel_parts:
+            mate(f"{wp}_{s}", "fastened", (o("upright"), "spin"),
+                 (o(wp), "spin"))
+        mate(f"rocker_{s}", "revolute", (ch, f"rocker_{s}"),
+             (o("rocker"), "axis"))
         mate(f"damper_{s}", "slider", (o("damper_body"), "slide"),
              (o("damper_shaft"), "slide"))
-        mate(f"rkb_{s}", "ball", (o("rocker"), "rkb"), (o("droplink"), "top"))
-        mate(f"arbe_{s}", "ball", (o("arb"), "end"), (o("droplink"), "bottom"))
         mate(f"arb_{s}", "revolute", (ch, f"arb_{s}"), (o("arb"), "axis"))
     r = d.request("batch", {"calls": [{"method": "add_mate", "params": p}
                                       for _, p in calls]}, timeout=600)
@@ -360,6 +735,7 @@ def build_assembly(d, axle, g):
         raise SystemExit(f"{name}: mates refused: {r['failed']}")
     for (key, _), res in zip(calls, r["results"]):
         mates[key] = res["id"]
+    hw = place_hardware(d, axle, occ, J)
     rel = {}
     # The two LCAs coupled 1:1. `linear` couples only offsets, so this is a
     # `gear` relation of equal teeth: external (-1, the mirror's heave) and
@@ -369,4 +745,152 @@ def build_assembly(d, axle, g):
                     a=mates["lca_L"], b=mates["lca_R"], teeth_a=20,
                     teeth_b=20, internal=internal)
         rel[key] = rr["id"]
-    return name, occ, mates, rel
+    return name, occ, mates, rel, hw
+
+
+def _part_of(j, ax):
+    s = j["side"]
+    a = {"tab": j.get("tab_part"), "rack": "rack_front",
+         "upright": f"upright_{ax}{s}"}.get(j["a"], f"{j['a']}_{ax}{s}")
+    b = f"{j['b']}_{ax}{s}"
+    return a, b
+
+
+def place_hardware(d, axle, occ, J):
+    """Every joint's bought parts: placed, mated, bolted, and the contact
+    pairs that hold it (returned; stage_suspension makes them requirements).
+    Upright-side bolts are fastened to the stand-in upright; their contact
+    with the machined upright is the corner stage's."""
+    ax = axle[0].upper()
+    contacts = []
+    placed = {}
+
+    def fasten(name, a_occ, b_occ):
+        r = d.call("add_mate", type="fastened", name=name,
+                   a={"occurrence": a_occ, "origin": True},
+                   b={"occurrence": b_occ, "origin": True}, derive="pose")
+        if r.get("error"):
+            raise SystemExit(f"{name}: {r}")
+        return r["id"]
+
+    for (key, s), j in sorted(J.items()):
+        row = j["row"]
+        a_name, b_name = _part_of(j, ax)
+        A, Bo = occ[a_name], occ[b_name]
+        tag = f"{key} {ax}{s}"
+        rec = {"designation": j["part"], "a": a_name, "b": b_name}
+        c, axis = j["c"], j["axis"]
+        if row["kind"] in ("spherical", "rod_end"):
+            if row["kind"] == "spherical":
+                r = d.call("add_spherical_bearing", designation=j["part"],
+                           position=L(c), orientation=HW.quat_z(axis))
+                tilt = 0.0
+            else:
+                e = j["shank"]
+                zb = HW.perp(axis, e)
+                r = d.call("add_rod_end", designation=j["part"],
+                           position=L(c),
+                           orientation=HW.quat_from_basis(e, np.cross(zb, e),
+                                                          zb))
+                # the ball sits on the bolt, its bore along the bolt's axis:
+                # the swivel's own rotation (b, the housing, relative to a,
+                # the ball) says so, or the solve seats the ball back
+                qh = HW.quat_from_basis(e, np.cross(zb, e), zb)
+                qb = HW.quat_z(axis)
+                d.call("set_mate", id=r["mate"],
+                       ball_rotation=HW.qmul(HW.qinv(qb), qh))
+                tilt = math.degrees(math.acos(min(1.0, abs(zb @ axis))))
+            if r.get("error"):
+                raise SystemExit(f"{tag}: {r}")
+            rec.update(outer=r["occurrence"], ball=r["inner"],
+                       swivel=r["mate"], static_tilt_deg=round(tilt, 2),
+                       alpha_deg=row["alpha_deg"])
+            fasten(f"{tag} outer", Bo, r["occurrence"])
+            fasten(f"{tag} ball", A, r["inner"])
+            contacts.append((f"{tag}: {j['part']} on {b_name}",
+                             r["occurrence"], Bo))
+            pin = r["inner"]
+        else:
+            # deep-groove bearings, fastened to the tab (the part turning in
+            # them is on the revolute)
+            n = j.get("bearing", 1)
+            ids = []
+            for i in range(n):
+                z0 = (-row["B_mm"] * n / 2) + i * row["B_mm"]
+                r = d.call("add_bearing", designation=j["part"],
+                           position=L(c + axis * z0),
+                           orientation=HW.quat_z(axis))
+                if r.get("error"):
+                    raise SystemExit(f"{tag}: {r}")
+                fasten(f"{tag} bearing {i + 1}", A, r["occurrence"])
+                ids.append(r["occurrence"])
+                contacts.append((f"{tag}: {j['part']} ({i + 1}) in {b_name}",
+                                 r["occurrence"], Bo))
+            rec.update(bearings=ids)
+            pin = ids
+        # the bolt (none at the ARB: its journal is the pin)
+        if key == "arbc":
+            contacts.append((f"{tag}: {j['part']} in its housing",
+                             rec["bearings"][0], A))
+            placed[tag] = rec
+            continue
+        size = {6.0: "M6", 8.0: "M8", 12.0: "M12", 15.0: None}[
+            float(row["d_mm"])]
+        if j["a"] == "upright":
+            # in from outside, tapped into the inner ear (corner_upright)
+            out = j.get("out_dir")
+            if out is None:
+                out = axis
+            ear = 7.0 if key in ("lbj", "ubj") else j.get("ear_t", 10.0)
+            if key in ("lbj", "ubj"):
+                head = c + out * (j["gap_mm"] / 2 + ear)
+                length = HW.bolt_length(ear + j["gap_mm"] + 6.0, size,
+                                        nut=False)
+                nut = None
+            else:
+                head = c + axis * (j["gap_mm"] / 2 + ear)
+                out = axis
+                length = HW.bolt_length(j["gap_mm"] + 2 * ear, size)
+                nut = c - axis * (j["gap_mm"] / 2 + ear)
+        elif j.get("tapped_toward"):
+            out = -axis * j["tapped_toward"]
+            head = c + out * (j["gap_mm"] / 2 + HW.TAB_T)
+            length = HW.bolt_length(HW.TAB_T + j["gap_mm"]
+                                    + 1.5 * row["d_mm"], size, nut=False)
+            nut = None
+        elif j.get("bolt_half"):
+            out = axis
+            head = c + axis * j["bolt_half"]
+            length = HW.bolt_length(2 * j["bolt_half"], size)
+            nut = c - axis * j["bolt_half"]
+        else:
+            ear = HW.ROCKER_PLATE_T if j["a"] == "rocker" else (
+                5.0 if j["a"] == "rack" else HW.TAB_T)
+            out = axis
+            head = c + axis * (j["gap_mm"] / 2 + ear)
+            length = HW.bolt_length(j["gap_mm"] + 2 * ear, size)
+            nut = c - axis * (j["gap_mm"] / 2 + ear)
+        b = d.call("add_fastener", standard="iso4017", size=size,
+                   length=length, position=L(head),
+                   orientation=HW.quat_z(-out))
+        if b.get("error"):
+            raise SystemExit(f"{tag} bolt: {b}")
+        fasten(f"{tag} bolt", A, b["occurrence"])
+        rec["bolt"] = (b["occurrence"], f"ISO 4017 {size}x{length}")
+        if nut is not None:
+            nu = d.call("add_fastener", standard="iso4032", size=size,
+                        position=L(nut), orientation=HW.quat_z(out))
+            fasten(f"{tag} nut", A, nu["occurrence"])
+            rec["nut"] = nu["occurrence"]
+        for p_ in (pin if isinstance(pin, list) else [pin]):
+            contacts.append((f"{tag}: on its bolt", p_, b["occurrence"]))
+        if j["a"] != "upright":
+            contacts.append((f"{tag}: bolt through {a_name}", b["occurrence"],
+                             A))
+        placed[tag] = rec
+    # each tab on its tube
+    for (key, s), j in sorted(J.items()):
+        if j.get("tab_part"):
+            contacts.append((f"{j['tab_part']} welded to {j['tube']}",
+                             occ[j["tab_part"]], occ[f"chassis_{axle}"]))
+    return {"joints": placed, "contacts": contacts}

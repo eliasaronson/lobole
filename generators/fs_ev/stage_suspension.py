@@ -243,6 +243,78 @@ def analyse_steer(g, run, occ, ax, travel):
                        "toe_R": round(r["toe_R"], 4)} for r in rows]}
 
 
+
+def mv_requirements(d, axle, occ, fids, studies, g):
+    """The motion_value requirements of one axle, on its left corner."""
+    ax = axle[0].upper()
+    up = occ[f"upright_{ax}L"]
+    spin = {"occurrence": up, "anchor": {"frame": fids["spin_L"]}}
+    wc_z = {"quantity": "position", "a": spin, "along": [0, 0, 1]}
+    z0 = float(g["WC"][2])
+    T = H.TARGETS[axle]
+    heave = studies["heave"]
+    doc = occ["_assembly"]
+    out = {}
+
+    def req(key, reading, take, bound, at=None, against=wc_z,
+            src="fs_hardpoints.TARGETS"):
+        m = {"kind": "motion_value", "document": doc, "study": heave,
+             "reading": reading, "take": take}
+        if against is not None:
+            m["against"] = against
+        if at is not None:
+            m["at"] = at
+        r = d.call("add_requirement", name=f"{axle} {key}", measure=m,
+                   bound=bound, source=src)
+        out[f"mv {key}"] = r.get("id")
+    # camber: the spin axis against +Y about -X (negative: top inboard)
+    camber = {"quantity": "angle", "a": spin, "b": [0, 1.0, 0],
+              "about": [-1.0, 0, 0]}
+    toe = {"quantity": "angle", "a": spin, "b": [0, 1.0, 0],
+           "about": [0, 0, 1.0]}
+    cg, tol = T["camber_gain_deg_per_mm"]
+    req("camber at ride height (deg)", camber, "at",
+        {"kind": "within", "min": H.STATIC_CAMBER_DEG[axle] - 0.05,
+         "max": H.STATIC_CAMBER_DEG[axle] + 0.05}, at=z0,
+        src="fs_hardpoints.STATIC_CAMBER_DEG")
+    req("camber gain (deg/mm)", camber, "slope",
+        {"kind": "within", "min": cg - tol, "max": cg + tol}, at=z0)
+    bs, btol = T["bump_steer_deg"]
+    req("bump steer: toe max over the travel (deg)", toe, "max",
+        {"kind": "at_most", "value": bs + btol}, against=None)
+    req("bump steer: toe min over the travel (deg)", toe, "min",
+        {"kind": "at_least", "value": bs - btol}, against=None)
+    mr, mtol = T["motion_ratio"]
+    dl = {"quantity": "distance",
+          "a": {"occurrence": occ[f"damper_shaft_{ax}L"],
+                "anchor": {"frame": fids["rkd_eye_L"]}},
+          "b": {"occurrence": occ[f"damper_body_{ax}L"],
+                "anchor": {"frame": fids["dmf_eye_L"]}}}
+    # the damper's length falls as the wheel rises: the slope is -MR
+    req("motion ratio (damper / wheel, as -slope)", dl, "slope",
+        {"kind": "within", "min": -(mr + mtol), "max": -(mr - mtol)}, at=z0)
+    req("jounce: wheel centre's highest (mm, T 2.5.1)", wc_z, "max",
+        {"kind": "at_least", "value": z0 + 25.0}, against=None,
+        src="T 2.5.1")
+    req("travel: wheel centre's span (mm, T 2.5.1)", wc_z, "span",
+        {"kind": "at_least", "value": 50.0}, against=None, src="T 2.5.1")
+    return out
+
+
+def sizing(axle, J):
+    """Per frame-side joint: its worst force, the bolt in double shear and
+    the tab (or clevis) ears in bearing (susp_hardware)."""
+    import susp_hardware as HW
+    out = {}
+    for k, ld in HW.joint_loads(axle).items():
+        j = J[(k, "L")]
+        d = j["row"]["d_mm"]
+        t = HW.ROCKER_PLATE_T if j["a"] == "rocker" else HW.TAB_T
+        out[k] = dict(ld, bearing=j["part"], bolt_d_mm=d,
+                      bolt=HW.bolt_shear_check(ld["force_n"], d),
+                      ears=HW.tab_bearing_check(ld["force_n"], d, t))
+    return out
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
@@ -255,22 +327,42 @@ def main():
     fresh_project(d)
     tm.step("new project", t)
     B = FS.Builder(d)
+    # the bought wheel and our centre: one part each, placed at all four
+    # corners (corner_wheel)
+    from lobole.sdk import App
+    import corner_wheel as W
+    t = time.time()
+    W.build_wheel(App(d))
+    W.build_centre(App(d))
+    tm.step("wheel and centre", t)
     receipt = {"what": "FS EV suspension, phase 4", "axles": {},
                "hardpoints": "generators/fs_ev/fs_hardpoints.json",
                "timing": tm.rows}
     for axle in args.axles.split(","):
         ax = axle[0].upper()
         g = FS.corner_geometry(axle)
+        J = FS.resolve_joints(d, axle, g)
         t = time.time()
-        FS.build_parts(B, axle, g)
+        fids = FS.build_parts(B, axle, g, J)
         tm.step(f"{axle}: parts", t)
         t = time.time()
-        name, occ, mates, rel = FS.build_assembly(d, axle, g)
+        name, occ, mates, rel, hw = FS.build_assembly(d, axle, g, J)
         sol = d.call("solve_assembly")
-        tm.step(f"{axle}: assembly + mates ({len(occ)} occurrences)", t)
+        n_occ = len(d.call("list_occurrences")["occurrences"])
+        tm.step(f"{axle}: assembly, mates, bought joints ({n_occ} "
+                f"occurrences)", t)
         rec = {"assembly": name, "solve": {k: sol.get(k) for k in
                                            ("errored_mates", "dof", "loops_closed",
-                                            "residual_mm", "redundant_mates")}}
+                                            "residual_mm", "redundant_mates")},
+               "occurrences": n_occ,
+               "joints": {k: {kk: vv for kk, vv in v.items()
+                              if kk in ("designation", "a", "b", "bolt",
+                                        "ball", "outer", "bearings",
+                                        "static_tilt_deg", "alpha_deg")}
+                          for k, v in hw["joints"].items()},
+               "sizing": sizing(axle, J),
+               "tabs": {j["tab_part"]: {"tube": j["tube"], "shape": j.get("tab_shape")}
+                        for j in J.values() if j.get("tab_part")}}
         if sol.get("errored_mates"):
             print("errored mates:", sol["errored_mates"])
         # configurations
@@ -307,8 +399,12 @@ def main():
                 raise SystemExit(f"{sname}: {r['why_not']}")
             studies[sname] = r["id"]
             return r["id"]
+        # heave over exactly T 2.5.1's travel: the bump-steer and travel
+        # requirements read the whole study
+        th[-H.DROOP_MM] = lca_deg_at(g, -H.DROOP_MM)
+        th[H.JOUNCE_MM] = lca_deg_at(g, H.JOUNCE_MM)
         study("heave", mates["lca_L"], "rotation",
-              th[-H.DROOP_MM - 2], th[H.JOUNCE_MM + 2], cf["heave"])
+              th[-H.DROOP_MM], th[H.JOUNCE_MM], cf["heave"])
         study("roll", mates["lca_L"], "rotation", th[-27.0], th[27.0],
               cf["roll"])
         if front:
@@ -362,12 +458,19 @@ def main():
             rows[k] = {"python": py["detail"].get(k), "app": app.get(k)}
         rec["metrics"] = rows
         tm.step(f"{axle}: analysis", t)
-        # variables + expression requirements: the app cannot require a
-        # motion-derived value directly (friction-suspension.md)
+        # what the app measures off its own studies: motion_value
+        # requirements (camber and its gain, bump steer, the motion ratio,
+        # T 2.5.1's travel), re-read from the study at every check, so a
+        # pickup moved in the app moves them. A roll centre, the anti
+        # numbers, Ackermann and the static geometry (KPI, scrub, caster,
+        # trail) are points and angles the app cannot construct from the
+        # links: those stay variables this stage writes from its own
+        # analysis, held by expression requirements.
         t = time.time()
-        reqs = {}
+        reqs = mv_requirements(d, axle, occ, fids, studies, g)
+        MV = ("camber_gain_deg_per_mm", "bump_steer_deg", "motion_ratio")
         for k, row in rows.items():
-            if row.get("app") is None or "target" not in row:
+            if row.get("app") is None or "target" not in row or k in MV:
                 continue
             vname = f"susp_{ax.lower()}_{k}"
             d.call("set_variable", name=vname, expression=f"{row['app']:.6g}",
@@ -381,20 +484,18 @@ def main():
                                 "max": row["target"] + row["tol"]},
                          source="fs_hardpoints.TARGETS")
             reqs[k] = rid.get("id")
-        # T 2.5.1: travel >= 50, jounce >= 25 (the studies' own range)
-        vname = f"susp_{ax.lower()}_jounce_mm"
-        d.call("set_variable", name=vname,
-               expression=f"{app['travel_range_mm'][1]:.4g}", scope="project")
-        d.call("add_requirement", name=f"{axle} jounce (T 2.5.1)",
-               measure={"kind": "expression", "expression": vname},
-               bound={"kind": "at_least", "value": 25.0}, source="T 2.5.1")
-        vname = f"susp_{ax.lower()}_travel_mm"
-        d.call("set_variable", name=vname,
-               expression=f"{app['travel_range_mm'][1] - app['travel_range_mm'][0]:.4g}",
-               scope="project")
-        d.call("add_requirement", name=f"{axle} travel (T 2.5.1)",
-               measure={"kind": "expression", "expression": vname},
-               bound={"kind": "at_least", "value": 50.0}, source="T 2.5.1")
+        rec["motion_value_requirements"] = sorted(
+            k for k in reqs if k.startswith("mv "))
+        # every joint held together: a contact requirement per pair
+        cids = []
+        for nm, a_, b_ in hw["contacts"]:
+            rr = d.call("add_requirement", name=f"contact {nm}",
+                        measure={"kind": "contact", "document": occ[
+                            "_assembly"], "a": a_, "b": b_,
+                            "expect": "touching"},
+                        bound={"kind": "pass"}, source="joint")
+            cids.append(rr.get("id"))
+        rec["contact_requirements"] = len(cids)
         # wheel/tire envelope clears the suspension members over the
         # studies (T 2.8.2: the rack stops keep tire and rim off every part)
         doc = occ["_assembly"]
@@ -408,7 +509,11 @@ def main():
                                 measure={"kind": "clearance", "document": doc,
                                          "a": occ[f"wheel_{ax}{s}"],
                                          "b": occ[f"{other}_{ax}{s}"],
-                                         "mode": "exact",
+                                         # mesh: the bought wheel's spun
+                                         # shells and carcass are hundreds of
+                                         # faces, and exact over 25 samples
+                                         # was 27 s a requirement
+                                         "mode": "mesh",
                                          "motion_study": studies[sname]},
                                 bound={"kind": "at_least", "value": 3.0},
                                 source="T 2.8.2")
