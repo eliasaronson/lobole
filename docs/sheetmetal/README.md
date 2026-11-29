@@ -265,6 +265,11 @@ in one sketch give the same body as twelve sketches cut one at a time.
 
 ## Checks and data
 
+- A sheet part is a shell's to analyse: `set_sim_geometry {shells:
+  [{body}]}` takes its one side (the largest face and every face joined to
+  it smoothly over the same wall) at the gauge's thickness
+  ([../simulation/README.md#shell-studies](../simulation/README.md#shell-studies)).
+
 - `check_sheet_metal {part?, body?}` — `bend_below_minimum_radius`
   (re-checked, since changing the gauge leaves existing bends where they
   were), `flange_below_minimum_height`, `missing_bend_relief`,

@@ -4,7 +4,8 @@ Structural analysis of parts and assemblies: static stress and
 displacement, natural frequencies and linear buckling, and on CalculiX
 large deformation and snap-through ([nonlinear static](#nonlinear-static))
 and contact ([contact](#contact)); and steady heat conduction, with the
-thermal expansion it puts into a static study ([thermal](#thermal)). Topology optimization is the third
+thermal expansion it puts into a static study ([thermal](#thermal)). Thin walls are solved as shell
+elements ([shell studies](#shell-studies)). Topology optimization is the third
 kind of study and has its own page, [../topopt/README.md](../topopt/README.md).
 
 ## The model
@@ -1068,9 +1069,10 @@ the mesh size, the body's mean wall (2V/S), its sheet area (half its
 surface), and its thinnest measured wall with the face it was measured
 under; then either its curved faces, when they hold the elements finer
 than the mesh size (more than twice what the size alone gives), or the
-mesh size. A wall that thin is a shell's to model, and shell elements are not
-built yet ([not done](#not-done)); the message says so rather than naming a
-tool that does not exist. Where it is reported:
+mesh size. A wall that thin is a shell's to model, and the message names
+the call that models it so (`set_sim_geometry {shells}`: [shell
+studies](#shell-studies)), whose bodies the estimate does not read. Where
+it is reported:
 
 - `mesh_study` and `run_study` fail with it, the body named, before any
   memory is spent (the pre-estimate) or after the surface only (the second);
@@ -4157,6 +4159,237 @@ requirement unchecked then checked, the factor, the receipt),
 type).
 
 
+## Shell studies
+
+A thin wall -- a sheet-metal part, a shelled housing, a wing's skin -- is a
+shell's to model: its mid-surface with a thickness, six DOF a node. As tets
+a thin curved skin is a big solid model (Netgen holds its elements to a
+curved face's curvature whatever the size: [the mesh
+estimate](#the-mesh-estimate)), solved one or two elements through at its
+worst conditioning. What is a shell is the simulation's
+[geometry step](#the-geometry-step): an idealisation of the subject, never
+a change to it, which every static and modal study of the simulation
+takes.
+
+### Which faces, and how thick
+
+`set_sim_geometry {shells: [...]}` replaces the simulation's list (`[]` or
+null clears it); each entry is a `fem::ShellRegion`
+(`src/core/fem/SimDocument.h`): `faces`, the faces of ONE side of the wall
+(element names or `{feature_id, element}`), or `body` alone, that body's
+largest face and every face joined to it smoothly; `smooth: true` grows
+each listed face the same way; `thickness_mm` (+`_expr`). Resolved by
+`fem::ResolveShells` (`src/core/fem/FemShellStudy.{h,cpp}`):
+
+- **Smoothly joined** is across an edge where the two faces' outward
+  normals are within 5 degrees at its middle, over a wall within a tenth of
+  the seed face's. A round where a pylon or a rib meets a skin is tangent to
+  the skin too, and lies over a filled root; the wall test stops the flood
+  there. A sheet-metal part's one side -- panels and the bends between them
+  -- is one flood.
+- **The wall** is stated, or a sheet-metal part's gauge, or each face's
+  own: measured across it, from each point of a 7 x 7 grid over its
+  parameters that the face holds along its inward normal to where the line
+  leaves the solid, the median of those (`WallsAcross`). One ray from the
+  face's middle, as [a Shell's wall](../modeling/README.md#a-shells-wall)
+  default reads it, read a wing's 1.3 mm main skin as 3.0 mm and a flap's
+  as 47 mm, wherever its middle was over a filled root. A stated wall more
+  than a tenth off the one measured under a face is refused, naming the
+  face and what was measured.
+- **What the faces model** is the sum of each face's area times its wall,
+  against the body's volume (both from [the face-by-face
+  integrator](../inspect/README.md#the-face-by-face-integrator): BRepGProp's
+  fixed rule read the wing's 2.23 L as 1.6). Under half the body is refused ("over half
+  the body is not a wall of them"). Every face of the body that is neither
+  picked nor within one and a half walls (their mean by area) of a picked
+  face (the wall's other
+  side and its rims are) is listed as **left out**, with its element name,
+  the feature that made it and its area: a web inside a skin, a rib, a
+  solid fill. So is every face that joins a picked one smoothly and is not
+  picked (`continues`): the wall goes on there and the model stops, and a
+  section the part closes is open in the model -- a wing skin picked
+  without its trailing edge's rounds is a C section, which twists under a
+  load the closed skin carries in torsion. `list_simulations` answers each shell with what it resolves
+  to now (`resolved`: body, faces and walls, the volumes, `left_out` and a
+  note), and so does every result's body (`shell`). What is left out does
+  not stiffen the model, so its stiffness is a lower bound.
+- `check_study` does not estimate a shell body's tets (no `mesh_memory`)
+  and says what a shell refuses instead.
+- One shell a body, all of its faces in the one entry; a part
+  simulation's only (refused on an assembly's, and in its file). The faces
+  resolve on the analysis part as a load's do, so a suppressed feature's
+  face is refused as a load on it is.
+
+### The model
+
+A body with a shell is meshed as shells, all of it (`fem::MeshShellBody`).
+Netgen's surface phase alone meshes the picked faces as one compound
+(`fem::MeshShellFaces`, `src/core/fem/FemMesher.cpp`, first order, the
+study's size and refinements), its points merged where two faces meet so
+the triangles conform across their shared edges. Each face's triangles are
+turned to its outward normal, each node's normal is its triangles' mean,
+and the node moves half its wall in along it: the mid-surface. Its top is
+the side the faces were picked on.
+
+**Joins.** Two picked faces that share a B-Rep edge share the mesh's nodes
+there: a sheet's bends, and a skin meeting an endplate along the loop the
+fusion cut in the endplate. A wall whose edge meets another only in that
+one's interior -- a web inside a skin, a rib -- is not connected, and is
+left out. Every piece of the mesh must reach a support, or the model is
+refused naming the faces of the piece that does not (a face that meets the
+rest only at a corner, or not at all). Mixed shell and solid elements in
+one body are not built.
+
+### The element
+
+A flat three-node triangle (`fem::shell`, `src/core/fem/FemShell.{h,cpp}`):
+
+- **Bending and shear**: a Reissner-Mindlin plate, linear deflection and
+  rotations, its transverse shear tied at the edge midpoints as MITC3 ties
+  it (Lee & Bathe 2004: the covariant shear constant along each edge), and
+  stabilised as Lyly, Stenberg and Vihinen stabilise it, the shear
+  stiffness scaled by t^2 / (t^2 + 0.1 h^2) (h the longest edge), so a thin
+  plate converges instead of locking. Mindlin rather than Kirchhoff because
+  a sandwich's core shear is transverse shear.
+- **Membrane**: Allman's triangle with drilling rotations, the quadratic
+  field whose midside displacements the corner rotations set; a penalty
+  0.1 G t A on the corners' mean drilling rotation less the membrane's own
+  holds the one motion Allman's leaves free and ties a corner's drilling
+  rotation to what a neighbour out of the plane bends with. Measured on the
+  twisted beam (all warped facets): 14 % flexible at 1e-3, within 0.7 %
+  from 0.1; flat plates, the roof, the cylinder and the hemisphere move
+  under 0.3 % from 1e-3 to 1. An edge load's share of the midside goes to
+  the drilling rotations, so a strip in tension is exact.
+- **The section** is its A, B, D and S matrices and its mass per area
+  (`shell::Section`; an isotropic plate's 5/6 shear factor), so a laminate's
+  ABD is a section like any other.
+- **Stresses** are each element's at its centroid, at the top, the
+  mid-surface and the bottom (the strain at z = +-t/2 through the plane
+  stress stiffness), averaged to the nodes by area as world tensors.
+
+### The solve
+
+Direct, on the CPU (`shell::SolveStatic`, `shell::SolveModes`): a shell
+mesh is two-dimensional, so a factor fills in as n log n, and a thin
+shell's conditioning goes as (L/t)^2, which is what CG is worst at. Nodes
+are ordered by AMD on the node graph, each node's free DOF together, K's
+lower triangle built in place from that pattern (no triplets), and its
+LDLT factor's non-zeros counted exactly from the elimination tree before
+the factor is made (`FactorNonZeros`): 12 bytes a non-zero, refused past
+`fem::kMeshRefuseShare` of the instance's memory, saying how big and what
+fits. Every case solves on the one factor with up to three steps of
+iterative refinement, held to |K u - f| <= 1e-6 |f|. The GPU path is a tet10
+matrix-free product and is never offered (`solver: cpu (shell, Eigen
+SimplicialLDLT)`). A rigid motion the supports leave free is refused before
+anything is assembled, named as the beam's is ("free to turn about an axis
+along (1, 0, 0) through ...").
+
+### Supports and loads
+
+The study's own, on faces, each reaching the shell where the face is:
+
+- a picked face, its own triangles;
+- any other face -- the wall's other side, a rim -- the shell nodes whose
+  mid-surface point lies within its half wall of it, and the triangles (or,
+  on a rim, the edges) all of whose nodes do;
+- a load on part of a face (`region`), what of that is in the region (read
+  where the faces were picked).
+
+`fixed` holds all six DOF, `held` its world x, y, z translations (no
+frame, no prescribed motion), and `roller` on a flat face square to a world
+axis is a symmetry plane: the motion along the axis and the turns about the
+other two held. `force` spreads its total by area over the triangles it
+reaches, or by length over a rim's edges; `pressure` pushes into its face
+(a picked face's from the top, the other side's from the bottom; a rim's
+over the rim's area along its edge); gravity is the section's mass. Each
+support's reaction is the nodal internal force less the load over its
+nodes, with its moment. Refused, naming what is accepted
+(`fem::ShellStudyRefusal`): a buckling, thermal or topology study, a
+free-free one, CalculiX, a nonlinear or thermally loaded one, and any other
+load (torque, remote, bearing, pin, contact, a held support in a datum's
+frame or with a motion); a shell body in a bonded group, beside a contact,
+or under a symmetry cut (a roller on the cut face is the shell's way).
+
+### What the result says
+
+The body's mesh is the picked faces' triangles where they were picked
+(tri6 with straight midsides, no tets), so the field is drawn on the part,
+probed and sampled as a solid's surface is. Its fields are the
+mid-surface's motion and, at each node, `vonMises` and `stress` the worse
+of the two surfaces, beside `stressTop` and `stressBottom`
+(`FemResults`, saved: vNEXT). `study_results` gives each shell body a
+`shell` block: `elements`, `nodes`, `faces` with their walls, the volumes,
+`left_out` and its note, and `surfaces` {top, mid, bottom: the peak von
+Mises and where}. `set_result_display {surface: worst|top|mid|bottom}`
+picks the surface every stress field and the factor of safety read
+(`FieldInputs::surface`). The receipt's `verified_by` names `static shell`
+or `modal shell`. The convergence check does not refine a shell yet
+(`convergence.why` says so).
+
+### Measured
+
+**On structured meshes** (`tests/test_fem_shell.cpp`, `[shells]`, the
+element alone):
+
+| case | mesh | answer | reference |
+|---|---|---|---|
+| square plate, simply supported (a/t 100) | 8, 16, 32 a side | -2.26, +0.02, +0.47 % | 0.00406 q a^4/D (Timoshenko) |
+| the same, clamped | 8, 16, 32 | -3.95, -0.47, +0.38 % | 0.00126 |
+| the simply supported plate at a/t 10 000 | 16 | -0.15 % | (no locking) |
+| Scordelis-Lo roof, a quarter | 8, 16, 24 | -2.63, -1.01, -0.68 % | 0.3024 (MacNeal & Harder) |
+| pinched cylinder, an eighth | 16, 32 | -6.58, -1.37 % | 1.8248e-5 |
+| pinched hemisphere, a quarter | 16, 32 | -12.95, -1.37 % | 0.094 |
+| twisted beam, in-plane / out-of-plane | 48 x 4 | +0.02 / -0.69 % | 5.424e-3 / 1.754e-3 |
+| cantilever strip, nu 0 | 80 x 8 | bending exact, stretch exact, in-plane -1 % (the clamp holds the root's warping) | beam theory |
+| its first frequency | 40 x 4 | -0.01 % | Blevins |
+
+**Through the RPC on Netgen's meshes** ([reference cases](reference-cases.md),
+`static shell` and `modal shell`): the square plate simply supported
+(`held`) and clamped at 4 mm (+0.31 %, +0.19 %), the Scordelis-Lo roof's
+half at 1.5 mm (-0.97 %), and a 100 x 10 x 1 steel strip's first frequency
+(+0.65 % over Euler-Bernoulli, the clamp's hold of its Poisson curvature).
+
+**Against tet10 on the same part**: a 2 mm steel L-bracket made as sheet
+metal (60 x 40 base, a 40 mm wall), clamped at the base's far rim and
+pushed 50 N at the wall's top (`tests/shell_study_smoke.py`), at 2 mm
+elements: the shell's deflection 1.404 mm against the solid's 1.417
+(-0.89 %). The solid's peak von Mises (108 MPa) is a corner of its clamp,
+the shell's (85 MPa) a nodal average of element centroids.
+
+**The FS front wing** (`scratch/fs_ev/aero.lob`'s "Front wing", the fused
+skin, endplates and pylons; the stays are bodies of their own and in
+neither model), its T 8.3 loads (200 N down over a 225 cm^2 patch at the
+main element's and a flap's mid-span, 50 N at the flap's trailing edge
+and at the endplate's corner) and its pylon feet fixed, at 5 mm, in an
+instance under `MemoryMax=8G`. The shell is the three outer skins with
+their trailing-edge, end and pylon-root rounds, the endplates' inner faces
+and the pylons' sides (49 faces, walls measured: the skins 1.24-1.29 mm,
+the endplates 3, the pylons 8): 166 k triangles, 469 k DOF, its factor
+1.13 GB (93 M non-zeros) and 22 s, 45-56 s a case with the mesh. As tet10
+at 20 mm the same body is 341-426 k tets on the GPU, 260 s and 480 s a
+case. The deflections do not agree: the main element's patch 10.3 mm as
+shells against 4.27 as tets, the flap's 230 against 41.8 (each at the
+flap's free inner end, which only its endplate holds). Neither is the
+other's check here: the tet model is one flat tet through the skin (which
+on a flat 3 mm plate at a 20 mm size is within 0.6 % of the shell and of
+plate theory, so that is not where they part), and the shell model leaves
+out what the part fills -- the trailing 15 % of each element, filled
+behind its web, and the pylons' roots, which read as 10-60 mm walls -- and
+joins its pieces along their shared edges only. Picking the skins without
+their trailing-edge rounds (an open section: `left_out` lists them as
+`continues`) or without the pylon-root rounds (the pylons then hang on the
+skin at the rounds' corners, a hinge) gave 28.9 mm on the main element:
+the listing is what says so.
+
+Tests: `tests/test_fem_shell.cpp` (`[shells]`: the element's rigid modes
+and the structured benchmarks above; a Netgen plate clamped on its rims
+with a pressure on either side, and pulled in its plane, through the
+study's own mesh and solve), `tests/shell_study_smoke.py` (the bracket
+through the RPCs: the sheet's side resolved, shell against tet10, the
+result reopened, the refusals), the `shell_plate`, `shell_roof` and
+`shell_modal` reference cases, and the golden
+`tests/golden/simulation/vNEXT-shell-geometry.json`.
+
 ## Not done
 
 - Fatigue.
@@ -4186,8 +4419,16 @@ type).
   sought for each body; a body meshed in several pieces is not split).
 - A bearing load under a symmetry cut, on part of a face, or following a
   bore as it deforms under large deformation (it is a dead load there).
-- Shell elements; adaptive refinement over the whole field (the
-  convergence check refines only the faces its peaks lie on). On a beam
+- On a shell model ([shell studies](#shell-studies)): layups (laminates
+  and sandwich panels, planned in
+  [../plans/shell-elements.md](../plans/shell-elements.md)); a wall joined
+  to another inside that one's face (a web, a rib: left out and listed);
+  shell and solid elements in one body, or a shell beside a bonded
+  neighbour or a contact; buckling and the CalculiX-only kinds, and
+  CalculiX itself (an S3 deck); point and torque loads; the convergence
+  check; and a Shell tool in the simulation toolbar (shells are set over
+  the RPC). Adaptive refinement over the whole field (the convergence check
+  refines only the faces its peaks lie on). On a beam
   study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
   flexibility and thinning, a member subset, a design sweep, a beam study
   on an assembly, and, planned in
