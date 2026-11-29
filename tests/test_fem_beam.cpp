@@ -327,3 +327,27 @@ TEST_CASE("Beam: a couple through points, and the rotation it reads back",
   CHECK(g[0].y == Approx(-50.0));
   CHECK(g[1].y == Approx(50.0));
 }
+
+TEST_CASE("Beam: the section's von Mises is its true maximum round the tube",
+          "[fem][beam]") {
+  const Section s = Section::Tube(25.4, 1.65, 0.3);
+  const double c = 12.7, V = 1000.0, T = 20000.0, M = 50000.0;
+  // Shear alone: 2V/A at the neutral axis, sqrt(3) times that.
+  CHECK(SectionVonMises(s, {0, V, 0, 0, 0, 0}) ==
+        Approx(std::sqrt(3.0) * 2 * V / s.area).epsilon(1e-9));
+  // Torsion and shear add on one side of the neutral axis.
+  CHECK(SectionVonMises(s, {0, 0, V, T, 0, 0}) ==
+        Approx(std::sqrt(3.0) * (T * c / s.polar + 2 * V / s.area))
+            .epsilon(1e-9));
+  // Bending and its shear are a quarter turn apart: the larger of the two,
+  // not their sum (the fibre's bending, here).
+  double at = 0.0;
+  const double mv = SectionVonMises(s, {0, V, 0, 0, 0, M}, &at);
+  CHECK(mv ==
+        Approx(std::max(M * c / s.inertia, std::sqrt(3.0) * 2 * V / s.area))
+            .epsilon(1e-4));
+  CHECK((at == Approx(0.0).margin(1e-9) || at == Approx(180.0)));
+  // Axial and bending add at one fibre.
+  CHECK(SectionVonMises(s, {1000, 0, 0, 0, M, 0}) ==
+        Approx(1000 / s.area + M * c / s.inertia).epsilon(1e-4));
+}

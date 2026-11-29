@@ -106,6 +106,35 @@ Section Section::Tube(double od, double wall, double poisson) {
   return s;
 }
 
+double SectionVonMises(const Section& s, const std::array<double, 6>& f,
+                       double* atDeg) {
+  // At angle phi round the outer surface, y = c cos phi, z = c sin phi:
+  //   sigma = N/A + (My z - Mz y) / I
+  //   tau   = T c / J - (2 Vy / A) sin phi + (2 Vz / A) cos phi
+  // (tangential, counter-clockwise about x; the transverse shear's thin-wall
+  // flow, 2V/A at the neutral axis and zero at the extreme fibre). The
+  // largest von Mises over a degree's steps: a trigonometric polynomial of
+  // degree two, so the step costs under 2e-4 of it.
+  const double c = 0.5 * s.od;
+  const double N = f[0], Vy = f[1], Vz = f[2], T = f[3], My = f[4], Mz = f[5];
+  double best = 0.0, bestAt = 0.0;
+  for (int k = 0; k < 360; k++) {
+    const double phi = k * std::numbers::pi / 180.0;
+    const double cp = std::cos(phi), sp = std::sin(phi);
+    const double sigma = N / s.area + (My * c * sp - Mz * c * cp) / s.inertia;
+    const double tau =
+        T * c / s.polar - 2.0 * Vy / s.area * sp + 2.0 * Vz / s.area * cp;
+    const double vm = std::sqrt(sigma * sigma + 3.0 * tau * tau);
+    if (vm > best) {
+      best = vm;
+      bestAt = k;
+    }
+  }
+  if (atDeg)
+    *atDeg = bestAt;
+  return best;
+}
+
 int FrameModel::FindMember(const std::string& name) const {
   for (size_t k = 0; k < members.size(); k++)
     if (members[k].body == name)
@@ -1029,10 +1058,14 @@ bool Solve(const FrameModel& model, const std::vector<Support>& supports,
         ef.torsionStress = ef.torque * cfib / s.polar;
         ef.shearStress = 2.0 * ef.shear / s.area;
         const double sigma = ef.axialStress + ef.bendingStress;
-        const double tau = ef.torsionStress + ef.shearStress;
-        ef.combined = std::sqrt(sigma * sigma + 3.0 * tau * tau);
         ef.fibre = std::sqrt(sigma * sigma +
                              3.0 * ef.torsionStress * ef.torsionStress);
+        // The section's own: the internal forces on the cut whose outward
+        // normal is +x (minus the force on the element at its start).
+        std::array<double, 6> sec{};
+        for (int i = 0; i < 6; i++)
+          sec[i] = side == 0 ? -f[i] : f[i];
+        ef.combined = SectionVonMises(s, sec);
       }
     }
     out.cases.push_back(std::move(r));

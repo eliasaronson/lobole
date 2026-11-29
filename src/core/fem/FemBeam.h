@@ -163,6 +163,14 @@ struct CaseLoads {
   glm::dvec3 gravity{0.0};
 };
 
+// The largest von Mises over the section's outer surface, from the internal
+// section forces in the element's axes {N, Vy, Vz, T, My, Mz}: at each point
+// round the tube the axial and bending stress there with the torsion and
+// the transverse shear's thin-wall flow there (2V/A at the neutral axis,
+// zero at the extreme fibre). `atDeg`, where round it (from local y).
+double SectionVonMises(const Section& s, const std::array<double, 6>& forces,
+                       double* atDeg = nullptr);
+
 // Per element end, the section forces in the element's local axes: N
 // (along it), the two shears, the torque and the two bending moments. And
 // the stresses read off them (docs/simulation/README.md#beam-stresses).
@@ -171,10 +179,11 @@ struct EndForces {
   double axialSigned = 0.0;                                    // + tension
   double axialStress = 0.0, bendingStress = 0.0, torsionStress = 0.0,
          shearStress = 0.0, combined = 0.0;
-  // The extreme fibre's von Mises with no transverse shear, sqrt((N/A +
-  // M c/I)^2 + 3 (T c/J)^2): where a thin tube's bending peaks its shear
-  // from V is zero, so this is the fibre's own (the measure an
-  // Euler-Bernoulli frame model reports); `combined` adds 2V/A on top.
+  // The extreme fibre's von Mises, sqrt((N/A + M c/I)^2 + 3 (T c/J)^2):
+  // where a thin tube's bending peaks its shear from V is zero, so this is
+  // the fibre's own (the measure an Euler-Bernoulli frame model reports).
+  // `combined` is the largest over the whole section (SectionVonMises),
+  // which is the fibre's or more where the shear is large.
   double fibre = 0.0;
 };
 
