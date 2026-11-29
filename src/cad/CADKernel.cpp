@@ -522,8 +522,22 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
     }
   }
   if (!bounded) { // another surface, or no boundary to bound it by
-    BRepBndLib::AddOptimal(face, box, /*useTriangulation=*/Standard_False,
-                           /*useShapeTolerance=*/Standard_False);
+    // AddOptimal samples the surface's second derivatives, and an offset
+    // surface has none where its normal is undefined: a shell's wall on a
+    // fuzz design threw "GeomEvaluator_OffsetSurface::CalculateD2(): Unable
+    // to calculate normal" at one orientation of the body and not at
+    // another, which refused mass_properties' own-axes box. Such a face is
+    // bounded as plain `Add` bounds it (the basis surface's box grown by
+    // the offset): looser, never smaller than the face.
+    Bnd_Box own;
+    try {
+      BRepBndLib::AddOptimal(face, own, /*useTriangulation=*/Standard_False,
+                             /*useShapeTolerance=*/Standard_False);
+    } catch (const Standard_Failure&) {
+      own.SetVoid();
+      BRepBndLib::Add(face, own, /*useTriangulation=*/Standard_False);
+    }
+    box.Add(own);
     return;
   }
   if (type != GeomAbs_Sphere)

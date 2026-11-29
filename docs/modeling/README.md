@@ -2381,7 +2381,11 @@ the face keeps (a sphere cut patterned about Z read 4.5 mm past the body), so a
 face on a plane, cylinder, cone or sphere is bounded by its edges and vertices
 instead: a coordinate has no extreme inside such a face that its boundary does
 not reach, except a sphere's six points centre ± r along an axis, which count
-when they lie on the face. Any other surface is `AddOptimal`'s. Neither is mesh-derived: a box from the
+when they lie on the face. Any other surface is `AddOptimal`'s, except where
+`AddOptimal` throws: an offset wall whose normal is undefined somewhere has no
+second derivative there, and that face is bounded as `Add` bounds it, looser
+but never smaller than the face (a shelled random design's box along its own
+axes, `[measure][mass]`). Neither is mesh-derived: a box from the
 tessellation is inflated by the deflection, so a part's size would change the
 first time anything drew it.
 

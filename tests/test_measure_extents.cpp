@@ -8,6 +8,7 @@
 // functions `section` and `mass_properties` call, with the volume inertia
 // mass_properties itself computes.
 
+#include "TestPaths.h"
 #include "cad/CADKernel.h"
 #include "core/Feature.h"
 #include "core/MassProps.h"
@@ -17,11 +18,14 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <gp_Ax2.hxx>
 
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <numbers>
 
@@ -258,4 +262,38 @@ TEST_CASE("the oriented box of a body whose moments are equal says where its "
       CHECK(std::abs(box->size[k] - 24.0) < 1e-6);
     CHECK(glm::length(box->center - glm::dvec3(3, 4, 5)) < 1e-6);
   }
+}
+
+// Random design 0, shelled open at one face
+// (tests/fixtures/fuzz0_shell_offset_wall.brep). One inner wall is an
+// offset surface whose normal is undefined somewhere, and the tight box
+// along the body's own axes sampled it there: "GeomEvaluator_OffsetSurface::
+// CalculateD2(): Unable to calculate normal" refused mass_properties, while
+// the world box was fine (fuzz/0 face.shell in the action matrix). The box
+// is still given, and holds the body.
+TEST_CASE("the own-axes box of a body with an offset wall that has no normal "
+          "somewhere",
+          "[measure][mass]") {
+  TopoDS_Shape shape;
+  BRep_Builder builder;
+  REQUIRE(BRepTools::Read(shape,
+                          (std::filesystem::path(TestSourceDir()) /
+                           "tests/fixtures/fuzz0_shell_offset_wall.brep")
+                              .string()
+                              .c_str(),
+                          builder));
+  Body body;
+  body.name = "shelled";
+  body.createdBy = 1;
+  body.shape = CADShape(shape);
+  std::optional<Measure::OwnAxesBox> box;
+  REQUIRE_NOTHROW(box = BoxOf({body}));
+  REQUIRE(box);
+  glm::dvec3 lo, hi;
+  body.shape.GetBoundingBox(lo, hi, /*tight=*/true);
+  // Along any axes, the box is no smaller than the body's least extent.
+  const glm::dvec3 world = hi - lo;
+  const double least = std::min({world.x, world.y, world.z});
+  for (int k = 0; k < 3; k++)
+    CHECK(box->size[k] >= least * (1.0 - 1e-6));
 }
