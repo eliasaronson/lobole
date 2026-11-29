@@ -325,20 +325,26 @@ class Graph:
             self.nodes[name + " R"] = mirror(p)
         return p
 
-    def add(self, name, pts, role, kind, former=None, side=None):
+    def add(self, name, pts, role, kind, former=None, side=None,
+            through=(False, False)):
+        """`through` (first end, last end): this member runs THROUGH the
+        node there and the others ending at it are coped to it
+        (chassis_frame.Frame: a node where three or more ends meet needs
+        one)."""
         od, wall = S.TUBE["secondary" if role == "floor" else role]
         m = {"name": name, "points": [tuple(map(float, q)) for q in pts],
              "role": role, "kind": kind, "od": od, "wall": wall,
              "size": size_name(od, wall),
-             "former": former or BRACE_FORMER}
+             "former": former or BRACE_FORMER, "through": tuple(through)}
         self.members.append(m)
         return m
 
-    def pair(self, name, pts, role, kind, former=None):
+    def pair(self, name, pts, role, kind, former=None,
+             through=(False, False)):
         """The left member and its mirror image, each its own tube."""
-        a = self.add(name + " L", pts, role, kind, former)
+        a = self.add(name + " L", pts, role, kind, former, through=through)
         b = self.add(name + " R", [mirror(q) for q in pts], role, kind,
-                     former)
+                     former, through=through)
         return a, b
 
     def find(self, name):
@@ -392,8 +398,11 @@ def design(pickups=None):
     z_bar = sh[1] - math.tan(math.radians(5.0)) * (xm - sh[0]) - R_TUBE
     MHb = g.node("MH harness", at_z(Mk, Mt, z_bar))
     MB = g.node("MH brace", (xm, MH_BRACE_HALF, L["z_mh_top"]))
+    # The hoop runs through its feet: five ends meet there (the hoop, the
+    # lower rail, the rear lower rail, the rear bay's first diagonal, the
+    # MH base) and the rest are coped to it.
     g.add("Main hoop", hoop_points(M0, Mk, Mt), "main_hoop", "main hoop",
-          HOOP_FORMER)
+          HOOP_FORMER, through=(True, True))
     g.add("Shoulder harness bar", [mirror(MHb), MHb], "harness",
           "shoulder harness bar")
 
@@ -401,7 +410,10 @@ def design(pickups=None):
     # T 3.17.7 needs no diagonal under 400 x 350 outside).
     g.add("Bulkhead bottom", [mirror(BL), BL], "impact", "front bulkhead")
     g.add("Bulkhead top", [mirror(BU), BU], "impact", "front bulkhead")
-    g.pair("Bulkhead side", [BL, BU], "impact", "front bulkhead")
+    # The sides run through the bulkhead's corners (four or five ends meet
+    # at the bottom ones, three at the top), capped flush.
+    g.pair("Bulkhead side", [BL, BU], "impact", "front bulkhead",
+           through=(True, True))
 
     # --- lower rail, SIS, bulkhead support upper member
     g.pair("Lower rail", [BL, M0], "impact", "SIS lower / bulkhead support "
@@ -504,7 +516,12 @@ def design(pickups=None):
                     "harness attachment, removable"):
         m["bolted"] = True
     # rear impact structure: verticals, rungs (T 3.15.5), diagonals
-    g.pair("Rear upright", [RL, RU], "impact", "rear impact")
+    # The uprights run through the rear plane's corners: six ends meet at
+    # the top one (the upper rail, the MH brace, the rear top, the bay's
+    # last diagonal, the rear top V, the upright) and three at the bottom.
+    # Mitred, a plane per pair left a fin standing 9 mm past the top node.
+    g.pair("Rear upright", [RL, RU], "impact", "rear impact",
+           through=(True, True))
     g.add("Rear bottom", [mirror(RL), RL], "impact", "rear impact")
     g.add("Rear top", [mirror(RU), RU], "impact", "rear impact")
     rungs = rear_rungs(zf, REAR_TOP_Z)
@@ -1392,7 +1409,8 @@ def build(d, g, log=print):
     topology(g)
     f = Frame(d)
     for m in sorted(g.members, key=lambda m: m["rank"]):
-        f.add(m["name"], m["points"], m["size"], m["rank"], m["former"])
+        f.add(m["name"], m["points"], m["size"], m["rank"], m["former"],
+              through=m.get("through", (False, False)))
     copes = f.build(log=None)
     return f, copes
 

@@ -115,10 +115,18 @@ def build_frame(d, g, rec):
     d.call("set_tube_rules", material=F.MATERIAL, former_radii_mm=F.FORMERS)
     f, copes = F.build(d, g)
     bodies = d.call("get_state")["bodies"]
-    for i in range(len(bodies)):
-        d.call("set_material", body=i, material=F.MATERIAL)
-        d.call("set_appearance", body=i, color=[0.30, 0.012, 0.010],
-               roughness=0.35, metallic=0.2)
+    # One batch, every material before any appearance: set_material is
+    # Deferrable, so the materials share ONE regeneration, and set_appearance
+    # is not, so one between each pair flushed it 82 times. Two calls a body
+    # one at a time were 31 s, three times the frame's own build.
+    calls = [{"method": "set_material",
+              "params": {"body": i, "material": F.MATERIAL}}
+             for i in range(len(bodies))]
+    calls += [{"method": "set_appearance",
+               "params": {"body": i, "color": [0.30, 0.012, 0.010],
+                          "roughness": 0.35, "metallic": 0.2}}
+              for i in range(len(bodies))]
+    d.request("batch", {"calls": calls}, timeout=600.0)
     rec.r["frame_build"] = {"members": len(g.members), "copes": copes,
                             "bodies": len(bodies)}
     return f

@@ -235,7 +235,10 @@ box's plate and on the balance bar, and the driver stand-in on the pedals.
 What the whole-car pass first found (33 clashes) was fixed in each part's
 owner: the frame's floor diagonals stood proud of their nodes (a shared
 `chassis_frame.Frame` fix: two ends meeting on a tube that runs through the
-node are coped to it, not mitred); the pickup posts stood through the
+node are coped to it, not mitred; and every node where three or more ends
+meet has a member run through it, capped flush — the main hoop at its feet,
+the bulkhead's sides, the rear uprights — the rear top corner's six ends
+having left a fin 9 mm proud as mitres); the pickup posts stood through the
 pickups they carry (`fs_frame.settle_posts` moves each along its panel until
 its pickup sits on a tab and every wishbone leg and tie rod passes); the
 rocker search keeps every moving part 3 mm off the frame, the wing pylons
