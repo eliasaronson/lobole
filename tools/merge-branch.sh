@@ -180,6 +180,9 @@ if [ "$pick" = 1 ]; then
         exit 1
       fi
     fi
+    # The tree as picked, before the numbering: the worktree's stamps are on
+    # vNEXT, and the numbering is a mechanical rename its own tests check.
+    git rev-parse 'HEAD^{tree}' > "$state/$branch.picked"
     number_format
     exec 9>&-
   fi
@@ -211,6 +214,14 @@ ran=() skipped=() reused=()
 # nothing when it reaches nothing, the headless tests it reaches when it is
 # not code, the whole suite when it is.
 main_tree="$(git rev-parse 'HEAD^{tree}')"
+# The stamps are compared with the tree as picked; when the numbering changed
+# it, the tests that check a numbering run on main's tree as well (below).
+reuse_tree="$main_tree" numbered=0
+if [ -f "$state/$branch.picked" ]; then
+  reuse_tree="$(cat "$state/$branch.picked")"
+  [ "$reuse_tree" = "$main_tree" ] || numbered=1
+  rm -f "$state/$branch.picked"
+fi
 delta_file="$state/$branch.delta"
 reuse_get() { echo "$reuse_out" | sed -n "s/^reuse-$1=//p"; }
 stamped() { # suite: 0 when the worktree's pass stands for main's tree
@@ -229,7 +240,7 @@ fi
 reuse_out=""
 if [ -n "$wt" ] && [ -d "$wt/build/suite-stamps" ]; then
   reuse_out="$(python3 "$root/tools/merge_plan.py" reuse --mode "$mode" \
-    --stamps "$wt/build" --build "$root/build" --tree "$main_tree" \
+    --stamps "$wt/build" --build "$root/build" --tree "$reuse_tree" \
     --delta "$delta_file")" || reuse_out=""
   echo "$reuse_out" | grep '^merge-plan: reuse' || true
 fi
@@ -267,6 +278,13 @@ if [ "$headless" = subset ]; then
   rm -f "$names"
 fi
 rm -f "$delta_file"
+if [ "$numbered" = 1 ] && [ "$headless" != all ]; then
+  # The worktree passed on vNEXT; the numbered names are checked here.
+  "$root/tools/ctest" -LE gui -R 'format_version|[Gg]olden|action_matrix_selftest' \
+    -j"$("$root/tools/build-jobs" 700)" --output-on-failure 2>&1 |
+    tee -a "$suite_log" | grep -E 'tests passed|\(Failed\)'
+  ran+=("the numbering's tests (format gates, goldens, matrix selftest)")
+fi
 if [ "$headless" = all ]; then
   if [ "$mode" = fast ]; then
     "$root/tools/test-fast.sh" 2>&1 | tee -a "$suite_log" |

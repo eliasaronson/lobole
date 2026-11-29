@@ -360,9 +360,12 @@ difference can reach runs on main's tree, beside the branch's change: the
 interaction between the branch and what landed since is exactly what that
 difference holds. The branch's own changes need no second run: they are in
 the stamped tree and passed there. The difference is taken between trees,
-so it holds whatever main gained since the branch's base, the branch's own
-commits after the run, and a format bump this landing numbers (code: its merge
-runs its suites).
+so it holds whatever main gained since the branch's base and the branch's
+own commits after the run. It is taken against the tree as PICKED, before the
+landing numbers a `vNEXT`: the worktree ran on the placeholder, and the
+numbering is a mechanical rename, so when it changed the tree the merge runs
+the tests that check a numbering (the format gates, the goldens and
+`action_matrix_selftest`) on main's tree instead of the whole lane.
 
 Code is not narrowed further. A change under `src/` is linked into every
 test, so no map of paths to labels says which of them can observe it; a
