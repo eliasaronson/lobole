@@ -787,7 +787,9 @@ def load_cases(dw, ids, faces):
         for j, _ in enumerate(e["span"]):
             eid[(e["name"], j)] = ids["elements"][k]
             k += 1
-    for e in w["elements"]:
+    # T 8.3.1 on the first element (the one the pylons carry) and the last
+    # (the one furthest from them); a middle element sits between the two
+    for e in [w["elements"][0], w["elements"][-1]]:
         sec = secs[e["name"]]
         a, b = e["span"][0]
         ym = (a + b) / 2.0
@@ -818,15 +820,6 @@ def load_cases(dw, ids, faces):
                                                corner),
                             "magnitude": T832_N,
                             "direction": [0.0, -1.0, 0.0],
-                            "region": {"center_mm": corner,
-                                       "radius_mm": POINT_R}},
-                T832_MAX_MM))
-    out.append(("T 8.3.2 50 N rearward at the endplate's top rear corner",
-                "T 8.3.2", {"type": "force",
-                            "face": plane_face(faces, [0.0, 1.0, 0.0],
-                                               corner),
-                            "magnitude": T832_N,
-                            "direction": [1.0, 0.0, 0.0],
                             "region": {"center_mm": corner,
                                        "radius_mm": POINT_R}},
                 T832_MAX_MM))

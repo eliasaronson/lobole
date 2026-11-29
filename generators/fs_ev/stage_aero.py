@@ -46,6 +46,8 @@ from lobole.client import Client   # noqa: E402
 
 OUT = os.path.join(ROOT, "scratch", "fs_ev")
 CACHE = os.path.join(OUT, "cache", "aero_studies.json")
+STUDY_CAP_S = 1200.0   # a study's wall-clock cap (the GPU is shared with
+#                        other agents' studies tonight)
 MESH_MM = 10.0     # the FEM model's solid sections (10-40 mm deep):
 #                    ~130 elements along the rear wing's span
 FRONT_MEMBERS = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
@@ -185,13 +187,18 @@ def solve_one(d, name, mesh, material, supports, load):
         solver = s.get("solver") or solver
         if not s.get("running"):
             break
-        if time.time() - t > 900.0:
+        if time.time() - t > STUDY_CAP_S:
             d.call("cancel_study", study=sid)
-            raise SystemExit(f"{name}: ran past 15 min, cancelled")
+            return {"study": name, "solver": solver, "wall_s": round(
+                time.time() - t, 1), "max_displacement_mm": None,
+                "error": f"cancelled after {STUDY_CAP_S:.0f} s at "
+                f"{s.get('iterations')} iterations (not converged)"}
         time.sleep(2.0)
     wall = time.time() - t
     if s.get("error") or not s.get("has_results"):
-        raise SystemExit(f"{name}: did not solve: {s}")
+        return {"study": name, "solver": solver, "wall_s": round(wall, 1),
+                "max_displacement_mm": None,
+                "error": f"did not solve: {s.get('error') or s}"}
     res = d.call("study_results", study=sid)
 
     def v(k):
@@ -224,6 +231,7 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
     if not recompute and key in cache:
         print(f"   {w['name']}: cached")
         return dict(cache[key], cached=True)
+    percase = cache.setdefault("cases", {})
     out = {"wing": w["name"], "model": pn, "mesh_mm": MESH_MM,
            "material": dict(mat, note="the elements SOLID with E scaled so "
                             "the weakest element's solid section has its "
@@ -238,7 +246,19 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
            "supports": [dict(s, face="(pylon foot)") for s in sup],
            "cases": []}
     for cname, rid, ld, lim in cases:
-        r = solve_one(d, f"{w['name']}: {cname}", MESH_MM, mat, sup, ld)
+        ck = hashlib.sha1(json.dumps([setup["design"], MESH_MM, mat, sup,
+                                      ld], sort_keys=True,
+                                     default=str).encode()).hexdigest()
+        if not recompute and ck in percase:
+            r = dict(percase[ck], cached=True)
+        else:
+            r = solve_one(d, f"{w['name']}: {cname}", MESH_MM, mat, sup,
+                          ld)
+            if "error" not in r:
+                percase[ck] = r
+                os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+                with open(CACHE, "w") as fh:
+                    json.dump(cache, fh, indent=1, default=_jsonable)
         r.update({"case": cname, "rule": rid, "load_n": ld["magnitude"],
                   "direction": ld["direction"], "region": ld["region"],
                   "limit_mm": lim,
@@ -246,12 +266,13 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
                   r["max_displacement_mm"] <= lim})
         out["cases"].append(r)
         print(f"   {cname}: {r['max_displacement_mm']} mm (<= {lim}), "
-              f"{r['solver']}, {r['wall_s']} s, {r['nodes']} nodes",
-              flush=True)
-    cache[key] = out
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    with open(CACHE, "w") as fh:
-        json.dump(cache, fh, indent=1, default=_jsonable)
+              f"{r.get('solver')}, {r.get('wall_s')} s, {r.get('nodes')} "
+              f"nodes {r.get('error', '')}", flush=True)
+    if all("error" not in c for c in out["cases"]):
+        cache[key] = out
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        with open(CACHE, "w") as fh:
+            json.dump(cache, fh, indent=1, default=_jsonable)
     return out
 
 
