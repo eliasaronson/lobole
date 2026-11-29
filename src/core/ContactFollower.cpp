@@ -940,14 +940,12 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
   if (camOcc->refKind != OccurrenceRef::Part ||
       folOcc->refKind != OccurrenceRef::Part)
     return fail("the cam and the follower are parts, not sub-assemblies");
-  s.camBody = PickBody(
-      partById ? partById(camOcc->partId, camOcc->configurationId) : nullptr,
-      r.camBody, "cam", "cam_body", &w);
+  s.camBody = PickBody(assembly::PlacedPartOf(partById, *camOcc), r.camBody,
+                       "cam", "cam_body", &w);
   if (!s.camBody)
     return fail(w);
-  s.folBody = PickBody(
-      partById ? partById(folOcc->partId, folOcc->configurationId) : nullptr,
-      r.followerBody, "follower", "follower_body", &w);
+  s.folBody = PickBody(assembly::PlacedPartOf(partById, *folOcc),
+                       r.followerBody, "follower", "follower_body", &w);
   if (!s.folBody)
     return fail(w);
   const auto extra = [&](uint64_t mov, uint64_t occ) {
@@ -1237,7 +1235,7 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     const Occurrence* o = asmDoc.FindById(id);
     if (!o || o->refKind != OccurrenceRef::Part || !partById)
       continue;
-    const Document* part = partById(o->partId, o->configurationId);
+    const Document* part = assembly::PlacedPartOf(partById, *o);
     if (!part)
       continue;
     std::string err;

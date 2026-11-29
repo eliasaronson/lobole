@@ -1,0 +1,39 @@
+{
+  "format": "designer-document",
+  "version": 246,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Upright LH",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 400.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Upright RH",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, -400.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0],
+        "mirror": true
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": []
+}

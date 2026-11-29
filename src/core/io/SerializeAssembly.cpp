@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "core/Handedness.h"
 #include "core/io/Serialization.h"
 #include "core/io/SerializationInternal.h"
 
@@ -37,6 +38,10 @@ json OccurrenceToJson(const Occurrence& o) {
   // places), written only when one is.
   WriteExprTexts(j["transform"], "position",
                  {o.positionExpr.begin(), o.positionExpr.end()});
+  // vNEXT: the opposite hand (docs/assemblies/README.md#mirrored-occurrences),
+  // written only when it is, so every other assembly is byte-identical.
+  if (o.mirror)
+    j["transform"]["mirror"] = true;
   j["visible"] = o.visible;
   j["fixed"] = o.fixed;
   // What it rides on (v72). Omitted when free, so every existing assembly
@@ -128,8 +133,9 @@ Occurrence OccurrenceFromJson(const json& j) {
   // key 'orientation' not found" (found by the scale round, writing exactly
   // that call).
   const json& t = j.at("transform");
-  readctx::RefuseUnknownKeys(t, {"position", "position_expr", "orientation"},
-                             "occurrence transform");
+  readctx::RefuseUnknownKeys(
+      t, {"position", "position_expr", "orientation", "mirror"},
+      "occurrence transform");
   if (t.contains("position"))
     o.position = Vec3FromJson(t.at("position"));
   {
@@ -138,6 +144,15 @@ Occurrence OccurrenceFromJson(const json& j) {
   }
   if (t.contains("orientation"))
     o.orientation = QuatFromJson(t.at("orientation"));
+  if (t.contains("mirror")) { // vNEXT
+    if (!t.at("mirror").is_boolean())
+      throw std::runtime_error("occurrence '" + o.name +
+                               "': transform.mirror must be true or false");
+    o.mirror = t.at("mirror").get<bool>();
+    if (o.mirror && o.refKind == OccurrenceRef::Assembly)
+      throw std::runtime_error("occurrence '" + o.name + "': " +
+                               std::string(hand::kMirrorAssemblyRefusal));
+  }
   o.visible = j.value("visible", true);
   o.fixed = j.value("fixed", false);
   o.attachedTo = j.value("attached_to", uint64_t{0}); // v72

@@ -25,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -508,6 +509,34 @@ public:
   }
   void SetPrintSettings(printset::PartSettings s);
 
+  // ---- Hands (vNEXT, docs/assemblies/README.md#mirrored-occurrences) ------
+  // The part as its OPPOSITE HAND: a copy whose bodies are this part's
+  // reflected about its own XZ plane (hand::Reflection), each once, through
+  // a copying transform that keeps every sub-shape's order -- so every face,
+  // edge and element name is the same name, and a mate, a load or a drawing
+  // dimension that names a face finds its mirror image. What a mirrored
+  // occurrence is made of: assembly::Flatten and ui::OccurrencePartDoc hand
+  // it out in this part's place, at the occurrence's ordinary placement.
+  //
+  // Built on first use and kept until this document regenerates (its
+  // Version moves); lives exactly as long as this document. Read-only: its
+  // features are this part's, its bodies the reflected ones, and nothing
+  // regenerates it.
+  const Document& Mirrored() const;
+  // What the two hands are called where they are listed apart -- the BOM,
+  // a balloon, a drawing's opposite-hand note ("upright LH" / "upright RH").
+  // Both empty (the default) and the mirrored one reads "<part> (mirrored)".
+  struct HandNames {
+    std::string asModelled;
+    std::string mirrored;
+    bool operator==(const HandNames&) const = default;
+  };
+  const HandNames& GetHandNames() const { return m_handNames; }
+  void SetHandNames(HandNames names) {
+    m_handNames = std::move(names);
+    MarkEdited();
+  }
+
   // ---- Configurations ---------------------------------------------------
   // Named variants (parameter overrides + feature suppression), a sibling to
   // the parameter table like studies — not Features. The ACTIVE configuration
@@ -928,6 +957,12 @@ private:
   std::string m_bodiesBlobSource; // see BodiesAreBlob()
   bool m_commitGeometry = true;
   std::set<uint64_t> m_kernelFaulted; // see KernelFaulted()
+  HandNames m_handNames;              // saved; see GetHandNames()
+  // Mirrored()'s cache: the opposite hand and the Version it was built at.
+  // Not copied (a copy builds its own), not saved.
+  mutable std::mutex m_mirroredLock;
+  mutable std::unique_ptr<Document> m_mirrored;
+  mutable uint64_t m_mirroredAt = 0;
 
   // Regeneration cache (R3): one entry per feature EVALUATION, keyed on the
   // chain hash of everything up to and including that feature, so an entry

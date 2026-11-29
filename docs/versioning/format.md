@@ -385,6 +385,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An occurrence's `transform` may carry `mirror: true`, the part's opposite hand placed ([mirrored occurrences](../assemblies/README.md#mirrored-occurrences)), written only when set; a part may carry `hand_names` {`as_modelled`, `mirrored`}, what the BOM, balloons and drawings call its two hands. A `mirror` that is not a boolean, a `hand_names` key that is not one of the two or not a string are refused; an older build refuses both keys. Goldens `vNEXT-mirrored-occurrence` (assembly), `vNEXT-hand-names` |
 
 ## Paths in a project
 

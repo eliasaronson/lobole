@@ -55,4 +55,14 @@ inline void RequireProper(const glm::dmat4& m, const char* where) {
                            "geometry, never in its matrix");
 }
 
+// Why a placed sub-assembly is not mirrored, and why a standard part is not:
+// the refusals every entry point (the file, the RPCs, the GUI) gives.
+inline constexpr const char* kMirrorAssemblyRefusal =
+    "a placed sub-assembly cannot be mirrored (its bought and standard parts "
+    "would have to keep their hand while the rest reflects); mirror the parts "
+    "inside it instead";
+inline constexpr const char* kMirrorStandardRefusal =
+    "is a standard part, bought in one hand (a right-hand thread is never "
+    "left-hand by placement), so it cannot be mirrored; place it as it is";
+
 } // namespace hand

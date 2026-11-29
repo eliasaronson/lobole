@@ -94,6 +94,17 @@ struct Occurrence {
   // reaches; a mated one is where its mates put it.
   std::array<std::string, 3> positionExpr;
 
+  // MIRRORED (vNEXT, docs/assemblies/README.md#mirrored-occurrences): this
+  // placement is the part's OPPOSITE HAND -- its bodies reflected about the
+  // part's own XZ plane (Document::Mirrored), placed at `position` /
+  // `orientation` like any other. The placement itself stays a rotation and
+  // a translation: no matrix anywhere holds the reflection, so the solver,
+  // the gizmo, a playback blend and every quat_cast see what they always
+  // did. What changes is the geometry they are handed and a connector's
+  // frame (hand::MirroredFrame). Refused on a standard part and on a placed
+  // assembly.
+  bool mirror = false;
+
   // The placement as a matrix, translate(position) * rotate(orientation):
   // the one builder, so a second copy of the composition cannot drift from
   // this one (tests/test_conventions.cpp holds the rest of src/ to it).

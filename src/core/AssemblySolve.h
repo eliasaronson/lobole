@@ -125,6 +125,13 @@ struct SolveReport {
 // stops being the face the screw sits in). A split (`.i`), or two faces
 // claiming the name, still fails: there is no one face to sit on.
 //
+// On a MIRRORED occurrence (or a mirrored leaf a path names) the frame is
+// resolved on the part as modelled and handed back as it stands on the
+// mirror image, made proper (hand::MirroredFrame): the reflected origin and
+// Z, X negated. Every consumer composes it with the occurrence's ordinary
+// placement and never sees a reflection
+// (docs/assemblies/README.md#mirrored-occurrences).
+//
 // An imported file's own face or snap edge carrying a print (v201,
 // ConnectorAnchor::facePrint,
 // docs/assemblies/README.md#a-mate-on-an-imported-face) is checked: the
@@ -144,6 +151,14 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     const AssemblyResolver& asmById = nullptr,
                     bool followModified = false,
                     ConnectorPrints* prints = nullptr);
+
+// The document an occurrence of a part is MADE of: its part in the
+// configuration it asks for and, when it is mirrored, that part's opposite
+// hand (Document::Mirrored). nullptr when the part does not resolve. What
+// every geometry consumer of a single occurrence reads -- Flatten does the
+// same for every leaf.
+const Document* PlacedPartOf(const PartResolver& partById,
+                             const Occurrence& occ);
 
 // A placement matrix back to position + orientation -- the one write-back
 // every solve, attachment and flexible pose goes through. A reflection here
@@ -480,6 +495,13 @@ struct FlatInstance {
   std::string material;
   const Document* part = nullptr; // resolved, regenerated
   glm::dmat4 world{1.0};          // composed down the tree
+  // The leaf is placed MIRRORED (Occurrence::mirror): `part` is then the
+  // part's opposite hand (Document::Mirrored), and `world` is still a
+  // rotation and a translation -- the reflection is in the bodies, never in
+  // the matrix (docs/assemblies/README.md#mirrored-occurrences). A consumer
+  // that keys anything by `partId` keys by this too: the two hands are two
+  // shapes.
+  bool mirrored = false;
   std::string path;               // "Gangway/Board 03" — display, not a key
   uint64_t rootOccurrenceId = 0;  // the TOP-LEVEL occurrence this belongs to
   // The occurrence ids BELOW the root, down to this leaf — the key form of

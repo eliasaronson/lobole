@@ -420,6 +420,10 @@ json DocumentEnvelope(const Document& doc) {
   if (!doc.PrintSettings().Empty())
     j["print_settings"] =
         DocumentIO::PartPrintSettingsToJson(doc.PrintSettings());
+  // vNEXT: what the two hands are called, only when a part names them.
+  if (doc.GetHandNames() != Document::HandNames{})
+    j["hand_names"] = {{"as_modelled", doc.GetHandNames().asModelled},
+                       {"mirrored", doc.GetHandNames().mirrored}};
   return j;
 }
 
@@ -1175,6 +1179,7 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "tube",
     "print",
     "print_settings",
+    "hand_names",
     "features",
     "studies",
     "configurations"};
@@ -1249,6 +1254,25 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   if (j.contains("print_settings")) // v181
     doc.SetPrintSettings(
         DocumentIO::PartPrintSettingsFromJson(j.at("print_settings")));
+  if (j.contains("hand_names")) { // vNEXT
+    const json& h = j.at("hand_names");
+    if (!h.is_object())
+      throw std::runtime_error("hand_names must be an object {as_modelled, "
+                               "mirrored}");
+    readctx::RefuseUnknownKeys(h, {"as_modelled", "mirrored"}, "hand_names");
+    Document::HandNames names;
+    for (const auto& [key, out] : {std::pair<const char*, std::string*>{
+                                       "as_modelled", &names.asModelled},
+                                   {"mirrored", &names.mirrored}}) {
+      if (!h.contains(key))
+        continue;
+      if (!h.at(key).is_string())
+        throw std::runtime_error(std::string("hand_names.") + key +
+                                 " must be a string");
+      *out = h.at(key).get<std::string>();
+    }
+    doc.SetHandNames(std::move(names));
+  }
 }
 
 // Every asset an image or a Derived snapshot names must be in the store:

@@ -3,6 +3,7 @@
 
 #include "core/Document.h"
 #include "cad/OccSignals.h"
+#include "core/Handedness.h"
 
 #include "core/ElementOrigin.h"
 #include "core/FitBands.h"
@@ -165,6 +166,63 @@ std::unique_ptr<Document> Document::CopyWithGeometry(const Document& other) {
 
 Document::Document(const Document& other) : Document(other, false) {}
 
+namespace {
+
+// One body as its part's opposite hand: the shape (or mesh) reflected by S,
+// and every piece of geometry the body carries in the part's frame with it.
+// A bend's frame-like matrix is conjugated (S M S) so it stays a placement.
+// What is named by element (a face, a thread, a hole, a band) is the same
+// name on the copy and needs nothing.
+Body MirroredBody(const Body& b) {
+  const glm::dmat4 s = hand::Reflection();
+  Body out = PlacedBody(b, s);
+  const auto point = [&](glm::dvec3& p) {
+    p = glm::dvec3(s * glm::dvec4(p, 1.0));
+  };
+  const auto dir = [&](glm::dvec3& d) {
+    d = glm::dvec3(s * glm::dvec4(d, 0.0));
+  };
+  for (BendRegion& r : out.bends) {
+    point(r.axisOrigin);
+    dir(r.axisDir);
+    dir(r.parentDir);
+    dir(r.upDir);
+    point(r.flatA);
+    point(r.flatB);
+    r.parentPlace = s * r.parentPlace * s;
+    for (BendRegion::Trim& t : r.trims) {
+      point(t.point);
+      dir(t.normal);
+    }
+  }
+  return out;
+}
+
+} // namespace
+
+const Document& Document::Mirrored() const {
+  std::lock_guard<std::mutex> lock(m_mirroredLock);
+  if (m_mirrored == nullptr || m_mirroredAt != m_version) {
+    std::unique_ptr<Document> copy = CopyWithGeometry(*this);
+    // The copy's own bodies are this document's (CopyWithGeometry reuses
+    // them); replace each by its mirror image. Nothing regenerates the copy
+    // after this -- it is handed out const -- so they stay.
+    for (Body& b : copy->m_bodies)
+      b = MirroredBody(b);
+    // At its source's version, so anything stamped by a part's version (a
+    // tessellation, a solve) restales with the source. Its InstanceId is
+    // its own, which is what tells the two hands apart.
+    copy->m_version = m_version;
+    copy->m_configurationsRevision = m_configurationsRevision;
+    m_mirrored = std::move(copy);
+    m_mirroredAt = m_version;
+  }
+  // Named without regenerating (SetHandNames moves no Version): what the
+  // two hands are called is always the part's own.
+  m_mirrored->m_handNames = m_handNames;
+  return *m_mirrored;
+}
+
 void Document::AdoptEvaluations(const Document& other) {
   for (const auto& [hash, entry] : other.m_cache)
     if (entry.bodiesValid && entry.executed != nullptr &&
@@ -241,7 +299,8 @@ Document::Document(const Document& other, bool reuseGeometry)
       // A copy taken outside a project simply carries the same nulls.
       m_projectSymbols(other.m_projectSymbols),
       m_projectParameters(other.m_projectParameters), m_nextId(other.m_nextId),
-      m_rollback(other.m_rollback), m_commitGeometry(other.m_commitGeometry) {
+      m_rollback(other.m_rollback), m_commitGeometry(other.m_commitGeometry),
+      m_handNames(other.m_handNames) {
   // A copy is built whole, inline: it is a trial, a snapshot or a
   // configured view, and nobody starts a job for it
   // (docs/ui/long-operations.md#heavy-features).

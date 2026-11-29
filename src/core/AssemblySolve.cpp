@@ -38,6 +38,16 @@
 
 namespace assembly {
 
+const Document* PlacedPartOf(const PartResolver& partById,
+                             const Occurrence& occ) {
+  if (!partById || occ.refKind != OccurrenceRef::Part)
+    return nullptr;
+  const Document* part = partById(occ.partId, occ.configurationId);
+  if (part != nullptr && occ.mirror)
+    return &part->Mirrored();
+  return part;
+}
+
 void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
                     glm::dquat& orientation) {
   hand::RequireProper(m, "assembly::DecomposeRigid");
@@ -137,10 +147,11 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
         return false;
       continue;
     }
-    const Document* part = ctx.partById(occ.partId, occ.configurationId);
+    const Document* part = PlacedPartOf(ctx.partById, occ);
     if (part == nullptr)
       continue; // dangling part reference, as today
     FlatInstance fi;
+    fi.mirrored = occ.mirror;
     fi.partId = occ.partId;
     fi.configurationId = occ.configurationId;
     fi.material = occ.material;
@@ -633,6 +644,12 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
   // pre-multiplied — so the caller still just composes the occurrence matrix.
   glm::dmat4 innerXf(1.0);
   const Document* partForFace = nullptr;
+  // The frame is resolved on the part AS MODELLED; a mirrored leaf hands it
+  // back as it stands on the mirror image, made proper (hand::MirroredFrame).
+  bool mirroredLeaf = occ->mirror;
+  const auto placed = [&](const glm::dmat4& f) -> std::optional<glm::dmat4> {
+    return innerXf * (mirroredLeaf ? hand::MirroredFrame(f) : f);
+  };
   if (!c.innerPath.empty()) {
     if (occ->refKind != OccurrenceRef::Assembly)
       return fail("it has a path into a sub-assembly but places a part");
@@ -659,15 +676,16 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     // An ORIGIN anchor with a path is the origin of what the path names —
     // a part inside the unit, or a sub-assembly inside it — not the unit's
     // own origin, which it used to answer before walking the path at all.
+    mirroredLeaf = inner->mirror;
     if (c.anchor.origin)
-      return innerXf;
+      return placed(glm::dmat4(1.0));
     const Document* innerPart = partById(inner->partId, inner->configurationId);
     if (innerPart == nullptr)
       return fail("the part inside the sub-assembly is not loaded");
     partForFace = innerPart; // resolve the face on the part the path names
   }
   if (c.anchor.origin)
-    return glm::dmat4(1.0); // the part's coordinate origin
+    return placed(glm::dmat4(1.0)); // the part's coordinate origin
 
   const Document* part =
       partForFace ? partForFace : partById(occ->partId, occ->configurationId);
@@ -700,7 +718,7 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     if (!fr->GetError().empty())
       return fail(std::string(datumframe::KindLabel(*fr)) + " '" +
                   fr->GetName() + "' did not resolve: " + fr->GetError());
-    return innerXf * datumframe::Matrix(*fr);
+    return placed(datumframe::Matrix(*fr));
   }
 
   const ElementRef& ref = c.anchor.face;
@@ -837,7 +855,7 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     // innerXf is identity unless the anchor reached into a sub-assembly, in
     // which case the frame comes back in the UNIT's space — which is what
     // the solve composes with the occurrence matrix.
-    return innerXf * FrameMatrix(origin, xHint, /*z=*/primary);
+    return placed(FrameMatrix(origin, xHint, /*z=*/primary));
   }
   return fail("no body created by feature " + std::to_string(ref.featureId) +
               " on its part (feature deleted or contributing nothing?)");
@@ -975,7 +993,7 @@ std::vector<HoleLeaf> LeavesOf(const AssemblyDocument& asmDoc,
   if (!partById)
     return out;
   if (parent.refKind == OccurrenceRef::Part) {
-    if (const Document* part = partById(parent.partId, parent.configurationId))
+    if (const Document* part = PlacedPartOf(partById, parent))
       out.push_back({part, glm::dmat4(1.0), {}});
     return out;
   }
@@ -1171,11 +1189,10 @@ int ApplyAttachments(AssemblyDocument& asmDoc, const PartResolver& partById,
       // The part the seat is in, when the parent places one directly: what
       // the cached frame was resolved against. A path into a sub-assembly
       // is resolved every time (a flexible unit moves what is inside it).
-      const Document* leaf =
-          partById && o.attachSeat.innerPath.empty() &&
-                  parent->refKind == OccurrenceRef::Part
-              ? partById(parent->partId, parent->configurationId)
-              : nullptr;
+      const Document* leaf = partById && o.attachSeat.innerPath.empty() &&
+                                     parent->refKind == OccurrenceRef::Part
+                                 ? PlacedPartOf(partById, *parent)
+                                 : nullptr;
       if (leaf != nullptr && o.seatCacheDoc == leaf->InstanceId() &&
           o.seatCacheVersion == leaf->Version()) {
         seat = o.seatCacheFrame;

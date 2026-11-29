@@ -84,6 +84,7 @@ add_executable(designer_tests
     test_assembly.cpp
     test_sequence_timeline.cpp
     test_assembly_solve.cpp
+    test_assembly_mirror.cpp
     test_assembly_loops.cpp
     test_mate_limits.cpp
     test_assembly_exprs.cpp

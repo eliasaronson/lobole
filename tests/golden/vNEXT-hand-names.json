@@ -1,0 +1,9 @@
+{
+  "format": "designer-document",
+  "version": 246,
+  "hand_names": {"as_modelled": "upright LH", "mirrored": "upright RH"},
+  "features": [
+    {"type": "Box", "name": "Box 1", "position": [0, 0, 0],
+     "width": 2, "height": 3, "depth": 4}
+  ]
+}
