@@ -142,13 +142,16 @@ def build(d, rec):
         st = K.build_controls(d, g, out)
     with rec.step("aero"):
         K.build_aero(d, out)
+    with rec.step("bodywork"):
+        K.build_bodywork(d, g, out)
     with rec.step("driver"):
         K.build_driver(d, g.lay, st, out)
     with rec.step("car assembly"):
         d.call("add_assembly", name="Car")
         d.call("set_active_part", part="Car")
         for sub in ("Frame (car)", "susp_front", "susp_rear", "Accumulator",
-                    "Cockpit (car)", "Aero (car)", "Driver"):
+                    "Cockpit (car)", "Aero (car)", "Bodywork (car)",
+                    "Driver"):
             K.ok(d.call("add_occurrence", part=sub, name=sub, fixed=True),
                  sub)
         hidden = []

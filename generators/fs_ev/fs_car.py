@@ -18,7 +18,8 @@ and places the results:
   the part's own frame, and a second Derived that keeps only the copy);
 - the frame (stage_frame.build_frame), the accumulator (stage_accumulator's
   part builders and assemblies), the cockpit (stage_controls' builders), the
-  wings (fs_aero.build_wing) and a driver body (built here: Percy's points
+  wings (fs_aero.build_wing), the bodywork (fs_bodywork: undertray and
+  diffuser, nose, sidepods) and a driver body (built here: Percy's points
   with a segmented 75 kg body).
 
 The measurements (mass, CoG, inertia, splits) are in this module too, since
@@ -393,6 +394,32 @@ def build_aero(d, out):
         ok(d.call("add_occurrence", part=wn, name=wn, fixed=True), wn)
     out["aero"] = {"wings": list(D)}
     return list(D)
+
+
+def build_bodywork(d, g, out):
+    """fs_bodywork's undertray, nose and sidepods (CFRP), in 'Bodywork
+    (car)'. The undertray is weighed by its layup (fs_car_mass)."""
+    import fs_bodywork as B
+    DB = B.design(g)
+    d.call("add_part", name="Undertray")
+    d.call("set_active_part", part="Undertray")
+    B.build_undertray(d, DB["undertray"])
+    d.call("add_part", name="Nose")
+    d.call("set_active_part", part="Nose")
+    B.build_nose(d, DB["nose"])
+    d.call("add_part", name="Sidepods")
+    d.call("set_active_part", part="Sidepods")
+    for sd in (1.0, -1.0):
+        B.build_sidepod(d, DB["sidepod"], sd)
+    parts = ("Undertray", "Nose", "Sidepods")
+    for pn in parts:
+        set_part_material(d, pn, "carbon_fibre")
+    d.call("add_assembly", name="Bodywork (car)")
+    d.call("set_active_part", part="Bodywork (car)")
+    for pn in parts:
+        ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
+    out["bodywork"] = {"parts": list(parts), "ride_z_mm": B.RIDE_Z}
+    return list(parts)
 
 
 # ---------------------------------------------------------------------------

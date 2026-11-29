@@ -35,6 +35,19 @@ DRIVER_SEGMENTS = {   # fractions of the body mass (Winter, "Biomechanics and
     "hand": 0.006, "thigh": 0.100, "shank": 0.0465, "foot": 0.0145}
 
 
+_G = []
+
+
+def _graph():
+    """The frame graph the bodywork is designed on (as fs_car builds it)."""
+    if not _G:
+        import fs_frame as F
+        g = F.design()
+        F.place_templates(g)
+        _G.append(g)
+    return _G[0]
+
+
 def driver_body_kg(name):
     """A Driver body's mass from its name (DRIVER_SEGMENTS x 75 kg)."""
     for seg, f in DRIVER_SEGMENTS.items():
@@ -114,6 +127,13 @@ def corrected_bodies(part, mp, acc_corr):
             m = area * (CC.SEAT_SKIN * 1550.0 + CC.SEAT_FOAM *
                         CC.SEAT_FOAM_KG_M3) * 1e-9
             why = "layup (2 mm CFRP + 8 mm foam), as stage_controls"
+        elif part == "Undertray":
+            # one fused body: its layup mass (fs_bodywork's zone areas x
+            # areal mass), at the solid's centre (the 10 mm zones weigh a
+            # little less than their share of the volume: a small error)
+            import fs_bodywork as B
+            m = B.undertray_layup_kg(B.undertray(_graph()))
+            why = "layup (5/10 mm CFRP-Nomex sandwich), fs_bodywork"
         elif part == "Head restraint pad":
             m, why = v * 80e-9, "foam 80 kg/m^3, as stage_controls"
         rows.append([m, np.array(b["center_of_mass_mm"], float), unit, why])
@@ -174,6 +194,8 @@ def system_of(lf):
         return "controls"
     if top.startswith("Aero"):
         return "aero"
+    if top.startswith("Bodywork"):
+        return "bodywork"
     if top == "Driver":
         return "driver"
     return "other"
@@ -197,7 +219,11 @@ NOT_MODELLED_KG = {
     "cooling (radiators, pumps, hoses, coolant)": 6.0,
     "HV and LV wiring, connectors": 6.0,
     "LV battery, VCU, dash, sensors": 3.0,
-    "bodywork, undertray, floor panel": 8.0,
+    # was "bodywork, undertray, floor panel": 8.0; the undertray, nose and
+    # sidepods are modelled now (fs_bodywork), the footwell's floor
+    # closeout ahead of the undertray (x -475..290) and the bodywork's
+    # fixings are not
+    "footwell floor closeout, bodywork fixings": 1.0,
     "brake lines and fluid, fasteners, pickup tabs": 3.0,
     "harness (belts) and impact attenuator": 3.0,
 }
