@@ -509,7 +509,7 @@ public:
   }
   void SetPrintSettings(printset::PartSettings s);
 
-  // ---- Hands (vNEXT, docs/assemblies/README.md#mirrored-occurrences) ------
+  // ---- Hands (v246, docs/assemblies/README.md#mirrored-occurrences) ------
   // The part as its OPPOSITE HAND: a copy whose bodies are this part's
   // reflected about its own XZ plane (hand::Reflection), each once, through
   // a copying transform that keeps every sub-shape's order -- so every face,

@@ -84,7 +84,7 @@ is placed in (below).
 
 ### Mirrored occurrences
 
-`transform.mirror: true` (vNEXT) places the part's OPPOSITE HAND: the
+`transform.mirror: true` (v246) places the part's OPPOSITE HAND: the
 right-hand upright is the left-hand part placed again, mirrored, rather than
 a second part made of a Derived copy and a mirror Pattern. The reflection is
 one constant, S = diag(1, -1, 1), about the part's own XZ plane -- any

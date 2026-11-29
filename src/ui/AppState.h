@@ -129,7 +129,7 @@ struct DocumentRenderMesh {
   // configuration's, so a pick names them through it
   // (ui::MeshPartDoc), not through the part's active one.
   uint64_t leafConfiguration = 0;
-  // That leaf is placed mirrored (vNEXT): its faces are its part's opposite
+  // That leaf is placed mirrored (v246): its faces are its part's opposite
   // hand's (Document::Mirrored), and a pick resolves them there.
   bool leafMirrored = false;
 };

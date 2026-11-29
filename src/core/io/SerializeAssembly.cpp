@@ -38,7 +38,7 @@ json OccurrenceToJson(const Occurrence& o) {
   // places), written only when one is.
   WriteExprTexts(j["transform"], "position",
                  {o.positionExpr.begin(), o.positionExpr.end()});
-  // vNEXT: the opposite hand (docs/assemblies/README.md#mirrored-occurrences),
+  // v246: the opposite hand (docs/assemblies/README.md#mirrored-occurrences),
   // written only when it is, so every other assembly is byte-identical.
   if (o.mirror)
     j["transform"]["mirror"] = true;
@@ -144,7 +144,7 @@ Occurrence OccurrenceFromJson(const json& j) {
   }
   if (t.contains("orientation"))
     o.orientation = QuatFromJson(t.at("orientation"));
-  if (t.contains("mirror")) { // vNEXT
+  if (t.contains("mirror")) { // v246
     if (!t.at("mirror").is_boolean())
       throw std::runtime_error("occurrence '" + o.name +
                                "': transform.mirror must be true or false");

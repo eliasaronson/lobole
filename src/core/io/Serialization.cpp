@@ -420,7 +420,7 @@ json DocumentEnvelope(const Document& doc) {
   if (!doc.PrintSettings().Empty())
     j["print_settings"] =
         DocumentIO::PartPrintSettingsToJson(doc.PrintSettings());
-  // vNEXT: what the two hands are called, only when a part names them.
+  // v246: what the two hands are called, only when a part names them.
   if (doc.GetHandNames() != Document::HandNames{})
     j["hand_names"] = {{"as_modelled", doc.GetHandNames().asModelled},
                        {"mirrored", doc.GetHandNames().mirrored}};
@@ -1254,7 +1254,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   if (j.contains("print_settings")) // v181
     doc.SetPrintSettings(
         DocumentIO::PartPrintSettingsFromJson(j.at("print_settings")));
-  if (j.contains("hand_names")) { // vNEXT
+  if (j.contains("hand_names")) { // v246
     const json& h = j.at("hand_names");
     if (!h.is_object())
       throw std::runtime_error("hand_names must be an object {as_modelled, "

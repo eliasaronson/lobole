@@ -182,7 +182,7 @@ struct PartRenderKey {
   uint64_t part = 0;
   uint64_t configuration = 0;
   std::string material;
-  bool mirrored = false; // the opposite hand is another shape (vNEXT)
+  bool mirrored = false; // the opposite hand is another shape (v246)
   bool operator==(const PartRenderKey&) const = default;
 };
 struct PartRenderKeyHash {

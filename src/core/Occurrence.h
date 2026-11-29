@@ -94,7 +94,7 @@ struct Occurrence {
   // reaches; a mated one is where its mates put it.
   std::array<std::string, 3> positionExpr;
 
-  // MIRRORED (vNEXT, docs/assemblies/README.md#mirrored-occurrences): this
+  // MIRRORED (v246, docs/assemblies/README.md#mirrored-occurrences): this
   // placement is the part's OPPOSITE HAND -- its bodies reflected about the
   // part's own XZ plane (Document::Mirrored), placed at `position` /
   // `orientation` like any other. The placement itself stays a rotation and
