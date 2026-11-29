@@ -59,11 +59,14 @@ PLANETS = 3
 # 1.3 (load distribution, narrow face, straddle-mounted planets), and a load
 # sharing factor of 1.15 across 3 planets (floating sun).
 # Allowable: 18CrNiMo7-6 carburised and hardened ~ AGMA grade 2, St = 65 ksi
-# = 448 MPa (Shigley Table 14-3); a planet's teeth bend both ways (idler):
-# x 0.7 (AGMA 2001 note on reversed bending). Required SF >= 1.5 at the
-# motor's PEAK torque (21 Nm), without a life factor.
+# = 448 MPa (Shigley Table 14-3). A SIMPLE planet's teeth bend both ways
+# (an idler, x 0.7 by AGMA 2001's note on reversed bending), but each gear
+# of a STEPPED planet meshes with one member only -- planet 1 with the sun,
+# planet 2 with the ring -- so every tooth here bends one way: no idler
+# factor. Required SF >= 1.5 at the motor's PEAK torque (21 Nm), without a
+# life factor.
 ST_MPA = 448.0
-IDLER = 0.7
+IDLER = 1.0
 KO, KM, K_SHARE = 1.25, 1.3, 1.15
 SF_MIN = 1.5
 # Lewis form factor, 20 deg full depth (Shigley Table 14-2)
@@ -317,10 +320,10 @@ def brake_check():
 
 # --- axial layout (u, mm outboard of the wheel-centre plane) -------------
 LAYOUT = {
-    "motor": (-208.0, -78.0),        # MOTOR length (est.) inboard of its flange
+    "motor": (-214.0, -84.0),        # MOTOR length (est.) inboard of its flange
     "upright_body": (-80.0, -40.0),
-    "stage2": (-74.0, -52.0),        # b2 = 22 (choose_gears)
-    "stage1": (-46.0, -28.0),        # b1 = 18
+    "stage2": (-74.0, -50.0),        # b2 = 24 (choose_gears)
+    "stage1": (-44.0, -28.0),        # b1 = 16
     "snout": (-20.0, 30.0),          # the bearings' seat
     "bearings": (-6.0, 24.0),        # the pair's centres, BEARING_SPAN apart
     "disc": (34.0, 34.0 + DISC_T),

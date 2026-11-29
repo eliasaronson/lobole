@@ -247,6 +247,8 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--steps", default="gearbox,upright,corner")
     ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--retopo", action="store_true",
+                    help="re-run the upright topology (its inputs changed)")
     args = ap.parse_args()
     steps = args.steps.split(",")
     clock = Clock()
@@ -274,12 +276,13 @@ def main():
     if "upright" in steps:
         import corner_upright as U
         rec["upright"] = U.run(d, g, clock, rec.get("upright"))
-    if "corner" in steps:
-        import corner_assembly as CA
-        rec["corner"] = CA.run(d, g, clock)
     t0 = time.time()
     d.call("save_project", path=str(proj))
     clock("save", t0)
+    if "corner" in steps:
+        # on the suspension's project (saved under its own name there)
+        import corner_assembly as CA
+        rec["corner"] = CA.run(d, g, clock)
     rec.setdefault("timing", []).extend(clock.rows)
     rec_path.write_text(json.dumps(rec, indent=1, default=float))
     print("receipt:", rec_path)
