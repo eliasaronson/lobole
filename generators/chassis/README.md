@@ -104,6 +104,16 @@ typed. Only mitred ends are swept a diameter long. Every cut is opened by
 `WELD_GAP` (0.25 mm), which also keeps equal-diameter joints drawn to their
 node off an exact tangency.
 
+**Crowded nodes.** The CAD has 34 nodes where three or more ends meet and no
+tube runs through (its rails and diagonals all end at the node), and a mitre
+per pair there leaves a fin of tube past the node, so `Frame` refuses them
+([docs/tube/README.md](../../docs/tube/README.md#nodes-and-the-through-member)).
+`chassis.py` builds with `Frame(d, crowded="cap")`: at each, the member
+tacked first (a hoop at its feet, the heavier rail elsewhere) is capped flush
+across the node and the others are coped to it. That took 0.6 m off the
+order (offcut 8.70 to 9.34 m, still seven sticks) and lengthened the hoops by
+the caps at their feet. The whole frame goes to the app as one `batch`.
+
 **Nodes on a bend.** The CAD puts four nodes ON a hoop's bend: the
 side-impact rail and two engine-bay diagonals a side meet on the main hoop's
 knee, and the upper side members on the front hoop's top bends. A bend is a

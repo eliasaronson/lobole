@@ -189,7 +189,12 @@ def main():
     # member carries its own size, because a chassis is three of them.
     d.call("set_tube_rules", material=S.MATERIAL, former_radii_mm=S.FORMERS)
 
-    f = Frame(d)
+    # The CAD's frame has 34 nodes where three or more ends meet with no
+    # tube running through (its diagonals and rails all end at the node), and
+    # Frame refuses those unless told what to do: each gets the member
+    # tacked first there run through it, capped flush, and the rest coped to
+    # it -- a mitre per pair leaves a fin of tube past the node.
+    f = Frame(d, crowded="cap")
     members(f)
     print(f"{len(f.members)} members")
     # Where the CAD put a joint on a hoop's bend, the node was slid clear of
