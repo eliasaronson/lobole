@@ -1189,7 +1189,7 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
       flat.insert(flat.end(), st.begin(), st.end());
     out["stress"] = w.F32(flat);
   }
-  // vNEXT: a shell result's stress at the wall's top and bottom.
+  // v247: a shell result's stress at the wall's top and bottom.
   for (const auto& [key, field] :
        {std::pair<const char*, const std::vector<fem::Stress>*>{"stress_top",
                                                                 &r.stressTop},
@@ -1283,7 +1283,7 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
   for (const auto& [key, field] :
        {std::pair<const char*, std::vector<fem::Stress>*>{"stress_top",
                                                           &r.stressTop},
-        {"stress_bottom", &r.stressBottom}}) { // vNEXT
+        {"stress_bottom", &r.stressBottom}}) { // v247
     if (!j.contains(key))
       continue;
     const std::vector<double> flat = f.Reals(j.at(key), key);
@@ -1386,7 +1386,7 @@ const char* KindOf(const fem::StudyRuntime& rt) {
 
 // A loaded body that indexes past its own nodes is refused: the panel would
 // read out of bounds.
-// A shell body's model (docs/simulation/README.md#shell-studies), vNEXT.
+// A shell body's model (docs/simulation/README.md#shell-studies), v247.
 json ShellToJson(const fem::StudyBodyResult::Shell& s) {
   json faces = json::array();
   for (const auto& [face, t] : s.faceThickness)
@@ -2021,7 +2021,7 @@ bool StudyResultToJson(
       bj["nonlinear"] = NonlinearToJson(b.nonlinear);
     if (!b.contacts.empty())
       bj["contacts"] = ContactsToJson(b.contacts);
-    if (b.shell.on) // vNEXT
+    if (b.shell.on) // v247
       bj["shell"] = ShellToJson(b.shell);
     bodies.push_back(std::move(bj));
   }
@@ -2241,7 +2241,7 @@ fem::StudyRuntime StudyResultFromJson(
       throw std::runtime_error(what + ": body '" + b.bodyName +
                                "' has no thermal summary");
     }
-    if (bj.contains("shell")) { // vNEXT
+    if (bj.contains("shell")) { // v247
       if (kind != "static" && kind != "modal")
         throw std::runtime_error(what + ": body '" + b.bodyName +
                                  "' carries a shell model, which is a static "

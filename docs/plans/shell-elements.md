@@ -33,7 +33,7 @@ and weighed by hand. A shell model of them needs the section a layup is.
 - Files: `src/core/fem/FemShell.{h,cpp}` (a layup's ABD and shear),
   `FemShellStudy.cpp` (sections from a region's layup), `SimDocument.h`
   and the simulation serializer (`layup`; `kVersionPending`, golden
-  `vNEXT-layup.json`), `RemoteSimulation.cpp` (`set_sim_geometry`'s shell
+  `v247-layup.json`), `RemoteSimulation.cpp` (`set_sim_geometry`'s shell
   `layup`, ply rows in `study_results`), `FemReferenceCases.h`
   (`laminate`).
 - Verification: a [0/90]s cross-ply simply supported plate under

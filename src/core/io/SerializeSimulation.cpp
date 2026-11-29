@@ -90,7 +90,7 @@ json GeometryJson(const fem::SimGeometry& g) {
       sj["flip"] = true;
     out["symmetry"] = std::move(sj);
   }
-  // The shells (docs/simulation/README.md#shell-studies), vNEXT.
+  // The shells (docs/simulation/README.md#shell-studies), v247.
   if (!g.shells.empty()) {
     out["shells"] = json::array();
     for (const fem::ShellRegion& r : g.shells) {

@@ -4317,7 +4317,7 @@ The body's mesh is the picked faces' triangles where they were picked
 probed and sampled as a solid's surface is. Its fields are the
 mid-surface's motion and, at each node, `vonMises` and `stress` the worse
 of the two surfaces, beside `stressTop` and `stressBottom`
-(`FemResults`, saved: vNEXT). `study_results` gives each shell body a
+(`FemResults`, saved: v247). `study_results` gives each shell body a
 `shell` block: `elements`, `nodes`, `faces` with their walls, the volumes,
 `left_out` and its note, and `surfaces` {top, mid, bottom: the peak von
 Mises and where}. `set_result_display {surface: worst|top|mid|bottom}`
@@ -4388,7 +4388,7 @@ study's own mesh and solve), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
 result reopened, the refusals), the `shell_plate`, `shell_roof` and
 `shell_modal` reference cases, and the golden
-`tests/golden/simulation/vNEXT-shell-geometry.json`.
+`tests/golden/simulation/v247-shell-geometry.json`.
 
 ## Not done
 

@@ -2183,9 +2183,9 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
           } else {
             CHECK_FALSE(have.symmetry.On());
           }
-          // vNEXT: the shells (docs/simulation/README.md#shell-studies),
+          // v247: the shells (docs/simulation/README.md#shell-studies),
           // each [body, [face elements], thickness_mm]
-          // (vNEXT-shell-geometry).
+          // (v247-shell-geometry).
           const nlohmann::json& sh = g.value("shells", nlohmann::json::array());
           REQUIRE(have.shells.size() == sh.size());
           for (size_t i = 0; i < sh.size(); ++i) {
