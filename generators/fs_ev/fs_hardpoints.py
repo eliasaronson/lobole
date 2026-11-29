@@ -136,8 +136,11 @@ AXLE = {
               "uca_dx": (-100.0, 120.0), "lca_dx": (-110.0, 140.0),
               # tie rod outer at lower-wishbone level, behind the axle
               "tro_dx": 70.0, "tro_dz": -52.0,
-              # pushrod lower end on the LCA, this far inboard of the LBJ
-              "prl_in": 55.0,
+              # pushrod lower end on the LCA, this far inboard of the LBJ:
+              # at 55 the pushrod grazed the inboard end of the upright's
+              # motor sleeve in droop (fs_corner; the app's clearance over
+              # the heave study, -3.5 mm at -32 mm); 80 leaves >= 13 mm
+              "prl_in": 80.0,
               # rocker pushrod point (packaging choice: on the upper side
               # rail just behind the axle) and the damper's direction
               "rkp": (25.0, 225.0, 405.0), "damper_dir": (1.0, 0.0, 0.0),
@@ -802,6 +805,11 @@ def main():
         import time
         t0 = time.time()
         sols = search() if "--search" in sys.argv else load()["solution"]
+        if "--stage-c" in sys.argv:
+            # the rocker re-derived (a pushrod mount moved), the wishbones
+            # and the steering kept
+            for axle, sol in sols.items():
+                sol["C"] = float(stage_c(axle, sol["A"], sol["B"]))
         pick, outb, extra = export(sols)
         ach = {}
         for axle in sols:
