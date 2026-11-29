@@ -1144,6 +1144,32 @@ def main():
                   {"type": "bucking"},
                   needle="static, modal, topology, buckling", tab=part["name"])
             d.call("remove_study", id=buck)
+            # Beam studies (docs/simulation/README.md#beam-studies): what the
+            # model does not take, and a point with no frame to land on.
+            check("a modal beam study", "add_study",
+                  {"model": "beam", "type": "modal"},
+                  needle="a beam study is static", tab=part["name"])
+            check("a model that is none", "add_study", {"model": "truss"},
+                  needle="solid, beam", tab=part["name"])
+            beam = d.call("add_study", name="Beams", model="beam")["id"]
+            check("a face load on a beam study", "add_load",
+                  {"study": beam, "type": "pressure", "point_mm": [0, 0, 0]},
+                  needle="a beam study takes", tab=part["name"])
+            check("a beam load with no tube to land on", "add_load",
+                  {"study": beam, "type": "fixed", "point_mm": [0, 0, 0]},
+                  needle="no tube members", tab=part["name"])
+            check("a beam study on CalculiX", "set_study",
+                  {"id": beam, "solver": "calculix"}, needle="in-house",
+                  tab=part["name"])
+            check("converge on a beam study", "run_study",
+                  {"id": beam, "converge": "always"},
+                  needle="no mesh to refine", tab=part["name"])
+            d.call("remove_study", id=beam)
+            pin = d.call("add_study", name="Solid pins")["id"]
+            check("a beam load on a solid study", "add_load",
+                  {"study": pin, "type": "pinned", "point_mm": [0, 0, 0]},
+                  needle="a beam study's", tab=part["name"])
+            d.call("remove_study", id=pin)
             # Nonlinear (docs/simulation/README.md#nonlinear-static): what a
             # study cannot take is refused by set_study, and a run that stops
             # converging is refused with the load it reached, nothing stored.
