@@ -121,7 +121,11 @@ second and third bump on the same branch), and the merge numbers it:
 cherry-pick, in one commit of its own: it gives the k-th pending bump
 `kVersionLanded + k`, replaces `vNEXTk` and `kVersionNEXTk` on the lines the
 branch added, renames the goldens and sets their `"version"`, moves the
-pending rows into the history and resets `kVersionPending` to 0. Because a
+pending rows into the history and resets `kVersionPending` to 0. A number
+is shorter than its placeholder, so the C/C++ lines it changed are formatted
+(`git clang-format --staged`, on the files the pre-commit hook checks)
+before the commit, which the hook would otherwise refuse, stopping the
+landing before its build (`format_version_land_selftest`). Because a
 branch edits only `kVersionPending` and the pending table, and a landing
 returns both to their state on main, a second branch's bump cherry-picks
 without a conflict. A branch that edits `kVersionLanded` itself is refused.

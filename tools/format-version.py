@@ -11,7 +11,8 @@ it, so two branches built in parallel never both take "the next number".
   tools/format-version.py check            consistent on any branch
   tools/format-version.py check --landed   ...and nothing pending (main)
   tools/format-version.py land --base COMMIT [--label NAME]
-      number the pending bumps carried by COMMIT..HEAD and commit the result
+      number the pending bumps carried by COMMIT..HEAD, format the C/C++
+      lines that changed, and commit the result
       (tools/merge-branch.sh runs it after the cherry-pick)
 
 `land` replaces placeholders only on lines the branch ADDED since COMMIT, so
@@ -23,6 +24,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +37,8 @@ GOLDEN_DIRS = ["tests/golden", "tests/golden/assembly", "tests/golden/job",
                "tests/golden/drawing", "tests/golden/simulation"]
 # The files that DESCRIBE the rule, and so spell the placeholder as text:
 # `land` leaves them alone and `check` does not scan them.
-DESCRIBES = {"tools/format-version.py", "tools/merge-branch.sh", "CLAUDE.md",
+DESCRIBES = {"tools/format-version.py", "tools/format_version_selftest.py",
+             "tools/merge-branch.sh", "CLAUDE.md",
              "CONTRIBUTING.md",
              "docs/versioning/README.md"}
 # `check` also skips the header (the placeholders' definitions), format.md
@@ -309,12 +313,50 @@ def land(base: str, label: str) -> int:
     (ROOT / HEADER).write_text(text, encoding="utf-8")
 
     git("add", "-u")  # the tree was clean when this began
+    format_staged()
     first, last_n = landed + 1, landed + pending
     span = f"v{first}" if pending == 1 else f"v{first}-v{last_n}"
     what = f"{label}'s format change" + ("s" if pending > 1 else "")
     git("commit", "-q", "-m", f"chore(format): number {what} {span}")
     print(f"format-version: numbered {span}")
     return 0
+
+
+# The C/C++ the pre-commit hook checks (.githooks/pre-commit): ours, not a
+# vendored tree's, and never JSON, which git-clang-format would also reflow.
+CXX = ("*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hxx")
+VENDORED = re.compile(r"^(deps/|src/thirdparty/)")
+
+
+def format_staged() -> None:
+    """Formats the staged C/C++ hunks the numbering left, and stages them.
+
+    A number is shorter than `kVersionNEXT`: a trailing comment aligned with
+    its neighbours is misaligned once the token is replaced, the hook
+    refuses the commit, and the landing stops before its build. Formatted
+    with the same tool the hook resolves (PATH, else nix), on the same
+    files, so the hook then passes."""
+    files = [f for f in git("diff", "--cached", "--name-only",
+                            "--diff-filter=ACM", "--", *CXX).splitlines()
+             if f and not VENDORED.match(f)]
+    if not files:
+        return
+    if shutil.which("git-clang-format"):
+        cmd = ["git", "-c", f"safe.directory={ROOT}", "clang-format",
+               "--staged", "--", *files]
+    elif shutil.which("nix-shell"):
+        cmd = ["nix-shell", "-p", "clang-tools", "git", "--run",
+               "git clang-format --staged -- " + shlex.join(files)]
+    else:
+        print("format-version: clang-format unavailable; the numbered "
+              "lines are not formatted")
+        return
+    # git-clang-format exits 1 when it changed something: not a failure.
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise SystemExit(f"format-version: git clang-format failed "
+                         f"(exit {r.returncode}):\n{r.stderr.strip()}")
+    git("add", "--", *files)
 
 
 def sub_rest(row: str, sub) -> str:

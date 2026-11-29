@@ -1514,6 +1514,12 @@ add_test(NAME format_version_gate
          COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/format-version.py check)
 set_tests_properties(format_version_gate PROPERTIES TIMEOUT 30
                      SKIP_RETURN_CODE 77)
+# The numbering commit formats the C/C++ lines it numbered, so the
+# pre-commit hook passes it and a landing does not stop there.
+add_test(NAME format_version_land_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/format_version_selftest.py)
+set_tests_properties(format_version_land_selftest PROPERTIES TIMEOUT 60
+                     SKIP_RETURN_CODE 77)
 
 # The LGPL-family dependencies are linked as SEPARATE SHARED OBJECTS, which is
 # the whole reason this project's own licence stays a choice: LGPL-2.1 s6 lets
