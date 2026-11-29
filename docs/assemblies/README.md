@@ -1197,8 +1197,14 @@ mates only) reads the numbers off the parts' current placement instead
 (`assembly::DeriveMateDofs`, `ui::DeriveMateFromPlacement`), so a mate added
 to parts already where they belong keeps them there: `"twist"` reads
 `flipped` and `rotation` (anchors coincident), `"pose"` all five DOFs, holding
-the parts exactly where they are. It refuses frames that are not square to
-one axis, and a refused derive leaves no mate behind.
+the parts exactly where they are. A pose holds ANY two frames: where they are
+not square to one axis, the turn that `flipped` and `rotation` cannot say goes
+into the mate's `ball_rotation` (the adjust is `T · Rz · B · [Rx(π)]` for
+every mate type), so a part placed right is fastened where it lies without a
+frame built to match its partner's. Squareness matters only where a twist is
+READ: `"twist"` refuses frames that are not square to one axis, because no
+turn about the connector axis seats them and the nearest quarter turn would
+look like a fit. A refused derive leaves no mate behind.
 
 ## Undo
 

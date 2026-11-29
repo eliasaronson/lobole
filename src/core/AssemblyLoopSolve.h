@@ -44,19 +44,25 @@ glm::dmat4 MateAdjustFor(bool flipped, double rotation, double offset,
 //   Twist  which side and how far round — `flipped` and `rotation` — with
 //          dx/dy/offset left at zero, so the two anchors coincide. The joint
 //          is exact and the part is turned the way it already roughly was.
-//   Pose   all five, so the mate holds the parts exactly where they are.
-//          Reproduces any error in that placement, which is the trade.
+//   Pose   all five (and, between frames not square to one axis, the
+//          residual turn as `ballRotation`), so the mate holds the parts
+//          exactly where they are. Reproduces any error in that placement,
+//          which is the trade.
 enum class MateDerive { Twist, Pose };
 
 // The exact inverse of `MateAdjustFor`: given b's connector frame relative to
-// a's, fill in the DOFs that compose to it. Returns false when `rel` is NOT of
-// that form — the two anchors are not square to one axis — leaving `flipped`,
-// `rotation`, `dx`, `dy` and `offset` untouched. Refusing there is the point:
-// the nearest quarter turn between skew frames is an answer to a question
-// nobody asked, and it is indistinguishable from a joint that fits.
+// a's, fill in the DOFs that compose to it. `Pose` always can: square frames
+// leave `ballRotation` the identity, and skew ones put the turn that
+// `flipped` and `rotation` do not account for there, so the mate holds the
+// parts where they lie. `Twist` returns false when the two anchors are not
+// square to one axis, leaving every output untouched: a twist is a turn
+// about the connector axis, and the nearest quarter turn between skew
+// frames is an answer to a question nobody asked, indistinguishable from a
+// joint that fits.
 [[nodiscard]] bool DeriveMateDofs(const glm::dmat4& rel, MateDerive how,
                                   bool& flipped, double& rotation, double& dx,
-                                  double& dy, double& offset);
+                                  double& dy, double& offset,
+                                  glm::dquat& ballRotation);
 
 // How many DOF this mate type leaves free — the width of its slice of q.
 // Fastened 0, Revolute/Slider 1, Cylindrical 2, Planar/Ball 3.

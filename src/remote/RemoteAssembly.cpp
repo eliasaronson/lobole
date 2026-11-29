@@ -191,10 +191,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "leaves the anchors coincident (an exact joint, turned the way the part "
      "already roughly was — which is the answer to 'it landed a quarter turn "
      "out'), 'pose' takes all five so the mate holds the parts exactly where "
-     "they are, reproducing any error in that placement. Refused when the "
-     "two anchors are not square to one axis, because then no turn seats "
-     "them and a nearest quarter turn would be a guess wearing a joint's "
-     "clothes. LIMITS (docs/assemblies/README.md#mate-limits): "
+     "they are, reproducing any error in that placement — between ANY two "
+     "frames: where they are not square to one axis the turn the twist "
+     "cannot say is kept as the mate's ball_rotation. 'twist' is refused "
+     "there, because no turn about the connector axis seats them and a "
+     "nearest quarter turn would be a guess wearing a joint's clothes. "
+     "LIMITS (docs/assemblies/README.md#mate-limits): "
      "rotation_range_deg [min, max] (revolute, cylindrical, a planar's "
      "spin), offset_range_mm (slider, cylindrical, a planar's gap), "
      "dx_range_mm / dy_range_mm (planar), cone_deg (a ball's half-angle "
@@ -2637,10 +2639,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             how + "'");
       if (!ui::DeriveMateFromPlacement(state, mate, kind))
         throw std::runtime_error(
-            "derive cannot read this joint off the placement: the two "
-            "anchors are not square to one axis, so no turn about the "
-            "connector axis seats one on the other. Place the part roughly "
-            "right first, or mate frames that share an axis");
+            kind == assembly::MateDerive::Twist
+                ? "derive: twist cannot read this joint off the placement: "
+                  "the two anchors are not square to one axis, so no turn "
+                  "about the connector axis seats one on the other. "
+                  "derive: pose holds them where they are; or place the "
+                  "part roughly right first, or mate frames that share an "
+                  "axis"
+                : "derive cannot read this joint off the placement: a "
+                  "connector does not resolve to a frame");
     }
     ui::SnapshotAssembly(state);
     const uint64_t id = state.assembly->AddMate(mate);

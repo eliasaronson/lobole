@@ -116,8 +116,10 @@ TEST_CASE("DeriveMateDofs inverts the adjust it is the inverse of",
           assembly::MateAdjustFor(flipped, turn, 12.0, 3.0, -4.0, none);
       bool gotFlip = !flipped;
       double gotTurn = 0.0, dx = 0.0, dy = 0.0, offset = 0.0;
+      glm::dquat ball(0.0, 1.0, 0.0, 0.0);
       REQUIRE(assembly::DeriveMateDofs(rel, assembly::MateDerive::Pose, gotFlip,
-                                       gotTurn, dx, dy, offset));
+                                       gotTurn, dx, dy, offset, ball));
+      CHECK(ball == none); // square frames need no ball rotation
       CHECK(gotFlip == flipped);
       CHECK_THAT(std::sin(gotTurn), WithinAbs(std::sin(turn), 1e-4));
       CHECK_THAT(std::cos(gotTurn), WithinAbs(std::cos(turn), 1e-4));
@@ -130,8 +132,9 @@ TEST_CASE("DeriveMateDofs inverts the adjust it is the inverse of",
       // rather than a copy of a placement.
       bool tFlip = false;
       double tTurn = 0.0, tdx = 1.0, tdy = 1.0, toff = 1.0;
+      glm::dquat tBall = none;
       REQUIRE(assembly::DeriveMateDofs(rel, assembly::MateDerive::Twist, tFlip,
-                                       tTurn, tdx, tdy, toff));
+                                       tTurn, tdx, tdy, toff, tBall));
       CHECK(tFlip == flipped);
       CHECK_THAT(std::sin(tTurn), WithinAbs(std::sin(turn), 1e-4));
       CHECK(tdx == 0.0);
@@ -141,25 +144,39 @@ TEST_CASE("DeriveMateDofs inverts the adjust it is the inverse of",
   }
 }
 
-TEST_CASE("DeriveMateDofs refuses frames that are not square to one axis",
+TEST_CASE("DeriveMateDofs holds a skew pose and refuses a skew twist",
           "[assembly][solve]") {
-  // A fastened adjust turns about Z and nothing else. Tilt one frame 20
-  // degrees about X and no (flipped, rotation) pair composes to it — so the
-  // answer is a refusal, not the nearest quarter turn, which would look
-  // exactly like a joint that fits.
-  glm::dmat4 skew = assembly::MateAdjustFor(false, 0.4, 5.0, 0.0, 0.0,
-                                            glm::dquat(1.0, 0.0, 0.0, 0.0));
-  skew = skew * glm::rotate(glm::dmat4(1.0), 0.35, glm::dvec3(1, 0, 0));
-  bool flipped = false;
-  double turn = 0.0, dx = 0.0, dy = 0.0, offset = 0.0;
-  CHECK_FALSE(assembly::DeriveMateDofs(skew, assembly::MateDerive::Pose,
-                                       flipped, turn, dx, dy, offset));
-  CHECK_FALSE(assembly::DeriveMateDofs(skew, assembly::MateDerive::Twist,
-                                       flipped, turn, dx, dy, offset));
-  // Untouched, so a caller that ignores the return value cannot end up with
-  // half a joint.
-  CHECK(turn == 0.0);
-  CHECK(offset == 0.0);
+  // A fastened adjust's twist turns about Z and nothing else. Tilt one frame
+  // 20 degrees about X and no (flipped, rotation) pair composes to it — so
+  // a TWIST is refused, not rounded to the nearest quarter turn, which would
+  // look exactly like a joint that fits. A POSE only has to hold the parts
+  // where they lie: the tilt goes into the ball rotation, and the adjust it
+  // composes is the placement, exactly.
+  for (const bool flip : {false, true}) {
+    glm::dmat4 skew = assembly::MateAdjustFor(flip, 0.4, 5.0, 1.5, -2.0,
+                                              glm::dquat(1.0, 0.0, 0.0, 0.0));
+    skew = skew * glm::rotate(glm::dmat4(1.0), 0.35, glm::dvec3(1, 0, 0)) *
+           glm::rotate(glm::dmat4(1.0), -1.1, glm::dvec3(0, 1, 0));
+    bool flipped = false;
+    double turn = 0.0, dx = 0.0, dy = 0.0, offset = 0.0;
+    glm::dquat ball(1.0, 0.0, 0.0, 0.0);
+    CHECK_FALSE(assembly::DeriveMateDofs(skew, assembly::MateDerive::Twist,
+                                         flipped, turn, dx, dy, offset, ball));
+    // Untouched, so a caller that ignores the return value cannot end up
+    // with half a joint.
+    CHECK(turn == 0.0);
+    CHECK(offset == 0.0);
+    CHECK(ball == glm::dquat(1.0, 0.0, 0.0, 0.0));
+
+    REQUIRE(assembly::DeriveMateDofs(skew, assembly::MateDerive::Pose, flipped,
+                                     turn, dx, dy, offset, ball));
+    CHECK(ball != glm::dquat(1.0, 0.0, 0.0, 0.0));
+    const glm::dmat4 back =
+        assembly::MateAdjustFor(flipped, turn, offset, dx, dy, ball);
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 3; r++)
+        CHECK_THAT(back[c][r], WithinAbs(skew[c][r], 1e-9));
+  }
 }
 
 TEST_CASE("Slider offset slides the placement along the connector axis",

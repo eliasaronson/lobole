@@ -35,33 +35,58 @@ glm::dmat4 MateAdjustFor(bool flipped, double rotation, double offset,
 }
 
 bool DeriveMateDofs(const glm::dmat4& rel, MateDerive how, bool& flipped,
-                    double& rotation, double& dx, double& dy, double& offset) {
-  // A fastened adjust is T(dx,dy,offset) * Rz(rotation) * [Rx(180)]. Its
-  // rotation part is therefore determined by the third column's sign and one
-  // atan2, and its translation IS the fourth column.
+                    double& rotation, double& dx, double& dy, double& offset,
+                    glm::dquat& ballRotation) {
+  // A fastened adjust is T(dx,dy,offset) * Rz(rotation) * B * [Rx(180)].
+  // Square frames need no B: the rotation part is then the third column's
+  // sign and one atan2, and the translation IS the fourth column.
   const bool over = rel[2][2] < 0.0;
   const double turn = std::atan2(rel[0][1], rel[0][0]);
+  const glm::dquat none(1.0, 0.0, 0.0, 0.0);
   const double tx = how == MateDerive::Pose ? rel[3][0] : 0.0;
   const double ty = how == MateDerive::Pose ? rel[3][1] : 0.0;
   const double tz = how == MateDerive::Pose ? rel[3][2] : 0.0;
 
-  // Compose it back and insist it is what we were given. `Twist` discards the
-  // translation deliberately, so only the rotation is checked there — but it
-  // is checked, which is what separates "turned a quarter out" from "these
-  // two frames are skew and no turn will seat them".
-  const glm::dmat4 back =
-      MateAdjustFor(over, turn, tz, tx, ty, glm::dquat(1.0, 0.0, 0.0, 0.0));
-  const int cols = how == MateDerive::Pose ? 4 : 3;
-  for (int c = 0; c < cols; c++)
+  // Compose it back and see whether that is what we were given. `Twist`
+  // discards the translation deliberately, so only the rotation is checked
+  // there — but it is checked, which is what separates "turned a quarter
+  // out" from "these two frames are skew and no turn will seat them".
+  // A twist tolerates what a placement read off a screen carries (1e-3);
+  // a pose holds the parts where they lie, so anything past rounding noise
+  // goes into B rather than being squared away.
+  const glm::dmat4 back = MateAdjustFor(over, turn, tz, tx, ty, none);
+  const double tol = how == MateDerive::Twist ? 1e-3 : 1e-9;
+  bool square = true;
+  for (int c = 0; c < 3; c++)
     for (int r = 0; r < 3; r++)
-      if (std::abs(back[c][r] - rel[c][r]) > 1e-3)
-        return false;
+      if (std::abs(back[c][r] - rel[c][r]) > tol)
+        square = false;
+
+  glm::dquat ball = none;
+  if (!square) {
+    // A twist is read about the connector axis, and skew frames have no
+    // common one: refused. A pose only has to HOLD the parts where they
+    // are, and the adjust's B carries whatever turn Rz and the flip leave,
+    // so it always can: B = Rz(-turn) * R * [Rx(180)]^-1.
+    if (how == MateDerive::Twist)
+      return false;
+    const glm::dmat3 rot(rel);
+    glm::dmat3 unflip(1.0);
+    if (over)
+      unflip = glm::dmat3(
+          glm::rotate(glm::dmat4(1.0), glm::pi<double>(), glm::dvec3(1, 0, 0)));
+    const glm::dmat3 untwist(
+        glm::rotate(glm::dmat4(1.0), -turn, glm::dvec3(0, 0, 1)));
+    ball =
+        glm::normalize(glm::quat_cast(untwist * rot * glm::transpose(unflip)));
+  }
 
   flipped = over;
   rotation = turn;
   dx = tx;
   dy = ty;
   offset = tz;
+  ballRotation = ball;
   return true;
 }
 

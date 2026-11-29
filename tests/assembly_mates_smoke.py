@@ -155,24 +155,45 @@ def main():
         expect(all(abs(c) < 1e-3 for c in arm["transform"]["position"]),
                f"twist pulled the arm onto the anchor: {arm}")
 
-        # A pose a fastened joint CANNOT hold is refused, not rounded to the
-        # nearest one it can. The adjust turns about Z (and may be flipped
-        # half a turn about X); a quarter turn about Y is not of that form,
-        # and the nearest joint that is would look exactly like a fit.
+        # A skew placement: a quarter turn about Y is no turn about the
+        # connector axis, so a TWIST cannot be read off it and is refused,
+        # not rounded to the nearest one, which would look exactly like a
+        # fit. A POSE only holds the parts where they lie, between any two
+        # frames: the turn the twist cannot say is kept as ball_rotation.
         d.call("remove_mate", id=tw["id"])
+        skew = [0.0, 0.70710678, 0.0, 0.70710678]
         d.call("set_occurrence_transform", id=o2,
-               transform={"position": [0, 0, 0],
-                          "orientation": [0.0, 0.70710678, 0.0, 0.70710678]})
+               transform={"position": [7, -3, 11], "orientation": skew})
         try:
             d.call("add_mate", type="fastened",
                    a={"occurrence": o1, "origin": True},
-                   b={"occurrence": o2, "origin": True}, derive="pose")
-            raise AssertionError("derive accepted a skew placement")
+                   b={"occurrence": o2, "origin": True}, derive="twist")
+            raise AssertionError("derive: twist accepted a skew placement")
         except RuntimeError as e:
-            expect("not square to one axis" in str(e),
-                   f"refusal should say why: {e}")
+            expect("not square to one axis" in str(e)
+                   and "derive: pose" in str(e),
+                   f"refusal should say why, and what would do: {e}")
         expect(len(d.call("list_mates")["mates"]) == 0,
                "a refused derive leaves NO mate behind")
+        held = d.call("add_mate", type="fastened", name="skew",
+                      a={"occurrence": o1, "origin": True},
+                      b={"occurrence": o2, "origin": True}, derive="pose")
+        expect(held.get("errored_mates", 0) == 0 and "ball_rotation" in held,
+               f"a skew pose is held, its tilt as ball_rotation: {held}")
+        # Moved off and solved again, the mate puts it back where it was.
+        d.call("set_occurrence_transform", id=o2,
+               transform={"position": [0, 0, 0],
+                          "orientation": [0, 0, 0, 1]})
+        d.call("solve_assembly")
+        arm = [o for o in d.call("list_occurrences")["occurrences"]
+               if o["id"] == o2][0]
+        q, pos = arm["transform"]["orientation"], arm["transform"]["position"]
+        same = min(max(abs(q[i] - skew[i]) for i in range(4)),
+                   max(abs(q[i] + skew[i]) for i in range(4)))
+        expect(same < 1e-6 and max(abs(pos[i] - [7, -3, 11][i])
+                                   for i in range(3)) < 1e-6,
+               f"the skew mate holds the arm where it lay: {arm}")
+        d.call("remove_mate", id=held["id"])
 
         # Refusals: an unknown word, and a mate type with a free DOF.
         for kw, want in (({"derive": "sideways"}, "one of: twist, pose"),

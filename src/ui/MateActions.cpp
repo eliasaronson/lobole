@@ -228,9 +228,9 @@ bool DeriveMateFromPlacement(AppState& state, Mate& mate,
   mate.dx.expr.clear();
   mate.dy.expr.clear();
   mate.offset.expr.clear();
-  return assembly::DeriveMateDofs(glm::inverse(*wa) * *wb, how, mate.flipped,
-                                  mate.rotation.value, mate.dx.value,
-                                  mate.dy.value, mate.offset.value);
+  return assembly::DeriveMateDofs(
+      glm::inverse(*wa) * *wb, how, mate.flipped, mate.rotation.value,
+      mate.dx.value, mate.dy.value, mate.offset.value, mate.ballRotation);
 }
 
 // Arms one of the mate session's connector slots on the shared armed-slot
