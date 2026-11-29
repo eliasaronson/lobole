@@ -166,6 +166,85 @@ def build(d, rec):
 
 
 # ---------------------------------------------------------------------------
+def _about(M, cg, I_cg):
+    """An inertia about the centre of mass moved to the car's origin."""
+    cg = np.asarray(cg, float)
+    return I_cg + M * ((cg @ cg) * np.eye(3) - np.outer(cg, cg))
+
+
+def _rows_about_origin(bodies):
+    I = np.zeros((3, 3))
+    for m, c, unit, _ in bodies:
+        I += m * unit + _about(m, c, np.zeros((3, 3)))
+    return I
+
+
+def app_inertia(rows, tot, res):
+    """The roll/pitch/yaw from the APP's assembly total (mass_properties
+    `total.inertia_g_mm2`, about the as-modelled car's mass centre), and
+    the corrected car's from it. The app weighs the envelopes as solids
+    (the tire torus, the seat's shell, the cells as the segments' bodies)
+    and the driver's segments not at all, so the corrected inertia is the
+    app's total moved to the car's origin plus, per body, the correction's
+    difference about the origin (corrected minus as modelled) and the
+    planetaries' point masses, moved back to the corrected CoG. The
+    client-side combination of the same rows is kept beside it: as
+    modelled it must match the app's total, which is the cross-check."""
+    I_app = tot.get("inertia_g_mm2")
+    if I_app is None:
+        return {"available": False, "why": tot.get("inertia_why"),
+                "used": "the client-side combination (inertia_about_cog)"}
+    I_app = np.array(I_app, float) * 1e-3           # g mm^2 -> kg mm^2
+    M_app = tot["mass_g"] / 1000.0
+    cg_app = np.array(tot["center_of_mass_mm"], float)
+    placed = [r for r in rows if "bodies_app" in r]
+    # the cross-check: the same leaves as modelled, combined here
+    M_c = sum(m for r in placed for m, *_ in r["bodies_app"])
+    mom = sum((m * c for r in placed for m, c, *_ in r["bodies_app"]),
+              np.zeros(3))
+    cg_c = mom / M_c
+    I_c = _rows_about_origin([b for r in placed for b in r["bodies_app"]])
+    I_c = I_c - _about(M_c, cg_c, np.zeros((3, 3)))
+    out = {"available": True,
+           "as_modelled": {
+               "mass_kg": round(M_app, 2),
+               "cog_mm": [round(v, 1) for v in cg_app],
+               "app_kg_m2": {"roll_xx": round(I_app[0, 0] * 1e-6, 2),
+                             "pitch_yy": round(I_app[1, 1] * 1e-6, 2),
+                             "yaw_zz": round(I_app[2, 2] * 1e-6, 2)},
+               "client_kg_m2": {"roll_xx": round(I_c[0, 0] * 1e-6, 2),
+                                "pitch_yy": round(I_c[1, 1] * 1e-6, 2),
+                                "yaw_zz": round(I_c[2, 2] * 1e-6, 2)},
+               "client_mass_kg": round(M_c, 2),
+               "worst_axis_diff_pct": round(100.0 * max(
+                   abs(I_c[i, i] - I_app[i, i]) / I_app[i, i]
+                   for i in range(3)), 2)}}
+    I0 = _about(M_app, cg_app, I_app)
+    for label, keep in (("without_driver", lambda r: r["system"] !=
+                         "driver"), ("with_driver", lambda r: True)):
+        Io = I0.copy()
+        for r in rows:
+            if "bodies_app" not in r:          # the planetaries
+                if keep(r):
+                    Io += _rows_about_origin(r["bodies"])
+                continue
+            Io -= _rows_about_origin(r["bodies_app"])
+            if keep(r):
+                Io += _rows_about_origin(r["bodies"])
+        M, cg = res[label]["mass_kg"], np.array(res[label]["cog_mm"])
+        I = Io - _about(M, cg, np.zeros((3, 3)))
+        out[label] = {"roll_xx": round(I[0, 0] * 1e-6, 2),
+                      "pitch_yy": round(I[1, 1] * 1e-6, 2),
+                      "yaw_zz": round(I[2, 2] * 1e-6, 2)}
+    out["how"] = (
+        "the app's assembly total (as modelled) moved to the origin, each "
+        "body's correction added as (corrected - as modelled) about the "
+        "origin, the planetaries added, moved to the corrected CoG; the "
+        "client-side combination (inertia_about_cog_kg_m2) is the "
+        "cross-check")
+    return out
+
+
 def measure(d, rec):
     ids = d.call("list_parts")["parts"]
     by_id = {p["id"]: p["name"] for p in ids}
@@ -190,6 +269,12 @@ def measure(d, rec):
             if r[3] == "no material":
                 unweighed.add(lf["part"])
         lf["bodies"] = KM.world_bodies(lf, br)
+        # the same bodies as the app weighs them (no correction): what the
+        # app's own assembly total is made of, for the cross-check
+        lf["bodies_app"] = KM.world_bodies(lf, [
+            [(b.get("mass_g") or 0.0) / 1000.0, r[1], r[2], "app"]
+            for b, r in zip(mp["bodies"], KM.corrected_bodies(
+                lf["part"], mp, {}))])
         lf["low"] = []
         for b in mp["bodies"]:
             lo_, hi_ = np.array(b["bbox_min"]), np.array(b["bbox_max"])
@@ -247,6 +332,7 @@ def measure(d, rec):
         "bodies, no driver segment masses): the corrected rows above "
         "replace the envelope parts' masses"}
     res["unweighed_parts"] = sorted(unweighed)
+    res["inertia_from_app"] = app_inertia(rows, tot, res)
     res["inertia_note"] = (
         "combined HERE (the app gives per-part body inertia, not an "
         "assembly's): each body's inertia about its own centre, from the "
@@ -364,12 +450,10 @@ def clearance(d, rec, rows):
                                         if z < S.GROUND_CLEARANCE_MIN_MM
                                         and any(f"[{m}]" in n
                                                 for m in over)}),
-        "finding": "the lowest metal is tube ENDS standing proud of their "
-        "floor nodes (frame.json checks.overruns: up to 15.5 mm past the "
-        "rail): the frame stage judged T 2.2.1 on the rails' centreline "
-        "(42.3 mm); the built frame puts metal at the value above. Trimming "
-        "those ends to the node (a cope against both members) gives the "
-        "number without the overruns"}
+        "overruns_in_frame_receipt": sorted(over),
+        "how_overruns_are_read": "frame.json checks.overruns lists tube "
+        "ends standing proud of their nodes; the number without them is "
+        "beside the measured one, and the rule reads the measured one"}
     sh = {}
     for axle in ("front", "rear"):
         g = H.corner(axle, H.load()["solution"][axle])

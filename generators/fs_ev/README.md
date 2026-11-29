@@ -111,14 +111,21 @@ out of the mass.
   rim. Its 75 kg is set per segment by Winter's fractions in the mass model,
   not by a material.
 - **The planetaries** live in the corner stage's own project; the car weighs
-  them as a point mass at each wheel centre (sun, 3 planets, ring: 1.75 kg a
-  corner).
+  them as a point mass at each wheel centre (sun, 3 planets on their pins,
+  ring: 1.81 kg a corner; the carrier's plate is the hub's).
 
-## The car as measured (2026-11-29)
+## The car as measured (2026-11-29, after the integration pass)
 
-Mass, CoG and inertia are combined here from the app's per-part rows
-(`fs_car_mass.py`), because the app's assembly total weighs envelopes as
-solids (303 kg) and gives no assembly inertia. Corrections: tires 3.8 kg
+Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
+because the app's assembly total weighs envelopes as solids (303.5 kg).
+The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
+as-modelled car's mass centre) moved to the car's origin, each corrected
+body's difference (corrected minus as modelled) added there with the
+planetaries' point masses, and moved to the corrected CoG
+(`stage_car.app_inertia`). The client-side combination of the same rows is
+kept beside it as the cross-check: as modelled it matches the app's total
+to 0.0 % on every axis, and the corrected numbers agree to 0.03 kg m^2.
+Corrections: tires 3.8 kg
 and wheels 2.4 kg (class estimates, not datasheets: the model's tire is a
 solid torus), the motor 3.55 kg (AMK datasheet), the seat by its layup, the
 head restraint pad as foam, the accumulator by `stage_accumulator`'s own
@@ -126,20 +133,19 @@ correction (cells at their datasheet mass).
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 179.1 kg | <= 205 | pass |
-| the same plus a 36 kg allowance for what is not modelled | 215.1 kg | <= 205 | miss |
-| mass with driver | 254.1 kg | | |
-| CoG with driver (x from the front axle, z up) | 824.8, 0.4, 293.3 mm | z <= 270 | miss |
-| CoG without driver | 922.9, 0.6, 252.2 mm | | |
+| mass without driver, modelled parts | 179.9 kg | <= 205 | pass |
+| the same plus a 36 kg allowance for what is not modelled | 215.9 kg | <= 205 | miss |
+| mass with driver | 254.9 kg | | |
+| CoG with driver (x from the front axle, z up) | 824.8, 0.4, 293.2 mm | z <= 270 | miss |
+| CoG without driver | 922.6, 0.6, 252.3 mm | | |
 | front / rear, with driver | 46.4 / 53.6 % | 45-49 % front | pass |
 | left / right | 50.0 / 50.0 % | | |
 | tilt (T 2.9.3), static rigid criterion | h 293 < 344 mm (0.289 x 1190); tips at 63.8 deg | 60 deg | pass |
-| lowest non-tire point, static with driver | 26.8 mm (frame tube ends) | >= 30 (T 2.2.1), 35 target | FAIL |
-| the same without the frame's tube-end overruns | 38.8 mm (front wing) | | pass |
-| yaw / pitch / roll inertia about the CoG, without driver | 122 / 102 / 34 kg m^2 | | |
-| with driver | 136 / 119 / 39 kg m^2 | | |
-| torsional stiffness (frame, beam model) | 3252 Nm/deg | >= 2500 | pass |
-| frame mass with tabs | 43.3 kg | <= 30 | miss |
+| lowest non-tire point, static with driver | 38.8 mm (front wing; the frame's lowest is 42.3, the rails' underside) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 123 / 103 / 35 kg m^2 | | |
+| with driver (app) | 137 / 120 / 39 kg m^2 | | |
+| torsional stiffness (frame, beam model) | 2864 Nm/deg | >= 2500 | pass |
+| frame mass with tabs | 44.0 kg | <= 30 | miss |
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
 7, cooling 6, wiring 6, LV electronics 3, bodywork/undertray/floor 8, brake
@@ -149,12 +155,12 @@ lines and fasteners 3, belts and impact attenuator 3 kg.
 
 | system | corrected kg | app kg (as modelled) | of it bought | CoG z mm |
 |---|---|---|---|---|
-| frame (82 tubes, 8 tabs) | 43.3 | 43.3 | 0 | 359 |
-| suspension (wishbones, rods, rockers, dampers, ARBs, rack) | 8.1 | 8.1 | 2.4 | 247 |
-| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.3 | 119.3 | 42.2 | 199 |
+| frame (82 tubes, 8 tabs) | 44.0 | 44.0 | 0 | 361 |
+| suspension (wishbones, rods, rockers, dampers, ARBs, rack) | 8.1 | 8.1 | 2.4 | 233 |
+| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.5 | 119.5 | 42.2 | 199 |
 | accumulator (cells, container, mounts) | 45.4 | 44.9 | 37.5 | 156 |
-| controls and cockpit | 11.8 | 21.6 | 2.1 | 337 |
-| aero (two wings) | 9.3 | 9.3 | 0 | 472 |
+| controls and cockpit | 11.7 | 21.0 | 2.1 | 339 |
+| aero (two wings) | 9.2 | 9.2 | 0 | 472 |
 | driver | 75.0 | 64.0 | | 391 |
 
 "Bought" is the motors, bearings, calipers, wheels and tires, dampers,
@@ -164,9 +170,8 @@ target (205 kg without driver, 30 kg frame).
 
 ### Rules
 
-`rules_report.md`: of the 63 rows in `fs_rules.py`, 60 pass, 1 fails (T 2.2.1
-on the built car, above) and 2 are documentation (the SES equivalency),
-which CAD cannot check. The stages checked 25 rules `fs_rules.py` does not
+`rules_report.md`: of the 63 rows in `fs_rules.py`, 61 pass and 2 are
+documentation (the SES equivalency), which CAD cannot check. The stages checked 25 rules `fs_rules.py` does not
 carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.4.1, T 2.5.1, T 2.6.4, T 3.19.4,
 T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4, T 8.3.1/2, T 2.9.3 here,
 …): 22 pass and 3 are not checked (T 2.3.4 nose radius: no nose yet;
@@ -176,16 +181,29 @@ electrics: not geometry).
 ### Clashes
 
 The whole car at static: a mesh-screened sweep over every level of the tree
-(141 occurrences, 2.4 s), then the exact boolean for each flagged pair,
-resolved to its leaves (128 pairs, 25 s). The exact check runs only where
-the screen's triangles cross, because the screen settles every other pair
-by its exact distance. 25 overlaps are joints by design (ball joints in
-their clevises, rod ends on a rocker, a damper's shaft in its body), 31
-pairs touch, and 33 (most of them mirrored pairs) are real and listed for their
-owners in `scratch/fs_ev/coordination.md`: the front dampers, rockers and
-pushrods, the tie rods and wishbone pivots into frame tubes; the seat
-through a cockpit tube; the firewall through frame tubes and through the
-accumulator's front mounts.
+(2 s), then the exact boolean for each flagged pair, resolved to its leaves
+(80 pairs, 17 s). The exact check runs only where the screen's triangles
+cross, because the screen settles every other pair by its exact distance.
+None is left to resolve. 25 overlaps are joints or fits by design, each
+named in the receipt with its reason (`stage_car.DESIGNED`): the ball
+joints' housings in the uprights' clevises, the rack's ends on the tie rods,
+the toe links' rod ends in their clevises, each damper's shaft in its body,
+the pushrod's and damper shaft's eyes at the rocker, the TSAC brackets on
+the container's wall envelopes, the master cylinders through the pedal
+box's plate and on the balance bar, and the driver stand-in on the pedals.
+33 pairs touch (parts that sit on, or are welded to, each other).
+
+What the whole-car pass first found (33 clashes) was fixed in each part's
+owner: the frame's floor diagonals stood proud of their nodes (a shared
+`chassis_frame.Frame` fix: two ends meeting on a tube that runs through the
+node are coped to it, not mitred); the pickup posts stood through the
+pickups they carry (`fs_frame.settle_posts` moves each along its panel until
+its pickup sits on a tab and every wishbone leg and tie rod passes); the
+rocker search keeps every moving part 3 mm off the frame, the wing pylons
+and each other (`fs_hardpoints.part_clearance`; the front dampers now lie
+outboard of the footwell's side panel, every kinematic target unchanged);
+the seat's width comes from the frame round it; the firewall has a hole at
+every tube that crosses it and a notch at each TSAC front mount.
 
 ### Renders
 
@@ -208,17 +226,18 @@ suspension's own study; a study cannot be driven from the car's assembly).
   requirement holds.
 - **Bought hardware**: no rod ends, spherical bearings, hub-size bearings or
   motors in the standard parts; modelled from datasheets as envelopes.
-- **Mirrored occurrences**, **mass inertia of an assembly**, **density
-  overrides** for envelopes, **studies driven from a parent assembly**: the
-  car's workarounds above; `scratch/fs_ev/friction-car.md` has the details.
+- **Mirrored occurrences**, **density overrides** for envelopes, **studies
+  driven from a parent assembly**: the car's workarounds above;
+  `scratch/fs_ev/friction-car.md` has the details. (The assembly's mass
+  inertia is the app's now: `mass_properties` gives `inertia_g_mm2`.)
 
 ## Open design questions
 
 - **CoG height** 293 mm with the driver against the 270 target: the driver
   (75 kg at z 391, a 35 deg seat back) and the frame (43 kg at z 359) set it.
   A more reclined seat, or a lower main hoop with it, is the lever.
-- **Mass**: the modelled car is 179 kg; with the allowance for what is not
-  modelled it is 215 kg against 205. The frame is 13 kg over its 30 kg
+- **Mass**: the modelled car is 180 kg; with the allowance for what is not
+  modelled it is 216 kg against 205. The frame is 14 kg over its 30 kg
   target (the beam model's right-sizing put the main hoop a size up for the
   SES and belt cases), and the corners are 15 kg each.
 - **80 kW at 3p**: the cells' datasheet continuous rating gives 68 kW at the
@@ -227,6 +246,7 @@ suspension's own study; a study cannot be driven from the car's assembly).
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
   the cost of keeping the pickups inside the frame's narrow pickup envelope
   (suspension stage, `rc_migration_trade`).
-- **T 2.2.1**: trim the four floor diagonals' ends to their nodes (frame).
-- **The clashes above**: the front dampers along the frame's tube, the seat
-  and the firewall.
+- **The uprights' factor of safety**: the clevis's outer ear now joins
+  its spine (it was a loose solid at the front lower ball joint); the rear
+  upright's minimum went from 2.3 to 7.5 with it, so the rear could be
+  thinned again (corner stage, `MACH_AXLE`).
