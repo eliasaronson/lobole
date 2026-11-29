@@ -122,11 +122,52 @@ do not reach each other, or the cut is TANGENT, which is what every
 equal-diameter joint drawn exactly to its node is, and a boolean hands back
 what it was given. A `gap` of 0.05 mm makes the surfaces cross. A mitre that
 removes nothing because an earlier cut at the same end already took that
-material is accepted.
+material is accepted, and so is a cope that removes nothing from the member
+as it now is but would have cut the UNCUT member: at a crowded node the cap
+is cut first and can take a later neighbour's whole overlap
+([nodes](#nodes-and-the-through-member)). A cope that never reached its
+neighbour is still refused.
 
 An overlap between two members is the weld: body-scope `contact_report`
 counts it as a connecting clash, so never assert `clashes == []` at body
 scope on a welded frame.
+
+## Nodes and the through member
+
+A NODE is where member ends meet. What it is decides every cut at it, and
+the frame has to be drawn so that each node is one of three things:
+
+- **A tee, or any number of ends round one through tube.** An end landing on
+  the side of a member that runs on past the node is coped `against` it.
+  Two ends landing on opposite sides of that tube are each coped to it and
+  do not meet each other.
+- **A corner of two.** Two ends meeting with nothing running through are a
+  `mitre`: one plane, bisecting them, each swept a diameter long so the
+  plane has metal to cut.
+- **Three or more ends: one runs THROUGH.** A mitre is a plane between two
+  tubes; with more ends there is a plane per pair, and the part of a
+  cross-section no plane reaches stands past the node as a fin (the FS EV
+  frame's rear top corner, six ends, left one 9 mm proud). So one member
+  runs through — bent through the corner, or CAPPED: drawn past the node by
+  the largest radius ending there, so its end face is flush with their
+  outsides — and every other end is coped to it, and to an earlier end it
+  still meets outside it (deepest overlap first).
+
+```
+upright: points [(0,0,0), (0,0,300)], swept to (0,0,312.7)   capped at the top
+rail:    points [(-500,0,300), (0,0,300)]   Cope {against: [upright]}
+cross:   points [(0,-400,300), (0,0,300)]   Cope {against: [upright, rail]}
+```
+
+`generators/chassis/chassis_frame.py` builds frames this way: `Frame.add(...,
+through=(first, last))` caps a member's end, and a node of three or more ends
+with nothing through is REFUSED before anything is built, naming the node,
+its members and the fix. `Frame(d, crowded="cap")` caps the member tacked
+first at each such node; `allow_mitre(point)` and `crowded="mitre"` build
+the mitres anyway, for a caller who means it. `check_frame` asks the same
+of a built part ([Checks](#checks)). `Frame.build` sends the whole frame —
+paths, pipes, copes — as one [`batch`](../scripting/rpc.md#batch), so the
+part regenerates once.
 
 ## The cut list and the bend schedule
 
@@ -163,12 +204,21 @@ Kinds: `size_not_stocked`, `bend_below_minimum_radius`,
 ovality and springback, which belong to the tooling and the machine. Refused
 on a part with no tube rules.
 
-`check_frame` — is the frame a truss, on the member graph rather than the
-geometry (`src/core/tube/Frame.cpp`). Each member's centreline is clipped to
-where its metal is, since members are swept long. Kinds:
+`check_frame` — is the frame a truss, and can its nodes be built, on the
+member graph rather than the geometry (`src/core/tube/Frame.cpp`). Each
+member's centreline is clipped to where its metal is, since members are
+swept long, and each carries the joints its part's Copes cut on it. Kinds:
 `member_end_unattached`, `joint_on_a_bend`, `bay_not_triangulated` (a
 four-member loop with no diagonal, flat to 5% of its own diagonal, remembered
-by its four corners; past twelve, the rest are counted in `not_checked`).
+by its four corners; past twelve, the rest are counted in `not_checked`),
+and the [node](#nodes-and-the-through-member) kinds:
+`node_without_through_member` (three or more ends meet, no member runs on
+past the node and none has every other end coped to it; the message names
+them and says to run one through and cope the others to it),
+`mitre_at_crowded_node` (at a node that does have one, a member mitred to
+two or more of the others at one end) and `metal_past_node` (a coped end
+whose axis runs into its neighbour and out the far side: a cope cuts only to
+the node, so that metal stands proud; `actual` is how far, in mm).
 `not_checked` also names stiffness (a beam model's question) and panels (a
 floor or firewall braces a bay as surely as a diagonal, and nothing here can
 see one), so an empty `violations` is not a claim that the frame is stiff.
@@ -211,7 +261,9 @@ GUI: the 3D Curve and Pipe toolbar tools make members. There is no GUI for
 `tests/test_tube.cpp` (stock table, D/t rule, thinning, derived rules, die
 set, validation, every `check_tube` kind), `tests/test_cope.cpp` (neighbour
 survives, hollow neighbour cuts as solid, a cope that meets nothing, a gap on
-a non-tube, a cope onto a bend, mitres and their angles), `tests/test_frame.cpp`, `tests/test_curve3d.cpp` (bent path), and the
+a non-tube, a cope onto a bend, mitres and their angles, a cope whose overlap
+an earlier cut took), `tests/test_frame.cpp`
+(every `check_frame` kind, a capped corner reported clean), `tests/test_curve3d.cpp` (bent path), and the
 tube section of `tests/headless_smoke.py` (schedule, cope, CSVs, member
 STEPs, `curve_points`).
 
