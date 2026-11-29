@@ -11,6 +11,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/fem/FemShell.h"
+#include "core/fem/FemShellStudy.h"
+
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
 
 #include <Eigen/Dense>
 
@@ -408,4 +415,133 @@ TEST_CASE("shell: supports that leave a motion free are named",
   for (Hold& h : holds)
     h.dof = {true, true, true, true, true, true};
   CHECK(FreeRigidMotion(g.model, holds).empty());
+}
+
+namespace {
+
+// A box's face whose outward normal is `n`.
+int FaceAlong(const TopoDS_Shape& s, const glm::dvec3& n) {
+  int i = 0;
+  for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next(), ++i) {
+    const TopoDS_Face f = TopoDS::Face(ex.Current());
+    BRepAdaptor_Surface a(f);
+    if (a.GetType() != GeomAbs_Plane)
+      continue;
+    gp_Dir d = a.Plane().Axis().Direction();
+    if (f.Orientation() == TopAbs_REVERSED)
+      d.Reverse();
+    if (glm::dot(glm::dvec3(d.X(), d.Y(), d.Z()), n) > 0.999)
+      return i;
+  }
+  return -1;
+}
+
+fem::Load LoadOf(fem::LoadType type, uint64_t id, double mag = 0.0,
+                 glm::dvec3 dir = glm::dvec3(0.0)) {
+  fem::Load l;
+  l.type = type;
+  l.id = id;
+  l.magnitude = mag;
+  l.direction = dir;
+  return l;
+}
+
+// A 100 x 100 x 1 steel plate, its top face the shell, solved through the
+// study's own mesh and solve with `loads` (face, load).
+fem::StudyRuntime
+PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
+               const TopoDS_Shape&)>& loads,
+           double size = 4.0) {
+  const TopoDS_Shape box = BRepPrimAPI_MakeBox(100.0, 100.0, 1.0).Shape();
+  fem::StudyPlan plan;
+  plan.type = fem::AnalysisType::Static;
+  fem::StudyBodyPlan bp;
+  bp.bodyName = "Plate";
+  bp.shape = box;
+  bp.settings.maxSize = size;
+  bp.mat = Mat(210000.0, 0.3, 7.85e-9);
+  bp.mat.yieldMPa = 250.0;
+  auto sp = std::make_shared<fem::ShellPlan>();
+  sp->faces = {FaceAlong(box, {0, 0, 1})};
+  sp->thickness = {1.0};
+  sp->modelledVolumeMm3 = sp->bodyVolumeMm3 = 1e4;
+  bp.shell = sp;
+  bp.loads = loads(box);
+  plan.bodies.push_back(bp);
+  fem::StudyJobInput in;
+  std::string err;
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  fem::StudyRuntime rt;
+  const bool ok = fem::SolvePreparedStudy(in, rt, &err);
+  INFO(err);
+  REQUIRE(ok);
+  return rt;
+}
+
+} // namespace
+
+TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
+          "[fem][shells]") {
+  // Clamped on its four rims, a pressure on its top: 0.00126 q a^4 / D
+  // down at the middle, and the clamps carry the whole load.
+  const double q = 0.01, a = 100.0, D = 210000.0 / (12.0 * (1 - 0.09));
+  const auto clamped = [&](bool bottom) {
+    return PlateStudy([&](const TopoDS_Shape& s) {
+      std::vector<std::pair<int, fem::Load>> l;
+      for (const glm::dvec3 n : {glm::dvec3(1, 0, 0), glm::dvec3(-1, 0, 0),
+                                 glm::dvec3(0, 1, 0), glm::dvec3(0, -1, 0)})
+        l.push_back({FaceAlong(s, n), LoadOf(fem::LoadType::Fixed, 1)});
+      l.push_back({FaceAlong(s, {0, 0, bottom ? -1.0 : 1.0}),
+                   LoadOf(fem::LoadType::Pressure, 2, q)});
+      return l;
+    });
+  };
+  for (const bool bottom : {false, true}) {
+    const fem::StudyRuntime rt = clamped(bottom);
+    REQUIRE(rt.bodies.size() == 1);
+    const fem::StudyBodyResult& b = rt.bodies[0];
+    CHECK(b.shell.on);
+    CHECK(b.mesh.tets.empty());
+    double wMid = 0.0, best = 1e9;
+    for (size_t i = 0; i < b.mesh.nodes.size(); ++i) {
+      const double d =
+          glm::length(glm::dvec2(b.mesh.nodes[i]) - glm::dvec2(50.0, 50.0));
+      if (d < best) {
+        best = d;
+        wMid = b.results.displacement[i].z;
+      }
+    }
+    const double coeff = wMid / (q * a * a * a * a / D);
+    std::printf("Netgen plate, clamped, pressure on the %s: %.6f\n",
+                bottom ? "bottom" : "top", coeff);
+    // The top's pressure pushes it down, the bottom's up.
+    CHECK(coeff == Approx(bottom ? 0.00126 : -0.00126).epsilon(0.03));
+    REQUIRE(b.results.reactions.size() == 1);
+    CHECK(b.results.reactions[0].forceN.z ==
+          Approx(bottom ? -q * a * a : q * a * a).epsilon(1e-6));
+    // The worse surface: in tension at the clamp's top or bottom, the
+    // middle's two surfaces equal and opposite.
+    CHECK(b.results.maxVonMises > 0.0);
+    CHECK(b.results.stressTop.size() == b.mesh.nodes.size());
+  }
+  // In-plane: clamped on one rim, pulled on the other, the plate carries
+  // F / (a t) and stretches F a / (E a t).
+  const fem::StudyRuntime rt = PlateStudy([&](const TopoDS_Shape& s) {
+    return std::vector<std::pair<int, fem::Load>>{
+        {FaceAlong(s, {-1, 0, 0}), LoadOf(fem::LoadType::Fixed, 1)},
+        {FaceAlong(s, {1, 0, 0}),
+         LoadOf(fem::LoadType::Force, 2, 1000.0, {1, 0, 0})}};
+  });
+  const fem::StudyBodyResult& b = rt.bodies[0];
+  double tip = 0.0;
+  int n = 0;
+  for (size_t i = 0; i < b.mesh.nodes.size(); ++i)
+    if (b.mesh.nodes[i].x > 100.0 - 1e-6) {
+      tip += b.results.displacement[i].x;
+      ++n;
+    }
+  tip /= n;
+  // The clamp holds the root's Poisson contraction: a little stiffer.
+  CHECK(tip == Approx(1000.0 * 100.0 / (210000.0 * 100.0)).epsilon(0.02));
+  CHECK(b.results.reactions[0].forceN.x == Approx(-1000.0).epsilon(1e-6));
 }

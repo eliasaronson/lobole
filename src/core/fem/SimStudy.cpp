@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/fem/SimStudy.h"
+#include "core/fem/FemShellStudy.h"
 
 #include "core/fem/FemBeamStudy.h"
 
@@ -40,6 +41,9 @@ struct Route {
 constexpr const char* kBeamOnAssembly =
     "a beam study is a part's: it reads one part's tube members (an "
     "assembly's frame is studied on the part that holds it)";
+constexpr const char* kShellOnAssembly =
+    "a shell model (set_sim_geometry {shells}) is a part study's: this study "
+    "is solved as an assembly";
 constexpr const char* kBeamSymmetry =
     "a beam study takes the whole frame: the symmetry cut is a solid "
     "mesh's, so clear the simulation's symmetry plane to run it";
@@ -314,7 +318,7 @@ StudySiblings SiblingsOf(const SimContext& ctx) {
 // Each body's mesh key, and the simulation's stored mesh under it.
 void KeyMeshes(const SimDocument& sim, StudyPlan& plan) {
   for (StudyBodyPlan& bp : plan.bodies) {
-    if (bp.premeshed || bp.shape.IsNull())
+    if (bp.premeshed || bp.shape.IsNull() || bp.shell)
       continue;
     bp.meshKey = MeshKey(bp.shape, bp.settings);
     if (const StoredMesh* stored = sim.FindMesh(bp.meshKey))
@@ -345,6 +349,13 @@ bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
                                    ", so it is solved as an assembly "
                                    "study, and: " +
                                    err);
+  if (!ctx.sim->Geometry().shells.empty()) {
+    if (!route.part)
+      return Refuse(error, kShellOnAssembly);
+    if (!PlanSimShells(*route.doc, ctx.sim->Geometry(), route.study, out,
+                       error))
+      return false;
+  }
   if (route.part && ctx.sim->Geometry().symmetry.On()) {
     CutPlane plane;
     if (!SymmetryOf(ctx, route, plane, error) ||
@@ -638,6 +649,29 @@ std::vector<StudyProblem> CheckSimStudy(const SimContext& ctx, uint64_t studyId,
     }
     std::vector<StudyProblem> rest =
         CheckStudy(*route.doc, route.study, meshes, backstop, &siblings);
+    // A shell body is not meshed as tets: the tet estimate is not its
+    // (docs/simulation/README.md#shell-studies); what a shell model
+    // refuses is said instead.
+    if (!ctx.sim->Geometry().shells.empty()) {
+      std::vector<ResolvedShell> shells;
+      std::string why;
+      if (!ResolveShells(*route.doc, ctx.sim->Geometry(), shells, &why))
+        return plan(why);
+      if (!shells.empty()) {
+        std::erase_if(rest, [](const StudyProblem& p) {
+          return p.code == "mesh_memory";
+        });
+        if (backstop) {
+          StudyPlan scratch;
+          Study copy = route.study;
+          std::string planErr;
+          if (PlanStudy(*route.doc, copy, scratch, &planErr, &siblings) &&
+              !PlanSimShells(*route.doc, ctx.sim->Geometry(), route.study,
+                             scratch, &why))
+            plan(why);
+        }
+      }
+    }
     out.insert(out.end(), rest.begin(), rest.end());
     return out;
   }
@@ -751,6 +785,18 @@ SimGeometryRefusal(const SimContext& ctx, const SimGeometry& geometry,
   if (assembly && geometry.symmetry.On())
     return "a symmetry cut is a part simulation's: an assembly's simulation "
            "is solved whole";
+  if (assembly && !geometry.shells.empty())
+    return "a shell model is a part simulation's: an assembly's simulation "
+           "meshes its parts as solids";
+  if (!geometry.shells.empty()) {
+    const Document* part = partById ? partById(0) : nullptr;
+    if (part == nullptr)
+      return "the simulation's part is missing";
+    std::vector<ResolvedShell> shells;
+    std::string err;
+    if (!ResolveShells(*part, geometry, shells, &err))
+      return err;
+  }
   // Each part's suppression on its own: a feature that is not its part's,
   // and one that leaves the part broken.
   std::set<uint64_t> documents;

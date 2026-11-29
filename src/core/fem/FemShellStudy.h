@@ -1,0 +1,86 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// A study's body solved as a shell (docs/simulation/README.md#shell-studies):
+// the simulation's geometry step names the faces of one side of a wall and
+// its thickness (SimGeometry::shells), the plan carries them
+// (StudyBodyPlan::shell), the mesh is those faces' triangles moved to the
+// mid-surface, and the solve is fem::shell's. Its loads and supports are
+// the study's own, on faces as everywhere: a face of the wall's picked or
+// other side holds or loads the shell under it, a rim face the shell's
+// edge along it.
+
+#include "core/fem/FemShell.h"
+#include "core/fem/FemSolver.h"
+#include "core/fem/SimDocument.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class Document;
+
+namespace fem {
+
+struct ShellPlan {
+  std::vector<int> faces;        // the picked faces, in the body
+  std::vector<double> thickness; // mm, one a face
+  double modelledVolumeMm3 = 0.0;
+  double bodyVolumeMm3 = 0.0;
+  std::vector<StudyBodyResult::Shell::LeftOut> leftOut;
+};
+
+struct ShellJob {
+  shell::Model model;
+  std::vector<shell::Hold> holds;
+  // Each support's held nodes, for its reaction.
+  struct Support {
+    uint64_t id = 0;
+    LoadType type = LoadType::Fixed;
+    std::vector<int> nodes;
+  };
+  std::vector<Support> supports;
+  std::vector<shell::Case> cases; // one, or the study's cases in order
+  // The drawn mesh (StudyJobBody::mesh): its node k is shell node
+  // displayOf[k].first, or the middle of the two when they differ.
+  std::vector<std::pair<int, int>> displayOf;
+  StudyBodyResult::Shell report;
+};
+
+// Why `study` cannot be solved with a shell body, naming what is accepted;
+// empty when it can: a static or modal study, solved in-house, linear, with
+// fixed supports, forces and pressures on whole faces.
+[[nodiscard]] std::string ShellStudyRefusal(const Study& study);
+
+// The geometry step's shells resolved on `part` (the analysis part): each
+// region's body, faces and wall. Refused when a face does not resolve, the
+// faces lie on more than one body, a stated wall is not the body's (more
+// than a tenth off what is measured across a face), or the faces model
+// less than half the body.
+struct ResolvedShell {
+  int bodyIndex = -1;
+  ShellPlan plan;
+};
+bool ResolveShells(const Document& part, const SimGeometry& geometry,
+                   std::vector<ResolvedShell>& out, std::string* error);
+
+// The plan's bodies the geometry step models as shells, marked
+// (StudyBodyPlan::shell); refused as ShellStudyRefusal and ResolveShells
+// refuse, and for a symmetry cut, a bonded group or a contact beside one.
+bool PlanSimShells(const Document& part, const SimGeometry& geometry,
+                   const Study& study, StudyPlan& plan, std::string* error);
+
+// The shell body's mesh, model, supports and loads (MeshPlannedStudy's
+// counterpart for a body with `bp.shell`).
+bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
+                   StudyJobBody& jb, std::string* error);
+
+// The shell body solved: static (every case) or modal, its fields on the
+// drawn mesh (SolvePreparedStudy's counterpart).
+bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
+                    StudyBodyResult& sbr, StudyRuntime& rt,
+                    const SolveOptions& options, std::string* error);
+
+} // namespace fem

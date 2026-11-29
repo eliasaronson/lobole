@@ -779,6 +779,21 @@ uint64_t GeometryHash(const SimGeometry& geometry) {
   h.U64(geometry.symmetry.face.featureId);
   h.Str(geometry.symmetry.face.name);
   h.U64(geometry.symmetry.flip ? 1 : 0);
+  // The shells (docs/simulation/README.md#shell-studies), only when there
+  // are any: a step without them hashes as it did before them.
+  if (!geometry.shells.empty()) {
+    h.Str("shells");
+    h.U64(geometry.shells.size());
+    for (const ShellRegion& r : geometry.shells) {
+      h.Str(r.body);
+      h.U64(r.faces.size());
+      for (const ElementRef& f : r.faces) {
+        h.U64(f.featureId);
+        h.Str(f.name);
+      }
+      h.F64(r.thickness.value);
+    }
+  }
   const uint64_t d = h.Digest();
   return d == 0 ? 1 : d;
 }

@@ -9,6 +9,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
@@ -16,6 +17,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 
 #include <algorithm>
@@ -399,9 +401,10 @@ std::string MeshMemoryRefusal(const MeshEstimate& e, uint64_t availableBytes) {
     out += buf;
   }
   if (thin)
-    out += ". A wall this thin is a shell's to model, and shell elements "
-           "are not built yet; a symmetry cut (set_sim_geometry) halves "
-           "the model";
+    out += ". A wall this thin is a shell's to model: set_sim_geometry "
+           "{shells: [{faces: one side of the wall}]} solves it as shell "
+           "elements (docs/simulation/README.md#shell-studies), and a "
+           "symmetry cut (set_sim_geometry) halves a solid model";
   else
     out += ". A symmetry cut (set_sim_geometry) halves the model";
   return out;
@@ -713,9 +716,178 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
   }
 }
 
+std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape& shape,
+                                           const std::vector<int>& faces,
+                                           const MeshSettings& settings,
+                                           std::string* error) {
+  auto fail = [&](const std::string& m) -> std::optional<ShellSurface> {
+    if (error)
+      *error = m;
+    return std::nullopt;
+  };
+  if (shape.IsNull())
+    return fail("cannot mesh a null shape");
+  std::vector<TopoDS_Shape> all;
+  for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+    all.push_back(ex.Current());
+  // The faces as one compound: they share the solid's edges, so Netgen
+  // meshes those once and the triangles either side conform.
+  TopoDS_Compound picked;
+  BRep_Builder builder;
+  builder.MakeCompound(picked);
+  for (const int f : faces) {
+    if (f < 0 || f >= static_cast<int>(all.size()))
+      return fail("face " + std::to_string(f) + " is not one of the body's " +
+                  std::to_string(all.size()));
+    builder.Add(picked, all[f]);
+  }
+  std::lock_guard<std::mutex> lock(NetgenTableMutex());
+  struct Forget {
+    const TopoDS_Shape& shape;
+    ~Forget() { ForgetNetgenProperties(shape); }
+  } forget{picked};
+  try {
+    netgen::MeshingParameters mp;
+    mp.maxh = settings.maxSize > 0 ? settings.maxSize : AutoSize(shape);
+    mp.uselocalh = true;
+    bool refined = false;
+    for (const auto& [faceIndex, size] : settings.faceSizes) {
+      if (size <= 0 ||
+          std::find(faces.begin(), faces.end(), faceIndex) == faces.end())
+        continue;
+      netgen::ShapeProperties& prop =
+          netgen::OCCGeometry::GetProperties(all[faceIndex]);
+      prop.maxh = std::min(prop.maxh, size);
+      refined = true;
+    }
+    if (refined)
+      mp.grading = 0.2;
+    gNetgenRuns.fetch_add(1);
+    netgen::OCCGeometry geo(picked, 2);
+    auto ngmesh = std::make_shared<netgen::Mesh>();
+    ngmesh->SetGeometry(std::shared_ptr<netgen::NetgenGeometry>(
+        &geo, [](netgen::NetgenGeometry*) {}));
+    mp.perfstepsstart = netgen::MESHCONST_ANALYSE;
+    mp.perfstepsend = netgen::MESHCONST_OPTSURFACE;
+    const int rc = geo.GenerateMesh(ngmesh, mp);
+    if (rc != 0)
+      return fail("surface meshing failed (netgen returned " +
+                  std::to_string(rc) + ")");
+    TopTools_IndexedMapOfShape faceMap;
+    TopExp::MapShapes(picked, TopAbs_FACE, faceMap);
+    for (int i = 0; i < geo.facemeshstatus.Size(); ++i)
+      if (geo.facemeshstatus[i] <= 0)
+        return fail("surface meshing failed on a picked face (" +
+                    DescribeFace(faceMap, i + 1) +
+                    "): it may be a sliver, or the mesh size may not suit "
+                    "its smallest features");
+    // The compound's faces back to the body's.
+    std::vector<int> original(faceMap.Extent(), -1);
+    for (int k = 1; k <= faceMap.Extent(); ++k)
+      for (const int f : faces)
+        if (all[f].IsSame(faceMap(k))) {
+          original[k - 1] = f;
+          break;
+        }
+    ShellSurface out;
+    const int np = ngmesh->GetNP();
+    out.nodes.resize(np);
+    for (int i = 1; i <= np; ++i) {
+      const auto& pt = (*ngmesh)[netgen::PointIndex(i)];
+      out.nodes[i - 1] = glm::dvec3(pt(0), pt(1), pt(2));
+    }
+    const int nse = ngmesh->GetNSE();
+    out.tris.reserve(nse);
+    out.triFace.reserve(nse);
+    for (netgen::SurfaceElementIndex si(0); si < nse; ++si) {
+      const netgen::Element2d& se = (*ngmesh)[si];
+      if (se.GetNP() != 3)
+        return fail("expected triangles from Netgen's surface mesh");
+      const int surfnr = ngmesh->GetFaceDescriptor(se.GetIndex()).SurfNr();
+      const int face =
+          surfnr >= 1 && surfnr <= static_cast<int>(original.size())
+              ? original[surfnr - 1]
+              : -1;
+      if (face < 0)
+        return fail("Netgen's surface mesh named a face that was not picked");
+      out.tris.push_back(
+          {int(se.PNum(1)) - 1, int(se.PNum(2)) - 1, int(se.PNum(3)) - 1});
+      out.triFace.push_back(face);
+    }
+    if (out.tris.empty())
+      return fail("the picked faces meshed to no triangles");
+    // One node where two faces' meshes meet: Netgen gives a shared edge's
+    // points to each face it bounds, so coincident points are merged (to
+    // a millionth of the size), and the faces' triangles join.
+    {
+      const double tol = 1e-6 * mp.maxh;
+      std::map<std::array<long long, 3>, std::vector<int>> grid;
+      std::vector<int> to(out.nodes.size(), -1);
+      std::vector<glm::dvec3> kept;
+      const auto cell = [&](const glm::dvec3& p) {
+        return std::array<long long, 3>{std::llround(p.x / (10 * tol)),
+                                        std::llround(p.y / (10 * tol)),
+                                        std::llround(p.z / (10 * tol))};
+      };
+      for (size_t i = 0; i < out.nodes.size(); ++i) {
+        const glm::dvec3& p = out.nodes[i];
+        const auto c = cell(p);
+        int found = -1;
+        for (long long dx = -1; dx <= 1 && found < 0; ++dx)
+          for (long long dy = -1; dy <= 1 && found < 0; ++dy)
+            for (long long dz = -1; dz <= 1 && found < 0; ++dz) {
+              const auto it = grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
+              if (it == grid.end())
+                continue;
+              for (const int k : it->second)
+                if (glm::length(kept[k] - p) <= tol) {
+                  found = k;
+                  break;
+                }
+            }
+        if (found < 0) {
+          found = static_cast<int>(kept.size());
+          kept.push_back(p);
+          grid[c].push_back(found);
+        }
+        to[i] = found;
+      }
+      // Points no triangle uses (Netgen keeps a vertex or two) are dropped.
+      std::vector<int> used(kept.size(), -1);
+      std::vector<glm::dvec3> nodes;
+      for (auto& t : out.tris)
+        for (int& v : t) {
+          const int k = to[v];
+          if (used[k] < 0) {
+            used[k] = static_cast<int>(nodes.size());
+            nodes.push_back(kept[k]);
+          }
+          v = used[k];
+        }
+      out.nodes = std::move(nodes);
+    }
+    LOG_INFO("fem shell mesh: {} faces, {} triangles, {} nodes", faces.size(),
+             out.tris.size(), out.nodes.size());
+    return out;
+  } catch (const std::exception& e) {
+    return fail(std::string("surface meshing failed: ") + e.what());
+  } catch (...) {
+    return fail("surface meshing failed (netgen threw an unknown exception)");
+  }
+}
+
 #else // !HAVE_NETGEN
 
 bool Available() { return false; }
+
+std::optional<ShellSurface> MeshShellFaces(const TopoDS_Shape&,
+                                           const std::vector<int>&,
+                                           const MeshSettings&,
+                                           std::string* error) {
+  if (error)
+    *error = "built without FEM support (Netgen not found at build time)";
+  return std::nullopt;
+}
 
 int NetgenPropertyEntries(const TopoDS_Shape&) { return 0; }
 

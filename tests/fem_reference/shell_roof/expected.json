@@ -1,0 +1,16 @@
+{
+  "title": "MacNeal and Harder's Scordelis-Lo roof, as shells",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a cylindrical roof, mid-surface radius 25, 50 long, 80 degrees of arc, 0.25 thick, E 4.32e8 and nu 0 stated by the study (its units read as mm and MPa); its outer face solved as shell elements under 90 a unit of mid-surface area downwards; its curved end held across the axis (a diaphragm), its straight sides free, half its length with a roller on the middle (a symmetry plane); 1.5 mm elements; the vertical motion of a free edge's middle",
+  "quantities": {
+    "w_free_edge": {
+      "kind": "benchmark",
+      "source": "MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the Scordelis-Lo roof",
+      "value": 0.3024,
+      "unit": "mm",
+      "tolerance": 0.03,
+      "reason": "the published value is a converged deep-shell answer, which converged shell elements put at 0.300-0.302; a flat facet converges to it as h^2 from below (-0.6 % at 24 x 24 on a quarter, tests/test_fem_shell.cpp)"
+    }
+  }
+}

@@ -1189,6 +1189,19 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
       flat.insert(flat.end(), st.begin(), st.end());
     out["stress"] = w.F32(flat);
   }
+  // vNEXT: a shell result's stress at the wall's top and bottom.
+  for (const auto& [key, field] :
+       {std::pair<const char*, const std::vector<fem::Stress>*>{"stress_top",
+                                                                &r.stressTop},
+        {"stress_bottom", &r.stressBottom}}) {
+    if (field->empty())
+      continue;
+    std::vector<double> flat;
+    flat.reserve(6 * field->size());
+    for (const fem::Stress& st : *field)
+      flat.insert(flat.end(), st.begin(), st.end());
+    out[key] = w.F32(flat);
+  }
   // v210: a plastic result's plastic strain, and what unloading left.
   if (!r.plasticStrain.empty()) {
     out["plastic_strain"] = w.F32(r.plasticStrain);
@@ -1266,6 +1279,22 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
     for (size_t i = 0; i < r.stress.size(); ++i)
       for (int k = 0; k < 6; ++k)
         r.stress[i][k] = flat[6 * i + k];
+  }
+  for (const auto& [key, field] :
+       {std::pair<const char*, std::vector<fem::Stress>*>{"stress_top",
+                                                          &r.stressTop},
+        {"stress_bottom", &r.stressBottom}}) { // vNEXT
+    if (!j.contains(key))
+      continue;
+    const std::vector<double> flat = f.Reals(j.at(key), key);
+    if (flat.size() % 6 != 0)
+      throw std::runtime_error(std::string("a result's ") + key + " has " +
+                               std::to_string(flat.size()) +
+                               " values, not six a node");
+    field->resize(flat.size() / 6);
+    for (size_t i = 0; i < field->size(); ++i)
+      for (int k = 0; k < 6; ++k)
+        (*field)[i][k] = flat[6 * i + k];
   }
   if (j.contains("plastic_strain")) { // v210
     r.plasticStrain = f.Reals(j.at("plastic_strain"), "plastic_strain");
@@ -1357,6 +1386,62 @@ const char* KindOf(const fem::StudyRuntime& rt) {
 
 // A loaded body that indexes past its own nodes is refused: the panel would
 // read out of bounds.
+// A shell body's model (docs/simulation/README.md#shell-studies), vNEXT.
+json ShellToJson(const fem::StudyBodyResult::Shell& s) {
+  json faces = json::array();
+  for (const auto& [face, t] : s.faceThickness)
+    faces.push_back({{"face", face}, {"thickness_mm", t}});
+  json left = json::array();
+  for (const fem::StudyBodyResult::Shell::LeftOut& l : s.leftOut) {
+    json lj = {{"face", l.face}, {"area_mm2", l.areaMm2}};
+    if (!l.element.empty())
+      lj["element"] = l.element;
+    if (!l.feature.empty())
+      lj["feature"] = l.feature;
+    left.push_back(std::move(lj));
+  }
+  return {{"elements", s.elements},
+          {"nodes", s.nodes},
+          {"faces", std::move(faces)},
+          {"modelled_volume_mm3", s.modelledVolumeMm3},
+          {"body_volume_mm3", s.bodyVolumeMm3},
+          {"left_out", std::move(left)}};
+}
+
+fem::StudyBodyResult::Shell ShellFromJson(const json& j,
+                                          const std::string& what) {
+  const std::string at = what + ": a shell model";
+  if (!j.is_object())
+    throw std::runtime_error(at + " is not an object");
+  readctx::RefuseUnknownKeys(j,
+                             {"elements", "nodes", "faces",
+                              "modelled_volume_mm3", "body_volume_mm3",
+                              "left_out"},
+                             at);
+  fem::StudyBodyResult::Shell s;
+  s.on = true;
+  s.elements = j.value("elements", 0);
+  s.nodes = j.value("nodes", 0);
+  s.modelledVolumeMm3 = j.value("modelled_volume_mm3", 0.0);
+  s.bodyVolumeMm3 = j.value("body_volume_mm3", 0.0);
+  for (const json& f : j.value("faces", json::array())) {
+    readctx::RefuseUnknownKeys(f, {"face", "thickness_mm"}, at + "'s face");
+    s.faceThickness.push_back(
+        {f.at("face").get<int>(), f.at("thickness_mm").get<double>()});
+  }
+  for (const json& l : j.value("left_out", json::array())) {
+    readctx::RefuseUnknownKeys(l, {"face", "area_mm2", "element", "feature"},
+                               at + "'s left_out");
+    fem::StudyBodyResult::Shell::LeftOut lo;
+    lo.face = l.at("face").get<int>();
+    lo.areaMm2 = l.value("area_mm2", 0.0);
+    lo.element = l.value("element", std::string());
+    lo.feature = l.value("feature", std::string());
+    s.leftOut.push_back(std::move(lo));
+  }
+  return s;
+}
+
 void CheckBody(const fem::StudyBodyResult& b, const std::string& what) {
   const size_t n = b.mesh.nodes.size();
   const auto fail = [&](const std::string& m) {
@@ -1932,6 +2017,8 @@ bool StudyResultToJson(
       bj["nonlinear"] = NonlinearToJson(b.nonlinear);
     if (!b.contacts.empty())
       bj["contacts"] = ContactsToJson(b.contacts);
+    if (b.shell.on) // vNEXT
+      bj["shell"] = ShellToJson(b.shell);
     bodies.push_back(std::move(bj));
   }
   out["bodies"] = std::move(bodies);
@@ -2149,6 +2236,13 @@ fem::StudyRuntime StudyResultFromJson(
     } else if (kind == "thermal") {
       throw std::runtime_error(what + ": body '" + b.bodyName +
                                "' has no thermal summary");
+    }
+    if (bj.contains("shell")) { // vNEXT
+      if (kind != "static" && kind != "modal")
+        throw std::runtime_error(what + ": body '" + b.bodyName +
+                                 "' carries a shell model, which is a static "
+                                 "or modal result's");
+      b.shell = ShellFromJson(bj.at("shell"), what);
     }
     if (kind == "buckling") {
       if (!bj.contains("buckling"))

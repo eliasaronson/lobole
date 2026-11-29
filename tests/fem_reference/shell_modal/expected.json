@@ -1,0 +1,16 @@
+{
+  "title": "A cantilever strip's first frequency, as shells",
+  "procedure": "modal shell",
+  "calculix": false,
+  "model": "a 100 x 10 x 1 mm steel strip (E 210 GPa, nu 0.3, 7850 kg/m^3) clamped at x = 0, its top face solved as shell elements; 2 mm elements",
+  "quantities": {
+    "f1": {
+      "kind": "theory",
+      "source": "Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam)",
+      "value": 83.55129685411453,
+      "unit": "Hz",
+      "tolerance": 0.02,
+      "reason": "a strip a tenth as wide as it is long bends nearly as a beam: the clamp's hold of its Poisson curvature stiffens it towards the plate's E / (1 - nu^2), 4.8 % for a wide plate and a fraction of a percent at b/L = 0.1; at nu = 0 the same strip is within 0.02 % (tests/test_fem_shell.cpp)"
+    }
+  }
+}

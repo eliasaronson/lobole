@@ -88,10 +88,34 @@ struct SymmetryPlane {
            face.name == o.face.name && flip == o.flip;
   }
 };
+// A wall modelled as a shell (docs/simulation/README.md#shell-studies): the
+// faces of one side of it on one body, and its thickness. `faces` empty:
+// the body's (`body`, by name) largest face and every face joined to it
+// smoothly, one side of a sheet. `thickness` 0: each face's own wall,
+// measured across it. A part's only, on the subject.
+struct ShellRegion {
+  std::string body;
+  std::vector<ElementRef> faces;
+  ExprValue thickness{0.0}; // mm
+  bool operator==(const ShellRegion& o) const {
+    if (body != o.body || faces.size() != o.faces.size() ||
+        thickness.value != o.thickness.value ||
+        thickness.expr != o.thickness.expr)
+      return false;
+    for (size_t i = 0; i < faces.size(); ++i)
+      if (faces[i].featureId != o.faces[i].featureId ||
+          faces[i].name != o.faces[i].name)
+        return false;
+    return true;
+  }
+};
 struct SimGeometry {
   std::vector<SuppressedFeature> suppressed;
   SymmetryPlane symmetry;
-  bool Empty() const { return suppressed.empty() && !symmetry.On(); }
+  std::vector<ShellRegion> shells;
+  bool Empty() const {
+    return suppressed.empty() && !symmetry.On() && shells.empty();
+  }
   // The features suppressed in part `document` (0 = the subject part).
   std::vector<uint64_t> SuppressedIn(uint64_t document) const {
     std::vector<uint64_t> out;
@@ -107,7 +131,8 @@ struct SimGeometry {
     return false;
   }
   bool operator==(const SimGeometry& o) const {
-    return suppressed == o.suppressed && symmetry == o.symmetry;
+    return suppressed == o.suppressed && symmetry == o.symmetry &&
+           shells == o.shells;
   }
 };
 

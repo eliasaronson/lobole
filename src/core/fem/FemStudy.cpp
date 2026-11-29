@@ -30,6 +30,7 @@
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemShellStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemThermal.h"
 #include "core/fem/FemTopo.h"
@@ -2276,6 +2277,15 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
   out.madeMeshes.clear();
   out.meshKeys.clear();
   for (const StudyBodyPlan& bp : plan.bodies) {
+    // A shell body (docs/simulation/README.md#shell-studies): its picked
+    // faces' triangles, never a tet mesh, and its own supports and loads.
+    if (bp.shell) {
+      StudyJobBody jb;
+      if (!MeshShellBody(plan, bp, jb, error))
+        return false;
+      out.bodies.push_back(std::move(jb));
+      continue;
+    }
     // A simulation's stored mesh of this shape under these settings
     // (docs/simulation/README.md#one-mesh-shared) is solved on as it is;
     // one made here for a keyed body is handed back for the simulation to
@@ -3877,6 +3887,13 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
     StudyBodyResult sbr;
     sbr.bodyIndex = jb.bodyIndex;
     sbr.bodyName = jb.bodyName;
+    if (jb.shell) {
+      if (!SolveShellBody(in, jb, sbr, rt, options, &err))
+        return fail(err);
+      sbr.mesh = std::move(jb.mesh);
+      rt.bodies.push_back(std::move(sbr));
+      continue;
+    }
 
     if (in.type == AnalysisType::Thermal) {
       const std::vector<Material> mats =
@@ -4380,6 +4397,10 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
     return notChecked("a contact's peak lies on a contact face whose partner "
                       "is meshed apart from it, and refining one side of a "
                       "contact does not settle it");
+  for (const StudyBodyPlan& bp : planIn.bodies)
+    if (bp.shell)
+      return notChecked("a shell model's peak is not refined round yet: its "
+                        "mesh size is the one it is solved at");
   for (const StudyBodyPlan& bp : planIn.bodies)
     if (bp.premeshed)
       return notChecked("a static study of a topology result solves the "
@@ -4909,6 +4930,8 @@ void RoundFields(FemResults& r) {
   RoundAll(r.heatFlux);
   RoundAll(r.contactPressure);
   RoundAll(r.nodeFactorOfSafety);
+  RoundAll(r.stressTop);
+  RoundAll(r.stressBottom);
   for (FemResults::ModeShape& m : r.modes)
     RoundAll(m.displacement);
 }
@@ -4932,6 +4955,10 @@ bool PerNode(const FemResults& r, size_t n) {
   if (!r.contactPressure.empty() && r.contactPressure.size() != n)
     return false;
   if (!r.nodeFactorOfSafety.empty() && r.nodeFactorOfSafety.size() != n)
+    return false;
+  if (!r.stressTop.empty() && r.stressTop.size() != n)
+    return false;
+  if (!r.stressBottom.empty() && r.stressBottom.size() != n)
     return false;
   for (const FemResults::ModeShape& m : r.modes)
     if (m.displacement.size() != n)
@@ -4961,6 +4988,8 @@ void Renumber(FemResults& r, const std::vector<int>& kept,
   Gather(r.heatFlux, kept);
   Gather(r.contactPressure, kept);
   Gather(r.nodeFactorOfSafety, kept);
+  Gather(r.stressTop, kept);
+  Gather(r.stressBottom, kept);
   for (FemResults::ModeShape& m : r.modes)
     Gather(m.displacement, kept);
   if (r.maxVmNode >= 0)

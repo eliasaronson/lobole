@@ -33,14 +33,22 @@ inline constexpr ReferenceProcedure kReferenceProcedures[] = {
     {"contact (CalculiX)", "contact_block"},
     {"plasticity (CalculiX)", "plastic_bar"},
     {"static beam", "beam_tube, beam_ring, beam_portal, beam_offset"},
+    {"static shell", "shell_plate, shell_roof"},
+    {"modal shell", "shell_modal"},
 };
 
 // The procedure that solves `study`: a contact or a plastic study's are
 // CalculiX's, every other the in-house solver's by analysis type. Null for
-// a topology study, which no case verifies.
-inline const ReferenceProcedure* ReferenceProcedureOf(const Study& study) {
+// a topology study, which no case verifies. `shell`: a body of the run was
+// solved as a shell (docs/simulation/README.md#shell-studies).
+inline const ReferenceProcedure* ReferenceProcedureOf(const Study& study,
+                                                      bool shell = false) {
   std::string_view want;
-  if (study.IsBeam())
+  if (shell && study.type == AnalysisType::Static)
+    want = "static shell";
+  else if (shell && study.type == AnalysisType::Modal)
+    want = "modal shell";
+  else if (study.IsBeam())
     want = "static beam";
   else if (study.nonlinear.plasticity)
     want = "plasticity (CalculiX)";

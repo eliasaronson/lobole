@@ -626,6 +626,7 @@ set(core_sources
     src/core/fem/FemSolver.cpp
     src/core/fem/FemBeam.cpp
     src/core/fem/FemShell.cpp
+    src/core/fem/FemShellStudy.cpp
     src/core/fem/FemBeamStudy.cpp
     src/core/fem/FemTopo.cpp
     src/core/fem/FemThermal.cpp
@@ -1179,6 +1180,7 @@ set(app_sources
     src/remote/RemoteRequirements.cpp
     src/remote/RemoteSimulation.cpp
     src/remote/RemoteBeam.cpp
+    src/remote/RemoteShell.cpp
     src/remote/RemoteCam.cpp
     src/remote/RemoteInspection.cpp
     src/remote/RemoteScanCompare.cpp

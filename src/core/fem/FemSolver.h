@@ -37,6 +37,10 @@ struct StudyRun;
 
 namespace fem {
 
+// A body modelled as a shell: its plan and its job (FemShellStudy.h).
+struct ShellPlan;
+struct ShellJob;
+
 // Isotropic linear-elastic material in solver units.
 struct Material {
   double youngMPa = 0.0; // Young's modulus, MPa (E in GPa * 1000)
@@ -293,6 +297,13 @@ struct FemResults {
   std::vector<double> contactPressure;
   glm::dvec3 appliedN{0.0};
   bool hasApplied = false;
+
+  // A shell result (docs/simulation/README.md#shell-studies): the stress at
+  // the wall's top (the side its faces were picked on) and bottom at each
+  // node, world axes. `vonMises` and `stress` are then the worse of the two
+  // at each node, and the mid-surface's is their mean (the stress is linear
+  // through an isotropic wall). Empty on any other result.
+  std::vector<Stress> stressTop, stressBottom;
 };
 
 // How a face moved, as a rigid body: the small-displacement fit of its
@@ -867,6 +878,32 @@ struct StudyBodyResult {
     uint64_t fromStudy = 0;
   };
   Thermal thermal;
+  // A body solved as a shell (docs/simulation/README.md#shell-studies):
+  // its mesh is the wall's picked faces triangulated (tri6 boundary
+  // triangles with straight midsides, no tets), and this is what the model
+  // was and what it left out.
+  struct Shell {
+    bool on = false;
+    int elements = 0; // shell triangles
+    int nodes = 0;    // shell nodes (the mesh's corner nodes)
+    // Each picked face (its index in the body) and the wall it was
+    // solved at (mm).
+    std::vector<std::pair<int, double>> faceThickness;
+    // Sum of area x wall over the picked faces, and the body's volume
+    // (mm^3): what the model leaves out is the difference.
+    double modelledVolumeMm3 = 0.0;
+    double bodyVolumeMm3 = 0.0;
+    // The faces of the body that are neither picked, nor the wall's other
+    // side, nor a rim of it: a web inside a skin, a solid fill.
+    struct LeftOut {
+      int face = -1;
+      std::string element; // its stable name, "" when it has none
+      std::string feature; // the feature that made it
+      double areaMm2 = 0.0;
+    };
+    std::vector<LeftOut> leftOut;
+  };
+  Shell shell;
   // The results of case `k` (the only ones when there are no cases).
   const FemResults& Case(int k) const {
     return k >= 0 && k < static_cast<int>(cases.size()) ? cases[k] : results;
@@ -1118,6 +1155,10 @@ struct StudyJobBody {
   // The static study's thermal load, on this body (Kind None: none).
   ThermalLoad thermalLoad;
   double baseC = 0.0; // the lowest held or ambient temperature of `heat`
+  // A body meshed as a shell (FemShellStudy.h): the shell model, its
+  // supports and loads; `mesh` is then the picked faces' triangles drawn
+  // where they were picked, and nothing above but the name is read.
+  std::shared_ptr<const ShellJob> shell;
 };
 struct StudyJobInput {
   // Meshes MeshPlannedStudy made for a keyed body (StudyBodyPlan::meshKey),
@@ -1208,6 +1249,11 @@ struct StudyBodyPlan {
     double friction = 0.0;
   };
   std::vector<Contact> contacts;
+  // A body the simulation's geometry step models as a shell
+  // (docs/simulation/README.md#shell-studies): its picked faces and wall,
+  // set by PlanSimShells. `settings` still sizes its triangles; nothing is
+  // meshed as tets.
+  std::shared_ptr<const ShellPlan> shell;
 };
 // Where a meshed body touches a rigid support, as the imprint found it: the
 // faces of the meshed body's imprinted shape that it shares with the rigid

@@ -1,0 +1,24 @@
+{
+  "title": "A square plate under pressure, as shells",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a 100 x 100 x 1 mm steel plate (E 210 GPa, nu 0.3), its top face solved as shell elements, 0.01 MPa on it; simply supported (each rim held across the plate) and clamped (each rim fixed); 4 mm elements; the middle's deflection over q a^4 / D",
+  "quantities": {
+    "simply_supported": {
+      "kind": "theory",
+      "source": "Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 8: the simply supported square plate under uniform load, w = 0.00406 q a^4 / D",
+      "value": 0.00406,
+      "unit": "",
+      "tolerance": 0.02,
+      "reason": "thin-plate theory at a/t = 100, where Mindlin's shear adds under 0.1 %; the element converges to it from below as h^2 (0.02 % at 16 across on a structured mesh, tests/test_fem_shell.cpp), and Netgen's unstructured 25 across is within a percent"
+    },
+    "clamped": {
+      "kind": "theory",
+      "source": "Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 35: the clamped square plate under uniform load, w = 0.00126 q a^4 / D",
+      "value": 0.00126,
+      "unit": "",
+      "tolerance": 0.02,
+      "reason": "as simply supported; a clamped edge's moment gradient is steeper, 0.5 % at 16 across on a structured mesh"
+    }
+  }
+}

@@ -1696,6 +1696,16 @@ add_test(NAME sim_geometry_smoke
 set_tests_properties(sim_geometry_smoke PROPERTIES TIMEOUT 180
                      SKIP_RETURN_CODE 77)
 
+# Shell studies over the RPCs alone (docs/simulation/README.md
+# #shell-studies): a sheet-metal bracket as shells against the same study as
+# tet10 solids, what the model leaves out, a reopen, and the refusals.
+# Self-skips (77) without Netgen.
+add_test(NAME shell_study_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/shell_study_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(shell_study_smoke PROPERTIES TIMEOUT 300
+                     SKIP_RETURN_CODE 77)
+
 # A bearing load, a free-free modal study and a full result over the RPCs
 # alone (docs/simulation/README.md#bearing-loads, #free-free-modes,
 # #a-full-result): the clamp answers the bearing force, six rigid modes hold

@@ -386,6 +386,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Shell models ([../simulation/README.md#shell-studies](../simulation/README.md#shell-studies)): a simulation's `geometry.shells` (`[{body?, faces?, thickness_mm?, thickness_mm_expr?}]`, absent when none), and a static or modal result's shell bodies, each with `shell {elements, nodes, faces: [{face, thickness_mm}], modelled_volume_mm3, body_volume_mm3, left_out: [{face, area_mm2, element?, feature?}]}` and its fields' `stress_top` and `stress_bottom` (six a node, Voigt). Golden `vNEXT-shell-geometry`. |
 
 ## Paths in a project
 

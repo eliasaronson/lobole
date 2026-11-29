@@ -1,0 +1,8 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Bracket"},
+  "mesh_size": 4.0,
+  "studies": [[10, "Bracket as shells", true]],
+  "geometry": {"shells": [["", ["1/face5", "1/face2"], 2.0],
+                          ["Skin", [], 0.0]]},
+  "next_id_above": 10
+}

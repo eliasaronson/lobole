@@ -90,11 +90,28 @@ json GeometryJson(const fem::SimGeometry& g) {
       sj["flip"] = true;
     out["symmetry"] = std::move(sj);
   }
+  // The shells (docs/simulation/README.md#shell-studies), vNEXT.
+  if (!g.shells.empty()) {
+    out["shells"] = json::array();
+    for (const fem::ShellRegion& r : g.shells) {
+      json rj = json::object();
+      if (!r.body.empty())
+        rj["body"] = r.body;
+      if (!r.faces.empty()) {
+        rj["faces"] = json::array();
+        for (const ElementRef& f : r.faces)
+          rj["faces"].push_back(ElementRefJson(f));
+      }
+      if (r.thickness.value != 0.0 || !r.thickness.expr.empty())
+        WriteExpr(rj, "thickness_mm", r.thickness);
+      out["shells"].push_back(std::move(rj));
+    }
+  }
   return out;
 }
 
 fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
-  readctx::RefuseUnknownKeys(j, {"suppressed", "symmetry"},
+  readctx::RefuseUnknownKeys(j, {"suppressed", "symmetry", "shells"},
                              "simulation geometry");
   fem::SimGeometry g;
   if (j.contains("suppressed")) {
@@ -163,6 +180,48 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
         throw std::runtime_error("geometry.symmetry: `flip` is true or "
                                  "false");
       g.symmetry.flip = sj.at("flip").get<bool>();
+    }
+  }
+  if (j.contains("shells")) {
+    const json& list = j.at("shells");
+    if (!list.is_array())
+      throw std::runtime_error(std::string("geometry: `shells` is a list, "
+                                           "not ") +
+                               list.type_name());
+    if (subject != fem::SubjectKind::Part)
+      throw std::runtime_error("geometry.shells: a shell model is a part "
+                               "simulation's");
+    for (size_t i = 0; i < list.size(); ++i) {
+      const json& rj = list[i];
+      const std::string at = "geometry.shells[" + std::to_string(i) + "]";
+      if (!rj.is_object())
+        throw std::runtime_error(at + " is not an object");
+      readctx::RefuseUnknownKeys(
+          rj, {"body", "faces", "thickness_mm", "thickness_mm_expr"}, at);
+      fem::ShellRegion r;
+      if (rj.contains("body")) {
+        if (!rj.at("body").is_string())
+          throw std::runtime_error(at + ": `body` is a body's name");
+        r.body = rj.at("body").get<std::string>();
+      }
+      if (rj.contains("faces")) {
+        const json& fl = rj.at("faces");
+        if (!fl.is_array() || fl.empty())
+          throw std::runtime_error(at + ": `faces` is a list of faces");
+        for (const json& f : fl) {
+          r.faces.push_back(ElementRefFromJson(f));
+          if (!r.faces.back().IsSet())
+            throw std::runtime_error(at + ": a face names no face");
+        }
+      }
+      if (r.faces.empty() && r.body.empty())
+        throw std::runtime_error(at + ": names its faces, or the body whose "
+                                      "sheet it is");
+      ReadExpr(rj, "thickness_mm", r.thickness);
+      if (!(r.thickness.value >= 0.0) || !std::isfinite(r.thickness.value))
+        throw std::runtime_error(at + ": thickness_mm is 0 (measured) or "
+                                      "above");
+      g.shells.push_back(std::move(r));
     }
   }
   return g;

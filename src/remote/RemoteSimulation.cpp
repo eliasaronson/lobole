@@ -13,6 +13,7 @@
 #include "core/Units.h"
 #include "core/fem/Calculix.h"
 #include "core/fem/FemReferenceCases.h"
+#include "core/fem/FemShellStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/FemTopo.h"
@@ -21,6 +22,7 @@
 #include "remote/RemoteBeam.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // RequireFreshTabName
+#include "remote/RemoteShell.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById, SnapshotAssembly, OccurrenceMatrix
 #include "ui/BackgroundJobs.h"
@@ -1143,6 +1145,37 @@ json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
   } else {
     out["symmetry"] = nullptr;
   }
+  // The shells as set, and what each resolves to on the part now: its
+  // body, faces and walls, and what it leaves out.
+  json shells = json::array();
+  const Document* subject = sim.Subject().kind == fem::SubjectKind::Part
+                                ? ui::PartDocById(state, sim.Subject().docId)
+                                : nullptr;
+  std::vector<fem::ResolvedShell> resolved;
+  std::string why;
+  const bool ok = subject != nullptr && !g.shells.empty() &&
+                  fem::ResolveShells(*subject, g, resolved, &why);
+  for (size_t i = 0; i < g.shells.size(); ++i) {
+    const fem::ShellRegion& r = g.shells[i];
+    json rj = json::object();
+    if (!r.body.empty())
+      rj["body"] = r.body;
+    json faces = json::array();
+    for (const ElementRef& f : r.faces)
+      faces.push_back({{"feature_id", f.featureId}, {"element", f.name}});
+    rj["faces"] = std::move(faces);
+    rj["measured"] = !(r.thickness.value > 0.0);
+    if (r.thickness.value > 0.0)
+      rj["thickness_mm"] = r.thickness.value;
+    if (!r.thickness.expr.empty())
+      rj["thickness_mm_expr"] = r.thickness.expr;
+    if (ok && i < resolved.size())
+      rj["resolved"] = remote::ShellPlanJson(*subject, resolved[i]);
+    else if (!why.empty())
+      rj["error"] = why;
+    shells.push_back(std::move(rj));
+  }
+  out["shells"] = std::move(shells);
   return out;
 }
 
@@ -1236,7 +1269,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "studies; a participant's own mesh_size is MILLIMETRES), its studies, "
      "what it keeps stored (results, meshes), its geometry step (the "
      "features suppressed for the analysis, the symmetry plane: "
-     "set_sim_geometry) and whether it is the tab in front.",
+     "set_sim_geometry; each shell with what it resolves to now: its "
+     "body, faces and walls and what it leaves out) and whether it is the "
+     "tab in front.",
      "subject", remote::NoFlags,
      "simulations:{id:int, name:string, active:bool, subject:{type:string, "
      "id:int, name:string, present:bool}, configuration:int, "
@@ -1247,7 +1282,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "stored:{results:int, meshes:int}, geometry:{suppressed:{feature:int, "
      "name:string, part?:{id:int, name:string}}[], symmetry:{flip:bool, "
      "datum?:{id:int, name:string}, face?:{feature_id:int, "
-     "element:string}}|null}}[]"},
+     "element:string}}|null, shells:{body?:string, faces:{feature_id:int, "
+     "element:string}[], thickness_mm?:number, thickness_mm_expr?:string, "
+     "measured:bool, resolved?:object, error?:string}[]}}[]"},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1285,7 +1322,8 @@ static constexpr MethodDoc SimulationMethods[] = {
     {"set_sim_geometry",
      "Edit the geometry the analysis sees, for every study of the "
      "simulation (docs/simulation/README.md#the-geometry-step) {simulation?, "
-     "suppress?, unsuppress?, part?, symmetry?, flip?}, one undo step; the "
+     "suppress?, unsuppress?, part?, symmetry?, flip?, shells?}, one undo "
+     "step; the "
      "subject itself is never changed. `suppress` / `unsuppress`: features "
      "(each an id or a name; on an assembly's simulation of `part`, the "
      "part's tab name or id) taken out of the analysis shape or put back -- "
@@ -1303,8 +1341,24 @@ static constexpr MethodDoc SimulationMethods[] = {
      "made (naming both), a datum that is not a plane, a face that is not "
      "flat, and on an assembly a symmetry plane or a study solved beside a "
      "neighbour. Every result and mesh it reaches reads stale. Answers the "
-     "simulation's `geometry` as list_simulations does.",
-     "flip, part, simulation, suppress, symmetry, unsuppress"},
+     "simulation's `geometry` as list_simulations does. `shells`: the walls "
+     "solved as shell elements instead of tets "
+     "(docs/simulation/README.md#shell-studies), a list replacing the one "
+     "there ([] or null clears it), each {faces?: the faces of ONE side of "
+     "the wall (element names or {feature_id, element}), body?: the body's "
+     "name, alone meaning its largest face and every face joined to it "
+     "smoothly -- a sheet's one side; thickness_mm? (+_expr): the wall, "
+     "checked against what is measured across each face (within a tenth), "
+     "default each face's own measured wall or a sheet-metal part's gauge}. "
+     "A body with a shell is meshed as shells, all of it: the picked faces "
+     "triangulated and moved half a wall in, and what they do not cover is "
+     "not modelled -- the answer's `shells[].left_out` names those faces "
+     "(a web inside a skin, a solid fill) and the volume modelled against "
+     "the body's, and under half the body is refused. A part simulation's, "
+     "static or modal, in-house, with fixed supports, forces, pressures and "
+     "gravity on whole faces; a face of the wall's other side holds or loads "
+     "the shell under it, a rim face the shell's edge.",
+     "flip, part, shells, simulation, suppress, symmetry, unsuppress"},
     {"check_sim_geometry",
      "Read-only: what in a study's analysis shape (with the suppressed "
      "features out, before the symmetry cut) is smaller than the element "
@@ -2802,7 +2856,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                           state.parts[*ui::SlotIndexById(state, simSlot)]);
   }
   if (m == "set_sim_geometry") {
-    // rpc-params: flip, part, suppress, symmetry, unsuppress
+    // rpc-params: flip, part, shells, suppress, symmetry, unsuppress
     fem::SimGeometry g = host.sim->Geometry();
     const bool assembly = host.IsAssembly();
     // The part the features are in: the subject, or on an assembly's
@@ -2920,6 +2974,97 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         throw std::runtime_error("flip keeps the other side of the symmetry "
                                  "plane, and there is none: set `symmetry`");
       g.symmetry.flip = p.at("flip").get<bool>();
+    }
+    if (p.contains("shells")) {
+      const json& v = p.at("shells");
+      if (assembly)
+        throw std::runtime_error("a shell model is a part simulation's: an "
+                                 "assembly's simulation meshes its parts as "
+                                 "solids");
+      if (!v.is_null() && !v.is_array())
+        throw std::runtime_error("shells is a list of {faces?, body?, "
+                                 "thickness_mm?}, or null; got " +
+                                 v.dump());
+      g.shells.clear();
+      if (v.is_array())
+        for (size_t i = 0; i < v.size(); ++i) {
+          const json& e = v[i];
+          const std::string at = "shells[" + std::to_string(i) + "]";
+          if (!e.is_object())
+            throw std::runtime_error(at +
+                                     " is {faces?, body?, "
+                                     "thickness_mm?}; got " +
+                                     e.dump());
+          for (const auto& [k, x] : e.items())
+            if (k != "faces" && k != "body" && k != "thickness_mm" &&
+                k != "thickness_mm_expr")
+              throw std::runtime_error(at + ": unknown key '" + k +
+                                       "' (accepted: faces, body, "
+                                       "thickness_mm, thickness_mm_expr)");
+          fem::ShellRegion r;
+          if (e.contains("body")) {
+            if (!e.at("body").is_string())
+              throw std::runtime_error(at + ": body is a body's name");
+            r.body = e.at("body").get<std::string>();
+          }
+          if (e.contains("faces")) {
+            const json& fl = e.at("faces");
+            if (!fl.is_array() || fl.empty())
+              throw std::runtime_error(at + ": faces is a list of faces");
+            for (const json& fv : fl) {
+              ElementRef ref;
+              if (fv.is_string())
+                ref = ElementRef{0, fv.get<std::string>()};
+              else if (fv.is_object() && fv.contains("element") &&
+                       fv.at("element").is_string())
+                ref = ElementRef{fv.value("feature_id", uint64_t{0}),
+                                 fv.at("element").get<std::string>()};
+              else
+                throw std::runtime_error(at +
+                                         ": a face is its element name "
+                                         "or {feature_id, element}; "
+                                         "got " +
+                                         fv.dump());
+              fem::ResolvedFace rf;
+              std::string why;
+              if (part == nullptr ||
+                  !fem::ResolveFace(*part, ref, at + "'s face", rf, &why))
+                throw std::runtime_error(why);
+              ref.featureId = part->GetBodies()[rf.bodyIndex].createdBy;
+              r.faces.push_back(ref);
+            }
+          }
+          if (r.faces.empty() && r.body.empty())
+            throw std::runtime_error(at + ": name its faces, or the body "
+                                          "whose sheet it is");
+          ExprValue t;
+          bool given = false;
+          if (e.contains("thickness_mm") || e.contains("thickness_mm_expr")) {
+            json both = json::object();
+            for (const char* k : {"thickness_mm", "thickness_mm_expr"})
+              if (e.contains(k))
+                both[k] = e.at(k);
+            given = ReadExprParam(both, "thickness_mm", t);
+            std::string why;
+            if (given && t.Bound() &&
+                !EvaluateSlot(ExprSlot(t, ExprQuantity::Other, "thickness_mm"),
+                              part != nullptr ? part->Symbols()
+                                              : state.projectSymbols,
+                              &why))
+              throw std::runtime_error(at + ": thickness_mm_expr '" + t.expr +
+                                       "': " + why);
+          }
+          if (given) {
+            if (!std::isfinite(t.value) || t.value <= 0.0)
+              throw std::runtime_error(at +
+                                       ": thickness_mm is a wall in "
+                                       "millimetres above 0 (leave it "
+                                       "out to measure it); got " +
+                                       std::to_string(t.value));
+            r.thickness = t;
+          }
+          g.shells.push_back(std::move(r));
+        }
     }
     const fem::SimContext ctx = ui::SimContextFor(state, *host.sim);
     const std::string why =
@@ -4509,7 +4654,11 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         j["input_hash"] = inputhash::Hex(rt->inputHash);
       // What the procedure rests on (docs/simulation/reference-cases.md).
       if (j.contains("receipt"))
-        if (const fem::ReferenceProcedure* rp = fem::ReferenceProcedureOf(*s))
+        if (const fem::ReferenceProcedure* rp = fem::ReferenceProcedureOf(
+                *s, std::any_of(rt->bodies.begin(), rt->bodies.end(),
+                                [](const fem::StudyBodyResult& b) {
+                                  return b.shell.on;
+                                })))
           j["receipt"]["verified_by"] = {
               {"procedure", std::string(rp->procedure)},
               {"cases", std::string(rp->cases)},
@@ -4629,6 +4778,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         }
         if (s->freeFree)
           bj["rigid_modes"] = rigid;
+        if (b.shell.on) {
+          elements += static_cast<std::size_t>(b.shell.elements);
+          bj["shell"] = remote::ShellBodyJson(host.part, b, -1);
+        }
         bodies.push_back(std::move(bj));
       }
       json out{{"type", "modal"},      {"nodes", nodes},
@@ -5084,6 +5237,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       json bj = {{"body", b.bodyName},
                  {"max_von_mises_mpa", b.results.maxVonMises},
                  {"max_displacement_mm", b.results.maxDisplacement}};
+      if (b.shell.on) {
+        elements += static_cast<std::size_t>(b.shell.elements);
+        bj["shell"] = remote::ShellBodyJson(host.part, b, -1);
+      }
       const auto mp =
           fem::StudyMaterialRow(*s, host.BodyMaterial(*s, b.bodyIndex));
       if (!b.results.reactions.empty())
