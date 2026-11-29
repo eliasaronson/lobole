@@ -10,6 +10,13 @@ Published benchmarks and closed forms the solvers are run against, each through 
 |---|---|---|---|---|---|<!-- ccx -->---|---<!-- /ccx -->|---|
 | A bar in tension (`bar`) | u_end | Hooke's law: u = F L / (E A) | 0.047619 mm | 0.047619 | 0.00 % | <!-- ccx -->0.047619 | 0.00 %<!-- /ccx --> | 0.001 % |
 | A bar in tension (`bar`) | sigma | sigma = F / A | 100 MPa | 100 | 0.00 % | <!-- ccx -->100 | 0.00 %<!-- /ccx --> | 0.001 % |
+| An L-frame whose members miss (`beam_offset`) | tip | unit load, the offset a member of infinite stiffness: P b^3/3EI + P b/(k G A) (the leg bent), P a/(E A) (the arm pulled) and P a (e^2 + b^2)/(E I) (the arm bent by the moments e P and b P the joint carries); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335). Without the offset it would be 3.8 % less | 0.10805 mm | 0.10805 | 0.00 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.0001 % |
+| A portal frame swayed at its top (`beam_portal`) | sway | slope-deflection, fixed feet, rigid joints, bending only: theta = 3 a psi / (2a + 3b) and (4a/h)(6 psi - 3 theta) = P, a = E I / h, b = E I / L; the sway is psi h | 89.277 mm | 89.423 | +0.16 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.5 % |
+| A ring of bent tube pinched across a diameter (`beam_ring`) | pinch | Castigliano on a ring of radius R in bending, stretch and shear: dD = (W R^3 / EI) (pi/4 (1 + a + b) - 2/pi), a = I / (A R^2), b = E I / (k G A R^2); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335). Roark's thick ring (Table 9.2 case 1) adds the curved beam's coupling of bending and stretch, (1 - a + b) pi/4 - 2 (1 - a)^2 / pi, 0.20 % less here; a chain of straight elements has no such coupling | 1.2607 mm | 1.2587 | -0.15 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.3 % |
+| A tube bent, twisted and pulled (`beam_tube`) | tip_bend | Timoshenko beam: P L^3 / 3EI + P L / (k G A); Cowper's shear coefficient of a hollow circle, k = 6(1+nu)(1+m^2)^2 / ((7+6nu)(1+m^2)^2 + (20+12nu)m^2), m = ri/ro (J. Appl. Mech. 33 (1966) 335) | 18.665 mm | 18.665 | 0.00 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.0001 % |
+| A tube bent, twisted and pulled (`beam_tube`) | twist | theta = T L / (G J), J = 2I for a circular tube | 0.02839 rad | 0.02839 | 0.00 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.0001 % |
+| A tube bent, twisted and pulled (`beam_tube`) | stretch | Hooke's law: u = F L / (E A) | 0.30944 mm | 0.30944 | 0.00 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.0001 % |
+| A tube bent, twisted and pulled (`beam_tube`) | root_stress | sigma = M c / I at the clamp, M = P L, c = OD/2 | 232.97 MPa | 232.97 | 0.00 % | <!-- ccx -->n/a | <!-- /ccx --> | 0.0001 % |
 | A lug under a bearing load (`bearing_lug`) | bearing_peak | the cosine pressure a pin puts on its hole, peak 4 P / (pi d t) (the pin-joint bearing distribution: Pilkey, Peterson's Stress Concentration Factors, 3rd ed., 2008, ch. 5, pin joints); at the surface the radial stress is the pressure | 15.915 MPa | 16.105 | +1.19 % | <!-- ccx -->16.105 | +1.19 %<!-- /ccx --> | 8 % |
 | A lug under a bearing load (`bearing_lug`) | reaction | statics: the clamp carries the whole force a bearing load applies (its pressure is scaled to add up to it exactly) | 400 N | 400 | 0.00 % | <!-- ccx -->400 | 0.00 %<!-- /ccx --> | 0.0001 % |
 | A cantilever's tip deflection (`cantilever`) | tip | Timoshenko beam: P L^3 / 3EI + P L / (k G A), k = 10(1 + nu)/(12 + 11 nu) (Cowper, J. Appl. Mech. 33 (1966) 335) | 1.9193 mm | 1.9036 | -0.82 % | <!-- ccx -->1.9036 | -0.82 %<!-- /ccx --> | 2 % |
@@ -46,6 +53,33 @@ Verifies static tet10. a 100 x 10 x 10 mm steel bar on rollers at x = 0, y = 0 a
 
 - **u_end**, theory: the field is linear, which a tet10 holds exactly: what is left is rounding: a saved result keeps its fields as float (seven digits), and CalculiX prints seven.
 - **sigma**, theory: uniform stress, exact in the element; what is left is rounding: a saved result keeps its fields as float (seven digits), and CalculiX prints seven.
+
+### An L-frame whose members miss (`beam_offset`)
+
+Verifies static beam. a 600 mm arm along x clamped at its root and a 120 mm leg along y starting 25 mm above the arm's end, both 40 x 2 steel tube, 100 N along x at the leg's tip.
+
+- **tip**, theory: the rigid link is exact (the leg's six DOF are the arm's through the offset), and so is each element: what is left is rounding.
+
+### A portal frame swayed at its top (`beam_portal`)
+
+Verifies static beam. two 1500 mm columns and a 2000 mm beam of 25.4 x 2.4 steel tube, the feet fixed, 1 kN across the top.
+
+- **sway**, theory: slope-deflection leaves out the columns' stretch under the overturning moment and the members' shear, which the beams have: a few tenths of a percent at these proportions.
+
+### A ring of bent tube pinched across a diameter (`beam_ring`)
+
+Verifies static beam. two half rings of 20 x 2 steel tube on a 200 mm former, end to end, held at the bottom, 1 kN down at the top.
+
+- **pinch**, theory: each bend is a chain of chords whose sag is a hundredth of the OD (0.2 mm, 5.1 degrees a chord on R 200): the polygon is a little stiffer and shorter than the circle, about 1e-3 here.
+
+### A tube bent, twisted and pulled (`beam_tube`)
+
+Verifies static beam. an 800 mm steel tube, 25.4 x 1.65, clamped at one end; three cases at the free end: 200 N across it, 50 N*m about it, 10 kN along it.
+
+- **tip_bend**, theory: the element is exact at its nodes for a prismatic member under end loads: what is left is rounding.
+- **twist**, theory: the element is exact at its nodes for a prismatic member under end loads: what is left is rounding.
+- **stretch**, theory: the element is exact at its nodes for a prismatic member under end loads: what is left is rounding.
+- **root_stress**, theory: the section forces are exact at the element's ends.
 
 ### A lug under a bearing load (`bearing_lug`)
 
