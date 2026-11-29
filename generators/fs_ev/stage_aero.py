@@ -169,9 +169,9 @@ def build_refs(d, g, rec):
 
 
 def solve_one(d, name, mesh, material, supports, load):
-    """One static study, one load: the GPU's iterative path (a study with
-    several load cases is factorised once on the CPU, which at this size
-    ran the machine out of memory)."""
+    """One static study, one load, on the GPU's iterative path: each case
+    is its own study so a case cut off by STUDY_CAP_S costs only itself
+    and the per-case cache keeps the others."""
     st = d.call("add_study", type="static", name=name)
     sid = st.get("id", st.get("study"))
     ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
