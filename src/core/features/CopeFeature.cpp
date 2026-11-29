@@ -62,6 +62,14 @@ CADShape MitreCutter(const glm::dvec3& at, const glm::dvec3& keep,
   return box;
 }
 
+// Does `cutter` take anything from `shape`? Asked only when a cut removed
+// nothing, to tell a joint an earlier cut already made from one never
+// reached.
+bool RemovesFrom(const CADShape& shape, const CADShape& cutter) {
+  const CADShape common = shape.Intersection(cutter);
+  return common.IsValid() && common.Volume() > 1e-6;
+}
+
 // Where two members MEET: the closest approach of their CENTRELINES.
 //
 // Not their nearest ends — members are drawn LONG, a diameter past each node,
@@ -197,6 +205,7 @@ bool CopeFeature::Execute(RegenContext& ctx) {
 
   CADShape shape = member->shape;
   ElementMap map = member->elementMap;
+  const CADShape uncut = member->shape; // before any of this Cope's cuts
 
   // Two lists, two cuts. `against` is a neighbour whose SIDE this member
   // lands on and wants a fishmouth; `mitre` is one it meets END TO END and
@@ -324,6 +333,16 @@ bool CopeFeature::Execute(RegenContext& ctx) {
       cutter.GetBoundingBox(clo, chi);
       const bool apart = hi.x < clo.x || chi.x < lo.x || hi.y < clo.y ||
                          chi.y < lo.y || hi.z < clo.z || chi.z < lo.z;
+      if (!cut.asMitre && &cut != &cuts.front() && RemovesFrom(uncut, cutter)) {
+        // A COPE at a crowded node: the member reached this neighbour, but
+        // an earlier cut of this Cope — the member the node is capped on,
+        // usually — already took the overlap
+        // (docs/tube/README.md#nodes-and-the-through-member). A cope that
+        // removes nothing from the UNCUT member has not reached its
+        // neighbour's surface, and that is still refused: a gap in the
+        // frame.
+        continue;
+      }
       if (apart) {
         SetError(std::string(what) + " to '" + f->GetName() +
                  "' removed nothing — the two do not reach each other, so "
@@ -332,9 +351,7 @@ bool CopeFeature::Execute(RegenContext& ctx) {
         // A member is cut for every joint it has, in order, and an earlier
         // cut at the same END can already have taken everything past this
         // plane. Then there is nothing left to do and nothing wrong: the
-        // member already stops inside it. Only a mitre gets this — a COPE
-        // that removes nothing has not reached its neighbour's surface, and
-        // that is a gap in the frame.
+        // member already stops inside it.
         continue;
       } else {
         SetError(

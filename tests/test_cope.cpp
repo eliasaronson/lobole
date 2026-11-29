@@ -304,3 +304,36 @@ TEST_CASE("A mitre's angle follows the corner", "[tube][cope]") {
   CHECK(right < shallow - 1.0); // a right angle reaches past it
   CHECK(sharp < right - 1.0);   // a sharp corner reaches further
 }
+
+TEST_CASE("A cope whose overlap an earlier cut already took is accepted",
+          "[tube][cope]") {
+  // A crowded node: the member is coped to the tube the node is capped on
+  // first, and that cut can take everything a later neighbour would have.
+  // It reached that neighbour, so it is not a gap in the frame; a cope that
+  // never reached its neighbour is still refused.
+  Document doc;
+  const uint64_t cap = AddTube(doc, "Cap", {0, -300, 0}, {0, 300, 0}, 50, 3);
+  const uint64_t inner = AddTube(doc, "Inner", {0, 0, 0}, {0, 0, 20}, 10, 1);
+  const uint64_t member =
+      AddTube(doc, "Member", {300, 0, 0}, {0, 0, 0}, 19.05, 1.65);
+  const uint64_t far =
+      AddTube(doc, "Far", {0, 0, 500}, {0, 100, 500}, 19.05, 1.65);
+  REQUIRE(doc.Regenerate());
+  const double before = VolumeOf(doc, member);
+
+  SECTION("taken by the cut before it") {
+    auto cope = std::make_unique<CopeFeature>(
+        "Cope", member, std::vector<uint64_t>{cap, inner});
+    cope->gap = 0.25;
+    doc.AddFeature(std::move(cope));
+    REQUIRE(doc.Regenerate());
+    CHECK(VolumeOf(doc, member) < before);
+  }
+  SECTION("never reached") {
+    auto cope = std::make_unique<CopeFeature>("Cope", member,
+                                              std::vector<uint64_t>{cap, far});
+    cope->gap = 0.25;
+    doc.AddFeature(std::move(cope));
+    CHECK_FALSE(doc.Regenerate());
+  }
+}
