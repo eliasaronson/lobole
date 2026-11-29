@@ -208,8 +208,10 @@ on a part with no tube rules.
 
 `check_frame` — is the frame a truss, and can its nodes be built, on the
 member graph rather than the geometry (`src/core/tube/Frame.cpp`). Each
-member's centreline is clipped to where its metal is, since members are
-swept long, and each carries the joints its part's Copes cut on it. Kinds:
+member carries its design path, its centreline clipped to where its metal
+is (members are swept long), and the joints its part's Copes cut on it;
+loose ends and bays are read on [the joint graph](#the-joint-graph), the
+node checks on the clipped centrelines. Kinds:
 `member_end_unattached`, `joint_on_a_bend`, `bay_not_triangulated` (a
 four-member loop with no diagonal, flat to 5% of its own diagonal, remembered
 by its four corners; past twelve, the rest are counted in `not_checked`),
@@ -221,12 +223,31 @@ them and says to run one through and cope the others to it),
 two or more of the others at one end) and `metal_past_node` (a coped end
 whose axis runs into its neighbour and out the far side: a cope cuts only to
 the node, so that metal stands proud; `actual` is how far, in mm).
-`not_checked` also names stiffness (a beam model's question) and panels (a
+`not_checked` also names stiffness (a [beam study](../simulation/README.md#beam-studies)'s question) and panels (a
 floor or firewall braces a bay as surely as a diagonal, and nothing here can
 see one), so an empty `violations` is not a claim that the frame is stiff.
 
 Both return `{violations[]{kind, message, member, bend, actual, required},
 members_checked, bends_checked, not_checked}`.
+
+### The joint graph
+
+Where members meet, found on their DESIGN paths, not their metal
+(`tube::FindJoints`): a member coped onto a neighbour at a shallow angle
+stops far short of its node in metal (43 mm at 33 degrees), and a graph
+found from the metal left that diagonal hanging and its bay a mechanism.
+The Copes state the topology. For each neighbour a Cope names, the joint is
+the closest approach of the member's end stretch (two ODs plus the
+neighbour's, never past the middle) to the neighbour's path, or for a
+`mitre` to the neighbour's end stretch; an end joins where the axes come
+within the two radii, or, where neither end does, the closer within the two
+diameters (an eccentric joint). A neighbour's joint landing at a member's
+own end joins that end too (a corner). An end no Cope names joins the
+nearest path within one OD of it, end to PATH; otherwise it is unattached.
+Each joint records the arc length along both paths, the two points and how
+far they miss (`eccentricity`), and each member the span between its end
+joints (a mitred end drawn long carries nothing past its node). A beam
+study is built on the same graph.
 
 ## Exports
 
@@ -249,7 +270,7 @@ members_checked, bends_checked, not_checked}`.
 
 `src/core/tube/` — `Rules.{h,cpp}` (stock, rules, bend arithmetic), `Check`
 (check_tube), `CutList` (members, measured cut length, stick packing),
-`Frame` (check_frame). `src/core/features/CopeFeature.{h,cpp}`,
+`Frame` (the joint graph and check_frame). `src/core/features/CopeFeature.{h,cpp}`,
 `PipeFeature`, `CurveFeature`. RPCs in `src/remote/RemoteTube.cpp`
 (`set_tube_rules`, `get_tube_rules`, `check_tube`, `check_frame`,
 `export_cut_list`, `export_bend_schedule`, `export_members`) and
@@ -265,7 +286,8 @@ set, validation, every `check_tube` kind), `tests/test_cope.cpp` (neighbour
 survives, hollow neighbour cuts as solid, a cope that meets nothing, a gap on
 a non-tube, a cope onto a bend, mitres and their angles, a cope whose overlap
 an earlier cut took), `tests/test_frame.cpp`
-(every `check_frame` kind, a capped corner reported clean), `tests/test_curve3d.cpp` (bent path), and the
+(every `check_frame` kind, a capped corner reported clean, a shallow coped
+diagonal triangulating its bay), `tests/test_curve3d.cpp` (bent path), and the
 tube section of `tests/headless_smoke.py` (schedule, cope, CSVs, member
 STEPs, `curve_points`).
 
@@ -273,8 +295,9 @@ STEPs, `curve_points`).
 
 - A weld is not a model object; a Cope saying two members meet is where one
   would hang.
-- No beam elements: FEM meshes tet10 solids, so a frame's stiffness is not
-  answered (`check_frame` says so).
+- A frame's stiffness is a [beam study](../simulation/README.md#beam-studies),
+  which models a bend as straight elements of the tube's own section: the
+  bent tube's extra flexibility and its thinned wall are not modelled.
 - The exact contact sweep over a whole frame takes minutes; the chassis
   generator makes it opt-in (`--contact`).
 - Ovality and springback are not modelled; a tube is not marked with its name

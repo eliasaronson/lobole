@@ -171,8 +171,10 @@ them:
     far end, for machining and hand-editing.
 - **Tolerances:** an inferred stack-up chain (`stack_up` sums a chain the
   caller states), and general-tolerance tables (ISO 2768).
-- **Beam elements** for tube frames: `check_frame` checks the member graph,
-  not stiffness, and FEM has only tet10 elements.
+- **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
+  drawing the result on the tubes, CalculiX `B32` as a cross-check, modal
+  and buckling on beams, and a bent tube's flexibility (Karman) and
+  thinning.
 
 ## 5. Interchange
 

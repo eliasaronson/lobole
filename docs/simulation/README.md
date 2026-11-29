@@ -3761,6 +3761,144 @@ the simulation's mesh.
   gear's popover driving the result, the face's summary, the sizes on
   disk).
 
+## Beam studies
+
+A tube frame built with the tube system ([../tube/README.md](../tube/README.md))
+is a space frame of welded beams, and a beam study models it as one:
+`add_study {model: beam}` (`set_study model` changes it), a static study of
+the part's tube members (`src/core/fem/FemBeam.{h,cpp}`,
+`FemBeamStudy.{h,cpp}`; the RPC halves in `src/remote/RemoteBeam.cpp`). A
+coped multi-body frame solved as tet10 solids is one unconnected body per
+member; fused, its peaks are the joints' singularities. A beam model
+answers the frame's stiffness and each member's forces.
+
+### The model is built from the design
+
+- **Members**: every body whose provenance is a Pipe on a bent path
+  (`tube::MemberBodies`, the walk the cut list makes), with that Pipe's OD
+  and wall, along its DESIGN path, sampled so a bend's chords sag under a
+  hundredth of the OD. A Pipe that made several bodies (a mirror) names each
+  by its body. Any other body (a tab, a gusset, a panel) is not modelled and
+  is listed in `frame.not_modelled`: leaving it out is a lower bound on
+  stiffness.
+- **Joints** are the frame's joint graph
+  ([the joint graph](../tube/README.md#the-joint-graph)): the Copes state
+  which members meet, the joint is the closest approach of the two paths,
+  and an end no Cope names joins the nearest path within one OD. A member's
+  stretch past its end joints (a mitred end drawn long) is not modelled.
+- Where the paths meet (within a hundredth of the smaller OD) the two
+  members share a node; where they miss (a gap joint, a support landing off
+  its node) the two nodes are tied by an exact **rigid link**: the slave's
+  six DOF are eliminated through the master's, `u_s = u_m + theta_m x d`,
+  rather than a stiff beam that costs conditioning and is not rigid. A
+  joint reports its `eccentricity_mm` and whether it is `linked`.
+
+### The element and the solve
+
+Two-node 3D **Timoshenko** beams, 12 DOF, the thin- or thick-walled
+circular section from OD and wall (A, I, J = 2I, Cowper's shear
+coefficient for a hollow circle), exact at the nodes for a prismatic member
+under end loads; a circular section has no preferred orientation, so a beam
+takes no "which way is y". Gravity is a consistent line load (q L / 2 and
+the fixed-end moments q L^2 / 12 at each end). The solve is direct,
+`SimplicialLDLT` on the CPU, every case on one factor (`solver: cpu (beam,
+SimplicialLDLT)`); the GPU solver is a tet10 SpMV and is never offered. A
+free rigid motion (a frame pinned on one line is free to turn about it) is
+refused before the solve, naming the axis, and so is a residual over 1e-6.
+A beam study is solved on the call, in milliseconds (an `async` run
+answers with the result); its result is not saved with the project, and a
+reopened study is run again.
+
+### Supports and loads at points
+
+A beam study's loads are anchored at points, never faces, since a frame's
+loads arrive at pickups, belt anchors and a hoop's top. `point_mm` (the
+part's frame; each coordinate a number or an expression of the variables,
+so a pickup variable moves the load with it) resolves to the nearest point
+of the nearest member's path, which becomes a node. A point farther than
+one OD from every path is refused unless `link: true`, which puts a node at
+the point tied to that nearest point by a rigid link (a tab, exact).
+`joint: [member, member]` names a joint instead.
+
+- Supports: `fixed` (six DOF), `pinned` (three translations), `held {hold:
+  [x, y, z, rx, ry, rz]}`, world axes, at zero. Two supports tied into one
+  rigid group are refused.
+- Loads: `force {force_n}`, `moment {moment_nmm}`, gravity (`set_study
+  gravity`), and `couple {points_mm, torque_nmm, axis_origin_mm, axis_dir,
+  direction?}`: equal forces at the points summing to the torque about the
+  axis, each square to the axis and its lever, or, with `direction`, each
+  along it signed by its lever (a frame twisted through vertical wheel
+  loads). Load cases group them as on a solid study.
+- A face load type (pressure, torque, bearing, ...) on a beam study and a
+  point, joint, link, `pinned`, `moment` or `couple` on a solid study are
+  refused, naming what the model takes; modal and buckling beam studies are
+  refused (the element would need its consistent mass and geometric
+  stiffness).
+
+### Beam stresses
+
+Per element end, the section forces in its own axes, and from them, with c
+= OD / 2: the axial stress N/A, the bending stress |M| c / I (the resultant
+of both moments, the extreme fibre's for a circular section), the torsion
+T c / J and the transverse shear 2V/A; the combined stress is
+sqrt(sigma^2 + 3 tau^2) with sigma the axial plus bending and tau the
+torsion plus shear stress, each at its peak (conservative). A member's
+factor of safety is its material's yield (the study's own material when it
+states one) over its peak.
+
+### What the result says
+
+`study_results` gives, per case, each member's largest |N|, |V|, |T|, |M|,
+its combined stress with `at_mm` (the arc length along its path where it
+peaks) and its factor of safety, the `reactions` per support, each load's
+`load_points` (displacement and rotation), and with `nodes: true` every
+node's; the `frame` block lists the members as modelled, the joints, the
+unattached ends, what was not modelled, and the mass twice: `mass_kg` the
+model's (sections times node-to-node lengths) and `path_mass_kg` the whole
+design paths. `not_checked` names what the model does not have: the bent
+tube's extra flexibility (Karman's ovalisation factor) and its wall thinned
+on the outside of the bend (each bend is straight elements of the tube's
+own section), the joints' flexibility and the weld's stress concentration,
+buckling, and the bodies not modelled. The receipt claims no member yields,
+a prediction.
+
+**Torsional stiffness is a probe**, not a study: `study_results {rotation:
+{points_mm, axis_origin_mm, axis_dir}}` gives per case the least-squares
+rigid rotation of the nodes nearest those points about the axis, sum u.(a x
+r) / sum |a x r|^2, and `torsional_stiffness_nm_per_deg` when the case
+carries one couple about the same axis. A frame's: the rear pickups
+`pinned` (linked), a couple at the front pickups, the probe at the front
+pickups about x.
+
+Each member also carries `fibre_stress_mpa`, the extreme fibre's von
+Mises with no transverse shear, sqrt((N/A + M c/I)^2 + 3 (T c/J)^2): where
+a thin tube's bending peaks, the shear from V is zero, so this is the
+fibre's own stress and what an Euler-Bernoulli frame model reports. The
+combined stress adds 2V/A at the same fibre, conservatively: next to a
+point load it is the larger by far (on the FS frame's main hoop under the
+SES top load, 302 MPa combined against 172 at the fibre).
+
+### Measured
+
+On the FS EV frame (82 members, 199 joints, 4 of them linked, 194 nodes),
+against `generators/fs_ev/fs_frame_fem.py`'s Euler-Bernoulli model on the
+same graph (`generators/fs_ev/beam_compare.py`): solved with the shear
+flexibility switched off, the two agree to 0.4 % on the torsional
+stiffness (2876 against 2864 N*m/deg, the generator's own measure of the
+twist), 0.5 % on every whole-frame rule case's peak fibre stress and 0.9 %
+on its load-point displacement, so the graph, the links and the element
+are the same model. As built (Timoshenko), the frame is 3.2 % softer in
+torsion (2773 N*m/deg; 2910 by the least-squares rotation, which also
+counts the pickups' sideways motion) and moves up to 5 % more at its load
+points: the shear flexibility of short members, which an Euler-Bernoulli
+model leaves out.
+
+The reference cases `beam_tube`, `beam_ring`, `beam_portal` and
+`beam_offset` ([reference cases](#reference-cases)) verify the procedure
+(`static beam`): a cantilever with shear, torsion and tension to rounding,
+a ring of bent tube against its closed form, a portal frame against
+slope-deflection and an eccentric L-frame's rigid link by unit load.
+
 ## Not done
 
 - Fatigue.
@@ -3790,8 +3928,12 @@ the simulation's mesh.
   sought for each body; a body meshed in several pieces is not split).
 - A bearing load under a symmetry cut, on part of a face, or following a
   bore as it deforms under large deformation (it is a dead load there).
-- Shell and beam elements; adaptive refinement over the whole field (the
-  convergence check refines only the faces its peaks lie on).
+- Shell elements; adaptive refinement over the whole field (the
+  convergence check refines only the faces its peaks lie on). On a beam
+  study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
+  flexibility and thinning, a member subset, drawing the result on the
+  tubes, a saved result, a CalculiX cross-check (`solver: calculix` is
+  refused on a beam study), and a beam study on an assembly.
 - Suppressing a feature for the analysis on an assembly study beside a
   neighbour, and a symmetry cut on an assembly
   ([the geometry step](#the-geometry-step)); a cut of a modal, buckling or
