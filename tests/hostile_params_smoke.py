@@ -319,6 +319,9 @@ class Sweep:
     # --- the instance -----------------------------------------------------
     def launch(self, state_home=None):
         env = dict(os.environ if self.env is None else self.env)
+        # The relaunch after a crash names the dead one's state dir; a first
+        # launch gets launch_app's own scratch one, never the shell's.
+        env.pop("XDG_STATE_HOME", None)
         if state_home:
             env["XDG_STATE_HOME"] = state_home
         self.app = launch_app(self.binary, self.extra_args, env=env)

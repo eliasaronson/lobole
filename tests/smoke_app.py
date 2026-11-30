@@ -458,6 +458,12 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
         e.pop("WAYLAND_DISPLAY", None)
     # set_settings persists immediately headless (no GUI loop to debounce it),
     # so without this a suite run rewrites the developer's real preferences.
+    # A caller's own env may name them; the shell's never does -- an agent
+    # that exports a scratch XDG_STATE_HOME for its instances would
+    # otherwise hand every smoke the same state dir.
+    if env is None:
+        e.pop("XDG_CONFIG_HOME", None)
+        e.pop("XDG_STATE_HOME", None)
     e.setdefault("XDG_CONFIG_HOME", os.path.join(tmp, "config"))
     # ...and its STATE dir, where the recently-opened list, the autosaves and
     # the instance registry live. Without it a suite run pushed temp projects
