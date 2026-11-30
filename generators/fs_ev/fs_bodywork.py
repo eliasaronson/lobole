@@ -93,7 +93,7 @@ NOSE_EDGE_R = 40.0        # the tip's perimeter fillet (T 2.3.4: >= 38)
 POD_X0 = 320.0            # behind the front tire keep-out
 POD_REAR_GAP = 1.0        # the rear cap this far ahead of the main hoop's
 #                           front face (8 mm left a slot into the cockpit)
-POD_GAP = 11.0            # inner edge outboard of the side impact tubes:
+POD_GAP = 12.0            # inner edge outboard of the side impact tubes:
 #                           1-7 mm outside the side panels' outer face
 #                           (they lean out to the top)
 POD_OUT = (465.0, 480.0)  # outer face |y|, front and rear
@@ -755,6 +755,11 @@ PANEL_R = 3.2             # outer-face edges (T 2.4.1: >= 3 forward-facing;
 #                           a 3.0 round reads 2.9999999 in min_radius)
 PLAN_R = 8.0              # an outline's convex corners, in its plane
 STANDOFF = 2.0            # inner face off the outermost tube: the tab
+NODE_EXTRA = 1.5          # the slant's plane, over the bulkhead's top
+#                           corner, this much more (the tube ends there
+#                           stand a little proud of the node's centrelines)
+NODE_CLEAR = 30.0         # no tab this close to a frame node (the tube
+#                           ends' copes and overruns)
 OPEN_GAP = 6.0            # radial clearance round a part through an opening
 PASS_GAP = 3.0            # a part this clear of the panel needs no opening
 OPEN_MERGE = 2 * PANEL_R + 4.0   # openings closer than this are one
@@ -782,6 +787,8 @@ WELD_GAP = 0.05           # a tab's face short of its tube
 TAB_W, TAB_L = 20.0, 27.0    # along the tube, across it (5 mm past the
 #                              nut: the surround's tabs stay out of the
 #                              sidepods' top)
+SCREW_DEPTH = 9.0         # how far the screw's tip and nut reach under the
+#                           tube's tangent plane
 SCREW_OFF = 17.0          # the screw's axis from the tube's tangent line:
 #                           its weld nut (M5: 8 across flats, 9.2 corners,
 #                           4.7 high) clears the 12.7 mm tube
@@ -836,7 +843,8 @@ class Plane:
                 "uAxis": [float(c) for c in self.u]}
 
 
-def fit_plane(segs, outward, u_hint, keep=lambda p: True, n=None):
+def fit_plane(segs, outward, u_hint, keep=lambda p: True, n=None,
+              extra=0.0):
     """The plane laid on these tubes: the least-squares plane of their
     centrelines (or normal `n`), moved out until every tube is inside it,
     plus STANDOFF. Returns (Plane, {member: least gap to the inner face})."""
@@ -855,7 +863,7 @@ def fit_plane(segs, outward, u_hint, keep=lambda p: True, n=None):
     n = _unit(n)
     if n @ np.asarray(outward, float) < 0:
         n = -n
-    d = max(float(p @ n) + r for p, r in zip(P, rs)) + STANDOFF
+    d = max(float(p @ n) + r for p, r in zip(P, rs)) + STANDOFF + extra
     pl = Plane(n, d, u_hint)
     gaps = {}
     for p, r, nm in zip(P, rs, who):
@@ -1216,7 +1224,7 @@ def panels(g):
         g, ["Bulkhead top", "Bulkhead support upper L", "Bulkhead side L"])]
     ps_s, gap_s = fit_plane(segs_sl, (0, 1, 1), (1, 0, 0),
                             lambda p: np.linalg.norm(p - B_) < 80.0
-                            or p[0] > xfh - 1, n=n_sl)
+                            or p[0] > xfh - 1, n=n_sl, extra=NODE_EXTRA)
     segs_t = member_segs(g, ["FH brace L", "FH brace R",
                              "Footwell top diagonal", "Bulkhead top"]) \
         + hoop_top
@@ -1379,7 +1387,19 @@ def _tab_lateral0(gap, r):
     return math.sqrt(max(r * r - k * k, 0.0)) + 0.05
 
 
-def _tab_hits(pl, c, d2, lat, l0, gap, segs, others=()):
+def screw_off(r):
+    """The screw's axis from its tube's tangent line: where the tube's
+    surface is SCREW_DEPTH under the tangent, plus the nut's corner (4.6)
+    and 0.6 (17 mm on a 25.4 tube, 18.4 on the hoops' 30)."""
+    k = max(r - SCREW_DEPTH, 0.0)
+    return math.sqrt(r * r - k * k) + 5.2
+
+
+def tab_len(r, l0):
+    return max(l0, 0.0) + screw_off(r) + 5.5 - l0
+
+
+def _tab_hits(pl, c, d2, lat, l0, gap, segs, others=(), r=12.7):
     """Whether a tab so placed would run into a tube: its plate's and its
     web's volume sampled (corners and edges included)."""
     on_tube = gap >= TAB_T_MIN - 0.1
@@ -1388,12 +1408,12 @@ def _tab_hits(pl, c, d2, lat, l0, gap, segs, others=()):
     pts = []
     for fl_ in np.linspace(0.0, 1.0, 7):
         for fa in np.linspace(-0.5, 0.5, 5):
-            p2 = c + lat * (l0 + fl_ * TAB_L) + d2 * fa * TAB_W
+            p2 = c + lat * (l0 + fl_ * tab_len(r, l0)) + d2 * fa * TAB_W
             for hh in np.linspace(-t0, 0.0, 3):
                 pts.append(pl.at(p2[0], p2[1], hh))
     # the screw and its nut below the tab: a column of the nut's corner
     # radius from the tab's back down past the screw's tip
-    sc = c + lat * (max(l0, 0.0) + SCREW_OFF)
+    sc = c + lat * (max(l0, 0.0) + screw_off(r))
     for k in range(8):
         a_ = 2 * math.pi * k / 8
         p2 = sc + 4.7 * np.array([math.cos(a_), math.sin(a_)])
@@ -1424,16 +1444,10 @@ def _tab_hits(pl, c, d2, lat, l0, gap, segs, others=()):
     return bool((D < R_[None, :] - 0.01).any())
 
 
-_SEG_CACHE = {}
-
-
 def _seg_arrays(segs):
-    k = id(segs)
-    if k not in _SEG_CACHE:
-        _SEG_CACHE[k] = (np.array([a for _, a, _, _ in segs]),
-                         np.array([b for _, _, b, _ in segs]),
-                         np.array([r for _, _, _, r in segs]))
-    return _SEG_CACHE[k]
+    return (np.array([a for _, a, _, _ in segs]),
+            np.array([b for _, _, b, _ in segs]),
+            np.array([r for _, _, _, r in segs]))
 
 
 def fasteners(g, P, floor=None):
@@ -1454,6 +1468,8 @@ def fasteners(g, P, floor=None):
                          np.asarray(q[i + 1], float), m["od"] / 2.0))
     out = {}
     items = list(P.items()) + ([("Floor closeout", floor)] if floor else [])
+    nodes = [np.asarray(m["points"][k], float) for m in g.members
+             for k in (0, -1)]
     allp = [(k, q) for k, q in items]
     for k, q in list(P.items()):
         if not q.get("symmetric"):
@@ -1471,6 +1487,8 @@ def fasteners(g, P, floor=None):
                 continue
             for t in np.arange(0.0, 1.0, min(1.0, 10.0 / max(L, 1.0))):
                 q = a + t * (b - a)
+                if min(np.linalg.norm(q - nd) for nd in nodes) < NODE_CLEAR:
+                    continue
                 du = (b - a) / L * (TAB_W / 2.0)
                 top = max(pl.h(q + du), pl.h(q - du), pl.h(q)) + r
                 gap = -top
@@ -1485,7 +1503,7 @@ def fasteners(g, P, floor=None):
                 if lat @ (c2 - c) < 0:
                     lat = -lat
                 l0 = _tab_lateral0(gap, r)
-                screw = c + lat * (max(l0, 0.0) + SCREW_OFF)
+                screw = c + lat * (max(l0, 0.0) + screw_off(r))
                 if not _inside2(tuple(screw), poly) or \
                         _outline_dist(tuple(screw), poly) < SCREW_EDGE:
                     continue
@@ -1498,13 +1516,14 @@ def fasteners(g, P, floor=None):
                     continue
                 # the tab's far corners inside the outline (its near edge
                 # may stand under the tube, past a panel's edge)
-                ends = [c + lat * (l0 + TAB_L) + d2 * TAB_W / 2.0,
-                        c + lat * (l0 + TAB_L) - d2 * TAB_W / 2.0]
+                TL = tab_len(r, l0)
+                ends = [c + lat * (l0 + TL) + d2 * TAB_W / 2.0,
+                        c + lat * (l0 + TL) - d2 * TAB_W / 2.0]
                 if not all(_inside2(tuple(e), poly) for e in ends):
                     continue
                 # the tab's plate (and its web) clear of every tube: each
                 # stands WELD_GAP off its own
-                if _tab_hits(pl, c, d2, lat, l0, gap, segs, others):
+                if _tab_hits(pl, c, d2, lat, l0, gap, segs, others, r):
                     continue
                 cand.append({"member": mn, "at": q, "gap": gap, "r": r,
                              "c": c, "dir": d2, "lat": lat, "l0": l0,
@@ -1532,8 +1551,10 @@ def fasteners(g, P, floor=None):
             gp = max(f["gap"], TAB_T_MIN)
             c, d2, lat, l0 = f["c"], f["dir"], f["lat"], f["l0"]
             tab = [tuple(c + lat * l0 + d2 * TAB_W / 2.0),
-                   tuple(c + lat * (l0 + TAB_L) + d2 * TAB_W / 2.0),
-                   tuple(c + lat * (l0 + TAB_L) - d2 * TAB_W / 2.0),
+                   tuple(c + lat * (l0 + tab_len(f["r"], l0)) + d2 * TAB_W
+                         / 2.0),
+                   tuple(c + lat * (l0 + tab_len(f["r"], l0)) - d2 * TAB_W
+                         / 2.0),
                    tuple(c + lat * l0 - d2 * TAB_W / 2.0)]
             # the screw grips the panel and the tab's 2 mm plate
             grip = (FLOOR_T if nm == "Floor closeout" else PANEL_T) \
