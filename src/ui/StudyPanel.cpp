@@ -2320,7 +2320,7 @@ void DrawSubjectWindow(AppState& state) {
 } // namespace
 
 void DrawStudyPanel(AppState& state) {
-  ImGui::Begin(kPanelModel);
+  BeginModelPanel();
   PanelHeading(kPanelModel);
   // What the simulation holds, and nothing that acts on it: the tools are
   // the toolbar's (docs/ui/panels.md#simulation-tab-the-model-panel).

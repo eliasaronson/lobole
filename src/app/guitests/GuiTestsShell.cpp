@@ -174,6 +174,34 @@ void RegisterShellGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ctx->GetWindowByRef("//###Model") != nullptr);
   };
 
+  // The Model panel's tab is the leftmost in the side panel, whatever order
+  // a saved layout kept: it was last of four, behind History, Variables and
+  // Configurations. Another panel in front does not move it.
+  t = IM_REGISTER_TEST(engine, "app", "the_model_tab_is_leftmost");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const auto modelTab = [&]() -> const ImGuiTabItem* {
+      ImGuiWindow* model = ImGui::FindWindowByName(ui::kPanelModel);
+      if (model == nullptr || model->DockNode == nullptr ||
+          model->DockNode->TabBar == nullptr)
+        return nullptr;
+      return ImGui::TabBarFindTabByID(model->DockNode->TabBar, model->TabId);
+    };
+    for (const char* front :
+         {ui::kPanelHistory, ui::kPanelVariables, ui::kPanelModel}) {
+      ImGui::SetWindowFocus(front);
+      ctx->Yield(3);
+      const ImGuiTabItem* tab = modelTab();
+      IM_CHECK(tab != nullptr);
+      if (tab == nullptr)
+        return;
+      IM_CHECK((tab->Flags & ImGuiTabItemFlags_Leading) != 0);
+      ImGuiWindow* model = ImGui::FindWindowByName(ui::kPanelModel);
+      for (const ImGuiTabItem& other : model->DockNode->TabBar->Tabs)
+        if (other.ID != tab->ID)
+          IM_CHECK_LT(tab->Offset, other.Offset);
+    }
+  };
+
   // A lost device is rebuilt in place
   // (docs/rendering/README.md#rebuilding-the-device): the document, its undo
   // history and the open tabs carry on,

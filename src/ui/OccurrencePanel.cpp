@@ -1595,7 +1595,7 @@ void DrawViewportOccurrenceMenu(AppState& state) {
 // part tab shows its feature tree) when an assembly tab is active. Edits
 // snapshot for undo; a drag is one undo step (snapshot on IsItemActivated).
 void DrawOccurrencePanel(AppState& state) {
-  ImGui::Begin(kPanelModel);
+  BeginModelPanel();
   PanelHeading(kPanelModel);
   if (!state.assembly) {
     ImGui::End();

@@ -1067,7 +1067,7 @@ void DrawSheetPanel(AppState& state) {
   // Docks into the left "Model" node (the DockLayout slot the feature tree and
   // occurrence panel also use), so a drawing tab reserves the same panel space
   // instead of floating over the sheet.
-  ImGui::Begin(kPanelModel);
+  BeginModelPanel();
   PanelHeading(kPanelModel);
 
   Sheet& sheet = state.drawing->GetSheet();

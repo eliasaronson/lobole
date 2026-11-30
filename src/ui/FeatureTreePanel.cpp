@@ -215,7 +215,7 @@ const char* FeatureRowBadge(const Feature& feature, bool rolledPast,
 }
 
 void DrawFeatureTreePanel(AppState& state) {
-  ImGui::Begin(kPanelModel);
+  BeginModelPanel();
   PanelHeading(kPanelModel);
 
   Document* doc = state.document.get();

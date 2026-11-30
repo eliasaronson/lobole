@@ -45,4 +45,12 @@ inline constexpr float kMaxSidePanelFraction = 0.33f;
 // title bar. Call first thing after Begin().
 void PanelHeading(const char* panelTitle);
 
+// ImGui::Begin of the Model panel (the feature tree, or an assembly's,
+// drawing's or study's parts list): its tab is pinned at the left of
+// whatever node it is docked in (ImGuiTabItemFlags_Leading), ahead of every
+// panel tabbed beside it whatever order a saved layout holds. Every view
+// that draws the panel goes through this, or the pin lasts only while that
+// view is up.
+bool BeginModelPanel();
+
 } // namespace ui

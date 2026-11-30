@@ -258,6 +258,9 @@ void BeginDockspace(AppState& state) {
         redock(kPanelConflicts, model->DockId);
         redock(kPanelCam, model->DockId);
         redock(kPanelRequirements, model->DockId);
+        // The tree is what a session starts from: in front at every launch,
+        // whichever panel was in front when the last one closed.
+        ImGui::SetWindowFocus(kPanelModel);
       }
     }
   }
@@ -464,6 +467,13 @@ void BeginDockspace(AppState& state) {
     state.viewportPos = glm::vec2(0.0f, 0.0f);
     state.viewportSize = glm::vec2(vp->WorkSize.x, vp->WorkSize.y);
   }
+}
+
+bool BeginModelPanel() {
+  ImGuiWindowClass pinned;
+  pinned.TabItemFlagsOverrideSet = ImGuiTabItemFlags_Leading;
+  ImGui::SetNextWindowClass(&pinned);
+  return ImGui::Begin(kPanelModel);
 }
 
 } // namespace ui
