@@ -33,6 +33,7 @@ driver's left, z up from the road; mm.
 """
 import functools
 import math
+import os
 
 import numpy as np
 
@@ -778,7 +779,9 @@ FLOOR_T = 0.5
 FLOOR_KG_M3 = 2680.0      # 5052-H32
 TAB_T_MIN = STANDOFF      # a tab fills the gap from its tube to the panel
 WELD_GAP = 0.05           # a tab's face short of its tube
-TAB_W, TAB_L = 20.0, 30.0    # along the tube, across it
+TAB_W, TAB_L = 20.0, 27.0    # along the tube, across it (5 mm past the
+#                              nut: the surround's tabs stay out of the
+#                              sidepods' top)
 SCREW_OFF = 17.0          # the screw's axis from the tube's tangent line:
 #                           its weld nut (M5: 8 across flats, 9.2 corners,
 #                           4.7 high) clears the 12.7 mm tube
@@ -1183,7 +1186,9 @@ def panels(g):
     xb, xfh, xmh = L["x_bulkhead"], L["x_fh"], L["x_mh"]
     r = F_R(g, "Lower rail L")
     x_front = xb - r                       # the bulkhead's (the AIP's) face
-    z_bot = L["z_floor"] - r               # the rails' underside
+    z_bot = L["z_floor"] - r + 0.1         # the rails' underside (the
+    #                                        panels' bottom edge 0.1 over the
+    #                                        floor they stand on: they lean)
     fh = member_segs(g, ["Front hoop"])
     fhL = [s for s in fh if s[1][1] > 0 and s[2][1] > 0]
     hoop_low = [s for s in fhL if min(s[1][2], s[2][2]) < 100.0]
@@ -1210,7 +1215,7 @@ def panels(g):
     segs_sl = hoop_mid + [s for s in member_segs(
         g, ["Bulkhead top", "Bulkhead support upper L", "Bulkhead side L"])]
     ps_s, gap_s = fit_plane(segs_sl, (0, 1, 1), (1, 0, 0),
-                            lambda p: np.linalg.norm(p - B_) < 40.0
+                            lambda p: np.linalg.norm(p - B_) < 80.0
                             or p[0] > xfh - 1, n=n_sl)
     segs_t = member_segs(g, ["FH brace L", "FH brace R",
                              "Footwell top diagonal", "Bulkhead top"]) \
@@ -1346,8 +1351,9 @@ def rear_wing_obstacles():
 
 def panel_openings(g, P):
     """Every panel's openings (panels() + the parts through each)."""
-    front = suspension_obstacles("front")
-    rear = suspension_obstacles("rear") + member_obstacles(
+    hw = hardware_obstacles()
+    front = suspension_obstacles("front") + hw
+    rear = suspension_obstacles("rear") + hw + member_obstacles(
         g, TS_COVER_MEMBERS) + rear_wing_obstacles()
     for nm, p in P.items():
         obs = rear if nm == "TS cover" else front
@@ -1373,7 +1379,7 @@ def _tab_lateral0(gap, r):
     return math.sqrt(max(r * r - k * k, 0.0)) + 0.05
 
 
-def _tab_hits(pl, c, d2, lat, l0, gap, segs):
+def _tab_hits(pl, c, d2, lat, l0, gap, segs, others=()):
     """Whether a tab so placed would run into a tube: its plate's and its
     web's volume sampled (corners and edges included)."""
     on_tube = gap >= TAB_T_MIN - 0.1
@@ -1385,6 +1391,14 @@ def _tab_hits(pl, c, d2, lat, l0, gap, segs):
             p2 = c + lat * (l0 + fl_ * TAB_L) + d2 * fa * TAB_W
             for hh in np.linspace(-t0, 0.0, 3):
                 pts.append(pl.at(p2[0], p2[1], hh))
+    # the screw and its nut below the tab: a column of the nut's corner
+    # radius from the tab's back down past the screw's tip
+    sc = c + lat * (max(l0, 0.0) + SCREW_OFF)
+    for k in range(8):
+        a_ = 2 * math.pi * k / 8
+        p2 = sc + 4.7 * np.array([math.cos(a_), math.sin(a_)])
+        for hh in np.linspace(-t0, -t0 - 8.0, 4):
+            pts.append(pl.at(p2[0], p2[1], hh))
     if on_tube and gap - WELD_GAP > t0 + 0.05:
         for fa in np.linspace(-0.5, 0.5, 5):
             for fl_ in (-1.0, 0.0, 1.0):
@@ -1392,6 +1406,15 @@ def _tab_hits(pl, c, d2, lat, l0, gap, segs):
                 for hh in np.linspace(-(gap - WELD_GAP), -t0, 4):
                     pts.append(pl.at(p2[0], p2[1], hh))
     Q = np.asarray(pts)
+    # nor into another panel (a tab beside a fold reaches under the next)
+    for pl2, poly2 in others:
+        h2 = (Q - pl2.o) @ pl2.n
+        near = (h2 > -1.0) & (h2 < PANEL_T + 1.0)
+        if near.any():
+            ss = (Q - pl2.o) @ pl2.u
+            tt = (Q - pl2.o) @ pl2.v
+            if (near & _pip(ss, tt, poly2)).any():
+                return True
     A_, B_, R_ = _seg_arrays(segs)
     AB = B_ - A_
     L2 = np.maximum(np.einsum("ij,ij->i", AB, AB), 1e-12)
@@ -1431,8 +1454,13 @@ def fasteners(g, P, floor=None):
                          np.asarray(q[i + 1], float), m["od"] / 2.0))
     out = {}
     items = list(P.items()) + ([("Floor closeout", floor)] if floor else [])
+    allp = [(k, q) for k, q in items]
+    for k, q in list(P.items()):
+        if not q.get("symmetric"):
+            allp.append((k + " (mirror)", mirror_panel(q)))
     for nm, p in items:
         pl, poly = p["plane"], p["outline"]
+        others = [(q["plane"], q["outline"]) for k, q in allp if k != nm]
         c2 = np.mean(np.asarray(poly), axis=0)
         cand = []
         for mn, a, b, r in segs:
@@ -1476,7 +1504,7 @@ def fasteners(g, P, floor=None):
                     continue
                 # the tab's plate (and its web) clear of every tube: each
                 # stands WELD_GAP off its own
-                if _tab_hits(pl, c, d2, lat, l0, gap, segs):
+                if _tab_hits(pl, c, d2, lat, l0, gap, segs, others):
                     continue
                 cand.append({"member": mn, "at": q, "gap": gap, "r": r,
                              "c": c, "dir": d2, "lat": lat, "l0": l0,
@@ -2022,3 +2050,80 @@ def cockpit_rays(g, DB, n_dir=96):
     out["leak_rays"] = out.get("leak_rays", [])[:: max(1, len(out.get(
         "leak_rays", [])) // 12)][:12]
     return out
+
+
+# --- the suspension's frame-side hardware, as the car builds it --------------
+HARDWARE_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "snapshots", "bodywork_hardware.json")
+
+
+def snapshot_hardware(d):
+    """The suspension's frame-side hardware in the open car project (the
+    tabs, brackets, bolts, nuts and washers fs_suspension builds through the
+    app): each body's box, placed by its occurrence, as 8 corners in the car
+    frame. The panels cut openings round them; the kinematics above model
+    the moving links, this the parts the generator cannot rebuild without
+    the app. Written to HARDWARE_JSON (refresh it when the suspension
+    changes: `python3 fs_bodywork.py --snapshot --port P` with car.lob
+    open)."""
+    import json
+    import fs_car_mass as KM
+    ids = d.call("list_parts")["parts"]
+    by_id = {p["id"]: p["name"] for p in ids}
+    kinds = {p["name"]: p["type"] for p in ids}
+    out = []
+    cache = {}
+    for top in ("susp_front", "susp_rear"):
+        for lf in KM.leaves(d, top, by_id, kinds, path=(top,)):
+            pn = lf["part"]
+            if not (pn.startswith(("tab_", "ISO ", "bracket", "GE ", "SAKAC",
+                                   "SALKAC", "spacer")) or "tab" in pn):
+                continue
+            if pn not in cache:
+                cache[pn] = d.call("mass_properties", part=pn)
+            for b in cache[pn]["bodies"]:
+                lo, hi = np.array(b["bbox_min"]), np.array(b["bbox_max"])
+                cs = np.array([[x, y, z] for x in (lo[0], hi[0])
+                               for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+                w = (lf["R"] @ cs.T).T + lf["p"]
+                c = w.mean(axis=0)
+                if abs(c[1]) > 340.0:        # outboard: the uprights' own
+                    continue
+                out.append({"part": pn, "occurrence": "/".join(
+                    lf["path"] + (lf["occurrence"],)),
+                    "corners": [[round(float(v), 2) for v in q] for q in w]})
+    os.makedirs(os.path.dirname(HARDWARE_JSON), exist_ok=True)
+    with open(HARDWARE_JSON, "w") as fh:
+        json.dump({"_doc": snapshot_hardware.__doc__.split("\n\n")[0],
+                   "boxes": out}, fh, indent=0)
+    return len(out)
+
+
+def hardware_obstacles():
+    """HARDWARE_JSON's boxes as obstacles: each box's 12 edges (and its
+    diagonals, so a box through a panel is seen wherever it crosses)."""
+    import json
+    if not os.path.exists(HARDWARE_JSON):
+        return []
+    out = []
+    E = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7),
+         (0, 4), (1, 5), (2, 6), (3, 7), (0, 7), (1, 6), (2, 5), (3, 4)]
+    for b in json.load(open(HARDWARE_JSON))["boxes"]:
+        c = np.asarray(b["corners"], float)
+        out.append((f"{b['part']} (hardware)", "suspension",
+                    [(c[i], c[j]) for i, j in E], 1.0))
+    return out
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--snapshot", action="store_true")
+    ap.add_argument("--port", type=int)
+    a = ap.parse_args()
+    if a.snapshot:
+        sys.path.insert(0, os.path.join(os.path.dirname(
+            os.path.abspath(__file__)), "..", "..", "python"))
+        from lobole.client import Client
+        print(snapshot_hardware(Client(port=a.port, timeout=300)), "boxes")

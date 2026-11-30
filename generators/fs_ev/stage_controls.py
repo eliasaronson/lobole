@@ -370,20 +370,24 @@ def firewall_crossings(fw, g):
 
 
 def firewall_notches(fw, g):
-    """The accumulator's front mounts (fs_accumulator.mounts: tab on the MH
-    base, the bracket's leg on it, two gussets) cross the firewall's plane:
-    a notch at its foot round each, the grommet's gap all round."""
+    """The accumulator's front mounts (fs_accumulator.mounts): their
+    brackets stop behind the firewall, but each tab, welded on the MH base
+    and reaching back to the bolt, crosses its plane. A notch at the
+    firewall's foot round each tab: |y| the bolt's +- EDGE (the tab's
+    width), up to the tab's top (the bracket's underside, Z_BR), the
+    grommet's gap all round (it was sized to the old bracket and gussets:
+    149 mm tall for a 10 mm tab)."""
     import fs_accumulator as A
     ms, _, _ = A.mounts(g)
     out = []
     for m in ms:
         if m["member"] != "MH base":
             continue
-        yc = m["position"][1]
-        h = A.BRACKET_W / 2.0 + A.GUSSET_T / 2.0 + C.FW_GROMMET
+        yc = m["bolt_car_mm"][1]
+        h = A.EDGE + C.FW_GROMMET
         out.append({"mount": m["name"], "y": (yc - h, yc + h),
                     "z": (g.lay["z_floor"] - A.S.TUBE["impact"][0],
-                          A.Z_BR + A.BRACKET_T + A.GUSSET + C.FW_GROMMET)})
+                          A.Z_BR + C.FW_GROMMET)})
     return out
 
 

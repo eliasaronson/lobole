@@ -341,8 +341,8 @@ def rear_wing():
         # corner) ran through the pylon's front edge: at 130 it passes
         # outboard of it, 24 mm clear
         "pylon_y": (130.0, 130.0 + PYLON),
-        "pylon_foot_z": 352.0,
-        "pylon_fix": [(1592.0, 352.0), (1690.0, 352.0)],
+        "pylon_foot_z": 352.5,     # 0.2 over the rear top cross's top
+        "pylon_fix": [(1592.0, 352.5), (1690.0, 352.5)],
     }
 
 
