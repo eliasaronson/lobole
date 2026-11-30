@@ -1182,6 +1182,11 @@
       "source": "tests/golden/v237-print-snap-strain.json"
     },
     {
+      "design": "golden/v246-hand-names",
+      "kind": "golden",
+      "source": "tests/golden/v246-hand-names.json"
+    },
+    {
       "design": "golden/v248-flexure-requirement",
       "kind": "golden",
       "source": "tests/golden/v248-flexure-requirement.json"
