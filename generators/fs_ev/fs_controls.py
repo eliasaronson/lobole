@@ -67,8 +67,11 @@ def rack_centre():
         hp = json.load(fh)
     tri = hp["PICKUPS"]["front"]["left"]["tie_rod_inner"]
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
+    import fs_hardpoints as H
+    det = hp["ACHIEVED"]["front"]["detail"]
     return {"x": tri[0], "z": tri[2], "half": tri[1],
-            "travel_lock_mm": lock}
+            "travel_lock_mm": lock, "inner_lock_deg": H.STEER_LOCK_DEG,
+            "outer_lock_deg": det.get("outer_at_lock_deg")}
 
 
 def brake_line_bar():
@@ -81,8 +84,19 @@ def brake_line_bar():
 
 # --- steering ------------------------------------------------------------------
 PINION_MODULE = 1.5          # a design choice: a common FS rack module
-PINION_TEETH = 20            # -> 30 mm pitch diameter, 94.2 mm of rack a
-#                              turn
+PINION_TEETH = 24            # -> 36 mm pitch diameter, 113.1 mm of rack a
+#                              turn. The rack's lock travel grew 29.2 ->
+#                              34.8 mm when it moved to x 85 (the corner
+#                              round): the 20-tooth pinion took the wheel
+#                              to 133 deg at lock (ratio 5.7:1 to the mean
+#                              road wheel), past the ~120 deg a driver
+#                              turns without moving a hand on the grips at
+#                              the hairpin; 24 teeth hold the 111 deg (4.8:1)
+#                              of the first round, for 20 % more wheel
+#                              torque per rack force (radius 18 vs 15 mm)
+STEER_HANDS_MAX_DEG = 120.0  # the wheel angle at lock a driver turns
+#                              with both hands on the grips (a design
+#                              limit, stated)
 UPPER_LEN = 120.0            # wheel centre to the upper U-joint: quick
 #                              release (35), hub (25), the column bearing
 #                              (40), half the U-joint (20)
@@ -100,7 +114,8 @@ PINION_SHAFT_D = 17.0
 BEARING_D, BEARING_LEN = 42.0, 22.0   # the column's support bearing
 #                                       housing (a 6003-2RS, 17 x 35 x 10,
 #                                       in a 3.5 mm wall)
-PINION_HOUSING_D = 44.0      # inside T 4.2's 50 mm steering band
+PINION_HOUSING_D = 48.0      # inside T 4.2's 50 mm steering band (the
+#                              36 mm pinion's 39 mm tip circle in it)
 QR_D, QR_LEN = 48.0, 35.0    # quick release hub envelope (T 2.8.5)
 WHEEL_PLATE_D, WHEEL_PLATE_T = 236.0, 5.0   # the centre plate (CFRP)
 STEER_BAND = 25.0            # T 4.2.1 (Fig. 11): the hatched band, 50 mm
@@ -162,6 +177,10 @@ def steering(p=None):
             "rack_travel_lock_mm": rc["travel_lock_mm"],
             "wheel_lock_deg": lock_deg,
             "lock_to_lock_deg": 2.0 * lock_deg,
+            "road_wheel_lock_deg": {"inner": rc["inner_lock_deg"],
+                                    "outer": rc["outer_lock_deg"]},
+            "ratio": lock_deg / ((rc["inner_lock_deg"] + (
+                rc["outer_lock_deg"] or rc["inner_lock_deg"])) / 2.0),
             "bearing_at": (W[0] + 85.0 * u1[0], W[1] + 85.0 * u1[1])}
 
 
@@ -309,13 +328,16 @@ SEAT_FRAME_GAP = 8.0         # the seat's side walls clear every frame tube
 #                              by this much (a hand between for the fitting)
 SEAT_FRONT_X_BACK = 250.0    # the seat pan's front edge, ahead of the hip
 #                              (mid-thigh)
-SEAT_TOP_Z = 650.0           # the back's top: past Percy's shoulder top
+SEAT_TOP_Z = 650.0           # the back's top: past Percy's shoulder top,
+#                              unless the firewall comes first (seat())
+SEAT_FW_GAP = 5.0            # the back's top this far ahead of the
+#                              firewall's driver-side face
 SEAT_SIDE_Z = 300.0          # the side walls' top (hip and lower ribs)
 SEAT_SKIN, SEAT_FOAM = 2.0, 8.0   # S.SEAT_SHELL_MM = 10: composite + foam
 SEAT_FOAM_KG_M3 = 40.0       # a seat foam (EPP / PU), density assumed
 
 
-def seat(p=None, g=None):
+def seat(p=None, g=None, x_firewall=None):
     """The seat's side profile: its inner surface tangent to Percy's hip
     circle at the bottom and to both circles along the back (the T 4.3.4
     placement), the shell 10 mm (fs_spec.SEAT_SHELL_MM) outside it."""
@@ -336,14 +358,23 @@ def seat(p=None, g=None):
         s = (z - bz) / up[1]
         return (bx + s * up[0], z)
     x0 = hip[0] - SEAT_FRONT_X_BACK
-    inner = [(x0, z_in), back_point(r, z_in), back_point(r, SEAT_TOP_Z)]
+    # at 50 deg the back reaches the firewall before Percy's shoulder top:
+    # its top is where the outer face is SEAT_FW_GAP ahead of it
+    z_top = SEAT_TOP_Z
+    if x_firewall is not None:
+        bx = hip[0] + (r + t) * back_n[0]
+        bz = hip[1] + (r + t) * back_n[1]
+        z_fw = bz + (x_firewall - SEAT_FW_GAP - bx) / up[0] * up[1]
+        z_top = min(z_top, z_fw)
+    inner = [(x0, z_in), back_point(r, z_in), back_point(r, z_top)]
     outer = [(x0, z_in - t), back_point(r + t, z_in - t),
-             back_point(r + t, SEAT_TOP_Z)]
+             back_point(r + t, z_top)]
     profile = [inner[0], inner[1], inner[2], outer[2], outer[1], outer[0]]
     side = [outer[0], outer[1], back_point(r + t, SEAT_SIDE_Z),
             (x0, SEAT_SIDE_Z)]
     out = {"profile": profile, "side": side, "inner": inner,
-           "outer": outer, "lowest_z": z_in - t, "half_width": SEAT_W_OUT}
+           "outer": outer, "lowest_z": z_in - t, "half_width": SEAT_W_OUT,
+           "top_z": z_top, "shoulder_top_z": p["shoulder"][1] + r}
     if g is not None:
         out["half_width"] = seat_half_width(g, out)
     return out
@@ -514,9 +545,10 @@ HR_BRACKET = (40.0, 140.0)   # two stand-off blocks (y, z) on the main
 #                              ones left the plate a 90 mm lever: FoS 0.66)
 
 
-def head_restraint(L, v_legs):
+def head_restraint(L, v_legs, leg_od=None):
     """The pad, its plate and two brackets onto the main hoop's V legs.
-    `v_legs`: [(y, z) of each leg's centre at the restraint's height]."""
+    `v_legs`: [(y, z) of each leg's centre at the restraint's height];
+    the brackets reach the legs' front face (leg_od: their tube)."""
     p = L["percy"]
     hr = L["head_restraint"]
     zc = hr["z"]
@@ -524,10 +556,16 @@ def head_restraint(L, v_legs):
            "y": (-HR_PAD[0] / 2.0, HR_PAD[0] / 2.0),
            "z": (zc - HR_PAD[1] / 2.0, zc + HR_PAD[1] / 2.0)}
     px = pad["x"][1]
+    # the plate reaches over both stand-offs: the main hoop's V legs are
+    # at |y| ~160 at the helmet's height now, outside the pad's 100 (a
+    # plate the pad's size left the stand-offs beside it, unjoined: the
+    # 890 N study had nothing holding the plate and never converged)
+    yl = max(abs(y) for y, _ in v_legs) + HR_BRACKET[0] / 2.0
     plate = {"x": (px, px + HR_PLATE_T),
-             "y": (pad["y"][0] - HR_PLATE_GROW, pad["y"][1] + HR_PLATE_GROW),
+             "y": (min(pad["y"][0] - HR_PLATE_GROW, -yl),
+                   max(pad["y"][1] + HR_PLATE_GROW, yl)),
              "z": (pad["z"][0] - HR_PLATE_GROW, pad["z"][1] + HR_PLATE_GROW)}
-    hoop_front = L["x_mh"] - S.TUBE["main_hoop"][0] / 2.0
+    hoop_front = L["x_mh"] - (leg_od or S.TUBE["main_hoop"][0]) / 2.0
     brackets = []
     for (y, z) in v_legs:
         brackets.append({"x": (plate["x"][1], hoop_front),
@@ -542,3 +580,71 @@ def head_restraint(L, v_legs):
     return {"pad": pad, "plate": plate, "brackets": brackets,
             "gap_mm": pad["x"][0] - helmet_back,
             "contact_edge_mm": edge, "hoop_front_x": hoop_front}
+
+
+# --- the rack's mount ---------------------------------------------------------
+RACK_HOUSING_OD = 40.0       # fs_suspension.RACK_HOUSING (the suspension's
+#                              envelope of the bought rack's housing)
+RACK_CLAMP_W = 24.0          # each clamp along the rack (y)
+RACK_CLAMP_L = 50.0          # its base along x
+RACK_STRAP_T = 2.0           # the strap over the housing (6061 cap)
+RACK_FROM_END = 25.0         # each clamp's centre inboard of the housing's
+#                              end
+RACK_STRIP_T = 4.0           # the base strip, 6061-T6, rail to rail on
+#                              the lower rails' tops (the footwell has no
+#                              cross tube under the rack: x 85 lies between
+#                              the floor cross at -100 and the front hoop's
+#                              base at 161)
+
+
+def rack_mount(L, g=None):
+    """Two clamps on the rack's housing, standing on a strip laid across
+    the lower rails' tops under it. The housing is the suspension's
+    (fs_suspension: RACK_HOUSING round the rack, its half-length the tie
+    rod inner point less 45)."""
+    rc = rack_centre()
+    x, z = rc["x"], rc["z"]
+    half = rc["half"] - 45.0
+    R = RACK_HOUSING_OD / 2.0
+    z0 = L["lowest_inside"]                      # the rails' tops
+    rail_half = None
+    if g is not None:
+        by = {m["name"]: m for m in g.members}
+        a, b = by["Lower rail L"]["points"][0], by["Lower rail L"]["points"][-1]
+        t = (x - a[0]) / (b[0] - a[0])
+        rail_half = a[1] + t * (b[1] - a[1])
+    strip = {"x": (x - RACK_CLAMP_L / 2.0, x + RACK_CLAMP_L / 2.0),
+             "y": (-(rail_half or 220.0), rail_half or 220.0),
+             "z": (z0, z0 + RACK_STRIP_T)}
+    clamps = []
+    for s in (1.0, -1.0):
+        yc = s * (half - RACK_FROM_END)
+        clamps.append({"y": (yc - RACK_CLAMP_W / 2.0, yc + RACK_CLAMP_W / 2.0),
+                       "base_z": (z0 + RACK_STRIP_T, z),
+                       "x": strip["x"], "bore_r": R,
+                       "strap_r": (R, R + RACK_STRAP_T)})
+    return {"centre_xz": (x, z), "housing_half": half, "housing_r": R,
+            "strip": strip, "clamps": clamps,
+            "top_z": z + R + RACK_STRAP_T}
+
+
+def cockpit(g):
+    """Every controls design from the frame g (fs_frame.design(), templates
+    placed): (steering, pedals, seat, firewall, head restraint, rack
+    mount) -- what stage_controls and the car build."""
+    L = g.lay
+    st = steering(L["percy"])
+    st["fh_x"] = L["x_fh"]
+    st["fh_top_cl"] = L["z_fh_top"]
+    pd = pedals(L)
+    fw = firewall(L)
+    se = seat(L["percy"], g, x_firewall=fw["x"])
+    by = {m["name"]: m for m in g.members}
+    legs = []
+    for nm in ("MH plane V L", "MH plane V R"):
+        a, b = by[nm]["points"][0], by[nm]["points"][-1]
+        t = (L["head_restraint"]["z"] - a[2]) / (b[2] - a[2])
+        legs.append((a[1] + t * (b[1] - a[1]), L["head_restraint"]["z"]))
+    hr = head_restraint(L, legs, leg_od=by["MH plane V L"]["od"])
+    rm = rack_mount(L, g)
+    return st, pd, se, fw, hr, rm

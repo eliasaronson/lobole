@@ -440,9 +440,48 @@ def build_head_restraint(d, hr):
                      "target_id": pl, "tool_id": bb, "op": "union"})
 
 
-def build_refs(d, g, pd, rec):
+def build_rack_mount(d, rm):
+    """The rack's two clamps and the strip under them, one part: each
+    clamp a saddle from the strip to the housing's axis (its bore the
+    housing's) and a strap round the housing's top half."""
+    part(d, "Rack mount")
+    box(d, "Rack strip (on the lower rails)", rm["strip"])
+    x, z = rm["centre_xz"]
+    for i, c in enumerate(rm["clamps"]):
+        y0, y1 = c["y"]
+        sad = box(d, f"Rack clamp {i + 1} saddle",
+                  {"x": c["x"], "y": c["y"], "z": c["base_z"]})
+        bore = cyl_y(d, f"Rack clamp {i + 1} bore", x, z, c["bore_r"], y0 - 1.0,
+                     y1 + 1.0)
+        add(d, {"type": "Boolean", "name": f"Rack clamp {i + 1} seat",
+                "target_id": sad, "tool_id": bore, "op": "subtract"})
+        # the strap: the top half of a ring round the housing (true arcs:
+        # a polygon's chords would cut into the housing)
+        r0, r1 = c["strap_r"]
+
+        def arc(r):
+            return {"type": "arc", "center": [float(x), float(z)],
+                    "radius": float(r), "start_angle_deg": 0.0,
+                    "end_angle_deg": 180.0}
+        ents = [arc(r1), arc(r0),
+                {"type": "line", "a": [x + r0, z], "b": [x + r1, z]},
+                {"type": "line", "a": [x - r1, z], "b": [x - r0, z]}]
+        sk = add(d, {"type": "Sketch", "name": f"Rack clamp {i + 1} strap",
+                     "plane": T._plane_xz(y1), "entities": ents})
+        add(d, {"type": "Extrude", "name": f"Rack clamp {i + 1} strap",
+                "sketch_id": sk, "distance": float(y1 - y0),
+                "mode": "new_body", "end_mode": "blind"})
+
+
+def build_refs(d, g, pd, rec, rm=None):
     L = g.lay
     made = {}
+    if rm is not None:
+        part(d, "Rack housing (the suspension's)")
+        x, z = rm["centre_xz"]
+        cyl_y(d, "Rack housing", x, z, rm["housing_r"], -rm["housing_half"],
+              rm["housing_half"])
+        made["rack_housing"] = "Rack housing (the suspension's)"
     part(d, "AIP")
     r = F.R_TUBE
     box(d, "AIP 1.5 mm steel (on the bulkhead's front face)",
@@ -584,19 +623,7 @@ def main():
         g = F.design()
         F.place_templates(g)
         L = g.lay
-        st = C.steering(L["percy"])
-        st["fh_x"] = L["x_fh"]
-        st["fh_top_cl"] = L["z_fh_top"]
-        pd = C.pedals(L)
-        se = C.seat(L["percy"], g)
-        fw = C.firewall(L)
-        by = {m["name"]: m for m in g.members}
-        legs = []
-        for nm in ("MH plane V L", "MH plane V R"):
-            a, b = by[nm]["points"][0], by[nm]["points"][-1]
-            t = (L["head_restraint"]["z"] - a[2]) / (b[2] - a[2])
-            legs.append((a[1] + t * (b[1] - a[1]), L["head_restraint"]["z"]))
-        hr = C.head_restraint(L, legs)
+        st, pd, se, fw, hr, rm = C.cockpit(g)
         rec.r["steering"] = {
             "wheel_centre_xz": st["W"], "upper_ujoint_xz": st["J1"],
             "lower_ujoint_xz": st["J2"], "rack_centre_xz": st["rack"],
@@ -612,6 +639,9 @@ def main():
             "rack_travel_lock_mm": round(st["rack_travel_lock_mm"], 2),
             "wheel_angle_at_lock_deg": round(st["wheel_lock_deg"], 1),
             "lock_to_lock_deg": round(st["lock_to_lock_deg"], 1),
+            "road_wheel_lock_deg": st["road_wheel_lock_deg"],
+            "ratio_to_mean_road_wheel": round(st["ratio"], 2),
+            "hands_limit_deg": C.STEER_HANDS_MAX_DEG,
             "source": "rack centre and lock travel: fs_hardpoints.json "
             "(suspension phase); wheel: fs_templates.steering_wheel"}
         rec.r["pedals"] = {k: pd[k] for k in (
@@ -634,6 +664,13 @@ def main():
                                    "foam_mm": C.SEAT_FOAM}}
         rec.r["firewall"] = fw
         rec.r["head_restraint"] = hr
+        rec.r["rack_mount"] = rm
+        rec.r["seat"]["top_z"] = round(se["top_z"], 1)
+        rec.r["seat"]["shoulder_top_z"] = round(se["shoulder_top_z"], 1)
+        rec.r["seat"]["half_width"] = se["half_width"]
+        if st["wheel_lock_deg"] > C.STEER_HANDS_MAX_DEG:
+            raise SystemExit(f"wheel at lock {st['wheel_lock_deg']:.0f} deg "
+                             f"past {C.STEER_HANDS_MAX_DEG:.0f}")
         if st["alpha_deg"] > C.UJ_MAX_DEG:
             raise SystemExit(f"U-joint angle {st['alpha_deg']:.1f} deg over "
                              f"the {C.UJ_MAX_DEG} limit")
@@ -649,8 +686,9 @@ def main():
         build_seat(d, se)
         build_firewall(d, fw, g)
         build_head_restraint(d, hr)
+        build_rack_mount(d, rm)
     with rec.step("reference bodies (Percy, AIP, TSAC, frame members)"):
-        refs = build_refs(d, g, pd, rec)
+        refs = build_refs(d, g, pd, rec, rm)
 
     mats = {"Steering wheel": "carbon_fibre", "Steering column": "steel",
             "Brake pedal": "aluminum_6082_t6", "Pedal box":
@@ -659,7 +697,8 @@ def main():
             "Firewall insulator (FR4, driver side)": "epoxy",
             "Firewall aluminium (TS side)": "aluminum_6061_t6",
             "Head restraint pad": "rubber",
-            "Head restraint support": "aluminum_6061_t6"}
+            "Head restraint support": "aluminum_6061_t6",
+            "Rack mount": "aluminum_6061_t6"}
     with rec.step("geometry, materials, mass"):
         geo = {}
         for pn, mat in mats.items():
@@ -769,6 +808,16 @@ def main():
             "(TS side)", "tsac", least(10.0), "T 4.8 / fit")
         req("Percy clear of the steering column", "Steering column",
             "percy", least(1.0), "T 4.3")
+        req("seat clear of the firewall (its back trimmed at 50 deg)",
+            "Seat", "Firewall insulator (FR4, driver side)", least(3.0),
+            "fit")
+        req("rack clamps on the rack's housing (touching, not into it)",
+            "Rack mount", "rack_housing", "not_clashing", "fit",
+            kind="contact")
+        req("rack strip on the lower rails (touching, not into them)",
+            "Rack mount", "footwell", "not_clashing", "fit", kind="contact")
+        req("rack mount clear of Percy", "Rack mount", "percy", least(1.0),
+            "T 4.3")
         res = d.request("check_requirements", {}, timeout=1800.0)
         rows = res.get("rows") or res.get("requirements") or []
         byid = {r.get("id"): r for r in rows}
