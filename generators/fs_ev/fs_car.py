@@ -12,10 +12,8 @@ and places the results:
   (scratch/fs_ev/corner_on_suspension.lob, which is the suspension's project
   with the corners fastened to its left uprights) is the starting document,
   so its mates and motion studies come along;
-- the right corners: each left corner part MIRRORED in the car's centre
-  plane (the app places an occurrence by a rotation, never a reflection: a
-  Derived copy of the left part, a mirror Pattern about the centre plane in
-  the part's own frame, and a second Derived that keeps only the copy);
+- the right corners come with it: the corner stage places each left
+  corner part again as a mirrored occurrence (corner_assembly.right_corner);
 - the frame (stage_frame.build_frame), the accumulator (stage_accumulator's
   part builders and assemblies), the cockpit (stage_controls' builders), the
   wings (fs_aero.build_wing), the bodywork (fs_bodywork: undertray and
@@ -51,8 +49,8 @@ SUSP_MATERIALS = [
     ("tierod_", "steel"), ("pushrod_", "steel"), ("droplink_", "steel"),
     ("arb_", "steel"), ("rocker_", "aluminum_7075_t6"),
     ("damper_body_", "aluminum_6061_t6"), ("damper_shaft_", "steel"),
-    ("wheelcentre_", "aluminum_6061_t6"),
     ("upright_mach_", "aluminum_7075_t6"), ("motor_", "aluminum_6061_t6"),
+    ("tab_", "steel_4130_normalized"),
 ]
 # stand-ins the car hides: the suspension's frame stand-in (its pickups'
 # brackets on a box frame) and its upright stand-ins, which the machined
@@ -68,9 +66,6 @@ CONTROLS_MATERIALS = {   # stage_controls.main's table (its parts' materials)
     "Firewall aluminium (TS side)": "aluminum_6061_t6",
     "Head restraint pad": "rubber",
     "Head restraint support": "aluminum_6061_t6"}
-
-CORNER_PARTS = ("upright_mach", "motor", "bearings", "hub", "disc", "caliper")
-
 
 def ok(r, what):
     failed = r.get("regen", {}).get("failed", []) if isinstance(r, dict) \
@@ -156,144 +151,6 @@ def gearbox_masses(d):
     return {"parts": rows, "kg_per_corner": round(kg, 3),
             "source": "scratch/fs_ev/corner.lob 'gearbox' (app mass, "
                       "steel where the part has no material)"}
-
-
-# ---------------------------------------------------------------------------
-# right corners: mirrored copies of the left ones
-def centre_plane_local(axle):
-    """Three points of the car's centre plane y = 0 in the left upright's
-    local frame (corner_upright.to_local), where the corner parts live."""
-    import corner_upright as U
-    return [[float(c) for c in U.to_local(p, axle)]
-            for p in ((0.0, 0.0, 0.0), (1000.0, 0.0, 0.0),
-                      (0.0, 0.0, 1000.0))]
-
-
-def mirrored_part(d, src, dst, plane_pts, ids):
-    """`dst`: `src`'s bodies mirrored in the plane through `plane_pts`, in
-    `src`'s own coordinates, so the copy placed with `src`'s transform lands
-    where the mirror image of `src`'s occurrence is."""
-    tmp = dst + " (mirror source)"
-    d.call("add_part", name=tmp)
-    d.call("set_active_part", part=tmp)
-    r = ok(d.call("add_feature", feature={
-        "type": "Derived", "name": "left", "source_part": ids[src],
-        "reference": False, "follow": False}), tmp)
-    fid = r["id"]
-    seed = r["digest"]["bodies"]
-    pid = ok(d.call("add_feature", feature={
-        "type": "DatumPlane", "name": "car centre plane",
-        "kind": "through_points", "points": plane_pts}), tmp)["id"]
-    r = ok(d.call("add_feature", feature={
-        "type": "Pattern", "name": "mirror", "kind": "mirror",
-        "source_id": fid, "parent_id": pid}), tmp)
-    p = np.array(plane_pts)
-    n = np.cross(p[1] - p[0], p[2] - p[0])
-    n /= np.linalg.norm(n)
-
-    def side(b):
-        c = (np.array(b["bbox_min"]) + np.array(b["bbox_max"])) / 2
-        return float((c - p[0]) @ n)
-    s0 = side(seed[0])
-    copies = [b["name"] for b in r["digest"]["bodies"]
-              if side(b) * s0 < 0]
-    if not copies:
-        raise SystemExit(f"{dst}: the mirror made no copy across the plane")
-    ids2 = part_ids(d)
-    d.call("add_part", name=dst)
-    d.call("set_active_part", part=dst)
-    ok(d.call("add_feature", feature={
-        "type": "Derived", "name": f"{src} mirrored", "source_part":
-        ids2[tmp], "body_names": copies, "reference": False,
-        "follow": False}), dst)
-    d.call("delete_part", part=tmp)
-    return copies, p[0], n
-
-
-def mirrored_spin_frame(d, part, axle, p0, n):
-    """The mirrored part's 'spin' frame: the left part's (corner_assembly.
-    spin_frame: origin at the wheel centre, z along the axle) mirrored in the
-    same plane, so the right part fastens to the right upright's own 'spin'
-    frame where it stands."""
-    import corner_upright as U
-    import fs_suspension as FS
-    g, X, Y, Z = U.frame_vectors(axle)
-    x_car = FS.any_perp(g["axis"])
-    x_loc = np.array([x_car @ X, x_car @ Y, x_car @ Z])
-
-    def mp(v):
-        return v - 2.0 * ((v - p0) @ n) * n
-
-    def md(v):
-        return v - 2.0 * (v @ n) * n
-    d.call("set_active_part", part=part)
-    ok(d.call("add_feature", feature={
-        "type": "Frame", "name": "spin", "kind": "explicit",
-        "origin": [float(c) for c in mp(np.zeros(3))],
-        "z_axis": [float(c) for c in md(np.array([0.0, 0.0, 1.0]))],
-        "x_axis": [float(c) for c in md(x_loc)]}), part + " spin")
-
-
-def build_right_corners(d, out):
-    """Mirror every left corner part, then place it in the suspension's
-    assembly where the left one stands (its transform): the copy is already
-    the mirror image in that frame."""
-    import corner_upright as U
-    ids = part_ids(d)
-    made = {}
-    for axle in ("front", "rear"):
-        sl = U.SUFFIX[axle]
-        sr = sl[0] + "R"
-        plane = centre_plane_local(axle)
-        for base in CORNER_PARTS:
-            src, dst = f"{base}_{sl}", f"{base}_{sr}"
-            bodies, p0, n = mirrored_part(d, src, dst, plane, ids)
-            mirrored_spin_frame(d, dst, axle, p0, n)
-            made[dst] = {"from": src, "bodies": bodies}
-            # the material follows the source's (a Derived copy keeps it)
-    for axle in ("front", "rear"):
-        asm = f"susp_{axle}"
-        d.call("set_active_part", part=asm)
-        lo = {o["name"]: o for o in
-              d.call("list_occurrences")["occurrences"]}
-        sl = U.SUFFIX[axle]
-        stand_in = lo[f"upright_{sl[0]}R"]["id"]
-        for base in CORNER_PARTS:
-            o = lo[f"{base}_{sl}"]
-            dst = f"{base}_{sl[0]}R"
-            r = ok(d.call("add_occurrence", part=dst, name=dst,
-                          transform=o["transform"]), dst)
-            # held to the right upright stand-in where it was placed (the
-            # left ones are fastened to theirs the same way), so the
-            # suspension's studies carry it
-            ok(d.call("add_mate", type="fastened", name=f"{dst} on upright",
-                      a={"occurrence": stand_in, "frame": "spin"},
-                      b={"occurrence": r["id"], "frame": "spin"},
-                      derive="twist"), f"{dst} mate")
-        ok(d.call("solve_assembly"), f"{asm} solve")
-        # the mate must hold each part where it was placed
-        now = {o["name"]: o for o in
-               d.call("list_occurrences")["occurrences"]}
-        for base in CORNER_PARTS:
-            a = np.array(lo[f"{base}_{sl}"]["transform"]["position"])
-            b = np.array(now[f"{base}_{sl[0]}R"]["transform"]["position"])
-            qa = np.array(lo[f"{base}_{sl}"]["transform"]["orientation"])
-            qb = np.array(now[f"{base}_{sl[0]}R"]["transform"]["orientation"])
-            moved = float(np.linalg.norm(a - b))
-            turned = float(np.degrees(2 * np.arccos(min(1.0, abs(qa @ qb)))))
-            out.setdefault("right_corner_hold", {})[f"{base}_{sl[0]}R"] = {
-                "moved_mm": round(moved, 4), "turned_deg": round(turned, 4)}
-            if moved > 0.01 or turned > 0.01:
-                raise SystemExit(f"{base}_{sl[0]}R: the fastened mate moved "
-                                 f"it {moved:.3f} mm / {turned:.3f} deg")
-    out["right_corners"] = {
-        "how": "each left corner part mirrored in the car's centre plane "
-        "(Derived copy, mirror Pattern about the plane y = 0 expressed in the "
-        "part's frame, Derived of the copy only), placed with the left "
-        "part's transform and fastened to the right upright stand-in where "
-        "it stands (a mirrored 'spin' frame, add_mate derive: twist)",
-        "parts": made}
-    return made
 
 
 # ---------------------------------------------------------------------------

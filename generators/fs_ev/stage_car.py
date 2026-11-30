@@ -67,11 +67,15 @@ class Receipt:
                 return False
         return _S()
 
-    def write(self, path):
+    def write(self, path, final=True):
         self.r["total_wall_s"] = round(time.time() - self.t0, 1)
         with open(path, "w") as fh:
             json.dump(self.r, fh, indent=1, default=_jsonable)
-        print(f"receipt: {path}")
+        # build.py takes "receipt:" as the stage's last word (its hang
+        # guard stops a stage a minute after it): the writes before the
+        # clash sweep and the renders are partial
+        print(f"receipt: {path}" if final else f"(partial, written to {path})",
+              flush=True)
 
 
 def _jsonable(o):
@@ -120,16 +124,7 @@ def build(d, rec):
                 if pn.startswith(pre):
                     K.set_part_material(d, pn, mat)
                     mats[pn] = mat
-            if pn.startswith("wheel_") and not pn.startswith("wheelcentre"):
-                d.call("set_active_part", part=pn)
-                for i, b in enumerate(d.call("get_state")["bodies"]):
-                    K.ok(d.call("set_material", body=i, material=(
-                        "rubber" if b.get("name") == "tire"
-                        else "aluminum_6061_t6")), pn)
-                mats[pn] = "tire rubber, rim aluminium"
         out["suspension_materials"] = mats
-    with rec.step("right corners (mirrored)"):
-        K.build_right_corners(d, out)
     g_frame = K.frame_graph()
     g = K.stage_graph()
     with rec.step("frame"):
@@ -422,7 +417,7 @@ def clearance(d, rec, rows):
     low = []
     for lf in rows:
         for z, bn in lf.get("low", []):
-            if lf["part"].startswith("wheel_") and bn == "tire":
+            if lf["part"].startswith("wheel") and bn == "tire":
                 continue
             if lf["system"] == "driver":
                 continue
@@ -475,18 +470,8 @@ def clearance(d, rec, rows):
 # its body), parts that are bolted or sit on each other, and the driver body
 # in the seat and on the pedals. Each is still listed with its volume.
 DESIGNED = [
-    (("rack_front", "tierod_"), "the rack's ball joints: the tie rod's inner "
-     "end inside the rack's end envelope"),
-    (("lca_", "upright_mach_"), "the lower ball joint: the wishbone's housing "
-     "in the upright's clevis"),
-    (("uca_", "upright_mach_"), "the upper ball joint: the wishbone's housing "
-     "in the upright's clevis"),
-    (("tierod_R", "upright_mach_R"), "the toe link's rod end in the upright's "
-     "clevis"),
     (("damper_body_", "damper_shaft_"), "the damper's shaft inside its body "
      "(telescopic)"),
-    (("pushrod_", "damper_shaft_"), "pushrod and damper eyes on the rocker "
-     "(rod-end envelopes at one pin)"),
     (("Brake pedal", "Master cylinders"), "the pedal's balance bar on the "
      "master cylinders' push rods"),
     (("Pedal box", "Master cylinders"), "the master cylinders bolted through "
@@ -519,35 +504,44 @@ def clash(d, rec, rows):
     cl = r.get("clashes") or []
     keep = {k: r.get(k) for k in r if k not in ("clashes", "pairs")}
     flagged = [(c.get("a"), c.get("b")) for c in cl]
-    path = {}
-    for lf in rows:
-        if "box" in lf:
-            path["/".join(lf["path"] + (lf["occurrence"],))] = lf
+    # leaves by their name path; a name can repeat (every ISO 4017 M8x35
+    # is called that), so each leaf is checked by its id chain
+    named = [("/".join(lf["path"] + (lf["occurrence"],)), lf) for lf in rows
+             if "box" in lf and "ids" in lf]
     todo = []
+    seen = set()
     for a, b in flagged:
-        la = [k for k in path if k == a or k.startswith(a + "/")]
-        lb = [k for k in path if k == b or k.startswith(b + "/")]
-        if len(la) == 1 and len(lb) == 1:
-            todo.append((la[0], lb[0]))
-            continue
-        for x in la:
-            for y in lb:
-                A, B = path[x]["box"], path[y]["box"]
-                if np.all(A[0] <= B[1] + 0.01) and np.all(B[0] <= A[1] +
-                                                          0.01):
-                    todo.append((x, y))
+        la = [(k, lf) for k, lf in named if k == a or k.startswith(a + "/")]
+        lb = [(k, lf) for k, lf in named if k == b or k.startswith(b + "/")]
+        for x, lx in la:
+            for y, ly in lb:
+                A, B = lx["box"], ly["box"]
+                if not (np.all(A[0] <= B[1] + 0.01) and
+                        np.all(B[0] <= A[1] + 0.01)):
+                    continue
+                # (a top-level leaf goes by its name: a bare id is not a
+                # path the check takes)
+                ia = "/".join(str(i) for i in lx["ids"]) \
+                    if len(lx["ids"]) > 1 else x
+                ib = "/".join(str(i) for i in ly["ids"]) \
+                    if len(ly["ids"]) > 1 else y
+                if (ia, ib) in seen or ia == ib:
+                    continue
+                seen.add((ia, ib))
+                todo.append((x, y, ia, ib))
     exact = []
     t = time.time()
-    for a, b in todo:
+    for a, b, ia, ib in todo:
         try:
-            e = d.request("interference", {"a": a, "b": b}, timeout=600)
+            e = d.request("interference", {"a": ia, "b": ib}, timeout=600)
         except Exception as ex:   # noqa: BLE001 - a receipt row
             exact.append({"a": a, "b": b, "error": str(ex)})
             continue
         if e.get("state") == "clear":
             continue
         why = designed(a, b)
-        exact.append({"a": a, "b": b, "state": e.get("state"),
+        exact.append({"a": a, "b": b, "ids": [ia, ib],
+                      "state": e.get("state"),
                       "volume_mm3": round(e.get("volume_mm3") or 0.0, 1),
                       "centroid_mm": [round(v, 1) for v in
                                       (e.get("centroid_mm") or [])],
@@ -764,7 +758,7 @@ def main():
     with rec.step("ground clearance"):
         clearance(d, rec, rows)
     targets(rec)
-    rec.write(os.path.join(OUT, "car.json"))
+    rec.write(os.path.join(OUT, "car.json"), final=False)
     cpath = os.path.join(OUT, "cache", "car_clash.json")
     cached = json.load(open(cpath)) if os.path.exists(cpath) else {}
     if not args.no_clash:
@@ -772,7 +766,7 @@ def main():
             clash(d, rec, rows)
         json.dump({"key": key, "clash": rec.r["clash"]}, open(cpath, "w"),
                   indent=1, default=_jsonable)
-        rec.write(os.path.join(OUT, "car.json"))
+        rec.write(os.path.join(OUT, "car.json"), final=False)
     elif cached.get("key") == key:
         rec.r["clash"] = dict(cached["clash"], reused=True)
     with rec.step("BOM"):

@@ -23,12 +23,9 @@ import fs_spec as S              # noqa: E402
 # Each row is a part (or a body of it) whose modelled solid is an ENVELOPE:
 # its app mass (volume x the library density) is not the part's mass. The
 # receipt prints the app's number and the corrected one side by side.
-TIRE_KG = 3.8     # a 16.0 x 7.5-10 FS slick: a generator ESTIMATE for the
-#                   class (3.5-4.2 kg), not a datasheet value; the app's
-#                   tire is a solid rubber torus (air included)
-WHEEL_KG = 2.4    # a 10 x 7 in one-piece aluminium FS wheel (rim + centre):
-#                   an ESTIMATE for the class; the app's rim is a thick
-#                   barrel envelope
+# (The tire and the wheel were class estimates here; the bought Hoosier is
+# weighed by its catalogue mass on the body -- a mass override -- and the
+# Keizer shells and our centre are modelled as they are: corner_wheel.)
 DRIVER_SEGMENTS = {   # fractions of the body mass (Winter, "Biomechanics and
     #                   Motor Control of Human Movement", 4th ed., table 4.1)
     "head": 0.081, "trunk": 0.497, "upper arm": 0.028, "forearm": 0.016,
@@ -66,7 +63,7 @@ def quat_R(q):
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def leaves(d, asm, ids_by_id, kinds, T0=None, path=()):
+def leaves(d, asm, ids_by_id, kinds, T0=None, path=(), idpath=()):
     """Every visible leaf occurrence under `asm`, its world rotation and
     position (sub-assemblies composed)."""
     R0, p0 = T0 if T0 else (np.eye(3), np.zeros(3))
@@ -78,13 +75,20 @@ def leaves(d, asm, ids_by_id, kinds, T0=None, path=()):
         name = ids_by_id[o["part_id"]]
         tr = o["transform"]
         R = R0 @ quat_R(tr["orientation"])
+        if tr.get("mirror") or o.get("mirrored"):
+            # a mirrored occurrence: its bodies are the part's reflected in
+            # its own XZ plane (S = diag(1, -1, 1)), then placed rigidly
+            R = R @ np.diag([1.0, -1.0, 1.0])
         p = R0 @ np.array(tr["position"], float) + p0
         if kinds.get(name) == "assembly":
             out += leaves(d, name, ids_by_id, kinds, (R, p),
-                          path + (o["name"],))
+                          path + (o["name"],), idpath + (o["id"],))
         else:
+            # `ids`: the id chain ("2/17") that names it where names
+            # repeat (a bolt's occurrences all share its part's name)
             out.append({"occurrence": o["name"], "part": name,
-                        "path": path, "R": R, "p": p})
+                        "path": path, "R": R, "p": p,
+                        "ids": idpath + (o["id"],)})
     return out
 
 
@@ -110,13 +114,9 @@ def corrected_bodies(part, mp, acc_corr):
         m = (b.get("mass_g") or 0.0) / 1000.0
         why = "app" if b.get("mass_g") else "no material"
         nm = b.get("name", "")
-        if part.startswith("wheel_") and nm == "tire":
-            m, why = TIRE_KG, "estimate (TIRE_KG)"
-        elif part.startswith("wheel_") and nm == "rim":
-            m, why = WHEEL_KG * 0.8, "estimate (WHEEL_KG, 80 % rim)"
-        elif part.startswith("wheelcentre_"):
-            m, why = WHEEL_KG * 0.2, "estimate (WHEEL_KG, 20 % centre)"
-        elif part.startswith("motor_"):
+        if b.get("mass_source") in ("mass_override", "density_override"):
+            why = b["mass_source"]
+        if part.startswith("motor_"):
             import fs_corner as C
             m, why = C.MOTOR["mass_kg"], "datasheet (fs_corner.MOTOR)"
         elif part == "Driver":
@@ -201,7 +201,7 @@ def system_of(lf):
     return "other"
 
 
-BOUGHT = ("motor_", "bearings_", "caliper_", "wheel_", "wheelcentre_",
+BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
           "damper_", "Master cylinders", "Segment 28s3p",
           "TSAC electrical envelopes", "TSAC maintenance plugs",
           "Steering wheel")
@@ -224,6 +224,8 @@ NOT_MODELLED_KG = {
     # closeout ahead of the undertray (x -475..290) and the bodywork's
     # fixings are not
     "footwell floor closeout, bodywork fixings": 1.0,
-    "brake lines and fluid, fasteners, pickup tabs": 3.0,
+    # the suspension's tabs, bolts, nuts, rod ends and bearings are
+    # modelled now (~1 kg of it)
+    "brake lines and fluid, the other fasteners": 2.0,
     "harness (belts) and impact attenuator": 3.0,
 }
