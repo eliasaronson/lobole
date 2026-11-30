@@ -1586,7 +1586,10 @@ buckling).
     memory while meshing read as a factorisation) -- and `study_status.iterations` its iterations
     so far (the GPU's inner iterations over its refinement steps, then the
     CPU's); the stored result names the one that ran, with `GPU declined:
-    <why>` when a GPU was offered and not used. Stresses are evaluated at each
+    <why>` when a GPU was offered and not used. The log says it as it
+    happens (`fem: solving on the CPU, not the GPU: <why>`, and `fem: the
+    GPU solve gave no answer (<why>); finishing on the CPU`), since a run
+    stopped before it ends has no result to say it in. Stresses are evaluated at each
   element's nodes and averaged to the mesh nodes weighted by element volume,
   over the elements of one material ([stress where materials
   meet](#stress-where-materials-meet)); von Mises per node, and the maxima
