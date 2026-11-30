@@ -818,6 +818,42 @@ TEST_CASE("a modelled thread in a hole under its minor diameter is refused",
   }
 }
 
+// docs/modeling/kernel-cases.md, solidcraft/threads/2705: nor the shaft. An
+// M14 on a 14.6 mm boss would have its crests turn the boss down; no
+// external thread of any class is over its basic major (ISO 965-1: M14x2
+// 6g is 13.682 to 13.962 mm, 6h at most 14), so it is refused naming the
+// major, and the body stays as it was. At 14 mm and at 6g's largest it cuts.
+TEST_CASE("a modelled thread on a shaft over its major diameter is refused",
+          "[thread]") {
+  const auto boss = [](Document& doc, double dia) {
+    doc.AddFeature(std::make_unique<CylinderFeature>(
+        "Boss", glm::vec3(0), glm::vec3(0, 0, 1), dia / 2.0, 4.0));
+    const Body& body = doc.GetBodies()[0];
+    auto th = std::make_unique<ThreadFeature>(
+        "M14", ElementRef{body.createdBy, CylFaceName(body)}, "M14", 2.0);
+    th->modeled = true;
+    doc.AddFeature(std::move(th));
+  };
+  {
+    Document doc;
+    boss(doc, 14.6);
+    const double before = doc.CachedBodiesAfter(0)->at(0).shape.Volume();
+    const std::string& error = doc.GetFeature(1)->GetError();
+    INFO(error);
+    CHECK(error.find("this 14.6 mm shaft is too thick for a modelled M14") !=
+          std::string::npos);
+    CHECK(error.find("make the shaft 14 mm for M14") != std::string::npos);
+    CHECK(doc.GetBodies()[0].shape.Volume() == before);
+    CHECK(doc.GetBodies()[0].threads.empty());
+  }
+  for (const double dia : {14.0, 13.962}) {
+    Document doc;
+    boss(doc, dia);
+    INFO(dia << ": " << doc.GetFeature(1)->GetError());
+    CHECK(doc.GetFeature(1)->GetError().empty());
+  }
+}
+
 TEST_CASE("a modelled thread that cannot be cut keeps the body", "[thread]") {
   // A custom 3 mm pitch on a 2 mm boss: the root of that groove would sit
   // below the axis. The feature errors, the body and the overlay stay.

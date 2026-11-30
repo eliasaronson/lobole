@@ -287,6 +287,15 @@ only need the callout.
   the bore, so it is refused naming the drill a tapped hole for it takes:
   "this 6.3 mm hole is too narrow for a modelled M8 thread (…); drill 6.8
   mm for M8".
+- **Nor the shaft.** A table thread on a boss over its basic major
+  diameter would have the groove's crests turn the boss down, so it is
+  refused naming the major: "this 14.6 mm shaft is too thick for a
+  modelled M14 thread (…); make the shaft 14 mm for M14". The major is the
+  limit for every class: ISO 965-1's external deviations (e, f, g, h) and
+  ASME B1.1's 2A and 3A allowances are all at or under zero, so an M14x2
+  6g shaft is 13.682 to 13.962 mm and a 6h one at most 14. A shaft under
+  the major cuts, its crests truncated. A cosmetic thread still only has to
+  fit the face roughly, and a custom thread takes the face as its major.
 - **The helix** (`src/core/HelicalSweep.{h,cpp}`) is one edge per
   turn on a cylinder: one B-spline over many turns loses accuracy turn by
   turn. It starts a quarter turn off the face's seam. `HelixEdge` is also

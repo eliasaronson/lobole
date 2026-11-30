@@ -326,6 +326,26 @@ bool ThreadFeature::Execute(RegenContext& ctx) {
           return false;
         }
       }
+      // Nor the shaft: a boss over the thread's basic major diameter would
+      // have the groove's crests turn it down. No external thread of any
+      // class is larger than its basic major (ISO 965-1's fundamental
+      // deviations e, f, g and h are all at or under zero, as are ASME
+      // B1.1's 2A and 3A allowances), so the size named is the major.
+      if (resolved && external) {
+        const threads::Standard& s = resolved->standard;
+        if (2.0 * r > s.majorDia * (1.0 + 1e-6)) {
+          const double major = std::round(s.majorDia * 1e4) / 1e4;
+          char buf[240];
+          snprintf(buf, sizeof(buf),
+                   "this %g mm shaft is too thick for a modelled %s thread "
+                   "(its crests would turn the shaft down: the thread's "
+                   "major diameter is %g mm); make the shaft %g mm for %s",
+                   std::round(2.0 * r * 1e4) / 1e4, s.designation.c_str(),
+                   major, major, s.designation.c_str());
+          SetError(buf);
+          return false;
+        }
+      }
       // The real groove. Any failure is this feature's error: the body stays
       // as it was and the cosmetic overlay above stays drawn.
       const double major = resolved ? resolved->standard.majorDia : 0.0;
