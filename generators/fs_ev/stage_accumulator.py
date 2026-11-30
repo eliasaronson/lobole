@@ -719,6 +719,16 @@ def main():
                                    f"Segment {k + 1} (lift check)",
                                    A.segment_origin(k))
         place_fem(d, ms)
+        # every part of the closed box top-level: an assembly's sweep does
+        # not look inside its sub-assemblies (friction-accumulator.md 9),
+        # and the plugs met the segments' sense boards only in the car
+        d.call("add_assembly", name="TSAC box (flat)")
+        d.call("set_active_part", part="TSAC box (flat)")
+        place_walls(d, {})
+        for key in ("liners", "airbox", "envelopes", "lid", "plugs"):
+            occ(d, A.PARTS[key], A.PARTS[key])
+        for k in range(A.SECTIONS):
+            occ(d, segment_part(k), f"Segment {k + 1}", A.segment_origin(k))
         d.call("add_assembly", name="TSAC segment removal")
         d.call("set_active_part", part="TSAC segment removal")
         o_rm = {"open": occ(d, "TSAC open", "TSAC open")}
@@ -1011,7 +1021,7 @@ def main():
 
     with rec.step("clash sweeps; mounts and tabs against the frame"):
         for flat in ("TSAC structure (FEM)", "TSAC segment removal",
-                     "TSAC open"):
+                     "TSAC open", "TSAC box (flat)"):
             d.call("set_active_part", part=flat)
             c2 = d.call("interference", mode="exact")
             rec.r["clash_sweep_" + flat] = {k: c2.get(k) for k in

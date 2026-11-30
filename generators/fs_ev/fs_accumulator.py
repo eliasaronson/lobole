@@ -288,10 +288,12 @@ def plug_boxes():
     headspace, one in the bay: seven break both poles of every segment."""
     out = []
     z0 = Z_LID - 0.5 - PLUG[2]
+    assert z0 > Z_SEG + MOD_Z, "a plug over the segment's top cover"
     for k in range(SECTIONS):
         r, s = section_rc(k)
         y0, y1 = comp_y(s)
-        yc = (y0 + y1) / 2.0
+        # beside the segment's sense board, not on it (they met by 6.5 mm)
+        yc = (y0 + y1) / 2.0 + SENSE_BOARD[1] / 2.0 + 2.0 + PLUG[1] / 2.0
         x1 = comp_x(r)[1] - LINER - 1.0
         out.append((f"Maintenance plug {k + 1} (envelope)",
                     (x1 - PLUG[0], x1), (yc - PLUG[1] / 2, yc + PLUG[1] / 2),
