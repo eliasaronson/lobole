@@ -271,13 +271,14 @@ def front_wing():
              "open_ends": []},
             # flap: 28 deg, its LE 10 mm under the main's TE in x and a
             # 12 mm slot gap above it (inverted wing: the flap sits above
-            # and behind the main TE); split at |y| 208: its trailing part
+            # and behind the main TE); split at |y| 226: its trailing part
             # reaches behind the AIP's plane, so it stays outboard of the
-            # AIP and bulkhead (|y| <= 197.7), 10 mm to spare
+            # footwell's side panels (fs_bodywork: their outer face at
+            # |y| <= 221 there), 6 mm inboard of the pylon
             {"name": "FW flap", "chord": 200.0, "alpha": 28.0,
              "after": ("FW main", 10.0, 12.0),
-             "span": [(208.0, half - PLATE + 1.0),
-                      (-half + PLATE - 1.0, -208.0)],
+             "span": [(226.0, half - PLATE + 1.0),
+                      (-half + PLATE - 1.0, -226.0)],
              "open_ends": []},
         ],
         "ground_min": GROUND_MIN,
@@ -293,10 +294,10 @@ def front_wing():
         # tires, MARGIN to spare
         "endplate_x": (FRONT_TIRE_LE_X - 700.0 + MARGIN + BEAD_D / 2.0,
                        FRONT_TIRE_LE_X - 75.0 - MARGIN - 100.0),
-        # pylons: CFRP plates beside the bulkhead (outside the AIP's
-        # +-197.7) to a tab on each lower rail's outer side, behind the
-        # AIP (T 3.20.2); one M6 each, the fuse T 3.19.4 asks for
-        "pylon_y": (214.0, 214.0 + PYLON),
+        # pylons: CFRP plates outboard of the footwell's side panels
+        # (fs_bodywork) to a tab on each lower rail's outer side, behind
+        # the AIP (T 3.20.2); one M6 each, the fuse T 3.19.4 asks for
+        "pylon_y": (232.0, 232.0 + PYLON),
         "pylon_fix": (-440.0, 55.0),
     }
 
@@ -333,13 +334,15 @@ def rear_wing():
         "endplate_margin": 15.0,
         "endplate_z_min": 700.0 + MARGIN,
         "endplate_x": (-1e9, REAR_TIRE_TE_X + 250.0 - MARGIN),
-        # pylons: CFRP plates standing on the rear top cross (x 1683.5,
-        # z 330) and the rear top V's rear legs (z ~337 there), tabbed to
-        # both; inside T 8.2.2b's band (|y| <= 349.75) and 35 mm clear of
-        # the main hoop braces
-        "pylon_y": (170.0, 170.0 + PYLON),
+        # pylons: CFRP plates standing on the bolted rear top cross (x
+        # 1587, its top z 352.3) and tabbed to the rear top (x 1715.8)
+        # 13 mm behind the foot; inside T 8.2.2b's band (|y| <= 339.5).
+        # At |y| 170 the main hoop brace (hoop top to the rear plane's
+        # corner) ran through the pylon's front edge: at 130 it passes
+        # outboard of it, 24 mm clear
+        "pylon_y": (130.0, 130.0 + PYLON),
         "pylon_foot_z": 352.0,
-        "pylon_fix": [(1591.7, 352.0), (1683.5, 352.0)],
+        "pylon_fix": [(1592.0, 352.0), (1690.0, 352.0)],
     }
 
 
