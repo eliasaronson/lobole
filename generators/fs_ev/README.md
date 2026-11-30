@@ -43,7 +43,7 @@ studies, so a stage that does run re-solves only what moved.
   `--no-studies` where they have studies.
 
 A cold build is about an hour, most of it the stages' studies (aero ~29 min,
-accumulator ~12 min). The car stage builds its project in ~5 min (the
+accumulator ~6 min). The car stage builds its project in ~5 min (the
 wings' fillets ~2.5 min, the frame ~1.5 min) and caches it on its inputs;
 measuring, the clash sweep and the renders of a cached car take under a
 minute.
@@ -63,7 +63,8 @@ minute.
 | `susp_hardware.py` | what each joint is (the bought bearing or rod end, its bolt, which part holds which), and the joints' loads |
 | `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, the brake's layout inside the bought rim; the upright's topology study and its machined form; the corners on the suspension, the right ones mirrored |
 | `corner_wheel.py` | the bought wheel: the Hoosier's carcass, the Keizer shells from their STEP's sections, our centre |
-| `fs_accumulator.py` | cells, segments, the container in sheet metal, its mounts on the frame |
+| `fs_accumulator.py` | the P50B pack: cells, segments, the container in sheet metal with its air slots, its mounts and the frame's tabs, the hand checks (cell stress, tab bending, bolt-group loads) |
+| `fs_acc_thermal.py` | the accumulator's cooling row by row: the fans against the cell bank's pressure drop, the cells' conductance, endurance with the air warming along the pack and the power map's derate; no app |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
@@ -91,6 +92,9 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   section through the cockpit, `front_steer.mp4`).
 - `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
   braking strategy x cooling), points and sensitivities.
+- `accumulator_thermal.json`: `fs_acc_thermal.py`'s operating point, the
+  cells' conductance, the fan arrangements compared, endurance lap by lap
+  (the stage runs it when it is older than its modules).
 - `friction-*.md`: what the app made hard, per stage; `coordination.md`:
   what the stages asked of each other.
 
@@ -120,7 +124,7 @@ out of the mass.
   them as a point mass at each wheel centre (sun, 3 planets on their pins,
   ring: 1.81 kg a corner; the carrier's plate is the hub's).
 
-## The car as measured (2026-11-29, with the bodywork)
+## The car as measured (2026-11-30, with the P50B accumulator)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
 because the app's assembly total weighs envelopes as solids (268.6 kg).
@@ -140,23 +144,24 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 190.0 kg | <= 205 | pass |
-| the same plus a 28 kg allowance for what is not modelled | 218.0 kg | <= 205 | miss |
-| mass with driver | 265.0 kg | | |
-| CoG with driver (x from the front axle, z up) | 808.3, 0.4, 268.7 mm | z <= 270 | pass |
-| CoG without driver | 915.7, 0.5, 234.1 mm | | |
-| front / rear, with driver | 47.5 / 52.5 % | 45-49 % front | pass |
-| tilt (T 2.9.3), static rigid criterion | h 269 < 344 mm; tips at 65.7 deg | 60 deg | pass |
+| mass without driver, modelled parts | 194.2 kg | <= 205 | pass |
+| the same plus a 28 kg allowance for what is not modelled | 222.2 kg | <= 205 | miss |
+| mass with driver | 269.2 kg | | |
+| CoG with driver (x from the front axle, z up) | 814.1, -0.2, 267.0 mm | z <= 270 | pass |
+| CoG without driver | 921.5, -0.2, 232.4 mm | | |
+| front / rear, with driver | 47.1 / 52.9 % | 45-49 % front | pass |
+| tilt (T 2.9.3), static rigid criterion | h 267 < 344 mm; tips at 65.8 deg | 60 deg | pass |
 | lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
 | yaw / pitch / roll inertia about the CoG, without driver (app) | 136 / 114 / 34 kg m^2 | | |
-| with driver (app) | 153 / 133 / 37 kg m^2 | | |
-| torsional stiffness (frame, app beam study) | 3258 Nm/deg | >= 2500 | pass |
-| frame mass with tabs | 39.05 kg | <= 30 | miss |
+| with driver (app) | 154 / 134 / 37 kg m^2 | | |
+| torsional stiffness (frame, app beam study) | 3237 Nm/deg | >= 2500 | pass |
+| frame mass with tabs | 39.06 kg | <= 30 | miss |
 
-The table is the car stage's run of 2026-11-30 on the frame round, the
-bought corners and the suspension's hardware; the accumulator, controls and
-aero stages have not re-run on the new frame (their receipts are older),
-but the car builds their parts from today's code.
+The table is the car stage's run of 2026-11-30 on the accumulator round
+(the P50B pack, 4.2 kg heavier than the first round's and lower than the
+car's CoG, so the CoG fell 1.7 mm). The controls and aero stages' receipts
+are older (they are being reworked), but the car builds their parts from
+today's code.
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
 7, cooling 6, wiring 6, LV electronics 3, the footwell's floor closeout and
@@ -168,11 +173,11 @@ now), belts and impact attenuator 3 kg.
 
 | system | corrected kg | app kg (as modelled) | of it bought | CoG z mm |
 |---|---|---|---|---|
-| frame (84 members, 8 tabs) | 39.1 | 39.1 | 0 | 318 |
-| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints) | 16.6 | 16.6 | 6.5 | 235 |
-| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.4 | 55.2 | 41.3 | 199 |
-| accumulator (cells, container, mounts) | 45.7 | 47.9 | 37.5 | 156 |
-| controls and cockpit | 11.9 | 22.4 | 2.1 | 320 |
+| frame (84 members, 4 accumulator tabs) | 39.1 | 39.1 | 0 | 318 |
+| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints) | 16.7 | 16.7 | 6.4 | 230 |
+| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.3 | 55.1 | 41.3 | 199 |
+| accumulator (cells, container, fans, mounts: [The accumulator](#mass)) | 49.9 | 47.8 | 41.0 | 156 |
+| controls and cockpit | 11.9 | 22.4 | 2.1 | 321 |
 | aero (two wings) | 9.3 | 9.3 | 0 | 471 |
 | bodywork (undertray, sidepods, nose) | 6.1 | 21.3 | 0 | 114 |
 | driver | 75.0 | 64.0 | | 357 |
@@ -237,26 +242,25 @@ geometry).
 The whole car at static: a mesh-screened sweep over every level of the tree,
 then the exact boolean for each flagged pair, resolved to its leaves by
 their id chains (a bought bolt's occurrences all share its name): ~750 leaf
-pairs, ~5 min. Eleven overlaps are by design (`stage_car.DESIGNED`: each
+pairs, ~5 min. Ten overlaps are by design (`stage_car.DESIGNED`: each
 damper's shaft in its body, the pedal box's master cylinders, the driver
-stand-in). 318 pairs touch: the suspension's joints (every ball on its
-bolt, every bolt in its clevis, every tab on the frame) among them.
+stand-in). 311 pairs touch: the suspension's joints (every ball on its
+bolt, every bolt in its clevis, every tab on the frame) and the
+accumulator's four tabs on their tubes and brackets on their tabs among
+them.
 
-**27 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
-RESOLVE"), none of them inside the suspension:
+**8 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
+RESOLVE"), none of them the accumulator's or the suspension's (the
+accumulator's 19, its old tabs and gussets in the frame's tubes and the
+rear pivots' bolts in a gusset, went with its four new mounts):
 
-- the rear lower front pivots' bolts in the accumulator's gusset at rear
-  post 1 (104 mm^3 each side): the post moved 44 mm so the upper pivot's
-  bolt misses it, and the accumulator's mounts follow the posts when its
-  stage runs again.
 - the rear tires and the undertray (4400 mm^3 each side): the bought tire
   is 20 mm wider and the undertray's edge (FLOOR_HALF 490) now lies 0.5 mm
   past its inboard plane: the aero stage's.
-- from the frame round, owned by their stages: the accumulator's mounts
-  and the frame's accumulator tabs in the frame's tubes (the box moved),
-  the rear wing's pylons, the nose and the undertray in the new frame
-  (the bulkhead moved forward, the rear plane back), the master cylinders
-  in the nose, the seat in the firewall (50 deg seat).
+- from the frame round, owned by their stages: the rear wing's pylons,
+  the nose and the undertray in the new frame (the bulkhead moved forward,
+  the rear plane back), the master cylinders in the nose, the seat in the
+  firewall (50 deg seat).
 
 ### Renders
 
@@ -465,9 +469,9 @@ gives +0.15 K/s at 16 A).
   (`fs_spec.ACCUMULATOR_SIZE_MM`, 480 x 431 x 200 mm, 60 longer and 31
   wider than the 22.5 mm pack's): two sections abreast and three along,
   the air running fore and aft in 3.45 mm lanes between the cells'
-  columns (25.0 mm across, 22.5 along), four 92 mm fans on the lid over
-  the front electronics bay, an outlet plenum at the rear. Its inside and
-  the six sections are the accumulator stage's.
+  columns (25.0 mm across, 22.5 along). [The accumulator](#the-accumulator)
+  is built in it: its cooling gives 0.185 W/K a cell, and the air warmed
+  along the pack makes the derate bite in the last five laps (3.3 s).
 - If a cooling test misses 0.10 W/K, D (P50B 4p, eight sections) is the
   answer: it finishes uncooled at 30 kW.
 
@@ -476,6 +480,214 @@ Sensitivity (A at 35 kW, regen-first): mu 1.5-1.7 moves endurance
 moves it -6/+4 K with forced air; CdA x 1.3 costs 0.29 kWh. The thermal
 numbers are the uncertain ones: measure a cell's DC resistance and the
 container's conductance before the container is built.
+
+## The accumulator
+
+`fs_accumulator.py` and `stage_accumulator.py` (receipt
+`scratch/fs_ev/accumulator.json`), the cooling `fs_acc_thermal.py`
+(`accumulator_thermal.json`, no app). The pack is [the one decided
+above](#power-and-the-cells): Molicel P50B, 140s3p, six sections of
+24, 24, 23, 23, 23 and 23 groups, inside the box the frame reserves
+(fs_spec `ACCUMULATOR_BOX`, 480 x 431 x 200 mm).
+
+### Layout
+
+Six compartments, three along the car and two abreast, each holding one
+segment: the cells upright in two layers of 8 columns across by 5 rows
+along, 80 places for 72 or 69 cells. The spare places are air dams (holder
+blanks) at the downstream end of the second layer, so every section is
+the same bank to the air. The pitch is 25.0 mm across (a 3.45 mm lane
+between 21.55 mm cans) and 22.5 mm along the lane: the only arrangement of
+2 x 3 sections that fits the box's 431 mm with room for lanes (three
+abreast leaves a 21.9 mm pitch, no lane; 6 x 6 places a section needs
+405 mm of length against 357). The two 24s sections sit at the front,
+where the air is coolest.
+
+- **Container**: 5052-class aluminium, welded. The floor and every
+  vertical wall (the outer ones, the central wall, the four cross walls,
+  the partition) 8ga, 3.264 mm, over EV 5.5.5's 3.2 and 2.3 because the
+  slotted walls need it (Structure, below); the lid 2.5 mm. The internal
+  walls reach the lid (EV 5.5.11). Nomex liners on every compartment wall
+  and FR4 under each segment (EV 5.5.7). Aluminium is 8.0 kg of sheet
+  against 16.5 kg of steel as strong (the walls' thickness scaled by the
+  welded yields, 89.6 against 180 MPa: `material_choice`).
+- The container stops 0.5 mm short of the box's rear face: the frame
+  reserves exactly T 3.15.3's 25 mm to the rear impact structure, which
+  the app's exact clearance read as 24.985 on the built tubes; it reads
+  25.48 now.
+- **Front bay** (101 mm): the AIRs, fuse and precharge in a 2 mm FR4 box
+  (EV 5.5.17: solid insulation between them and the cells, so the
+  partition may be slotted for the air), the AMS master and IMD, the HV
+  and LV connectors and the voltage indicator on the left wall (EV 5.4.2,
+  5.5.19), and the fans under the lid.
+- **Maintenance plugs**: seven, one at each section's downstream end and
+  one at the pack end, so both poles of every segment open (EV 5.4.7).
+- **Sections** (EV 5.3.4, app expression requirements): 100.8 V, 5.44
+  MJ and 6.82 kg for the largest (24s: its segment, its liners and both
+  cross walls), against 120 V, 6 MJ and 12 kg. Two negative controls fail
+  as they must: a 29s section (121.8 V) and a 27s3p one (6.12 MJ).
+
+### Cooling
+
+The air enters through two openings in the bay's lid, is pushed down
+through the bay, through slots in the partition, the two cross walls and
+the rear wall, along the lanes past 15 rows of cells, and out of the back
+of the box toward the rear impact structure: nothing points at the driver
+(EV 5.5.19). The slots are one per interior lane and layer, 12 x 47 mm over
+the cans' bare length, 22 % of each wall (EV 5.5.18's 25 %); the lid's two
+88 mm openings are 6 % of it.
+
+**The bank, not the fans, sets the flow.** The cell bank's pressure drop
+(Jakob's in-line correlation and the lane as a channel with an expansion
+at every row agree within 2 %) is 94 % of the system's: 1385 Pa at
+57.5 L/s. Four San Ace 92 9HV0924P1G001 (24 V, 92 x 92 x 38, 1100 Pa
+shut-off, 250 g, 60 W each; catalogue curve in `vendor/sanace_92hv38/`)
+arranged three ways, endurance at 35 kW with the derate off and on
+(`fan_options`):
+
+| fans (four San Ace 9HV) | flow | drop | conductance | hottest cell, derate off / on | laps derated | derate cost |
+|---|---|---|---|---|---|---|
+| 2 side by side | 44.0 L/s | 842 Pa | 0.143 W/K | 56.5 / 52.6 C | 7 | 9.5 s |
+| 4 side by side | 47.6 L/s | 957 Pa | 0.154 W/K | 55.6 / 52.4 C | 7 | 7.5 s |
+| **2 stacks of 2** | **57.5 L/s** | **1385 Pa** | **0.185 W/K** | **53.4 / 51.7 C** | **5** | **3.3 s** |
+| 1 stack of 2 (a stack lost) | 47.1 L/s | 1028 Pa | 0.153 W/K | 55.7 / 52.4 C | 7 | 7.7 s |
+
+Stacked in pairs, the same four fans move 21 % more air than side by
+side, because the bank wants pressure, not flow; a second pair side by side
+adds 8 %. That is the arrangement: two stacks under the lid, 0.25 kg and 60
+W a fan (the LV system carries 240 W through endurance, 88 Wh).
+
+**Conductance**: 0.185 W/K a cell by the lane taken as a channel
+(Gnielinski, Re 4400), 0.372 W/K by Zukauskas' in-line bank (Re_max
+13 800), each with the cell's sleeve in series. The design value is the
+lower: the cans 0.95 mm apart along the lane shade each other's fore and
+aft faces, which Zukauskas' banks (pitches of 1.25 D and more) do not. It
+is 1.85 times the lap model's 0.10.
+
+**The last rows.** The lap model holds every cell at 30 C air. Here the
+air passes the rows in turn and leaves 43.8 C at the end of endurance:
+the first row ends at 44.2 C and the last at 53.4 C with the derate
+off, where the lap model's one cell ends at 50.3 C (this model gives
+50.4 C with the rows switched off and 0.10 W/K, on the car's newer
+mass). So **the derate
+bites**: the hottest cell crosses 50 C on lap 18 of 22 and the map
+takes 35 kW down to 80 % by the last lap; endurance is 3.3 s slower and, the energy saved scoring in efficiency, 0.9 points over the
+two events (laptime.json's scoring). The hottest cell stays 51.7 C with the
+derate, 53.4 C without it: under EV 5.8.4's 60 C either way. A 35 C day: 52.5 C, 10 laps derated.
+
+What would make it bite less, and why not: four more fans in two more
+stacks have no room in the 101 mm bay; widening the lanes needs a wider
+box (16 columns fill 400 of the box's 415 mm inside). The endurance
+map, with the rows and the derate governing (`map_sweep_with_derate`):
+30 kW 202.0 points over endurance and efficiency, 35 kW 204.7, 40 kW
+205.5, 45 kW 205.7. Flat past 35 kW, because the derate takes back what
+the map gives: the map stays at 35 kW (POWER_MAP), a point under the
+best, with the coolest pack and the most charge left. The uncertain numbers are the bank's pressure
+drop and the conductance, both correlations past their data at this
+tight a pitch: a cooling test of one compartment measures them before the
+container is built.
+
+### Mounts
+
+Four M8 8.8 bolts at the four nodes the frame's floor is triangulated for
+(`fs_frame.tsac_mount_nodes`): the firewall V's feet on the MH base and
+the rear mount post's floor-cross nodes. The old eight tabs on the lower
+rails' sides went: they sat in the floor's plane where the posts,
+diagonals and floor diagonals converge on the nodes, and the car found 19
+clashes there.
+
+- **The frame's tab** is a 10 mm steel plate lying on the tube's top at
+  the node (weld gap 0.1), reaching past the tube to the bolt; its nut
+  hangs beside the tube. On the top it is above every floor tube (their
+  tops at z 67.7), so nothing converging on the node in the floor's plane
+  meets it. Front: the bolt 36.5 mm behind the MH base's axis and 17 mm
+  inboard of the V's foot, the tab cut back over the tube to clear the
+  V's leg; rear: the bolt 25.7 mm ahead of the floor cross's axis and
+  27.7 mm inboard of the node (the nut's washer clear of the cross), the
+  tab 1.5 mm off the mount post.
+- **The container's bracket** is an 8 mm plate welded edge-on to a
+  2.5 mm doubler on the wall, two 6 x 60 mm gussets (EV 5.5.9), lying on
+  the tab (Structure, below, says why each is that size). A bent L
+  bracket's 7.5 mm inside radius left the front bolt's washer no flat:
+  the front plates stop 1 mm behind the firewall's TS face (checked
+  against `fs_controls.firewall`), so the box lifts straight up past it.
+- **Clearances** (the generator's screen, then the app's exact
+  interference): every mount solid 1.0 mm or more from every frame tube
+  but the tab's 0.1 mm weld gap over its own tube (and, at the left rear,
+  over the start of the rear floor diagonal at the same node); the
+  mounts, tabs and shell against the four frame groups: no clash. The
+  frame stage's lift-out (EV 5.3.1) passes with the new brackets, and
+  fails with the harness struts welded, as it must.
+- **Loads** (EV 5.5.8 as a rigid bolt group, the pack's corrected mass at
+  its CoG): up to 4.9 kN fore-aft and 6.1 kN lateral a bolt, 3.7 kN
+  vertical. The tabs by hand, as a cantilever off the tube at 180 MPa
+  welded: 137-140 MPa (FoS 1.29-1.31); the bolts' shear FoS 2.8-3.6.
+  The frame's own EV 5.5.8 case (fs_frame_beam.tsac_tab_loads) puts the
+  rear bolts 26.7 mm inboard ON the cross's axis: they are 25.7 mm ahead
+  of it here (a nut cannot hang under the tube), which adds a torsion in
+  the cross of the vertical load times 25.7 mm.
+
+### Structure (EV 5.5.8)
+
+Six static assembly studies on the GPU (floor, walls, lid, brackets,
+gussets, bonded; 368 k tets at 5 mm, 31-92 s each): the container's own
+mass by gravity at the case's acceleration, each segment's and the bay's
+mass as a force on the wall it bears on. The support is each bracket's
+underside, fixed where it is clamped to the frame's tab: an assembly study
+takes no pin support, and a fixed bore put a rigid clamp's singularity on
+every bolt hole (the preloaded M8, ~16 kN, against at most 3.8 kN of lift
+keeps the joint closed; the bolt's bearing is checked by hand, 76-99 MPa,
+FoS 1.36 on 1.5 x the welded yield). Judged as the first round was: the
+structural stress 1 t from the peak's re-entrant weld corner (the peak
+itself is one node on a singular corner), on 5052's welded 89.6 MPa:
+
+| case | governing place | structural stress | FoS welded | FoS H32 (raw peak) |
+|---|---|---|---|---|
+| +x 40 g | the rear wall's slot corner (the off-support peak) | 81.9 MPa | 1.09 | 1.58 |
+| -x 40 g | the partition's slot corner | 78.4 MPa | 1.14 | 1.82 |
+| +y / -y 40 g | a front doubler's corner on the front wall | 76.0 / 75.4 MPa | 1.18 / 1.19 | 1.25 / 1.28 |
+| -z / +z 20 g | the same | 40.2 MPa | 2.23 | 2.96 |
+
+Three designs failed on the way, and each failure moved the design:
+5 mm plate brackets (the plate bent beside the bolt and the gussets'
+tips punched the 2.5 mm wall: 170-206 MPa), then 2.5 mm slotted walls
+(the segments' 40 g fore-aft bent them to 123-130 MPa at the slots'
+corners). So the brackets are 8 mm plates with 6 x 60 mm gussets on a
+2.5 mm doubler (the rear ones down onto the floor's edge), the vertical
+walls 8ga, the slots' corners rounded 5 mm. The first mesh of the slotted
+walls was refused at ~12 M tets: slots beside the side walls left 1 mm
+webs, which Netgen refines to 1 mm; the half lanes there take their air
+sideways instead.
+
+The frame's tabs by hand (`tab_stress`: a cantilever off the tube's top,
+the bolt's vertical force at its lever from the weld toe): 137-140 MPa
+against T 3.2.4's 180 welded, FoS 1.29-1.31; the bolts' shear FoS 2.8
+(rear) and 3.6 (front). The cells' mounting stress (EV 5.5.14): 0.059 MPa
+compression and 0.019 shear against 1.0 and 0.05.
+
+### Mass
+
+**49.9 kg** corrected (the cells at the datasheet's 71 g, PC-V0 holders,
+FR4, Nomex and the envelopes' stated masses over the app's volumes; the
+app's own sum is 47.8), CoG (1457.9, -1.7, 156.4), 83.7 mm over the box's
+floor:
+
+| what | kg |
+|---|---|
+| cells (420 x 71 g) | 29.82 |
+| holders, busbars, separators, covers, sense boards | 6.92 |
+| container (floor, walls, lid; 8ga and 2.5) | 7.83 |
+| liners | 0.47 |
+| electrical envelopes: fans 1.0, AIRs/fuse/precharge 1.9, AMS/IMD 0.6, connectors 0.3 | 3.82 |
+| AIR box, maintenance plugs | 0.72 |
+| brackets and gussets | 0.35 |
+| the frame's four tabs (the frame's mass) | (0.40) |
+
+Against what was assumed: the frame's EV 5.5.8 case carries 46.0 kg
+(`fs_frame_beam.TSAC_KG`), the lap model pack C at 47.1 (the first
+round's 45.7 + 1.4), the car's budget 45.7. The 8ga walls are 1.2 kg of
+the difference, the fans 1.0, the sixth section's walls and the AIR box
+the rest.
 
 ## The corners
 
@@ -716,15 +928,19 @@ the frame's narrow pickup envelope, unchanged from the first round.
 
 ## Open design questions
 
-- **Mass**: the modelled car is 190 kg; with the allowance for what is not
-  modelled it is 218 kg against 205. The frame is 9.1 kg over its 30 kg
+- **Mass**: the modelled car is 194 kg; with the allowance for what is not
+  modelled it is 222 kg against 205. The frame is 9.1 kg over its 30 kg
   target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
-  the corners are 15 kg each. CoG with driver 268.7 mm against 270.
+  the corners are 15 kg each. CoG with driver 267.0 mm against 270.
 - **The rack's housing clamps**: the rack's ends are free of the frame's
   pickup envelope now; the housing's two clamps on the footwell floor are
   not modelled (the controls round, with the pinion).
-- **80 kW at 3p**: decided (Power and the cells): the P50B in six
-  sections and a power map; the accumulator stage has to adopt it.
+- **The accumulator's cooling** rests on two correlations past their
+  data (the bank's pressure drop and the cells' conductance at a 1.04 D
+  pitch along the lane): a cooling test of one compartment measures both
+  ([The accumulator](#cooling)). The endurance map is flat between 35 and
+  45 kW once the derate governs (204.7-205.7 points): 35 kW keeps its
+  margin.
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
   the cost of keeping the pickups inside the frame's narrow pickup envelope
   (suspension stage, `rc_migration_trade`).

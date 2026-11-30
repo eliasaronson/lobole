@@ -6,10 +6,6 @@ review of the first round asked for and what the app now makes possible.
 
 ## The problem
 
-- **The accumulator cannot meet the power it was sized for**: the P45B's
-  45 A trips the AMS (EV 5.8.10) at 64 kW. The decision (README "Power and
-  the cells"): P50B 140s3p in six sections, a power map, forced air at
-  >= 0.10 W/K a cell, which needs a wider cell pitch.
 - **No body panels**: T 2.3.1 wants no openings into the cockpit, T 4.7 a
   floor closeout, and the tractive system an enclosure.
 - **The stages after the corners have not re-run on them**: the rack moved
@@ -21,11 +17,6 @@ review of the first round asked for and what the app now makes possible.
 Each stage is integrated into the car as it lands (`build.py` through
 `stage_car.py`), not at the end, so a fault found is fixed by its owner.
 
-2. **Accumulator** (`fs_accumulator.py`): P50B, six sections, cell pitch and
-   ducts for the cooling the power map needs, inside the box the frame now
-   reserves (fs_spec `ACCUMULATOR_SIZE_MM`, README "Power and the cells"),
-   bolted at the four nodes the frame's floor is triangulated for
-   (`fs_frame.tsac_mount_nodes`).
 3. **Controls and aero on the new corners**: the controls stage re-runs on
    the rack's new place (the pinion), the aero stage on the bought tires
    (the aero box's tire-top plane, the undertray's edge against the wider
@@ -41,6 +32,5 @@ Each stage is integrated into the car as it lands (`build.py` through
 
 `python3 generators/fs_ev/build.py --port <port>`: the rules report has no
 failing row; the car receipt's `clash.to_resolve` is 0 and every suspension
-joint's contact requirement passes; the accumulator receipt carries the
-P50B pack and its cooling; the car's mass and CoG are reported against
-205 kg and 270 mm.
+joint's contact requirement passes; the car's mass and CoG are reported
+against 205 kg and 270 mm.
