@@ -6,6 +6,7 @@
 
 #include "core/ElementOrigin.h"
 
+#include "cad/KernelThreads.h" // LockBlendBuilder
 #include "cad/NonDestructiveBoolean.h"
 #include "common/Logger.h"
 
@@ -1074,10 +1075,12 @@ std::string EdgeBlendRefusal(const CADShape& body, const ElementMap& bodyMap,
     std::string error;
     const auto nameOf = EdgeNamer(shape, shape, nullptr, bodyMap);
     if (op == EdgeBlendOp::Chamfer) {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeChamfer mk(shape);
       AddBlendEdges(mk, shape, edges, edgeIndices, radiusOrDistance, nameOf,
                     &error);
     } else {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeFillet mk(shape);
       AddBlendEdges(mk, shape, edges, edgeIndices, radiusOrDistance, nameOf,
                     &error);
@@ -1132,9 +1135,11 @@ std::vector<BlendContour> EdgeBlendContours(const CADShape& body,
       }
     };
     if (op == EdgeBlendOp::Chamfer) {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeChamfer mk(shape);
       collect(mk);
     } else {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeFillet mk(shape);
       collect(mk);
     }
@@ -1398,9 +1403,11 @@ CADShape EdgeBlendUnnamed(const CADShape& body,
       return CADShape(mk.Shape());
     };
     if (op == EdgeBlendOp::Chamfer) {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeChamfer mk(shape);
       return build(mk);
     }
+    const auto blendLock = cad::LockBlendBuilder();
     BRepFilletAPI_MakeFillet mk(shape);
     return build(mk);
   } catch (const Standard_Failure&) {
@@ -1455,6 +1462,7 @@ CADShape EdgeBlendNamed(const CADShape& body, const ElementMap& bodyMap,
     };
 
     if (op == EdgeBlendOp::Chamfer) {
+      const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeChamfer mk(shape);
       if (!addAll(mk))
         return CADShape();
@@ -1465,6 +1473,7 @@ CADShape EdgeBlendNamed(const CADShape& body, const ElementMap& bodyMap,
         failure->atBuild = true;
       return result;
     }
+    const auto blendLock = cad::LockBlendBuilder();
     BRepFilletAPI_MakeFillet mk(shape);
     if (!addAll(mk))
       return CADShape();

@@ -2096,6 +2096,41 @@ chamfers, drafts and shells therefore build on a topology copy
 index-keyed name kept), and a split runs non-destructive (its pieces are
 named fresh).
 
+## One blend at a time
+
+OpenCASCADE's blend builder is not reentrant. `BRepFilletAPI_MakeFillet`
+and `_MakeChamfer` (ChFi3d underneath) keep scratch state in statics that
+every thread shares: `BlendFunc_ConstRad::ComputeValues` keeps the guide
+point, its derivatives and their inverse norm in function-local statics and
+reuses them on the next call whose parameter has not moved;
+`ChFi3d_Builder`'s check of an approximated section loads one static
+`GeomAdaptor_Curve`; `BRepBlend_Walking` counts sections in file statics.
+Two rounds building at once read each other's numbers. A project open
+regenerates its parts side by side, one per core, so a front wing came up
+with 142 faces in one session and 152 in the next, from the same file and
+its volume a few hundred mm³ apart: a flap's R1.2 trailing-edge round built
+in some sessions and in others failed as "no radius builds on these
+edges", depending on what another part's rounds were doing on another
+thread at the time. Inside one instance it never moved, because nothing
+builds a part twice there (the regen cache), and the part opened on its own
+always built the same. Plain OpenCASCADE does it too: four threads rounding
+one body failed a third of the rounds and built some at a volume larger
+than the body's.
+
+So blends build one at a time, process-wide: every blend maker is declared
+under `cad::LockBlendBuilder()` (`src/cad/KernelThreads.h`), held for the
+maker's whole life (the tangent-chain walk of `Add`, the build, the history
+read from it). `tests/test_conventions.cpp` fails a maker declared without
+it on the line before. `tests/test_blend_threads.cpp` regenerates that
+round, at 48 sizes, on fresh documents in six threads released together,
+and asserts each matches its size built alone; every run of it failed
+before the lock. The sizes differ because rounds computing the same thing
+write the same numbers and do not disturb each other, and it empties the
+heavy-build store between the two passes, or the second build of a chain
+would be a lookup (`heavy::Find`). The lock costs a load the time its parts'
+blends would have overlapped. Other kernel algorithms still run side by
+side; the blend builder is the one measured to depend on it.
+
 ## A caught kernel fault
 
 The few kernel calls known to fault rather than fail -- a blend, a draft, a

@@ -1725,6 +1725,47 @@ TEST_CASE("no boolean asks to be non-destructive after it has built",
   CHECK(offenders.empty());
 }
 
+// Every blend maker is declared under cad::LockBlendBuilder, on the line
+// before it. OpenCASCADE's blend builder keeps scratch state in statics
+// every thread shares, so two rounds building at once -- two parts of a
+// project regenerating side by side as it opens -- read each other's
+// numbers: the same file built a round in one session and failed it in the
+// next (cad/KernelThreads.h, docs/modeling/README.md#one-blend-at-a-time).
+// Shallow on purpose, like the boolean checks above: the lock is a local
+// whose scope is the maker's, and the line before is where it goes.
+TEST_CASE("every blend maker is built under the blend lock", "[convention]") {
+  const std::regex maker(
+      R"(\bBRepFilletAPI_Make(Fillet|Chamfer)\s+[A-Za-z_][A-Za-z0-9_]*\s*\()");
+  std::vector<std::string> offenders;
+  size_t makers = 0;
+  for (const char* ext : {".cpp", ".h"})
+    for (const SourceFile& f : SourcesUnder("src", ext))
+      for (std::sregex_iterator it(f.text.begin(), f.text.end(), maker), end;
+           it != end; ++it) {
+        makers++;
+        // The line before the maker's.
+        const size_t at = static_cast<size_t>(it->position());
+        const size_t eol = at == 0 ? std::string::npos : f.text.rfind('\n', at);
+        std::string prev;
+        if (eol != std::string::npos && eol > 0) {
+          const size_t before = f.text.rfind('\n', eol - 1);
+          const size_t from = before == std::string::npos ? 0 : before + 1;
+          prev = f.text.substr(from, eol - from);
+        }
+        if (prev.find("cad::LockBlendBuilder()") == std::string::npos)
+          offenders.push_back(Relative(f.path) + ": " + it->str());
+      }
+  INFO([&] {
+    std::string s = "Declare `const auto blendLock = cad::LockBlendBuilder();` "
+                    "on the line before:\n";
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(makers > 0); // the pattern still finds the makers
+  CHECK(offenders.empty());
+}
+
 TEST_CASE("every boolean in Measure.cpp is built through BuildQuery",
           "[convention]") {
   const fs::path path =

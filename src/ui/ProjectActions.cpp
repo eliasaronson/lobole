@@ -957,7 +957,9 @@ std::expected<LoadedProject, std::string> ReadProject(const std::string& path,
     // Every document is independent of the others until the adopt wires the
     // project scope in, so they load side by side, collected by index and
     // taken in order afterwards so the result does not depend on which
-    // finished first.
+    // finished first. Side by side is only as safe as the kernel is
+    // reentrant: its blend builder is not, and builds one at a time
+    // (cad::LockBlendBuilder, docs/modeling/README.md#one-blend-at-a-time).
     std::vector<std::expected<PartSlot, std::string>> slots;
     slots.reserve(n);
     for (size_t i = 0; i < n; i++)

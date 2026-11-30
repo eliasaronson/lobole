@@ -361,7 +361,9 @@ can cancel it; a `--file` project still opens as before. GUI
 - `ReadProject(path, progress) -> LoadedProject` is pure: it parses
   `project.json` and loads every document, the catalogs, sections and
   parameters into a plain struct, touching no `AppState`. Parts are
-  independent documents and load in parallel (`parallel::For`). The project
+  independent documents and load in parallel (`parallel::For`), except
+  their blends, which the kernel cannot build two at a time
+  ([one blend at a time](../modeling/README.md#one-blend-at-a-time)). The project
   variables are evaluated first and handed to every part's load
   (`DocumentIO::ProjectScope`), so a part that uses one regenerates right the
   first time and keeps its baked geometry; loaded without them it failed,

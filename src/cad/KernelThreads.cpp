@@ -13,6 +13,11 @@
 
 namespace cad {
 
+std::unique_lock<std::recursive_mutex> LockBlendBuilder() {
+  static std::recursive_mutex blend;
+  return std::unique_lock<std::recursive_mutex>(blend);
+}
+
 bool PerThreadErrorHandlers() {
   // Asked of the library this process runs, not of the version it was
   // built against or the patch list the install names: a handler made on

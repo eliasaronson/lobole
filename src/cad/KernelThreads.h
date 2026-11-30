@@ -30,8 +30,25 @@
 // result is what a one-thread run gives (core/Parallel.h).
 
 #include <cstddef>
+#include <mutex>
 
 namespace cad {
+
+// OpenCASCADE's blend builder (BRepFilletAPI_MakeFillet and _MakeChamfer,
+// ChFi3d underneath) is not reentrant: it keeps scratch state in statics
+// every thread shares -- BlendFunc_ConstRad::ComputeValues' derivatives and
+// guide point, ChFi3d_Builder's `checkcurve` adaptor, BRepBlend_Walking's
+// counters -- and a value one thread's walk computed is read by another's.
+// Two parts with rounds regenerating side by side (a project open loads its
+// parts on every core) built a round in one session and failed it, or built
+// it at another volume, in the next. Blends are therefore built one at a
+// time, process-wide: every blend maker is made, fed and built under this
+// lock, held for the maker's whole life (tests/test_conventions.cpp fails a
+// maker declared without it;
+// docs/modeling/README.md#one-blend-at-a-time). Recursive, so a blend
+// helper may call another while holding it; nothing under it may wait on
+// another thread's blend.
+[[nodiscard]] std::unique_lock<std::recursive_mutex> LockBlendBuilder();
 
 // True when this OpenCASCADE keeps its exception handlers per thread: OCCT
 // 8.0 and later, or one carrying occt-error-handler-thread-local.patch.
