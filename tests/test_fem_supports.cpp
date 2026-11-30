@@ -375,6 +375,52 @@ TEST_CASE("a mode survives halving on a roller", "[fem][supports][run]") {
 }
 
 // The refusals, each naming what is accepted.
+// A part whose features left three solids that share no node is one body
+// of three pieces. The whole-mesh rigid-motion check passed with one held,
+// and the iterative solve then ran on the free two until it stalled, for
+// many minutes on a real mesh, without a word on why. Refused before any
+// solve, naming the free pieces' faces; held on each, it solves.
+// (docs/simulation/README.md#every-piece-needs-a-support)
+TEST_CASE("a body of pieces that share no node needs a support on each",
+          "[fem][supports][run]") {
+  Document doc;
+  for (int i = 0; i < 3; ++i) {
+    auto box = std::make_unique<BoxFeature>(
+        "Piece " + std::to_string(i), glm::dvec3(20.0 * i, 0, 0), 10, 10, 10);
+    doc.AddFeature(std::move(box));
+  }
+  const uint64_t a = doc.GetFeature(0)->GetId(), b = doc.GetFeature(1)->GetId(),
+                 c = doc.GetFeature(2)->GetId();
+  doc.AddFeature(
+      std::make_unique<BooleanFeature>("AB", a, b, BooleanOp::Union));
+  const uint64_t ab = doc.GetFeature(3)->GetId();
+  doc.AddFeature(
+      std::make_unique<BooleanFeature>("ABC", ab, c, BooleanOp::Union));
+  doc.GetFeature(4)->SetMaterial("steel");
+  doc.Regenerate();
+  REQUIRE(doc.GetBodies().size() == 1);
+  const ElementRef aEnd = FlatAt(doc, 0, 0.0), bEnd = FlatAt(doc, 0, 20.0),
+                   cEnd = FlatAt(doc, 0, 40.0), cTip = FlatAt(doc, 0, 50.0);
+  const auto run = [&](std::vector<fem::Load> loads) {
+    fem::Study s = NewStudy(doc, "Pieces");
+    s.meshSize = 5.0;
+    s.loads = std::move(loads);
+    fem::StudyRuntime rt;
+    return Run(doc, s, rt);
+  };
+  const auto fixed = [&](const ElementRef& f) {
+    return Support(doc, fem::LoadType::Fixed, f);
+  };
+  const auto push = Force(doc, cTip, 100.0, glm::dvec3(1, 0, 0));
+  const std::string refused = run({fixed(aEnd), push});
+  CHECK_THAT(refused, ContainsSubstring("is 3 pieces that share no node"));
+  CHECK_THAT(refused, ContainsSubstring("2 of them join no support"));
+  // One more support: one piece left free, named as one.
+  CHECK_THAT(run({fixed(aEnd), fixed(bEnd), push}),
+             ContainsSubstring("1 of them joins no support"));
+  CHECK(run({fixed(aEnd), fixed(bEnd), fixed(cEnd), push}).empty());
+}
+
 TEST_CASE("roller, held and cylindrical supports refuse what they cannot "
           "mean",
           "[fem][supports][run]") {

@@ -395,6 +395,30 @@ is its axis-aligned image, a prescribed displacement carries E A delta / L,
 a mode survives halving) and the refusals; `test_fem_calculix.cpp` holds
 CalculiX to the in-house answer on the same mesh.
 
+### Every piece needs a support
+
+A body is what a part's features left, and that can be several solids that
+share no node: three boxes joined by a union that never touched, a pattern
+of separate lugs. Meshed, it is one mesh of several pieces, and the check
+that the supports stop every rigid motion looks at the mesh as a whole, so
+one held piece passed it. The others were free, the stiffness singular, and
+the solve said nothing until it gave up: a direct factor failed, and the
+iterative solve (above the direct limit, on the CPU or the GPU) ran until it
+stalled, many minutes on a big mesh.
+
+A static or buckling study now refuses that body right after meshing,
+before any solve (`MeshPlannedStudy`, `src/core/fem/FemStudy.cpp`): `body
+'B' is 3 pieces that share no node, and 2 of them join no support (face 6,
+face 7, ...)`, naming the free pieces' faces, with the three ways out: a
+support on each piece, the pieces joined into one solid, or the free ones
+left out of the part. A piece counts as held when a fixed, roller, held or
+cylindrical support, a pin, or a contact touches it (a part held by a
+contact alone takes the contact's springs:
+[below](#a-part-held-by-a-contact-alone)); a contact partner's own pieces
+are not counted. The shell path refuses a shell piece that joins no support
+the same way ([shell studies](#shell-studies)). Test: "a body of pieces that
+share no node needs a support on each" (`tests/test_fem_supports.cpp`).
+
 ### A peak on a support's edge
 
 A clamp's edge is a singularity: the stress where a fixed face meets a free

@@ -2848,6 +2848,81 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
           spring(memberNodes[k].first, memberNodes[k].second);
     }
 
+    // Every piece of the body is held
+    // (docs/simulation/README.md#every-piece-needs-a-support): a body of
+    // several solids that share no node -- a part whose features left three
+    // separate solids -- is one mesh of several pieces, and the whole-mesh
+    // rigid-motion check passes when any one is held. The others are free, so
+    // the system is singular: a direct solve fails and an iterative one runs
+    // until it stalls, which on a big mesh is many minutes saying nothing.
+    // Refused here, before any solve, naming the pieces' faces, as the shell
+    // path does. A contact partner's pieces are its own (held by the contact's
+    // springs) and not counted.
+    if (plan.type == AnalysisType::Static ||
+        plan.type == AnalysisType::Buckling) {
+      const int nn = static_cast<int>(mainNodes);
+      std::vector<int> root(nn);
+      for (int i = 0; i < nn; ++i)
+        root[i] = i;
+      const auto find = [&](int a) {
+        while (root[a] != a)
+          a = root[a] = root[root[a]];
+        return a;
+      };
+      for (const auto& t : mesh->tets) {
+        if (t[0] >= nn)
+          continue;
+        for (int k = 1; k < 10; ++k)
+          if (t[k] < nn)
+            root[find(t[k])] = find(t[0]);
+      }
+      std::set<int> heldPieces;
+      const auto hold = [&](int v) {
+        if (v >= 0 && v < nn)
+          heldPieces.insert(find(v));
+      };
+      for (int v : fixedSet)
+        hold(v);
+      for (const auto& [v, holds] : holdsOf)
+        hold(v);
+      for (const StudyJobBody::PinSupport& pin : pins)
+        for (int t : pin.tris)
+          for (int v : mesh->boundary[t].nodes)
+            hold(v);
+      for (const StudyJobBody::ContactPair& c : contacts)
+        for (int t : c.slaveTris)
+          for (int v : mesh->boundary[t].nodes)
+            hold(v);
+      std::map<int, std::set<int>> freeFaces; // piece -> its faces
+      std::set<int> pieces;
+      for (const auto& tri : mesh->boundary) {
+        if (tri.nodes[0] >= nn)
+          continue;
+        const int piece = find(tri.nodes[0]);
+        pieces.insert(piece);
+        if (!heldPieces.count(piece))
+          freeFaces[piece].insert(tri.faceIndex);
+      }
+      if (!heldPieces.empty() && !freeFaces.empty()) {
+        std::string names;
+        int shown = 0;
+        for (const auto& [piece, fs] : freeFaces)
+          for (const int f : fs)
+            if (shown++ < 6)
+              names += (names.empty() ? "" : ", ") + std::string("face ") +
+                       std::to_string(f);
+        return fail(
+            "body '" + bp.bodyName + "' is " + std::to_string(pieces.size()) +
+            " pieces that share no node, and " +
+            std::to_string(freeFaces.size()) +
+            (freeFaces.size() == 1 ? " of them joins" : " of them join") +
+            " no support (" + names + (shown > 6 ? ", ..." : "") +
+            "): nothing holds it, so the solve has no answer. Put a support "
+            "on each piece, join the pieces into one solid, or leave the free "
+            "ones out of the part");
+      }
+    }
+
     StudyJobBody jb;
     jb.contacts = std::move(contacts);
     jb.rigidPartners = std::move(rigidPartners);
