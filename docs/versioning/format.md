@@ -427,7 +427,8 @@ beside each view its saved projection, `views/<id>-<slug>.projection.json`
 
 The id alone is identity: renaming a feature never renames its file. Files
 are written temp + rename, identical content is not rewritten, deleted
-items' files are removed, and `index.json` is written last so a torn save
+items' files are removed (and a container's document folders it no longer
+lists: [README.md](README.md#a-save-writes-exactly-the-project)), and `index.json` is written last so a torn save
 leaves a stale but loadable index. The same feature JSON, version number and
 migrations apply as in the single file.
 

@@ -152,6 +152,80 @@ bool WriteRequirements(const AppState& state, const std::filesystem::path& dir,
   return true;
 }
 
+// The container's document kinds, each a folder of document folders.
+constexpr const char* kDocumentKindDirs[] = {"parts", "assemblies", "drawings",
+                                             "jobs", "simulations"};
+
+// A save writes exactly the project
+// (docs/versioning/README.md#a-save-writes-exactly-the-project): a document
+// folder the new project.json does not list -- a document closed, renamed
+// (its folder is its name) or deleted -- is removed. Only what the format
+// owns goes: a folder under a kind directory that holds a document
+// (`index.json`), never a symlink, never anything else a person put there.
+// Runs after project.json is written, so a torn save leaves a folder the
+// index does not list, never an index naming a folder that is gone.
+void RemoveUnlistedDocuments(const std::filesystem::path& dir,
+                             const std::set<std::string>& listed) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  for (const char* kind : kDocumentKindDirs) {
+    const fs::path kindDir = dir / kind;
+    if (!fs::is_directory(fs::symlink_status(kindDir, ec)))
+      continue;
+    std::vector<fs::path> gone;
+    for (const auto& entry : fs::directory_iterator(kindDir, ec)) {
+      const std::string rel =
+          std::string(kind) + "/" + entry.path().filename().string();
+      if (listed.contains(rel) || entry.is_symlink(ec) ||
+          !entry.is_directory(ec) ||
+          !fs::is_regular_file(entry.path() / "index.json", ec))
+        continue;
+      gone.push_back(entry.path());
+    }
+    for (const fs::path& p : gone) {
+      LOG_INFO("save: removed {} (the project no longer has that document)",
+               fs::relative(p, dir, ec).string());
+      fs::remove_all(p, ec);
+    }
+    fs::remove(kindDir, ec); // only when empty
+  }
+}
+
+// The one-part form's own files at the folder's root: what
+// DocumentIO::SaveDir writes beside index.json. A container saved over a
+// one-part project removes them, and a one-part save over a container
+// removes project.json and the container's folders -- or the open would
+// find the other form first (project.json wins) and open what was saved
+// before.
+void RemoveFlatForm(const std::filesystem::path& dir) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::is_regular_file(dir / "index.json", ec))
+    return;
+  fs::remove(dir / "index.json", ec);
+  for (const char* sub :
+       {"features", "configurations", "studies", "assets", "geometry"})
+    if (!fs::is_symlink(dir / sub, ec))
+      fs::remove_all(dir / sub, ec);
+  LOG_INFO("save: removed the one-part form's files from {}", dir.string());
+}
+
+void RemoveContainerForm(const std::filesystem::path& dir) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::is_regular_file(dir / "project.json", ec))
+    return;
+  // project.json first: from here on the folder opens as the part just saved.
+  fs::remove(dir / "project.json", ec);
+  RemoveUnlistedDocuments(dir, {});
+  const fs::path rdir = dir / "requirements";
+  for (const auto& entry : fs::directory_iterator(rdir, ec))
+    if (entry.path().extension() == ".json")
+      fs::remove(entry.path(), ec);
+  fs::remove(rdir, ec); // only when empty
+  LOG_INFO("save: removed the container form's files from {}", dir.string());
+}
+
 std::vector<req::Requirement>
 ReadRequirements(const std::filesystem::path& dir) {
   namespace fs = std::filesystem;
@@ -455,6 +529,8 @@ static bool WriteProject(AppState& state, const std::string& path,
     state.document->SetCatalogsRaw(catalogBackup);
     if (!r && error)
       *error = r.error();
+    if (r && fs::is_directory(path))
+      RemoveContainerForm(fs::path(path));
     if (r)
       StampDiskState(state, path); // we just wrote it; disk and memory agree
     return r.has_value();
@@ -533,6 +609,7 @@ static bool WriteProject(AppState& state, const std::string& path,
       }
     }
     index["documents"] = nlohmann::json::array();
+    std::set<std::string> listed;
     for (size_t i = 0; i < state.parts.size(); i++) {
       const PartSlot& slot = state.parts[i];
       const char* sub = slot.kind == DocKind::Assembly     ? "assemblies/"
@@ -548,6 +625,7 @@ static bool WriteProject(AppState& state, const std::string& path,
       const std::string folder =
           std::string(sub) + projectpaths::DocFolder(slot.name, slot.id);
       const fs::path docDir = dir / folder;
+      listed.insert(folder);
       fs::create_directories(docDir);
       std::expected<void, std::string> r;
       switch (slot.kind) {
@@ -588,13 +666,15 @@ static bool WriteProject(AppState& state, const std::string& path,
       return false;
     if (state.nextRequirementId > 1)
       index["requirements_next_id"] = state.nextRequirementId;
-    std::ofstream out(dir / "project.json");
-    if (!out) {
-      if (error)
-        *error = "cannot write project.json";
+    // Temp + rename, like every other file of the project: a torn write
+    // left a project.json that did not parse, and so no project.
+    if (!DocumentIO::WriteTextAtomic(dir / "project.json", index.dump(2) + "\n",
+                                     error))
       return false;
-    }
-    out << index.dump(2) << "\n";
+    // What the project no longer holds goes, now that project.json no longer
+    // lists it.
+    RemoveUnlistedDocuments(dir, listed);
+    RemoveFlatForm(dir);
     // Re-stamp HERE, not only in MarkProjectSaved. A save writes the project,
     // so after it the disk is what we just put there — and leaving the stamp
     // stale meant a caller that saved WITHOUT marking (a script, a test, an
@@ -847,8 +927,56 @@ void CheckProjectIndex(const nlohmann::json& index) {
 
 } // namespace
 
+static std::expected<LoadedProject, std::string>
+ReadProjectFolder(const std::string& path, OpenProgress* progress);
+
+// A refusal that names a file the project's history does not have says so
+// (docs/versioning/README.md#a-file-no-save-wrote): every save commits
+// everything, so an untracked file in a project folder was put there by
+// something else -- a copy of an older checkout over this one leaves exactly
+// the files the newer saves removed, and one of them claiming the id of a
+// file the project does have refuses the open. The refusal stands; this says
+// which file is the stray and what restores the last save.
+static std::string ExplainUntracked(const std::string& path,
+                                    const std::string& error) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::is_directory(path, ec) || !GitVault::IsRepo(path))
+    return error;
+  std::vector<std::string> named;
+  const std::vector<std::string> untracked = GitVault::Untracked(path);
+  for (const std::string& rel : untracked) {
+    const std::string file = fs::path(rel).filename().string();
+    if (!file.empty() && error.find(file) != std::string::npos)
+      named.push_back(rel);
+  }
+  if (named.empty())
+    return error;
+  std::string note = error + " -- ";
+  for (size_t i = 0; i < named.size(); i++)
+    note += (i ? ", " : "") + named[i];
+  note += named.size() == 1 ? " is" : " are";
+  note += " not in the project's history (no save wrote " +
+          std::string(named.size() == 1 ? "it" : "them") + ")";
+  if (untracked.size() > named.size())
+    note += ", and neither are " +
+            std::to_string(untracked.size() - named.size()) +
+            " other files in the folder";
+  note += ": left by a copy over the project, not by the app. `git clean -fd` "
+          "inside it removes every such file and restores the last save";
+  return note;
+}
+
 std::expected<LoadedProject, std::string> ReadProject(const std::string& path,
                                                       OpenProgress* progress) {
+  auto loaded = ReadProjectFolder(path, progress);
+  if (!loaded && loaded.error() != "cancelled")
+    return std::unexpected(ExplainUntracked(path, loaded.error()));
+  return loaded;
+}
+
+static std::expected<LoadedProject, std::string>
+ReadProjectFolder(const std::string& path, OpenProgress* progress) {
   namespace fs = std::filesystem;
   LoadedProject out;
   out.path = path;

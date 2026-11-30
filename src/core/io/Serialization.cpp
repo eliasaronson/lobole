@@ -1045,7 +1045,8 @@ Collection ScanCollection(const fs::path& dir, const std::string& sub,
           "two " + std::string(what) + (isDerived ? " result" : "") +
           " files claim id " + std::to_string(id) + " (" + it->second +
           " and " + rel +
-          ") — a merge kept both; renumber one of them (its \"id\" field "
+          ") — a merge, or a copy over the project, kept both; renumber one of "
+          "them (its \"id\" field "
           "and its filename) and reopen");
   }
   return c;

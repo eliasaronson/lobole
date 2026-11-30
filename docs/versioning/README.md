@@ -200,7 +200,8 @@ damage, rather than refusing:
 - a file in a collection directory that the index does not list, or whose
   name starts with no id: not loaded, and a save would delete it (a save
   prunes every collection directory, an emptied one too, so the app does
-  not leave one behind itself);
+  not leave one behind itself: [a save writes exactly the
+  project](#a-save-writes-exactly-the-project));
 - an asset nothing names (the single file's `assets` map);
 - derived data, marked `derived`: a study or motion result that does not
   read (or whose `.bin` is not the size its json says), a drawing view's
@@ -224,6 +225,62 @@ content for good (`ui::SaveProject`, `SaveWouldLoseDrops`):
   when it saves and its reply's `warning` repeats what was lost.
 - A save to any other path (Save As) is never blocked. A save over the
   source clears the drops.
+
+### A save writes exactly the project
+
+What a save leaves in the folder is the project and nothing else, so the
+next commit records what went:
+
+- inside a document, each collection directory is pruned to what the save
+  wrote (features, configurations, assets, studies, an assembly's
+  occurrences, mates, ...; a drawing's views and dimensions), and the
+  project's `requirements/` to its requirements;
+- in the container, a document folder `project.json` no longer lists --
+  a document closed, renamed (its folder is its name), or deleted -- is
+  removed (`RemoveUnlistedDocuments`, `src/ui/ProjectActions.cpp`), after
+  `project.json` is written, so a torn save leaves a folder the index does
+  not list, never an index naming a folder that is gone. Before, every
+  closed or renamed document's folder stayed, and every commit carried it;
+- a save that changes the form removes the other one: a project down to
+  one part saves in the one-part form and removes `project.json`, the
+  document folders and `requirements/` (before, `project.json` stayed, and
+  the open, which reads it first, opened the project as it was saved
+  before); a container saved over a one-part folder removes its
+  `index.json`, `features/`, `configurations/`, `studies/`, `assets/` and
+  `geometry/`.
+
+Only what the format owns is removed: a folder under `parts/` (or
+`assemblies/`, `drawings/`, `jobs/`, `simulations/`) that holds a
+document's `index.json`, never a symlink, never anything else a person put
+there. `project.json` is written temp + rename like every other file.
+Tests: `tests/test_project_save_exact.cpp`.
+
+### A file no save wrote
+
+Every save commits everything in the folder (`GitVault::CommitAll` is
+`git add -A`), so a file the project's history does not have -- untracked
+-- was put there by something other than the app. The usual one is a copy
+of an older checkout of the project over a newer one, file by file (`rsync`
+without `--delete`, `cp -n`): it brings back exactly the files the newer
+saves removed. A copy of a project folder is made whole, or not at all;
+`tools/merge-branch.sh` carries a worktree's `scratch/` projects that way:
+one main does not have is copied, one whose history holds main's last save
+(and main's has nothing uncommitted) replaces main's, and any other goes
+beside main's as `<name>.lob.<branch>`; only the other files are carried
+one by one, never over main's.
+
+What the open does with such a file is what it does with any file it finds
+([a lossy load](#a-lossy-load), [what a load refuses](#what-a-load-refuses)):
+one whose id no index lists is left out and reported; one claiming an id
+another file of the collection has is refused, because which of the two is
+the project cannot be read from the files. When a refusal names a file the
+history does not have, it says so (`ExplainUntracked` around
+`ui::ReadProject`): `parts/upright/: two feature files claim id 60
+(features/60-curve3-d.json and features/60-refine.json) ... --
+parts/upright/features/60-refine.json is not in the project's history (no
+save wrote it), and neither are 554 other files in the folder: left by a
+copy over the project, not by the app. `git clean -fd` inside it removes
+every such file and restores the last save`.
 
 ## Baked geometry
 

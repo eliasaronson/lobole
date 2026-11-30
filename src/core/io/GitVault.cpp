@@ -912,6 +912,17 @@ std::vector<std::string> ListTree(const std::string& dir,
   return Lines(text);
 }
 
+std::vector<std::string> Untracked(const std::string& dir) {
+  if (!Available() || !IsRepo(dir))
+    return {};
+  std::string text;
+  if (RunGit(dir,
+             "-c core.quotePath=false ls-files --others --exclude-standard",
+             &text) != 0)
+    return {};
+  return Lines(text);
+}
+
 std::vector<std::string> Parents(const std::string& dir,
                                  const std::string& rev) {
   std::vector<std::string> out;

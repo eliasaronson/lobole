@@ -71,6 +71,12 @@ bool Init(const std::string& dir);
 // to commit" is the honest answer when there is nowhere to commit to.
 bool Dirty(const std::string& dir);
 
+// The files in the working tree that the repository neither tracks nor
+// ignores, relative to `dir`: what no save committed (a commit stages
+// everything), so something other than the app put there -- a copy of an
+// older checkout over this one, say. Empty for a non-repo.
+std::vector<std::string> Untracked(const std::string& dir);
+
 // Stage everything and commit (inline identity — works on CI and fresh
 // machines without git config). True when committed OR nothing changed.
 // `allowEmpty` commits anyway when nothing changed: naming a version marks a
