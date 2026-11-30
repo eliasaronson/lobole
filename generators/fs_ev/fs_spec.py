@@ -393,8 +393,9 @@ assert section_energy_mj_ev512() <= SECTION_MJ_MAX
 # lap model it gains 31 points over the five dynamic events for 1.4 kg;
 # 4p packs (P45B or P50B) gain the same or 1 more for 13 kg and a third
 # more cells, and stay the fallback if the container's cooling misses its
-# 0.10 W/K a cell. The accumulator stage adopts this plan; until it does,
-# CELL / SECTIONS / PARALLEL above describe the pack as built.
+# 0.10 W/K a cell. The accumulator stage builds this plan (fs_accumulator,
+# fs_acc_thermal); CELL / SECTIONS / PARALLEL above are the first round's
+# P45B pack, kept for the derivation that led here.
 # Molicel "Product data sheet, model INR-21700-P50B", version 1.1
 # (scratch/fs_ev/vendor/molicel_p50b/, a copy hosted at fsaeonline.com).
 CELL_P50B = {

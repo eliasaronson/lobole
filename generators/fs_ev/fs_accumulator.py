@@ -1,25 +1,35 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Phase 6 of the Formula Student EV (docs/plans/formula-student-ev.md): the
-accumulator -- cells, segments and sections to EV 5, the container in sheet
-metal, its mounts to the frame, and the numbers its 40/40/20 g load cases
-and the placement rules are judged with.
+"""The Formula Student EV's accumulator (README "The accumulator"): the
+Molicel P50B pack of fs_spec.ACCUMULATOR_PLAN -- 140s3p in six walled
+sections -- in a welded aluminium container with forced-air lanes between
+the cells, its mounts to the frame, and the numbers its 40/40/20 g load
+cases and the placement rules are judged with.
 
 Nothing here decides the frame: the envelope is fs_spec.ACCUMULATOR_BOX (the
-frame was built around it) and the mounting nodes are fs_frame.design()'s.
-The electrical design (busbar layout, AMS, AIRs, fuse, precharge, IMD,
-connectors, maintenance plugs) is OUT OF SCOPE: those are ENVELOPES, sized
-as said on their lines, so they occupy space and mass and nothing more.
+frame was built around it) and the four mounting nodes are
+fs_frame.tsac_mount_nodes'. The electrical design (busbar layout, AMS, AIRs,
+fuse, precharge, IMD, connectors, maintenance plugs) is OUT OF SCOPE: those
+are ENVELOPES, sized as said on their lines, so they occupy space and mass.
+The cooling's numbers are fs_acc_thermal.py's.
 
 Coordinates are the car frame of fs_spec (x rearward from the front axle, y
 to the driver's left, z up from the road), millimetres. Every container part
 is modelled where it sits in the car; a segment is modelled at its own
-origin (its holder footprint's minimum corner) and placed five times.
+origin (its holder footprint's minimum corner) and placed six times.
 
 Vocabulary (FS Rules 2027 EV 5.1.3/5.1.4): a SEGMENT is the electrical unit
-(28s3p here, one module that lifts out), a SECTION the walled compartment
-that holds it. One segment per section.
+(24s3p or 23s3p here, one module that lifts out), a SECTION the walled
+compartment that holds it. One segment per section.
+
+Layout (fs_spec ACCUMULATOR_SIZE_MM's reasoning, checked here): six
+compartments, three along x and two abreast; in each the cells stand
+upright in two layers, 8 columns across y by 5 rows along x. The air runs
+fore and aft in the lanes between the columns (25.0 mm pitch across: a
+3.45 mm lane between 21.55 mm cans; 22.5 along). Four fans under the lid of
+the front bay push it down through the bay, through slots in the partition,
+the two cross walls and the rear wall, and out of the back of the box.
 """
 import math
 import os
@@ -35,153 +45,228 @@ import fs_spec as S          # noqa: E402
 
 G = S.G
 
-# --- the cell (datasheet, scratch/fs_ev/vendor/molicel_p45b/) ---------------
-CELL = S.CELL_P45B
-CELL_D = CELL["diameter_max_mm"]    # 21.55: 21.40 +- 0.15, the envelope
-CELL_H = CELL["length_max_mm"]      # 70.15: 70.00 +- 0.15, the envelope
+# --- the cell (datasheet, scratch/fs_ev/vendor/molicel_p50b/) ---------------
+CELL = S.CELL_P50B
+CELL_NAME = "P50B"
+CELL_D = CELL["diameter_max_mm"]    # 21.55: the can's envelope
+CELL_H = CELL["length_max_mm"]      # 70.15
 
-# --- pack ------------------------------------------------------------------
-SERIES = S.SERIES_PER_SECTION       # 28: floor(120 V / 4.20 V), EV 5.3.4
-SECTIONS = S.SECTIONS               # 5: 140s, 588 V max (EV 4.1.1 600 V)
-PARALLEL = S.PARALLEL_DERIVED       # 3, derived in fs_spec (energy vs 6 MJ)
-CELLS_PER_SEGMENT = SERIES * PARALLEL           # 84
-CELLS = CELLS_PER_SEGMENT * SECTIONS            # 420
+# --- pack (fs_spec.ACCUMULATOR_PLAN) ---------------------------------------
+PLAN = S.ACCUMULATOR_PLAN
+SECTION_SERIES = tuple(PLAN["sections"])   # (24, 24, 23, 23, 23, 23)
+SECTIONS = len(SECTION_SERIES)             # 6
+PARALLEL = PLAN["parallel"]                # 3
+SERIES = sum(SECTION_SERIES)               # 140
+CELLS = SERIES * PARALLEL                  # 420
+assert SERIES == PLAN["series"]
 
-# --- the segment (module): cells upright, 3 across (one parallel group) x
-# 14 along x, two layers = 28 groups in series. Rows alternate polarity, so
-# a busbar joins two rows on one face, the next pair on the other face.
-PITCH = 22.5           # holder pitch: 21.55 cell envelope + 0.95 web; the
-#                        bore is 21.65 (0.10 clearance on the largest cell),
-#                        leaving a 0.85 mm web (injection-moulded PC-V0 holds
-#                        0.8 mm webs; commercial 21700 holders use 22-22.5)
-BORE = CELL_D + 0.10   # 21.65
-RIM = 1.5              # holder rim outside the outer bores
-ACROSS = PARALLEL      # 3 cells across y: a parallel group per row
-ALONG = 14             # 14 rows along x per layer
-LAYERS = 2             # 2 layers: 28 rows in series
-assert ACROSS * ALONG * LAYERS == CELLS_PER_SEGMENT
-MOD_X = ALONG * PITCH + 2 * RIM        # 318.0
-MOD_Y = ACROSS * PITCH + 2 * RIM       # 70.5
-CHAMFER = 4.0          # the holder outline's corners: clears the container's
-#                        3.75 mm inside bend radius (1.5 t, 2.5 mm Al) at the
-#                        U's corners (a 45 deg chamfer of 4 lies inside it)
+# --- the segment: 8 columns (y) x 5 rows (x) x 2 layers = 80 places ---------
+COLS, ROWS, LAYERS = 8, 5, 2
+PLACES = COLS * ROWS * LAYERS              # 80, for 72 or 69 cells
+PT = 25.0              # pitch ACROSS the air (y): 21.55 can + a 3.45 lane
+PL = 22.5              # pitch ALONG the lane (x): 21.55 + the holder's
+#                        0.95 mm web; a lane needs no gap this way
+LANE = PT - CELL_D     # 3.45
+BORE = CELL_D + 0.10   # 21.65 (0.10 clearance on the largest cell)
+RIM_X = 1.0            # holder outline past the outer rows' half pitch
+MOD_X = ROWS * PL + 2 * RIM_X          # 114.5
+MOD_Y = COLS * PT                      # 200.0: the outer columns' cans
+#                                        1.725 from the outline, a half lane
+CHAMFER = 4.0          # the holder outline's corners (the U's bend radius)
 # One layer, from its outer face: 2.0 busbar recess, 1.0 lip, the cell held
 # 11.0 deep in each cap, the other cap and recess mirrored.
-CAP_H = 14.0           # holder cap: 2 recess + 1 lip + 11 sleeve
-RECESS = 2.0           # busbar recess (a 3 mm rim stands proud of it, so the
-#                        segment bears on its holders, never on a busbar:
-#                        EV 5.5.13)
-LIP = 1.0              # the lip that retains the cell axially (its end face
-#                        bears on it: compression, EV 5.5.14)
-WINDOW = 17.0          # busbar window through the lip (the cell's -ve can
-#                        face and +ve cap stay reachable for welding/sensing)
+CAP_H = 14.0
+RECESS = 2.0           # busbar recess (the rim stands proud: EV 5.5.13)
+LIP = 1.0              # retains the cell axially (EV 5.5.14 compression)
+WINDOW = 17.0          # busbar window through the lip
 SLEEVE = CAP_H - RECESS - LIP            # 11.0, the bore's depth
 LAYER_H = CELL_H + 2 * (RECESS + LIP)    # 76.15
-SEPARATOR = 2.0        # FR4 sheet between layers (insulating, EV 5.4.9 class)
-TOP_COVER = 2.0        # EV 5.4.9: a rigid fire-retardant insulating cover
-#                        on top of each segment (FR4)
+BARE_H = LAYER_H - 2 * CAP_H             # 48.15: the can between the caps,
+#                                          in the air
+SEPARATOR = 2.0        # FR4 between layers
+TOP_COVER = 2.0        # EV 5.4.9: rigid fire-retardant cover (FR4)
 MOD_Z = 2 * LAYER_H + SEPARATOR + TOP_COVER   # 156.3
-BUSBAR_T = 0.3         # busbar plate, MASS-EQUIVALENT copper (strips over
-#                        ~60 % of a face at 0.5 mm): electrical design out
-#                        of scope, its mass and space are not
-BUSBAR_INSET = 3.5     # inside the recess's rim
-SENSE_BOARD = (100.0, 50.0, 8.0)   # segment AMS slave + sense harness,
-#                                    envelope (x, y, z) on the top cover
+BUSBAR_T = 0.3         # mass-equivalent copper plate (see the envelopes)
+BUSBAR_INSET = 3.5
+SENSE_BOARD = (100.0, 50.0, 8.0)   # AMS slave + sense harness (envelope)
+
+
+def cells_in_section(k):
+    return SECTION_SERIES[k] * PARALLEL
+
+
+def cell_places(n):
+    """The places a segment of n cells fills, as (layer, row, col). Layer 1
+    is full (40 places hold 36 cells: its last row keeps 4 empty); the spare
+    places are the downstream end of the second layer. An empty place is
+    an AIR DAM (a holder blank, no cell): the lanes stay as they are, so
+    the air sees the same bank in every section (fs_acc_thermal)."""
+    out = []
+    for layer in range(LAYERS):
+        for i in range(ROWS):
+            for j in range(COLS):
+                out.append((layer, i, j))
+    per_layer = 36
+    keep = out[:per_layer] + out[COLS * ROWS:COLS * ROWS + n - per_layer]
+    assert len(keep) == n and n % PARALLEL == 0
+    return keep
+
+
+def cell_xy(i, j):
+    return (RIM_X + PL * (i + 0.5), PT * (j + 0.5))
+
 
 # --- the container: 5052-H32 class aluminium, welded (TIG) ------------------
-# EV 5.5.5 minimums for aluminium: bottom 3.2, walls/lid 2.3. Aluminium wins
-# on mass: 3.264 x 2.68 = 8.75 kg/m^2 bottom and 2.5 x 2.68 = 6.70 walls,
-# against steel's 1.25 x 7.85 = 9.81 and 0.9 x 7.85 = 7.07 (and steel
-# stocked here is 1.519 and 0.912: 11.9 and 7.16): see MATERIAL_CHOICE.
-FLOOR_GAUGE = "8ga"    # Brown & Sharpe 8ga = 3.264 mm, the app's stock
-#                        (src/core/SheetMetal.cpp), >= 3.2 (EV 5.5.5); the
-#                        metric stock has no 3.2/3.5 (3.0 is under, 4.0 heavy)
+# EV 5.5.5 minimums for aluminium: bottom 3.2, walls (internal too), covers
+# and lids 2.3.
+FLOOR_GAUGE = "8ga"    # Brown & Sharpe 8ga = 3.264 mm, the app's stock;
+#                        the metric stock has no 3.2/3.5 (3.0 is under)
 FLOOR_T = 3.264
-WALL_GAUGE = "2.5mm"   # metric 2.5 >= 2.3 (EV 5.5.5); 10ga B&S is 2.588
-WALL_T = 2.5
-LID_T = 2.5            # EV 5.5.5 covers and lids >= 2.3
-BRACKET_GAUGE = "5mm"  # EV 5.5.9: brackets >= 4 mm aluminium WITH gussets;
-#                        5 (the brake's stock maximum): at 4 mm x 40 the
-#                        legs reached 136-177 MPa away from the bolts at
-#                        40/40/20 g, over the welded 89.6
-BRACKET_T = 5.0
+WALL_GAUGE = "8ga"     # every vertical wall, internal ones too: >= 2.3
+WALL_T = 3.264         # (EV 5.5.5); at 2.5 mm the slotted end walls bent to
+#                        a 123-130 MPa structural stress at their slots'
+#                        corners under the segments' 40 g fore-aft (89.6
+#                        welded); the floor's 8ga takes it under, for 1.2 kg
+LID_GAUGE = "2.5mm"
+LID_T = 2.5
+BRACKET_T = 8.0        # EV 5.5.9: brackets >= 4 mm aluminium WITH gussets;
+#                        8 mm: at 5 mm (and four bolts, not the first
+#                        round's eight) the plates bent to 170-195 MPa
+#                        beside the bolt at 40/40/20 g, over 89.6 welded
+DOUBLER_T = 2.5        # a plate welded to the wall under each bracket: the
+#                        gussets' tips punched the 2.5 mm wall to 186-206
+#                        MPa; thin, so the front bolt's washer still clears
+#                        its weld ahead of the firewall
 SHEET_MATERIAL = "aluminum_6061_t6"   # the app's aluminium sheet (its
 #                        bend table is 5052-class: SheetMetal.cpp says so)
-LINER = 0.5            # Nomex 410 class liner on every compartment wall
-#                        (EV 5.5.7: the conductive container's insulation
-#                        barrier); 0.5 mm is the common FS choice
-FLOOR_LINER = 1.0      # FR4 1.0 under each segment (puncture-resistant)
+LINER = 0.5            # Nomex 410 on every compartment wall (EV 5.5.7)
+FLOOR_LINER = 1.0      # FR4 under each segment
 GAP = 0.5              # lift-out play each side between liner and segment
-COMP_X = MOD_X + 2 * (LINER + GAP)    # 320.0, a compartment's inside length
-COMP_Y = MOD_Y + 2 * (LINER + GAP)    # 72.5, its inside width
-HEADSPACE = 20.0       # over the top cover: the sense boards (8), the
-#                        maintenance plugs (18 tall) and the inter-segment
-#                        busbars' bends
-WALL_H = FLOOR_LINER + MOD_Z + HEADSPACE   # 177.3, floor top to lid
-#                        underside: the internal walls reach the lid
-#                        (EV 5.5.11)
-LID_FLANGE = 20.0      # the lid's down-turned edge, outside the walls:
-#                        2.5 + 3.75 bend + 13.75 of wall, over the 12.5
-#                        the 20 mm die needs (check_sheet_metal)
+COMP_X = MOD_X + 2 * (LINER + GAP)    # 116.5
+COMP_Y = MOD_Y + 2 * (LINER + GAP)    # 202.0
+HEADSPACE = 20.0       # over the top cover: sense boards (8), maintenance
+#                        plugs (18) and the inter-segment busbars' bends
+WALL_H = FLOOR_LINER + MOD_Z + HEADSPACE   # 177.3: the internal walls
+#                        reach the lid (EV 5.5.11)
+LID_FLANGE = 20.0
 
-# Along x: the lid is the whole box length, so the walls stand one lid
-# thickness in from each end of the box.
 BOX = S.ACCUMULATOR_BOX
 X0, X1 = BOX["x"]
-Z0 = BOX["z"][0]       # 72.7: the frame's 5 mm over the floor tubes' tops
 assert abs((X1 - X0) - S.ACCUMULATOR_SIZE_MM[0]) < 1e-6
-LID_GAP = 1.5 * LID_T             # the lid flange's inside bend radius: the
-#                                   flange stands this far off the walls so
-#                                   its bend clears their top edges (flush,
-#                                   it overlapped them by 3 370 mm^3); the
-#                                   lid bolts down to clips inside the walls
-XW0 = X0 + LID_T + LID_GAP        # walls' outer face, front
-XW1 = X1 - LID_T - LID_GAP        # and rear: 407.5 mm of walls
-BAY = (XW1 - XW0) - 3 * WALL_T - COMP_X   # 80.0: AIRs, fuse, precharge,
-#                                   AMS master, IMD, HV/LV connectors
-#                                   (EV 5.4.1, 5.8.2) ahead of the cells
-X_PART = XW0 + WALL_T + BAY       # the partition's front face
-X_COMP0 = X_PART + WALL_T         # the compartments' front (inside)
-X_COMP1 = X_COMP0 + COMP_X        # and rear, = the rear wall's inside
-assert abs(X_COMP1 - (XW1 - WALL_T)) < 1e-6
-# Across y: 5 compartments, 4 internal walls, 2 outer walls.
-W_IN = SECTIONS * COMP_Y + (SECTIONS - 1) * WALL_T   # 372.5
-YO = W_IN / 2.0 + WALL_T          # 188.75: the walls' outer faces
-YL = YO + LID_GAP + LID_T         # 195.0: the lid flange's outer face
+X1 -= 0.5              # the frame reserves exactly T 3.15.3's 25 mm to the
+#                        rear impact structure; on its faceted tubes the
+#                        app's exact clearance read 24.985: 0.5 mm margin
+Z0 = BOX["z"][0]       # 72.7: 5 mm over the floor tubes' tops
+LID_GAP = 1.5 * LID_T             # the lid flange stands off the walls by
+#                                   its inside bend radius
+XW0 = X0 + LID_T + LID_GAP        # walls' outer face, front: 1204.35
+XW1 = X1 - LID_T - LID_GAP        # and rear: 1671.85
+X_REAR_IN = XW1 - WALL_T          # the rear wall's inside face
+# Along x, from the rear: three compartments with two cross walls, then the
+# partition, then the bay (AIRs, fuse, precharge, AMS master, IMD,
+# connectors; EV 5.4.1, 5.8.2) with the fans under its lid.
+ROW_X = [X_REAR_IN - (3 - r) * COMP_X - (2 - r) * WALL_T for r in range(3)]
+X_PART = ROW_X[0] - WALL_T        # the partition's front face
+BAY = X_PART - (XW0 + WALL_T)     # 105.5
+assert BAY >= 92.0 + 8.0, "the bay must hold a 92 mm fan under its lid"
+# Across y: two compartments either side of a central wall.
+W_IN = 2 * COMP_Y + WALL_T        # 406.5
+YO = W_IN / 2.0 + WALL_T          # 205.75: the walls' outer faces
+YL = YO + LID_GAP + LID_T         # 212.0: the lid flange's outer face
 assert YL <= BOX["y"][1], "the container is wider than the frame's envelope"
 Z_FLOOR = Z0 + FLOOR_T            # floor's top face
 Z_LID = Z_FLOOR + WALL_H          # lid's underside = the walls' tops
-Z_TOP = Z_LID + LID_T             # 255.76, the container's top
+Z_TOP = Z_LID + LID_T             # 255.76
 assert Z_TOP <= BOX["z"][1], "the container is taller than its envelope"
+Z_SEG = Z_FLOOR + FLOOR_LINER     # a segment's underside
 
 
-def comp_y(k):
-    """Compartment k's inside y span (k = 0 is the right-most, y < 0)."""
-    y0 = -W_IN / 2.0 + k * (COMP_Y + WALL_T)
+def comp_x(r):
+    """Compartment row r's inside x span (r = 0 is the front)."""
+    return (ROW_X[r], ROW_X[r] + COMP_X)
+
+
+def comp_y(s):
+    """Compartment column s's inside y span (s = 0 right, y < 0)."""
+    y0 = -W_IN / 2.0 + s * (COMP_Y + WALL_T)
     return (y0, y0 + COMP_Y)
 
 
-def internal_wall_y(k):
-    """Internal wall k = 1..4, between compartments k-1 and k."""
-    y1 = comp_y(k)[0]
-    return (y1 - WALL_T, y1)
+def section_rc(k):
+    """Section k (0..5) is row k // 2 along x, column k % 2 across: the
+    24s sections (k 0, 1) at the front, where the air is coolest."""
+    return k // 2, k % 2
 
 
 def segment_origin(k):
-    """Where segment k's holder footprint min corner sits in the car."""
-    y0 = comp_y(k)[0]
-    return (X_COMP0 + LINER + GAP, y0 + LINER + GAP, Z_FLOOR + FLOOR_LINER)
+    r, s = section_rc(k)
+    return (comp_x(r)[0] + LINER + GAP, comp_y(s)[0] + LINER + GAP, Z_SEG)
+
+
+def cross_wall_x(r):
+    """Cross wall r (0, 1): between compartment rows r and r + 1."""
+    x = comp_x(r)[1]
+    return (x, x + WALL_T)
+
+
+# --- the air path through the walls (EV 5.5.11/5.5.18) ---------------------
+SLOT_W = 12.0          # a slot per interior lane per layer (no can reaches
+#                        a wall: 3 mm off it). The two half lanes against
+#                        the side walls take their air sideways through
+#                        that gap: slots of their own left 1 mm webs at the
+#                        walls' edges, which a mesh refines to 1 mm (12 M
+#                        tets against the first round's 0.4 M)
+
+
+def slot_rects(y0):
+    """The air slots of one compartment's end wall, as (y0, y1, z0, z1),
+    for a compartment whose inside starts at y0: one per interior lane and
+    layer, over the cans' bare length."""
+    out = []
+    ym = y0 + LINER + GAP                 # the segment's outline
+    ys = [(ym + PT * k - SLOT_W / 2, ym + PT * k + SLOT_W / 2)
+          for k in range(1, COLS)]
+    for layer in range(LAYERS):
+        zb = Z_SEG + layer * (LAYER_H + SEPARATOR) + CAP_H
+        for (a, b) in ys:
+            out.append((a, b, zb + 0.5, zb + BARE_H - 0.5))
+    return out
+
+
+def slot_fraction(width, slots):
+    a = sum((b - a_) * (z1 - z0) for a_, b, z0, z1 in slots)
+    return a / (width * WALL_H)
 
 
 # --- envelopes (electrical design out of scope) ----------------------------
 # Each: (name, x, y, z ranges, mass_kg, why). Masses are estimates for the
 # CoG and the load cases, stated as such.
+FAN = {"name": "San Ace 92 9HV0924P1G001", "size_mm": (92.0, 92.0, 38.0),
+       "mass_kg": 0.25, "count": 4, "positions": 2, "stacked": 2,
+       "source": "Sanyo Denki catalogue C1126B002 p. 136 "
+                 "(scratch/fs_ev/vendor/sanace_92hv38/): 92 x 92 x 38, "
+                 "24 V, 60 W, 5.1 m^3/min, 1100 Pa, 250 g"}
+# Two positions, two fans stacked in series at each (fs_acc_thermal: the
+# bank's drop sets the flow, so pressure buys more air than a second pair
+# side by side: 60 against 47 L/s for the same four fans).
+FAN_Z = (Z_LID - 1.0 - FAN["stacked"] * FAN["size_mm"][2], Z_LID - 1.0)
+FAN_X = (XW0 + WALL_T + (BAY - 92.0) / 2.0,
+         XW0 + WALL_T + (BAY + 92.0) / 2.0)
+FAN_Y = [-100.0, 100.0]                   # the stacks' centres across
+FAN_HOLE = 88.0        # the lid's opening over each fan (a guard over it)
+AIR_BOX = ((XW0 + WALL_T + 3.0, X_PART - 3.0), (-170.0, 60.0),
+           (Z_FLOOR + 2.0, FAN_Z[0] - 6.0))   # the AIRs' FR4 enclosure
+
 ENVELOPES = [
-    ("AIRs, fuse, precharge, AMS master, IMD (envelope)",
-     (XW0 + WALL_T + 1.0, X_PART - 1.0), (-170.0, 170.0),
-     (Z_FLOOR + FLOOR_LINER, Z_FLOOR + 130.0), 2.5,
-     "2 AIRs (~0.45 kg each, EV200/GX14 class), main fuse, precharge relay "
-     "and resistor, AMS master, IMD, harness: an estimate"),
+    ("AIRs, fuse, precharge (envelope, in an FR4 box)",
+     (AIR_BOX[0][0] + 2.0, AIR_BOX[0][1] - 2.0),
+     (AIR_BOX[1][0] + 2.0, AIR_BOX[1][1] - 2.0),
+     (AIR_BOX[2][0] + 2.0, AIR_BOX[2][1] - 2.0), 1.9,
+     "2 AIRs (~0.45 kg each, EV200/GX14 class), main fuse, precharge "
+     "relay and resistor, their harness: an estimate"),
+    ("AMS master, IMD (envelope)", (XW0 + WALL_T + 10.0, X_PART - 10.0),
+     (75.0, 170.0), (Z_FLOOR + 2.0, Z_FLOOR + 40.0), 0.6,
+     "AMS master and the IMD on one board, its harness: an estimate"),
     ("HV connector (envelope)", (XW0 + 15.0, XW0 + 75.0), (YO, YO + 25.0),
      (Z_FLOOR + 40.0, Z_FLOOR + 90.0), 0.25,
      "TS connector on the left wall at the bay, faces outboard (EV 5.5.19)"),
@@ -190,57 +275,67 @@ ENVELOPES = [
     ("Voltage indicator (envelope)", (XW0 + 55.0, XW0 + 75.0),
      (YO, YO + 10.0), (Z_FLOOR + 110.0, Z_FLOOR + 130.0), 0.02,
      "EV 5.4.2-5.4.4: beside the connectors, seen while disconnecting"),
-    ("Vent / pressure relief valve (envelope)", (XW1 - 30.0, XW1 - 10.0),
-     (YO, YO + 10.0), (Z_FLOOR + 130.0, Z_FLOOR + 150.0), 0.02,
-     "EV 5.5.20/5.5.21: the rain-sealed box vents sideways, away from the "
-     "driver (EV 5.5.19)"),
-]
-PLUG = (40.0, 25.0, 18.0)   # maintenance plug envelope (EV 5.4.7/5.4.8), one
-#                             per compartment at its rear end in the
-#                             headspace, one in the bay: 6 break both poles
-#                             of every segment
+] + [(f"Fans {i + 1} (two stacked, envelope)", FAN_X,
+       (yc - 46.0, yc + 46.0), FAN_Z, FAN["stacked"] * FAN["mass_kg"],
+       f"{FAN['stacked']} x {FAN['name']} in series, the inlet; "
+       + FAN["source"]) for i, yc in enumerate(FAN_Y)]
+PLUG = (40.0, 25.0, 18.0)   # maintenance plug envelope (EV 5.4.7/5.4.8)
 PLUG_KG = 0.06
 
 
 def plug_boxes():
+    """One maintenance plug at each section's downstream end in the
+    headspace, one in the bay: seven break both poles of every segment."""
     out = []
     z0 = Z_LID - 0.5 - PLUG[2]
     for k in range(SECTIONS):
-        y0, y1 = comp_y(k)
+        r, s = section_rc(k)
+        y0, y1 = comp_y(s)
         yc = (y0 + y1) / 2.0
+        x1 = comp_x(r)[1] - LINER - 1.0
         out.append((f"Maintenance plug {k + 1} (envelope)",
-                    (X_COMP1 - LINER - 1.0 - PLUG[0], X_COMP1 - LINER - 1.0),
-                    (yc - PLUG[1] / 2, yc + PLUG[1] / 2), (z0, z0 + PLUG[2])))
-    out.append(("Maintenance plug 6, pack end (envelope)",
+                    (x1 - PLUG[0], x1), (yc - PLUG[1] / 2, yc + PLUG[1] / 2),
+                    (z0, z0 + PLUG[2])))
+    out.append(("Maintenance plug 7, pack end (envelope)",
                 (X_PART - 11.0 - PLUG[0], X_PART - 11.0),
-                (175.0 - PLUG[1], 175.0), (z0, z0 + PLUG[2])))
+                (175.0 - PLUG[1], 175.0), (z0 - 50.0, z0 - 50.0 + PLUG[2])))
     return out
 
 
-# --- the mounts: brackets at the rear bay's lower-rail nodes ---------------
-TAB_T = 5.0            # steel tab, the FRAME's to weld: on the tube's
-#                        INBOARD side at its centreline height, below where
-#                        the side panel's posts and diagonals land on the
-#                        node (a tab on the tube's top clashed with them)
-Z_NODE = S.FRAME_FLOOR_Z   # 55: the lower rails' and the MH base's
-#                            centreline (fs_spec, the frame's choice)
-Z_BR = Z_NODE + TAB_T      # 60: the bracket's underside, on the tab; it
-#                            hangs 12.7 below the container's floor
-BOLT = 8.0             # M8 8.8 (T 10 critical fastener class)
+# --- the mounts: four bolts at fs_frame.tsac_mount_nodes ---------------------
+# A steel tab (the FRAME's, welded) lies flat on the top of the tube at the
+# node and reaches past it; the container's aluminium bracket (a leg on the
+# tab, a leg up the container's wall, two gussets) sits on the tab and an
+# M8 8.8 bolt goes down through both, its nut beside the tube. On the tube's
+# top the tab and bracket are above every floor tube (their tops at 67.7),
+# so neither meets the diagonals and posts that converge on these nodes in
+# the floor's plane (the old eight tabs at the tubes' sides did).
+TAB_T = 10.0           # steel, welded; 10 mm for the bolt's lever (hand
+#                        check: tab_stress)
+TAB_GAP = 0.1          # weld gap over the tube's top
+BOLT = 8.0             # M8 8.8 (T 10 critical fastener)
 HOLE = 9.0             # ISO 273 medium clearance for M8
-EDGE = 14.0            # hole centre to the leg's / tab's end: e/D = 14/9 =
-#                        1.56 >= 1.5 (T 10.1.4, on the hole; 1.75 on the bolt)
-BOLT_IN = 14.0         # bolt centre inboard of the tube's inner surface: an
-#                        ISO 7093 M8 washer (24 OD) under the tab clears it
-BRACKET_W = 60.0       # along x: e = 30 from the hole to each side
-BRACKET_UP = 57.7      # the leg up the container's side wall, from its
-#                        underside: 45 mm of it over the floor's underside
-GUSSET = 40.0          # gusset height up the wall; along the leg it runs
-#                        to 1 mm short of the leg's end, past the bolt, so
-#                        no gusset toe sits between the bolt and the wall
-#                        (two per bracket, at its x edges: the
-#                        bolt head and washer sit between them)
-GUSSET_T = BRACKET_T
+EDGE = 13.5            # hole centre to every free edge: e/D = 1.5 (T 10.1.4)
+WASHER_HEAD_R = 8.0    # ISO 7089 M8 under the head, on the bracket
+WASHER_NUT_R = 12.0    # ISO 7093 M8 (24 OD) under the tab, beside the tube
+BRACKET_W = 50.0       # the bracket's width along its wall
+DOUBLER_W = BRACKET_W + 4.0   # the two front ones 2 mm apart at the centre
+GUSSET = 60.0          # gusset height up the wall (two per bracket)
+DOUBLER_UP = GUSSET + 15.0   # the doubler over the bracket's top face
+WELD = 4.0             # the fillet weld's leg along the plate at the wall
+#                        (a bent bracket's 7.5 mm inside radius left the
+#                        front bolt's washer no flat ahead of the firewall)
+GUSSET_T = 6.0
+FIREWALL_DX = 5.0 + 2.0   # fs_controls.firewall: FW_STANDOFF behind the
+#                           main hoop's rear surface, 2 mm of FR4 + Al; the
+#                           stage checks it against fs_controls
+CLEAR = 1.0            # bracket to firewall, and the hard limits below
+
+Z_NODE = S.FRAME_FLOOR_Z      # 55: the floor tubes' centreline
+Z_BR = Z_NODE + S.TUBE["impact"][0] / 2.0 + TAB_GAP + TAB_T   # 77.8: the
+#                               brackets' underside, on the tabs (above the
+#                               container's floor underside, 72.7: outside
+#                               the walls, so they never meet)
 
 
 def _q_z(deg):
@@ -248,126 +343,179 @@ def _q_z(deg):
     return [0.0, 0.0, math.sin(h), math.cos(h)]
 
 
+def _seg_dist(p, a, b):
+    import numpy as np
+    p, a, b = (np.asarray(v, float) for v in (p, a, b))
+    ab = b - a
+    t = np.clip(((p - a) @ ab) / max(ab @ ab, 1e-12), 0.0, 1.0)
+    return float(np.linalg.norm(p - (a + t[..., None] * ab
+                                      if t.ndim else a + t * ab)))
+
+
 def mounts(g):
-    """Where the container is bolted to the frame, from fs_frame's graph:
+    """The four mounts, from fs_frame's graph (tsac_mount_nodes: the
+    firewall V's feet on the MH base, the rear mount post's floor-cross
+    nodes; the floor is triangulated for exactly these).
 
-    - each side: the rear bay's lower-rail nodes where the side panel's
-      posts land ('rear post N low'), the bracket centred on the node or,
-      where the node is past the walls' end, as close to it as the wall
-      allows (the tab reaches back to the node along the rail's top);
-    - the front: the main hoop's base cross member where the firewall V's
-      legs land on it ('MH plane low V'), the brackets on the front wall.
+    Each mount's bracket is ONE part shape in a local frame (the wall's
+    outer face at local y = `wall`, outward +y, the bolt at local x = 0),
+    placed by a rotation about z; the tab is built in the same frame. A
+    right-hand tab is the left one mirrored (its local x negated), so the
+    four tabs are four shapes; the bracket is symmetric.
 
-    Every bracket is ONE part shape in a local frame (the wall's outer face
-    at y = YO, outward +y, centred on x = 0), placed by a rotation about z;
-    `d_tube` is the wall face to the tube's centreline. EV 5.5.9 asks >= 2.
+    - front: the bracket's leg stops CLEAR behind the firewall (fs_controls:
+      the container lifts out past it); the bolt EDGE in from the leg's end;
+      the tab from over the MH base to EDGE past the bolt, kept off the
+      firewall V's foot over the tube.
+    - rear: the bolt in front of the floor cross (behind it on the right,
+      clear of the rear floor diagonal), its nut's washer clear of the
+      cross; the leg's end CLEAR + 0.5 inboard of the mount post.
     T 3.15.3: the rear impact structure carries none."""
+    import fs_frame as F
+    nodes = F.tsac_mount_nodes(g)
     out = []
-    rail = g.find("Rear lower rail L")
-    for name, p in sorted(g.nodes.items()):
-        if not (name.startswith("rear post") and name.endswith("low L")):
-            continue
-        if not (XW0 <= p[0] <= XW1 + BRACKET_W):
-            continue
-        xb = min(max(p[0], XW0 + BRACKET_W / 2), XW1 - BRACKET_W / 2)
-        # a floor cross member through the node takes the rail's inboard
-        # side there: the bracket moves along the rail, toward the
-        # container's middle, until it clears that member
-        why = "at the node"
-        for c in g.members:
-            xs = [q[0] for q in c["points"]]
-            if max(xs) - min(xs) < 1.0 and "floor" in c["kind"] \
-                    and abs(xs[0] - xb) < BRACKET_W / 2 + c["od"] / 2 + 2.0:
-                # the side with more room from the other posts' nodes
-                others = [q[0] for n2, q in g.nodes.items()
-                          if n2.startswith("rear post") and
-                          n2.endswith("low L") and n2 != name]
-                off = BRACKET_W / 2 + c["od"] / 2 + 2.0
-                cands = [x for x in (xs[0] - off, xs[0] + off)
-                         if XW0 + BRACKET_W / 2 <= x <= XW1 - BRACKET_W / 2]
-                xb = max(cands, key=lambda x: min(
-                    [abs(x - o) for o in others] or [1e9]))
-                why = f"off the node: {c['name']} lands there"
-        if xb != p[0] and why == "at the node":
-            why = "off the node: past the walls' end"
-        (ax, ay, _), (bx, by, _) = rail["points"][0], rail["points"][-1]
-        slope = abs((by - ay) / (bx - ax))
-        y_rail = ay + (by - ay) * (xb - ax) / (bx - ax)   # at the bolt's x
-        # the rail runs diagonally in plan: its nearest point under the
-        # bracket's 40 mm is this much further in than at the bolt
-        y_rail -= slope * BRACKET_W / 2
-        for side, sgn in (("L", 1.0), ("R", -1.0)):
-            out.append({"name": f"{name[:-2]} {side}", "node": (p[0], sgn * p[1],
-                                                                p[2]),
-                        "member": f"Rear lower rail {side}",
-                        "d_tube": y_rail - YO, "tube_r": rail["od"] / 2.0,
-                        "bolt_offset_from_node_mm": round(abs(xb - p[0]), 1),
-                        "placement": why,
-                        "position": [xb, 0.0, 0.0],
-                        "orientation": _q_z(0.0 if sgn > 0 else 180.0)})
-    v = g.find("MH plane low V L")
-    foot = min(v["points"], key=lambda q: q[2])
     base = g.find("MH base")
-    # straight above the MH base: the main hoop (and the shoulder harness
-    # bar): the front brackets' legs stop short of the largest of them, so
-    # the container lifts out past them
-    above = max(g.find("Main hoop")["od"], g.find("Shoulder harness bar")[
-        "od"]) / 2.0
+    x_mh = g.lay["x_mh"]
+    fw_back = x_mh + g.find("Main hoop")["od"] / 2.0 + FIREWALL_DX
+    r_base = base["od"] / 2.0
+    # the firewall V's leg rises off the base at its foot: over the tube the
+    # tab stays CLEAR - 0.5 inboard of the leg's surface at the tab's top
+    v = g.find("MH plane low V L")
+    (va, vb) = sorted(v["points"], key=lambda q: q[2])[:2]
+    foot = va
     for side, sgn in (("L", 1.0), ("R", -1.0)):
-        out.append({"name": f"MH base at the firewall V {side}",
-                    "node": (foot[0], sgn * foot[1], foot[2]),
-                    "member": "MH base", "d_tube": XW0 - foot[0],
-                    "tube_r": base["od"] / 2.0, "leg_r": above,
-                    "bolt_offset_from_node_mm": 0.0,
-                    "placement": "at the node",
-                    # local +y (outward) -> car -x; local x -> car y
-                    "position": [XW0 + YO, sgn * foot[1], 0.0],
-                    "orientation": _q_z(90.0)})
+        node = nodes[0] if sgn > 0 else nodes[1]
+        y_end = XW0 - (fw_back + CLEAR)          # local, from the wall
+        y_b = y_end - EDGE
+        # the leg's inboard edge at the tab's top, by bisection on y
+        z_low = Z_NODE + r_base + TAB_GAP        # the tab's underside: the
+        #                                          leg leans outboard, so
+        #                                          its bottom edge is nearest
+        lo, hi = 0.0, foot[1]
+        for _ in range(60):
+            mid = (lo + hi) / 2.0
+            d = _seg_dist((foot[0], mid, z_low), va, vb) - v["od"] / 2.0
+            lo, hi = (mid, hi) if d > CLEAR else (lo, mid)
+        y_v = lo                                  # car |y| limit over tube
+        # the bolt's |y|: the two front brackets 6 mm apart across the
+        # centreline (the tab's outboard edge is cut to y_v over the tube)
+        yc = BRACKET_W / 2.0 + 3.0
+        out.append({
+            "name": f"MH base at the firewall V {side}",
+            "kind": "front", "side": sgn,
+            "node": tuple(node), "member": "MH base",
+            "wall": YO, "y_end": YO + y_end, "y_bolt": YO + y_b,
+            "tube_x_local": YO + (XW0 - node[0]),   # the base's axis, local y
+            "tube_r": r_base, "v_limit_abs_y": round(y_v, 2),
+            "firewall_back_x": round(fw_back, 2),
+            "bolt_offset_from_node_mm": None,
+            "placement": "bolt behind the MH base at the firewall V's foot",
+            # local +y (outward) -> car -x; local x -> car y
+            "position": [XW0 + YO, sgn * yc, 0.0],
+            "orientation": _q_z(90.0)})
+    cross = [m for m in g.members if "floor cross" in m["name"]
+             and abs(m["points"][0][0] - nodes[2][0]) < 1.0][0]
+    r_x = cross["od"] / 2.0
+    post = [m for m in g.members if m["name"].startswith("Rear bay post")
+            and abs(m["points"][0][0] - nodes[2][0]) < 1.0
+            and m["points"][0][1] > 0][0]
+    y_post = nodes[2][1] - post["od"] / 2.0       # the post's inboard face
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        node = nodes[2] if sgn > 0 else nodes[3]
+        y_end = y_post - CLEAR - 0.5
+        y_b = y_end - EDGE
+        dx = r_x + WASHER_NUT_R + CLEAR           # bolt off the cross's axis
+        # ahead of the cross on both sides: behind it the rear floor
+        # diagonal leaves the left node, and the right one's nut met the
+        # lower rail (the right tab is the left one mirrored)
+        xb = node[0] - dx
+        out.append({
+            "name": f"rear post {side}",
+            "kind": "rear", "side": sgn, "node": tuple(node),
+            "member": cross["name"],
+            "wall": YO, "y_end": y_end, "y_bolt": y_b,
+            "tube_x_local": dx,      # the cross's axis, local x of the bolt
+            "tube_r": r_x, "post_face_y": round(y_post, 2),
+            "bolt_offset_from_node_mm": None,
+            "placement": "bolt ahead of the floor cross, inboard of the "
+            "mount post",
+            "position": [xb, 0.0, 0.0],
+            "orientation": _q_z(0.0 if sgn > 0 else 180.0)})
+    for m in out:
+        m["key"] = (m["kind"], m["side"], round(m["y_end"], 3),
+                    round(m["tube_x_local"], 3), round(m["tube_r"], 3),
+                    round(m.get("v_limit_abs_y") or 0.0, 3),
+                    round(abs(m["position"][1]), 3))
+        b = bolt_car(m)
+        m["bolt_car_mm"] = [round(v, 2) for v in b]
+        m["bolt_offset_from_node_mm"] = [round(b[i] - m["node"][i], 2)
+                                         for i in range(2)]
+    shapes = [m["key"] for m in out]
+    for i, m in enumerate(out):
+        m["shape"] = i
+        m["tab"] = i
     if len(out) < 2:
         raise SystemExit(f"fewer than 2 mounts (EV 5.5.9): {out}")
-    side = sorted(m["position"][0] for m in out if m["name"].endswith(" L")
-                  and m["member"].startswith("Rear"))
-    for a_, b_ in zip(side, side[1:]):
-        if b_ - a_ < BRACKET_W + 2.0:
-            raise SystemExit(f"side brackets at x {a_:.1f} and {b_:.1f} "
-                             f"overlap ({BRACKET_W} wide)")
-    # one bracket shape per distinct reach
-    for m in out:
-        m.setdefault("leg_r", None)
-        m["key"] = (round(m["d_tube"], 3), m["tube_r"], m["leg_r"])
-    shapes = sorted({m["key"] for m in out}, key=str)
-    tabs = shapes
-    for m in out:
-        m["shape"] = shapes.index(m["key"])
-        m["tab"] = m["shape"]
-    return out, shapes, tabs
+    return out, shapes, shapes
 
 
-def bracket_geometry(d_tube, tube_r=12.7, leg_r=None):
-    """A bracket in its local frame: the tube's centreline d_tube outboard
-    of the wall's face. The leg stops 1 mm short of the tube, or of a
-    larger tube straight above it (leg_r: the leg must lift out past it),
-    the bolt EDGE inboard of the leg's end, the tab up to the tube."""
-    yn = YO + d_tube
-    y_end = yn - max(tube_r, leg_r or 0.0) - 1.0
-    yb = y_end - EDGE               # bolt centre: e/D 1.56 to the leg's end
-    # the bolt head's ISO 7089 washer (16 OD) on the leg must clear the
-    # bend's inside (radius 1.5 t from the wall leg's inner face); the tab
-    # below may run in under the container (z 55-60, the floor is at 72.7)
-    if yb - 8.0 < YO + BRACKET_T + 1.0:
-        raise SystemExit(f"a bracket {d_tube:.1f} mm from its tube has no "
-                         "room for its bolt")
-    # the bolt to the tube's surface, where the washer under the tab is
-    clear = (yn - tube_r) - yb
-    return {"yn": yn, "y_bolt": yb, "y_end": y_end,
-            "leg_out_mm": y_end - YO, "bolt_to_tube_mm": clear,
-            "washer_clear_mm": clear - 12.0,   # ISO 7093 M8: 24 OD
-            "tab_y": (yb - EDGE, yn - tube_r - 0.1), "leg_r": leg_r,
-            "z_tab": (Z_NODE, Z_NODE + TAB_T)}
+def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
+                     yc=0.0):
+    """A mount in its local frame (wall face at local y = YO, outward +y,
+    the bolt at local x = 0): the bracket's leg from the wall to y_end, the
+    bolt EDGE inboard of it, and the tab's outline in plan (local x, y)."""
+    yb = y_end - EDGE
+    if yb - WASHER_HEAD_R < YO + DOUBLER_T + WELD - 1e-6:
+        raise SystemExit(f"{kind} bracket: the bolt's washer ({yb:.2f}) "
+                         "meets the plate's weld to the wall")
+    h = BRACKET_W / 2.0
+    z_tab = (Z_NODE + tube_r + TAB_GAP, Z_NODE + tube_r + TAB_GAP + TAB_T)
+    z_br = z_tab[1]
+    if kind == "front":
+        # local y of the MH base's axis is tube_x_local; the tab from 9 mm
+        # past the axis (its weld land on the tube's top) to EDGE beyond
+        # the bolt toward the wall. local x = car y - yc (left side); the
+        # firewall V's foot limits it over the tube (x_local <= v_lim).
+        tab = {"y": (yb - EDGE, tube_x_local + 9.0)}
+    else:
+        # local x: the cross's axis at +tube_x_local (left); the tab from
+        # EDGE ahead of the bolt to 4 mm past the cross's axis (weld land),
+        # across from EDGE inboard of the bolt to the leg's end
+        xa, xb = -EDGE, tube_x_local + 4.0
+        tab = {"x": (xa, xb), "y": (yb - EDGE, y_end)}
+    # the doubler: down onto the floor's edge at the rear (the lateral load
+    # into the floor, not into the wall's middle); at the front it stops
+    # 1 mm over the plate's underside (the frame's tab runs under it there)
+    z_dbl = Z0 if kind == "rear" else z_br + 1.0
+    return {"y_bolt": yb, "y_end": y_end, "leg_out_mm": y_end - YO,
+            "z_tab": z_tab, "z_br": z_br, "half_w": h, "tab": tab,
+            "z_doubler": z_dbl}
+
+
+def tab_outline(key):
+    """The tab's plan outline in the mount's local frame, CCW."""
+    kind, side, y_end, tube_x_local, tube_r, v_abs_y, yc = key
+    gm = bracket_geometry(*key)
+    t = gm["tab"]
+    if kind == "rear":
+        (xa, xb), (ya, yb) = t["x"], t["y"]
+        pts = [(xa, ya), (xb, ya), (xb, yb), (xa, yb)]
+    else:
+        # local x = car y - yc on the left (rotation 90: local x -> car y);
+        # +-EDGE about the bolt, the outboard side cut to the firewall V's
+        # limit where the tab lies over the tube (local y > the tube's rear)
+        ya, yb_ = t["y"]
+        y_tube_rear = tube_x_local - tube_r - 0.5
+        out_lim = min(EDGE, v_abs_y - yc)
+        pts = [(-EDGE, ya), (EDGE, ya), (EDGE, y_tube_rear),
+               (out_lim, y_tube_rear), (out_lim, yb_), (-EDGE, yb_)]
+    if side < 0:   # mirrored in local x
+        pts = [(-x, y) for x, y in reversed(pts)]
+    return pts
 
 
 def place(m, local):
-    """A local bracket-frame point in the car (for the receipt)."""
+    """A local mount-frame point in the car."""
     q = m["orientation"]
     ang = 2.0 * math.atan2(q[2], q[3])
     c, s = math.cos(ang), math.sin(ang)
@@ -376,23 +524,182 @@ def place(m, local):
             z + m["position"][2])
 
 
+def bolt_car(m):
+    gm = bracket_geometry(*m["key"])
+    return place(m, (0.0, gm["y_bolt"], gm["z_br"]))
+
+
+def mount_solids(m):
+    """Each solid of a mount as (name, local outline (x, y) CCW, z0, z1),
+    for the generator's clearance screen (the app's exact interference is
+    the judge)."""
+    gm = bracket_geometry(*m["key"])
+    h = gm["half_w"]
+    zb = gm["z_br"]
+    y0 = YO + DOUBLER_T
+    leg = [(-h, y0), (h, y0), (h, gm["y_end"]), (-h, gm["y_end"])]
+    hd = DOUBLER_W / 2.0
+    dbl = [(-hd, YO), (hd, YO), (hd, y0), (-hd, y0)]
+    out = [("tab", tab_outline(m["key"]), gm["z_tab"][0], gm["z_tab"][1]),
+           ("bracket plate", leg, zb, zb + BRACKET_T),
+           ("doubler", dbl, gm["z_doubler"], zb + BRACKET_T + DOUBLER_UP)]
+    for sgn in (-1, 1):
+        x0 = sgn * (h - GUSSET_T / 2.0)
+        g_ = [(x0 - GUSSET_T / 2, y0),
+              (x0 + GUSSET_T / 2, y0),
+              (x0 + GUSSET_T / 2, gm["y_end"] - 1.0),
+              (x0 - GUSSET_T / 2, gm["y_end"] - 1.0)]
+        out.append((f"gusset {sgn:+d}", g_, zb + BRACKET_T,
+                    zb + BRACKET_T + GUSSET))
+    out.append(("nut + washer under the tab",
+                [(-WASHER_NUT_R, gm["y_bolt"] - WASHER_NUT_R),
+                 (WASHER_NUT_R, gm["y_bolt"] - WASHER_NUT_R),
+                 (WASHER_NUT_R, gm["y_bolt"] + WASHER_NUT_R),
+                 (-WASHER_NUT_R, gm["y_bolt"] + WASHER_NUT_R)],
+                gm["z_tab"][0] - 10.0, gm["z_tab"][0]))
+    return out
+
+
+def mount_clearance(g, ms, skip=None):
+    """The generator's screen: each mount solid's nearest frame tube
+    surface, sampled on a 1 mm grid over the solid's faces (capsules for
+    the tubes). The tab's own tube is skipped where the tab is welded to it
+    (the gap there is TAB_GAP by construction)."""
+    import numpy as np
+    rows = []
+    for m in ms:
+        for name, poly, z0, z1 in mount_solids(m):
+            pts = []
+            xs = [p[0] for p in poly]
+            ys = [p[1] for p in poly]
+            for x in np.arange(min(xs), max(xs) + 1e-9, 1.0):
+                for y in np.arange(min(ys), max(ys) + 1e-9, 1.0):
+                    if not _in_poly((x, y), poly):
+                        continue
+                    for z in (z0, (z0 + z1) / 2.0, z1):
+                        pts.append(place(m, (x, y, z)))
+            P = np.array(pts)
+            best = (1e9, None)
+            for mem in g.members:
+                if name == "tab" and mem["name"] == m["member"]:
+                    continue
+                q = mem["points"]
+                for a, b in zip(q, q[1:]):
+                    a, b = np.asarray(a, float), np.asarray(b, float)
+                    ab = b - a
+                    t = np.clip(((P - a) @ ab) / (ab @ ab), 0, 1)
+                    d = np.linalg.norm(P - (a + t[:, None] * ab), axis=1)
+                    v = float(d.min()) - mem["od"] / 2.0
+                    if v < best[0]:
+                        best = (v, mem["name"])
+            rows.append({"mount": m["name"], "solid": name,
+                         "clearance_mm": round(best[0], 2),
+                         "nearest": best[1]})
+    return rows
+
+
+def _in_poly(p, poly):
+    x, y = p
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            xi = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if x <= xi + 1e-9:
+                inside = not inside
+    return inside or any(abs(x - a) < 1e-9 and abs(y - b) < 1e-9
+                         for a, b in poly)
+
+
+# --- the mounts' loads and the frame tabs, by hand ---------------------------
+def mount_loads(mass_kg, cog, ms):
+    """EV 5.5.8 / T 3.3.1 at the four bolts: the pack's mass at its centre,
+    40 g along x and y and 20 g down, each with gravity, shared by the bolts
+    as a rigid bolt group (least-norm, as fs_frame_beam's case)."""
+    import numpy as np
+    bolts = [np.array(bolt_car(m)) for m in ms]
+    cases = {"40 g longitudinal": (40.0, 0.0, -1.0),
+             "40 g lateral": (0.0, 40.0, -1.0),
+             "20 g vertical": (0.0, 0.0, -21.0)}
+    out = {}
+    for name, acc in cases.items():
+        f = mass_kg * G * np.array(acc)
+        n = len(bolts)
+        A = np.zeros((6, 3 * n))
+        for i, p in enumerate(bolts):
+            r = p - np.asarray(cog, float)
+            A[0:3, 3 * i:3 * i + 3] = np.eye(3)
+            A[3:6, 3 * i:3 * i + 3] = np.array([[0, -r[2], r[1]],
+                                                [r[2], 0, -r[0]],
+                                                [-r[1], r[0], 0]])
+        b = np.r_[f, np.zeros(3)]
+        x = np.linalg.lstsq(A, b, rcond=None)[0]
+        out[name] = {m["name"]: [round(float(v), 1) for v in
+                                 x[3 * i:3 * i + 3]]
+                     for i, m in enumerate(ms)}
+    return out
+
+
+def tab_stress(ms, loads):
+    """The frame tab as a cantilever plate off the tube's top: the bolt's
+    vertical force at its lever from the weld toe (the tube's tangent 0.7 r
+    from its axis), on the tab's width at that section; in-plane forces are
+    the bolt's shear and the plate's bearing. Steel judged at T 3.2.4's
+    welded 180 MPa."""
+    out = {}
+    for m in ms:
+        gm = bracket_geometry(*m["key"])
+        poly = tab_outline(m["key"])
+        if m["kind"] == "rear":
+            lever = abs(m["tube_x_local"]) - 0.7 * m["tube_r"]
+            width = gm["tab"]["y"][1] - gm["tab"]["y"][0]
+        else:
+            toe = m["tube_x_local"] - 0.7 * m["tube_r"]
+            lever = toe - gm["y_bolt"]
+            xs = [p[0] for p in poly if p[1] >= toe - 1e-6]
+            width = max(xs) - min(xs)
+        worst = max(abs(c[m["name"]][2]) for c in loads.values())
+        shear = max(math.hypot(c[m["name"]][0], c[m["name"]][1])
+                    for c in loads.values())
+        sig = 6.0 * worst * lever / (width * TAB_T ** 2)
+        a_s = 36.6       # M8 stress area
+        out[m["name"]] = {
+            "vertical_n": round(worst, 0), "lever_mm": round(lever, 1),
+            "width_mm": round(width, 1),
+            "bending_mpa": round(sig, 1),
+            "fos_welded_180": round(180.0 / sig, 2) if sig else None,
+            "bolt_shear_n": round(shear, 0),
+            "bolt_shear_mpa": round(shear / a_s, 0),
+            "bolt_fos_8_8_shear_480": round(480.0 * a_s / shear, 2)
+            if shear else None,
+            "bearing_bracket_mpa": round(shear / (BOLT * BRACKET_T), 0),
+            # bearing yield at e/D 1.5 ~ 1.5 x the tensile yield (MMPDS's
+            # e/D 1.5 column); the welded 5052's 89.6 MPa, conservative for
+            # a hole 15+ mm from the weld
+            "bearing_fos_134": round(1.5 * AL5052["yield_mpa"]
+                                     / (shear / (BOLT * BRACKET_T)), 2)
+            if shear else None}
+    return out
+
+
 # --- material choice (by mass, the walls the rules force) ------------------
 def material_choice():
-    """Container sheet mass per m^2 of each face kind, aluminium vs steel,
-    at the thinnest stocked sheet that meets EV 5.5.5."""
-    al_rho, st_rho = 2680.0, 7850.0   # 5052-H32 (Aluminum Association,
-    #                                   ASM Handbook vol 2), carbon steel
+    """Container sheet mass, aluminium vs steel: each at EV 5.5.5's minimum
+    or at the aluminium walls' bending strength (welded yields 89.6 and
+    180 MPa: t_steel = t_al sqrt(89.6 / 180)), whichever is thicker."""
+    al_rho, st_rho = 2680.0, 7850.0
+    k = math.sqrt(AL5052["yield_mpa"] / 180.0)
     rows = {
         "aluminium (5052)": {"bottom_mm": FLOOR_T, "wall_mm": WALL_T,
                              "rho": al_rho},
-        # steel: the app's stock (Manufacturers' Standard Gauge): 16ga 1.519
-        # is the first over 1.25; 20ga 0.912 the first over 0.9
-        "steel": {"bottom_mm": 1.519, "wall_mm": 0.912, "rho": st_rho},
+        "steel": {"bottom_mm": round(max(1.519, FLOOR_T * k), 3),
+                  "wall_mm": round(max(0.912, WALL_T * k), 3),
+                  "rho": st_rho},
     }
-    # face areas of this container (m^2): bottom; walls + internal + lid
     a_bot = (XW1 - XW0) * 2 * YO / 1e6
     a_wall = (2 * (XW1 - XW0) * WALL_H + 2 * W_IN * WALL_H
-              + (SECTIONS - 1) * COMP_X * WALL_H + W_IN * WALL_H
+              + 3 * COMP_X * WALL_H + 2 * 2 * COMP_Y * WALL_H
               + (X1 - X0) * 2 * YL) / 1e6
     out = {}
     for k, r in rows.items():
@@ -406,24 +713,20 @@ def material_choice():
     return out
 
 
-# FEM material: 5052, welded. Values: Aluminum Association / ASM Handbook
-# vol 2 (5052-H32: E 70.3 GPa, nu 0.33, rho 2680, yield 193 MPa; 5052-O, the
-# as-welded heat-affected zone: yield 89.6 MPa). The study is judged on the
-# WELDED yield: every joint of the container is a weld.
+# FEM material: 5052, welded (Aluminum Association / ASM Handbook vol 2:
+# 5052-H32 E 70.3 GPa, nu 0.33, rho 2680, yield 193 MPa; 5052-O, the
+# as-welded heat-affected zone: yield 89.6 MPa).
 AL5052 = {"young_gpa": 70.3, "poisson": 0.33, "density_kg_m3": 2680.0,
           "yield_mpa": 89.6}
 AL5052_H32_YIELD = 193.0
 
-# Real densities for the parts the app's library cannot weigh exactly (the
-# app has no PC, FR4 or cell material): app slug, real kg/m^3 and source.
 REAL_DENSITY = {
     "cell": ("aluminum_6061_t6", None,
-             "70.0 g max per cell (datasheet), over the 21.55 x 70.15 "
+             "71.0 g max per cell (P50B datasheet), over the 21.55 x 70.15 "
              "envelope's volume"),
     "holder": ("petg", 1200.0, "PC-V0 (UL94 V-0 polycarbonate), 1.20"),
     "fr4": ("epoxy", 1850.0, "FR4 laminate, 1.85"),
-    "nomex": ("epoxy", 720.0, "Nomex 410 0.5 mm, 0.72 (DuPont data, "
-              "0.05 mm = 0.036 kg/m^2 class)"),
+    "nomex": ("epoxy", 720.0, "Nomex 410 0.5 mm, 0.72"),
     "copper": ("copper", 8960.0, "copper"),
     "envelope": ("plastic_black", None, "its stated mass"),
 }
@@ -432,23 +735,17 @@ REAL_DENSITY = {
 # --- the cells' stress (EV 5.5.14), by hand ---------------------------------
 def cell_stress():
     """The mounting stress each cell sees at 40/40/20 g, against EV 5.5.14's
-    0.05 MPa shear and 1.0 MPa compression (the datasheet states none lower).
-
-    The holders carry each cell by BEARING: a lateral load on the bore walls
-    of the two caps (projected area 2 x sleeve x d), an axial one on the
-    lip's annulus (d/2 .. window/2). No friction mounting (EV 5.5.15), no
-    load through busbars (EV 5.5.13). The shear line is the conservative
-    reading: the whole lateral load as if it were carried in shear over the
-    bore's full contact surface."""
+    0.05 MPa shear and 1.0 MPa compression. The holders carry each cell by
+    BEARING: lateral on the bore walls of the two caps, axial on the lip's
+    annulus; no friction mounting (EV 5.5.15), no load through busbars
+    (EV 5.5.13). The shear line is the conservative reading: the whole
+    lateral load as if carried in shear over the bores' contact surface."""
     m = CELL["mass_max_g"] / 1000.0
-    lat = m * 40.0 * G                       # N, 40 g long or lat
-    vert = m * 20.0 * G                      # N, 20 g
-    bear = 2 * SLEEVE * CELL_D               # mm^2, projected, two caps
+    lat = m * 40.0 * G
+    vert = m * 20.0 * G
+    bear = 2 * SLEEVE * CELL_D
     annulus = math.pi / 4.0 * (CELL_D ** 2 - WINDOW ** 2)
-    surface = 2 * math.pi * CELL_D * SLEEVE  # mm^2, both caps' contact
-    # both layers stacked? Each layer has its own caps, and the segment is
-    # bolted to the floor through its bottom cap's rim; a top-layer cell's
-    # axial load goes into ITS lip, so the worst lip carries one cell.
+    surface = 2 * math.pi * CELL_D * SLEEVE
     return {
         "cell_mass_kg": m,
         "lateral_n": round(lat, 2), "vertical_n": round(vert, 2),
@@ -465,29 +762,34 @@ def cell_stress():
     }
 
 
-# --- the endurance energy and the power the cells give -----------------------
 def pack_numbers():
-    n_s = SERIES * SECTIONS
     c = CELL
     e_cell_rule_j = c["v_max"] * c["capacity_ah"] * 3600.0   # EV 5.1.2
+    secs = []
+    for k, n in enumerate(SECTION_SERIES):
+        cells = n * PARALLEL
+        secs.append({"section": k + 1, "series": n, "cells": cells,
+                     "places": PLACES, "air_dams": PLACES - cells,
+                     "v_max": round(n * c["v_max"], 1),
+                     "energy_mj_ev512": round(cells * e_cell_rule_j / 1e6, 3),
+                     "cell_kg": round(cells * c["mass_max_g"] / 1000.0, 3)})
     return {
-        "configuration": f"{n_s}s{PARALLEL}p, {SECTIONS} sections of "
-                         f"{SERIES}s{PARALLEL}p",
-        "cells": CELLS,
-        "v_max": round(n_s * c["v_max"], 1),
-        "v_nom": round(n_s * c["v_nom"], 1),
-        "v_min": round(n_s * c["v_min"], 1),
+        "configuration": f"{SERIES}s{PARALLEL}p, {SECTIONS} sections "
+                         + " + ".join(f"{n}s" for n in SECTION_SERIES),
+        "cell": c["name"], "cells": CELLS,
+        "v_max": round(SERIES * c["v_max"], 1),
+        "v_nom": round(SERIES * c["v_nom"], 1),
+        "v_min": round(SERIES * c["v_min"], 1),
         "energy_nominal_kwh": round(CELLS * c["capacity_ah"] * c["v_nom"]
                                     / 1000.0, 2),
-        "section_v_max": round(SERIES * c["v_max"], 1),
-        "section_energy_mj_ev512": round(CELLS_PER_SEGMENT * e_cell_rule_j
-                                         / 1e6, 3),
-        "section_cell_kg": round(CELLS_PER_SEGMENT * c["mass_max_g"]
-                                 / 1000.0, 2),
+        "sections": secs,
+        "section_v_max": max(s["v_max"] for s in secs),
+        "section_energy_mj_ev512": max(s["energy_mj_ev512"] for s in secs),
+        "cells_kg": round(CELLS * c["mass_max_g"] / 1000.0, 2),
         "continuous_a": PARALLEL * c["i_cont_a"],
         "continuous_kw_at_nominal": round(PARALLEL * c["i_cont_a"]
-                                          * n_s * c["v_nom"] / 1000.0, 1),
-        "derivation": S.parallel_derivation(),
+                                          * SERIES * c["v_nom"] / 1000.0, 1),
+        "power_map": S.POWER_MAP,
     }
 
 
@@ -496,20 +798,24 @@ def pack_numbers():
 # and leaves it active; the stage script places them.
 # =============================================================================
 import grill_lib as GL      # noqa: E402  sheet parts in world coordinates
-from _lib import check, circle, rect  # noqa: E402,F401
+from _lib import check, circle, rect, rounded  # noqa: E402,F401
 
 PARTS = {
-    "segment": "Segment 28s3p",
+    "segment24": "Segment 24s3p",
+    "segment23": "Segment 23s3p",
     "floor": "TSAC floor",
     "u": "TSAC wall U",
     "side": "TSAC wall left",
-    "wall": "TSAC internal wall",
+    "centre": "TSAC central wall",
+    "cross": "TSAC cross wall",
     "partition": "TSAC partition",
     "lid": "TSAC lid",
     "liners": "TSAC insulation liners",
     "envelopes": "TSAC electrical envelopes",
+    "airbox": "TSAC AIR enclosure (FR4, EV 5.5.17)",
     "plugs": "TSAC maintenance plugs",
 }
+SEGMENT_PART = {24: PARTS["segment24"], 23: PARTS["segment23"]}
 
 
 def bracket_part(i):
@@ -577,46 +883,62 @@ def _edge(d, pred, key, what):
     return max(hits, key=key)[0]
 
 
+SLOT_R = 5.0           # the slots' corners: square ones put a 123-130 MPa
+#                        hot spot on a 2.5 mm wall at 40 g fore-aft
+
+
+def slot_profile(uv, a, b, z0, z1):
+    return rounded([(uv((0, a, z0)), SLOT_R), (uv((0, b, z0)), SLOT_R),
+                    (uv((0, b, z1)), SLOT_R), (uv((0, a, z1)), SLOT_R)])
+
+
+def _slot_cut_x(d, name, x_face, slots, toward=+1):
+    """Air slots (y0, y1, z0, z1), their corners rounded, through an
+    x-normal sheet whose face is at x_face, the sheet on the `toward`
+    side of it."""
+    plane, uv = GL.sheet_plane("x", x_face, toward)
+    ents = [e for a, b, z0, z1 in slots
+            for e in slot_profile(uv, a, b, z0, z1)]
+    return GL.normal_cut(d, plane, ents, name=name)
+
+
 # --- the segment ---------------------------------------------------------------
 def _chamfered(x0, y0, x1, y1, c):
     return _poly([(x0 + c, y0), (x1 - c, y0), (x1, y0 + c), (x1, y1 - c),
                   (x1 - c, y1), (x0 + c, y1), (x0, y1 - c), (x0, y0 + c)])
 
 
-def cell_centres():
-    return [(RIM + PITCH * (i + 0.5), RIM + PITCH * (j + 0.5))
-            for i in range(ALONG) for j in range(ACROSS)]
-
-
-def build_segment(d):
-    """One 28s3p segment at its own origin: holder caps (PC-V0), busbar
-    plates (mass-equivalent copper), FR4 separator and top cover, the sense
-    board envelope, then the 84 cells (one extrude of a layer, patterned)."""
-    _new_part(d, PARTS["segment"])
-    cs = cell_centres()
+def build_segment(d, series):
+    """One segment of `series` groups at its own origin: holder caps
+    (PC-V0) bored where a cell is (an air dam where none is), busbar plates
+    (mass-equivalent copper), FR4 separator and top cover, the sense board
+    envelope, then the cells, one extrude a layer."""
+    n = series * PARALLEL
+    _new_part(d, SEGMENT_PART[series])
+    places = cell_places(n)
     outline = _chamfered(0.0, 0.0, MOD_X, MOD_Y, CHAMFER)
     feats = {"caps": [], "busbars": [], "fr4": [], "sense": None,
-             "cells": None}
+             "cells": []}
     for layer in range(LAYERS):
+        cs = [cell_xy(i, j) for (L, i, j) in places if L == layer]
         zb = layer * (LAYER_H + SEPARATOR)
         for side, z_cap, sgn in (("bottom", zb, +1),
                                  ("top", zb + LAYER_H - CAP_H, -1)):
-            n = f"L{layer + 1} {side} cap"
-            fid = _extrude(d, n, _plane_z(z_cap), outline, CAP_H)
+            nm = f"L{layer + 1} {side} cap"
+            fid = _extrude(d, nm, _plane_z(z_cap), outline, CAP_H)
             d.call("set_material", feature_id=fid, material="petg")
             feats["caps"].append(fid)
-            outer = zb if sgn > 0 else zb + LAYER_H   # the cap's outer face
-            # the cuts run from their sketch plane along +z
+            outer = zb if sgn > 0 else zb + LAYER_H
             z_rec = outer if sgn > 0 else outer - RECESS
-            _extrude(d, n + " busbar recess", _plane_z(z_rec),
+            _extrude(d, nm + " busbar recess", _plane_z(z_rec),
                      _poly([(3.0, 3.0), (MOD_X - 3.0, 3.0),
                             (MOD_X - 3.0, MOD_Y - 3.0), (3.0, MOD_Y - 3.0)]),
                      RECESS, mode="cut")
             z_win = outer + RECESS if sgn > 0 else outer - RECESS - LIP
-            _extrude(d, n + " windows", _plane_z(z_win),
+            _extrude(d, nm + " windows", _plane_z(z_win),
                      [circle(c, WINDOW / 2.0) for c in cs], LIP, mode="cut")
             z_bore = outer + RECESS + LIP if sgn > 0 else z_cap
-            _extrude(d, n + " bores", _plane_z(z_bore),
+            _extrude(d, nm + " bores", _plane_z(z_bore),
                      [circle(c, BORE / 2.0) for c in cs], SLEEVE, mode="cut")
             z_bus = outer + RECESS - BUSBAR_T if sgn > 0 else outer - RECESS
             fid = _box(d, f"L{layer + 1} {side} busbar (mass-equivalent)",
@@ -624,6 +946,11 @@ def build_segment(d):
                        (BUSBAR_INSET, MOD_Y - BUSBAR_INSET),
                        (z_bus, z_bus + BUSBAR_T), "copper")
             feats["busbars"].append(fid)
+        fid = _extrude(d, f"Cells L{layer + 1}",
+                       _plane_z(zb + RECESS + LIP),
+                       [circle(c, CELL_D / 2.0) for c in cs], CELL_H)
+        d.call("set_material", feature_id=fid, material="aluminum_6061_t6")
+        feats["cells"].append(fid)
     feats["fr4"].append(_box(d, "Layer separator (FR4)", (1.0, MOD_X - 1.0),
                              (1.0, MOD_Y - 1.0),
                              (LAYER_H, LAYER_H + SEPARATOR), "epoxy"))
@@ -635,21 +962,11 @@ def build_segment(d):
                           (MOD_X / 2 - sx / 2, MOD_X / 2 + sx / 2),
                           (MOD_Y / 2 - sy / 2, MOD_Y / 2 + sy / 2),
                           (MOD_Z, MOD_Z + sz), "plastic_black")
-    z_cell = RECESS + LIP
-    fid = _extrude(d, "Cells L1", _plane_z(z_cell),
-                   [circle(c, CELL_D / 2.0) for c in cs], CELL_H)
-    d.call("set_material", feature_id=fid, material="aluminum_6061_t6")
-    r = d.call("add_feature", feature={
-        "type": "Pattern", "name": "Cells", "kind": "linear",
-        "source_id": fid, "axis": {"kind": "z"}, "count": LAYERS,
-        "spacing": LAYER_H + SEPARATOR})
-    check(r, "cell pattern")
-    feats["cells"] = r["id"]
+    feats["n_cells"] = n
     return feats
 
 
-def build_cell_part(d, name="Cell P45B"):
-    """The other way to have 420 cells: one cell part, placed 420 times."""
+def build_cell_part(d, name="Cell P50B"):
     _new_part(d, name)
     fid = _extrude(d, "Cell", _plane_z(0.0), [circle((0.0, 0.0),
                                                      CELL_D / 2.0)], CELL_H)
@@ -666,7 +983,8 @@ def build_floor(d):
 
 
 def build_u(d):
-    """The right wall and both end walls from one blank: two bends."""
+    """The right wall and both end walls from one blank (two bends); the
+    rear end wall carries the outlet slots of both rear compartments."""
     _new_part(d, PARTS["u"], WALL_GAUGE)
     b = GL.sheet_panel(d, "y", -YO, +1, (XW0, 0, Z_FLOOR),
                        (XW1, 0, Z_LID), name="Right wall")
@@ -678,7 +996,12 @@ def build_u(d):
                         what="the right wall's inside end edge"))
     GL.flange(d, b, es, YO + (W_IN / 2.0), name="End walls",
               position="material_inside", length_mode="outside")
+    _slot_cut_x(d, "Outlet slots", X_REAR_IN - 1.0, rear_slots(), +1)
     return {"base": b}
+
+
+def rear_slots():
+    return slot_rects(comp_y(0)[0]) + slot_rects(comp_y(1)[0])
 
 
 def build_side(d):
@@ -688,12 +1011,24 @@ def build_side(d):
     return {"base": b}
 
 
-def build_internal_wall(d):
-    """Modelled as wall 1 (between compartments 0 and 1); placed 4 times."""
-    _new_part(d, PARTS["wall"], WALL_GAUGE)
-    y0, _ = internal_wall_y(1)
-    b = GL.sheet_panel(d, "y", y0, +1, (X_COMP0, 0, Z_FLOOR),
-                       (X_COMP1, 0, Z_LID), name="Internal wall")
+def build_central_wall(d):
+    """The wall between the two columns of compartments, partition to rear
+    wall (the cross walls butt against it)."""
+    _new_part(d, PARTS["centre"], WALL_GAUGE)
+    b = GL.sheet_panel(d, "y", -WALL_T / 2.0, +1, (ROW_X[0], 0, Z_FLOOR),
+                       (X_REAR_IN, 0, Z_LID), name="Central wall")
+    return {"base": b}
+
+
+def build_cross_wall(d):
+    """Cross wall 1 of the right column (between rows 0 and 1), with its
+    slots; placed four times."""
+    _new_part(d, PARTS["cross"], WALL_GAUGE)
+    x0, _ = cross_wall_x(0)
+    y0, y1 = comp_y(0)
+    b = GL.sheet_panel(d, "x", x0, +1, (0, y0, Z_FLOOR), (0, y1, Z_LID),
+                       name="Cross wall")
+    _slot_cut_x(d, "Air slots", x0 - 1.0, slot_rects(y0), +1)
     return {"base": b}
 
 
@@ -701,11 +1036,12 @@ def build_partition(d):
     _new_part(d, PARTS["partition"], WALL_GAUGE)
     b = GL.sheet_panel(d, "x", X_PART, +1, (0, -W_IN / 2.0, Z_FLOOR),
                        (0, W_IN / 2.0, Z_LID), name="Partition")
+    _slot_cut_x(d, "Inlet slots", X_PART - 1.0, rear_slots(), +1)
     return {"base": b}
 
 
 def build_lid(d):
-    _new_part(d, PARTS["lid"], WALL_GAUGE)
+    _new_part(d, PARTS["lid"], LID_GAUGE)
     b = GL.sheet_panel(d, "z", Z_LID, +1, (X0, -YL, 0), (X1, YL, 0),
                        name="Lid")
     es = GL.edges_at(d, lambda m: abs(m[2] - Z_LID) < 0.01 and (
@@ -713,39 +1049,47 @@ def build_lid(d):
         or abs(m[0] - X1) < 0.01), what="the lid's lower outline")
     GL.flange(d, b, es, LID_FLANGE, name="Lid edge",
               position="material_inside", length_mode="outside")
+    xc = (FAN_X[0] + FAN_X[1]) / 2.0
+    GL.holes(d, "z", Z_LID - 1.0, +1, [(xc, y, 0.0) for y in FAN_Y],
+             FAN_HOLE, name="Fan inlets")
     return {"base": b}
 
 
+# --- the mounts' parts -------------------------------------------------------
 def build_bracket(d, i, key):
-    """Bracket shape i in the local frame (see mounts): a horizontal leg on
-    the frame's tab, bent up 90 deg into a leg welded to the container's
-    wall, an M8 hole e/D 1.56 from its end."""
+    """Bracket shape i in its local frame (see mounts): an 8 mm plate on
+    the frame's tab, welded edge-on to a 2.5 mm doubler that is welded to
+    the container's wall (its two gussets, their own part, carry the
+    bending into the doubler), an M8 hole EDGE from its end. One body."""
     gm = bracket_geometry(*key)
-    _new_part(d, bracket_part(i), BRACKET_GAUGE)
-    h = BRACKET_W / 2.0
-    b = GL.sheet_panel(d, "z", Z_BR, +1, (-h, YO, 0), (h, gm["y_end"], 0),
-                       name="Bracket leg")
-    e = _edge(d, lambda m: abs(m[1] - YO) < 0.01
-              and abs(m[2] - (Z_BR + BRACKET_T)) < 0.01, key=lambda h_: 0,
-              what="the bracket leg's inner top edge")
-    GL.flange(d, b, [e], BRACKET_UP, name="Wall leg",
-              position="material_inside", length_mode="outside")
-    GL.holes(d, "z", Z_BR - 1.0, +1, [(0.0, gm["y_bolt"], 0.0)], HOLE,
-             name="M8 clearance")
+    _new_part(d, bracket_part(i))
+    h = gm["half_w"]
+    zb = gm["z_br"]
+    y0 = YO + DOUBLER_T
+    b = _box(d, "Bracket plate", (-h, h), (y0, gm["y_end"]),
+             (zb, zb + BRACKET_T), "aluminum_6061_t6")
+    hd = DOUBLER_W / 2.0
+    zd = gm["z_doubler"]
+    _extrude(d, "Doubler", _plane_z(zd), _poly(
+        [(-hd, YO), (hd, YO), (hd, y0), (-hd, y0)]),
+        zb + BRACKET_T + DOUBLER_UP - zd, mode="add")
+    _extrude(d, "M8 clearance", _plane_z(zb),
+             [circle((0.0, gm["y_bolt"]), HOLE / 2.0)], BRACKET_T, mode="cut")
     return {"base": b, **gm}
 
 
 def gusset_profile(key):
-    r = 1.5 * BRACKET_T          # the bracket's inside bend radius
-    y0, z0 = YO + BRACKET_T, Z_BR + BRACKET_T
-    y1 = bracket_geometry(*key)["y_end"] - 1.0
+    gm = bracket_geometry(*key)
+    r = 3.0                      # the corner cleared for the plate's weld
+    y0, z0 = YO + DOUBLER_T, gm["z_br"] + BRACKET_T
+    y1 = gm["y_end"] - 1.0
     return [(y0 + r, z0), (y1, z0), (y1, z0 + 3.0), (y0, z0 + GUSSET),
             (y0, z0 + r)]
 
 
 def build_gusset(d, i, key):
     """Bracket shape i's gusset, centred on x = 0; two per bracket at its
-    x edges, the length of its leg."""
+    x edges."""
     _new_part(d, gusset_part(i))
     fid = _extrude(d, "Gusset", _plane_x(-GUSSET_T / 2.0),
                    _poly(gusset_profile(key)), GUSSET_T)
@@ -754,17 +1098,16 @@ def build_gusset(d, i, key):
 
 
 def build_tab(d, i, key, offset=0.0):
-    """The frame's weld-on tab for bracket shape i, on the tube's top; it
-    reaches `offset` further each way along the tube when the bracket sits
-    off the node (the tab is then welded over the node)."""
+    """The frame's weld-on tab for mount shape i: a 10 mm steel plate on
+    the tube's top (its outline: tab_outline), the M8 hole."""
     gm = bracket_geometry(*key)
     d.call("add_part", name=tab_part(i))
     d.call("set_active_part", part=tab_part(i))
-    h = BRACKET_W / 2.0 + offset
-    fid = _box(d, "Tab", (-h, h), gm["tab_y"], gm["z_tab"], "steel")
+    z0, z1 = gm["z_tab"]
+    fid = _extrude(d, "Tab", _plane_z(z0), _poly(tab_outline(key)), z1 - z0)
+    d.call("set_material", feature_id=fid, material="steel")
     sk = d.call("add_feature", feature={
-        "type": "Sketch", "name": "M8 hole profile",
-        "plane": _plane_z(Z_NODE),
+        "type": "Sketch", "name": "M8 hole profile", "plane": _plane_z(z0),
         "entities": [circle((0.0, gm["y_bolt"]), HOLE / 2.0)]})["id"]
     check(d.call("add_feature", feature={
         "type": "Extrude", "name": "M8 hole", "sketch_id": sk,
@@ -774,40 +1117,74 @@ def build_tab(d, i, key, offset=0.0):
 
 def build_liners(d):
     """Insulation: an FR4 floor liner and Nomex wall liners in every
-    compartment (EV 5.5.7), and the bay's barrier on the partition's front
-    face (EV 5.5.17: the AIRs and fuse apart from the cells, not by air)."""
+    compartment (EV 5.5.7), the end liners slotted with their walls."""
     _new_part(d, PARTS["liners"])
     out = []
     r_in = 1.5 * WALL_T + 0.5     # the U's inside bend radius, cleared
+    zt = (Z_FLOOR + FLOOR_LINER, Z_LID)
     for k in range(SECTIONS):
-        y0, y1 = comp_y(k)
-        zt = (Z_FLOOR + FLOOR_LINER, Z_LID)
-        if k == 0:
-            fid = _extrude(d, "Floor liner 1 (FR4)", _plane_z(Z_FLOOR), _poly(
-                [(X_COMP0, y0), (X_COMP1 - r_in, y0), (X_COMP1, y0 + r_in),
-                 (X_COMP1, y1), (X_COMP0, y1)]), FLOOR_LINER)
+        r, s = section_rc(k)
+        x0, x1 = comp_x(r)
+        y0, y1 = comp_y(s)
+        bend = (r == 2 and s == 0)     # the U's rear right corner
+        cut = r_in if bend else 0.0
+        if bend:
+            fid = _extrude(d, f"Floor liner {k + 1} (FR4)", _plane_z(Z_FLOOR),
+                           _poly([(x0, y0), (x1 - r_in, y0), (x1, y0 + r_in),
+                                  (x1, y1), (x0, y1)]), FLOOR_LINER)
             d.call("set_material", feature_id=fid, material="epoxy")
             out.append(fid)
         else:
-            out.append(_box(d, f"Floor liner {k + 1} (FR4)",
-                            (X_COMP0, X_COMP1), (y0, y1),
-                            (Z_FLOOR, Z_FLOOR + FLOOR_LINER), "epoxy"))
-        cut = r_in if k == 0 else 0.0     # the rear right corner is a bend
-        out.append(_box(d, f"Liner {k + 1} front", (X_COMP0, X_COMP0 + LINER),
+            out.append(_box(d, f"Floor liner {k + 1} (FR4)", (x0, x1),
+                            (y0, y1), (Z_FLOOR, Z_FLOOR + FLOOR_LINER),
+                            "epoxy"))
+        out.append(_box(d, f"Liner {k + 1} front", (x0, x0 + LINER),
                         (y0, y1), zt, "epoxy"))
-        out.append(_box(d, f"Liner {k + 1} rear", (X_COMP1 - LINER, X_COMP1),
+        out.append(_box(d, f"Liner {k + 1} rear", (x1 - LINER, x1),
                         (y0 + cut, y1), zt, "epoxy"))
         out.append(_box(d, f"Liner {k + 1} right",
-                        (X_COMP0 + LINER, X_COMP1 - LINER - cut),
+                        (x0 + LINER, x1 - LINER - cut),
                         (y0, y0 + LINER), zt, "epoxy"))
         out.append(_box(d, f"Liner {k + 1} left",
-                        (X_COMP0 + LINER, X_COMP1 - LINER),
-                        (y1 - LINER, y1), zt, "epoxy"))
-    out.append(_box(d, "AIR/fuse barrier (FR4, EV 5.5.17)",
-                    (X_PART - 1.0, X_PART), (-W_IN / 2.0 + 5.0,
-                                             W_IN / 2.0 - 5.0),
-                    (Z_FLOOR, Z_LID), "epoxy"))
+                        (x0 + LINER, x1 - LINER), (y1 - LINER, y1), zt,
+                        "epoxy"))
+    # the end liners' slots: one cut along x through every end liner (the
+    # slots lie inside the side liners' faces, so only end liners are cut)
+    slots = rear_slots()
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "Liner slots profile",
+        "plane": _plane_x(ROW_X[0] - 1.0),
+        "entities": [e for a, b, z0, z1 in slots for e in slot_profile(
+            lambda p: (p[1], p[2]), a, b, z0, z1)]})["id"]
+    r = d.call("add_feature", feature={
+        "type": "Extrude", "name": "Liner slots", "sketch_id": sk,
+        "distance": X_REAR_IN - ROW_X[0] + 2.0, "mode": "cut"})
+    check(r, "liner slots")
     return out
+
+
+def build_airbox(d):
+    """EV 5.5.17: the AIRs and the main fuse in a 2 mm FR4 box (walls and
+    lid), so the cooling air may pass round it and through the slotted
+    partition (EV 5.5.18) while the AIRs stay apart from the cells by a
+    solid insulator, not by air."""
+    _new_part(d, PARTS["airbox"])
+    (x0, x1), (y0, y1), (z0, z1) = AIR_BOX
+    t = 2.0
+    outer = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    inner = [(x0 + t, y0 + t), (x1 - t, y0 + t), (x1 - t, y1 - t),
+             (x0 + t, y1 - t)]
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "AIR box walls profile",
+        "plane": _plane_z(z0), "entities": _poly(outer) + _poly(inner)})["id"]
+    r = d.call("add_feature", feature={
+        "type": "Extrude", "name": "AIR box walls", "sketch_id": sk,
+        "distance": z1 - z0 - t, "mode": "new_body"})
+    check(r, "AIR box walls")
+    d.call("set_material", feature_id=r["id"], material="epoxy")
+    top = _box(d, "AIR box lid (FR4)", (x0, x1), (y0, y1), (z1 - t, z1),
+               "epoxy")
+    return [r["id"], top]
 
 
 def build_envelopes(d):
@@ -821,8 +1198,6 @@ def build_envelopes(d):
 
 
 def build_plugs(d):
-    """The maintenance plugs: pulled (tool-less, EV 5.4.8) before a
-    segment comes out, so their own part, outside 'TSAC open'."""
     _new_part(d, PARTS["plugs"])
     return [{"name": name, "feature": _box(d, name, xs, ys, zs,
                                            "plastic_black"),
@@ -833,7 +1208,6 @@ def build_plugs(d):
 
 # --- the FEM loads (EV 5.5.8: T 3.3.1's 40 g long, 40 g lat, 20 g vert) ---
 LOAD_CASES = [
-    # name, inertial direction of the load on the contents (unit), g
     ("+x 40 g", (1, 0, 0), 40.0),
     ("-x 40 g", (-1, 0, 0), 40.0),
     ("+y 40 g", (0, 1, 0), 40.0),
@@ -843,30 +1217,43 @@ LOAD_CASES = [
 ]
 
 
+def cross_occ(r, s):
+    return f"{PARTS['cross']} {r + 1}{'RL'[s]}"
+
+
 def content_faces(case_dir):
-    """Which container face each content's inertial load bears on, per
-    direction (the segment slides in its compartment and bears on the wall
-    ahead of it; the floor carries both vertical senses, through the
-    segment's bolts in the upward one). Returns [(content, part, which)],
-    `which` a key the stage script resolves to a face by geometry."""
+    """Which container face each content's inertial load bears on: a
+    segment slides in its compartment and bears on the wall ahead of it;
+    the floor carries both vertical senses. Returns [(content, occurrence,
+    part, which)]; `which` is resolved to a face by geometry."""
     dx, dy, dz = case_dir
     rows = []
+    for k in range(SECTIONS):
+        r, s = section_rc(k)
+        c = f"segment {k + 1}"
+        if dx > 0:
+            rows.append((c, PARTS["u"], PARTS["u"], "rear inner") if r == 2
+                        else (c, cross_occ(r, s), PARTS["cross"], "front"))
+        elif dx < 0:
+            rows.append((c, PARTS["partition"], PARTS["partition"], "rear")
+                        if r == 0 else
+                        (c, cross_occ(r - 1, s), PARTS["cross"], "rear"))
+        elif dy > 0:
+            rows.append((c, PARTS["centre"], PARTS["centre"], "-y") if s == 0
+                        else (c, PARTS["side"], PARTS["side"], "inner"))
+        elif dy < 0:
+            rows.append((c, PARTS["centre"], PARTS["centre"], "+y") if s == 1
+                        else (c, PARTS["u"], PARTS["u"], "right inner"))
+        else:
+            rows.append((c, PARTS["floor"], PARTS["floor"], "top"))
     if dx > 0:
-        rows += [("segments", PARTS["u"], "rear inner"),
-                 ("bay", PARTS["partition"], "front")]
+        rows.append(("bay", PARTS["partition"], PARTS["partition"], "front"))
     elif dx < 0:
-        rows += [("segments", PARTS["partition"], "rear"),
-                 ("bay", PARTS["u"], "front inner")]
+        rows.append(("bay", PARTS["u"], PARTS["u"], "front inner"))
     elif dy > 0:
-        rows += [(f"segment {k + 1}", PARTS["wall"] + f" {k + 1}", "-y")
-                 for k in range(SECTIONS - 1)]
-        rows += [(f"segment {SECTIONS}", PARTS["side"], "inner"),
-                 ("bay", PARTS["side"], "inner")]
+        rows.append(("bay", PARTS["side"], PARTS["side"], "inner"))
     elif dy < 0:
-        rows += [(f"segment {k + 1}", PARTS["wall"] + f" {k}", "+y")
-                 for k in range(1, SECTIONS)]
-        rows += [("segment 1", PARTS["u"], "right inner"),
-                 ("bay", PARTS["u"], "right inner")]
+        rows.append(("bay", PARTS["u"], PARTS["u"], "right inner"))
     else:
-        rows += [("all", PARTS["floor"], "top")]
+        rows.append(("bay", PARTS["floor"], PARTS["floor"], "top"))
     return rows

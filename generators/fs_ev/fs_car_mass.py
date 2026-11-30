@@ -202,7 +202,7 @@ def system_of(lf):
 
 
 BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
-          "damper_", "Master cylinders", "Segment 28s3p",
+          "damper_", "Master cylinders", "Segment 2",
           "TSAC electrical envelopes", "TSAC maintenance plugs",
           "Steering wheel")
 
