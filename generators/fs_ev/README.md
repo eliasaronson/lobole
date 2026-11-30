@@ -138,34 +138,35 @@ to 0.0 % on every axis, the right corners being mirrored occurrences
 (`fs_car_mass.leaves` reflects their bodies). Corrections: the motor 3.55
 kg (AMK datasheet), the seat by its layup, the head restraint pad as foam,
 the accumulator by `stage_accumulator`'s own correction (cells at their
-datasheet mass), the undertray by its layup. The tire and the wheel are no
+datasheet mass), the undertray and the body panels by their layup. The tire and the wheel are no
 longer corrections: the Hoosier carries its catalogue mass by an override,
 the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 194.2 kg | <= 205 | pass |
-| the same plus a 28 kg allowance for what is not modelled | 222.2 kg | <= 205 | miss |
-| mass with driver | 269.2 kg | | |
-| CoG with driver (x from the front axle, z up) | 814.1, -0.2, 267.0 mm | z <= 270 | pass |
-| CoG without driver | 921.5, -0.2, 232.4 mm | | |
-| front / rear, with driver | 47.1 / 52.9 % | 45-49 % front | pass |
+| mass without driver, modelled parts | 198.7 kg | <= 205 | pass |
+| the same plus a 27 kg allowance for what is not modelled | 225.7 kg | <= 205 | miss |
+| mass with driver | 273.7 kg | | |
+| CoG with driver (x from the front axle, z up) | 805.2, -0.2, 266.8 mm | z <= 270 | pass |
+| CoG without driver | 906.7, -0.2, 232.9 mm | | |
+| front / rear, with driver | 47.7 / 52.3 % | 45-49 % front | pass |
 | tilt (T 2.9.3), static rigid criterion | h 267 < 344 mm; tips at 65.8 deg | 60 deg | pass |
-| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 136 / 114 / 34 kg m^2 | | |
-| with driver (app) | 154 / 134 / 37 kg m^2 | | |
+| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside; the floor's screw heads 39.3) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 140 / 118 / 34 kg m^2 | | |
+| with driver (app) | 157 / 137 / 37 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3237 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.06 kg | <= 30 | miss |
 
 The table is the car stage's run of 2026-11-30 on the accumulator round
-(the P50B pack, 4.2 kg heavier than the first round's and lower than the
-car's CoG, so the CoG fell 1.7 mm). The controls and aero stages' receipts
-are older (they are being reworked), but the car builds their parts from
-today's code.
+and the bodywork round: every stage's receipt is from today's code. The
+body panels, the floor closeout and their fixings added 3.6 kg (the
+allowance lost its 1 kg row for them), the rack's mount and the wider head
+restraint plate 0.8 kg; the panels sit low and forward, so the CoG fell
+0.2 mm.
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
-7, cooling 6, wiring 6, LV electronics 3, the footwell's floor closeout and
-the bodywork's fixings 1, brake lines and the fasteners not modelled 2
+7, cooling 6, wiring 6, LV electronics 3, brake lines and the fasteners
+not modelled 2
 (the suspension's tabs, bolts, nuts, bearings and rod ends are modelled
 now), belts and impact attenuator 3 kg.
 
@@ -177,9 +178,9 @@ now), belts and impact attenuator 3 kg.
 | suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints) | 16.7 | 16.7 | 6.4 | 230 |
 | corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.3 | 55.1 | 41.3 | 199 |
 | accumulator (cells, container, fans, mounts: [The accumulator](#mass)) | 49.9 | 47.8 | 41.0 | 156 |
-| controls and cockpit | 11.9 | 22.4 | 2.1 | 321 |
+| controls and cockpit (with the rack's mount) | 12.7 | 22.6 | 2.1 | 318 |
 | aero (two wings) | 9.3 | 9.3 | 0 | 471 |
-| bodywork (undertray, sidepods, nose) | 6.1 | 21.3 | 0 | 114 |
+| bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and 61 screws) | 9.7 | 30.3 | 0.2 | 164 |
 | driver | 75.0 | 64.0 | | 357 |
 
 The suspension doubled (8.1 -> 16.6 kg): the 30 frame tabs are 3.8 kg
@@ -198,11 +199,11 @@ target (205 kg without driver, 30 kg frame).
 
 ### Rules
 
-`rules_report.md`: of the 63 rows in `fs_rules.py`, 61 pass and 2 are
-documentation (the SES equivalency), which CAD cannot check. The stages checked 26 rules `fs_rules.py` does not
-carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.3.3, T 2.3.4, T 2.4.1, T 2.5.1,
-T 2.6.4, T 3.19.4, T 3.20.2, T 4.8.2/7, T 5.7.2, T 6.1.10, T 7.3.2/4,
-T 8.3.1/2, T 2.9.3 here, …): 24 pass and 2 are not checked (T 2.8.4
+`rules_report.md`: of the 62 rows in `fs_rules.py`, 60 pass and 2 are
+documentation (the SES equivalency), which CAD cannot check. The stages checked 31 rules `fs_rules.py` does not
+carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.3.1, T 2.3.3, T 2.3.4, T 2.4.1,
+T 2.5.1, T 2.6.4, T 3.19.4, T 3.20.2, T 4.7, T 4.8.2/7, T 5.7.2, T 6.1.10,
+T 7.3.2/4, T 8.3.1/2, T 2.9.3 here, …): 29 pass and 2 are not checked (T 2.8.4
 steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal electrics: not
 geometry).
 
@@ -224,7 +225,7 @@ would otherwise face.
   to 60 mm under the sidepods, a cockpit surround on each SIS upper (the
   cockpit opening's edge, lapping 0.5 mm over the sidepods' top), and the
   tractive system's cover on the rear upper rails from the firewall to the
-  rear plane. Ten panels, 1.51 kg by their layup.
+  rear plane. Ten panels, 1.49 kg by their layup.
 - **Their material**: a 3.5 mm sandwich of two 0.3 mm CFRP faces on 2.9 mm
   of Rohacell 51, 1.08 kg/m^2, against 1.55 for a 1 mm solid CFRP skin and
   2.68 for 1 mm 5052. The thickness is what T 2.4.1 needs: a 1 mm edge
@@ -239,19 +240,23 @@ would otherwise face.
   heels are on the pedal tray, the seat on its cross) and behind x 290 the
   undertray lies 0.3 mm under it.
 - **Openings**: where a suspension or steering part (over +-30 mm of
-  travel and the rack to either lock), a pickup's hardware or a frame
-  member passes through a panel, a hull 6 mm round it is cut
-  (`fs_bodywork.openings`), opened through the edge where it comes within
-  10 mm of it. The footwell's sides have six each (0.030 m^2: the
-  wishbones' legs and pickups, the tie rod, the damper, the rocker and its
-  pushrod, the ARB), the bay one (a pickup's tab), the TS cover six (the
-  bolted struts and braces, the rear wing's pylons, the rear rockers'
-  tabs). The slant, the top and the surrounds have none.
-- **Fasteners**: 64 M5 ISO 7380 button heads through the panels into M5
+  travel and the rack to either lock, from fs_hardpoints' kinematics), the
+  suspension's built hardware (its tabs, bolts, nuts and bearings: their
+  boxes from the car, `snapshots/bodywork_hardware.json`, refreshed with
+  `fs_bodywork.py --snapshot`) or a frame member passes through a panel, a
+  hull 6 mm round it is cut (`fs_bodywork.openings`), opened through the
+  edge where it comes within 10 mm of it. The footwell's sides have five
+  each (0.041 m^2: the wishbones' legs and pickups, the tie rod, the
+  damper, the rocker with its pushrod, drop link and ARB), the bay one (a
+  pickup's tab), the TS cover six (the bolted struts and braces, the rear
+  wing's pylons, the rear rockers' tabs). The slant, the top and the
+  surrounds have none.
+- **Fasteners**: 61 M5 ISO 7380 button heads through the panels into M5
   weld nuts on steel tabs welded to the tubes under them (a 2 mm plate,
   and a 2 mm web down to the tube where it sits deeper), 3-8 a panel,
-  farthest-point spread at least 170 mm apart and clear of the openings;
-  0.63 kg of tabs. The floor is screwed the same way ahead of the
+  farthest-point spread at least 170 mm apart, clear of the openings, the
+  other panels and 30 mm of every frame node (the tube ends' copes);
+  0.52 kg of tabs. The floor is screwed the same way ahead of the
   undertray and clamped by the undertray's mounts behind. The panels'
   clearance holes are not cut (a hole's rim under a screw head is no edge a
   pedestrian reaches, and cut it would read 0 in `min_radius`): the car's
@@ -270,11 +275,11 @@ would otherwise face.
   (`fs_bodywork.cockpit_rays`, the app casts none) against the panels less
   their openings, the floor, the undertray, the sidepods, the nose's rim,
   the AIP, the firewall and every tube: 12 % leave through the cockpit
-  opening, 1.4 % through the openings round the suspension and steering,
+  opening, 1.3 % through the openings round the suspension and steering,
   6 (0.008 %) leak, at grazing angles through the 2-5 mm standoff gaps
   (T 2.3.2's "gaps reduced to a minimum"). Closing them took the sidepods
   to 1 mm of the main hoop (an 8 mm slot was open behind them), their
-  inner edge 11 mm off the side tubes and their top to the surround.
+  inner edge 12 mm off the side tubes and their top to the surround.
 - **T 2.3.4 [reading]**: the footwell's panels start ahead of the front
   wheels; their forward-facing ends (3.5 mm, R 3.2) lie inside the nose's
   rear section in front view, so the nose meets a pedestrian first. Below
@@ -297,7 +302,7 @@ would otherwise face.
   panels' front ends; the underside 6.7 mm over the front wing's main
   element. Every surface slopes 10-23 deg from the forward direction, the
   tip's perimeter rounded 40 (T 2.3.4). 0.59 kg.
-- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1137, 11 mm outboard of the
+- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1137, 12 mm outboard of the
   side impact tubes to |y| 480, their top at z 386.2. 1.86 kg the pair.
 - **The wings on the new frame**: the rear pylons at |y| 130 (they were at
   170, where the main hoop brace ran through their front edge: 3443 mm^3),
@@ -355,18 +360,17 @@ bolt, every bolt in its clevis, every tab on the frame) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
 
-**8 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
-RESOLVE"), none of them the accumulator's or the suspension's (the
-accumulator's 19, its old tabs and gussets in the frame's tubes and the
-rear pivots' bolts in a gusset, went with its four new mounts):
-
-- the rear tires and the undertray (4400 mm^3 each side): the bought tire
-  is 20 mm wider and the undertray's edge (FLOOR_HALF 490) now lies 0.5 mm
-  past its inboard plane: the aero stage's.
-- from the frame round, owned by their stages: the rear wing's pylons,
-  the nose and the undertray in the new frame (the bulkhead moved forward,
-  the rear plane back), the master cylinders in the nose, the seat in the
-  firewall (50 deg seat).
+**No pair is left to resolve** (`car.json` `clash.to_resolve` 0). The
+bodywork round's eight (the rear wing's pylons and the nose and the
+undertray in the new frame, the undertray in both rear tires, the master
+cylinders in the nose, the seat in the firewall's two layers) went with
+the derived nose, floor edge and diffuser start, the pylons at |y| 130 and
+the seat trimmed at the firewall; what the panels brought in (their tabs
+at the frame's nodes, their screws' nuts under the tubes, the openings
+against the suspension's built tabs and bolts) went with the hardware
+snapshot and the tabs' checks. The panels' 61 screws through their
+uncut clearance holes and into their nuts are among the designed overlaps
+(74 now); 444 pairs touch, the panels' tabs on their tubes among them.
 
 ### Renders
 
@@ -1034,10 +1038,10 @@ the frame's narrow pickup envelope, unchanged from the first round.
 
 ## Open design questions
 
-- **Mass**: the modelled car is 194 kg; with the allowance for what is not
-  modelled it is 222 kg against 205. The frame is 9.1 kg over its 30 kg
+- **Mass**: the modelled car is 199 kg; with the allowance for what is not
+  modelled it is 226 kg against 205. The frame is 9.1 kg over its 30 kg
   target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
-  the corners are 15 kg each. CoG with driver 267.0 mm against 270.
+  the corners are 15 kg each. CoG with driver 266.8 mm against 270.
 - **The accumulator's cooling** rests on two correlations past their
   data (the bank's pressure drop and the cells' conductance at a 1.04 D
   pitch along the lane): a cooling test of one compartment measures both
