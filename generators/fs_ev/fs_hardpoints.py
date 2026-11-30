@@ -259,6 +259,7 @@ def add_rocker(axle, g, r2):
     (deg) and which way the ARB link leaves the rocker."""
     L = dict(AXLE[axle])
     arb_side = "opposite"
+    c = r2 if isinstance(r2, dict) else {}
     if isinstance(r2, dict):
         c = r2
         r2 = c["r2"]
@@ -286,6 +287,17 @@ def add_rocker(axle, g, r2):
     L0 = DAMPER_EXT - 3.0 - DROOP_MM * TARGETS[axle]["motion_ratio"][0]
     g["DMF"] = g["RKD"] + ed * L0
     g["DAMPER_L0"] = L0
+    # The damper beside the rocker, not in its plane: with both arms square
+    # to their links the pushrod and the damper's line cross below the
+    # rocker (they lie in one plane), so the damper's eye and its frame eye
+    # stand `doff` mm along the rocker's axis, in a clevis of the rocker's
+    # side plate and an outrigger plate. Moving along the axis it turns
+    # about changes no kinematic number.
+    doff = c.get("doff", 0.0) if isinstance(c, dict) else 0.0
+    g["RKD0"] = g["RKD"].copy()
+    g["RKD"] = g["RKD"] + u * doff
+    g["DMF"] = g["DMF"] + u * doff
+    g["DOFF"] = doff
     # ARB drop link: from the rocker, opposite the damper arm, along the
     # damper's line to an arm hanging down from a bar across the car
     g["RKB"] = g["RKA"] + ROCKER_ARB_ARM * {
@@ -750,13 +762,30 @@ def moving_parts(g):
     # along its axis, 18 wide at its arms' ends
     return [("pushrod", g["PRL"] + ep * 15, g["RKP"] - ep * 15, 15.88 / 2),
             ("rocker arm p", g["RKA"], g["RKP"], 13.0),
-            ("rocker arm d", g["RKA"], g["RKD"], 13.0),
+            ("rocker arm d", g["RKA"], g.get("RKD0", g["RKD"]), 13.0),
             ("rocker arm b", g["RKA"], g["RKB"], 13.0),
             ("damper body", g["DMF"] - ed * 12, g["DMF"] - ed * 117, 25.0),
+            # the outrigger plate that makes the damper eye's clevis
+            # (fs_suspension: ROCKER_PLATE_T beyond the eye's gap)
+            ("rocker outrigger", g["RKA"] + 0.58 * (g.get("RKD0", g["RKD"])
+                                                    - g["RKA"])
+             + unit(g["RKU"]) * _outrigger_u(g),
+             g.get("RKD0", g["RKD"]) + unit(g["RKU"]) * _outrigger_u(g),
+             9.0),
             ("damper shaft", g["RKD"] + ed * 10, g["RKD"] + ed * 70, 6.0),
             ("drop link", g["RKB"], g["ARBE"], 4.0),
             ("arb arm", g["ARBC"], g["ARBE"], 6.0),
             ("arb bar", g["ARBC"], cbar, 15.88 / 2)]
+
+
+def _outrigger_u(g):
+    """Where along the rocker's axis its outrigger plate's middle is: the
+    damper's eye at DOFF, its inner ear the rocker's side plate (whose
+    outside is at 13), the outer ear as far out again, 5 mm thick."""
+    d = g.get("DOFF", 0.0)
+    if abs(d) < 1e-6:
+        return 0.0
+    return math.copysign(2 * abs(d) - 13.0 + 2.5, d)
 
 
 def _keep_out():
@@ -820,11 +849,12 @@ def _pair_clear(a0, a1, ra, b0, b1, rb, n=48):
 # pairs of moving parts that share no joint and must clear each other (the
 # pushrod's and the damper shaft's eyes share the rocker's pin envelope: the
 # car stage classes that pair as a joint)
-# ("pushrod", "damper shaft") is NOT held: with both arms square to their
-# links (this search's rocker) the two lines cross 60-80 mm from the
-# rocker at every pushrod point, yaw, pitch and either damper direction
-# tried (README "Open design questions"); the pair is measured, not held.
-PART_PAIRS = (("pushrod", "damper body"),
+# The pushrod and the damper's shaft lie in the rocker's plane when the
+# damper is in it, and cross there (both arms square to their links): the
+# damper stands beside the rocker (DOFF) so this pair can be held.
+PART_PAIRS = (("pushrod", "damper body"), ("pushrod", "damper shaft"),
+              ("pushrod", "rocker outrigger"), ("drop link",
+                                                 "rocker outrigger"),
               ("pushrod", "drop link"), ("pushrod", "arb arm"),
               ("pushrod", "arb bar"), ("pushrod", "rocker arm d"),
               ("pushrod", "rocker arm b"),
@@ -844,6 +874,8 @@ PART_PAIRS = (("pushrod", "damper body"),
 WISHBONE_LEGS = (("lca f", "LIF", "LBJ"), ("lca r", "LIR", "LBJ"),
                  ("uca f", "UIF", "UBJ"), ("uca r", "UIR", "UBJ"))
 LEG_R = 15.88 / 2
+PIVOT_R = 22.0
+LEG_SWING = 8.0
 
 
 def part_clearance(g):
@@ -853,13 +885,30 @@ def part_clearance(g):
           for n, a, b, r in moving_parts(g)}
     out = {n: round(min(_seg_clear(a, b, r), _box_clear(a, b, r)), 1)
            for n, (a, b, r) in mp.items()}
+    # the wishbones' pivots carry a tab and a housing: ~22 mm round each
+    for n, (a, b, r) in mp.items():
+        for pv in ("LIF", "LIR", "UIF", "UIR"):
+            q = np.asarray(g[pv], float)
+            out[n] = min(out[n], round(float(_cyl_dist(
+                q[None, :], a, b, r)[0]) - PIVOT_R, 1))
+    # and the rocker's own tabs (pivot, damper eye, ARB bearing) stand
+    # clear of the wishbones' tabs
+    for k in ("RKA", "DMF", "ARBC"):
+        p = np.asarray(g[k], float)
+        out[f"tab {k}"] = round(min(float(np.linalg.norm(
+            p - np.asarray(g[pv], float))) for pv in
+            ("LIF", "LIR", "UIF", "UIR")) - 2 * PIVOT_R, 1)
     for n, (a, b, r) in mp.items():
         for leg, p0, p1 in WISHBONE_LEGS:
             if n == "pushrod" and leg.startswith("lca"):
                 continue
             q0, q1 = np.asarray(g[p0], float), np.asarray(g[p1], float)
-            out[n] = min(out[n], round(_pair_clear(a, b, r, q0, q1, LEG_R),
-                                       1))
+            # the pushrod swings past the upper wishbone's legs as the
+            # wheel steers and rises (the static gap is not the least):
+            # it keeps LEG_SWING more there
+            extra = LEG_SWING if n == "pushrod" else 0.0
+            out[n] = min(out[n], round(_pair_clear(a, b, r, q0, q1, LEG_R)
+                                       - extra, 1))
     for x, y in PART_PAIRS:
         out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
     return out
@@ -881,6 +930,7 @@ def standoff_violation(pts):
 
 
 UCA_Y_MAX = {"rear": 280.0}
+RACK_END_Y_MIN = 150.0
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
 TRO_DZ_RANGE = {"front": (-70.0, -35.0), "rear": (35.0, 60.0)}
@@ -948,6 +998,14 @@ def stage_b(axle, pa, starts=4, seed=11):
     # frame pickups too (fs_frame mounts the rack there): inside the
     # envelope
     lo[0], hi[0] = ENVELOPE[axle]["y"]
+    if front:
+        # The rack's ends are on the rack, not on the frame: its housing is
+        # clamped to the footwell's floor. Held to the side panels'
+        # envelope (y >= 185) the best bump steer was 0.048 deg once the
+        # steering arm moved back for the motor; at y 164 it is 0.002 with
+        # Ackermann on its 50 %. The tie rod still passes the panel's tubes
+        # (fs_frame's link check).
+        lo[0] = RACK_END_Y_MIN
     if not front:
         lo[1], hi[1] = max(lo[1], ENVELOPE[axle]["z"][0] + 5), \
             min(hi[1], ENVELOPE[axle]["z"][1] - 5)
@@ -995,7 +1053,64 @@ def _solve_r2(axle, pa, qb, c):
 # clash sweep: 7000 mm^3 of damper in a tube); outboard of it, it is clear.
 ROCKER_ENVELOPE = {a: {"x": ENVELOPE[a]["x"], "y": (150.0, 330.0),
                        "z": (70.0, 480.0)} for a in ENVELOPE}
-ROCKER_DX = (-60.0, -30.0, 0.0, 30.0, 60.0)   # the pushrod point's x moves
+ROCKER_DX = (-60.0, -30.0, 0.0, 30.0, 60.0)
+DOFF_GRID = (20.0, -20.0, 28.0, -28.0)   # the damper beside the rocker   # the pushrod point's x moves
+
+
+def _nearest_welded(p):
+    """(point on the nearest welded tube's axis, its radius) from p."""
+    best = (1e9, None, 0.0)
+    for m in FRAME_MEMBERS:
+        if m.get("bolted"):
+            continue
+        pts = np.asarray(m["points"], float)
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            ab = b - a
+            t = np.clip((p - a) @ ab / max(ab @ ab, 1e-12), 0.0, 1.0)
+            q = a + t * ab
+            dd = float(np.linalg.norm(p - q))
+            if dd < best[0]:
+                best = (dd, q, m["od"] / 2)
+    return best[1], best[2]
+
+
+ARM_CLEAR_DEG = 40.0
+
+
+def rocker_tab_violation(g):
+    """The rocker's pivot mount reaches from beside the rocker to its tube
+    (fs_suspension.rocker_mount): its neck toward the tube must leave every
+    arm of the rocker a sector of ARM_CLEAR_DEG (the arms turn ~20 deg each
+    way about the pivot, and the drop link's bolt and the damper's
+    outrigger stand beside the plates). The ARB
+    bearing's plate housing reaches its tube along the bar: from the arm's
+    side it ran through the arm. mm-equivalent violation."""
+    v = 0.0
+    u = unit(g["RKU"])
+    c0 = np.asarray(g["RKA"], float)
+    q, rt = _nearest_welded(c0)
+    if q is None:
+        return 0.0
+    a_q = float((q - c0) @ u)
+    w = (q - c0) - a_q * u
+    nw = float(np.linalg.norm(w))
+    if nw > 1e-6:
+        for k in ("RKP", "RKD0", "RKB"):
+            if k not in g:
+                continue
+            p = np.asarray(g[k], float) - c0
+            p = p - (p @ u) * u
+            ang = math.degrees(math.acos(max(-1.0, min(1.0, float(
+                p @ w) / (np.linalg.norm(p) * nw)))))
+            v += max(0.0, ARM_CLEAR_DEG - ang) / 4.0
+    # the ARB bearing's tube inboard of the arm (or across the plate)
+    ca = np.asarray(g["ARBC"], float)
+    q2, _ = _nearest_welded(ca)
+    if q2 is not None:
+        yout = 1.0 if ca[1] > 0 else -1.0
+        v += max(0.0, (q2[1] - ca[1]) * yout + 2.5)   # mm outboard of it
+    return v
 
 
 def _c_cost(axle, pa, qb, c):
@@ -1010,6 +1125,7 @@ def _c_cost(axle, pa, qb, c):
             lo, hi = E[k]
             v += max(0.0, lo - p[i]) + max(0.0, p[i] - hi)
     v += standoff_violation(pts) + clearance_violation(g)
+    v += rocker_tab_violation(g)
     if not 25.0 < c["r2"] < 90.0:
         v += 100.0
     # an ARB the rocker barely turns is no ARB: at least ARB_TWIST_MIN of
@@ -1046,10 +1162,12 @@ def stage_c(axle, pa, qb, prev=None):
     for dx in ROCKER_DX:
         for y in np.linspace(E["y"][0], E["y"][1], 13):
             for z in np.linspace(280.0, 500.0, 12):
-                for yaw in (0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0):
-                    for arb in ("opposite", "pushrod", "back"):
+                for yaw in (0.0, 15.0, -15.0, 30.0, -30.0):
+                    for arb, doff in [(a_, d_) for a_ in ("opposite",
+                                                          "pushrod")
+                                      for d_ in DOFF_GRID]:
                         c = {"rkp": (x0 + dx, float(y), float(z)),
-                             "yaw": yaw, "arb": arb}
+                             "yaw": yaw, "arb": arb, "doff": doff}
                         try:
                             v, c, _ = _c_cost(axle, pa, qb, c)
                         except (RuntimeError, np.linalg.LinAlgError):
@@ -1302,6 +1420,12 @@ def main():
             qb, cb = stage_b("front", sol["A"])
             sol["B"], sol["cost_B"] = [float(v) for v in qb], float(cb)
             print("front B", round(cb, 4), np.round(qb, 2))
+        if "--c-from" in sys.argv:
+            # rockers searched elsewhere (one process an axle): their
+            # stage C solutions, merged
+            src = json.load(open(sys.argv[sys.argv.index("--c-from") + 1]))
+            for axle, cc in src.items():
+                sols[axle]["C"] = cc
         if "--stage-c" in sys.argv:
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept

@@ -604,8 +604,12 @@ def _panel_lines(g, which):
 # INSIDE their posts and the front tie rod through its post.
 STANDOFF_MIN = 15.0
 # the pickups the posts are placed for (the rocker group fits the frame)
+# (the front rack's ends are on the rack, its housing clamped to the
+# footwell floor: they need no post or tab, but the tie rods leaving them
+# must pass the tubes like every link: load_links)
 POST_PICKUPS = ("uca_front", "uca_rear", "lca_front", "lca_rear",
-                "tie_rod_inner", "toe_link_inner")
+                "toe_link_inner")
+NOT_FRAME_PICKUPS = ("tie_rod_inner",)
 LINK_GAP = 3.0
 POST_SHIFT_MAX = 60.0
 
@@ -951,6 +955,8 @@ def finish_panels(g):
     g.tabs, g.conflicts = [], []
     for corner, pts in g.pickups.items():
         for name, q in pts.items():
+            if name in NOT_FRAME_PICKUPS:
+                continue
             d, m = _reach(g, q)
             row = {"corner": corner, "pickup": name, "point": q,
                    "member": m["name"] if m else None,

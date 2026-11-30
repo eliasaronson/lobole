@@ -250,6 +250,7 @@ def tro_bolt_axis(pts):
 # that the ball's faces bear on, narrower than the ball's land, so the
 # housing round the ball tilts inside the slot to the bearing's own angle.
 BJ_BALL_W, BJ_BOSS_D = 10.0, 14.4
+BJ_TAP_END = 30.0     # the ball joints' tapped bore ends this far inboard
 TRO_BALL_W, TRO_BOSS_D = 12.0, 12.0
 
 
@@ -274,12 +275,18 @@ def bolt_holes(part, body, pts):
         sgn = 1.0 if c[1] > 0 else -1.0
         # the slot between the clevis ears for the wishbone's bearing
         # housing (OD 28, C 7: it tilts 10 deg inside the 12 mm slot)
-        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 32.0)
+        # (38 across: the wishbone's flattened leg end leaves the housing
+        # inside the slot's plane; at 32 the rear LCA's front leg met the
+        # arm's material beyond it)
+        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 38.0)
         body = _bool(part, f"{k} clevis", body, slot, "subtract")
         body = bosses(part, k, body, c, kp, 6.0, BJ_BALL_W / 2, BJ_BOSS_D)
-        # the bolt goes in from outside and is tapped into the inner ear (a
-        # nut there would sit inside the gearbox's wall)
-        tool = _rod(part, f"{k} bolt", c - sgn * kp * 12.0,
+        # The bolt goes in from outside: under the inner ear is the arm and
+        # the web (solid to the inboard bearing's seat), no room for a nut.
+        # It is tapped 24 mm deep through the inner ear into the arm for a
+        # steel wire thread insert (HeliCoil-type) of 21 mm, 1.75 d: the
+        # bolt's full strength in 7075 (it was 6 mm of thread in the ear)
+        tool = _rod(part, f"{k} bolt", c - sgn * kp * BJ_TAP_END,
                     c + sgn * kp * 40.0, BJ_BOLT_D)
         body = _bool(part, f"{k} bore", body, tool, "subtract")
         # a spot face for the head (an M12 hex's 20.9 across corners) on

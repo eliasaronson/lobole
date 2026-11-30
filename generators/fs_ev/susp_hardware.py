@@ -67,6 +67,7 @@ TAB_T = 4.0            # 4130 plate, each ear of a frame tab
 CLEVIS_T = 4.0         # each ear of a clevis welded to a moving part
 ROCKER_PLATE_T = 5.0   # 7075 plate, each side of the rocker
 ROCKER_GAP = 16.0      # between the plates: the hub's two 6001s (2 x 8)
+MOUNT_FACE = ROCKER_GAP / 2 + ROCKER_PLATE_T + 1.0   # the pivot mount's face
 # Housings round an outer ring: 3 mm of wall, as wide as the ring (C)
 HOUSING_WALL = 3.0
 # ISO 4017 lengths (the table's series; a length nobody makes is refused)
@@ -152,15 +153,26 @@ def joints(axle, g):
     j("rkp", g["RKP"], ru, "rocker", "pushrod", ROD_M8[1], shank=-ep,
       gap=ROCKER_GAP)
     # the rocker on two 6001s on an M12 through its tab
-    # (its ears clear of the rocker's plates and of the drop link's bosses,
-    # which stand 2-3 mm proud of the plates where its bolt crosses them)
+    # The rocker turns on a pin from ONE side: its mount reaches from
+    # beside the rocker to the tube (a second ear's path to the frame
+    # crossed the rocker's sweep wherever the tube lay beyond it). A 12.9
+    # M12 socket-head bolt as the pin, its head on the far bearing's inner
+    # ring: 3.9 kN at 14 mm is 323 MPa of bending, 3.3 on its yield.
     j("rka", g["RKA"], ru, "tab", "rocker", ROCKER_BEARING, bearing=2,
-      gap=ROCKER_GAP + 2 * ROCKER_PLATE_T + 8.0)
+      gap=ROCKER_GAP, single=True)
     # the damper's eyes: GE 8 E, frame end on a tab, shaft end in the rocker
     j("dmf", g["DMF"], perp(ru, ed), "tab", "damper_body", GE_DAMPER,
       gap=10.0)
-    j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
-      gap=ROCKER_GAP)
+    # beside the rocker (fs_hardpoints DOFF): the rocker's side plate is
+    # the inner ear, an outrigger plate the outer, the eye between them
+    doff = float(g.get("DOFF", 0.0))
+    if abs(doff) > 1e-6:
+        j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
+          gap=2.0 * (abs(doff) - (ROCKER_GAP / 2 + ROCKER_PLATE_T)),
+          outrigger=doff)
+    else:
+        j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
+          gap=ROCKER_GAP)
     # ARB drop link: RH at the rocker, LH at the ARB arm's clevis
     el = unit(g["ARBE"] - g["RKB"])
     # The drop link leaves the rocker 10-15 deg off its plane (it runs
