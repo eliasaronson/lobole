@@ -6,21 +6,6 @@ flag, the opposite hand's geometry (`Document::Mirrored`), proper connector
 frames, the BOM's pair, STEP products, the drawing note, the RPCs and the GUI.
 This plan is what that round did not reach.
 
-## The FS EV car on mirrored occurrences
-
-`generators/fs_ev/fs_car.py` still builds each right-hand corner part as a
-Derived copy, a mirror Pattern and a second Derived (`mirrored_part`, plus a
-mirrored `spin` Frame, `mirrored_spin_frame`): twelve parts, four features
-each (scratch/fs_ev/friction-car.md item 1). They become one mirrored
-occurrence each of the left part (`add_occurrence {mirror_of: {occurrence,
-plane: "XZ"}}`), fastened where the copy is today with `add_mate {derive:
-pose}`. The mirrored Frame goes: a connector on a mirrored part is the left
-part's frame made proper (`hand::MirroredFrame`).
-
-Verified by a rebuild: the car's mass, centre of mass and inertia equal the
-current receipt's (stage_car's `app_inertia`), its contact report unchanged,
-the BOM listing each corner part as a left/right pair.
-
 ## Checks not yet written
 
 - **An assembly study of the mirrored bracket** gives the same displacement,

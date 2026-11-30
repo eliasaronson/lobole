@@ -59,8 +59,10 @@ minute.
 | `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, the car's design cases, every rule load case, the suspension's loads resolved to the pickups, the sizing |
 | `fs_frame_fem.py` | the generator's own beam model, kept for the torsion's cross-check |
 | `fs_hardpoints.py` (+ `.json`) | the suspension hardpoints, searched against kinematic targets inside the frame's pickup envelope |
-| `fs_suspension.py` | the suspension's parts and assembly, its mates and motion studies |
-| `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, brake; the upright's topology study and its machined form; the corners on the suspension |
+| `fs_suspension.py` | the suspension's parts and assembly: wishbones with their welded housings, links with threaded inserts, the rocker's plates, the frame's tabs; its mates, motion studies and requirements |
+| `susp_hardware.py` | what each joint is (the bought bearing or rod end, its bolt, which part holds which), and the joints' loads |
+| `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, the brake's layout inside the bought rim; the upright's topology study and its machined form; the corners on the suspension, the right ones mirrored |
+| `corner_wheel.py` | the bought wheel: the Hoosier's carcass, the Keizer shells from their STEP's sections, our centre |
 | `fs_accumulator.py` | cells, segments, the container in sheet metal, its mounts on the frame |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
@@ -107,13 +109,9 @@ frame): `Frame (car)` (the frame and the accumulator's weld-on tabs),
 suspension's frame and upright stand-ins are hidden, which also takes them
 out of the mass.
 
-- **The right corners are mirror images.** The app places an occurrence by a
-  rotation, never a reflection, so each left corner part becomes a Derived
-  copy, a mirror Pattern about the car's centre plane expressed in the part's
-  own frame, and a second Derived of the copy alone; it is placed with the
-  left part's transform and fastened (`derive: twist`, on a mirrored `spin`
-  frame) to the right upright, so the suspension's studies carry it. The
-  receipt asserts no fastened part moved when the mates solved.
+- **The right corners are mirrored occurrences** of the left corner parts,
+  placed by the corner stage ([The corners](#the-right-hand-corners-are-mirrored-occurrences)),
+  so they come with `corner_on_suspension.lob`.
 - **The driver** is a body per segment, sized on Percy (hip and shoulder
   discs 200 mm, helmet 300 mm), legs to the pedal face, hands on the wheel's
   rim. Its 75 kg is set per segment by Winter's fractions in the mass model,
@@ -125,61 +123,68 @@ out of the mass.
 ## The car as measured (2026-11-29, with the bodywork)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
-because the app's assembly total weighs envelopes as solids (324.8 kg).
+because the app's assembly total weighs envelopes as solids (268.6 kg).
 The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
 as-modelled car's mass centre) moved to the car's origin, each corrected
 body's difference (corrected minus as modelled) added there with the
 planetaries' point masses, and moved to the corrected CoG
 (`stage_car.app_inertia`). The client-side combination of the same rows is
 kept beside it as the cross-check: as modelled it matches the app's total
-to 0.0 % on every axis, and the corrected numbers agree to 0.03 kg m^2.
-Corrections: tires 3.8 kg
-and wheels 2.4 kg (class estimates, not datasheets: the model's tire is a
-solid torus), the motor 3.55 kg (AMK datasheet), the seat by its layup, the
-head restraint pad as foam, the accumulator by `stage_accumulator`'s own
-correction (cells at their datasheet mass), the undertray by its layup
-(the app weighs its 5 / 10 mm sandwich as solid CFRP).
+to 0.0 % on every axis, the right corners being mirrored occurrences
+(`fs_car_mass.leaves` reflects their bodies). Corrections: the motor 3.55
+kg (AMK datasheet), the seat by its layup, the head restraint pad as foam,
+the accumulator by `stage_accumulator`'s own correction (cells at their
+datasheet mass), the undertray by its layup. The tire and the wheel are no
+longer corrections: the Hoosier carries its catalogue mass by an override,
+the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 185.9 kg | <= 205 | pass |
-| the same plus a 29 kg allowance for what is not modelled | 214.9 kg | <= 205 | miss |
-| mass with driver | 260.9 kg | | |
-| CoG with driver (x from the front axle, z up) | 826.1, 0.4, 289.1 mm | z <= 270 | miss |
-| CoG without driver | 921.2, 0.6, 247.9 mm | | |
-| front / rear, with driver | 46.4 / 53.6 % | 45-49 % front | pass |
-| left / right | 50.0 / 50.0 % | | |
-| tilt (T 2.9.3), static rigid criterion | h 289 < 344 mm (0.289 x 1190); tips at 64.1 deg | 60 deg | pass |
-| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside; next the front wing's endplate bead, 38.8) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 126 / 106 / 35 kg m^2 | | |
-| with driver (app) | 140 / 123 / 40 kg m^2 | | |
-| torsional stiffness (frame, beam model) | 2864 Nm/deg | >= 2500 | pass |
-| frame mass with tabs | 44.0 kg | <= 30 | miss |
+| mass without driver, modelled parts | 190.0 kg | <= 205 | pass |
+| the same plus a 28 kg allowance for what is not modelled | 218.0 kg | <= 205 | miss |
+| mass with driver | 265.0 kg | | |
+| CoG with driver (x from the front axle, z up) | 808.3, 0.4, 269.0 mm | z <= 270 | pass |
+| CoG without driver | 915.7, 0.5, 234.5 mm | | |
+| front / rear, with driver | 47.5 / 52.5 % | 45-49 % front | pass |
+| tilt (T 2.9.3), static rigid criterion | h 269 < 344 mm; tips at 65.7 deg | 60 deg | pass |
+| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 136 / 114 / 34 kg m^2 | | |
+| with driver (app) | 153 / 133 / 37 kg m^2 | | |
+| torsional stiffness (frame, app beam study) | 3258 Nm/deg | >= 2500 | pass |
+| frame mass with tabs | 39.05 kg | <= 30 | miss |
 
-The table is the car stage's last run, before the frame round
-([The frame](#the-frame)): that round changed the frame, the seat (50 deg)
-and the accumulator's box, and the car's own rows follow when the car
-stage runs on them.
+The table is the car stage's run of 2026-11-30 on the frame round, the
+bought corners and the suspension's hardware; the accumulator, controls and
+aero stages have not re-run on the new frame (their receipts are older),
+but the car builds their parts from today's code.
 
 The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
 7, cooling 6, wiring 6, LV electronics 3, the footwell's floor closeout and
-the bodywork's fixings 1, brake lines and fasteners 3, belts and impact
-attenuator 3 kg. The bodywork row was 8 kg ("bodywork, undertray, floor
-panel"); the modelled undertray, nose and sidepods (6.0 kg) replace all of
-it but the footwell floor ahead of the undertray and the fixings.
+the bodywork's fixings 1, brake lines and the fasteners not modelled 2
+(the suspension's tabs, bolts, nuts, bearings and rod ends are modelled
+now), belts and impact attenuator 3 kg.
 
 ### Mass budget per system
 
 | system | corrected kg | app kg (as modelled) | of it bought | CoG z mm |
 |---|---|---|---|---|
-| frame (82 tubes, 8 tabs) | 44.0 | 44.0 | 0 | 361 |
-| suspension (wishbones, rods, rockers, dampers, ARBs, rack) | 8.1 | 8.1 | 2.4 | 233 |
-| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.5 | 119.5 | 42.2 | 199 |
-| accumulator (cells, container, mounts) | 45.4 | 44.9 | 37.5 | 156 |
-| controls and cockpit | 11.7 | 21.0 | 2.1 | 339 |
-| aero (two wings) | 9.2 | 9.2 | 0 | 472 |
-| bodywork (undertray 3.8, sidepods 1.7, nose 0.6) | 6.0 | 21.3 | 0 | 115 |
-| driver | 75.0 | 64.0 | | 391 |
+| frame (84 members, 8 tabs) | 39.1 | 39.1 | 0 | 318 |
+| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints) | 16.6 | 16.6 | 6.5 | 235 |
+| corners x4 (wheel, tire, upright, motor, planetary, hub, bearings, disc, caliper) | 61.4 | 55.2 | 41.3 | 199 |
+| accumulator (cells, container, mounts) | 45.7 | 47.9 | 37.5 | 156 |
+| controls and cockpit | 11.9 | 22.4 | 2.1 | 320 |
+| aero (two wings) | 9.3 | 9.3 | 0 | 471 |
+| bodywork (undertray, sidepods, nose) | 6.1 | 21.3 | 0 | 114 |
+| driver | 75.0 | 64.0 | | 357 |
+
+The suspension doubled (8.1 -> 16.6 kg): the 30 frame tabs are 3.8 kg
+(the box brackets and the wide tabs a wishbone's oblique legs need, with
+their long spacer bosses, are most of it: the first thing to lighten), the
+bought joints, bolts and nuts 4.0 kg, the wishbones' housings and the
+links' inserts the rest, and the dampers as solid envelopes 2.5 kg for
+four (an Öhlins TTX25 is ~0.4 kg each: the next correction to make). The app's rod ends
+weigh 36 % over SKF's (a SAKAC 8 M is 43.5 g as modelled, 32 g in the
+catalogue: no wrench flats), 0.3 kg over the car's 24: left uncorrected.
 
 "Bought" is the motors, bearings, calipers, wheels and tires, dampers,
 master cylinders, the cells and the TSAC's electrical parts, the steering
@@ -229,33 +234,34 @@ geometry).
 
 ### Clashes
 
-The whole car at static: a mesh-screened sweep over every level of the tree
-(2 s), then the exact boolean for each flagged pair, resolved to its leaves
-(80 pairs, 17 s). The exact check runs only where the screen's triangles
-cross, because the screen settles every other pair by its exact distance.
-None is left to resolve. 25 overlaps are joints or fits by design, each
-named in the receipt with its reason (`stage_car.DESIGNED`): the ball
-joints' housings in the uprights' clevises, the rack's ends on the tie rods,
-the toe links' rod ends in their clevises, each damper's shaft in its body,
-the pushrod's and damper shaft's eyes at the rocker, the TSAC brackets on
-the container's wall envelopes, the master cylinders through the pedal
-box's plate and on the balance bar, and the driver stand-in on the pedals.
-33 pairs touch (parts that sit on, or are welded to, each other).
+The whole car at static: a mesh-screened sweep over every level of the tree,
+then the exact boolean for each flagged pair, resolved to its leaves by
+their id chains (a bought bolt's occurrences all share its name): ~750 leaf
+pairs, ~5 min. Eleven overlaps are by design (`stage_car.DESIGNED`: each
+damper's shaft in its body, the pedal box's master cylinders, the driver
+stand-in). 330 pairs touch: the suspension's joints (every ball on its
+bolt, every bolt in its clevis, every tab on the frame) among them.
 
-What the whole-car pass first found (33 clashes) was fixed in each part's
-owner: the frame's floor diagonals stood proud of their nodes (a shared
-`chassis_frame.Frame` fix: two ends meeting on a tube that runs through the
-node are coped to it, not mitred; and every node where three or more ends
-meet has a member run through it, capped flush — the main hoop at its feet,
-the bulkhead's sides, the rear uprights — the rear top corner's six ends
-having left a fin 9 mm proud as mitres); the pickup posts stood through the
-pickups they carry (`fs_frame.settle_posts` moves each along its panel until
-its pickup sits on a tab and every wishbone leg and tie rod passes); the
-rocker search keeps every moving part 3 mm off the frame, the wing pylons
-and each other (`fs_hardpoints.part_clearance`; the front dampers now lie
-outboard of the footwell's side panel, every kinematic target unchanged);
-the seat's width comes from the frame round it; the firewall has a hole at
-every tube that crosses it and a notch at each TSAC front mount.
+**63 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
+RESOLVE"), after the frame round and this one:
+
+- the suspension's own (this round's, 40): the pushrod through the
+  damper's shaft on all four corners (Open design questions); the front
+  damper's body through the upper wishbone's rear leg and its tab; the
+  rockers' tabs through the rockers (front) and the rear drop links' rod
+  ends and bolts; the wide inboard tabs still touching their oblique legs
+  (2-240 mm^3); two rear box brackets' bolts through their tubes; the front
+  damper's and upper wishbone's tabs overlapping; the rear lower legs into
+  the uprights' ears (42 mm^3). The joints' contact requirements all pass:
+  they hold the pairs a joint is made of, the sweep finds the rest.
+- the rear tires and the undertray (4400 mm^3 each side): the bought tire
+  is 20 mm wider and the undertray's edge (FLOOR_HALF 490) now lies 0.5 mm
+  past its inboard plane: the aero stage's.
+- from the frame round, owned by their stages: the accumulator's mounts
+  and the frame's accumulator tabs in the frame's tubes (the box moved),
+  the rear wing's pylons, the nose and the undertray in the new frame
+  (the bulkhead moved forward, the rear plane back), the master cylinders
+  in the nose, the seat in the firewall (50 deg seat).
 
 ### Renders
 
@@ -476,33 +482,176 @@ moves it -6/+4 K with forced air; CdA x 1.3 costs 0.29 kWh. The thermal
 numbers are the uncertain ones: measure a cell's DC resistance and the
 container's conductance before the container is built.
 
-## Wheels and tires: bought
+## The corners
 
-`scratch/fs_ev/wheels.md` has the sources and the reasoning;
-`fs_spec.TIRE_BOUGHT` / `RIM_BOUGHT` hold the numbers. The stages still
-build the envelope (`TIRE_OD_MM` and the rest); switching them re-runs
-every stage.
+`stage_corner.py` (receipt `scratch/fs_ev/corner.json`), modules
+`fs_corner.py`, `corner_wheel.py`, `corner_upright.py`,
+`corner_assembly.py`.
 
-- **Tire: Hoosier 43075, 16.0 x 7.5-10, R20** (LC0 for a cold event), the
-  tire of the FS hub-motor cars. Hoosier 2026 catalogue: OD 411 mm,
-  section 213 mm on an 8 in rim (~211 on ours), tread 185 mm, rim 6-8 in,
-  3.6 kg. Loaded radius ~200 mm, estimated from Hoosier's spring rate.
+### The wheel is the bought one
+
+`scratch/fs_ev/wheels.md` has the sources and the choice;
+`fs_spec.TIRE_BOUGHT` / `RIM_BOUGHT` hold the numbers, and the envelope
+every stage reads (`TIRE_OD_MM`, `TIRE_WIDTH_MM`, `RIM_WIDTH_MM`) is set
+from them.
+
+- **Tire: Hoosier 43075, 16.0 x 7.5-10, R20** (LC0 for a cold event): a
+  carcass of revolution, OD 411.5, 211 wide on our rim, the tread 185 wide
+  (its walls are an envelope), weighed by the catalogue's 3.63 kg with a
+  mass override on its body. The wheel centre stays at the hardpoints'
+  197.2 mm; the Hoosier's loaded radius is ~199.75 by an estimate, and
+  the 2.5 mm is the pushrods' ride-height adjustment (their LH/RH rod
+  ends), not new hardpoints.
 - **Rim: Keizer 10 in 12-bolt spun shells**, outer 10x1.25 and inner 10x6
-  brake-clearance half (drawings and STEP in `vendor/keizer/`): bead
-  253.4 mm, barrel ID 244.5 mm over the inner half, 12 x 6.750 in PCD,
-  7.5 in wide with our centre ring between the halves, 2.5 kg with the
-  centre. **The team machines the centre** (7075, ~0.6 kg) to the hub
-  carrier's flange, and the centre-lock nut. OZ's CL 7 x 10 is lighter
-  (1.35-1.66 kg) but has one offset, ET 22, and a smaller barrel (Ø232);
-  a CFRP rim of our own, as the top hub-motor teams have, is the
-  upgrade, not a purchase.
-- **What the corner has to change**: the shells' mounting flanges reach
-  r 79.4 at the joint (u 57-63 mm outboard of the wheel-centre plane), so
-  the disc and caliper move ~37 mm inboard to end at u <= 52
-  (`RIM_NONROT_U_MAX_MM`); the hub face stays at u 84-90 on a centre dished
-  outboard. In exchange the non-rotating radius grows 112 -> 117 mm. The
-  wider tire (+20 mm) puts the undertray's edge ~0.5 mm into the rear
-  tires' inboard plane, which the aero stage has to recheck.
+  brake-clearance half, each revolved from the section of Keizer's own
+  STEP (traced through the axis by `project_section`, thinned to 0.1 mm)
+  with the 12 holes on the 6.750 in PCD: 1.310 + 0.511 kg as modelled,
+  against Keizer's 1.31 + 0.51 (the revolved sections are 0.3 % over the
+  STEP's volumes; `corner.json` `wheel`).
+- **Our centre**, 7075-T6, 0.56 kg: a 0.25 in clamp ring between the
+  shells' mounting flanges, a tube out through the outer half's bore, and
+  the face that bolts to the hub's flange (six M8 on 96 mm, a 60 mm
+  spigot). One `wheel` and one `wheelcentre` part, each placed at all four
+  corners (a body of revolution needs no mirror). Wheel and tire: 6.0 kg
+  a corner as modelled (the class estimate was 6.2).
+
+### The brake inside the rim
+
+The shells' mounting flanges come down to r 79.4 at the joint, 57 mm
+outboard of the wheel's centre plane, and the inner half's cone runs back
+inboard from there: at r 114 it is at u 45, not 57. So the brake moves
+inboard, and `fs_corner.brake_layout` places it from three constraints:
+
+| constraint | sets |
+|---|---|
+| the disc's bell passes under the caliper's outboard half and over the upright's end wall (the ring gear's seat + 1 mm), 2 mm clear of each | the smallest disc: **204 mm** (was 190), r_eff 88.5 mm, 38 bar for the 1.5 g stop (was 41) |
+| the caliper (ISR 22-049, 46 mm wide by estimate) 5.5 mm from the inner shell's section (T 2.6.4's 5 and 0.5 for facets) | its outboard face at u 39 |
+| the stage-1 gear wall (r 80.5) is wider than the caliper's inner radius (73), so the caliper sits wholly outboard of it, 2 mm clear | the whole stack (motor, bearings, planetary, end wall) **29 mm inboard** |
+
+A bigger disc puts the caliper's top further into the shell's cone and the
+stack further in; the smallest that passes the bell is the choice. The disc
+is now at u 16 (it was 63), on a 2.5 mm steel bell back over the end wall
+to the hub's disc flange. Checked by requirements, not by eye: the rim
+clears the caliper by 5.79 mm (T 2.6.4, against the modelled shells), the
+caliper clears the wheel's centre by 18.2, the disc runs 2.0 clear of the
+upright and 1.5 of the caliper's halves. wheels.md's "~37 mm" was the flat
+flange alone; the cone and the gear wall make it 47 at the disc.
+
+What moving the stack cost: the motor's inboard end is 29 mm further in,
+and at lock it swung into the tie rod and the pushrod's lower rod end
+(python sweeps; the app's clearance requirements read the pushrod's
+clash). Two hardpoints moved, every other kinematic number unchanged
+(fs_hardpoints.json): **the front steering arm 15 mm further back**
+(`tro_dx` 70 -> 85: the tie rod passes ~6 mm behind the motor at lock,
+for bump steer 0.034 -> 0.048 deg over +-30 mm, a miss of the 0.03
+target, and 35.2 mm of rack to lock, was 29.2) and **the pushrods' lower
+mounts 40 mm further inboard on the LCAs** (`PRL_IN` 95 -> 135; the
+rockers re-derived for the same 0.85 motion ratio, every pickup still
+15-40 mm off its tube).
+
+### The uprights
+
+The topology studies are not re-run (25 min on the GPU for a domain whose
+load paths did not change); the machined uprights are rebuilt on the new
+layout (the caliper's lug now starts over the stage-1 wall, the end wall
+1 mm over the ring's seat so the bell passes) and each is checked by its
+static study on the GPU (`corner.json` `upright*.machined.static`):
+
+| upright | mass | least factor of safety (7075-T6 yield, the app's) |
+|---|---|---|
+| front | 1.83 kg | 3.13 (cornering; braking 3.51) |
+| rear | 1.88 kg (was 2.05) | 3.35 (cornering; was 7.5) |
+
+The rear's toe-link arm and ears thin to the front's. Thinner was tried and
+refused by its study: arms 16 / spines 11 put 308 MPa at the upper ball
+joint's outer ear in traction (1.49), arms 14 with a 3 mm web 257 MPa at
+the web's edge in cornering (1.79); the target is >= 2.
+
+### The right-hand corners are mirrored occurrences
+
+`corner_assembly.right_corner`: each left corner part placed again with
+`add_occurrence {mirror_of: {occurrence, plane: "XZ"}}` and fastened where
+it stands to the right stand-in upright's `spin` frame (`add_mate
+{derive: pose}`): the receipt's `right.hold` shows none moved when the mates
+solved. The Derived + mirror Pattern copies and their mirrored Frames are
+gone; the BOM lists each corner part as a left / right pair.
+
+## The suspension's joints
+
+`fs_suspension.py` builds the parts, `susp_hardware.py` says what each
+joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
+`tabs`, `sizing`).
+
+| joint | bought part | on | in |
+|---|---|---|---|
+| wishbones' inboard pivots | GE 12 E, bolt along the pivot axis | a double-shear tab (two 4 mm ears; a box bracket where the tube lies beyond one ear along the bolt) | an 18 mm housing (the legs' width) welded to the wishbone's legs, the tab's bosses as spacers |
+| ball joints | GE 12 E, the bolt along the kingpin, tapped into the inner ear | the machined upright's clevis (1 mm bosses) | the wishbone's welded outer housing |
+| tie rod / toe link | SAKAC 8 M (RH) at the upright, SALKAC 8 M (LH) inboard | the upright's clevis; the rack's end clevis (front), a frame tab (rear) | threaded inserts in the tube |
+| pushrod | SAKAC 8 M at the LCA's clevis, SALKAC 8 M at the rocker | a clevis welded across the LCA's legs, square to the pushrod; the rocker's plates | inserts |
+| rocker | two 6001 in its hub, an M12 through its tab | a double-shear tab | the rocker (two 5 mm plates, a hub) |
+| damper eyes | GE 8 E in each eye | a tab; the rocker's plates | the damper's eyes |
+| ARB drop link | SAKAC 6 M at the rocker (its bolt square to the link, through bosses proud of both plates), SALKAC 6 M at the arm | the rocker; a clevis on the ARB's arm | inserts |
+| ARB journal | 61802 | a plate housing on its tab | the bar's turned end |
+
+- **The bearing is the joint.** Each spherical bearing and rod end is the
+  app's ISO 12240 part: two pieces and a `Swivel` ball mate whose cone is
+  the catalogue's tilt. The ball is fastened to the part that holds the pin,
+  the outer ring (or the rod end) to the part that carries it, so the swivel
+  is the kinematic joint (the bare ball mates are gone). Where a part turns
+  about one axis (a wishbone, the rocker, the ARB) its revolute stays the
+  studies' driver and the bearings ride on it. A rod end whose bolt is not
+  square to its link gets its tilt in the swivel (`set_mate
+  {ball_rotation}`); every static tilt is in the receipt and inside its
+  cone, and both axles' studies solve every sample.
+- **Bolts**: ISO 4017 with ISO 4032 nuts, their lengths from the grip and
+  the table's series; at the upright's ball joints the bolt is tapped into
+  the inner ear (no room for a nut), in a box bracket its nut is inside the
+  box. Every bolt is an
+  order of magnitude over its load: the worst frame joint is the front LCA's
+  front pivot, 5.2 kN in braking (`susp_hardware.joint_loads`, the frame's
+  own equilibrium of the corner): an M12 8.8 in double shear at 23 MPa of
+  256, the 4 mm ears in bearing at 54 MPa of 435. The sizes are the
+  bearings' bores (the uprights' clevises were drilled for GE 12 E).
+- **Every joint holds together by a requirement**: a `contact` requirement
+  (expect `touching`) on each pair a joint is made of -- the ball on its
+  bolt, the bolt through its clevis or tab, the outer ring in its housing,
+  the rod end on its link, each tab on its frame tube -- so a gap anywhere
+  fails a check. 214 in the suspension stage (106 front, 108 rear) and 24
+  at the machined uprights in the corner stage (the bolts in their clevises,
+  the balls on their bosses), **all passing**.
+- **The tabs**: one part each, welded to the tube `fs_frame` routes the
+  pickup to (16-40 mm off its surface): each ear's neck runs to where the
+  tube's axis crosses its plane and the tube is cut out of it, so the tab
+  ends ON the tube; a contact requirement holds it against the frame's
+  tubes near the axle (the `chassis_*` part, the frame's own members from
+  `fs_frame.design()`). The car hides `chassis_*`; the tabs then touch the
+  real frame.
+- **The threads' hands are not checked.** A rod end's shank in a tapped
+  insert should engage a thread of its hand and clash with the other; over
+  RPC no rod end's thread is ever relieved (`friction-suspension.md` 13),
+  so the inserts are bored at the major diameter: the shank touches its
+  insert, and the LH/RH choice is in the designations and the BOM.
+- **Kinematics from the app, as requirements**: camber at ride height and
+  its gain, bump steer (the toe's max and min over T 2.5.1's +-30 mm),
+  the motion ratio (the slope of the damper's length against the wheel
+  centre's height) and T 2.5.1's jounce and travel are `motion_value`
+  requirements on the heave study, re-read at every check. What the app
+  cannot construct from the links (the roll centre and its migration, the
+  anti numbers, Ackermann, KPI, caster, scrub, trail) stays a variable the
+  stage writes, held by an `expression` requirement.
+
+| motion value | front | rear | target |
+|---|---|---|---|
+| camber at ride height | -1.00 deg | -1.00 deg | -1.0 +- 0.05 |
+| camber gain | -0.0485 deg/mm | -0.0514 deg/mm | -0.048 / -0.050 +- 0.004 deg/mm |
+| bump steer, toe min .. max | -0.048 .. +0.000 deg | -0.002 .. +0.002 deg | +-0.03 deg |
+| motion ratio | 0.850 | 0.850 | 0.85 +- 0.02 |
+| travel, jounce | 60 / +30 mm | 60 / +30 mm | >= 50 / >= 25 (T 2.5.1) |
+
+Misses, each the receipt's: the front bump steer (the steering arm's
+move, above); the roll centre's lateral migration (37 / 50 mm per degree
+against 15) and its heave slope (-1.2 / -1.4 against +-0.6), the cost of
+the frame's narrow pickup envelope, unchanged from the first round.
 
 ## What the app cannot do, and what the generator does instead
 
@@ -517,15 +666,18 @@ every stage.
 - **Thin skins**: a Shell of a filleted loft does not build; the nose's
   and sidepods' skins are the outer solid less an inner one
   (`scratch/fs_ev/friction-bodywork.md`).
-- **Motion-derived requirements**: none measure a camber or a roll centre;
-  the suspension stage writes each into a project variable an `expression`
-  requirement holds.
-- **Bought hardware**: no rod ends, spherical bearings, hub-size bearings or
-  motors in the standard parts; modelled from datasheets as envelopes.
-- **Mirrored occurrences**, **density overrides** for envelopes, **studies
-  driven from a parent assembly**: the car's workarounds above;
-  `scratch/fs_ev/friction-car.md` has the details. (The assembly's mass
-  inertia is the app's now: `mass_properties` gives `inertia_g_mm2`.)
+- **Motion-derived requirements**: camber, bump steer, the motion ratio and
+  the travel are `motion_value` requirements; a roll centre is a point the
+  app cannot construct from the links, so it (with the anti numbers,
+  Ackermann and the static geometry) stays a variable the suspension stage
+  writes and an `expression` requirement holds.
+- **Thread hands**: a rod end's thread is never relieved over RPC, so the
+  links' inserts are bored at the major diameter and the LH/RH pairs are
+  not checked ([The suspension's joints](#the-suspensions-joints)).
+- **Motors and hub bearings**: no motors in the standard parts; the hub's
+  bearings are envelopes from their datasheets.
+- **Studies driven from a parent assembly**: the film is the suspension's
+  own study; `scratch/fs_ev/friction-car.md` has the details.
 
 ## Open design questions
 
@@ -536,15 +688,24 @@ every stage.
   modelled it is 215 kg against 205. The frame is 9.3 kg over its 30 kg
   target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
   the corners are 15 kg each.
-- **The brake inside a real wheel**: the bought rim's joint puts the
-  caliper's outboard limit at u 52, ~34 mm inboard of today's (Wheels and
-  tires: bought); the corner stage's layout moves.
+- **The front bump steer** (0.048 deg over +-30 mm against 0.03): the
+  steering arm moved back to clear the motor once the brake moved inboard
+  ([The brake inside the rim](#the-brake-inside-the-rim)). A rack higher
+  than the frame's pickup envelope allows, or a shorter motor, would win
+  it back.
+- **The pushrod crosses the damper's shaft** 60-80 mm from the rocker, on
+  both axles: with both rocker arms square to their links (the rocker
+  search's construction) the two lines cross at every pushrod point, yaw,
+  pitch and damper direction tried; round 1 hid it as a "designed" overlap
+  ("eyes at one pin"), the car's clash sweep now reports it. The fix is the
+  rocker's: the damper's eye offset along the rocker's axis (an outrigger
+  plate), or a bell-crank whose arms are not square to their links. Not
+  done in this round.
+- **The lower ball joints' bolts** are tapped into the uprights' inner ears
+  (the gearbox's wall sits under them: no room for a nut), 6 mm of 7075:
+  a steel thread insert, or a longer inner ear, is the shop's call.
 - **80 kW at 3p**: decided (Power and the cells): the P50B in six
   sections and a power map; the accumulator stage has to adopt it.
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
   the cost of keeping the pickups inside the frame's narrow pickup envelope
   (suspension stage, `rc_migration_trade`).
-- **The uprights' factor of safety**: the clevis's outer ear now joins
-  its spine (it was a loose solid at the front lower ball joint); the rear
-  upright's minimum went from 2.3 to 7.5 with it, so the rear could be
-  thinned again (corner stage, `MACH_AXLE`).
