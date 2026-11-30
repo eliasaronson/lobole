@@ -559,7 +559,7 @@ static study on the GPU (`corner.json` `upright*.machined.static`):
 
 | upright | mass | least factor of safety (7075-T6 yield, the app's) |
 |---|---|---|
-| front | 1.83 kg | 3.13 (cornering; braking 3.51) |
+| front | 1.82 kg | 3.11 (cornering; braking 3.42) |
 | rear | 1.88 kg (was 2.05) | 3.35 (cornering; was 7.5) |
 
 The rear's toe-link arm and ears thin to the front's. Thinner was tried and

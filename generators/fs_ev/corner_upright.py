@@ -539,7 +539,7 @@ MACH = {
 # once its lower ear joined its spine; on the bought rim's layout (the
 # stack 29 mm inboard, the caliper's lug over the stage-1 wall) its
 # toe-link arm and ears thin to the front's, for 1.88 kg (was 2.05) and a
-# minimum of 3.35 (cornering), beside the front's 3.13. Thinner tried and
+# minimum of 3.35 (cornering), beside the front's 3.11. Thinner tried and
 # refused by the study: arms 16 / spines 11 put 308 MPa at the upper ball
 # joint's outer ear in traction (1.49); arms 14 with a 3 mm web, 257 MPa at
 # the web's top edge in cornering (1.79). The target is >= 2 against 7075's
