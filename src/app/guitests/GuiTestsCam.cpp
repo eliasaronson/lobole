@@ -80,6 +80,49 @@ void RegisterCamGuiTests(ImGuiTestEngine* engine) {
   ImGuiTest* t = nullptr;
   (void)t;
 #ifdef HAVE_CAM
+  // A job tab is worked from its tree, the CAM panel, as a part tab is from
+  // the Model panel: leftmost in the side panel and in front when the job
+  // tab is opened. It came up behind History or Variables, and every test
+  // here clicked its tab first.
+  t = IM_REGISTER_TEST(engine, "cam", "the_job_tree_is_in_front_and_leftmost");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    CamPart()->AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::vec3(0, 0, 0), 60, 40, 12));
+    ctx->Yield(2);
+    const size_t partTab = s_App->activePart;
+    IM_CHECK(MakeJob() != nullptr);
+    const size_t jobTab = s_App->activePart;
+    IM_CHECK(jobTab != partTab);
+    // Something else in front on the part tab, then over to the job.
+    ui::SetActivePart(*s_App, partTab);
+    ctx->Yield(3);
+    ImGui::SetWindowFocus(ui::kPanelHistory);
+    ctx->Yield(3);
+    ui::SetActivePart(*s_App, jobTab);
+    ctx->Yield(4);
+    ImGuiWindow* cam = ImGui::FindWindowByName(ui::kPanelCam);
+    IM_CHECK(cam != nullptr && cam->DockNode != nullptr &&
+             cam->DockNode->TabBar != nullptr);
+    if (cam == nullptr || cam->DockNode == nullptr ||
+        cam->DockNode->TabBar == nullptr)
+      return;
+    IM_CHECK(cam->DockNode->VisibleWindow == cam);
+    const ImGuiTabItem* tab =
+        ImGui::TabBarFindTabByID(cam->DockNode->TabBar, cam->TabId);
+    IM_CHECK(tab != nullptr && (tab->Flags & ImGuiTabItemFlags_Leading) != 0);
+    for (const ImGuiTabItem& other : cam->DockNode->TabBar->Tabs)
+      if (tab != nullptr && other.ID != tab->ID && other.Window != nullptr &&
+          !other.Window->Hidden)
+        IM_CHECK_LT(tab->Offset, other.Offset);
+    // Back on the part tab, the tree is in front again.
+    ui::SetActivePart(*s_App, partTab);
+    ctx->Yield(4);
+    ImGuiWindow* model = ImGui::FindWindowByName(ui::kPanelModel);
+    IM_CHECK(model != nullptr && model->DockNode != nullptr &&
+             model->DockNode->VisibleWindow == model);
+  };
+
   t = IM_REGISTER_TEST(engine, "cam", "new_document_takes_the_job_with_it");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");

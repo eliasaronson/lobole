@@ -751,7 +751,15 @@ void DrawCamPanel(AppState& state) {
   // Every edit this panel makes lands on the undo stack through this one
   // guard (R7): a drag is one step, a click is one step.
   JobUndoGuard undoGuard(state, /*coalesce=*/true);
-  if (!ImGui::Begin(kPanelCam, nullptr, ImGuiWindowFlags_NoFocusOnAppearing)) {
+  // It is the job tab's Model panel: leftmost (BeginLeadingPanel), and in
+  // front whenever a job tab is opened, coming from a tab without it -- once,
+  // so another panel brought forward on the job tab stays forward.
+  // NoFocusOnAppearing stays: appearing would also take keyboard focus.
+  static int lastDrawn = -2;
+  if (ImGui::GetFrameCount() - lastDrawn > 1)
+    ImGui::SetNextWindowFocus();
+  lastDrawn = ImGui::GetFrameCount();
+  if (!BeginLeadingPanel(kPanelCam, ImGuiWindowFlags_NoFocusOnAppearing)) {
     ImGui::End();
     return;
   }

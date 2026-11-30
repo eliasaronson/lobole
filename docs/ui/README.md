@@ -59,7 +59,12 @@ every view that draws the panel opens it through, gives it
 `ImGuiTabItemFlags_Leading`), whatever order a saved layout kept, and the
 same launch pass brings it to the front: a session starts from the feature
 tree, not from whichever panel was in front when the last one closed
-(`app/the_model_tab_is_leftmost`).
+(`app/the_model_tab_is_leftmost`). A simulation's studies and an
+assembly's or drawing's lists are drawn in the Model panel, so they share
+it. A CAM job's tree is a panel of its own, standing where the Model panel
+does on a job tab, so it is pinned the same way (`BeginLeadingPanel`) and
+comes to the front each time a job tab is opened
+(`cam/the_job_tree_is_in_front_and_leftmost`).
 `style.WindowMinSize` (180 × 60) keeps a dock node from being dragged to a
 sliver; ImGui applies it after any size constraint, so a window cannot ask
 to be smaller.

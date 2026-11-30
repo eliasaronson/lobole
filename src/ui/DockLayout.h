@@ -53,4 +53,9 @@ void PanelHeading(const char* panelTitle);
 // view is up.
 bool BeginModelPanel();
 
+// ImGui::Begin of a panel pinned leftmost in its dock node, as the Model
+// panel is: the one a kind of tab is worked from (a CAM job's tree, which
+// stands where the Model panel does on a job tab). `flags` as Begin's.
+bool BeginLeadingPanel(const char* name, int flags = 0); // ImGuiWindowFlags
+
 } // namespace ui

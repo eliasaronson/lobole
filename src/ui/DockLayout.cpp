@@ -469,11 +469,13 @@ void BeginDockspace(AppState& state) {
   }
 }
 
-bool BeginModelPanel() {
+bool BeginLeadingPanel(const char* name, int flags) {
   ImGuiWindowClass pinned;
   pinned.TabItemFlagsOverrideSet = ImGuiTabItemFlags_Leading;
   ImGui::SetNextWindowClass(&pinned);
-  return ImGui::Begin(kPanelModel);
+  return ImGui::Begin(name, nullptr, flags);
 }
+
+bool BeginModelPanel() { return BeginLeadingPanel(kPanelModel); }
 
 } // namespace ui
