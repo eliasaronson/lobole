@@ -855,10 +855,12 @@ order, each against everything before it), or the force a press takes.
 ### Designed overlaps
 
 Some solid in solid is meant: an engaged thread, a retaining ring gripping
-its groove, a press fit. `Measure::ContactBetween` — the one boolean the
+its groove, a press fit, a snap hook's nose riding over its catch.
+`Measure::ContactBetween` — the one boolean the
 named pair, the exact sweep, `contact_report`, an exact motion study and an
 exact clearance requirement all take — removes each from the overlap before
-it is weighed, as an exact annulus, and reports it apart from the clash:
+it is weighed, as an exact solid (an annulus for the round ones, a box for
+a nose), and reports it apart from the clash:
 
 - an engaged thread: `engaged_thread_pairs`, `thread_engagement_volume_mm3`
   ([threads](../modeling/holes-and-threads.md));
@@ -875,7 +877,12 @@ it is weighed, as an exact annulus, and reports it apart from the clash:
   `press_fit_refused` [{fit, reason, excess_mm?}] saying why. A
   [printed press](../tolerances/README.md#printed-press-fits) is listed
   the same way, and also where the model shows no interference
-  (`volume_mm3` 0).
+  (`volume_mm3` 0);
+- a snap hook's nose through the other part (`SnapNose`, stamped on its
+  body by the [SnapHook](../modeling/README.md#snap-hook) that made it):
+  on a pair's entry `snap_engagements` [{hook, hook_id, depth_mm,
+  undercut_mm, volume_mm3, at_mm}] and `snap_volume_mm3`. See
+  [below](#a-snap-hooks-nose).
 
 A relieved pair is in contact, so `contact_report` counts it `touching` and
 it joins its component. The ring grip and the press fit are one
@@ -887,6 +894,59 @@ its press fits once per pair
 ([motion studies](../assemblies/README.md#motion-studies)). A mesh check has
 no threads, grips or bands: its answers carry `relieves` saying so, and an
 exact re-run is the one that tells a fit from a clash.
+
+#### A snap hook's nose
+
+A latch closing is a nose passing THROUGH its catch in the model: the real
+hook bends out of the way by the nose's depth, and the model's does not
+bend. So an overlap that lies inside the nose is what the hook was made to
+do, and is relieved.
+
+- **What is relieved** is a box: standing on the beam's front face (the
+  side the nose is on), as high as the hook's undercut, over the last `lip`
+  of the hook to its tip, across its width. Whatever of the pair's overlap
+  lies in it is taken out and listed, with `depth_mm`, how far the other
+  part reaches into the nose from its top: at most the undercut, which is
+  how far the hook bends.
+- **What is not** is everything else. An overlap that reaches past the
+  nose into the beam is deeper than the hook bends; one on the beam away
+  from the nose is not a snap at all. Both stay in the clash's volume, and
+  where a nose was relieved beside it the pair carries `snap_refused`
+  [{hook, hook_id, reason, volume_mm3}], so the clash says it is what the
+  hook could not take and not the hook doing its work.
+- **Whichever part it is.** Only the hook's side declares anything: the
+  catch is any part the nose passes through, where a ring's grip needs a
+  groove of its own size.
+- **Where the nose is** is read off the hook's `flank_front` and `tip`
+  faces on the body as it is placed, as a ring's grip is read off its
+  face, so it follows the part into an assembly, a sub-assembly and a
+  motion study's every sample. If a later feature removes either face
+  nothing is relieved.
+- **It is baked** with the body (geometry cache format 9) and hashed with
+  it (`inputhash::Hasher::Bodies`), so a reopened project relieves what the
+  fresh one did and a stored motion run is not reused across a change to a
+  hook.
+- **An exact motion study** relieves it at every sample and lists each
+  pair and hook once: `snap_engagements` [{a, b, a_name, b_name, hook,
+  hook_id, max_depth_mm, undercut_mm, first_sample, last_sample,
+  engaged_at_end}]. `engaged_at_end` says the nose was still inside the
+  other part at the run's last sample, where a latch that has closed is
+  clear again. It is reported, not failed: a study may end mid-travel on
+  purpose.
+
+Not relieved: by a mesh check, which says so (`relieves`); by
+`check_insertion` and `check_assembly_sequence`, which read sections along
+a slide and never come through `ContactBetween`, so a hook pushed straight
+through a window still fails its slide there; on a Pattern's or a Derived
+copy's body, which does not carry the nose; and after a body-body Boolean,
+which makes a new body. A saved motion result does not keep the list: it
+is there on a run, and gone from a result read back from the file.
+
+Tests: `[contact]` in `tests/test_snap_hook.cpp` (a lug half way into the
+nose, the whole nose deep, into the beam, on the beam alone, clear; either
+argument order; both carried elsewhere), `tests/snap_hook_smoke.py` (the
+named pair, the sweep, `contact_report`, an exact motion study opening and
+closing, mesh's `relieves`, and a lug too deep in all three).
 
 ### Mesh mode
 
@@ -1416,7 +1476,8 @@ answers the same kept or not, with a plate under its seat or without) and `inser
 a named mate and an explicit axis, the requirement passing and failing,
 and the refusals); the clock generator states one on every pressed or
 slid pair and fails its first stage-1 escape arbor. Designed overlaps: `test_thread.cpp`,
-`test_retaining_rings.cpp`, `test_press_fits.cpp` and `press_fit_smoke`
+`test_retaining_rings.cpp`, `test_press_fits.cpp`, `press_fit_smoke`, and
+for a snap hook's nose `test_snap_hook.cpp` and `snap_hook_smoke`
 ([press fits](../tolerances/README.md#tests)). GUI: the `measure/*` and `section/*` cases in the
 GUI suite, and the measure parity phase in `remote_smoke`.
 

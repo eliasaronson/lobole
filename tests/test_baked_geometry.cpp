@@ -19,6 +19,7 @@
 #include "core/features/HoleFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SnapHookFeature.h"
 #include "core/io/GeometryCache.h"
 #include "core/sheet/Unfold.h"
 
@@ -217,6 +218,53 @@ TEST_CASE("Threads survive a baked open", "[baked][hole]") {
 // but the last: hashes without bodies. Reading one as a body list said a
 // Fillet's edge was on a body that "no longer exists", so modify_feature on
 // a blend straight after open_project was refused before it could rebuild.
+// A snap hook's nose is what the contact checks relieve
+// (docs/inspect/README.md#a-snap-hooks-nose). A baked open executes no
+// feature, so the nose has to come back with the body: without it a
+// reopened lid read its latch over its catch as a clash.
+TEST_CASE("A snap hook's nose survives a baked open", "[baked][snap_hook]") {
+  const fs::path proj = TempProject("baked-snap-hook.lob");
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(
+      std::make_unique<BoxFeature>("Plate", glm::vec3(0), 40, 40, 40));
+  REQUIRE(doc->Regenerate());
+  ElementRef top;
+  for (const auto& [index, name] : doc->GetBodies().front().elementMap.names)
+    if (const auto info =
+            Measure::DescribeFaceAt(doc->GetBodies().front(), index);
+        info && info->normal.z > 0.999)
+      top = {doc->GetBodies().front().createdBy, name};
+  REQUIRE_FALSE(top.name.empty());
+  auto hook = std::make_unique<SnapHookFeature>("Latch", top);
+  hook->toward = {1.0, 0.0, 0.0};
+  hook->length = ExprValue{12.0};
+  hook->thickness = ExprValue{2.0};
+  hook->undercut = ExprValue{1.0};
+  doc->AddFeature(std::move(hook));
+  REQUIRE(doc->Regenerate());
+  const Body& built = doc->GetBodies().front();
+  REQUIRE(built.snapNoses.size() == 1);
+  REQUIRE(testio::Save(*doc, proj.string()));
+
+  auto loaded = testio::Load(proj.string());
+  REQUIRE(loaded != nullptr);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  const Body& back = loaded->GetBodies().front();
+  REQUIRE(back.snapNoses.size() == 1);
+  const SnapNose& n = back.snapNoses[0];
+  CHECK(n.hook == "Latch");
+  CHECK(n.featureId == built.snapNoses[0].featureId);
+  CHECK(n.front.name == built.snapNoses[0].front.name);
+  CHECK(n.tip.name == built.snapNoses[0].tip.name);
+  CHECK(n.undercut == 1.0);
+  CHECK(n.lip == 2.0);
+  CHECK(n.width == 6.0);
+  // ... and both of its faces are still faces of the body.
+  CHECK(back.elementMap.Resolve(n.front.name).has_value());
+  CHECK(back.elementMap.Resolve(n.tip.name).has_value());
+  fs::remove_all(proj);
+}
+
 TEST_CASE("A blend edited straight after a baked open is not refused",
           "[baked][fillet]") {
   const fs::path proj = TempProject("baked-fillet-edit.lob");

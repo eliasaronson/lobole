@@ -16,6 +16,8 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/io/Serialization.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -555,4 +557,119 @@ TEST_CASE("A snap hook round-trips and refuses what it does not know",
   bad["face"]["index"] = 3;
   CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(bad),
                     ContainsSubstring("index"));
+}
+
+TEST_CASE("A snap hook's nose through another part is relieved, and no more",
+          "[snap_hook][contact]") {
+  Plate p;
+  BuildPlate(p);
+  AddHook(p); // 12 long, 2 thick, a nose 1 proud over its last 2 mm, 6 wide
+  REQUIRE(p.doc.Regenerate());
+  const Body& body = p.doc.GetBodies().front();
+  REQUIRE(body.snapNoses.size() == 1);
+  const SnapNose& nose = body.snapNoses[0];
+  CHECK(nose.featureId == p.hook->GetId());
+  CHECK(nose.hook == "Hook");
+  CHECK(nose.undercut == 1.0);
+  CHECK(nose.lip == 2.0);
+  CHECK(nose.width == 6.0);
+  CHECK(body.elementMap.Resolve(nose.front.name).has_value());
+  CHECK(body.elementMap.Resolve(nose.tip.name).has_value());
+
+  // A lug: a box whose low corner is put where the test says, in the
+  // hook's own axes from the middle of its root (x the way the nose
+  // points, z up the beam).
+  Document lugDoc;
+  lugDoc.AddFeature(
+      std::make_unique<BoxFeature>("Lug", glm::dvec3(0.0), 4.5, 10.0, 1.0));
+  REQUIRE(lugDoc.Regenerate());
+  glm::dvec3 lo, hi;
+  lugDoc.GetBodies().front().shape.GetBoundingBox(lo, hi, true);
+  const glm::dvec3 size = hi - lo;
+  // Whichever way the box lies, turn it so it is 4.5 along x, 10 along y
+  // and 1 up: only its size is read.
+  REQUIRE(std::abs(size.x * size.y * size.z - 45.0) < 1e-9);
+  const auto lugAt = [&](double x, double z) {
+    // Its 10 mm side across the hook's width, centred on it.
+    glm::dmat4 turn(1.0);
+    glm::dvec3 s = size;
+    if (std::abs(s.x - 4.5) > 1e-9 || std::abs(s.z - 1.0) > 1e-9)
+      FAIL("the lug box does not lie as built: " << s.x << " " << s.y << " "
+                                                 << s.z);
+    const glm::dvec3 want(p.centre.x + x, p.centre.y - 5.0, p.centre.z + z);
+    return glm::translate(turn, want - lo);
+  };
+  const auto contact = [&](const glm::dmat4& lug,
+                           const glm::dmat4& all = glm::dmat4(1.0)) {
+    const auto c = Measure::ContactBetween(p.doc.GetBodies(), all,
+                                           lugDoc.GetBodies(), all * lug);
+    REQUIRE(c.has_value());
+    return *c;
+  };
+
+  // Half way into the nose, 12.5 to 13.5 up the beam: the hook bends out
+  // of the way of that, so it is no clash, and it is listed.
+  Measure::SetContact c = contact(lugAt(1.5, 12.5));
+  CHECK(c.volume < 1e-9);
+  CHECK_FALSE(c.overlaps);
+  REQUIRE(c.snapEngagements.size() == 1);
+  CHECK(c.snapEngagements[0].hook == "Hook");
+  CHECK(c.snapEngagements[0].hookId == p.hook->GetId());
+  CHECK(c.snapEngagements[0].undercut == 1.0);
+  CHECK_THAT(c.snapEngagements[0].depth, WithinAbs(0.5, 1e-6));
+  CHECK(c.snapEngagements[0].volume > 0.1);
+  CHECK_THAT(c.snapVolume, WithinAbs(c.snapEngagements[0].volume, 1e-12));
+  CHECK(c.snapEngagements[0].at.x > p.centre.x + 1.5);
+  CHECK(c.snapsRefused.empty());
+  // InterferenceVolume goes the same way.
+  const auto iv = Measure::InterferenceVolume(
+      p.doc.GetBodies(), glm::dmat4(1.0), lugDoc.GetBodies(), lugAt(1.5, 12.5));
+  REQUIRE(iv.has_value());
+  CHECK(*iv < 1e-9);
+  // ... and the other way round, and with both carried somewhere else.
+  const auto swapped = Measure::ContactBetween(
+      lugDoc.GetBodies(), lugAt(1.5, 12.5), p.doc.GetBodies(), glm::dmat4(1.0));
+  REQUIRE(swapped.has_value());
+  CHECK(swapped->volume < 1e-9);
+  CHECK(swapped->snapEngagements.size() == 1);
+  glm::dmat4 moved = glm::translate(glm::dmat4(1.0), glm::dvec3(70, -20, 5));
+  moved = glm::rotate(moved, 0.7, glm::normalize(glm::dvec3(1, 2, 3)));
+  const Measure::SetContact far = contact(lugAt(1.5, 12.5), moved);
+  CHECK(far.volume < 1e-9);
+  REQUIRE(far.snapEngagements.size() == 1);
+  CHECK_THAT(far.snapEngagements[0].depth, WithinAbs(0.5, 1e-6));
+  CHECK_THAT(far.snapVolume, WithinRel(c.snapVolume, 1e-6));
+
+  // The whole nose deep, exactly: still the nose's own.
+  c = contact(lugAt(1.0, 12.5));
+  CHECK(c.volume < 1e-6);
+  REQUIRE(c.snapEngagements.size() == 1);
+  CHECK_THAT(c.snapEngagements[0].depth, WithinAbs(1.0, 1e-3));
+
+  // Half a millimetre into the BEAM under the nose: deeper than the hook
+  // bends. The nose's share is relieved and listed; the rest is a clash,
+  // and the hook says why.
+  c = contact(lugAt(0.5, 12.5));
+  CHECK(c.overlaps);
+  // 0.5 x the width x 1, less the micron the nose's box is padded by.
+  CHECK_THAT(c.volume, WithinRel(0.5 * 6.0 * 1.0, 3e-3));
+  REQUIRE(c.snapEngagements.size() == 1);
+  REQUIRE(c.snapsRefused.size() == 1);
+  CHECK(c.snapsRefused[0].hook == "Hook");
+  CHECK_THAT(c.snapsRefused[0].volume, WithinRel(c.volume, 1e-9));
+  CHECK_THAT(c.snapsRefused[0].reason, ContainsSubstring("deeper than"));
+
+  // On the beam below the nose, nowhere near it: a clash like any other,
+  // with nothing of the hook's to say.
+  c = contact(lugAt(0.5, 5.0));
+  CHECK(c.overlaps);
+  CHECK_THAT(c.volume, WithinRel(0.5 * 6.0 * 1.0, 1e-3));
+  CHECK(c.snapEngagements.empty());
+  CHECK(c.snapsRefused.empty());
+
+  // Clear of the hook altogether, half a millimetre off the nose's flat.
+  c = contact(lugAt(2.5, 12.0));
+  CHECK_FALSE(c.overlaps);
+  CHECK(c.snapEngagements.empty());
+  CHECK_THAT(c.distance, WithinAbs(0.5, 1e-6));
 }

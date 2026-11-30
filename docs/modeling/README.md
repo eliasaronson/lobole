@@ -926,9 +926,12 @@ direction, the push in and the pull out, and the tip's slope
 a member that bends, and fails one whose root's bending stress pulls its
 layers apart.
 
+The exact contact checks read its nose through another part as what the
+hook bends out of the way of, not a clash
+([a snap hook's nose](../inspect/README.md#a-snap-hooks-nose)).
+
 Not built: a catch given as a face of the mating part (a part's feature
-cannot name another part's face), and the clash checks, which still read
-a hook's nose over its catch as a clash.
+cannot name another part's face).
 
 ## Cradle
 

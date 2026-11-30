@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "python"))
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
+from smoke_shapes import box  # noqa: E402
 
 
 def expect(condition, message):
@@ -135,6 +136,96 @@ def flexure(d, sid, body, faces, rep, per_mm):
     else:
         raise AssertionError("a root that is not a list was accepted")
     print("snap hook smoke: flexure OK")
+
+
+def designed_overlap(d):
+    """A hook's nose through another part is what the hook bends out of the
+    way of (docs/inspect/README.md#designed-overlaps): the named pair, the
+    sweep, contact_report and an exact motion study relieve it and list it;
+    what reaches past the nose into the beam is still a clash, and says
+    why."""
+    d.call("new_project")
+    d.call("add_part", name="Base")
+    box(d, (-40, -15, 0), (40, 30, 6), "Plate")
+    body = d.call("list_elements")["bodies"][0]
+    top = [f for f in body["faces"]
+           if f["kind"] == "plane" and f["normal"][2] > 0.9][0]
+    # At (-20, 0, 6), its nose toward +X: the nose is x -19..-18, 6 wide,
+    # over the hook's last 2 mm, z 18..20.
+    r = d.call("add_feature", feature={
+        "type": "SnapHook", "name": "Latch",
+        "face": {"feature_id": body["created_by"], "element": top["name"]},
+        "toward": [1, 0, 0], "length_mm": 12, "thickness_mm": 2,
+        "undercut_mm": 1})
+    expect(r["regen"]["ok"], f"the latch built: {r['regen']}")
+    d.call("add_part", name="Lug")  # half way into the nose
+    box(d, (-18.5, -2, 18.5), (4.5, 4, 1), "Lug")
+    d.call("add_part", name="Deep")  # and half a millimetre into the beam
+    box(d, (-19.5, -2, 18.5), (4.5, 4, 1), "Deep")
+
+    d.call("add_assembly", name="Lid")
+    base = d.call("add_occurrence", part="Base", fixed=True)["id"]
+    lug = d.call("add_occurrence", part="Lug")["id"]
+    axle = d.call("add_mate", type="revolute", name="hinge",
+                  a={"occurrence": base, "origin": True},
+                  b={"occurrence": lug, "origin": True}, flipped=False)["id"]
+    r = d.call("interference", a="Base", b="Lug")
+    expect(r["clash"] is False and r["volume_mm3"] < 1e-9,
+           f"a nose through its catch is not a clash: {r}")
+    snap = r["snap_engagements"]
+    expect(len(snap) == 1 and snap[0]["hook"] == "Latch"
+           and abs(snap[0]["depth_mm"] - 0.5) < 1e-6
+           and snap[0]["undercut_mm"] == 1.0 and snap[0]["volume_mm3"] > 0.1
+           and abs(r["snap_volume_mm3"] - snap[0]["volume_mm3"]) < 1e-12
+           and "snap_refused" not in r, f"and is listed: {r}")
+    m = d.request("interference", {"a": "Base", "b": "Lug", "mode": "mesh"})
+    expect("snap hook" in m["relieves"],
+           f"mesh says what it does not relieve: {m}")
+    r = d.call("interference")
+    expect(r["clash"] is False and r["clashes"] == [],
+           f"the sweep is clean: {r}")
+    r = d.call("contact_report")
+    expect(r["clashes"] == [], f"contact_report too: {r['clashes']}")
+
+    # The lug swung away about the hinge: in the nose at the start, clear
+    # of it by the end, and never into the beam.
+    sid = d.call("add_motion_study", driver=axle, **{"from": 0}, to=45,
+                 samples=7, name="open", clash_mode="exact")["id"]
+    r = d.call("run_motion_study", study=sid)
+    expect(r["collision_status"] == "passed",
+           f"a latch riding over its catch is clean: {r['collision_status']} "
+           f"{r['samples'][0]}")
+    e = r["snap_engagements"]
+    expect(len(e) == 1 and e[0]["hook"] == "Latch" and {e[0]["a"], e[0]["b"]}
+           == {base, lug} and 0.5 - 1e-6 <= e[0]["max_depth_mm"] <= 1.0
+           and e[0]["first_sample"] == 0 and e[0]["engaged_at_end"] is False,
+           f"the run lists the engagement, clear at its end: {e}")
+    sid = d.call("add_motion_study", driver=axle, **{"from": 45}, to=0,
+                 samples=7, name="close", clash_mode="exact")["id"]
+    r = d.call("run_motion_study", study=sid)
+    e = r["snap_engagements"]
+    expect(len(e) == 1 and e[0]["engaged_at_end"] is True
+           and e[0]["last_sample"] == len(r["samples"]) - 1,
+           f"a run that ends in the nose says so: {e}")
+
+    # Past the nose, into the beam: deeper than the hook bends.
+    d.call("add_occurrence", part="Deep")
+    r = d.call("interference", a="Base", b="Deep")
+    expect(r["clash"] is True and abs(r["volume_mm3"] - 0.5 * 4 * 1) < 0.02
+           and len(r["snap_engagements"]) == 1
+           and len(r["snap_refused"]) == 1
+           and "deeper than" in r["snap_refused"][0]["reason"]
+           and abs(r["snap_refused"][0]["volume_mm3"] - r["volume_mm3"])
+           < 1e-9, f"what is left past the nose is a clash: {r}")
+    r = d.call("interference")
+    hit = [c for c in r["clashes"] if {c["a"], c["b"]} == {"Base", "Deep"}]
+    expect(r["clash"] is True and len(hit) == 1 and "snap_refused" in hit[0],
+           f"the sweep says so too: {r['clashes']}")
+    r = d.call("contact_report")
+    hit = [c for c in r["clashes"] if {c["a"], c["b"]} == {"Base", "Deep"}]
+    expect(len(hit) == 1 and "snap_refused" in hit[0],
+           f"and contact_report: {r['clashes']}")
+    print("snap hook smoke: designed overlap OK")
 
 
 def main():
@@ -265,6 +356,7 @@ def main():
                f"the feature's {force:.2f} N per mm against the study's "
                f"{1 / moved:.2f}")
         flexure(d, sid, body["created_by"], faces, rep, study)
+        designed_overlap(d)
         print(f"snap hook smoke OK (the feature's root strain is "
               f"{feature / study:.2f} of the study's)")
     finally:

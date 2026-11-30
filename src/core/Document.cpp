@@ -80,6 +80,10 @@ void FollowModifiedFaces(std::vector<Body>& bodies) {
       follow(b.elementMap, t.face);
     for (RingGrip& g : b.ringGrips)
       follow(b.elementMap, g.face);
+    for (SnapNose& n : b.snapNoses) {
+      follow(b.elementMap, n.front);
+      follow(b.elementMap, n.tip);
+    }
     for (HoleMark& h : b.holes)
       follow(b.elementMap, h.bore);
   }

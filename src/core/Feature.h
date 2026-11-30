@@ -113,6 +113,26 @@ struct RingGrip {
   bool groove = false;    // the groove's floor (else the ring's grip face)
 };
 
+// A snap hook's NOSE, stamped by the SnapHook that made it
+// (docs/inspect/README.md#designed-overlaps): the part of the hook that is
+// MEANT to pass through another part, because the beam bends out of the way
+// by exactly its depth. A contact check relieves an overlap that lies inside
+// the nose -- between the beam's front face and `undercut` proud of it, over
+// the last `lip` of the hook to its tip, across its width -- and nothing
+// else: what reaches past the nose into the beam is still a clash. Where the
+// nose is comes from the two faces, read on the body as it is placed, so it
+// follows the body wherever a check puts it. Transient: stamped every
+// regeneration, and carried by the geometry cache.
+struct SnapNose {
+  ElementRef front;       // the beam's face the nose stands on (flank_front)
+  ElementRef tip;         // the hook's end face
+  uint64_t featureId = 0; // the SnapHook
+  std::string hook;       // its name, for a report
+  double undercut = 0.0;  // how proud the nose stands, mm
+  double lip = 0.0;       // its length back from the tip, mm
+  double width = 0.0;     // across the hook, mm
+};
+
 // A thread a feature put on a face of this body, whatever it is for: a
 // `Thread` feature, or a Hole with a tapped fit, on each bore it drilled.
 // Written down by the feature that knows it, as a bend is, so a consumer
@@ -324,6 +344,8 @@ struct Body {
   std::vector<ThreadRegion> threadRegions; // derived opt-in contact semantics
   // A retaining ring or its groove (RingGrip, above): the same opt-in.
   std::vector<RingGrip> ringGrips;
+  // A snap hook's nose (SnapNose, above): the same opt-in.
+  std::vector<SnapNose> snapNoses;
   // The bends this body carries, in the order the features made them.
   std::vector<BendRegion> bends;
   // Every thread on this body's faces (ThreadMark, above).

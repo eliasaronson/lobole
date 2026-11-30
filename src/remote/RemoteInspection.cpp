@@ -764,8 +764,9 @@ void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
 // a press fit all read as the overlap they are, and only the exact check
 // tells them from a clash.
 constexpr const char* kMeshRelievesNothing =
-    "nothing: an engaged thread, a ring in its groove and a press fit read as "
-    "the overlap they are; mode exact relieves them";
+    "nothing: an engaged thread, a ring in its groove, a press fit and a "
+    "snap hook's nose read as the overlap they are; mode exact relieves "
+    "them";
 
 // The press fits a contact check relieved, and the round overlaps it would
 // not (docs/tolerances/README.md#press-fits): a fit is not a clash, and a
@@ -795,6 +796,33 @@ json FitsRefusedJson(const Measure::SetContact& c) {
   }
   return out;
 }
+// A snap hook's nose through the other part
+// (docs/inspect/README.md#designed-overlaps): relieved and listed, and why
+// an overlap left beside one is not. Omitted when there is neither.
+void AddSnapHooks(json& j, const Measure::SetContact& c) {
+  if (!c.snapEngagements.empty()) {
+    json snaps = json::array();
+    for (const Measure::SetContact::SnapEngagement& e : c.snapEngagements)
+      snaps.push_back({{"hook", e.hook},
+                       {"hook_id", e.hookId},
+                       {"depth_mm", e.depth},
+                       {"undercut_mm", e.undercut},
+                       {"volume_mm3", e.volume},
+                       {"at_mm", {e.at.x, e.at.y, e.at.z}}});
+    j["snap_engagements"] = std::move(snaps);
+    j["snap_volume_mm3"] = c.snapVolume;
+  }
+  if (!c.snapsRefused.empty()) {
+    json refused = json::array();
+    for (const Measure::SetContact::SnapRefused& r : c.snapsRefused)
+      refused.push_back({{"hook", r.hook},
+                         {"hook_id", r.hookId},
+                         {"reason", r.reason},
+                         {"volume_mm3", r.volume}});
+    j["snap_refused"] = std::move(refused);
+  }
+}
+
 // Onto a pair's entry: what was relieved as a press fit, and why a round
 // overlap was not. Omitted when there is neither.
 void AddPressFits(json& j, const Measure::SetContact& c) {
@@ -804,6 +832,7 @@ void AddPressFits(json& j, const Measure::SetContact& c) {
   }
   if (!c.fitsRefused.empty())
     j["press_fit_refused"] = FitsRefusedJson(c);
+  AddSnapHooks(j, c);
 }
 
 void AddOverlapSite(json& j, const Measure::SetContact& c) {
@@ -1905,7 +1934,14 @@ static constexpr MethodDoc InspectionMethods[] = {
      "volume_mm3}], the exact sweep a top-level `press_fits` [{a, b, fits, "
      "volume_mm3}]. A round overlap beside a banded face that is NOT a fit "
      "(past the band, a clearance fit, no band on one side, off-axis) stays "
-     "a clash with `press_fit_refused` [{fit, reason, excess_mm?}]. Mesh "
+     "a clash with `press_fit_refused` [{fit, reason, excess_mm?}]. A SNAP "
+     "HOOK's nose (a SnapHook feature's) through the other part is relieved "
+     "too, since the hook bends out of the way by exactly its depth: "
+     "`snap_engagements` [{hook, hook_id, depth_mm (how far the other part "
+     "reaches into the nose, at most undercut_mm), volume_mm3, at_mm}] and "
+     "`snap_volume_mm3`; what is left past the nose, deeper than the hook "
+     "bends or on its beam, stays a clash with `snap_refused` [{hook, "
+     "reason, volume_mm3}]. Mesh "
      "mode relieves none of these, and says so in `relieves`. On a part, a "
      "MESH body's pair is intersected off the triangles by manifold, exact "
      "to the mesh (`mode` mesh, `tolerance_mm` the B-Rep side's "
@@ -1954,7 +1990,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "clash?:bool, clashes?:{a:string, a_id:int, b:string, b_id:int, "
      "bbox_max_mm:number[], bbox_min_mm:number[], centroid_mm:number[], "
      "engaged_thread_pairs:int, press_fit_pairs:int, "
-     "press_fit_refused?:object[], ring_grip_pairs:int, "
+     "press_fit_refused?:object[], snap_engagements?:object[], "
+     "snap_volume_mm3?:number, snap_refused?:object[], ring_grip_pairs:int, "
      "ring_grip_volume_mm3:number, thread_engagement_volume_mm3:number, "
      "volume_mm3:number}[], components?:string[][], connected?:bool, "
      "elapsed_s?:number, mode?:string, near_misses?:{a:string, "
@@ -1962,7 +1999,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "near_tol?:number, occurrences?:int, pairs?:{a:string, a_id?:int, "
      "b:string, b_id?:int, distance:number, press_fit_volume_mm3?:number, "
      "press_fits?:object[], state:string, volume_mm3:number, "
-     "press_fit_refused?:object[], checked?:string}[], "
+     "press_fit_refused?:object[], snap_engagements?:object[], "
+     "snap_volume_mm3?:number, snap_refused?:object[], checked?:string}[], "
      "pairs_box_cleared?:int, pairs_checked?:int, "
      "press_fits?:{a:string, a_id:int, b:string, b_id:int, "
      "fits:object[], volume_mm3:number}[], receipt?:{claims:object[], "
@@ -5131,6 +5169,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                                          a.contact.overlapMax);
                 if (!a.contact.fitsRefused.empty())
                   hit["press_fit_refused"] = FitsRefusedJson(a.contact);
+                AddSnapHooks(hit, a.contact);
               }
               pairs.push_back(std::move(hit));
             },

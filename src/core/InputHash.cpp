@@ -222,6 +222,20 @@ void Hasher::Bodies(const std::vector<Body>& bodies) {
       F64(g.size);
       U64(g.groove ? 1 : 0);
     }
+    // A snap hook's nose decides the same. Only when there is one, so a
+    // body without keeps the hash it always had.
+    if (!b.snapNoses.empty()) {
+      Str("snap_noses");
+      U64(b.snapNoses.size());
+      for (const SnapNose& n : b.snapNoses) {
+        U64(n.front.featureId);
+        Str(n.front.name);
+        Str(n.tip.name);
+        F64(n.undercut);
+        F64(n.lip);
+        F64(n.width);
+      }
+    }
     // A press fit's bands decide what a clash check relieves. Only when
     // there are any, so a body without keeps the hash it always had.
     if (!b.fitBands.empty()) {

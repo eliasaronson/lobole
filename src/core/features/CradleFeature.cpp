@@ -348,6 +348,7 @@ bool CradleFeature::Execute(RegenContext& ctx) {
   body.faceAppearances.clear();
   body.threadRegions.clear();
   body.ringGrips.clear();
+  body.snapNoses.clear();
   body.bends.clear();
   body.threads.clear();
   body.holes.clear();

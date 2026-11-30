@@ -824,6 +824,8 @@ struct Hit {
   glm::dvec3 centroid{0.0}, bboxMin{0.0}, bboxMax{0.0};
   // The press fits the exact check relieved (Measure::SetContact).
   std::vector<Measure::SetContact::PressFit> pressFits;
+  // ... and the snap hooks' noses.
+  std::vector<Measure::SetContact::SnapEngagement> snaps;
 };
 
 // The boolean. ContactBetween, not InterferenceVolume: it is the same boolean
@@ -841,11 +843,13 @@ Hit ExactHit(const Placed& a, const Placed& b,
   bb[0] = *b.body;
   // The contact cache keys on the shapes alone, so a pair whose answer
   // depends on more than its shapes -- an engaged thread, a ring's grip, a
-  // press fit's bands -- is asked directly.
+  // press fit's bands, a snap hook's nose -- is asked directly.
   const bool fitted = !ba[0].fitBands.empty() && !bb[0].fitBands.empty();
+  const bool snaps = !ba[0].snapNoses.empty() || !bb[0].snapNoses.empty();
   const auto answer =
       contacts && ba[0].threadRegions.empty() && bb[0].threadRegions.empty() &&
-              ba[0].ringGrips.empty() && bb[0].ringGrips.empty() && !fitted
+              ba[0].ringGrips.empty() && bb[0].ringGrips.empty() && !fitted &&
+              !snaps
           ? contacts->Check(ba[0].shape, a.world, bb[0].shape, b.world)
           : collide::ExactContactCache::Answer{
                 Measure::ContactBetween(ba, a.world, bb, b.world, false),
@@ -859,6 +863,7 @@ Hit ExactHit(const Placed& a, const Placed& b,
     h.bboxMax = c->overlapMax;
     h.hit = c->volume > 1e-9;
     h.pressFits = c->pressFits;
+    h.snaps = c->snapEngagements;
   }
   return h;
 }
@@ -1210,6 +1215,36 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
         f.volume += pf.volume;
       }
       out.pressFits.push_back(std::move(f));
+    }
+    // A snap hook's nose, once per pair and hook: how deep it went over
+    // the run, and whether it was still in at the last sample.
+    for (const Measure::SetContact::SnapEngagement& e : h.snaps) {
+      auto it =
+          std::find_if(out.snapEngagements.begin(), out.snapEngagements.end(),
+                       [&](const SnapEngaged& x) {
+                         return x.hookId == e.hookId && x.a == p1.key.first &&
+                                x.aInner == p1.key.second &&
+                                x.b == p2.key.first &&
+                                x.bInner == p2.key.second;
+                       });
+      if (it == out.snapEngagements.end()) {
+        SnapEngaged x;
+        x.a = p1.key.first;
+        x.aInner = p1.key.second;
+        x.b = p2.key.first;
+        x.bInner = p2.key.second;
+        x.aName = p1.name;
+        x.bName = p2.name;
+        x.hookId = e.hookId;
+        x.hook = e.hook;
+        x.undercut = e.undercut;
+        x.firstSample = cd.s;
+        out.snapEngagements.push_back(std::move(x));
+        it = std::prev(out.snapEngagements.end());
+      }
+      it->maxDepth = std::max(it->maxDepth, e.depth);
+      it->lastSample = std::max(it->lastSample, cd.s);
+      it->engagedAtEnd = it->lastSample + 1 == out.samples.size();
     }
     if (h.touching && !h.hit && touched[cd.s].insert(cd.key).second) {
       Touch t;

@@ -159,7 +159,14 @@ constexpr MethodDoc MotionMethods[] = {
      "docs/tolerances/README.md#press-fits); `press_fits` lists each "
      "relieved pair once {a, b, a_name, b_name, fit, interference_mm, "
      "max_interference_mm, volume_mm3}, and a mesh run says it relieves "
-     "none (`relieves`) except on rigid pairs. "
+     "none (`relieves`) except on rigid pairs. It relieves a SNAP HOOK's "
+     "nose through another part the same way "
+     "(docs/inspect/README.md#designed-overlaps): `snap_engagements` lists "
+     "each pair and hook once {a, b, a_name, b_name, hook, hook_id, "
+     "max_depth_mm (the deepest the other part reached into the nose, of "
+     "undercut_mm), first_sample, last_sample, engaged_at_end (the nose was "
+     "still in at the run's last sample, where a latch that has closed is "
+     "clear again)}; what reaches past the nose is a clash as ever. "
      "Every free joint is watched between samples "
      "(docs/assemblies/README.md#branch-jumps): `refined_samples` counts the "
      "samples whose step was re-solved finer (each marked `refined`), and a "
@@ -811,10 +818,30 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
       fits.push_back(std::move(fj));
     }
     out["press_fits"] = std::move(fits);
+    // A snap hook's nose through another part, once per pair and hook
+    // (docs/inspect/README.md#designed-overlaps).
+    json snaps = json::array();
+    for (const motion::SnapEngaged& e : r.snapEngagements) {
+      json ej{{"a", e.a},
+              {"b", e.b},
+              {"a_name", e.aName},
+              {"b_name", e.bName},
+              {"hook", e.hook},
+              {"hook_id", e.hookId},
+              {"max_depth_mm", e.maxDepth},
+              {"undercut_mm", e.undercut},
+              {"first_sample", e.firstSample},
+              {"last_sample", e.lastSample},
+              {"engaged_at_end", e.engagedAtEnd}};
+      AddSidePaths(ej, e.a, e.aInner, e.b, e.bInner);
+      snaps.push_back(std::move(ej));
+    }
+    out["snap_engagements"] = std::move(snaps);
     if (s.clashMode == "mesh")
       out["relieves"] = "nothing: a mesh check sees an engaged thread, a ring "
-                        "in its groove and a press fit as the overlap they "
-                        "are, except on a rigid pair, which is checked exactly";
+                        "in its groove, a press fit and a snap hook's nose as "
+                        "the overlap they are, except on a rigid pair, which "
+                        "is checked exactly";
   }
   if (r.cancelled)
     out["cancelled"] = true;

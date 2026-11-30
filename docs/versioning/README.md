@@ -353,9 +353,10 @@ Consequences:
 - **What features stamp on a body travels with it**: its element map, its
   bends, its threads (`ThreadRegion`, what a screw may engage, and
   `ThreadMark`, what a thread mill reads; geometry format 3), its hole marks
-  (4), its ring grips (5), and a Derived copy's source body (`derived_from`,
+  (4), its ring grips (5), a Derived copy's source body (`derived_from`,
   6: how a reopened copy finds the size bands its snapshot carries and its
-  source body's print settings). A baked open re-derives none of them, and
+  source body's print settings), and its snap hooks' noses (`snap_noses`, 9:
+  what a contact check [relieves](../inspect/README.md#a-snap-hooks-nose)). A baked open re-derives none of them, and
   without the threads every screw in a reopened tapped hole read as an exact
   clash.
 - **A different OCC version loads the blob anyway**, with a log line.

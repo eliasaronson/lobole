@@ -116,10 +116,12 @@ them:
   clashes, the contact sweep and motion studies there still read B-Rep
   shapes only.
 - **Other designed overlaps.** The contact checks relieve an engaged
-  thread, a retaining ring's grip and a press fit whose size bands allow it
+  thread, a retaining ring's grip, a press fit whose size bands allow it
+  and a snap hook's nose
   ([designed overlaps](inspect/README.md#designed-overlaps)); any other
-  overlap meant by design (a snap-fit hook, a crush rib, a press fit on
-  faces with no size tolerance) reads as a clash.
+  overlap meant by design (a crush rib, a press fit on faces with no size
+  tolerance) reads as a clash, and so does a snap hook in
+  `check_insertion`, which reads sections along a slide.
 - **A weld as a record** (length, size, symbol, a weld table). Welded joins
   are currently flush mates or unioned solids.
 - **Fasteners:** property classes, torque and preload (`check_fasteners`

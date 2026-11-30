@@ -81,7 +81,8 @@ std::string BodyText(const Body& b) {
   for (const HoleMark& h : b.holes)
     out << h.bore.name << "/" << h.featureId << "/" << h.diameter << ";";
   out << " bends=" << b.bends.size() << " regions=" << b.threadRegions.size()
-      << " grips=" << b.ringGrips.size() << " reference=" << b.reference;
+      << " grips=" << b.ringGrips.size() << " noses=" << b.snapNoses.size()
+      << " reference=" << b.reference;
   return out.str();
 }
 

@@ -41,6 +41,7 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepTools.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
@@ -650,7 +651,7 @@ std::optional<double> InterferenceVolume(const std::vector<Body>& bodiesA,
   const auto threaded = [](const auto& bodies) {
     return std::any_of(bodies.begin(), bodies.end(), [](const Body& b) {
       return !b.threadRegions.empty() || !b.ringGrips.empty() ||
-             !b.fitBands.empty();
+             !b.fitBands.empty() || !b.snapNoses.empty();
     });
   };
   if (threaded(bodiesA) || threaded(bodiesB)) {
@@ -937,6 +938,123 @@ static TopoDS_Shape CutAnnulus(const TopoDS_Shape& overlap,
 
 static double VolumeOf(const TopoDS_Shape& s) {
   return std::max(0.0, cad::VolumeOf(s));
+}
+
+// A snap hook's nose where its body is placed (SnapNose): a box standing on
+// the beam's front face, `undercut` high, over the last `lip` to the tip,
+// across the width.
+struct NoseSpan {
+  const SnapNose* nose = nullptr;
+  glm::dvec3 on{0.0};    // the middle of the beam's front face
+  glm::dvec3 up{0.0};    // out of that face: the way the nose points
+  glm::dvec3 along{0.0}; // out of the tip: along the beam
+  double tipAt = 0.0;    // the tip's plane, from `on` along `along`
+};
+static std::vector<NoseSpan> NoseSpans(const Body& body,
+                                       const TopLoc_Location& loc) {
+  std::vector<NoseSpan> out;
+  const auto plane = [&](const ElementRef& ref, glm::dvec3& centre,
+                         glm::dvec3& normal) {
+    const auto index = body.elementMap.Resolve(ref.name);
+    if (!index)
+      return false;
+    const auto shape = FaceAt(body.shape.GetShape().Moved(loc), *index);
+    if (shape.IsNull())
+      return false;
+    const TopoDS_Face face = TopoDS::Face(shape);
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Plane)
+      return false;
+    gp_Dir n = surface.Plane().Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED)
+      n.Reverse();
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    const gp_Pnt c = props.CentreOfMass();
+    centre = {c.X(), c.Y(), c.Z()};
+    normal = {n.X(), n.Y(), n.Z()};
+    return true;
+  };
+  for (const SnapNose& nose : body.snapNoses) {
+    NoseSpan s;
+    s.nose = &nose;
+    glm::dvec3 tipCentre;
+    if (!plane(nose.front, s.on, s.up) || !plane(nose.tip, tipCentre, s.along))
+      continue; // a later feature took a face away: nothing is relieved
+    s.tipAt = glm::dot(tipCentre - s.on, s.along);
+    out.push_back(s);
+  }
+  return out;
+}
+
+// Removes from `overlap` what lies inside each hook's nose
+// (docs/inspect/README.md#designed-overlaps), listing it: the hook bends
+// out of the way of exactly that. What is left on a pair whose nose was
+// relieved is listed as refused, and stays a clash.
+static TopoDS_Shape RelieveSnapNoses(TopoDS_Shape overlap,
+                                     const std::vector<NoseSpan>& noses,
+                                     Measure::SetContact& out) {
+  constexpr double kPad = 1e-3;
+  for (const NoseSpan& s : noses) {
+    if (VolumeOf(overlap) <= 1e-9)
+      break;
+    const SnapNose& n = *s.nose;
+    const glm::dvec3 across = glm::cross(s.along, s.up);
+    const glm::dvec3 corner = s.on + s.along * (s.tipAt - n.lip - kPad) +
+                              across * (0.5 * n.width + kPad) - s.up * kPad;
+    // Z up out of the face, X along the beam; Y = Z x X runs back across.
+    const gp_Ax2 frame(gp_Pnt(corner.x, corner.y, corner.z),
+                       gp_Dir(s.up.x, s.up.y, s.up.z),
+                       gp_Dir(s.along.x, s.along.y, s.along.z));
+    const TopoDS_Shape box =
+        BRepPrimAPI_MakeBox(frame, n.lip + 2.0 * kPad, n.width + 2.0 * kPad,
+                            n.undercut + 2.0 * kPad)
+            .Shape();
+    BRepAlgoAPI_Common inside;
+    BuildQuery(inside, overlap, box);
+    if (!inside.IsDone())
+      throw Standard_Failure("snap nose intersection failed");
+    cad::IntegrateOptions volumeOnly;
+    volumeOnly.area = false;
+    const cad::Integral in = cad::Integrate(inside.Shape(), volumeOnly);
+    if (!(in.volume > 1e-9))
+      continue; // the overlap is not on this nose
+    BRepAlgoAPI_Cut rest;
+    BuildQuery(rest, overlap, box);
+    if (!rest.IsDone())
+      throw Standard_Failure("snap nose subtraction failed");
+    // How deep the other part reaches into the nose, from its top.
+    double lowest = n.undercut;
+    for (TopExp_Explorer ex(inside.Shape(), TopAbs_VERTEX); ex.More();
+         ex.Next()) {
+      const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()));
+      lowest = std::min(lowest,
+                        glm::dot(glm::dvec3(p.X(), p.Y(), p.Z()) - s.on, s.up));
+    }
+    Measure::SetContact::SnapEngagement e;
+    e.hookId = n.featureId;
+    e.hook = n.hook;
+    e.undercut = n.undercut;
+    e.depth = std::clamp(n.undercut - lowest, 0.0, n.undercut);
+    e.volume = in.volume;
+    e.at = in.centerOfMass;
+    out.snapEngagements.push_back(std::move(e));
+    out.snapVolume += in.volume;
+    overlap = rest.Shape();
+    const double left = VolumeOf(overlap);
+    if (left > 1e-9) {
+      char buf[64];
+      std::snprintf(buf, sizeof buf, "%.4g mm3", left);
+      out.snapsRefused.push_back(
+          {n.featureId, n.hook,
+           std::string(buf) +
+               " of overlap is left past the hook's nose: the other part "
+               "reaches deeper than the hook bends, or meets it where it "
+               "is not its nose",
+           left});
+    }
+  }
+  return overlap;
 }
 
 // Removes from `overlap` the grip of a ring seated in its groove
@@ -1495,6 +1613,7 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
       Bnd_Box box;
       std::vector<Measure::ThreadSpan> threads;
       std::vector<GripSpan> grips;
+      std::vector<NoseSpan> noses;
       // Its round faces and their bands, read the first time an overlap
       // with a banded body asks (BandSpans).
       std::optional<std::vector<BandSpan>> spans;
@@ -1516,6 +1635,7 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
         p.shape = b.shape.GetShape().Moved(loc);
         p.threads = ThreadSpans(b, loc);
         p.grips = GripSpans(b, loc);
+        p.noses = NoseSpans(b, loc);
         BRepBndLib::Add(p.shape, p.box);
         out.push_back(std::move(p));
       }
@@ -1620,6 +1740,11 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
           return std::any_of(b.fitBands.begin(), b.fitBands.end(),
                              [](const FitBand& f) { return f.printedPress; });
         };
+        // A snap hook's nose, on either side, through whatever is there.
+        if (!pa[i].noses.empty())
+          overlap = RelieveSnapNoses(overlap, pa[i].noses, out);
+        if (!pb[j].noses.empty())
+          overlap = RelieveSnapNoses(overlap, pb[j].noses, out);
         if ((!pa[i].body->fitBands.empty() || !pb[j].body->fitBands.empty()) &&
             (VolumeOf(overlap) > 1e-9 ||
              (pressed(*pa[i].body) && pressed(*pb[j].body))))

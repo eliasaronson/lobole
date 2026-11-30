@@ -75,6 +75,23 @@ struct PressFit {
   double volume = 0.0; // relieved, mm3
 };
 
+// A snap hook's nose passing through another part
+// (docs/inspect/README.md#designed-overlaps): relieved, not a clash, and
+// listed once per pair and hook over the whole run, with the deepest the
+// other part reached into the nose and whether the nose was still in it at
+// the run's last sample, where a latch that has closed is clear again.
+struct SnapEngaged {
+  uint64_t a = 0, b = 0;
+  uint64_t aInner = 0, bInner = 0; // as Clash
+  std::string aName, bName;
+  uint64_t hookId = 0;
+  std::string hook;
+  double maxDepth = 0.0;                  // mm, of the nose's undercut
+  double undercut = 0.0;                  // mm
+  size_t firstSample = 0, lastSample = 0; // where it was engaged
+  bool engagedAtEnd = false;
+};
+
 // A pair a MESH check found meeting on the surface only
 // (collide::Mesh::Contact::Touching): two faces seated on each other. Not a
 // clash -- exact mode calls the same pair touching, a volume of 0 -- and
@@ -173,6 +190,8 @@ struct Result {
   // Every press fit an exact check relieved (PressFit, above). A mesh check
   // relieves none, and reports such a pair as the clash its triangles see.
   std::vector<PressFit> pressFits;
+  // Every snap hook's nose an exact check relieved (SnapEngaged, above).
+  std::vector<SnapEngaged> snapEngagements;
   // v179: samples whose interval was re-solved at a finer step
   // (Sample::refined), and those that still jumped at the finest
   // (Sample::branchJump).

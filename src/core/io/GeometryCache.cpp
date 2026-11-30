@@ -69,7 +69,10 @@ namespace {
 // 8: thread hand. A ThreadRegion says whether it is left-hand
 // (`right_hand`); a 7 blob does not, and read as right-hand a left-hand
 // Thread would have engaged a right-hand screw.
-constexpr int kGeometryFormat = 8;
+// 9: snap noses. A SnapHook's SnapNose (what of the hook may pass through
+// another part) is stamped by its feature the same way, so a reopened lid
+// would have read its latch riding over its catch as a clash.
+constexpr int kGeometryFormat = 9;
 
 // A mesh body's blob: a header, the counts, double positions and uint32
 // triangles, little-endian as written (the blob is this machine's cache,
@@ -250,6 +253,25 @@ RingGrip RingGripFromJson(const json& j) {
   g.size = j.value("size", 0.0);
   g.groove = j.value("groove", false);
   return g;
+}
+
+json SnapNoseToJson(const SnapNose& n) {
+  return json{{"front", RefJson(n.front)}, {"tip", RefJson(n.tip)},
+              {"feature", n.featureId},    {"hook", n.hook},
+              {"undercut", n.undercut},    {"lip", n.lip},
+              {"width", n.width}};
+}
+
+SnapNose SnapNoseFromJson(const json& j) {
+  SnapNose n;
+  n.front = RefFromJson(j.value("front", json()));
+  n.tip = RefFromJson(j.value("tip", json()));
+  n.featureId = j.value("feature", uint64_t{0});
+  n.hook = j.value("hook", std::string{});
+  n.undercut = j.value("undercut", 0.0);
+  n.lip = j.value("lip", 0.0);
+  n.width = j.value("width", 0.0);
+  return n;
 }
 
 json ThreadMarkToJson(const ThreadMark& t) {
@@ -505,6 +527,12 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
           grips.push_back(RingGripToJson(g));
         entry["ring_grips"] = std::move(grips);
       }
+      if (!body.snapNoses.empty()) {
+        json noses = json::array();
+        for (const SnapNose& n : body.snapNoses)
+          noses.push_back(SnapNoseToJson(n));
+        entry["snap_noses"] = std::move(noses);
+      }
       if (!body.threads.empty()) {
         json marks = json::array();
         for (const ThreadMark& t : body.threads)
@@ -672,6 +700,8 @@ bool LoadGeometry(Document& doc, const std::string& dir) {
         body.threadRegions.push_back(ThreadRegionFromJson(t));
       for (const json& g : bj.value("ring_grips", json::array()))
         body.ringGrips.push_back(RingGripFromJson(g));
+      for (const json& n : bj.value("snap_noses", json::array()))
+        body.snapNoses.push_back(SnapNoseFromJson(n));
       for (const json& t : bj.value("threads", json::array()))
         body.threads.push_back(ThreadMarkFromJson(t));
       for (const json& h : bj.value("holes", json::array()))

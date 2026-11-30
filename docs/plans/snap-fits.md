@@ -94,20 +94,8 @@ Strain out of a study and as a requirement, a material's yield strain
 strains (docs/tolerances/README.md#the-snap-coupon); the SnapHook feature
 and its tool (docs/modeling/README.md#snap-hook); check_print's flex item
 (docs/tolerances/README.md#flex); the `flexure` requirement
-(docs/requirements/README.md#flexure). What follows is what is left.
-
-### 5. A snap is a designed overlap
-
-`Measure::ContactBetween` relieves a SnapHook's engagement as it relieves a
-thread or a press: an overlap between the hook's nose and another part that
-lies within the nose's swept depth (no deeper than the undercut, along
-`toward`) is reported as `snap_engagements` {hook, depth_mm, at} and not as
-a clash. Seated, the catch must clear: any overlap left at the end of
-travel is a clash, with `snap_refused` saying why (deeper than the
-undercut, on a face that is not the nose's). `check_insertion` and an exact
-motion study take it through the same call, so a lid swinging shut over its
-latch passes, and one whose lug is deeper than the undercut does not. The
-roadmap line comes out.
+(docs/requirements/README.md#flexure); a hook's nose as a designed overlap
+(docs/inspect/README.md#a-snap-hooks-nose). What follows is what is left.
 
 ### 6. The dogfood object: the snap box
 
@@ -151,8 +139,6 @@ profile), printed flat as one plate:
 
 ## Files
 
-- Overlap: `src/core/Measure.cpp` (`ContactBetween`), the insertion check
-  in `core/MeasureSections`, the motion study's clash reading.
 - Generators: `generators/snap_box/` (`build.py`, `README.md`,
   `test.json`), the hinge moved from
   `generators/hinge_box/build.py` into `generators/_lib.py`,
@@ -170,11 +156,10 @@ profile), printed flat as one plate:
 
 | stage | what | size |
 |---|---|---|
-| 4 | a snap as a designed overlap: contact, insertion, motion | M |
 | 5 | the snap box generator, its controls, receipt, card and print job | M |
 | — | the user prints the coupon and records its numbers, regenerates the box from them, prints it and fills in the card; the docs say what it found | print |
 
-Stage 4 needs the feature, which is built; 5 needs all of them. No stage waits for a print: a
+Stage 5 needs all of the above, which is built. No stage waits for a print: a
 hook's defaults read the permissible strain from the profile when they are
 computed, and until a coupon has been recorded there they use the
 material's yield strain over the design factor and say `limit_from:
@@ -186,9 +171,6 @@ is a datasheet's, and the docs say so.
 
 ## Verified by
 
-- **Stage 4**: a lid closing over a latch is clean in an exact motion
-  study and in `check_insertion`; a lug deeper than the undercut is a clash
-  with `snap_refused`; a seated overlap is a clash.
 - **Stage 5**: the generator test under `-C generators`; the receipt's
   numbers listed in the card. Then the full headless suite, the GUI suite
   and `render_pixel_smoke.py` if the handle drawer changed.

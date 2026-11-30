@@ -640,6 +640,17 @@ bool SnapHookFeature::Execute(RegenContext& ctx) {
       SetWarning(fused.warning);
     body.shape = std::move(fused.shape);
     body.elementMap = std::move(fused.map);
+    // The nose, for the contact checks: what of this hook may pass through
+    // another part (docs/inspect/README.md#designed-overlaps).
+    SnapNose nose;
+    nose.front = {body.createdBy, prefix + "/" + kFlankFront};
+    nose.tip = {body.createdBy, prefix + "/" + kTip};
+    nose.featureId = GetId();
+    nose.hook = m_name;
+    nose.undercut = r.undercut;
+    nose.lip = r.lip;
+    nose.width = r.width;
+    body.snapNoses.push_back(std::move(nose));
   } catch (const Standard_Failure& e) {
     SetError(std::string("the hook failed: ") + e.GetMessageString());
     return false;

@@ -188,6 +188,31 @@ struct SetContact {
     double interference = 0.0, maxInterference = 0.0, excess = 0.0;
   };
   std::vector<FitRefused> fitsRefused;
+  // A SNAP HOOK's nose passing through the other part (SnapNose): an
+  // overlap inside the nose is what the hook bends out of the way of, and is
+  // relieved and listed here: how deep the other part reaches into the nose
+  // (at most its undercut), how much was relieved, and where.
+  struct SnapEngagement {
+    uint64_t hookId = 0;
+    std::string hook;      // the SnapHook's name
+    double depth = 0.0;    // mm, from the nose's top toward the beam
+    double undercut = 0.0; // the nose's own depth, mm
+    double volume = 0.0;   // relieved, mm3
+    glm::dvec3 at{0.0};    // the relieved overlap's centre
+  };
+  std::vector<SnapEngagement> snapEngagements;
+  double snapVolume = 0.0;
+  // A hook's nose was relieved and an overlap is still left on the pair:
+  // the other part reaches past the nose, deeper than the hook was made to
+  // bend, or meets the hook somewhere that is not its nose. It stays in
+  // `volume`, a clash.
+  struct SnapRefused {
+    uint64_t hookId = 0;
+    std::string hook;
+    std::string reason;
+    double volume = 0.0; // what is left, mm3
+  };
+  std::vector<SnapRefused> snapsRefused;
 
   double volume = 0.0;   // total pairwise intersection volume
   double distance = 0.0; // min body-to-body separation, 0 when overlapping
