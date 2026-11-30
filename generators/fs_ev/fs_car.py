@@ -65,7 +65,8 @@ CONTROLS_MATERIALS = {   # stage_controls.main's table (its parts' materials)
     "Firewall insulator (FR4, driver side)": "fr4",
     "Firewall aluminium (TS side)": "aluminum_6061_t6",
     "Head restraint pad": "rubber",
-    "Head restraint support": "aluminum_6061_t6"}
+    "Head restraint support": "aluminum_6061_t6",
+    "Rack mount": "aluminum_6061_t6"}
 
 def ok(r, what):
     failed = r.get("regen", {}).get("failed", []) if isinstance(r, dict) \
@@ -198,33 +199,20 @@ def frame_assembly(d, g_frame, out):
 
 
 def controls_design(g):
-    """stage_controls.main's design glue: the inputs its builders take."""
+    """stage_controls.main's design glue (fs_controls.cockpit)."""
     import fs_controls as C
-    L = g.lay
-    st = C.steering(L["percy"])
-    st["fh_x"] = L["x_fh"]
-    st["fh_top_cl"] = L["z_fh_top"]
-    pd = C.pedals(L)
-    se = C.seat(L["percy"], g)
-    fw = C.firewall(L)
-    by = {m["name"]: m for m in g.members}
-    legs = []
-    for nm in ("MH plane V L", "MH plane V R"):
-        a, b = by[nm]["points"][0], by[nm]["points"][-1]
-        t = (L["head_restraint"]["z"] - a[2]) / (b[2] - a[2])
-        legs.append((a[1] + t * (b[1] - a[1]), L["head_restraint"]["z"]))
-    hr = C.head_restraint(L, legs)
-    return st, pd, se, fw, hr
+    return C.cockpit(g)
 
 
 def build_controls(d, g, out):
     import stage_controls as SC
-    st, pd, se, fw, hr = controls_design(g)
+    st, pd, se, fw, hr, rm = controls_design(g)
     SC.build_steering(d, st)
     SC.build_pedals(d, pd, g.lay)
     SC.build_seat(d, se)
     SC.build_firewall(d, fw, g)
     SC.build_head_restraint(d, hr)
+    SC.build_rack_mount(d, rm)
     for pn, mat in CONTROLS_MATERIALS.items():
         set_part_material(d, pn, mat)
     d.call("add_assembly", name="Cockpit (car)")
@@ -253,8 +241,10 @@ def build_aero(d, out):
 
 
 def build_bodywork(d, g, out):
-    """fs_bodywork's undertray, nose and sidepods (CFRP), in 'Bodywork
-    (car)'. The undertray is weighed by its layup (fs_car_mass)."""
+    """fs_bodywork's undertray, nose, sidepods (CFRP), the body panels,
+    the floor closeout and the panels' tabs, in 'Bodywork (car)' with the
+    panels' screws and weld nuts. The undertray and the panels are
+    weighed by their layup (fs_car_mass)."""
     import fs_bodywork as B
     DB = B.design(g)
     d.call("add_part", name="Undertray")
@@ -267,14 +257,21 @@ def build_bodywork(d, g, out):
     d.call("set_active_part", part="Sidepods")
     for sd in (1.0, -1.0):
         B.build_sidepod(d, DB["sidepod"], sd)
-    parts = ("Undertray", "Nose", "Sidepods")
+    parts = ["Undertray", "Nose", "Sidepods"]
     for pn in parts:
         set_part_material(d, pn, "carbon_fibre")
+    rep = B.build_body_panels(d, DB, lambda dd, pn, mat:
+                              set_part_material(dd, pn, mat))
+    parts += B.body_parts(DB)
     d.call("add_assembly", name="Bodywork (car)")
     d.call("set_active_part", part="Bodywork (car)")
     for pn in parts:
         ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
-    out["bodywork"] = {"parts": list(parts), "ride_z_mm": B.RIDE_Z}
+    n = B.place_fasteners(d, DB)
+    out["bodywork"] = {"parts": list(parts), "ride_z_mm": B.RIDE_Z,
+                       "fasteners": n,
+                       "panel_rounds": {k: v.get("rounded")
+                                        for k, v in rep.items()}}
     return list(parts)
 
 

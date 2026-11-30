@@ -134,6 +134,11 @@ def corrected_bodies(part, mp, acc_corr):
             import fs_bodywork as B
             m = B.undertray_layup_kg(B.undertray(_graph()))
             why = "layup (5/10 mm CFRP-Nomex sandwich), fs_bodywork"
+        elif part.startswith(("Side panel", "Slant panel", "Top panel",
+                              "Cockpit surround", "TS cover")):
+            import fs_bodywork as B
+            m = B.panel_kg(v)
+            why = "layup (3.5 mm CFRP-foam sandwich), fs_bodywork"
         elif part == "Head restraint pad":
             m, why = v * 80e-9, "foam 80 kg/m^3, as stage_controls"
         rows.append([m, np.array(b["center_of_mass_mm"], float), unit, why])
@@ -219,11 +224,9 @@ NOT_MODELLED_KG = {
     "cooling (radiators, pumps, hoses, coolant)": 6.0,
     "HV and LV wiring, connectors": 6.0,
     "LV battery, VCU, dash, sensors": 3.0,
-    # was "bodywork, undertray, floor panel": 8.0; the undertray, nose and
-    # sidepods are modelled now (fs_bodywork), the footwell's floor
-    # closeout ahead of the undertray (x -475..290) and the bodywork's
-    # fixings are not
-    "footwell floor closeout, bodywork fixings": 1.0,
+    # was "bodywork, undertray, floor panel": 8.0; the undertray, nose,
+    # sidepods, the body panels, the floor closeout and the panels' tabs
+    # and fasteners are all modelled now (fs_bodywork)
     # the suspension's tabs, bolts, nuts, rod ends and bearings are
     # modelled now (~1 kg of it)
     "brake lines and fluid, the other fasteners": 2.0,

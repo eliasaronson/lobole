@@ -480,6 +480,22 @@ DESIGNED = [
      "rests on the pedals: a stand-in mass, not a fit check"),
     (("TSAC box", "TSAC mounts"), "the brackets bolted to the container's "
      "walls"),
+    # the body panels' screws: the clearance holes in the panels are not
+    # cut (fs_bodywork.fastener_poses), so each shank runs through its
+    # panel; and it threads into its weld nut
+    (("ISO 7380 M5", "Bodywork (car)/Side panel"), "a body panel's screw "
+     "through its panel (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "Bodywork (car)/Slant panel"), "a body panel's screw "
+     "through its panel (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "Bodywork (car)/Top panel"), "a body panel's screw "
+     "through its panel (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "Bodywork (car)/Cockpit surround"), "a body panel's "
+     "screw through its panel (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "Bodywork (car)/TS cover"), "a body panel's screw "
+     "through its panel (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "Bodywork (car)/Floor closeout"), "a floor screw "
+     "through the sheet (the clearance hole is not cut)"),
+    (("ISO 7380 M5", "ISO 4032 M5"), "a body panel's screw in its weld nut"),
 ]
 
 
