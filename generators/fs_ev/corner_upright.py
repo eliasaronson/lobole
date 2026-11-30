@@ -275,10 +275,10 @@ def bolt_holes(part, body, pts):
         sgn = 1.0 if c[1] > 0 else -1.0
         # the slot between the clevis ears for the wishbone's bearing
         # housing (OD 28, C 7: it tilts 10 deg inside the 12 mm slot)
-        # (38 across: the wishbone's flattened leg end leaves the housing
+        # (42 across: the wishbone's flattened leg end leaves the housing
         # inside the slot's plane; at 32 the rear LCA's front leg met the
         # arm's material beyond it)
-        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 38.0)
+        slot = _rod(part, f"{k} slot", c - kp * 6.0, c + kp * 6.0, 42.0)
         body = _bool(part, f"{k} clevis", body, slot, "subtract")
         body = bosses(part, k, body, c, kp, 6.0, BJ_BALL_W / 2, BJ_BOSS_D)
         # The bolt goes in from outside: under the inner ear is the arm and

@@ -1219,6 +1219,42 @@ def apply_slides(g, slides):
     return g
 
 
+def _bolt_line_clear(g, k):
+    """The pivot's bolt, its head and its nut (11 mm round it, to 40 mm
+    either side of the pivot: the ears stand up to 24 mm off it for the
+    legs) pass the tube its tab goes to, or the tube lies beyond them along
+    the bolt (a box bracket). A post 25 mm along the bolt and 9 mm off its
+    line took the bolt and the nut through it."""
+    other = {"UIF": "UIR", "UIR": "UIF", "LIF": "LIR", "LIR": "LIF"}[k]
+    p = np.asarray(g[k], float)
+    u = unit(np.asarray(g[other], float) - p)
+    q, r = _nearest_welded(p)
+    if q is None:
+        return True
+    a_q = float((q - p) @ u)
+    return (_bolt_seg_clear(p, u) >= 11.0) or abs(a_q) - r >= 30.0
+
+
+def _bolt_seg_clear(p, u):
+    """Clearance from the bolt line (40 mm either side of p) to the
+    surface of the nearest welded tube."""
+    b0, b1 = p - 40.0 * u, p + 40.0 * u
+    best = 1e9
+    for m in FRAME_MEMBERS:
+        if m.get("bolted"):
+            continue
+        pts = np.asarray(m["points"], float)
+        for i in range(len(pts) - 1):
+            for t in np.linspace(0.0, 1.0, 25):
+                x = b0 + t * (b1 - b0)
+                a, b = pts[i], pts[i + 1]
+                ab = b - a
+                s_ = np.clip((x - a) @ ab / max(ab @ ab, 1e-12), 0.0, 1.0)
+                best = min(best, float(np.linalg.norm(x - (a + s_ * ab)))
+                           - m["od"] / 2)
+    return best
+
+
 def stage_slide(axle, sol):
     """Stand each frame pickup the wishbones and the steering own off the
     tube it tabs to (STANDOFF_MM), by the smallest slide along its own line
@@ -1245,7 +1281,8 @@ def stage_slide(axle, sol):
             d = standoff(gg[k])
             leg = _seg_clear(np.asarray(gg[k], float),
                              np.asarray(gg[bj], float), 15.88 / 2)
-            if lo <= d <= hi and leg >= PART_GAP:
+            if lo <= d <= hi and leg >= PART_GAP and _bolt_line_clear(
+                    gg, k):
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report

@@ -657,6 +657,38 @@ def _seg_seg(a0, a1, b0, b1, n=24):
     return best
 
 
+# A wishbone's pivot bolt, its head and its nut (11 mm round it, out to
+# 40 mm either side: the tab's ears stand up to 24 mm off the pivot to
+# clear the legs) pass the post its tab is welded to, or the post lies
+# beyond them along the bolt (a box bracket reaches it). A post moved to 25
+# mm along the bolt and 9 mm off its line took the bolt and the nut
+# through it.
+PIVOT_PAIR = {"uca_front": "uca_rear", "uca_rear": "uca_front",
+              "lca_front": "lca_rear", "lca_rear": "lca_front"}
+BOLT_LINE_R = 11.0
+BOLT_LINE_REACH = 30.0
+
+
+def _bolt_line_violation(q, other, m):
+    """mm by which tube m sits on the pivot's bolt line (q toward other)."""
+    u = unit(sub(other, q))
+    pts = m["points"]
+    best = (1e9, None)
+    for i in range(len(pts) - 1):
+        dd, t = seg_point_dist(q, pts[i], pts[i + 1])
+        if dd < best[0]:
+            best = (dd, add(pts[i], mul(sub(pts[i + 1], pts[i]), t)))
+    w = sub(best[1], q)
+    a_q = dot(w, u)
+    r = m["od"] / 2.0
+    # the bolt's hardware: its line out to 40 mm either side
+    b0, b1 = add(q, mul(u, -40.0)), add(q, mul(u, 40.0))
+    clear = min(_seg_seg(pts[i], pts[i + 1], b0, b1)
+                for i in range(len(pts) - 1))
+    return max(0.0, min(r + BOLT_LINE_R - clear,
+                        BOLT_LINE_REACH - (abs(a_q) - r)))
+
+
 def _fit_violation(g, links):
     """mm by which the pickups miss their tab window (STANDOFF_MIN ..
     TAB_REACH off the nearest welded tube) plus mm by which the links
@@ -667,8 +699,10 @@ def _fit_violation(g, links):
         for name, q in pts.items():
             if name not in POST_PICKUPS:
                 continue
-            d = _reach(g, q)[0]
+            d, mem = _reach(g, q)
             v += max(0.0, STANDOFF_MIN - d) + max(0.0, d - TAB_REACH)
+            if name in PIVOT_PAIR and PIVOT_PAIR[name] in pts and mem:
+                v += _bolt_line_violation(q, pts[PIVOT_PAIR[name]], mem)
         for _, a, b, r in links.get(corner, []):
             lo = [min(a[i], b[i]) - 60.0 for i in range(3)]
             hi = [max(a[i], b[i]) + 60.0 for i in range(3)]

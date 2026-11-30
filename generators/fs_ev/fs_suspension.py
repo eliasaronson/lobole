@@ -310,7 +310,7 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=()):
 BOX_NEAR_T = 10.0     # a box bracket's near ear: the bolt is tapped into it
 
 
-def rocker_mount(B, name, jt, row, a_q, q, tube, tubes):
+def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
     """The rocker's pivot mount, on the tube's side of the rocker only: a
     block from 1 mm beside the rocker's plate out to the tube's axis (the
     eye round the pin and a neck to the tube), hollowed to a box beyond
@@ -338,6 +338,17 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes):
         ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
         t_ = B.rod(f"{name} tube {i}", a - ext, b + ext, od)
         e = B.boolean(f"{name} cut {i}", e, t_, "subtract")
+    if jb is not None:
+        # the drop link's joint beside the plates (its bosses, its bolt's
+        # head or nut) turns with the rocker past the mount's face: its
+        # room over +-25 deg of the rocker is cut out of the mount
+        for ang in range(-25, 26, 5):
+            pb = H.rot_axis(jb["c"], c, ax, math.radians(ang))
+            pb = pb - ((pb - c) @ ax) * ax
+            t_ = B.cyl(f"{name} drop link room {ang:+d}",
+                       pb + ax * sg * (face - 1.0), pb + ax * sg * (face + 9.0),
+                       24.0)
+            e = B.boolean(f"{name} room {ang:+d}", e, t_, "subtract")
     return e
 
 
@@ -379,12 +390,18 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
               row["d_mm"], w, reach + 1.0, sgn=sg)
     # hollow beyond the near ear: a box of 4 mm walls to the tube, open at
     # the tube's end (a solid block was ~0.3 kg a tab)
-    depth_in = abs(a_q) + tube[2] - (gap / 2 + BOX_NEAR_T)
+    # (a tube narrower than the box's inside would pass through its open
+    # end touching nothing: the box then ends short of it, the block's
+    # solid end saddled on the tube)
+    r_in = R_EYE[size] + 2.0 - HW.TAB_T
+    r_t = tube[2] / 2
+    depth_in = abs(a_q) + (r_t if r_t >= r_in else -r_t - 2.0) \
+        - (gap / 2 + BOX_NEAR_T)
     if depth_in > 2.0:
         inner = B.ear(f"{name} bracket box", c, ax,
-                      sg * (gap / 2 + BOX_NEAR_T), depth_in,
-                      R_EYE[size] + 2.0 - HW.TAB_T, 0.0, w,
-                      reach + 1.0 + tube[2], sgn=sg)
+                      sg * (gap / 2 + BOX_NEAR_T), depth_in, r_in, 0.0, w,
+                      reach + 1.0 + (tube[2] if r_t >= r_in else 0.0),
+                      sgn=sg)
         e = B.boolean(f"{name} bracket hollow", e, inner, "subtract")
     r_slot = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
     slot = B.cyl(f"{name} gap", c - ax * gap / 2, c + ax * gap / 2,
@@ -472,7 +489,48 @@ def resolve_joints(d, axle, g):
         half = (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T) / cosb + 1.0 \
             + 7.0 * math.tan(math.acos(cosb))
         jr["gap_mm"] = max(jr["gap_mm"], 2.0 * (half + 4.5 + 1.0))
+        _twist_damper_eye(out[("dmf", s)], out[("rkd", s)])
     return out
+
+
+def _damper_eye_reach(jd, du, axis, tube):
+    """How far along the damper (from its frame eye toward the body) the
+    eye's tab reaches: each ear's neck runs to the tube in its own plane."""
+    worst = -1e9
+    for sg in (1.0, -1.0):
+        w, reach = _to_tube(jd["c"], axis, sg * (jd["gap_mm"] / 2
+                                                 + HW.TAB_T / 2), tube)
+        wn = H.unit(w)
+        cs = float(wn @ du)
+        sn = math.sqrt(max(0.0, 1.0 - cs * cs))
+        worst = max(worst, reach * cs + R_EYE[bolt_size(jd["row"])] * sn)
+    return worst
+
+
+def _twist_damper_eye(jd, jk):
+    """The damper's frame eye turns about the damper's own axis until its
+    tab's necks leave the body's side (the body starts 13 mm from the eye,
+    50 across: a neck toward it ran into it). The eye turns with the rocker
+    only a few degrees, so its GE 8 E takes that swing as tilt instead."""
+    du = H.unit(jk["c"] - jd["c"])
+    m, q, a, b = nearest_tube(jd["c"])
+    tube = (a, b, m["od"])
+    row = jd["row"]
+    start = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
+    ax0 = jd["axis"]
+    best = (_damper_eye_reach(jd, du, ax0, tube), 0)
+    if best[0] <= start - 2.0:
+        return
+    for deg in sorted(range(-90, 91, 5), key=abs):
+        axis = H.unit(H.rodrigues(du * math.radians(deg)) @ ax0)
+        r_ = _damper_eye_reach(jd, du, axis, tube)
+        if r_ <= start - 2.0:
+            best = (r_, deg)
+            break
+        if r_ < best[0]:
+            best = (r_, deg)
+    jd["axis"] = H.unit(H.rodrigues(du * math.radians(best[1])) @ ax0)
+    jd["eye_twist_deg"] = float(best[1])
 
 
 def build_parts(B, axle, g, J):
@@ -543,7 +601,8 @@ def build_parts(B, axle, g, J):
             a_q = float((q - j["c"]) @ j["axis"])
             if j.get("single"):
                 bodies = [rocker_mount(B, key, j, prow, a_q, q,
-                                       (a, b, m["od"]), near)]
+                                       (a, b, m["od"]), near,
+                                       J[("rkb", s)])]
                 j["tab_shape"] = "single-shear pivot mount"
                 j["mount_side"] = 1.0 if a_q >= 0 else -1.0
             elif abs(a_q) - m["od"] / 2 > j["gap_mm"] / 2 + 6.0:
@@ -604,7 +663,14 @@ def build_parts(B, axle, g, J):
                 # stood into the upright's ears)
                 a = j["c"] + H.unit(jb["c"] - j["c"]) * (od / 2 - 1.5)
                 b = jb["c"] + H.unit(j["c"] - jb["c"]) * (od / 2 + BLADE_L)
-                B.rod(f"leg {j['key']}", a, b, *WISHBONE_TUBE)
+                leg = B.rod(f"leg {j['key']}", a, b, *WISHBONE_TUBE)
+                # coped where it meets the housing: a leg near the pivot's
+                # line stood past the housing's end into the bolt
+                room = B.cyl(f"leg {j['key']} bolt room",
+                             j["c"] - j["axis"] * (j["gap_mm"] / 2 + 1.0),
+                             j["c"] + j["axis"] * (j["gap_mm"] / 2 + 1.0),
+                             j["row"]["d_mm"] + 2.0)
+                B.boolean(f"leg {j['key']} coped", leg, room, "subtract")
                 leg_blade(B, f"leg {j['key']} end", jb, j["c"], od)
             if wb == "lca":
                 # the pushrod's clevis, welded across the legs
