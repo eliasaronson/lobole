@@ -52,6 +52,12 @@ import numpy as np
 # height, the ARB's preload). Deep-groove 6001 pair in the rocker's hub,
 # 61802 under the ARB's journal.
 GE_WISHBONE = "GE 12 E"
+# At a wishbone's inboard end the housing is as wide as the legs welded to
+# it (a 15.88 tube's end must sit on it), 18 mm, the bearing staked in its
+# middle; the tab's ears 1 mm clear of it each side, their bosses (the
+# spacers) out to the ball's faces
+INBOARD_HOUSING_W = 18.0
+INBOARD_GAP = INBOARD_HOUSING_W + 2.0
 GE_DAMPER = "GE 8 E"
 ROD_M8 = ("SAKAC 8 M", "SALKAC 8 M")
 ROD_M6 = ("SAKAC 6 M", "SALKAC 6 M")
@@ -123,7 +129,7 @@ def joints(axle, g):
                             ("lca_r", "LIR", u_l, "lca"),
                             ("uca_f", "UIF", u_u, "uca"),
                             ("uca_r", "UIR", u_u, "uca")):
-        j(key, g[p], ax_, "tab", wb, GE_WISHBONE, gap="B")
+        j(key, g[p], ax_, "tab", wb, GE_WISHBONE, gap=INBOARD_GAP)
     # the ball joints: the same bearing, in the upright's clevis along the
     # kingpin (the machined upright's slot, 12 wide, its bosses 1 mm), the
     # bolt in from outside and tapped into the inner ear
@@ -146,8 +152,10 @@ def joints(axle, g):
     j("rkp", g["RKP"], ru, "rocker", "pushrod", ROD_M8[1], shank=-ep,
       gap=ROCKER_GAP)
     # the rocker on two 6001s on an M12 through its tab
+    # (its ears clear of the rocker's plates and of the drop link's bosses,
+    # which stand 2-3 mm proud of the plates where its bolt crosses them)
     j("rka", g["RKA"], ru, "tab", "rocker", ROCKER_BEARING, bearing=2,
-      gap=ROCKER_GAP + 2 * ROCKER_PLATE_T + 2.0)
+      gap=ROCKER_GAP + 2 * ROCKER_PLATE_T + 8.0)
     # the damper's eyes: GE 8 E, frame end on a tab, shaft end in the rocker
     j("dmf", g["DMF"], perp(ru, ed), "tab", "damper_body", GE_DAMPER,
       gap=10.0)

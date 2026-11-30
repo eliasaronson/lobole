@@ -746,10 +746,12 @@ def moving_parts(g):
     ep = unit(g["RKP"] - g["PRL"])
     cbar = g["ARBC"].copy()
     cbar[1] = 2.0
+    # the rocker is two 5 mm plates 16 apart (fs_suspension): 26 mm thick
+    # along its axis, 18 wide at its arms' ends
     return [("pushrod", g["PRL"] + ep * 15, g["RKP"] - ep * 15, 15.88 / 2),
-            ("rocker arm p", g["RKA"], g["RKP"], 7.0),
-            ("rocker arm d", g["RKA"], g["RKD"], 7.0),
-            ("rocker arm b", g["RKA"], g["RKB"], 7.0),
+            ("rocker arm p", g["RKA"], g["RKP"], 13.0),
+            ("rocker arm d", g["RKA"], g["RKD"], 13.0),
+            ("rocker arm b", g["RKA"], g["RKB"], 13.0),
             ("damper body", g["DMF"] - ed * 12, g["DMF"] - ed * 117, 25.0),
             ("damper shaft", g["RKD"] + ed * 10, g["RKD"] + ed * 70, 6.0),
             ("drop link", g["RKB"], g["ARBE"], 4.0),
@@ -818,6 +820,10 @@ def _pair_clear(a0, a1, ra, b0, b1, rb, n=48):
 # pairs of moving parts that share no joint and must clear each other (the
 # pushrod's and the damper shaft's eyes share the rocker's pin envelope: the
 # car stage classes that pair as a joint)
+# ("pushrod", "damper shaft") is NOT held: with both arms square to their
+# links (this search's rocker) the two lines cross 60-80 mm from the
+# rocker at every pushrod point, yaw, pitch and either damper direction
+# tried (README "Open design questions"); the pair is measured, not held.
 PART_PAIRS = (("pushrod", "damper body"),
               ("pushrod", "drop link"), ("pushrod", "arb arm"),
               ("pushrod", "arb bar"), ("pushrod", "rocker arm d"),
@@ -831,13 +837,29 @@ PART_PAIRS = (("pushrod", "damper body"),
               ("arb bar", "rocker arm b"), ("arb bar", "damper shaft"))
 
 
+# The wishbones' legs are obstacles too (the whole car's clash sweep found
+# the front damper's body through the upper wishbone's rear leg once the
+# pushrods' mounts moved inboard): every moving part but the pushrod (which
+# lands on the LCA) keeps PART_GAP from each leg.
+WISHBONE_LEGS = (("lca f", "LIF", "LBJ"), ("lca r", "LIR", "LBJ"),
+                 ("uca f", "UIF", "UBJ"), ("uca r", "UIR", "UBJ"))
+LEG_R = 15.88 / 2
+
+
 def part_clearance(g):
-    """{part: mm clear of the nearest frame tube or pylon, and pair: mm
-    between two moving parts} (negative: into it)."""
+    """{part: mm clear of the nearest frame tube, pylon or wishbone leg,
+    and pair: mm between two moving parts} (negative: into it)."""
     mp = {n: (np.asarray(a, float), np.asarray(b, float), r)
           for n, a, b, r in moving_parts(g)}
     out = {n: round(min(_seg_clear(a, b, r), _box_clear(a, b, r)), 1)
            for n, (a, b, r) in mp.items()}
+    for n, (a, b, r) in mp.items():
+        for leg, p0, p1 in WISHBONE_LEGS:
+            if n == "pushrod" and leg.startswith("lca"):
+                continue
+            q0, q1 = np.asarray(g[p0], float), np.asarray(g[p1], float)
+            out[n] = min(out[n], round(_pair_clear(a, b, r, q0, q1, LEG_R),
+                                       1))
     for x, y in PART_PAIRS:
         out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
     return out
@@ -1023,8 +1045,8 @@ def stage_c(axle, pa, qb, prev=None):
     cands = []
     for dx in ROCKER_DX:
         for y in np.linspace(E["y"][0], E["y"][1], 13):
-            for z in np.linspace(300.0, 500.0, 11):
-                for yaw in (0.0, 15.0, -15.0, 30.0, -30.0):
+            for z in np.linspace(280.0, 500.0, 12):
+                for yaw in (0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0):
                     for arb in ("opposite", "pushrod", "back"):
                         c = {"rkp": (x0 + dx, float(y), float(z)),
                              "yaw": yaw, "arb": arb}

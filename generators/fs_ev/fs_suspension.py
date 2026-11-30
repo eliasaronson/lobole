@@ -164,8 +164,10 @@ class Builder:
         n = axis * sg
         w = HW.perp(toward, axis)
         o = np.asarray(c, float) + axis * s0
-        # 2D: u along w, v = n x w
+        # 2D: u along w, v = n x w; the neck at least the eye's radius
+        # long, so the outline holds the bolt's hole whatever the tube
         r = r_eye
+        reach = max(reach, r_eye)
         P1, P2, P3, P4 = (0.0, r), (reach, r), (reach, -r), (0.0, -r)
         v = np.cross(n, w)
         # the arc's middle on the far side from the neck
@@ -305,6 +307,9 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=()):
     return ids
 
 
+BOX_NEAR_T = 10.0     # a box bracket's near ear: the bolt is tapped into it
+
+
 def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     """A tab whose tube lies beyond one ear along the bolt: one block from
     the far ear's outside to the tube's axis (the eye round the bolt and a
@@ -323,6 +328,13 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     depth = gap / 2 + HW.TAB_T + abs(a_q)
     e = B.ear(f"{name} bracket", c, ax, s_far, depth, R_EYE[size] + 2.0,
               row["d_mm"], w, reach + 1.0, sgn=sg)
+    # hollow beyond the near ear: a box of 4 mm walls to the tube, open at
+    # the tube's end (a solid block was ~0.3 kg a tab)
+    inner = B.ear(f"{name} bracket box", c, ax, sg * (gap / 2 + BOX_NEAR_T),
+                  abs(a_q) + tube[2] - (gap / 2 + BOX_NEAR_T),
+                  R_EYE[size] + 2.0 - HW.TAB_T, 0.0, w,
+                  reach + 1.0 + tube[2], sgn=sg)
+    e = B.boolean(f"{name} bracket hollow", e, inner, "subtract")
     r_slot = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
     slot = B.cyl(f"{name} gap", c - ax * gap / 2, c + ax * gap / 2,
                  2 * r_slot)
@@ -356,6 +368,15 @@ def _to_tube(c, ax, s_mid, tube):
     else:
         p = _seg_near(o, a - H.unit(dvec) * 80, b + H.unit(dvec) * 80)[1]
     w = (p - c) - ((p - c) @ ax) * ax
+    if np.linalg.norm(w) < 2.0:
+        # the tube's axis crosses the ear's plane at the bolt: the eye
+        # itself sits on the tube; a short neck toward the tube's own
+        # nearest point keeps the outline a plate
+        q = _seg_near(c, a, b)[1]
+        w = (q - c) - ((q - c) @ ax) * ax
+        if np.linalg.norm(w) < 1e-6:
+            w = any_perp(ax)
+        return w, 2.0
     return w, float(np.linalg.norm(w)) + 1.0
 
 
@@ -378,6 +399,28 @@ def resolve_joints(d, axle, g):
             j["row"] = row
             j["side"] = s
             out[(j["key"], s)] = j
+    for s in SIDES:
+        # A wishbone's leg leaves its inboard housing at an angle to the
+        # pivot axis, so it moves along the bolt as it leaves: the tab's
+        # ears stand clear of where the leg is at the ear's radius (the
+        # car's clash sweep found the legs in the ears), the bosses
+        # spanning the difference as spacers.
+        for key, bj in (("lca_f", "lbj"), ("lca_r", "lbj"),
+                        ("uca_f", "ubj"), ("uca_r", "ubj")):
+            j = out[(key, s)]
+            dl = H.unit(out[(bj, s)]["c"] - j["c"])
+            cos = abs(float(dl @ j["axis"]))
+            sin = math.sqrt(max(1e-9, 1.0 - cos * cos))
+            rho = R_EYE[bolt_size(j["row"])] + 1.0
+            a = rho * cos / sin + (WISHBONE_TUBE[0] / 2) / sin
+            j["gap_mm"] = max(j["gap_mm"], 2.0 * (a + 1.0))
+        # the rocker's tab clear of the drop link's oblique bosses and the
+        # heads on them
+        jb, jr = out[("rkb", s)], out[("rka", s)]
+        cosb = abs(float(jb["axis"] @ H.unit(jb["oblique"])))
+        half = (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T) / cosb + 1.0 \
+            + 7.0 * math.tan(math.acos(cosb))
+        jr["gap_mm"] = max(jr["gap_mm"], 2.0 * (half + 4.5 + 1.0))
     return out
 
 
@@ -453,8 +496,7 @@ def build_parts(B, axle, g, J):
                 # reaching along the bolt to the tube
                 u_bracket(B, key, j, prow, a_q, q, (a, b, m["od"]), near)
                 j["tab_shape"] = "U-bracket"
-                # its base is solid to the tube on that side: the bolt goes
-                # in from the far ear and is tapped into the base
+                # the bolt goes in from the far ear, tapped into the near
                 j["tapped_toward"] = 1.0 if a_q > 0 else -1.0
             else:
                 clevis(B, key, j, prow, HW.TAB_T, q - j["c"], reach,
@@ -492,12 +534,16 @@ def build_parts(B, axle, g, J):
             od = row["D_mm"] + 2 * HW.HOUSING_WALL
             for j in pv + [jb]:
                 B.ring(f"housing {j['key']}", j["c"], j["axis"], od,
-                       row["D_mm"], row["C_mm"])
+                       row["D_mm"], HW.INBOARD_HOUSING_W if j in pv
+                       else row["C_mm"])
             for j in pv:
                 # each leg from its pivot's housing to the ball joint's,
                 # ending 1.5 mm into each housing's wall
+                # (at the outboard housing, only the bearing's C wide, the
+                # leg ends ON its outside: 1.5 mm in, the 15.88 leg's edge
+                # stood into the upright's ears)
                 a = j["c"] + H.unit(jb["c"] - j["c"]) * (od / 2 - 1.5)
-                b = jb["c"] + H.unit(j["c"] - jb["c"]) * (od / 2 - 1.5)
+                b = jb["c"] + H.unit(j["c"] - jb["c"]) * (od / 2)
                 B.rod(f"leg {j['key']}", a, b, *WISHBONE_TUBE)
             if wb == "lca":
                 # the pushrod's clevis, welded across the legs
@@ -599,38 +645,47 @@ def build_parts(B, axle, g, J):
 
 
 def rocker_plates(B, m, u, J, s):
-    """The rocker's two plates square to its axis, ROCKER_GAP apart: the
-    hull of its four eyes, a hole at each (the hub's at the pivot)."""
+    """The rocker's two plates square to its axis, ROCKER_GAP apart: each
+    a Y of three arms (the hub's circle to each eye's), unioned, a hole at
+    each eye and the hub's at the pivot."""
     c0 = m("RKA")
     w = HW.perp(m("RKP") - c0, u)
     v = np.cross(u, w)
-    pts2 = []
-    holes = []
     jb = J[("rkb", s)]
     tilt = math.acos(min(1.0, abs(float(jb["axis"] @ u))))
     # the drop link's bolt crosses the plates at `tilt`: their holes clear
     # it, and its bosses (oblique_bosses) carry it
     hb = jb["row"]["d_mm"] + 2 * ((HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
                                   * math.tan(tilt) + 1.0)
-    for k, r, hd in (("RKA", 18.0, 22.0), ("RKP", 11.0, 8.0),
-                     ("RKD", 11.0, 8.0), ("RKB", 12.0, hb)):
+    R_HUB, R_EYE_ARM = 15.0, 9.0
+    arms = []
+    for k, hd in (("RKP", 8.0), ("RKD", 8.0), ("RKB", hb)):
         p = m(k) - c0
         x, y = float(p @ w), float(p @ v)
-        for i in range(24):
-            a = 2 * math.pi * i / 24
-            pts2.append((x + r * math.cos(a), y + r * math.sin(a)))
-        holes.append((x, y, hd))
-    hull = _hull(pts2)
-    ents = [_line(hull[i], hull[(i + 1) % len(hull)]) for i in range(len(hull))]
-    for x, y, hd in holes:
+        pts = []
+        r_end = max(R_EYE_ARM, hd / 2 + 2.5)
+        for (cx, cy, r) in ((0.0, 0.0, R_HUB), (x, y, r_end)):
+            for i in range(24):
+                a = 2 * math.pi * i / 24
+                pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        hull = _hull(pts)
+        ents = [_line(hull[i], hull[(i + 1) % len(hull)])
+                for i in range(len(hull))]
+        ents.append({"type": "circle", "center": [0.0, 0.0],
+                     "radius": 11.0})
         ents.append({"type": "circle", "center": [x, y], "radius": hd / 2})
+        arms.append((k, ents))
     # both plates sketched on planes facing +u (a plane facing -u would
     # mirror the outline: v = normal x u), the minus one from its outside
     for sg in (1.0, -1.0):
         o = c0 + u * (HW.ROCKER_GAP / 2 if sg > 0
                       else -(HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T))
-        B.extrude(f"plate {'+' if sg > 0 else '-'}", o, u, w, ents,
-                  HW.ROCKER_PLATE_T)
+        tag = "+" if sg > 0 else "-"
+        ids = [B.extrude(f"plate {tag} arm {k}", o, u, w, ents,
+                         HW.ROCKER_PLATE_T) for k, ents in arms]
+        body = ids[0]
+        for i in ids[1:]:
+            body = B.boolean(f"plate {tag} union", body, i, "union")
 
 
 def oblique_bosses(B, J, s):
@@ -643,12 +698,19 @@ def oblique_bosses(B, J, s):
             continue
         b, c, row = j["axis"], j["c"], j["row"]
         cos = abs(float(b @ H.unit(j["oblique"])))
-        half_out = (j["gap_mm"] / 2 + HW.ROCKER_PLATE_T) / cos + 2.0
+        # proud of the plate by more than the plate's slope across the
+        # head's footprint (an M6 hex is 11 across its corners)
+        half_out = (j["gap_mm"] / 2 + HW.ROCKER_PLATE_T) / cos + 1.0 \
+            + 7.0 * math.tan(math.acos(cos))
         j["bolt_half"] = half_out
+        # wider than the plates' clearing hole (rocker_plates), so it is
+        # welded into it
+        hole = row["d_mm"] + 2 * ((HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
+                                  * math.tan(math.acos(cos)) + 1.0)
         for sg in (1.0, -1.0):
             B.cyl(f"{key} boss {'+' if sg > 0 else '-'}",
                   c + b * sg * row["B_mm"] / 2, c + b * sg * half_out,
-                  row["d_mm"] + 10.0, bore=row["d_mm"])
+                  max(row["d_mm"] + 10.0, hole + 4.0), bore=row["d_mm"])
 
 
 def _hull(pts):
@@ -853,10 +915,15 @@ def place_hardware(d, axle, occ, J):
                 length = HW.bolt_length(j["gap_mm"] + 2 * ear, size)
                 nut = c - axis * (j["gap_mm"] / 2 + ear)
         elif j.get("tapped_toward"):
+            # in from the far ear, tapped into the box's 10 mm near ear
+            # (a nut inside the box sat in the tube)
             out = -axis * j["tapped_toward"]
             head = c + out * (j["gap_mm"] / 2 + HW.TAB_T)
-            length = HW.bolt_length(HW.TAB_T + j["gap_mm"]
-                                    + 1.5 * row["d_mm"], size, nut=False)
+            length = HW.bolt_length(j["gap_mm"] / 2 + HW.TAB_T
+                                    + j["gap_mm"] / 2 + BOX_NEAR_T - 1.0,
+                                    size, nut=False)
+            length = max(L_ for L_ in HW.ISO4017_L
+                         if L_ <= HW.TAB_T + j["gap_mm"] + BOX_NEAR_T - 1.0)
             nut = None
         elif j.get("bolt_half"):
             out = axis
