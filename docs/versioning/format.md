@@ -378,6 +378,7 @@ here; the golden corpus and git history cover them.
 | 245 | Three standard-part feature types ([spherical plain bearings and rod ends](../parts/README.md#spherical-plain-bearings-and-rod-ends)): `SphericalBearing` {`designation`} (an ISO 12240-1 series E outer ring, `GE 12 E`), `RodEnd` {`designation`} (an ISO 12240-4 rod end's housing, `SIKAC 8 M`, `SALKAC 8 M`, `SI 10 E`) and `SphericalInnerRing` {`designation`} (the ball of either, by its bearing's designation). An unknown designation is refused on regeneration naming the carried ones; a build that does not know the types refuses the file. Golden `v245-spherical-parts` |
 | 246 | An occurrence's `transform` may carry `mirror: true`, the part's opposite hand placed ([mirrored occurrences](../assemblies/README.md#mirrored-occurrences)), written only when set; a part may carry `hand_names` {`as_modelled`, `mirrored`}, what the BOM, balloons and drawings call its two hands. A `mirror` that is not a boolean, a `hand_names` key that is not one of the two or not a string are refused; an older build refuses both keys. Goldens `v246-mirrored-occurrence` (assembly), `v246-hand-names` |
 | 247 | Shell models ([../simulation/README.md#shell-studies](../simulation/README.md#shell-studies)): a simulation's `geometry.shells` (`[{body?, faces?, thickness_mm?, thickness_mm_expr?}]`, absent when none), and a static or modal result's shell bodies, each with `shell {elements, nodes, faces: [{face, thickness_mm}], modelled_volume_mm3, body_volume_mm3, left_out: [{face, area_mm2, element?, feature?}]}` and its fields' `stress_top` and `stress_bottom` (six a node, Voigt). Golden `v247-shell-geometry`. |
+| 248 | A requirement's measure kind `flexure` {`document`: a part, `study`, `face`, `root`: a list of faces, `deflection_mm` \| `fold_deg` (exactly one), `direction`?, `permissible_strain_pct`?, `flex_plane`?: `in_layer` \| `across_layers`, `design_factor`?, `case`?}, bound `pass`: a member meant to bend, held to its root's strain at the deflection it is designed for ([flexure](../requirements/README.md#flexure)). A build that does not know it refuses the file; both or neither of the deflection and the fold, a number that is not over 0, a design factor under 1, a root that is not a list and an unknown flex plane are refused. Golden `v248-flexure-requirement` |
 
 ## Pending changes
 
@@ -387,7 +388,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A requirement's measure kind `flexure` {`document`: a part, `study`, `face`, `root`: a list of faces, `deflection_mm` \| `fold_deg` (exactly one), `direction`?, `permissible_strain_pct`?, `flex_plane`?: `in_layer` \| `across_layers`, `design_factor`?, `case`?}, bound `pass`: a member meant to bend, held to its root's strain at the deflection it is designed for ([flexure](../requirements/README.md#flexure)). A build that does not know it refuses the file; both or neither of the deflection and the fold, a number that is not over 0, a design factor under 1, a root that is not a list and an unknown flex plane are refused. Golden `vNEXT-flexure-requirement` |
 
 ## Paths in a project
 

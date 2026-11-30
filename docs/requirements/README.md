@@ -148,7 +148,7 @@ designed for.
 Tests: `tests/snap_hook_smoke.py` (the study scaled to the hook's undercut
 against the feature's own strain, each source of the limit, twice the
 deflection, past yield, a fold, every refusal), golden
-`vNEXT-flexure-requirement`.
+`v248-flexure-requirement`.
 
 ### A mate's whole range
 
