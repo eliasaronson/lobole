@@ -143,8 +143,8 @@ the Keizer shells and our centre are modelled.
 | mass without driver, modelled parts | 190.0 kg | <= 205 | pass |
 | the same plus a 28 kg allowance for what is not modelled | 218.0 kg | <= 205 | miss |
 | mass with driver | 265.0 kg | | |
-| CoG with driver (x from the front axle, z up) | 808.3, 0.4, 269.0 mm | z <= 270 | pass |
-| CoG without driver | 915.7, 0.5, 234.5 mm | | |
+| CoG with driver (x from the front axle, z up) | 808.3, 0.4, 268.7 mm | z <= 270 | pass |
+| CoG without driver | 915.7, 0.5, 234.1 mm | | |
 | front / rear, with driver | 47.5 / 52.5 % | 45-49 % front | pass |
 | tilt (T 2.9.3), static rigid criterion | h 269 < 344 mm; tips at 65.7 deg | 60 deg | pass |
 | lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
@@ -239,21 +239,16 @@ then the exact boolean for each flagged pair, resolved to its leaves by
 their id chains (a bought bolt's occurrences all share its name): ~750 leaf
 pairs, ~5 min. Eleven overlaps are by design (`stage_car.DESIGNED`: each
 damper's shaft in its body, the pedal box's master cylinders, the driver
-stand-in). 330 pairs touch: the suspension's joints (every ball on its
+stand-in). 318 pairs touch: the suspension's joints (every ball on its
 bolt, every bolt in its clevis, every tab on the frame) among them.
 
-**63 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
-RESOLVE"), after the frame round and this one:
+**27 pairs are left to resolve** (`car.json` `clash.exact`, class "TO
+RESOLVE"), none of them inside the suspension:
 
-- the suspension's own (this round's, 40): the pushrod through the
-  damper's shaft on all four corners (Open design questions); the front
-  damper's body through the upper wishbone's rear leg and its tab; the
-  rockers' tabs through the rockers (front) and the rear drop links' rod
-  ends and bolts; the wide inboard tabs still touching their oblique legs
-  (2-240 mm^3); two rear box brackets' bolts through their tubes; the front
-  damper's and upper wishbone's tabs overlapping; the rear lower legs into
-  the uprights' ears (42 mm^3). The joints' contact requirements all pass:
-  they hold the pairs a joint is made of, the sweep finds the rest.
+- the rear lower front pivots' bolts in the accumulator's gusset at rear
+  post 1 (104 mm^3 each side): the post moved 44 mm so the upper pivot's
+  bolt misses it, and the accumulator's mounts follow the posts when its
+  stage runs again.
 - the rear tires and the undertray (4400 mm^3 each side): the bought tire
   is 20 mm wider and the undertray's edge (FLOOR_HALF 490) now lies 0.5 mm
   past its inboard plane: the aero stage's.
@@ -542,12 +537,16 @@ and at lock it swung into the tie rod and the pushrod's lower rod end
 (python sweeps; the app's clearance requirements read the pushrod's
 clash). Two hardpoints moved, every other kinematic number unchanged
 (fs_hardpoints.json): **the front steering arm 15 mm further back**
-(`tro_dx` 70 -> 85: the tie rod passes ~6 mm behind the motor at lock,
-for bump steer 0.034 -> 0.048 deg over +-30 mm, a miss of the 0.03
-target, and 35.2 mm of rack to lock, was 29.2) and **the pushrods' lower
-mounts 40 mm further inboard on the LCAs** (`PRL_IN` 95 -> 135; the
-rockers re-derived for the same 0.85 motion ratio, every pickup still
-15-40 mm off its tube).
+(`tro_dx` 70 -> 85: the tie rod passes ~7 mm behind the motor at lock)
+and **the pushrods' lower mounts 40 mm further inboard on the LCAs**
+(`PRL_IN` 95 -> 135; the rockers re-derived for the same 0.85 motion
+ratio, every frame pickup still 15-40 mm off its tube). The steering arm's
+move cost bump steer (0.034 -> 0.048 deg over +-30 mm) only because the
+rack's ends were held to the frame's pickup envelope (y >= 185), as if they
+were frame pickups; they are on the rack, whose housing is clamped to the
+footwell's floor. Freed (`RACK_END_Y_MIN` 150; fs_frame no longer posts or
+tabs them, but its link check still keeps the tie rods off the tubes),
+stage B puts them at y 164: **bump steer 0.002 deg, Ackermann 50 %**.
 
 ### The uprights
 
@@ -559,8 +558,8 @@ static study on the GPU (`corner.json` `upright*.machined.static`):
 
 | upright | mass | least factor of safety (7075-T6 yield, the app's) |
 |---|---|---|
-| front | 1.82 kg | 3.11 (cornering; braking 3.42) |
-| rear | 1.88 kg (was 2.05) | 3.35 (cornering; was 7.5) |
+| front | 1.81 kg | 3.40 (cornering; braking 4.40) |
+| rear | 1.86 kg (was 2.05) | 3.65 (cornering; was 7.5) |
 
 The rear's toe-link arm and ears thin to the front's. Thinner was tried and
 refused by its study: arms 16 / spines 11 put 308 MPa at the upper ball
@@ -585,14 +584,50 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | joint | bought part | on | in |
 |---|---|---|---|
 | wishbones' inboard pivots | GE 12 E, bolt along the pivot axis | a double-shear tab (two 4 mm ears; a box bracket where the tube lies beyond one ear along the bolt) | an 18 mm housing (the legs' width) welded to the wishbone's legs, the tab's bosses as spacers |
-| ball joints | GE 12 E, the bolt along the kingpin, tapped into the inner ear | the machined upright's clevis (1 mm bosses) | the wishbone's welded outer housing |
+| ball joints | GE 12 E, the bolt along the kingpin into a 21 mm steel wire thread insert in the inner ear and the arm below it | the machined upright's clevis (1 mm bosses) | the wishbone's welded outer housing; the legs' ends flattened to the housing's 7 mm |
 | tie rod / toe link | SAKAC 8 M (RH) at the upright, SALKAC 8 M (LH) inboard | the upright's clevis; the rack's end clevis (front), a frame tab (rear) | threaded inserts in the tube |
 | pushrod | SAKAC 8 M at the LCA's clevis, SALKAC 8 M at the rocker | a clevis welded across the LCA's legs, square to the pushrod; the rocker's plates | inserts |
-| rocker | two 6001 in its hub, an M12 through its tab | a double-shear tab | the rocker (two 5 mm plates, a hub) |
-| damper eyes | GE 8 E in each eye | a tab; the rocker's plates | the damper's eyes |
+| rocker | two 6001 in its hub on a 12.9 M12 socket-head pin | a single-shear pivot mount on the tube's side of the rocker (12 mm face, boxed to the tube), the pin tapped into it; 3.9 kN at 14 mm is 323 MPa of bending, 3.3 on its yield | the rocker (two 5 mm plates, a hub; an outrigger plate for the damper's eye) |
+| damper eyes | GE 8 E in each eye | a tab, its eye turned about the damper's axis until the tab's necks leave the body's side (front 10 deg; the eye swings under 2 deg, inside the bearing's 15); at the rocker a clevis of its side plate and an outrigger plate, the damper standing 30 mm (front) / 20 mm (rear) beside the rocker along its axis | the damper's eyes |
 | ARB drop link | SAKAC 6 M at the rocker (its bolt square to the link, through bosses proud of both plates), SALKAC 6 M at the arm | the rocker; a clevis on the ARB's arm | inserts |
 | ARB journal | 61802 | a plate housing on its tab | the bar's turned end |
 
+- **The damper stands beside the rocker.** With both of the bell-crank's
+  arms square to their links the pushrod and the damper lie in one plane
+  and cross 60-80 mm below the rocker, whatever the pushrod point, the
+  damper's yaw or pitch (round 1 hid it as a "designed" overlap). Bending
+  the arms off square either crosses the pushrod with the damper's arm or
+  needs a 4x longer arm for the motion ratio. So the rocker search
+  (`fs_hardpoints.stage_c`, `DOFF_GRID`) moves the damper's two eyes along
+  the rocker's axis -- which changes no kinematic number -- and holds the
+  pushrod 3 mm off the shaft, the body and the outrigger: 30 mm out at
+  the front, 20 mm (the other way) at the rear, motion ratio 0.850, the same 60 mm of
+  travel and 51 mm of damper stroke. The eye's clevis is the rocker's side
+  plate and an outrigger plate on a rib along the damper's arm. The search
+  also keeps every moving part off the wishbones' legs and their pivots'
+  tabs (a 22 mm envelope round each pivot; the pushrod 8 mm more off the
+  upper legs, for its swing as the wheel steers), keeps the neck of the
+  rocker's pivot mount to its tube 40 deg clear of every arm (the arms
+  turn ~20 deg each way), and puts the ARB's bearing where its tube is
+  inboard of the arm. The rocker turns on a pin from one side only
+  (a second ear's path to the frame crossed the rocker's sweep wherever
+  the tube lay beyond it), the drop link's joint's room over +-25 deg cut
+  out of the mount's face, and the outrigger starts past halfway out the
+  damper's arm, outside the mount's reach.
+- **The pivot bolts miss the posts.** A wishbone's pivot bolt, its head and
+  its nut (11 mm round its line, 40 mm either side) pass the tube its tab
+  is welded to, or that tube lies beyond them along the bolt (a box
+  bracket): the frame's post placement (`fs_frame._bolt_line_violation`)
+  and the pickups' slides (`fs_hardpoints._bolt_line_clear`) both hold it.
+  A post 25 mm along the rear upper front pivot's bolt and 9 mm off its
+  line took the bolt and its nut through it.
+- **The tabs clear the legs.** A wishbone's leg leaves its inboard
+  housing at an angle to the pivot, so it moves along the bolt as it
+  leaves: each inboard tab's ears stand clear of where the leg is at the
+  ear's radius (its bosses spanning the difference as spacers), and the
+  leg's room over +-8 deg of its swing is cut out of the ears. At the
+  outboard end the leg is flattened to the housing's 7 mm, so it passes
+  between the upright's clevis ears.
 - **The bearing is the joint.** Each spherical bearing and rod end is the
   app's ISO 12240 part: two pieces and a `Swivel` ball mate whose cone is
   the catalogue's tilt. The ball is fastened to the part that holds the pin,
@@ -604,9 +639,10 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   {ball_rotation}`); every static tilt is in the receipt and inside its
   cone, and both axles' studies solve every sample.
 - **Bolts**: ISO 4017 with ISO 4032 nuts, their lengths from the grip and
-  the table's series; at the upright's ball joints the bolt is tapped into
-  the inner ear (no room for a nut), in a box bracket its nut is inside the
-  box. Every bolt is an
+  the table's series; at the upright's ball joints (no room for a nut:
+  the arm and the web are under the inner ear) the bolt goes 21 mm into a
+  steel wire thread insert, 1.75 d, the bolt's full strength in 7075; in a
+  box bracket it is tapped into the 10 mm near ear. Every bolt is an
   order of magnitude over its load: the worst frame joint is the front LCA's
   front pivot, 5.2 kN in braking (`susp_hardware.joint_loads`, the frame's
   own equilibrium of the corner): an M12 8.8 in double shear at 23 MPa of
@@ -644,12 +680,11 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 |---|---|---|---|
 | camber at ride height | -1.00 deg | -1.00 deg | -1.0 +- 0.05 |
 | camber gain | -0.0485 deg/mm | -0.0514 deg/mm | -0.048 / -0.050 +- 0.004 deg/mm |
-| bump steer, toe min .. max | -0.048 .. +0.000 deg | -0.002 .. +0.002 deg | +-0.03 deg |
+| bump steer, toe min .. max | -0.002 .. +0.002 deg | -0.002 .. +0.002 deg | +-0.03 deg |
 | motion ratio | 0.850 | 0.850 | 0.85 +- 0.02 |
 | travel, jounce | 60 / +30 mm | 60 / +30 mm | >= 50 / >= 25 (T 2.5.1) |
 
-Misses, each the receipt's: the front bump steer (the steering arm's
-move, above); the roll centre's lateral migration (37 / 50 mm per degree
+Misses, each the receipt's: the roll centre's lateral migration (37 / 50 mm per degree
 against 15) and its heave slope (-1.2 / -1.4 against +-0.6), the cost of
 the frame's narrow pickup envelope, unchanged from the first round.
 
@@ -681,29 +716,13 @@ the frame's narrow pickup envelope, unchanged from the first round.
 
 ## Open design questions
 
-- **CoG height**: 289 mm as the car stage last measured it, ~268 mm by
-  the frame round's estimate with the 50 deg seat and the new frame
-  ([Centre of mass](#centre-of-mass)); the car stage's run decides it.
-- **Mass**: the modelled car is 186 kg; with the allowance for what is not
-  modelled it is 215 kg against 205. The frame is 9.3 kg over its 30 kg
+- **Mass**: the modelled car is 190 kg; with the allowance for what is not
+  modelled it is 218 kg against 205. The frame is 9.1 kg over its 30 kg
   target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
-  the corners are 15 kg each.
-- **The front bump steer** (0.048 deg over +-30 mm against 0.03): the
-  steering arm moved back to clear the motor once the brake moved inboard
-  ([The brake inside the rim](#the-brake-inside-the-rim)). A rack higher
-  than the frame's pickup envelope allows, or a shorter motor, would win
-  it back.
-- **The pushrod crosses the damper's shaft** 60-80 mm from the rocker, on
-  both axles: with both rocker arms square to their links (the rocker
-  search's construction) the two lines cross at every pushrod point, yaw,
-  pitch and damper direction tried; round 1 hid it as a "designed" overlap
-  ("eyes at one pin"), the car's clash sweep now reports it. The fix is the
-  rocker's: the damper's eye offset along the rocker's axis (an outrigger
-  plate), or a bell-crank whose arms are not square to their links. Not
-  done in this round.
-- **The lower ball joints' bolts** are tapped into the uprights' inner ears
-  (the gearbox's wall sits under them: no room for a nut), 6 mm of 7075:
-  a steel thread insert, or a longer inner ear, is the shop's call.
+  the corners are 15 kg each. CoG with driver 268.7 mm against 270.
+- **The rack's housing clamps**: the rack's ends are free of the frame's
+  pickup envelope now; the housing's two clamps on the footwell floor are
+  not modelled (the controls round, with the pinion).
 - **80 kW at 3p**: decided (Power and the cells): the P50B in six
   sections and a power map; the accumulator stage has to adopt it.
 - **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
