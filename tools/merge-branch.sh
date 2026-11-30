@@ -386,9 +386,58 @@ if [ -n "$wt" ] && [ -d "$wt" ]; then
     git worktree unlock "$wt" 2>/dev/null || true
     # A generator's output lives in the worktree's untracked scratch/, which
     # the rm below would take with it. Carry it over, never over main's own.
+    # A PROJECT FOLDER (.lob, .dsgn) moves whole or not at all: merged file by
+    # file, the older copy's files that the newer one's saves removed come
+    # back untracked beside them, and one claiming a file's id refuses the
+    # open (docs/versioning/README.md#a-file-no-save-wrote). One main already
+    # has stays main's; the worktree's goes beside it, named for the branch.
     if [ -d "$wt/scratch" ]; then
       mkdir -p "$root/scratch"
-      cp -a -n "$wt/scratch/." "$root/scratch/"
+      projects=()
+      while IFS= read -r -d '' p; do
+        projects+=("${p#"$wt/scratch/"}")
+      done < <(find "$wt/scratch" -type d \( -name '*.lob' -o -name '*.dsgn' \) \
+                 -prune -print0)
+      for rel in "${projects[@]}"; do
+        dest="$root/scratch/$rel"
+        # The same last save on both sides, nothing uncommitted: nothing to
+        # carry. (A project without a history is never taken as the same.)
+        if [ -d "$dest/.git" ] && [ -d "$wt/scratch/$rel/.git" ] &&
+           [ "$(git -C "$dest" rev-parse -q HEAD 2>/dev/null)" = \
+             "$(git -C "$wt/scratch/$rel" rev-parse -q HEAD 2>/dev/null)" ] &&
+           [ -z "$(git -C "$dest" status --porcelain 2>/dev/null)" ] &&
+           [ -z "$(git -C "$wt/scratch/$rel" status --porcelain 2>/dev/null)" ]; then
+          continue
+        fi
+        # Main's last save is in the worktree's history and main has nothing
+        # uncommitted (the worktree started from main's copy and saved on):
+        # the worktree's REPLACES main's, whole.
+        mainHead="$(git -C "$dest" rev-parse -q HEAD 2>/dev/null || true)"
+        if [ -n "$mainHead" ] &&
+           [ -z "$(git -C "$dest" status --porcelain 2>/dev/null)" ] &&
+           git -C "$wt/scratch/$rel" merge-base --is-ancestor "$mainHead" HEAD \
+             2>/dev/null; then
+          rm -rf "$dest"
+          echo "merge-branch: scratch/$rel is the worktree's (main's last save" \
+               "is in its history)"
+        elif [ -e "$dest" ]; then
+          dest="$dest.$branch"
+          rm -rf "$dest"
+          echo "merge-branch: main has scratch/$rel; the worktree's copy is" \
+               "scratch/$rel.$branch"
+        fi
+        mkdir -p "$(dirname "$dest")"
+        cp -a "$wt/scratch/$rel" "$dest"
+      done
+      # Everything else file by file, never over a file main has.
+      (cd "$wt/scratch" &&
+         find . -type d \( -name '*.lob' -o -name '*.dsgn' \) -prune \
+           -o ! -type d -print0) |
+        while IFS= read -r -d '' f; do
+          [ -e "$root/scratch/$f" ] || [ -L "$root/scratch/$f" ] && continue
+          mkdir -p "$(dirname "$root/scratch/$f")"
+          cp -a "$wt/scratch/$f" "$root/scratch/$f"
+        done
       echo "merge-branch: kept $wt/scratch in scratch/ (existing files untouched)"
     fi
     rm -rf "$wt"
