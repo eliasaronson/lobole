@@ -209,33 +209,139 @@ geometry).
 ### Bodywork
 
 `fs_bodywork.py`, checked in the aero stage (`aero.json` `bodywork`,
-`requirements`, `studies`), placed in the car as `Bodywork (car)`.
+`panels`, `requirements`, `cockpit_rays`, `studies`), placed in the car as
+`Bodywork (car)`. **Does the car not need body panels? It does, and has
+them now**: T 2.3.1 wants no openings into the cockpit but the cockpit
+opening, T 4.7 a floor closeout from the bulkhead to the firewall; and the
+frame's open bays, the footwell's especially, are what the driver's legs
+would otherwise face.
 
-- **Undertray**: its underside at z 36 (T 2.2.1's 30, 1 mm over the 35 mm
-  target) from x 290 (behind the front tires' keep-out) to the frame's rear
-  plane, |y| <= 490 (9.75 mm inside the rear tires' inboard plane). A 5 mm
-  CFRP/Nomex sandwich under the frame (its top 1.3 mm under the rails'
-  42.3), 10 mm outboard of it; a 12 deg diffuser ramp to x 1950 (T 8.2.3a's
-  limit less 43 mm) with a 3 mm fence on each side; four 30 mm vents
-  (T 2.3.3). 3.8 kg by its layup. Held at 18 mounts on the lower rails and
-  the floor crosses (fixed patches in the FEM; the tabs are not modelled).
-- **T 8.3 on the undertray** (GPU, ~20 s a case, 720k DOF): 200 N over
-  225 cm^2 deflects 1.0-1.6 mm (<= 10), 50 N at a point 1.1-2.6 mm (<= 25).
-  The model is the panel solid at the 10 mm sandwich's bending stiffness:
-  upper bounds, except that core shear is not in it.
-- **Nose**: a 1.2 mm CFRP skin over the impact attenuator from x -730 to
-  4.3 mm ahead of the bulkhead, its tip's whole perimeter rounded 40 mm and
-  every other surface sloping under 23 deg from the forward direction
-  (T 2.3.4). 0.55 kg; 21 mm clear of the IA envelope, 7 mm of the front
-  wing.
-- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1130, 8 mm outboard of the
-  side impact structure's tubes to |y| 480, open toward the frame and onto
-  the undertray. 1.7 kg the pair.
-- Aero box: the undertray and sidepods are held to T 8.2 like the wings
-  (the box now carries T 8.2.1c, the tire-top plane between the front
-  tires and the head restraint). A copy of the undertray lowered 10 mm is
-  the negative control: it fails T 2.2.1 at 26 mm, as it must.
-- No downforce is claimed or estimated for the floor (no CFD).
+- **The panels**: flat plates laid on the frame's faces, each in a plane
+  fitted to its tubes and moved out until every tube is inside it plus a
+  2 mm standoff (the tab under it): the footwell's sides from the AIP to
+  the front hoop, the slant from the bulkhead's top corner to the hoop's
+  bend, the footwell's top on the hoop braces, the bay from the front hoop
+  to 60 mm under the sidepods, a cockpit surround on each SIS upper (the
+  cockpit opening's edge, lapping 0.5 mm over the sidepods' top), and the
+  tractive system's cover on the rear upper rails from the firewall to the
+  rear plane. Ten panels, 1.51 kg by their layup.
+- **Their material**: a 3.5 mm sandwich of two 0.3 mm CFRP faces on 2.9 mm
+  of Rohacell 51, 1.08 kg/m^2, against 1.55 for a 1 mm solid CFRP skin and
+  2.68 for 1 mm 5052. The thickness is what T 2.4.1 needs: a 1 mm edge
+  rounds to 0.5 at most, the rule asks 1 everywhere and 3 forward-facing;
+  every outer edge here is rounded 3.2. And it is 17 times the solid
+  skin's bending stiffness, so a panel needs no rib between its tabs.
+- **The floor closeout (T 4.7)**: one 0.5 mm 5052-H32 sheet under the lower
+  rails, its top on their underside, from the bulkhead's face (x -582) to
+  the firewall (1173), out under the side panels' bottom edges: 0.91 m^2,
+  1.22 kg. Aluminium because T 4.7.3 asks "solid, non-brittle" and a CFRP
+  sheet is brittle by any reading; 0.5 mm because nothing rests on it (the
+  heels are on the pedal tray, the seat on its cross) and behind x 290 the
+  undertray lies 0.3 mm under it.
+- **Openings**: where a suspension or steering part (over +-30 mm of
+  travel and the rack to either lock), a pickup's hardware or a frame
+  member passes through a panel, a hull 6 mm round it is cut
+  (`fs_bodywork.openings`), opened through the edge where it comes within
+  10 mm of it. The footwell's sides have six each (0.030 m^2: the
+  wishbones' legs and pickups, the tie rod, the damper, the rocker and its
+  pushrod, the ARB), the bay one (a pickup's tab), the TS cover six (the
+  bolted struts and braces, the rear wing's pylons, the rear rockers'
+  tabs). The slant, the top and the surrounds have none.
+- **Fasteners**: 64 M5 ISO 7380 button heads through the panels into M5
+  weld nuts on steel tabs welded to the tubes under them (a 2 mm plate,
+  and a 2 mm web down to the tube where it sits deeper), 3-8 a panel,
+  farthest-point spread at least 170 mm apart and clear of the openings;
+  0.63 kg of tabs. The floor is screwed the same way ahead of the
+  undertray and clamped by the undertray's mounts behind. The panels'
+  clearance holes are not cut (a hole's rim under a screw head is no edge a
+  pedestrian reaches, and cut it would read 0 in `min_radius`): the car's
+  clash sweep lists the screws through the panels as designed.
+- **Rules, the app's**: per panel, `min_radius` >= 1 mm on its outer edges
+  (within 60 deg of its outward normal: the inner face's edges lie against
+  the frame) and >= 3 mm forward-facing (within 30 deg of -x): all read
+  3.2. Every panel, the floor, the nose, the sidepods and the undertray
+  `contained_in` the bodywork envelope (a box above 30 mm less T 2.1.3's
+  tire keep-outs and T 2.1.4's cuboids): 0 mm outside. The wings, the
+  undertray and the sidepods `contained_in` T 8.2's allowed volume: 0 mm.
+  Negative controls fail as they must: the undertray lowered 10 mm reads 4
+  mm outside the envelope, the undertray measured unfiltered reads 0
+  against a 3 mm bound.
+- **T 2.3.1, the generator's**: 74 400 rays from a grid inside the cockpit
+  (`fs_bodywork.cockpit_rays`, the app casts none) against the panels less
+  their openings, the floor, the undertray, the sidepods, the nose's rim,
+  the AIP, the firewall and every tube: 12 % leave through the cockpit
+  opening, 1.4 % through the openings round the suspension and steering,
+  6 (0.008 %) leak, at grazing angles through the 2-5 mm standoff gaps
+  (T 2.3.2's "gaps reduced to a minimum"). Closing them took the sidepods
+  to 1 mm of the main hoop (an 8 mm slot was open behind them), their
+  inner edge 11 mm off the side tubes and their top to the surround.
+- **T 2.3.4 [reading]**: the footwell's panels start ahead of the front
+  wheels; their forward-facing ends (3.5 mm, R 3.2) lie inside the nose's
+  rear section in front view, so the nose meets a pedestrian first. Below
+  the nose's rear bottom (z 103) the side panels' front edge is cut back
+  at 45 deg: an end face at 45 deg is not "above 45 deg"; it leaves a
+  ~50 mm^2 corner open at each side of the bulkhead's foot.
+- **Undertray**: its underside at z 36 from x 290 to the diffuser, |y| <=
+  479.5, 10 mm inside the bought rear tires' inboard plane (it was 490, 0.5
+  mm into the 211 mm Hoosier: 4400 mm^3 each side). The ramp now starts 3
+  mm behind the rear plane's tubes (x 1731.5; it started at 1700, under
+  the moved rear bottom tube, 22 300 mm^3 in it, and left the 1.7 mm step
+  no fillet built on): every edge rounds again. 3.7 kg by its layup. T 8.3
+  (GPU, 12-26 s a case): 0.9-1.7 mm under 200 N (<= 10), 0.8-3.0 mm under
+  50 N (<= 25), the model the panel solid at the 10 mm sandwich's bending
+  stiffness (upper bounds but for core shear).
+- **Nose**: derived from the frame now: its tip 42 mm ahead of the IA
+  envelope (x -824), its rear 3 mm ahead of the AIP (x -586.5; it ended at
+  -492, inside the bulkhead moved forward to -569, and round the master
+  cylinders), its rear section |y| 217 and z 103-392, enclosing the
+  panels' front ends; the underside 6.7 mm over the front wing's main
+  element. Every surface slopes 10-23 deg from the forward direction, the
+  tip's perimeter rounded 40 (T 2.3.4). 0.59 kg.
+- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1137, 11 mm outboard of the
+  side impact tubes to |y| 480, their top at z 386.2. 1.86 kg the pair.
+- **The wings on the new frame**: the rear pylons at |y| 130 (they were at
+  170, where the main hoop brace ran through their front edge: 3443 mm^3),
+  24 mm clear of it now; the front pylons at |y| 232 and the front flaps'
+  inner ends at 226 (were 214 / 208), outboard of the footwell's side
+  panels. T 8.3 on both wings re-run: 0.99-4.99 mm (front), every case
+  passing.
+- **Aero forces, a hand estimate** (`aero_forces`, no CFD): the planforms
+  moved under 1 %, so the downforce is where it was: 133 / 370 N front and
+  195 / 543 N rear at 15 / 25 m/s. The drag is new, the same kind of
+  number (CD0 0.025 and the induced CL^2 / (pi 0.9 AR_e), the endplates
+  1.5 times the aspect ratio): 24 / 67 N front, 37 / 104 N rear. The
+  floor's, the body's and the wheels' are not estimated.
+
+### Cockpit and controls on the new frame
+
+`fs_controls.cockpit(g)` designs them from the frame; `stage_controls.py`
+builds and checks them (`controls.json`), the car builds the same.
+
+- **Steering**: the rack moved to x 85 and its travel to lock grew 29.2 ->
+  34.8 mm (the corner round). On the 20-tooth module-1.5 pinion that is
+  133 deg of wheel at lock, 5.7:1 to the mean road wheel (25 / 21.6 deg),
+  past the ~120 deg a driver turns with both hands on the grips at the
+  4.5 m hairpin. A 24-tooth pinion (36 mm, 113 mm of rack a turn) holds
+  the first round's 111 deg (222 lock to lock, 4.8:1) for 20 % more wheel
+  torque per rack force; its housing grows to 48 mm, inside T 4.2's 50 mm
+  band. The wheel sits 30 mm under the shoulder now (seat back 50 deg):
+  the two U-joints run at 30.7 deg (limit 35).
+- **The rack's mount**: two 6061 clamps on the housing (a saddle to its
+  axis and a 2 mm strap over it), 25 mm in from its ends, on a 4 mm strip
+  laid across the lower rails' tops under it: the footwell has no cross
+  tube at x 85 (the floor cross is at -100, the front hoop's base at 161).
+  0.58 kg; on the housing and on the rails by app contact requirements.
+- **Seat**: at 50 deg its back reached the firewall at z 581 (two clashes,
+  9000 / 3000 mm^3). It is trimmed where its outer face comes 5 mm short
+  of the firewall: its top at z 570, 23 mm under Percy's shoulder top (the
+  head restraint takes the head above). App clearance seat-firewall 5 mm.
+- **Firewall**: the new MH plane cross lies in the hoop's plane, its rear
+  face 7.3 mm ahead of the firewall: no hole or notch is needed (app
+  clearance to the cockpit members 5.0 mm).
+- **Head restraint**: the main hoop's V legs are at |y| 160 at the helmet's
+  height; the backing plate now spans them (|y| 181, it was the pad's
+  110: the stand-offs stood beside it unjoined, and the 890 N study ran
+  on a plate held by nothing). T 5.7.3: 177 MPa, FoS 1.56 (GPU, 12 s).
 
 ### Clashes
 
@@ -932,9 +1038,6 @@ the frame's narrow pickup envelope, unchanged from the first round.
   modelled it is 222 kg against 205. The frame is 9.1 kg over its 30 kg
   target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
   the corners are 15 kg each. CoG with driver 267.0 mm against 270.
-- **The rack's housing clamps**: the rack's ends are free of the frame's
-  pickup envelope now; the housing's two clamps on the footwell floor are
-  not modelled (the controls round, with the pinion).
 - **The accumulator's cooling** rests on two correlations past their
   data (the bank's pressure drop and the cells' conductance at a 1.04 D
   pitch along the lane): a cooling test of one compartment measures both
