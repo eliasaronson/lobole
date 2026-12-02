@@ -141,14 +141,17 @@ def build(d, rec):
         K.build_bodywork(d, g, out)
     with rec.step("driver"):
         K.build_driver(d, g.lay, st, out)
+    with rec.step("systems"):
+        D_sys, built = K.build_systems(d, g, out)
     with rec.step("car assembly"):
         d.call("add_assembly", name="Car")
         d.call("set_active_part", part="Car")
+        top = {}
         for sub in ("Frame (car)", "susp_front", "susp_rear", "Accumulator",
                     "Cockpit (car)", "Aero (car)", "Bodywork (car)",
-                    "Driver"):
-            K.ok(d.call("add_occurrence", part=sub, name=sub, fixed=True),
-                 sub)
+                    "Driver", "Systems (car)"):
+            top[sub] = K.ok(d.call("add_occurrence", part=sub, name=sub,
+                                   fixed=True), sub)["id"]
         hidden = []
         for asm in ("susp_front", "susp_rear"):
             d.call("set_active_part", part=asm)
@@ -158,6 +161,21 @@ def build(d, rec):
                                 visible=False), o["name"])
                     hidden.append(f"{asm}/{o['name']}")
         out["hidden"] = hidden
+        d.call("set_active_part", part="Car")
+    with rec.step("systems: weld the tabs to the frame"):
+        import stage_systems as SS
+        d.call("set_active_part", part="Frame (car)")
+        fo = [o["id"] for o in d.call("list_occurrences")["occurrences"]
+              if o["name"] == "Frame"][0]
+        rows = SS.weld_tabs(d, D_sys, g, "Car", [top["Frame (car)"], fo],
+                            [top["Systems (car)"]], built)
+        out["systems"]["welds"] = len([r for r in rows
+                                       if r.get("gap_mm") is not None])
+        out["systems"]["weld_errors"] = [r for r in rows if r.get("error")]
+        jr = SS.make_joints(d, D_sys, built, "Car", [top["Systems (car)"]])
+        out["systems"]["joints"] = len([r for r in jr
+                                        if r.get("gap_mm") is not None])
+        out["systems"]["joint_errors"] = [r for r in jr if r.get("error")]
         d.call("set_active_part", part="Car")
     # the mounting round: what holds every part, and where it comes from
     with rec.step("mounting and sources (fs_car_mount)"):
@@ -357,7 +375,7 @@ def measure(d, rec):
             b["_mom"] = b["_mom"] + m_ * c_
         b["app_mass_kg"] += r["app_mass_kg"]
         b["parts"] += 1
-        if KM.is_bought(r["part"]):
+        if KM.is_bought(r["part"], r.get("system")):
             b["bought_kg"] += r["mass_kg"]
     for b in budget.values():
         b["cog_mm"] = [round(v, 1) for v in b.pop("_mom") / max(

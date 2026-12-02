@@ -168,13 +168,23 @@ def build_steering(d, st):
     rp = C.WHEEL_PLATE_D / 2.0
     revolve(d, "Centre plate", W, u1, [(-t / 2, 0.0), (t / 2, 0.0),
                                         (t / 2, rp), (-t / 2, rp)])
-    part(d, "Steering column")
     J1, J2, E = st["J1"], st["J2"], st["pinion_end"]
     u2, u3 = st["u2"], st["u3"]
-    revolve(d, "Quick release", W, u1, [(t / 2, 0.0), (t / 2 + C.QR_LEN,
-                                                        0.0),
-                                         (t / 2 + C.QR_LEN, C.QR_D / 2),
-                                         (t / 2, C.QR_D / 2)])
+    # the quick release itself is bought (XAP ME0001) and built with the
+    # car's systems (fs_systems.dash): the column starts behind it; the
+    # wheel's centre plate takes its three M6 on 50.8 PCD
+    pl = {"origin": pt3((W[0] - u1[0] * (t / 2 + 1.0),
+                         W[1] - u1[1] * (t / 2 + 1.0))),
+          "normal": [u1[0], 0.0, u1[1]], "uAxis": [0.0, 1.0, 0.0]}
+    holes = [T._circle((C.QR_PCD / 2 * math.cos(a), C.QR_PCD / 2
+                        * math.sin(a)), C.QR_BOLT_HOLE / 2)
+             for a in C.QR_BOLT_ANGLES]
+    sk = add(d, {"type": "Sketch", "name": "Quick release bolt holes",
+                 "plane": pl, "entities": holes})
+    add(d, {"type": "Extrude", "name": "Quick release bolt holes cut",
+            "sketch_id": sk, "distance": t + 2.0, "mode": "cut",
+            "end_mode": "blind"})
+    part(d, "Steering column")
     a0 = t / 2 + C.QR_LEN
 
     def at(P, u, s):
@@ -259,6 +269,18 @@ def build_pedals(d, pd, L):
     add(d, {"type": "Extrude", "name": "Tray", "sketch_id": sk,
             "distance": float(tr["z"][1] - tr["z"][0]), "mode": "new_body",
             "end_mode": "blind"})
+    # the holes the systems' parts bolt through (the APPS bracket, the
+    # accelerator's stop, the BSE manifold: fs_systems' snapshot)
+    import fs_snapshots
+    th = fs_snapshots.systems_snapshot().get("tray_holes", [])
+    if th:
+        sk = add(d, {"type": "Sketch", "name": "Tray holes",
+                     "plane": T._plane_xy(tr["z"][0] - 1.0),
+                     "entities": [T._circle((x, y), dd / 2.0)
+                                  for x, y, dd in th]})
+        add(d, {"type": "Extrude", "name": "Tray holes cut",
+                "sketch_id": sk, "distance": float(tr["z"][1] - tr["z"][0])
+                + 2.0, "mode": "cut", "end_mode": "blind"})
     bx = pd["mc_bracket_x"]
     box(d, "MC bracket", {"x": bx, "y": (pd["mc_ys"][0] - 30.0,
                                         pd["mc_ys"][1] + 30.0),
@@ -280,31 +302,8 @@ def build_pedals(d, pd, L):
     for k, yc in enumerate(ym):
         cyl_x(d, f"Pushrod {k + 1}", yc, bar[1], 4.0,
               pd["mc_flange_x"] + C.MC["flange_mm"][2], bar[0] - 4.0)
-    # the throttle: a lighter arm on the same pivot, its pad at the same
-    # face (T 4.3.4's rearmost pedal face is the brake's and the
-    # throttle's)
-    t0, t1 = C.THROTTLE_Y - 6.0, C.THROTTLE_Y + 6.0
-    sk = add(d, {"type": "Sketch", "name": "Throttle arm profile",
-                 "plane": T._plane_xz(t1),
-                 "entities": T._poly(C.pedal_outline(piv, face))
-                 + [T._circle(piv, C.PIVOT_BORE / 2)]})
-    add(d, {"type": "Extrude", "name": "Throttle arm", "sketch_id": sk,
-            "distance": float(t1 - t0), "mode": "new_body",
-            "end_mode": "blind"})
-    box(d, "Throttle pad", {"x": (face[0] - pt, face[0]),
-                            "y": (C.THROTTLE_Y - 30.0, C.THROTTLE_Y + 30.0),
-                            "z": (face[1] - 40.0, face[1] + 40.0)})
-    # APPS: two sensors on the pivot (T 11.8.5) and two return springs
-    # (T 11.8.4), as envelopes
-    box(d, "APPS sensors (envelope)", {"x": (piv[0] - 20.0, piv[0] + 20.0),
-                                      "y": (C.THROTTLE_Y - 50.0,
-                                            C.THROTTLE_Y - 24.0),
-                                      "z": (piv[1] - 15.0, piv[1] + 25.0)})
-    for k, dy in enumerate((-4.0, 4.0)):
-        shaft(d, f"Throttle return spring {k + 1} (envelope)",
-              (piv[0] - 60.0, tr["z"][1] + 25.0),
-              (piv[0] - 8.0, piv[1] + 55.0), 10.0, 0.0,
-              C.THROTTLE_Y + 2.5 * dy)
+    # the accelerator pedal, its APPS, return springs and stop are the
+    # systems round's parts (fs_systems.accelerator), on this pivot shaft
 
     part(d, "Master cylinders")
     fl = C.MC["flange_mm"]
@@ -428,6 +427,19 @@ def build_firewall(d, fw, g):
             add(d, {"type": "Pipe", "name": mn + " hole", "path_id": cv,
                     "outer_diameter": od[mn] + 2 * C.FW_GROMMET,
                     "wall_thickness": 0.0, "mode": "cut"})
+        # the harness and the hoses through it (fs_systems' snapshot,
+        # read by fs_bodywork): a grommeted hole each (T 4.8.5)
+        import fs_snapshots
+        sh = fs_snapshots.systems_snapshot().get("firewall_holes", [])
+        if sh:
+            sk = add(d, {"type": "Sketch", "name": nm + " harness holes",
+                         "plane": T._plane_yz(xa - 1.0),
+                         "entities": [T._circle((y, z), dd / 2.0)
+                                      for y, z, dd, _ in sh]})
+            add(d, {"type": "Extrude", "name": nm + " harness holes",
+                    "sketch_id": sk, "distance": float(t) + 2.0,
+                    "mode": "cut", "end_mode": "blind"})
+        fw["harness_holes"] = [h[3] for h in sh]
         for n in notches:
             (y0, y1), (z0, z1) = n["y"], n["z"]
             sk = add(d, {"type": "Sketch", "name": n["mount"] + " notch",

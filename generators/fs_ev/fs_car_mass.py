@@ -203,7 +203,44 @@ def system_of(lf):
         return "bodywork"
     if top == "Driver":
         return "driver"
+    if top.startswith("Systems"):
+        return "systems: " + systems_group(part)
     return "other"
+
+
+# the systems round's parts (fs_systems) by name: which budget row, and
+# which are made (the rest of the systems' parts are bought); kept here so
+# that weighing the car imports nothing of the systems' layout
+SYSTEMS_GROUPS = [
+    ("inverters", ("AMK 2WD inverter", "Inverter enclosure", "TS bay",
+                   "Cold plate pipes")),
+    ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs",
+                 "Spacer 10 (radiator)")),
+    ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
+                         "Inertia switch", "Spacer 10 x 5", "Master switch",
+                         "Battery isolator", "TS measuring", "Side shutdown",
+                         "Shutdown button", "TSAL", "Brake light")),
+    ("dash and controls", ("Dash", "Display", "Cockpit shutdown", "TS on",
+                           "Ready-to-drive", "AMS indicator",
+                           "IMD indicator", "TS off", "Steering quick",
+                           "Accelerator", "APPS", "BSE", "Brake pressure")),
+    ("harness", ("HV ", "Phase cables", "TS conduit", "LV harness",
+                 "P-clip", "Harness clip", "Spacer 10 (harness")),
+]
+SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
+                "LV battery feet", "LV electronics plate", "Spacer",
+                "BSPD", "Shutdown circuit board", "Radiator fan shroud",
+                "Header tank", "Cold plate pipes", "Master switch panel",
+                "Side shutdown button panel", "TSAL", "Display bracket",
+                "Dash switch panel", "Accelerator pedal", "APPS bracket",
+                "Accelerator stop block", "BSE manifold block")
+
+
+def systems_group(part):
+    for g_, pre in SYSTEMS_GROUPS:
+        if part.startswith(pre):
+            return g_
+    return "fasteners" if part.startswith("ISO ") else "other"
 
 
 BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
@@ -212,18 +249,22 @@ BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
           "Steering wheel")
 
 
-def is_bought(part):
-    return part.startswith(BOUGHT)
+def is_bought(part, system=None):
+    if part.startswith(BOUGHT):
+        return True
+    if system and system.startswith("systems"):
+        return not (part.startswith(SYSTEMS_MADE) or "weld-on" in part)
+    return False
 
 
 # what the model does not have, as an allowance (generator ESTIMATES, not
 # measured and not from datasheets): the receipt reports the measured car
 # and, separately, the car with these
 NOT_MODELLED_KG = {
-    "inverters (4 channels)": 7.0,
-    "cooling (radiators, pumps, hoses, coolant)": 6.0,
-    "HV and LV wiring, connectors": 6.0,
-    "LV battery, VCU, dash, sensors": 3.0,
+    # the systems round modelled what was here as allowances: inverters 7,
+    # cooling 6, HV and LV wiring 6, LV battery, VCU, dash, sensors 3 kg
+    # (fs_systems: the `Systems (car)` assembly, the systems rows of the
+    # mass budget)
     # was "bodywork, undertray, floor panel": 8.0; the undertray, nose,
     # sidepods, the body panels, the floor closeout and the panels' tabs
     # and fasteners are all modelled now (fs_bodywork)

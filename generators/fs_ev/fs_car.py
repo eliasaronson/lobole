@@ -275,6 +275,21 @@ def build_bodywork(d, g, out):
     return list(parts)
 
 
+def build_systems(d, g, out):
+    """The systems round's parts (fs_systems.design, stage_systems'
+    builder) in 'Systems (car)'. Returns the design and what was built
+    (for the welds, which the car assembly makes once both the frame and
+    the systems are placed in it)."""
+    import fs_systems as SY
+    import stage_systems as SS
+    D = SY.design(g)
+    built = SS.build_systems(d, D, log=lambda *a: None)
+    out["systems"] = {"parts": len(D["parts"]),
+                      "fasteners": len(D["fasteners"]),
+                      "routes": len(D["routes"])}
+    return D, built
+
+
 # ---------------------------------------------------------------------------
 # the driver
 def _sphere(d, name, c, r):

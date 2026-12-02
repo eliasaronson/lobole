@@ -591,7 +591,39 @@ def build_sidepod(d, st, side):
                     (POD_FRONT_R - SHELL, POD_REAR_R - SHELL), inner=True)
     cut = _add(d, {"type": "Boolean", "name": f"Sidepod {tag} skin",
                    "target_id": lo, "tool_id": li, "op": "subtract"})
+    inlet = systems_snapshot().get("sidepod_inlet")
+    if inlet:
+        # the radiator's inlet in the front cap (fs_systems: the cooling
+        # round), a rounded rectangle cut through the cap's flat face
+        y0, y1 = inlet["y"]
+        z0, z1 = inlet["z"]
+        ys = (y0, y1) if side > 0 else (-y1, -y0)
+        x0 = st[0]["x"]
+        sk = _sketch(d, f"Sidepod {tag} inlet", T._plane_yz(x0 - 5.0),
+                     rounded_rect(ys[0], ys[1], z0, z1, inlet["r"]))
+        _add(d, {"type": "Extrude", "name": f"Sidepod {tag} inlet cut",
+                 "sketch_id": sk, "distance": 5.0 + SHELL + 3.0,
+                 "mode": "cut", "end_mode": "blind"})
     return {"loft": lo, "skin": cut}
+
+
+def systems_snapshot():
+    """fs_snapshots.systems_snapshot (the systems' asks of the bodywork)."""
+    import fs_snapshots
+    return fs_snapshots.systems_snapshot()
+
+
+def systems_obstacles():
+    """The harness's pass-throughs as obstacles (both hands)."""
+    out = []
+    for p in systems_snapshot().get("passes", []):
+        pts = [np.asarray(q, float) for q in p["points"]]
+        for s in (1.0, -1.0) if p.get("mirror", True) else (1.0,):
+            m = np.array([1.0, s, 1.0])
+            out.append((f"{p['name']} ({'L' if s > 0 else 'R'})", "harness",
+                        [(a * m, b * m) for a, b in zip(pts, pts[1:])],
+                        p["r"]))
+    return out
 
 
 def build_undertray(d, U, fem=False):
@@ -1489,7 +1521,7 @@ def wing_mount_obstacles(g):
 
 def panel_openings(g, P):
     """Every panel's openings (panels() + the parts through each)."""
-    hw = hardware_obstacles()
+    hw = hardware_obstacles() + systems_obstacles()
     front = suspension_obstacles("front") + hw
     wm = wing_mount_obstacles(g)
     front = front + wm

@@ -116,7 +116,10 @@ BEARING_D, BEARING_LEN = 42.0, 22.0   # the column's support bearing
 #                                       in a 3.5 mm wall)
 PINION_HOUSING_D = 48.0      # inside T 4.2's 50 mm steering band (the
 #                              36 mm pinion's 39 mm tip circle in it)
-QR_D, QR_LEN = 48.0, 35.0    # quick release hub envelope (T 2.8.5)
+QR_D, QR_LEN = 64.0, 57.7    # quick release: XAP ME0001 (3-point, 7075,
+#                              dia 64 x 57.7, 115 g; store.xap.fr), T 2.8.5
+QR_PCD, QR_BOLT_HOLE = 50.8, 6.6          # its 3 x M6 into the wheel's plate
+QR_BOLT_ANGLES = [math.radians(a) for a in (90.0, 210.0, 330.0)]
 WHEEL_PLATE_D, WHEEL_PLATE_T = 236.0, 5.0   # the centre plate (CFRP)
 STEER_BAND = 25.0            # T 4.2.1 (Fig. 11): the hatched band, 50 mm
 #                              wide on the centreline, where steering

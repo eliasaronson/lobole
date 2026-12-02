@@ -50,6 +50,9 @@ STAGES = [
     ("aero", "stage_aero.py", [], "aero.json", [], 3600),
     ("car", "stage_car.py", [], "car.json",
      ["corner_on_suspension.lob", "corner.lob"], 3600),
+    # the systems are built in the car (fs_car.build_systems); this stage
+    # checks them there: sources, attachment, the rules' zones, the TSAL
+    ("systems", "stage_systems.py", [], "systems.json", ["car.lob"], 1800),
 ]
 NAMES = [s[0] for s in STAGES]
 
@@ -82,6 +85,8 @@ def stage_key(script, projects):
     h = hashlib.sha256()
     files = sorted(local_imports(os.path.join(HERE, script)))
     files += sorted(glob.glob(os.path.join(HERE, "*.json")))
+    # the snapshots one stage writes for another (fs_snapshots)
+    files += sorted(glob.glob(os.path.join(HERE, "snapshots", "*.json")))
     for f in files:
         h.update(os.path.relpath(f, ROOT).encode())
         h.update(open(f, "rb").read())
@@ -321,6 +326,12 @@ def headline(name, rec):
         return rec.get("requirements_summary")
     if name == "accumulator":
         return {"kg": rec.get("mass", {}).get("accumulator_kg")}
+    if name == "systems":
+        return {"sources": rec.get("sources", {}).get("by_source"),
+                "attachment_held": rec.get("attachment", {}).get("held"),
+                "attachment_checked": rec.get("attachment", {}).get(
+                    "checked"),
+                "zones_pass": rec.get("zones", {}).get("all_pass")}
     if name == "car":
         m = rec.get("mass", {})
         return {"mass_kg": m.get("without_driver", {}).get("mass_kg"),

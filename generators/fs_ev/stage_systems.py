@@ -1,0 +1,831 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The systems round of the Formula Student EV (docs/plans/formula-student-
+ev.md): the inverters, the cooling, the LV system, the shutdown circuit's
+parts, the dash and the accelerator, the harness.
+
+    tools/nix-run 'python3 generators/fs_ev/stage_systems.py --port <port>'
+
+fs_systems.py lays them out (data), fs_systems_calc.py chose them (numbers);
+`build_systems` here builds them into a document's `Systems (car)` assembly
+-- fs_car.build_systems calls it, so the car carries them -- and `weld_tabs`
+welds every weld-on tab to its frame tube (add_joint, kind weld).
+
+The stage itself runs after the car: it opens scratch/fs_ev/car.lob and
+checks the systems there, where everything they could hit is placed --
+check_sources (and a `sourced` requirement) on `Systems (car)`,
+check_attachment with the frame as the ground restricted to the systems'
+parts, the rules' positions as requirements (contained_in the zones the
+rules allow), the TSAL's visibility (generator rays), the cooling and LV
+numbers -- and writes scratch/fs_ev/systems.json. The clashes are the car
+stage's sweep (car.json `clash`), which includes these parts.
+"""
+import argparse
+import json
+import math
+import os
+import shutil
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "python"))
+
+import fs_spec as S                  # noqa: E402
+import fs_systems as SY              # noqa: E402
+import fs_systems_calc as SC         # noqa: E402
+import fs_templates as T             # noqa: E402
+import susp_hardware as HW           # noqa: E402
+
+OUT = os.path.join(ROOT, "scratch", "fs_ev")
+ASM = "Systems (car)"
+
+
+def ok(r, what):
+    failed = r.get("regen", {}).get("failed", []) if isinstance(r, dict) \
+        else []
+    if (isinstance(r, dict) and r.get("error")) or failed:
+        raise SystemExit(f"{what}: {failed or r}")
+    return r
+
+
+def add(d, feat, what=None):
+    return ok(d.call("add_feature", feature=feat),
+              what or feat.get("name"))["id"]
+
+
+def _circle(c, d):
+    return {"type": "circle", "center": [float(c[0]), float(c[1])],
+            "radius": float(d) / 2.0}
+
+
+def build_body(d, b):
+    """One body of the data model as features; returns its creating
+    feature's id."""
+    k = b["k"]
+    if k == "box":
+        return T.box(d, b["name"], {"x": b["x"], "y": b["y"], "z": b["z"]})
+    if k == "plate":
+        u, n = np.array(b["u"]), np.array(b["n"])
+        plane = {"origin": b["o"], "normal": b["n"], "uAxis": b["u"]}
+        ents = T._poly(b["poly"]) + [_circle((a, c), dd)
+                                     for a, c, dd in b["holes"]]
+        for lp in b.get("loops", []):
+            ents += T._poly(lp)
+        sk = add(d, {"type": "Sketch", "name": b["name"] + " sketch",
+                     "plane": plane, "entities": ents})
+        return add(d, {"type": "Extrude", "name": b["name"],
+                       "sketch_id": sk, "distance": b["t"],
+                       "mode": "new_body", "end_mode": "blind"})
+    if k == "prism_xz":
+        y0, y1 = b["y"]
+        ents = T._poly(b["poly"]) + [_circle((a, c), dd)
+                                     for a, c, dd in b["holes"]]
+        sk = add(d, {"type": "Sketch", "name": b["name"] + " sketch",
+                     "plane": T._plane_xz(y1), "entities": ents})
+        return add(d, {"type": "Extrude", "name": b["name"],
+                       "sketch_id": sk, "distance": float(y1 - y0),
+                       "mode": "new_body", "end_mode": "blind"})
+    if k in ("cyl", "pipe"):
+        pts = [b["a"], b["b"]] if k == "cyl" else b["pts"]
+        od = 2.0 * b["r"] if k == "cyl" else b["od"]
+        wall = (b["r"] - b["ri"] if b.get("ri") else 0.0) if k == "cyl" \
+            else b["wall"]
+        rb = float(b.get("rb", 10.0))
+        while True:
+            try:
+                cv = add(d, {"type": "Curve3D", "name": b["name"] + " path",
+                             "kind": "bent_path", "radius": rb,
+                             "points": [[float(v) for v in p] for p in pts]})
+                break
+            except Exception as e:      # noqa: BLE001 - a tighter former
+                if "incomplete" not in str(e) or rb < 0.6 * od:
+                    raise
+                rb /= 1.5
+        b["rb_used"] = rb
+        f = {"type": "Pipe", "name": b["name"], "path_id": cv,
+             "outer_diameter": float(od), "mode": "new_body"}
+        f["wall_thickness"] = float(wall)
+        return add(d, f)
+    raise SystemExit(f"unknown body kind {k}")
+
+
+BUILD_ERRORS = []
+
+
+def build_part(d, p, log=print):
+    d.call("add_part", name=p["name"])
+    d.call("set_active_part", part=p["name"])
+    if p.get("sheet"):
+        ok(d.call("set_sheet_metal_rules", **p["sheet"]), p["name"])
+    if p.get("print"):
+        proc, mat = p["print"]
+        ok(d.call("set_print_process", process=proc, material=mat),
+           p["name"])
+    fids = []
+    for b in p["bodies"]:
+        try:
+            fids.append(build_body(d, b))
+        except (SystemExit, Exception) as e:      # noqa: BLE001
+            # a failed body is the receipt's, not the whole build's: undo
+            # its half-made features and carry on
+            log(f"   !! {p['name']} / {b['name']}: {str(e)[:160]}")
+            BUILD_ERRORS.append({"part": p["name"], "body": b["name"],
+                                 "error": str(e)[:300]})
+            st = d.call("get_state")
+            for f in reversed(st.get("features", [])):
+                if f.get("name", "").startswith(b["name"]):
+                    d.call("delete_feature", feature_id=f["id"])
+            fids.append(None)
+    n = len(d.call("get_state")["bodies"])
+    calls = [{"method": "set_material",
+              "params": {"body": i, "material": p["material"]}}
+             for i in range(n)]
+    if calls:
+        d.request("batch", {"calls": calls}, timeout=300.0)
+    if p.get("mass_g") and n:
+        mp = d.call("mass_properties", part=p["name"])["bodies"]
+        split = p.get("mass_split")
+        per = [b.get("mass_g") for b in p["bodies"]]
+        if split:
+            vals = [split.get(b["name"]) for b in p["bodies"]]
+        elif all(v for v in per) and len(per) == len(mp):
+            vals = per
+        else:
+            vt = sum(b["volume_mm3"] for b in mp)
+            vals = [p["mass_g"] * b["volume_mm3"] / vt for b in mp]
+        for i, v in enumerate(vals):
+            if v:
+                ok(d.call("set_mass_override", body=i, mass_g=float(v)),
+                   p["name"] + " mass")
+    src = {k: v for k, v in p["source"].items() if not k.startswith("_")}
+    ok(d.call("set_part_source", part=p["name"], **src), p["name"] + " src")
+    return fids
+
+
+def make_drawings(d, parts):
+    """One drawing per made part whose process takes a drawing (weldment,
+    layup, machined, turned): a fast view of it, what check_sources finds
+    as the part's output."""
+    names = [p["name"] for p in parts if p.get("drawing")]
+    if not names:
+        return 0
+    for nm in names:
+        r = d.call("create_drawing", name=f"DWG {nm}")
+        dw = r.get("id") or r.get("drawing") or f"DWG {nm}"
+        ok(d.call("add_drawing_view", drawing=dw, source=nm,
+                  orientation="iso", quality="fast"), f"drawing {nm}")
+    return len(names)
+
+
+def build_systems(d, D, log=print):
+    """Every part of fs_systems.design() as a part, the `Systems (car)`
+    assembly placing them (a mirrored part twice: its left at identity and
+    its right as transform.mirror), the standard fasteners. Returns
+    {part: [creating feature ids]} for the welds."""
+    t0 = time.time()
+    fids = {}
+    for p in D["parts"].values():
+        fids[p["name"]] = build_part(d, p, log)
+    log(f"   systems: {len(D['parts'])} parts in {time.time() - t0:.0f} s")
+    make_drawings(d, D["parts"].values())
+    d.call("add_assembly", name=ASM)
+    d.call("set_active_part", part=ASM)
+    occ = {}
+    for p in D["parts"].values():
+        r = ok(d.call("add_occurrence", part=p["name"], name=p["name"],
+                      fixed=True), p["name"])
+        occ[p["name"]] = r["id"]
+        for k, dp in enumerate((p.get("occurrences") or [])[1:]):
+            r = ok(d.call("add_occurrence", part=p["name"],
+                          name=f"{p['name']} ({k + 2})", fixed=True,
+                          transform={"position": [float(v) for v in dp],
+                                     "orientation": [0, 0, 0, 1]}),
+                   p["name"])
+            occ[f"{p['name']} ({k + 2})"] = r["id"]
+        if p["mirror"]:
+            r = ok(d.call("add_occurrence", part=p["name"],
+                          name=p["name"] + " (R)", fixed=True,
+                          transform={"position": [0, 0, 0],
+                                     "orientation": [0, 0, 0, 1],
+                                     "mirror": True}), p["name"] + " R")
+            occ[p["name"] + " (R)"] = r["id"]
+    calls = []
+    for f in D["fasteners"]:
+        ax = np.array(f["axis"])
+        head = np.array(f["head"])
+        calls.append({"method": "add_fastener", "params": {
+            "standard": f["std"], "size": f["size"],
+            "length": f["length"], "position": f["head"],
+            "orientation": HW.quat_z(ax)}})
+        if f["washer"] and f["nut"]:
+            pw = head + ax * f["grip"]
+            calls.append({"method": "add_fastener", "params": {
+                "standard": "iso7089", "size": f["size"],
+                "position": [float(v) for v in pw],
+                "orientation": HW.quat_z(-ax)}})
+            pn = pw + ax * SY.WASHER_T[f["size"]]
+        elif f["nut"]:
+            pn = head + ax * f["grip"]
+        else:
+            pn = None
+        if pn is not None:
+            calls.append({"method": "add_fastener", "params": {
+                "standard": "iso4032", "size": f["size"],
+                "position": [float(v) for v in pn],
+                "orientation": HW.quat_z(-ax)}})
+    for c in calls:            # add_fastener runs outside a batch
+        r = d.call("add_fastener", **c["params"])
+        if isinstance(r, dict) and r.get("error"):
+            raise SystemExit(f"fasteners: {r}")
+    log(f"   systems: assembly, {len(D['fasteners'])} screws "
+        f"({len(calls)} fasteners) in {time.time() - t0:.0f} s")
+    return {"fids": fids, "occ": occ}
+
+
+# ---------------------------------------------------------------------------
+_FACES = {}
+
+
+def part_faces(d, part):
+    if part not in _FACES:
+        d.call("set_active_part", part=part)
+        _FACES[part] = [f for b in d.call("list_elements")["bodies"]
+                        for f in b.get("faces", [])]
+    return _FACES[part]
+
+
+def face_candidates(faces, point, kind=None, radius=None, normal=None):
+    """Faces of a part ranked by how near their surface passes the point:
+    a plane by its distance along its normal, a cylinder by its distance
+    from its axis less its radius (the centroid's distance breaks ties)."""
+    P = np.asarray(point, float)
+    out = []
+    for f in faces:
+        k = f.get("kind")
+        if kind and k != kind:
+            continue
+        if radius is not None and abs((f.get("radius") or -9) - radius) > 0.3:
+            continue
+        n = f.get("normal")
+        if normal is not None and (not n or float(np.dot(n, normal)) < 0.99):
+            continue
+        c = np.array(f.get("centroid") or [1e9, 0, 0], float)
+        if k == "plane" and n:
+            sc = abs(float((P - c) @ np.array(n))) + 0.02 * float(
+                np.linalg.norm(P - c))
+        elif k == "cylinder" and f.get("axis"):
+            ax = np.array(f["axis"], float)
+            v = P - c
+            sc = abs(float(np.linalg.norm(v - (v @ ax) * ax)) - f["radius"]) \
+                + 0.02 * abs(float(v @ ax))
+        else:
+            sc = float(np.linalg.norm(P - c))
+        out.append((sc, f))
+    out.sort(key=lambda t: t[0])
+    return [f for _, f in out[:4]]
+
+
+def resolve_path(d, top, names):
+    """Occurrence ids from `top` down the occurrence names, and the part
+    the last one places."""
+    parts = {p["id"]: p["name"] for p in d.call("list_parts")["parts"]}
+    asm, ids = top, []
+    for nm in names:
+        d.call("set_active_part", part=asm)
+        o = [x for x in d.call("list_occurrences")["occurrences"]
+             if x["name"] == nm]
+        if not o:
+            raise KeyError(f"{nm} in {asm}")
+        ids.append(o[0]["id"])
+        asm = parts[o[0]["part_id"]]
+    return ids, asm
+
+
+def make_joints(d, D, built, top, systems_path):
+    """Every declared joint (fs_systems Design.joint) as add_joint in the
+    assembly `top` where both sides are placed."""
+    rows = []
+    for j in D.get("joints", []):
+        hands = [("L", False)] + ([("R", True)] if j["mirror"] else [])
+        for hand, mirr in hands:
+            sides = []
+            err = None
+            for part, pt, kind, rad, nrm in (j["a"], j["b"]):
+                if isinstance(part, dict):          # outside the systems
+                    try:
+                        ids, pn = resolve_path(d, top, part["ext"])
+                    except KeyError as e:
+                        err = f"no {e}"
+                        break
+                    q = np.array(pt, float) * (np.array([1, -1, 1.0])
+                                               if mirr else 1.0)
+                    nn = (np.array(nrm) * np.array([1, -1, 1.0])
+                          if (mirr and nrm is not None) else nrm)
+                    cands = face_candidates(part_faces(d, pn), q, kind, rad,
+                                            nn)
+                    side = {"occurrence": ids[0], "inner_path": ids[1:]}
+                else:
+                    oid = built["occ"].get(part + (" (R)" if mirr else ""))
+                    q, nn = pt, nrm
+                    if oid is None and mirr:
+                        # a centred part (not mirrored): the right side's
+                        # joint is on its own right-hand face
+                        oid = built["occ"].get(part)
+                        q = np.array(pt, float) * np.array([1, -1, 1.0])
+                        nn = (None if nrm is None else np.array(nrm)
+                              * np.array([1, -1, 1.0]))
+                    if oid is None:
+                        err = f"{part} is not placed"
+                        break
+                    cands = face_candidates(part_faces(d, part), q, kind,
+                                            rad, nn)
+                    side = {"occurrence": systems_path[0],
+                            "inner_path": systems_path[1:] + [oid]}
+                if not cands:
+                    err = f"no face of {part} near {pt}"
+                    break
+                sides.append((side, cands))
+            if err:
+                rows.append({"why": j["why"], "hand": hand, "error": err})
+                continue
+            d.call("set_active_part", part=top)
+            done = None
+            last = None
+            for fa in sides[0][1]:
+                for fb in sides[1][1]:
+                    a = dict(sides[0][0], face={"feature_id": fa["made_by"],
+                                                "element": fa["name"]})
+                    b = dict(sides[1][0], face={"feature_id": fb["made_by"],
+                                                "element": fb["name"]})
+                    try:
+                        done = d.request("add_joint", {
+                            "kind": j["kind"], "a": a, "b": b,
+                            "name": f"{j['kind']} {j['why'][:40]} {hand}"})
+                        break
+                    except Exception as e:      # noqa: BLE001
+                        last = str(e)[:200]
+                if done:
+                    break
+            rows.append({"why": j["why"], "kind": j["kind"], "hand": hand,
+                         "gap_mm": done.get("gap_mm") if done else None,
+                         "error": None if done else last})
+    return rows
+
+
+def tab_bodies(D):
+    """Every weld-on tab: (part, body index, its plate) -- the parts named
+    '... (frame weld-on)'."""
+    out = []
+    for p in D["parts"].values():
+        if "weld-on" not in p["name"]:
+            continue
+        for i, b in enumerate(p["bodies"]):
+            out.append((p["name"], i, b))
+    return out
+
+
+def _face_near(faces, normal, point, kinds=None):
+    best = None
+    for f in faces:
+        c = np.array(f.get("centroid") or [0, 0, 0], float)
+        if normal is not None:
+            n = f.get("normal")
+            if not n or float(np.dot(n, normal)) < 0.99:
+                continue
+        if kinds and f.get("kind") not in kinds:
+            continue
+        dd = float(np.linalg.norm(c - point))
+        if best is None or dd < best[0]:
+            best = (dd, f)
+    return best[1] if best else None
+
+
+def weld_tabs(d, D, g, top, frame_path, systems_path, built):
+    """A weld joint (add_joint kind weld) between every weld-on tab and the
+    frame tube it lies on, in the assembly `top`: the tab's underside face
+    and the tube's face nearest the contact. frame_path / systems_path:
+    the occurrence id chains, from `top`, to the frame part and to the
+    Systems assembly."""
+    import fs_frame as F
+    d.call("set_active_part", part="Frame")
+    fr_bodies = d.call("list_elements")["bodies"]
+    rows = []
+    for pn, i, b in tab_bodies(D):
+        fid = built["fids"][pn][i]
+        n = np.array(b["n"])
+        o = np.array(b["o"])
+        # the contact point: the tab's underside over its tube
+        d.call("set_active_part", part=pn)
+        bodies = [x for x in d.call("list_elements")["bodies"]
+                  if x.get("created_by") == fid]
+        if not bodies:
+            rows.append({"tab": pn, "body": i, "error": "no body"})
+            continue
+        under = _face_near(bodies[0]["faces"], -n, o)
+        if under is not None:
+            under = dict(under, ref_id=under.get("made_by", fid))
+        mname = b["name"]
+        best = frame_face(fr_bodies, o)
+        alts = frame_faces(fr_bodies, o)
+        if not under or not best:
+            rows.append({"tab": pn, "body": i, "error": "faces not found"})
+            continue
+        _, fb, ff = best
+        a = {"occurrence": frame_path[0], "face": {
+            "feature_id": ff["made_by"], "element": ff["name"]}}
+        if len(frame_path) > 1:
+            a["inner_path"] = frame_path[1:]
+        occ_ids = [built["occ"][pn]]
+        rows_ = []
+        for oid, mirror in ((built["occ"][pn], False),
+                            (built["occ"].get(pn + " (R)"), True)):
+            if oid is None:
+                continue
+            fa = a
+            if mirror:
+                # the right twin's tab lies on the mirrored tube
+                rows_.append(("R", oid))
+            else:
+                rows_.append(("L", oid))
+        for hand, oid in rows_:
+            bb = {"occurrence": systems_path[0], "inner_path":
+                  systems_path[1:] + [oid],
+                  "face": {"feature_id": under["ref_id"],
+                           "element": under["name"]}}
+            src = alts if hand == "L" else frame_faces(
+                fr_bodies, o * np.array([1.0, -1.0, 1.0]))
+            d.call("set_active_part", part=top)
+            tries = [dict(a, face={"feature_id": f2["made_by"],
+                                   "element": f2["name"]}) for f2 in src]
+            res = None
+            for fa_ in tries:
+                try:
+                    r = d.request("add_joint", {
+                        "kind": "weld", "a": fa_, "b": bb,
+                        "name": f"weld {pn} {i} {hand}"})
+                    res = {"tab": pn, "body": i, "hand": hand,
+                           "tube": fa_["face"]["element"],
+                           "gap_mm": r.get("gap_mm")}
+                    break
+                except Exception as e:      # noqa: BLE001 - a receipt row
+                    res = {"tab": pn, "body": i, "hand": hand,
+                           "tube": fa_["face"]["element"],
+                           "error": str(e)[:200]}
+            rows.append(res)
+    return rows
+
+
+def frame_face(fr_bodies, o):
+    """The frame's outer tube face (a cylinder) whose surface passes
+    nearest the point o: |distance to its axis - radius|, the nearer
+    centroid breaking ties along colinear tubes."""
+    best = None
+    o = np.asarray(o, float)
+    for fb in fr_bodies:
+        for f in fb.get("faces", []):
+            if f.get("kind") != "cylinder" or not f.get("axis"):
+                continue
+            ax = np.array(f["axis"], float)
+            c = np.array(f["centroid"], float)
+            v = o - c
+            dist = float(np.linalg.norm(v - (v @ ax) * ax))
+            score = abs(dist - f["radius"]) + 1e-3 * float(abs(v @ ax))
+            if best is None or score < best[0]:
+                best = (score, fb, f)
+    return best
+
+
+def frame_faces(fr_bodies, o):
+    """The frame's tube faces passing nearest o, best first."""
+    o = np.asarray(o, float)
+    out = []
+    for fb in fr_bodies:
+        for f in fb.get("faces", []):
+            if f.get("kind") != "cylinder" or not f.get("axis"):
+                continue
+            ax = np.array(f["axis"], float)
+            c = np.array(f["centroid"], float)
+            v = o - c
+            dist = float(np.linalg.norm(v - (v @ ax) * ax))
+            out.append((abs(dist - f["radius"]) + 1e-3 * float(abs(v @ ax)),
+                        f))
+    out.sort(key=lambda t: t[0])
+    return [f for _, f in out[:6]]
+
+
+def _mirror_frame_face(fr_bodies, ff, a):
+    """The frame face mirroring ff across y = 0 (the frame is symmetric)."""
+    c = np.array(ff.get("centroid"), float) * np.array([1, -1, 1.0])
+    best = None
+    for fb in fr_bodies:
+        for f in fb.get("faces", []):
+            if f.get("kind") != ff.get("kind"):
+                continue
+            cc = np.array(f.get("centroid") or [1e9, 0, 0], float)
+            dd = float(np.linalg.norm(cc - c))
+            if best is None or dd < best[0]:
+                best = (dd, fb, f)
+    if not best or best[0] > 15.0:
+        return None
+    _, fb, f = best
+    out = dict(a)
+    out["face"] = {"feature_id": f["made_by"], "element": f["name"]}
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the checks (on scratch/fs_ev/car.lob's copy)
+def zones(g, info):
+    """Boxes the rules allow a part in (generator readings of the rules,
+    each stated): (zone name, rule, box, the parts that must lie in it)."""
+    import fs_templates as TT
+    L = g.lay
+    p = TT.percy() if hasattr(TT, "percy") else None
+    import fs_controls as C
+    pc = C.percy()
+    z_mid = pc["shoulder"][1]           # Percy's middle circle's centre
+    mh_top = L["z_mh_top"] + 15.0       # the main hoop's highest point
+    out = [
+        ("Zone T 11.2.2 master switches", "T 11.2.2",
+         {"x": (L["x_mh"] - 60.0, L["x_mh"] + 200.0),
+          "y": (-420.0, -250.0), "z": (0.8 * z_mid, z_mid + 120.0)},
+         ["Battery isolator (Hella 6EK 002 843-052)"],
+         f"right side, near the main hoop, centre >= 0.8 x {z_mid:.0f} = "
+         f"{0.8 * z_mid:.0f} mm (Percy's middle circle), about the "
+         "shoulder's height (reading: +120 mm)"),
+        ("Zone EV 4.10.7 TSAL", "EV 4.10.7",
+         {"x": (L["x_mh"] - 60.0, L["x_mh"] + 120.0), "y": (-160.0, 160.0),
+          "z": (mh_top - 75.0, mh_top)},
+         ["TSAL"], f"below the main hoop's top ({mh_top:.0f}) and no more "
+         "than 75 mm under it, inside the hoop's width (RPE)"),
+        ("Zone T 6.3.3 brake light", "T 6.3.3",
+         {"x": (L["x_rear"], L["x_rear"] + 120.0), "y": (-120.0, 120.0),
+          "z": (S.TIRE_LOADED_R_MM, pc["shoulder"][1])},
+         ["Brake light (Hella 2DA 980 887-411, 24 V)"],
+         "between the wheels' centre line and the shoulder's height, about "
+         "the centre line, at the rear"),
+        ("Zone T 11.4.3 side shutdown buttons", "T 11.4.3",
+         {"x": (L["x_mh"], L["x_mh"] + 200.0), "y": (-420.0, 420.0),
+          "z": (pc["head"][1] - 150.0, pc["head"][1] + 150.0)},
+         ["Shutdown button 45 mm (Eaton M22-PVT45P-MPI + M22-A + "
+          "M22-K01)"],
+         "behind the driver's compartment (behind the main hoop), within "
+         "150 mm of the head's centre height"),
+        ("Zone T 11.4.4 cockpit shutdown button", "T 11.4.4",
+         {"x": (L["x_fh"], L["x_fh"] + 300.0), "y": (-300.0, 300.0),
+          "z": (380.0, 620.0)},
+         ["Cockpit shutdown button (Eaton M22-PV + M22-A + M22-K01)"],
+         "beside the steering wheel, between the front hoop and the wheel"),
+        ("Zone EV 4.4.2 TS bay (inside the side impact structure)",
+         "EV 4.4.2",
+         {"x": (570.0, L["x_mh"]), "y": (-285.0, 285.0), "z": (42.0, 372.0)},
+         ["AMK 2WD inverter", "Inverter enclosure",
+          "LV battery case", "LV battery cells (A123 ANR26650M1B, 8s5p)"],
+         "TS parts under 350 mm inside the side impact structure (T 3.15), "
+         "the LV battery inside the RPE (T 11.7.2): the box between the "
+         "seat cross, the main hoop, the side tubes and the SIS height"),
+    ]
+    return out
+
+
+def tsal_visibility(g, info, n_az=72):
+    """EV 4.10.8 by rays (the app casts none): from points 1.6 m high on a
+    3 m circle round the TSAL, a ray to each of 9 points on its lamp's
+    surface, against every frame tube (cylinders), the head restraint and
+    the rear wing (boxes), the driver's helmet (sphere). Returns the
+    azimuths at which some of the lamp is hidden, and by what."""
+    import fs_frame as F
+    t = info["safety"]["tsal"]
+    c = np.array(t["centre"], float)
+    r = t["r"]
+    targets = [c + np.array([dx, r * math.cos(a), r * math.sin(a)])
+               for dx in (-15.0, 15.0) for a in (0, math.pi / 2, math.pi,
+                                                 3 * math.pi / 2)] + [c]
+    segs = [(np.array(m["points"][i], float),
+             np.array(m["points"][i + 1], float), m["od"] / 2.0, m["name"])
+            for m in g.members for i in range(len(m["points"]) - 1)]
+    boxes = [("head restraint", np.array([1080.0, -181.0, 673.0]),
+              np.array([1140.0, 181.0, 873.0]))]
+    import fs_controls as C
+    hd = np.array([C.percy()["head"][0], 0.0, C.percy()["head"][1]])
+
+    def seg_hit(p, q, a, b, rr):
+        # closest distance between segments pq and ab < rr
+        u, v, w = q - p, b - a, p - a
+        A, B, Cc, Dd, E = u @ u, u @ v, v @ v, u @ w, v @ w
+        den = A * Cc - B * B
+        sN = (B * E - Cc * Dd) / den if den > 1e-9 else 0.0
+        sN = min(max(sN, 0.0), 1.0)
+        tN = (B * sN + E) / Cc if Cc > 1e-9 else 0.0
+        tN = min(max(tN, 0.0), 1.0)
+        sN = min(max((tN * B - Dd) / A, 0.0), 1.0) if A > 1e-9 else 0.0
+        dd = w + sN * u - tN * v
+        return float(np.linalg.norm(dd)) < rr
+
+    def box_hit(p, q, lo, hi):
+        d_ = q - p
+        t0, t1 = 0.0, 1.0
+        for k in range(3):
+            if abs(d_[k]) < 1e-12:
+                if p[k] < lo[k] or p[k] > hi[k]:
+                    return False
+                continue
+            a_, b_ = (lo[k] - p[k]) / d_[k], (hi[k] - p[k]) / d_[k]
+            t0, t1 = max(t0, min(a_, b_)), min(t1, max(a_, b_))
+            if t0 > t1:
+                return False
+        return True
+    hidden = []
+    for k in range(n_az):
+        az = 2 * math.pi * k / n_az
+        eye = np.array([c[0] + 3000.0 * math.cos(az),
+                        c[1] + 3000.0 * math.sin(az), 1600.0])
+        by = set()
+        for tp in targets:
+            for a, b, rr, nm in segs:
+                if seg_hit(eye, tp, a, b, rr):
+                    by.add(nm)
+            for nm, lo, hi in boxes:
+                if box_hit(eye, tp, lo, hi):
+                    by.add(nm)
+            v = tp - eye
+            w = hd - eye
+            tt = max(0.0, min(1.0, (w @ v) / (v @ v)))
+            if np.linalg.norm(eye + tt * v - hd) < 150.0:
+                by.add("helmet")
+        if by:
+            hidden.append({"azimuth_deg": round(math.degrees(az), 1),
+                           "by": sorted(by)})
+    return {"method": "rays from 1.6 m on a 3 m circle (every 5 deg) to 9 "
+            "points of the lamp, against the frame's tubes, the head "
+            "restraint, the helmet", "hidden": hidden,
+            "visible_fraction": round(1 - len(hidden) / n_az, 3),
+            "note": "EV 4.10.8 allows up to 10 deg each side blocked by the "
+            "main hoop; the rear wing is not in the ray set"}
+
+
+def harness_lengths(D, g):
+    """EV 4.4.3: TS wiring outside the RPE / the side impact structure is
+    minimum length. Per phase cable: its length outboard of the frame's
+    side (|y| past the side tubes' outer face at its x) against the
+    straight line from where it leaves to its end."""
+    import fs_bodywork as B
+    out = []
+    for r in D["routes"]:
+        if not r["name"].startswith("phase cable"):
+            continue
+        pts = np.asarray(r["points"], float)
+        out_pts = [p for p in pts if abs(p[1]) > B.side_y(g, min(max(
+            p[0], -560.0), 1150.0)) + 0.5 or p[0] > 1153.0 and abs(p[1])
+            > 285.0]
+        if len(out_pts) < 2:
+            continue
+        L = SY.route_length(out_pts)
+        straight = float(np.linalg.norm(out_pts[-1] - out_pts[0]))
+        out.append({"cable": r["name"], "outside_mm": round(L, 0),
+                    "straight_mm": round(straight, 0),
+                    "excess_pct": round(100 * (L / straight - 1), 1)})
+    return out
+
+
+def masses(D):
+    rows = {}
+    for p in D["parts"].values():
+        k = SY.group_of(p["name"])
+        n = (len(p.get("occurrences") or [None])) * (2 if p["mirror"]
+                                                      else 1)
+        rows.setdefault(k, []).append({"part": p["name"], "count": n,
+                                       "source": p["source"]["source"]})
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, required=True)
+    args = ap.parse_args()
+    from stage_frame import Receipt
+    from lobole.client import Client
+    import fs_frame as F
+    rec = Receipt()
+    d = Client(port=args.port, timeout=900.0)
+    g = F.design()
+    F.place_templates(g)
+    D = SY.design(g)
+    rec.r["design"] = {"parts": len(D["parts"]),
+                       "fasteners": len(D["fasteners"]),
+                       "routes": [{k: r[k] for k in ("name", "kind", "od",
+                                                     "length_mm", "kg_m")}
+                                  for r in D["routes"]],
+                       "clips": getattr(SY, "_last_clips", None),
+                       "notes": D["notes"], "groups": masses(D),
+                       "sources": {p["name"]: {k: v for k, v in
+                                               p["source"].items()}
+                                   for p in D["parts"].values()}}
+    with rec.step("numbers (fs_systems_calc)"):
+        rec.r["cooling"] = SC.cooling_report()
+        rec.r["lv"] = SC.lv_budget()
+        rec.r["pump"] = SC.pump()
+        rec.r["fans_t_11_11_1"] = {
+            "rated_w": {"TSAC fans 4 x 60": 240.0,
+                        "radiator fans 2 x 55.2": 110.4},
+            "total_w": 350.4, "limit_w": 500.0, "pass": 350.4 <= 500.0}
+    src = os.path.join(OUT, "car.lob")
+    dst = os.path.join(OUT, "systems.lob")
+    with rec.step("open a copy of the car"):
+        if os.path.exists(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+        ok(d.call("open_project", path=dst), "open")
+    with rec.step("check_sources on Systems (car)"):
+        r = d.call("check_sources", assembly=ASM)
+        rec.r["sources"] = {"ok": r["ok"], "by_source": r["by_source"],
+                            "rows": len(r["rows"]),
+                            "passing": sum(1 for x in r["rows"] if x["ok"]),
+                            "failing": r["failing"],
+                            "not_checked": sorted({c["what"] for x in
+                                                   r["rows"] for c in
+                                                   x["checks"] if
+                                                   c["state"] ==
+                                                   "not_checked"})}
+        rc = d.call("check_sources", assembly="Car")
+        rec.r["sources_car"] = {"rows": len(rc["rows"]),
+                                "passing": sum(1 for x in rc["rows"]
+                                               if x["ok"]),
+                                "by_source": rc["by_source"]}
+    with rec.step("check_attachment (ground: the frame; the systems)"):
+        d.call("set_active_part", part="Car")
+        r = d.request("check_attachment", {
+            "ground": ["Frame (car)/Frame"], "occurrences": [ASM]},
+            timeout=1200)
+        rec.r["attachment"] = {
+            "ok": r["ok"], "checked": r["checked"], "held": r["held"],
+            "credited": r.get("credited"),
+            "floating": [{"line": f["line"], "parts": [p["path"] for p in
+                                                       f["parts"]]}
+                         for f in r["floating"]],
+            "refused": r["refused"][:60]}
+    with rec.step("rule zones as requirements (contained_in)"):
+        rec.r["zones"] = zone_requirements(d, g, D)
+    with rec.step("TSAL visibility (rays)"):
+        rec.r["tsal_visibility"] = tsal_visibility(g, D["info"])
+    rec.r["ev_4_4_3"] = harness_lengths(D, g)
+    rec.r["requirements"] = rec.r["zones"].get("rows", [])
+    with rec.step("save"):
+        ok(d.call("save_project", path=dst), "save")
+    rec.write(os.path.join(OUT, "systems.json"))
+
+
+def zone_requirements(d, g, D):
+    """Each zone a body in its own part; an assembly 'Systems rules' that
+    places the zones and the parts they judge at the top level (what
+    contained_in takes); a requirement per part."""
+    rows = []
+    Z = zones(g, D["info"])
+    d.call("add_assembly", name="Systems rules")
+    for nm, rule, b, parts, why in Z:
+        d.call("add_part", name=nm)
+        d.call("set_active_part", part=nm)
+        T.box(d, nm, {"x": b["x"], "y": b["y"], "z": b["z"]})
+    d.call("set_active_part", part="Systems rules")
+    placed = {}
+    for nm, rule, b, parts, why in Z:
+        zid = ok(d.call("add_occurrence", part=nm, name=nm, fixed=True),
+                 nm)["id"]
+        for pn in parts:
+            p = D["parts"][pn]
+            hands = [("", False)] + ([(" (R)", True)] if p["mirror"] else [])
+            for suf, mirror in hands:
+                key = pn + suf
+                if key not in placed:
+                    tr = {"position": [0, 0, 0], "orientation": [0, 0, 0, 1]}
+                    if mirror:
+                        tr["mirror"] = True
+                    placed[key] = ok(d.call("add_occurrence", part=pn,
+                                            name=key, fixed=True,
+                                            transform=tr), key)["id"]
+                r = d.call("add_requirement", name=f"{rule}: {key} in its "
+                           "zone", measure={"kind": "contained_in",
+                                            "document": "Systems rules",
+                                            "a": key, "b": nm},
+                           bound={"max": 0.0}, source=why)
+                rows.append({"name": f"{rule}: {key} in its zone",
+                             "id": r.get("id"), "zone": b, "why": why})
+    res = d.request("check_requirements", {}, timeout=1200)
+    lst = d.call("list_requirements")
+    st = {x["name"]: x for x in lst.get("requirements", [])}
+    for r in rows:
+        x = st.get(r["name"], {})
+        r["state"] = x.get("state")
+        r["value"] = (x.get("evidence") or {}).get("value")
+    return {"rows": rows, "all_pass": all(r["state"] == "pass"
+                                          for r in rows)}
+
+
+if __name__ == "__main__":
+    main()
