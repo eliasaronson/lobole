@@ -590,7 +590,7 @@ def zones(g, info):
          "beside the steering wheel, between the front hoop and the wheel"),
         ("Zone EV 4.4.2 TS bay (inside the side impact structure)",
          "EV 4.4.2",
-         {"x": (570.0, L["x_mh"]), "y": (-285.0, 285.0), "z": (42.0, 372.0)},
+         {"x": (570.0, L["x_mh"]), "y": (-300.0, 300.0), "z": (42.0, 372.0)},
          ["AMK 2WD inverter", "Inverter enclosure",
           "LV battery case", "LV battery cells (A123 ANR26650M1B, 8s5p)"],
          "TS parts under 350 mm inside the side impact structure (T 3.15), "
@@ -610,9 +610,11 @@ def tsal_visibility(g, info, n_az=72):
     t = info["safety"]["tsal"]
     c = np.array(t["centre"], float)
     r = t["r"]
-    targets = [c + np.array([dx, r * math.cos(a), r * math.sin(a)])
-               for dx in (-15.0, 15.0) for a in (0, math.pi / 2, math.pi,
-                                                 3 * math.pi / 2)] + [c]
+    hh = t.get("half_h", 15.0) - 2.0
+    # points on the lamp's side, round it at two heights (a vertical lamp)
+    targets = [c + np.array([r * math.cos(a), r * math.sin(a), dz])
+               for dz in (-hh, hh) for a in np.linspace(0, 2 * math.pi, 9)
+               [:-1]]
     segs = [(np.array(m["points"][i], float),
              np.array(m["points"][i + 1], float), m["od"] / 2.0, m["name"])
             for m in g.members for i in range(len(m["points"]) - 1)]
@@ -648,12 +650,18 @@ def tsal_visibility(g, info, n_az=72):
                 return False
         return True
     hidden = []
+    # a point of the lamp counts when its outward side faces the eye (the
+    # lamp's own body is not an obstacle)
     for k in range(n_az):
         az = 2 * math.pi * k / n_az
         eye = np.array([c[0] + 3000.0 * math.cos(az),
                         c[1] + 3000.0 * math.sin(az), 1600.0])
         by = set()
         for tp in targets:
+            rad = tp - c
+            rad[2] = 0.0
+            if float(rad @ (eye - tp)) <= 0:
+                continue          # the far side of the lamp
             for a, b, rr, nm in segs:
                 if seg_hit(eye, tp, a, b, rr):
                     by.add(nm)
@@ -668,9 +676,10 @@ def tsal_visibility(g, info, n_az=72):
         if by:
             hidden.append({"azimuth_deg": round(math.degrees(az), 1),
                            "by": sorted(by)})
-    return {"method": "rays from 1.6 m on a 3 m circle (every 5 deg) to 9 "
-            "points of the lamp, against the frame's tubes, the head "
-            "restraint, the helmet", "hidden": hidden,
+    return {"method": "rays from 1.6 m on a 3 m circle (every 5 deg) to the "
+            "points of the lamp's side that face the eye (8 round it at two "
+            "heights), against the frame's tubes, the head restraint, the "
+            "helmet", "hidden": hidden,
             "visible_fraction": round(1 - len(hidden) / n_az, 3),
             "note": "EV 4.10.8 allows up to 10 deg each side blocked by the "
             "main hoop; the rear wing is not in the ray set"}

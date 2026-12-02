@@ -677,7 +677,7 @@ RAD = {"x": (410.0, 464.0), "core_x": (412.0, 462.0), "y": (290.0, 444.0),
        "z": (66.0, 346.0), "tank": 20.0}
 # a Setrab ProLine STD core 240 long x 154 high x 50 deep (fs_systems_calc
 # CORE scales to it: cooling() re-runs it), the end tanks ESTIMATED 20 mm
-PUMP = {"x": (590.0, 740.0), "y": (285.0, 345.0), "z": (95.0, 165.0)}
+PUMP = {"x": (600.0, 750.0), "y": (285.0, 345.0), "z": (95.0, 165.0)}
 FAN = {"x": (512.0, 550.0), "y": (297.0, 437.0), "z": (136.0, 276.0)}
 HOSE_MAIN = 20.0      # 1/2 in silicone, OD
 HOSE_BR = 16.5        # 3/8 in silicone, OD
@@ -1080,22 +1080,27 @@ def safety(D, g):
     TT = "TSAL tab (frame weld-on)"
     D.part(TT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
-    tb = tab(D, g, TT, "Main hoop", (1153.0, 80.0, 1116.0), (1, 0, 0),
-             [-26.0], hole_a=(-15.0, 15.0), name="TSAL tab")
-    xp = float(tb["o"][0])
-    hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
-    zc = 1094.0
-    D.body(TL, plate("base", (xp, 50.0, zc - 26.0), (0, 1, 0), (0, 0, 1),
-                     rect(0, 60.0, 0, 36.0), 6.0,
-                     [(y - 50.0, z - (zc - 26.0), 5.0)
-                      for y, z in hs]))
-    D.body(TL, cyl("lamp", (xp + 6.0, 80.0, zc), (xp + 46.0, 80.0, zc),
-                   22.0))
-    for y, z in hs:
-        D.bolt((xp - tb["t"], y, z), (1, 0, 0), tb["t"], nut=False,
+    # under the hoop's top bar, in the hoop's plane: lower than its top
+    # (EV 4.10.7) and seen from every side, since behind the bar the bar
+    # hid it from the whole front half (tsal_visibility)
+    tb = tab(D, g, TT, "Main hoop", (1153.0, 100.0, 1100.0), (0, 0, -1),
+             [26.0], hole_a=(-15.0, 15.0), name="TSAL tab",
+             b_hint=(1, 0, 0))
+    zt = float(tb["o"][2])                 # the tab's lower face
+    hs = [(float(h[0]), float(h[1])) for h in tb["holes"]]
+    xb0, yb0 = 1136.0, 70.0
+    D.body(TL, plate("base", (xb0, yb0, zt - 6.0), (1, 0, 0), (0, 1, 0),
+                     rect(0, 52.0, 0, 60.0), 6.0,
+                     [(x - xb0, y - yb0, 5.0) for x, y in hs]))
+    lc = (1158.0, 100.0)
+    D.body(TL, cyl("lamp", (lc[0], lc[1], zt - 6.0),
+                   (lc[0], lc[1], zt - 6.0 - 34.0), 22.0))
+    for x, y in hs:
+        D.bolt((x, y, zt + tb["t"]), (0, 0, -1), tb["t"], nut=False,
                length=8, why="TSAL to its tab (tapped base)")
-    out["tsal"] = {"centre": [xp + 26.0, 80.0, zc], "r": 22.0,
-                   "x": [xp + 6.0, xp + 46.0], "z": [zc - 22.0, zc + 22.0]}
+    zc = zt - 6.0 - 17.0
+    out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": 22.0, "axis": "z",
+                   "half_h": 17.0, "z": [zc - 17.0, zc + 17.0]}
     # --- brake light (T 6.3): rear, on the centre line --------------------
     BL = "Brake light (Hella 2DA 980 887-411, 24 V)"
     D.part(BL, "plastic_white", bought(
@@ -1445,7 +1450,7 @@ def harness(D, g, info):
     # --- phase cables to the rear motor (left; the right mirrored) -------------
     ph = C["hv_phase"]
     pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
-           (1190.0, 140.0, 103.0),
+           (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
            (1420.0, 262.0, 118.0), (1462.0, 320.0, 135.0),
            (1478.0, 380.0, 160.0), (1505.0, 420.0, 190.0),
@@ -1466,8 +1471,8 @@ def harness(D, g, info):
     # front plate into a conduit along the cockpit's side (left; mirrored)
     xf = D._front["x"]
     pts = [(830.0, 191.0, 180.0), (830.0, e["yo"] + 14.0, 180.0),
-           (800.0, 232.0, 180.0), (xf + 10.0, 236.0, 180.0),
-           (xf - 30.0, 236.0, 180.0), (690.0, 246.0, 240.0),
+           (800.0, 238.0, 180.0), (xf + 10.0, 242.0, 180.0),
+           (xf - 30.0, 242.0, 180.0), (690.0, 248.0, 240.0),
            (640.0, 244.0, 342.0), (300.0, 236.0, 345.0),
            (250.0, 222.0, 332.0), (195.0, 212.0, 300.0),
            (190.0, 208.0, 200.0), (130.0, 205.0, 188.0),
@@ -1649,7 +1654,7 @@ def plumbing(D, g):
     D.route("hose radiator to pump", "hose",
             [(po[0] + 20.0, po[1], po[2]), (500.0, po[1], po[2]),
              (530.0, po[1], 68.0),
-             (pin[0] - 22.0, pin[1], pin[2] - 6.0),
+             (pin[0] - 24.0, pin[1], pin[2] - 10.0),
              (pin[0] - 12.0, pin[1], pin[2]), pin], HOSE_MAIN,
             part="Coolant hose 1/2 in", source=hs, kg_m=main_kg)
     # pump -> inverter (the enclosure's left wall, front zone)
@@ -1699,7 +1704,8 @@ def plumbing(D, g):
     # the Y -> the front motor: outboard of the radiator, out through the
     # sidepod's inlet; -> the rear motor: out of the sidepod's rear port.
     # The returns into the radiator's top tank over the shroud.
-    fm = [(tee[0], tee[1] + 24.0, tee[2]), (tee[0], 400.0, 100.0),
+    fm = [(tee[0], tee[1] + 24.0, tee[2]), (tee[0], tee[1] + 40.0, tee[2]),
+          (tee[0], 400.0, 100.0),
           (700.0, 455.0, 118.0), (400.0, 455.0, 118.0),
           (330.0, 428.0, 112.0), (300.0, 428.0, 112.0),
           (150.0, 425.0, 160.0), (70.0, 438.0, 205.0),

@@ -5,7 +5,8 @@ frame, pushrod suspension on double wishbones, four corners with a hub motor
 and a planetary reduction in a machined upright, a 140s3p accumulator in a
 welded aluminium container, steering, pedals, seat, firewall and head
 restraint, front and rear wings, the undertray with its diffuser, the nose
-and the sidepods, and the assembled car with a driver in it.
+and the sidepods, the inverters, cooling, low-voltage and shutdown systems,
+the dash and the harness, and the assembled car with a driver in it.
 Every dimension comes from a few choices in `fs_spec.py` and carries its
 source: a rule ID, a datasheet, or the computation it came from. What the app
 measures is the app's; what the generator computes itself is labelled so.
@@ -25,7 +26,7 @@ tools/headless-preview.sh --stop $port
 ```
 
 `build.py` runs the stages in order (frame, suspension, corner, accumulator,
-controls, aero, car), each its own script. A stage runs only when something
+controls, aero, car, systems), each its own script. A stage runs only when something
 it is built from changed since its last run: its key hashes the generator
 modules it imports (followed through the imports), the JSON beside them and
 the projects of the stages it opens (`scratch/fs_ev/cache/build_keys.json`).
@@ -68,6 +69,9 @@ minute.
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
+| `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
+| `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
+| `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
 | `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
@@ -91,6 +95,10 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   splits, tilt, ground clearance, the clash sweep, the BOM, the renders.
 - `car.lob` (the car), `fs_ev_bom.csv`, `renders/` (3/4 front, side, top, a
   section through the cockpit, `front_steer.mp4`).
+- `systems.json`: the systems' check in a copy of the car (`systems.lob`):
+  `check_sources` on `Systems (car)`, `check_attachment` with the frame as
+  the ground, the rules' zones as requirements, the TSAL's rays, EV 4.4.3's
+  cable lengths, and the numbers (`cooling`, `lv`, `pump`).
 - `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
   braking strategy x cooling), points and sensitivities.
 - `accumulator_thermal.json`: `fs_acc_thermal.py`'s operating point, the
@@ -110,7 +118,10 @@ part builders and assemblies, `stage_controls`' builders,
 places sub-assemblies at the identity (every stage models in the car
 frame): `Frame (car)` (the frame and the accumulator's weld-on tabs),
 `susp_front`, `susp_rear`, `Accumulator`, `Cockpit (car)`, `Aero (car)`,
-`Bodywork (car)` (undertray, nose, sidepods), and a `Driver`. The
+`Bodywork (car)` (undertray, nose, sidepods), `Systems (car)`
+([the systems](#the-systems)) and a `Driver`. Once they are placed, every
+weld-on tab of the systems is welded to its frame tube and the systems'
+other joints are made (`add_joint`, in `Car`). The
 suspension's frame and upright stand-ins are hidden, which also takes them
 out of the mass.
 
@@ -277,7 +288,7 @@ catalogue: no wrench flats), 0.3 kg over the car's 24: left uncorrected.
 
 "Bought" is the motors, bearings, calipers, wheels and tires, dampers,
 master cylinders, the cells and the TSAC's electrical parts, the steering
-wheel. No competitive car's budget is cited: the reference is the spec's own
+wheel, and the systems' bought parts (their `set_part_source`). No competitive car's budget is cited: the reference is the spec's own
 target (205 kg without driver, 30 kg frame).
 
 ### Rules
@@ -468,6 +479,285 @@ section on the centre plane through the cockpit (driver, seat, pedals,
 steering column, firewall, the TSAC's cells), and `front_steer.mp4`, the
 front suspension steered lock to lock with its four corners (the
 suspension's own study; a study cannot be driven from the car's assembly).
+
+## The systems
+
+`fs_systems.py` lays out the systems the car had as a 22 kg allowance --
+the inverters, the cooling, the LV system, the shutdown circuit's parts, the
+dash and the accelerator, the harness -- as data from the frame's graph;
+`fs_systems_calc.py` holds the numbers that chose them (generator models,
+no app); `stage_systems.py` builds them (the car calls it:
+`fs_car.build_systems`, the `Systems (car)` assembly) and, after the car
+stage, checks them in a copy of the car (`scratch/fs_ev/systems.json`,
+`systems.lob`).
+
+**Nothing floats.** Every part is bolted -- a standard screw through
+clearance holes, an ISO 7089 washer and an ISO 4032 nut (a nyloc in
+practice, T 10.2; the library has the plain nut's geometry) -- to a steel
+tab that lies on a frame tube 0.05 mm off it and is WELDED to it (an
+`add_joint` weld per tab, both hands), or to a part that is. A part set
+further off its tab than the tab's face stands on a turned spacer. Where
+no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
+the worm-drive clip), a cable's end on its terminal, a button in its panel
+(the M22 fixing adapter), the cell block in its case (`bond`), a sensor in
+its manifold. `check_attachment` with the frame as the ground, restricted
+to `Systems (car)`: **HELD of CHECKED parts reach the frame**; what does
+not is held to parts that are not held yet themselves (the pedal box, the
+steering wheel, the TSAC's connector envelope: the next round's), listed
+in `systems.json` `attachment`.
+
+**Every part has a source** (`set_part_source`): bought with the vendor's
+part number (and its catalogue mass where the vendor gives one, the
+envelope's mass overridden to it), or made with the process and what makes
+it: a laser-cut part is a flat sheet part (its own blank, with sheet rules),
+a weldment, layup, machined or turned part has a drawing, the TSAL's housing
+a print process. `check_sources` on `Systems (car)`: **ROWS rows, all
+passing**; a `sourced` requirement on the car reads the whole car (the
+parts from before this round are the next round's). Part numbers that are
+a catalogue designation not yet confirmed with the vendor are marked so in
+`systems.json` `design.sources` (`_verified`).
+
+### Inverters: the AMK kit, under the seat's back
+
+**Choice: AMKmotion RACING KIT 4WD, i.e. two 2WD inverters (KW26-S5-FSE,
+two channels on one liquid-cooled plate each), 339 x 183 x 131 mm and 6.3
+kg each** (PDK 205481 2022/15, `vendor/amk_kw26/`; the vendor publishes no
+STEP, so each is an envelope from the dimensional drawing: the 339 x 180 x
+20 cold plate and the boards over it, its catalogue mass by override). The
+motors are AMK's DD5-14-10-POW, whose encoder and parameters the AMK
+firmware reads; the kit's older quad unit (241 x 339 x 183, 11 kg, 1.6 kg
+lighter) is no longer in AMK's 2023 kit list. The 7 kg allowance was 5.6 kg
+short.
+
+**Where:** EV 4.4.1 wants every TS part inside the rollover protection
+envelope and EV 4.4.2 every TS part under 350 mm inside an impact
+structure. The sidepods are outside both; above the accumulator the bolted
+harness struts, the rear top V's and the RPE's plane from the main hoop's
+top to the rear structure leave no 131 mm box (the largest fit was 220 mm
+long against 339). The one place inside both is the wedge under the
+seat's 50 deg back: x 760-1138 (the seat's underside at x 760 is 227 mm
+up; the main hoop's base at 1140), between the lower rails, z 72-212. The
+two units lie there side by side (y +-8 to +-191), cold plates down, in a
+welded 2 mm 5052 enclosure (`Inverter enclosure`: floor 3 mm, a flange and
+a rib under the lid), 20 mm ahead of them for the cold plates' coolant
+elbows. Their CoG is at z ~140: the low place is also the right one for
+the car's 270 mm target. Each unit drives the motors of its side (left unit:
+FL and RL), so its phase leads run out of its own side.
+
+**Mounting:** the enclosure's floor has four ears bolted (M6) to 4 mm tabs
+welded on the lower rails' tops at x 790 and 1105; each unit's cold plate
+to the floor by four M5 from below. **HV:** the TSAC's HV connector (left
+wall) takes a TE HVA280 2-pole plug with HVIL (4-2103177-1), two Coroplast
+9-2611 16 mm2 orange shielded cables through grommets in the firewall and
+the enclosure's rear wall to the units' DC terminals (a 16 mm2 for 80 kW /
+480 V = 167 A peak, 73 A at 35 kW). **LV:** 24 V +-15 %, <= 0.5 A per
+channel (X08), from the LV plate.
+
+**The TS bay closed to the cockpit (T 4.8):** the enclosure's lid is the
+bay's top (2 mm Al lid under 1.5 mm FR4, 755-1171, obround cut-outs round
+the main hoop's low V legs) and a front plate closes the bay from the floor
+to the lid (0.5 Al + 1.5 FR4, bolted to the enclosure's front wall,
+overlapped 3 mm by the lid). Everything in the bay -- the units, the LV
+battery, the coolant pipes, the HV cables -- is behind two layers; what
+leaves it does so in glands in the front plate or grommets in the firewall.
+
+### Cooling: two circuits, a radiator in each sidepod
+
+**The heat** (`fs_systems_calc.losses`, one endurance lap of the lap
+model's 35 kW map): each motor's copper loss from AMK's data sheet (kt 0.26
+Nm/A, 0.135 ohm terminal: 1.5 R I^2) plus an iron and friction loss
+ASSUMED 400 W at the rated 12 000 rpm (~n^1.6; the rated point is then
+94.7 %), each inverter channel at the data sheet's ~98 % plus 20 W:
+**415 W mean (793 W peak) a motor, 241 W an inverter unit: 1.07 kW a
+circuit, 2.1 kW the car** in endurance. The windings' thermal resistance
+to the water, 0.175 K/W, is the data sheet's S1 (100 K at the 13.8 Nm
+stall current).
+
+**The topology:** one circuit a side, plain water (T 7.2.2): radiator ->
+pump -> the side's inverter unit (the coldest water: AMK rate the unit at a
+25 C flow and want its plate under 40 C) -> a Y -> the front and rear
+motors in parallel -> back to the radiator's top tank; a 0.2 L header
+tank on the SIS upper (the circuit's high point, its cap venting to a 0.5 L
+catch can behind the firewall, T 7.2.6/7.2.8).
+
+**The pump** (`fs_systems_calc.pump`): Davies Craig EBP40 24 V (9041: 37
+L/min free, 0.85 bar shut-off; 0.57 kg) against the loop (1/2 in main run,
+3/8 in to the motors; the cold plate's and the jackets' drops ASSUMED,
+0.25 / 0.10 bar at their rated flows): **10.4 L/min**, 0.63 bar: the
+inverter's 10 L/min and 5.2 L/min a motor (>= 4). The 24 V Pierburg CWA
+pumps catalogued are 12 V.
+
+**The radiator** (`fs_systems_calc.cooling_options`; no core in reach has a
+catalogued heat rejection, so the core's conductance is a louvered-fin
+core's, every constant stated: j 0.016, 900 m2/m3, a 0.3 ram ratio through
+the sidepod's inlet): the sidepod is 172-177 mm wide inside, so Setrab's
+catalogue STD 125 (193 across) does not fit, and the SLM 250-14 that does
+(250 x 122 x 31) peaks at 44.9 C of water on a 30 C day. **A Setrab ProLine
+STD core 240 long x 154 high x 50 deep** (inside the STD range's 210-280 x
+154-294; the end tanks ESTIMATED 20 mm), vertical, its inlet the cut in the
+sidepod's front cap, a San Ace 140 (9GV1424P1G001, 24 V, 55.2 W, 640 Pa)
+on a CFRP shroud behind it:
+
+| endurance, one circuit | water peak | inverter inlet | motor inlet | winding |
+|---|---|---|---|---|
+| 25 C day | 34.2 C | 33.7 | 34.2 | 108 |
+| **30 C day** | **39.2 C** | **38.7** | **39.2** | **113** |
+| 35 C day | 44.2 C | 43.7 | 44.2 | 118 |
+| 30 C, no fan | 39.2 C | 38.7 | 39.2 | 113 |
+| 30 C, half the ram air | 46.1 C | 45.4 | 46.0 | 120 |
+
+On a 30 C day the motors run without derating (40 C flow, AMK) and the
+windings 40 K under class F; the inverters see 38.7 C water against a 25 C
+rating and a 40 C plate limit: they run near their limit, which their own
+temperature derating covers; a 35 C day costs ~4 % motor torque (1 %/K over
+40 C). The fan does nothing at endurance speeds; it is for the queue and
+the pits (it holds 25 W/K standing). The ram ratio is the uncertain
+number: half of it puts the water at 46 C. Fans in the car: TSAC 4 x 60 W +
+radiators 2 x 55.2 W = 350 W rated against T 11.11.1's 500 W.
+
+**Mounting:** the radiator's four lugs bolted (M6) through turned spacers
+to tabs on the lower rail and the SIS upper; the shroud screwed into the
+tanks, the fan through the shroud; the pump's foot on a tab on the SIS rear
+diagonal; the header tank on a tab on the SIS upper; the catch can's
+bracket on a tab on the main hoop's leg behind the firewall. The hoses run
+under the sidepod's skin outboard of the radiator, leave through its inlet
+to the front motor (inboard of the tire, between the tie rod and the
+pushrod) and behind the sidepod to the rear motor (under the rear UCA's
+front leg), clamped on their barbs; the motor's jacket ports are taken as
+the upright's inboard face (the jacket itself is the corner's).
+
+### The LV system
+
+24 V, because the AMK logic (X08, 24 V +-15 %) and the TSAC's four San Ace
+9HV fans are 24 V parts. **The load** (`fs_systems_calc.lv_budget`): 525 W
+driving (TSAC fans 240, radiator fans 110, pumps 77, inverter logic 48, AIRs
+18, the rest 32), 131 W standing with the TS on; endurance (1330 s) plus 15
+minutes standing is 227 Wh. **A battery, not a DC-DC from the TS:** a TS-fed
+DC-DC would draw 0.21 kWh in endurance from the energy the officials'
+logger counts (+7 % on the 3.0 kWh scored); the battery carries it for ~2
+kg more of cells. **8s5p of A123 ANR26650M1B LiFePO4** (26.4 V, 330 Wh,
+3.04 kg of cells, 260 A continuous against a 22 A peak; LFP is outside T
+11.7.7's BMS requirements): 69 % depth of discharge at the end of
+endurance. Four slices of 2 x 5 cells, axes fore-aft, in a welded 2 mm
+case (56 x 268 x 134 mm) in the TS bay's left side (behind the bay's
+firewall, T 4.8.1; inside the RPE, T 11.7.2), on two feet bolted to tabs on
+the left lower rail; the main fuse in its case (T 11.7.6).
+
+**The LV electronics** on a 2 mm plate over the bay's lid, under the seat's
+back (cockpit side: LV parts need no firewall), on four spacers through
+the lid: the VCU (AEM VCU200, 30-8000, 210 x 137.5 x 37.2), a 24-12 V
+DC-DC for the VCU and the dash (both 9-16 V), the fuse and relay box, the
+BSPD (standalone board, T 11.6) and the shutdown-circuit board in printed
+housings, the inertia switch (Sensata's resettable crash sensor, T 11.5).
+The AMS master and the IMD (Bender IR155-3204) stay in the TSAC's bay where
+the accumulator put them.
+
+### Shutdown circuit and the rules' positions
+
+| part | what | where | rule, checked as |
+|---|---|---|---|
+| LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs and GND beside them (EV 4.7.1) | right side behind the main hoop, centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop) |
+| side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
+| cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel right of the wheel | T 11.4.4: zone requirement |
+| TS on, R2D buttons; AMS, IMD, TS-off lights; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel | EV 4.11, 5.8.12, 6.3.8, 4.10.10, 4.12: listed |
+| TSAL | printed PETG housing, LED board | behind the main hoop's top, z 1072-1116 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
+| brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
+| inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
+
+A rain light is not an FS rule (it is FSAE's); none is fitted.
+
+### Dash and driver controls
+
+- **Display:** AiM MXS 1.3 Strada (169.4 x 97 x 23, 480 g) on a bracket
+  bolted to two tabs on the front hoop's top bar: its centre at z ~630 is
+  over the wheel's rim from the eye (the rim's top at 600 hides anything
+  lower at the wheel).
+- **Switch panel** right of the wheel, on a tab on the front hoop's right
+  leg, facing the driver: the cockpit shutdown button, TS on, R2D, the
+  AMS / IMD / TS-off lights, the RTDS.
+- **Quick release:** XAP ME0001 (3-point, 7075, dia 64 x 57.7, 115 g),
+  bought, its three M6 through the wheel's centre plate; fs_controls'
+  QR envelope is its size now.
+- **Accelerator pedal** (it was three bodies in the pedal box): its own
+  machined 7075 part on the pedal box's pivot shaft, a stop block on the
+  tray; **APPS:** two Variohm Euro-XPD-2832-836-214-911-00 (Hall,
+  redundant opposite-slope outputs, T 11.8.5/6) on a welded bracket on the
+  tray, one on the pivot's axis, one on a link; the two return springs
+  (T 11.8.4) are not modelled. **BSE:** two TE XPM10 pressure sensors in a
+  machined manifold on the tray, one per circuit (T 11.6.5: the BSPD's
+  sensor among them).
+
+### The harness
+
+Swept paths at their real sections (`fs_systems_calc.CABLE`), the masses
+by the metre: the HV DC pair (Coroplast 9-2611 16 mm2, 10.2 mm), four
+phase cables (AMK's motor lead, 13 mm, ESTIMATED), the LV trunks (14 mm)
+and branches (7 mm), the hoses. The front phase cables leave the TS bay
+through glands in its front plate into a **Flexicon FPAS16 conduit**
+(PVC-covered steel flexible conduit: the metal toward the cable, the
+insulator toward the driver, the two layers T 4.8.7 asks between the
+driver and TS wiring) along the cockpit's sides under the SIS uppers and
+down the front hoop's legs, and out of the footwell's side panel (an
+opening the bodywork cuts) between the tie rod and the pushrod to the
+motor. The rear phase cables run from the enclosure's rear wall through
+the firewall along the rear bay's lower rails, out between its posts.
+P-clips (HellermannTyton ALU series) on weld-on tabs and spacers hold the
+conduit and the LV trunk to the SIS uppers and the rear runs to the lower
+rails. EV 4.4.3: the length of each phase cable outboard of the frame
+against the straight line from where it leaves (`systems.json`
+`ev_4_4_3`).
+
+### What is checked, and where
+
+- **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
+  part among the car's; CLASH_LINE.
+- **Sources** (`systems.json` `sources`): SOURCES_LINE
+- **Attachment** (`systems.json` `attachment`): ATTACH_LINE
+- **The rules' positions** as `contained_in` requirements against boxes
+  the rules allow (`stage_systems.zones`, each box's reading stated in its
+  requirement's `source`): ZONES_LINE
+- **TSAL visibility (EV 4.10.8)**, the generator's rays (the app casts
+  none): TSAL_LINE
+- **EV 4.4.3**: EV443_LINE
+- Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
+  the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
+  the RTDS's 80-90 dB(A) at 2 m (EV 4.12.2: the Mallory is 95 dB at 30 cm),
+  the HV cables' bend radii, the interlocks along the TS wiring and a
+  suspension member (EV 4.4.3), the 200 N pull on each HV cable's mount
+  (EV 4.5.8), the probe test (EV 4.5.1).
+
+### Mass: what the allowance became
+
+| system (car.json `mass.by_system`) | allowance was | modelled | of it bought | CoG z |
+|---|---|---|---|---|
+| inverters (two units 12.6, enclosure, lid and front plate, coolant pipes) | 7 | 17.3 kg | 12.6 | 135 mm |
+| cooling (two radiators, fans, shrouds, pumps, header tanks, catch cans, hoses with water) | 6 | 10.4 kg | 8.2 | 208 |
+| LV and shutdown (battery 3.04 kg of cells and its case, VCU, DC-DC, fuses, BSPD and SDC boards, inertia switch, master switches, side buttons, TSAL, brake light, the plate) | 3 | 7.7 kg | 5.4 | 255 |
+| dash and controls (display and bracket, switch panel and its seven items, QR, accelerator, APPS, BSE) | (in LV) | 1.8 kg | 1.0 | 423 |
+| harness (HV DC, phase, LV, conduit, clips) | 6 | 1.9 kg | 1.7 | 231 |
+| their fasteners | | 0.7 kg | 0.7 | 244 |
+| **total** | **22** | **39.9 kg** | 29.6 | ~190 |
+
+The allowance was 18 kg light: the inverters alone are 12.6 kg against 7,
+and their enclosure, lid and the TS bay's firewall layers another 4.7. The
+harness is lighter than allowed (the cable masses are estimates: Coroplast
+and AMK publish none). What is left of the allowance is the brake lines and
+fluid with the fasteners not modelled (2 kg) and the belts and impact
+attenuator (3 kg).
+
+**The car:** 237.4 kg modelled (198.7 before), 242.4 kg with the 5 kg left
+of the allowance, against the 205 kg target (225.7 before): a miss by 37
+kg. **CoG with the driver: 257.7 mm** (266.8 before), the systems sitting
+low under the seat's back (z ~190 for 40 kg); 47.3 % front (45-49 %).
+**Lap model** (`fs_laptime.py` on the new mass; pack C, the 35 kW map):
+acceleration 3.50 -> 3.58 s, autocross 53.3 -> 53.8 s, endurance 1333 ->
+1344 s with 2.84 kWh scored (2.77), the hottest cell 49.3 C; **376.6
+points over the five dynamic events (379.5)**.
+
+What would take mass out first: the enclosure and the TS bay's layers in
+1.5 mm (-1.1 kg), the LV battery as 8s4p (-0.6 kg of cells, at 86 % depth
+of discharge), a lighter radiator shroud; and the frame's 9 kg over its
+target remains the largest single item.
 
 ## The frame
 
