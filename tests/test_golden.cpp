@@ -945,7 +945,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
         });
     CHECK(got == expect.at("expr_texts"));
   }
-  // vNEXT: where the part comes from, read back as declared
+  // v249: where the part comes from, read back as declared
   // (docs/assemblies/README.md#part-sources); absent when unsourced.
   if (expect.contains("source"))
     CHECK(partsource::ToJson(doc.PartSource()) == expect.at("source"));

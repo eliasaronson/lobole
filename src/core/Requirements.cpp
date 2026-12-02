@@ -105,7 +105,7 @@ const std::vector<KindSpec>& Specs() {
        "assembly",
        {"document", "allow", "allow_skipped"},
        {"document"}},
-      // Every BOM row bought or made, with what makes it (vNEXT,
+      // Every BOM row bought or made, with what makes it (v249,
       // docs/assemblies/README.md#part-sources).
       {"sourced", false, "assembly", {"document"}, {"document"}},
       {"check_literals", false, "part", {"document", "documents"}, {}},

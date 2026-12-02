@@ -538,7 +538,7 @@ public:
     MarkEdited();
   }
 
-  // ---- Source (vNEXT, docs/assemblies/README.md#part-sources) ----------
+  // ---- Source (v249, docs/assemblies/README.md#part-sources) ----------
   // Where this part comes from: bought (vendor, part number) or made (a
   // process). Unset is unsourced, never defaulted. Drives no geometry, so
   // setting it moves the save stamp and not the Version. The caller has

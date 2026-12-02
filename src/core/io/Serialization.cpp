@@ -425,7 +425,7 @@ json DocumentEnvelope(const Document& doc) {
   if (doc.GetHandNames() != Document::HandNames{})
     j["hand_names"] = {{"as_modelled", doc.GetHandNames().asModelled},
                        {"mirrored", doc.GetHandNames().mirrored}};
-  // vNEXT: where the part comes from, only when somebody said
+  // v249: where the part comes from, only when somebody said
   // (docs/assemblies/README.md#part-sources).
   if (doc.PartSource().IsSet())
     j["source"] = partsource::ToJson(doc.PartSource());
@@ -1280,7 +1280,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     }
     doc.SetHandNames(std::move(names));
   }
-  if (j.contains("source")) // vNEXT
+  if (j.contains("source")) // v249
     doc.SetPartSource(partsource::FromJson(j.at("source")));
 }
 

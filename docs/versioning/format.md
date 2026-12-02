@@ -379,6 +379,7 @@ here; the golden corpus and git history cover them.
 | 246 | An occurrence's `transform` may carry `mirror: true`, the part's opposite hand placed ([mirrored occurrences](../assemblies/README.md#mirrored-occurrences)), written only when set; a part may carry `hand_names` {`as_modelled`, `mirrored`}, what the BOM, balloons and drawings call its two hands. A `mirror` that is not a boolean, a `hand_names` key that is not one of the two or not a string are refused; an older build refuses both keys. Goldens `v246-mirrored-occurrence` (assembly), `v246-hand-names` |
 | 247 | Shell models ([../simulation/README.md#shell-studies](../simulation/README.md#shell-studies)): a simulation's `geometry.shells` (`[{body?, faces?, thickness_mm?, thickness_mm_expr?}]`, absent when none), and a static or modal result's shell bodies, each with `shell {elements, nodes, faces: [{face, thickness_mm}], modelled_volume_mm3, body_volume_mm3, left_out: [{face, area_mm2, element?, feature?}]}` and its fields' `stress_top` and `stress_bottom` (six a node, Voigt). Golden `v247-shell-geometry`. |
 | 248 | A requirement's measure kind `flexure` {`document`: a part, `study`, `face`, `root`: a list of faces, `deflection_mm` \| `fold_deg` (exactly one), `direction`?, `permissible_strain_pct`?, `flex_plane`?: `in_layer` \| `across_layers`, `design_factor`?, `case`?}, bound `pass`: a member meant to bend, held to its root's strain at the deflection it is designed for ([flexure](../requirements/README.md#flexure)). A build that does not know it refuses the file; both or neither of the deflection and the fold, a number that is not over 0, a design factor under 1, a root that is not a list and an unknown flex plane are refused. Golden `v248-flexure-requirement` |
+| 249 | A part may carry `source`: {`kind`: `bought`, `vendor`, `part_number`, `url`?, `catalogue_mass_g`?} or {`kind`: `made`, `process`: `tube` \| `sheet` \| `machined` \| `turned` \| `printed` \| `layup` \| `cast` \| `weldment`}, written only when set ([part sources](../assemblies/README.md#part-sources)); a requirement's measure kind `sourced` {`document`: an assembly}, bound `pass`. An unknown kind or process, a key that is not the kind's, a bought source without its vendor or part number and a catalogue mass not over 0 are refused; an older build refuses the key and the kind. Golden `v249-part-source` |
 
 ## Pending changes
 
@@ -388,7 +389,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A part may carry `source`: {`kind`: `bought`, `vendor`, `part_number`, `url`?, `catalogue_mass_g`?} or {`kind`: `made`, `process`: `tube` \| `sheet` \| `machined` \| `turned` \| `printed` \| `layup` \| `cast` \| `weldment`}, written only when set ([part sources](../assemblies/README.md#part-sources)); a requirement's measure kind `sourced` {`document`: an assembly}, bound `pass`. An unknown kind or process, a key that is not the kind's, a bought source without its vendor or part number and a catalogue mass not over 0 are refused; an older build refuses the key and the kind. Golden `vNEXT-part-source` |
 
 ## Paths in a project
 

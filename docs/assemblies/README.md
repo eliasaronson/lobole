@@ -1478,7 +1478,7 @@ one.
   part failing with what it looks like, a sheet part without and then with a
   flat pattern that unfolds, a catalogue mass held, a machined part's
   drawing, the refusals and the saved form, the CSV columns; golden
-  `vNEXT-part-source`). Goldens in
+  `v249-part-source`). Goldens in
   `tests/golden/assembly/` (`v135-part-configurations.json`: part
   placements in a configuration and a material).
 - Headless smokes: `assembly_smoke.py`, `assembly_mates_smoke.py`,
