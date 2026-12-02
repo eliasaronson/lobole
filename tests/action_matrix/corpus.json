@@ -1192,6 +1192,11 @@
       "source": "tests/golden/v248-flexure-requirement.json"
     },
     {
+      "design": "golden/v249-part-source",
+      "kind": "golden",
+      "source": "tests/golden/v249-part-source.json"
+    },
+    {
       "design": "golden/v238-snap-hook",
       "kind": "golden",
       "source": "tests/golden/v238-snap-hook.json"

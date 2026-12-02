@@ -2146,6 +2146,13 @@ def self_test():
         problems.append(f"{os.path.relpath(BASELINE, ROOT)} is not in the "
                         "shape dump_baseline writes; restore it with "
                         "tools/action_matrix.py reformat-baseline")
+    # The corpus lists every golden: a new one (vNEXT-… included, which the
+    # numbering renames) is caught here in the fast lane, not first by the
+    # [slow] sample. Its baseline row: `run --design golden/<name> --out D`.
+    try:
+        load_corpus()
+    except CorpusError as e:
+        problems.append(str(e))
     if problems:
         print("action_matrix self-test: FAILED")
         for p in problems:
