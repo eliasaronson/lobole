@@ -516,7 +516,13 @@ def frame_faces(fr_bodies, o):
             out.append((abs(dist - f["radius"]) + 1e-3 * float(abs(v @ ax)),
                         f))
     out.sort(key=lambda t: t[0])
-    return [f for _, f in out[:6]]
+    # a face a tube's copes split is listed as several names joined; add_
+    # joint does not take those (friction-systems.md 1): the plain faces
+    # of the same tube first, then the rest, while they still touch
+    near = [(sc, f) for sc, f in out[:16] if sc < 0.5]
+    near.sort(key=lambda t: ("," in t[1]["name"], t[0]))
+    return [f for _, f in near] + [f for _, f in out[:6]
+                                  if (_, f) not in near]
 
 
 def _mirror_frame_face(fr_bodies, ff, a):
@@ -812,8 +818,9 @@ def zone_requirements(d, g, D):
                 r = d.call("add_requirement", name=f"{rule}: {key} in its "
                            "zone", measure={"kind": "contained_in",
                                             "document": "Systems rules",
-                                            "a": key, "b": nm},
-                           bound={"max": 0.0}, source=why)
+                                            "a": placed[key], "b": zid},
+                           bound={"kind": "at_most", "value": 0.0},
+                           source=why)
                 rows.append({"name": f"{rule}: {key} in its zone",
                              "id": r.get("id"), "zone": b, "why": why})
     res = d.request("check_requirements", {}, timeout=1200)

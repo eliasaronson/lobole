@@ -604,6 +604,18 @@ def build_sidepod(d, st, side):
         _add(d, {"type": "Extrude", "name": f"Sidepod {tag} inlet cut",
                  "sketch_id": sk, "distance": 5.0 + SHELL + 3.0,
                  "mode": "cut", "end_mode": "blind"})
+    port = systems_snapshot().get("sidepod_rear_port")
+    if port:
+        # where the hoses to the rear motor leave through the rear cap
+        y0, y1 = port["y"]
+        z0, z1 = port["z"]
+        ys = (y0, y1) if side > 0 else (-y1, -y0)
+        x1 = st[-1]["x"]
+        sk = _sketch(d, f"Sidepod {tag} rear port", T._plane_yz(x1 - 4.0),
+                     rounded_rect(ys[0], ys[1], z0, z1, port["r"]))
+        _add(d, {"type": "Extrude", "name": f"Sidepod {tag} rear port cut",
+                 "sketch_id": sk, "distance": 4.0 + SHELL + 4.0,
+                 "mode": "cut", "end_mode": "blind"})
     return {"loft": lo, "skin": cut}
 
 

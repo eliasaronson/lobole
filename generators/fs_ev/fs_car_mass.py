@@ -218,6 +218,7 @@ SYSTEMS_GROUPS = [
                  "Spacer 10 (radiator)")),
     ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
                          "Inertia switch", "Spacer 10 x 5", "Master switch",
+                         "Spacer 10 (master switch",
                          "Battery isolator", "TS measuring", "Side shutdown",
                          "Shutdown button", "TSAL", "Brake light")),
     ("dash and controls", ("Dash", "Display", "Cockpit shutdown", "TS on",
