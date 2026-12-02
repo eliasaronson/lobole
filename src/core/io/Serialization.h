@@ -211,6 +211,14 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // docs/assemblies/README.md#motion-studies). The definition only: driver mate +
 // DOF, range in the DOF's own unit, sample count, and the clash check's mode.
 // An unknown DOF or mode is refused naming the accepted ones.
+// A joint (vNEXT, docs/assemblies/README.md#joints-and-attachment): its kind
+// and two face connectors. An unknown kind, and a side that is not a face,
+// are refused naming what is accepted.
+nlohmann::json JointToJson(const Joint& joint);
+Joint JointFromJson(const nlohmann::json& j);
+const char* JointKindToString(JointKind kind);
+JointKind JointKindFromString(const std::string& s);
+std::vector<std::string> JointKindNames();
 nlohmann::json ClearanceAssertionToJson(const ClearanceAssertion& a);
 ClearanceAssertion ClearanceAssertionFromJson(const nlohmann::json& j);
 nlohmann::json MotionStudyToJson(const MotionStudy& study);

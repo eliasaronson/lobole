@@ -1552,6 +1552,30 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
+    // Joints (vNEXT) mirror assertions: file-per-joint under joints/, the id
+    // list in the index; both absent when there are none.
+    const fs::path jointDir = dir / "joints";
+    if (!asmDoc.GetJoints().empty()) {
+      index["joints"] = json::array();
+      fs::create_directories(jointDir);
+    }
+    std::set<std::string> wantedJoint;
+    for (const Joint& jt : asmDoc.GetJoints()) {
+      const std::string file =
+          std::to_string(IdForFile(jt.id, "joint", jt.name)) + "-" +
+          LabelSlug(jt.name) + ".json";
+      if (!WriteTextAtomic(jointDir / file, JointToJson(jt).dump(2) + "\n",
+                           error))
+        return false;
+      index["joints"].push_back(jt.id);
+      wantedJoint.insert(file);
+    }
+    for (const auto& entry : fs::directory_iterator(jointDir, ec)) {
+      if (entry.path().extension() == ".json" &&
+          !wantedJoint.contains(entry.path().filename().string()))
+        fs::remove(entry.path(), ec);
+    }
+
     // Motion studies (v87) mirror relations: file-per-study under motion/.
     const fs::path motionDir = dir / "motion";
     if (!asmDoc.GetMotionStudies().empty()) {
@@ -1629,21 +1653,14 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
 // carries its collections inline). `exploded_views` is a key some v55-v57
 // files carry, always empty, that no build ever read.
 constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
-    "format",
-    "version",
-    "kind",
-    "units",
-    "occurrences",
-    "mates",
-    "exploded",
-    "relations",
-    "motion",
-    "studies",
-    "assertions",
-    "configurations",
-    "active_configuration",
-    "sequence",
-    "exploded_views"};
+    "format",         "version",
+    "kind",           "units",
+    "occurrences",    "mates",
+    "exploded",       "relations",
+    "motion",         "studies",
+    "assertions",     "joints",
+    "configurations", "active_configuration",
+    "sequence",       "exploded_views"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1724,6 +1741,11 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       ClearanceAssertion a = ClearanceAssertionFromJson(j);
       maxId = std::max(maxId, a.id);
       asmDoc->GetAssertions().push_back(std::move(a));
+    });
+    convertAll("joints", "joints", "joint", [&](const json& j) { // vNEXT
+      Joint jt = JointFromJson(j);
+      maxId = std::max(maxId, jt.id);
+      asmDoc->GetJoints().push_back(std::move(jt));
     });
     // Motion studies (v87); a result (v153) beside its study, read current
     // or stale by the app, which can resolve the parts its input hash reads
@@ -2057,6 +2079,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const ClearanceAssertion& a : asmDoc.GetAssertions())
         j["assertions"].push_back(ClearanceAssertionToJson(a));
     }
+    if (!asmDoc.GetJoints().empty()) { // absent when none (vNEXT)
+      j["joints"] = json::array();
+      for (const Joint& jt : asmDoc.GetJoints())
+        j["joints"].push_back(JointToJson(jt));
+    }
     if (!asmDoc.GetSequence().Empty()) // v187
       j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
     if (asmDoc.ActiveConfiguration() != 0) // v31
@@ -2143,6 +2170,11 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             ClearanceAssertion a = ClearanceAssertionFromJson(x);
             maxId = std::max(maxId, a.id);
             asmDoc->GetAssertions().push_back(std::move(a));
+          });
+          each("joints", [&](const json& x) { // vNEXT
+            Joint jt = JointFromJson(x);
+            maxId = std::max(maxId, jt.id);
+            asmDoc->GetJoints().push_back(std::move(jt));
           });
           asmDoc->EnsureNextIdAtLeast(maxId + 1);
           each("configurations", [&](const json& x) { // v31

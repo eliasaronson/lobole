@@ -389,6 +389,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly may carry `joints` (a directory `joints/`, one file each, its ids in the index's `joints`; inline `joints` in the single-file form), each {`type`: "Joint", `id`, `name`, `kind`: `weld` \| `braze` \| `bond` \| `press` \| `clamp` \| `clip`, `a`, `b`}, its sides mate connectors whose anchor is a face ([joints and attachment](../assemblies/README.md#joints-and-attachment)); and a requirement's measure kind `attached` {`document`: an assembly, `ground`?, `occurrences`?} ([attached](../requirements/README.md#attached)). An unknown kind and a side anchored on an origin or a frame are refused; a build that does not know them refuses the file. Golden `vNEXT-joints` (assembly) |
 
 ## Paths in a project
 

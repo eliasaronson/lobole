@@ -108,6 +108,13 @@ const std::vector<KindSpec>& Specs() {
       // Every BOM row bought or made, with what makes it (v249,
       // docs/assemblies/README.md#part-sources).
       {"sourced", false, "assembly", {"document"}, {"document"}},
+      // Every part (or the listed ones) held to the ground by a joint, a
+      // fastener or a seat (docs/requirements/README.md#attached).
+      {"attached",
+       false,
+       "assembly",
+       {"document", "ground", "occurrences"},
+       {"document"}},
       {"check_literals", false, "part", {"document", "documents"}, {}},
       // whole_range (docs/requirements/README.md#a-mates-whole-range): the
       // study must also drive its driver over the driver's whole limit.
@@ -567,6 +574,24 @@ void ValidateValues(const std::string& kind, const json& m) {
           throw std::runtime_error("check_fasteners allow: `max` is how many "
                                    "findings the entry may match, a count");
       }
+    }
+  } else if (kind == "attached") {
+    for (const char* key : {"ground", "occurrences"}) {
+      if (!m.contains(key))
+        continue;
+      const json& v = m.at(key);
+      if (!v.is_array() || v.empty())
+        throw std::runtime_error(
+            std::string("attached ") + key +
+            " is a non-empty list of occurrence ids or paths of names "
+            "(\"Frame/Main hoop\")");
+      for (const json& e : v)
+        if (!(e.is_number_integer() && e.get<int64_t>() > 0) &&
+            !(e.is_string() && !e.get<std::string>().empty()))
+          throw std::runtime_error(std::string("attached ") + key +
+                                   ": an occurrence id or a path of names, "
+                                   "not " +
+                                   e.dump());
     }
   } else if (kind == "check_literals") {
     if (m.contains("document") && m.contains("documents"))

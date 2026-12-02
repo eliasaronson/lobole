@@ -453,6 +453,7 @@ set(core_sources
     src/core/ContactFollower.cpp
     src/core/FollowerCheck.cpp
     src/core/AssemblyFlexible.cpp
+    src/core/Attachment.cpp
     src/core/MateLimits.cpp
     src/core/AssemblyExprs.cpp
     src/core/AssemblyRelations.cpp
@@ -1091,6 +1092,7 @@ set(app_sources
     src/ui/TerminalPanel.cpp
     src/ui/SketchToolbar.cpp
     src/ui/BearingTool.cpp
+    src/ui/JointTool.cpp
     src/ui/FastenerTool.cpp
     src/ui/DerivedActions.cpp
     src/ui/TemplateActions.cpp

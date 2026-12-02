@@ -333,6 +333,30 @@ ClearanceAssertion* AssemblyDocument::FindAssertionById(uint64_t id) {
   return nullptr;
 }
 
+uint64_t AssemblyDocument::AddJoint(Joint joint) {
+  joint.id = m_nextId++;
+  m_joints.push_back(std::move(joint));
+  m_version++;
+  return m_joints.back().id;
+}
+
+bool AssemblyDocument::RemoveJoint(uint64_t id) {
+  const auto it = std::find_if(m_joints.begin(), m_joints.end(),
+                               [id](const Joint& j) { return j.id == id; });
+  if (it == m_joints.end())
+    return false;
+  m_joints.erase(it);
+  m_version++;
+  return true;
+}
+
+const Joint* AssemblyDocument::FindJointById(uint64_t id) const {
+  for (const Joint& j : m_joints)
+    if (j.id == id)
+      return &j;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddMotionStudy(MotionStudy study) {
   study.id = m_nextId++;
   m_motionStudies.push_back(std::move(study));

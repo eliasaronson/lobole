@@ -1089,6 +1089,70 @@ ClearanceAssertion ClearanceAssertionFromJson(const json& j) {
   return a;
 }
 
+namespace {
+// The joint kinds, in one place: the parser's refusal and `describe` read
+// this, so a seventh cannot be added and left undocumented.
+constexpr std::pair<const char*, JointKind> kJointKinds[] = {
+    {"weld", JointKind::Weld},   {"braze", JointKind::Braze},
+    {"bond", JointKind::Bond},   {"press", JointKind::Press},
+    {"clamp", JointKind::Clamp}, {"clip", JointKind::Clip}};
+} // namespace
+
+const char* JointKindToString(JointKind kind) {
+  for (const auto& [name, k] : kJointKinds)
+    if (k == kind)
+      return name;
+  return "weld";
+}
+
+JointKind JointKindFromString(const std::string& s) {
+  for (const auto& [name, k] : kJointKinds)
+    if (s == name)
+      return k;
+  throw std::runtime_error("unknown joint kind '" + s +
+                           "' (expected one of: " + NameList(kJointKinds) +
+                           "). A bolt or a screw is not a joint kind: it is "
+                           "a fastener (add_fastener / fit_fastener), "
+                           "credited from its shank");
+}
+
+std::vector<std::string> JointKindNames() {
+  std::vector<std::string> out;
+  for (const auto& [name, k] : kJointKinds)
+    out.emplace_back(name);
+  return out;
+}
+
+json JointToJson(const Joint& joint) {
+  json j;
+  j["type"] = "Joint";
+  j["id"] = joint.id;
+  j["name"] = joint.name;
+  j["kind"] = JointKindToString(joint.kind);
+  j["a"] = ConnectorToJson(joint.a);
+  j["b"] = ConnectorToJson(joint.b);
+  return j;
+}
+
+Joint JointFromJson(const json& j) {
+  readctx::RequireTag(j, "Joint", "joint");
+  readctx::RefuseUnknownKeys(j, {"type", "id", "name", "kind", "a", "b"},
+                             "joint");
+  Joint joint;
+  joint.id = j.at("id").get<uint64_t>();
+  joint.name = j.value("name", std::string{});
+  joint.kind = JointKindFromString(j.at("kind").get<std::string>());
+  joint.a = ConnectorFromJson(j.at("a"));
+  joint.b = ConnectorFromJson(j.at("b"));
+  for (const Connector* c : {&joint.a, &joint.b})
+    if (c->anchor.origin || c->anchor.frameId != 0 || !c->anchor.face.IsSet())
+      throw std::runtime_error(
+          "joint " + std::to_string(joint.id) +
+          ": each side names a FACE (a joint joins material), not an origin "
+          "or a frame");
+  return joint;
+}
+
 json MotionStudyToJson(const MotionStudy& s) {
   json j;
   j["type"] = "MotionStudy";

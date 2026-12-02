@@ -166,6 +166,11 @@ const MethodDoc RequirementMethods[] = {
      "allow_skipped?}, "
      "sourced {document: assembly} (pass: every BOM row bought or made "
      "with what makes it; check_sources), "
+     "attached {document: assembly, ground?: [occurrence ids or paths of "
+     "names], occurrences?: [the same]} (every part, or the listed ones, "
+     "held to the ground by a joint, a fastener or a seat -- "
+     "check_attachment; without `ground` the parts fixed at every level, "
+     "unresolved when those are not one held piece), "
      "check_literals {document?: one part, or documents?: several, else "
      "every part}, expression {expression: a formula over the variables "
      "(\"od - bore\"), unit?: what it reads in (default mm; the formula is "
@@ -658,6 +663,22 @@ uint64_t AssemblyKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
     if (const Document* d = parts(part, configuration))
       HashPartExtras(h, *d);
   }
+  // The joints, which hold without placing, so no solve key reads them
+  // (docs/assemblies/README.md#joints-and-attachment): this document's and
+  // every placed sub-assembly's.
+  const auto asmById = ui::AssemblyResolverFor(state);
+  const std::function<void(const AssemblyDocument&, int)> joints =
+      [&](const AssemblyDocument& doc, int depth) {
+        for (const Joint& j : doc.GetJoints())
+          h.Json(DocumentIO::JointToJson(j));
+        if (depth >= 8)
+          return;
+        for (const Occurrence& o : doc.GetOccurrences())
+          if (o.refKind == OccurrenceRef::Assembly)
+            if (const AssemblyDocument* sub = asmById(o.partId))
+              joints(*sub, depth + 1);
+      };
+  joints(asmDoc, 0);
   return h.Digest();
 }
 
@@ -2567,6 +2588,31 @@ Taken MeasureSourced(ui::AppState& state, const json& m) {
   return t;
 }
 
+// Every part (or the listed ones) held to the ground
+// (docs/requirements/README.md#attached). A ground the check refuses (none
+// named and `fixed` in several pieces) throws, so the row is unresolved
+// with the check's own words.
+Taken MeasureAttached(ui::AppState& state, const json& m) {
+  Taken t;
+  json params = json::object();
+  for (const char* key : {"ground", "occurrences"})
+    if (m.contains(key))
+      params[key] = m.at(key);
+  const json r = Call(state, "check_attachment", params);
+  t.pass = r.value("ok", false);
+  json findings = json::array();
+  for (const json& piece : r.value("floating", json::array()))
+    findings.push_back(piece.value("line", std::string()));
+  t.detail = {{"checked", r.value("checked", 0)},
+              {"held", r.value("held", 0)},
+              {"ground", r.value("ground", json::array())}};
+  if (!findings.empty())
+    t.detail["findings"] = findings;
+  if (!r.value("refused", json::array()).empty())
+    t.detail["refused"] = r.at("refused");
+  return t;
+}
+
 Taken MeasureCheckLiterals(ui::AppState& state, const json& m) {
   Taken t;
   std::vector<uint64_t> parts;
@@ -2992,6 +3038,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureCheckFasteners(state, m);
   if (kind == "sourced")
     return MeasureSourced(state, m);
+  if (kind == "attached")
+    return MeasureAttached(state, m);
   if (kind == "motion_clean")
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")

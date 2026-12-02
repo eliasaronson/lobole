@@ -350,6 +350,31 @@ struct Mate {
   double residualMm = 0.0;
 };
 
+// A JOINT (docs/assemblies/README.md#joints-and-attachment): what holds two
+// occurrences together where no fastener does -- a weld, a braze, an
+// adhesive bond, a press fit, a clamp, a clip. A mate PLACES a part; a joint
+// says what HOLDS it, and the attachment check (core/Attachment.h) credits
+// one only when its two faces touch. Each side names a FACE, through the
+// same Connector a mate uses (`innerPath` reaches a part inside a placed
+// sub-assembly); an origin or frame anchor is refused, since a joint joins
+// material. It places nothing: no solver sees it.
+enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
+
+struct Joint {
+  uint64_t id = 0;  // stable, shares the assembly's id counter
+  std::string name; // display label (cosmetic)
+  JointKind kind = JointKind::Weld;
+  Connector a;
+  Connector b;
+};
+
+// A weld or a braze makes the two one piece (a weldment): what the BOM and an
+// assembly study read. A bond, a press fit, a clamp and a clip hold without
+// that.
+[[nodiscard]] inline bool JointFuses(JointKind k) {
+  return k == JointKind::Weld || k == JointKind::Braze;
+}
+
 // One occurrence's displacement within an exploded view (A4): a world-space
 // offset, scaled by the transient explode factor at render time.
 struct ExplodeStep {
@@ -874,6 +899,13 @@ public:
   bool RemoveAssertion(uint64_t id);
   ClearanceAssertion* FindAssertionById(uint64_t id);
 
+  // Joints (docs/assemblies/README.md#joints-and-attachment).
+  const std::vector<Joint>& GetJoints() const { return m_joints; }
+  std::vector<Joint>& GetJoints() { return m_joints; }
+  uint64_t AddJoint(Joint joint);
+  bool RemoveJoint(uint64_t id);
+  const Joint* FindJointById(uint64_t id) const;
+
   const std::vector<MotionStudy>& GetMotionStudies() const {
     return m_motionStudies;
   }
@@ -993,6 +1025,7 @@ private:
   std::vector<Relation> m_relations;
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
+  std::vector<Joint> m_joints;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies
   std::shared_ptr<MotionResultCache> m_motionResults; // see MotionResult

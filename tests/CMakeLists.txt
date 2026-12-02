@@ -25,6 +25,7 @@ add_executable(designer_tests
     # CMakeLists for why this is per-executable.
     ${SANITIZER_DEFAULTS_SRC}
     test_assembly_flatten.cpp
+    test_attachment.cpp
     test_step_export.cpp
     test_face_appearance.cpp
     test_cam_workholding.cpp
@@ -828,6 +829,14 @@ add_test(NAME fastener_stack_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fastener_stack_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(fastener_stack_smoke PROPERTIES TIMEOUT 300)
+
+# Joints and check_attachment over the wire: a weld holds a tab, the
+# `attached` requirement follows it (docs/assemblies/README.md
+# #joints-and-attachment).
+add_test(NAME attachment_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/attachment_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(attachment_smoke PROPERTIES TIMEOUT 300)
 
 # Placing a fastener, bearing or retaining ring is one undo step.
 add_test(NAME placement_undo_smoke

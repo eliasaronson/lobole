@@ -58,6 +58,7 @@ and the call a person would make agree by construction.
 | `section_area` | part | `section` (`area_mm2`, or `enclosed_area_mm2`) | mm², the material a plane cuts or the area it encloses | `of`: material \| enclosed, `base_plane` (xy \| xz \| yz) with `offset` (mm) or `origin` and `normal`, `bodies?` (body names or feature ids) |
 | `check_fasteners` | assembly | `check_fasteners` | verdict | `allow?` [{`part?`, `why?`, `max?`}], `allow_skipped?` |
 | `sourced` | assembly | `check_sources` | verdict: every BOM row bought or made with what makes it ([part sources](../assemblies/README.md#part-sources)) | |
+| `attached` | assembly | `check_attachment` | verdict ([attached](#attached)) | `ground?`, `occurrences?` (occurrence ids or paths of names) |
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
@@ -347,6 +348,16 @@ of a nose cone and leaves its back alone. Nothing convex facing that way
 reads the largest number there is (no edge there is too sharp), with
 `detail.none`. `bodies` names some bodies, as `section_area`'s does. A
 sweep measures it at every point.
+
+### Attached
+
+Every part held to the ground by something physical
+([joints and attachment](../assemblies/README.md#joints-and-attachment)):
+an `attached` requirement passes when `check_attachment` finds no part
+(or none of the listed `occurrences`) without a path to `ground`, and its
+`detail.findings` names each floating piece in a line. Without `ground`
+the ground is the parts fixed at every level, and the row is
+`unresolved` when those are not one held piece: say which is the frame.
 
 ### Inside a volume
 

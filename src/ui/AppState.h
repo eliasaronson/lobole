@@ -2442,6 +2442,30 @@ struct AppState {
   } bearingTool;
   // Its ghost: GpuProjection::bearingGhostInstance/Key.
 
+  // The joint session (docs/assemblies/README.md#joints-and-attachment): a
+  // kind, a face on each of two occurrences, Add. Same shape as the bearing
+  // session above; `gapMm` is the two faces' distance once both are picked,
+  // and Add is refused while it is over the joint's tolerance.
+  struct JointTool {
+    bool open = false;
+    JointKind kind = JointKind::Weld;
+    bool haveA = false, haveB = false;
+    Connector a, b;
+    std::optional<double> gapMm;
+    std::string why; // why Add is refused, once both faces are picked
+    int added = 0;
+  } jointTool;
+
+  // The last "Check attachment" answer (docs/assemblies/README.md
+  // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating
+  // leaf, with the lines saying why, for the panel's mark and tooltip.
+  // Asked for, not run per frame: it measures geometry. Cleared when the
+  // assembly it was taken on changes (`attachmentVersion`).
+  std::map<uint64_t, std::vector<std::string>> floatingOccurrences;
+  std::string attachmentSummary;
+  bool attachmentChecked = false;
+  uint64_t attachmentVersion = 0;
+
   // The last "Check fasteners" answer, as the panel shows it (F1 p6 phase 4).
   // Kept here rather than in a static local inside the draw function: a
   // static would be shared by every document the process opens, and it would

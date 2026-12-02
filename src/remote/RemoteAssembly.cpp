@@ -6,6 +6,7 @@
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
+#include "core/Attachment.h"
 #include "core/Command.h"
 #include "core/ContactFollower.h"
 #include "core/DatumFrame.h"
@@ -31,6 +32,7 @@
 #include "ui/BearingActions.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/FlexibleActions.h"
+#include "ui/JointTool.h"
 #include "ui/RetainingRingActions.h"
 #include "ui/SphericalActions.h"
 #include <map>
@@ -46,7 +48,9 @@
 #include "ui/LiteralActions.h"
 #include <algorithm>
 
+#include <cctype>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -652,7 +656,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "found in the project (a CAM job, a drawing, a flat pattern, the cut "
      "list, a print process), \"\" when nothing does; `by_source` counts "
      "the rows (docs/assemblies/README.md#part-sources). check_sources "
-     "checks them.",
+     "checks them. `weldments` (present when there are any) lists each "
+     "piece weld and braze joints make of several parts, as {parts: "
+     "[paths]} (docs/assemblies/README.md#joints-and-attachment).",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -673,6 +679,56 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "examined:int, findings:{occurrence:int, part:string, "
      "why:string}[], ok:bool, receipt:{claims:object[], schema:string, "
      "standing:string, summary:string}, skipped:int"},
+    {"add_joint",
+     "Join two parts where no fastener does: a weld, a braze, a bond, a "
+     "press fit, a clamp or a clip "
+     "(docs/assemblies/README.md#joints-and-attachment). A mate PLACES a "
+     "part; a joint says what HOLDS it, and check_attachment credits it. "
+     "`kind` is weld|braze|bond|press|clamp|clip (anything else is refused "
+     "naming them); `a` and `b` are {occurrence: id|name, face: "
+     "{feature_id, element}, inner_path?} -- the face of each part where "
+     "they meet, inner_path reaching a part inside a placed sub-assembly "
+     "as a mate's does. Refused when the two faces are more than 0.1 mm "
+     "apart (the gap named): a joint joins material that touches. It "
+     "places nothing. A weld or a braze also makes the pair one piece: a "
+     "weldment in `bom`, and an assembly study refuses it as a contact. "
+     "Returns {id, name, kind, gap_mm}.",
+     "a, b, kind, name", remote::NoFlags,
+     "id:int, name:string, kind:string, gap_mm:number"},
+    {"remove_joint", "Remove a joint by `id` (list_joints names them).", "id",
+     remote::NoFlags, "removed:int"},
+    {"list_joints",
+     "The active assembly's joints, each {id, name, kind, a, b, gap_mm} "
+     "(the faces' distance now, mm; null with `why` when a side no longer "
+     "resolves).",
+     "", remote::NoFlags, "joints:object[]"},
+    {"check_attachment",
+     "What HOLDS each part to the ground "
+     "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
+     "part and does not hold it, and touching is not holding: the check "
+     "builds a graph over every visible leaf part with an edge for each "
+     "joint whose faces touch (add_joint), each screw through what its "
+     "shank passes through or into from under its head to its length (nut "
+     "and washers included), each bearing, rod end or swivel ball "
+     "touching what it is seated in, and each revolute, slider, "
+     "cylindrical or ball mate with such a seat part on one side -- and "
+     "lists every part with no path to the ground. `ground` names it: a "
+     "list of top-level occurrence ids or paths of names (\"Frame/Main "
+     "hoop\"; a sub-assembly's path takes everything in it). Without it "
+     "the ground is the parts fixed at every level, and the check is "
+     "REFUSED when those are not one held piece -- fixed anchors the "
+     "solve, it does not say what holds what. `occurrences` (the same "
+     "kinds of reference) limits which parts must reach the ground. "
+     "Returns {ok, ground: [paths], checked, held, floating: [{line, "
+     "parts: [{path, occurrence, line, mates, touching, nearest, "
+     "nearest_mm}]}] (grouped by the piece they form), refused: [{kind, "
+     "name, id?, why, gap_mm?}] (a joint whose faces are apart, a screw "
+     "that holds one part to nothing, a mate through a seat whose sides "
+     "are apart), credited: {kind: count}, hidden}. The assembly panel "
+     "marks the top-level occurrences holding a floating part.",
+     "ground, occurrences", remote::NoFlags,
+     "ok:bool, ground:string[], checked:int, held:int, floating:object[], "
+     "refused:object[], credited:object, hidden:int"},
     {"add_bearing",
      "Place an ISO 15 ball bearing in the active assembly where told "
      "(docs/parts/README.md#bearings). `designation` is what a supplier "
@@ -1852,6 +1908,226 @@ AssemblyDocument* LiteralsAssembly(ui::AppState& state, const RpcParams& p,
     return nullptr;
   *name = state.parts[slot].name;
   return ui::SlotAssembly(state, slot);
+}
+} // namespace
+
+namespace {
+// Joints and the attachment check (docs/assemblies/README.md
+// #joints-and-attachment).
+json JointSideJson(const AssemblyDocument& a, const Connector& c) {
+  json j{{"occurrence", c.occurrenceId},
+         {"face",
+          {{"feature_id", c.anchor.face.featureId},
+           {"element", c.anchor.face.name}}}};
+  if (const Occurrence* o = a.FindById(c.occurrenceId))
+    j["occurrence_name"] = o->name;
+  if (!c.innerPath.empty())
+    j["inner_path"] = c.innerPath;
+  return j;
+}
+
+Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
+  const std::string side = std::string("add_joint `") + key + "`";
+  if (!c.is_object())
+    throw std::runtime_error(side +
+                             " is {occurrence: id|name, face: {feature_id, "
+                             "element}, inner_path?}");
+  for (auto it = c.begin(); it != c.end(); ++it)
+    if (it.key() != "occurrence" && it.key() != "face" &&
+        it.key() != "inner_path")
+      throw std::runtime_error(side + ": unknown key '" + it.key() +
+                               "' (accepted: occurrence, face, inner_path)");
+  if (!c.contains("occurrence"))
+    throw std::runtime_error(side + " needs `occurrence` (id or name — see "
+                                    "list_occurrences)");
+  const AssemblyDocument& a = *state.assembly;
+  const Occurrence* o = nullptr;
+  if (c.at("occurrence").is_number_unsigned())
+    o = a.FindById(c.at("occurrence").get<uint64_t>());
+  else if (c.at("occurrence").is_string())
+    o = UniqueNamed(
+        a.GetOccurrences(), c.at("occurrence").get<std::string>(), "occurrence",
+        [](const Occurrence& x) -> const std::string& { return x.name; },
+        [](const Occurrence& x) { return x.id; });
+  if (o == nullptr)
+    throw std::runtime_error(side + ": occurrence " +
+                             c.at("occurrence").dump() +
+                             " names nothing in this assembly. Occurrences: " +
+                             OccurrenceCandidates(a));
+  if (!c.contains("face") || !c.at("face").is_object() ||
+      !c.at("face").contains("feature_id") || !c.at("face").contains("element"))
+    throw std::runtime_error(
+        side + " needs `face` {feature_id, element}: a joint joins two "
+               "faces (list_elements names them; created_by in get_state is "
+               "the feature id)");
+  Connector out;
+  out.occurrenceId = o->id;
+  out.anchor.face = ElementRef{c.at("face").at("feature_id").get<uint64_t>(),
+                               c.at("face").at("element").get<std::string>()};
+  if (c.contains("inner_path"))
+    out.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
+  if (o->refKind == OccurrenceRef::Assembly && out.innerPath.empty())
+    throw std::runtime_error(
+        side + ": '" + o->name +
+        "' is a sub-assembly, which has no faces of its own: add inner_path "
+        "(the occurrence ids inside it down to the part whose face you "
+        "mean)");
+  return out;
+}
+
+std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
+  std::vector<attach::LeafRef> out;
+  if (!p.contains(key))
+    return out;
+  const json& v = p.at(key);
+  if (!v.is_array() || v.empty())
+    throw std::runtime_error(std::string("check_attachment `") + key +
+                             "` is a non-empty list of occurrence ids or "
+                             "paths of names (\"Frame/Main hoop\")");
+  for (const json& e : v) {
+    attach::LeafRef r;
+    if (e.is_number_unsigned() && e.get<uint64_t>() > 0)
+      r.occurrence = e.get<uint64_t>();
+    else if (e.is_string() && !e.get<std::string>().empty())
+      r.path = e.get<std::string>();
+    else
+      throw std::runtime_error(std::string("check_attachment `") + key +
+                               "`: an occurrence id or a path of names, not " +
+                               e.dump());
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
+json AttachmentJson(const attach::Report& rep) {
+  json ground = json::array();
+  for (size_t g : rep.ground)
+    ground.push_back(rep.paths[g]);
+  json floating = json::array();
+  size_t floatingCount = 0;
+  for (size_t k = 0; k < rep.floating.size(); k++) {
+    json parts = json::array();
+    for (size_t i : rep.floating[k]) {
+      const attach::Has& h = rep.has.at(i);
+      json touching = json::array();
+      for (size_t j : h.touching)
+        touching.push_back(rep.paths[j]);
+      json row{{"path", rep.paths[i]},
+               {"occurrence", rep.roots[i]},
+               {"line", h.line},
+               {"mates", h.mates},
+               {"touching", touching}};
+      if (h.nearest) {
+        row["nearest"] = rep.paths[*h.nearest];
+        row["nearest_mm"] = h.nearestMm;
+      } else {
+        row["nearest"] = nullptr;
+      }
+      parts.push_back(std::move(row));
+      floatingCount++;
+    }
+    floating.push_back({{"line", rep.pieceLines[k]}, {"parts", parts}});
+  }
+  json refused = json::array();
+  for (const attach::Refusal& r : rep.refused) {
+    json row{{"kind", r.kind}, {"name", r.name}, {"why", r.why}};
+    if (r.id != 0)
+      row["id"] = r.id;
+    if (r.gapMm)
+      row["gap_mm"] = *r.gapMm;
+    refused.push_back(std::move(row));
+  }
+  json credited = json::object();
+  for (const attach::Edge& e : rep.edges)
+    credited[e.kind] = credited.value(e.kind, 0) + 1;
+  return json{{"ok", rep.Ok()},         {"ground", ground},
+              {"checked", rep.checked}, {"held", rep.checked - floatingCount},
+              {"floating", floating},   {"refused", refused},
+              {"credited", credited},   {"hidden", rep.hidden}};
+}
+
+json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
+  AssemblyDocument& a = *state.assembly;
+  if (m == "check_attachment") {
+    // rpc-params: ground, occurrences
+    return AttachmentJson(ui::CheckActiveAttachment(
+        state, LeafRefs(p, "ground"), LeafRefs(p, "occurrences")));
+  }
+  if (m == "list_joints") {
+    const std::vector<assembly::FlatInstance> leaves =
+        ui::FlattenActiveAssembly(state);
+    json rows = json::array();
+    for (const Joint& j : a.GetJoints()) {
+      const attach::FaceGap g = attach::JointGap(j, leaves);
+      json row{{"id", j.id},
+               {"name", j.name},
+               {"kind", DocumentIO::JointKindToString(j.kind)},
+               {"a", JointSideJson(a, j.a)},
+               {"b", JointSideJson(a, j.b)},
+               {"gap_mm", g.mm ? json(*g.mm) : json(nullptr)}};
+      if (!g.mm)
+        row["why"] = g.why;
+      rows.push_back(std::move(row));
+    }
+    return json{{"joints", rows}};
+  }
+  if (m == "remove_joint") {
+    if (!p.contains("id") || !p.at("id").is_number_unsigned())
+      throw std::runtime_error("remove_joint needs `id` (list_joints)");
+    const uint64_t id = p.at("id").get<uint64_t>();
+    if (a.FindJointById(id) == nullptr) {
+      std::string ids;
+      for (const Joint& j : a.GetJoints())
+        ids += (ids.empty() ? "" : ", ") + std::to_string(j.id) + " '" +
+               j.name + "'";
+      throw std::runtime_error(
+          "no joint " + std::to_string(id) +
+          " here. Joints: " + (ids.empty() ? std::string("none") : ids));
+    }
+    ui::SnapshotAssembly(state);
+    a.RemoveJoint(id);
+    return json{{"removed", id}};
+  }
+  // add_joint
+  // rpc-params: a, b, kind, name
+  if (!p.contains("kind") || !p.at("kind").is_string())
+    throw std::runtime_error("add_joint needs `kind`: one of " + [] {
+      std::string s;
+      for (const std::string& k : DocumentIO::JointKindNames())
+        s += (s.empty() ? "" : ", ") + k;
+      return s;
+    }());
+  Joint joint;
+  joint.kind = DocumentIO::JointKindFromString(p.at("kind").get<std::string>());
+  if (!p.contains("a") || !p.contains("b"))
+    throw std::runtime_error("add_joint needs `a` and `b`, a face on each "
+                             "part: {occurrence, face: {feature_id, "
+                             "element}, inner_path?}");
+  joint.a = JointSideFrom(state, p.at("a"), "a");
+  joint.b = JointSideFrom(state, p.at("b"), "b");
+  if (p.contains("name") && !p.at("name").is_string())
+    throw std::runtime_error("add_joint `name` is a string");
+  joint.name = p.value("name", std::string{});
+  if (joint.name.empty()) {
+    joint.name = DocumentIO::JointKindToString(joint.kind);
+    joint.name[0] = static_cast<char>(std::toupper(joint.name[0]));
+  }
+  const attach::FaceGap g =
+      attach::JointGap(joint, ui::FlattenActiveAssembly(state));
+  if (!g.mm)
+    throw std::runtime_error("add_joint: " + g.why);
+  if (*g.mm > attach::kJointTouchMm)
+    throw std::runtime_error(
+        "add_joint: the two faces are " + std::format("{:.3f}", *g.mm) +
+        " mm apart; a joint joins faces that touch (within " +
+        std::format("{:.2f}", attach::kJointTouchMm) +
+        " mm). Place the part on the face first, or name the face it is on");
+  ui::SnapshotAssembly(state);
+  const uint64_t id = a.AddJoint(joint);
+  return json{{"id", id},
+              {"name", joint.name},
+              {"kind", DocumentIO::JointKindToString(joint.kind)},
+              {"gap_mm", *g.mm}};
 }
 } // namespace
 
@@ -4769,6 +5045,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return json{{"active", state.activeExplodedView},
                 {"factor", state.explodeFactor}};
   }
+  if (m == "add_joint" || m == "remove_joint" || m == "list_joints" ||
+      m == "check_attachment") {
+    if (!state.assembly)
+      throw std::runtime_error(
+          "the active document is not an assembly — joints and the "
+          "attachment check are an assembly's; switch tabs with "
+          "set_active_part (see list_parts)");
+    return JointRpc(state, m, p);
+  }
   if (m == "check_fasteners") {
     if (!state.assembly)
       throw std::runtime_error(
@@ -4895,6 +5180,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
            bom.madeMassKnown ? json(bom.totalMadeMassG) : json(nullptr)}}}};
     if (!bom.warnings.empty())
       out["warnings"] = bom.warnings; // V2: WHY a mass went null
+    // The pieces welds and brazes make one of
+    // (docs/assemblies/README.md#joints-and-attachment): the parts are still
+    // rows above, each bought or made; a weldment is what leaves the welder.
+    json weldments = json::array();
+    for (const std::vector<std::string>& piece : ui::ActiveWeldments(state))
+      weldments.push_back({{"parts", piece}});
+    if (!weldments.empty())
+      out["weldments"] = std::move(weldments);
     return out;
   }
   if (m == "set_hand_names") {

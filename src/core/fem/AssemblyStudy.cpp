@@ -384,6 +384,22 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   if (!meshed)
     return fail("no occurrence is marked meshed; name the one to analyse "
                 "(participants: [{occurrence, role: meshed}, ...])");
+  // A weld or a braze makes the pair one piece
+  // (docs/assemblies/README.md#joints-and-attachment): it does not lift off
+  // or slide, so a contact across it would solve a joint that is not there.
+  for (const RigidSet& c : touching)
+    for (const Joint& j : asmDoc.GetJoints())
+      if (JointFuses(j.kind) && j.a.innerPath.empty() &&
+          j.b.innerPath.empty() &&
+          ((j.a.occurrenceId == meshed->occurrenceId &&
+            j.b.occurrenceId == c.p->occurrenceId) ||
+           (j.b.occurrenceId == meshed->occurrenceId &&
+            j.a.occurrenceId == c.p->occurrenceId)))
+        return fail(Quote(c.occ->name) + " is welded to " +
+                    Quote(meshedOcc->name) + " (joint " + Quote(j.name) +
+                    "): a weld does not lift off or slide, so it is not a "
+                    "contact. Make it bonded (role: bonded), which meshes "
+                    "the two as one piece");
 
   std::vector<Body> meshedBodies = ctx.placedBodies(meshed->occurrenceId);
   if (meshedBodies.empty())

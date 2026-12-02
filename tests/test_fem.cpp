@@ -2291,6 +2291,31 @@ TEST_CASE("S2: a bonded participant that touches nothing is refused by name",
   CHECK(std::string(fem::ParticipantRoleToString(role)) == "bonded");
 }
 
+// A weld makes the pair one piece
+// (docs/assemblies/README.md#joints-and-attachment): a welded neighbour as a
+// CONTACT, which may lift off and slide, is refused naming the weld.
+TEST_CASE("a welded neighbour is refused as a contact participant",
+          "[fem][assembly][attachment]") {
+  TwoBlocks world(16.0f);
+  fem::Study study = world.StudyWithContactSupport();
+  study.participants[1].role = fem::ParticipantRole::Contact;
+  study.loads.erase(study.loads.begin()); // the contact anchor, not a weld's
+  Joint weld;
+  weld.name = "Seam";
+  weld.kind = JointKind::Weld;
+  weld.a.occurrenceId = world.lowerOcc;
+  weld.a.anchor.face = ElementRef{0, world.LowerBottomFace()};
+  weld.b.occurrenceId = world.upperOcc;
+  weld.b.anchor.face = ElementRef{0, world.UpperTopFace()};
+  world.asmDoc.AddJoint(weld);
+  std::string err;
+  fem::StudyPlan plan;
+  CHECK_FALSE(
+      fem::PlanAssemblyStudy(world.asmDoc, study, world.Context(), plan, &err));
+  CHECK_THAT(err, Catch::Matchers::ContainsSubstring("is welded to"));
+  CHECK_THAT(err, Catch::Matchers::ContainsSubstring("bonded"));
+}
+
 // A curved tet10 that folds (docs/simulation/README.md
 // #curved-elements-that-fold): a midside node pulled to a fifth of its edge
 // turns the Jacobian's sign near the corner it crowds, while the four Gauss
