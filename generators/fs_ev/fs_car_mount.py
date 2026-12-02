@@ -601,8 +601,8 @@ def mount_cockpit(d, T, fr):
     ck = "Cockpit (car)"
     soft(weld_to_frame, d, T3, fr, f"{ck}/Steering column", rows=rows,
          name="column support")
-    soft(M.join_touching, d, "clip", "steering wheel on its quick release",
-         T3[f"{ck}/Steering wheel"], T3[f"{ck}/Steering column"])
+    # (the wheel is held by the systems' quick release: three M6 into its
+    # hub, its hub clipped on the column's spline: fs_systems.dash)
     # (the rack's housing, which the clamps close round, is not a part: the
     # suspension models the rack's bar; the rack is held by its tie rods'
     # rod ends, the clamps hold the housing)
@@ -1099,7 +1099,7 @@ def source_parts(d, asm="Car"):
 
 
 SYSTEMS = ["Frame (car)", "susp_front", "susp_rear", "Accumulator",
-           "Cockpit (car)", "Aero (car)", "Bodywork (car)"]
+           "Cockpit (car)", "Aero (car)", "Bodywork (car)", "Systems (car)"]
 
 
 def requirements(d):

@@ -1080,25 +1080,25 @@ def safety(D, g):
     TT = "TSAL tab (frame weld-on)"
     D.part(TT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
-    # under the hoop's top bar, in the hoop's plane: lower than its top
-    # (EV 4.10.7) and seen from every side, since behind the bar the bar
-    # hid it from the whole front half (tsal_visibility)
-    tb = tab(D, g, TT, "Main hoop", (1153.0, 100.0, 1100.0), (0, 0, -1),
-             [26.0], hole_a=(-15.0, 15.0), name="TSAL tab",
-             b_hint=(1, 0, 0))
-    zt = float(tb["o"][2])                 # the tab's lower face
-    hs = [(float(h[0]), float(h[1])) for h in tb["holes"]]
-    xb0, yb0 = 1136.0, 70.0
-    D.body(TL, plate("base", (xb0, yb0, zt - 6.0), (1, 0, 0), (0, 1, 0),
-                     rect(0, 52.0, 0, 60.0), 6.0,
-                     [(x - xb0, y - yb0, 5.0) for x, y in hs]))
-    lc = (1158.0, 100.0)
-    D.body(TL, cyl("lamp", (lc[0], lc[1], zt - 6.0),
-                   (lc[0], lc[1], zt - 6.0 - 34.0), 22.0))
-    for x, y in hs:
-        D.bolt((x, y, zt + tb["t"]), (0, 0, -1), tb["t"], nut=False,
+    # on a tab behind the top bar where it is straight and clear of the
+    # node its V and braces leave from (at y 0 they hid it from every side;
+    # under the bar at y 100 the tab sat in the bar's bend): a vertical
+    # lamp, its top 22 mm under the hoop's top (EV 4.10.7)
+    tb = tab(D, g, TT, "Main hoop", (1153.0, 80.0, 1116.0), (1, 0, 0),
+             [-26.0], hole_a=(-15.0, 15.0), name="TSAL tab")
+    xp = float(tb["o"][0])
+    hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
+    zc = 1094.0
+    D.body(TL, plate("base", (xp, 50.0, zc - 26.0), (0, 1, 0), (0, 0, 1),
+                     rect(0, 60.0, 0, 36.0), 6.0,
+                     [(y - 50.0, z - (zc - 26.0), 5.0)
+                      for y, z in hs]))
+    lc = (xp + 6.0 + 22.0, 80.0)
+    D.body(TL, cyl("lamp", (lc[0], lc[1], zc - 17.0),
+                   (lc[0], lc[1], zc + 17.0), 22.0))
+    for y, z in hs:
+        D.bolt((xp - tb["t"], y, z), (1, 0, 0), tb["t"], nut=False,
                length=8, why="TSAL to its tab (tapped base)")
-    zc = zt - 6.0 - 17.0
     out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": 22.0, "axis": "z",
                    "half_h": 17.0, "z": [zc - 17.0, zc + 17.0]}
     # --- brake light (T 6.3): rear, on the centre line --------------------
@@ -1272,6 +1272,9 @@ def dash(D, g, st):
                   [0.0, 1.0, 0.0]) + math.sin(a) * vv))
         D.bolt(hp, (u1[0], 0.0, u1[1]), t, size="M6", nut=False,
                length=16, why="steering wheel to its quick release")
+    D.joint("clip", (QRP, c1, "plane", None, None),
+            ({"ext": ["Cockpit (car)", "Steering column"]}, c1, "plane",
+             None, None), "the quick release's hub on the column's spline")
     out["quick_release"] = {"from": c0, "to": c1}
     return out
 
@@ -1290,14 +1293,13 @@ def accelerator(D, g, pd):
     outline = C.pedal_outline(piv, face)
     # the arm in the side plane (x, z), extruded across y
     D.body(AP, {"k": "prism_xz", "name": "arm", "poly": outline,
-                "y": (y0, y1), "holes": [(piv[0], piv[1],
-                                          C.PIVOT_BORE - 1.0)]})
-    D.joint("clip", (AP, (piv[0], C.THROTTLE_Y, piv[1]), "cylinder",
-                     (C.PIVOT_BORE - 1.0) / 2, None),
-            ({"ext": ["Cockpit (car)", "Pedal box"]}, (piv[0], C.THROTTLE_Y,
-                                                       piv[1]),
-             "cylinder", C.PIVOT_BORE / 2 - 0.5, None),
-            "the pedal on the pedal box's pivot shaft (a bush), circlips")
+                "y": (y0, y1), "holes": [(piv[0], piv[1], 12.5)]})
+    # its pivot: an M12 8.8 bolt through the pedal box's throttle clevises
+    # and the pedal (the brake pedal's is the same: fs_car_mount), the
+    # clevises drilled at the car stage (accelerator_pivot)
+    half = C.PEDAL_W / 2 + 2.0 + 3.0 + 3.0
+    D._accel_pivot = {"x": piv[0], "z": piv[1], "y": C.THROTTLE_Y,
+                      "half": half}
     pw, ph, pt = C.PAD
     D.body(AP, box("pad", (face[0] - pt, face[0]),
                    (C.THROTTLE_Y - 30.0, C.THROTTLE_Y + 30.0),
@@ -1306,7 +1308,9 @@ def accelerator(D, g, pd):
     APB = "APPS bracket"
     D.part(APB, "aluminum_6061_t6", made("weldment", "two 3 mm 6061 "
            "plates welded at 90 deg; drawing"), drawing=True)
-    yb = C.THROTTLE_Y - 6.0 - 2.0 - 3.0 - 6.0 - 6.0     # past the clevis
+    yb = C.THROTTLE_Y - 6.0 - 2.0 - 3.0 - 6.0 - 12.0    # past the clevis
+    #                                                   and the pivot bolt's
+    #                                                   head
     bx0, bx1 = piv[0] - 70.0, piv[0] + 25.0
     s1 = (piv[0], piv[1])
     s2 = (piv[0] - 45.0, piv[1] + 10.0)
@@ -1516,9 +1520,7 @@ def harness(D, g, info):
            (640.0, -268.0, 300.0), (560.0, -240.0, 302.0),
            (300.0, -240.0, 306.0), (272.0, -215.0, 320.0),
            (230.0, -210.0, 380.0), (205.0, -212.0, 398.0)]
-    D.joint("clamp", ("LV harness", pts[0], "plane", None, None),
-            ("VCU (AEM VCU200)", pts[0], "plane", None, (0, -1, 0)),
-            "the LV trunk in the VCU's connectors")
+    # (the harness is one part: its rear trunk's clamp in the VCU holds it)
     D.route("LV trunk front", "lv", pts, lv["od_mm"],
             part="LV harness", mirror=False,
             source=bought("TE Connectivity (Raychem)", "DR-25 sleeve over "
@@ -1532,10 +1534,10 @@ def harness(D, g, info):
                    ("LV to the pedals", [(205.0, -212.0, 398.0),
                                          (150.0, -200.0, 420.0),
                                          (-300.0, -195.0, 420.0),
-                                         (-420.0, -150.0, 300.0),
-                                         (-424.0, -150.0, 130.0),
-                                         (-424.0, -150.0, 96.0),
-                                         (-424.0, -136.0, 96.0)])):
+                                         (-420.0, -158.0, 300.0),
+                                         (-424.0, -158.0, 130.0),
+                                         (-424.0, -158.0, 96.0),
+                                         (-424.0, -142.0, 96.0)])):
         D.route(nm, "lv", p2, br["od_mm"], part="LV harness", mirror=False,
                 material="copper", kg_m=br["kg_m"])
     # LV rear: LV plate -> through the firewall -> master switches,
@@ -1693,6 +1695,12 @@ def plumbing(D, g):
              (INV_X[0], 159.5, ZU[0])])):
         D.body(PP, {"k": "pipe", "name": f"pipe {k}", "pts": pts,
                     "od": 10.0, "wall": 1.0, "rb": 4.0})
+        D.joint("clamp", (PP, pts[-1], "plane", None, None),
+                ("AMK 2WD inverter", pts[-1], "plane", None, (-1, 0, 0)),
+                "a cold plate pipe in its G1/4 port", mirror=True)
+        D.joint("clamp", (PP, pts[0], "plane", None, None),
+                (BU, pts[0], "plane", None, None),
+                "a cold plate pipe on its union's inner end", mirror=True)
     TE = "Coolant tee (1/2 in, 3/8 in branches)"
     D.part(TE, "aluminum_6061_t6", bought(
         "Goodridge", "1/2 in to 2 x 3/8 in barbed Y", None, None,
@@ -1802,7 +1810,8 @@ def design(g=None):
     return {"parts": D.parts, "fasteners": D.fasteners, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,
             "sidepod_rear_port": getattr(D, "_sidepod_rear_port", None),
-            "joints": D.joints}
+            "joints": D.joints,
+            "accel_pivot": getattr(D, "_accel_pivot", None)}
 
 
 def group_of(part):

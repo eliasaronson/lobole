@@ -378,6 +378,24 @@ def make_joints(d, D, built, top, systems_path):
     return rows
 
 
+def accelerator_pivot(d, D):
+    """The accelerator's pivot (after fs_car_mount, which bolts the brake
+    pedal and leaves the throttle to the systems): the pedal box's two
+    throttle clevises drilled 12.5 and an M12 8.8 bolt with its nyloc
+    through them and the pedal, in `Systems (car)`."""
+    import fs_mount as M
+    p = D.get("accel_pivot")
+    if not p:
+        return None
+    c = (p["x"], p["y"], p["z"])
+    h = p["half"]
+    M.drill(d, "Pedal box", [(c, (0, 1.0, 0), 12.5, -h - 1.0, h + 1.0)],
+            "throttle pivot hole")
+    d.call("set_active_part", part=ASM)
+    M.bolt(d, (p["x"], p["y"] - h, p["z"]), (0, -1.0, 0), "M12", 2 * h)
+    return {"bolt": "M12 8.8", "grip_mm": 2 * h}
+
+
 def tab_bodies(D):
     """Every weld-on tab: (part, body index, its plate) -- the parts named
     '... (frame weld-on)'."""
@@ -775,8 +793,8 @@ def main():
                     measure={"kind": "sourced", "document": pid["Car"]},
                     bound={"kind": "pass"},
                     source="the systems round: every part bought or made "
-                    "with what makes it (docs/assemblies/README.md#part-"
-                    "sources)")
+                    "with what makes it "
+                    "(docs/assemblies/README.md#part-sources)")
         rq2 = d.call("add_requirement", name="every part of the systems "
                      "sourced", measure={"kind": "sourced",
                                          "document": pid[ASM]},

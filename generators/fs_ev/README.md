@@ -218,10 +218,10 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-02, mounted)
+## The car as measured (2026-12-03, mounted, with the systems)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
-because the app's assembly total weighs envelopes as solids (289.1 kg).
+because the app's assembly total weighs envelopes as solids (327.9 kg).
 The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
 as-modelled car's mass centre) moved to the car's origin, each corrected
 body's difference (corrected minus as modelled) added there with the
@@ -239,30 +239,33 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 203.9 kg | <= 205 | pass |
-| the same plus a 26 kg allowance for what is not modelled | 229.8 kg | <= 205 | miss |
-| mass with driver | 278.9 kg | | |
-| CoG with driver (x from the front axle, z up) | 804.3, -0.1, 265.1 mm | z <= 270 | pass |
-| CoG without driver | 903.0, -0.2, 231.5 mm | | |
-| front / rear, with driver | 47.8 / 52.2 % | 45-49 % front | pass |
-| tilt (T 2.9.3), static rigid criterion | h 265 < 344 mm; tips at 66.0 deg | 60 deg | pass |
+| mass without driver, modelled parts | 242.7 kg | <= 205 | miss |
+| the same plus a 4 kg allowance for what is not modelled | 246.7 kg | <= 205 | miss |
+| mass with driver | 317.7 kg | | |
+| CoG with driver (x from the front axle, z up) | 810.8, 1.7, 256.4 mm | z <= 270 | pass |
+| CoG without driver | 895.6, 2.3, 225.4 mm | | |
+| front / rear, with driver | 47.4 / 52.6 % | 45-49 % front | pass |
+| tilt (T 2.9.3), static rigid criterion | h 256 < 344 mm; tips at 66.7 deg | 60 deg | pass |
 | lowest non-tire point, static with driver | 36.0 mm (the undertray's underside; nothing of its mounts stands below it) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 145 / 121 / 36 kg m^2 | | |
-| with driver (app) | 161 / 140 / 39 kg m^2 | | |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 150 / 126 / 38 kg m^2 | | |
+| with driver (app) | 167 / 145 / 42 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3237 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.06 kg | <= 30 | miss |
 
-The table is the car stage's run of 2026-12-02 on the mounting round
-(the frame, suspension and corner stages' receipts reused from 2026-11-30:
-their inputs did not change in substance). Mounting the car added 5.2 kg
-against 198.7: the fasteners, the frame's new tabs and brackets, the
-corners' end caps and flanges; the caliper's override took its envelope
-down to ISR's 290 g. The CoG fell 1.7 mm (the tabs and fasteners sit low).
+The table is the car stage's run of 2026-12-03 on the mounting round and
+the systems round (the frame, suspension and corner stages' receipts
+reused from 2026-11-30: their inputs did not change in substance). Mounting
+the car added 5.2 kg against 198.7: the fasteners, the frame's new tabs and
+brackets, the corners' end caps and flanges; the caliper's override took
+its envelope down to ISR's 290 g. The systems ([the systems](#the-systems))
+added 39.9 kg in place of a 22 kg allowance: the car is 16.9 kg heavier with
+its allowance, and the CoG with the driver fell 8.7 mm (the inverters sit
+under the seat's back at z 135).
 
-The allowance (`fs_car_mass.NOT_MODELLED_KG`, generator estimates): inverters
-7, cooling 6, wiring 6, LV electronics 3, brake lines and fluid 1 (every
-fastener and tab is modelled now: [How the car is held together](#how-the-car-is-held-together)),
-belts and impact attenuator 3 kg.
+The allowance left (`fs_car_mass.NOT_MODELLED_KG`, generator estimates):
+brake lines and fluid 1 kg (every fastener and tab is modelled now:
+[How the car is held together](#how-the-car-is-held-together)), belts and
+impact attenuator 3 kg.
 
 ### Mass budget per system
 
@@ -272,9 +275,15 @@ belts and impact attenuator 3 kg.
 | suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 18.0 | 18.0 | 7.8 | 228 |
 | corners x4 (wheel, tire, upright, motor and its end cap, planetary, hub, bearings, disc, caliper) | 63.5 | 63.5 | 41.0 | 199 |
 | accumulator (cells, container, fans, mounts and their fasteners: [The accumulator](#mass)) | 50.1 | 48.0 | 41.2 | 156 |
-| controls and cockpit (with the rack's mount and their bolts) | 12.9 | 22.8 | 2.4 | 315 |
+| controls and cockpit (with the rack's mount and their bolts; the accelerator is the systems') | 11.9 | 21.8 | 2.4 | 314 |
 | aero (two wings, their bolts) | 9.4 | 9.4 | 0.1 | 471 |
 | bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and their screws) | 9.7 | 30.4 | 0.3 | 162 |
+| systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 17.3 | 17.3 | 12.6 | 135 |
+| systems: cooling (radiators, fans, shrouds, pumps, tanks, hoses with water) | 10.4 | 10.4 | 8.2 | 208 |
+| systems: LV and shutdown (LV battery, electronics, switches, buttons, TSAL, brake light) | 7.8 | 7.8 | 5.4 | 259 |
+| systems: dash and controls (display, switch panel, QR, accelerator, APPS, BSE) | 1.8 | 1.8 | 1.0 | 423 |
+| systems: harness (HV, phase, LV, conduit, clips) | 1.8 | 1.8 | 1.7 | 226 |
+| systems: their fasteners | 0.8 | 0.8 | 0.8 | 226 |
 | driver | 75.0 | 64.0 | | 357 |
 
 The suspension doubled (8.1 -> 16.6 kg): the 30 frame tabs are 3.8 kg
@@ -501,19 +510,19 @@ no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
 the worm-drive clip), a cable's end on its terminal, a button in its panel
 (the M22 fixing adapter), the cell block in its case (`bond`), a sensor in
 its manifold. `check_attachment` with the frame as the ground, restricted
-to `Systems (car)`: **HELD of CHECKED parts reach the frame**; what does
-not is held to parts that are not held yet themselves (the pedal box, the
-steering wheel, the TSAC's connector envelope: the next round's), listed
-in `systems.json` `attachment`.
+to `Systems (car)`: **380 of 380 parts reach the frame**, and the car's
+`attached` requirement (the mounting round's, `fs_car_mount.SYSTEMS`, which
+now names `Systems (car)`) passes over all 1219 of the car's.
 
 **Every part has a source** (`set_part_source`): bought with the vendor's
 part number (and its catalogue mass where the vendor gives one, the
 envelope's mass overridden to it), or made with the process and what makes
 it: a laser-cut part is a flat sheet part (its own blank, with sheet rules),
 a weldment, layup, machined or turned part has a drawing, the TSAL's housing
-a print process. `check_sources` on `Systems (car)`: **ROWS rows, all
-passing**; a `sourced` requirement on the car reads the whole car (the
-parts from before this round are the next round's). Part numbers that are
+a print process. `check_sources` on `Systems (car)`: **118 rows (74 bought,
+44 made), all passing**, and its `sourced` requirement passes; the one on
+the whole car fails only on the accumulator's two multi-vendor envelopes
+(the plan's item 8). Part numbers that are
 a catalogue designation not yet confirmed with the vendor are marked so in
 `systems.json` `design.sources` (`_verified`).
 
@@ -660,7 +669,7 @@ the accumulator put them.
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel right of the wheel | T 11.4.4: zone requirement |
 | TS on, R2D buttons; AMS, IMD, TS-off lights; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel | EV 4.11, 5.8.12, 6.3.8, 4.10.10, 4.12: listed |
-| TSAL | printed PETG housing, LED board | behind the main hoop's top, z 1072-1116 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
+| TSAL | printed PETG housing, LED board | a vertical lamp on a tab behind the main hoop's top bar at y 80, z 1077-1111 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -710,15 +719,26 @@ against the straight line from where it leaves (`systems.json`
 ### What is checked, and where
 
 - **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
-  part among the car's; CLASH_LINE.
-- **Sources** (`systems.json` `sources`): SOURCES_LINE
-- **Attachment** (`systems.json` `attachment`): ATTACH_LINE
+  part among the car's: **0 pairs to resolve** (81 designed, 960
+  touching).
+- **Sources** (`systems.json` `sources`): 118 rows, 0 failing.
+- **Attachment** (`systems.json` `attachment`): 380 checked, 380 held
+  (36 tab welds, 56 joints, the rest by fasteners and seats); the
+  accelerator pedal turns on an M12 8.8 pivot bolt through the pedal box's
+  throttle clevises (`stage_systems.accelerator_pivot`, after the mounting
+  round drills the brake pedal's), the steering wheel is held by the quick
+  release (three M6 into its hub, its hub clipped on the column's spline).
 - **The rules' positions** as `contained_in` requirements against boxes
   the rules allow (`stage_systems.zones`, each box's reading stated in its
-  requirement's `source`): ZONES_LINE
+  requirement's `source`): all 11 pass.
 - **TSAL visibility (EV 4.10.8)**, the generator's rays (the app casts
-  none): TSAL_LINE
-- **EV 4.4.3**: EV443_LINE
+  none): **50 % of the azimuths see the whole lamp**: from 100 to 275
+  deg (the front half) the hoop's top bar and its V hide part of it. Every
+  place tried inside the RPE and within 75 mm of the hoop's top leaves 30-50
+  % hidden (on the centre line the V and the braces leave from the same
+  node and hide it everywhere): the plan's item 10.
+- **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
+  than the straight line from where they leave.
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
   the RTDS's 80-90 dB(A) at 2 m (EV 4.12.2: the Mallory is 95 dB at 30 cm),
@@ -732,10 +752,10 @@ against the straight line from where it leaves (`systems.json`
 |---|---|---|---|---|
 | inverters (two units 12.6, enclosure, lid and front plate, coolant pipes) | 7 | 17.3 kg | 12.6 | 135 mm |
 | cooling (two radiators, fans, shrouds, pumps, header tanks, catch cans, hoses with water) | 6 | 10.4 kg | 8.2 | 208 |
-| LV and shutdown (battery 3.04 kg of cells and its case, VCU, DC-DC, fuses, BSPD and SDC boards, inertia switch, master switches, side buttons, TSAL, brake light, the plate) | 3 | 7.7 kg | 5.4 | 255 |
+| LV and shutdown (battery 3.04 kg of cells and its case, VCU, DC-DC, fuses, BSPD and SDC boards, inertia switch, master switches, side buttons, TSAL, brake light, the plate) | 3 | 7.8 kg | 5.4 | 259 |
 | dash and controls (display and bracket, switch panel and its seven items, QR, accelerator, APPS, BSE) | (in LV) | 1.8 kg | 1.0 | 423 |
-| harness (HV DC, phase, LV, conduit, clips) | 6 | 1.9 kg | 1.7 | 231 |
-| their fasteners | | 0.7 kg | 0.7 | 244 |
+| harness (HV DC, phase, LV, conduit, clips) | 6 | 1.8 kg | 1.7 | 226 |
+| their fasteners | | 0.8 kg | 0.8 | 226 |
 | **total** | **22** | **39.9 kg** | 29.6 | ~190 |
 
 The allowance was 18 kg light: the inverters alone are 12.6 kg against 7,
@@ -745,14 +765,14 @@ and AMK publish none). What is left of the allowance is the brake lines and
 fluid with the fasteners not modelled (2 kg) and the belts and impact
 attenuator (3 kg).
 
-**The car:** 237.4 kg modelled (198.7 before), 242.4 kg with the 5 kg left
-of the allowance, against the 205 kg target (225.7 before): a miss by 37
-kg. **CoG with the driver: 257.7 mm** (266.8 before), the systems sitting
-low under the seat's back (z ~190 for 40 kg); 47.3 % front (45-49 %).
-**Lap model** (`fs_laptime.py` on the new mass; pack C, the 35 kW map):
-acceleration 3.50 -> 3.58 s, autocross 53.3 -> 53.8 s, endurance 1333 ->
-1344 s with 2.84 kWh scored (2.77), the hottest cell 49.3 C; **376.6
-points over the five dynamic events (379.5)**.
+**The car** (on the mounting round): 242.7 kg modelled (203.9 before), 246.7
+kg with the 4 kg left of the allowance (229.8 before), against the 205 kg
+target: a miss by 42 kg. **CoG with the driver: 256.4 mm** (265.1 before),
+the systems sitting low under the seat's back (z ~190 for 40 kg); 47.4 %
+front (45-49 %). **Lap model** (`fs_laptime.py` on the new mass; pack C,
+the 35 kW map): acceleration 3.55 -> 3.60 s, autocross 53.6 -> 53.9 s,
+endurance 1339 -> 1346 s with 2.85 kWh scored (2.82), the hottest cell 49.4
+C; **376.6 points over the five dynamic events (376.5)**: the best map moves.
 
 What would take mass out first: the enclosure and the TS bay's layers in
 1.5 mm (-1.1 kg), the LV battery as 8s4p (-0.6 kg of cells, at 86 % depth

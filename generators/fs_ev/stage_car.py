@@ -172,15 +172,19 @@ def build(d, rec):
         out["systems"]["welds"] = len([r for r in rows
                                        if r.get("gap_mm") is not None])
         out["systems"]["weld_errors"] = [r for r in rows if r.get("error")]
-        jr = SS.make_joints(d, D_sys, built, "Car", [top["Systems (car)"]])
-        out["systems"]["joints"] = len([r for r in jr
-                                        if r.get("gap_mm") is not None])
-        out["systems"]["joint_errors"] = [r for r in jr if r.get("error")]
         d.call("set_active_part", part="Car")
     # the mounting round: what holds every part, and where it comes from
     with rec.step("mounting and sources (fs_car_mount)"):
         import fs_car_mount as CM
         out["mounting"] = CM.mount_car(d)
+        d.call("set_active_part", part="Car")
+    with rec.step("systems: the accelerator's pivot"):
+        out["systems"]["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
+        SS._FACES.clear()
+        jr = SS.make_joints(d, D_sys, built, "Car", [top["Systems (car)"]])
+        out["systems"]["joints"] = len([r for r in jr
+                                        if r.get("gap_mm") is not None])
+        out["systems"]["joint_errors"] = [r for r in jr if r.get("error")]
         d.call("set_active_part", part="Car")
     with rec.step("save"):
         K.ok(d.call("save_project", path=PROJECT), "save")
