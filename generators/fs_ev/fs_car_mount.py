@@ -582,8 +582,14 @@ def mount_cockpit(d, T, fr):
     for yc in pd["mc_ys"]:
         bores.append(((bx[0], yc, zb), (1.0, 0, 0), C.MC["body_d_mm"] + 1.0,
                       -1.0, bx[1] - bx[0] + 1.0))
-        for dz in (-sp, sp):            # one over the other
-            head = (pd["mc_flange_x"] + fl[2], yc, zb + dz)
+        # one over the other, the pattern turned 30 deg (the lower bolt
+        # outboard): upright, the first cylinder's lower bolt met the brake
+        # pedal's pivot bolt, 1.3 mm off its line
+        out_y = -1.0 if yc < C.BRAKE_Y else 1.0
+        for k in (-1.0, 1.0):
+            dy = -k * out_y * sp * math.sin(math.radians(30.0))
+            dz = k * sp * math.cos(math.radians(30.0))
+            head = (pd["mc_flange_x"] + fl[2], yc + dy, zb + dz)
             M.bolt(d, head, (1.0, 0, 0), "M8", fl[2] + (bx[1] - bx[0]))
             mc_holes.append((head, (1.0, 0, 0), 9.0,
                              -fl[2] - (bx[1] - bx[0]) - 1.0, 1.0))

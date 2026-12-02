@@ -241,7 +241,7 @@ UT_TAB_T = 4.0
 UT_TAB_Z = S.FRAME_FLOOR_Z - S.TUBE["impact"][0] / 2.0   # 42.3
 UT_TAB_BOLT = 11.0        # the screw this far out from the tab's weld
 #                           edge: its middle (the tab 22 out, 30 along)
-UT_RAIL_X = (330.0, 620.0, 900.0, 1110.0, 1290.0, 1520.0, 1680.0)
+UT_RAIL_X = (330.0, 620.0, 900.0, 1110.0, 1250.0, 1520.0, 1680.0)
 UT_CROSSES = ("Seat cross", "MH base", "Rear bay floor cross 1",
               "Rear bay floor cross 2", "Rear bottom")
 
