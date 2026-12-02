@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/io/Serialization.h"
+#include "core/PartSource.h"
 #include "core/drawing/ViewProjection.h"
 #include "core/io/SerializePrintSettings.h"
 
@@ -424,6 +425,10 @@ json DocumentEnvelope(const Document& doc) {
   if (doc.GetHandNames() != Document::HandNames{})
     j["hand_names"] = {{"as_modelled", doc.GetHandNames().asModelled},
                        {"mirrored", doc.GetHandNames().mirrored}};
+  // vNEXT: where the part comes from, only when somebody said
+  // (docs/assemblies/README.md#part-sources).
+  if (doc.PartSource().IsSet())
+    j["source"] = partsource::ToJson(doc.PartSource());
   return j;
 }
 
@@ -1181,6 +1186,7 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "print",
     "print_settings",
     "hand_names",
+    "source",
     "features",
     "studies",
     "configurations"};
@@ -1274,6 +1280,8 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     }
     doc.SetHandNames(std::move(names));
   }
+  if (j.contains("source")) // vNEXT
+    doc.SetPartSource(partsource::FromJson(j.at("source")));
 }
 
 // Every asset an image or a Derived snapshot names must be in the store:

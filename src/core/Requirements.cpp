@@ -105,6 +105,9 @@ const std::vector<KindSpec>& Specs() {
        "assembly",
        {"document", "allow", "allow_skipped"},
        {"document"}},
+      // Every BOM row bought or made, with what makes it (vNEXT,
+      // docs/assemblies/README.md#part-sources).
+      {"sourced", false, "assembly", {"document"}, {"document"}},
       {"check_literals", false, "part", {"document", "documents"}, {}},
       // whole_range (docs/requirements/README.md#a-mates-whole-range): the
       // study must also drive its driver over the driver's whole limit.

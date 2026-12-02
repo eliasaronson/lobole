@@ -388,6 +388,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A part may carry `source`: {`kind`: `bought`, `vendor`, `part_number`, `url`?, `catalogue_mass_g`?} or {`kind`: `made`, `process`: `tube` \| `sheet` \| `machined` \| `turned` \| `printed` \| `layup` \| `cast` \| `weldment`}, written only when set ([part sources](../assemblies/README.md#part-sources)); a requirement's measure kind `sourced` {`document`: an assembly}, bound `pass`. An unknown kind or process, a key that is not the kind's, a bought source without its vendor or part number and a catalogue mass not over 0 are refused; an older build refuses the key and the kind. Golden `vNEXT-part-source` |
 
 ## Paths in a project
 

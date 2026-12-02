@@ -291,6 +291,29 @@ void SetPrintProcessCommand::Undo(Document& doc) {
   doc.SetPrintProcess(m_before);
 }
 
+SetPartSourceCommand::SetPartSourceCommand(partsource::Source source)
+    : m_after(std::move(source)) {}
+
+std::string SetPartSourceCommand::Description() const {
+  switch (m_after.kind) {
+  case partsource::Kind::Bought:
+    return "Bought from " + m_after.vendor;
+  case partsource::Kind::Made:
+    return std::string("Made: ") + partsource::ProcessName(m_after.process);
+  case partsource::Kind::Unsourced:
+    break;
+  }
+  return "Clear source";
+}
+
+bool SetPartSourceCommand::Execute(Document& doc) {
+  m_before = doc.PartSource();
+  doc.SetPartSource(m_after);
+  return true;
+}
+
+void SetPartSourceCommand::Undo(Document& doc) { doc.SetPartSource(m_before); }
+
 SetPrintSettingsCommand::SetPrintSettingsCommand(
     printset::PartSettings settings)
     : m_after(std::move(settings)) {}

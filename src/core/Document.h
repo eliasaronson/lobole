@@ -9,6 +9,7 @@
 #include "core/Expression.h"
 #include "core/Feature.h"
 #include "core/LookupTable.h"
+#include "core/PartSource.h"
 #include "core/PrintAllowance.h"
 #include "core/PrintSettings.h"
 #include "core/SheetMetal.h"
@@ -537,6 +538,17 @@ public:
     MarkEdited();
   }
 
+  // ---- Source (vNEXT, docs/assemblies/README.md#part-sources) ----------
+  // Where this part comes from: bought (vendor, part number) or made (a
+  // process). Unset is unsourced, never defaulted. Drives no geometry, so
+  // setting it moves the save stamp and not the Version. The caller has
+  // already refused what partsource::Refusal refuses.
+  const partsource::Source& PartSource() const { return m_partSource; }
+  void SetPartSource(partsource::Source s) {
+    m_partSource = std::move(s);
+    MarkEdited();
+  }
+
   // ---- Configurations ---------------------------------------------------
   // Named variants (parameter overrides + feature suppression), a sibling to
   // the parameter table like studies — not Features. The ACTIVE configuration
@@ -958,6 +970,7 @@ private:
   bool m_commitGeometry = true;
   std::set<uint64_t> m_kernelFaulted; // see KernelFaulted()
   HandNames m_handNames;              // saved; see GetHandNames()
+  partsource::Source m_partSource;    // saved; see PartSource()
   // Mirrored()'s cache: the opposite hand and the Version it was built at.
   // Not copied (a copy builds its own), not saved.
   mutable std::mutex m_mirroredLock;

@@ -422,6 +422,7 @@ set(core_sources
     src/core/PrintCheckMesh.cpp
     src/core/PrintSettings.cpp
     src/core/PrintedMass.cpp
+    src/core/PartSource.cpp
     src/core/SheetMetal.cpp
     src/core/features/BaseFlangeFeature.cpp
     src/core/features/EdgeFlangeFeature.cpp
@@ -1124,6 +1125,8 @@ set(app_sources
     src/ui/PrintCheckActions.cpp
     src/ui/PrintJobActions.cpp
     src/ui/Bom.cpp
+    src/ui/PartSources.cpp
+    src/ui/SourcePanel.cpp
     src/ui/MateActions.cpp
     src/ui/GizmoInput.cpp
     src/ui/FlexibleActions.cpp
@@ -1176,6 +1179,7 @@ set(app_sources
     src/remote/RemoteConfigurations.cpp
     src/remote/RemoteSheetMetal.cpp
     src/remote/RemoteTube.cpp
+    src/remote/RemoteSources.cpp
     src/remote/RemotePrint.cpp
     src/remote/RemoteRequirements.cpp
     src/remote/RemoteSimulation.cpp

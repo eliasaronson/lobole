@@ -263,6 +263,21 @@ private:
   std::optional<printfit::Process> m_before;
 };
 
+// Sets where a part comes from (core/PartSource.h): bought or made, or
+// back to unsourced. Drives no geometry.
+class SetPartSourceCommand : public Command {
+public:
+  explicit SetPartSourceCommand(partsource::Source source);
+
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  partsource::Source m_after;
+  partsource::Source m_before;
+};
+
 // Sets a part's slicer settings (core/PrintSettings.h), the part's and its
 // bodies' overrides together. Drives no geometry but a printed hole's
 // teardrop, which follows the part's direction.

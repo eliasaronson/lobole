@@ -224,6 +224,8 @@ const Document& Document::Mirrored() const {
   // Named without regenerating (SetHandNames moves no Version): what the
   // two hands are called is always the part's own.
   m_mirrored->m_handNames = m_handNames;
+  m_mirrored->m_partSource = m_partSource; // the opposite hand is bought
+                                           // or made the same way
   return *m_mirrored;
 }
 
@@ -304,7 +306,7 @@ Document::Document(const Document& other, bool reuseGeometry)
       m_projectSymbols(other.m_projectSymbols),
       m_projectParameters(other.m_projectParameters), m_nextId(other.m_nextId),
       m_rollback(other.m_rollback), m_commitGeometry(other.m_commitGeometry),
-      m_handNames(other.m_handNames) {
+      m_handNames(other.m_handNames), m_partSource(other.m_partSource) {
   // A copy is built whole, inline: it is a trial, a snapshot or a
   // configured view, and nobody starts a job for it
   // (docs/ui/long-operations.md#heavy-features).

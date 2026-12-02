@@ -1,0 +1,5 @@
+{"features": 1, "bodies": 1, "volumes": [24.0],
+ "source": {"kind": "bought", "vendor": "Acme", "part_number": "M-100",
+            "url": "https://example.com/m-100", "catalogue_mass_g": 42.5},
+ "requirements": [{"name": "every part bought or made", "kind": "sourced",
+                   "bound": "pass", "revision": 1, "evidence": false}]}

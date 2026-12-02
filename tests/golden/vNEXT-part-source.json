@@ -1,0 +1,20 @@
+{
+  "format": "designer-document",
+  "version": 249,
+  "source": {"kind": "bought", "vendor": "Acme", "part_number": "M-100",
+             "url": "https://example.com/m-100", "catalogue_mass_g": 42.5},
+  "requirements": [
+    {
+      "id": 1,
+      "name": "every part bought or made",
+      "source": "nothing is ordered or made that nobody sourced",
+      "revision": 1,
+      "measure": {"kind": "sourced", "document": 7},
+      "bound": {"kind": "pass"}
+    }
+  ],
+  "features": [
+    {"type": "Box", "name": "Box 1", "position": [0, 0, 0],
+     "width": 2, "height": 3, "depth": 4}
+  ]
+}

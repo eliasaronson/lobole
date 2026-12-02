@@ -59,6 +59,7 @@ inline constexpr const char* kMeasureKinds[] = {
     "bearing_bore",      // the smallest bore of the listed bearings, mm
     "section_area",      // section: a cut's material or enclosed area, mm2
     "check_fasteners",   // check_fasteners: no finding but the allowed ones
+    "sourced",           // check_sources: every BOM row bought or made
     "check_literals",    // check_literals clean
     "motion_clean",      // run_motion_study: clean
     "cam_verify",        // cam_verify: ok and complete
