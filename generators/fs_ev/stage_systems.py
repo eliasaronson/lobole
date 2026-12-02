@@ -761,15 +761,16 @@ def main():
                                                    "not_checked"})}
         # the `sourced` requirement on the car (it reads every BOM row of
         # the car: the parts from before this round are the next round's)
+        pid = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
         rq = d.call("add_requirement", name="every part of the car sourced",
-                    measure={"kind": "sourced", "document": "Car"},
+                    measure={"kind": "sourced", "document": pid["Car"]},
                     bound={"kind": "pass"},
                     source="the systems round: every part bought or made "
                     "with what makes it (docs/assemblies/README.md#part-"
                     "sources)")
         rq2 = d.call("add_requirement", name="every part of the systems "
                      "sourced", measure={"kind": "sourced",
-                                         "document": ASM},
+                                         "document": pid[ASM]},
                      bound={"kind": "pass"}, source="the systems round")
         d.request("check_requirements", {"ids": [rq.get("id"),
                                                  rq2.get("id")]},
@@ -820,6 +821,8 @@ def zone_requirements(d, g, D):
         d.call("set_active_part", part=nm)
         T.box(d, nm, {"x": b["x"], "y": b["y"], "z": b["z"]})
     d.call("set_active_part", part="Systems rules")
+    rules_id = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}[
+        "Systems rules"]
     placed = {}
     for nm, rule, b, parts, why in Z:
         zid = ok(d.call("add_occurrence", part=nm, name=nm, fixed=True),
@@ -838,7 +841,7 @@ def zone_requirements(d, g, D):
                                             transform=tr), key)["id"]
                 r = d.call("add_requirement", name=f"{rule}: {key} in its "
                            "zone", measure={"kind": "contained_in",
-                                            "document": "Systems rules",
+                                            "document": rules_id,
                                             "a": placed[key], "b": zid},
                            bound={"kind": "at_most", "value": 0.0},
                            source=why)
