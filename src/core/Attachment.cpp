@@ -243,6 +243,13 @@ public:
         const double lower = std::max(0.0, g.distance - g.tolerance);
         if (lower >= best)
           continue;
+        // exactWithin < 0 asks for no extrema at all: what the report
+        // says a floating part touches and how far its neighbour is, to
+        // the tessellations, as their lower bound.
+        if (exactWithin < 0.0) {
+          best = std::min(best, lower);
+          continue;
+        }
         if (lower > exactWithin) {
           best = std::min(best, g.distance);
           continue;
@@ -524,15 +531,17 @@ Report Check(const AssemblyDocument& top,
   std::map<IdPath, bool> fixedAll;
   Walk(top, {}, 0, true, true, asmById, 0, docs, fixedAll);
 
-  // Where a big assembly's check spends its time, in the log.
+  // Where a big assembly's check spends its time: one line in the log.
   auto mark = std::chrono::steady_clock::now();
-  std::string last = "flatten";
+  std::string last = "setup", times;
   const auto stage = [&](const char* next) {
     const auto now = std::chrono::steady_clock::now();
-    LOG_INFO("check_attachment: {} {:.2f} s", last,
-             std::chrono::duration<double>(now - mark).count());
+    times += std::format("{}{} {:.1f} s", times.empty() ? "" : ", ", last,
+                         std::chrono::duration<double>(now - mark).count());
     mark = now;
     last = next;
+    if (last == std::string("done"))
+      LOG_INFO("check_attachment over {} leaves: {}", n, times);
   };
   Geometry geo(leaves);
   UnionFind uf(n);
@@ -790,7 +799,7 @@ Report Check(const AssemblyDocument& top,
       for (const auto& [boxGap, j] : near) {
         if (boxGap > best && boxGap > kTouchMm)
           break; // nothing further down can be nearer
-        const double d = geo.Distance(i, j, kTouchMm);
+        const double d = geo.Distance(i, j, -1.0);
         if (d <= kTouchMm)
           h.touching.push_back(j);
         if (d < best) {
@@ -824,7 +833,7 @@ Report Check(const AssemblyDocument& top,
       s += "touches " + NameList(touching);
     else if (h.nearest)
       s += "touches nothing; nearest " + Quote(leaves[*h.nearest].path) + " " +
-           Mm(h.nearestMm) + " away";
+           "about " + Mm(h.nearestMm) + " away";
     else
       s += "nothing within " + Mm(kNearSearchMm);
     if (!h.mates.empty())
@@ -877,8 +886,8 @@ Report Check(const AssemblyDocument& top,
       s += std::string(groundTouching.empty() ? "; touches " : "; and ") +
            NameList(touching);
     else if (nearest)
-      s += "; nearest " + Quote(leaves[*nearest].path) + " " + Mm(nearestMm) +
-           " away";
+      s += "; nearest " + Quote(leaves[*nearest].path) + " about " +
+           Mm(nearestMm) + " away";
     if (!mates.empty())
       s += "; mated (" + mateText(mates) + ")";
     rep.pieceLines.push_back(std::move(s));

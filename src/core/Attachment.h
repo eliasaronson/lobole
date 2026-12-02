@@ -70,7 +70,9 @@ struct Refusal {
   std::optional<double> gapMm;
 };
 
-// What a floating leaf has instead of a hold.
+// What a floating leaf has instead of a hold. Its touching and nearest are
+// read off the tessellations (a lower bound, within their deflections): a
+// report, not a measurement, and a fraction of the cost of extrema on a car.
 struct Has {
   std::map<std::string, int> mates; // by mate type
   std::vector<size_t> touching;     // leaves within kTouchMm
