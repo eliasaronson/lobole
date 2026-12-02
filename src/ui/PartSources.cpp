@@ -329,9 +329,10 @@ SourcesReport CheckSources(AppState& state, const BomTable& bom) {
         c.suggest = "made sheet: it has sheet-metal rules";
       else if (!JobsCutting(state, r.partId).empty())
         c.suggest = "made machined: a CAM job cuts it";
-      else if (FindOutput(state, r.partId, *part, partsource::Process::Tube)
-                   .found)
-        c.suggest = "made tube: its bodies are tube members";
+      else if (part->Tube())
+        // The rules, not the members: a plate a Pipe was cut through leads
+        // back to that Pipe too.
+        c.suggest = "made tube: it has tube rules";
       else if (part->FeatureCount() > 0 &&
                part->GetFeature(0)->TypeName() == "Import")
         c.suggest = "bought: it is an imported model -- name its vendor and "

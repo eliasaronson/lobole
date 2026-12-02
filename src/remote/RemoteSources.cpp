@@ -58,7 +58,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "source, vendor, part_number, process, the `output` found, `checks` "
      "[{what, state: pass|fail|not_checked, why}] and `ok`. Unsourced "
      "fails, naming the source it looks like in `suggest` (a print process, "
-     "sheet rules, a CAM job, tube members, an import) without assuming it. "
+     "sheet rules, a CAM job, tube rules, an import) without assuming it. "
      "Bought passes with a vendor and part number or a standard "
      "designation, and fails when a catalogue mass is given and the model "
      "weighs more than 2 % off it. Made fails without its output: sheet a "
