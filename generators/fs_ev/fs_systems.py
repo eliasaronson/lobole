@@ -969,10 +969,10 @@ def safety(D, g):
     t2 = tab(D, g, TB, "Rear upper rail R", (1265.0, -290.0, 368.0), n,
              [24.0], hole_a=(0.0,), name="tab rear upper rail")
     yp = float(min(t1["o"][1], t2["o"][1]))      # the panel's inner face
-    x0, x1, z0, z1 = 1170.0, 1328.0, 382.0, 522.0
-    sw = [("TSMS", 1218.0, 475.0), ("LVMS", 1288.0, 475.0)]
-    jacks = [("TSMP +", 1210.0, 412.0), ("TSMP -", 1250.0, 412.0),
-             ("GND", 1290.0, 412.0)]
+    x0, x1, z0, z1 = 1170.0, 1340.0, 382.0, 522.0
+    sw = [("TSMS", 1228.0, 475.0), ("LVMS", 1298.0, 475.0)]
+    jacks = [("TSMP +", 1220.0, 412.0), ("TSMP -", 1260.0, 412.0),
+             ("GND", 1300.0, 412.0)]
     holes = [(float(h[2]) - z0, float(h[0]) - x0, HOLE["M5"])
              for h in t1["holes"] + t2["holes"]]
     for nm, x, z in sw:
@@ -1013,8 +1013,9 @@ def safety(D, g):
                                    (sw[1][1] - sw[0][1], 0.0, 0.0)]
     for nm, x, z in sw[:1]:
         pn = SWP
-        D.body(pn, box(f"{nm} front plate", (x - 34.0, x + 34.0),
-                       (yo - 4.0, yo), (z - 25.0, z + 25.0)))
+        D.body(pn, plate(f"{nm} front plate", (x - 34.0, yo, z - 25.0),
+                         (1, 0, 0), (0, 0, 1), rect(0, 68.0, 0, 50.0), 4.0,
+                         [(4.0, 25.0, HOLE["M4"]), (64.0, 25.0, HOLE["M4"])]))
         D.body(pn, box(f"{nm} key (50 wide)", (x - 25.0, x + 25.0),
                        (yo - 34.0, yo - 4.0), (z - 6.0, z + 6.0)))
         D.body(pn, cyl(f"{nm} body", (x, yp, z), (x, yp + 55.0, z), 25.0))
@@ -1444,8 +1445,8 @@ def harness(D, g, info):
     # --- phase cables to the rear motor (left; the right mirrored) -------------
     ph = C["hv_phase"]
     pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
-           (1165.0, 160.0, 102.0),
-           (1215.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
+           (1190.0, 140.0, 103.0),
+           (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
            (1420.0, 262.0, 118.0), (1462.0, 320.0, 135.0),
            (1478.0, 380.0, 160.0), (1505.0, 420.0, 190.0),
            (1512.0, 432.0, 196.0)]
@@ -1455,8 +1456,8 @@ def harness(D, g, info):
                           "shielded, orange (with the RACING KIT motor)",
                           None, None, "OD and kg/m ESTIMATED"),
             material="copper", kg_m=ph["kg_m"])
-    D._enc_wall_holes["rear"].append((145.0, 104.5, ph["od_mm"] + 6.0))
-    D._enc_wall_holes["rear"].append((-145.0, 104.5, ph["od_mm"] + 6.0))
+    D._enc_wall_holes["rear"].append((140.0, 104.5, ph["od_mm"] + 4.0))
+    D._enc_wall_holes["rear"].append((-140.0, 104.5, ph["od_mm"] + 4.0))
     PC = "Phase cables (AMK motor cable, orange)"
     D.joint("clamp", (PC, pts[0], "plane", None, None),
             ("AMK 2WD inverter", pts[0], "plane", None, (1, 0, 0)),
@@ -1466,7 +1467,7 @@ def harness(D, g, info):
     xf = D._front["x"]
     pts = [(830.0, 191.0, 180.0), (830.0, e["yo"] + 14.0, 180.0),
            (800.0, 232.0, 180.0), (xf + 10.0, 236.0, 180.0),
-           (xf - 40.0, 245.0, 185.0), (700.0, 246.0, 240.0),
+           (xf - 30.0, 236.0, 180.0), (690.0, 246.0, 240.0),
            (640.0, 244.0, 342.0), (300.0, 236.0, 345.0),
            (250.0, 222.0, 332.0), (195.0, 212.0, 300.0),
            (190.0, 208.0, 200.0), (130.0, 205.0, 188.0),
@@ -1505,8 +1506,9 @@ def harness(D, g, info):
     # --- LV trunk: LV plate -> forward along the right side -> dash, pedals
     lv = C["lv_trunk"]
     zt = D._lid_top + 30.0
-    pts = [(1000.0, -200.0, 245.0), (1000.0, -222.0, 250.0),
-           (900.0, -238.0, 300.0), (700.0, -240.0, 306.0),
+    pts = [(1000.0, -200.0, 245.0), (1000.0, -224.0, 245.0),
+           (900.0, -238.0, 300.0), (760.0, -268.0, 300.0),
+           (640.0, -268.0, 300.0), (560.0, -240.0, 302.0),
            (300.0, -240.0, 306.0), (272.0, -215.0, 320.0),
            (230.0, -210.0, 380.0), (205.0, -212.0, 398.0)]
     D.joint("clamp", ("LV harness", pts[0], "plane", None, None),
@@ -1526,8 +1528,9 @@ def harness(D, g, info):
                                          (150.0, -200.0, 420.0),
                                          (-300.0, -195.0, 420.0),
                                          (-420.0, -150.0, 300.0),
-                                         (-424.0, -150.0, 120.0),
-                                         (-424.0, -137.0, 104.0)])):
+                                         (-424.0, -150.0, 130.0),
+                                         (-424.0, -150.0, 96.0),
+                                         (-424.0, -136.0, 96.0)])):
         D.route(nm, "lv", p2, br["od_mm"], part="LV harness", mirror=False,
                 material="copper", kg_m=br["kg_m"])
     # LV rear: LV plate -> through the firewall -> master switches,
@@ -1646,11 +1649,13 @@ def plumbing(D, g):
     D.route("hose radiator to pump", "hose",
             [(po[0] + 20.0, po[1], po[2]), (500.0, po[1], po[2]),
              (530.0, po[1], 68.0),
-             (pin[0] - 30.0, pin[1], pin[2] - 10.0), pin], HOSE_MAIN,
+             (pin[0] - 22.0, pin[1], pin[2] - 6.0),
+             (pin[0] - 12.0, pin[1], pin[2]), pin], HOSE_MAIN,
             part="Coolant hose 1/2 in", source=hs, kg_m=main_kg)
     # pump -> inverter (the enclosure's left wall, front zone)
     D.route("hose pump to inverter", "hose",
-            [pout, (805.0, 300.0, ZU[1]), (770.0, 262.0, ZU[1]),
+            [pout, (pout[0] + 14.0, pout[1], pout[2]),
+             (805.0, 300.0, ZU[1]), (770.0, 262.0, ZU[1]),
              (770.0, e["yo"] + 16.0, ZU[1])],
             HOSE_MAIN, part="Coolant hose 1/2 in", source=hs, kg_m=main_kg,
             bend_r=20.0)
@@ -1701,7 +1706,8 @@ def plumbing(D, g):
           (56.0, 452.0, 208.0)]
     D.route("hose to the front motor", "hose", fm, HOSE_BR,
             part="Coolant hose 3/8 in", source=hb, kg_m=br_kg)
-    rm = [(tee[0] + 16.0, tee[1], tee[2]), (900.0, 340.0, 105.0),
+    rm = [(tee[0] + 16.0, tee[1], tee[2]), (tee[0] + 36.0, tee[1], tee[2]),
+          (900.0, 340.0, 105.0),
           (1100.0, 340.0, 112.0), (1160.0, 340.0, 118.0),
           (1300.0, 330.0, 130.0), (1425.0, 335.0, 140.0),
           (1445.0, 380.0, 150.0), (1478.0, 425.0, 172.0),
