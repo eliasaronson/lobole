@@ -759,6 +759,27 @@ def main():
                                                    x["checks"] if
                                                    c["state"] ==
                                                    "not_checked"})}
+        # the `sourced` requirement on the car (it reads every BOM row of
+        # the car: the parts from before this round are the next round's)
+        rq = d.call("add_requirement", name="every part of the car sourced",
+                    measure={"kind": "sourced", "document": "Car"},
+                    bound={"kind": "pass"},
+                    source="the systems round: every part bought or made "
+                    "with what makes it (docs/assemblies/README.md#part-"
+                    "sources)")
+        rq2 = d.call("add_requirement", name="every part of the systems "
+                     "sourced", measure={"kind": "sourced",
+                                         "document": ASM},
+                     bound={"kind": "pass"}, source="the systems round")
+        d.request("check_requirements", {"ids": [rq.get("id"),
+                                                 rq2.get("id")]},
+                  timeout=600)
+        st = {x["name"]: x for x in d.call("list_requirements").get(
+            "requirements", [])}
+        rec.r["sourced_requirements"] = {
+            k: st.get(k, {}).get("state") for k in (
+                "every part of the car sourced",
+                "every part of the systems sourced")}
         rc = d.call("check_sources", assembly="Car")
         rec.r["sources_car"] = {"rows": len(rc["rows"]),
                                 "passing": sum(1 for x in rc["rows"]
@@ -823,7 +844,8 @@ def zone_requirements(d, g, D):
                            source=why)
                 rows.append({"name": f"{rule}: {key} in its zone",
                              "id": r.get("id"), "zone": b, "why": why})
-    res = d.request("check_requirements", {}, timeout=1200)
+    ids = [r["id"] for r in rows if r.get("id") is not None]
+    res = d.request("check_requirements", {"ids": ids}, timeout=1200)
     lst = d.call("list_requirements")
     st = {x["name"]: x for x in lst.get("requirements", [])}
     for r in rows:

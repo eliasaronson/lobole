@@ -1423,7 +1423,7 @@ def harness(D, g, info):
                                                       hz),
              "plane", None, (0, 1, 0)),
             "the plug latched on the TSAC's HV connector (HVIL)")
-    for k, dz in enumerate((-10.0, 10.0)):
+    for k, dz in enumerate((-13.0, 13.0)):
         z = hz + dz
         y0 = hy + 15.5 + 8.0 * (k * 2 - 1)
         yw = 178.0 - 12.0 * k           # through the enclosure's rear wall
@@ -1620,7 +1620,7 @@ def firewall_crossings(D, x_fw=1174.0):
                 for s in ((1.0, -1.0) if r["mirror"] else (1.0,)):
                     if abs(q[1]) < 290.0:     # inside the firewall's sides
                         out.append((x_fw, float(q[1] * s), float(q[2]),
-                                    r["od"] + 12.0, r["name"]))
+                                    r["od"] + 8.0, r["name"]))
     return out
 
 
