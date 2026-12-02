@@ -209,8 +209,11 @@ def build_steering(d, st):
     fh = (st["fh_x"], st["fh_top_cl"])
     hb = st["bearing_at"]
     nrm = (-u1[1], u1[0])
-    top_a = (fh[0] - 14.0, fh[1] - 16.0)
-    top_b = (fh[0] + 14.0, fh[1] - 16.0)
+    # its top edge on the bar's underside, the weld's 0.05 mm root gap
+    # (it stood 1 mm under it, welded to nothing)
+    z_weld = fh[1] - S.TUBE["hoop"][0] / 2.0 - 0.05
+    top_a = (fh[0] - 14.0, z_weld)
+    top_b = (fh[0] + 14.0, z_weld)
     up = (-nrm[0], -nrm[1]) if nrm[1] < 0 else nrm    # toward the hoop
     lo_b = (hb[0] + 12.0 + up[0] * (C.BEARING_D / 2 - 2),
             hb[1] + up[1] * (C.BEARING_D / 2 - 2))
@@ -310,11 +313,14 @@ def build_pedals(d, pd, L):
               pd["mc_front_x"] + C.MC["plug_mm"], pd["mc_flange_x"])
         cyl_x(d, f"MC {k + 1} rear plug (-3AN)", yc, bar[1], 6.0,
               pd["mc_front_x"], pd["mc_front_x"] + C.MC["plug_mm"])
+        # the flange stood on its long side: its two bolts one over the
+        # other (side by side, 70 mm apart, the two cylinders' bolts met
+        # each other and the brake pedal between them)
         box(d, f"MC {k + 1} flange", {"x": (pd["mc_flange_x"],
                                             pd["mc_flange_x"] + fl[2]),
-                                      "y": (yc - fl[0] / 2, yc + fl[0] / 2),
-                                      "z": (bar[1] - fl[1] / 2,
-                                            bar[1] + fl[1] / 2)})
+                                      "y": (yc - fl[1] / 2, yc + fl[1] / 2),
+                                      "z": (bar[1] - fl[0] / 2,
+                                            bar[1] + fl[0] / 2)})
         # reservoir on the bracket's front face, above the MC
         rd, rh = C.RESERVOIR
         cyl_z(d, f"Reservoir {k + 1}", bx[0] - rd / 2 - 2.0, yc, rd / 2,
