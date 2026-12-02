@@ -9,6 +9,7 @@
 #include "ui/CamTool.h" // RunCamVerification
 #include "ui/DocumentSlots.h"
 #include "ui/JobActions.h" // JobPlacedBodies
+#include "ui/PartSources.h"     // FillRowSource (the source columns)
 #include "ui/PrintJobActions.h" // PrintedMassOf (a printed row's mass)
 #include "ui/ProjectActions.h"
 #include "ui/SelectionPipeline.h"
@@ -121,6 +122,40 @@ double LastExit(const std::vector<parts::StackSegment>& stack) {
 }
 } // namespace
 
+// A standard part's standard and designation, derived from its one
+// standard feature (docs/parts/README.md#bom-and-drawings): what makes it
+// bought without being told (docs/assemblies/README.md#part-sources).
+bool StandardOf(const Document* part, std::string& standard,
+                std::string& designation) {
+  standard.clear();
+  designation.clear();
+  if (const FastenerFeature* screw = SoleFastenerOf(part)) {
+    standard = screw->standard;
+    designation = screw->Designation();
+  } else if (const BearingFeature* bearing = SoleBearingOf(part)) {
+    standard = "iso15"; // docs/parts/README.md#bearings
+    designation = bearing->designation;
+  } else if (const SphericalBearingFeature* ge = SoleSphericalBearingOf(part)) {
+    standard = "iso12240-1";
+    designation = ge->designation;
+  } else if (const RodEndFeature* rod = SoleRodEndOf(part)) {
+    standard = "iso12240-4";
+    designation = rod->designation;
+  } else if (const RetainingRingFeature* ring = SoleRetainingRingOf(part)) {
+    // docs/parts/README.md#retaining-rings: "din471", "25x1.2".
+    parts::RetainingRingStandard which{};
+    const parts::RetainingRingRow* row =
+        parts::RetainingRingStandardFromString(ring->standard, which)
+            ? parts::FindRetainingRing(which, ring->size)
+            : nullptr;
+    if (row != nullptr) {
+      standard = ring->standard;
+      designation = parts::RetainingRingSize(*row);
+    }
+  }
+  return !standard.empty();
+}
+
 BomTable ComputeBom(AppState& state) {
   if (!state.assembly)
     return {};
@@ -188,31 +223,7 @@ BomTable ComputeBomOf(AppState& state,
       if (const Configuration* cfg =
               part->FindConfiguration(inst.configurationId))
         fresh.configuration = cfg->name;
-    if (const FastenerFeature* screw = SoleFastenerOf(part)) {
-      fresh.standard = screw->standard;
-      fresh.designation = screw->Designation();
-    } else if (const BearingFeature* bearing = SoleBearingOf(part)) {
-      fresh.standard = "iso15"; // docs/parts/README.md#bearings
-      fresh.designation = bearing->designation;
-    } else if (const SphericalBearingFeature* ge =
-                   SoleSphericalBearingOf(part)) {
-      fresh.standard = "iso12240-1";
-      fresh.designation = ge->designation;
-    } else if (const RodEndFeature* rod = SoleRodEndOf(part)) {
-      fresh.standard = "iso12240-4";
-      fresh.designation = rod->designation;
-    } else if (const RetainingRingFeature* ring = SoleRetainingRingOf(part)) {
-      // docs/parts/README.md#retaining-rings: "din471", "25x1.2".
-      parts::RetainingRingStandard which{};
-      const parts::RetainingRingRow* row =
-          parts::RetainingRingStandardFromString(ring->standard, which)
-              ? parts::FindRetainingRing(which, ring->size)
-              : nullptr;
-      if (row != nullptr) {
-        fresh.standard = ring->standard;
-        fresh.designation = parts::RetainingRingSize(*row);
-      }
-    }
+    StandardOf(part, fresh.standard, fresh.designation);
     if (!part) {
       fresh.partName = "(missing part)"; // dangling reference — mass unknown
       table.warnings.push_back("'" + inst.path +
@@ -293,6 +304,8 @@ BomTable ComputeBomOf(AppState& state,
       if (pieces > 0)
         fresh.plates.emplace_back(slot.name, pieces);
     }
+    // Where it comes from (docs/assemblies/README.md#part-sources).
+    FillRowSource(state, part, fresh);
     table.rows.push_back(std::move(fresh));
     rowWears.push_back(inst.material);
   };
@@ -629,7 +642,11 @@ std::string BomToCsv(const BomTable& bom) {
   // its pieces print ("plate 1 x16; plate 2 x2").
   // `hand` is as_modelled or mirrored: a left and a right of one part are
   // two rows (docs/assemblies/README.md#mirrored-occurrences).
+  // `source` (bought | made | unsourced), `vendor`, `part_number`,
+  // `process` and `output` say where it comes from and what makes it
+  // (docs/assemblies/README.md#part-sources).
   std::string csv = "part,configuration,hand,quantity,standard,designation,"
+                    "source,vendor,part_number,process,output,"
                     "material,unit_volume_mm3,unit_mass_g,total_mass_g,"
                     "printed_unit_mass_g,printed_total_mass_g,plates\n";
   char buf[64];
@@ -641,8 +658,9 @@ std::string BomToCsv(const BomTable& bom) {
     csv += field(r.partName) + "," + field(r.configuration) + "," +
            (r.mirrored ? "mirrored" : "as_modelled") + "," +
            std::to_string(r.quantity) + "," + field(r.standard) + "," +
-           field(r.designation) + "," + field(r.material) + "," +
-           num(r.unitVolume) + ",";
+           field(r.designation) + "," + r.source + "," + field(r.vendor) + "," +
+           field(r.partNumber) + "," + r.process + "," + field(r.output) + "," +
+           field(r.material) + "," + num(r.unitVolume) + ",";
     if (r.massKnown)
       csv += num(r.unitMassG) + "," + num(r.unitMassG * r.quantity);
     else
@@ -660,7 +678,7 @@ std::string BomToCsv(const BomTable& bom) {
   }
   // The printed total is the whole as made: printed rows printed, the
   // rest solid; blank when any row's is unknown.
-  csv += "total,,,,,,,,,";
+  csv += "total,,,,,,,,,,,,,,";
   if (bom.massKnown)
     csv += num(bom.totalMassG);
   csv += ",,";

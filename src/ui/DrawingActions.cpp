@@ -95,6 +95,7 @@
 #include <glm/gtc/quaternion.hpp>       // glm::mat4_cast
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -1439,16 +1440,17 @@ std::string BomTableText(AppState& state, const BomTable& bom,
   out += "ITEM\tQTY\tPART\tKIND\tMATERIAL\tMASS g";
   for (size_t i = 0; i < bom.rows.size(); ++i) {
     const BomRow& r = bom.rows[i];
+    // Where it comes from (docs/assemblies/README.md#part-sources): BOUGHT,
+    // the process that makes it, or UNSOURCED -- said on the sheet rather
+    // than guessed, so a shop is never sent a part nobody sourced as if it
+    // were theirs to make.
     std::string kind;
     if (r.bought()) {
       kind = "BOUGHT";
     } else {
-      // A part declared printed (set_print_process) says so: its sizes are
-      // modelled with the print allowance, and a shop must not machine it.
-      // The process is the part's, whatever configuration it is placed in,
-      // so the live part answers it.
-      const Document* part = PartDocById(state, r.partId);
-      kind = part && part->PrintProcess() ? "PRINTED" : "MADE";
+      kind = r.source == "made" ? r.process : std::string("unsourced");
+      for (char& c : kind)
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
       if (!r.configuration.empty())
         kind += " (" + r.configuration + ")";
     }

@@ -5823,6 +5823,64 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
   };
 
+  // Where the part comes from, in the Variables panel beside its print
+  // process (docs/assemblies/README.md#part-sources): a process picked from
+  // the list is declared at once; Bought is a draft until it names a vendor
+  // and a part number; neither rebuilds anything, both are saved, and each
+  // is one undo step.
+  t = IM_REGISTER_TEST(engine, "properties", "part_source_from_the_panel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    AddFixtureCylinder(ctx);
+    ctx->Yield(2);
+    IM_CHECK(!Doc()->PartSource().IsSet());
+    const uint64_t version = Doc()->Version();
+    ImGuiWindow* w = ImGui::FindWindowByName(ui::kPanelVariables);
+    IM_CHECK_SILENT(w != nullptr && w->DockNode != nullptr);
+    ctx->ItemClick(w->TabId);
+    ctx->Yield(2);
+    // Open the section only if it is closed: its state outlives the reset.
+    if (ctx->ItemInfo("//###Variables/###source_kind", ImGuiTestOpFlags_NoError)
+            .ID == 0) {
+      ctx->ItemClick("//###Variables/Source");
+      ctx->Yield(2);
+    }
+    s_App->lastSavedVersion = Doc()->SaveStamp();
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+    ctx->SetRef("//###Variables");
+    ctx->ComboClick("###source_kind/###source_made_sheet");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->PartSource().kind == partsource::Kind::Made);
+    IM_CHECK(Doc()->PartSource().process == partsource::Process::Sheet);
+    IM_CHECK_EQ(Doc()->Version(), version); // drives no geometry
+    IM_CHECK(ui::ProjectDirty(*s_App));     // ...and is saved all the same
+
+    // Bought: nothing is declared until both fields are filled.
+    ctx->ComboClick("###source_kind/###source_bought");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->PartSource().kind == partsource::Kind::Made);
+    ctx->ItemInputValue("###source_vendor", "Acme");
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemInfo("###source_apply").ItemFlags &
+             ImGuiItemFlags_Disabled);
+    ctx->ItemInputValue("###source_part_number", "M-100");
+    ctx->Yield(2);
+    ctx->ItemClick("###source_apply");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->PartSource().kind == partsource::Kind::Bought);
+    IM_CHECK_EQ(Doc()->PartSource().vendor, std::string("Acme"));
+    IM_CHECK_EQ(Doc()->PartSource().partNumber, std::string("M-100"));
+
+    // One undo step each: back to sheet, then to unsourced.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK(Doc()->PartSource().kind == partsource::Kind::Made);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK(!Doc()->PartSource().IsSet());
+    ctx->ItemClick(ImGui::FindWindowByName(ui::kPanelModel)->TabId);
+    ctx->Yield(2);
+  };
+
   // The slicer settings under the print process
   // (docs/tolerances/README.md#slicer-settings): each field stated or left
   // to the preset, the pattern from the accepted list, and a combination

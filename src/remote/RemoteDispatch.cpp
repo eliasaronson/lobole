@@ -57,6 +57,7 @@
 #include "remote/RemoteRequirements.h"
 #include "remote/RemoteSheetMetal.h"
 #include "remote/RemoteSimulation.h"
+#include "remote/RemoteSources.h"
 #include "remote/RemoteTemplates.h"
 #include "remote/RemoteTube.h"
 #include "remote/RpcContract.h"
@@ -841,6 +842,7 @@ std::span<const std::span<const remote::MethodDoc>> AllMethodTables() {
       remote::ConfigurationMethodDocs(),
       remote::SheetMetalMethodDocs(),
       remote::TubeMethodDocs(),
+      remote::SourcesMethodDocs(),
       remote::PrintMethodDocs(),
       remote::SimulationMethodDocs(),
       remote::RequirementMethodDocs()};
@@ -1892,6 +1894,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   // refuses for itself when there is neither a name nor an active part.
   if (json tubeOut; remote::HandleTubeRpc(state, doc, m, p, tubeOut))
     return tubeOut;
+  // Part sources (docs/assemblies/README.md#part-sources): set on any part,
+  // checked over any assembly, from any tab.
+  if (json srcOut; remote::HandleSourcesRpc(state, doc, m, p, srcOut))
+    return srcOut;
   if (json printOut; remote::HandlePrintRpc(state, doc, m, p, printOut))
     return printOut;
   if (json smOut; remote::HandleSheetMetalRpc(state, doc, m, p, smOut))

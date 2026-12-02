@@ -9,6 +9,8 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
+#include "remote/RemoteSources.h"
+#include "ui/PartSources.h" // SourcesStamp (a sourced requirement's key)
 #include "ui/SimRunActions.h"
 
 #include "core/Angles.h"
@@ -162,6 +164,8 @@ const MethodDoc RequirementMethods[] = {
      "ENCLOSES -- the floor inside the walls), "
      "check_fasteners {document, allow?: [{part?, why?, max?}], "
      "allow_skipped?}, "
+     "sourced {document: assembly} (pass: every BOM row bought or made "
+     "with what makes it; check_sources), "
      "check_literals {document?: one part, or documents?: several, else "
      "every part}, expression {expression: a formula over the variables "
      "(\"od - bore\"), unit?: what it reads in (default mm; the formula is "
@@ -925,6 +929,11 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
     } else if (kind == "assembly_sequence") {
       // The key the check's own answer is kept under.
       h.U64(SequenceInputKey(state, *a));
+    } else if (kind == "sourced") {
+      // The placed parts, and every part's source with the jobs and
+      // drawings an output could be (docs/assemblies/README.md#part-sources).
+      h.U64(AssemblyKey(state, *a));
+      h.U64(ui::SourcesStamp(state));
     } else {
       h.U64(AssemblyKey(state, *a));
     }
@@ -1156,6 +1165,8 @@ json Call(ui::AppState& state, const std::string& method,
     return *r;
   if (auto r = HandleAssemblyRpc(state, method, p))
     return *r;
+  if (json out; HandleSourcesRpc(state, doc, method, p, out))
+    return out;
   throw std::runtime_error("internal: no handler answers " + method);
 }
 
@@ -2538,6 +2549,24 @@ Taken MeasureCheckFasteners(ui::AppState& state, const json& m) {
   return t;
 }
 
+// Every BOM row bought or made, with what makes it, through check_sources
+// (docs/assemblies/README.md#part-sources). The failing rows are the detail.
+Taken MeasureSourced(ui::AppState& state, const json& m) {
+  Taken t;
+  const json r = Call(state, "check_sources", {{"assembly", m.at("document")}});
+  t.pass = r.value("ok", false);
+  json failing = json::array();
+  for (const json& row : r.value("rows", json::array()))
+    if (!row.value("ok", false))
+      failing.push_back({{"part", row.value("part", std::string())},
+                         {"why", row.value("why", std::string())}});
+  t.detail = {{"by_source", r.value("by_source", json::object())},
+              {"rows", r.value("rows", json::array()).size()}};
+  if (!failing.empty())
+    t.detail["failing"] = failing;
+  return t;
+}
+
 Taken MeasureCheckLiterals(ui::AppState& state, const json& m) {
   Taken t;
   std::vector<uint64_t> parts;
@@ -2961,6 +2990,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureSectionArea(state, m);
   if (kind == "check_fasteners")
     return MeasureCheckFasteners(state, m);
+  if (kind == "sourced")
+    return MeasureSourced(state, m);
   if (kind == "motion_clean")
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")

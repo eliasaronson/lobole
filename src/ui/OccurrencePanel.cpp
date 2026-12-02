@@ -1218,7 +1218,8 @@ void DrawBomWindow(AppState& state) {
   uint64_t key = state.assembly->Version();
   for (const PartSlot& s : state.parts)
     if (s.kind == DocKind::Part && s.doc)
-      key = key * 1315423911ull + s.doc->Version();
+      // SaveStamp, not Version: a part's source moves no Version.
+      key = key * 1315423911ull + s.doc->SaveStamp();
   if (cachedAsm != static_cast<const void*>(state.assembly.get()) ||
       cachedKey != key) {
     cache = ComputeBom(state);
@@ -1258,12 +1259,20 @@ void DrawBomWindow(AppState& state) {
   }
   const bool wide = true; // the window is sized for the full table
 
-  // Sorted by the header the person clicked; listed order until they do.
+  // Sorted by the header the person clicked; until they do, bought, then
+  // made, then unsourced, each in listed order
+  // (docs/assemblies/README.md#part-sources).
   std::vector<const BomRow*> rows;
   for (const BomRow& r : cache.rows)
     rows.push_back(&r);
+  const auto rank = [](const BomRow* r) {
+    return r->source == "bought" ? 0 : r->source == "made" ? 1 : 2;
+  };
+  std::stable_sort(
+      rows.begin(), rows.end(),
+      [&](const BomRow* x, const BomRow* y) { return rank(x) < rank(y); });
   if (ImGui::BeginTable(
-          "###bom_table", wide ? 5 : 2,
+          "###bom_table", wide ? 6 : 2,
           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
               ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Sortable |
               ImGuiTableFlags_ScrollY,
@@ -1276,6 +1285,8 @@ void DrawBomWindow(AppState& state) {
     ImGui::TableSetupColumn("Qty", ImGuiTableColumnFlags_WidthStretch,
                             wide ? 0.4f : 1.0f);
     if (wide) {
+      ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch,
+                              0.9f);
       ImGui::TableSetupColumn("Material", ImGuiTableColumnFlags_WidthStretch,
                               1.2f);
       ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthStretch, 0.9f);
@@ -1292,10 +1303,13 @@ void DrawBomWindow(AppState& state) {
         case 1:
           return x->quantity < y->quantity;
         case 2:
-          return x->material < y->material;
+          return rank(x) != rank(y) ? rank(x) < rank(y)
+                                    : x->process < y->process;
         case 3:
-          return x->unitMassG < y->unitMassG;
+          return x->material < y->material;
         case 4:
+          return x->unitMassG < y->unitMassG;
+        case 5:
           return x->unitMassG * x->quantity < y->unitMassG * y->quantity;
         default:
           return x->partName < y->partName;
@@ -1325,9 +1339,12 @@ void DrawBomWindow(AppState& state) {
       const std::string label = r.configuration.empty()
                                     ? r.partName
                                     : r.partName + " (" + r.configuration + ")";
+      const std::string sourceText =
+          r.source == "made" ? "made: " + r.process : r.source;
       const std::string full =
           label + "  x" + std::to_string(r.quantity) + "  " + material + "  " +
-          unit + " each, " + total + " total" +
+          unit + " each, " + total + " total" + "\n" + sourceText +
+          (r.output.empty() ? std::string() : " (" + r.output + ")") +
           (overriddenText.empty()
                ? std::string()
                : "\n* weighed by its mass override: " + overriddenText);
@@ -1339,6 +1356,12 @@ void DrawBomWindow(AppState& state) {
       ImGui::Text("%d", r.quantity);
       CellTooltip(full);
       if (wide) {
+        ImGui::TableNextColumn();
+        if (r.source == "unsourced")
+          ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "unsourced");
+        else
+          ImGui::TextUnformatted(sourceText.c_str());
+        CellTooltip(full);
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(material.c_str());
         CellTooltip(full);
@@ -1371,7 +1394,7 @@ void DrawBomWindow(AppState& state) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted("Total");
-    for (int c = 1; c < (wide ? 4 : 1); ++c)
+    for (int c = 1; c < (wide ? 5 : 1); ++c)
       ImGui::TableNextColumn();
     ImGui::TableNextColumn();
     if (cache.massKnown) {

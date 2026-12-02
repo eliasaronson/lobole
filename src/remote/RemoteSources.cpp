@@ -1,0 +1,292 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "remote/RemoteSources.h"
+
+#include "core/AssemblySolve.h"
+#include "core/Command.h"
+#include "core/Document.h"
+#include "core/PartSource.h"
+#include "remote/RemoteProject.h" // ResolveSlotIndex
+#include "ui/AppActionsInternal.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/PartSources.h"
+
+#include <cmath>
+#include <string>
+
+using nlohmann::json;
+
+namespace remote {
+
+// describe: one row per `m ==` branch below -- extend together.
+static constexpr MethodDoc SourcesMethods[] = {
+    {"set_part_source",
+     "Say where a PART comes from (docs/assemblies/README.md#part-sources): "
+     "{source: bought, vendor, part_number, url?, catalogue_mass_g?} -- who "
+     "sells it and what they call it, both required, and what their "
+     "catalogue says one weighs in grams -- or {source: made, process} with "
+     "process one of tube, sheet, machined, turned, printed, layup, cast, "
+     "weldment -- or {source: unsourced} to take it back. An unknown source "
+     "or process is REFUSED naming the accepted ones, and so is a key of the "
+     "other kind (a vendor on a made part). Never defaulted: a part nobody "
+     "declared is unsourced, whatever print process or sheet rules it has; "
+     "a standard part (a fastener, bearing, rod end, retaining ring) is "
+     "bought under its designation without being told, and a source set on "
+     "it replaces that. What MAKES a made part is found, not named here: "
+     "the answer's `output` says what was found (a CAM job, a drawing, a "
+     "flat pattern, the cut list, a print process) or `missing` what is "
+     "not. Drives no geometry; undoable in that part's history. `part` "
+     "(name, stable id or slot index) sets it on any part, else the active "
+     "one.",
+     "catalogue_mass_g, part, part_number, process, source, url, vendor",
+     NoFlags},
+    {"get_part_source",
+     "Where a part comes from (`part`: name, stable id or slot index; else "
+     "the active part): `source` as declared (null when unsourced), "
+     "`effective` bought | made | unsourced (a standard part is bought, its "
+     "`designation` the part number), and for a made part the `output` "
+     "found or what is `missing` (docs/assemblies/README.md#part-sources).",
+     "part", Deferrable,
+     "part:string, source:object|null, effective:string, "
+     "designation?:string, output?:string, missing?:string"},
+    {"check_sources",
+     "Is every part of an assembly bought or made, with what makes it? "
+     "(docs/assemblies/README.md#part-sources) One row per BOM row "
+     "(`assembly`: name or stable id; else the active one), each with its "
+     "source, vendor, part_number, process, the `output` found, `checks` "
+     "[{what, state: pass|fail|not_checked, why}] and `ok`. Unsourced "
+     "fails, naming the source it looks like in `suggest` (a print process, "
+     "sheet rules, a CAM job, tube members, an import) without assuming it. "
+     "Bought passes with a vendor and part number or a standard "
+     "designation, and fails when a catalogue mass is given and the model "
+     "weighs more than 2 % off it. Made fails without its output: sheet a "
+     "FlatPattern on every bent body that UNFOLDS (each unfolded here), "
+     "tube every body a member of the cut list, machined/turned a CAM job "
+     "with operations or a drawing, printed a print process on it or its "
+     "plate, layup/cast/weldment a drawing. What cannot be checked here "
+     "(that a vendor stocks it, that a job verifies, the tooling) is "
+     "listed not_checked, never passed. `ok` only when every row passes; "
+     "`failing` names the rows that do not. The `sourced` requirement "
+     "reads this.",
+     "assembly", NoFlags,
+     "ok, assembly, rows[]{row, part, quantity, source, standard, vendor, "
+     "part_number, process, output, ok, why, suggest, checks}, "
+     "by_source{bought, made, unsourced}, failing"},
+};
+
+std::span<const MethodDoc> SourcesMethodDocs() { return SourcesMethods; }
+
+namespace {
+
+// The undo history `part` keeps: the active tab's, or its stashed slot's.
+CommandStack& CommandsOf(ui::AppState& state, const Document& part) {
+  if (state.document.get() == &part && state.commands)
+    return *state.commands;
+  for (ui::PartSlot& slot : state.parts)
+    if (slot.doc.get() == &part) {
+      if (!slot.commands)
+        slot.commands = std::make_unique<CommandStack>();
+      return *slot.commands;
+    }
+  throw std::runtime_error("that part has no undo history of its own -- "
+                           "switch to its tab and set it there");
+}
+
+// The part a call names, or the active one.
+Document& PartOf(ui::AppState& state, Document* active, const RpcParams& p,
+                 const char* what) {
+  if (p.contains("part")) {
+    Document* d = ResolvePartParam(state, p.at("part"));
+    if (d == nullptr)
+      throw std::runtime_error(std::string(what) +
+                               ": no such part (see list_parts)");
+    return *d;
+  }
+  if (active == nullptr)
+    throw std::runtime_error(
+        std::string(what) +
+        ": no active part -- pass `part` (a name, stable id or slot index, "
+        "see list_parts)");
+  return *active;
+}
+
+std::pair<uint64_t, std::string> SlotOf(ui::AppState& state,
+                                        const Document& part) {
+  for (const ui::PartSlot& slot : state.parts)
+    if (slot.kind == ui::DocKind::Part &&
+        ui::PartDocById(state, slot.id) == &part)
+      return {slot.id, slot.name};
+  return {0, ""};
+}
+
+std::string Text(const RpcParams& p, const char* key) {
+  const json& v = p.at(key);
+  if (!v.is_string())
+    throw std::runtime_error(std::string("set_part_source: `") + key +
+                             "` is text, not " + v.dump());
+  return v.get<std::string>();
+}
+
+// The part's source as get_part_source and set_part_source answer it.
+json Describe(ui::AppState& state, const Document& part) {
+  const auto [id, name] = SlotOf(state, part);
+  json out = {{"part", name},
+              {"source", partsource::ToJson(part.PartSource())}};
+  const partsource::Source& s = part.PartSource();
+  std::string standard, designation;
+  if (s.kind == partsource::Kind::Made) {
+    out["effective"] = "made";
+    const ui::FoundOutput found = ui::FindOutput(state, id, part, s.process);
+    if (found.found)
+      out["output"] = found.output;
+    else
+      out["missing"] = found.why;
+  } else if (s.kind == partsource::Kind::Bought) {
+    out["effective"] = "bought";
+  } else if (ui::StandardOf(&part, standard, designation)) {
+    out["effective"] = "bought";
+    out["designation"] = designation;
+  } else {
+    out["effective"] = "unsourced";
+  }
+  return out;
+}
+
+} // namespace
+
+bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
+                      const RpcParams& p, json& out) {
+  if (m == "set_part_source") {
+    // Every parameter read and checked before the part is touched.
+    // rpc-params: part
+    Document& part = PartOf(state, doc, p, "set_part_source");
+    if (!p.contains("source"))
+      throw std::runtime_error("set_part_source needs `source`: bought, made "
+                               "or unsourced");
+    const std::string kindText = Text(p, "source");
+    partsource::Source next;
+    if (!partsource::KindFromString(kindText, next.kind))
+      throw std::runtime_error("set_part_source: source '" + kindText +
+                               "' is not one of: bought, made, unsourced");
+    const char* boughtKeys[] = {"vendor", "part_number", "url",
+                                "catalogue_mass_g"};
+    if (next.kind != partsource::Kind::Bought)
+      for (const char* k : boughtKeys)
+        if (p.contains(k))
+          throw std::runtime_error(std::string("set_part_source: `") + k +
+                                   "` is a bought part's, not a " + kindText +
+                                   " one's");
+    if (next.kind != partsource::Kind::Made && p.contains("process"))
+      throw std::runtime_error("set_part_source: `process` is a made part's, "
+                               "not a " +
+                               kindText + " one's");
+    if (next.kind == partsource::Kind::Bought) {
+      if (p.contains("vendor"))
+        next.vendor = Text(p, "vendor");
+      if (p.contains("part_number"))
+        next.partNumber = Text(p, "part_number");
+      if (p.contains("url"))
+        next.url = Text(p, "url");
+      if (p.contains("catalogue_mass_g")) {
+        const json& v = p.at("catalogue_mass_g");
+        if (!v.is_number())
+          throw std::runtime_error("set_part_source: `catalogue_mass_g` is "
+                                   "grams, a number, not " +
+                                   v.dump());
+        next.catalogueMassG = v.get<double>();
+      }
+      if (const std::string why = partsource::Refusal(next); !why.empty())
+        throw std::runtime_error("set_part_source: " + why);
+    } else if (next.kind == partsource::Kind::Made) {
+      if (!p.contains("process"))
+        throw std::runtime_error("set_part_source: a made part names its "
+                                 "`process`, one of: " +
+                                 partsource::ProcessList());
+      const std::string process = Text(p, "process");
+      if (!partsource::ProcessFromString(process, next.process))
+        throw std::runtime_error(
+            "set_part_source: process '" + process +
+            "' is not one of: " + partsource::ProcessList());
+    }
+    // The same source again is no edit: no undo step.
+    if (!(part.PartSource() == next))
+      CommandsOf(state, part)
+          .Execute(std::make_unique<SetPartSourceCommand>(next), part);
+    out = Describe(state, part);
+    return true;
+  }
+  if (m == "get_part_source") {
+    // rpc-params: part
+    // rpc-returns-from: src/remote/RemoteSources.cpp
+    const Document& part = PartOf(state, doc, p, "get_part_source");
+    out = Describe(state, part);
+    return true;
+  }
+  if (m == "check_sources") {
+    const AssemblyDocument* asmDoc = state.assembly.get();
+    std::string name;
+    if (p.contains("assembly")) {
+      const size_t slot = ResolveSlotIndex(state, p.at("assembly"));
+      if (state.parts[slot].kind != ui::DocKind::Assembly)
+        throw std::runtime_error("check_sources: '" + state.parts[slot].name +
+                                 "' is not an assembly (see list_parts)");
+      asmDoc = ui::AssemblyDocById(state, state.parts[slot].id);
+      name = state.parts[slot].name;
+    } else if (asmDoc != nullptr) {
+      for (const ui::PartSlot& slot : state.parts)
+        if (slot.kind == ui::DocKind::Assembly &&
+            ui::AssemblyDocById(state, slot.id) == asmDoc)
+          name = slot.name;
+    }
+    if (asmDoc == nullptr)
+      throw std::runtime_error("check_sources: name the `assembly` (see "
+                               "list_parts), or run it from an assembly tab");
+    auto flat = assembly::Flatten(*asmDoc, ui::PartResolverFor(state),
+                                  ui::AssemblyResolverFor(state));
+    if (!flat)
+      throw std::runtime_error("check_sources: the assembly cannot be "
+                               "walked: " +
+                               flat.error());
+    const ui::BomTable bom = ui::ComputeBomOf(state, *flat);
+    const ui::SourcesReport report = ui::CheckSources(state, bom);
+    json rows = json::array(), failing = json::array();
+    for (const ui::SourceRowCheck& r : report.rows) {
+      json checks = json::array();
+      for (const ui::SourceCheckItem& c : r.checks)
+        checks.push_back(
+            {{"what", c.what}, {"state", c.state}, {"why", c.why}});
+      json row = {{"row", r.row},
+                  {"part", r.part},
+                  {"quantity", r.quantity},
+                  {"source", r.source},
+                  {"standard", r.standard},
+                  {"vendor", r.vendor},
+                  {"part_number", r.partNumber},
+                  {"process", r.process},
+                  {"output", r.output},
+                  {"ok", r.ok},
+                  {"checks", checks}};
+      if (!r.why.empty())
+        row["why"] = r.why;
+      if (!r.suggest.empty())
+        row["suggest"] = r.suggest;
+      if (!r.ok)
+        failing.push_back(r.part);
+      rows.push_back(std::move(row));
+    }
+    out = {{"ok", report.ok},
+           {"assembly", name},
+           {"rows", rows},
+           {"by_source",
+            {{"bought", report.bought},
+             {"made", report.made},
+             {"unsourced", report.unsourced}}},
+           {"failing", failing}};
+    return true;
+  }
+  return false;
+}
+
+} // namespace remote

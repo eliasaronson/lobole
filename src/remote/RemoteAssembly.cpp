@@ -645,7 +645,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "each the other's `pair` (its row index; absent when the part is "
      "placed in one hand), the mirrored one named by the part's hand_names "
      "or \"<part> (mirrored)\" "
-     "(docs/assemblies/README.md#mirrored-occurrences).",
+     "(docs/assemblies/README.md#mirrored-occurrences). Each row says where "
+     "it comes from: `source` bought | made | unsourced (set_part_source; a "
+     "standard part is bought under its designation), `vendor`, "
+     "`part_number`, `process` and `output`, what makes a made part as "
+     "found in the project (a CAM job, a drawing, a flat pattern, the cut "
+     "list, a print process), \"\" when nothing does; `by_source` counts "
+     "the rows (docs/assemblies/README.md#part-sources). check_sources "
+     "checks them.",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -927,7 +934,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      remote::NotInBatch, "as_modelled:string, mirrored:string, part:string"},
     {"export_bom",
      "Export the BOM as CSV {path}: the bom rows, with a `configuration` "
-     "column after `part` and `hand` (as_modelled | mirrored) after it; for "
+     "column after `part` and `hand` (as_modelled | mirrored) after it; "
+     "`source`, `vendor`, `part_number`, `process` and `output` after "
+     "`designation`; for "
      "a printed part `printed_unit_mass_g` and "
      "`printed_total_mass_g` (what it weighs as it prints) and `plates` "
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
@@ -4860,10 +4869,24 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       row["plates"] = plates;
       if (r.pair >= 0)
         row["pair"] = r.pair;
+      // Where it comes from (docs/assemblies/README.md#part-sources).
+      row["source"] = r.source;
+      row["vendor"] = r.vendor;
+      row["part_number"] = r.partNumber;
+      row["process"] = r.process;
+      row["output"] = r.output;
+      if (!r.url.empty())
+        row["url"] = r.url;
+      if (r.catalogueMassG)
+        row["catalogue_mass_g"] = *r.catalogueMassG;
       rows.push_back(row);
     }
+    json bySource = {{"bought", 0}, {"made", 0}, {"unsourced", 0}};
+    for (const ui::BomRow& r : bom.rows)
+      bySource[r.source] = bySource[r.source].get<int>() + 1;
     json out = {
         {"rows", rows},
+        {"by_source", bySource},
         {"total",
          {{"mass_g", bom.massKnown ? json(bom.totalMassG) : json(nullptr)},
           {"made_mass_g",

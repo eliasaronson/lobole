@@ -38,6 +38,7 @@ add_executable(designer_tests
     test_regen_cache.cpp
     test_parts.cpp
     test_bearings.cpp
+    test_part_sources.cpp
     test_spherical.cpp
     test_retaining_rings.cpp
     test_snap_hook.cpp
@@ -1601,6 +1602,14 @@ add_test(NAME mirror_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mirror_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(mirror_smoke PROPERTIES TIMEOUT 120)
+
+# Part sources: the BOM's source columns, check_sources, the refusals, a
+# catalogue mass, the sourced requirement, undo
+# (docs/assemblies/README.md#part-sources). Headless.
+add_test(NAME part_sources_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/part_sources_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(part_sources_smoke PROPERTIES TIMEOUT 120)
 
 # A body's mass override: the RPC, mass_properties' mass_source and
 # overridden, the assembly centre of mass, the BOM, refusals and undo

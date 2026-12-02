@@ -103,7 +103,8 @@ def main():
         expect(out["rows"] == 2, f"export row count: {out}")
         lines = open(csv_path).read().strip().splitlines()
         expect(lines[0] ==
-               "part,configuration,hand,quantity,standard,designation,material,"
+               "part,configuration,hand,quantity,standard,designation,"
+               "source,vendor,part_number,process,output,material,"
                "unit_volume_mm3,"
                "unit_mass_g,total_mass_g,printed_unit_mass_g,"
                "printed_total_mass_g,plates",
@@ -116,9 +117,11 @@ def main():
         expect(lines[-1].count(",") == lines[0].count(","),
                f"total row field count: {lines[-1]}")
         pin_line = [l for l in lines if l.startswith("pin,")][0]
-        # A part somebody modelled leaves standard and designation EMPTY —
-        # which is what a purchaser filters on to split bought from made.
-        expect(",2,,,aluminum_6061_t6," in pin_line, f"pin CSV row: {pin_line}")
+        # A part somebody modelled leaves standard and designation EMPTY,
+        # and nobody said where it comes from: unsourced, never guessed
+        # (docs/assemblies/README.md#part-sources).
+        expect(",2,,,unsourced,,,,,aluminum_6061_t6," in pin_line,
+               f"pin CSV row: {pin_line}")
 
         # --- a PRINTED part: weighed as it prints, and its plate -----------
         # (docs/assemblies/README.md#bill-of-materials). A 20 x 20 x 10 PLA

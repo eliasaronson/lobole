@@ -5,6 +5,7 @@
 #include "ui/CatalogActions.h"
 #include "ui/DesignSweepPanel.h"
 #include "ui/LiteralsPanel.h"
+#include "ui/PartSources.h" // DrawPartSourceSection
 #include "ui/SheetMetalActions.h"
 #include "ui/TablesPanel.h"
 #include "ui/ToleranceActions.h"
@@ -132,6 +133,7 @@ void DrawVariablesPanel(AppState& state) {
   DrawSheetMetalSection(state);
   DrawTolerancesSection(state);
   DrawPrintProcessSection(state);
+  DrawPartSourceSection(state);
   DrawCatalogSection(state);
   DrawTablesSection(state);
   DrawLiteralsSection(state);

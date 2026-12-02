@@ -100,7 +100,19 @@ struct BomRow {
   // (a print plate), and how many
   // (docs/assemblies/README.md#bill-of-materials).
   std::vector<std::pair<std::string, int>> plates;
-  [[nodiscard]] bool bought() const { return !standard.empty(); }
+  // Where it comes from (docs/assemblies/README.md#part-sources): the part's
+  // declared source, else bought under its designation for a standard part,
+  // else unsourced. `output` is what makes a made part, as found in the
+  // project (a job, a drawing, a flat pattern, the cut list, a print
+  // process), "" when nothing does; ui::CheckSources checks the rest.
+  std::string source = "unsourced"; // bought | made | unsourced
+  std::string vendor;
+  std::string partNumber;
+  std::string url;
+  std::optional<double> catalogueMassG;
+  std::string process; // made: one of partsource::kProcessNames
+  std::string output;
+  [[nodiscard]] bool bought() const { return source == "bought"; }
   // What one weighs as made: printed when printed, else solid.
   [[nodiscard]] bool madeMassKnown() const {
     return printed ? printedKnown : massKnown;
