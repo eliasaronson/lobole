@@ -66,6 +66,12 @@ JobDocument                        core/cam/JobDocument.h
 - The job holds one id counter for parts, setups, operations, placements and
   fixtures.
 
+A job that holds a part and has an operation is that part's output when the
+part is declared made by `machined` or `turned`
+([part sources](../assemblies/README.md#part-sources)); `check_sources`
+lists whether its toolpaths cut it right as `cam_verify`'s question, not
+checked there.
+
 ## Numbers that are expressions
 
 A job's numbers take expressions of the project's variables, and keep them

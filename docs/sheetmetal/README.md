@@ -281,6 +281,10 @@ in one sketch give the same body as twelve sketches cut one at a time.
   source, the allowance once flattened, the axis, and `folds` up/down for a
   given side. Its count equals `check_sheet_metal`'s `bends_checked`.
 - Both answer from any tab when given a part.
+- A part declared made by `sheet` ([part sources](../assemblies/README.md#part-sources))
+  passes `check_sources` only with a FlatPattern on every body with bends,
+  each of which UNFOLDS (a suppressed one is tried on a copy of the folded
+  body).
 
 ## DXF and drawings
 

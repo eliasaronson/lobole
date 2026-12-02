@@ -608,8 +608,9 @@ naming the overlap.
 ### Parts lists and balloons
 
 A note with `table: "bom"` on an ASSEMBLY view is its parts list: one row
-per part the view draws — `ITEM`, `QTY`, `PART`, `KIND` (`MADE`, `PRINTED`
-for a part with a print process, `BOUGHT` for a standard part), `MATERIAL` (its
+per part the view draws — `ITEM`, `QTY`, `PART`, `KIND` (`BOUGHT`, the
+process that makes it -- `MACHINED`, `PRINTED`, `SHEET`, ... -- or
+`UNSOURCED`: the part's [source](../assemblies/README.md#part-sources)), `MATERIAL` (its
 grade, `6082-T6`, or a generic material's name), unit `MASS g` as made (a
 printed part's printed mass, its walls, shells and infill; two decimals
 under 10 g) — from `ui::ComputeBomOf` over the source's leaves less the

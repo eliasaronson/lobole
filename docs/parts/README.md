@@ -335,7 +335,11 @@ cannot size is not judged), `ok` and `findings`.
 
 A BOM row whose part's whole feature list is one Fastener carries `standard`
 and `designation` (derived, so it survives a tab rename); both go in the CSV
-export and the `bom` RPC, and are empty for modelled parts. The
+export and the `bom` RPC, and are empty for modelled parts. Such a part (and
+a bearing, spherical bearing, rod end or retaining ring) is BOUGHT under its
+designation without being told, its `part_number` the designation, unless
+the part declares a [source](../assemblies/README.md#part-sources) of its
+own. The
 `fastener_callout` drawing dimension (assembly views only) is a leader naming
 the occurrence's designation — the same string the BOM carries.
 

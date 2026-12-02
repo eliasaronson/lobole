@@ -224,9 +224,11 @@ both open means nothing):
   [the tree](#simulation-tab-the-model-panel)). The assembly's tab, or
   the subject row's **Open**, goes back to it.
 - **Bill of materials** (`###tb_asm_bom`, `assembly.bom`, B) —
-  `DrawBomWindow`, floating below the tool window: name, quantity, material,
-  mass and total as sortable columns with the total mass in the header, plus
-  Check fasteners and Check fits.
+  `DrawBomWindow`, floating below the tool window: name, quantity, source,
+  material, mass and total as sortable columns with the total mass in the
+  header, bought then made then unsourced until a header is clicked
+  ([part sources](../assemblies/README.md#part-sources)), plus Check
+  fasteners and Check fits.
 
 An assembly's configurations are in the Configurations dock tab
 (`DrawConfigurationsPanel` calls `DrawAssemblyConfigs` on an assembly tab),
@@ -521,7 +523,8 @@ row's tooltip says it is projecting
 
 ## Other dock panels
 
-Variables (with the document's Units section), Configurations, History,
+Variables (with the document's Units section, and a part's Print process
+and [Source](../assemblies/README.md#part-sources) sections), Configurations, History,
 Conflicts, Requirements ([the panel](../requirements/README.md#the-panel)),
 the CAM panel on a job tab, and the Terminal (right-hand node,
 [terminal.md](terminal.md)). Their titles and ids are in

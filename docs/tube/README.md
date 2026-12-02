@@ -199,6 +199,9 @@ material and wall; with no rules it falls back to R < 1.5 × D and says so in
 
 ## Checks
 
+A part declared made by `tube` ([part sources](../assemblies/README.md#part-sources))
+passes `check_sources` when every body is a member of this cut list.
+
 `check_tube` — every member against its own stock and the declared bender.
 Kinds: `size_not_stocked`, `bend_below_minimum_radius`,
 `radius_not_in_die_set` (naming the dies owned), `straight_below_clamp_minimum`,

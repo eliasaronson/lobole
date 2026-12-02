@@ -1070,6 +1070,12 @@ How it is checked:
 
 ## Importing an assembly
 
+An imported part is unsourced until somebody says where it comes from: a
+vendor's model is bought under their part number
+(`set_part_source {source: bought, vendor, part_number}`), and
+`check_sources` names one whose first feature is an Import as looking
+bought ([part sources](../assemblies/README.md#part-sources)).
+
 A STEP or IGES with several placed instances becomes an assembly
 (`src/core/io/ImportAssembly.{h,cpp}`, `ui::ImportStepAsAssembly` in
 `src/ui/AssemblyActions.cpp`):

@@ -1139,9 +1139,72 @@ with how many (`plate 1 x16`); the total's `made_mass_g` is the whole as
 made, printed rows printed and the rest solid. The CSV carries them as
 `printed_unit_mass_g`, `printed_total_mass_g` and `plates`, and a drawing's
 parts list writes the mass as made. The per-unit BOM of a sub-assembly is the same function on its
-own tab. `bom` / `export_bom {path}` (CSV); in the GUI a floating window from
-the assembly toolbar. `assembly::MassProperties` aggregates mass, volume and
-world centre of mass by the same visibility rule.
+own tab. Each row also says where its part comes from -- `source`, `vendor`,
+`part_number`, `process` and `output` ([part sources](#part-sources)) -- and
+the CSV carries them after `designation`. `bom` / `export_bom {path}` (CSV);
+in the GUI a floating window from the assembly toolbar, with a Source column,
+listing bought, made and unsourced rows in that order until a header is
+clicked. `assembly::MassProperties` aggregates mass, volume and world centre
+of mass by the same visibility rule.
+
+## Part sources
+
+Every part is BOUGHT or MADE, and the project says which
+(`partsource::Source`, `src/core/PartSource.{h,cpp}`, held by the part
+document and saved as its `source`):
+
+- `bought`: `vendor` and `part_number`, both required (what a purchase
+  order is written from), `url?` and `catalogue_mass_g?` (over 0). A
+  standard part -- one Fastener, Bearing, spherical bearing, rod end or
+  retaining ring ([../parts/README.md](../parts/README.md#bom-and-drawings))
+  -- is bought under its designation without being told, derived like the
+  row's `standard`; a source set on it replaces that.
+- `made`: a `process` from a fixed list: `tube` (cut and welded or bent),
+  `sheet` (laser-cut and bent), `machined`, `turned`, `printed`, `layup`,
+  `cast`, `weldment`. An unknown one is refused naming the list.
+- Unset is **unsourced**, and it is never defaulted -- not from a print
+  process, sheet rules or an import, since the substitute is always
+  plausible and a part nobody can buy or make would then pass. An imported
+  part is a part document like any other and is sourced the same way; a body
+  is not a BOM line, so there is no per-body source.
+
+Setting it is a command in that part's undo history and moves no Version: it
+drives no geometry. The mirrored hand of a part shares its source.
+
+**What makes a made part is found, not stored** (`ui::FindOutput`,
+`src/ui/PartSources.cpp`): a stored reference would dangle the day the job or
+drawing is deleted.
+
+| process | its output | checked | not checked |
+|---|---|---|---|
+| `sheet` | sheet rules and a FlatPattern on every body with bends (a body with none is its own blank) | each FlatPattern unfolds: its own result when it is active, else a COPY of the folded body unfolded with `sheet::Unfold` (a boolean writes onto its arguments), kept per document version | bend rules (`check_sheet_metal`) |
+| `tube` | every body a member of the cut list (`tube::MemberBodies`) | | formers and straights (`check_tube`) |
+| `machined`, `turned` | a CAM job holding the part with an operation, or a drawing with a view of the part | | whether the job cuts it right (`cam_verify`) |
+| `printed` | a print process on the part, or on a plate holding a Derived copy of it | | printability (`check_print`) |
+| `layup`, `cast`, `weldment` | a drawing with a view of the part | | the mould, pattern or jig |
+| bought | a part number (or a standard designation) | a catalogue mass, when given, within 2 % of the row's mass (`partsource::kCatalogueMassTolerance`; a mass override makes an envelope exact) | that the vendor stocks it; the mass when no catalogue mass is given |
+
+A drawing of an assembly the part is in is not its drawing: a part is made
+from its own. **`check_sources {assembly?}`** (`ui::CheckSources`) answers
+per BOM row: its source, vendor, part number, process, the output found, and
+`checks` [{`what`, `state`: pass | fail | not_checked, `why`}]. Unsourced
+fails, and `suggest` names the source the part looks like (a print process,
+sheet rules, a CAM job, tube rules, an Import as its first feature)
+without assuming it. `ok` only when every row passes; `failing` names the
+rows. The [`sourced` requirement](../requirements/README.md#measures) reads
+it, keyed on the assembly and every part's source, print process and version
+and every job's and drawing's parts (`ui::SourcesStamp`).
+
+`set_part_source {part?, source, vendor?, part_number?, url?,
+catalogue_mass_g?, process?}` sets it (a key of the other kind is refused,
+and so is the same source again as an edit: no undo step);
+`get_part_source {part?}` reads it with the `effective` source and the
+output found. In the GUI it is the **Source** section of a part's Variables
+panel, under Print process (`src/ui/SourcePanel.cpp`): a process is declared
+as it is picked; Bought fills a draft that Apply declares once it names a
+vendor and a part number; a made part shows what makes it, or what is
+missing. A drawing's parts list says `BOUGHT`, the process (`SHEET`,
+`PRINTED`, ...) or `UNSOURCED` in its KIND column.
 
 ## In-context editing
 
@@ -1348,6 +1411,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `export_assembly_video` in `src/remote/RemoteMotion.cpp`.
 - BOM and hardware: `bom`, `export_bom`, `add_fastener`, `fit_fastener`,
   `check_fasteners`.
+- Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
+  `src/remote/RemoteSources.cpp`.
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in
   `src/remote/RemoteRequirements.cpp`).
@@ -1380,6 +1445,7 @@ one.
 | `src/ui/SequencePlayback.{h,cpp}` | a sequence's timeline resolved from its check, played (the Motion window's section) and filmed |
 | `src/ui/FlexibleActions.{h,cpp}` | flexible placements from the panel and the RPC alike: Flexible, the configuration, inner mates as choices, a moving part as a selection |
 | `src/ui/RendererSync.cpp` | instanced assembly render sync, in-context ghosts |
+| `src/core/PartSource.{h,cpp}`, `src/ui/PartSources.{h,cpp}`, `src/ui/SourcePanel.cpp`, `src/remote/RemoteSources.cpp` | [part sources](#part-sources): the model, the output found and the check, the Variables section, the RPCs |
 | `src/remote/RemoteAssembly.cpp`, `RemoteMotion.cpp` | RPCs |
 
 ## Tests
@@ -1407,7 +1473,12 @@ one.
   the file writes is a slot or says why not; golden
   `v220-assembly-expressions.json`; the wire half is
   `assembly_exprs_smoke.py`, the Edit Mate window's
-  `assembly/a_mate_limit_takes_an_expression`). Goldens in
+  `assembly/a_mate_limit_takes_an_expression`). `test_part_sources.cpp`
+  (`-L sources`: a standard part bought as its designation, an unsourced
+  part failing with what it looks like, a sheet part without and then with a
+  flat pattern that unfolds, a catalogue mass held, a machined part's
+  drawing, the refusals and the saved form, the CSV columns; golden
+  `vNEXT-part-source`). Goldens in
   `tests/golden/assembly/` (`v135-part-configurations.json`: part
   placements in a configuration and a material).
 - Headless smokes: `assembly_smoke.py`, `assembly_mates_smoke.py`,
@@ -1415,7 +1486,9 @@ one.
   `contact_relation_smoke.py`, `follower_check_smoke.py` (a pin on a snail
   cam: turned the wrong way it jams, the right way it stays on),
   `assembly_propagation_smoke.py`, `nested_assembly_smoke.py`,
-  `bom_smoke.py`, `exploded_smoke.py`, `motion_smoke.py`,
+  `bom_smoke.py`, `part_sources_smoke.py` (the BOM's source columns,
+  `check_sources` naming the unsourced rows, the refusals, a catalogue mass,
+  the `sourced` requirement failing then passing, undo), `exploded_smoke.py`, `motion_smoke.py`,
   `study_jobs_smoke.py` (job ids, a run cancelled with its client, reuse,
   `leave_at` in one solve, and a later `leave_at` reused),
   `fastener_stack_smoke.py`, `drawing_assembly_smoke.py`,
@@ -1438,7 +1511,9 @@ one.
   tick Flexible (and the refusal for a unit with nothing fixed), pick a
   configuration, a relation side and a study driver inside the unit and run
   the study, click and drag the crank within its mate, explode it on its
-  own; each undone with Ctrl+Z.
+  own; each undone with Ctrl+Z. `properties/part_source_from_the_panel`
+  (`GuiTestsModeling.cpp`): a process picked, Bought declared once it names
+  a vendor and a part number, each one undo step.
 
 ## Not built
 
@@ -1462,6 +1537,9 @@ one.
   ms early in a film at 60 rpm, against the 108 ms `check_followers` times
   its fall at (generators/woodcutter/README.md#the-films).
 - A version pin on an occurrence's part (`part_version`).
+- A source per occurrence or per configuration (a part bought in one size
+  and made in another), and an explicit output named on a source (a drawing
+  held outside the project): the output is only found.
 - A mirrored sub-assembly (a whole corner as the other hand): the same S
   pushed down the tree, its standard parts keeping their hand. Refused today
   ([mirrored occurrences](#mirrored-occurrences)).

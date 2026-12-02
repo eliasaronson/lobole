@@ -57,6 +57,7 @@ and the call a person would make agree by construction.
 | `bearing_bore` | assembly | `check_seat` (its `d`) | mm, the smallest bore of the bearings | `occurrences` (the bearings) |
 | `section_area` | part | `section` (`area_mm2`, or `enclosed_area_mm2`) | mm², the material a plane cuts or the area it encloses | `of`: material \| enclosed, `base_plane` (xy \| xz \| yz) with `offset` (mm) or `origin` and `normal`, `bodies?` (body names or feature ids) |
 | `check_fasteners` | assembly | `check_fasteners` | verdict | `allow?` [{`part?`, `why?`, `max?`}], `allow_skipped?` |
+| `sourced` | assembly | `check_sources` | verdict: every BOM row bought or made with what makes it ([part sources](../assemblies/README.md#part-sources)) | |
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
@@ -93,6 +94,10 @@ What a verdict needs to pass:
   with `part` and its reason contains `why`, and the entry has matched
   fewer than its `max` findings before it (an expected finding allowed
   once is not two of them).
+- `sourced`: `check_sources` is ok: every row bought (a part number or a
+  standard designation, a catalogue mass within 2 % when given) or made
+  with its output found. A failure's `detail.failing` names each row and
+  why; `detail.by_source` counts bought, made and unsourced.
 - `check_literals`: no literal and no world placement in the part, the
   parts, or every part (a standard part's length can equal a variable by
   coincidence, which is why `documents` exists).
