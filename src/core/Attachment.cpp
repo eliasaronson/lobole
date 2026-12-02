@@ -373,11 +373,11 @@ public:
     if (BoxGap(a, b) > limit)
       return false;
     // No two bodies' boxes that near: not within, without an extrema.
-    bool near = false;
+    bool close = false;
     for (const Placed& x : PlacedOf(a))
       for (const Placed& y : PlacedOf(b))
-        near = near || BoxGap(x.min, x.max, y.min, y.max) <= limit;
-    return near && Distance(a, b, limit) <= limit;
+        close = close || BoxGap(x.min, x.max, y.min, y.max) <= limit;
+    return close && Distance(a, b, limit) <= limit;
   }
 
 private:
@@ -787,16 +787,16 @@ Report Check(const AssemblyDocument& top,
       if (const auto it = matesOf.find(i); it != matesOf.end())
         h.mates = it->second;
       const size_t mine = uf.Find(i);
-      std::vector<std::pair<double, size_t>> near;
+      std::vector<std::pair<double, size_t>> nearby;
       for (size_t j : rep.leaves)
         if (j != i && uf.Find(j) != mine) {
           const double g = geo.BoxGap(i, j);
           if (g <= kNearSearchMm)
-            near.push_back({g, j});
+            nearby.push_back({g, j});
         }
-      std::sort(near.begin(), near.end());
+      std::sort(nearby.begin(), nearby.end());
       double best = std::numeric_limits<double>::infinity();
-      for (const auto& [boxGap, j] : near) {
+      for (const auto& [boxGap, j] : nearby) {
         if (boxGap > best && boxGap > kTouchMm)
           break; // nothing further down can be nearer
         const double d = geo.Distance(i, j, -1.0);

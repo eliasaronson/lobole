@@ -179,6 +179,8 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       // A bearing: two or four per assembly, placed from the toolbar beside
       // the fastener, which has F. Not a verb repeated mid-flow.
       "assembly.bearing",
+      // A weld, bond or clamp: picked from the toolbar beside the bearing.
+      "assembly.joint",
       // A worm pair: two parts made once each, from the toolbar beside the
       // thread they are made like. Not a verb repeated mid-flow.
       "part.worm",

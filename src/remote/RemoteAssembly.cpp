@@ -5045,14 +5045,35 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return json{{"active", state.activeExplodedView},
                 {"factor", state.explodeFactor}};
   }
-  if (m == "add_joint" || m == "remove_joint" || m == "list_joints" ||
-      m == "check_attachment") {
+  // Joints and the attachment check: one helper, a branch each so the
+  // gates read what each takes and answers.
+  const auto joints = [&]() -> json {
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — joints and the "
           "attachment check are an assembly's; switch tabs with "
           "set_active_part (see list_parts)");
     return JointRpc(state, m, p);
+  };
+  if (m == "add_joint") {
+    // rpc-params: a, b, kind, name
+    // rpc-returns-from: src/remote/RemoteAssembly.cpp
+    return joints();
+  }
+  if (m == "remove_joint") {
+    // rpc-params: id
+    // rpc-returns-from: src/remote/RemoteAssembly.cpp
+    return joints();
+  }
+  if (m == "list_joints") {
+    // rpc-params: none
+    // rpc-returns-from: src/remote/RemoteAssembly.cpp
+    return joints();
+  }
+  if (m == "check_attachment") {
+    // rpc-params: ground, occurrences
+    // rpc-returns-from: src/remote/RemoteAssembly.cpp
+    return joints();
   }
   if (m == "check_fasteners") {
     if (!state.assembly)

@@ -400,7 +400,7 @@ void DrawJointsSection(AppState& state) {
   for (const Joint& j : asmDoc.GetJoints()) {
     const std::string id = std::to_string(j.id);
     ListRowSpec row;
-    row.glyph = ICON_FA_LINK;
+    row.glyph = ICON_FA_FIRE_FLAME_SIMPLE;
     row.label = j.name + "###joint_" + id;
     row.tail = nameOf(j.a) + " + " + nameOf(j.b);
     row.tooltip = std::string(DocumentIO::JointKindToString(j.kind)) +
