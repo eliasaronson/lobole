@@ -212,6 +212,7 @@ void ResetAppForTest() {
   // panels (an exploded-view test once failed behind a bearing window).
   // Their ghosts go with them on the next frame's sync.
   s_App->bearingTool = {};
+  s_App->jointTool = {};
   s_App->fastenerTool = {};
   s_App->dimTool = {};
   s_App->drawingNoteTool = {};

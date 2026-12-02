@@ -22,6 +22,7 @@
 #include "ui/FeatureEditor.h" // kCamToolSlot (the CAM session's pick slot)
 #include "ui/FileDialogs.h"
 #include "ui/Icons.h"
+#include "ui/JointTool.h"
 #include "ui/Placement.h"
 #include "ui/PreviewFeature.h"
 #include "ui/RendererSync.h"
@@ -1311,6 +1312,11 @@ void DrawAssemblyToolbar(AppState& state) {
   CommandButton(state, "###tb_bearing", "assembly.bearing",
                 "Bearing (pick the shaft or bore; the size derives)",
                 state.bearingTool.open);
+  // What HOLDS two parts where no fastener does
+  // (docs/assemblies/README.md#joints-and-attachment).
+  CommandButton(state, "###tb_joint", "assembly.joint",
+                "Joint (a weld, bond or clamp between two faces that touch)",
+                state.jointTool.open);
   Divider();
   // The two viewport modes. They open the floating tool window rather than a
   // panel section, so they belong on the bar with the other tools that do

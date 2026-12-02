@@ -366,6 +366,9 @@ const Binding kDefaults[] = {
      "Standard parts", "F"},
     {"assembly.bearing", Context::Assembly,
      "Bearing (pick the shaft or bore it goes on)", "Standard parts", ""},
+    // docs/assemblies/README.md#joints-and-attachment
+    {"assembly.joint", Context::Assembly,
+     "Joint (weld, bond, clamp: pick two faces that touch)", "Mates", ""},
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // "X" for the explode, "M" for motion; both open the floating tool window,

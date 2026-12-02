@@ -18,6 +18,7 @@
 #include "ui/FlexibleActions.h"
 #include "ui/FloatingWindow.h"
 #include "ui/Icons.h"
+#include "ui/JointTool.h"
 #include "ui/ListSelection.h"
 #include "ui/MotionActions.h"
 #include "ui/PanelLayout.h" // LeftLabel / WrapRow (readable at dock width)
@@ -376,6 +377,45 @@ void DrawFlexibleChildren(AppState& state, const Occurrence& F) {
     ImGui::Unindent();
   }
   ImGui::Unindent();
+}
+
+// The joints (docs/assemblies/README.md#joints-and-attachment): what holds
+// two parts where no fastener does. Each row names its kind and its two
+// parts; Remove is one undo step.
+void DrawJointsSection(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  if (!SectionHeader("Joints###joint_section",
+                     static_cast<int>(asmDoc.GetJoints().size()), true))
+    return;
+  if (asmDoc.GetJoints().empty()) {
+    TextDisabledWrapped("None. A weld, a bond or a clamp: Joint on the "
+                        "toolbar.");
+    return;
+  }
+  uint64_t doomed = 0;
+  const auto nameOf = [&](const Connector& c) {
+    const Occurrence* o = asmDoc.FindById(c.occurrenceId);
+    return o != nullptr ? o->name : std::string("(gone)");
+  };
+  for (const Joint& j : asmDoc.GetJoints()) {
+    const std::string id = std::to_string(j.id);
+    ListRowSpec row;
+    row.glyph = ICON_FA_LINK;
+    row.label = j.name + "###joint_" + id;
+    row.tail = nameOf(j.a) + " + " + nameOf(j.b);
+    row.tooltip = std::string(DocumentIO::JointKindToString(j.kind)) +
+                  " joint between " + nameOf(j.a) + " and " + nameOf(j.b);
+    row.menuId = "###joint_ctx_" + id;
+    row.menu = [&, jid = j.id]() {
+      if (ImGui::MenuItem("Remove###joint_remove"))
+        doomed = jid;
+    };
+    (void)ListRow(row);
+  }
+  if (doomed != 0) {
+    SnapshotAssembly(state);
+    asmDoc.RemoveJoint(doomed);
+  }
 }
 
 void DrawMatesSection(AppState& state) {
@@ -1443,6 +1483,23 @@ void DrawBomWindow(AppState& state) {
     }
   }
 
+  // What holds each part to the ground
+  // (docs/assemblies/README.md#joints-and-attachment): on demand, beside the
+  // fastener check, for the same reason -- it measures the whole assembly.
+  // The Model panel marks the occurrences holding a floating part.
+  if (ImGui::Button("Check attachment###bom_check_attachment"))
+    RunAttachmentCheck(state);
+  if (state.attachmentChecked) {
+    if (!AttachmentMarksCurrent(state))
+      ImGui::TextDisabled("(the assembly changed since; check again)");
+    if (state.floatingOccurrences.empty() &&
+        state.attachmentSummary.starts_with("all "))
+      ImGui::TextDisabled("%s", state.attachmentSummary.c_str());
+    else
+      ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "%s",
+                         state.attachmentSummary.c_str());
+  }
+
   // Fits, beside fasteners for the same reason fasteners are here: it is a
   // question about what the assembly is MADE of, and it is answered by
   // walking the whole thing, so it is asked for rather than run per frame.
@@ -1676,6 +1733,22 @@ void DrawOccurrencePanel(AppState& state) {
                     (o.mirror ? "\nMirrored: the part's opposite hand" : "") +
                     (o.fixed ? "\nFixed (grounded)" : "") +
                     (o.visible ? "" : "\nHidden") + "\nDouble-click to edit";
+      // Not held to the ground, by the last Check attachment
+      // (docs/assemblies/README.md#joints-and-attachment): a mark on the
+      // row and the reasons in its tooltip.
+      if (AttachmentMarksCurrent(state))
+        if (const auto it = state.floatingOccurrences.find(o.id);
+            it != state.floatingOccurrences.end()) {
+          row.dotColor = ImVec4(0.95f, 0.55f, 0.20f, 1.0f);
+          if (row.tail.empty())
+            row.tail = "floating";
+          row.tooltip += "\nNot held to the ground:";
+          for (size_t k = 0; k < it->second.size() && k < 8; k++)
+            row.tooltip += "\n  " + it->second[k];
+          if (it->second.size() > 8)
+            row.tooltip +=
+                "\n  and " + std::to_string(it->second.size() - 8) + " more";
+        }
       row.menuId = "###occ_ctx_" + suffix;
       row.menu = [&, occId = o.id]() {
         const OccurrenceMenuChoice c = DrawOccurrenceMenu(state, occId);
@@ -1704,6 +1777,7 @@ void DrawOccurrencePanel(AppState& state) {
   }
 
   DrawMatesSection(state);
+  DrawJointsSection(state);
   DrawRelationsSection(state);
 
   ImGui::End();

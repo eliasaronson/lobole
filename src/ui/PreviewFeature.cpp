@@ -32,6 +32,7 @@
 #include "ui/CamTool.h" // DrawCamToolWindow (CAM verbs)
 #include "ui/FastenerTool.h"
 #include "ui/FeatureEditor.h"
+#include "ui/JointTool.h"
 #include "ui/MeasureActions.h"
 #include "ui/PrimitiveTool.h"
 #include "ui/SketchToolbar.h" // DrawSketchToolWindow (U8a)
@@ -691,6 +692,9 @@ void DrawToolWindow(AppState& state) {
       DrawFastenerToolWindow(state); // docs/parts/README.md
     else if (state.bearingTool.open)
       DrawBearingToolWindow(state); // docs/parts/README.md#bearings
+    else if (state.jointTool.open)
+      DrawJointToolWindow(
+          state); // docs/assemblies/README.md#joints-and-attachment
     else if (state.assembly &&
              (state.asmEditOccurrence != 0 || state.asmEditRelation != 0 ||
               state.asmNewRelation))

@@ -11,6 +11,7 @@
 #include "ui/FastenerTool.h"
 #include "ui/FitTool.h"
 #include "ui/ImportActions.h" // ImportReferrers
+#include "ui/JointTool.h"
 #include "ui/TemplateActions.h"
 #include "ui/ToleranceActions.h" // PrintedThreadFor
 #include <functional>
@@ -1881,6 +1882,11 @@ const ToolSession kToolSessions[] = {
        return s.assembly != nullptr && s.bearingTool.open;
      },
      [](AppState& s, const SelectionItem& i) { BearingSeatPicked(s, i); }},
+    {kJointToolSlot,
+     [](const AppState& s) {
+       return s.assembly != nullptr && s.jointTool.open;
+     },
+     [](AppState& s, const SelectionItem& i) { JointFacePicked(s, i); }},
     {kAlignToolSlot,
      [](const AppState& s) {
        return s.document != nullptr && s.alignTool.open &&

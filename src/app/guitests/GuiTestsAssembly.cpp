@@ -11,6 +11,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/CreateActions.h"
 #include "ui/DocumentSlots.h"
+#include "ui/JointTool.h"
 #include "ui/MotionActions.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
@@ -3273,6 +3274,115 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(!s_App->bearingTool.open);
     IM_CHECK_EQ(s_App->slotPick.featureId, (uint64_t)0);
+  };
+
+  // A weld is added by picking two faces that touch
+  // (docs/assemblies/README.md#joints-and-attachment): a tab standing on a
+  // tube, placed and held by nothing, is marked floating by Check
+  // attachment; the Joint tool refuses its top (in the air above the tube)
+  // and takes its side (on the tube), and the mark goes.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_weld_is_added_by_picking_two_faces");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Document& doc = *Doc();
+    doc.AddFeature(std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 20.0,
+                                                20.0, 20.0));
+    doc.Regenerate();
+    ctx->Yield(2);
+    const uint64_t partId = s_App->parts[0].id;
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Weldment"));
+    Occurrence tubeOcc;
+    tubeOcc.name = "Tube";
+    tubeOcc.partId = partId;
+    tubeOcc.fixed = true;
+    const uint64_t tube = s_App->assembly->AddOccurrence(tubeOcc);
+    Occurrence tabOcc;
+    tabOcc.name = "Tab";
+    tabOcc.partId = partId;
+    tabOcc.position = glm::dvec3(10.0, 0.0, 20.0); // on the tube, overhanging
+    const uint64_t tab = s_App->assembly->AddOccurrence(tabOcc);
+    ctx->Yield(4);
+
+    // Placed, touching, held by nothing: Check attachment marks it.
+    if (!s_App->bomWindowOpen)
+      ToolbarClick(ctx, "###tb_asm_bom");
+    ctx->Yield(2);
+    ctx->ItemClick("//###BomWindow/###bom_check_attachment");
+    ctx->Yield(2);
+    IM_CHECK(ui::AttachmentMarksCurrent(*s_App));
+    IM_CHECK(s_App->floatingOccurrences.contains(tab));
+    IM_CHECK(!s_App->floatingOccurrences.contains(tube));
+    s_App->bomWindowOpen = false;
+    ctx->Yield(2);
+
+    // The tube's top where the tab does not cover it, the tab's top, and
+    // the tab's side standing on the tube, all seen from -x, -y, above.
+    const glm::vec3 tubeTop(5.0f, 10.0f, 20.0f);
+    const glm::vec3 tabTop(20.0f, 10.0f, 40.0f);
+    const glm::vec3 tabSide(10.0f, 10.0f, 30.0f);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(10.0f, 10.0f, 25.0f));
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(glm::vec3(10.0f, 10.0f, 25.0f) +
+                               glm::vec3(-70.0f, -45.0f, 55.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_joint");
+    ctx->Yield(2);
+    IM_CHECK(s_App->jointTool.open);
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kJointToolSlot);
+    ctx->ItemClick("//Joint###ToolWindow/###joint_kind_weld");
+    const auto pick = [&](const glm::vec3& at) {
+      ctx->MouseMoveToPos(WorldToWindow(at));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(3);
+    };
+    pick(tubeTop);
+    IM_CHECK(s_App->jointTool.haveA);
+    IM_CHECK_EQ(s_App->jointTool.a.occurrenceId, tube);
+    pick(tabTop);
+    IM_CHECK(s_App->jointTool.haveB);
+    IM_CHECK_EQ(s_App->jointTool.b.occurrenceId, tab);
+    // Twenty millimetres of air: refused, saying so, and Add disabled.
+    IM_CHECK(s_App->jointTool.why.find("apart") != std::string::npos);
+    {
+      const ImGuiTestItemInfo add =
+          ctx->ItemInfo("//Joint###ToolWindow/###joint_add");
+      IM_CHECK((add.ItemFlags & ImGuiItemFlags_Disabled) != 0);
+    }
+    ctx->ItemClick("//Joint###ToolWindow/###joint_pick_b");
+    ctx->Yield();
+    pick(tabSide);
+    IM_CHECK(s_App->jointTool.why.empty());
+    IM_CHECK(s_App->jointTool.gapMm.has_value());
+    ctx->ItemClick("//Joint###ToolWindow/###joint_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetJoints().size(), (size_t)1);
+    IM_CHECK(s_App->assembly->GetJoints()[0].kind == JointKind::Weld);
+    IM_CHECK_EQ(s_App->jointTool.added, 1);
+    // The marks were for the assembly before the weld.
+    IM_CHECK(!ui::AttachmentMarksCurrent(*s_App));
+    ctx->ItemClick("//Joint###ToolWindow/###joint_done");
+    ctx->Yield(2);
+    IM_CHECK(!s_App->jointTool.open);
+
+    if (!s_App->bomWindowOpen)
+      ToolbarClick(ctx, "###tb_asm_bom");
+    ctx->Yield(2);
+    ctx->ItemClick("//###BomWindow/###bom_check_attachment");
+    ctx->Yield(2);
+    IM_CHECK(ui::AttachmentMarksCurrent(*s_App));
+    IM_CHECK(s_App->floatingOccurrences.empty());
+    s_App->bomWindowOpen = false;
+
+    // One undo step takes the weld back.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->GetJoints().empty());
   };
 
   // A fastener is placed by clicking a hole's rim (docs/parts/README.md).

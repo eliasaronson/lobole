@@ -105,6 +105,9 @@ enum class PickSlot : int {
   // A snap hook's face: the flat face it grows from
   // (docs/modeling/README.md#snap-hook).
   SnapHookFace,
+  // A joint's two faces (docs/assemblies/README.md#joints-and-attachment).
+  JointFaceA,
+  JointFaceB,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —
@@ -139,6 +142,11 @@ inline constexpr uint64_t kAlignToolSlot = ~5ull;
 // primitive is grown and fitted from. SlotPickClicked routes it to
 // FitPointPicked.
 inline constexpr uint64_t kFitToolSlot = ~6ull;
+
+// And the joint session (ui/JointTool.h): a joint lives on the assembly
+// document, between two occurrences' faces. SlotPickClicked routes these to
+// JointFacePicked.
+inline constexpr uint64_t kJointToolSlot = ~7ull;
 
 // --- the tool-session registry ----------------------------------------------
 //

@@ -28,6 +28,7 @@
 #include "ui/FileDialogs.h"
 #include "ui/FitTool.h"
 #include "ui/JobActions.h"
+#include "ui/JointTool.h"
 #include "ui/MeasureActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
@@ -762,6 +763,11 @@ const std::vector<Command>& Table() {
     add(
         "assembly.bearing", [](AppState& s) { return s.assembly != nullptr; },
         [](AppState& s) { OpenBearingTool(s); });
+    // docs/assemblies/README.md#joints-and-attachment: a weld, a bond, a
+    // clamp, picked as two faces that touch.
+    add(
+        "assembly.joint", [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) { OpenJointTool(s); });
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // Each replaces the other rather than stacking: they both place the

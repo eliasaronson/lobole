@@ -367,7 +367,8 @@ void HandleViewportInput(AppState& state) {
   if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !ImGui::GetIO().WantTextInput &&
       !state.slotPick.Active() && !state.mateTool.active &&
       !state.fastenerTool.open && !state.bearingTool.open &&
-      !state.sketchEdit.IsEditing() && state.editFeatureId == 0) {
+      !state.jointTool.open && !state.sketchEdit.IsEditing() &&
+      state.editFeatureId == 0) {
     DeleteSelection(state);
   }
 
