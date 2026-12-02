@@ -255,7 +255,8 @@ FAN_X = (XW0 + WALL_T + (BAY - 92.0) / 2.0,
 FAN_Y = [-100.0, 100.0]                   # the stacks' centres across
 FAN_HOLE = 88.0        # the lid's opening over each fan (a guard over it)
 AIR_BOX = ((XW0 + WALL_T + 3.0, X_PART - 3.0), (-170.0, 60.0),
-           (Z_FLOOR + 2.0, FAN_Z[0] - 6.0))   # the AIRs' FR4 enclosure
+           (Z_FLOOR, FAN_Z[0] - 6.0))   # the AIRs' FR4 enclosure, bonded
+#                                         on the floor (it stood 2 mm off it)
 
 ENVELOPES = [
     ("AIRs, fuse, precharge (envelope, in an FR4 box)",
@@ -287,8 +288,10 @@ def plug_boxes():
     """One maintenance plug at each section's downstream end in the
     headspace, one in the bay: seven break both poles of every segment."""
     out = []
-    z0 = Z_LID - 0.5 - PLUG[2]
-    assert z0 > Z_SEG + MOD_Z, "a plug over the segment's top cover"
+    # each plug's base on its segment's top cover, clipped to it (it hung
+    # 1.5 mm over the cover, held by nothing)
+    z0 = Z_SEG + MOD_Z
+    assert z0 + PLUG[2] < Z_LID, "a plug under the lid"
     for k in range(SECTIONS):
         r, s = section_rc(k)
         y0, y1 = comp_y(s)
@@ -298,8 +301,9 @@ def plug_boxes():
         out.append((f"Maintenance plug {k + 1} (envelope)",
                     (x1 - PLUG[0], x1), (yc - PLUG[1] / 2, yc + PLUG[1] / 2),
                     (z0, z0 + PLUG[2])))
+    # the pack end's, in the bay on the partition's front face (clipped)
     out.append(("Maintenance plug 7, pack end (envelope)",
-                (X_PART - 11.0 - PLUG[0], X_PART - 11.0),
+                (X_PART - PLUG[0], X_PART),
                 (175.0 - PLUG[1], 175.0), (z0 - 50.0, z0 - 50.0 + PLUG[2])))
     return out
 
