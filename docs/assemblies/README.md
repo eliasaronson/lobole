@@ -1242,7 +1242,7 @@ of it — a seat with no bolts, a firewall that only touches the frame — and
 The attachment check is the question that is left: what holds each part to
 the ground?
 
-**Joints.** A `Joint` (`src/core/Occurrence.h`, vNEXT) holds two
+**Joints.** A `Joint` (`src/core/Occurrence.h`, v250) holds two
 occurrences where no fastener does: `weld`, `braze`, `bond`, `press`,
 `clamp` or `clip`. Each side is a mate connector anchored on a FACE (an
 origin or a frame is refused: a joint joins material), with `inner_path`
@@ -1553,7 +1553,7 @@ one.
   millimetre off, a wishbone through a spherical bearing on a bolt in a
   welded tab reaching the frame, ground by id and path through a
   sub-assembly's weld, joints' file form; golden
-  `assembly/vNEXT-joints.json`),
+  `assembly/v250-joints.json`),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
   leaf, the refusals), `test_assembly_exprs.cpp` (a mate bound to a

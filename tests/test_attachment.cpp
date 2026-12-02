@@ -329,7 +329,7 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
   // The golden carries both kinds of side.
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "assembly" /
-                                       "vNEXT-joints.json";
+                                       "v250-joints.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc);
   REQUIRE(doc->GetJoints().size() == 2);

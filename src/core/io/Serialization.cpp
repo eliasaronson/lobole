@@ -1552,7 +1552,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
-    // Joints (vNEXT) mirror assertions: file-per-joint under joints/, the id
+    // Joints (v250) mirror assertions: file-per-joint under joints/, the id
     // list in the index; both absent when there are none.
     const fs::path jointDir = dir / "joints";
     if (!asmDoc.GetJoints().empty()) {
@@ -1742,7 +1742,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, a.id);
       asmDoc->GetAssertions().push_back(std::move(a));
     });
-    convertAll("joints", "joints", "joint", [&](const json& j) { // vNEXT
+    convertAll("joints", "joints", "joint", [&](const json& j) { // v250
       Joint jt = JointFromJson(j);
       maxId = std::max(maxId, jt.id);
       asmDoc->GetJoints().push_back(std::move(jt));
@@ -2079,7 +2079,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const ClearanceAssertion& a : asmDoc.GetAssertions())
         j["assertions"].push_back(ClearanceAssertionToJson(a));
     }
-    if (!asmDoc.GetJoints().empty()) { // absent when none (vNEXT)
+    if (!asmDoc.GetJoints().empty()) { // absent when none (v250)
       j["joints"] = json::array();
       for (const Joint& jt : asmDoc.GetJoints())
         j["joints"].push_back(JointToJson(jt));
@@ -2171,7 +2171,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, a.id);
             asmDoc->GetAssertions().push_back(std::move(a));
           });
-          each("joints", [&](const json& x) { // vNEXT
+          each("joints", [&](const json& x) { // v250
             Joint jt = JointFromJson(x);
             maxId = std::max(maxId, jt.id);
             asmDoc->GetJoints().push_back(std::move(jt));
