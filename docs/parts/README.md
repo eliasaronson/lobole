@@ -323,6 +323,11 @@ the nut followed the face in), bottoming out, spanning nothing, or no longer
 in its hole ([attached, and mated](#attached-and-mated)). A hole that moves
 takes the head or the nut with it, so a joint whose length changed is a
 finding here rather than hardware buried in a plate.
+
+What a placed screw HOLDS is the other question: `check_attachment` credits
+it with every part its shank passes through or into, and lists a screw that
+holds one part to nothing
+([joints and attachment](../assemblies/README.md#joints-and-attachment)).
 Nothing is stored at placement: a fastener's position and orientation are its
 rim and axis, so the check re-traverses from scratch (probing past the
 **loosest** clearance for its size, since a placed fastener does not know its

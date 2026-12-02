@@ -35,6 +35,7 @@ an error):
 | relations | couplings between mates' DOFs ([relations.md](relations.md)) |
 | exploded views | named display offsets |
 | motion studies | one mate DOF driven over a range, clash-checked |
+| joints | what holds two occurrences where no fastener does: a weld, a bond, a clamp ([below](#joints-and-attachment)) |
 | configurations | occurrence/mate/relation suppression and held mate DOFs ([../configurations/README.md](../configurations/README.md)) |
 | FEM studies | studies on the assembly ([../simulation/README.md](../simulation/README.md)) |
 
@@ -45,8 +46,8 @@ references another document. So an assembly regenerates by a placement pass
 
 On disk it shares the one `designer-document` format and `kVersion` with parts
 (discriminated by `kind: "assembly"`), one file per item under
-`occurrences/`, `mates/`, `exploded/`, `relations/`, `motion/`
-and `studies/`, so disjoint edits merge without conflict. Field-level detail
+`occurrences/`, `mates/`, `exploded/`, `relations/`, `motion/`,
+`joints/` and `studies/`, so disjoint edits merge without conflict. Field-level detail
 is in [../versioning/format.md](../versioning/format.md).
 
 ## Occurrences
@@ -1144,7 +1145,8 @@ own tab. Each row also says where its part comes from -- `source`, `vendor`,
 the CSV carries them after `designation`. `bom` / `export_bom {path}` (CSV);
 in the GUI a floating window from the assembly toolbar, with a Source column,
 listing bought, made and unsourced rows in that order until a header is
-clicked. `assembly::MassProperties` aggregates mass, volume and world centre
+clicked. `bom` also lists `weldments`
+([joints and attachment](#joints-and-attachment)). `assembly::MassProperties` aggregates mass, volume and world centre
 of mass by the same visibility rule.
 
 ## Part sources
@@ -1230,6 +1232,81 @@ extra mates of a bolt pattern are redundant-but-consistent loop mates
 ([solver.md](solver.md#closing-loops)). `check_fasteners` re-derives every
 placed fastener against its current stack. The standards and sizing are in
 [../parts/README.md](../parts/README.md).
+
+## Joints and attachment
+
+A mate PLACES a part; it does not hold it. An assembly placed perfectly by
+fastened mates (or `derive: pose`) can have nothing physical holding half
+of it — a seat with no bolts, a firewall that only touches the frame — and
+`fixed` does not say otherwise: it anchors an occurrence for the solve.
+The attachment check is the question that is left: what holds each part to
+the ground?
+
+**Joints.** A `Joint` (`src/core/Occurrence.h`, vNEXT) holds two
+occurrences where no fastener does: `weld`, `braze`, `bond`, `press`,
+`clamp` or `clip`. Each side is a mate connector anchored on a FACE (an
+origin or a frame is refused: a joint joins material), with `inner_path`
+reaching a part inside a placed sub-assembly. It places nothing and no
+solver sees it. `add_joint` refuses one whose faces are more than 0.1 mm
+apart, naming the gap.
+
+**The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
+per visible leaf part of `assembly::Flatten`, an edge for each thing that
+holds two of them, each credited only when the geometry agrees:
+
+- a **joint** whose two faces, placed, are within 0.1 mm — read from every
+  document of the tree, each side's path prefixed by the placement it is
+  read through, so a weld inside a placed frame holds there;
+- a **screw** (a fastener whose profile is a screw) and every leaf its shank
+  passes through or into, from under the head to its length, probed at the
+  widest clearance radius as `check_fasteners` probes — nuts and washers
+  are leaves on that list, so a bolt and its nut are a chain;
+- a **seat part** (a bearing, a spherical bearing, a rod end, a spherical
+  inner ring) and every leaf it touches within 0.05 mm: a press fit, a ball
+  in its ring at the drawn clearance;
+- a **kinematic mate** (revolute, slider, cylindrical, ball) with a seat part
+  on one side, while its two sides lie within 0.5 mm: a wishbone through a
+  spherical bearing is attached, moving.
+
+Touching alone and mates alone are not attachment: the report says that is
+all a part has.
+
+**Ground** is what `ground` names: top-level occurrence ids or paths of
+names (`"Frame (car)/Frame"`; a sub-assembly's path takes everything in
+it). Without it, the parts fixed at every level — and when those are more
+than one held piece the check is refused, naming the pieces, because which
+of them is the ground is the question `fixed` cannot answer.
+
+`check_attachment {ground?, occurrences?}` answers `ok`, the ground, and
+`floating`: the parts with no path to the ground, grouped by the piece they
+form (a panel and its screws, held together and not to anything), each
+with its mates by kind, the parts it touches, its nearest neighbour and
+the gap, and one line to read. `refused` lists what would hold if its
+geometry agreed: a joint whose faces are apart, a screw that holds one part
+to nothing (with the next part past its end and the gap), a mate through a
+seat whose sides are apart. `occurrences` limits which parts must reach the
+ground. An `attached` requirement holds it
+([attached](../requirements/README.md#attached)).
+
+A **weld or a braze makes the pair one piece**: `bom` lists each set of
+parts welds join as a `weldment` (`{parts}`; the parts stay rows of their
+own), and an assembly study refuses a welded neighbour as a `contact`
+participant (a weld does not lift off; it is `bonded`).
+
+What a floating part touches and how far its nearest neighbour is are read
+off the tessellations (a lower bound, within their deflections: a report,
+not a measurement); every credited hold is exact. The check measures the
+whole assembly and is asked for, not kept: on the FS car's 509 parts it
+takes minutes, most of it seats against their neighbours and the report on
+what floats — `check_attachment`'s log line says where each stage went.
+
+In the GUI, Joint on the assembly toolbar (`###tb_joint`) opens a tool
+window: the kind as buttons, a face on each part, the gap, and Add
+(disabled, with the reason, while the faces are apart). The BOM window's
+Check attachment runs the check with the default ground; the Model panel
+then marks each top-level occurrence holding a floating part with a dot
+and `floating`, its tooltip saying why, until the assembly changes. Joints
+are listed in the Model panel, Remove on a row's menu.
 
 ## Clearance assertions
 
@@ -1370,6 +1447,9 @@ step.
   phase, a freewheel's `lead` read-only, a contact relation's sense; Add
   relation makes a gear, internal gear, linear, epicyclic, Geneva carry or
   cam contact), right-click a row to open what it references.
+- **Joint tool** (`src/ui/JointTool.cpp`): a weld, braze, bond, press
+  fit, clamp or clip by picking a face on each part
+  ([joints and attachment](#joints-and-attachment)).
 - **Gizmo** (`src/ui/GizmoInput.cpp`): on a selected, non-fixed, non-riding
   occurrence. A free occurrence gets world translate arrows and rotate arcs; a
   mated one only its mate's free DOF, and the drag writes the mate's DOF and
@@ -1413,6 +1493,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `check_fasteners`.
 - Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
   `src/remote/RemoteSources.cpp`.
+- Joints and attachment: `add_joint`, `remove_joint`, `list_joints`,
+  `check_attachment`.
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in
   `src/remote/RemoteRequirements.cpp`).
@@ -1434,6 +1516,7 @@ one.
 | `src/core/AssemblySolve.{h,cpp}` | connector frames, relation propagation, the placement pass, attachments, `Flatten`, `ResolvePath`, `WouldCycle`, `SubtreeVersions`, `MassProperties` |
 | `src/core/AssemblyFlexible.cpp` | flexible sub-assemblies: `ExpandFlexible`, `CollapseFlexible`, `FlexibleRefusal`, mates named `{path, mate}` |
 | `src/core/AssemblyLoopSolve.{h,cpp}` | the loop solve (its bounded step); `MateAdjustFor`, `DeriveMateDofs` |
+| `src/core/Attachment.{h,cpp}` | the attachment graph: joints, screws, seats and seated mates credited against the geometry; ground; `Weldments` |
 | `src/core/MateLimits.cpp` | mate limits: what a type takes, `MateRangeProblem`, `RangeRefusal`, `ClampToRange`, `ClampToCone` |
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/ContactFollower.{h,cpp}` | the contact relation: sections, the first touch, the table and its cache |
@@ -1442,6 +1525,7 @@ one.
 | `src/core/io/SerializeAssembly.cpp`, `Serialization.cpp` | JSON and the directory layout |
 | `src/ui/AssemblyActions.{h,cpp}` | solve/undo/selection glue, staleness, in-context entry, explode |
 | `src/ui/MateActions.cpp`, `GizmoInput.cpp`, `OccurrencePanel.cpp`, `Bom.cpp`, `MotionActions.cpp`, `MotionVideo.cpp`, `FastenerActions.cpp` | GUI tools |
+| `src/ui/JointTool.{h,cpp}` | the Joint tool window, the panel's attachment check and its marks, the BOM's weldments |
 | `src/ui/SequencePlayback.{h,cpp}` | a sequence's timeline resolved from its check, played (the Motion window's section) and filmed |
 | `src/ui/FlexibleActions.{h,cpp}` | flexible placements from the panel and the RPC alike: Flexible, the configuration, inner mates as choices, a moving part as a selection |
 | `src/ui/RendererSync.cpp` | instanced assembly render sync, in-context ghosts |
@@ -1463,7 +1547,13 @@ one.
   golden `v218-mate-limits.json`), `test_assembly_relations.cpp` (every
   relation kind, propagation order, freewheel/reverser/click, loop rows),
   `test_contact_relation.cpp`, `test_follower_check.cpp`,
-  `test_assembly_flatten.cpp`, `test_motion.cpp`,
+  `test_assembly_flatten.cpp`, `test_motion.cpp`, `test_attachment.cpp`
+  (`-L attachment`: a bolted bracket held and floating without its bolt,
+  a bolt short of a plate refused with the gap, a weld held and refused a
+  millimetre off, a wishbone through a spherical bearing on a bolt in a
+  welded tab reaching the frame, ground by id and path through a
+  sub-assembly's weld, joints' file form; golden
+  `assembly/vNEXT-joints.json`),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
   leaf, the refusals), `test_assembly_exprs.cpp` (a mate bound to a
@@ -1491,7 +1581,9 @@ one.
   the `sourced` requirement failing then passing, undo), `exploded_smoke.py`, `motion_smoke.py`,
   `study_jobs_smoke.py` (job ids, a run cancelled with its client, reuse,
   `leave_at` in one solve, and a later `leave_at` reused),
-  `fastener_stack_smoke.py`, `drawing_assembly_smoke.py`,
+  `fastener_stack_smoke.py`, `attachment_smoke.py` (add_joint's refusals,
+  a weld holding a tab, the `attached` requirement, `weldments`, the ground
+  refused and named), `drawing_assembly_smoke.py`,
   `flexible_subassembly_smoke.py`, `part_configuration_smoke.py` (one part
   placed in two configurations and two materials: BOM lines, mass, STEP
   products, a job part in a configuration, the refusals).
@@ -1506,6 +1598,9 @@ one.
   hover marker and snaps, re-pick connector, mate tool rotate, sub-assembly
   insert/open/drag, relation and mate rows, BOM through a sub-assembly, motion
   scrub, a sequence played and stopped, `add_relation_cam_contact`,
+  `a_weld_is_added_by_picking_two_faces` (Check attachment marks the tab,
+  the Joint tool refuses a face in the air and adds the weld, the mark
+  goes, Ctrl+Z takes it back),
   `dragging_a_limited_revolute_stops_at_its_limit`, and `motion_video_frames_are_the_view` (a filmed frame is the
   viewport, not the window). `GuiTestsFlexible.cpp` (category `flexible`):
   tick Flexible (and the refusal for a unit with nothing fixed), pick a
@@ -1516,6 +1611,11 @@ one.
   a vendor and a part number, each one undo step.
 
 ## Not built
+
+- A joint on EDGES (a fillet weld named by its toe line), and several faces
+  a side; a joint names one face on each part. A weld note on a drawing.
+- The attachment check off the frame (as a job) or in parallel: OCC
+  extrema on shared shapes are not proven safe to run side by side.
 
 - Assembly-level features (a cut through several parts at assembly time):
   it would need per-occurrence geometry, which instancing and the
