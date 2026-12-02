@@ -159,6 +159,11 @@ def build(d, rec):
                     hidden.append(f"{asm}/{o['name']}")
         out["hidden"] = hidden
         d.call("set_active_part", part="Car")
+    # the mounting round: what holds every part, and where it comes from
+    with rec.step("mounting and sources (fs_car_mount)"):
+        import fs_car_mount as CM
+        out["mounting"] = CM.mount_car(d)
+        d.call("set_active_part", part="Car")
     with rec.step("save"):
         K.ok(d.call("save_project", path=PROJECT), "save")
 
@@ -595,6 +600,47 @@ def bom(d, rec):
                                if k not in ("rows",)}}
 
 
+def held(d, rec, key):
+    """The mounting round's requirements (fs_car_mount.requirements): the
+    car's `attached` (the frame the ground, the driver aside) and a
+    `sourced` per system. check_attachment on the whole car takes minutes:
+    cached on the car's key."""
+    import fs_car_mount as CM
+    path = os.path.join(OUT, "cache", "car_held.json")
+    old = json.load(open(path)) if os.path.exists(path) else {}
+    if old.get("key") == key:
+        rec.r["held"] = dict(old["held"], reused=True)
+        return
+    d.call("set_active_part", part="Car")
+    rq = {r["name"]: r["id"] for r in
+          d.call("list_requirements")["requirements"]
+          if r.get("source", "").startswith("the mounting round")}
+    t = time.time()
+    chk = d.request("check_requirements", {"ids": list(rq.values())},
+                    timeout=1800)
+    rows = []
+    for r in chk.get("requirements", []):
+        row = {"name": r.get("name"), "state": r.get("state")}
+        det = r.get("detail") or {}
+        if r.get("state") != "pass":
+            row["detail"] = det
+        for k in ("checked", "held", "by_source"):
+            if k in det:
+                row[k] = det[k]
+        rows.append(row)
+    srcs = {}
+    for s in CM.SYSTEMS + ["Car"]:
+        c = d.call("check_sources", assembly=s)
+        srcs[s] = {"ok": c.get("ok"), "by_source": c.get("by_source"),
+                   "failing": c.get("failing")}
+    rec.r["held"] = {"requirements": rows, "check_s": round(time.time() - t,
+                                                             1),
+                     "sources": srcs,
+                     "mounting": (rec.r.get("build") or {}).get("mounting")}
+    json.dump({"key": key, "held": rec.r["held"]}, open(path, "w"),
+              indent=1, default=_jsonable)
+
+
 def renders(d, rec, key, force):
     os.makedirs(RENDERS, exist_ok=True)
     stamp = os.path.join(RENDERS, "key.txt")
@@ -787,6 +833,8 @@ def main():
         rec.r["clash"] = dict(cached["clash"], reused=True)
     with rec.step("BOM"):
         bom(d, rec)
+    with rec.step("attached and sourced (requirements)"):
+        held(d, rec, key)
     if not args.no_renders:
         with rec.step("renders"):
             renders(d, rec, key, args.rerender)

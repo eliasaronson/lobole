@@ -1,0 +1,207 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""How a corner is held together (the mounting round): what bolts the
+wheel to the hub, the disc to the hub, the caliper and the motor to the
+upright, and the holes and flanges that takes. Everything here is in a
+corner part's own frame (fs_corner: origin at the wheel centre, +Z the
+spin axis outboard, u along it), the frame every corner part is modelled
+in; the right corner is the left one mirrored, so drilling a left part
+drills both.
+
+The choices (numbers from fs_corner, corner_wheel and corner_upright):
+
+- wheel to centre: Keizer's 12 holes (0.281 in on a 6.750 in PCD) through
+  the two shells' flanges and our centre's clamp ring, 12.7 mm: 12 ISO
+  4762 M6x20 (10.9) with ISO 4032 nuts, heads outboard.
+- centre to hub: the centre was drilled for six M8 on a 96 mm PCD. Studs
+  and nuts, not a centre lock: a centre lock's nut, drive pegs and the
+  larger hub it needs weigh ~0.4 kg a corner more, and nothing in FS
+  scores a wheel change (no pit stops; the endurance driver change does
+  not touch the wheels). Six M8 8.8 at ~17 kN preload hold 6 x 17 x 0.2
+  x 0.048 = 0.98 kN m by friction alone, 3.8x the motor's 21 N m through
+  12.4:1 (260 N m) and over the front brake's ~0.7 kN m. The stud is an
+  ISO 4017 M8x25 pressed in from inboard (its head behind the hub's
+  flange, in the free ring between the hub's tube and the centre's), the
+  nut outboard.
+- disc to hub: the disc's bell ended in a flange that met the hub's disc
+  flange only at an edge. The hub's flange is thickened outboard to 12 mm
+  (u 28-40) and the bell is carried on to a 3 mm flange lying on it:
+  six ISO 4762 M6x12 into the hub (9 mm of thread, 1.5 d).
+- caliper to upright: the ISR 22-049 takes two M8 on a 56 mm pitch; they
+  go in from inboard through the upright's caliper lug (u -30 to -7,
+  23 mm) into the caliper's threads, 12 mm: ISO 4762 M8x35.
+- motor to upright: the motor's outboard face sits on the web; a 7075
+  end cap closes the sleeve's inboard end, its rim on the sleeve's end
+  face and its boss on the motor's inboard face, four ISO 4762 M5x16
+  into the motor's face: the cap clamps the motor against the web
+  (a clamp joint: the cap on the sleeve). The sleeve is the motor's
+  scatter shield (T 7.3.4: not perforated), so nothing is drilled in it.
+- bearings: pressed into the upright and onto the hub (press joints).
+"""
+import math
+
+import numpy as np
+
+import corner_upright as U
+import corner_wheel as W
+import fs_corner as C
+import fs_mount as M
+
+L = C.LAYOUT
+RIM = W.RIM
+
+# wheel to centre
+SHELL_FLANGE_T = 3.17           # each Keizer half's flange (their STEP)
+RIM_STACK = (W.JOINT_U[0] - SHELL_FLANGE_T, W.JOINT_U[1] + SHELL_FLANGE_T)
+RIM_BOLT = ("iso4762", "M6", 20.0)
+# centre to hub
+HUB_BOLT = ("iso4017", "M8", 25.0)
+HUB_PCD = W.CENTRE["hub_pcd"]
+HUB_PHASE = math.pi / W.CENTRE["hub_bolts"]
+HUB_FLANGE = L["hub_flange"]                   # (84, 90)
+CENTRE_FACE = W.CENTRE["face_u"]               # (90, 95)
+# disc to hub
+BELL_IN, BELL_OUT = C.BRAKE["bell_r"]
+HUB_DISC_R = (C.BEARING["d"] / 2.0, BELL_IN - 4.0)   # 40 .. 63.875
+DISC_FLANGE_U = (L["disc_flange"][1], L["disc_flange"][1] + 8.0)   # 32-40
+BELL_FLANGE_U = (DISC_FLANGE_U[1], DISC_FLANGE_U[1] + 3.0)        # 40-43
+BELL_FLANGE_R = (HUB_DISC_R[0] + 1.0, BELL_IN)
+DISC_BOLT = ("iso4762", "M6", 12.0)
+DISC_PCD = 2 * 53.0
+DISC_BOLTS = 6
+# caliper to upright
+CAL_R = C.DISC_OD / 2 - C.CALIPER["swept_h"] / 2          # 88.5, the pads
+CAL_PITCH = C.CALIPER["pitch"]                             # 56
+LUG_U = (-30.0, -7.0)            # corner_upright.machined: lz0 .. cal face
+CAL_TAP = 12.0
+CAL_BOLT = ("iso4762", "M8", 35.0)
+# motor
+SLEEVE_IN = U.SLEEVE_IN
+SLEEVE_OUT = U.SLEEVE_IN + U.MACH["sleeve_wall"]
+SLEEVE_END = L["motor"][0] - 4.0                           # -151
+CAP_T = 4.0
+CAP_BOSS_R = C.MOTOR["od_mm"] / 2.0                        # on the face
+CAP_SCREW_R = 30.0
+CAP_SCREWS = 4
+CAP_BOLT = ("iso4762", "M5", 16.0)
+CAP_PART = "Motor end cap"
+
+
+def ang_pts(n, r, phase=0.0):
+    return [(r * math.cos(phase + 2 * math.pi * i / n),
+             r * math.sin(phase + 2 * math.pi * i / n)) for i in range(n)]
+
+
+def caliper_pts():
+    th = math.radians(C.CALIPER_ANGLE_DEG)
+    dth = (CAL_PITCH / 2.0) / CAL_R
+    return [(CAL_R * math.cos(th + s * dth), CAL_R * math.sin(th + s * dth))
+            for s in (-1.0, 1.0)]
+
+
+def _revolve_ring(d, part, name, r0, r1, u0, u1, material=None):
+    """An annulus about the part's Z (a new body, of `material`)."""
+    d.call("set_active_part", part=part)
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": name, "plane": {
+            "origin": [0.0, 0.0, float(u0)], "normal": [0.0, 0.0, 1.0],
+            "uAxis": [1.0, 0.0, 0.0]},
+        "entities": [{"type": "circle", "center": [0.0, 0.0],
+                      "radius": float(r1)}] + (
+            [{"type": "circle", "center": [0.0, 0.0], "radius": float(r0)}]
+            if r0 > 0 else [])}), name)
+    fid = M.ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": name, "sketch_id": sk["id"],
+        "distance": float(u1 - u0), "mode": "new_body"}), name)["id"]
+    if material:
+        d.call("set_material", feature_id=fid, material=material)
+    return fid
+
+
+def axial_holes(pts, u0, u1, dia):
+    return [((x, y, 0.0), (0.0, 0.0, 1.0), dia, u0, u1) for x, y in pts]
+
+
+def build_geometry(d, sx, hub_holes_local):
+    """The left corner `sx`'s parts drilled and completed (the right
+    ones are their mirror images). `hub_holes_local`: the studs' (x, y)
+    in the hub's frame (read off the wheel centre's placement)."""
+    hub, disc = f"hub_{sx}", f"disc_{sx}"
+    # the hub's disc flange thickened outboard, and the disc's bell carried
+    # on to a flange lying on it
+    _revolve_ring(d, hub, "disc bolting flange", HUB_DISC_R[0],
+                  HUB_DISC_R[1], *DISC_FLANGE_U, material="aluminum_6061_t6")
+    _revolve_ring(d, disc, "bell extension", BELL_IN, BELL_OUT,
+                  L["disc_flange"][1] + 3.0, BELL_FLANGE_U[1],
+                  material="steel")
+    _revolve_ring(d, disc, "bell bolting flange", BELL_FLANGE_R[0],
+                  BELL_FLANGE_R[1], *BELL_FLANGE_U, material="steel")
+    dp = ang_pts(DISC_BOLTS, DISC_PCD / 2.0)
+    M.drill(d, disc, axial_holes(dp, BELL_FLANGE_U[0] - 0.5,
+                                 BELL_FLANGE_U[1] + 0.5,
+                                 M.clearance_d("M6")), "bell bolt hole")
+    M.drill(d, hub, axial_holes(dp, L["disc_flange"][0] - 0.5,
+                                DISC_FLANGE_U[1] + 0.5, 6.0),
+            "disc bolt thread (M6)")
+    # the studs through the hub's wheel flange
+    M.drill(d, hub, axial_holes(hub_holes_local, HUB_FLANGE[0] - 0.5,
+                                HUB_FLANGE[1] + 0.5, 8.4), "stud hole")
+    # the caliper's two M8: clearance through the upright's lug, threads in
+    # the caliper
+    cp = caliper_pts()
+    M.drill(d, f"upright_mach_{sx}", axial_holes(cp, LUG_U[0] - 0.5,
+                                                 LUG_U[1] + 0.5, 9.0),
+            "caliper bolt hole")
+    M.drill(d, f"caliper_{sx}", axial_holes(cp, LUG_U[1] - 0.5,
+                                            LUG_U[1] + CAL_TAP, 8.0),
+            "caliper thread (M8)")
+    # the motor's inboard face: four M5 threads for the end cap
+    mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
+    M.drill(d, f"motor_{sx}", axial_holes(mp, L["motor"][0] - 0.5,
+                                          L["motor"][0] + 10.0, 5.0),
+            "end cap thread (M5)")
+
+
+def build_cap(d):
+    """The motor's end cap (one part for all four corners): a plate on
+    the sleeve's end face and a boss on the motor's face."""
+    d.call("add_part", name=CAP_PART)
+    _revolve_ring(d, CAP_PART, "plate", 0.0, SLEEVE_OUT,
+                  SLEEVE_END - CAP_T, SLEEVE_END)
+    _revolve_ring(d, CAP_PART, "boss", 0.0, SLEEVE_IN - 1.0, SLEEVE_END,
+                  L["motor"][0])
+    mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
+    M.drill(d, CAP_PART, axial_holes(mp, SLEEVE_END - CAP_T - 0.5,
+                                     L["motor"][0] + 0.5,
+                                     M.clearance_d("M5")), "screw hole")
+    d.call("set_active_part", part=CAP_PART)
+    for b in range(len(d.call("get_state")["bodies"])):
+        d.call("set_material", body=b, material="aluminum_7075_t6")
+
+
+def fasteners_local():
+    """Every fastener of a corner in the corner's frame: (name, standard,
+    size, length, head (x, y, u), out, nut at u or None, the part it
+    rides on, which frame it is in: 'wheel' (the wheel centre's) or
+    'upright' (the upright's, hub's, disc's, motor's))."""
+    out = []
+    for x, y in ang_pts(RIM["bolts"], RIM["bolt_pcd_mm"] / 2.0):
+        # (the nut 0.3 mm off the inner shell's flange: its face is not
+        # quite flat under a nut's corners)
+        out.append(("rim bolt", *RIM_BOLT, (x, y, RIM_STACK[1]),
+                    (0, 0, 1.0), RIM_STACK[0] - 0.3, "wheelcentre", "wheel"))
+    for x, y in ang_pts(W.CENTRE["hub_bolts"], HUB_PCD / 2.0, HUB_PHASE):
+        out.append(("wheel stud", *HUB_BOLT, (x, y, HUB_FLANGE[0]),
+                    (0, 0, -1.0), CENTRE_FACE[1], "wheelcentre", "wheel"))
+    for x, y in ang_pts(DISC_BOLTS, DISC_PCD / 2.0):
+        out.append(("bell bolt", *DISC_BOLT, (x, y, BELL_FLANGE_U[1]),
+                    (0, 0, 1.0), None, "hub", "upright"))
+    for x, y in caliper_pts():
+        out.append(("caliper bolt", *CAL_BOLT, (x, y, LUG_U[0]),
+                    (0, 0, -1.0), None, "upright_mach", "upright"))
+    for x, y in ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4):
+        out.append(("end cap screw", *CAP_BOLT,
+                    (x, y, SLEEVE_END - CAP_T), (0, 0, -1.0), None,
+                    "motor", "upright"))
+    return out

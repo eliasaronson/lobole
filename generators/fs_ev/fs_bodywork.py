@@ -230,22 +230,65 @@ def fem_material():
             "density_kg_m3": 1550.0, "yield_mpa": 300.0}
 
 
-def mount_points(g):
-    """Where the undertray is held: on each lower rail's line, and under
-    each floor cross on the centre line (x, y) on the 5 mm zone's top."""
-    pts = []
+# The undertray's mounts (the mounting round, fs_car_mount): a 4 mm steel
+# tab welded beside a frame tube, its underside on the rails' underside
+# (the floor closeout's top), and an ISO 7380 M6 from above through it
+# into an insert bonded in the 5 mm sandwich: nothing stands below the
+# floor. Beside each lower rail (inboard) and ahead of each floor cross
+# on the centre line; clear of the nodes (the crosses, the main hoop's
+# base, the rear bottom).
+UT_TAB_T = 4.0
+UT_TAB_Z = S.FRAME_FLOOR_Z - S.TUBE["impact"][0] / 2.0   # 42.3
+UT_TAB_BOLT = 11.0        # the screw this far out from the tab's weld
+#                           edge: its middle (the tab 22 out, 30 along)
+UT_RAIL_X = (330.0, 620.0, 900.0, 1110.0, 1290.0, 1520.0, 1680.0)
+UT_CROSSES = ("Seat cross", "MH base", "Rear bay floor cross 1",
+              "Rear bay floor cross 2", "Rear bottom")
+
+
+def _tab_bolt(a, b, r, at, lat):
+    """fs_mount.tube_tab's bolt point for a tab under the tube's
+    underside level (the same arithmetic, without the app)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    u = (b - a) / np.linalg.norm(b - a)
+    lat = np.asarray(lat, float)
+    lat = lat - (lat @ u) * u
+    lat[2] = 0.0
+    lat /= np.linalg.norm(lat)
+    c = a + ((np.asarray(at, float) - a) @ u) * u
+    z0, z1 = UT_TAB_Z, UT_TAB_Z + UT_TAB_T
+    dz = 0.0 if z0 <= c[2] <= z1 else min(abs(z0 - c[2]), abs(z1 - c[2]))
+    e = math.sqrt(r * r - dz * dz) + WELD_GAP
+    p = c + lat * (e + UT_TAB_BOLT)
+    return float(p[0]), float(p[1])
+
+
+def mount_specs(g):
+    """Per mount (mount_points' order): the tube its tab is welded to and
+    the side it stands on (inboard of a rail, ahead of a cross)."""
     rr = _member(g, "Rear lower rail L")
-    for x in (330.0, 620.0, 900.0, 1140.0, 1330.0, 1520.0,
-              rr["points"][-1][0] - 5.0):
-        y = rail_y(g, x)
-        pts += [(x, y), (x, -y)]
-    for nm in ("Seat cross", "MH base", "Rear bay floor cross 1",
-               "Rear bay floor cross 2", "Rear bottom"):
-        try:
-            m = _member(g, nm)
-        except SystemExit:
-            continue
-        pts.append((m["points"][0][0], 0.0))
+    out = []
+    for x in UT_RAIL_X:
+        nm = "Lower rail" if x <= rr["points"][0][0] else "Rear lower rail"
+        out += [(f"{nm} L", (0.0, -1.0, 0.0)), (f"{nm} R", (0.0, 1.0, 0.0))]
+    for nm in UT_CROSSES:
+        out.append((nm, (-1.0, 0.0, 0.0)))
+    return out
+
+
+def mount_points(g):
+    """Where the undertray is held: each mount's screw (x, y), on the
+    5 mm zone's top (the T 8.3 study's fixed patches are here)."""
+    pts = []
+    for nm, lat in mount_specs(g):
+        m = _member(g, nm)
+        a, b = m["points"][0], m["points"][-1]
+        if "rail" in nm:
+            x = UT_RAIL_X[len(pts) // 2]
+            at = (x, _y_on(m, x), a[2])
+        else:
+            at = (a[0], 0.0, a[2])
+        pts.append(_tab_bolt(a, b, m["od"] / 2.0, at, lat))
     return pts
 
 
@@ -1357,12 +1400,101 @@ def rear_wing_obstacles():
     return out
 
 
+WING_MOUNT_T = 4.0        # the wings' mounts: 4 mm steel plates
+
+
+def wing_mount_boxes(g):
+    """The wings' mounts (the mounting round; fs_car_mount builds them and
+    the panels open round them): per side, the front wing's bracket (a web
+    over the lower rail, its edge welded along the rail's side, and a
+    flange on the pylon's inner face, the M6 through both at the pylon's
+    fix: the aero study's fixed patch) and the rear wing's two clevises
+    (two ears either side of the pylon, standing on the rear top cross
+    and on the rear top, an M6 through each). Returns {"front": [(name,
+    xs, ys, zs, union_with_previous)], "rear": [...], "bolts":
+    [(wing, head, out, grip)]}."""
+    import fs_aero as A
+    D = A.design()
+    t = WING_MOUNT_T
+    out = {"front": [], "rear": [], "bolts": []}
+    fw = D["Front wing"]["wing"]
+    fx, fz = fw["pylon_fix"]
+    py0, py1 = fw["pylon_y"]
+    lo = _member(g, "Lower rail L")
+    r = lo["od"] / 2.0
+    for side, s in (("L", 1.0), ("R", -1.0)):
+        # (the rail widens rearward: its widest under the web is at the
+        # web's rear end, where the edge meets it)
+        ry = abs(_y_on(lo, fx - 8.0))
+        # the web 7-12 mm over the rail's axis: its edge on the rail's side
+        e = math.sqrt(r * r - 7.0 ** 2) + WELD_GAP
+        yw = sorted((s * (ry + e), s * (py0 - t)))
+        out["front"].append((f"front wing mount {side} web",
+                             (fx - 26.0, fx - 8.0), yw, (fz + 7.0, fz + 12.0),
+                             False))
+        yf = sorted((s * (py0 - t), s * py0))
+        out["front"].append((f"front wing mount {side} flange",
+                             (fx - 26.0, fx + 20.0), yf, (fz - 13.0, fz + 15.0),
+                             True))
+        out["bolts"].append(("Front wing", (fx, s * py1, fz), (0.0, s, 0.0),
+                             t + (py1 - py0)))
+    rw = D["Rear wing"]["wing"]
+    ry0, ry1 = rw["pylon_y"]
+    cross = _member(g, "Rear top cross (bolted)")
+    top = _member(g, "Rear top")
+    zc = cross["points"][0][2] + cross["od"] / 2.0 + WELD_GAP
+    zt = top["points"][0][2] + top["od"] / 2.0 + WELD_GAP
+    xc, xt = cross["points"][0][0], top["points"][0][0]
+    zb = rw["pylon_foot_z"] + 14.0
+    for side, s in (("L", 1.0), ("R", -1.0)):
+        for ear, (ya, yb) in (("inner", (ry0 - t, ry0)),
+                              ("outer", (ry1, ry1 + t))):
+            ys = sorted((s * ya, s * yb))
+            out["rear"].append((f"rear wing clevis {side} front {ear}",
+                                (xc - 12.0, xc + 18.0), ys, (zc, zb + 14.0),
+                                False))
+            out["rear"].append((f"rear wing clevis {side} rear {ear}",
+                                (xt - 38.0, xt + 2.0), ys, (zt, zb + 14.0),
+                                False))
+        for x in (xc + 5.0, xt - 27.0):
+            out["bolts"].append(("Rear wing", (x, s * (ry1 + t), zb),
+                                 (0.0, s, 0.0), 2 * t + ry1 - ry0))
+    return out
+
+
+def wing_mount_obstacles(g):
+    """The wings' mounts where they cross a panel: each box's centre line
+    across its thinnest way, as segments (with the bolt's nut and head)."""
+    out = []
+    W = wing_mount_boxes(g)
+    for nm, xs, ys, zs, _ in W["front"] + W["rear"]:
+        c = [(xs[0] + xs[1]) / 2.0, (ys[0] + ys[1]) / 2.0,
+             (zs[0] + zs[1]) / 2.0]
+        ext = [xs[1] - xs[0], ys[1] - ys[0], zs[1] - zs[0]]
+        k = int(np.argmax(ext))
+        segs = []
+        # lines along the longest extent, spread over the second one
+        j = sorted(range(3), key=lambda i: ext[i])[1]
+        for f in np.linspace(-0.5, 0.5, 5):
+            a, b = list(c), list(c)
+            a[k] -= ext[k] / 2.0
+            b[k] += ext[k] / 2.0
+            a[j] += f * ext[j]
+            b[j] += f * ext[j]
+            segs.append((np.array(a), np.array(b)))
+        rad = min(ext) / 2.0 + 7.0       # the plate, and a nut beside it
+        out.append((nm, "aero mount", segs, rad))
+    return out
+
+
 def panel_openings(g, P):
     """Every panel's openings (panels() + the parts through each)."""
     hw = hardware_obstacles()
     front = suspension_obstacles("front") + hw
+    wm = wing_mount_obstacles(g)
+    front = front + wm
     rear = suspension_obstacles("rear") + hw + member_obstacles(
-        g, TS_COVER_MEMBERS) + rear_wing_obstacles()
+        g, TS_COVER_MEMBERS) + rear_wing_obstacles() + wm
     for nm, p in P.items():
         obs = rear if nm == "TS cover" else front
         p["openings"] = openings(p["plane"], p["outline"], obs)
@@ -1470,6 +1602,18 @@ def fasteners(g, P, floor=None):
     items = list(P.items()) + ([("Floor closeout", floor)] if floor else [])
     nodes = [np.asarray(m["points"][k], float) for m in g.members
              for k in (0, -1)]
+    # a bent member's arcs: its polyline's corner is not on the tube (the
+    # bend cuts inside it), so no tab within the arc's reach of a corner
+    # (a tab there stood 1.4-3.5 mm off the front hoop: no weld)
+    import fs_frame as F
+    bends = []
+    for m in g.members:
+        q = m["points"]
+        for i in range(1, len(q) - 1):
+            t, _ = F.bend_tangent(q[i - 1], q[i], q[i + 1],
+                                  m.get("former") or 0.0)
+            bends.append((m["name"], np.asarray(q[i], float),
+                          t + TAB_W / 2.0 + 2.0))
     allp = [(k, q) for k, q in items]
     for k, q in list(P.items()):
         if not q.get("symmetric"):
@@ -1488,6 +1632,9 @@ def fasteners(g, P, floor=None):
             for t in np.arange(0.0, 1.0, min(1.0, 10.0 / max(L, 1.0))):
                 q = a + t * (b - a)
                 if min(np.linalg.norm(q - nd) for nd in nodes) < NODE_CLEAR:
+                    continue
+                if any(bn == mn and np.linalg.norm(q - bv) < reach
+                       for bn, bv, reach in bends):
                     continue
                 du = (b - a) / L * (TAB_W / 2.0)
                 top = max(pl.h(q + du), pl.h(q - du), pl.h(q)) + r

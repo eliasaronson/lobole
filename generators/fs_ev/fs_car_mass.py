@@ -190,7 +190,7 @@ def system_of(lf):
         return "frame"
     if top.startswith("susp_"):
         if part.startswith(("upright_mach", "motor", "bearings", "hub",
-                            "disc", "caliper", "wheel")):
+                            "disc", "caliper", "wheel", "Motor end cap")):
             return "corners"
         return "suspension"
     if top.startswith("Accumulator"):
@@ -228,7 +228,8 @@ NOT_MODELLED_KG = {
     # sidepods, the body panels, the floor closeout and the panels' tabs
     # and fasteners are all modelled now (fs_bodywork)
     # the suspension's tabs, bolts, nuts, rod ends and bearings are
-    # modelled now (~1 kg of it)
-    "brake lines and fluid, the other fasteners": 2.0,
+    # modelled, and since the mounting round every other fastener and tab
+    # (fs_car_mount): what is left is the brake lines and fluid
+    "brake lines and fluid": 1.0,
     "harness (belts) and impact attenuator": 3.0,
 }

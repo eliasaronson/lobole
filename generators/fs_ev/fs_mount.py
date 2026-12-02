@@ -1,0 +1,265 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""How the car is held together: the helpers the mounting round uses.
+
+A mate PLACES a part; what HOLDS it is a weld, a bolt, a press fit, a
+clamp (docs/assemblies/README.md#joints-and-attachment). The stages place
+every part; this module adds what holds each to the frame, in the car's
+project, after fs_car has assembled it (fs_car_mount.mount_car):
+
+- `Tree`: the leaves of an assembly with their world placement and the id
+  chain a joint names them by;
+- `contact`: where two placed things are closest (the app's measure);
+- `face_at`: the face of a placed part at a world point (query_geometry
+  on the part, in the part's own frame);
+- `joint`: a weld / bond / press / clamp / clip between two faces that
+  touch, refused by the app over 0.1 mm;
+- `bolt`: a screw and its nut (ISO 4017/4762/7380 + 4032) on an axis;
+- `drill`: a through hole in a part, in the part's own frame.
+"""
+import math
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import fs_car_mass as KM          # noqa: E402
+import susp_hardware as HW        # noqa: E402
+
+JOINT_TOUCH_MM = 0.1     # attach::kJointTouchMm: what add_joint accepts
+
+
+def ok(r, what):
+    if isinstance(r, dict) and r.get("error"):
+        raise SystemExit(f"{what}: {r}")
+    return r
+
+
+class Tree:
+    """Every leaf under assembly `asm` by its path of names ("Frame (car)/
+    Frame"), with its part, world rotation R (a mirrored placement's
+    reflection included), position p and id chain from `asm`."""
+
+    def __init__(self, d, asm):
+        self.d, self.asm = d, asm
+        ids = d.call("list_parts")["parts"]
+        self.by_id = {p["id"]: p["name"] for p in ids}
+        self.kinds = {p["name"]: p["type"] for p in ids}
+        self.leaves = {}
+        for lf in KM.leaves(d, asm, self.by_id, self.kinds):
+            key = "/".join(lf["path"] + (lf["occurrence"],))
+            lf["key"] = key
+            # a repeated name (a bolt) keeps the first; nothing here
+            # addresses fasteners by name
+            self.leaves.setdefault(key, lf)
+        d.call("set_active_part", part=asm)
+
+    def __getitem__(self, path):
+        if path not in self.leaves:
+            near = [k for k in self.leaves if path.split("/")[-1] in k][:8]
+            raise SystemExit(f"{self.asm}: no leaf '{path}' (near: {near})")
+        return self.leaves[path]
+
+    def under(self, prefix):
+        return {k: v for k, v in self.leaves.items()
+                if k == prefix or k.startswith(prefix + "/")}
+
+    @staticmethod
+    def local(lf, w):
+        """A world point in the leaf's part frame (R is orthogonal, a
+        mirror's reflection included, so its inverse is its transpose)."""
+        return lf["R"].T @ (np.asarray(w, float) - lf["p"])
+
+    @staticmethod
+    def world(lf, q):
+        return lf["R"] @ np.asarray(q, float) + lf["p"]
+
+    @staticmethod
+    def world_dir(lf, v):
+        return lf["R"] @ np.asarray(v, float)
+
+
+def contact(d, a, b):
+    """The app's minimum distance between two measure sides ({occurrence:
+    path} or {feature_id, part}); (distance, point on a, point on b)."""
+    r = ok(d.call("measure", a=a, b=b), f"measure {a} {b}")
+    return r["distance"], np.array(r["point_a"]), np.array(r["point_b"])
+
+
+def face_at(d, lf, w, toward=None, tol=0.05):
+    """The face of leaf `lf` through world point `w`; where several meet
+    there (an edge), the one whose outward normal points most along
+    `toward` (world)."""
+    q = Tree.local(lf, w)
+    r = d.call("query_geometry", part=lf["part"], element_type="face",
+               on_point=[float(v) for v in q], max_distance=tol)
+    m = [x for x in r.get("matches", []) if x.get("element")]
+    if not m:
+        raise SystemExit(f"no named face of {lf['part']} at {np.round(q, 3)} "
+                         f"(world {np.round(w, 2)}): {r}")
+    if len(m) > 1 and toward is not None:
+        t = lf["R"].T @ np.asarray(toward, float)
+
+        def score(x):
+            n = x.get("normal")
+            if n is None or x.get("kind") != "plane":
+                return 0.0
+            return float(np.dot(n, t))
+        m.sort(key=score, reverse=True)
+    return {"feature_id": m[0]["created_by"], "element": m[0]["element"]}
+
+
+def side(lf, face):
+    ids = list(lf["ids"])
+    s = {"occurrence": ids[0], "face": face}
+    if len(ids) > 1:
+        s["inner_path"] = ids[1:]
+    return s
+
+
+def joint(d, kind, name, la, pa, lb, pb):
+    """A joint between leaf la at world point pa and leaf lb at pb (the
+    two points where they touch, from `contact`), in the active assembly
+    (the one both leaves' id chains start from)."""
+    n = np.asarray(pb, float) - np.asarray(pa, float)
+    fa = face_at(d, la, pa, toward=n if np.linalg.norm(n) > 1e-9 else None)
+    fb = face_at(d, lb, pb, toward=-n if np.linalg.norm(n) > 1e-9 else None)
+    return ok(d.call("add_joint", kind=kind, name=name, a=side(la, fa),
+                     b=side(lb, fb)), f"joint {name}")
+
+
+def join_touching(d, kind, name, la, lb, a_body=None, b_body=None):
+    """A joint where two leaves (or one body of each, {feature_id, part}:
+    only for a leaf placed at the identity) touch; refused when they are
+    apart, naming the gap."""
+    A = a_body or {"occurrence": la["key"]}
+    B = b_body or {"occurrence": lb["key"]}
+    dist, pa, pb = contact(d, A, B)
+    if dist > JOINT_TOUCH_MM:
+        raise SystemExit(f"{name}: {dist:.3f} mm apart at {np.round(pa, 1)}")
+    return joint(d, kind, name, la, pa, lb, pb)
+
+
+def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None):
+    """A screw whose head bears at `head` (world, in the active assembly's
+    frame: every sub-assembly is placed at the identity), its shank going
+    along -out through `grip` mm of material, and its nut on the far face.
+    Returns (screw occurrence, nut occurrence or None)."""
+    out = HW.unit(out)
+    head = np.asarray(head, float)
+    L = length or (HW.bolt_length(grip, size, nut) if std == "iso4017"
+                   else screw_length(grip, size, nut))
+    r = ok(d.call("add_fastener", standard=std, size=size, length=float(L),
+                  position=[float(v) for v in head],
+                  orientation=HW.quat_z(-out)), f"{std} {size}")
+    n = None
+    if nut:
+        nr = ok(d.call("add_fastener", standard="iso4032", size=size,
+                       position=[float(v) for v in head - out * grip],
+                       orientation=HW.quat_z(out)), f"nut {size}")
+        n = nr["occurrence"]
+    return r["occurrence"], n
+
+
+ISO4762_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)
+
+
+def screw_length(grip, size, nut=True, tapped=None):
+    """A stocked length for a cap screw: through `grip` and its nut, or
+    `tapped` mm into a threaded part (no nut)."""
+    need = grip + (HW.NUT_M.get(size, 0.8 * float(size[1:])) +
+                   2 * HW.PITCH.get(size, 1.0) if nut else (tapped or 0.0))
+    for L in ISO4762_L:
+        if L >= need:
+            return L
+    raise SystemExit(f"no {size} screw long enough for {need:.1f} mm")
+
+
+def drill(d, part, holes, name):
+    """Through holes in `part`, each (centre, axis, diameter, from_mm,
+    to_mm) in the part's own frame: a cylinder along axis from centre +
+    axis*from to centre + axis*to, cut from every body it meets."""
+    d.call("set_active_part", part=part)
+    for k, (c, ax, dia, a, b) in enumerate(holes):
+        ax = HW.unit(ax)
+        c = np.asarray(c, float)
+        u = HW.any_x(ax)
+        o = c + ax * a
+        sk = ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"{name} {k + 1}",
+            "plane": {"origin": [float(v) for v in o],
+                      "normal": [float(v) for v in ax],
+                      "uAxis": [float(v) for v in u]},
+            "entities": [{"type": "circle", "center": [0.0, 0.0],
+                          "radius": float(dia) / 2.0}]}), name)
+        ok(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"{name} {k + 1}",
+            "sketch_id": sk["id"], "distance": float(b - a),
+            "mode": "cut"}), name)
+
+
+def clearance_d(size):
+    """ISO 273 medium clearance hole."""
+    return {"M5": 5.5, "M6": 6.6, "M8": 9.0, "M10": 11.0,
+            "M12": 13.5}[size]
+
+
+def ring(n, pcd, phase=0.0):
+    return [(pcd / 2 * math.cos(phase + 2 * math.pi * i / n),
+             pcd / 2 * math.sin(phase + 2 * math.pi * i / n))
+            for i in range(n)]
+
+
+WELD_GAP = 0.05          # a welded tab's face short of its tube (the root
+#                          gap; fs_bodywork's tabs leave the same)
+
+
+def tube_tab(d, part, name, a, b, r, at, lat, z_face, t, up, along=30.0,
+             out=22.0):
+    """A flat steel tab welded beside a (near) horizontal tube, its face
+    flush with `z_face` so a part resting there bolts down onto it.
+
+    The tube runs a -> b (its axis, radius r); the tab sits at the axis
+    point nearest `at`, on the side `lat` (horizontal, square to the
+    axis). `up` +1: the part is above, the tab's top at z_face; -1: the
+    part is below, the tab's underside at z_face. Its edge stands
+    WELD_GAP off the tube where the tube comes nearest the plate's
+    thickness (a fillet weld along that line). Returns the bolt's (x, y)
+    (the plate's middle) and the plate's z span."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    u = (b - a) / np.linalg.norm(b - a)
+    lat = np.asarray(lat, float)
+    lat = lat - (lat @ u) * u
+    lat[2] = 0.0
+    lat /= np.linalg.norm(lat)
+    c = a + ((np.asarray(at, float) - a) @ u) * u
+    z0, z1 = (z_face - t, z_face) if up > 0 else (z_face, z_face + t)
+    dz = 0.0 if z0 <= c[2] <= z1 else min(abs(z0 - c[2]), abs(z1 - c[2]))
+    if dz >= r:
+        raise SystemExit(f"{name}: a tab at z {z0:.1f}-{z1:.1f} does not "
+                         f"reach the tube (axis z {c[2]:.1f}, r {r})")
+    e = math.sqrt(r * r - dz * dz) + WELD_GAP
+    ua = np.array([u[0], u[1], 0.0])
+    ua /= np.linalg.norm(ua)
+    p0 = c + lat * e
+    corners = [p0 - ua * along / 2, p0 + ua * along / 2,
+               p0 + ua * along / 2 + lat * out, p0 - ua * along / 2 + lat * out]
+    d.call("set_active_part", part=part)
+    sk = ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": name, "plane": {
+            "origin": [0.0, 0.0, float(z0)], "normal": [0.0, 0.0, 1.0],
+            "uAxis": [1.0, 0.0, 0.0]},
+        "entities": [{"type": "line",
+                      "a": [float(corners[i][0]), float(corners[i][1])],
+                      "b": [float(corners[(i + 1) % 4][0]),
+                            float(corners[(i + 1) % 4][1])]}
+                     for i in range(4)]}), name)
+    ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": name, "sketch_id": sk["id"],
+        "distance": float(t), "mode": "new_body"}), name)
+    bolt = p0 + lat * out / 2.0
+    return (float(bolt[0]), float(bolt[1])), (z0, z1)
