@@ -4881,9 +4881,11 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         row["catalogue_mass_g"] = *r.catalogueMassG;
       rows.push_back(row);
     }
-    json bySource = {{"bought", 0}, {"made", 0}, {"unsourced", 0}};
+    std::map<std::string, size_t> counted = {
+        {"bought", 0}, {"made", 0}, {"unsourced", 0}};
     for (const ui::BomRow& r : bom.rows)
-      bySource[r.source] = bySource[r.source].get<int>() + 1;
+      counted[r.source]++;
+    const json bySource = counted;
     json out = {
         {"rows", rows},
         {"by_source", bySource},

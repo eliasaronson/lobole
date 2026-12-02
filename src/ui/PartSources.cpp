@@ -279,7 +279,7 @@ void FillRowSource(AppState& state, const Document* part, BomRow& row) {
     row.process = partsource::ProcessName(s.process);
     // The part's own document, not the configured copy the row was weighed
     // in: a flat pattern is a feature of the part whatever configuration
-    // the placement shows.
+    // the placement shows -- the live part.
     const Document* own = PartDocById(state, row.partId);
     const FoundOutput found =
         FindOutput(state, row.partId, own ? *own : *part, s.process);
@@ -308,6 +308,8 @@ SourcesReport CheckSources(AppState& state, const BomTable& bom) {
     c.partNumber = r.partNumber;
     c.process = r.process;
     c.output = r.output;
+    // Its source, features and outputs, whatever configuration the row was
+    // weighed in: the live part.
     const Document* part = PartDocById(state, r.partId);
     const auto add = [&](std::string what, const char* st, std::string why) {
       c.checks.push_back({std::move(what), st, std::move(why)});

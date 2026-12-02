@@ -12,6 +12,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "ui/AppState.h"
+#include "ui/ExprInput.h"   // ExprInputDouble
 #include "ui/PanelLayout.h" // LeftLabel
 #include "ui/TextFit.h"     // TextDisabledWrapped
 #include "ui/Widgets.h"     // SectionHeader
@@ -120,7 +121,7 @@ void DrawPartSourceSection(AppState& state) {
     LeftLabel("Catalogue g");
     double mass = draft.catalogueMassG.value_or(0.0);
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputDouble("###source_mass", &mass, 0.0, 0.0, "%.4g"))
+    if (ExprInputDouble(state, "###source_mass", &mass, "%.4g"))
       draft.catalogueMassG =
           mass > 0.0 ? std::optional<double>(mass) : std::nullopt;
     ImGui::SetItemTooltip("What the catalogue says one weighs; 0 = not "
