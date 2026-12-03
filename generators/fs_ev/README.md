@@ -102,7 +102,8 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   the ground, the rules' zones as requirements, the TSAL's rays, EV 4.4.3's
   cable lengths, and the numbers (`cooling`, `lv`, `pump`).
 - `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
-  braking strategy x cooling), points and sensitivities.
+  braking strategy x cooling), points and sensitivities, and the price of
+  a kg in points against a held yardstick (`mass_price`).
 - `accumulator_thermal.json`: `fs_acc_thermal.py`'s operating point, the
   cells' conductance, the fan arrangements compared, endurance lap by lap
   (the stage runs it when it is older than its modules).
@@ -224,10 +225,10 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-03, round 4)
+## The car as measured (2026-12-03, the mass round)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
-because the app's assembly total weighs envelopes as solids (333.4 kg
+because the app's assembly total weighs envelopes as solids (326.3 kg
 with the driver's segments, `Car with driver`).
 The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
 as-modelled car's mass centre) moved to the car's origin, each corrected
@@ -246,20 +247,22 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 248.0 kg | <= 205 | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 248.7 kg | <= 205 | miss |
-| mass with driver | 323.0 kg | | |
-| CoG with driver (x from the front axle, z up) | 803.7, 1.8, 255.9 mm | z <= 270 | pass |
-| CoG without driver | 884.5, 2.3, 225.5 mm | | |
-| front / rear, with driver | 47.8 / 52.2 % | 45-49 % front | pass |
+| mass without driver, modelled parts | 241.0 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled | 241.7 kg | <= 205 | miss |
+| mass with driver | 316.0 kg | | |
+| CoG with driver (x from the front axle, z up) | 805.7, 1.6, 255.7 mm | z <= 270 | pass |
+| CoG without driver | 889.5, 2.1, 224.3 mm | | |
+| front / rear, with driver | 47.7 / 52.3 % | 45-49 % front | pass |
 | tilt (T 2.9.3), static rigid criterion | h 256 < 344 mm; tips at 66.7 deg | 60 deg | pass |
 | lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 156 / 131 / 39 kg m^2 | | |
-| with driver (app) | 172 / 150 / 42 kg m^2 | | |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 151 / 127 / 37 kg m^2 | | |
+| with driver (app) | 168 / 146 / 41 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.51 kg | <= 30 | miss |
 
-The table is round 4's run (every stage re-run). Against round 3 (242.7
+The table is the mass round's run (every stage re-run): 7.0 kg under
+round 4's 248.0, of which 3.7 kg is design and 3.3 kg envelopes that were
+weighed as solids ([Mass round](#mass-round)). Round 4 against round 3 (242.7
 kg modelled, 246.7 with its 4 kg allowance): +5.3 kg modelled, +2.0 with
 the allowance, which went from 4 kg (brake lines 1, belts and IA 3) to
 0.7 (`fs_car_mass.NOT_MODELLED_KG`, an estimate: the TSAC's internal HV
@@ -276,15 +279,15 @@ structure +1.04, its split -1.12). CoG with the driver 0.5 mm lower.
 | system | corrected kg | app kg (as modelled) | of it bought | CoG z mm |
 |---|---|---|---|---|
 | frame (84 members; the accumulator's, the cockpit's, the undertray's tabs, the wings' mounts, the firewall's stand-offs, the nose's brackets) | 40.7 | 40.7 | 0 | 310 |
-| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 18.0 | 18.0 | 7.8 | 228 |
-| corners x4 (wheel, tire, upright, motor and its end cap, planetary, hub, bearings, disc, caliper) | 63.5 | 63.5 | 41.0 | 199 |
+| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 17.1 | 17.1 | 6.9 | 225 |
+| corners x4 (wheel, tire, upright, motor and its end cap, planetary, hub, bearings, disc, caliper) | 62.2 | 62.2 | 40.5 | 199 |
 | accumulator (cells, container, bay items, mounts and their fasteners: [The accumulator](#mass)) | 50.1 | 48.4 | 40.0 | 157 |
-| controls and cockpit (with the rack's mount and their bolts, the brake's bought parts; the accelerator is the systems') | 11.8 | 21.4 | 2.3 | 314 |
-| aero (two wings, their bolts) | 9.4 | 9.4 | 0.1 | 471 |
-| bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and their screws) | 9.6 | 30.2 | 0.3 | 162 |
-| systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 17.3 | 17.3 | 12.6 | 135 |
-| systems: cooling (radiators, fans, shrouds, pumps, tanks, hoses with water) | 10.4 | 10.4 | 8.2 | 208 |
-| systems: LV and shutdown (LV battery, electronics, switches, buttons, TSAL, brake light) | 7.8 | 7.8 | 5.4 | 259 |
+| controls and cockpit (with the rack's mount and their bolts, the brake's bought parts; the accelerator is the systems') | 11.3 | 20.9 | 2.3 | 314 |
+| aero (two wings, their bolts) | 8.3 | 8.3 | 0.1 | 477 |
+| bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and their screws) | 9.0 | 29.6 | 0.3 | 156 |
+| systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 16.1 | 16.1 | 12.6 | 133 |
+| systems: cooling (radiators, fans, shrouds, pumps, tanks, hoses with water) | 9.4 | 9.4 | 8.2 | 197 |
+| systems: LV and shutdown (LV battery, electronics, switches, buttons, TSAL, brake light) | 7.4 | 7.4 | 5.4 | 260 |
 | systems: dash and controls (display, switch panel, QR, accelerator, APPS, BSE) | 1.8 | 1.8 | 1.0 | 423 |
 | systems: harness (HV, phase, LV, conduit, clips) | 1.8 | 1.8 | 1.7 | 226 |
 | systems: brake lines (hard lines, unions, tee, hoses, with fluid) | 0.7 | 0.7 | 0.6 | 193 |
@@ -296,8 +299,8 @@ The suspension doubled (8.1 -> 16.6 kg): the 30 frame tabs are 3.8 kg
 (the box brackets and the wide tabs a wishbone's oblique legs need, with
 their long spacer bosses, are most of it: the first thing to lighten), the
 bought joints, bolts and nuts 4.0 kg, the wishbones' housings and the
-links' inserts the rest, and the dampers as solid envelopes 2.5 kg for
-four (an Öhlins TTX25 is ~0.4 kg each: the next correction to make). The app's rod ends
+links' inserts the rest; the dampers weigh Öhlins' 394 g each since the
+mass round (the solid envelopes were 624 g). The app's rod ends
 weigh 36 % over SKF's (a SAKAC 8 M is 43.5 g as modelled, 32 g in the
 catalogue: no wrench flats), 0.3 kg over the car's 24: left uncorrected.
 
@@ -305,6 +308,91 @@ catalogue: no wrench flats), 0.3 kg over the car's 24: left uncorrected.
 master cylinders, the cells and the TSAC's electrical parts, the steering
 wheel, and the systems' bought parts (their `set_part_source`). No competitive car's budget is cited: the reference is the spec's own
 target (205 kg without driver, 30 kg frame).
+
+### Mass round
+
+**What a kg is worth.** `fs_laptime.mass_price` runs the built pack on the
+car as measured with 10 kg off and on, scored against a held yardstick
+(`laptime.json` `mass_price`; the packs' own points are relative to the
+best modelled time, which moves with the car): **0.70 points a kg** over
+the five dynamic events, about half of it endurance and efficiency. So a
+reduction pays when it costs no points elsewhere and no risk worth more
+than 0.7 points a kg; 0.1 kg is 0.07 points, so the round went after the
+large items and the envelopes.
+
+**Taken** (`car.json` per part, before and after; every check re-run):
+
+| what | kg | points | its check |
+|---|---|---|---|
+| wing skins 1.2 -> 0.9 mm (four 0.22 mm plies), endplates 3.0 -> 2.5 mm (`fs_aero.SKIN`, `PLATE`) | -1.05 | +0.7 | T 8.3: front 1.1-5.7 mm, rear 0.06-3.0 mm of 10 / 25 (the aero stage's studies, E smeared to the skin: upper bounds); the skin's bending stress at 33 m/s ~6 MPa by hand (945 N on the rear wing, a third on the main element cantilevered 567 mm from its stay, I 116 000 mm^4) against a first-ply 300 |
+| nose and sidepod shells 1.2 -> 0.9 mm (`fs_bodywork.SHELL`) | -0.57 | +0.4 | the aero stage's fit, panel and cockpit-ray requirements; the car's clash sweep |
+| disc bells in Ti-6Al-4V, the same 2.5 mm section (the ring stays steel, riveted) | -0.78 | +0.5 | geometry unchanged: the corner stage's clearances (T 2.6.4 5.79 mm) and the car's clash sweep; titanium's 880 MPa over the steel's |
+| TS bay: enclosure floor 3 -> 2 mm, walls 2 -> 1.5, lid 2 -> 1 (`fs_systems.ENC`) | -1.28 | +0.9 | the walls are 140 mm deep beams between the ears (3 g bump ~2 MPa), the floor carries each screw's 46 N 35 mm to a wall (~30 MPa against 5052's welded 89.6); the lid stays over T 4.8.7's 0.5 mm; clash and attachment |
+| **design, total** | **-3.69** | **+2.6** | |
+| header tanks: a 60 x 1.5 tube with 2 mm caps, not a solid cylinder | -1.02 | (model) | 0.2 L inside; the hoses' clamps on it |
+| printed BSPD and SDC housings in PETG at their stated 90 g, not solid aluminium | -0.39 | (model) | sources: printed, PETG |
+| Öhlins TTX25 at 394 g (the envelope 624 g) | -0.92 | (model) | Öhlins' catalogue |
+| SKF 71816 + 61814 at 0.15 + 0.14 kg (the envelope 0.42) | -0.52 | (model) | SKF's catalogue |
+| steering U-joints at ~385 g (the solid 631 g) | -0.49 | (model) | a retailer's 0.85 lb for a 3/4 in steel needle joint: an estimate |
+| **envelopes weighed as solids, total** | **-3.34** | | the car was always this light; the model now says so |
+
+248.0 -> **241.0 kg** modelled (241.7 with the allowance). The lap model
+scores the car 376.6 -> 381.5 points against round 4's yardstick: +4.8,
+of which +2.6 is the design (the rest is the model catching up with the
+car). CoG with the driver 255.9 -> 255.7 mm.
+
+**Rejected, with the numbers:**
+
+- **Fewer cells.** Same box, fewer series groups (`fs_laptime`, each cell
+  71 g plus its 16.5 g share of holder and busbar): 132s3p saves 2.1 kg
+  and loses 1.7 points (76.8 kW at full charge, not 80; the hottest cell
+  2 K warmer); 126s3p -3.7 kg, -7.8 points; 120s3p -5.3 kg, -10.7. The
+  pack's power and thermal margin are worth more than its mass. The other
+  way pays: pack D (P50B 140s4p, eight sections) scores 381.2 against C's
+  376.5 in `laptime.json` despite its +12 kg, because 50 kW finishes
+  endurance with it; it needs a longer accumulator box and rear bay
+  (the plan's item 12).
+- **The frame's tubes**: every primary member is at its T 3.2.1 row's
+  area (25.4 x 1.65 has 123.1 mm^2 against the row's 119): 25.4 x 1.6,
+  the row's own section, would take 0.7 kg off the 24.5 kg of impact and
+  harness tube, but 0.065 in (1.65) is the wall stocked in 4130; not
+  verified to be bought. What holds the frame at 40 kg is its layout
+  ([What holds the frame above 30 kg](#what-holds-the-frame-above-30-kg)).
+- **The LV battery as 8s4p**: -0.7 kg (+0.5 points) at 86 % depth of
+  discharge after endurance and 15 minutes standing; a flat LV battery
+  ends endurance (~210 points), so a 0.2 % chance of it costs more than
+  the mass is worth. A DC-DC from the TS instead costs 7 % of the scored
+  energy.
+- **Titanium suspension bolts** (-1.4 kg of the 3.3 kg of steel bolts):
+  T 10.1's critical fasteners are 8.8 or better, a property class titanium
+  is not graded in; an equivalence argument at scrutineering for 1 point.
+- **The inverters**: AMK's older quad unit is 1.6 kg lighter and no longer
+  in AMK's kit list; another make loses the AMK motors' encoder and
+  parameter integration.
+- **One cooling circuit**: 2.1 kW into one sidepod's core needs a core the
+  172 mm sidepod does not hold; the two radiators run the water at 39.2 C
+  against the motors' 40 C on a 30 C day, so neither shrinks.
+- **The accumulator's walls**: 6ga walls hold EV 5.5.8 at 1.72 against
+  the 1.5 design target; 3.2 mm would put ~1.64 times the stress there
+  (FoS ~1.1). **The uprights** at FoS 3.4-3.65: round 4's thinner arms
+  failed the target of 2 (1.49-1.79).
+- **Not done, and worth doing next**: the suspension's 30 frame tabs
+  (3.8 kg, the box brackets and their spacer bosses; a redesign re-runs
+  the suspension and corner stages), the pedal tray's 1.06 kg (6 mm
+  plate with no study of its 2 kN load path to pocket it against), the
+  wing pylons and stays (no stress model of the plates), the steering's
+  pinion and bearing housings (solid steel envelopes, 0.5 kg).
+
+**The target.** 205 kg is not reachable without losing points. Of the
+241.7 kg, 146.6 are items the round kept for a reason: the frame at the
+rules' tube areas 40.7, the pack (cells, segments, container, bay) 50.1
+(fewer cells lose points), the bought wheels 21.8, motors 14.2, inverters
+12.6 and the planetaries 7.2. 205 would take 36.7 kg out of the other
+95 (suspension, controls, wings and body, cooling, LV, harness, safety
+items): 39 % of all of them, the wings' downforce among them. **The
+target that maximises points for this layout is the car as built,
+241.7 kg**, less what the "not done" list above finds (~2-3 kg); the next
+points are in the pack (D), not in mass.
 
 ### Rules
 
@@ -411,15 +499,18 @@ would otherwise face.
   cylinders), its rear section |y| 217 and z 103-392, enclosing the
   panels' front ends; the underside 6.7 mm over the front wing's main
   element. Every surface slopes 10-23 deg from the forward direction, the
-  tip's perimeter rounded 40 (T 2.3.4). 0.59 kg.
-- **Sidepods**: 1.2 mm CFRP skins from x 320 to 1137, 12 mm outboard of the
-  side impact tubes to |y| 480, their top at z 386.2. 1.86 kg the pair.
+  tip's perimeter rounded 40 (T 2.3.4). 0.44 kg (0.9 mm skin since the
+  mass round; 0.59 at 1.2).
+- **Sidepods**: 0.9 mm CFRP skins (four 0.22 mm plies; 1.2 until the mass
+  round) from x 320 to 1137, 12 mm outboard of the side impact tubes to
+  |y| 480, their top at z 386.2. 1.29 kg the pair.
 - **The wings on the new frame**: the rear pylons at |y| 130 (they were at
   170, where the main hoop brace ran through their front edge: 3443 mm^3),
   24 mm clear of it now; the front pylons at |y| 232 and the front flaps'
   inner ends at 226 (were 214 / 208), outboard of the footwell's side
-  panels. T 8.3 on both wings re-run: 0.99-4.99 mm (front), every case
-  passing.
+  panels. T 8.3 on both wings re-run: 1.14-5.74 mm (front), 0.06-2.99
+  (rear) with the mass round's 0.9 mm skins and 2.5 mm endplates, every
+  case passing.
 - **Aero forces, a hand estimate** (`aero_forces`, no CFD): the planforms
   moved under 1 %, so the downforce is where it was: 133 / 370 N front and
   195 / 543 N rear at 15 / 25 m/s. The drag is new, the same kind of
@@ -553,8 +644,8 @@ long against 339). The one place inside both is the wedge under the
 seat's 50 deg back: x 760-1138 (the seat's underside at x 760 is 227 mm
 up; the main hoop's base at 1140), between the lower rails, z 72-212. The
 two units lie there side by side (y +-8 to +-191), cold plates down, in a
-welded 2 mm 5052 enclosure (`Inverter enclosure`: floor 3 mm, a flange and
-a rib under the lid), 20 mm ahead of them for the cold plates' coolant
+welded 1.5 mm 5052 enclosure (`Inverter enclosure`: floor 2 mm, a flange and
+a rib under the lid; 2 / 3 mm until the mass round), 20 mm ahead of them for the cold plates' coolant
 elbows. Their CoG is at z ~140: the low place is also the right one for
 the car's 270 mm target. Each unit drives the motors of its side (left unit:
 FL and RL), so its phase leads run out of its own side.
@@ -569,7 +660,7 @@ the enclosure's rear wall to the units' DC terminals (a 16 mm2 for 80 kW /
 channel (X08), from the LV plate.
 
 **The TS bay closed to the cockpit (T 4.8):** the enclosure's lid is the
-bay's top (2 mm Al lid under 1.5 mm FR4, 755-1171, obround cut-outs round
+bay's top (1 mm Al lid under 1.5 mm FR4, 755-1171, obround cut-outs round
 the main hoop's low V legs) and a front plate closes the bay from the floor
 to the lid (0.5 Al + 1.5 FR4, bolted to the enclosure's front wall,
 overlapped 3 mm by the lid). Everything in the bay -- the units, the LV
@@ -756,33 +847,34 @@ against the straight line from where it leaves (`systems.json`
 
 | system (car.json `mass.by_system`) | allowance was | modelled | of it bought | CoG z |
 |---|---|---|---|---|
-| inverters (two units 12.6, enclosure, lid and front plate, coolant pipes) | 7 | 17.3 kg | 12.6 | 135 mm |
-| cooling (two radiators, fans, shrouds, pumps, header tanks, catch cans, hoses with water) | 6 | 10.4 kg | 8.2 | 208 |
-| LV and shutdown (battery 3.04 kg of cells and its case, VCU, DC-DC, fuses, BSPD and SDC boards, inertia switch, master switches, side buttons, TSAL, brake light, the plate) | 3 | 7.8 kg | 5.4 | 259 |
+| inverters (two units 12.6, enclosure, lid and front plate, coolant pipes) | 7 | 16.1 kg | 12.6 | 133 mm |
+| cooling (two radiators, fans, shrouds, pumps, header tanks, catch cans, hoses with water) | 6 | 9.4 kg | 8.2 | 197 |
+| LV and shutdown (battery 3.04 kg of cells and its case, VCU, DC-DC, fuses, BSPD and SDC boards, inertia switch, master switches, side buttons, TSAL, brake light, the plate) | 3 | 7.4 kg | 5.4 | 260 |
 | dash and controls (display and bracket, switch panel and its seven items, QR, accelerator, APPS, BSE) | (in LV) | 1.8 kg | 1.0 | 423 |
 | harness (HV DC, phase, LV, conduit, clips) | 6 | 1.8 kg | 1.7 | 226 |
-| their fasteners | | 0.8 kg | 0.8 | 226 |
-| **total** | **22** | **39.9 kg** | 29.6 | ~190 |
+| their fasteners | | 0.9 kg | 0.9 | 269 |
+| **total** | **22** | **37.3 kg** | 29.7 | ~190 |
 
 The allowance was 18 kg light: the inverters alone are 12.6 kg against 7,
-and their enclosure, lid and the TS bay's firewall layers another 4.7. The
+and their enclosure, lid and the TS bay's firewall layers another 3.5. The
 harness is lighter than allowed (the cable masses are estimates: Coroplast
 and AMK publish none). What is left of the allowance is the brake lines and
 fluid with the fasteners not modelled (2 kg) and the belts and impact
 attenuator (3 kg).
 
-**The car** (round 4): 248.0 kg modelled, 248.7 kg with the 0.7 kg
-allowance, against the 205 kg target: a miss by 44 kg. **CoG with the
-driver: 255.9 mm**; 47.8 % front (45-49 %). **Lap model** (`fs_laptime.py`
-on the measured car: its mass, CoG and split read from `car.json`; pack C
-as built adds nothing now, where it added its 1.4 kg over pack A a second
-time): acceleration 3.60 -> 3.57 s, autocross 53.86 -> 53.83 s, **376.6
-points over the five dynamic events (376.6)** at the 35 kW map.
+**The car** (the mass round): 241.0 kg modelled, 241.7 kg with the 0.7
+kg allowance, against the spec's 205 kg ([Mass round](#mass-round) says
+why 241.7 is the target this layout scores best at). **CoG with the
+driver: 255.7 mm**; 47.7 % front (45-49 %). **Lap model** (`fs_laptime.py`
+on the measured car: its mass, CoG and split read from `car.json`):
+acceleration 3.57 -> 3.55 s, autocross 53.83 -> 53.71 s, **381.5 points
+over the five dynamic events** against round 4's yardstick (376.6 then;
+`laptime.json`'s own scoring, relative to the best modelled time, reads
+376.5 because the yardstick moved with the car).
 
-What would take mass out first: the enclosure and the TS bay's layers in
-1.5 mm (-1.1 kg), the LV battery as 8s4p (-0.6 kg of cells, at 86 % depth
-of discharge), a lighter radiator shroud; and the frame's 9 kg over its
-target remains the largest single item.
+The systems' mass round took the TS bay to 1.5 / 2 / 1 mm sheet (-1.28
+kg) and weighed the header tanks and the printed housings as built (-1.41
+kg); the LV battery stays 8s5p ([Mass round](#mass-round)).
 
 ## Brakes, restraint, the impact attenuator and the jacks (round 4)
 
@@ -1400,7 +1492,8 @@ inboard, and `fs_corner.brake_layout` places it from three constraints:
 
 A bigger disc puts the caliper's top further into the shell's cone and the
 stack further in; the smallest that passes the bell is the choice. The disc
-is now at u 16 (it was 63), on a 2.5 mm steel bell back over the end wall
+is now at u 16 (it was 63), on a 2.5 mm bell (Ti-6Al-4V since the mass round, riveted to the steel
+ring) back over the end wall
 to the hub's disc flange. Checked by requirements, not by eye: the rim
 clears the caliper by 5.79 mm (T 2.6.4, against the modelled shells), the
 caliper clears the wheel's centre by 18.2, the disc runs 2.0 clear of the
@@ -1591,10 +1684,11 @@ the frame's narrow pickup envelope, unchanged from the first round.
 
 ## Open design questions
 
-- **Mass**: the modelled car is 248.0 kg; with the allowance for what is
-  not modelled 248.7 kg against 205. The frame is 9.5 kg over its 30 kg
-  target ([what holds it there](#what-holds-the-frame-above-30-kg)), and
-  the corners are 16 kg each. CoG with driver 255.9 mm against 270.
+- **Mass**: the modelled car is 241.0 kg; with the allowance for what is
+  not modelled 241.7 kg against the spec's 205, which this layout cannot
+  reach without losing points ([Mass round](#mass-round)). The frame is
+  9.5 kg over its 30 kg target ([what holds it there](#what-holds-the-frame-above-30-kg)),
+  and the corners are 15.5 kg each. CoG with driver 255.7 mm against 270.
 - **What is not yet one purchase**: the wheel, bought under two vendors'
   names (tire and shells in one part). No bought envelope was replaced by
   its vendor's STEP; round 4's own part numbers marked `_verified: False`

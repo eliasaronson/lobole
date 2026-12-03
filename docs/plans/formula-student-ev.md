@@ -20,6 +20,12 @@ reviews asked for that is not built yet.
   within 75 mm of the main hoop's top, every position tried leaves 30-50 %
   of the azimuths hidden by the hoop, its V and its braces
   (`systems.json` `tsal_visibility`).
+- **The car is 241.7 kg against the spec's 205**, which this layout cannot
+  reach without losing points (README "Mass round"): a kg is worth 0.7
+  points, and the frame, the pack and the bought drive are 147 kg of it.
+  Two levers are left: the suspension's frame tabs (3.8 kg) and smaller
+  envelopes, and the pack, where the lap model scores a heavier 4p pack
+  (D) 4.7 points over the built one.
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -45,6 +51,13 @@ fixed by its owner.
     the rule's reading allows, re-checked by the rays.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
+12. **Mass, what is left**: the suspension's 30 frame tabs redesigned
+    (the box brackets and their spacer bosses: `fs_suspension`, re-running
+    the suspension and corner stages); the pedal tray pocketed against a
+    study of its 2 kN load path; the steering's pinion and bearing
+    housings as built, not solid steel. Then the pack: D (P50B 140s4p,
+    eight sections) against C on the accumulator thermal model with its
+    rows, and, if it holds, the longer box and rear bay it needs.
 
 ## Verification
 
@@ -53,4 +66,5 @@ failing row; the car receipt's `clash.to_resolve` is 0 and every suspension
 joint's contact requirement passes; the car's `attached` requirement (the driver held by the harness) and
 the `sourced` requirements of each system and of the whole car pass; `systems.json`'s zones pass and
 its TSAL rays see the lamp from every azimuth but the rule's allowance; the
-car's mass and CoG are reported against 205 kg and 270 mm.
+car's mass and CoG are reported against 205 kg and 270 mm, and
+`laptime.json` `mass_price` gives a kg's points.
