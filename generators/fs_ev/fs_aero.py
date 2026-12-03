@@ -32,6 +32,7 @@ import numpy as np
 
 import fs_spec as S
 import fs_templates as T
+from fs_shapes import plane_face  # noqa: F401  (fs_bodywork's A.plane_face)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -773,15 +774,6 @@ def skin_face(faces, eid, up=True):
     if len(c) > 1:
         c = [f for f in c if (f.get("normal", [0, 0, 1])[2] > 0) == up] or c
     return max(c, key=lambda f: f["area_mm2"])["name"]
-
-
-def plane_face(faces, normal, near):
-    """The planar face with this normal whose centroid is nearest `near`."""
-    c = [f for f in faces if f.get("kind") == "plane" and f.get("normal")
-         and sum(a * b for a, b in zip(f["normal"], normal)) > 0.999]
-    if not c:
-        raise SystemExit(f"no plane face with normal {normal}")
-    return min(c, key=lambda f: math.dist(f["centroid"], near))["name"]
 
 
 def load_cases(dw, ids, faces):

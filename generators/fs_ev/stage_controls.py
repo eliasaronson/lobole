@@ -44,7 +44,7 @@ import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
 import fs_templates as T           # noqa: E402
 import fs_controls as C            # noqa: E402
-import fs_aero as A                # noqa: E402  (its build helpers)
+from fs_shapes import plane_face   # noqa: E402
 from stage_frame import Receipt, _jsonable   # noqa: E402
 from lobole.client import Client   # noqa: E402
 
@@ -1096,7 +1096,7 @@ def main():
                                             C.PIVOT_BORE / 2)},
                          {"type": "fixed",
                           "face": bore_face(fc, pd["bar"], C.BAR_BORE / 2)}]
-            pad_face = A.plane_face(fc, [1.0, 0.0, 0.0],
+            pad_face = plane_face(fc, [1.0, 0.0, 0.0],
                                     [pd["face"][0], C.BRAKE_Y,
                                      pd["face"][1]])
             pedal_load = [{"type": "force", "face": pad_face,
@@ -1114,11 +1114,11 @@ def main():
             d.call("set_active_part", part="Head restraint support")
             fc = faces_of(d)
             hrp = hrd["plate"]
-            front = A.plane_face(fc, [-1.0, 0.0, 0.0],
+            front = plane_face(fc, [-1.0, 0.0, 0.0],
                                  [hrp["x"][0], 0.0, sum(hrp["z"]) / 2])
             hsup = []
             for b in hrd["brackets"]:
-                hsup.append({"type": "fixed", "face": A.plane_face(
+                hsup.append({"type": "fixed", "face": plane_face(
                     fc, [1.0, 0.0, 0.0], [b["x"][1], sum(b["y"]) / 2,
                                           sum(b["z"]) / 2])})
             hload = [{"type": "force", "face": front,

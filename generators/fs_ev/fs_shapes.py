@@ -426,3 +426,13 @@ def housing(name, o, u, v, lu, lv, h, r=4.0, ears=(), ear_hole=4.5,
                           radii=max(r - inset, 0.5),
                           look=lid_look or look))
     return out, holes
+
+
+def plane_face(faces, normal, near):
+    """Of a built body's `faces` (list_elements), the planar face with this
+    normal whose centroid is nearest `near`."""
+    c = [f for f in faces if f.get("kind") == "plane" and f.get("normal")
+         and sum(a * b for a, b in zip(f["normal"], normal)) > 0.999]
+    if not c:
+        raise SystemExit(f"no plane face with normal {normal}")
+    return min(c, key=lambda f: math.dist(f["centroid"], near))["name"]

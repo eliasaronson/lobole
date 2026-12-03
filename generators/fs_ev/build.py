@@ -10,10 +10,13 @@
 Runs frame, suspension, corner, accumulator, controls, aero and car, each
 its own script (stage_*.py) against one app instance. A stage runs only
 when something it is built from changed since its last run: its key is a
-hash of the generator modules it imports (followed through the imports), the
-JSON beside them and the projects of the stages before it. An unchanged
-stage keeps its receipt; each stage also caches its own studies, so a stage
-that does run re-solves only what moved. `--force STAGE` runs one anyway.
+hash of the generator files its last run actually loaded or read (the
+modules it imported, the JSON and snapshots it opened: recorded by running
+the stage under `--trace-stage`) and the projects of the stages before it.
+A stage never run under build.py is keyed on its static import closure
+instead. An unchanged stage keeps its receipt; each stage also caches its
+own studies, so a stage that does run re-solves only what moved.
+`--force STAGE` runs one anyway.
 
 Writes scratch/fs_ev/fs_ev.json (per stage: ran or reused, its wall time,
 its receipt's headline) and the rules report, scratch/fs_ev/rules_report.md
@@ -81,15 +84,28 @@ def local_imports(path, seen=None):
     return seen
 
 
-def stage_key(script, projects):
-    h = hashlib.sha256()
+def static_inputs(script):
+    """What a stage may read, by its source alone: every module its import
+    statements reach (function-level ones too), the JSON beside them and
+    the snapshots. An over-estimate: fs_hardpoints imports fs_aero inside
+    a function, so every stage lands on fs_aero. Used only for a stage no
+    traced run has recorded."""
     files = sorted(local_imports(os.path.join(HERE, script)))
     files += sorted(glob.glob(os.path.join(HERE, "*.json")))
-    # the snapshots one stage writes for another (fs_snapshots)
     files += sorted(glob.glob(os.path.join(HERE, "snapshots", "*.json")))
-    for f in files:
-        h.update(os.path.relpath(f, ROOT).encode())
-        h.update(open(f, "rb").read())
+    return [os.path.relpath(f, ROOT) for f in files]
+
+
+def _sha(rel):
+    p = os.path.join(ROOT, rel)
+    if not os.path.exists(p):
+        return "missing"
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def projects_digest(projects):
+    """The stage projects a stage opens, by each file's size and mtime."""
+    h = hashlib.sha256()
     for p in projects:
         for f in sorted(glob.glob(os.path.join(OUT, p, "**"),
                                   recursive=True)):
@@ -99,7 +115,129 @@ def stage_key(script, projects):
                 st = os.stat(f)
                 h.update(f"{os.path.relpath(f, OUT)}{st.st_size}"
                          f"{st.st_mtime_ns}".encode())
-    return h.hexdigest()[:16], [os.path.relpath(f, ROOT) for f in files]
+    return h.hexdigest()
+
+
+def stage_key(script, projects, inputs=None, hashes=None, proj=None):
+    """(key, input files). `inputs` are the files a traced run recorded
+    (None: the static closure); `hashes` their contents as that run read
+    them (None: as they are now); `proj` the projects' digest (None: as
+    they are now)."""
+    h = hashlib.sha256()
+    files = list(inputs) if inputs is not None else static_inputs(script)
+    for f in files:
+        h.update(f.encode())
+        if inputs is None:
+            # the static key, as build.py has always hashed it
+            h.update(open(os.path.join(ROOT, f), "rb").read())
+        else:
+            h.update((hashes or {}).get(f, _sha(f)).encode())
+    if inputs is None:
+        # the static key's own form (keys written before the trace)
+        for p in projects:
+            for f in sorted(glob.glob(os.path.join(OUT, p, "**"),
+                                      recursive=True)):
+                if os.path.isfile(f) and "/.git/" not in f:
+                    st = os.stat(f)
+                    h.update(f"{os.path.relpath(f, OUT)}{st.st_size}"
+                             f"{st.st_mtime_ns}".encode())
+    else:
+        h.update((proj if proj is not None else
+                  projects_digest(projects)).encode())
+    return h.hexdigest()[:16], files
+
+
+def current_key(entry, script, projects):
+    """The key the stage's inputs have now, in the form its stored entry
+    was made: a traced run's inputs, or the static closure."""
+    if isinstance(entry, dict) and entry.get("inputs") is not None:
+        return stage_key(script, projects, entry["inputs"])
+    return stage_key(script, projects)
+
+
+def stored_key(entry):
+    return entry.get("key") if isinstance(entry, dict) else entry
+
+
+# ---------------------------------------------------------------------------
+# a stage run under a trace: what it loaded and read of generators/
+GEN = os.path.join(ROOT, "generators")
+
+
+def _gen_rel(path):
+    """`path` as a generators/ file relative to ROOT, or None. A compiled
+    module (__pycache__/x.cpython-NN.pyc) counts as its source."""
+    try:
+        p = os.path.realpath(os.fspath(path))
+    except TypeError:
+        return None
+    if not p.startswith(GEN + os.sep):
+        return None
+    d, b = os.path.split(p)
+    if os.path.basename(d) == "__pycache__" and b.endswith(".pyc"):
+        p = os.path.join(os.path.dirname(d), b.split(".")[0] + ".py")
+    if not os.path.isfile(p):
+        return None
+    return os.path.relpath(p, ROOT)
+
+
+def trace_stage(record, script, argv):
+    """Run `script` as __main__ with `argv` and write to `record` every
+    generators/ file it imported or opened for reading (not what it
+    wrote), each with its content's hash as the run read it. A file
+    edited while the stage ran is recorded as such, so the next build
+    finds the stage stale rather than built from the new text."""
+    import runpy
+    t_start = time.time()
+    read, written = set(), set()
+
+    def hook(event, args):
+        if event != "open" or not args or args[0] is None or \
+                isinstance(args[0], int):
+            return
+        mode = args[1] if len(args) > 1 else "r"
+        rel = _gen_rel(args[0])
+        if rel is None:
+            return
+        flags = args[2] if len(args) > 2 else 0
+        if (isinstance(mode, str) and any(c in mode for c in "wax+")) or \
+                (mode is None and flags & (os.O_WRONLY | os.O_RDWR)):
+            written.add(rel)
+        else:
+            read.add(rel)
+
+    def dump():
+        used = set(read)
+        for m in list(sys.modules.values()):
+            rel = _gen_rel(getattr(m, "__file__", None) or "")
+            if rel:
+                used.add(rel)
+        used.add(os.path.relpath(os.path.join(HERE, script), ROOT))
+        used -= written
+        # the runner is no input of what it runs
+        used.discard(os.path.relpath(os.path.abspath(__file__), ROOT))
+        hashes = {}
+        for rel in sorted(used):
+            p = os.path.join(ROOT, rel)
+            hashes[rel] = "edited during the run" if \
+                os.path.getmtime(p) > t_start else _sha(rel)
+        json.dump({"script": script, "inputs": sorted(used),
+                   "hashes": hashes, "written": sorted(written)},
+                  open(record, "w"), indent=1)
+
+    sys.addaudithook(hook)
+    sys.argv = [os.path.join(HERE, script)] + argv
+    sys.path.insert(0, HERE)
+    try:
+        runpy.run_path(os.path.join(HERE, script), run_name="__main__")
+    finally:
+        # here, not at exit: a stage that hangs joining a thread after its
+        # receipt (stage_aero, once) is stopped before atexit runs
+        dump()
+
+
+def trace_record(name):
+    return os.path.join(OUT, "cache", f"trace_{name}.json")
 
 
 def run_stage(name, script, extra, port, cap, receipt):
@@ -108,8 +246,11 @@ def run_stage(name, script, extra, port, cap, receipt):
     minute is stopped and counted as done (stage_aero has hung at exit
     once, after its receipt, with one thread left), and says so."""
     log = os.path.join(OUT, f"stage_{name}.log")
-    cmd = [sys.executable, os.path.join(HERE, script), "--port", str(port)] \
-        + extra
+    record = trace_record(name)
+    if os.path.exists(record):
+        os.remove(record)
+    cmd = [sys.executable, os.path.abspath(__file__), "--trace-stage",
+           record, script, "--port", str(port)] + extra
     t = time.time()
     note = None
     with open(log, "w") as fh:
@@ -345,6 +486,11 @@ def headline(name, rec):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--trace-stage":
+        # build.py --trace-stage RECORD SCRIPT ARGS...: how run_stage
+        # starts a stage, so its key follows what it really read
+        trace_stage(sys.argv[2], sys.argv[3], sys.argv[4:])
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
     ap.add_argument("--only", help="comma list of stages (or 'report')")
@@ -365,11 +511,13 @@ def main():
     for name, script, extra, receipt, projects, cap in STAGES:
         if name not in only:
             continue
-        key, files = stage_key(script, projects)
+        key, files = current_key(keys.get(name), script, projects)
         rp = os.path.join(OUT, receipt)
         row = {"stage": name, "key": key, "receipt":
-               os.path.relpath(rp, ROOT)}
-        if keys.get(name) == key and os.path.exists(rp) and \
+               os.path.relpath(rp, ROOT), "inputs": len(files),
+               "inputs_from": "its last traced run" if isinstance(
+                   keys.get(name), dict) else "its static import closure"}
+        if stored_key(keys.get(name)) == key and os.path.exists(rp) and \
                 name not in force:
             row["ran"] = False
             row["why"] = "inputs unchanged since its last run"
@@ -387,16 +535,19 @@ def main():
             row["why"] = "STALE: built from inputs that changed since its " \
                 "receipt; not run (--dry-run)"
             row["newer_than_receipt"] = [
-                f for f in files if os.path.getmtime(os.path.join(ROOT, f))
-                > rmt]
+                f for f in files if not os.path.exists(
+                    os.path.join(ROOT, f)) or os.path.getmtime(
+                        os.path.join(ROOT, f)) > rmt]
         else:
             if args.port is None:
                 raise SystemExit(f"{name} must run (its inputs changed): "
                                  "pass --port")
             print(f"== {name}: running {script}", flush=True)
-            # the key of the inputs as the stage STARTS: an edit made while
-            # it runs leaves it stale, not recorded as built
-            key_at_start = key
+            # the projects as the stage STARTS; its generator inputs are
+            # hashed by the trace as it read them: an edit made while it
+            # runs leaves it stale, not recorded as built
+            proj_at_start = projects_digest(projects)
+            static_at_start = stage_key(script, projects)[0]
             rc, wall, log, note = run_stage(name, script, extra, args.port,
                                             cap, rp)
             row.update({"ran": True, "rc": rc, "wall_s": wall, "log": log})
@@ -408,7 +559,17 @@ def main():
                 json.dump(summary, open(os.path.join(OUT, "fs_ev.json"),
                                         "w"), indent=1, default=str)
                 raise SystemExit(f"{name} failed ({rc}); log: {log}")
-            keys[name] = key_at_start
+            tr = trace_record(name)
+            if os.path.exists(tr):
+                t = json.load(open(tr))
+                k, _ = stage_key(script, projects, t["inputs"], t["hashes"],
+                                 proj_at_start)
+                keys[name] = {"key": k, "inputs": t["inputs"]}
+                row["inputs"] = len(t["inputs"])
+                row["inputs_from"] = "this run's trace"
+            else:
+                # stopped before the trace was written: the static key
+                keys[name] = static_at_start
             os.makedirs(os.path.dirname(KEYS), exist_ok=True)
             json.dump(keys, open(KEYS, "w"), indent=1)
         rec = _load(receipt)
