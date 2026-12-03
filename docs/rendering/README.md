@@ -804,10 +804,19 @@ what it is. A section's clip planes are half-spaces, so what they leave of a
 ray is one interval, computed once per ray; each triangle hit then costs two
 float compares against it rather than a dot product per plane.
 
-A B-Rep tessellation is picked triangle by triangle. A mesh at or past
-`FaceSelector::kPickBvhTriangles` hands over its `mesh::Bvh`
-(`core/mesh/MeshBvh.h`, over the same triangles in the same order) and the
-pick walks the tree instead. The size is derived, not chosen: brute force
+A mesh that hands over a `mesh::Bvh` (`core/mesh/MeshBvh.h`, over the same
+triangles in the same order) is picked by walking the tree; the rest
+triangle by triangle. A B-Rep tessellation of 1024 triangles or more gets
+one, built with the mesh (on the prewarm's workers when the open
+tessellates there) and shared by every placement of the body
+(`BrepPickTree`, `src/ui/TessellationCache.cpp`): an assembly's ray
+crosses the boxes of a frame and the panels round it wherever the cursor
+is, and a moving cursor is a new ray every frame, which the memo above
+does not answer: the car's hover pick was 20 ms a frame. The tree's triangle maps to its B-Rep face
+through `triangleFaces` as the loop's does, and
+`tests/test_faceselector.cpp` holds the two answers equal, placed and
+sectioned. A mesh body gets one past `FaceSelector::kPickBvhTriangles`,
+whose size is derived, not chosen: brute force
 costs 15.7 ns a triangle (measured on the 2M figure), and a quarter of a
 60 Hz frame is reached at about 265,000 triangles. With a section the tree
 answers the same two questions the loop does: the nearest hit in the kept
@@ -1024,8 +1033,6 @@ renderer, and by looking at the pictures.
   own appearance exists
   ([a face of its own](materials.md#a-face-of-its-own)). A per-occurrence *material* exists
   ([assemblies](../assemblies/README.md#configurations-per-placement)).
-- A **BVH for picking a B-Rep tessellation**: only a mesh at or past
-  `kPickBvhTriangles` walks one (see [Picking](#picking)).
 - **The frame of a 2M-triangle mesh body**, about 26 ms of main-thread time
   with the cursor on it or off it ([mesh bodies](#mesh-bodies)), is not
   profiled.

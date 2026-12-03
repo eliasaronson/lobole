@@ -8,6 +8,7 @@
 #include "cad/CADKernel.h"
 #include "cad/CADMeshConverter.h"
 #include "cad/FaceSelector.h"
+#include "core/mesh/MeshBvh.h"
 #include "render/Camera.h"
 
 #include "CostCheck.h"
@@ -807,4 +808,58 @@ TEST_CASE("the same ray against the same scene is picked once", "[picking]") {
 
   selector.Clear();
   CHECK_FALSE(selector.PickFace(ray).hit);
+}
+
+// A B-Rep tessellation picked through its tree answers as the loop does
+// (docs/rendering/README.md#picking): the same body, the same B-Rep face
+// (triangleFaces maps the tree's triangle), the same point, placed and
+// sectioned alike. The tessellation cache hands every B-Rep body past
+// kBrepPickTreeTriangles one, so a moving cursor over a car walks trees.
+TEST_CASE("a B-Rep tessellation picks the same through its tree",
+          "[picking][section]") {
+  CADShape cyl = CADKernel::Instance().CreateCylinder(
+      glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0), 10.0, 30.0);
+  REQUIRE(cyl.IsValid());
+  CADShape::Mesh mesh = cyl.GenerateMesh();
+  const std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  auto tri = std::make_shared<mesh::TriMesh>();
+  for (const Vertex3D& v : vertices)
+    tri->positions.push_back(glm::dvec3(v.position));
+  for (size_t t = 0; t < mesh.indices.size() / 3; t++)
+    tri->triangles.push_back({mesh.indices[3 * t], mesh.indices[3 * t + 1],
+                              mesh.indices[3 * t + 2]});
+  const auto tree = std::make_shared<const mesh::Bvh>(tri);
+
+  const glm::mat4 place =
+      glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, -3.0f, 2.0f)),
+                  0.4f, glm::vec3(1.0f, 0.0f, 0.0f));
+  FaceSelector loop, walked;
+  loop.AddMesh(7, vertices, mesh.indices, mesh.triangleFaces, place, {},
+               /*solid=*/true);
+  walked.AddMesh(7, vertices, mesh.indices, mesh.triangleFaces, place, {},
+                 /*solid=*/true, tree);
+  const auto compare = [&] {
+    int hits = 0;
+    for (int i = -12; i <= 12; i += 2)
+      for (int j = -4; j <= 40; j += 3) {
+        Ray ray;
+        ray.origin = glm::vec3(60.0f, float(i) - 3.0f, float(j));
+        ray.direction = glm::normalize(glm::vec3(-1.0f, 0.05f, 0.02f));
+        const RayHit a = loop.PickFace(ray), b = walked.PickFace(ray);
+        INFO("ray " << i << ", " << j);
+        REQUIRE(a.hit == b.hit);
+        if (!a.hit)
+          continue;
+        hits++;
+        CHECK(a.cap == b.cap);
+        CHECK(a.faceIndex == b.faceIndex);
+        CHECK_THAT(a.distance, WithinAbs(b.distance, 1e-3f));
+      }
+    return hits;
+  };
+  CHECK(compare() > 20);
+  loop.SetClipPlanes(std::array<glm::vec4, 1>{glm::vec4(1, 0, 0, 6.0f)});
+  walked.SetClipPlanes(std::array<glm::vec4, 1>{glm::vec4(1, 0, 0, 6.0f)});
+  CHECK(compare() > 20);
 }

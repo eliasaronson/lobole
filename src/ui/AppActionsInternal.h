@@ -86,7 +86,8 @@ extern const glm::vec3 kBodyPalette[5];
 struct BodyTessellation {
   CADShape shape; // the exact key, and what keeps GeometryId() valid
   // A mesh body's triangles instead (the key, by address), and the tree a
-  // pick walks when it is past FaceSelector::kPickBvhTriangles.
+  // pick walks: a mesh body's past FaceSelector::kPickBvhTriangles, a
+  // B-Rep's past kBrepPickTreeTriangles (TessellationCache.cpp).
   std::shared_ptr<const mesh::TriMesh> mesh;
   std::shared_ptr<const mesh::Bvh> bvh;
   std::vector<Vertex3D> vertices;
@@ -289,6 +290,9 @@ struct CpuBody {
   std::vector<uint32_t> indices;
   std::vector<uint32_t> triangleFaces;
   std::vector<std::vector<glm::vec3>> edges;
+  // The pick's tree over its triangles, built on the worker with the mesh
+  // (BrepPickTree, docs/rendering/README.md#picking); null when small.
+  std::shared_ptr<const mesh::Bvh> bvh;
 };
 using PrewarmedParts =
     std::unordered_map<PartRenderKey, std::vector<CpuBody>, PartRenderKeyHash>;

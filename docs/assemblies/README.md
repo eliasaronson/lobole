@@ -1494,9 +1494,10 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   windowed on the first frame.
 - **After it**, the hover pick runs once per ray and scene, and not at all
   with the cursor off the window ([picking](../rendering/README.md#picking));
-  both swept every triangle each frame, 21-45 ms. A MOVING cursor still
-  sweeps the meshes its ray crosses, every frame: at most that 20 ms on the
-  car, since a B-Rep tessellation is picked triangle by triangle.
+  both swept every triangle each frame, 21-45 ms. A MOVING cursor is a
+  new ray each frame, and walks the tree of each B-Rep body its ray
+  crosses rather than its every triangle
+  ([picking](../rendering/README.md#picking)).
 
 The attachment check, requirement and clash checks and autosave do not run
 on an open. `tests/open_big_assembly_smoke.py` opens a generated assembly of

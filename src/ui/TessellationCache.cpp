@@ -145,6 +145,30 @@ size_t TessellationBytes(const BodyTessellation& entry) {
   return entry.vertices.size() * sizeof(Vertex3D) +
          entry.indices.size() * sizeof(uint32_t);
 }
+
+// The hover pick's tree over a B-Rep tessellation
+// (docs/rendering/README.md#picking). A pick tests every mesh whose box the
+// ray crosses, and on an assembly a frame's or a panel's box covers most of
+// the view: brute force over each was the car's 20 ms a frame with the
+// cursor moving. Past this many triangles (a brute-force pick of 16 us,
+// FaceSelector::kBruteForcePickNsPerTriangle) the pick walks a tree,
+// shared by every placement of the body; below it the loop is as cheap.
+constexpr size_t kBrepPickTreeTriangles = 1024;
+std::shared_ptr<const mesh::Bvh>
+BrepPickTree(const std::vector<Vertex3D>& vertices,
+             const std::vector<uint32_t>& indices) {
+  if (indices.size() / 3 < kBrepPickTreeTriangles)
+    return nullptr;
+  auto tri = std::make_shared<mesh::TriMesh>();
+  tri->positions.reserve(vertices.size());
+  for (const Vertex3D& v : vertices)
+    tri->positions.push_back(glm::dvec3(v.position));
+  tri->triangles.resize(indices.size() / 3);
+  for (size_t t = 0; t < tri->triangles.size(); t++)
+    tri->triangles[t] = {indices[3 * t], indices[3 * t + 1],
+                         indices[3 * t + 2]};
+  return std::make_shared<const mesh::Bvh>(std::move(tri));
+}
 } // namespace
 
 std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
@@ -444,6 +468,7 @@ void PrewarmTessellations(AppState& state,
     dst.indices = std::move(m.indices);
     dst.triangleFaces = std::move(m.triangleFaces);
     dst.edges = item.shape->GenerateEdgePolylines(0.1);
+    dst.bvh = BrepPickTree(dst.vertices, dst.indices);
   };
 
   // `out` is pre-sized above and every item writes its own slot, so the map
@@ -527,6 +552,7 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
     entry->indices = std::move(prebuilt->indices);
     entry->triangleFaces = std::move(prebuilt->triangleFaces);
     entry->edges = std::move(prebuilt->edges);
+    entry->bvh = std::move(prebuilt->bvh);
   } else {
     CADShape::Mesh mesh = shape.GenerateMesh();
     if (mesh.vertices.empty())
@@ -535,6 +561,7 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
     entry->indices = std::move(mesh.indices);
     entry->triangleFaces = std::move(mesh.triangleFaces);
     entry->edges = shape.GenerateEdgePolylines(0.1);
+    entry->bvh = BrepPickTree(entry->vertices, entry->indices);
   }
   entry->meshAsset =
       state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
