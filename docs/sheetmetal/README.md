@@ -29,7 +29,10 @@ the history) nor a configuration (it is not a variant).
 metric thickness ("1.5mm"); a gauge differs by material (16ga steel is
 1.519 mm, 16ga aluminium 1.291). Aluminium's metric column also stocks
 "3.2mm" (1/8"), between 3 and 4: a stock aluminium sheet, and the floor a
-rule can ask for, which Brown & Sharpe 8ga (3.264) only comes near. An unstocked designation is refused naming
+rule can ask for, which Brown & Sharpe 8ga (3.264) only comes near. Above
+5 mm every material's metric column is plate: "6mm", "8mm", "10mm" and
+"12mm", what a laser-cut tab or a bracket is cut from (an FS accumulator's
+10 mm tabs). An unstocked designation is refused naming
 what is stocked. A derived field left unset follows a later correction to the
 tables; a set one stays put. `sheet::Validate` refuses an unknown material,
 an unstocked gauge, a radius under the material's minimum and a K outside
@@ -372,5 +375,3 @@ step).
   collisions, tonnage.
 - Bend lines as a 3D overlay on the folded part; the bend list and the DXF
   carry the same facts.
-- Plate that is cut but never formed: the gauge table is a brake's, and stops
-  at 5 mm.

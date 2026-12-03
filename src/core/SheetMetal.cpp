@@ -23,12 +23,15 @@ const std::vector<std::string>& SheetMaterials() {
 // column is noise to them. Aluminium adds 3.2 mm (1/8"), between 3 and 4: a
 // stock aluminium sheet on both sides of the Atlantic, and the thickness a
 // rule asks for (an FS accumulator floor), which the B&S column misses by
-// 0.06 mm (8ga is 3.264).
+// 0.06 mm (8ga is 3.264). Above 5 mm the column is plate, 6 to 12 mm: what a
+// laser-cut tab or a bracket is cut from, flat or folded on a heavy brake
+// (an FS car's 10 mm accumulator tabs, an 8 mm bracket).
 const std::vector<double>& MetricThicknesses(const std::string& material) {
-  static const std::vector<double> v = {5.0, 4.0, 3.0, 2.5, 2.0,
-                                        1.5, 1.2, 1.0, 0.8, 0.5};
-  static const std::vector<double> aluminium = {5.0, 4.0, 3.2, 3.0, 2.5, 2.0,
-                                                1.5, 1.2, 1.0, 0.8, 0.5};
+  static const std::vector<double> v = {12.0, 10.0, 8.0, 6.0, 5.0, 4.0, 3.0,
+                                        2.5,  2.0,  1.5, 1.2, 1.0, 0.8, 0.5};
+  static const std::vector<double> aluminium = {12.0, 10.0, 8.0, 6.0, 5.0,
+                                                4.0,  3.2,  3.0, 2.5, 2.0,
+                                                1.5,  1.2,  1.0, 0.8, 0.5};
   return material == "aluminum_6061_t6" ? aluminium : v;
 }
 

@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iterator>
 #include <numbers>
+#include <sstream>
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
@@ -261,4 +262,24 @@ TEST_CASE("3.2 mm is stocked in aluminium sheet, between 3 and 4",
   // An aluminium stock size, not a steel one: refused there, naming the rest.
   CHECK_FALSE(sheet::LookupGauge("steel", "3.2mm", &why).has_value());
   CHECK(why.find("3mm") != std::string::npos);
+}
+
+TEST_CASE("plate from 6 to 12 mm is stocked in every sheet material",
+          "[sheetmetal]") {
+  // A 10 mm laser-cut tab and an 8 mm bracket are sheet parts: cut flat
+  // from stock, with a DXF. The column stopped at 5 mm.
+  for (const std::string& material : sheet::Materials())
+    for (const double mm : {6.0, 8.0, 10.0, 12.0}) {
+      std::ostringstream designation;
+      designation << mm << "mm";
+      std::string why;
+      const auto t = sheet::LookupGauge(material, designation.str(), &why);
+      INFO(material << " " << designation.str() << ": " << why);
+      REQUIRE(t.has_value());
+      CHECK(*t == mm);
+    }
+  // Not every thickness: 7 mm is no stock size, and is refused naming them.
+  std::string why;
+  CHECK_FALSE(sheet::LookupGauge("steel", "7mm", &why).has_value());
+  CHECK(why.find("8mm") != std::string::npos);
 }
