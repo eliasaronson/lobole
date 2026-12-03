@@ -75,7 +75,10 @@ cache hit) still reaches every body.
   material reaches that body.
 - A body's [mass override](../inspect/README.md#mass-overrides) is held
   beside the material and stamped by the same key: a density override is
-  continued as the material is, a mass override (one body's mass) is not.
+  continued as the material is; a mass override (one body's mass) follows
+  the body through a Boolean or a Cradle and is shared by volume among a
+  Split's pieces
+  ([mass overrides](../inspect/README.md#mass-overrides)).
 - The appearance override is not continued the same way: a Boolean's body
   shows the Boolean's appearance, which is empty unless one was set on it.
 

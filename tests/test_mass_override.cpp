@@ -20,6 +20,7 @@
 #include "core/Occurrence.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/DerivedFeature.h"
+#include "core/features/SplitFeature.h"
 #include "core/fem/FemStudy.h"
 #include "core/io/Serialization.h"
 
@@ -129,7 +130,8 @@ TEST_CASE("A part's centre of mass moves to the overridden body",
              WithinRel((steel * 5.0 + 70.0 * 105.0) / (steel + 70.0), 1e-9));
 }
 
-TEST_CASE("A density continues through a re-owning feature, a mass does not",
+TEST_CASE("A density continues through a re-owning feature, and a mass "
+          "follows its body",
           "[mass][materials][boolean]") {
   Document doc;
   const uint64_t a = AddCube(doc, "A", {0, 0, 0}, 10.0, "carbon_fibre");
@@ -146,16 +148,12 @@ TEST_CASE("A density continues through a re-owning feature, a mass does not",
     CHECK(m.bodies.front().massSource == "density_override");
     CHECK_THAT(m.massG, WithinRel(400.0 * volume * 1e-6, 1e-9));
   }
-  SECTION("mass: the target's 9 kg is not the union's") {
+  SECTION("mass: the Boolean makes its target over, which keeps its 9 kg") {
+    // A bought motor drilled for its mounts still weighs its catalogue mass.
     Override(doc, a, Mass(9000.0));
     const Measure::DocumentMass m = Weigh(doc.GetBodies());
-    CHECK(m.bodies.front().massSource == "material");
-    CHECK_THAT(m.massG,
-               WithinRel(CADMaterials::MaterialLibrary::GetMaterialOrDefault(
-                             "carbon_fibre")
-                                 .density *
-                             volume * 1e-6,
-                         1e-9));
+    CHECK(m.bodies.front().massSource == "mass_override");
+    CHECK_THAT(m.massG, WithinRel(9000.0, 1e-12));
   }
   SECTION("the re-owning feature's own override wins") {
     Override(doc, a, Density(400.0));
@@ -282,4 +280,28 @@ TEST_CASE("A study weighs a body by its override's density", "[mass][fem]") {
   CHECK_THAT(row.density, WithinRel(2000.0, 1e-6));
   // Its stiffness is still the material's.
   CHECK(row.youngGPa == fem::StudyMaterialRow(study, body.material).youngGPa);
+}
+
+// A Split shares a body's mass among its pieces by volume
+// (docs/inspect/README.md#mass-overrides): two halves of a 9 kg tyre, not
+// two 9 kg halves.
+TEST_CASE("A Split shares a mass override by volume", "[mass][split]") {
+  Document doc;
+  const uint64_t a = AddCube(doc, "Tyre", {0, 0, 0}, 10.0, "rubber");
+  REQUIRE(doc.Regenerate());
+  glm::dvec3 lo, hi;
+  doc.GetBodies().front().shape.GetBoundingBox(lo, hi, true);
+  auto sp = std::make_unique<SplitFeature>("Split", a);
+  sp->knife = SplitKnifeKind::Plane;
+  sp->basePlane = PlaneType::XY;
+  sp->offset = lo.z + 0.25 * (hi.z - lo.z); // a quarter and three quarters
+  doc.AddFeature(std::move(sp));
+  Override(doc, a, Mass(9000.0));
+  REQUIRE(doc.GetBodies().size() == 2);
+  const Measure::DocumentMass m = Weigh(doc.GetBodies());
+  REQUIRE(m.massKnown);
+  CHECK_THAT(m.massG, WithinRel(9000.0, 1e-9));
+  double small = std::min(m.bodies[0].massG, m.bodies[1].massG);
+  CHECK_THAT(small, WithinRel(2250.0, 1e-6));
+  CHECK(m.bodies[0].massSource == "mass_override");
 }

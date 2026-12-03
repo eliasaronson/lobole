@@ -300,9 +300,14 @@ now).
   through a Boolean, a body pattern or mirror and a Split, and into a
   Derived copy.
 - `mass_g`: this one body weighs exactly this, spread evenly over its
-  volume. A property of that body, so a feature that re-owns it does not
-  carry it (a Split of a 9 kg motor is not two 9 kg halves); a Derived
-  copy, which is the same body, does.
+  volume. A property of that body, and it follows the body: a Boolean or a
+  Cradle makes its target over, so the body it makes keeps the mass (a
+  bought motor drilled for its mounts still weighs its catalogue mass:
+  what the tool adds or removes is not weighed), and a Split shares it
+  among its pieces by their volumes (a Split of a 9 kg motor is two halves
+  of 9 kg, not two 9 kg halves). A body pattern or mirror of it, or a body
+  further down from a Split of it, has a share that cannot be told and
+  carries none; a Derived copy, which is the same body, does.
 
 `Measure::MassOfBodies` is the one reader, so everything that weighs a
 body follows it: `mass_properties` (a body, a part, an occurrence, an

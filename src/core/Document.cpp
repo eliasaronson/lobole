@@ -11,9 +11,11 @@
 #include "core/features/CradleFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/PatternFeature.h"
 #include "core/features/RetainingRingGrooveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
+#include "core/features/SplitFeature.h"
 
 #include "common/Logger.h"
 #include "core/features/FoldFeature.h"
@@ -570,28 +572,52 @@ bool Document::Regenerate() {
       }
       return std::nullopt;
     };
-    // The mass override (MassOverride) by the same key and the same chain,
-    // with one difference: a DENSITY is the stuff's and continues through a
-    // re-owning feature as the material does, a MASS is the one body's and
-    // does not (a Split of a 9 kg tyre is not two 9 kg halves). nullopt where
-    // the chain ends at a feature that works its material out itself.
+    // The mass override (MassOverride) by the same key and the same chain
+    // (docs/inspect/README.md#mass-overrides). A DENSITY is the stuff's and
+    // continues through a re-owning feature as the material does. A MASS is
+    // the body's, and follows the body: a Boolean or a Cradle makes its
+    // target over (a bought motor drilled for its mounts still weighs its
+    // catalogue mass), and a Split shares it among its pieces by volume (a
+    // 9 kg tyre split in two is two halves of 9 kg, not two 9 kg halves). A
+    // pattern or mirror of it, or a Split further up the chain, is a body
+    // whose share cannot be told, and carries no mass. nullopt where the
+    // chain ends at a feature that works its material out itself.
     const auto overrideOf =
-        [this](const Feature* f) -> std::optional<MassOverride> {
+        [this](const Feature* f,
+               const Body& body) -> std::optional<MassOverride> {
       if (f->GetMassOverride().Any())
         return f->GetMassOverride();
+      const Feature* first = f; // the feature that made `body`
+      bool shareable = true;    // no pattern, no Split but `first`
       for (size_t hops = 0; hops <= m_features.size(); hops++) {
         const uint64_t source = f->MaterialSource();
         if (source == 0)
           return f->StampsOwnMaterial()
                      ? std::nullopt
                      : std::optional<MassOverride>(MassOverride{});
+        if (dynamic_cast<const PatternFeature*>(f) != nullptr ||
+            (f != first && dynamic_cast<const SplitFeature*>(f) != nullptr))
+          shareable = false;
         f = FindFeatureById(source);
         if (f == nullptr)
           return std::nullopt;
         if (f->GetMassOverride().densityKgM3)
           return MassOverride{f->GetMassOverride().densityKgM3, {}};
-        if (f->GetMassOverride().massG)
-          return MassOverride{};
+        if (const std::optional<double> massG = f->GetMassOverride().massG) {
+          if (!shareable)
+            return MassOverride{};
+          if (dynamic_cast<const SplitFeature*>(first) == nullptr)
+            return MassOverride{{}, massG};
+          double all = 0.0;
+          for (const Body& piece : m_bodies)
+            if (piece.createdBy == first->GetId() && !piece.reference &&
+                piece.shape.IsValid())
+              all += piece.shape.Volume();
+          const double mine = body.shape.IsValid() ? body.shape.Volume() : 0.0;
+          if (!(all > 0.0) || !(mine > 0.0))
+            return MassOverride{};
+          return MassOverride{{}, *massG * mine / all};
+        }
       }
       return std::nullopt;
     };
@@ -610,7 +636,7 @@ bool Document::Regenerate() {
       // Always written, so a cached body never keeps a cleared override. A
       // Derived copy with none of its own takes its source body's; a chain
       // that ends anywhere else without one has none.
-      std::optional<MassOverride> o = overrideOf(f);
+      std::optional<MassOverride> o = overrideOf(f, b);
       if (!o) {
         o = MassOverride{};
         if (const auto* d = dynamic_cast<const DerivedFeature*>(f))
