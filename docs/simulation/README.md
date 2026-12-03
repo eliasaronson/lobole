@@ -4274,7 +4274,8 @@ each listed face the same way; `thickness_mm` (+`_expr`). Resolved by
   not stiffen the model, so its stiffness is a lower bound.
 - `check_study` does not estimate a shell body's tets (no `mesh_memory`)
   and says what a shell refuses instead.
-- One shell a body, all of its faces in the one entry; a part
+- Several entries may name one body, each its own faces and wall or
+  layup ([thick-to-thin junctions](#thick-to-thin-junctions)); a part
   simulation's only (refused on an assembly's, and in its file). The faces
   resolve on the analysis part as a load's do, so a suppressed feature's
   face is refused as a load on it is.
@@ -4309,7 +4310,8 @@ piece of the mesh must reach a support, or the model is refused naming
 the faces of the piece that does not (a face that meets the rest only at
 a corner, or not at all). Mixed shell and solid elements in one body are
 not built: a fill is left out ([what the faces
-model](#which-faces-and-how-thick)).
+model](#which-faces-and-how-thick)); a solid BODY tied to the shell is
+([a shell tied to a solid](#a-shell-tied-to-a-solid)).
 
 ### The element
 
@@ -4403,6 +4405,196 @@ picks the surface every stress field and the factor of safety read
 (`FieldInputs::surface`). The receipt's `verified_by` names `static shell`
 or `modal shell`. The convergence check does not refine a shell yet
 (`convergence.why` says so).
+
+### Laminates
+
+A shell region states `layup` instead of `thickness_mm` (`fem::Layup`,
+`src/core/fem/SimDocument.h`): a carbon or glass skin as its ply stack.
+
+    layup: {reference_direction: [x, y, z],
+            materials: {NAME: {e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa,
+                               g23_gpa, density_kg_m3,
+                               xt_mpa?, xc_mpa?, yt_mpa?, yc_mpa?, s12_mpa?}},
+            plies: [{material: NAME, thickness_mm, angle_deg}, ...]}
+
+The library has no orthotropic rows (its carbon is a quasi-isotropic
+plate), so a ply's constants are stated, as a study states its own
+material; its strengths come all five or none. Plies run bottom (the
+wall's far side) to top (the picked side); each fibre angle is measured
+from the reference direction projected onto the surface, positive about
+the picked side's normal. Refused, naming what is accepted
+(`fem::LayupRefusal`, `DocumentIO::LayupFromJson`): an unknown key, a ply
+naming a material the layup does not state, a modulus, density or
+thickness not positive, a nu12 that leaves the ply unstable (nu12^2 E2/E1
+>= 1), strengths not all five, `thickness_mm` beside a layup, a total more
+than a tenth off the wall measured under a face, and a reference direction
+within 6 degrees of an element's normal (named where: it gives the plies
+no direction there).
+
+**The section** (`shell::Section::Laminate`, `src/core/fem/FemShell.cpp`)
+is classical laminate theory: each ply's plane-stress stiffness Q turned by
+its angle (Q-bar = T^T Q T, T taking an engineering strain into the ply's
+axes), summed through the thickness from the mid-surface into A, B and D,
+and the transverse shear S 5/6 of the plies' own (G13, G23 turned). Each
+element builds its own: the plies turned by their angle plus the angle the
+reference direction makes with the element's first edge. An unsymmetric
+layup's B couples membrane and bending as the element already does. The
+section's mass per area is the plies'; a laminate node has no yield to read,
+so its factor of safety is left out and its plies' failure indices stand
+for it.
+
+**Per ply**, at its bottom and its top in every element, the strain from
+the element's membrane strain and curvature, turned into the ply's axes,
+through the ply's own Q: sigma1 (along the fibre), sigma2 (across it),
+tau12. A ply that states its strengths gets two failure indices: the max
+stress criterion's largest ratio and its mode (fibre_tension,
+fibre_compression, matrix_tension, matrix_compression, shear), and Tsai-Wu
+(Tsai & Wu 1971, F12 = -1/2 sqrt(F11 F22)) as the inverse of its strength
+ratio -- the root of F(R sigma) = 1 -- so both read 1 at failure and scale
+with the load. `study_results`' shell block lists each laminate: its faces,
+reference direction, thickness, mass per area, and each ply with its
+peaks (`sigma1_mpa {max, min}`, `sigma2_mpa`, `tau12_max_mpa`, `failure
+{max_stress, mode, tsai_wu, and where each peaks}`, or null with no
+strengths), and the `governing` ply. Saved with the result. The surface
+stresses drawn are the outer plies' in the element's axes.
+
+**Measured** (`[shells]`, `laminate: ...`): a [0/90/90/0] square plate
+of Reddy's material (E1/E2 25, G12 = G13 = E2/2, G23 = E2/5, nu12 0.25)
+simply supported under a uniform pressure, against the Navier series of
+first-order shear deformation theory:
+
+| a/h | mesh | support | w | bottom ply sigma1 |
+|---|---|---|---|---|
+| 100 | 32 a side | the edges' rotations free | +0.85 % | -0.46 % |
+| 100 | 64 a side | SS-1 (tangential rotation held) | +0.17 % | -0.15 % |
+| 10 | 32 a side | free | +1.68 % | +0.86 % |
+| 10 | 64 a side | SS-1 | +0.09 % | -0.13 % |
+
+The same plate and layup turned 30 degrees in its plane, its reference
+direction with it, gives the same numbers. Through the RPC on Netgen's mesh
+it is the `shell_laminate` reference case: at 4 mm elements, rims held,
+w +0.60 %, the bottom ply's sigma1 -0.55 % and its Tsai-Wu index +0.14 %. Not done: a sandwich's core
+shear (a honeycomb core is a ply, and its section takes 5/6 of the plies'
+shear rather than G_c d^2/c), interlaminar stresses, progressive failure,
+and drawing a ply's index on the part.
+
+### Thick-to-thin junctions
+
+Several shell regions may name one body: zones of one skin, each its own
+faces and its own wall or layup (a spar cap's extra plies, a doubler, a
+thicker flange). The regions of a body resolve together
+(`fem::ResolveShells` merges them: one `ResolvedShell` a body, its
+`regions`), so the volume check, the left-out faces and the ties are the
+body's; a face named in two regions is refused, naming both.
+
+**Where two walls meet.** Each face takes its own wall: its region's
+stated one, its layup's total, or the wall measured under it. Two picked
+faces that share a B-Rep edge share Netgen's nodes there, and the first
+round moved each such node in by the MEAN of its faces' walls, so the row
+of elements either side of a step was tilted between the two mid-surfaces:
+a flush-sided step from 4 to 2 mm had its 1 mm offset taken up by one
+element's slope, mesh-dependent. Now a node shared by faces whose walls
+differ by more than 1 % is split (`MeshShellBody`): a copy on each wall's
+own mid-surface (half that wall in from the picked side along that wall's
+own normal), the thickest wall's the node itself, every other copy tied to
+it as a rigid link (`shell::Tie`), so the offset between the mid-surfaces
+is carried exactly, and a load through one wall's mid-surface bends the
+other by its eccentricity. A node held, or already in a tie, keeps the
+mean. The drawn node shows the copy whose surfaces are more stressed (the
+thin side's, as a rule). The result's shell block says how many nodes
+were split (`junction_nodes`).
+
+Two picked faces that do not share an edge but face each other across the
+solid -- the stepped side of a plate, whose riser is a rim of neither --
+were already tied by the free-edge ties ([the model](#the-model)), node to
+nearest node between the two mid-surfaces: the same rigid offset.
+
+**Measured** (the `shell_step` reference case): a 400 x 20 mm steel
+strip, 2 mm thick for 200 mm and 1 mm beyond, flush on top, clamped at its
+thick end and pulled 100 N along its axis through the thin part's
+mid-surface, which the step's offset turns into a bending moment P e on
+the thick part:
+
+| model | 2.5 mm elements | 10 mm |
+|---|---|---|
+| the top faces (sharing an edge), nodes split and tied | -0.26 % | -0.37 % |
+| the same at the walls' mean (the first round) | +0.87 % | +5.6 % |
+| the stepped underside (free-edge ties across the riser) | -0.91 % | -3.2 % |
+
+against beam theory's M L1 (L1/2 + L2)/(E I1); pushed across its tip,
+-0.62 % (an offset changes nothing there).
+
+A flush side that is ONE face over two walls is not a junction the model
+can see: the wall under it is the median of what is measured across it,
+and its `over_fill` says how much of it lies over solid half again
+thicker. Pick the stepped side, or the faces of each zone.
+
+### A shell tied to a solid
+
+`tie: [BODY, ...]` on a shell region: solid bodies of the part (touching
+bodies of a part are not bonded otherwise) solved with the shell in one
+static system (`fem::SolveTiedShell`, `src/core/fem/FemShellStudy.cpp`) --
+a panel bonded to a machined bracket, a skin on a solid root. Each tied
+body is planned and meshed as any solid (tet10, its own supports and face
+loads) and joins the shell's model (`shell::Model::solid`: its nodes three
+DOF each, their rotations not numbered; tet10 elements; gravity
+consistent over each straight tet). Every node of its surface within a
+fiftieth of the shell's thickest wall of the shell body's B-Rep (where the
+two bodies touch: the plate's rim on a block's face, a skin's far side on
+a bracket's flange) is tied to the nearest shell node -- that node's master
+when it is a slave -- as a rigid link, u_s = u_m + theta_m x (x_s - x_m):
+the shell's rotation reaches the solid as forces across the footprint, so
+the joint carries the shell's moment. Tied by its translations alone, a
+plate standing on a block would be a hinge. A solid node held by a support
+is not tied. Each side's result carries `tied` {body, solid_nodes}; the
+solid's fields are its own (nodal stress averaged by element volume, its
+reactions), the shell's as before.
+
+Refused: a modal study (not built), a tied body that is a shell, not in
+the part, tied by two shells, in a bonded group or beside a contact, a pin
+or contact on it, a held support in a frame of its own, and a tie that
+touches nothing ("none of its surface touches"). A shell tied to a solid,
+or a solid tied to a shell, needs no support of its own as long as one of
+them is held (`StudySiblings::heldThroughTie`); the solve names a motion
+they leave free.
+
+The factor is the shell's direct one over both; a tet10 block fills in
+faster than a shell, so the memory refusal ([the solve](#the-solve)) comes
+sooner on a big solid.
+
+**Measured** (the `shell_solid_t` reference case): a 100 x 20 x 2 mm steel
+plate standing on its rim on a 40 x 20 x 20 mm steel block, the block fixed
+on its underside, 10 N across the plate's top: the tied model 1.2048 mm at
+2 mm elements (17 k nodes, 27 s); the same part as one solid body in tet10
+1.1890, 1.1949 and 1.1961 mm at 2, 1 and 0.7 mm (229 k tets, 30 s) -- the
+tied model +0.73 % over the finest -- and a built-in Timoshenko beam
+1.1908 (the block's turn at the root is the difference).
+
+### Coarse tet10 on a thin wall
+
+A thin wall a static, modal or buckling study meshes as tet10 one element
+through, its elements long against the wall and its curvature, reads too
+stiff and does not say so (measured below: a 1.2 mm tube at R 20,
+10-20 mm elements, half as soft as it is). After each solid body's solve,
+`fem::CoarseWalls` (`src/core/fem/FemMeshReport.cpp`) finds the faces a
+tet crosses alone (all four corners on the boundary, on two faces that do
+not touch) and measures each: the wall (the median, over those tets, of
+the least offset of a corner on the other face along the face's normal),
+each triangle's longest edge h and its largest angle to the triangles
+beside it on the face (h / R where it is curved), and h^2 / (R t) weighed
+by area -- the parameter a curved quadratic element's membrane locking
+goes as. Past 1 (`fem::kCoarseWallMeasure`) the face is reported:
+the study's result body carries `coarse_walls` (saved), and every answer,
+`run_study`'s own response as `study_results`', gets `coarse_walls` [{body,
+face, element, wall_mm, element_mm, radius_mm, measure,
+trusted_element_mm: sqrt(R t), at_mm}] and a warning naming the face, the
+size that would be trusted and the call that models the wall as a shell.
+
+The threshold from the tube (`[meshreport]`, the docs' tube meshed by
+Netgen): 3.7 at 20 mm elements (where tet10 read 0.0076 mm against the
+shell's and the converged tet10's 0.0144: -48 %), 0.60 at 4 mm (-1 %).
+A flat wall one element through measures 0 (a 200 x 60 x 1 plate at
+20 mm): one tet10 through bends right ([meshing](#meshing)).
 
 ### Measured
 
@@ -4505,7 +4697,11 @@ T-beam against tet10, `[slow]`), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
 result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_roof` and
 `shell_modal` reference cases, and the golden
-`tests/golden/simulation/v247-shell-geometry.json`.
+`tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
+and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
+plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference
+cases and the golden `tests/golden/simulation/vNEXT-shell-layup.json`; the
+coarse-wall measure: `[meshreport]` (the tube and a flat plate).
 
 ## Not done
 
@@ -4536,12 +4732,17 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
   sought for each body; a body meshed in several pieces is not split).
 - A bearing load under a symmetry cut, on part of a face, or following a
   bore as it deforms under large deformation (it is a dead load there).
-- On a shell model ([shell studies](#shell-studies)): layups (laminates
-  and sandwich panels, planned in
-  [../plans/shell-elements.md](../plans/shell-elements.md)); a wall joined
-  to another inside that one's face (a web, a rib: left out and listed);
-  shell and solid elements in one body, or a shell beside a bonded
-  neighbour or a contact; buckling and the CalculiX-only kinds, and
+- On a shell model ([shell studies](#shell-studies)): a sandwich's core
+  shear (a core is a ply, and the section takes 5/6 of the plies' shear,
+  not G_c d^2/c: planned in
+  [../plans/shell-elements.md](../plans/shell-elements.md)), interlaminar
+  stresses, progressive ply failure and a ply's index drawn on the part
+  ([laminates](#laminates)); a wall joined to another inside that one's
+  face (a web, a rib: left out and listed); shell and solid elements in one
+  body (a solid body tied to the shell is built:
+  [a shell tied to a solid](#a-shell-tied-to-a-solid)), a tie in a modal
+  study, a tie that bonds part of the touching area, or a shell beside a
+  bonded assembly neighbour or a contact; buckling and the CalculiX-only kinds, and
   CalculiX itself (an S3 deck); point and torque loads; the convergence
   check; and a Shell tool in the simulation toolbar (shells are set over
   the RPC). Adaptive refinement over the whole field (the convergence check

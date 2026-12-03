@@ -174,11 +174,12 @@ them:
 - **Tolerances:** an inferred stack-up chain (`stack_up` sums a chain the
   caller states), and general-tolerance tables (ISO 2768).
 - **Shell studies, further** ([shell studies](simulation/README.md#shell-studies)):
-  laminates and sandwich panels as layups, a CalculiX `S3` cross-check, a
-  Shell tool in the simulation toolbar, point loads and the convergence
-  check on a shell are planned
-  ([plans/shell-elements.md](plans/shell-elements.md)); a wall joined
-  inside another's face and shell beside solid elements are not.
+  a sandwich's core shear, a CalculiX `S3` cross-check, a Shell tool in
+  the simulation toolbar, point loads and the convergence check on a shell
+  are planned ([plans/shell-elements.md](plans/shell-elements.md));
+  laminates, zones of different walls and a shell tied to a solid body are
+  built; a wall joined inside another's face and shell and solid elements
+  in one body are not.
 - **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
   drawing the result on the tubes, the panel and CalculiX `B32` as a
   cross-check are planned
