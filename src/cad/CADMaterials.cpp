@@ -113,7 +113,7 @@ void MaterialLibrary::InitializeMaterials() {
       0.25f,                          // Slightly rougher
       0.75f,                          // Good specular
       0.04f,                          // Standard metal reflectance
-      "Titanium"};
+      "Titanium Grade 2"};
 
   // Ti-6Al-4V looks like the titanium it is.
   materials[MaterialType::TITANIUM_6AL4V] = materials[MaterialType::TITANIUM];
@@ -386,7 +386,11 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::CHROME].density = 7190.0f;
   materials[MaterialType::GOLD].density = 19300.0f;
   materials[MaterialType::SILVER].density = 10490.0f;
-  materials[MaterialType::TITANIUM].density = 4506.0f;
+  // Generic titanium is commercially pure Grade 2 (UNS R50400), the
+  // unalloyed titanium sheet, tube and wire are sold as: ASM Aerospace
+  // Specification Metals, "Titanium Grade 2" datasheet (MatWeb data,
+  // information from Allvac): 4.51 g/cc.
+  materials[MaterialType::TITANIUM].density = 4510.0;
   // Ti-6Al-4V: ASM Aerospace Specification Metals, "Titanium Ti-6Al-4V
   // (Grade 5), Annealed" datasheet (MatWeb data): 4.43 g/cc.
   materials[MaterialType::TITANIUM_6AL4V].density = 4430.0;
@@ -524,7 +528,13 @@ void MaterialLibrary::InitializeMaterials() {
   elastic(MaterialType::CHROME, 279.0f, 0.21f, 0.0f);
   elastic(MaterialType::GOLD, 79.0f, 0.44f, 0.0f);
   elastic(MaterialType::SILVER, 83.0f, 0.37f, 0.0f);
-  elastic(MaterialType::TITANIUM, 116.0f, 0.32f, 880.0f);
+  // Titanium (CP Grade 2): the ASM Grade 2 datasheet above: E 105 GPa in
+  // tension, nu 0.37; yield 275-410 MPa, of which the low end is taken (it
+  // is ASTM B265 Grade 2's minimum, 40 ksi, which was not read itself);
+  // ultimate 344 MPa. A row's strength and density are one material's: the
+  // alloy's 880 MPa on pure titanium's density was neither.
+  elastic(MaterialType::TITANIUM, 105.0, 0.37, 275.0);
+  materials[MaterialType::TITANIUM].ultimateMPa = 344.0;
   // Ti-6Al-4V annealed: E 113.8 GPa and nu 0.342 from the ASM datasheet
   // above (its typical yield 880 MPa and ultimate 950 MPa are not a
   // minimum); yield and ultimate are the MINIMUM of the annealed condition,
@@ -684,6 +694,9 @@ void MaterialLibrary::InitializeMaterials() {
   // Ti-6Al-4V: the ASM datasheet above: 6.7 W/(m K); 8.6e-6 per K over
   // 20-100 C.
   thermal(MaterialType::TITANIUM_6AL4V, 6.7, 8.6e-6);
+  // Titanium (CP Grade 2): the ASM Grade 2 datasheet above: 16.4 W/(m K)
+  // annealed; 8.6e-6 per K over 0-100 C.
+  thermal(MaterialType::TITANIUM, 16.4, 8.6e-6);
   // Polycarbonate, BULK: Makrolon GP sheet (above): conductivity 1.35
   // BTU in/(hr ft^2 F) (ASTM C177) = 0.1947 W/(m K); expansion 3.75e-5 per
   // F (ASTM D696) = 6.75e-5 per K.
@@ -765,6 +778,7 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::ALUMINUM_6082_T6].grade = "6082-T6";
   materials[MaterialType::ALUMINUM_7075_T6].grade = "7075-T6";
   materials[MaterialType::TITANIUM_6AL4V].grade = "Ti-6Al-4V";
+  materials[MaterialType::TITANIUM].grade = "Ti Grade 2";
   materials[MaterialType::BIMETAL_KANTHAL_94S].grade = "KANTHAL 94S";
   materials[MaterialType::STEEL_4130_NORMALIZED].grade = "AISI 4130 N";
   materials[MaterialType::DEFAULT].grade.clear();

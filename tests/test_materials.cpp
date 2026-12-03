@@ -417,3 +417,26 @@ TEST_CASE("Ti-6Al-4V carries its datasheets' numbers", "[materials]") {
   REQUIRE(MaterialLibrary::TryMaterialTypeFromString("titanium_6al4v", t));
   CHECK(MaterialLibrary::Slug(t) == "titanium_6al4v");
 }
+
+// The generic `titanium` is ONE material, commercially pure Grade 2, as the
+// ASM Grade 2 datasheet cited in CADMaterials.cpp gives it: it used to pair
+// pure titanium's density with the alloy's 880 MPa yield, which made a
+// titanium part both lighter than the alloy and three times stronger than
+// the titanium it weighed as.
+TEST_CASE("generic titanium is CP Grade 2 throughout", "[materials]") {
+  const auto& m = MaterialLibrary::GetMaterialOrDefault("titanium");
+  CHECK(m.density == 4510.0);
+  CHECK(m.youngGPa == 105.0);
+  CHECK(std::abs(m.poisson - 0.37) < 1e-9);
+  CHECK(m.yieldMPa == 275.0);
+  CHECK(m.ultimateMPa == 344.0);
+  CHECK(m.yieldMPa < m.ultimateMPa);
+  CHECK(m.conductivityWmK == 16.4);
+  CHECK(m.expansionPerK == 8.6e-6);
+  CHECK(ElasticDataRefusal(m).empty());
+  CHECK(MaterialLibrary::GradeOf("titanium") == "Ti Grade 2");
+  // The alloy is the stronger, lighter row; the generic one is not.
+  const auto& ti64 = MaterialLibrary::GetMaterialOrDefault("titanium_6al4v");
+  CHECK(ti64.yieldMPa > 2.0 * m.yieldMPa);
+  CHECK(ti64.density < m.density);
+}

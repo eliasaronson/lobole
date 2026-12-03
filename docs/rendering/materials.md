@@ -108,8 +108,13 @@ Specification Metals' Grade 5 annealed datasheet, MatWeb data), yield
 830 MPa and an ultimate of 900 MPa, the annealed condition's minimums as
 voestalpine's Grade 5 datasheet gives them (the ASM sheet's typical 880 and
 950 are not), 6.7 W/(m·K) and 8.6e-6 per K over 20-100 °C. Its grade is
-`Ti-6Al-4V`; the generic `titanium` keeps commercially pure titanium's
-density. A row's ultimate strength, where one is cited, is reported as
+`Ti-6Al-4V`. The generic `titanium` is commercially pure Grade 2 (UNS
+R50400) throughout, not a blend: 4510 kg/m³, E 105 GPa, nu 0.37, yield
+275 MPa (the low end of the datasheet's 275-410, Grade 2's minimum) and
+ultimate 344 MPa, 16.4 W/(m·K) and 8.6e-6 per K over 0-100 °C (ASM
+Aerospace Specification Metals' *Titanium Grade 2* datasheet, MatWeb
+data); its grade prints `Ti Grade 2`. A part that needs the alloy's
+strength names `titanium_6al4v`. A row's ultimate strength, where one is cited, is reported as
 `ultimate_mpa` in `describe`'s materials and read by no study.
 
 `MaterialLibrary::FamilySlug` reads a grade as its family (`aluminum`) for
