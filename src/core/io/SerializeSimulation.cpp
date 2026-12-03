@@ -862,7 +862,7 @@ json LayupToJson(const fem::Layup& layup) {
       mj["yc_mpa"] = m.ycMpa;
       mj["s12_mpa"] = m.s12Mpa;
     }
-    // vNEXT: a core's strength (docs/simulation/README.md#a-cores-strength).
+    // v259: a core's strength (docs/simulation/README.md#a-cores-strength).
     if (m.coreStrengths && m.coreShearIsotropic) {
       mj["tau_mpa"] = m.tauLMpa;
     } else if (m.coreStrengths) {

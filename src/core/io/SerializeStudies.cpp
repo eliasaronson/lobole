@@ -1418,7 +1418,7 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
                    {"thickness_mm", p.thicknessMm},
                    {"angle_deg", p.angleDeg},
                    {"strengths", p.strengths}};
-        if (p.core) // vNEXT
+        if (p.core) // v259
           pj["core"] = true;
         plies.push_back(std::move(pj));
       }
@@ -1444,7 +1444,7 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
           {"plies", std::move(plies)},
           {"mass_per_area_kg_m2", l.massPerAreaKgM2},
           {"peaks", std::move(peaks)}};
-      // vNEXT: the core's shear and the faces' wrinkling, per case
+      // v259: the core's shear and the faces' wrinkling, per case
       // (docs/simulation/README.md#a-cores-strength).
       if (!l.sandwich.empty()) {
         json sw = json::array();

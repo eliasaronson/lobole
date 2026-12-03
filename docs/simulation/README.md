@@ -4648,7 +4648,7 @@ Refused, naming what is accepted (`fem::LayupRefusal`,
 `DocumentIO::LayupFromJson`): `tau_l_mpa` without `tau_w_mpa` (or the
 other way), `tau_mpa` beside them, a strength or modulus not positive,
 and any of them on a material no core ply names (they would be read
-nowhere). Saved with the material (vNEXT).
+nowhere). Saved with the material (v259).
 
 - **Core shear** (Allen, *Analysis and Design of Structural Sandwich
   Panels*, 1969): the core carries the section's transverse shear force
@@ -4674,7 +4674,7 @@ nowhere). Saved with the material (vNEXT).
   wrinkling: `governing` {kind: ply | core_shear | face_wrinkling, ply,
   index, factor_of_safety = 1 / index}.
 - The result keeps the core ply (`core`) and each case's peaks
-  (`sandwich`, `fem::SandwichPeak`) with the laminate (vNEXT).
+  (`sandwich`, `fem::SandwichPeak`) with the laminate (v259).
 
 **Measured** (`[shells]`, `sandwich: core shear and face wrinkling in
 three-point bending`): a 300 x 20 strip of two 0.5 mm faces (60 GPa) on a
@@ -4945,7 +4945,7 @@ plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference
 cases and the golden `tests/golden/simulation/v252-shell-layup.json`; a
 sandwich's core: `[shells]`'s `sandwich: ...` and `laminate: a core's ...`
 cases, the `shell_sandwich` reference case and the golden
-`tests/golden/simulation/vNEXT-sandwich-core-strength.json`; the
+`tests/golden/simulation/v259-sandwich-core-strength.json`; the
 coarse-wall measure: `[meshreport]` (the tube and a flat plate).
 
 ## Not done

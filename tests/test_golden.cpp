@@ -2214,8 +2214,8 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
               for (size_t k = 0; k < have.shells[i].layup.plies.size(); ++k)
                 CHECK(have.shells[i].layup.plies[k].core ==
                       (static_cast<int>(k) == x.value("core", -1)));
-              // vNEXT: the core's shear strengths and flatwise modulus,
-              // [tau_l, tau_w, e3] (vNEXT-sandwich-core-strength); absent,
+              // v259: the core's shear strengths and flatwise modulus,
+              // [tau_l, tau_w, e3] (v259-sandwich-core-strength); absent,
               // none stated.
               const int core = x.value("core", -1);
               if (x.contains("core_strength")) {

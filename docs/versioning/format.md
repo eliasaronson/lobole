@@ -389,6 +389,7 @@ here; the golden corpus and git history cover them.
 | 256 | Occurrence key `in_bom` (`false`: out of the bill of materials and the sourcing check, still in the mass; [assemblies](../assemblies/README.md#not-in-the-bom)); an older build refuses it. Golden `v256-occurrence-in-bom` |
 | 257 | Weld forms `v`, `bevel`, `plug` and `spot` (ISO 2553's single-V and single-bevel butts, plug and spot; [a weld's size](../assemblies/README.md#a-welds-size)); an older build refuses the form. Golden `v257-weld-forms` |
 | 258 | A layup ply's `core` (a sandwich's core: the section's shear is its G d^2 / c; [sandwich cores](../simulation/README.md#sandwich-cores)); an older build refuses the key. Golden `v258-sandwich-core` |
+| 259 | A layup material's `tau_l_mpa` and `tau_w_mpa` (or `tau_mpa`) and `e3_gpa`, a sandwich core's shear strengths and flatwise modulus ([a core's strength](../simulation/README.md#a-cores-strength)); a shell result's laminate keeps its core ply (`core`) and, per case, the core's shear and the faces' wrinkling (`sandwich`); an older build refuses the keys. Golden `v259-sandwich-core-strength` |
 
 ## Pending changes
 
@@ -398,7 +399,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A layup material's `tau_l_mpa` and `tau_w_mpa` (or `tau_mpa`) and `e3_gpa`, a sandwich core's shear strengths and flatwise modulus ([a core's strength](../simulation/README.md#a-cores-strength)); a shell result's laminate keeps its core ply (`core`) and, per case, the core's shear and the faces' wrinkling (`sandwich`); an older build refuses the keys. Golden `vNEXT-sandwich-core-strength` |
 
 ## Paths in a project
 

@@ -968,12 +968,12 @@ struct StudyBodyResult {
         double thicknessMm = 0.0;
         double angleDeg = 0.0;
         bool strengths = false;
-        bool core = false; // vNEXT: the sandwich's core
+        bool core = false; // v259: the sandwich's core
       };
       std::vector<Ply> plies;
       double massPerAreaKgM2 = 0.0;
       std::vector<std::vector<PlyPeak>> peaks;
-      // Its core and faces, per case (vNEXT, #a-cores-strength); empty
+      // Its core and faces, per case (v259, #a-cores-strength); empty
       // without a core.
       std::vector<SandwichPeak> sandwich;
     };
