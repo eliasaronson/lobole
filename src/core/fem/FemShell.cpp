@@ -4,6 +4,7 @@
 #include "core/fem/FemShell.h"
 
 #include "core/Angles.h"
+#include "core/fem/FemSolverInternal.h" // a tied tet10's mass
 
 #include <algorithm>
 #include <chrono>
@@ -946,6 +947,43 @@ void AddSolids(const Model& m, const Numbering& n, SpMat& K) {
   }
 }
 
+// The tied solids' consistent mass (a tet10's, by the four-point rule the
+// solid modal solve uses), into `M`; each node's share into `nodeMass`.
+void AddSolidMasses(const Model& m, const Numbering& n, SpMat& M,
+                    std::vector<double>& nodeMass) {
+  for (size_t t = 0; t < m.solid.tets.size(); ++t) {
+    const std::array<int, 10>& tet = m.solid.tets[t];
+    const Material& mat =
+        m.solid.materials[m.solid.tetMaterial.empty() ? 0
+                                                      : m.solid.tetMaterial[t]];
+    const double rho = mat.densityTPerMM3;
+    Eigen::Vector3d X[10];
+    for (int k = 0; k < 10; ++k)
+      X[k] = Eigen::Vector3d(m.nodes[tet[k]].x, m.nodes[tet[k]].y,
+                             m.nodes[tet[k]].z);
+    double me[10][10] = {};
+    for (const auto& g : fem::internal::kTetGauss) {
+      Eigen::Matrix<double, 6, 30> B; // only detJ is wanted here
+      const double dV =
+          fem::internal::kTetW *
+          std::abs(fem::internal::StrainDisp(X, g[0], g[1], g[2], B));
+      double N[10];
+      fem::internal::TetShape(g[0], g[1], g[2], N);
+      for (int i = 0; i < 10; ++i)
+        for (int j = 0; j < 10; ++j)
+          me[i][j] += rho * dV * N[i] * N[j];
+    }
+    std::vector<double> m6(60 * 60, 0.0);
+    for (int a = 0; a < 10; ++a)
+      for (int b = 0; b < 10; ++b) {
+        for (int d = 0; d < 3; ++d)
+          m6[(6 * a + d) * 60 + 6 * b + d] = me[a][b];
+        nodeMass[tet[a]] += me[a][b];
+      }
+    AddElement(n, tet.data(), 10, m6, M);
+  }
+}
+
 // Adds every element's matrix (`of`) into the lower triangle `K`.
 template <class Of>
 void AddLower(const Model& m, const Numbering& n, SpMat& K, Of of) {
@@ -1554,11 +1592,6 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
   Fail(error, "built without Spectra: no modal solve");
   return std::nullopt;
 #else
-  if (m.solid.On()) {
-    Fail(error, "a shell tied to a solid is solved static: its modal "
-                "solve is not built");
-    return std::nullopt;
-  }
   SolveStats st;
   std::vector<Frame> frames;
   if (!Frames(m, frames, error))
@@ -1578,6 +1611,15 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
     return ToWorld(frames[e], LocalStiffness(frames[e], SectionOf(m, e)));
   });
   AddLower(m, num, M, [&](int e) { return ElementMass(m, e); });
+  // A solid tied to the shell (docs/simulation/README.md
+  // #a-shell-tied-to-a-solid): its tets' stiffness and mass, its surface
+  // carried by the shell through the same ties.
+  const size_t nn = m.nodes.size();
+  std::vector<double> nodeMass(nn, 0.0);
+  if (m.solid.On()) {
+    AddSolids(m, num, K);
+    AddSolidMasses(m, num, M, nodeMass);
+  }
   st.assembleSeconds = Since(t0);
   // The factor is the shift-invert's; sized and refused as a static one.
   st.factorNonZeros = FactorNonZeros(K);
@@ -1624,9 +1666,9 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
   const Eigen::VectorXd evals = geigs.eigenvalues();
   const Eigen::MatrixXd evecs = geigs.eigenvectors();
   // Each node's translational mass (the consistent mass's row sum).
-  const size_t nn = m.nodes.size();
-  std::vector<double> nodeMass(nn, 0.0);
   double total = 0.0;
+  for (const double w : nodeMass)
+    total += w; // the tied solids'
   for (size_t e = 0; e < m.tris.size(); ++e) {
     const double w = SectionOf(m, int(e)).massPerArea * frames[e].area / 3.0;
     for (int k = 0; k < 3; ++k)

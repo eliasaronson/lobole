@@ -790,11 +790,11 @@ bool PlanSimShells(const Document& part, const SimGeometry& geometry,
                                  "' is a shell, and a shell is solved alone: "
                                  "not in a bonded group or beside a contact");
       bp.shell = std::make_shared<const ShellPlan>(rs.plan);
-      if (!rs.plan.tied.empty() && study.type != AnalysisType::Static)
+      if (!rs.plan.tied.empty() && study.type != AnalysisType::Static &&
+          study.type != AnalysisType::Modal)
         return Refuse(error, "body '" + bp.bodyName +
                                  "' is a shell tied to a solid, which is "
-                                 "solved static; its modal solve is not "
-                                 "built");
+                                 "solved static or modal");
       for (const int t : rs.plan.tied) {
         const StudyBodyPlan* solid = nullptr;
         for (const StudyBodyPlan& o : plan.bodies)
@@ -1446,7 +1446,8 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
                     const shell::Model* model,
                     const std::vector<shell::Hold>* holds,
                     const std::vector<shell::Case>* givenCases,
-                    std::vector<shell::CaseResult>* allOut) {
+                    std::vector<shell::CaseResult>* allOut,
+                    std::vector<shell::Mode>* modesOut = nullptr) {
   const ShellJob& job = *jb.shell;
   const std::string who = "body '" + jb.bodyName + "': ";
   shell::Options so;
@@ -1471,10 +1472,13 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
   shell::SolveStats stats;
   if (in.type == AnalysisType::Modal) {
     double massKg = 0.0;
-    const auto modes = shell::SolveModes(job.model, job.holds, in.numModes,
-                                         &err, so, &massKg, &stats);
+    const auto modes = shell::SolveModes(
+        model ? *model : job.model, holds ? *holds : job.holds, in.numModes,
+        &err, so, &massKg, &stats);
     if (!modes)
       return Refuse(error, who + err);
+    if (modesOut)
+      *modesOut = *modes;
     for (const shell::Mode& md : *modes) {
       FemResults::ModeShape ms;
       ms.frequencyHz = md.frequencyHz;
@@ -1655,9 +1659,10 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
 #else
   const ShellJob& job = *jb.shell;
   const std::string who = "body '" + jb.bodyName + "': ";
-  if (in.type != AnalysisType::Static)
-    return Refuse(error, who + "a shell tied to a solid is solved static; "
-                               "its modal solve is not built");
+  if (in.type != AnalysisType::Static && in.type != AnalysisType::Modal)
+    return Refuse(error, who + "a shell tied to a solid is solved static or "
+                               "modal");
+  const bool modal = in.type == AnalysisType::Modal;
   shell::Model m = job.model;
   std::vector<shell::Hold> holds = job.holds;
   std::vector<shell::Case> cases = job.cases;
@@ -1792,9 +1797,39 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
              s.bodyName, jb.bodyName, count);
   }
   std::vector<shell::CaseResult> all;
-  if (!SolveShellWith(in, jb, sbr, rt, options, error, &m, &holds, &cases,
-                      &all))
+  std::vector<shell::Mode> modes;
+  if (!SolveShellWith(in, jb, sbr, rt, options, error, &m, &holds, &cases, &all,
+                      &modes))
     return false;
+  if (modal) {
+    // Each solid's mode shapes from its nodes in the model (the shell's are
+    // drawn by SolveShellWith); the frequencies are the system's.
+    solidResults.clear();
+    for (size_t si = 0; si < solids.size(); ++si) {
+      StudyJobBody& s = *solids[si];
+      const int offset = offsets[si];
+      sbr.tied.push_back({s.bodyName, tiedCount[si]});
+      StudyBodyResult r;
+      r.bodyIndex = s.bodyIndex;
+      r.bodyName = s.bodyName;
+      r.tied.push_back({jb.bodyName, tiedCount[si]});
+      for (const shell::Mode& md : modes) {
+        FemResults::ModeShape ms;
+        ms.frequencyHz = md.frequencyHz;
+        ms.effectiveMassKg = md.effectiveMassKg;
+        ms.displacement.resize(s.mesh.nodes.size());
+        for (size_t i = 0; i < s.mesh.nodes.size(); ++i) {
+          const auto& u = md.shape[offset + int(i)];
+          ms.displacement[i] = glm::dvec3(u[0], u[1], u[2]);
+        }
+        r.results.modes.push_back(std::move(ms));
+      }
+      r.results.modalMassKg = sbr.results.modalMassKg;
+      r.mesh = std::move(s.mesh);
+      solidResults.push_back(std::move(r));
+    }
+    return true;
+  }
   // Each solid's fields from its nodes in the model.
   solidResults.clear();
   for (size_t si = 0; si < solids.size(); ++si) {

@@ -1127,6 +1127,57 @@ TEST_CASE("laminate: a core lies between two faces, once", "[fem][shells]") {
   CHECK(fem::LayupRefusal(l).find("one core") != std::string::npos);
 }
 
+// A shell tied to a solid in a modal study (docs/simulation/README.md
+// #a-shell-tied-to-a-solid): a cantilever strip carrying a heavy tet10
+// tied to its tip rings as Rayleigh's beam with a tip mass,
+// f = (1/2 pi) sqrt(3 E I / L^3 / (M + 33/140 m)).
+TEST_CASE("shell: a tied solid's mass rings with the shell", "[fem][shells]") {
+  const double L = 100.0, b = 10.0, t = 1.0, E = 200000.0, rho = 7.85e-9;
+  Grid g = MakeGrid(
+      40, 4, [&](double u, double v) { return glm::dvec3(L * u, b * v, 0.0); },
+      Section::Isotropic(Mat(E, 0.0, rho), t));
+  Model& m = g.model;
+  const int tip = g.Node(g.nu, g.nv / 2);
+  const double beam = rho * L * b * t; // t
+  const double M = 10.0 * beam;        // the solid's mass
+  const double h = 2.0;                // its size
+  const double rhoTip = M / (h * h * h / 6.0);
+  m.solid.firstNode = static_cast<int>(m.nodes.size());
+  m.solid.materials = {Mat(E, 0.3, rhoTip)};
+  const glm::dvec3 c0 = m.nodes[tip] - glm::dvec3(0.25 * h);
+  const glm::dvec3 corner[4] = {c0, c0 + glm::dvec3(h, 0, 0),
+                                c0 + glm::dvec3(0, h, 0),
+                                c0 + glm::dvec3(0, 0, h)};
+  const int edge[6][2] = {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
+  std::array<int, 10> tet{};
+  for (int k = 0; k < 10; ++k) {
+    tet[k] = static_cast<int>(m.nodes.size());
+    m.nodes.push_back(
+        k < 4 ? corner[k]
+              : 0.5 * (corner[edge[k - 4][0]] + corner[edge[k - 4][1]]));
+    m.normals.push_back(glm::dvec3(0, 0, 1));
+    m.ties.push_back({tet[k], tip});
+  }
+  m.solid.tets = {tet};
+  m.solid.tetMaterial = {0};
+  std::vector<Hold> holds;
+  for (int j = 0; j <= g.nv; ++j)
+    holds.push_back(HoldOf(g.Node(0, j), {0, 1, 2, 3, 4, 5}));
+  std::string err;
+  double mass = 0.0;
+  const auto modes = SolveModes(m, holds, 2, &err, {}, &mass);
+  INFO(err);
+  REQUIRE(modes);
+  const double I = b * t * t * t / 12.0;
+  const double f =
+      std::sqrt(3.0 * E * I / (L * L * L) / (M + 33.0 / 140.0 * beam)) /
+      (2.0 * kPi);
+  std::printf("tied tip mass: %.3f Hz (Rayleigh %.3f)\n",
+              (*modes)[0].frequencyHz, f);
+  CHECK((*modes)[0].frequencyHz == Approx(f).epsilon(0.02));
+  CHECK(mass == Approx((beam + M) * 1000.0).epsilon(1e-6));
+}
+
 // A laid-up body weighs its plies (docs/simulation/README.md#laid-up-mass):
 // a 10 mm sandwich panel modelled as a solid of its skin's CFRP weighs its
 // two 0.5 mm skins and its 9 mm honeycomb, which is what the BOM counts.

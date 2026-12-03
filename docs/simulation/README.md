@@ -4703,7 +4703,7 @@ thicker. Pick the stepped side, or the faces of each zone.
 
 `tie: [BODY, ...]` on a shell region: solid bodies of the part (touching
 bodies of a part are not bonded otherwise) solved with the shell in one
-static system (`fem::SolveTiedShell`, `src/core/fem/FemShellStudy.cpp`) --
+static or modal system (`fem::SolveTiedShell`, `src/core/fem/FemShellStudy.cpp`) --
 a panel bonded to a machined bracket, a skin on a solid root. Each tied
 body is planned and meshed as any solid (tet10, its own supports and face
 loads) and joins the shell's model (`shell::Model::solid`: its nodes three
@@ -4720,7 +4720,16 @@ is not tied. Each side's result carries `tied` {body, solid_nodes}; the
 solid's fields are its own (nodal stress averaged by element volume, its
 reactions), the shell's as before.
 
-Refused: a modal study (not built), a tied body that is a shell, not in
+A **modal** study solves the same system with its mass: the tied solids'
+tet10 consistent mass (the four-point rule the solid modal solve uses)
+beside the shell's, through the same ties, so a bracket's mass rings with
+the panel it holds. Each solid's result is its mode shapes at its own
+nodes, the frequencies the system's. **Measured** (`[shells]`, `shell: a
+tied solid's mass rings with the shell`): a cantilever strip carrying a
+heavy tet10 tied to its tip against Rayleigh's beam with a tip mass,
+within 2 %.
+
+Refused: a buckling study, a tied body that is a shell, not in
 the part, tied by two shells, in a bonded group or beside a contact, a pin
 or contact on it, a held support in a frame of its own, and a tie that
 touches nothing ("none of its surface touches"). A shell tied to a solid,
@@ -4909,8 +4918,7 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   ([laminates](#laminates)); a wall joined to another inside that one's
   face (a web, a rib: left out and listed); shell and solid elements in one
   body (a solid body tied to the shell is built:
-  [a shell tied to a solid](#a-shell-tied-to-a-solid)), a tie in a modal
-  study, a tie that bonds part of the touching area, or a shell beside a
+  [a shell tied to a solid](#a-shell-tied-to-a-solid)), a tie that bonds part of the touching area, or a shell beside a
   bonded assembly neighbour or a contact; buckling and the CalculiX-only kinds, and
   CalculiX itself (an S3 deck); point and torque loads; the convergence
   check; and a Shell tool in the simulation toolbar (shells are set over
