@@ -147,7 +147,7 @@ Occurrence OccurrenceFromJson(const json& j) {
     if (!t.at("mirror").is_boolean())
       throw std::runtime_error("occurrence '" + o.name +
                                "': transform.mirror must be true or false");
-    // On a sub-assembly since vNEXT: its every part the other hand, its
+    // On a sub-assembly since v253: its every part the other hand, its
     // standard parts their own
     // (docs/assemblies/README.md#mirrored-sub-assemblies); an older build
     // refuses it.
@@ -1191,7 +1191,7 @@ json JointToJson(const Joint& joint) {
   j["kind"] = JointKindToString(joint.kind);
   j["a"] = ConnectorToJson(joint.a);
   j["b"] = ConnectorToJson(joint.b);
-  if (joint.weld) // vNEXT2
+  if (joint.weld) // v254
     j["weld"] = WeldSpecToJson(*joint.weld);
   return j;
 }
@@ -1206,7 +1206,7 @@ Joint JointFromJson(const json& j) {
   joint.kind = JointKindFromString(j.at("kind").get<std::string>());
   joint.a = ConnectorFromJson(j.at("a"));
   joint.b = ConnectorFromJson(j.at("b"));
-  if (j.contains("weld")) { // vNEXT2
+  if (j.contains("weld")) { // v254
     if (joint.kind != JointKind::Weld)
       throw std::runtime_error("joint " + std::to_string(joint.id) +
                                ": only a weld carries `weld`, and this is a " +

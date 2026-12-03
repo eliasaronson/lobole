@@ -113,7 +113,7 @@ struct ResolvedNote {
   // centre.
   FeatureControlFrame fcf;
   std::string fcfTolerance;
-  // A weld symbol (style Weld, vNEXT2; docs/drawings/README.md#weld-notes):
+  // A weld symbol (style Weld, v254; docs/drawings/README.md#weld-notes):
   // what its joint says, as the sheet writes it. `pos` is the middle of its
   // reference line; `text` the same words for a list.
   WeldSymbol weldSymbol = WeldSymbol::Unstated;

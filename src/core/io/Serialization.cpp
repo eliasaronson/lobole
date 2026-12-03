@@ -2337,7 +2337,7 @@ json DrawingViewToJson(const DrawingView& v) {
   }
   if (v.explodedView != 0) // v203
     j["exploded_view"] = v.explodedView;
-  if (!v.hiddenWelds.empty()) // vNEXT2
+  if (!v.hiddenWelds.empty()) // v254
     j["hidden_welds"] = v.hiddenWelds;
   // Each number's text beside it (`scale_expr`, `position_expr` [x, y]):
   // v224, docs/drawings/README.md#numbers-that-are-expressions.
@@ -2384,7 +2384,7 @@ DrawingView DrawingViewFromJson(const json& j) {
     throw std::runtime_error("exploded_view " + j.at("exploded_view").dump() +
                              " is not an exploded view's id");
   v.explodedView = j.value("exploded_view", uint64_t{0});
-  if (j.contains("hidden_welds")) { // vNEXT2: joint ids
+  if (j.contains("hidden_welds")) { // v254: joint ids
     const json& hw = j.at("hidden_welds");
     if (!hw.is_array() || !std::all_of(hw.begin(), hw.end(), [](const json& x) {
           return readctx::IsWhole(x);
@@ -2451,7 +2451,7 @@ json DrawingNoteToJson(const DrawingNote& n) {
   }
   if (n.attachDim != 0) // v151
     j["dim"] = n.attachDim;
-  if (n.style == NoteStyle::Weld) // vNEXT2
+  if (n.style == NoteStyle::Weld) // v254
     j["joint"] = n.joint;
   drawing::VisitNoteExprs(
       const_cast<DrawingNote&>(n),
@@ -2509,7 +2509,7 @@ DrawingNote DrawingNoteFromJson(const json& j) {
       throw std::runtime_error(why);
   }
   n.attachDim = j.value("dim", uint64_t{0});
-  // vNEXT2: a weld note names its joint, and only a weld note does.
+  // v254: a weld note names its joint, and only a weld note does.
   if (j.contains("joint") != (n.style == NoteStyle::Weld))
     throw std::runtime_error(
         n.style == NoteStyle::Weld

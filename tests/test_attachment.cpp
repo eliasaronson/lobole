@@ -347,7 +347,7 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
 
 TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
           "[attachment][io]") {
-  // vNEXT2 (docs/assemblies/README.md#a-welds-size).
+  // v254 (docs/assemblies/README.md#a-welds-size).
   Joint j;
   j.id = 3;
   j.kind = JointKind::Weld;
@@ -396,7 +396,7 @@ TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
 
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "assembly" /
-                                       "vNEXT2-joint-weld.json";
+                                       "v254-joint-weld.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc);
   REQUIRE(doc->GetJoints().size() == 2);

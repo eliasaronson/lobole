@@ -397,7 +397,7 @@ TEST_CASE("transform.mirror round-trips, on a part and on a sub-assembly",
   CHECK_FALSE(
       DocumentIO::OccurrenceToJson(o).at("transform").contains("mirror"));
 
-  // vNEXT: a whole corner as the other hand.
+  // v253: a whole corner as the other hand.
   nlohmann::json sub = j;
   sub["ref_kind"] = "assembly";
   const Occurrence back = DocumentIO::OccurrenceFromJson(sub);
@@ -758,11 +758,11 @@ TEST_CASE("A sub-assembly placed mirrored twice is as modelled",
   }
 }
 
-TEST_CASE("Frozen vNEXT golden: a corner placed as modelled and mirrored",
+TEST_CASE("Frozen v253 golden: a corner placed as modelled and mirrored",
           "[assembly][mirror][golden]") {
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "assembly" /
-                                       "vNEXT-mirrored-subassembly.json";
+                                       "v253-mirrored-subassembly.json";
   auto asmDoc = testio::LoadAssembly(golden.string());
   REQUIRE(asmDoc != nullptr);
   const Occurrence* left = asmDoc->FindById(1);

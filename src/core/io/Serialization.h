@@ -219,7 +219,7 @@ Joint JointFromJson(const nlohmann::json& j);
 const char* JointKindToString(JointKind kind);
 JointKind JointKindFromString(const std::string& s);
 std::vector<std::string> JointKindNames();
-// A weld joint's weld (vNEXT2, docs/assemblies/README.md#a-welds-size):
+// A weld joint's weld (v254, docs/assemblies/README.md#a-welds-size):
 // {form?: fillet|butt, a_mm?, length_mm?, both_sides?}. An unknown key or
 // form, a size that is not positive, and a throat on a butt weld are
 // refused.

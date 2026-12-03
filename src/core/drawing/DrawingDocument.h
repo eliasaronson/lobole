@@ -188,7 +188,7 @@ struct DrawingView {
   // (docs/drawings/README.md#exploded-views).
   uint64_t explodedView = 0;
   // The weld joints of an assembly source this view leaves without a weld
-  // note (vNEXT2): layout_weld_notes skips them, set_weld_note shows one
+  // note (v254): layout_weld_notes skips them, set_weld_note shows one
   // again (docs/drawings/README.md#weld-notes).
   std::vector<uint64_t> hiddenWelds;
 };
@@ -230,7 +230,7 @@ enum class NoteTable { None, Bends, Bom };
 // a leader to the feature -- or stacked with a dimension's value when
 // `attachDim` names one, which is how a size's position tolerance is given.
 //
-// Weld (vNEXT2) is a weld symbol (ISO 2553, system A) for one of the view's
+// Weld (v254) is a weld symbol (ISO 2553, system A) for one of the view's
 // assembly's weld joints, `joint`: an arrow line to the joint's toe, a
 // reference line, the weld's symbol with its size before and its length
 // after. Everything it says is read from the joint when it is resolved, so
@@ -281,7 +281,7 @@ struct DrawingNote {
   // A frame stacked with this dimension's value instead of standing at
   // `pos` with a leader (v151). 0 = not attached.
   uint64_t attachDim = 0;
-  // Style Weld only (vNEXT2): the joint of the view's assembly it is the
+  // Style Weld only (v254): the joint of the view's assembly it is the
   // symbol of. `pos` is the middle of its reference line.
   uint64_t joint = 0;
 };

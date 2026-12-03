@@ -360,7 +360,7 @@ struct Mate {
 // material. It places nothing: no solver sees it.
 enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
 
-// What a WELD joint says of its weld (vNEXT2,
+// What a WELD joint says of its weld (v254,
 // docs/assemblies/README.md#a-welds-size): what a drawing's weld note writes
 // (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
 // whose size nobody has stated is still a weld.

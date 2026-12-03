@@ -288,11 +288,11 @@ TEST_CASE("A weld note draws its ISO 2553 symbol from what its joint says",
   CHECK(plain.texts.empty());
 }
 
-TEST_CASE("Drawing golden loads and round-trips (vNEXT2 weld notes)",
+TEST_CASE("Drawing golden loads and round-trips (v254 weld notes)",
           "[drawing][serialization][golden][weld]") {
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "drawing" /
-                                       "vNEXT2-weld-notes.json";
+                                       "v254-weld-notes.json";
   auto dwg = testio::LoadDrawing(golden.string());
   REQUIRE(dwg != nullptr);
   REQUIRE(dwg->GetNotes().size() == 1);

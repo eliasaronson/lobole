@@ -1717,7 +1717,7 @@ one.
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
   the cost on 402 bolted leaves, a weld's weld and its refusals; goldens
-  `assembly/v250-joints.json`, `assembly/vNEXT2-joint-weld.json`),
+  `assembly/v250-joints.json`, `assembly/v254-joint-weld.json`),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
   leaf, the refusals), `test_assembly_mirror.cpp` (`-L mirror`: a
@@ -1725,7 +1725,7 @@ one.
   rider's hand, the symmetric touch; a mirrored corner whose every leaf is
   the left corner's mirror image with its bearing and screw as modelled, a
   mate into it, a flexible mirrored corner, two mirrors cancelling; golden
-  `assembly/vNEXT-mirrored-subassembly.json`; the four-bar of mirrored parts
+  `assembly/v253-mirrored-subassembly.json`; the four-bar of mirrored parts
   is in `test_assembly_loops.cpp`, the study parity in `test_fem.cpp`, the
   render parity in `render_pixel_smoke.py`, the wire in `mirror_smoke.py`),
   `test_assembly_exprs.cpp` (a mate bound to a

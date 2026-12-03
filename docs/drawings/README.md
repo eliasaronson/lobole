@@ -847,7 +847,7 @@ which writes once the views have landed); the format is chosen by extension and 
   ends, the tapped callout with its thread, class limits, a Ø across two
   walls, an extreme on a circle, centre marks, the label-on-view rule, the
   title block's rows, the v147 golden and its refusals; a weld note's
-  symbol on one side, both and none, and the vNEXT2 golden and its
+  symbol on one side, both and none, and the v254 golden and its
   refusals.
 - `tests/test_drawing_frames.cpp` (`[drawing]`): what each symbol may
   carry and every refusal, a frame's compartments and its leader, aligned
