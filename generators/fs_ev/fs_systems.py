@@ -286,8 +286,16 @@ INV = {"name": "AMKmotion RACING KIT 2WD inverter (KW26-S5-FSE, 2 channels "
        "source": "PDK_205481_KW26-S5-FSE-4Q 2022/15 (scratch/fs_ev/vendor/"
        "amk_kw26/): 339 x 183 x 131 mm, approx. 6.3 kg with its cold plate "
        "(the RACING KIT 4WD is two of these, E1291)"}
-ENC = {"x": (758.0, 1138.0), "y": 198.0, "z0": 71.75, "floor": 3.0,
-       "wall": 2.0, "lid_z": 211.7, "lid": 2.0, "fr4": 1.5,
+# floor 2, walls 1.5, lid 1 mm (3 / 2 / 2 until the mass round). The
+# units' cold plates are screwed through the floor 34-37 mm from the
+# front and rear walls, and the ears sit under those walls: the walls are
+# 140 mm deep beams from ear to ear (3 g bump: ~2 MPa) and the floor
+# carries each screw's 46 N only over that 35 mm (an 80 mm strip: ~30
+# MPa against 5052's welded 89.6; README "Mass round"). The lid is the TS
+# bay's TS-side layer (T 4.8.7: >= 0.5 mm aluminium) and carries the LV
+# plate's spacers on the rib and within 6 mm of the rear wall
+ENC = {"x": (758.0, 1138.0), "y": 198.0, "z0": 71.75, "floor": 2.0,
+       "wall": 1.5, "lid_z": 211.7, "lid": 1.0, "fr4": 1.5,
        "flange": (3.0, 12.0)}
 INV_X = (780.0, 1119.0)        # the units: 20 mm at the front for the cold
 #                                plates' coolant elbows (G 1/4)
@@ -424,8 +432,8 @@ def ts_bay(D, g):
     hl += [(a, b, HOLE["M5"]) for a, b in lv_pts]
     L1 = "TS bay lid (aluminium)"
     L2 = "TS bay lid insulator (FR4)"
-    D.part(L1, "aluminum_6061_t6", made("sheet", "2 mm 5052, laser-cut"),
-           sheet={"material": "aluminum_6061_t6", "gauge": "2mm"})
+    D.part(L1, "aluminum_6061_t6", made("sheet", "1 mm 5052, laser-cut"),
+           sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
     D.part(L2, "fr4", made("machined", "1.5 mm FR4 (UL94 V-0), routed; "
            "drawing"), drawing=True)
     D.body(L1, plate("lid", (0, 0, zl), (1, 0, 0), (0, 1, 0), lid_poly,
@@ -636,9 +644,15 @@ def lv_plate(D, g):
     for nm, src, (cx, cy), (lx, ly, lz), mg in items:
         assert cx >= x0 and cx + lx + 0.0 <= x1, nm
         assert abs(cy) <= yy and abs(cy + ly) <= yy, nm
-        D.part(nm, "plastic_white" if src["source"] == "bought" and
-               "VCU" not in nm else "aluminum_6061_t6", src,
-               mass_g=mg if src["source"] == "bought" else None,
+        # a printed housing is PETG round the team's board: the stated
+        # mass (housing and PCB assembly) over its envelope, as a bought
+        # part's catalogue mass (it weighed as solid aluminium until the
+        # mass round, 0.29 kg each)
+        printed = src.get("process") == "printed"
+        D.part(nm, "plastic_white" if (src["source"] == "bought" and
+                                       "VCU" not in nm) or printed
+               else "aluminum_6061_t6", src,
+               mass_g=mg if src["source"] == "bought" or printed else None,
                print_process=("fdm", "petg") if src.get("process") ==
                "printed" else None)
         # a 2 mm flange under the body, 8 mm proud at the x ends, a hole
@@ -835,8 +849,16 @@ def cooling(D, g):
                      [(z - min(hz) + 35.0, x - min(hx) + 10.0, 5.0)
                       for x, z in zip(hx, hz)]))
     tcx = (min(hx) + max(hx)) / 2.0
-    D.body(HT, cyl("tank", (tcx, yf + 6.0 + 30.0, min(hz) - 70.0),
-                   (tcx, yf + 6.0 + 30.0, min(hz) + 8.0), 30.0))
+    # a 60 x 1.5 tube with 2 mm end caps (it was one solid cylinder, 0.6
+    # kg of aluminium for a 0.2 L tank): 0.20 L inside
+    tz0, tz1 = min(hz) - 70.0, min(hz) + 8.0
+    ty = yf + 6.0 + 30.0
+    D.body(HT, cyl("tank", (tcx, ty, tz0 + 2.0), (tcx, ty, tz1 - 2.0),
+                   30.0, 28.5))
+    D.body(HT, cyl("tank bottom cap", (tcx, ty, tz0), (tcx, ty, tz0 + 2.0),
+                   30.0))
+    D.body(HT, cyl("tank top cap", (tcx, ty, tz1 - 2.0), (tcx, ty, tz1),
+                   30.0))
     D._header = (tcx, yf + 36.0, min(hz) - 70.0)
     D._header_top = min(hz) + 8.0
     for h in tb["holes"]:
