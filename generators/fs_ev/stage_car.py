@@ -365,8 +365,9 @@ def measure(d, rec):
                           "pitch_yy": round(I[1, 1] * 1e-6, 2),
                           "yaw_zz": round(I[2, 2] * 1e-6, 2),
                           "full_kg_mm2": I.round(0).tolist()}}
-    # the app's own total on the Car tab, for comparison
-    d.call("set_active_part", part="Car")
+    # the app's own total, for comparison: on `Car with driver`, which
+    # holds every row above (the driver among them)
+    d.call("set_active_part", part=WITH_DRIVER)
     mp = d.call("mass_properties")
     tot = mp["total"]
     res["app_total"] = {
