@@ -161,7 +161,14 @@ tables, which are metric, and is refused for an inch screw naming
   the ends of the interval as well as its middle, and an end that is not
   material is walked in to where it starts: the intersector can miss a
   crossing (a drill point's apex, grazed 1e-13 off the axis), and a blind
-  tapped hole then read as solid from its mouth. A second, on-axis ray finds
+  tapped hole then read as solid from its mouth. Where a ray's crossings
+  alternate cleanly into and out of the material (no tangent, none
+  coincident), they say which intervals are material, and only those are
+  classified, at their middle, with the ends walked in only where an
+  interval does not start or stop at a crossing of its own (the ray's
+  start, its far end): the same answer for a fraction of the
+  classifications, which on the FS car were most of the attachment check
+  ([what it costs](../assemblies/README.md#joints-and-attachment)). A second, on-axis ray finds
   what actually stops a screw, and comparing the two classifies the joint:
 
   | on-axis ray | means |

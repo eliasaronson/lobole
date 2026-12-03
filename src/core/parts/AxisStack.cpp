@@ -22,16 +22,25 @@ namespace parts {
 
 namespace {
 
-// Where the ray crosses one body's faces, as distances along it, sorted.
+// Where the ray crosses one body's faces, as distances along it, sorted,
+// each with how the ray passes the face: +1 into the material, -1 out of
+// it, 0 when that cannot be said (a tangent).
 //
 // The intersector reports every face crossing, and a solid is entered and left
 // in pairs — so the crossings for a plate with a hole THE RAY MISSES are two,
 // and for a plate whose hole the ray goes down are zero. That is the property
 // the caller reads a misaligned hole out of, and it is why this returns the
-// crossings rather than a yes/no.
-std::vector<double> Crossings(const TopoDS_Shape& shape, const gp_Pnt& origin,
-                              const gp_Dir& direction, double maxDist) {
-  std::vector<double> out;
+// crossings rather than a yes/no. `clean` is false when they do not
+// alternate in and out, a transition is unknown, or two fell together.
+struct Crossing {
+  double w = 0.0;
+  int into = 0;
+};
+std::vector<Crossing> Transitions(const TopoDS_Shape& shape,
+                                  const gp_Pnt& origin, const gp_Dir& direction,
+                                  double maxDist, bool& clean) {
+  std::vector<Crossing> out;
+  clean = true;
   BRepIntCurveSurface_Inter inter;
   // 1e-6 is the tolerance every other geometric comparison in this codebase
   // uses for millimetres; a coarser one merges a thin washer's two faces.
@@ -40,15 +49,32 @@ std::vector<double> Crossings(const TopoDS_Shape& shape, const gp_Pnt& origin,
     const double w = inter.W();
     if (w < -1.0e-6 || w > maxDist)
       continue; // behind the rim, or past where we agreed to look
-    out.push_back(w);
+    int into = 0;
+    switch (inter.Transition()) {
+    case IntCurveSurface_In:
+      into = 1;
+      break;
+    case IntCurveSurface_Out:
+      into = -1;
+      break;
+    default:
+      break;
+    }
+    // The transition is the surface's, whose normal a reversed face turns
+    // the other way round.
+    if (inter.Face().Orientation() == TopAbs_REVERSED)
+      into = -into;
+    out.push_back({w, into});
   }
-  std::sort(out.begin(), out.end());
-  // A tangent graze reports the same parameter twice and is not an entry: a
-  // screw does not pass through the edge of a plate it merely touches.
-  out.erase(
-      std::unique(out.begin(), out.end(),
-                  [](double a, double b) { return std::abs(a - b) < 1.0e-6; }),
-      out.end());
+  std::sort(out.begin(), out.end(),
+            [](const Crossing& a, const Crossing& b) { return a.w < b.w; });
+  for (size_t i = 0; i < out.size(); i++) {
+    if (out[i].into == 0)
+      clean = false;
+    if (i > 0 &&
+        (out[i].w - out[i - 1].w < 1.0e-6 || out[i].into == out[i - 1].into))
+      clean = false;
+  }
   return out;
 }
 
@@ -146,12 +172,24 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
           glm::dvec3(toLocal * glm::dvec4(rayOrigin, 1.0));
       if (!reaches(localOrigin, localDir, lo, hi))
         continue; // this ray cannot meet the body at all
-      const std::vector<double> hits =
-          Crossings(p.body->shape.GetShape(),
-                    gp_Pnt(localOrigin.x, localOrigin.y, localOrigin.z),
-                    gp_Dir(localDir.x, localDir.y, localDir.z), maxDist);
-      if (hits.empty())
+      bool clean = false;
+      const std::vector<Crossing> passes = Transitions(
+          p.body->shape.GetShape(),
+          gp_Pnt(localOrigin.x, localOrigin.y, localOrigin.z),
+          gp_Dir(localDir.x, localDir.y, localDir.z), maxDist, clean);
+      if (passes.empty())
         continue;
+      // A tangent graze reports the same parameter twice and is not an
+      // entry: a screw does not pass through the edge of a plate it merely
+      // touches.
+      std::vector<double> hits;
+      for (const Crossing& c : passes)
+        hits.push_back(c.w);
+      hits.erase(std::unique(hits.begin(), hits.end(),
+                             [](double a, double b) {
+                               return std::abs(a - b) < 1.0e-6;
+                             }),
+                 hits.end());
       // Tangencies and coincident face boundaries need not alternate in/out.
       // Classify the intervals instead of discarding an odd crossing count:
       // discarding one hid blind floors and selected screws through them.
@@ -171,6 +209,45 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
         }
         return (in + out) / 2;
       };
+      // Where the crossings alternate cleanly in and out, they say which
+      // intervals are material, and only those are classified -- once, at
+      // their middle, to catch a crossing the intersector missed (which
+      // leaves the rest alternating) -- with the ends walked in only where
+      // an interval does not start or stop at a crossing of its own. Every
+      // interval of every ray classified at three points was most of an
+      // attachment check (a classifier's ray against B-spline edges is a
+      // global optimisation per edge). Anything else is classified as
+      // before.
+      if (clean) {
+        bool trusted = true;
+        std::vector<std::pair<double, double>> found;
+        bool in = passes.front().into < 0; // out first: the ray starts in
+        double previous = 0.0;
+        for (size_t i = 0; i <= passes.size() && trusted; ++i) {
+          const double next = i < passes.size() ? passes[i].w : maxDist;
+          if (in && next - previous > 1e-6) {
+            const double mid = (previous + next) / 2;
+            if (!inside(mid)) {
+              trusted = false;
+              break;
+            }
+            const double inset = std::min(1e-3, (next - previous) / 4);
+            double enter = previous, exit = next;
+            if (i == 0 && !inside(previous + inset))
+              enter = boundary(mid, previous + inset);
+            if (i == passes.size() && !inside(next - inset))
+              exit = boundary(mid, next - inset);
+            found.emplace_back(enter, exit);
+          }
+          if (i < passes.size())
+            in = passes[i].into > 0;
+          previous = next;
+        }
+        if (trusted) {
+          spans.insert(spans.end(), found.begin(), found.end());
+          continue;
+        }
+      }
       double previous = 0.0;
       for (size_t i = 0; i <= hits.size(); ++i) {
         const double next = i < hits.size() ? hits[i] : maxDist;
