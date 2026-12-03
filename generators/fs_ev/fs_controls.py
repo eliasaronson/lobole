@@ -111,6 +111,11 @@ UJ_MAX_DEG = 35.0            # a needle-bearing U-joint's operating limit
 COLUMN = (22.0, 2.0)         # upper column tube, 4130 (OD, wall)
 SHAFT = (19.05, 1.65)        # intermediate shaft, 4130 (3/4 x 0.065)
 PINION_SHAFT_D = 17.0
+COLUMN_SUPPORT_T = 4.0       # the column's bearing carrier and hanger,
+#                              steel plate
+COLUMN_HANGER_Y = -98.0      # the hanger's face (it reaches to y - T):
+#                              outboard of the display (|y| <= 85), inboard
+#                              of the cowl's TS-off lamp (y -113 and out)
 BEARING_D, BEARING_LEN = 42.0, 22.0   # the column's support bearing
 #                                       housing (a 6003-2RS, 17 x 35 x 10,
 #                                       in a 3.5 mm wall)
@@ -185,6 +190,27 @@ def steering(p=None):
             "ratio": lock_deg / ((rc["inner_lock_deg"] + (
                 rc["outer_lock_deg"] or rc["inner_lock_deg"])) / 2.0),
             "bearing_at": (W[0] + 85.0 * u1[0], W[1] + 85.0 * u1[1])}
+
+
+# bodies whose material is not their part's (applied after the part's)
+BODY_MATERIALS = {
+    "Steering column": {"Column bearing housing": "aluminum_6061_t6",
+                        "Pinion housing": "aluminum_6061_t6"},
+}
+
+
+def body_materials(d, part):
+    """Apply BODY_MATERIALS to the active part's bodies by name."""
+    over = BODY_MATERIALS.get(part)
+    if not over:
+        return 0
+    n = 0
+    for i, b in enumerate(d.call("list_elements")["bodies"]):
+        m = over.get(b.get("name"))
+        if m:
+            d.call("set_material", body=i, material=m)
+            n += 1
+    return n
 
 
 # --- pedals ----------------------------------------------------------------

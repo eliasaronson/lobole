@@ -1160,13 +1160,68 @@ def build_segment(d, series):
     feats["fr4"].append(_box(d, "Top cover (FR4, EV 5.4.9)",
                              (1.0, MOD_X - 1.0), (1.0, MOD_Y - 1.0),
                              (MOD_Z - TOP_COVER, MOD_Z), "epoxy"))
-    sx, sy, sz = SENSE_BOARD
-    feats["sense"] = _box(d, "AMS slave + sense harness (envelope)",
-                          (MOD_X / 2 - sx / 2, MOD_X / 2 + sx / 2),
-                          (MOD_Y / 2 - sy / 2, MOD_Y / 2 + sy / 2),
-                          (MOD_Z, MOD_Z + sz), "plastic_black")
+    feats["sense"] = build_ams_slave(d)
     feats["n_cells"] = n
     return feats
+
+
+# The AMS slave on each segment's top cover (inside SENSE_BOARD, which the
+# plugs and the lid were placed round): a 100 x 50 x 1.6 FR4 board on four
+# 4 mm nylon stand-offs, its cell-monitor IC (an LTC6811-class 48-SSOP, 13
+# x 10), the isoSPI transformer and two Molex Micro-Fit 3.0 headers (2 x
+# 12: 32 x 10 x 12); the sense harness: a loom (5 mm, its taps' wires in
+# a sleeve) from each header along the cover's centre line to the
+# segment's end, where the taps go down to the busbars through the
+# cover's slot. Sizes ESTIMATED from the class of part.
+AMS = {"board": (100.0, 50.0, 1.6), "standoff": (6.0, 4.0),
+       "ic": (13.0, 10.0, 2.0), "xfmr": (10.0, 10.0, 6.0),
+       "header": (32.0, 10.0, 12.0), "loom_d": 5.0, "mass_g": 95.0}
+
+
+def build_ams_slave(d):
+    bx, by, bt = AMS["board"]
+    sd, sh = AMS["standoff"]
+    x0, y0 = MOD_X / 2 - bx / 2, MOD_Y / 2 - by / 2
+    z0 = MOD_Z + sh
+    ids = []
+    for cx in (x0 + 5.0, x0 + bx - 5.0):
+        for cy in (y0 + 5.0, y0 + by - 5.0):
+            ids.append(_extrude(d, "AMS stand-off", _plane_z(MOD_Z),
+                                [circle((cx, cy), sd / 2.0)], sh))
+            d.call("set_material", feature_id=ids[-1], material="plastic_white")
+    ids.append(_box(d, "AMS slave board", (x0, x0 + bx), (y0, y0 + by),
+                    (z0, z0 + bt), "fr4"))
+    zt = z0 + bt
+    cx, cy = MOD_X / 2, MOD_Y / 2
+    ix, iy, ih = AMS["ic"]
+    ids.append(_box(d, "AMS slave cell monitor IC", (cx - ix / 2, cx + ix / 2),
+                    (cy - iy / 2 - 8.0, cy + iy / 2 - 8.0), (zt, zt + ih),
+                    "plastic_black"))
+    tx, ty, th = AMS["xfmr"]
+    ids.append(_box(d, "AMS slave isoSPI transformer",
+                    (cx + 20.0, cx + 20.0 + tx), (cy - ty / 2, cy + ty / 2),
+                    (zt, zt + th), "plastic_black"))
+    hx, hy, hh = AMS["header"]
+    for k, yy in enumerate((y0 + 1.0, y0 + by - 1.0 - hy)):
+        ids.append(_box(d, f"AMS sense header {k + 1}",
+                        (cx - hx / 2, cx + hx / 2), (yy, yy + hy),
+                        (zt, zt + hh), "plastic_black"))
+    # the looms: from each header's outer face along the cover to its end
+    r = AMS["loom_d"] / 2.0
+    for k, (ya, yb) in enumerate(((y0 + 1.0, 6.0),
+                                  (y0 + by - 1.0, MOD_Y - 6.0))):
+        za = MOD_Z + r
+        cv = d.call("add_feature", feature={
+            "type": "Curve3D", "name": f"Sense loom {k + 1} path",
+            "kind": "bent_path", "radius": 8.0,
+            "points": [[cx, ya, zt + hh / 2], [cx, ya + (yb - ya) * 0.1,
+                                               za], [cx, yb, za]]})["id"]
+        fid = d.call("add_feature", feature={
+            "type": "Pipe", "name": f"Sense loom {k + 1}", "path_id": cv,
+            "outer_diameter": AMS["loom_d"], "mode": "new_body"})["id"]
+        d.call("set_material", feature_id=fid, material="copper")
+        ids.append(fid)
+    return ids
 
 
 def build_cell_part(d, name="Cell P50B"):
@@ -1604,8 +1659,9 @@ def build_envelopes(d):
 PLUG_PART = "TSAC maintenance plug (Amphenol SurLok Plus)"
 PLUG_SOURCE = _src("bought", "Amphenol Industrial", "SurLok Plus 8 mm "
                    "plug and receptacle pair (SLPPA08BSR + SLPRA08BSR)",
-                   verified=False, note="envelope ESTIMATED 40 x 25 x 18; "
-                   "the mass an estimate")
+                   verified=False, note="drawn in its 40 x 25 x 18 place "
+                   "(housing, plug, handle): proportions ESTIMATED from "
+                   "the product view; the mass an estimate")
 
 
 def plug_placements():
@@ -1622,7 +1678,28 @@ def build_plugs(d):
     place; stage_accumulator places it seven times."""
     _new_part(d, PLUG_PART)
     name, xs, ys, zs = plug_boxes()[0]
-    _box(d, "plug (envelope)", xs, ys, zs, "plastic_black")
+    # in its 40 x 25 x 18 place: the receptacle pair's housing (screwed to
+    # the busbars' terminals under it), the bridging plug pushed onto it
+    # (orange, touch-proof), its pull handle; drawn from Amphenol's
+    # SurLok Plus product view (no fetched drawing: proportions ESTIMATED)
+    import fs_shapes as SH
+    x0, y0, z0 = xs[0], ys[0], zs[0]
+    lx, ly = xs[1] - xs[0], ys[1] - ys[0]
+    base = _box(d, "receptacle housing", (x0, x0 + lx), (y0, y0 + ly),
+                (z0, z0 + 6.0), "plastic_black")
+    plug = _extrude(d, "plug", _plane_z(z0 + 6.0),
+                    _chamfered(x0 + 2.0, y0 + 1.5, x0 + lx - 2.0,
+                               y0 + ly - 1.5, 3.0), 8.0)
+    d.call("set_material", feature_id=plug, material="plastic_black")
+    d.call("set_appearance", feature_id=plug, **SH.ORANGE)
+    posts = [_box(d, f"handle post {k + 1}", (x0 + a, x0 + a + 4.0),
+                  (y0 + 10.0, y0 + 15.0), (z0 + 14.0, z0 + 16.0),
+                  "plastic_black") for k, a in enumerate((8.0, 28.0))]
+    bar = _box(d, "handle", (x0 + 8.0, x0 + 32.0), (y0 + 10.0, y0 + 15.0),
+               (z0 + 16.0, z0 + zs[1] - zs[0]), "plastic_black")
+    for f_ in posts + [bar]:
+        d.call("set_appearance", feature_id=f_, **SH.ORANGE)
+    del base
     _mass_override(d, PLUG_PART, 1000.0 * PLUG_KG)
     _set_source(d, PLUG_PART, PLUG_SOURCE)
     return [{"part": PLUG_PART, "placed": len(plug_boxes()),

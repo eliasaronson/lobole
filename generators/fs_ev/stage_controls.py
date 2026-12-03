@@ -39,6 +39,8 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
+import fs_studies as FSS          # noqa: E402
+import fs_shapes as SH             # noqa: E402
 import fs_spec as S                # noqa: E402
 import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
@@ -280,11 +282,16 @@ def build_steering(d, st):
     shaft(d, "Upper column", at(W, u1, a0), at(J1, u1, -C.UJ_LEN / 2.0),
           C.COLUMN[0], C.COLUMN[1])
     b = st["bearing_at"]
-    revolve(d, "Column bearing housing", b, u1,
-            [(-C.BEARING_LEN / 2, C.COLUMN[0] / 2), (C.BEARING_LEN / 2,
-                                                     C.COLUMN[0] / 2),
-             (C.BEARING_LEN / 2, C.BEARING_D / 2),
-             (-C.BEARING_LEN / 2, C.BEARING_D / 2)])
+    # as built (they were solid steel envelopes): a 6061 housing round a
+    # 61804-2RS1 (20 x 32 x 7, SKF) on the column's journal turned to 20
+    hl, hr = C.BEARING_LEN / 2, C.BEARING_D / 2
+    f_ = revolve(d, "Column bearing housing", b, u1,
+                 [(-hl, 16.0), (hl, 16.0), (hl, hr), (-hl, hr)])
+    d.call("set_material", feature_id=f_, material="aluminum_6061_t6")
+    f_ = revolve(d, "Column bearing (61804-2RS1)", b, u1,
+                 [(-3.5, C.COLUMN[0] / 2), (3.5, C.COLUMN[0] / 2),
+                  (3.5, 16.0), (-3.5, 16.0)])
+    d.call("set_material", feature_id=f_, material="steel")
     for nm, P, ua, ub in (("Upper U-joint", J1, u1, u2),
                           ("Lower U-joint", J2, u2, u3)):
         # a needle-bearing U-joint as its kind is drawn: two yokes (a hub
@@ -312,29 +319,75 @@ def build_steering(d, st):
     # the pinion's housing from the lower joint to the rack housing's top
     rk = st["rack"]
     s_end = math.hypot(rk[0] - J2[0], rk[1] - J2[1]) - 20.0
-    revolve(d, "Pinion housing", J2, u3,
-            [(C.UJ_LEN / 2.0, 0.0), (s_end, 0.0),
-             (s_end, C.PINION_HOUSING_D / 2), (C.UJ_LEN / 2.0,
-                                               C.PINION_HOUSING_D / 2)])
-    # the column's support: a 6 mm plate hung from the front hoop's top bar
+    # as built (it was a solid steel envelope): a 6061 housing, bored for
+    # a 6003-2RS (17 x 35 x 10) at each end, the 17 mm pinion shaft through
+    # them
+    s0_ = C.UJ_LEN / 2.0
+    rH = C.PINION_HOUSING_D / 2
+    f_ = revolve(d, "Pinion housing", J2, u3,
+                 [(s0_ + 4.0, 17.5), (s_end, 17.5), (s_end, rH),
+                  (s0_ + 4.0, rH)])
+    d.call("set_material", feature_id=f_, material="aluminum_6061_t6")
+    for k_, (sa, sb) in enumerate(((s0_ + 4.0, s0_ + 14.0),
+                                   (s_end - 10.0, s_end))):
+        f_ = revolve(d, f"Pinion bearing {k_ + 1} (6003-2RS)", J2, u3,
+                     [(sa, C.PINION_SHAFT_D / 2), (sb, C.PINION_SHAFT_D / 2),
+                      (sb, 17.5), (sa, 17.5)])
+        d.call("set_material", feature_id=f_, material="steel")
+    f_ = revolve(d, "Pinion shaft", J2, u3,
+                 [(s0_ - 2.0, 0.0), (s_end, 0.0),
+                  (s_end, C.PINION_SHAFT_D / 2),
+                  (s0_ - 2.0, C.PINION_SHAFT_D / 2)])
+    d.call("set_material", feature_id=f_, material="steel")
+    # the column's support: it hung from the middle of the front hoop's
+    # top bar, a plate through where the dash now is (fs_cockpit: the
+    # display sits behind the bar). Now a bearing carrier square to the
+    # column round the bearing's housing, and a hanger beside the
+    # display (y COLUMN_HANGER_Y, clear of it and of the cowl's lamps)
+    # from the bar's underside down to the carrier's right end; 4 mm
+    # steel, welded to the bar and to each other
     fh = (st["fh_x"], st["fh_top_cl"])
     hb = st["bearing_at"]
-    nrm = (-u1[1], u1[0])
-    # its top edge on the bar's underside, the weld's 0.05 mm root gap
-    # (it stood 1 mm under it, welded to nothing)
     z_weld = fh[1] - S.TUBE["hoop"][0] / 2.0 - 0.05
+    t_ = C.COLUMN_SUPPORT_T
+    yh = C.COLUMN_HANGER_Y
+    # the carrier: a plate square to the column (normal u1) through the
+    # bearing, from the hanger's outer face across to past the column
+    p_ = (-u1[1], u1[0])                 # up the carrier, in the side plane
+    if p_[1] < 0:
+        p_ = (-p_[0], -p_[1])
+    hh = 26.0                            # half its height along p_
+    # (the sketch's v is u1 x y: DOWN the carrier, so its origin is the
+    # carrier's top edge)
+    car_o = [hb[0] + u1[0] * (-t_ / 2) + p_[0] * hh, yh - t_,
+             hb[1] + u1[1] * (-t_ / 2) + p_[1] * hh]
+    yr = 30.0                            # past the column on the left
+    sk = add(d, {"type": "Sketch", "name": "Column bearing carrier outline",
+                 "plane": {"origin": car_o,
+                           "normal": [u1[0], 0.0, u1[1]],
+                           "uAxis": [0.0, 1.0, 0.0]},
+                 "entities": SH.rounded_entities(
+                     [(0.0, 0.0), (yr - yh + t_, 0.0),
+                      (yr - yh + t_, 2 * hh), (0.0, 2 * hh)],
+                     [0.0, 8.0, 8.0, 0.0])
+                 + [T._circle((-yh + t_, hh), C.BEARING_D / 2)]})
+    add(d, {"type": "Extrude", "name": "Column bearing carrier",
+            "sketch_id": sk, "distance": t_, "mode": "new_body",
+            "end_mode": "blind"})
+    # the hanger: in the plane y = yh .. yh - t_, from the bar's underside
+    # (its top edge 28 mm along the bar's axis line) to the carrier's
+    # front face over its height
+    # the carrier's face toward the bar (u1 runs forward-down)
+    cr = (hb[0] + u1[0] * t_ / 2, hb[1] + u1[1] * t_ / 2)
+    lo_a = (cr[0] - p_[0] * hh, cr[1] - p_[1] * hh)
+    lo_b = (cr[0] + p_[0] * hh, cr[1] + p_[1] * hh)
     top_a = (fh[0] - 14.0, z_weld)
     top_b = (fh[0] + 14.0, z_weld)
-    up = (-nrm[0], -nrm[1]) if nrm[1] < 0 else nrm    # toward the hoop
-    lo_b = (hb[0] + 12.0 + up[0] * (C.BEARING_D / 2 - 2),
-            hb[1] + up[1] * (C.BEARING_D / 2 - 2))
-    lo_a = (hb[0] - 12.0 + up[0] * (C.BEARING_D / 2 - 2),
-            hb[1] + up[1] * (C.BEARING_D / 2 - 2))
-    sk = add(d, {"type": "Sketch", "name": "Column support outline",
-                 "plane": T._plane_xz(3.0),
+    sk = add(d, {"type": "Sketch", "name": "Column hanger outline",
+                 "plane": T._plane_xz(yh),
                  "entities": T._poly([top_a, top_b, lo_b, lo_a])})
     add(d, {"type": "Extrude", "name": "Column support (hangs from the "
-            "front hoop's top bar)", "sketch_id": sk, "distance": 6.0,
+            "front hoop's top bar)", "sketch_id": sk, "distance": t_,
             "mode": "new_body", "end_mode": "blind"})
 
 
@@ -425,20 +478,68 @@ def build_pedals(d, pd, L):
     bb = C.BALANCE_BAR
     clev = bb["clevis_mm"]
     x_clev = bar[0] - clev[0] / 2.0           # the clevis' front face
-    cyl_x(d, "body", yc, bar[1], C.MC["body_d_mm"] / 2,
-          pd["mc_front_x"] + C.MC["plug_mm"], pd["mc_flange_x"])
-    cyl_x(d, "end plug (-3AN port plugged)", yc, bar[1], 6.0,
-          pd["mc_front_x"], pd["mc_front_x"] + C.MC["plug_mm"])
-    # the flange stood on its long side: its two bolts one over the other
-    box(d, "flange", {"x": (pd["mc_flange_x"], pd["mc_flange_x"] + fl[2]),
-                      "y": (yc - fl[1] / 2, yc + fl[1] / 2),
-                      "z": (bar[1] - fl[0] / 2, bar[1] + fl[0] / 2)})
-    # the pushrod (the cylinder's own) to the balance bar's clevis
-    cyl_x(d, "pushrod", yc, bar[1], 4.0, pd["mc_flange_x"] + fl[2], x_clev)
+    # the cylinder as Tilton draws the 76-series: a cast body turned to
+    # its bore's wall, a reinforcing band, the front boss with its end
+    # port plugged, the two top ports (the -3AN outlet near the front,
+    # the -4AN inlet near the flange) on bosses, the two-bolt flange (two
+    # ears round the bolts and a boss round the body, turned 30 deg as
+    # the bolts are: fs_car_mount), the pushrod with its jam nut and the
+    # rubber boot behind the flange
+    import fs_shapes as SH
+    import stage_systems as SS
+    x0, xf = pd["mc_front_x"], pd["mc_flange_x"]
+    L = xf - x0
+    r = C.MC["body_d_mm"] / 2
+    ax_ = (1.0, 0.0, 0.0)
+    mc_bodies = [
+        SH.rev("end plug (-3AN port plugged)", (x0, yc, bar[1]), ax_,
+               [(0.0, 0.0), (6.0, 0.0), (6.0, C.MC["plug_mm"]),
+                (0.0, C.MC["plug_mm"])], look=SH.ANOD_BLUE),
+        SH.rev("body", (x0, yc, bar[1]), ax_,
+               [(0.0, C.MC["plug_mm"]), (r - 2.0, C.MC["plug_mm"]),
+                (r - 2.0, C.MC["plug_mm"] + 6.0), (r, C.MC["plug_mm"] + 8.0),
+                (r, 40.0), (r + 1.5, 41.5), (r + 1.5, 47.0), (r, 48.5),
+                (r, L - 6.0), (r + 2.0, L - 4.0), (r + 2.0, L),
+                (0.0, L)], look=SH.ALU)]
+    # the -4AN inlet on a boss (its feed hose from the boss's top); the
+    # -3AN outlet is a port in the body's top (the brake line's flare
+    # nut on it: fs_brakes)
+    mc_bodies.append(SH.rev("inlet boss (-4AN)",
+                            (x0 + C.MC_INLET_BEHIND_FRONT, yc,
+                             bar[1] + r - 3.0), (0.0, 0.0, 1.0),
+                            [(0.0, 0.0), (8.0, 0.0), (8.0, 9.0, 1.0),
+                             (0.0, 9.0)], look=SH.ALU))
+    out_y = -1.0 if yc < C.BRAKE_Y else 1.0
+    sp_ = C.MC["bolt_spacing_mm"] / 2.0
+    a30 = math.radians(30.0)
+    ears = [(-k * out_y * sp_ * math.sin(a30), k * sp_ * math.cos(a30))
+            for k in (-1.0, 1.0)]
+    pts_ = []
+    for (cy_, cz_), rr in ((ears[0], 12.0), (ears[1], 12.0),
+                           ((0.0, 0.0), r + 3.0)):
+        for kk in range(36):
+            t_ = 2 * math.pi * kk / 36
+            pts_.append((cy_ + rr * math.cos(t_), cz_ + rr * math.sin(t_)))
+    hull_ = SH.convex_hull(pts_)
+    mc_bodies.append(SH.rplate("flange", (xf, yc, bar[1]), (0, 1, 0),
+                               (0, 0, 1), hull_, fl[2], look=SH.ALU))
+    mc_bodies.append(SH.rev("pushrod", (xf + fl[2], yc, bar[1]), ax_,
+                            [(0.0, 0.0), (4.0, 0.0),
+                             (4.0, x_clev - xf - fl[2]),
+                             (0.0, x_clev - xf - fl[2])], look=SH.STEEL))
+    bl = min(18.0, x_clev - xf - fl[2] - 1.0)   # clear of the clevis
+    mc_bodies.append(SH.rev("boot", (xf + fl[2], yc, bar[1]), ax_,
+                            [(4.2, 0.0), (11.0, 0.0), (11.0, bl / 6),
+                             (6.5, bl / 2), (8.0, bl * 2 / 3), (5.0, bl),
+                             (4.2, bl)], look=SH.BLACK))
+    for b_ in mc_bodies:
+        f_ = SS.build_body(d, b_)
+        if b_.get("look"):
+            d.call("set_appearance", feature_id=f_, **b_["look"])
     part(d, C.RES_PART)
     cyl_z(d, "reservoir", xr, yc, rd / 2, zs1, zs1 + rh)
     part(d, C.RES_HOSE_PART)
-    z_mc = bar[1] + C.MC["body_d_mm"] / 2
+    z_mc = bar[1] + C.MC["body_d_mm"] / 2 + 6.0     # the inlet boss's top
     cyl_z(d, "feed hose (-4AN)", xr, yc, C.RES_HOSE_OD / 2, z_mc, zs1)
     # the balance bar: its bearing sleeve in the pedal's bar bore, the
     # threaded bar through it, a clevis at each end on a pushrod
@@ -681,6 +782,9 @@ def build_refs(d, g, pd, rec, rm=None):
 
 
 # ---------------------------------------------------------------------------
+RUN_STUDIES = [False]      # set by main from --studies / --check
+
+
 def run_static(d, name, partname, mesh, material, supports, loads, cache,
                recompute, key_extra):
     d.call("set_active_part", part=partname)
@@ -691,6 +795,11 @@ def run_static(d, name, partname, mesh, material, supports, loads, cache,
     if not recompute and key in cache:
         print(f"   {name}: cached")
         return dict(cache[key], cached=True)
+    if not RUN_STUDIES[0]:
+        # studies off (fs_studies) and no cache that matches
+        return {"state": FSS.UNCHECKED, "study": name, "cached": False,
+                "factor_of_safety": None, "max_von_mises_mpa": None,
+                "max_displacement_mm": None, "solver": None}
     st = d.call("add_study", type="static", name=name)
     sid = st.get("id", st.get("study"))
     ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
@@ -761,8 +870,7 @@ def bore_face(faces, centre_xz, r):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--recompute", action="store_true")
-    ap.add_argument("--no-studies", action="store_true")
+    FSS.add_args(ap)
     ap.add_argument("--save", default=os.path.join(OUT, "controls.lob"))
     args = ap.parse_args()
     rec = Receipt()
@@ -865,6 +973,7 @@ def main():
             bodies = d.call("get_state")["bodies"]
             for i in range(len(bodies)):
                 d.call("set_material", body=i, material=mat)
+            C.body_materials(d, pn)
             cg = d.call("check_geometry")
             mp = d.call("mass_properties")
             geo[pn] = {"valid": cg.get("ok"), "bodies": len(bodies),
@@ -1084,7 +1193,9 @@ def main():
             "result": "FAIL (as it must)" if rq("negative control")[0][
                 "state"] == "fail" else "DID NOT FAIL"}]
 
-    if not args.no_studies:
+    RUN_STUDIES[0] = args.studies or args.check
+    args.recompute = args.recompute and RUN_STUDIES[0]
+    if True:
         with rec.step("T 6.1.10 brake pedal 2 kN, T 5.7.3 head restraint "
                       "890 N (static FEM)"):
             studies = []
@@ -1138,8 +1249,9 @@ def main():
         sp = rec.r["studies"][0]
         extra.append({"id": "T 6.1.10", "summary": "brake pedal and its "
                       "face carry 2 kN without failure (not in fs_rules)",
-                      "result": "pass" if sp["factor_of_safety"] and
-                      sp["factor_of_safety"] >= 1.0 else "FAIL",
+                      "result": FSS.UNCHECKED if sp.get("state") ==
+                      FSS.UNCHECKED else "pass" if sp["factor_of_safety"]
+                      and sp["factor_of_safety"] >= 1.0 else "FAIL",
                       "value": {"max_von_mises_mpa": sp["max_von_mises_mpa"],
                                 "yield_mpa": C.AL7075["yield_mpa"],
                                 "factor_of_safety": sp["factor_of_safety"],
@@ -1148,7 +1260,7 @@ def main():
                                 "solver": sp["solver"]},
                       "how": "app static study (7075-T6)"})
         sh = rec.r["studies"][1]
-        rules.append(R.report("T 5.7.3", sh["factor_of_safety"] is not None
+        r573 = R.report("T 5.7.3", sh["factor_of_safety"] is not None
                               and sh["factor_of_safety"] >= 1.0,
                               {"max_von_mises_mpa": sh["max_von_mises_mpa"],
                                "factor_of_safety": sh["factor_of_safety"],
@@ -1156,7 +1268,10 @@ def main():
                                sh["max_displacement_mm"]},
                               "the restraint's plate and stand-offs (app "
                               "static study, 6061-T6); the hoop's side is "
-                              "fs_frame_fem's", by="fs_controls"))
+                              "fs_frame_fem's", by="fs_controls")
+        if sh.get("state") == FSS.UNCHECKED:
+            r573["result"] = FSS.UNCHECKED
+        rules.append(r573)
     extra.append({"id": "T 2.8.4", "summary": "steering free play <= 7 deg",
                   "result": "not checked", "note": "a property of the "
                   "built joints and rack, not of the model"})

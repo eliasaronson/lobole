@@ -982,6 +982,13 @@ SOURCES = [
                          "200/57), its shaft and eye", 41.0, url="https://"
                          "www.ohlins.eu/en/products/automotive/ttx-25-mkii-"
                          "fsae-200--6682")),
+    ("damper_spring_", _b("Hyperco (Essex Parts)", "09.03.FS300 (the "
+                          "FSAE TTX25 MkII's spring, 300 lbf/in)",
+                          url="https://www.essexparts.com/hyperco-fsae-"
+                          "coil-spring-300lbsin", why="its ID 36, wire 5 "
+                          "mm and 70 mm installed are ESTIMATES (the "
+                          "vendor lists the rate); weighed as modelled, "
+                          "steel")),
     # corners
     ("wheelcentre", _m("machined", "7075-T6, ours (corner_wheel)")),
     ("wheel", _b("Keizer Aluminum Wheels + Hoosier Tire",
@@ -1200,6 +1207,24 @@ def requirements(d):
     return out
 
 
+def mount_springs(d, T):
+    """Each damper's spring held on its threaded collar (its preload
+    clamps it between the collar and the shaft's seat)."""
+    rows = []
+    d.call("set_active_part", part="Car")
+    for ax, A_ in (("front", "F"), ("rear", "R")):
+        for s in ("L", "R"):
+            sp = T.leaves.get(f"susp_{ax}/damper_spring_{A_}{s}")
+            bd = T.leaves.get(f"susp_{ax}/damper_body_{A_}{s}")
+            if sp is None or bd is None:
+                PROBLEMS.append(f"damper spring {A_}{s}: not in the car")
+                continue
+            soft(M.join_touching, d, "clamp", f"spring {A_}{s} on its "
+                 "collar (preloaded)", sp, bd)
+            rows.append(f"{A_}{s}")
+    return rows
+
+
 def mount_car(d):
     """The whole round on the assembled car: new parts, the corners, the
     accumulator, the cockpit, the bodywork and wings, the frame's tabs
@@ -1222,6 +1247,7 @@ def mount_car(d):
     # (the corners are fastened in the corner stage's own project,
     # corner_mounting.mount_axle: corner_on_suspension.lob, which the car
     # starts from)
+    step("damper springs", mount_springs, d, T)
     step("accumulator", mount_accumulator, d, T, fr)
     step("cockpit", mount_cockpit, d, T, fr)
     step("bodywork and wings", mount_body_aero, d, T, fr, P)

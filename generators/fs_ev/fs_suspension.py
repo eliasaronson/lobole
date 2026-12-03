@@ -59,10 +59,25 @@ RACK_HOUSING = (40.0, 5.0)        # a rack housing's OD / wall (envelope)
 # Damper: Öhlins TTX25 MkII envelope (fs_hardpoints: 200 eye-to-eye
 # extended, 57 stroke); body ~50 across with its piggy-back, shaft 12; its
 # eyes carry a GE 8 E each (susp_hardware).
-DAMPER_BODY_D = 50.0
+DAMPER_BODY_D = 50.0               # the envelope the layout was cleared on
 DAMPER_BODY_L = 105.0
 DAMPER_SHAFT_D = 12.0
 DAMPER_EYE_LUG_D = 8.0
+# The damper as drawn (Öhlins publishes 200 / 57 mm and 394 g without the
+# spring; the diameters are ESTIMATES read off the product photographs,
+# inside the 50 mm envelope the layout was cleared on): the head with the
+# compression and rebound adjusters, the twin-tube body, the threaded
+# spring collar; the shaft with its bump rubber and the lower spring
+# seat. The spring: Hyperco 09.03.FS300 (300 lbf/in, the FSAE TTX25's,
+# Essex Parts), its ID 36 and wire 5 mm ESTIMATED, 84 mm installed
+# (6.5 turns: solid at 33, so the damper's travel never binds it).
+DAMPER = {"head_d": 46.0, "head_l": 18.0, "body_d": 33.0, "collar_d": 46.0,
+          "collar_l": 6.0, "seat_d": 46.0, "seat_t": 4.0, "seat_at": 45.0,
+          "bump_d": 20.0, "bump_l": 10.0, "spring_id": 36.0,
+          "spring_wire": 5.0, "spring_l": 84.0}
+# The lower seat 45 mm from the rocker's eye: the pushrod passes 20 mm
+# (rear) and 30 mm (front) from the damper's axis 25-38 mm from that eye,
+# where only the 12 mm shaft fits (fs_hardpoints' rocker layout)
 # The wheel is the bought one (corner_wheel: Hoosier on Keizer shells, our
 # centre), one part placed at all four corners.
 
@@ -746,13 +761,61 @@ def build_parts(B, axle, g, J):
             dirn = mir(ed, s) * sg
             B.rod("eye lug", j["c"] + dirn * (od / 2 - 1.0),
                   j["c"] + dirn * (od / 2 + 3.0), DAMPER_EYE_LUG_D)
+            s0 = od / 2 + 2.0
+            Dm = DAMPER
             if part == "damper_body":
-                B.rod("body", j["c"] + dirn * (od / 2 + 2.0),
-                      j["c"] + dirn * (od / 2 + 2.0 + DAMPER_BODY_L),
-                      DAMPER_BODY_D)
+                e_rk = jt("rkd")["c"]
+                e2e = float(np.linalg.norm(e_rk - j["c"]))
+                # the head with its adjusters, the body tube, the collar
+                # the spring bears on (where the installed spring ends)
+                B.cyl("head", j["c"] + dirn * s0,
+                      j["c"] + dirn * (s0 + Dm["head_l"]), Dm["head_d"])
+                for k_, a_ in enumerate((0.0, math.pi)):
+                    q_ = any_perp(dirn)
+                    c_ = j["c"] + dirn * (s0 + Dm["head_l"] / 2) + (
+                        math.cos(a_) * q_) * (Dm["head_d"] / 2 - 1.0)
+                    B.cyl(f"adjuster {k_ + 1}", c_, c_ + math.cos(a_) * q_
+                          * 7.0, 9.0)
+                body_end = s0 + DAMPER_BODY_L
+                B.cyl("body", j["c"] + dirn * (s0 + Dm["head_l"]),
+                      j["c"] + dirn * body_end, Dm["body_d"])
+                c_at = e2e - Dm["seat_at"] - Dm["seat_t"] - \
+                    Dm["spring_l"] - Dm["collar_l"]
+                c_at = max(c_at, s0 + Dm["head_l"])
+                B.cyl("spring collar", j["c"] + dirn * c_at,
+                      j["c"] + dirn * (c_at + Dm["collar_l"]),
+                      Dm["collar_d"], Dm["body_d"])
+                spring_at = (j["c"] + dirn * (c_at + Dm["collar_l"]), dirn,
+                             e2e - Dm["seat_at"] - Dm["seat_t"]
+                             - c_at - Dm["collar_l"])
             else:
-                B.rod("shaft", j["c"] + dirn * (od / 2 + 2.0),
-                      j["c"] + dirn * 70.0, DAMPER_SHAFT_D)
+                B.cyl("shaft", j["c"] + dirn * s0, j["c"] + dirn * 70.0,
+                      DAMPER_SHAFT_D)
+                # the lower spring seat on the shaft's eye end, the bump
+                # rubber on the shaft above it
+                B.cyl("spring seat", j["c"] + dirn * Dm["seat_at"],
+                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]),
+                      Dm["seat_d"], DAMPER_SHAFT_D)
+                B.cyl("bump rubber",
+                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]),
+                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]
+                                       + Dm["bump_l"]), Dm["bump_d"],
+                      DAMPER_SHAFT_D)
+        # the spring: a helix of 5 mm wire from the collar to the seat
+        B.part(f"damper_spring_{ax}{s}")
+        sp_o, sp_ax, sp_len = spring_at
+        B.frame("slide", m("DMF"), mir(-ed, s))
+        rr = (DAMPER["spring_id"] + DAMPER["spring_wire"]) / 2.0
+        w_ = DAMPER["spring_wire"]
+        turns = 6.5
+        hx = B._add({"type": "Curve3D", "name": "spring path",
+                     "kind": "helix",
+                     "origin": L(sp_o + sp_ax * w_ / 2.0),
+                     "axis": L(sp_ax), "radius": float(rr),
+                     "pitch": float((sp_len - w_) / turns),
+                     "turns": float(turns)}, "spring path")
+        B._add({"type": "Pipe", "name": "spring", "path_id": hx["id"],
+                "outer_diameter": float(w_)}, "spring")
         # --- ARB: the arm, its clevis, the bar on its journal --------------
         B.part(f"arb_{ax}{s}")
         B.frame("axis", m("ARBC"), mir([0, 1.0, 0], s))
@@ -962,7 +1025,8 @@ def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
         place("rack_front")
     for s in SIDES:
         for p in ("lca", "uca", "upright", "tierod", "pushrod", "rocker",
-                  "damper_body", "damper_shaft", "droplink", "arb"):
+                  "damper_body", "damper_shaft", "damper_spring",
+                  "droplink", "arb"):
             place(f"{p}_{ax}{s}")
         a = mir(H.corner(axle, H.load()["solution"][axle])["axis"], s)
         wc = mir(g["WC"], s)
@@ -998,6 +1062,8 @@ def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
              (o("rocker"), "axis"))
         mate(f"damper_{s}", "slider", (o("damper_body"), "slide"),
              (o("damper_shaft"), "slide"))
+        mate(f"damper_spring_{s}", "fastened", (o("damper_body"), "slide"),
+             (o("damper_spring"), "slide"))
         mate(f"arb_{s}", "revolute", (ch, f"arb_{s}"), (o("arb"), "axis"))
     r = d.request("batch", {"calls": [{"method": "add_mate", "params": p}
                                       for _, p in calls]}, timeout=600)

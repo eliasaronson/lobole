@@ -49,6 +49,7 @@ SUSP_MATERIALS = [
     ("tierod_", "steel"), ("pushrod_", "steel"), ("droplink_", "steel"),
     ("arb_", "steel"), ("rocker_", "aluminum_7075_t6"),
     ("damper_body_", "aluminum_6061_t6"), ("damper_shaft_", "steel"),
+    ("damper_spring_", "steel"),
     ("upright_mach_", "aluminum_7075_t6"), ("motor_", "aluminum_6061_t6"),
     ("tab_", "steel_4130_normalized"),
 ]
@@ -215,11 +216,12 @@ def build_controls(d, g, out):
     SC.build_firewall(d, fw, g)
     SC.build_head_restraint(d, hr)
     SC.build_rack_mount(d, rm)
+    import fs_controls as C
     for pn, mat in CONTROLS_MATERIALS.items():
         set_part_material(d, pn, mat)
+        C.body_materials(d, pn)
     d.call("add_assembly", name="Cockpit (car)")
     d.call("set_active_part", part="Cockpit (car)")
-    import fs_controls as C
     for pn in CONTROLS_MATERIALS:
         ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
     # the second circuit's cylinder, reservoir and feed hose
