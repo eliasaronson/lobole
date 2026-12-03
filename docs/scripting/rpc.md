@@ -360,6 +360,18 @@ places a part twice and asks each by-name reader for it. A body list
 (`bodies`) is the exception: it names a set, and a name there takes every
 body called it.
 
+### Modify keeps what it does not name
+
+`modify_feature` REPLACES a feature's spec, so a field it omits takes its
+default -- except what is the feature's own and was set by another call. It
+keeps its `id` and its `name`, and, for a spec of the same type, what
+`set_material`, `set_mass_override` and `set_appearance` put on its body
+(`material`, `mass_override`, `appearance`, `face_appearance`). Those are
+not the geometry's: a frame's Pipe resized by a spec that never mentioned
+its material came back on the Default, and the beam study that followed was
+refused for want of the steel's stiffness. Naming the key still changes it;
+the call that set it (`set_material` with `""`) puts it back to the default. `test_body_material.cpp` holds it.
+
 ## What a response carries
 
 - **`regen`** on every mutating response: `{ok, failed[], warnings[]}`

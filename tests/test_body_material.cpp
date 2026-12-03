@@ -19,6 +19,11 @@
 #include "core/features/BooleanFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/SplitFeature.h"
+#include "remote/RemoteModeling.h"
+#include "ui/AppState.h"
+#include "ui/DocumentSlots.h"
+
+#include <nlohmann/json.hpp>
 
 using Catch::Matchers::WithinRel;
 
@@ -150,4 +155,58 @@ TEST_CASE("The pieces of a split keep the body's material",
   CheckAllBodiesAre(doc, "steel");
   SetMaterialOf(doc, box, "brass");
   CheckAllBodiesAre(doc, "brass");
+}
+
+TEST_CASE("modify_feature keeps the material a spec does not name",
+          "[materials][remote]") {
+  // A frame's Pipe resized by {type, name, path_id, outer_diameter,
+  // wall_thickness} came back on the Default material: the replacement
+  // dropped what set_material had put on it, and the beam study after it
+  // was refused (docs/scripting/rpc.md#modify-keeps-what-it-does-not-name).
+  using nlohmann::json;
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const auto call = [&](const std::string& method, const json& params) {
+    remote::RpcParams p{params};
+    auto r = remote::HandleModelingRpc(state, *state.document, method, p);
+    REQUIRE(r.has_value());
+    return *r;
+  };
+  const uint64_t path =
+      call("add_feature", {{"feature",
+                            {{"type", "Curve3D"},
+                             {"name", "Rail CL"},
+                             {"kind", "bent_path"},
+                             {"radius", 50.0},
+                             {"points", {{0, 0, 0}, {300, 0, 0}}}}}})
+          .at("id");
+  const json pipe{{"type", "Pipe"},
+                  {"name", "Rail"},
+                  {"path_id", path},
+                  {"outer_diameter", 25.4},
+                  {"wall_thickness", 1.65}};
+  const uint64_t id = call("add_feature", {{"feature", pipe}}).at("id");
+  call("set_material",
+       {{"feature_id", id}, {"material", "steel_4130_normalized"}});
+  call("set_mass_override", {{"feature_id", id}, {"mass_g", 500.0}});
+
+  json resized = pipe;
+  resized["outer_diameter"] = 28.6;
+  call("modify_feature", {{"feature_id", id}, {"feature", resized}});
+  const Feature* f = state.document->FindFeatureById(id);
+  REQUIRE(f != nullptr);
+  CHECK(f->GetMaterial() == "steel_4130_normalized");
+  REQUIRE(f->GetMassOverride().massG.has_value());
+  CHECK(*f->GetMassOverride().massG == 500.0);
+  REQUIRE_FALSE(state.document->GetBodies().empty());
+  CHECK(state.document->GetBodies().front().material ==
+        "steel_4130_normalized");
+
+  // Named, it changes.
+  resized["material"] = "aluminum_6061_t6";
+  call("modify_feature", {{"feature_id", id}, {"feature", resized}});
+  CHECK(state.document->FindFeatureById(id)->GetMaterial() ==
+        "aluminum_6061_t6");
 }

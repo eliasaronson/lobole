@@ -868,7 +868,12 @@ static constexpr MethodDoc ModelingMethods[] = {
      "keep resolving. Pass a different \"id\" there only to mean 'this is a "
      "different feature now', which deliberately dangles those references. "
      "Its name is kept the same way: omit \"name\" and it keeps the one "
-     "it has. A Sketch whose dimension values changed is re-solved from its "
+     "it has; and so, for a spec of the same type, is what set_material, "
+     "set_mass_override and set_appearance put on it (`material`, "
+     "`mass_override`, `appearance`, `face_appearance`): omit one and it "
+     "keeps it, name it to change it (set_material \"\" restores the "
+     "default). "
+     "A Sketch whose dimension values changed is re-solved from its "
      "current geometry; a value that cannot be met, or that would mirror a "
      "triangle of distances or turn an arc inside out, is refused naming "
      "the dimension, and the document is unchanged; a direct edit (DeleteFace, "
@@ -2451,6 +2456,20 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     json spec = p.at("feature");
     if (!spec.contains("name"))
       spec["name"] = feature->GetName();
+    // What its own calls set on the body -- set_material, set_mass_override,
+    // set_appearance -- is kept the same way, for a feature of the same
+    // type: a Pipe resized by a spec that never mentioned its material came
+    // back Default, and a beam study then refused it for want of stiffness
+    // data. The default left in place of a value nobody named is the
+    // substitute docs/scripting/rpc.md#modify-keeps-what-it-does-not-name
+    // rules out; naming the key still changes it.
+    if (spec.value("type", std::string{}) == feature->TypeName()) {
+      const json held = DocumentIO::FeatureToJson(*feature);
+      for (const char* key :
+           {"material", "mass_override", "appearance", "face_appearance"})
+        if (!spec.contains(key) && held.contains(key))
+          spec[key] = held.at(key);
+    }
     json reduced = nullptr;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.
