@@ -874,8 +874,14 @@ bool MotionPlaybackLocal(AppState& state, const Occurrence& root,
     return false;
   // docLocal = P * rest, with P where the document has that occurrence now;
   // the played one stands at the leaf's recorded pose instead.
+  // By hand, as Flatten composed docLocal
+  // (docs/assemblies/README.md#mirrored-sub-assemblies).
   const glm::dmat4 rest =
-      glm::inverse(assembly::InnerPlacement(root, *inner)) * docLocal;
+      glm::inverse(assembly::HandedStep(assembly::InnerPlacement(root, *inner),
+                                        root.mirror, *inner,
+                                        PartResolverFor(state))
+                       .local) *
+      docLocal;
   local = glm::inverse(Blend(ra, rb, f)) * Blend(la, lb, f) * rest;
   return true;
 }

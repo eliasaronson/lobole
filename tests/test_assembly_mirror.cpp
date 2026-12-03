@@ -17,7 +17,14 @@
 #include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
+#include "core/features/BearingFeature.h"
+#include "core/features/FastenerFeature.h"
 #include "core/io/Serialization.h"
+
+#include "TestIO.h"
+#include "TestPaths.h"
+
+#include <filesystem>
 
 #include <BRep_Tool.hxx>
 #include <TopExp_Explorer.hxx>
@@ -109,7 +116,7 @@ std::vector<glm::dvec3> FlipY(std::vector<glm::dvec3> ps) {
 const assembly::FlatInstance*
 LeafOf(const std::vector<assembly::FlatInstance>& flat, uint64_t occ) {
   for (const assembly::FlatInstance& f : flat)
-    if (f.occurrenceId == occ)
+    if (f.occurrenceId == occ && f.levels.empty()) // the top's own leaf
       return &f;
   return nullptr;
 }
@@ -376,8 +383,7 @@ TEST_CASE("A bracket and its mirror at the exact symmetric pose touch and do "
   CHECK_THAT(*v2, WithinAbs(50.0, 1e-4));
 }
 
-TEST_CASE("transform.mirror round-trips, and a mirrored sub-assembly is "
-          "refused on load",
+TEST_CASE("transform.mirror round-trips, on a part and on a sub-assembly",
           "[assembly][mirror][io]") {
   Occurrence o;
   o.id = 3;
@@ -391,10 +397,12 @@ TEST_CASE("transform.mirror round-trips, and a mirrored sub-assembly is "
   CHECK_FALSE(
       DocumentIO::OccurrenceToJson(o).at("transform").contains("mirror"));
 
+  // vNEXT: a whole corner as the other hand.
   nlohmann::json sub = j;
   sub["ref_kind"] = "assembly";
-  CHECK_THROWS_WITH(DocumentIO::OccurrenceFromJson(sub),
-                    Catch::Matchers::ContainsSubstring("sub-assembly"));
+  const Occurrence back = DocumentIO::OccurrenceFromJson(sub);
+  CHECK(back.mirror);
+  CHECK(back.refKind == OccurrenceRef::Assembly);
   nlohmann::json bad = j;
   bad["transform"]["mirror"] = "yes";
   CHECK_THROWS(DocumentIO::OccurrenceFromJson(bad));
@@ -412,4 +420,356 @@ TEST_CASE("A part's mirrored copy is rebuilt when the part regenerates",
   CHECK(again.Version() == bracket->Version());
   CHECK(SamePoints(Vertices(again.GetBodies(), glm::dmat4(1.0)),
                    FlipY(Vertices(bracket->GetBodies(), glm::dmat4(1.0)))));
+}
+
+// ---- Mirrored sub-assemblies
+// (docs/assemblies/README.md#mirrored-sub-assemblies) ------------------------
+
+namespace {
+
+constexpr uint64_t kCornerSlot = 100;
+
+glm::dmat4 Placement(glm::dvec3 at, double angle, glm::dvec3 axis) {
+  return glm::translate(glm::dmat4(1.0), at) *
+         glm::mat4_cast(glm::angleAxis(angle, glm::normalize(axis)));
+}
+
+void Place(Occurrence& o, const glm::dmat4& m) {
+  assembly::DecomposeRigid(m, o.position, o.orientation);
+}
+
+// A corner: an asymmetric upright, a hub (the same bracket, placed MIRRORED
+// inside the corner), a bought bearing and a bought screw, each at a
+// placement nothing reflects onto itself.
+struct Corner {
+  std::unique_ptr<Document> bracket, bearing, screw;
+  AssemblyDocument corner;
+  uint64_t upright = 0, hub = 0, bearingOcc = 0, screwOcc = 0;
+
+  assembly::PartResolver Parts() const {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      return id == 1   ? bracket.get()
+             : id == 2 ? bearing.get()
+             : id == 3 ? screw.get()
+                       : nullptr;
+    };
+  }
+  assembly::AssemblyResolver Subs() const {
+    return [this](uint64_t id) -> const AssemblyDocument* {
+      return id == kCornerSlot ? &corner : nullptr;
+    };
+  }
+};
+
+std::unique_ptr<Corner> MakeCorner() {
+  auto c = std::make_unique<Corner>();
+  c->bracket = BuildBracket();
+  c->bearing = std::make_unique<Document>();
+  c->bearing->AddFeature(std::make_unique<BearingFeature>("B", "6208"));
+  c->bearing->Regenerate();
+  c->screw = std::make_unique<Document>();
+  c->screw->AddFeature(
+      std::make_unique<FastenerFeature>("S", "iso4762def", "M6", 20.0));
+  c->screw->Regenerate();
+  REQUIRE(assembly::KeepsHand(c->bearing.get()));
+  REQUIRE(assembly::KeepsHand(c->screw.get()));
+  REQUIRE_FALSE(assembly::KeepsHand(c->bracket.get()));
+
+  Occurrence o;
+  o.name = "Upright";
+  o.partId = 1;
+  o.fixed = true;
+  Place(o, Placement({3, 9, -2}, 0.4, {1, 0.3, 0.2}));
+  c->upright = c->corner.AddOccurrence(o);
+  o = {};
+  o.name = "Hub";
+  o.partId = 1;
+  o.mirror = true;
+  Place(o, Placement({-12, 4, 7}, 1.1, {0.2, 1, 0.5}));
+  c->hub = c->corner.AddOccurrence(o);
+  o = {};
+  o.name = "Bearing";
+  o.partId = 2;
+  Place(o, Placement({20, -6, 11}, 0.7, {1, 1, 0}));
+  c->bearingOcc = c->corner.AddOccurrence(o);
+  o = {};
+  o.name = "Screw";
+  o.partId = 3;
+  Place(o, Placement({-4, 15, 30}, 2.0, {0, 0.4, 1}));
+  c->screwOcc = c->corner.AddOccurrence(o);
+  return c;
+}
+
+uint64_t PlaceCorner(AssemblyDocument& top, const glm::dmat4& at, bool mirror,
+                     const char* name) {
+  Occurrence u;
+  u.name = name;
+  u.partId = kCornerSlot;
+  u.refKind = OccurrenceRef::Assembly;
+  u.fixed = true;
+  u.mirror = mirror;
+  Place(u, at);
+  return top.AddOccurrence(u);
+}
+
+const assembly::FlatInstance*
+LeafIn(const std::vector<assembly::FlatInstance>& flat, uint64_t root,
+       uint64_t inner) {
+  for (const assembly::FlatInstance& f : flat)
+    if (f.rootOccurrenceId == root && f.occurrenceId == inner)
+      return &f;
+  return nullptr;
+}
+
+std::vector<glm::dvec3> Apply(const glm::dmat4& m, std::vector<glm::dvec3> ps) {
+  for (glm::dvec3& p : ps)
+    p = glm::dvec3(m * glm::dvec4(p, 1.0));
+  return ps;
+}
+
+} // namespace
+
+TEST_CASE("A mirrored corner's every part is the mirror image of the left "
+          "corner's, its bearing and screw as modelled",
+          "[assembly][mirror]") {
+  const auto c = MakeCorner();
+  AssemblyDocument top;
+  const glm::dmat4 at = Placement({100, 250, 40}, 0.6, {0.3, 0.2, 1});
+  const uint64_t left = PlaceCorner(top, at, false, "Corner FL");
+  const uint64_t right = PlaceCorner(top, at, true, "Corner FR");
+  const auto flat = assembly::Flatten(top, c->Parts(), c->Subs());
+  REQUIRE(flat);
+  // The mirror image of the left corner, in world: about the corner's own
+  // XZ plane, where both corners stand.
+  const glm::dmat4 mirrorWorld = at * hand::Reflection() * glm::inverse(at);
+
+  for (const uint64_t inner : {c->upright, c->hub}) {
+    const assembly::FlatInstance* l = LeafIn(*flat, left, inner);
+    const assembly::FlatInstance* r = LeafIn(*flat, right, inner);
+    REQUIRE(l != nullptr);
+    REQUIRE(r != nullptr);
+    CHECK(hand::IsProper(r->world));
+    // The hand is the parity: the upright flips, the hub (mirrored inside
+    // the corner) flips back to the part as modelled.
+    CHECK(r->mirrored == !l->mirrored);
+    CHECK(SamePoints(
+        Vertices(r->part->GetBodies(), r->world),
+        Apply(mirrorWorld, Vertices(l->part->GetBodies(), l->world))));
+  }
+  CHECK_FALSE(LeafIn(*flat, right, c->hub)->mirrored);
+  CHECK(LeafIn(*flat, right, c->upright)->mirrored);
+
+  // The bought parts keep their hand: the part as modelled, not mirrored,
+  // standing where the mirror image of the left's frame stands, made
+  // proper -- origin and axis reflected.
+  for (const uint64_t inner : {c->bearingOcc, c->screwOcc}) {
+    const assembly::FlatInstance* l = LeafIn(*flat, left, inner);
+    const assembly::FlatInstance* r = LeafIn(*flat, right, inner);
+    REQUIRE(l != nullptr);
+    REQUIRE(r != nullptr);
+    CHECK_FALSE(r->mirrored);
+    CHECK(r->part == l->part);
+    CHECK(hand::IsProper(r->world));
+    const glm::dmat4 want = hand::MirroredFrame(glm::inverse(at) * l->world);
+    const glm::dmat4 got = glm::inverse(at) * r->world;
+    CHECK(glm::length(glm::dvec3(got[3]) - glm::dvec3(want[3])) < 1e-9);
+    CHECK(glm::length(glm::dvec3(got[2]) - glm::dvec3(want[2])) < 1e-9);
+  }
+
+  // A path into the mirrored corner reads the same hand and place.
+  const auto hit =
+      assembly::ResolvePath(top, "Corner FR/Upright", c->Parts(), c->Subs());
+  REQUIRE(hit);
+  CHECK(hit->mirrored);
+  CHECK(hit->world == LeafIn(*flat, right, c->upright)->world);
+  const auto screwHit =
+      assembly::ResolvePath(top, "Corner FR/Screw", c->Parts(), c->Subs());
+  REQUIRE(screwHit);
+  CHECK_FALSE(screwHit->mirrored);
+  CHECK(screwHit->world == LeafIn(*flat, right, c->screwOcc)->world);
+}
+
+TEST_CASE("A connector inside a mirrored corner is the mirror image, made "
+          "proper, and a mate to it places the mirror image",
+          "[assembly][mirror]") {
+  const auto c = MakeCorner();
+  AssemblyDocument top;
+  const glm::dmat4 at(1.0);
+  const uint64_t left = PlaceCorner(top, at, false, "Corner FL");
+  const uint64_t right = PlaceCorner(top, at, true, "Corner FR");
+  for (const uint64_t inner : {c->upright, c->hub, c->screwOcc}) {
+    Connector cl;
+    cl.occurrenceId = left;
+    cl.innerPath = {inner};
+    cl.anchor.origin = true;
+    Connector cr = cl;
+    cr.occurrenceId = right;
+    const auto fl =
+        assembly::ConnectorLocalFrame(cl, top, c->Parts(), nullptr, c->Subs());
+    const auto fr =
+        assembly::ConnectorLocalFrame(cr, top, c->Parts(), nullptr, c->Subs());
+    REQUIRE(fl);
+    REQUIRE(fr);
+    CHECK(hand::IsProper(*fr));
+    const glm::dmat4 want = hand::MirroredFrame(*fl);
+    CHECK(glm::length(glm::dvec3((*fr)[3]) - glm::dvec3(want[3])) < 1e-9);
+    CHECK(glm::length(glm::dvec3((*fr)[2]) - glm::dvec3(want[2])) < 1e-9);
+  }
+
+  // An arm fastened to the right corner's upright stands at the mirror
+  // image of one fastened to the left's: the solve composes proper frames.
+  Occurrence arm;
+  arm.partId = 1;
+  arm.position = {500, 500, 500};
+  const uint64_t armL = top.AddOccurrence(arm);
+  arm.mirror = true;
+  const uint64_t armR = top.AddOccurrence(arm);
+  for (const auto& [corner, a] :
+       {std::pair{left, armL}, std::pair{right, armR}}) {
+    Mate m;
+    m.type = MateType::Fastened;
+    m.a.occurrenceId = corner;
+    m.a.innerPath = {c->upright};
+    m.a.anchor.origin = true;
+    m.b.occurrenceId = a;
+    m.b.anchor.origin = true;
+    m.flipped = false;
+    top.AddMate(m);
+  }
+  REQUIRE(assembly::Solve(top, c->Parts(), c->Subs()).erroredMates == 0);
+  const auto flat = assembly::Flatten(top, c->Parts(), c->Subs());
+  REQUIRE(flat);
+  const assembly::FlatInstance* l = LeafOf(*flat, armL);
+  const assembly::FlatInstance* r = LeafOf(*flat, armR);
+  CHECK(SamePoints(Vertices(r->part->GetBodies(), r->world),
+                   FlipY(Vertices(l->part->GetBodies(), l->world))));
+}
+
+TEST_CASE("A flexible mirrored corner moves as the mirror image and keeps its "
+          "poses in its own frame",
+          "[assembly][mirror]") {
+  const auto c = MakeCorner();
+  // The hub turns on the upright: a revolute about their origins.
+  Mate hinge;
+  hinge.type = MateType::Revolute;
+  hinge.a.occurrenceId = c->upright;
+  hinge.a.anchor.origin = true;
+  hinge.b.occurrenceId = c->hub;
+  hinge.b.anchor.origin = true;
+  hinge.flipped = false;
+  const uint64_t hingeId = c->corner.AddMate(hinge);
+  REQUIRE(assembly::Solve(c->corner, c->Parts()).erroredMates == 0);
+
+  AssemblyDocument top;
+  const glm::dmat4 at = Placement({40, 0, 0}, 0.3, {0, 0, 1});
+  const uint64_t left = PlaceCorner(top, at, false, "Corner FL");
+  const uint64_t right = PlaceCorner(top, at, true, "Corner FR");
+  const double theta = 0.5;
+  for (const uint64_t u : {left, right}) {
+    Occurrence* o = top.FindById(u);
+    o->flexible = true;
+    InnerMateDof d;
+    d.mate = hingeId;
+    // The opposite hand turns the opposite way: the mirror image of +0.5
+    // is -0.5 on the mirrored corner.
+    d.rotation = u == left ? theta : -theta;
+    o->innerMateDofs.push_back(d);
+  }
+  REQUIRE(assembly::Solve(top, c->Parts(), c->Subs()).erroredMates == 0);
+  const auto flat = assembly::Flatten(top, c->Parts(), c->Subs());
+  REQUIRE(flat);
+  const assembly::FlatInstance* l = LeafIn(*flat, left, c->hub);
+  const assembly::FlatInstance* r = LeafIn(*flat, right, c->hub);
+  REQUIRE(l != nullptr);
+  REQUIRE(r != nullptr);
+  // It moved: not where the corner's document has it.
+  const auto rigid = assembly::Flatten(c->corner, c->Parts(), c->Subs());
+  CHECK_FALSE(
+      SamePoints(Vertices(l->part->GetBodies(), l->world),
+                 Apply(at, Vertices(LeafOf(*rigid, c->hub)->part->GetBodies(),
+                                    LeafOf(*rigid, c->hub)->world))));
+  const glm::dmat4 mirrorWorld = at * hand::Reflection() * glm::inverse(at);
+  CHECK(
+      SamePoints(Vertices(r->part->GetBodies(), r->world),
+                 Apply(mirrorWorld, Vertices(l->part->GetBodies(), l->world))));
+
+  // The pose is kept in the corner's own frame: solving again changes
+  // nothing, and the mirror image's pose IS the left's -- the reflection
+  // is the placement's, never stored in a pose.
+  const std::vector<InnerPose> before = top.FindById(right)->innerPoses;
+  REQUIRE(assembly::Solve(top, c->Parts(), c->Subs()).erroredMates == 0);
+  const std::vector<InnerPose>& after = top.FindById(right)->innerPoses;
+  REQUIRE(before.size() == after.size());
+  REQUIRE_FALSE(after.empty());
+  for (size_t i = 0; i < after.size(); i++)
+    CHECK(glm::length(after[i].position - before[i].position) < 1e-9);
+  const InnerPose* pl = top.FindById(left)->FindInnerPose(c->hub);
+  const InnerPose* pr = top.FindById(right)->FindInnerPose(c->hub);
+  REQUIRE(pl != nullptr);
+  REQUIRE(pr != nullptr);
+  CHECK(glm::length(pr->position - pl->position) < 1e-9);
+  CHECK(std::abs(std::abs(glm::dot(pr->orientation, pl->orientation)) - 1.0) <
+        1e-9);
+}
+
+TEST_CASE("A sub-assembly placed mirrored twice is as modelled",
+          "[assembly][mirror]") {
+  // Two levels of mirror cancel: a mirrored unit holding the mirrored
+  // corner is the corner itself, at the conjugated placements.
+  const auto c = MakeCorner();
+  AssemblyDocument outer;
+  Occurrence o;
+  o.name = "Corner";
+  o.partId = kCornerSlot;
+  o.refKind = OccurrenceRef::Assembly;
+  o.mirror = true;
+  Place(o, Placement({5, 6, 7}, 0.9, {1, 2, 0}));
+  outer.AddOccurrence(o);
+  const uint64_t outerSlot = 101;
+  const assembly::AssemblyResolver subs =
+      [&](uint64_t id) -> const AssemblyDocument* {
+    return id == kCornerSlot ? &c->corner : id == outerSlot ? &outer : nullptr;
+  };
+  AssemblyDocument top;
+  Occurrence u;
+  u.name = "Outer";
+  u.partId = outerSlot;
+  u.refKind = OccurrenceRef::Assembly;
+  u.mirror = true;
+  const uint64_t twice = top.AddOccurrence(u);
+  Occurrence plain = o;
+  plain.mirror = false;
+  plain.position = glm::dvec3(5, -6, 7);
+  // S R S for the rotation about (1, 2, 0): the axis reflected, the angle
+  // negated.
+  plain.orientation =
+      glm::angleAxis(-0.9, glm::normalize(glm::dvec3(1, -2, 0)));
+  const uint64_t once = top.AddOccurrence(plain);
+  const auto flat = assembly::Flatten(top, c->Parts(), subs);
+  REQUIRE(flat);
+  for (const uint64_t inner : {c->upright, c->hub, c->bearingOcc}) {
+    const assembly::FlatInstance* a = LeafIn(*flat, twice, inner);
+    const assembly::FlatInstance* b = LeafIn(*flat, once, inner);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a->mirrored == b->mirrored);
+    CHECK(SamePoints(Vertices(a->part->GetBodies(), a->world),
+                     Vertices(b->part->GetBodies(), b->world), 1e-6));
+  }
+}
+
+TEST_CASE("Frozen vNEXT golden: a corner placed as modelled and mirrored",
+          "[assembly][mirror][golden]") {
+  const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
+                                       "tests" / "golden" / "assembly" /
+                                       "vNEXT-mirrored-subassembly.json";
+  auto asmDoc = testio::LoadAssembly(golden.string());
+  REQUIRE(asmDoc != nullptr);
+  const Occurrence* left = asmDoc->FindById(1);
+  const Occurrence* right = asmDoc->FindById(2);
+  REQUIRE(left != nullptr);
+  REQUIRE(right != nullptr);
+  CHECK(right->refKind == OccurrenceRef::Assembly);
+  CHECK(right->mirror);
+  CHECK_FALSE(left->mirror);
 }

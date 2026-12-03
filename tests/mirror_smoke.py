@@ -10,8 +10,9 @@ mirror copy about the assembly's XZ plane. Checks, through the real RPCs:
 `add_occurrence {mirror_of}` places the other hand where the reflection
 stands (its world box the source's, y negated); the BOM lists the two hands
 apart, paired, named by `set_hand_names`, with the CSV's `hand` column;
-mass is equal and the centre reflected; a standard part and a sub-assembly
-are refused, changing nothing; in-context editing of the mirrored one is
+mass is equal and the centre reflected; a standard part
+is refused, changing nothing; a sub-assembly placed mirrored is
+counted as the other hand; in-context editing of the mirrored one is
 refused; STEP export writes two products, and the mirrored one re-imports
 as a valid solid of the same volume, its box reflected; a part drawing of
 the bracket carries the opposite-hand note.
@@ -146,8 +147,20 @@ def main():
         d.call("add_occurrence", part="bracket")
         parts = {p["name"]: p for p in d.call("list_parts")["parts"]}
         d.call("set_active_part", index=parts["car"]["index"])
-        refused(d, "add_occurrence", "sub-assembly", part="corner",
-                transform={"mirror": True})
+        # A sub-assembly mirrors whole
+        # (docs/assemblies/README.md#mirrored-sub-assemblies): its bracket is
+        # the other hand, and the BOM counts it with the mirrored row.
+        unit = d.call("add_occurrence", part="corner",
+                      transform={"position": [0, -200, 0],
+                                 "orientation": [0, 0, 0, 1],
+                                 "mirror": True})
+        expect(occurrence(d, unit["id"])["transform"].get("mirror") is True,
+               f"the sub-assembly is placed mirrored: {unit}")
+        counts = {r["hand"]: r["quantity"] for r in d.call("bom")["rows"]
+                  if r["part"].startswith("bracket")}
+        expect(counts == {"as_modelled": 1, "mirrored": 2},
+               f"the corner's bracket is counted as the other hand: {counts}")
+        d.call("remove_occurrence", id=unit["id"])
         d.call("remove_occurrence", id=sid)
 
         # --- a part drawing of the bracket says the other hand exists --------

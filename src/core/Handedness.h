@@ -44,6 +44,26 @@ inline bool IsProper(const glm::dmat4& m) {
   return glm::determinant(glm::dmat3(m)) > 0.0;
 }
 
+// A placement L inside a MIRRORED parent, as the parent's proper frame
+// composes it: S L S. A rotation still (the determinant of a conjugate is
+// the matrix's own), and every level below a mirrored sub-assembly is placed
+// by it (docs/assemblies/README.md#mirrored-sub-assemblies).
+inline glm::dmat4 Conjugated(const glm::dmat4& l) {
+  return Reflection() * l * Reflection();
+}
+
+// What a part that keeps its hand (a standard part) stands at inside a
+// mirrored parent, after S L S: S diag(-1, 1, 1), a half turn about its Z.
+// Together, S L diag(-1, 1, 1) -- its frame reflected and made proper, the
+// rule MirroredFrame states for a connector and a rider on a mirrored plate
+// follows.
+inline glm::dmat4 KeptHandTurn() {
+  glm::dmat4 r(1.0);
+  r[0][0] = -1.0;
+  r[1][1] = -1.0;
+  return r;
+}
+
 // Thrown when a reflection reaches code that can only hold a rotation (a
 // quaternion write-back): a bug, never an input, so it is loud.
 inline void RequireProper(const glm::dmat4& m, const char* where) {
@@ -55,12 +75,8 @@ inline void RequireProper(const glm::dmat4& m, const char* where) {
                            "geometry, never in its matrix");
 }
 
-// Why a placed sub-assembly is not mirrored, and why a standard part is not:
-// the refusals every entry point (the file, the RPCs, the GUI) gives.
-inline constexpr const char* kMirrorAssemblyRefusal =
-    "a placed sub-assembly cannot be mirrored (its bought and standard parts "
-    "would have to keep their hand while the rest reflects); mirror the parts "
-    "inside it instead";
+// Why a standard part is not mirrored: the refusal every entry point (the
+// file, the RPCs, the GUI) gives.
 inline constexpr const char* kMirrorStandardRefusal =
     "is a standard part, bought in one hand (a right-hand thread is never "
     "left-hand by placement), so it cannot be mirrored; place it as it is";

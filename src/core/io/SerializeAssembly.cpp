@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-#include "core/Handedness.h"
 #include "core/io/Serialization.h"
 #include "core/io/SerializationInternal.h"
 
@@ -148,10 +147,11 @@ Occurrence OccurrenceFromJson(const json& j) {
     if (!t.at("mirror").is_boolean())
       throw std::runtime_error("occurrence '" + o.name +
                                "': transform.mirror must be true or false");
+    // On a sub-assembly since vNEXT: its every part the other hand, its
+    // standard parts their own
+    // (docs/assemblies/README.md#mirrored-sub-assemblies); an older build
+    // refuses it.
     o.mirror = t.at("mirror").get<bool>();
-    if (o.mirror && o.refKind == OccurrenceRef::Assembly)
-      throw std::runtime_error("occurrence '" + o.name + "': " +
-                               std::string(hand::kMirrorAssemblyRefusal));
   }
   o.visible = j.value("visible", true);
   o.fixed = j.value("fixed", false);

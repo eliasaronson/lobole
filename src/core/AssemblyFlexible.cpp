@@ -6,6 +6,7 @@
 // a placed sub-assembly's own mechanism move in its parent, around a solver
 // that does not know it exists.
 #include "core/AssemblySolve.h"
+#include "core/Handedness.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -107,7 +108,6 @@ const FlexibleUnit* FlexibleExpansion::UnitFor(uint64_t root) const {
 FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
                                  const PartResolver& partById,
                                  const AssemblyResolver& asmById) {
-  (void)partById;
   FlexibleExpansion ex;
   ex.doc = parent;
   AssemblyDocument& doc = ex.doc;
@@ -181,8 +181,14 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
       o.innerPoses.clear();
       o.innerMateDofs.clear();
       o.visible = true;
-      DecomposeRigid(rootWorld * InnerPlacement(F, k), o.position,
-                     o.orientation);
+      // By hand: inside a mirrored unit the part stands at S L S, its hand
+      // the parity, a standard part its own
+      // (docs/assemblies/README.md#mirrored-sub-assemblies). The solver then
+      // sees an ordinary (maybe mirrored) occurrence at a proper placement.
+      const HandedPlacement handed =
+          HandedStep(InnerPlacement(F, k), F.mirror, k, partById);
+      o.mirror = handed.mirrored;
+      DecomposeRigid(rootWorld * handed.local, o.position, o.orientation);
       unit.moving.push_back(k.id);
       ex.occOf[o.id] = {F.id, k.id};
       ex.occIdOf[{F.id, k.id}] = o.id;
@@ -410,7 +416,17 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       const Occurrence* e = occ.at(ex.occIdOf.at({u.root, k}));
       InnerPose p;
       p.occurrence = k;
-      DecomposeRigid(inv * e->Rigid(), p.position, p.orientation);
+      // A pose is kept in the unit's OWN frame: inside a mirrored unit the
+      // expansion placed it at S L S (times the kept-hand half turn for a
+      // standard part, the one whose hand did not flip), so it goes back.
+      glm::dmat4 local = inv * e->Rigid();
+      if (F->mirror) {
+        const Occurrence* inner = u.sub ? u.sub->FindById(k) : nullptr;
+        if (inner != nullptr && e->mirror == inner->mirror)
+          local = local * glm::inverse(hand::KeptHandTurn());
+        local = hand::Conjugated(local);
+      }
+      DecomposeRigid(local, p.position, p.orientation);
       F->innerPoses.push_back(p);
     }
     F->innerMateDofs.clear();

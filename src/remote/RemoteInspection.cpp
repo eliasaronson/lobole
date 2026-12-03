@@ -109,6 +109,20 @@
 using nlohmann::json;
 
 namespace {
+// The document a part named by a path is made of: its part in the placement's
+// configuration, the opposite hand when the mirrors down the path are odd
+// (docs/assemblies/README.md#mirrored-sub-assemblies). nullptr for a
+// sub-assembly or a part that is not loaded.
+const Document* PathPartDoc(ui::AppState& state, const assembly::PathHit& hit) {
+  if (hit.occ == nullptr || hit.occ->refKind != OccurrenceRef::Part)
+    return nullptr;
+  const Document* part =
+      ui::PartResolverFor(state)(hit.occ->partId, hit.occ->configurationId);
+  return part != nullptr && hit.mirrored ? &part->Mirrored() : part;
+}
+} // namespace
+
+namespace {
 
 // query_geometry's blend_measures for one edge (Measure.h: DihedralAngleAt,
 // WidthAcrossEdgeAt, ConcaveRadiusAt): what a blend there is sized against.
@@ -4934,8 +4948,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           if (hit->occ->refKind == OccurrenceRef::Assembly) {
             if (const AssemblyDocument* sub =
                     ui::AssemblyDocById(state, hit->occ->partId)) {
+              // Inside a mirrored unit its insides are reflected too
+              // (docs/assemblies/README.md#mirrored-sub-assemblies).
               auto flat = assembly::Flatten(*sub, ui::PartResolverFor(state),
-                                            ui::AssemblyResolverFor(state));
+                                            ui::AssemblyResolverFor(state), 8,
+                                            hit->mirrored);
               if (flat)
                 for (const assembly::FlatInstance& inst : *flat)
                   for (const Body& b : inst.part->GetBodies()) {
@@ -4946,8 +4963,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                     t.bodies.push_back(std::move(nb));
                   }
             }
-          } else if (const Document* pd =
-                         ui::OccurrencePartDoc(state, *hit->occ)) {
+          } else if (const Document* pd = PathPartDoc(state, *hit)) {
             for (const Body& b : pd->GetBodies()) {
               if (b.reference)
                 continue;
@@ -7935,6 +7951,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         const Occurrence* occ = nullptr;
         glm::dmat4 world(1.0);
         std::string label;
+        std::optional<assembly::PathHit> pathHit; // a part named by path
         if (v.is_number_unsigned() || v.is_number_integer()) {
           occ = state.assembly->FindById(v.get<uint64_t>());
           if (!occ)
@@ -7959,6 +7976,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             occ = hit->occ;
             world = hit->world;
             label = name;
+            pathHit = *hit;
           }
           if (!occ)
             throw std::runtime_error(
@@ -7980,7 +7998,9 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
               side->owned.push_back(std::move(nb));
             }
           }
-        } else if (const Document* pd = ui::OccurrencePartDoc(state, *occ)) {
+        } else if (const Document* pd =
+                       pathHit ? PathPartDoc(state, *pathHit)
+                               : ui::OccurrencePartDoc(state, *occ)) {
           for (const Body& b : pd->GetBodies()) {
             Body nb = b;
             nb = PlacedBody(b, world);
@@ -8358,6 +8378,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       glm::dmat4 world(1.0);
       std::string label;
       bool placed = false;
+      bool mirrored = false; // the hand, the parity down a path
       if (v.is_number_unsigned() || v.is_number_integer()) {
         occ = state.assembly->FindById(v.get<uint64_t>());
         if (!occ)
@@ -8382,6 +8403,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           world = hit->world;
           label = name;
           placed = true;
+          mirrored = hit->mirrored;
         }
         if (!occ)
           throw std::runtime_error(
@@ -8390,6 +8412,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
               "sub-assembly is addressed by path, e.g. \"Unit/Part\")");
       }
       if (!placed) {
+        mirrored = occ->mirror;
         // The SOLVED placement, from the flattened tree — never the raw
         // transform, which lags the solve.
         for (const assembly::FlatInstance& inst :
@@ -8420,9 +8443,9 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           throw std::runtime_error("the part of '" + label + "' is not loaded");
         std::string inner;
         local = localFrame(*part, inner);
-        if (occ->mirror)
+        if (mirrored)
           local = hand::MirroredFrame(local);
-        source = inner + " on " + label + (occ->mirror ? " (mirrored)" : "");
+        source = inner + " on " + label + (mirrored ? " (mirrored)" : "");
       }
       json out = frameJson(world * local, "world", source);
       out["occurrence"] = label;

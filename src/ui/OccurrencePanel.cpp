@@ -1595,7 +1595,7 @@ OccurrenceMenuChoice DrawOccurrenceMenu(AppState& state, uint64_t occId) {
   }
   // A copy of the other hand where this one's reflection about one of the
   // assembly's planes stands (docs/assemblies/README.md#mirrored-occurrences).
-  if (!isSub && ImGui::BeginMenu("Mirror copy###occ_mirror_copy")) {
+  if (ImGui::BeginMenu("Mirror copy###occ_mirror_copy")) {
     static const struct {
       const char* label;
       glm::dvec3 normal;
@@ -2240,6 +2240,22 @@ void DrawSubAssemblyPlacement(AppState& state, Occurrence& sel) {
     ImGui::SetTooltip("Its own mechanism moves in this assembly: its mates "
                       "join the solve and motion studies, posed for this "
                       "placement only. Off, it is one rigid block.");
+  // The whole unit as the other hand
+  // (docs/assemblies/README.md#mirrored-sub-assemblies).
+  bool mirror = live->mirror;
+  if (ImGui::Checkbox("Mirrored###occ_mirror", &mirror)) {
+    std::string why;
+    state.asmEditRefusalFor = occId;
+    if (SetOccurrenceMirror(state, occId, mirror, &why))
+      state.asmEditRefusal.clear();
+    else
+      state.asmEditRefusal = why;
+    return;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Place the whole unit's opposite hand here: every part "
+                      "in it reflected, its standard parts (screws, "
+                      "bearings) kept in their own hand.");
   if (refusedHere) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
     ImGui::TextWrapped("%s", state.asmEditRefusal.c_str());

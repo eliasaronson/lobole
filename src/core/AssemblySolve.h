@@ -170,6 +170,29 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
 const Document* PlacedPartOf(const PartResolver& partById,
                              const Occurrence& occ);
 
+// Whether a part keeps its hand wherever it is placed: a standard part
+// (fastener, bearing, spherical bearing, rod end, inner ring, retaining
+// ring), bought in one hand. Never mirrored, and placed inside a mirrored
+// sub-assembly at its frame made proper (hand::KeptHandTurn).
+bool KeepsHand(const Document* part);
+
+// One level down the tree, by hand
+// (docs/assemblies/README.md#mirrored-sub-assemblies). `local` is `occ`'s
+// placement in its parent's document; `parentMirrored` the parity of the
+// mirrors above it. `local` is what composes into the parent's (proper)
+// world -- S L S under an odd parity, times the kept-hand half turn for a
+// standard part -- and `mirrored` the child's own parity: whether a part
+// leaf is its opposite hand, whether a sub-assembly's insides are
+// reflected. Every walk down the tree goes through this, so a mirrored
+// corner reads the same to Flatten, a path, a connector and a flexible
+// pose.
+struct HandedPlacement {
+  glm::dmat4 local{1.0};
+  bool mirrored = false;
+};
+HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,
+                           const Occurrence& occ, const PartResolver& partById);
+
 // A placement matrix back to position + orientation -- the one write-back
 // every solve, attachment and flexible pose goes through. A reflection here
 // is a bug, never an input (a mirrored occurrence's reflection lives in its
@@ -531,6 +554,11 @@ struct FlatInstance {
     uint64_t configurationId = 0; // what the placement asked for (0 = active)
     glm::dmat4 local{1.0};
     std::string name;
+    // The parity of the mirrors down to and including this placement: its
+    // sub-assembly's insides are reflected (a mirrored corner is another
+    // product). `local` is already the handed placement, S L S under an
+    // odd parity above it.
+    bool mirrored = false;
   };
   std::vector<Level> levels;
   uint64_t occurrenceId = 0;
@@ -545,9 +573,16 @@ struct FlatInstance {
 // backstop, not a modelling limit. A reference that resolves to nothing is
 // SKIPPED, not an error: a dangling occurrence is already how a deleted part
 // behaves, and the tree should still show what remains.
+//
+// Each level is walked by hand (HandedStep): under a mirrored sub-assembly a
+// placement composes as S L S, a leaf is its part's opposite hand when the
+// mirrors on its path are odd, and a standard part keeps its hand. `mirrored`
+// starts the walk under a mirror: `top`'s own placement is mirrored (a
+// caller flattening a sub-assembly a path resolved, PathHit::mirrored).
 std::expected<std::vector<FlatInstance>, std::string>
 Flatten(const AssemblyDocument& top, const PartResolver& partById,
-        const AssemblyResolver& asmById, int maxDepth = 8);
+        const AssemblyResolver& asmById, int maxDepth = 8,
+        bool mirrored = false);
 
 // One occurrence somewhere in the tree, addressed by a PATH (A5, read-only).
 //
@@ -564,6 +599,11 @@ struct PathHit {
   glm::dmat4 world{1.0}; // composed placement, in the top's space
   uint64_t rootId = 0;   // the top-level occurrence it belongs to
   std::string path;      // canonical id chain, e.g. "12/47"
+  // The parity of the mirrors down to and including `occ`
+  // (docs/assemblies/README.md#mirrored-sub-assemblies): a part is then its
+  // opposite hand (`world` is still a rotation and a translation), a
+  // sub-assembly's insides reflected -- Flatten it with this as `mirrored`.
+  bool mirrored = false;
 };
 
 // Resolves "12/47" (ids) or "Gangway/Board 19" (names, when unambiguous).

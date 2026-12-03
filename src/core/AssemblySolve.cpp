@@ -5,7 +5,11 @@
 #include "core/CamProfileMath.h"
 #include "core/ContactFollower.h"
 #include "core/Handedness.h"
+#include "core/features/BearingFeature.h"
 #include "core/features/CamProfileFeature.h"
+#include "core/features/FastenerFeature.h"
+#include "core/features/RetainingRingFeature.h"
+#include "core/features/SphericalFeatures.h"
 
 #include "core/Angles.h"
 #include "core/ElementOrigin.h"
@@ -48,6 +52,27 @@ const Document* PlacedPartOf(const PartResolver& partById,
   return part;
 }
 
+bool KeepsHand(const Document* part) {
+  return part != nullptr &&
+         (SoleFastenerOf(part) || SoleBearingOf(part) ||
+          SoleSphericalBearingOf(part) || SoleRodEndOf(part) ||
+          SoleInnerRingOf(part) || SoleRetainingRingOf(part));
+}
+
+HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,
+                           const Occurrence& occ,
+                           const PartResolver& partById) {
+  if (!parentMirrored)
+    return {local, occ.mirror};
+  HandedPlacement out{hand::Conjugated(local), !occ.mirror};
+  if (occ.refKind == OccurrenceRef::Part && !occ.mirror && partById &&
+      KeepsHand(partById(occ.partId, occ.configurationId))) {
+    out.local = out.local * hand::KeptHandTurn();
+    out.mirrored = false;
+  }
+  return out;
+}
+
 void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
                     glm::dquat& orientation) {
   hand::RequireProper(m, "assembly::DecomposeRigid");
@@ -71,14 +96,17 @@ struct FlattenCtx {
 
 // `owner` is the placement whose sub-assembly `asmDoc` is when that
 // placement is FLEXIBLE (v129): its own poses place what is inside.
+// `mirrored` is the parity of the mirrors above `asmDoc`'s contents
+// (docs/assemblies/README.md#mirrored-sub-assemblies).
 bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
                  const glm::dmat4& parentWorld, uint64_t rootOccurrenceId,
                  bool parentVisible, int depth, uint64_t configurationId,
-                 const Occurrence* owner);
+                 const Occurrence* owner, bool mirrored);
 
 bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
                        const glm::dmat4& local, const glm::dmat4& world,
-                       uint64_t rootOccurrenceId, bool visible, int depth) {
+                       uint64_t rootOccurrenceId, bool visible, int depth,
+                       bool mirrored) {
   const AssemblyDocument* sub = ctx.asmById(occ.partId);
   if (sub == nullptr)
     return true; // dangling: the tree still shows what remains
@@ -95,7 +123,7 @@ bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
   ctx.stack.push_back(occ.partId);
   ctx.names.push_back(occ.name);
   ctx.levels.push_back(
-      {occ.id, occ.partId, occ.configurationId, local, occ.name});
+      {occ.id, occ.partId, occ.configurationId, local, occ.name, mirrored});
   // Not the root itself: the chain records what is INSIDE it.
   if (!ctx.names.empty() && ctx.names.size() > 1)
     ctx.ids.push_back(occ.id);
@@ -103,7 +131,7 @@ bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
   // Gangways, one "short", one "long", from one document.
   const bool ok =
       FlattenInto(ctx, *sub, world, rootOccurrenceId, visible, depth + 1,
-                  occ.configurationId, occ.flexible ? &occ : nullptr);
+                  occ.configurationId, occ.flexible ? &occ : nullptr, mirrored);
   ctx.levels.pop_back();
   ctx.names.pop_back();
   ctx.stack.pop_back();
@@ -115,7 +143,7 @@ bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
 bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
                  const glm::dmat4& parentWorld, uint64_t rootOccurrenceId,
                  bool parentVisible, int depth, uint64_t configurationId,
-                 const Occurrence* owner) {
+                 const Occurrence* owner, bool mirrored) {
   if (depth > ctx.maxDepth) {
     ctx.error = "assemblies nested deeper than " +
                 std::to_string(ctx.maxDepth) + " levels";
@@ -129,8 +157,12 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
     const bool visible =
         parentVisible && occ.visible &&
         !asmDoc.OccurrenceSuppressedIn(configurationId, occ.id);
-    const glm::dmat4 local =
-        owner != nullptr ? InnerPlacement(*owner, occ) : occ.Rigid();
+    // By hand: under a mirrored level the placement is S L S, and the
+    // leaf's hand is the parity of the mirrors on its path.
+    const HandedPlacement handed =
+        HandedStep(owner != nullptr ? InnerPlacement(*owner, occ) : occ.Rigid(),
+                   mirrored, occ, ctx.partById);
+    const glm::dmat4& local = handed.local;
     const glm::dmat4 world = parentWorld * local;
     // The TOP-LEVEL occurrence owns everything below it — that is what makes
     // a sub-assembly one contact node, one explode step, one drawing ref.
@@ -143,15 +175,19 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
     }();
 
     if (occ.refKind == OccurrenceRef::Assembly) {
-      if (!DescendOccurrence(ctx, occ, local, world, root, visible, depth))
+      if (!DescendOccurrence(ctx, occ, local, world, root, visible, depth,
+                             handed.mirrored))
         return false;
       continue;
     }
-    const Document* part = PlacedPartOf(ctx.partById, occ);
+    const Document* part =
+        ctx.partById ? ctx.partById(occ.partId, occ.configurationId) : nullptr;
     if (part == nullptr)
       continue; // dangling part reference, as today
+    if (handed.mirrored)
+      part = &part->Mirrored();
     FlatInstance fi;
-    fi.mirrored = occ.mirror;
+    fi.mirrored = handed.mirrored;
     fi.partId = occ.partId;
     fi.configurationId = occ.configurationId;
     fi.material = occ.material;
@@ -175,10 +211,10 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
 
 std::expected<std::vector<FlatInstance>, std::string>
 Flatten(const AssemblyDocument& top, const PartResolver& partById,
-        const AssemblyResolver& asmById, int maxDepth) {
+        const AssemblyResolver& asmById, int maxDepth, bool mirrored) {
   FlattenCtx ctx{partById, asmById, maxDepth, {}, {}, {}, {}, {}, {}};
   // The top itself uses its own active configuration (nobody placed it).
-  if (!FlattenInto(ctx, top, glm::dmat4(1.0), 0, true, 0, 0, nullptr))
+  if (!FlattenInto(ctx, top, glm::dmat4(1.0), 0, true, 0, 0, nullptr, mirrored))
     return std::unexpected(ctx.error);
   return ctx.out;
 }
@@ -253,9 +289,12 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
                              (i ? " inside '" + steps[i - 1] + "'" : ""));
     hit.owner = doc;
     hit.occ = occ;
-    hit.world = hit.world * (owner != nullptr && owner->flexible
-                                 ? InnerPlacement(*owner, *occ)
-                                 : occ->Rigid());
+    const HandedPlacement handed = HandedStep(
+        owner != nullptr && owner->flexible ? InnerPlacement(*owner, *occ)
+                                            : occ->Rigid(),
+        hit.mirrored, *occ, partById);
+    hit.world = hit.world * handed.local;
+    hit.mirrored = handed.mirrored;
     owner = occ;
     if (i == 0)
       hit.rootId = occ->id;
@@ -264,7 +303,6 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
                                                   : nullptr;
   }
   hit.path = canonical;
-  (void)partById; // resolution is structural; bodies are the caller's job
   return hit;
 }
 
@@ -669,8 +707,9 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
   // pre-multiplied — so the caller still just composes the occurrence matrix.
   glm::dmat4 innerXf(1.0);
   const Document* partForFace = nullptr;
-  // The frame is resolved on the part AS MODELLED; a mirrored leaf hands it
-  // back as it stands on the mirror image, made proper (hand::MirroredFrame).
+  // The frame is resolved on the part AS MODELLED; a mirrored leaf -- the
+  // parity of the mirrors on its path, HandedStep -- hands it back as it
+  // stands on the mirror image, made proper (hand::MirroredFrame).
   bool mirroredLeaf = occ->mirror;
   const auto placed = [&](const glm::dmat4& f) -> std::optional<glm::dmat4> {
     return innerXf * (mirroredLeaf ? hand::MirroredFrame(f) : f);
@@ -691,8 +730,11 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
         return fail("the part it points at inside the sub-assembly is gone");
       // A flexible placement (v129) places what is inside it at its own
       // poses, and a connector reads the unit as it stands.
-      innerXf = innerXf * (owner->flexible ? InnerPlacement(*owner, *inner)
-                                           : inner->Rigid());
+      const HandedPlacement handed = HandedStep(
+          owner->flexible ? InnerPlacement(*owner, *inner) : inner->Rigid(),
+          mirroredLeaf, *inner, partById);
+      innerXf = innerXf * handed.local;
+      mirroredLeaf = handed.mirrored;
       owner = inner;
       doc = inner->refKind == OccurrenceRef::Assembly && asmById
                 ? asmById(inner->partId)
@@ -701,7 +743,6 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     // An ORIGIN anchor with a path is the origin of what the path names —
     // a part inside the unit, or a sub-assembly inside it — not the unit's
     // own origin, which it used to answer before walking the path at all.
-    mirroredLeaf = inner->mirror;
     if (c.anchor.origin)
       return placed(glm::dmat4(1.0));
     const Document* innerPart = partById(inner->partId, inner->configurationId);

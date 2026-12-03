@@ -5,10 +5,6 @@
 
 #include "cad/CADMaterials.h"
 #include "core/Handedness.h"
-#include "core/features/BearingFeature.h"
-#include "core/features/FastenerFeature.h"
-#include "core/features/RetainingRingFeature.h"
-#include "core/features/SphericalFeatures.h"
 
 #include "ui/AppActionsInternal.h" // DisplayMatrix, ExplodeInnerOffset
 #include "ui/AssemblyActions.h"
@@ -119,15 +115,17 @@ bool SetOccurrenceMaterial(AppState& state, uint64_t occId,
 }
 
 std::string MirrorRefusal(AppState& state, const Occurrence& occ) {
+  // A sub-assembly mirrors whole: its parts the other hand, its standard
+  // parts their own (docs/assemblies/README.md#mirrored-sub-assemblies).
   if (occ.refKind == OccurrenceRef::Assembly)
-    return "'" + occ.name + "': " + hand::kMirrorAssemblyRefusal;
+    return AssemblyDocById(state, occ.partId) != nullptr
+               ? std::string{}
+               : "'" + occ.name + "': its assembly is not loaded";
   const Document* part =
       PartResolverFor(state)(occ.partId, occ.configurationId);
   if (part == nullptr)
     return "'" + occ.name + "': its part is not loaded";
-  if (SoleFastenerOf(part) || SoleBearingOf(part) ||
-      SoleSphericalBearingOf(part) || SoleRodEndOf(part) ||
-      SoleInnerRingOf(part) || SoleRetainingRingOf(part))
+  if (assembly::KeepsHand(part))
     return "'" + occ.name + "' " + hand::kMirrorStandardRefusal;
   return {};
 }
@@ -197,6 +195,11 @@ uint64_t AddMirrorCopy(AppState& state, uint64_t sourceOcc,
   copy.refKind = src->refKind;
   copy.configurationId = src->configurationId;
   copy.material = src->material;
+  // A flexible unit's poses are in its own frame, so the other hand's
+  // mechanism stands as the mirror image of the source's.
+  copy.flexible = src->flexible;
+  copy.innerPoses = src->innerPoses;
+  copy.innerMateDofs = src->innerMateDofs;
   copy.mirror = !src->mirror;
   assembly::DecomposeRigid(refl * srcWorld *
                                (copy.mirror ? s : glm::dmat4(1.0)),
@@ -324,11 +327,17 @@ MateConnectorWorldAt(AppState& state, const std::vector<uint64_t>& path,
   const Occurrence* inner = sub ? sub->FindById(c.occurrenceId) : nullptr;
   if (inner == nullptr)
     return std::nullopt;
+  // Read from the top through the unit, so its own poses and its hand
+  // (docs/assemblies/README.md#mirrored-sub-assemblies) place the frame.
+  Connector top = c;
+  top.occurrenceId = F->id;
+  top.innerPath.insert(top.innerPath.begin(), c.occurrenceId);
   const auto local = assembly::ConnectorLocalFrame(
-      c, *sub, PartResolverFor(state), nullptr, AssemblyResolverFor(state));
+      top, *state.assembly, PartResolverFor(state), nullptr,
+      AssemblyResolverFor(state));
   if (!local)
     return std::nullopt;
-  return OccurrenceMatrix(*F) * assembly::InnerPlacement(*F, *inner) * *local;
+  return OccurrenceMatrix(*F) * *local;
 }
 
 std::vector<const Occurrence*>
@@ -401,7 +410,9 @@ glm::dmat4 InnerDisplayMatrix(AppState& state, const Occurrence& placement,
   return glm::translate(glm::dmat4(1.0),
                         ExplodeInnerOffset(state, placement.id, {inner.id})) *
          DisplayMatrix(state, placement) *
-         assembly::InnerPlacement(placement, inner);
+         assembly::HandedStep(assembly::InnerPlacement(placement, inner),
+                              placement.mirror, inner, PartResolverFor(state))
+             .local;
 }
 
 } // namespace ui

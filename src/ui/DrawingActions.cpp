@@ -1713,11 +1713,15 @@ Sheet DrawingSheetForOutput(AppState& state) {
     for (const PartSlot& slot : state.parts) {
       if (slot.kind != DocKind::Assembly)
         continue;
+      // The hand is the parity down the tree: a part inside a mirrored
+      // sub-assembly is placed mirrored too
+      // (docs/assemblies/README.md#mirrored-sub-assemblies).
       if (const AssemblyDocument* a = AssemblyDocById(state, slot.id))
-        for (const Occurrence& o : a->GetOccurrences())
-          if (o.mirror && o.refKind == OccurrenceRef::Part &&
-              o.partId == first.sourceDocId)
-            mirroredSomewhere = true;
+        if (const auto flat = assembly::Flatten(*a, PartResolverFor(state),
+                                                AssemblyResolverFor(state)))
+          for (const assembly::FlatInstance& inst : *flat)
+            if (inst.mirrored && inst.partId == first.sourceDocId)
+              mirroredSomewhere = true;
     }
     if (mirroredSomewhere) {
       std::string name;

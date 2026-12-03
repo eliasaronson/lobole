@@ -169,9 +169,12 @@ BuildAssemblyStepModel(AppState& state) {
     partIndex.emplace(key, index);
     return index;
   };
-  // One assembly per (document, configuration): the placement chooses the
-  // configuration, and two configurations of one document differ.
-  std::map<std::pair<uint64_t, uint64_t>, size_t> asmIndex;
+  // One assembly per (document, configuration, hand): the placement chooses
+  // the configuration, and two configurations of one document differ; a
+  // mirrored sub-assembly is the other hand's product, its parts placed by
+  // their handed placements
+  // (docs/assemblies/README.md#mirrored-sub-assemblies).
+  std::map<std::tuple<uint64_t, uint64_t, bool>, size_t> asmIndex;
 
   for (const assembly::FlatInstance& inst : *flat) {
     if (!inst.visible)
@@ -181,11 +184,14 @@ BuildAssemblyStepModel(AppState& state) {
       continue;
     size_t node = 0;
     for (const assembly::FlatInstance::Level& level : inst.levels) {
-      const auto key = std::make_pair(level.assemblyId, level.configurationId);
+      const auto key = std::make_tuple(level.assemblyId, level.configurationId,
+                                       level.mirrored);
       auto it = asmIndex.find(key);
       if (it == asmIndex.end()) {
         it = asmIndex.emplace(key, model.assemblies.size()).first;
-        model.assemblies.push_back({SlotName(state, level.assemblyId), {}});
+        model.assemblies.push_back({SlotName(state, level.assemblyId) +
+                                        (level.mirrored ? " (mirrored)" : ""),
+                                    {}});
         holds.emplace_back();
       }
       const size_t child = it->second;

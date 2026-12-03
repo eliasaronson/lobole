@@ -392,6 +392,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An occurrence of a sub-assembly may carry `transform.mirror: true`: the whole unit as the other hand, every part in it reflected and its standard parts kept in their own hand ([mirrored sub-assemblies](../assemblies/README.md#mirrored-sub-assemblies)); a flexible unit's `inner_poses` stay in its own frame. An older build refuses it. Golden `vNEXT-mirrored-subassembly` (assembly) |
 
 ## Paths in a project
 

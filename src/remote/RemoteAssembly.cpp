@@ -89,9 +89,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "transform.mirror: true places the part's OPPOSITE HAND -- its bodies "
      "reflected about the part's own XZ plane, then placed by position and "
      "orientation as usual (docs/assemblies/README.md#mirrored-occurrences); "
-     "refused for a standard part and a sub-assembly. {mirror_of: "
+     "on a sub-assembly, every part in it the other hand and its standard "
+     "parts their own "
+     "(docs/assemblies/README.md#mirrored-sub-assemblies); refused for a "
+     "standard part. {mirror_of: "
      "{occurrence, plane}} instead of `part`/`transform` places a copy of "
-     "that occurrence's part, configuration and material, of the other "
+     "that occurrence's part or sub-assembly, configuration and material "
+     "(and a flexible unit's poses), of the other "
      "hand, where its reflection about `plane` stands -- \"XY\", \"XZ\" or "
      "\"YZ\" (the assembly's planes through its origin) or {origin_mm, "
      "normal}; it places once and does not follow the source.",
@@ -130,8 +134,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "coordinates to the project's variables, on an occurrence nothing else "
      "places (refused for one its mates place); a position alone unbinds. "
      "transform.mirror (bool) places it as its part's opposite hand or back "
-     "as modelled, where it stands (refused for a standard part and a "
-     "sub-assembly; docs/assemblies/README.md#mirrored-occurrences). A "
+     "as modelled, where it stands -- a sub-assembly whole, its standard "
+     "parts kept in their hand (refused for a standard part; "
+     "docs/assemblies/README.md#mirrored-occurrences). A "
      "mated occurrence keeps the new placement in what its mates leave "
      "free -- a ball's rotation, a revolute's turn, a slider's offset, a "
      "planar's spin and slide, each held to its limit -- and the solve puts "
@@ -3062,7 +3067,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       json out{
           {"id", id},
           {"part_id", placed->partId},
-          {"ref_kind", "part"},
+          {"ref_kind",
+           placed->refKind == OccurrenceRef::Assembly ? "assembly" : "part"},
           {"mirror", placed->mirror},
           {"transform", DocumentIO::OccurrenceToJson(*placed)["transform"]}};
       return out;

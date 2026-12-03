@@ -127,10 +127,9 @@ lives in the GEOMETRY, never in a matrix:
 - **Riders keep their hand.** A screw seated on a mirrored plate sits in the
   reflected hole, its pose the seat's frame made proper; its own geometry is
   as modelled. A standard part (fastener, bearing, rod end, ring) cannot be
-  mirrored (a right-hand thread is never left-hand by placement), nor can a
-  placed sub-assembly (its bought parts would have to keep their hand while
-  the rest reflects): both are refused at every entry point, naming why --
-  the file refuses a mirrored sub-assembly occurrence.
+  mirrored (a right-hand thread is never left-hand by placement): refused
+  at every entry point, naming why. A placed sub-assembly can, whole
+  ([mirrored sub-assemblies](#mirrored-sub-assemblies)).
 - **Placing one.** `add_occurrence {mirror_of: {occurrence, plane}}` copies
   an occurrence's part, configuration and material as the other hand,
   standing where its reflection about `plane` stands (`"XY"`, `"XZ"`,
@@ -148,6 +147,45 @@ lives in the GEOMETRY, never in a matrix:
 - In-context editing of a mirrored occurrence is refused (its context would
   be the mirror image of the assembly): edit the part through an occurrence
   of it as modelled.
+
+### Mirrored sub-assemblies
+
+`mirror` on an occurrence of an ASSEMBLY places the whole unit as the other
+hand: a car's right corner is its left corner placed again, mirrored. The
+reflection is still in the geometry, pushed down the tree. A placement L
+inside a mirrored unit composes as S L S, a rotation (`hand::Conjugated`),
+and each leaf's hand is the PARITY of the mirrors on its path: the upright
+is the upright's opposite hand, and a part already placed mirrored inside
+the corner comes back as modelled. A standard part keeps its hand: placed
+at S L S times a half turn about its Z (`hand::KeptHandTurn`), which is
+S L diag(-1, 1, 1) -- its frame reflected and made proper, as a connector's
+(`hand::MirroredFrame`) and a rider's on a mirrored plate are. Its origin
+and axis are the mirror image; the bearing and the screw are the parts the
+shop buys.
+
+`assembly::HandedStep` is that one step -- the placement to compose and the
+child's parity -- and every walk down the tree takes it: `Flatten`
+(`FlatInstance::mirrored`, and `FlatInstance::Level::mirrored`, so STEP
+export writes a mirrored corner as a product of its own, "Corner (mirrored)",
+holding the other hand's parts), `ResolvePath` (`PathHit::mirrored`, which a
+measure or a frame by path reads), `ConnectorLocalFrame`'s inner path (a mate
+to a face inside the mirrored corner reads it as the mirror image, made
+proper), the flexible expansion, and the GUI's inner display matrices.
+
+A flexible mirrored unit moves as the mirror image: `ExpandFlexible` hands
+the solver its moving parts at their handed placements, each `mirror` its
+parity, and `CollapseFlexible` writes the poses back in the unit's own
+frame -- so the mirror image of a pose IS the same pose, and only the
+placement reflects. Its inner mates read opposite in sense, as a mirrored
+part's do: the mirror image of a hinge at +0.5 rad is the mirrored unit's
+hinge at -0.5.
+
+`add_occurrence {mirror_of}` copies a sub-assembly (its configuration, and
+a flexible unit's poses) as well as a part; `transform.mirror` on
+`add_occurrence` and `set_occurrence_transform` takes one; the panel's
+**Mirror copy** menu and a **Mirrored** checkbox in the sub-assembly
+placement's settings do the same. The drawing's "opposite hand" note reads
+the hand from `Flatten`, so a part inside a mirrored corner gets it too.
 
 ### Configurations per placement
 
