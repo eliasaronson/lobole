@@ -862,6 +862,15 @@ json LayupToJson(const fem::Layup& layup) {
       mj["yc_mpa"] = m.ycMpa;
       mj["s12_mpa"] = m.s12Mpa;
     }
+    // vNEXT: a core's strength (docs/simulation/README.md#a-cores-strength).
+    if (m.coreStrengths && m.coreShearIsotropic) {
+      mj["tau_mpa"] = m.tauLMpa;
+    } else if (m.coreStrengths) {
+      mj["tau_l_mpa"] = m.tauLMpa;
+      mj["tau_w_mpa"] = m.tauWMpa;
+    }
+    if (m.e3Gpa > 0.0)
+      mj["e3_gpa"] = m.e3Gpa;
     mats[m.name] = std::move(mj);
   }
   json plies = json::array();
@@ -918,15 +927,17 @@ fem::Layup LayupFromJson(const json& j, const std::string& at) {
     if (!mj.is_object())
       fail(where + " is an object of its constants");
     static const char* kKeys[] = {
-        "e1_gpa",        "e2_gpa", "g12_gpa", "nu12",   "g13_gpa", "g23_gpa",
-        "density_kg_m3", "xt_mpa", "xc_mpa",  "yt_mpa", "yc_mpa",  "s12_mpa"};
+        "e1_gpa",        "e2_gpa",    "g12_gpa", "nu12",   "g13_gpa", "g23_gpa",
+        "density_kg_m3", "xt_mpa",    "xc_mpa",  "yt_mpa", "yc_mpa",  "s12_mpa",
+        "tau_l_mpa",     "tau_w_mpa", "tau_mpa", "e3_gpa"};
     for (const auto& [k, v] : mj.items())
       if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* a) {
             return k == a;
           }) == std::end(kKeys))
         fail(where + ": unknown key '" + k +
              "' (accepted: e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa, g23_gpa, "
-             "density_kg_m3, xt_mpa, xc_mpa, yt_mpa, yc_mpa, s12_mpa)");
+             "density_kg_m3, xt_mpa, xc_mpa, yt_mpa, yc_mpa, s12_mpa, and "
+             "for a core tau_l_mpa and tau_w_mpa or tau_mpa, e3_gpa)");
     fem::PlyMaterialSpec m;
     m.name = name;
     m.e1Gpa = number(mj, "e1_gpa", where);
@@ -950,6 +961,27 @@ fem::Layup LayupFromJson(const json& j, const std::string& at) {
       m.ycMpa = number(mj, "yc_mpa", where);
       m.s12Mpa = number(mj, "s12_mpa", where);
     }
+    // A core's shear strengths: a honeycomb's two (L along the ply's 1
+    // axis, W across it), or a foam's one.
+    const bool tl = mj.contains("tau_l_mpa"), tw = mj.contains("tau_w_mpa"),
+               t1 = mj.contains("tau_mpa");
+    if (t1 && (tl || tw))
+      fail(where + ": a core's shear strength is tau_l_mpa and tau_w_mpa "
+                   "(a honeycomb's) or tau_mpa (a foam's), not both");
+    if (tl != tw)
+      fail(where + ": tau_l_mpa and tau_w_mpa come together (a foam states "
+                   "one tau_mpa)");
+    if (t1) {
+      m.coreStrengths = true;
+      m.coreShearIsotropic = true;
+      m.tauLMpa = m.tauWMpa = number(mj, "tau_mpa", where);
+    } else if (tl) {
+      m.coreStrengths = true;
+      m.tauLMpa = number(mj, "tau_l_mpa", where);
+      m.tauWMpa = number(mj, "tau_w_mpa", where);
+    }
+    if (mj.contains("e3_gpa"))
+      m.e3Gpa = number(mj, "e3_gpa", where);
     l.materials.push_back(std::move(m));
   }
   if (!j.contains("plies") || !j.at("plies").is_array() ||

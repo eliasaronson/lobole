@@ -205,7 +205,46 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
                  {"thickness_mm", thickness},
                  {"mass_per_area_kg_m2", l.massPerAreaKgM2},
                  {"plies", std::move(plies)}};
-      // The ply that fails first, on either index.
+      // A sandwich: its core's shear and its faces' wrinkling
+      // (docs/simulation/README.md#a-cores-strength), each null with the
+      // reason when the core does not state what it needs.
+      const fem::SandwichPeak* sw = l.sandwich.empty() ? nullptr
+                                    : kc < l.sandwich.size()
+                                        ? &l.sandwich[kc]
+                                        : &l.sandwich.front();
+      if (sw != nullptr) {
+        json cj = {{"ply", sw->corePly + 1},
+                   {"lever_mm", sw->leverMm},
+                   {"tau_l_max_mpa", sw->tauLMax},
+                   {"tau_w_max_mpa", sw->tauWMax}};
+        if (sw->shearRead) {
+          cj["shear_index"] = sw->shearIndex;
+          cj["shear_index_at_mm"] = {sw->shearAt.x, sw->shearAt.y,
+                                     sw->shearAt.z};
+        } else {
+          cj["shear_index"] = nullptr;
+          cj["shear_note"] = "the core states no shear strength (tau_l_mpa "
+                             "and tau_w_mpa, or tau_mpa), so its shear "
+                             "index is not read";
+        }
+        if (sw->wrinklingRead && sw->wrinklingElement >= 0)
+          cj["wrinkling"] = {
+              {"index", sw->wrinkling},
+              {"ply", sw->wrinklingPly + 1},
+              {"at_mm",
+               {sw->wrinklingAt.x, sw->wrinklingAt.y, sw->wrinklingAt.z}}};
+        else if (sw->wrinklingRead)
+          cj["wrinkling"] = {{"index", 0.0},
+                             {"note", "no face is in compression"}};
+        else {
+          cj["wrinkling"] = nullptr;
+          cj["wrinkling_note"] = "the core states no flatwise modulus "
+                                 "(e3_gpa), so face wrinkling is not read";
+        }
+        lj["core"] = std::move(cj);
+      }
+      // What fails first: a ply on either index, the core in shear, or a
+      // face wrinkling; its factor of safety is 1 / the index.
       if (peaks) {
         double worst = -1.0;
         json gov;
@@ -215,19 +254,33 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
             const double fi = std::max(q.tsaiWu, q.maxStress);
             if (fi > worst) {
               worst = fi;
-              gov = {{"ply", i + 1},
+              gov = {{"kind", "ply"},
+                     {"ply", i + 1},
                      {"tsai_wu", q.tsaiWu},
                      {"max_stress", q.maxStress},
                      {"mode", q.mode}};
             }
           }
-        if (worst >= 0.0)
+        if (sw != nullptr && sw->shearRead && sw->shearIndex > worst) {
+          worst = sw->shearIndex;
+          gov = {{"kind", "core_shear"}, {"ply", sw->corePly + 1}};
+        }
+        if (sw != nullptr && sw->wrinklingRead && sw->wrinklingElement >= 0 &&
+            sw->wrinkling > worst) {
+          worst = sw->wrinkling;
+          gov = {{"kind", "face_wrinkling"}, {"ply", sw->wrinklingPly + 1}};
+        }
+        if (worst >= 0.0) {
+          gov["index"] = worst;
+          gov["factor_of_safety"] = worst > 0.0 ? json(1.0 / worst) : json();
           lj["governing"] = std::move(gov);
-        else
+        } else {
           lj["governing"] = nullptr;
+        }
         if (worst < 0.0)
           lj["note"] = "no ply states its strengths (xt_mpa, xc_mpa, yt_mpa, "
-                       "yc_mpa, s12_mpa), so no failure index is read";
+                       "yc_mpa, s12_mpa), and no core its shear strength, so "
+                       "no failure index is read";
       }
       lams.push_back(std::move(lj));
     }

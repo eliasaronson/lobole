@@ -6,6 +6,8 @@
 #include "core/Angles.h"
 #include "core/fem/FemSolverInternal.h" // a tied tet10's mass
 
+#include <numbers>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -238,6 +240,44 @@ struct Stiffness {
   std::array<double, 4> S{};
 };
 
+// A sandwich's core ply and the lever between its faces' centroids (Allen):
+// {-1, 0} without a core, or with a face missing (refused upstream).
+struct CoreLever {
+  int core = -1;
+  double d = 0.0, thickness = 0.0;
+};
+
+CoreLever CoreLeverOf(const Section& sec) {
+  CoreLever out;
+  for (size_t i = 0; i < sec.plies.size(); ++i)
+    if (sec.plies[i].core)
+      out.core = static_cast<int>(i);
+  if (out.core < 0)
+    return out;
+  double total = 0.0;
+  for (const Ply& p : sec.plies)
+    total += p.thicknessMm;
+  double z = -0.5 * total, below = 0.0, belowZ = 0.0, above = 0.0, aboveZ = 0.0;
+  for (size_t i = 0; i < sec.plies.size(); ++i) {
+    const double t = sec.plies[i].thicknessMm, mid = z + 0.5 * t;
+    if (static_cast<int>(i) < out.core) {
+      below += t;
+      belowZ += t * mid;
+    } else if (static_cast<int>(i) > out.core) {
+      above += t;
+      aboveZ += t * mid;
+    } else {
+      out.thickness = t;
+    }
+    z += t;
+  }
+  if (below > 0.0 && above > 0.0 && out.thickness > 0.0)
+    out.d = aboveZ / above - belowZ / below;
+  else
+    out.core = -1;
+  return out;
+}
+
 Stiffness LaminateAt(const Section& sec, double phi) {
   Stiffness k;
   double total = 0.0;
@@ -274,44 +314,22 @@ Stiffness LaminateAt(const Section& sec, double phi) {
   // carries the transverse shear, over the lever between the faces'
   // centroids, S = G_c d^2 / c (Allen, Analysis and Design of Structural
   // Sandwich Panels, 1969). The faces' 5/6 above is replaced.
-  int core = -1;
-  for (size_t i = 0; i < sec.plies.size(); ++i)
-    if (sec.plies[i].core)
-      core = static_cast<int>(i);
-  if (core >= 0) {
-    double z = -0.5 * total, below = 0.0, belowZ = 0.0, above = 0.0,
-           aboveZ = 0.0, coreZ0 = 0.0, coreZ1 = 0.0;
-    for (size_t i = 0; i < sec.plies.size(); ++i) {
-      const double t = sec.plies[i].thicknessMm, mid = z + 0.5 * t;
-      if (static_cast<int>(i) < core) {
-        below += t;
-        belowZ += t * mid;
-      } else if (static_cast<int>(i) > core) {
-        above += t;
-        aboveZ += t * mid;
-      } else {
-        coreZ0 = z;
-        coreZ1 = z + t;
+  const CoreLever lever = CoreLeverOf(sec);
+  if (lever.core >= 0) {
+    const double d = lever.d, cThick = lever.thickness;
+    const Ply& p = sec.plies[lever.core];
+    const PlyMaterial& pm = sec.plyMaterials[p.material];
+    const double th = angles::ToRadians(p.angleDeg) + phi;
+    const double c = std::cos(th), sn = std::sin(th);
+    const double T[2][2] = {{c, sn}, {-sn, c}};
+    const double G[2] = {pm.g13, pm.g23};
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j) {
+        double v = 0.0;
+        for (int a = 0; a < 2; ++a)
+          v += T[a][i] * G[a] * T[a][j];
+        k.S[2 * i + j] = v * d * d / cThick;
       }
-      z += t;
-    }
-    const double cThick = coreZ1 - coreZ0;
-    if (below > 0.0 && above > 0.0 && cThick > 0.0) {
-      const double d = aboveZ / above - belowZ / below;
-      const Ply& p = sec.plies[core];
-      const PlyMaterial& pm = sec.plyMaterials[p.material];
-      const double th = angles::ToRadians(p.angleDeg) + phi;
-      const double c = std::cos(th), sn = std::sin(th);
-      const double T[2][2] = {{c, sn}, {-sn, c}};
-      const double G[2] = {pm.g13, pm.g23};
-      for (int i = 0; i < 2; ++i)
-        for (int j = 0; j < 2; ++j) {
-          double v = 0.0;
-          for (int a = 0; a < 2; ++a)
-            v += T[a][i] * G[a] * T[a][j];
-          k.S[2 * i + j] = v * d * d / cThick;
-        }
-    }
   }
   return k;
 }
@@ -1457,6 +1475,80 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
             }
           }
           z0 += ply.thicknessMm;
+        }
+        // A sandwich: its core's shear stress, the section's shear force
+        // over the lever between the faces (Allen), and its faces'
+        // wrinkling (Hoff and Mautner)
+        // (docs/simulation/README.md#a-cores-strength).
+        if (const CoreLever lever = CoreLeverOf(section); lever.core >= 0) {
+          if (r.sandwich.empty())
+            r.sandwich.resize(m.sections.size());
+          if (!r.sandwich[si]) {
+            SandwichPeak fresh;
+            fresh.corePly = lever.core;
+            fresh.leverMm = lever.d;
+            r.sandwich[si] = fresh;
+          }
+          SandwichPeak& sw = *r.sandwich[si];
+          const Ply& cp = section.plies[lever.core];
+          const PlyMaterial& cm = section.plyMaterials[cp.material];
+          const double thc = angles::ToRadians(cp.angleDeg) + fr.phi;
+          const double cc = std::cos(thc), sc = std::sin(thc);
+          const double qx = r.shear[e][0], qy = r.shear[e][1];
+          const double tauL = (cc * qx + sc * qy) / lever.d;
+          const double tauW = (-sc * qx + cc * qy) / lever.d;
+          sw.tauLMax = std::max(sw.tauLMax, std::abs(tauL));
+          sw.tauWMax = std::max(sw.tauWMax, std::abs(tauW));
+          if (cm.coreStrengths) {
+            sw.shearRead = true;
+            const double index = std::hypot(tauL / cm.tauL, tauW / cm.tauW);
+            if (sw.shearElement < 0 || index > sw.shearIndex) {
+              sw.shearIndex = index;
+              sw.shearElement = static_cast<int>(e);
+              sw.shearAt = mid;
+            }
+          }
+          if (cm.e3 > 0.0) {
+            sw.wrinklingRead = true;
+            double zf = -0.5 * tt;
+            for (size_t k = 0; k < section.plies.size(); ++k) {
+              const Ply& ply = section.plies[k];
+              const double z0f = zf;
+              zf += ply.thicknessMm;
+              if (static_cast<int>(k) == lever.core)
+                continue;
+              const PlyMaterial& pm = section.plyMaterials[ply.material];
+              const double th = angles::ToRadians(ply.angleDeg) + fr.phi;
+              const std::array<double, 9> q = PlyStiffness(pm);
+              for (const double z : {z0f, zf}) {
+                const std::array<double, 3> e12 =
+                    StrainToPly({eps[0] + z * kap[0], eps[1] + z * kap[1],
+                                 eps[2] + z * kap[2]},
+                                th);
+                const double sig[2] = {q[0] * e12[0] + q[1] * e12[1],
+                                       q[3] * e12[0] + q[4] * e12[1]};
+                for (int a = 0; a < 2; ++a) {
+                  if (!(sig[a] < 0.0))
+                    continue;
+                  // The core's transverse shear modulus in the direction
+                  // the face is pressed along.
+                  const double rel =
+                      th + (a == 1 ? 0.5 * std::numbers::pi : 0.0) - thc;
+                  const double gc = cm.g13 * std::cos(rel) * std::cos(rel) +
+                                    cm.g23 * std::sin(rel) * std::sin(rel);
+                  const double ef = a == 0 ? pm.e1 : pm.e2;
+                  const double critical = 0.5 * std::cbrt(ef * cm.e3 * gc);
+                  const double index = -sig[a] / critical;
+                  if (sw.wrinklingElement < 0 || index > sw.wrinkling) {
+                    sw.wrinkling = index;
+                    sw.wrinklingPly = static_cast<int>(k);
+                    sw.wrinklingElement = static_cast<int>(e);
+                    sw.wrinklingAt = mid;
+                  }
+                }
+              }
+            }
+          }
         }
       }
       const Stress gT = Tensor(fr, sl[0]), gM = Tensor(fr, sl[1]),

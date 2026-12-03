@@ -398,6 +398,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A layup material's `tau_l_mpa` and `tau_w_mpa` (or `tau_mpa`) and `e3_gpa`, a sandwich core's shear strengths and flatwise modulus ([a core's strength](../simulation/README.md#a-cores-strength)); a shell result's laminate keeps its core ply (`core`) and, per case, the core's shear and the faces' wrinkling (`sandwich`); an older build refuses the keys. Golden `vNEXT-sandwich-core-strength` |
 
 ## Paths in a project
 

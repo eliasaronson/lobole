@@ -101,6 +101,16 @@ struct PlyMaterialSpec {
          g23Gpa = 0.0, densityKgM3 = 0.0;
   bool strengths = false;
   double xtMpa = 0.0, xcMpa = 0.0, ytMpa = 0.0, ycMpa = 0.0, s12Mpa = 0.0;
+  // A core's transverse shear strengths (vNEXT,
+  // docs/simulation/README.md#a-cores-strength): `tau_l_mpa` along the
+  // ply's 1 axis (a honeycomb's ribbon, L) and `tau_w_mpa` across it (W),
+  // or one `tau_mpa` for a foam (`coreShearIsotropic`, kept as both).
+  bool coreStrengths = false;
+  bool coreShearIsotropic = false;
+  double tauLMpa = 0.0, tauWMpa = 0.0;
+  // A core's flatwise modulus, through its thickness, for face wrinkling;
+  // 0 = not stated, and wrinkling is not read.
+  double e3Gpa = 0.0;
   bool operator==(const PlyMaterialSpec&) const = default;
 };
 struct PlySpec {

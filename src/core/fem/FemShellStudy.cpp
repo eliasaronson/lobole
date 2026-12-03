@@ -405,6 +405,26 @@ std::string LayupRefusal(const Layup& layup) {
         if (!(v > 0.0) || !std::isfinite(v))
           return at + ": its strengths (xt_mpa, xc_mpa, yt_mpa, yc_mpa, "
                       "s12_mpa, each positive) come all five or none";
+    // A core's strength (docs/simulation/README.md#a-cores-strength): its
+    // shear strengths and flatwise modulus, on a material a core ply names.
+    if (m.coreStrengths)
+      for (const double v : {m.tauLMpa, m.tauWMpa})
+        if (!(v > 0.0) || !std::isfinite(v))
+          return at + ": a core's shear strength (tau_l_mpa and tau_w_mpa, "
+                      "or tau_mpa) must be a positive number";
+    if (m.e3Gpa != 0.0 && (!(m.e3Gpa > 0.0) || !std::isfinite(m.e3Gpa)))
+      return at + ": e3_gpa (a core's flatwise modulus) must be a positive "
+                  "number";
+    if (m.coreStrengths || m.e3Gpa > 0.0) {
+      bool cores = false;
+      for (const PlySpec& p : layup.plies)
+        cores = cores || (p.core && p.material == m.name);
+      if (!cores)
+        return at + " states a core's " +
+               (m.coreStrengths ? "shear strength" : "flatwise modulus") +
+               " (tau_l_mpa, tau_w_mpa, tau_mpa, e3_gpa), and no core ply "
+               "names it: they are read only for the ply marked core";
+    }
   }
   for (size_t k = 0; k < layup.plies.size(); ++k) {
     const PlySpec& p = layup.plies[k];
@@ -456,6 +476,10 @@ shell::Section SectionOfLayup(const Layup& layup) {
     pm.yt = m.ytMpa;
     pm.yc = m.ycMpa;
     pm.s12 = m.s12Mpa;
+    pm.coreStrengths = m.coreStrengths;
+    pm.tauL = m.tauLMpa;
+    pm.tauW = m.tauWMpa;
+    pm.e3 = m.e3Gpa * 1000.0;
     index[m.name] = static_cast<int>(mats.size());
     mats.push_back(std::move(pm));
   }
@@ -1416,6 +1440,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       ply.material = p.material;
       ply.thicknessMm = p.thicknessMm;
       ply.angleDeg = p.angleDeg;
+      ply.core = p.core;
       for (const PlyMaterialSpec& pm : lay.materials)
         if (pm.name == p.material) {
           ply.strengths = pm.strengths;
@@ -1544,6 +1569,12 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
           peaks.resize(caseIndex + 1);
         // Two sections of one laminate (never: one a layup) would merge.
         peaks[caseIndex] = cr.plies[s];
+        if (s < cr.sandwich.size() && cr.sandwich[s]) {
+          auto& sw = sbr.shell.laminates[l].sandwich;
+          if (sw.size() <= caseIndex)
+            sw.resize(caseIndex + 1);
+          sw[caseIndex] = *cr.sandwich[s];
+        }
       }
       ++caseIndex;
       FemResults r;

@@ -49,6 +49,12 @@ struct PlyMaterial {
   double density = 0.0;
   bool strengths = false;
   double xt = 0.0, xc = 0.0, yt = 0.0, yc = 0.0, s12 = 0.0;
+  // A core's transverse shear strengths along its 1 axis (L) and across it
+  // (W), MPa, and its flatwise modulus (MPa, 0 = not stated)
+  // (docs/simulation/README.md#a-cores-strength).
+  bool coreStrengths = false;
+  double tauL = 0.0, tauW = 0.0;
+  double e3 = 0.0;
 };
 
 // One ply of a laminate: its material (an index into
@@ -208,6 +214,9 @@ struct CaseResult {
   // of that section, read in the ply's own axes at its bottom and top.
   // fem::PlyPeak, in the elements of that section.
   std::vector<std::vector<PlyPeak>> plies;
+  // A sandwich's core and faces, per section like `plies`: empty for a
+  // section with no core (docs/simulation/README.md#a-cores-strength).
+  std::vector<std::optional<SandwichPeak>> sandwich;
   // The solid elements' stress at their nodes (model.solid), averaged by
   // element volume, indexed from solid.firstNode; empty without them.
   std::vector<Stress> solidStress;

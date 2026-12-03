@@ -1413,11 +1413,15 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
     json lams = json::array();
     for (const auto& l : s.laminates) {
       json plies = json::array();
-      for (const auto& p : l.plies)
-        plies.push_back({{"material", p.material},
-                         {"thickness_mm", p.thicknessMm},
-                         {"angle_deg", p.angleDeg},
-                         {"strengths", p.strengths}});
+      for (const auto& p : l.plies) {
+        json pj = {{"material", p.material},
+                   {"thickness_mm", p.thicknessMm},
+                   {"angle_deg", p.angleDeg},
+                   {"strengths", p.strengths}};
+        if (p.core) // vNEXT
+          pj["core"] = true;
+        plies.push_back(std::move(pj));
+      }
       json peaks = json::array();
       for (const auto& c : l.peaks) {
         json cj = json::array();
@@ -1434,12 +1438,34 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
                           k.tsaiWuAt.z}}});
         peaks.push_back(std::move(cj));
       }
-      lams.push_back(
-          {{"faces", l.faces},
-           {"reference", {l.reference[0], l.reference[1], l.reference[2]}},
-           {"plies", std::move(plies)},
-           {"mass_per_area_kg_m2", l.massPerAreaKgM2},
-           {"peaks", std::move(peaks)}});
+      json lj = {
+          {"faces", l.faces},
+          {"reference", {l.reference[0], l.reference[1], l.reference[2]}},
+          {"plies", std::move(plies)},
+          {"mass_per_area_kg_m2", l.massPerAreaKgM2},
+          {"peaks", std::move(peaks)}};
+      // vNEXT: the core's shear and the faces' wrinkling, per case
+      // (docs/simulation/README.md#a-cores-strength).
+      if (!l.sandwich.empty()) {
+        json sw = json::array();
+        for (const fem::SandwichPeak& k : l.sandwich) {
+          json kj = {{"core_ply", k.corePly},
+                     {"lever_mm", k.leverMm},
+                     {"tau", {k.tauLMax, k.tauWMax}}};
+          kj["shear"] = k.shearRead
+                            ? json{k.shearIndex, k.shearElement, k.shearAt.x,
+                                   k.shearAt.y, k.shearAt.z}
+                            : json();
+          kj["wrinkling"] =
+              k.wrinklingRead
+                  ? json{k.wrinkling,     k.wrinklingPly,  k.wrinklingElement,
+                         k.wrinklingAt.x, k.wrinklingAt.y, k.wrinklingAt.z}
+                  : json();
+          sw.push_back(std::move(kj));
+        }
+        lj["sandwich"] = std::move(sw);
+      }
+      lams.push_back(std::move(lj));
     }
     out["laminates"] = std::move(lams);
   }
@@ -1483,9 +1509,10 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
   }
   s.junctionNodes = j.value("junction_nodes", 0);
   for (const json& lj : j.value("laminates", json::array())) {
-    readctx::RefuseUnknownKeys(
-        lj, {"faces", "reference", "plies", "mass_per_area_kg_m2", "peaks"},
-        at + "'s laminate");
+    readctx::RefuseUnknownKeys(lj,
+                               {"faces", "reference", "plies",
+                                "mass_per_area_kg_m2", "peaks", "sandwich"},
+                               at + "'s laminate");
     fem::StudyBodyResult::Shell::Laminate l;
     l.faces = lj.at("faces").get<std::vector<int>>();
     const json& r = lj.at("reference");
@@ -1494,13 +1521,14 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
     l.massPerAreaKgM2 = lj.value("mass_per_area_kg_m2", 0.0);
     for (const json& pj : lj.at("plies")) {
       readctx::RefuseUnknownKeys(
-          pj, {"material", "thickness_mm", "angle_deg", "strengths"},
+          pj, {"material", "thickness_mm", "angle_deg", "strengths", "core"},
           at + "'s ply");
       fem::StudyBodyResult::Shell::Laminate::Ply p;
       p.material = pj.at("material").get<std::string>();
       p.thicknessMm = pj.at("thickness_mm").get<double>();
       p.angleDeg = pj.at("angle_deg").get<double>();
       p.strengths = pj.value("strengths", false);
+      p.core = pj.value("core", false);
       l.plies.push_back(std::move(p));
     }
     for (const json& cj : lj.value("peaks", json::array())) {
@@ -1533,6 +1561,32 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
             at + "'s laminate has " + std::to_string(l.plies.size()) +
             " plies and a case's peaks for " + std::to_string(c.size()));
       l.peaks.push_back(std::move(c));
+    }
+    for (const json& kj : lj.value("sandwich", json::array())) {
+      readctx::RefuseUnknownKeys(
+          kj, {"core_ply", "lever_mm", "tau", "shear", "wrinkling"},
+          at + "'s sandwich");
+      fem::SandwichPeak k;
+      k.corePly = kj.at("core_ply").get<int>();
+      k.leverMm = kj.at("lever_mm").get<double>();
+      k.tauLMax = kj.at("tau").at(0).get<double>();
+      k.tauWMax = kj.at("tau").at(1).get<double>();
+      if (const json& sh = kj.at("shear"); !sh.is_null()) {
+        k.shearRead = true;
+        k.shearIndex = sh.at(0).get<double>();
+        k.shearElement = sh.at(1).get<int>();
+        k.shearAt = {sh.at(2).get<double>(), sh.at(3).get<double>(),
+                     sh.at(4).get<double>()};
+      }
+      if (const json& wr = kj.at("wrinkling"); !wr.is_null()) {
+        k.wrinklingRead = true;
+        k.wrinkling = wr.at(0).get<double>();
+        k.wrinklingPly = wr.at(1).get<int>();
+        k.wrinklingElement = wr.at(2).get<int>();
+        k.wrinklingAt = {wr.at(3).get<double>(), wr.at(4).get<double>(),
+                         wr.at(5).get<double>()};
+      }
+      l.sandwich.push_back(k);
     }
     s.laminates.push_back(std::move(l));
   }

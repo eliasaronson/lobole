@@ -1,0 +1,24 @@
+{
+  "title": "A sandwich beam under pressure: its core's shear and its face's wrinkling",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a 300 x 20 x 11 mm strip, its top face a sandwich layup of two 0.5 mm faces (E 60 GPa, nu 0) on a 10 mm honeycomb core (G13 = G23 30 MPa, its ribbon along the span; shear strengths 1.2 MPa along the ribbon and 0.8 across it; flatwise modulus 100 MPa), simply supported at its ends, 0.01 MPa on its top; 8 mm elements (longer than a rim support's reach into an 11 mm wall); the core's shear index (at the supports) and the top face's wrinkling index (at mid-span)",
+  "quantities": {
+    "core_shear_index": {
+      "kind": "theory",
+      "source": "a simply supported beam's end shear q L / 2 carried by the core as a stress over the lever between the faces' centroids, tau = V / d (Allen, Analysis and Design of Structural Sandwich Panels, 1969), over the core's strength along its ribbon",
+      "value": 0.11905,
+      "unit": "",
+      "tolerance": 0.04,
+      "reason": "an element's shear force is constant over it, so the peak is read at the first row of elements, a third of an element in from the support: q (L/2 - h/3) is under the support's by 2 % at 8 mm, and Netgen's unstructured first row is uneven; the structured [shells] test reads its failure load to 0.1 %"
+    },
+    "wrinkling_index": {
+      "kind": "theory",
+      "source": "the top face's outer fibre at mid-span, E_f (q L^2 / 8) z / D through the section's bending stiffness, over Hoff and Mautner's wrinkling stress 0.5 (E_f E_c G_c)^(1/3) (Hoff and Mautner, J. Aeronautical Sciences 12 (1945) 285)",
+      "value": 0.079455,
+      "unit": "",
+      "tolerance": 0.03,
+      "reason": "at mid-span the moment is flat, and an element there reads it to under a percent (the [shells] three-point bending test, +0.7 %)"
+    }
+  }
+}

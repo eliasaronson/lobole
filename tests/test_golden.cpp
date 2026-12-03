@@ -2214,6 +2214,29 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
               for (size_t k = 0; k < have.shells[i].layup.plies.size(); ++k)
                 CHECK(have.shells[i].layup.plies[k].core ==
                       (static_cast<int>(k) == x.value("core", -1)));
+              // vNEXT: the core's shear strengths and flatwise modulus,
+              // [tau_l, tau_w, e3] (vNEXT-sandwich-core-strength); absent,
+              // none stated.
+              const int core = x.value("core", -1);
+              if (x.contains("core_strength")) {
+                REQUIRE(core >= 0);
+                const std::string& name =
+                    have.shells[i].layup.plies[core].material;
+                const fem::PlyMaterialSpec* cm = nullptr;
+                for (const fem::PlyMaterialSpec& m :
+                     have.shells[i].layup.materials)
+                  if (m.name == name)
+                    cm = &m;
+                REQUIRE(cm != nullptr);
+                CHECK(cm->coreStrengths);
+                CHECK(cm->tauLMpa == x.at("core_strength")[0].get<double>());
+                CHECK(cm->tauWMpa == x.at("core_strength")[1].get<double>());
+                CHECK(cm->e3Gpa == x.at("core_strength")[2].get<double>());
+              } else {
+                for (const fem::PlyMaterialSpec& m :
+                     have.shells[i].layup.materials)
+                  CHECK_FALSE(m.coreStrengths);
+              }
             } else {
               CHECK_FALSE(have.shells[i].layup.On());
               CHECK(have.shells[i].tie.empty());

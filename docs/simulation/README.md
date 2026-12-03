@@ -4574,8 +4574,9 @@ element builds its own: the plies turned by their angle plus the angle the
 reference direction makes with the element's first edge. An unsymmetric
 layup's B couples membrane and bending as the element already does. The
 section's mass per area is the plies'; a laminate node has no yield to read,
-so its factor of safety is left out and its plies' failure indices stand
-for it.
+so its factor of safety is left out and its failure indices stand for it
+(the plies', and a sandwich core's: [a core's strength](#a-cores-strength)),
+the laminate's `governing` one read as a factor of safety.
 
 **Per ply**, at its bottom and its top in every element, the strain from
 the element's membrane strain and curvature, turned into the ply's axes,
@@ -4607,10 +4608,10 @@ first-order shear deformation theory:
 The same plate and layup turned 30 degrees in its plane, its reference
 direction with it, gives the same numbers. Through the RPC on Netgen's mesh
 it is the `shell_laminate` reference case: at 4 mm elements, rims held,
-w +0.60 %, the bottom ply's sigma1 -0.55 % and its Tsai-Wu index +0.14 %. Not done: a sandwich's core
-shear (a honeycomb core is a ply, and its section takes 5/6 of the plies'
-shear rather than G_c d^2/c), interlaminar stresses, progressive failure,
-and drawing a ply's index on the part.
+w +0.60 %, the bottom ply's sigma1 -0.55 % and its Tsai-Wu index +0.14 %. Not done:
+interlaminar stresses, progressive failure, and drawing a ply's index on
+the part. A sandwich's core is a ply marked `core` ([sandwich
+cores](#sandwich-cores), [its strength](#a-cores-strength)).
 
 ### Sandwich cores
 
@@ -4630,6 +4631,68 @@ Allen's beam`): a 200 x 20 cantilever strip of two 0.5 mm faces on a
 10 mm core of G 30 MPa, its tip load's deflection against Allen's
 P L^3 / 3D + P L / S within 2 %, the shear term a third of it; the same
 layup unmarked misses most of that third.
+
+### A core's strength
+
+A honeycomb core fails in shear, or its faces wrinkle, long before a face
+ply's Tsai-Wu index says so, so a core reads two indices of its own. Its
+material states what they need:
+
+    core: {..., tau_l_mpa, tau_w_mpa}   a honeycomb: its shear strengths
+                                        along the ribbon (the ply's 1
+                                        axis, L) and across it (W)
+    core: {..., tau_mpa}                a foam: one
+    core: {..., e3_gpa}                 its flatwise modulus (wrinkling)
+
+Refused, naming what is accepted (`fem::LayupRefusal`,
+`DocumentIO::LayupFromJson`): `tau_l_mpa` without `tau_w_mpa` (or the
+other way), `tau_mpa` beside them, a strength or modulus not positive,
+and any of them on a material no core ply names (they would be read
+nowhere). Saved with the material (vNEXT).
+
+- **Core shear** (Allen, *Analysis and Design of Structural Sandwich
+  Panels*, 1969): the core carries the section's transverse shear force
+  Q (N/mm, the element's) as a stress Q / d over the lever d between the
+  faces' centroids, turned into the core's axes: tau_L along its 1 axis,
+  tau_W across it. Its index is sqrt((tau_L/F_L)^2 + (tau_W/F_W)^2), 1 at
+  failure and scaling with the load; a foam's F_L = F_W.
+- **Face wrinkling** (Hoff and Mautner, 1945): a face ply pressed along
+  either of its axes wrinkles at 0.5 (E_f E_c G_c)^(1/3), E_f its modulus
+  along that axis, E_c the core's flatwise modulus and G_c the core's
+  transverse shear modulus in that direction (G13 cos^2 + G23 sin^2 of the
+  angle from the core's 1 axis). The index is the ply's compressive stress
+  over it, at the ply's bottom and top in every element: each face ply on
+  its own modulus, which for a face of several plies is the ply's rather
+  than the face's.
+- A core that does not state its strength, or its flatwise modulus, is not
+  read as one of zero: `study_results`' laminate carries `core` {ply,
+  lever_mm, tau_l_max_mpa, tau_w_max_mpa, shear_index, shear_index_at_mm,
+  wrinkling {index, ply, at_mm}}, the index null with a note saying what to
+  state; the shear stresses are reported either way.
+- **The governing failure** of a laminate is the largest of its plies'
+  indices (Tsai-Wu or max stress), the core's shear and the faces'
+  wrinkling: `governing` {kind: ply | core_shear | face_wrinkling, ply,
+  index, factor_of_safety = 1 / index}.
+- The result keeps the core ply (`core`) and each case's peaks
+  (`sandwich`, `fem::SandwichPeak`) with the laminate (vNEXT).
+
+**Measured** (`[shells]`, `sandwich: core shear and face wrinkling in
+three-point bending`): a 300 x 20 strip of two 0.5 mm faces (60 GPa) on a
+10 mm core (G 30 MPa, E_c 100 MPa), simply supported with a line load at
+mid-span. The core fails in shear at 2 tau b d (each half carries P/2) and
+the top face wrinkles at the load where M = P L / 4 at its outer fibre
+reaches Hoff and Mautner's stress; the model's indices name both loads
+within 3 %, the ribbon along the span reading tau_L's strength and across
+it tau_W's. Through the RPC on Netgen's mesh it is the `shell_sandwich`
+reference case: the same strip under a uniform pressure, the core's index
+at the supports (+0.92 %) and the face's at mid-span (-0.05 %), at 8 mm
+elements. Not finer: a
+support on a rim face holds every node within 0.55 of the wall of it, 6 mm
+on this 11 mm wall, so 4 mm elements hold the first rows as well and clamp
+the ends -- the strip 13 % stiffer and the core's shear doubled at the
+support corners. A thick sandwich held at its rim wants elements longer
+than half its wall there, or a hold that reaches the rim alone, which
+there is not yet.
 
 ### Laid-up mass
 
@@ -4879,7 +4942,10 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
 plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference
-cases and the golden `tests/golden/simulation/v252-shell-layup.json`; the
+cases and the golden `tests/golden/simulation/v252-shell-layup.json`; a
+sandwich's core: `[shells]`'s `sandwich: ...` and `laminate: a core's ...`
+cases, the `shell_sandwich` reference case and the golden
+`tests/golden/simulation/vNEXT-sandwich-core-strength.json`; the
 coarse-wall measure: `[meshreport]` (the tube and a flat plate).
 
 ## Not done

@@ -727,6 +727,30 @@ struct PlyPeak {
   glm::dvec3 tsaiWuAt{0.0};
 };
 
+// A sandwich's core shear and face wrinkling over the elements of its
+// section (docs/simulation/README.md#a-cores-strength). The core's
+// transverse shear stress is the section's shear force over the lever d
+// between the faces' centroids (Allen), in the core's own axes: L along
+// its 1 axis, W across it. Its index, with strengths stated, is
+// sqrt((tau_L/F_L)^2 + (tau_W/F_W)^2). Wrinkling (Hoff and Mautner), with
+// the core's flatwise modulus stated: a face ply's compressive stress along
+// a ply axis over 0.5 (E_f E_c G_c)^(1/3), E_f the ply's modulus along it
+// and G_c the core's transverse shear modulus in that direction.
+struct SandwichPeak {
+  int corePly = -1; // which ply is the core (0-based)
+  double leverMm = 0.0;
+  double tauLMax = 0.0, tauWMax = 0.0; // |tau|, MPa
+  bool shearRead = false;              // the core states its strengths
+  double shearIndex = 0.0;
+  int shearElement = -1;
+  glm::dvec3 shearAt{0.0};
+  bool wrinklingRead = false; // the core states its flatwise modulus
+  double wrinkling = 0.0;
+  int wrinklingPly = -1; // the face ply it peaks in (0-based)
+  int wrinklingElement = -1;
+  glm::dvec3 wrinklingAt{0.0};
+};
+
 // One body of a study: its mesh and solved fields (all derived/transient).
 // For a topology study `results` is empty and `density` carries the optimized
 // per-tet density (parallel to mesh.tets); for static/modal `density` is empty.
@@ -944,10 +968,14 @@ struct StudyBodyResult {
         double thicknessMm = 0.0;
         double angleDeg = 0.0;
         bool strengths = false;
+        bool core = false; // vNEXT: the sandwich's core
       };
       std::vector<Ply> plies;
       double massPerAreaKgM2 = 0.0;
       std::vector<std::vector<PlyPeak>> peaks;
+      // Its core and faces, per case (vNEXT, #a-cores-strength); empty
+      // without a core.
+      std::vector<SandwichPeak> sandwich;
     };
     std::vector<Laminate> laminates;
     // Nodes split where two zones' walls meet (#thick-to-thin-junctions),

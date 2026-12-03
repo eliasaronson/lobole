@@ -9,11 +9,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/fem/FemShell.h"
 #include "core/fem/FemShellStudy.h"
+#include "core/io/SerializeSimulation.h" // LayupFromJson, LayupToJson
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -1125,6 +1127,181 @@ TEST_CASE("laminate: a core lies between two faces, once", "[fem][shells]") {
   l.plies[0].core = false;
   l.plies[2].core = true;
   CHECK(fem::LayupRefusal(l).find("one core") != std::string::npos);
+}
+
+// A sandwich beam in three-point bending (docs/simulation/README.md
+// #a-cores-strength): simply supported over L, a line load P at mid-span.
+// Each half carries V = P/2, so the core's shear stress is V / (b d) and it
+// fails at P = 2 tau b d (Allen); the top face at mid-span is pressed by
+// M = P L / 4 and wrinkles at 0.5 (E_f E_c G_c)^(1/3) (Hoff and Mautner).
+// The model's indices at a reference load name the failure loads.
+TEST_CASE("sandwich: core shear and face wrinkling in three-point bending",
+          "[fem][shells]") {
+  const double L = 300.0, b = 20.0, tf = 0.5, c = 10.0, Ef = 60000.0, Gc = 30.0,
+               Ec = 100.0, tauL = 1.2, tauW = 0.8;
+  PlyMaterial face;
+  face.name = "face";
+  face.e1 = face.e2 = Ef;
+  face.g12 = face.g13 = face.g23 = 0.5 * Ef;
+  face.nu12 = 0.0;
+  PlyMaterial core;
+  core.name = "core";
+  core.e1 = core.e2 = 1.0;
+  core.g12 = 0.5;
+  core.g13 = core.g23 = Gc;
+  core.nu12 = 0.0;
+  core.coreStrengths = true;
+  core.tauL = tauL;
+  core.tauW = tauW;
+  core.e3 = Ec;
+  // The core's ribbon (its 1 axis) along the span, then across it.
+  const auto run = [&](double coreAngle,
+                       const PlyMaterial& cm) -> fem::SandwichPeak {
+    const std::vector<Ply> plies = {
+        {0, tf, 0.0, false}, {1, c, coreAngle, true}, {0, tf, 0.0, false}};
+    Grid g = MakeGrid(
+        120, 8, [&](double u, double v) { return glm::dvec3(L * u, b * v, 0); },
+        Section::Laminate({face, cm}, plies, {1, 0, 0}));
+    std::vector<Hold> holds;
+    for (int j = 0; j <= g.nv; ++j) {
+      holds.push_back(HoldOf(g.Node(0, j), {2}));
+      holds.push_back(HoldOf(g.Node(g.nu, j), {2}));
+    }
+    holds.push_back(HoldOf(g.Node(0, 0), {0, 1}));
+    holds.push_back(HoldOf(g.Node(g.nu, 0), {1}));
+    Case cs;
+    for (int j = 0; j < g.nv; ++j) {
+      EdgeLoad e{g.Node(g.nu / 2, j), g.Node(g.nu / 2, j + 1), glm::dvec3(0.0)};
+      e.forcePerMm[2] = -1.0 / b; // P = 1 N
+      cs.edges.push_back(e);
+    }
+    const auto r = Solve(g.model, holds, cs);
+    REQUIRE(r[0].sandwich.size() == 1);
+    REQUIRE(r[0].sandwich[0].has_value());
+    return *r[0].sandwich[0];
+  };
+  const double d = c + tf;
+  const fem::SandwichPeak along = run(0.0, core);
+  CHECK(along.corePly == 1);
+  CHECK(along.leverMm == Approx(d));
+  REQUIRE(along.shearRead);
+  const double shearAllen = 2.0 * tauL * b * d;
+  std::printf("sandwich core shear: fails at %.6g N, Allen %.6g N\n",
+              1.0 / along.shearIndex, shearAllen);
+  CHECK(1.0 / along.shearIndex == Approx(shearAllen).epsilon(0.03));
+  CHECK(along.tauLMax == Approx(0.5 / (b * d)).epsilon(0.03));
+  CHECK(along.tauWMax < 0.05 * along.tauLMax);
+  // Turned 90 degrees the span's shear is across the ribbon: W's strength.
+  const fem::SandwichPeak across = run(90.0, core);
+  REQUIRE(across.shearRead);
+  CHECK(1.0 / across.shearIndex == Approx(2.0 * tauW * b * d).epsilon(0.03));
+
+  // Wrinkling: the top face's outer fibre at mid-span, M / D through the
+  // section's own bending stiffness (the faces' centroids are d apart, its
+  // outer fibre c/2 + tf from the middle).
+  REQUIRE(along.wrinklingRead);
+  CHECK(along.wrinklingPly == 2); // the top face
+  const Section sec = Section::Laminate(
+      {face, core},
+      {{0, tf, 0.0, false}, {1, c, 0.0, true}, {0, tf, 0.0, false}}, {1, 0, 0});
+  const double critical = 0.5 * std::cbrt(Ef * Ec * Gc);
+  const double perNewton = (L / 4.0 / b) / sec.D[0] * Ef * (0.5 * c + tf);
+  std::printf("sandwich wrinkling: at %.6g N, Hoff-Mautner %.6g N\n",
+              1.0 / along.wrinkling, critical / perNewton);
+  CHECK(1.0 / along.wrinkling == Approx(critical / perNewton).epsilon(0.03));
+
+  // A core that states no strength is not read as one of zero: no index.
+  PlyMaterial bare = core;
+  bare.coreStrengths = false;
+  bare.tauL = bare.tauW = 0.0;
+  bare.e3 = 0.0;
+  const fem::SandwichPeak unread = run(0.0, bare);
+  CHECK_FALSE(unread.shearRead);
+  CHECK(unread.shearIndex == 0.0);
+  CHECK(unread.shearElement == -1);
+  CHECK_FALSE(unread.wrinklingRead);
+  // ... its shear stress is still the section's.
+  CHECK(unread.tauLMax == Approx(along.tauLMax).epsilon(1e-6));
+}
+
+TEST_CASE("laminate: a core's strength is a core's, stated whole",
+          "[fem][shells]") {
+  fem::Layup l;
+  fem::PlyMaterialSpec face;
+  face.name = "face";
+  face.e1Gpa = face.e2Gpa = 60.0;
+  face.g12Gpa = face.g13Gpa = face.g23Gpa = 5.0;
+  face.nu12 = 0.1;
+  face.densityKgM3 = 1600.0;
+  fem::PlyMaterialSpec core = face;
+  core.name = "core";
+  core.e1Gpa = core.e2Gpa = 0.001;
+  core.g12Gpa = 0.0005;
+  core.g13Gpa = core.g23Gpa = 0.03;
+  core.nu12 = 0.0;
+  core.densityKgM3 = 50.0;
+  core.coreStrengths = true;
+  core.tauLMpa = 1.2;
+  core.tauWMpa = 0.8;
+  core.e3Gpa = 0.1;
+  l.materials = {face, core};
+  l.plies = {{"face", 0.5, 0.0, false},
+             {"core", 10.0, 0.0, true},
+             {"face", 0.5, 0.0, false}};
+  CHECK(fem::LayupRefusal(l).empty());
+  l.materials[1].tauWMpa = 0.0;
+  CHECK(fem::LayupRefusal(l).find("shear strength") != std::string::npos);
+  l.materials[1].tauWMpa = 0.8;
+  l.materials[1].e3Gpa = -1.0;
+  CHECK(fem::LayupRefusal(l).find("e3_gpa") != std::string::npos);
+  l.materials[1].e3Gpa = 0.1;
+  // On a material no core ply names, it would be read nowhere.
+  l.materials[0].coreStrengths = true;
+  l.materials[0].tauLMpa = l.materials[0].tauWMpa = 5.0;
+  CHECK(fem::LayupRefusal(l).find("no core ply names it") != std::string::npos);
+
+  // The JSON: two of a honeycomb, one of a foam, never a mix or a half.
+  const auto read = [](const std::string& core) {
+    return nlohmann::json::parse(
+        R"({"reference_direction": [1, 0, 0], "materials": {
+          "face": {"e1_gpa": 60, "e2_gpa": 60, "g12_gpa": 5, "nu12": 0.1,
+                   "g13_gpa": 5, "g23_gpa": 5, "density_kg_m3": 1600},
+          "core": {"e1_gpa": 0.001, "e2_gpa": 0.001, "g12_gpa": 0.0005,
+                   "nu12": 0, "g13_gpa": 0.03, "g23_gpa": 0.03,
+                   "density_kg_m3": 50)" +
+        core + R"(}},
+          "plies": [{"material": "face", "thickness_mm": 0.5, "angle_deg": 0},
+                    {"material": "core", "thickness_mm": 10, "angle_deg": 0,
+                     "core": true},
+                    {"material": "face", "thickness_mm": 0.5, "angle_deg": 0}]})");
+  };
+  // The materials come back in the object's (name) order.
+  const auto named = [](const fem::Layup& l, const std::string& name) {
+    for (const fem::PlyMaterialSpec& m : l.materials)
+      if (m.name == name)
+        return m;
+    FAIL("no material " << name);
+    return fem::PlyMaterialSpec{};
+  };
+  const fem::Layup foam =
+      DocumentIO::LayupFromJson(read(R"(, "tau_mpa": 0.9)"), "test");
+  CHECK(named(foam, "core").coreStrengths);
+  CHECK(named(foam, "core").tauLMpa == 0.9);
+  CHECK(named(foam, "core").tauWMpa == 0.9);
+  CHECK_FALSE(named(foam, "face").coreStrengths);
+  CHECK(DocumentIO::LayupToJson(foam)["materials"]["core"]["tau_mpa"] == 0.9);
+  const fem::Layup comb = DocumentIO::LayupFromJson(
+      read(R"(, "tau_l_mpa": 1.2, "tau_w_mpa": 0.8, "e3_gpa": 0.1)"), "test");
+  CHECK(named(comb, "core").tauWMpa == 0.8);
+  CHECK(named(comb, "core").e3Gpa == 0.1);
+  CHECK(DocumentIO::LayupFromJson(DocumentIO::LayupToJson(comb), "again") ==
+        comb);
+  CHECK_THROWS_WITH(
+      DocumentIO::LayupFromJson(read(R"(, "tau_l_mpa": 1.2)"), "test"),
+      Catch::Matchers::ContainsSubstring("come together"));
+  CHECK_THROWS_WITH(DocumentIO::LayupFromJson(
+                        read(R"(, "tau_mpa": 1, "tau_l_mpa": 1.2)"), "test"),
+                    Catch::Matchers::ContainsSubstring("not both"));
 }
 
 // A shell tied to a solid in a modal study (docs/simulation/README.md
