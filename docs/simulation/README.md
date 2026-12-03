@@ -4612,6 +4612,25 @@ shear (a honeycomb core is a ply, and its section takes 5/6 of the plies'
 shear rather than G_c d^2/c), interlaminar stresses, progressive failure,
 and drawing a ply's index on the part.
 
+### Sandwich cores
+
+A ply marked `core: true` in a layup is a sandwich's core: a honeycomb or
+a foam between two faces, stated as a ply with its own G13 and G23 (and
+tiny in-plane moduli). The section's transverse shear is then the core's,
+S = G_c d^2 / c over the lever d between the faces' centroids and the
+core's thickness c (its G turned by its angle), and the faces' 5/6 shear
+is left out (Allen, *Analysis and Design of Structural Sandwich Panels*,
+1969): a 5/6 rule over every ply makes a sandwich near-rigid in shear,
+where its core is what bends it under a point load. A layup has one core,
+with a ply either side of it, and is refused otherwise
+(`fem::LayupRefusal`). Saved as the ply's `core`.
+
+**Measured** (`[shells]`, `laminate: a sandwich's core shear against
+Allen's beam`): a 200 x 20 cantilever strip of two 0.5 mm faces on a
+10 mm core of G 30 MPa, its tip load's deflection against Allen's
+P L^3 / 3D + P L / S within 2 %, the shear term a third of it; the same
+layup unmarked misses most of that third.
+
 ### Laid-up mass
 
 A laminate says what its skin WEIGHS as well as how it bends, and the bill
@@ -4883,10 +4902,9 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   sought for each body; a body meshed in several pieces is not split).
 - A bearing load under a symmetry cut, on part of a face, or following a
   bore as it deforms under large deformation (it is a dead load there).
-- On a shell model ([shell studies](#shell-studies)): a sandwich's core
-  shear (a core is a ply, and the section takes 5/6 of the plies' shear,
-  not G_c d^2/c: planned in
-  [../plans/shell-elements.md](../plans/shell-elements.md)), interlaminar
+- On a shell model ([shell studies](#shell-studies)): a sandwich core's
+  shear STRESS against its strength (its stiffness is built:
+  [sandwich cores](#sandwich-cores)), interlaminar
   stresses, progressive ply failure and a ply's index drawn on the part
   ([laminates](#laminates)); a wall joined to another inside that one's
   face (a web, a rib: left out and listed); shell and solid elements in one

@@ -58,6 +58,7 @@ struct Ply {
   int material = 0;
   double thicknessMm = 0.0;
   double angleDeg = 0.0;
+  bool core = false; // a sandwich's core: it alone carries the shear
 };
 
 // A section's stiffness and mass per unit area. Strains are the
@@ -86,8 +87,11 @@ struct Section {
   // An isotropic plate of `m` and thickness `t`: the shear factor 5/6.
   static Section Isotropic(const Material& m, double t);
   // A laminate by classical laminate theory: A, B, D summed over the plies
-  // and the transverse shear 5/6 of the plies' own. Its thickness is the
-  // plies'.
+  // and the transverse shear 5/6 of the plies' own -- or, with a ply marked
+  // core, a sandwich's: the core's G (turned by its angle) times d^2 / c,
+  // d the distance between the faces' centroids and c the core's
+  // thickness (Allen 1969), the faces' shear left out. Its thickness is
+  // the plies'.
   static Section Laminate(std::vector<PlyMaterial> materials,
                           std::vector<Ply> plies, const glm::dvec3& reference);
 };

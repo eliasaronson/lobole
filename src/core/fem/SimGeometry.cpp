@@ -814,6 +814,8 @@ uint64_t GeometryHash(const SimGeometry& geometry) {
           h.Str(p.material);
           h.F64(p.thicknessMm);
           h.F64(p.angleDeg);
+          if (p.core)
+            h.Str("core");
         }
       }
       if (!r.tie.empty()) {

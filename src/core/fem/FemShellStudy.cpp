@@ -421,6 +421,18 @@ std::string LayupRefusal(const Layup& layup) {
       return at + ": thickness_mm must be a positive number";
     if (!std::isfinite(p.angleDeg))
       return at + ": angle_deg must be a number";
+    // A core is a sandwich's middle: one, with a face either side of it
+    // (docs/simulation/README.md#sandwich-cores).
+    if (p.core) {
+      for (size_t j = 0; j < k; ++j)
+        if (layup.plies[j].core)
+          return at + " is a core, and ply " + std::to_string(j + 1) +
+                 " is one already: a sandwich has one core";
+      if (k == 0 || k + 1 == layup.plies.size())
+        return at + " is a core with no face on its " +
+               std::string(k == 0 ? "bottom" : "top") +
+               " side: a core lies between two faces";
+    }
   }
   return {};
 }
@@ -449,7 +461,7 @@ shell::Section SectionOfLayup(const Layup& layup) {
   }
   std::vector<shell::Ply> plies;
   for (const PlySpec& p : layup.plies)
-    plies.push_back({index.at(p.material), p.thicknessMm, p.angleDeg});
+    plies.push_back({index.at(p.material), p.thicknessMm, p.angleDeg, p.core});
   return shell::Section::Laminate(
       std::move(mats), std::move(plies),
       glm::dvec3(layup.reference[0], layup.reference[1], layup.reference[2]));

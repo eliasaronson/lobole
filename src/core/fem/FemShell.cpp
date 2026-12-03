@@ -269,6 +269,49 @@ Stiffness LaminateAt(const Section& sec, double phi) {
       }
     z0 = z1;
   }
+  // A sandwich (docs/simulation/README.md#sandwich-cores): the core alone
+  // carries the transverse shear, over the lever between the faces'
+  // centroids, S = G_c d^2 / c (Allen, Analysis and Design of Structural
+  // Sandwich Panels, 1969). The faces' 5/6 above is replaced.
+  int core = -1;
+  for (size_t i = 0; i < sec.plies.size(); ++i)
+    if (sec.plies[i].core)
+      core = static_cast<int>(i);
+  if (core >= 0) {
+    double z = -0.5 * total, below = 0.0, belowZ = 0.0, above = 0.0,
+           aboveZ = 0.0, coreZ0 = 0.0, coreZ1 = 0.0;
+    for (size_t i = 0; i < sec.plies.size(); ++i) {
+      const double t = sec.plies[i].thicknessMm, mid = z + 0.5 * t;
+      if (static_cast<int>(i) < core) {
+        below += t;
+        belowZ += t * mid;
+      } else if (static_cast<int>(i) > core) {
+        above += t;
+        aboveZ += t * mid;
+      } else {
+        coreZ0 = z;
+        coreZ1 = z + t;
+      }
+      z += t;
+    }
+    const double cThick = coreZ1 - coreZ0;
+    if (below > 0.0 && above > 0.0 && cThick > 0.0) {
+      const double d = aboveZ / above - belowZ / below;
+      const Ply& p = sec.plies[core];
+      const PlyMaterial& pm = sec.plyMaterials[p.material];
+      const double th = angles::ToRadians(p.angleDeg) + phi;
+      const double c = std::cos(th), sn = std::sin(th);
+      const double T[2][2] = {{c, sn}, {-sn, c}};
+      const double G[2] = {pm.g13, pm.g23};
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) {
+          double v = 0.0;
+          for (int a = 0; a < 2; ++a)
+            v += T[a][i] * G[a] * T[a][j];
+          k.S[2 * i + j] = v * d * d / cThick;
+        }
+    }
+  }
   return k;
 }
 

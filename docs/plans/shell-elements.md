@@ -1,25 +1,8 @@
 # Shell elements: what is left
 
 Isotropic shells (B) have landed: docs/simulation/README.md#shell-studies
-describes them, and laminates since. What follows is not built yet: a
-sandwich's core shear (C), and the parts of B left out of the first round.
-
-## C. Sandwich panels
-
-Laminates have landed (docs/simulation/README.md#laminates): a region's
-`layup`, classical laminate theory, ply stresses and failure indices. What
-a sandwich adds is its core's shear.
-
-- A honeycomb core is a ply (its G13, G23 and tiny in-plane moduli), but
-  the section takes 5/6 of the plies' transverse shear, which is a solid
-  section's; a sandwich's is G_c d^2 / c. The section's S from the core's
-  own when a ply is marked a core (`core: true`), the faces' shear left out.
-- Verification: a sandwich beam in three-point bending against Allen's
-  delta = P L^3/48D + P L/4S (Allen, Analysis and Design of Structural
-  Sandwich Panels, 1969), whose second term a section without core shear
-  misses. The FS front wing's T 8.3 cases with its CFRP skin as a layup,
-  and the undertray's mass from its layup against the generator's hand
-  weight.
+describes them, and laminates and sandwich cores since. What follows is
+not built yet: the parts of B left out of the first round.
 
 ## Left out of B
 

@@ -1045,6 +1045,88 @@ TEST_CASE("laminate: a [0/90]s plate under pressure against Navier",
   }
 }
 
+// A sandwich's core carries its shear (docs/simulation/README.md
+// #sandwich-cores): a cantilever strip of two thin faces on a soft core
+// against Allen's sandwich beam, P L^3 / 3D + P L / S with S = G_c d^2 / c
+// -- whose second term, a third of the tip's motion here, a section
+// without core shear misses.
+TEST_CASE("laminate: a sandwich's core shear against Allen's beam",
+          "[fem][shells]") {
+  const double L = 200.0, b = 20.0, tf = 0.5, c = 10.0, Ef = 60000.0, Gc = 30.0;
+  PlyMaterial face;
+  face.name = "face";
+  face.e1 = face.e2 = Ef;
+  face.g12 = face.g13 = face.g23 = 0.5 * Ef;
+  face.nu12 = 0.0;
+  PlyMaterial core;
+  core.name = "core";
+  core.e1 = core.e2 = 1.0;
+  core.g12 = 0.5;
+  core.g13 = core.g23 = Gc;
+  core.nu12 = 0.0;
+  const auto section = [&](bool marked) {
+    std::vector<Ply> plies = {
+        {0, tf, 0.0, false}, {1, c, 0.0, marked}, {0, tf, 0.0, false}};
+    return Section::Laminate({face, core}, plies, {1, 0, 0});
+  };
+  const Section sandwich = section(true);
+  const double d = c + tf; // between the faces' centroids
+  CHECK(sandwich.S[0] == Approx(Gc * d * d / c));
+  CHECK(sandwich.S[3] == Approx(Gc * d * d / c));
+  const double D = sandwich.D[0];
+  CHECK(D == Approx(Ef * 2.0 *
+                    (std::pow(0.5 * c + tf, 3) - std::pow(0.5 * c, 3)) / 3.0)
+                 .epsilon(1e-3)); // the core's own 1 MPa is noise
+
+  const auto tip = [&](const Section& sec) {
+    Grid g = MakeGrid(
+        80, 8, [&](double u, double v) { return glm::dvec3(L * u, b * v, 0); },
+        sec);
+    std::vector<Hold> holds;
+    for (int j = 0; j <= g.nv; ++j)
+      holds.push_back(HoldOf(g.Node(0, j), {0, 1, 2, 3, 4, 5}));
+    Case cs;
+    for (int j = 0; j < g.nv; ++j) {
+      EdgeLoad e{g.Node(g.nu, j), g.Node(g.nu, j + 1), glm::dvec3(0.0)};
+      e.forcePerMm[2] = 1.0 / b; // 1 N in all
+      cs.edges.push_back(e);
+    }
+    const auto r = Solve(g.model, holds, cs);
+    double s = 0.0;
+    for (int j = 0; j <= g.nv; ++j)
+      s += r[0].u[g.Node(g.nu, j)][2];
+    return s / (g.nv + 1);
+  };
+  const double bending = L * L * L / (3.0 * D * b);
+  const double shear = L / (Gc * d * d / c * b);
+  const double got = tip(sandwich);
+  std::printf("sandwich: tip %.6g, Allen %.6g (bending %.6g + shear %.6g)\n",
+              got, bending + shear, bending, shear);
+  CHECK(got == Approx(bending + shear).epsilon(0.02));
+  // Unmarked, the faces' 5/6 makes it near-rigid in shear: the core's
+  // share of the motion is lost.
+  CHECK(tip(section(false)) < bending + 0.2 * shear);
+}
+
+TEST_CASE("laminate: a core lies between two faces, once", "[fem][shells]") {
+  fem::Layup l;
+  fem::PlyMaterialSpec m;
+  m.name = "m";
+  m.e1Gpa = m.e2Gpa = 10.0;
+  m.g12Gpa = m.g13Gpa = m.g23Gpa = 4.0;
+  m.nu12 = 0.3;
+  m.densityKgM3 = 1500.0;
+  l.materials = {m};
+  l.plies = {
+      {"m", 1.0, 0.0, false}, {"m", 5.0, 0.0, true}, {"m", 1.0, 0.0, false}};
+  CHECK(fem::LayupRefusal(l).empty());
+  l.plies[0].core = true;
+  CHECK(fem::LayupRefusal(l).find("bottom") != std::string::npos);
+  l.plies[0].core = false;
+  l.plies[2].core = true;
+  CHECK(fem::LayupRefusal(l).find("one core") != std::string::npos);
+}
+
 // A laid-up body weighs its plies (docs/simulation/README.md#laid-up-mass):
 // a 10 mm sandwich panel modelled as a solid of its skin's CFRP weighs its
 // two 0.5 mm skins and its 9 mm honeycomb, which is what the BOM counts.

@@ -865,10 +865,14 @@ json LayupToJson(const fem::Layup& layup) {
     mats[m.name] = std::move(mj);
   }
   json plies = json::array();
-  for (const fem::PlySpec& p : layup.plies)
-    plies.push_back({{"material", p.material},
-                     {"thickness_mm", p.thicknessMm},
-                     {"angle_deg", p.angleDeg}});
+  for (const fem::PlySpec& p : layup.plies) {
+    json pj{{"material", p.material},
+            {"thickness_mm", p.thicknessMm},
+            {"angle_deg", p.angleDeg}};
+    if (p.core) // vNEXT4, written only for a core
+      pj["core"] = true;
+    plies.push_back(std::move(pj));
+  }
   return {{"reference_direction",
            {layup.reference[0], layup.reference[1], layup.reference[2]}},
           {"materials", std::move(mats)},
@@ -958,15 +962,21 @@ fem::Layup LayupFromJson(const json& j, const std::string& at) {
     if (!pj.is_object())
       fail(where + " is {material, thickness_mm, angle_deg}");
     for (const auto& [key, v] : pj.items())
-      if (key != "material" && key != "thickness_mm" && key != "angle_deg")
+      if (key != "material" && key != "thickness_mm" && key != "angle_deg" &&
+          key != "core")
         fail(where + ": unknown key '" + key +
-             "' (accepted: material, thickness_mm, angle_deg)");
+             "' (accepted: material, thickness_mm, angle_deg, core)");
     if (!pj.contains("material") || !pj.at("material").is_string())
       fail(where + ": `material` names one of the layup's materials");
     fem::PlySpec p;
     p.material = pj.at("material").get<std::string>();
     p.thicknessMm = number(pj, "thickness_mm", where);
     p.angleDeg = number(pj, "angle_deg", where);
+    if (pj.contains("core")) { // vNEXT4
+      if (!pj.at("core").is_boolean())
+        fail(where + ": `core` is true or false");
+      p.core = pj.at("core").get<bool>();
+    }
     l.plies.push_back(std::move(p));
   }
   if (const std::string why = fem::LayupRefusal(l); !why.empty())
