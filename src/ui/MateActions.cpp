@@ -233,6 +233,84 @@ bool DeriveMateFromPlacement(AppState& state, Mate& mate,
       mate.dx.value, mate.dy.value, mate.offset.value, mate.ballRotation);
 }
 
+std::vector<uint64_t> KeepFreeDofsOfPlacement(AppState& state,
+                                              uint64_t occurrence) {
+  std::vector<uint64_t> moved;
+  if (state.assembly == nullptr)
+    return moved;
+  for (Mate& m : state.assembly->GetMates()) {
+    if (m.a.occurrenceId != occurrence && m.b.occurrenceId != occurrence)
+      continue;
+    if (m.type == MateType::Fastened)
+      continue;
+    const auto wa = ConnectorWorldFrame(state, m.a);
+    const auto wb = ConnectorWorldFrame(state, m.b);
+    if (!wa || !wb)
+      continue;
+    // world(b) = world(a) * T(dx, dy, offset) * Rz(rotation) * B * Flip
+    // (assembly::MateAdjustFor), read back with the mate's own flip.
+    const glm::dmat4 rel = glm::inverse(*wa) * *wb;
+    const glm::dmat3 flip =
+        m.flipped ? glm::dmat3(glm::rotate(glm::dmat4(1.0), glm::pi<double>(),
+                                           glm::dvec3(1, 0, 0)))
+                  : glm::dmat3(1.0);
+    const glm::dmat3 turned = glm::dmat3(rel) * glm::transpose(flip);
+    const MateOverride* hold = state.assembly->MateOverrideFor(m.id);
+    bool changed = false;
+    if (m.type == MateType::Ball) {
+      const glm::dmat3 untwist(
+          glm::rotate(glm::dmat4(1.0), -m.rotation.value, glm::dvec3(0, 0, 1)));
+      const glm::dquat want = glm::normalize(glm::quat_cast(untwist * turned));
+      const glm::dquat got = assembly::ClampToCone(m.coneRad, want);
+      if (std::abs(std::abs(glm::dot(got, m.ballRotation)) - 1.0) > 1e-12) {
+        m.ballRotation = got;
+        changed = true;
+      }
+    }
+    if (assembly::MateHasDof(m.type, MateDof::Rotation) &&
+        m.rotation.expr.empty() &&
+        !(hold != nullptr && hold->rotation.has_value())) {
+      // Rz(rotation) = turned * B^-1; the turn nearest the one it had, so a
+      // revolute wound past a full turn stays wound.
+      const glm::dmat3 rz =
+          turned *
+          glm::transpose(glm::mat3_cast(glm::normalize(m.ballRotation)));
+      double turn = std::atan2(rz[0][1], rz[0][0]);
+      turn += 2.0 * glm::pi<double>() *
+              std::round((m.rotation.value - turn) / (2.0 * glm::pi<double>()));
+      turn = assembly::ClampToRange(assembly::RangeOf(m, RangedValue::Rotation),
+                                    turn);
+      if (std::abs(turn - m.rotation.value) > 1e-12) {
+        m.rotation.value = turn;
+        changed = true;
+      }
+    }
+    // The translation is applied first, in a's frame: rel's own column.
+    const auto take = [&](ExprValue& v, RangedValue rv, double want) {
+      if (!v.expr.empty())
+        return;
+      want = assembly::ClampToRange(assembly::RangeOf(m, rv), want);
+      if (std::abs(want - v.value) > 1e-12) {
+        v.value = want;
+        changed = true;
+      }
+    };
+    if (m.type == MateType::Slider || m.type == MateType::Cylindrical)
+      if (!(hold != nullptr && hold->offset.has_value()))
+        take(m.offset, RangedValue::Offset, rel[3][2]);
+    if (m.type == MateType::Planar) {
+      take(m.dx, RangedValue::Dx, rel[3][0]);
+      take(m.dy, RangedValue::Dy, rel[3][1]);
+    }
+    if (changed)
+      moved.push_back(m.id);
+  }
+  for (const uint64_t id : moved)
+    (void)assembly::PropagateRelations(*state.assembly, id,
+                                       PartResolverFor(state));
+  return moved;
+}
+
 // Arms one of the mate session's connector slots on the shared armed-slot
 // state (kMateSessionSlot marks it as non-feature; SlotPickClicked routes
 // back to MateConnectorPicked).

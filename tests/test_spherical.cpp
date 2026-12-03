@@ -5,6 +5,7 @@
 // (docs/parts/README.md#spherical-plain-bearings-and-rod-ends): the tables
 // against SKF's catalogue, the bodies against the rows, the swivel as a ball
 // mate inside its tilt angle, the thread as an interface of its hand.
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -29,6 +30,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -649,4 +651,61 @@ TEST_CASE("A bought part is named where it is placed", "[actions][parts]") {
   REQUIRE(ui::UndoAssembly(state)); // the named bolt
   REQUIRE(ui::UndoAssembly(state)); // the rod end, both pieces at once
   CHECK(state.assembly->GetOccurrences().empty());
+}
+
+TEST_CASE("A swivel's ball turned by hand stays turned through the solve",
+          "[actions][parts][swivel]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
+  const auto call = [&](const std::string& method,
+                        const nlohmann::json& params) {
+    const remote::RpcParams p{params};
+    const auto r = remote::HandleAssemblyRpc(state, method, p);
+    REQUIRE(r.has_value());
+    return *r;
+  };
+  std::string error;
+  const ui::SwivelPlacement rod =
+      ui::AddRodEnd(state, "SIKAC 8 M", {10, 20, 30}, {1, 0, 0, 0}, &error);
+  REQUIRE(rod.outer != 0);
+  call("set_occurrence_fixed", {{"occurrence", rod.outer}, {"fixed", true}});
+  const glm::dmat4 housing = WorldOf(state, rod.outer);
+
+  // The ball onto a bolt 40 degrees round its bore and 5 degrees off it:
+  // inside the swivel's cone, so the mate leaves that rotation free.
+  const glm::dquat want =
+      glm::normalize(glm::angleAxis(glm::radians(5.0), glm::dvec3(1, 0, 0)) *
+                     glm::angleAxis(glm::radians(40.0), glm::dvec3(0, 0, 1)));
+  const nlohmann::json out = call(
+      "set_occurrence_transform",
+      {{"occurrence", rod.inner},
+       {"transform", {{"orientation", {want.x, want.y, want.z, want.w}}}}});
+  CHECK(out.at("solve").at("errored_mates").get<int>() == 0);
+  CHECK(out.at("solve").at("kept_in_mates") ==
+        nlohmann::json::array({rod.mate}));
+  const Occurrence* ball = state.assembly->FindById(rod.inner);
+  CHECK(std::abs(glm::dot(ball->orientation, want)) ==
+        Catch::Approx(1.0).margin(1e-9));
+  // Its centre is the swivel's, and the housing did not move.
+  CHECK(glm::length(ball->position - glm::dvec3(10, 20, 30)) < 1e-9);
+  const glm::dmat4 after = WorldOf(state, rod.outer);
+  for (int c = 0; c < 4; c++)
+    CHECK(glm::length(after[c] - housing[c]) < 1e-9);
+
+  // Past the cone it is held at the cone, not refused and not put back.
+  const glm::dquat far =
+      glm::angleAxis(glm::radians(60.0), glm::dvec3(1, 0, 0));
+  call("set_occurrence_transform",
+       {{"occurrence", rod.inner},
+        {"transform", {{"orientation", {far.x, far.y, far.z, far.w}}}}});
+  const Mate* swivel = state.assembly->FindMateById(rod.mate);
+  REQUIRE(swivel != nullptr);
+  REQUIRE(swivel->coneRad.has_value());
+  const glm::dvec3 z =
+      glm::mat3_cast(state.assembly->FindById(rod.inner)->orientation)[2];
+  CHECK(std::acos(std::clamp(z.z, -1.0, 1.0)) ==
+        Catch::Approx(swivel->coneRad->value).margin(1e-6));
 }

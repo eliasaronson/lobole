@@ -1514,6 +1514,25 @@ READ: `"twist"` refuses frames that are not square to one axis, because no
 turn about the connector axis seats them and the nearest quarter turn would
 look like a fit. A refused derive leaves no mate behind.
 
+## A placement keeps its free DOFs
+
+A mate stores its free values (a ball's rotation, a revolute's turn, a
+slider's offset), and the solve places the parts from them, so a part placed
+by hand used to be put back where the mate's stored values said: a rod end's
+ball turned onto a bolt that is not square to its link returned to its
+housing's orientation. `set_occurrence_transform` now writes the new
+placement into the mates on that occurrence first
+(`ui::KeepFreeDofsOfPlacement`): each reads the two connector frames' pose
+as `T · Rz · B · [Rx(π)]` with its own flip and takes only what its type
+frees -- a ball's `B`; a revolute's, a cylindrical's and a planar's turn
+(the one nearest the turn it had, so a wound joint stays wound); a slider's
+and a cylindrical's offset; a planar's dx and dy -- each held to its limit
+or cone, as a gizmo drag writes them, and drives its relations. What the
+type holds the solve puts back, and a value an expression or the active
+configuration drives is left to them. `solve.kept_in_mates` lists the mates
+that took it (`tests/test_spherical.cpp`, "A swivel's ball turned by hand
+stays turned through the solve").
+
 ## Undo
 
 An assembly tab has its own snapshot undo (`AssemblyHistory`, full copies of

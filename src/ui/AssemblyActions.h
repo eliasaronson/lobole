@@ -573,6 +573,19 @@ AssemblyDocument* AssemblyDocById(AppState& state, uint64_t slotId);
 [[nodiscard]] bool DeriveMateFromPlacement(AppState& state, Mate& mate,
                                            assembly::MateDerive how);
 
+// An occurrence the caller just placed by hand (set_occurrence_transform)
+// keeps that placement in the DOFs its mates leave free: each mate on it
+// takes the two connector frames' relative pose into the values its type
+// frees -- a ball's rotation; a revolute's, a cylindrical's and a planar's
+// turn; a slider's and a cylindrical's offset; a planar's dx and dy -- each
+// held to its limit, as a gizmo drag writes them. What the type holds is
+// left for the solve to put back, and so is a value an expression or the
+// active configuration drives. Each changed mate drives its relations.
+// Returns the ids of the mates that moved
+// (docs/assemblies/README.md#a-placement-keeps-its-free-dofs).
+std::vector<uint64_t> KeepFreeDofsOfPlacement(AppState& state,
+                                              uint64_t occurrence);
+
 assembly::PartResolver PartResolverFor(AppState& state);
 
 // The part an occurrence places, in the configuration it asks for: the live

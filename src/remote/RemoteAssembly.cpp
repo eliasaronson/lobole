@@ -131,7 +131,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "places (refused for one its mates place); a position alone unbinds. "
      "transform.mirror (bool) places it as its part's opposite hand or back "
      "as modelled, where it stands (refused for a standard part and a "
-     "sub-assembly; docs/assemblies/README.md#mirrored-occurrences).",
+     "sub-assembly; docs/assemblies/README.md#mirrored-occurrences). A "
+     "mated occurrence keeps the new placement in what its mates leave "
+     "free -- a ball's rotation, a revolute's turn, a slider's offset, a "
+     "planar's spin and slide, each held to its limit -- and the solve puts "
+     "back only what they hold; a value an expression or the active "
+     "configuration drives is left to them. `solve.kept_in_mates` lists the "
+     "mates that took it "
+     "(docs/assemblies/README.md#a-placement-keeps-its-free-dofs).",
      "id?:int>=0, occurrence?:int>=0, transform:object"},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
@@ -3423,9 +3430,18 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // Moving/grounding an occurrence can shift what the mates solve to (a fixed
     // anchor moved, or a mated occurrence was nudged and must be re-placed).
     json regen;
+    // A placement set by hand stays where it was put in what its mates leave
+    // free: a swivel's ball turned about its bore is not turned back by the
+    // ball mate's stored rotation
+    // (docs/assemblies/README.md#a-placement-keeps-its-free-dofs).
+    std::vector<uint64_t> kept;
+    if (m == "set_occurrence_transform")
+      kept = ui::KeepFreeDofsOfPlacement(state, occId);
     if (m == "set_occurrence_transform" || m == "set_occurrence_fixed") {
       const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(state);
       regen = json{{"errored_mates", rep.erroredMates}};
+      if (m == "set_occurrence_transform")
+        regen["kept_in_mates"] = kept;
       if (occ->flexible)
         for (const json& row : FlexibleRows(state, rep))
           if (row.at("occurrence").get<uint64_t>() == occ->id)
