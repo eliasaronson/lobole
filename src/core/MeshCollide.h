@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -112,6 +113,26 @@ public:
   };
   [[nodiscard]] Near Nearest(const glm::dmat4& xfA, const Mesh& other,
                              const glm::dmat4& xfB, double slack) const;
+  // Nearest's two passes apart, for a caller that decides how far to look
+  // after the distance is known (the attachment check,
+  // docs/assemblies/README.md#joints-and-attachment): the distance alone and
+  // the one face pair it was found on; and every face pair whose triangles
+  // come within a fixed `cutoff`, nearest first. Collecting at a slack of
+  // two deflections of a metre-long tube was most of a car's check.
+  [[nodiscard]] FacePair Closest(const glm::dmat4& xfA, const Mesh& other,
+                                 const glm::dmat4& xfB) const;
+  [[nodiscard]] std::vector<FacePair> PairsWithin(const glm::dmat4& xfA,
+                                                  const Mesh& other,
+                                                  const glm::dmat4& xfB,
+                                                  double cutoff) const;
+  // Whether any triangle pair comes within `cutoff`, and the first found
+  // (nearer boxes first): what "within this much?" asks, stopping at the
+  // first yes and pruning at the cut-off from the start -- where Closest,
+  // minimising from infinity, walked a bearing against a tube box by box.
+  [[nodiscard]] std::optional<FacePair> AnyWithin(const glm::dmat4& xfA,
+                                                  const Mesh& other,
+                                                  const glm::dmat4& xfB,
+                                                  double cutoff) const;
 
   // Is `point` (in this mesh's local frame) inside the closed surface? A ray
   // parity count, so a body wholly inside another still counts as a clash
@@ -146,9 +167,13 @@ private:
   // One recursion, two jobs: with `faces` null it MINIMISES (pruning against
   // the best found so far, which shrinks); with `faces` it COLLECTS every
   // face pair within the fixed `limit`.
+  bool Any(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
+           const glm::dmat4& bToA, double limit2, FacePair& out) const;
+  // `at`, minimising, receives the face pair the best was found on.
   void Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
             const glm::dmat4& bToA, double limit2, double& best2,
-            std::map<std::pair<uint32_t, uint32_t>, double>* pairs) const;
+            std::map<std::pair<uint32_t, uint32_t>, double>* pairs,
+            std::pair<uint32_t, uint32_t>* at = nullptr) const;
 
   std::vector<Tri> m_tris;
   std::vector<uint32_t> m_order;

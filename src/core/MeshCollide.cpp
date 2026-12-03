@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <mutex>
 
@@ -421,7 +422,13 @@ void Mesh::Descend(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
 
 void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
                 const glm::dmat4& bToA, double limit2, double& best2,
-                std::map<std::pair<uint32_t, uint32_t>, double>* pairs) const {
+                std::map<std::pair<uint32_t, uint32_t>, double>* pairs,
+                std::pair<uint32_t, uint32_t>* at) const {
+  // Minimising, a touch is the answer: nothing beats 0, and a box pair at 0
+  // is not "further than the best", so without this every overlapping box
+  // of two seated parts was walked to its triangles.
+  if (pairs == nullptr && best2 <= 0.0)
+    return;
   const Node& a = m_nodes[nodeA];
   const Node& b = other.m_nodes[nodeB];
   glm::dvec3 bLo, bHi;
@@ -456,6 +463,8 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
           }
         } else if (d2 < best2) {
           best2 = d2;
+          if (at != nullptr)
+            *at = {ta.face, tb.face};
           if (best2 <= 0.0)
             return; // touching or crossing; nothing can beat it
         }
@@ -472,14 +481,106 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
     const Node& r = m_nodes[a.right];
     const bool leftFirst = BoxDistance2(l.lo, l.hi, bLo, bHi) <=
                            BoxDistance2(r.lo, r.hi, bLo, bHi);
-    Walk(leftFirst ? a.left : a.right, other, nodeB, bToA, limit2, best2,
-         pairs);
-    Walk(leftFirst ? a.right : a.left, other, nodeB, bToA, limit2, best2,
-         pairs);
+    Walk(leftFirst ? a.left : a.right, other, nodeB, bToA, limit2, best2, pairs,
+         at);
+    Walk(leftFirst ? a.right : a.left, other, nodeB, bToA, limit2, best2, pairs,
+         at);
   } else {
-    Walk(nodeA, other, b.left, bToA, limit2, best2, pairs);
-    Walk(nodeA, other, b.right, bToA, limit2, best2, pairs);
+    Walk(nodeA, other, b.left, bToA, limit2, best2, pairs, at);
+    Walk(nodeA, other, b.right, bToA, limit2, best2, pairs, at);
   }
+}
+
+Mesh::FacePair Mesh::Closest(const glm::dmat4& xfA, const Mesh& other,
+                             const glm::dmat4& xfB) const {
+  FacePair out;
+  out.distance = std::numeric_limits<double>::infinity();
+  if (m_tris.empty() || other.m_tris.empty())
+    return out;
+  const glm::dmat4 bToA = glm::inverse(xfA) * xfB;
+  double best2 = 1e300;
+  std::pair<uint32_t, uint32_t> at{0, 0};
+  Walk(0, other, 0, bToA, 0.0, best2, nullptr, &at);
+  out.a = at.first;
+  out.b = at.second;
+  out.distance = std::sqrt(std::max(0.0, best2));
+  return out;
+}
+
+bool Mesh::Any(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
+               const glm::dmat4& bToA, double limit2, FacePair& out) const {
+  const Node& a = m_nodes[nodeA];
+  const Node& b = other.m_nodes[nodeB];
+  glm::dvec3 bLo, bHi;
+  TransformBox(bToA, b.lo, b.hi, bLo, bHi);
+  if (BoxDistance2(a.lo, a.hi, bLo, bHi) > limit2)
+    return false;
+  const bool aLeaf = a.count > 0, bLeaf = b.count > 0;
+  if (aLeaf && bLeaf) {
+    for (uint32_t i = 0; i < a.count; i++) {
+      const Tri& ta = m_tris[m_order[a.start + i]];
+      if (BoxDistance2(ta.lo, ta.hi, bLo, bHi) > limit2)
+        continue;
+      const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
+      for (uint32_t j = 0; j < b.count; j++) {
+        const Tri& tb = other.m_tris[other.m_order[b.start + j]];
+        const glm::dvec3 B[3] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
+                                 glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
+                                 glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
+        const double d2 = TriangleDistance2(A, B);
+        if (d2 <= limit2) {
+          out = {ta.face, tb.face, std::sqrt(std::max(0.0, d2))};
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  const double aSize = glm::length(a.hi - a.lo);
+  const double bSize = glm::length(bHi - bLo);
+  if (bLeaf || (!aLeaf && aSize >= bSize)) {
+    const Node& l = m_nodes[a.left];
+    const Node& r = m_nodes[a.right];
+    const bool leftFirst = BoxDistance2(l.lo, l.hi, bLo, bHi) <=
+                           BoxDistance2(r.lo, r.hi, bLo, bHi);
+    return Any(leftFirst ? a.left : a.right, other, nodeB, bToA, limit2, out) ||
+           Any(leftFirst ? a.right : a.left, other, nodeB, bToA, limit2, out);
+  }
+  return Any(nodeA, other, b.left, bToA, limit2, out) ||
+         Any(nodeA, other, b.right, bToA, limit2, out);
+}
+
+std::optional<Mesh::FacePair> Mesh::AnyWithin(const glm::dmat4& xfA,
+                                              const Mesh& other,
+                                              const glm::dmat4& xfB,
+                                              double cutoff) const {
+  if (m_tris.empty() || other.m_tris.empty() || cutoff < 0.0)
+    return std::nullopt;
+  const glm::dmat4 bToA = glm::inverse(xfA) * xfB;
+  FacePair out;
+  if (!Any(0, other, 0, bToA, cutoff * cutoff, out))
+    return std::nullopt;
+  return out;
+}
+
+std::vector<Mesh::FacePair> Mesh::PairsWithin(const glm::dmat4& xfA,
+                                              const Mesh& other,
+                                              const glm::dmat4& xfB,
+                                              double cutoff) const {
+  std::vector<FacePair> out;
+  if (m_tris.empty() || other.m_tris.empty() || cutoff < 0.0)
+    return out;
+  const glm::dmat4 bToA = glm::inverse(xfA) * xfB;
+  double ignored = 1e300;
+  std::map<std::pair<uint32_t, uint32_t>, double> pairs;
+  Walk(0, other, 0, bToA, cutoff * cutoff, ignored, &pairs);
+  out.reserve(pairs.size());
+  for (const auto& [key, d2] : pairs)
+    out.push_back({key.first, key.second, std::sqrt(d2)});
+  std::sort(out.begin(), out.end(), [](const FacePair& l, const FacePair& r) {
+    return l.distance < r.distance;
+  });
+  return out;
 }
 
 Mesh::Near Mesh::Nearest(const glm::dmat4& xfA, const Mesh& other,
