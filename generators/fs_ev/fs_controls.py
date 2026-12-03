@@ -706,6 +706,7 @@ def cockpit(g):
     st = steering(L["percy"])
     st["fh_x"] = L["x_fh"]
     st["fh_top_cl"] = L["z_fh_top"]
+    st["xs_top"] = L["xs_z_bottom"] + T.XS_SIZE   # T 4.2.1's template top
     pd = pedals(L)
     fw = firewall(L)
     se = seat(L["percy"], g, x_firewall=fw["x"])

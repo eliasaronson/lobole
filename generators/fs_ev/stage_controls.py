@@ -361,17 +361,32 @@ def build_steering(d, st):
     # carrier's top edge)
     car_o = [hb[0] + u1[0] * (-t_ / 2) + p_[0] * hh, yh - t_,
              hb[1] + u1[1] * (-t_ / 2) + p_[1] * hh]
-    yr = 30.0                            # past the column on the left
+    yr = C.STEER_BAND                    # to the band's left edge
+    # outside T 4.2.1's 50 mm band the carrier stays 3 mm over the
+    # template's top: its arm out to the hanger is cut back to there
+    v_arm = min(2 * hh, (car_o[2] - st["xs_top"] - 3.0) / p_[1])
+    u_n = -yh + t_ - C.STEER_BAND        # the band's right edge (Fig. 11)
+    plane_c = {"origin": car_o, "normal": [u1[0], 0.0, u1[1]],
+               "uAxis": [0.0, 1.0, 0.0]}
+    ue = yr - yh + t_
+    # the carrier round the bearing, inside the notch, its lower outboard
+    # corner chamfered at 45 deg (inside the notch's circle)
     sk = add(d, {"type": "Sketch", "name": "Column bearing carrier outline",
-                 "plane": {"origin": car_o,
-                           "normal": [u1[0], 0.0, u1[1]],
-                           "uAxis": [0.0, 1.0, 0.0]},
+                 "plane": plane_c,
                  "entities": SH.rounded_entities(
-                     [(0.0, 0.0), (yr - yh + t_, 0.0),
-                      (yr - yh + t_, 2 * hh), (0.0, 2 * hh)],
-                     [0.0, 8.0, 8.0, 0.0])
+                     [(u_n, 0.0), (ue, 0.0), (ue, 2 * hh),
+                      (u_n + 2 * hh - v_arm, 2 * hh), (u_n, v_arm)],
+                     [0.0, 8.0, 8.0, 0.0, 0.0])
                  + [T._circle((-yh + t_, hh), C.BEARING_D / 2)]})
     add(d, {"type": "Extrude", "name": "Column bearing carrier",
+            "sketch_id": sk, "distance": t_, "mode": "new_body",
+            "end_mode": "blind"})
+    # its arm out to the hanger, welded on, over the template's top
+    sk = add(d, {"type": "Sketch", "name": "Column bearing carrier arm "
+                 "outline", "plane": plane_c,
+                 "entities": T._poly([(0.0, 0.0), (u_n, 0.0), (u_n, v_arm),
+                                      (0.0, v_arm)])})
+    add(d, {"type": "Extrude", "name": "Column bearing carrier arm",
             "sketch_id": sk, "distance": t_, "mode": "new_body",
             "end_mode": "blind"})
     # the hanger: in the plane y = yh .. yh - t_, from the bar's underside
@@ -379,7 +394,7 @@ def build_steering(d, st):
     # front face over its height
     # the carrier's face toward the bar (u1 runs forward-down)
     cr = (hb[0] + u1[0] * t_ / 2, hb[1] + u1[1] * t_ / 2)
-    lo_a = (cr[0] - p_[0] * hh, cr[1] - p_[1] * hh)
+    lo_a = (cr[0] + p_[0] * (hh - v_arm), cr[1] + p_[1] * (hh - v_arm))
     lo_b = (cr[0] + p_[0] * hh, cr[1] + p_[1] * hh)
     top_a = (fh[0] - 14.0, z_weld)
     top_b = (fh[0] + 14.0, z_weld)
@@ -800,7 +815,7 @@ def run_static(d, name, partname, mesh, material, supports, loads, cache,
         return {"state": FSS.UNCHECKED, "study": name, "cached": False,
                 "factor_of_safety": None, "max_von_mises_mpa": None,
                 "max_displacement_mm": None, "solver": None}
-    st = d.call("add_study", type="static", name=name)
+    st = d.call("add_study", type="static", name=name, subject=partname)
     sid = st.get("id", st.get("study"))
     ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
               converge="never"), "set_study")
@@ -1146,6 +1161,8 @@ def main():
         band = {}
         for nm, bb in geo["Steering column"]["bodies_bbox"].items():
             if bb[0] and bb[1] and bb[1][0] > T.cross_section_x_end():
+                if bb[0][2] >= st["xs_top"]:
+                    continue        # over the template's top: not in it
                 band[nm] = round(max(abs(bb[0][1]), abs(bb[1][1])), 2)
         worst = max(band.values())
         rules.append(R.report("T 4.2.1", worst <= C.STEER_BAND,
