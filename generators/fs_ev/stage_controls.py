@@ -296,34 +296,68 @@ def build_pedals(d, pd, L):
     cyl_y(d, "Pivot shaft", piv[0], piv[1], C.PIVOT_BORE / 2 - 0.5,
           C.THROTTLE_Y - 20.0, C.BRAKE_Y + 20.0)
     ym = pd["mc_ys"]
-    cyl_y(d, "Balance bar", bar[0], bar[1], C.BAR_BORE / 2 - 1.0,
-          ym[0] - 8.0, ym[1] + 8.0)
-    # pushrods from the bar's clevises to the MC pistons
-    for k, yc in enumerate(ym):
-        cyl_x(d, f"Pushrod {k + 1}", yc, bar[1], 4.0,
-              pd["mc_flange_x"] + C.MC["flange_mm"][2], bar[0] - 4.0)
+    rd, rh = C.RESERVOIR
+    xr = bx[0] - rd / 2 - 2.0            # the reservoirs' axes
+    # the reservoirs' shelf, welded to the MC bracket's front face (the
+    # reservoirs stood on nothing until round 4), a hole for each feed hose
+    zs0, zs1 = C.SHELF_Z
+    sk = add(d, {"type": "Sketch", "name": "Reservoir shelf outline",
+                 "plane": T._plane_xy(zs0),
+                 "entities": T._poly([(bx[0] - rd - 6.0, ym[0] - 24.0),
+                                      (bx[0], ym[0] - 24.0),
+                                      (bx[0], ym[1] + 24.0),
+                                      (bx[0] - rd - 6.0, ym[1] + 24.0)])
+                 + [T._circle((xr, yc), C.RES_HOSE_OD / 2 + 1.5)
+                    for yc in ym]})
+    add(d, {"type": "Extrude", "name": "Reservoir shelf", "sketch_id": sk,
+            "distance": float(zs1 - zs0), "mode": "new_body",
+            "end_mode": "blind"})
     # the accelerator pedal, its APPS, return springs and stop are the
     # systems round's parts (fs_systems.accelerator), on this pivot shaft
 
-    part(d, "Master cylinders")
+    # one part per purchase (round 4; 'Master cylinders' held two
+    # cylinders and two reservoirs): each built at the first cylinder
+    # (y = ym[0]) and placed twice, MC_SPACING apart
+    yc = ym[0]
+    part(d, C.MC_PART)
     fl = C.MC["flange_mm"]
-    for k, yc in enumerate(ym):
-        cyl_x(d, f"MC {k + 1} body", yc, bar[1], C.MC["body_d_mm"] / 2,
-              pd["mc_front_x"] + C.MC["plug_mm"], pd["mc_flange_x"])
-        cyl_x(d, f"MC {k + 1} rear plug (-3AN)", yc, bar[1], 6.0,
-              pd["mc_front_x"], pd["mc_front_x"] + C.MC["plug_mm"])
-        # the flange stood on its long side: its two bolts one over the
-        # other (side by side, 70 mm apart, the two cylinders' bolts met
-        # each other and the brake pedal between them)
-        box(d, f"MC {k + 1} flange", {"x": (pd["mc_flange_x"],
-                                            pd["mc_flange_x"] + fl[2]),
-                                      "y": (yc - fl[1] / 2, yc + fl[1] / 2),
-                                      "z": (bar[1] - fl[0] / 2,
-                                            bar[1] + fl[0] / 2)})
-        # reservoir on the bracket's front face, above the MC
-        rd, rh = C.RESERVOIR
-        cyl_z(d, f"Reservoir {k + 1}", bx[0] - rd / 2 - 2.0, yc, rd / 2,
-              175.0, 175.0 + rh)
+    bb = C.BALANCE_BAR
+    clev = bb["clevis_mm"]
+    x_clev = bar[0] - clev[0] / 2.0           # the clevis' front face
+    cyl_x(d, "body", yc, bar[1], C.MC["body_d_mm"] / 2,
+          pd["mc_front_x"] + C.MC["plug_mm"], pd["mc_flange_x"])
+    cyl_x(d, "end plug (-3AN port plugged)", yc, bar[1], 6.0,
+          pd["mc_front_x"], pd["mc_front_x"] + C.MC["plug_mm"])
+    # the flange stood on its long side: its two bolts one over the other
+    box(d, "flange", {"x": (pd["mc_flange_x"], pd["mc_flange_x"] + fl[2]),
+                      "y": (yc - fl[1] / 2, yc + fl[1] / 2),
+                      "z": (bar[1] - fl[0] / 2, bar[1] + fl[0] / 2)})
+    # the pushrod (the cylinder's own) to the balance bar's clevis
+    cyl_x(d, "pushrod", yc, bar[1], 4.0, pd["mc_flange_x"] + fl[2], x_clev)
+    part(d, C.RES_PART)
+    cyl_z(d, "reservoir", xr, yc, rd / 2, zs1, zs1 + rh)
+    part(d, C.RES_HOSE_PART)
+    z_mc = bar[1] + C.MC["body_d_mm"] / 2
+    cyl_z(d, "feed hose (-4AN)", xr, yc, C.RES_HOSE_OD / 2, z_mc, zs1)
+    # the balance bar: its bearing sleeve in the pedal's bar bore, the
+    # threaded bar through it, a clevis at each end on a pushrod
+    part(d, C.BAR_PART)
+    sl = bb["sleeve_od_mm"] / 2.0
+    y0p, y1p = C.BRAKE_Y - C.PEDAL_W / 2, C.BRAKE_Y + C.PEDAL_W / 2
+    sk = add(d, {"type": "Sketch", "name": "sleeve ring",
+                 "plane": T._plane_xz(y1p),
+                 "entities": [T._circle(bar, sl),
+                              T._circle(bar, bb["shaft_d_mm"] / 2 + 0.05)]})
+    add(d, {"type": "Extrude", "name": "bearing sleeve", "sketch_id": sk,
+            "distance": float(y1p - y0p), "mode": "new_body",
+            "end_mode": "blind"})
+    cyl_y(d, "bar", bar[0], bar[1], bb["shaft_d_mm"] / 2,
+          ym[0] + clev[1] / 2, ym[1] - clev[1] / 2)
+    for k, y in enumerate(ym):
+        box(d, f"clevis {k + 1}", {"x": (x_clev, x_clev + clev[0]),
+                                   "y": (y - clev[1] / 2, y + clev[1] / 2),
+                                   "z": (bar[1] - clev[2] / 2,
+                                         bar[1] + clev[2] / 2)})
 
 
 def build_seat(d, se):
@@ -714,7 +748,9 @@ def main():
 
     mats = {"Steering wheel": "carbon_fibre", "Steering column": "steel",
             "Brake pedal": "aluminum_6082_t6", "Pedal box":
-            "aluminum_6061_t6", "Master cylinders": "aluminum_6061_t6",
+            "aluminum_6061_t6", C.MC_PART: "aluminum_6061_t6",
+            C.RES_PART: "plastic_black", C.RES_HOSE_PART: "rubber",
+            C.BAR_PART: "steel",
             "Seat": "carbon_fibre",
             "Firewall insulator (FR4, driver side)": "epoxy",
             "Firewall aluminium (TS side)": "aluminum_6061_t6",
@@ -766,9 +802,13 @@ def main():
         for key, pn in list(refs.items()) + [(k, k) for k in mats]:
             occ[key] = d.call("add_occurrence", part=pn, name=pn,
                               fixed=True)["id"]
+        for pn in C.TWICE:
+            occ[pn + " 2"] = d.call(
+                "add_occurrence", part=pn, name=pn + " 2", fixed=True,
+                transform=C.second_placement(pn))["id"]
         occ["mc_fwd"] = d.call(
-            "add_occurrence", part="Master cylinders",
-            name="Master cylinders 10 mm forward (negative control)",
+            "add_occurrence", part=C.MC_PART,
+            name="Master cylinder 10 mm forward (negative control)",
             fixed=True, transform={"position": [-10.0, 0.0, 0.0]})["id"]
         doc = [p["id"] for p in d.call("list_parts")["parts"]
                if p["name"] == "Cockpit"][0]
@@ -791,7 +831,9 @@ def main():
                          "expect": expect})
         least = lambda v: {"kind": "at_least", "value": v}   # noqa: E731
         req("T 3.20.1 master cylinders >= 25 mm behind the AIP",
-            "Master cylinders", "aip", least(25.0), "T 3.20.1")
+            C.MC_PART, "aip", least(25.0), "T 3.20.1")
+        req("T 3.20.1 reservoirs >= 25 mm behind the AIP",
+            C.RES_PART, "aip", least(25.0), "T 3.20.1")
         req("T 3.20.1 pedals >= 25 mm behind the AIP", "Brake pedal",
             "aip", least(25.0), "T 3.20.1")
         req("T 3.20.1 pedal box >= 25 mm behind the AIP", "Pedal box",
@@ -801,7 +843,7 @@ def main():
         req("pedal box clear of the footwell members", "Brake pedal",
             "footwell", least(1.0), "fit")
         req("master cylinders clear of the footwell members",
-            "Master cylinders", "footwell", least(1.0), "fit")
+            C.MC_PART, "footwell", least(1.0), "fit")
         req("pedal box tray on the lower rails (not into them)",
             "Pedal box", "footwell", "not_clashing", "fit", kind="contact")
         req("steering column clear of the cockpit members",

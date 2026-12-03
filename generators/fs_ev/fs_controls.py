@@ -205,8 +205,42 @@ PAD = (70.0, 100.0, 8.0)     # pad width (y), height (z), thickness
 PIVOT_BORE, BAR_BORE = 12.0, 14.0
 BRAKE_Y, THROTTLE_Y = 45.0, -85.0    # right foot on the throttle (-y is
 #                                       the driver's right)
-MC_SPACING = 70.0            # the two master cylinders' axes, across the
-#                              balance bar
+MC_SPACING = 2.50 * 25.4     # the two master cylinders' axes, across the
+#                              balance bar: the Tilton 72-250 bar's clevises
+#                              are 2.50 in apart, and the cylinders must sit
+#                              within 0.1 in of that (Tilton's 600-series
+#                              balance bar sheet); 70 mm until round 4
+BALANCE_BAR = {"name": "Tilton 72-250 balance bar assembly (3/8-24 bar, "
+               "5/16-24 clevises, 2.50 in centres)", "shaft_d_mm": 9.525,
+               "sleeve_od_mm": 14.0, "clevis_mm": (26.0, 12.0, 16.0),
+               "source": "Tilton balance bar chart (Merlin Motorsport's "
+               "copy, tilton600seriesbalancebars.pdf); the sleeve's OD is "
+               "the pedal's 14 mm bar bore (an ESTIMATE of the bearing "
+               "tube's)"}
+MC_PART = "Master cylinder"          # each placed twice (one per circuit)
+RES_PART = "Brake reservoir"
+RES_HOSE_PART = "Brake reservoir hose"
+BAR_PART = "Balance bar"
+TWICE = (MC_PART, RES_PART, RES_HOSE_PART)   # built at the first MC, the
+#                                              second placed MC_SPACING over
+MC_PN = {0.625: "76-625", 0.7: "76-700", 0.75: "76-750", 0.8125: "76-812",
+         0.875: "76-875", 0.9375: "76-937", 1.0: "76-1000"}
+def second_placement(pn):
+    """The second circuit's placement of a TWICE part (built at the first
+    cylinder, y = BRAKE_Y - MC_SPACING / 2): the reservoir and its hose
+    moved MC_SPACING across; the cylinder the first one's mirror image
+    about its own vertical plane (its flange's bolt pair, turned 30 deg
+    off upright, puts the lower bolt outboard on both sides: on the
+    inboard side the second one's met the brake pedal's pivot bolt)."""
+    y1 = BRAKE_Y - MC_SPACING / 2.0
+    if pn == MC_PART:
+        return {"position": [0.0, 2.0 * y1 + MC_SPACING, 0.0],
+                "mirror": True}
+    return {"position": [0.0, MC_SPACING, 0.0]}
+
+
+SHELF_Z = (172.0, 175.0)     # the reservoirs' shelf on the MC bracket's
+#                              front face (its top: the reservoirs' feet)
 PEDAL_FORCE_TARGET = 450.0   # N, the most a driver should push for the
 #                              1.5 g stop (a design choice; the 2 kN rule
 #                              case is the abuse load)
@@ -227,6 +261,13 @@ NONCRUSH_DESIGN = 8.0        # the MC's front 8 mm more than 25 behind the
 #                              T 3.20.1 (the negative control)
 RESERVOIR = (36.0, 60.0)     # remote reservoir, Tilton 72-577 class
 #                              envelope (diameter, height; estimate)
+RES_HOSE_OD = 9.0            # -4AN feed hose, reservoir to the MC's inlet
+MC_INLET_BEHIND_FRONT = 85.0  # the MC's -4AN inlet on its top, this far
+#                               behind its front (ESTIMATE: the 98-1236
+#                               sheet draws it near the flange)
+MC_OUTLET_BEHIND_FRONT = 20.0  # its -3AN top outlet (the end port is
+#                               plugged: a fitting there would stand
+#                               ahead of the bulkhead's rear plane, T 3.20.1)
 
 
 def pedals(L):
