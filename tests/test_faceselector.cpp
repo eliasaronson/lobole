@@ -789,6 +789,22 @@ TEST_CASE("the same ray against the same scene is picked once", "[picking]") {
       99, vertices, mesh.indices, mesh.triangleFaces,
       glm::translate(glm::mat4(1.0f), glm::vec3(-10.0f, 0.0f, 0.0f)));
   CHECK(selector.PickFace(ray).meshId == 99u);
+  // A cursor off the window makes a NaN ray (ImGui's -FLT_MAX position),
+  // and a NaN passes every bounds test: it swept the whole scene each frame
+  // the cursor was elsewhere. It meets nothing, and costs no sweep.
+  Ray lost;
+  lost.origin = glm::vec3(std::nanf(""));
+  lost.direction = glm::vec3(std::nanf(""));
+  double nanPick = 0.0;
+  {
+    const SameCore core;
+    const double c0 = cpu();
+    for (int i = 0; i < 100; i++)
+      CHECK_FALSE(selector.PickFace(lost).hit);
+    nanPick = (cpu() - c0) / 100.0;
+  }
+  CHECK_COST(nanPick * 100.0 < sweep);
+
   selector.Clear();
   CHECK_FALSE(selector.PickFace(ray).hit);
 }

@@ -7,6 +7,7 @@
 #include "render/Camera.h"
 #include "render/MeshRenderer.h"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <limits>
 
@@ -302,6 +303,13 @@ bool FaceSelector::RayHitsBounds(const Ray& ray, const glm::vec3& boundsMin,
 }
 
 RayHit FaceSelector::PickFace(const Ray& ray) const {
+  // A ray from a cursor that is not over the window (ImGui's -FLT_MAX
+  // position) is NaN, and a NaN ray passes every bounds test: it swept every
+  // triangle of the scene, each frame the cursor was elsewhere, and found
+  // nothing. It meets nothing, at no cost.
+  if (!std::isfinite(ray.origin.x + ray.origin.y + ray.origin.z +
+                     ray.direction.x + ray.direction.y + ray.direction.z))
+    return RayHit{};
   if (m_pickMemo.valid && m_pickMemo.ray.origin == ray.origin &&
       m_pickMemo.ray.direction == ray.direction)
     return m_pickMemo.hit;

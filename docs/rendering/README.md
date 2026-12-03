@@ -788,6 +788,12 @@ geometry record per mesh.
   the hover pick of a 2009-placement car was 20 ms of every frame;
   `tests/test_faceselector.cpp` holds the second ask to a lookup and every
   change to a fresh answer.
+- **No cursor, no pick.** With the cursor off the window ImGui holds a
+  position of -FLT_MAX, which no panel captures, and the ray made from it is
+  NaN -- which passes every bounds test. `HandleSelectionInput` skips the
+  hover when `ImGui::IsMousePosValid()` is false, and `PickFace` answers a
+  non-finite ray with a miss: before, every frame with the cursor elsewhere
+  swept every triangle of the scene (21-45 ms a frame on the car).
 - A **mirrored** placement reports an **inward** face normal, as
   `GetFaceNormal` does; `tests/test_faceselector.cpp` pins that answer.
 

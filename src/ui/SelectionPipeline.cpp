@@ -610,7 +610,10 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     state.selection.Clear();
   }
 
-  if (!overViewport || state.viewportNavHeld) {
+  // No cursor over the window at all (it left, or never came): ImGui holds
+  // -FLT_MAX, which nothing captures, so `overViewport` is true -- and the
+  // ray made from it is NaN (FaceSelector::PickFace).
+  if (!overViewport || state.viewportNavHeld || !ImGui::IsMousePosValid()) {
     ClearHoverPreviews(state);
     return;
   }
