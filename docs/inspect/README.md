@@ -669,7 +669,17 @@ each of its edges and a 5 x 5 grid inside each of its faces, with
 vertex (a flat-faced part out of a convex volume: the distance from a
 convex set is convex, so its maximum over a polytope is at a corner) and
 sampled otherwise, at or under the true reach. A part flush with a wall
-is inside. Refused when b has no solid. The requirement kind
+is inside. Refused when b has no solid.
+
+Each solid of `a` is cut by each solid of `b` in turn, and the outside
+pieces fused before they are weighed: a part's bodies may overlap (an eye
+bolt's ring with its stem through it), and one boolean argument holding
+solids that overlap is not a valid one -- given as one compound, the
+overlap read as outside, and the reach was measured to the volume's FACES
+(a compound is not a solid to `BRepExtrema_DistShapeShape`), so an M22
+eye bolt each of whose bodies was inside its zone read 73 mm outside it.
+The reach is the distance to the nearest solid of `b`, each loaded as a
+solid (`test_measure_containment.cpp`). The requirement kind
 `contained_in` ([requirements](../requirements/README.md#inside-a-volume))
 bounds `protrusion_mm`, off the frame on copies.
 
