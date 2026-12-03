@@ -350,7 +350,7 @@ away from a point, or square to the axis through it, so one requirement
 holds the outside of a body panel wrapping a cockpit (`{origin_mm: [0, 0,
 300], direction: [1, 0, 0]}`, the car's centreline) where `facing` needed
 one per panel ([edge radius](../inspect/README.md#edge-radius); format
-vNEXT). Nothing convex facing that way
+v251). Nothing convex facing that way
 reads the largest number there is (no edge there is too sharp), with
 `detail.none`. `bodies` names some bodies, as `section_area`'s does. A
 sweep measures it at every point.
