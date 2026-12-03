@@ -36,12 +36,12 @@ WELD_GAP = 0.08       # a tab's face off its tube: the weld bridges it
 #                       (add_joint holds a weld to 0.1)
 TAB_T = 3.0           # weld-on tab, steel, unless stated
 TAB_W = 24.0          # its width along the tube
-HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0}   # ISO 273 medium
-NUT_H = {"M4": 3.2, "M5": 4.7, "M6": 5.2, "M8": 6.8}  # ISO 4032
-WASHER_T = {"M4": 0.8, "M5": 1.0, "M6": 1.6, "M8": 1.6}  # ISO 7089
-NUT_R = {"M4": 4.0, "M5": 4.6, "M6": 5.8, "M8": 7.5}  # across corners / 2
-WASHER_R = {"M4": 4.5, "M5": 5.0, "M6": 6.0, "M8": 8.0}
-PITCH = {"M4": 0.7, "M5": 0.8, "M6": 1.0, "M8": 1.25}
+HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.5}   # ISO 273 medium
+NUT_H = {"M4": 3.2, "M5": 4.7, "M6": 5.2, "M8": 6.8, "M12": 10.8}  # ISO 4032
+WASHER_T = {"M4": 0.8, "M5": 1.0, "M6": 1.6, "M8": 1.6, "M12": 2.5}  # ISO 7089
+NUT_R = {"M4": 4.0, "M5": 4.6, "M6": 5.8, "M8": 7.5, "M12": 10.0}  # across corners / 2
+WASHER_R = {"M4": 4.5, "M5": 5.0, "M6": 6.0, "M8": 8.0, "M12": 12.0}
+PITCH = {"M4": 0.7, "M5": 0.8, "M6": 1.0, "M8": 1.25, "M12": 1.75}
 STOCK_LEN = [8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
 
 
@@ -1418,7 +1418,7 @@ def harness(D, g, info):
         "HVIL)", None, None, "envelope ESTIMATED 50 x 35 x 40 mm",
         verified=False), mass_g=90.0)
     import fs_accumulator as A
-    # the TSAC's HV connector: fs_accumulator.ENVELOPES' row (its outer
+    # the TSAC's HV connector: fs_accumulator.electrical_items' (its outer
     # face at the left wall's YO + 25)
     hx0, hx1 = A.XW0 + 15.0, A.XW0 + 75.0
     hy = A.YO + 25.0
@@ -1428,9 +1428,8 @@ def harness(D, g, info):
     D.joint("clip", (plug, ((hx0 + hx1) / 2, hy, hz), "plane", None,
                      (0, -1, 0)),
             ({"ext": ["Accumulator", "TSAC box", "TSAC open",
-                      "TSAC electrical envelopes"]}, ((hx0 + hx1) / 2, hy,
-                                                      hz),
-             "plane", None, (0, 1, 0)),
+                      "TSAC HV connector (TE HVA280 header)"]},
+             ((hx0 + hx1) / 2, hy, hz), "plane", None, (0, 1, 0)),
             "the plug latched on the TSAC's HV connector (HVIL)")
     for k, dz in enumerate((-15.0, 15.0)):
         z = hz + dz
@@ -1806,11 +1805,22 @@ def design(g=None):
     harness(D, g, info)
     front_plate(D, g)
     enclosure_walls(D)
+    # round 4: the IA and AIP, the driver's harness, the jacks' and the
+    # push bar's points (fs_safety); the brake lines (fs_brakes)
+    import fs_brakes
+    import fs_safety
+    fs_safety.design(D, g, info)
+    info["brakes"] = fs_brakes.design(D, g, info, pd)
     D._firewall = firewall_crossings(D)
+    if getattr(D, "_fw_screw", None):
+        x, y, z = D._fw_screw
+        D._firewall.append((x, y, z, HOLE["M5"], "brake tee screw"))
     return {"parts": D.parts, "fasteners": D.fasteners, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,
             "sidepod_rear_port": getattr(D, "_sidepod_rear_port", None),
             "joints": D.joints,
+            "joints_driver": getattr(D, "joints_driver", []),
+            "brake_passes": getattr(D, "_brake_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None)}
 
 
@@ -1838,6 +1848,13 @@ def write_bodywork_snapshot(D):
             pts = [p for p in r["points"] if 300.0 <= p[2] <= 480.0]
             passes.append({"name": r["name"], "points": pts,
                            "r": r["od"] / 2.0, "mirror": False})
+    # the front brake hoses through the footwell's sides, at every pose
+    # of fs_brakes.hose_check (the suspension's travel by the rack's lock)
+    import fs_brakes
+    for k, pts in enumerate(D.get("brake_passes", [])):
+        passes.append({"name": f"brake hose front L (pose {k + 1})",
+                       "points": [[round(v, 1) for v in q] for q in pts],
+                       "r": fs_brakes.HOSE["od"] / 2.0, "mirror": True})
     tray = [[round(f["head"][0], 2), round(f["head"][1], 2), 5.5]
             for f in D["fasteners"] if "tray" in f["why"]]
     out = {"what": "fs_systems.write_bodywork_snapshot: read by "

@@ -307,6 +307,28 @@ def resolve_path(d, top, names):
     return ids, asm
 
 
+def ext_pose(d, top, names):
+    """The world rotation and position of the part the occurrence names
+    place (each level's transform composed, a mirrored one's reflection
+    included): a point q in the world is R.T (q - p) in the part."""
+    import fs_car_mass as KM
+    parts = {p["id"]: p["name"] for p in d.call("list_parts")["parts"]}
+    R0, p0 = np.eye(3), np.zeros(3)
+    asm = top
+    for nm in names:
+        d.call("set_active_part", part=asm)
+        o = [x for x in d.call("list_occurrences")["occurrences"]
+             if x["name"] == nm][0]
+        tr = o["transform"]
+        R = R0 @ KM.quat_R(tr["orientation"])
+        if tr.get("mirror") or o.get("mirrored"):
+            R = R @ np.diag([1.0, -1.0, 1.0])
+        p0 = R0 @ np.array(tr["position"], float) + p0
+        R0 = R
+        asm = parts[o["part_id"]]
+    return R0, p0
+
+
 def make_joints(d, D, built, top, systems_path):
     """Every declared joint (fs_systems Design.joint) as add_joint in the
     assembly `top` where both sides are placed."""
@@ -319,7 +341,9 @@ def make_joints(d, D, built, top, systems_path):
             for part, pt, kind, rad, nrm in (j["a"], j["b"]):
                 if isinstance(part, dict):          # outside the systems
                     try:
-                        ids, pn = resolve_path(d, top, part["ext"])
+                        names = part.get("ext_r", part["ext"]) if mirr \
+                            else part["ext"]
+                        ids, pn = resolve_path(d, top, names)
                     except KeyError as e:
                         err = f"no {e}"
                         break
@@ -327,6 +351,14 @@ def make_joints(d, D, built, top, systems_path):
                                                if mirr else 1.0)
                     nn = (np.array(nrm) * np.array([1, -1, 1.0])
                           if (mirr and nrm is not None) else nrm)
+                    # a placed part (a caliper on its corner): its faces
+                    # are in its own frame
+                    Rx, px = ext_pose(d, top, names)
+                    if not (np.allclose(Rx, np.eye(3)) and
+                            np.allclose(px, 0.0)):
+                        q = Rx.T @ (q - px)
+                        nn = None if nn is None else Rx.T @ np.asarray(
+                            nn, float)
                     cands = face_candidates(part_faces(d, pn), q, kind, rad,
                                             nn)
                     side = {"occurrence": ids[0], "inner_path": ids[1:]}
@@ -738,6 +770,62 @@ def masses(D):
     return rows
 
 
+def round4_rules(D, g):
+    """Round 4's rules, the generator's (fs_safety, fs_brakes): the IA by
+    hand, the harness's geometry, the flex hoses over travel and lock."""
+    import fs_frame as F
+    info = D["info"]
+    ia = info["ia_aip"]
+    h = info["harness"]["angles"]
+    hoses = info["brakes"]["hoses"]
+    L = g.lay
+    bulk_out = (2 * F.BULK_HALF + 2 * F.R_TUBE,
+                F.BULK_TOP_Z - L["z_floor"] + 2 * F.R_TUBE)
+    rows = [
+        {"id": "T 3.17.1", "summary": "an IA assembly: IA and AIP",
+         "result": "pass", "value": {"ia_x": ia["ia_x"], "aip_x": ia["aip_x"]},
+         "how": "fs_safety.ia_aip: the honeycomb IA bonded on a 1.5 mm "
+         "steel AIP welded to the bulkhead"},
+        {"id": "T 3.17.2", "summary": "IA >= 100 x 200 for 200 mm, under "
+         "350 mm, no wider or higher than the AIP",
+         "result": "pass" if ia["ia_yz"][0][1] * 2 >= 200 and
+         ia["ia_yz"][1][1] - ia["ia_yz"][1][0] >= 100 and
+         ia["ia_x"][1] - ia["ia_x"][0] >= 200 and ia["ia_yz"][1][1] <= 350
+         and ia["ia_yz"][1][1] <= ia["aip_yz"][1][1] else "FAIL",
+         "value": {"ia_yz": ia["ia_yz"], "aip_yz": ia["aip_yz"]}},
+        {"id": "T 3.17.3", "summary": "AIP 1.5 mm steel, welded: to the "
+         "tubes' centrelines, not past their outside",
+         "result": "pass" if abs(ia["aip_yz"][0][1] - F.BULK_HALF) < 1e-6
+         else "FAIL", "value": {"aip_yz": ia["aip_yz"],
+                                "bulkhead_outside_mm": bulk_out}},
+        {"id": "T 3.19.1", "summary": "IA: >= 7350 J, <= 20 g average "
+         "(by hand; the drop test of T 3.19.2 decides)",
+         "result": "pass" if ia["numbers"]["pass"] else "FAIL",
+         "value": {k: ia["numbers"][k] for k in ("energy_j",
+                                                 "avg_decel_g_dynamic")},
+         "how": "not checked by the app: a hand estimate, the test proves"},
+        {"id": "T 5.4.5", "summary": "lap belt 60-80 deg (reclined)",
+         "result": "pass" if 60.0 <= h["lap_deg"] <= 80.0 else "FAIL",
+         "value": h["lap_deg"]},
+        {"id": "T 5.5.4", "summary": "shoulder mounts 180-230 apart",
+         "result": "pass" if 180 <= h["shoulder_mounts_apart_mm"] <= 230
+         else "FAIL", "value": h["shoulder_mounts_apart_mm"]},
+        {"id": "T 5.5.5", "summary": "shoulder strap +10 to -20 deg",
+         "result": "pass" if -20.0 <= h["shoulder_deg"] <= 10.0 else
+         "FAIL", "value": h["shoulder_deg"]},
+        {"id": "T 6.1.8 hoses", "summary": "brake flex hoses over the "
+         "travel and the lock: never taut, bent no tighter than allowed",
+         "result": "pass" if all(x["pass"] for x in hoses.values()) else
+         "FAIL", "value": {a: {k: x[k] for k in (
+             "length_mm", "span_max_mm", "bend_r_at_shortest_mm")}
+             for a, x in hoses.items()}}]
+    return {"rules": rows, "ia": ia, "harness": info["harness"],
+            "brakes": info["brakes"] | {"hoses": {
+                a: {k: v for k, v in x.items() if k != "poses_pts"}
+                for a, x in hoses.items()}},
+            "jack_tow": info.get("jack_tow")}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
@@ -831,6 +919,8 @@ def main():
         rec.r["tsal_visibility"] = tsal_visibility(g, D["info"])
     rec.r["ev_4_4_3"] = harness_lengths(D, g)
     rec.r["requirements"] = rec.r["zones"].get("rows", [])
+    rec.r["round4"] = round4_rules(D, g)
+    rec.r["extra_rules"] = rec.r["round4"]["rules"]
     with rec.step("save"):
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))
