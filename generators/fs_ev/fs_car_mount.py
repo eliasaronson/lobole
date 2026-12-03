@@ -122,7 +122,7 @@ def mount_frame_tabs(d, T, fr):
         if (top == "Frame (car)" and leaf.startswith("Tab ")) or (
                 top.startswith("susp_") and leaf.startswith("tab_")):
             weld_to_frame(d, T, fr, path, rows=rows)
-    path = "Bodywork (car)/Bodywork tabs"
+    path = "Bodywork (car)/Body panels/Bodywork tabs"
     if path in T.leaves:
         # a tab is a plate under its panel and, where its tube sits deeper,
         # a web from the tube's top up to it (fs_bodywork.build_tabs): one
@@ -850,6 +850,12 @@ def mount_body_aero(d, T, fr, P):
               for w, h, o, grip in P["wing_bolts"] if w == wing]
         M.drill(d, wing, hs, "mount bolt hole")
         M.drill(d, AERO_MOUNTS, hs, f"{wing} bolt hole")
+    # the rear wing's crossed stays (fs_wing_brace): their clevises' bolts
+    # through the pylons
+    import fs_wing_brace as WB
+    WBD = WB.design()
+    M.drill(d, "Rear wing", [(c, ax, dia, a, b) for c, ax, dia, a, b in
+                             WBD["holes"]], "stay clevis bolt hole")
     fw_al = "Firewall aluminium (TS side)"
     fw_fr4 = "Firewall insulator (FR4, driver side)"
     fwt = C.FW_INSULATOR + C.FW_AL
@@ -883,11 +889,21 @@ def mount_body_aero(d, T, fr, P):
     d.call("set_active_part", part="Aero (car)")
     for w, h, o, grip in P["wing_bolts"]:
         M.bolt(d, h, o, "M6", grip)
+    # the stays, their rod ends and clevises, and their bolts
+    import stage_systems as SS
+    for p_ in WBD["parts"].values():
+        SS.build_part(d, p_)
+        d.call("set_active_part", part="Aero (car)")
+        M.ok(d.call("add_occurrence", part=p_["name"], name=p_["name"],
+                    fixed=True), p_["name"])
+    for h, o, size, grip, std, L in WBD["bolts"]:
+        M.bolt(d, h, o, size, grip, std=std, length=L)
     d.call("set_active_part", part="Cockpit (car)")
     for h, depth in P["firewall"]:
         M.bolt(d, h, (1.0, 0, 0), "M5", 0.0, std="iso7380", nut=False,
                length=6.0)
-    d.call("set_active_part", part="Bodywork (car)")
+    import fs_car as K_
+    d.call("set_active_part", part=K_.BODY_SHELLS)
     for n in P["nose"]:
         M.bolt(d, n["head"], n["out"], "M5", 0.0, std="iso7380", nut=False,
                length=10.0)
@@ -907,6 +923,10 @@ def mount_body_aero(d, T, fr, P):
         weld_part_bodies(d, T2, fr, f"Frame (car)/{part}", rows)
     soft(M.join_touching, d, "bond", "firewall: FR4 and aluminium",
          T2[f"Cockpit (car)/{fw_fr4}"], T2[f"Cockpit (car)/{fw_al}"])
+    # the rod ends screwed into the stays' inserts
+    soft(M.join_touching, d, "clamp", "rear wing stays: rod ends in their "
+         "inserts", T2["Aero (car)/Rear wing stay rod ends (SKF SAKAC 6 M)"],
+         T2["Aero (car)/Rear wing stays"])
     return rows
 
 
@@ -996,7 +1016,8 @@ SOURCES = [
     ("TSAC bracket", _m("machined", "8 mm 6061 plate and its doubler, "
                         "welded to the wall")),
     # cockpit
-    ("Steering wheel", _m("layup", "CFRP rim and centre plate")),
+    ("Steering wheel", _m("layup", "the CFRP plate (5 mm, routed) and its "
+                          "two grips (PA12 cores, suede)")),
     ("Steering column", _m("weldment", "4130 column tubes, the support "
                            "plate, with its bought joints and quick "
                            "release")),
@@ -1024,6 +1045,13 @@ SOURCES = [
     ("Rack mount", _m("machined", "6061 strip, saddles and straps")),
     # aero and bodywork
     ("Front wing", _m("layup", "CFRP")),
+    ("Rear wing stay rod ends", _b("SKF", "SAKAC 6 M (male), two RH "
+                                    "and two LH", 80.0, why="the mass "
+                                    "ESTIMATED (20 g each)")),
+    ("Rear wing stay clevises", _m("machined", "6061-T6: a base and two "
+                                   "ears, bolted through the pylon")),
+    ("Rear wing stays", _m("weldment", "4130 tube 1/2 x 0.035 in, its "
+                           "threaded inserts welded in")),
     ("Rear wing", _m("layup", "CFRP")),
     ("Undertray", _m("layup", "CFRP-Nomex sandwich")),
     ("Nose", _m("layup", "CFRP")),

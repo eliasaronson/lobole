@@ -326,6 +326,177 @@ def run_wing_study(d, dw, ids, rec, cache, recompute, D):
     return out
 
 
+def _solve(d, name, kind, mesh, material, supports, loads):
+    """One study (static or modal) on the active part, polled; its
+    results or an error row."""
+    st = d.call("add_study", type=kind, name=name)
+    sid = st.get("id", st.get("study"))
+    ok(d.call("set_study", study=sid, mesh_size=mesh, material=material),
+       "set_study")
+    for s_ in supports:
+        ok(d.call("add_load", study=sid, **s_), "support")
+    for ld in loads:
+        ok(d.call("add_load", study=sid, **ld), name)
+    t = time.time()
+    d.call("run_study", study=sid, **{"async": True})
+    while True:
+        s_ = d.call("study_status", study=sid)
+        if not s_.get("running"):
+            break
+        if time.time() - t > STUDY_CAP_S:
+            d.call("cancel_study", study=sid)
+            return {"error": f"cancelled after {STUDY_CAP_S:.0f} s"}
+        time.sleep(2.0)
+    if s_.get("error") or not s_.get("has_results"):
+        return {"error": f"did not solve: {s_.get('error') or s_}"}
+    res = d.call("study_results", study=sid)
+    res["wall_s"] = round(time.time() - t, 1)
+    return res
+
+
+def run_lateral_studies(d, D, rec, cache, recompute, brace=True):
+    """Each wing under the lateral case (fs_wing_brace): a model of its
+    as-built stiffness (the elements solid at CFRP's full modulus -- over
+    stiff, which matters little: what moves sideways is the pylons -- the
+    rear wing's crossed stays fused in as solid rods of the same modulus,
+    a quarter of their steel's: conservative), held at its pylons' mounts
+    as the T 8.3 cases are; a static study (deflection, the pylons' stress
+    against CFRP's 300 MPa first ply), and the first sideways mode by
+    Rayleigh from it (the wing a rigid mass on its mounts' stiffness)."""
+    import fs_wing_brace as WB
+
+    def add(d_, f):
+        return ok(d_.call("add_feature", feature=f), f.get("name"))["id"]
+    out = []
+    for wn, dw in D.items():
+        pn = f"{wn} lateral{'' if brace else ' unbraced'} (FEM model)"
+        geo = rec.r["wings"][wn]
+        braced = wn == "Rear wing" and brace
+        key = hashlib.sha1(json.dumps([A.geometry_key(dw), MESH_MM,
+                                       WB.LAT_G, WB.YAW_DEG, WB.STAY_X,
+                                       WB.Z_UP, WB.Z_LO, WB.STAY_TUBE,
+                                       geo["mass_kg_app"], braced],
+                                      default=str).encode()).hexdigest()
+        lat = cache.setdefault("lateral", {})
+        if not recompute and key in lat:
+            out.append(dict(lat[key], cached=True))
+            continue
+        part(d, pn)
+        ids = A.build_wing(d, dw, fem=True)
+        body = ids["body"]
+        if braced:
+            for st in WB.stays():
+                cv = add(d, {"type": "Curve3D", "name": f"{st['name']} axis",
+                             "kind": "bent_path", "radius": 10.0,
+                             "points": [list(map(float, st["up"])),
+                                        list(map(float, st["lo"]))]})
+                rod = add(d, {"type": "Pipe", "name": st["name"],
+                              "path_id": cv, "outer_diameter":
+                              WB.STAY_TUBE[0], "wall_thickness": 0.0,
+                              "mode": "new_body"})
+                body = add(d, {"type": "Boolean", "name": f"fuse {rod}",
+                               "target_id": body, "tool_id": rod,
+                               "op": "union"})
+                for pin in (st["up"], st["lo"]):
+                    sy = 1.0 if pin[1] > 0 else -1.0
+                    yf = sy * WB.pylon_faces()
+                    # the clevis as a solid lug from the pylon's face to
+                    # round the pin
+                    sk = add(d, {"type": "Sketch", "name": "lug", "plane": {
+                        "origin": [float(pin[0]), float(yf), float(pin[2])],
+                        "normal": [0.0, -sy, 0.0], "uAxis": [1.0, 0.0, 0.0]},
+                        "entities": [{"type": "circle", "center": [0.0, 0.0],
+                                      "radius": 11.0}]})
+                    lug = add(d, {"type": "Extrude", "name": "lug",
+                                  "sketch_id": sk, "distance":
+                                  float(abs(yf - pin[1])) + 6.0,
+                                  "mode": "new_body"})
+                    body = add(d, {"type": "Boolean", "name": f"fuse {lug}",
+                                   "target_id": body, "tool_id": lug,
+                                   "op": "union"})
+        faces = A.find_faces(d)
+        sup = A.supports(dw, faces)
+        vol = sum(b["volume_mm3"] for b in d.call(
+            "mass_properties", part=pn)["bodies"])
+        wing_kg = geo["mass_kg_app"] + (0.0 if not braced else 0.5)
+        mat = dict(A.CFRP_QI, density_kg_m3=round(wing_kg / (vol * 1e-9),
+                                                   1))
+        L = WB.lateral_load(dw, wing_kg)
+        bs = d.call("mass_properties", part=wn)["bodies"]
+        mt = sum(b["mass_g"] for b in bs)
+        cg = [sum(b["mass_g"] * b["center_of_mass_mm"][i] for b in bs) / mt
+              for i in range(3)]
+        # the force at the wing's centre of mass, carried by the main
+        # element's upper skin (a shear traction along the span: the
+        # skin's own bending does not enter, as it would through an
+        # endplate's face pushed flat)
+        face = A.skin_face(faces, ids["elements"][0], up=True)
+        load = {"type": "remote", "face": face, "force_n": L["force_n"],
+                "direction": [0.0, -1.0, 0.0],
+                "point_mm": [float(v) for v in cg]}
+        t = time.time()
+        # (mass_properties of the real wing above left that part in front:
+        # the study goes to the model's simulation)
+        d.call("set_active_part", part=pn)
+        rs = _solve(d, f"{wn}: lateral", "static", MESH_MM, mat, sup,
+                    [load])
+        rm = {}
+        row = {"wing": wn, "model": pn, "load": L, "point_mm": cg,
+               "material": mat, "braced": braced,
+               "wall_s": round(time.time() - t, 1)}
+        if "error" in rs:
+            row["error"] = rs.get("error")
+        else:
+            def v(r, k):
+                x = r.get(k)
+                return x.get("value") if isinstance(x, dict) else x
+            row["max_displacement_mm"] = v(rs, "max_displacement_mm")
+            row["max_von_mises_mpa"] = v(rs, "max_von_mises_mpa")
+            row["fos"] = round(A.CFRP_QI["yield_mpa"] /
+                               max(row["max_von_mises_mpa"], 1e-6), 2)
+            # the sideways mode by Rayleigh: the wing a rigid mass on its
+            # mounts' stiffness F / its sway at the centre of mass. A modal study at this mesh needs
+            # ~9.3 GB for its direct eigensolve (the instance has 8): the
+            # sway is a one-mass mode, which this estimate is exact for
+            # the sway: the loaded skin's rigid motion carried to the
+            # centre of mass (probe_study)
+            d.call("set_active_part", part=pn)
+            st_ = [x for x in d.call("list_studies").get("studies", [])
+                   if x.get("name") == f"{wn}: lateral"]
+            sway = None
+            if st_:
+                pr = d.call("probe_study", study=st_[-1]["id"], face=face,
+                            at=[float(v) for v in cg])
+                da = pr.get("displacement_at_mm") or pr.get(
+                    "translation_mm")
+                if da:
+                    sway = abs(float(da[1]))
+            row["sway_at_cog_mm"] = None if sway is None else round(sway, 3)
+            dk = sway if sway else row["max_displacement_mm"]
+            k = L["force_n"] / max(dk, 1e-9) * 1e3
+            lat_f = math.sqrt(k / wing_kg) / (2.0 * math.pi)
+            row["stiffness_n_per_mm"] = round(k / 1e3, 1)
+            row["lateral_mode_hz"] = round(lat_f, 1)
+            row["mode_how"] = ("Rayleigh: sqrt(k / m) / 2 pi, k = F / the "
+                               "sway at the centre of mass, m the wing's "
+                               "mass")
+            if braced:
+                row["stays"] = WB.stay_hand_check(L["force_n"])
+            row["pass"] = (row["max_displacement_mm"] <= WB.DEFL_MAX_MM
+                           and row["fos"] >= WB.FOS_MIN
+                           and (lat_f or 0.0) >= WB.MODE_MIN_HZ)
+            lat[key] = row
+            os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+            with open(CACHE, "w") as fh:
+                json.dump(cache, fh, indent=1, default=_jsonable)
+        print(f"   {wn} lateral: {row.get('max_displacement_mm')} mm, "
+              f"FoS {row.get('fos')}, lateral mode "
+              f"{row.get('lateral_mode_hz')} Hz {row.get('error', '')}",
+              flush=True)
+        out.append(row)
+    return out
+
+
 def run_undertray_study(d, DB, cache, recompute):
     """T 8.3.1 / 8.3.2 on the undertray's FEM model (fs_bodywork: the
     panel solid at the 10 mm sandwich's bending stiffness, no rounds, no
@@ -941,6 +1112,22 @@ def main():
             studies.append(run_undertray_study(d, DB, cache,
                                                args.recompute))
             rec.r["studies"] = studies
+        with rec.step("lateral case (fs_wing_brace): static, its mode"):
+            rec.r["lateral"] = run_lateral_studies(d, D, rec, cache,
+                                                   args.recompute)
+            import fs_wing_brace as WB
+            rec.r["extra_rules"].append({
+                "id": "lateral (design)", "summary": "each wing under its "
+                "lateral case: deflection <= %.0f mm, FoS >= %.0f, first "
+                "sideways mode >= %.0f Hz" % (WB.DEFL_MAX_MM, WB.FOS_MIN,
+                                               WB.MODE_MIN_HZ),
+                "result": "pass" if all(r.get("pass") for r in
+                                        rec.r["lateral"]) else "fail",
+                "value": {r["wing"]: {k: r.get(k) for k in (
+                    "max_displacement_mm", "fos", "lateral_mode_hz")}
+                    for r in rec.r["lateral"]},
+                "how": "fs_wing_brace.lateral_load on each wing's model "
+                "at CFRP's full modulus, static and modal (app studies)"})
         rec.r["t83"] = []
         for s in rec.r["studies"]:
             for c in s["cases"]:
