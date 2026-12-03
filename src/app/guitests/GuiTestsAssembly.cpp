@@ -3,6 +3,7 @@
 
 #include "IconsFontAwesome6.h"
 #include "app/guitests/GuiTestsCommon.h"
+#include "common/ChildProcess.h" // proc::CurrentPid (a temp dir of its own)
 #include "core/Angles.h"
 #include "core/Command.h"
 #include "core/Measure.h"
@@ -13,7 +14,8 @@
 #include "ui/DocumentSlots.h"
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
-#include "ui/RendererSync.h" // ProjectionPending, SyncRenderersToDocument
+#include "ui/ProjectActions.h" // SaveProject, OpenProject
+#include "ui/RendererSync.h"   // ProjectionPending, SyncRenderersToDocument
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
 #include "ui/ViewActions.h"
@@ -327,6 +329,91 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ui::SetActivePart(*s_App, 0);
     ctx->Yield(2);
     IM_CHECK(s_App->tessellationJobs.empty());
+  };
+
+  // Opening a big assembly frames it on the boxes that cost nothing and
+  // bounds the exact ones off the frame (docs/assemblies/README.md
+  // #opening-a-big-assembly): the open's own frame was ~1 s of them on the FS
+  // car. When the job lands the camera is framed again on the exact boxes --
+  // the framing FitCameraToDocument gives -- unless it was moved meanwhile.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_big_assembly_is_framed_off_the_open");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    // 60 bodies (past the job's 48), each its own box.
+    for (int i = 0; i < 60; ++i)
+      Doc()->AddFeature(std::make_unique<BoxFeature>(
+          "B" + std::to_string(i),
+          glm::vec3(30.0f * static_cast<float>(i % 10),
+                    30.0f * static_cast<float>(i / 10), 0.0f),
+          10.0, 12.0, 14.0 + i));
+    IM_CHECK(Doc()->Regenerate());
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rack");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence o;
+    o.name = "Rack 1";
+    o.partId = partId;
+    o.fixed = true;
+    s_App->assembly->AddOccurrence(o);
+    ctx->Yield(2);
+    const std::string dir =
+        (std::filesystem::temp_directory_path() /
+         ("lobole_test_open_fit_" + std::to_string(proc::CurrentPid())))
+            .string();
+    std::filesystem::remove_all(dir);
+    std::string err;
+    IM_CHECK(ui::SaveProject(*s_App, dir, &err));
+    const auto fitJobs = [] {
+      size_t n = 0;
+      for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(*s_App))
+        n += j.kind == "fit-warm";
+      return n;
+    };
+    const auto waitFit = [&] {
+      for (int f = 0; f < 1200 && fitJobs() > 0; ++f)
+        ctx->Yield();
+      IM_CHECK_EQ(fitJobs(), (size_t)0);
+    };
+    for (const bool move : {false, true}) {
+      ctx->MenuClick("File/New");
+      ctx->Yield();
+      IM_CHECK(ui::OpenProject(*s_App, dir, &err));
+      IM_CHECK(s_App->assembly != nullptr);
+      // The open bounded nothing exactly: a job does.
+      IM_CHECK_EQ(fitJobs(), (size_t)1);
+      const Document* part = ui::PartDocById(*s_App, partId);
+      IM_CHECK(part != nullptr);
+      size_t exact = 0;
+      for (const Body& b : part->GetBodies())
+        exact += b.shape.HasTightBox();
+      IM_CHECK_EQ(exact, (size_t)0);
+      glm::vec3 moved(0.0f);
+      if (move) {
+        moved = s_App->camera->GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f);
+        s_App->camera->SetPivot(moved);
+      }
+      waitFit();
+      const glm::vec3 eye = s_App->camera->GetPosition();
+      const glm::vec3 target = s_App->camera->GetTarget();
+      if (move) {
+        // The user's framing is kept.
+        IM_CHECK_LT(glm::length(target - moved), 1e-4f);
+        continue;
+      }
+      // Framed on the exact boxes: fitting again changes nothing, and asks
+      // no box of the kernel.
+      ui::FitCameraToDocument(*s_App);
+      IM_CHECK_LT(glm::length(s_App->camera->GetPosition() - eye),
+                  1e-3f * (1.0f + glm::length(eye)));
+      IM_CHECK_LT(glm::length(s_App->camera->GetTarget() - target),
+                  1e-3f * (1.0f + glm::length(target)));
+      for (const Body& b : ui::PartDocById(*s_App, partId)->GetBodies())
+        IM_CHECK(b.shape.HasTightBox());
+    }
+    std::filesystem::remove_all(dir);
   };
 
   // Switching away from an assembly tab and back must NOT rebuild it.

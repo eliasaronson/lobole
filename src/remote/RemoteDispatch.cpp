@@ -506,6 +506,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "project opening), `requirements` (check_requirements, async or "
      "what a synchronous one is waiting for), `check` "
      "(check_topology), `job-warm` (framing the job tabs after an open), "
+     "`fit-warm` "
+     "(a big assembly's exact boxes after an open), "
      "`drawing` (a drawing view projecting, one job per "
      "view, the next started as one lands; what a waiting update_drawing, "
      "check_drawing, export_drawing, layout_balloons, add_drawing_view or "

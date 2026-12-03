@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -109,6 +109,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `motion-video` | the pose restored, no video file; the frames written stay in their folder | `motion_video_smoke.py::main` |
 | `open` | the open project, untouched: nothing in `AppState` changes until the adopt | `file/a_slow_open_shows_progress_and_cancels` |
 | `job-warm` | not cancellable: it is a warm cache, nothing a person asked for, and the open it follows is whole either way | `cam_parked_smoke.py::cancel_job_warm` |
+| `fit-warm` | not cancellable: the exact boxes of a big assembly's bodies, a warm cache like `job-warm`; the next open cancels it, and its second framing is dropped when the camera moved or another tab is in front | `assembly/a_big_assembly_is_framed_off_the_open` |
 | `drawing` | the views that landed, with their saved projections; the rest say "projection cancelled" and resume on the next update | `a cancelled drawing projection says so and resumes`, `drawing/a_cancelled_projection_resumes` |
 | `contact` | nothing: a report of some pairs would read as the report of all of them | `contact_smoke.py::main` |
 | `interference` | not cancellable (one boolean): the waiting call answers | `contact_smoke.py::cancel_interference` |
@@ -423,6 +424,9 @@ handed to the shape memo in its `finish`, so the first visit to a job tab
 reads them instead of stalling (docs/cam/gui.md#job-tab-frame-cost). On the
 chess set: 10 bodies, 17 ms on the frame to prepare, 4 s on the worker, and a
 first visit to a turning job down from 0.6-0.9 s to under a millisecond.
+A windowed open of a big assembly starts a `fit-warm` job the same way
+(`ui::FitCameraOnOpen`): the exact boxes of its bodies, framed again on
+them when it lands ([assemblies](../assemblies/README.md#opening-a-big-assembly)).
 
 ## Drawings: projection off the frame
 

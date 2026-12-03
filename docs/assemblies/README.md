@@ -1474,7 +1474,7 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
 
 | | offscreen | windowed |
 |---|---|---|
-| `open_project` | 1.1-1.4 s | 1.0-1.2 s |
+| `open_project` | 1.1-1.4 s | 0.38-0.46 s (1.32-1.65 s before the fit left the frame) |
 | first projection | 2.0 s (the first capture) | no frame waits: the parts appear over 2-4 s |
 | after it | idle | 2 ms of UI a frame |
 
@@ -1484,8 +1484,29 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   (`FitCameraToDocument`). `VisibleSceneBounds` warms the boxes on every
   core first (`CADShape::WarmTightBoxes`,
   [modeling](../modeling/README.md#bounding-boxes-are-memoized-on-the-shape));
-  one body at a time it was 98% of the open, 3-7 s. It is most of what the
-  open's own frame still holds (about 1 s windowed).
+  one body at a time it was 98% of the open, 3-7 s, and warmed it was still
+  most of the open's own frame, about 1 s windowed.
+- **Windowed, the exact boxes are a job.** An open whose assembly has 48 or
+  more visible bodies without an exact box (`FitCameraOnOpen`,
+  `src/ui/ViewActions.cpp`) frames it at once on the boxes that cost
+  nothing (a B-spline by its control points: a little generous, about
+  60 ms on the car) and starts a `fit-warm` job that bounds the exact ones,
+  each on a deep copy as the tessellation's workers mesh one, on a quarter
+  of the cores: the tessellation job has half of them and the frame needs
+  one, and on every core the two starved the main thread into 0.5 s
+  frames. When it lands (1634 bodies in 3.6-3.8 s on the car) the boxes are
+  remembered on their shapes and the assembly is framed again on them,
+  unless the camera was moved meanwhile, when the framing is the user's.
+  Measured windowed under Xvfb, three opens each, the machine otherwise
+  busy (load 3-6): `open_project` 1.32-1.65 s before, 0.38-0.46 s after;
+  the slowest ping in the 8 s after it 0.10-0.15 s before, 0.08-0.11 s
+  after. Offscreen and headless keep the fit on the open: a capture or a
+  script reads the framing the open left, which must be the exact one. A
+  worker's box is `ExactBoxUnmemoized`, the same face-by-face bound
+  `GetBoundingBox(tight)` makes (it was `AddOptimal`, which bounds a
+  trimmed elementary face by its UV rectangle). The GUI test
+  `assembly/a_big_assembly_is_framed_off_the_open` holds the job, the
+  refit and the kept camera.
 - **The first projection** tessellates each part body once, in parallel,
   and uploads it into pooled buffer memory
   ([rendering](../rendering/README.md#buffer-memory)); a device allocation
@@ -1538,7 +1559,11 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   both swept every triangle each frame, 21-45 ms. A MOVING cursor is a
   new ray each frame, and walks the tree of each B-Rep body its ray
   crosses rather than its every triangle
-  ([picking](../rendering/README.md#picking)).
+  ([picking](../rendering/README.md#picking)). Re-measured on the car
+  (windowed under Xvfb, sampled by `tools/profile.sh --app --gui` over
+  a sweep of the cursor to 28 places across it, 337 frames): the
+  main thread spent 8 ms in `FaceSelector::PickFace` in all, at most
+  0.3 ms a move, where the sweep of every triangle was 20 ms a frame.
 
 The attachment check, requirement and clash checks and autosave do not run
 on an open. `tests/open_big_assembly_smoke.py` opens a generated assembly of

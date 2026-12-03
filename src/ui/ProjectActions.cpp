@@ -1334,7 +1334,9 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     // camera wherever the last project had it -- the chess set opened
     // looking at a corner of the jig from underneath it.
     if (state.document || state.assembly || state.job || state.sim) {
-      FitCameraToDocument(state);
+      // A big assembly's exact boxes are bounded off the frame, and it is
+      // framed again on them (FitCameraOnOpen).
+      FitCameraOnOpen(state);
       if (state.activePart >= 0 &&
           static_cast<size_t>(state.activePart) < state.parts.size())
         state.parts[state.activePart].everFramed = true;

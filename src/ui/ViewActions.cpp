@@ -7,12 +7,17 @@
 
 #include "core/Units.h"
 #include "ui/AppActionsInternal.h" // SharedBody / PartRenderCacheStore
-#include "ui/CamPanel.h"           // RefreshCamToolpaths (job undo)
-#include "ui/CamTool.h"            // RunCamVerification (job undo)
+#include "ui/BackgroundJobs.h"
+#include "ui/CamPanel.h" // RefreshCamToolpaths (job undo)
+#include "ui/CamTool.h"  // RunCamVerification (job undo)
 #include "ui/JobActions.h"
 
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
+#include <atomic>
 #include <chrono>
+#include <memory>
+#include <thread>
+#include <unordered_set>
 #include <utility>
 
 #include "cad/CADMaterials.h"
@@ -26,6 +31,7 @@
 #include "core/Feature.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/Parallel.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
 #include "core/drawing/DrawingProjection.h"
@@ -717,6 +723,129 @@ void FitCameraToDocument(AppState& state, float forAspect) {
   if (!VisibleSceneBounds(state, min, max, /*tight=*/true))
     return;
   FitCameraToBox(state, min, max, forAspect);
+}
+
+namespace {
+// A visible part body whose exact box the open's fit wants, bounded on a
+// worker (FitCameraOnOpen).
+struct FitWarmItem {
+  CADShape key; // a handle on the document's shape: keeps it alive
+  glm::dvec3 lo{0.0}, hi{0.0};
+  bool ok = false;
+};
+// Fewer bodies than this without an exact box are bounded on the frame, as
+// before: the job is for the big assembly, whose bounding was a second.
+constexpr size_t kFitWarmMinBodies = 48;
+// A quarter of the cores: the open also starts the tessellation job (half
+// of them, at most 8), and the frame needs one. On every core the two jobs
+// starved the main thread -- a 0.5 s frame where the open's own had gone.
+size_t kFitWarmThreads() {
+  return std::max<size_t>(1, std::thread::hardware_concurrency() / 4);
+}
+} // namespace
+
+void FitCameraOnOpen(AppState& state) {
+  if (!state.camera)
+    return;
+  // Windowed only: a frame there waits on the fit, while an offscreen
+  // capture or a script reads the framing the open left, which must be the
+  // exact one (render_pixel_smoke, a still's framing).
+  std::vector<CADShape> missing;
+  if (state.assembly && state.window != nullptr) {
+    std::unordered_set<const void*> seen;
+    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
+      if (inst.visible && inst.part != nullptr)
+        for (const Body& body : inst.part->GetBodies())
+          if (!body.IsMesh() && body.shape.IsValid() &&
+              !body.shape.HasTightBox() && seen.insert(&body.shape).second)
+            missing.push_back(body.shape);
+  }
+  if (missing.size() < kFitWarmMinBodies) {
+    FitCameraToDocument(state);
+    return;
+  }
+  // Framed now on the boxes that cost nothing (B-splines by their control
+  // points, a little generous), and again on the exact ones when a worker
+  // has them -- unless the camera was moved meanwhile, when the framing is
+  // the user's. The exact boxes were the open's own frame, ~1 s on the FS
+  // car (docs/assemblies/README.md#opening-a-big-assembly).
+  glm::vec3 lo, hi;
+  if (!VisibleSceneBounds(state, lo, hi, /*tight=*/false))
+    return;
+  FitCameraToBox(state, lo, hi);
+  constexpr const char* kKind = "fit-warm";
+  CancelBackgroundJobs(state, kKind);
+  auto items = std::make_shared<std::vector<FitWarmItem>>();
+  items->reserve(missing.size());
+  for (CADShape& shape : missing)
+    items->push_back({std::move(shape)});
+  auto job = std::make_unique<BackgroundJob>();
+  job->kind = kKind;
+  job->label = "Framing the assembly";
+  job->cancellable = false;
+  BackgroundJob* raw = job.get();
+  job->thread = std::thread([items, raw] {
+    // Each worker bounds a deep copy (DetachedUnlocated): the frame runs
+    // meanwhile and may mesh or cut the document's shape, which writes to
+    // it (docs/inspect/README.md#query-booleans-are-non-destructive).
+    std::atomic<size_t> done{0};
+    parallel::For(
+        items->size(),
+        [&](size_t k) {
+          ArmOccSignalHandlers();
+          if (raw->cancel.load())
+            return;
+          FitWarmItem& w = (*items)[k];
+          try {
+            const CADShape copy = w.key.DetachedUnlocated().LocatedLike(w.key);
+            if (copy.IsValid()) {
+              copy.ExactBoxUnmemoized(w.lo, w.hi);
+              w.ok = true;
+            }
+          } catch (...) {
+            w.ok = false; // left to the next ask, which computes it
+          }
+          raw->fraction.store(static_cast<double>(done.fetch_add(1) + 1) /
+                              static_cast<double>(items->size()));
+        },
+        kFitWarmThreads());
+    raw->done.store(true); // last
+  });
+  const glm::vec3 eye = state.camera->GetPosition();
+  const glm::vec3 target = state.camera->GetTarget();
+  const uint64_t asmId =
+      state.activePart >= 0 &&
+              static_cast<size_t>(state.activePart) < state.parts.size()
+          ? state.parts[state.activePart].id
+          : 0;
+  job->finish = [items, raw, eye, target, asmId](AppState& st) -> bool {
+    if (raw->cancel.load())
+      return true;
+    size_t remembered = 0;
+    for (const FitWarmItem& w : *items)
+      if (w.ok) {
+        CADShape::RememberTightBox(w.key, w.lo, w.hi);
+        remembered++;
+      }
+    const bool sameTab = st.assembly && st.activePart >= 0 &&
+                         static_cast<size_t>(st.activePart) < st.parts.size() &&
+                         st.parts[st.activePart].id == asmId;
+    const bool untouched = st.camera &&
+                           glm::length(st.camera->GetPosition() - eye) <=
+                               1e-5f * (1.0f + glm::length(eye)) &&
+                           glm::length(st.camera->GetTarget() - target) <=
+                               1e-5f * (1.0f + glm::length(target));
+    if (sameTab && untouched)
+      FitCameraToDocument(st); // every box a memo now
+    LOG_INFO("Assembly framed off the frame: {} bodies bounded in {:.2f} s{}",
+             remembered,
+             std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                           raw->started)
+                 .count(),
+             sameTab && untouched ? "" : " (the camera had moved: kept)");
+    return true;
+  };
+  StartBackgroundJob(state, std::move(job));
 }
 
 void FitCameraToWorldBox(AppState& state, const glm::vec3& min,

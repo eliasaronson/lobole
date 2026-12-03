@@ -126,6 +126,12 @@ float CenteredSectionOffset(AppState& state, int basePlane);
 // `render_still` at its own size projects with width/height, so a fit solved
 // for the viewport crops the still); 0 means the viewport's own.
 void FitCameraToDocument(AppState& state, float forAspect = 0.0f);
+// The fit an OPEN makes: FitCameraToDocument, except that a big assembly in
+// a window (48 or more visible bodies without an exact box) is framed at
+// once on the boxes that cost nothing and its exact boxes bounded by a
+// background job, which frames it again on them unless the camera has moved
+// (docs/assemblies/README.md#opening-a-big-assembly).
+void FitCameraOnOpen(AppState& state);
 
 // The largest rectangle inside `view` that overlaps none of `obstacles`
 // (all min.x, min.y, max.x, max.y, in one screen space). Obstacles are

@@ -400,21 +400,6 @@ void CADShape::RememberTightBox(const CADShape& shape, const glm::dvec3& min,
 
 bool CADShape::HasTightBox() const { return m_boxValid[1]; }
 
-void CADShape::ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const {
-  min = max = glm::dvec3(0.0);
-  if (m_shape.IsNull())
-    return;
-  Bnd_Box box;
-  BRepBndLib::AddOptimal(m_shape, box, /*useTriangulation=*/Standard_False,
-                         /*useShapeTolerance=*/Standard_False);
-  if (box.IsVoid())
-    return;
-  double xmin, ymin, zmin, xmax, ymax, zmax;
-  box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
-  min = glm::dvec3(xmin, ymin, zmin);
-  max = glm::dvec3(xmax, ymax, zmax);
-}
-
 size_t CADShape::SharedTightBoxCount() { return TheLocatedBoxCache().Size(); }
 
 void CADShape::ForgetSharedTightBoxes() { TheLocatedBoxCache().Clear(); }
@@ -634,6 +619,24 @@ void AddTight(const TopoDS_Shape& shape, Bnd_Box& box) {
 }
 
 } // namespace
+
+// The same AddTight GetBoundingBox(tight) runs, so a box a worker computes
+// on a copy is the box the shape itself would have memoized. It was
+// AddOptimal, which bounds a trimmed elementary face by its UV rectangle:
+// a remembered box could be bigger than the one a cold ask computes.
+void CADShape::ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const {
+  min = max = glm::dvec3(0.0);
+  if (m_shape.IsNull())
+    return;
+  Bnd_Box box;
+  AddTight(m_shape, box);
+  if (box.IsVoid())
+    return;
+  double xmin, ymin, zmin, xmax, ymax, zmax;
+  box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+  min = glm::dvec3(xmin, ymin, zmin);
+  max = glm::dvec3(xmax, ymax, zmax);
+}
 
 // Memoized ON THE SHAPE, one slot per flavour (see the header for why a
 // remembered box cannot go stale, and for the warm-single-threaded rule).
