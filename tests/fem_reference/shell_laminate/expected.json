@@ -1,0 +1,32 @@
+{
+  "title": "A cross-ply plate under pressure, as a laminated shell",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a 100 x 100 x 1 mm plate, its top face a [0/90/90/0] laminate of four 0.25 mm plies of Reddy's material (E1 250, E2 10, G12 = G13 5, G23 2 GPa, nu12 0.25; Xt 1500, Xc 1200, Yt 50, Yc 250, S 70 MPa), the fibre reference along x, simply supported (each rim held across the plate), 0.01 MPa on its top; 4 mm elements; the middle's deflection and the bottom 0-degree ply's fibre stress and Tsai-Wu index (as the inverse of the strength ratio)",
+  "quantities": {
+    "w_middle": {
+      "kind": "theory",
+      "source": "Navier's series of first-order shear deformation theory for a simply supported (SS-1) specially orthotropic plate under uniform load, m and n odd to 199 (Reddy, Mechanics of Laminated Composite Plates and Shells, 2nd ed. (2004), ch. 6), with classical laminate theory's D and 5/6 of the plies' transverse shear",
+      "value": 0.68331,
+      "unit": "mm",
+      "tolerance": 0.02,
+      "reason": "the element converges to the series as h^2: +0.17 % at 64 a side on a structured mesh with the edges' tangential rotation held as SS-1 holds it (tests/test_fem_shell.cpp); held as here, that rotation free, +0.85 % at 32 a side, and Netgen's unstructured 25 across adds a few tenths"
+    },
+    "sigma1_bottom_ply": {
+      "kind": "theory",
+      "source": "the same series' curvatures at the middle through the bottom 0-degree ply's stiffness at z = -h/2: sigma1 = -z (Q11 kx + Q12 ky)",
+      "value": 82.285,
+      "unit": "MPa",
+      "tolerance": 0.03,
+      "reason": "a ply's stress is its element's, from the element's constant curvature at its middle, and the peak is the largest over the elements: at the plate's middle the moment is flat, and an element there reads it to under a percent at 4 mm (-0.46 % at 32 a side on a structured mesh)"
+    },
+    "tsai_wu_bottom_ply": {
+      "kind": "theory",
+      "source": "Tsai-Wu (Tsai & Wu, J. Composite Materials 5 (1971) 58), F12 = -1/2 sqrt(F11 F22), as the inverse of the strength ratio, of the series' stresses in the bottom ply at the middle",
+      "value": 0.079785,
+      "unit": "",
+      "tolerance": 0.03,
+      "reason": "the index of the stresses above, near linear in them (a strength ratio): as sigma1's"
+    }
+  }
+}

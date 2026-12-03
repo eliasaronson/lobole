@@ -1,0 +1,16 @@
+{
+  "title": "A shell plate tied to a solid block (a T joint)",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a 100 x 20 x 2 mm steel plate standing on its rim on a 40 x 20 x 20 mm steel block, two bodies of one part: the plate's face solved as shells and tied to the block (shells: [{faces, tie: [block]}]), the block as tet10, fixed on its underside; 10 N across the plate's top rim; 2 mm elements; the tip's motion",
+  "quantities": {
+    "tip": {
+      "kind": "theory",
+      "source": "Timoshenko beam, built in: W L^3 / 3EI + W L / (k G A), k = 5/6",
+      "value": 1.1908,
+      "unit": "mm",
+      "tolerance": 0.04,
+      "reason": "the block is not a rigid wall: the plate's root moment enters it over a 2 mm footprint and turns it a little, which the built-in beam leaves out. The same part as one solid body in tet10 reads 1.1890, 1.1949 and 1.1961 mm at 2, 1 and 0.7 mm (229 k tets), +0.4 % over the beam; the tied model 1.2048 at 2 mm, +0.7 % over that. Tied by its translations alone the plate would be a hinge and the answer unbounded"
+    }
+  }
+}

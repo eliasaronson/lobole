@@ -1,0 +1,32 @@
+{
+  "title": "A stepped strip, as shells of two walls",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "a 400 x 20 mm steel strip (E 210 GPa), 2 mm thick over x < 200 and 1 mm beyond, flush on top; its two top faces (meeting along an edge) the shell, each at its own measured wall, or (pull_lift_underside) its stepped underside's two faces; clamped at x = 0; 100 N along x on the tip's rim (through the thin part's mid-surface) and, in another study, 0.1 N down on it; 2.5 mm elements; the tip's motion across the strip",
+  "quantities": {
+    "pull_lift": {
+      "kind": "theory",
+      "source": "beam theory: the pull acts e = (t1 - t2)/2 off the thick part's mid-surface, a moment M = P e over its length L1, so the tip moves M L1 (L1/2 + L2) / (E I1) across the strip (the thin part, pulled through its own mid-surface, carried straight)",
+      "value": 1.0714,
+      "unit": "mm",
+      "tolerance": 0.02,
+      "reason": "the answer is the step's offset alone, which the nodes split onto each wall's mid-surface and tied carry exactly (-0.26 % at 2.5 mm, -0.37 % at 10); the walls' mean mid-surface the first round met them at read +0.87 % and +5.6 %. What is left is the clamp's reach (the root's nodes within half a wall of the face are held) and the strip's Poisson bending, each a few tenths of a percent at L/t = 200"
+    },
+    "push_tip": {
+      "kind": "theory",
+      "source": "beam theory, two sections: P/(3E) ((L^3 - L2^3)/I1 + L2^3/I2), L = L1 + L2",
+      "value": 1.4286,
+      "unit": "mm",
+      "tolerance": 0.02,
+      "reason": "bending of each part by its own wall, which the offset does not change; the clamp's reach and the anticlastic curvature a clamp holds near the root stiffen it by a few tenths of a percent (-0.6 %)"
+    },
+    "pull_lift_underside": {
+      "kind": "theory",
+      "source": "as pull_lift",
+      "value": 1.0714,
+      "unit": "mm",
+      "tolerance": 0.02,
+      "reason": "the two underside faces do not meet: the free-edge ties join them across the riser, node to nearest node, the same rigid offset (-0.91 % at 2.5 mm; at 10 mm, -3.2 %, a coarse edge's nearest nodes lying off each other along it)"
+    }
+  }
+}

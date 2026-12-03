@@ -43,10 +43,17 @@ Published benchmarks and closed forms the solvers are run against, each through 
 | MacNeal and Harder's thick-walled cylinder, nearly incompressible (`mh_cylinder`) | u_r_nu_04999 | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 5(c) (thick-walled cylinder, nu = 0.4999) | 0.0050623 mm | 0.0050501 | -0.24 % | <!-- ccx -->0.0050501 | -0.24 %<!-- /ccx --> | 0.5 % |
 | A cantilever's first frequency (`modal_beam`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 835.52 Hz | 833.44 | -0.25 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A bar pressed past yield (`plastic_bar`) | plastic_strain | linear isotropic hardening under uniaxial stress: eps_p = (sigma - f_y) / H, H = E/99 (EN 1993-1-5:2006 Annex C.6(2), the library's curve) | 0.023571 | n/a |  | <!-- ccx -->0.023571 | 0.00 %<!-- /ccx --> | 0.2 % |
+| A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | w_middle | Navier's series of first-order shear deformation theory for a simply supported (SS-1) specially orthotropic plate under uniform load, m and n odd to 199 (Reddy, Mechanics of Laminated Composite Plates and Shells, 2nd ed. (2004), ch. 6), with classical laminate theory's D and 5/6 of the plies' transverse shear | 0.68331 mm | 0.6874 | +0.60 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | sigma1_bottom_ply | the same series' curvatures at the middle through the bottom 0-degree ply's stiffness at z = -h/2: sigma1 = -z (Q11 kx + Q12 ky) | 82.285 MPa | 81.829 | -0.55 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
+| A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | tsai_wu_bottom_ply | Tsai-Wu (Tsai & Wu, J. Composite Materials 5 (1971) 58), F12 = -1/2 sqrt(F11 F22), as the inverse of the strength ratio, of the series' stresses in the bottom ply at the middle | 0.079785 | 0.079899 | +0.14 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
 | A cantilever strip's first frequency, as shells (`shell_modal`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 83.551 Hz | 84.098 | +0.65 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A square plate under pressure, as shells (`shell_plate`) | simply_supported | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 8: the simply supported square plate under uniform load, w = 0.00406 q a^4 / D | 0.00406 | 0.0040726 | +0.31 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A square plate under pressure, as shells (`shell_plate`) | clamped | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 35: the clamped square plate under uniform load, w = 0.00126 q a^4 / D | 0.00126 | 0.0012624 | +0.19 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | MacNeal and Harder's Scordelis-Lo roof, as shells (`shell_roof`) | w_free_edge | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the Scordelis-Lo roof | 0.3024 mm | 0.29948 | -0.97 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
+| A shell plate tied to a solid block (a T joint) (`shell_solid_t`) | tip | Timoshenko beam, built in: W L^3 / 3EI + W L / (k G A), k = 5/6 | 1.1908 mm | 1.2048 | +1.17 % | <!-- ccx -->n/a | <!-- /ccx --> | 4 % |
+| A stepped strip, as shells of two walls (`shell_step`) | pull_lift | beam theory: the pull acts e = (t1 - t2)/2 off the thick part's mid-surface, a moment M = P e over its length L1, so the tip moves M L1 (L1/2 + L2) / (E I1) across the strip (the thin part, pulled through its own mid-surface, carried straight) | 1.0714 mm | 1.0686 | -0.26 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| A stepped strip, as shells of two walls (`shell_step`) | push_tip | beam theory, two sections: P/(3E) ((L^3 - L2^3)/I1 + L2^3/I2), L = L1 + L2 | 1.4286 mm | 1.4198 | -0.62 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| A stepped strip, as shells of two walls (`shell_step`) | pull_lift_underside | as pull_lift | 1.0714 mm | 1.0617 | -0.90 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | Conduction through a pipe wall (`thermal_pipe`) | heat_w | steady radial conduction in series with a film: Q = 2 pi L (T_i - T_inf) / (ln(r_o/r_i)/k + 1/(h r_o)) (Incropera & DeWitt, Fundamentals of Heat and Mass Transfer, ch. 3, the cylindrical wall) | 9.9882 W | 9.9882 | 0.00 % | <!-- ccx -->9.9882 | 0.00 %<!-- /ccx --> | 0.1 % |
 
 ## The cases
@@ -181,6 +188,14 @@ Verifies plasticity (CalculiX). a 10 x 10 x 40 mm steel bar on rollers at x = 0,
 
 - **plastic_strain**, theory: the stress is uniform, so the element holds it exactly; what is left is CalculiX's increments, each converged to its residual, and the plastic strain carried from its integration points to the nodes.
 
+### A cross-ply plate under pressure, as a laminated shell (`shell_laminate`)
+
+Verifies static shell. a 100 x 100 x 1 mm plate, its top face a [0/90/90/0] laminate of four 0.25 mm plies of Reddy's material (E1 250, E2 10, G12 = G13 5, G23 2 GPa, nu12 0.25; Xt 1500, Xc 1200, Yt 50, Yc 250, S 70 MPa), the fibre reference along x, simply supported (each rim held across the plate), 0.01 MPa on its top; 4 mm elements; the middle's deflection and the bottom 0-degree ply's fibre stress and Tsai-Wu index (as the inverse of the strength ratio).
+
+- **w_middle**, theory: the element converges to the series as h^2: +0.17 % at 64 a side on a structured mesh with the edges' tangential rotation held as SS-1 holds it (tests/test_fem_shell.cpp); held as here, that rotation free, +0.85 % at 32 a side, and Netgen's unstructured 25 across adds a few tenths.
+- **sigma1_bottom_ply**, theory: a ply's stress is its element's, from the element's constant curvature at its middle, and the peak is the largest over the elements: at the plate's middle the moment is flat, and an element there reads it to under a percent at 4 mm (-0.46 % at 32 a side on a structured mesh).
+- **tsai_wu_bottom_ply**, theory: the index of the stresses above, near linear in them (a strength ratio): as sigma1's.
+
 ### A cantilever strip's first frequency, as shells (`shell_modal`)
 
 Verifies modal shell. a 100 x 10 x 1 mm steel strip (E 210 GPa, nu 0.3, 7850 kg/m^3) clamped at x = 0, its top face solved as shell elements; 2 mm elements.
@@ -199,6 +214,20 @@ Verifies static shell. a 100 x 100 x 1 mm steel plate (E 210 GPa, nu 0.3), its t
 Verifies static shell. a cylindrical roof, mid-surface radius 25, 50 long, 80 degrees of arc, 0.25 thick, E 4.32e8 and nu 0 stated by the study (its units read as mm and MPa); its outer face solved as shell elements under 90 a unit of mid-surface area downwards; its curved end held across the axis (a diaphragm), its straight sides free, half its length with a roller on the middle (a symmetry plane); 1.5 mm elements; the vertical motion of a free edge's middle.
 
 - **w_free_edge**, benchmark: the published value is a converged deep-shell answer, which converged shell elements put at 0.300-0.302; a flat facet converges to it as h^2 from below (-0.6 % at 24 x 24 on a quarter, tests/test_fem_shell.cpp).
+
+### A shell plate tied to a solid block (a T joint) (`shell_solid_t`)
+
+Verifies static shell. a 100 x 20 x 2 mm steel plate standing on its rim on a 40 x 20 x 20 mm steel block, two bodies of one part: the plate's face solved as shells and tied to the block (shells: [{faces, tie: [block]}]), the block as tet10, fixed on its underside; 10 N across the plate's top rim; 2 mm elements; the tip's motion.
+
+- **tip**, theory: the block is not a rigid wall: the plate's root moment enters it over a 2 mm footprint and turns it a little, which the built-in beam leaves out. The same part as one solid body in tet10 reads 1.1890, 1.1949 and 1.1961 mm at 2, 1 and 0.7 mm (229 k tets), +0.4 % over the beam; the tied model 1.2048 at 2 mm, +0.7 % over that. Tied by its translations alone the plate would be a hinge and the answer unbounded.
+
+### A stepped strip, as shells of two walls (`shell_step`)
+
+Verifies static shell. a 400 x 20 mm steel strip (E 210 GPa), 2 mm thick over x < 200 and 1 mm beyond, flush on top; its two top faces (meeting along an edge) the shell, each at its own measured wall, or (pull_lift_underside) its stepped underside's two faces; clamped at x = 0; 100 N along x on the tip's rim (through the thin part's mid-surface) and, in another study, 0.1 N down on it; 2.5 mm elements; the tip's motion across the strip.
+
+- **pull_lift**, theory: the answer is the step's offset alone, which the nodes split onto each wall's mid-surface and tied carry exactly (-0.26 % at 2.5 mm, -0.37 % at 10); the walls' mean mid-surface the first round met them at read +0.87 % and +5.6 %. What is left is the clamp's reach (the root's nodes within half a wall of the face are held) and the strip's Poisson bending, each a few tenths of a percent at L/t = 200.
+- **push_tip**, theory: bending of each part by its own wall, which the offset does not change; the clamp's reach and the anticlastic curvature a clamp holds near the root stiffen it by a few tenths of a percent (-0.6 %).
+- **pull_lift_underside**, theory: the two underside faces do not meet: the free-edge ties join them across the riser, node to nearest node, the same rigid offset (-0.91 % at 2.5 mm; at 10 mm, -3.2 %, a coarse edge's nearest nodes lying off each other along it).
 
 ### Conduction through a pipe wall (`thermal_pipe`)
 
