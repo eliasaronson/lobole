@@ -256,13 +256,14 @@ def _step(temps, ic, c, mcp, ncell, g, mdot_cp, dt, uniform, t_air):
 
 
 def endurance_rows(g, q, p_kw=None, brake_frac=0.5, use_derate=True,
-                   uniform=False, record=True):
-    """fs_laptime.endurance for pack C with the row model."""
+                   uniform=False, record=True, pk=None, ncell=None):
+    """fs_laptime.endurance with the row model: pack C (or `pk`, its cells
+    per row `ncell`)."""
     pm = S.POWER_MAP
     p_kw = p_kw or pm["endurance_kw"]
-    pk = LT.PACKS[2]
+    pk = pk or LT.PACKS[2]
     assert pk["cell"] == "P50B"
-    ncell = row_cells()
+    ncell = ncell or row_cells()
     mdot_cp = RHO * q * CP_AIR
     k = LT.track(LT.ENDURANCE_LAP)
     laps = int(round(LT.ENDURANCE_KM * 1000 / (len(k) * LT.DS)))
@@ -308,6 +309,56 @@ def endurance_rows(g, q, p_kw=None, brake_frac=0.5, use_derate=True,
             "t_air_out_max_c": round(t_air_out_max, 1),
             "t_rows_end_c": [round(t, 1) for t in temps],
             "laps_derated": derated_laps, "laps": rows}
+
+
+def pack_d(g_c, q_c):
+    """Pack D (P50B 140s4p, eight sections; fs_laptime.PACKS[3]) against
+    C on the row model. D is C's bank grown along the air: the same 16
+    columns and two layers, 28 cells a row, 20 rows for C's 15 (the box
+    1/3 longer, the sections' walls where C's are). The same fans: their
+    operating point and the cells' conductance re-solved for the longer
+    bank. Both at their lap-model best endurance maps (laptime.json) and
+    C's design map, derate on."""
+    global N_ROWS
+    out = {"how": pack_d.__doc__.split("\n\n")[0].replace("\n", " ")}
+    n0 = N_ROWS
+    try:
+        N_ROWS = n0 * 4 // 3
+        op = operating_point()
+        cond = conductance(op["q_m3s"])
+        ncell = [A.CELLS * 4 // 3 // N_ROWS] * N_ROWS
+        out["d_geometry"] = {"rows": N_ROWS, "cells_per_row": ncell[0],
+                             "cells": sum(ncell)}
+        out["d_operating_point"] = {"q_l_s": op["q_l_s"],
+                                    "dp_pa": op["dp_pa"]}
+        out["d_conductance_w_k"] = cond["g_design_w_k"]
+        rows = []
+        for p_kw, bf in ((35.0, 0.5), (50.0, 0.5), (45.0, 0.5)):
+            r = endurance_rows(cond["g_design_w_k"], op["q_m3s"],
+                               p_kw=p_kw, brake_frac=bf, record=False,
+                               pk=LT.PACKS[3], ncell=ncell)
+            rows.append({"pack": "D", "endurance_kw": p_kw,
+                         "brake_frac": bf, "time_s": r["time_s"],
+                         "hottest_c": r["t_hottest_max_c"],
+                         "air_out_c": r["t_air_out_max_c"],
+                         "laps_derated": r["laps_derated"],
+                         "soc_end": r["soc_end"],
+                         "e_scored_kwh": r["e_scored_kwh"],
+                         "points": points(r)})
+    finally:
+        N_ROWS = n0
+    for p_kw, bf in ((35.0, 0.5), (35.0, 0.4)):
+        r = endurance_rows(g_c, q_c, p_kw=p_kw, brake_frac=bf, record=False)
+        rows.append({"pack": "C", "endurance_kw": p_kw, "brake_frac": bf,
+                     "time_s": r["time_s"],
+                     "hottest_c": r["t_hottest_max_c"],
+                     "air_out_c": r["t_air_out_max_c"],
+                     "laps_derated": r["laps_derated"],
+                     "soc_end": r["soc_end"],
+                     "e_scored_kwh": r["e_scored_kwh"],
+                     "points": points(r)})
+    out["runs"] = rows
+    return out
 
 
 def points(r):
@@ -410,6 +461,11 @@ def main():
                      "e_scored_kwh": r["e_scored_kwh"],
                      "soc_end": r["soc_end"], "points": points(r)})
     out["map_sweep_with_derate"] = maps
+    out["pack_d"] = pack_d(g, q)
+    for r in out["pack_d"]["runs"]:
+        print("pack", r["pack"], r["endurance_kw"], "kW:", r["time_s"], "s,",
+              "hottest", r["hottest_c"], "C, derated laps",
+              r["laps_derated"], "points", r["points"])
     base = runs["rows, no derate (what the AMS would see)"]
     des = runs["design: rows, derate on"]
     out["runs"] = runs
