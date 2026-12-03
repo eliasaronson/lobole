@@ -34,6 +34,7 @@ sys.path.insert(0, HERE)
 import fs_mount as M            # noqa: E402
 
 FRAME = "Frame (car)/Frame"
+WITH_DRIVER = "Car with driver"     # the car and its driver (stage_car)
 # what could not be held as designed: a run collects them all and the
 # caller stops on them (a gap is fixed in the part, not the check)
 PROBLEMS = []
@@ -162,89 +163,6 @@ def fasten(d, name, a_occ, b_occ):
                        derive="pose"), name)["id"]
 
 
-MIR = np.diag([1.0, -1.0, 1.0])
-
-
-def mount_corners(d, T, fr):
-    """The four corners (corner_mounting): the left parts drilled and
-    completed, the motor's end caps placed, every fastener placed on both
-    sides, the bearings pressed in."""
-    import corner_mounting as CMT
-    rows = []
-    CMT.build_cap(d)
-    for axle, sx in (("front", "FL"), ("rear", "RL")):
-        asm = f"susp_{axle}"
-        rx = sx[0] + "R"
-        hub = {s: T[f"{asm}/hub_{s}"] for s in (sx, rx)}
-        wc = {s: T[f"{asm}/wheelcentre_{s}"] for s in (sx, rx)}
-        # the studs' places in the hub's frame, from each side's centre
-        need = []
-        for s in (sx, rx):
-            for x, y in CMT.ang_pts(6, CMT.HUB_PCD / 2.0, CMT.HUB_PHASE):
-                w = M.Tree.world(wc[s], (x, y, CMT.HUB_FLANGE[0]))
-                q = M.Tree.local(hub[s], w)
-                if not any(np.hypot(q[0] - a, q[1] - b) < 0.05
-                           for a, b in need):
-                    need.append((float(q[0]), float(q[1])))
-        CMT.build_geometry(d, sx, need)
-        # the end caps: the left on the left motor's placement, the right
-        # its mirror (as the right corner's parts are)
-        mo = _quat(d, asm, f"motor_{sx}")
-        cap = M.ok(d.call("add_occurrence", part=CMT.CAP_PART,
-                          name=f"motor end cap {sx}",
-                          transform=mo["transform"]), "cap")["id"]
-        fasten(d, f"motor end cap {sx} on motor", mo["id"], cap)
-        capr = M.ok(d.call("add_occurrence", name=f"motor end cap {rx}",
-                           mirror_of={"occurrence": cap, "plane": "XZ"}),
-                    "cap R")["id"]
-        mor = _quat(d, asm, f"motor_{rx}")
-        fasten(d, f"motor end cap {rx} on motor", mor["id"], capr)
-        occ = {o["name"]: o["id"] for o in
-               d.call("list_occurrences")["occurrences"]}
-        n = 0
-        for (what, std, size, length, head, out, nut_u, rides,
-             frame) in CMT.fasteners_local():
-            for s in (sx, rx):
-                ref = wc[s] if frame == "wheel" else hub[s]
-                if frame == "upright" and s == rx:
-                    # the right corner is the left mirrored: its fastener
-                    # is the left one's mirror image (a screw keeps its
-                    # hand: placed, not mirrored)
-                    hl = M.Tree.world(hub[sx], head)
-                    ol = M.Tree.world_dir(hub[sx], out)
-                    h, o = MIR @ hl, MIR @ ol
-                    nu = None if nut_u is None else MIR @ M.Tree.world(
-                        hub[sx], (head[0], head[1], nut_u))
-                else:
-                    h = M.Tree.world(ref, head)
-                    o = M.Tree.world_dir(ref, out)
-                    nu = None if nut_u is None else M.Tree.world(
-                        ref, (head[0], head[1], nut_u))
-                grip = 0.0 if nu is None else float(np.linalg.norm(h - nu))
-                sc, nt = M.bolt(d, h, o, size, grip, std=std,
-                                nut=nu is not None, length=length)
-                part_occ = occ[f"{rides}_{s}"]
-                fasten(d, f"{what} {s} {n}", part_occ, sc)
-                if nt:
-                    fasten(d, f"{what} nut {s} {n}", part_occ, nt)
-                n += 1
-        rows.append({"axle": axle, "fasteners": n})
-    # the bearings pressed in, the end caps clamped on the sleeves' ends
-    T2 = M.Tree(d, "Car")
-    for axle, sx in (("front", "FL"), ("rear", "RL")):
-        asm = f"susp_{axle}"
-        for s in (sx, sx[0] + "R"):
-            for other in ("upright_mach", "hub"):
-                M.join_touching(d, "press", f"bearings {s} in {other}",
-                                T2[f"{asm}/bearings_{s}"],
-                                T2[f"{asm}/{other}_{s}"])
-            M.join_touching(d, "clamp", f"motor end cap {s} on the sleeve",
-                            T2[f"{asm}/motor end cap {s}"],
-                            T2[f"{asm}/upright_mach_{s}"])
-            rows.append({"corner": s, "press": 2, "clamp": 1})
-    return rows
-
-
 # ---------------------------------------------------------------------------
 def _occ_ids(d, asm):
     d.call("set_active_part", part=asm)
@@ -343,38 +261,77 @@ def mount_accumulator(d, T, fr):
         M.drill(d, part, wall_holes, "rivnut (M5)")
     rows.append({"what": "lid", "screws": len(lid_pts),
                  "size": "ISO 7380 M5x8 into rivnuts"})
-    # the fans: four M4 through the lid into each top fan's corner holes;
-    # the connectors: two M5 from inside the bay through the wall
-    d.call("set_active_part", part="Accumulator")
-    xc = (A.FAN_X[0] + A.FAN_X[1]) / 2.0
-    fan_pts = [(xc + sx * 41.25, yc + sy * 41.25) for yc in A.FAN_Y
-               for sx in (-1, 1) for sy in (-1, 1)]
-    for x, y in fan_pts:
-        M.bolt(d, (x, y, A.Z_TOP), (0, 0, 1.0), "M4", 0.0, std="iso7380",
-               nut=False, length=10.0)
-    M.drill(d, A.PARTS["lid"], [((x, y, A.Z_TOP), (0, 0, 1.0), 4.5, -4.0,
-                                 1.0) for x, y in fan_pts], "fan screw hole")
-    M.drill(d, A.PARTS["envelopes"], [((x, y, A.Z_TOP), (0, 0, 1.0), 4.0,
-                                       -12.0, -2.0) for x, y in fan_pts],
-            "fan screw thread (M4)")
-    hv = [e for e in A.ENVELOPES if e[0].startswith("HV connector")][0]
-    zc = (hv[3][0] + hv[3][1]) / 2.0
-    con = [(hv[1][0] + 12.0, zc), (hv[1][1] - 12.0, zc)]
+    # the bay's items (fs_accumulator.electrical_items), each its own
+    # part: the floor items on screws through their feet (or boards) into
+    # rivnuts in the floor, the fans on M4 through the lid and both fans of
+    # a stack to a nut under the lower one, the connectors on screws from
+    # inside the bay through the left wall into them
+    # (a threaded hole drawn at the screw's own diameter, as round 3's
+    # rivnuts: a smaller one reads as a clash with the screw)
+    tap = {"M4": 4.0, "M5": 5.0}
     y_in = A.W_IN / 2.0
-    d.call("set_active_part", part="Accumulator")
-    for x, z in con:
-        M.bolt(d, (x, y_in, z), (0, -1.0, 0), "M5", 0.0, std="iso7380",
-               nut=False, length=12.0)
-    M.drill(d, A.PARTS["side"], [((x, y_in, z), (0, 1.0, 0),
-                                  M.clearance_d("M5"), -0.5,
-                                  A.WALL_T + 0.5) for x, z in con],
-            "connector screw hole")
-    M.drill(d, A.PARTS["envelopes"], [((x, y_in, z), (0, 1.0, 0), 5.0,
-                                       A.WALL_T - 0.5, 12.5)
-                                      for x, z in con],
-            "connector screw thread (M5)")
-    rows.append({"what": "fans, HV connector", "screws": len(fan_pts) +
-                 len(con)})
+    n_items = {}
+    floor_threads = []
+    for it in A.electrical_items():
+        hold = it["hold"]
+        if hold[0] == "floor":
+            size = hold[1]
+            part_holes = []
+            for x, y in hold[2]:
+                ztop = max(z[1] for _, xs, ys, z in it["boxes"]
+                           if xs[0] <= x <= xs[1] and ys[0] <= y <= ys[1])
+                grip = ztop - A.Z_FLOOR
+                part_holes.append(((x, y, A.Z_FLOOR), (0, 0, 1.0),
+                                   M.clearance_d(size), -0.5, grip + 0.5))
+                for a in it["at"]:
+                    d.call("set_active_part", part="Accumulator")
+                    M.bolt(d, (x + a[0], y + a[1], ztop), (0, 0, 1.0), size,
+                           grip, std="iso7380", nut=False,
+                           length=M.screw_length(grip, size, nut=False,
+                                                 tapped=A.FLOOR_T + 1.0),
+                           name=f"{it['part']} screw")
+                    floor_threads.append(((x + a[0], y + a[1], A.Z0),
+                                          (0, 0, 1.0), tap[size], -0.5,
+                                          A.FLOOR_T + 0.5))
+            M.drill(d, it["part"], part_holes, "foot screw hole")
+        elif hold[0] == "lid":
+            size = hold[1]
+            fh = A.FAN["size_mm"][2]
+            grip = A.Z_TOP - A.FAN_Z[0]          # lid, its 1 mm, two fans
+            pts = []
+            for x, y in hold[2]:
+                for dy in sorted({a[1] for a in it["at"]}):
+                    pts.append((x, y + dy))
+            d.call("set_active_part", part="Accumulator")
+            for x, y in pts:
+                M.bolt(d, (x, y, A.Z_TOP), (0, 0, 1.0), size, grip,
+                       std="iso4762", length=85.0, name="TSAC fan screw")
+            M.drill(d, A.PARTS["lid"], [((x, y, A.Z_TOP), (0, 0, 1.0),
+                                         4.5, -A.LID_T - 1.0, 1.0)
+                                        for x, y in pts], "fan screw hole")
+            M.drill(d, it["part"], [((x, y, A.FAN_Z[0]), (0, 0, 1.0), 4.5,
+                                     -0.5, fh + 0.5) for x, y in hold[2]],
+                    "corner hole")
+        elif hold[0] == "wall":
+            size = hold[1]
+            d.call("set_active_part", part="Accumulator")
+            L = {"M4": 10.0, "M5": 12.0}[size]
+            for x, z in hold[2]:
+                M.bolt(d, (x, y_in, z), (0, -1.0, 0), size, 0.0,
+                       std="iso7380", nut=False, length=L,
+                       name=f"{it['part']} screw")
+            M.drill(d, A.PARTS["side"], [((x, y_in, z), (0, 1.0, 0),
+                                          M.clearance_d(size), -0.5,
+                                          A.WALL_T + 0.5)
+                                         for x, z in hold[2]],
+                    f"{it['part']} screw hole")
+            M.drill(d, it["part"], [((x, y_in, z), (0, 1.0, 0), tap[size],
+                                     A.WALL_T - 0.5, L + 0.5)
+                                    for x, z in hold[2]], "thread")
+        n_items[it["part"]] = len(it["at"])
+    M.drill(d, A.PARTS["floor"], floor_threads, "rivnut")
+    rows.append({"what": "the bay's items, one part each", "items":
+                 n_items, "floor_screws": len(floor_threads)})
     # the joints last: a hole cut through a face renames it, and a joint
     # made on the face before would no longer find it
     weld_touching_pairs(d, T, sheets, "weld", "TSAC box", rows)
@@ -404,17 +361,32 @@ def mount_accumulator(d, T, fr):
          T[f"{opn}/{A.PARTS['airbox']}"], T[floor])
     rows.append({"what": "brackets, gussets, liners, AIR box",
                  "kind": "weld/bond"})
-    # the maintenance plugs: each clipped on its segment's top cover
-    plugs = T[f"{box}/{A.PARTS['plugs']}"]
+    # the voltage indicator: its panel nut clamps it on the left wall
+    d.call("set_active_part", part=T.asm)
+    for it in A.electrical_items():
+        if it["hold"][0] == "clamp":
+            soft(M.join_touching, d, "clamp", f"{it['part']} on the wall",
+                 T[f"{opn}/{it['part']}"],
+                 T[f"{opn}/{A.PARTS['side']}"])
+    # the maintenance plugs: each clipped on its segment's top cover (the
+    # pack end's on the partition's front face)
     n = 0
-    for k in sorted(acc):
-        if k.startswith(box + "/Segment"):
-            dist, pa, pb = M.contact(d, {"occurrence": plugs["key"]},
+    targets = [k for k in sorted(acc) if k.startswith(box + "/Segment")] + \
+        [f"{opn}/{A.PARTS['partition']}"]
+    for name, _ in A.plug_placements():
+        pl = T[f"{box}/{name}"]
+        done = False
+        for k in targets:
+            dist, pa, pb = M.contact(d, {"occurrence": pl["key"]},
                                      {"occurrence": k})
             if dist <= M.JOINT_TOUCH_MM:
-                M.joint(d, "clip", f"maintenance plug on {k.split('/')[-1]}",
-                        plugs, pa, T[k], pb)
+                M.joint(d, "clip", f"{name} on {k.split('/')[-1]}", pl, pa,
+                        T[k], pb)
                 n += 1
+                done = True
+                break
+        if not done:
+            PROBLEMS.append(f"{name}: touches no segment nor the partition")
     rows.append({"what": "maintenance plugs", "kind": "clip", "joints": n})
     return rows
 
@@ -518,6 +490,12 @@ def mount_cockpit(d, T, fr):
                         along=26.0, out=20.0)
         seat_bolts.append(xy)
     _set_material(d, FRAME_TABS, "steel")
+    # the harness through the seat (round 4, fs_safety.seat_cuts: T 5.3.3,
+    # T 5.4.2): a notch at each rear corner of the pan for the lap anchor
+    # and its belts, a slot in the back for each shoulder strap
+    import fs_safety as SF
+    for nm, xs, ys, zs in SF.seat_cuts(g):
+        _cut_box(d, "Seat", nm, xs, ys, zs)
     # bolts, in the cockpit's assembly
     d.call("set_active_part", part="Cockpit (car)")
     for x, y in pedal_bolts:
@@ -594,7 +572,9 @@ def mount_cockpit(d, T, fr):
             mc_holes.append((head, (1.0, 0, 0), 9.0,
                              -fl[2] - (bx[1] - bx[0]) - 1.0, 1.0))
     M.drill(d, "Pedal box", bores + [h for h in mc_holes], "MC holes")
-    M.drill(d, "Master cylinders", mc_holes, "flange bolt hole")
+    # the cylinder part is the first one (y = mc_ys[0]); the second is its
+    # mirror image (fs_controls.second_placement), its holes with it
+    M.drill(d, C.MC_PART, mc_holes[:2], "flange bolt hole")
     rows.append({"what": "pedals", "pivot": "M12", "mc": "4 x M8"})
     # joints
     T3 = M.Tree(d, "Car")
@@ -610,6 +590,26 @@ def mount_cockpit(d, T, fr):
          T3[f"{ck}/Head restraint pad"], T3[f"{ck}/Head restraint support"])
     soft(weld_to_frame, d, T3, fr, f"{ck}/Head restraint support",
          kind="clamp", rows=rows, name="head restraint stand-off")
+    # the brake's bought parts (round 4): each reservoir strapped on the
+    # pedal box's shelf, its -4AN feed hose on its outlet and the
+    # cylinder's inlet; the balance bar's sleeve pressed into the pedal's
+    # bar bore, each clevis pinned on its cylinder's pushrod
+    soft(M.join_touching, d, "press", "balance bar sleeve in the pedal",
+         T3[f"{ck}/{C.BAR_PART}"], T3[f"{ck}/Brake pedal"])
+    for sfx in ("", " 2"):
+        res = T3[f"{ck}/{C.RES_PART}{sfx}"]
+        hose = T3[f"{ck}/{C.RES_HOSE_PART}{sfx}"]
+        mc = T3[f"{ck}/{C.MC_PART}{sfx}"]
+        soft(M.join_touching, d, "clamp", f"reservoir{sfx} on its shelf",
+             res, T3[f"{ck}/Pedal box"])
+        soft(M.join_touching, d, "clamp", f"feed hose{sfx} on the reservoir",
+             hose, res)
+        soft(M.join_touching, d, "clamp", f"feed hose{sfx} on the cylinder",
+             hose, mc)
+        soft(M.join_touching, d, "clip", f"clevis{sfx} on its pushrod",
+             mc, T3[f"{ck}/{C.BAR_PART}"])
+    rows.append({"what": "brake parts", "joints": "bar press, reservoir "
+                 "clamps, feed hose clamps, clevis pins"})
     return rows
 
 
@@ -641,6 +641,23 @@ def _box(d, part, name, xs, ys, zs):
         "uAxis": [1.0, 0.0, 0.0]},
         [(xs[0], ys[0]), (xs[1], ys[0]), (xs[1], ys[1]), (xs[0], ys[1])],
         zs[1] - zs[0])
+
+
+def _cut_box(d, part, name, xs, ys, zs):
+    """An axis-aligned box cut from every body of `part` it meets."""
+    d.call("set_active_part", part=part)
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": name, "plane": {
+            "origin": [0.0, 0.0, float(zs[0])], "normal": [0.0, 0.0, 1.0],
+            "uAxis": [1.0, 0.0, 0.0]},
+        "entities": [{"type": "line", "a": [float(a[0]), float(a[1])],
+                      "b": [float(b[0]), float(b[1])]} for a, b in zip(
+            [(xs[0], ys[0]), (xs[1], ys[0]), (xs[1], ys[1]), (xs[0], ys[1])],
+            [(xs[1], ys[0]), (xs[1], ys[1]), (xs[0], ys[1]),
+             (xs[0], ys[0])])]}), name)
+    return M.ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": name, "sketch_id": sk["id"],
+        "distance": float(zs[1] - zs[0]), "mode": "cut"}), name)
 
 
 def _union(d, part, name, target, tool):
@@ -737,7 +754,9 @@ def build_mount_parts(d, rows):
     nose = []
     zs = (220.0, 240.0)
     for s in (1.0, -1.0):
-        pts = [(xa, s * (yb - 2.0)), (xbk, s * (yb - 2.0)),
+        # outboard of the AIP's edge (round 4: it covers the bulkhead out
+        # to the tubes' centrelines, |y| 185; the brackets started at 183)
+        pts = [(xa, s * (yb + 0.5)), (xbk, s * (yb + 0.5)),
                (xbk, s * half_in(xbk)), (xa, s * half_in(xa))]
         _poly_prism(d, NOSE_BRACKETS, f"nose bracket {'L' if s > 0 else 'R'}",
                     {"origin": [0.0, 0.0, zs[0]], "normal": [0.0, 0.0, 1.0],
@@ -966,10 +985,8 @@ SOURCES = [
     ("TSAC insulation liners", _m("machined", "FR4 and Nomex 410 sheet, "
                                   "routed")),
     ("TSAC AIR enclosure", _m("machined", "FR4 panels, routed and bonded")),
-    # "TSAC electrical envelopes" (fans, AIRs, fuse, AMS, IMD, connectors
-    # in one part) and "TSAC maintenance plugs" stay unsourced: a BOM row
-    # is one purchase, and these are several vendors' parts in one
-    # modelled part (to split; the receipt lists them)
+    # the bay's items and the maintenance plug: one part per purchase,
+    # each declared where it is built (fs_accumulator.electrical_items)
     ("Segment", _m("weldment", "Molicel INR-21700-P50B cells spot-welded "
                    "to their busbars in printed PETG holders")),
     ("TSAC bracket", _m("machined", "8 mm 6061 plate and its doubler, "
@@ -981,8 +998,17 @@ SOURCES = [
                            "release")),
     ("Brake pedal", _m("machined", "7075-T6")),
     ("Pedal box", _m("weldment", "6061 tray, bracket and clevises")),
-    ("Master cylinders", _b("Tilton Engineering", "2 x 76-625 (5/8 in "
-                            "bore) + 2 x 72-577 reservoirs")),
+    ("Master cylinder", _b("Tilton Engineering", "76-625 (76-series, "
+                           "5/8 in bore, flange mount)", why="one a "
+                           "circuit, the second placed as the first's "
+                           "mirror image (a symmetric part)")),
+    ("Brake reservoir hose", _b("Goodridge", "-4 rubber feed hose "
+                                "(200 series) by the metre, two crimped "
+                                "ends", why="cut to length")),
+    ("Brake reservoir", _b("Tilton Engineering", "72-577 remote "
+                           "reservoir")),
+    ("Balance bar", _b("Tilton Engineering", "72-250 balance bar "
+                       "assembly")),
     ("Seat", _m("layup", "CFRP over foam")),
     ("Firewall insulator", _m("machined", "1.5 mm FR4, routed")),
     ("Firewall aluminium", _m("sheet", "0.5 mm aluminium",
@@ -1050,6 +1076,18 @@ def _catalogue_override(d, part, mass_g):
                     mass_g=mass_g * b["volume_mm3"] / v), f"{part} mass")
 
 
+def _drawing(d, part):
+    """A drawing with one view of the part (a made part's output), once."""
+    nm = f"{part} (drawing)"
+    have = {x["name"] for x in d.call("list_drawings")["drawings"]}
+    if nm in have:
+        return 0
+    M.ok(d.call("create_drawing", name=nm), nm)
+    M.ok(d.call("add_drawing_view", drawing=nm, source=part,
+                orientation="iso", quality="fast"), nm)
+    return 1
+
+
 def source_parts(d, asm="Car"):
     """Every BOM row of `asm` (the driver's aside) given its source;
     drawings made where a made part's output is one."""
@@ -1063,7 +1101,19 @@ def source_parts(d, asm="Car"):
             continue
         spec = source_of(part)
         if spec is None:
-            missing.append(part)
+            # declared where it was built (fs_accumulator's bay items):
+            # only its drawing, if its process takes one, is made here
+            got = d.call("get_part_source", part=part)
+            src = got.get("effective")
+            if src in ("bought", "made"):
+                proc = (got.get("source") or {}).get("process")
+                if proc in ("machined", "turned", "layup", "cast",
+                            "weldment"):
+                    drawings += _drawing(d, part)
+                done.append({"part": part, "source": src,
+                             "declared": "where it is built"})
+            else:
+                missing.append(part)
             continue
         if spec["source"] == "bought":
             kw = {k: spec[k] for k in ("vendor", "part_number", "url",
@@ -1084,14 +1134,7 @@ def source_parts(d, asm="Car"):
             M.ok(d.call("set_part_source", part=part, source="made",
                         process=proc), f"{part} source")
             if proc in ("machined", "turned", "layup", "cast", "weldment"):
-                nm = f"{part} (drawing)"
-                have = {x["name"] for x in
-                        d.call("list_drawings")["drawings"]}
-                if nm not in have:
-                    M.ok(d.call("create_drawing", name=nm), nm)
-                    M.ok(d.call("add_drawing_view", drawing=nm, source=part,
-                                orientation="iso", quality="fast"), nm)
-                    drawings += 1
+                drawings += _drawing(d, part)
         done.append({"part": part, **{k: v for k, v in spec.items()
                                       if v is not None}})
     return {"sourced": len(done), "drawings": drawings, "not_ours": missing,
@@ -1103,18 +1146,22 @@ SYSTEMS = ["Frame (car)", "susp_front", "susp_rear", "Accumulator",
 
 
 def requirements(d):
-    """The car's `attached` requirement (ground: the frame; the systems
-    this round holds, the driver aside: a harness is the next round's) and
-    a `sourced` one per system assembly."""
+    """The car's `attached` requirement, in `Car with driver` (ground: the
+    frame; every system and the driver, whom the harness holds), a
+    `sourced` one per system assembly and one on the whole car (the driver
+    is no part of it)."""
     from lobole.sdk import App
     app = App(d)
     ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    d.call("set_active_part", part=WITH_DRIVER)
+    out = [app.require("car and driver: every part held to the frame", {
+        "kind": "attached", "document": ids[WITH_DRIVER],
+        "ground": [f"Car/{FRAME}"],
+        "occurrences": [f"Car/{s}" for s in SYSTEMS] + ["Driver"]},
+        source="the mounting round (fs_car_mount); round 4: the driver "
+        "held by the harness")]
     d.call("set_active_part", part="Car")
-    out = [app.require("car: every part held to the frame", {
-        "kind": "attached", "document": ids["Car"],
-        "ground": [FRAME], "occurrences": SYSTEMS},
-        source="the mounting round (fs_car_mount)")]
-    for s in SYSTEMS:
+    for s in SYSTEMS + ["Car"]:
         out.append(app.require(f"{s}: every part bought or made", {
             "kind": "sourced", "document": ids[s]},
             source="the mounting round (fs_car_mount)"))
@@ -1140,7 +1187,9 @@ def mount_car(d):
     step("mounting parts", build_mount_parts, d, parts_rows)
     P = rec["mounting parts"]
     rec["mounting parts"] = parts_rows
-    step("corners", mount_corners, d, T, fr)
+    # (the corners are fastened in the corner stage's own project,
+    # corner_mounting.mount_axle: corner_on_suspension.lob, which the car
+    # starts from)
     step("accumulator", mount_accumulator, d, T, fr)
     step("cockpit", mount_cockpit, d, T, fr)
     step("bodywork and wings", mount_body_aero, d, T, fr, P)

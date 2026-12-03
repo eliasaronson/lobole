@@ -144,23 +144,28 @@ def join_touching(d, kind, name, la, lb, a_body=None, b_body=None):
     return joint(d, kind, name, la, pa, lb, pb)
 
 
-def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None):
+def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,
+         name=None):
     """A screw whose head bears at `head` (world, in the active assembly's
     frame: every sub-assembly is placed at the identity), its shank going
     along -out through `grip` mm of material, and its nut on the far face.
+    `name` names the occurrences where they are placed (the BOM row stays
+    the designation): the screw `name`, its nut "<name> nut".
     Returns (screw occurrence, nut occurrence or None)."""
     out = HW.unit(out)
     head = np.asarray(head, float)
     L = length or (HW.bolt_length(grip, size, nut) if std == "iso4017"
                    else screw_length(grip, size, nut))
+    kw = {"name": name} if name else {}
     r = ok(d.call("add_fastener", standard=std, size=size, length=float(L),
                   position=[float(v) for v in head],
-                  orientation=HW.quat_z(-out)), f"{std} {size}")
+                  orientation=HW.quat_z(-out), **kw), f"{std} {size}")
     n = None
     if nut:
+        kn = {"name": f"{name} nut"} if name else {}
         nr = ok(d.call("add_fastener", standard="iso4032", size=size,
                        position=[float(v) for v in head - out * grip],
-                       orientation=HW.quat_z(out)), f"nut {size}")
+                       orientation=HW.quat_z(out), **kn), f"nut {size}")
         n = nr["occurrence"]
     return r["occurrence"], n
 
@@ -204,7 +209,7 @@ def drill(d, part, holes, name):
 
 def clearance_d(size):
     """ISO 273 medium clearance hole."""
-    return {"M5": 5.5, "M6": 6.6, "M8": 9.0, "M10": 11.0,
+    return {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M10": 11.0,
             "M12": 13.5}[size]
 
 

@@ -41,6 +41,7 @@ from lobole.client import Client  # noqa: E402
 
 OUT = K.OUT
 PROJECT = os.path.join(OUT, "car.lob")
+WITH_DRIVER = "Car with driver"
 KEYFILE = os.path.join(OUT, "cache", "car_key.json")
 RENDERS = os.path.join(OUT, "renders")
 
@@ -150,7 +151,7 @@ def build(d, rec):
         top = {}
         for sub in ("Frame (car)", "susp_front", "susp_rear", "Accumulator",
                     "Cockpit (car)", "Aero (car)", "Bodywork (car)",
-                    "Driver", "Systems (car)"):
+                    "Systems (car)"):
             top[sub] = K.ok(d.call("add_occurrence", part=sub, name=sub,
                                    fixed=True), sub)["id"]
         hidden = []
@@ -162,6 +163,14 @@ def build(d, rec):
                                 visible=False), o["name"])
                     hidden.append(f"{asm}/{o['name']}")
         out["hidden"] = hidden
+        # the car and its driver: the driver is no part of the car (not a
+        # BOM row, nothing bought or made), so `Car` is the car and `Car
+        # with driver` places it and the driver, whom the harness holds
+        d.call("add_assembly", name=WITH_DRIVER)
+        d.call("set_active_part", part=WITH_DRIVER)
+        top_d = {n: K.ok(d.call("add_occurrence", part=n, name=n,
+                                fixed=True), n)["id"]
+                 for n in ("Car", "Driver")}
         d.call("set_active_part", part="Car")
     with rec.step("systems: weld the tabs to the frame"):
         import stage_systems as SS
@@ -174,6 +183,11 @@ def build(d, rec):
                                        if r.get("gap_mm") is not None])
         out["systems"]["weld_errors"] = [r for r in rows if r.get("error")]
         d.call("set_active_part", part="Car")
+    # (a checkpoint before the mounting: fs_car_mount can be run on it
+    # alone while it is worked on)
+    K.ok(d.call("save_project", path=os.path.join(OUT, "cache",
+                                                  "car_premount.lob")),
+         "save")
     # the mounting round: what holds every part, and where it comes from
     with rec.step("mounting and sources (fs_car_mount)"):
         import fs_car_mount as CM
@@ -186,6 +200,11 @@ def build(d, rec):
         out["systems"]["joints"] = len([r for r in jr
                                         if r.get("gap_mm") is not None])
         out["systems"]["joint_errors"] = [r for r in jr if r.get("error")]
+        # the harness holds the driver: its joints in `Car with driver`
+        jd = SS.make_joints(d, {"joints": D_sys.get("joints_driver", [])},
+                            built, WITH_DRIVER,
+                            [top_d["Car"], top["Systems (car)"]])
+        out["systems"]["driver_joints"] = jd
         d.call("set_active_part", part="Car")
     with rec.step("save"):
         K.ok(d.call("save_project", path=PROJECT), "save")
@@ -276,6 +295,9 @@ def measure(d, rec):
     by_id = {p["id"]: p["name"] for p in ids}
     kinds = {p["name"]: p["type"] for p in ids}
     lv = KM.leaves(d, "Car", by_id, kinds)
+    # the driver, placed beside the car in `Car with driver`
+    lv += [lf for lf in KM.leaves(d, WITH_DRIVER, by_id, kinds)
+           if not lf["path"] and lf["occurrence"] == "Driver"]
     import stage_accumulator as SA
     import fs_accumulator as A
     acc_parts = {lf["part"] for lf in lv if KM.system_of(lf) == "accumulator"}
@@ -500,9 +522,7 @@ def clearance(d, rec, rows):
 DESIGNED = [
     (("damper_body_", "damper_shaft_"), "the damper's shaft inside its body "
      "(telescopic)"),
-    (("Brake pedal", "Master cylinders"), "the pedal's balance bar on the "
-     "master cylinders' push rods"),
-    (("Pedal box", "Master cylinders"), "the master cylinders bolted through "
+    (("Pedal box", "Master cylinder"), "the master cylinders bolted through "
      "the pedal box's front plate (envelopes)"),
     (("Driver", ""), "the driver body sits on the seat, holds the wheel and "
      "rests on the pedals: a stand-in mass, not a fit check"),
@@ -634,10 +654,12 @@ def held(d, rec, key):
     if old.get("key") == key:
         rec.r["held"] = dict(old["held"], reused=True)
         return
-    d.call("set_active_part", part="Car")
-    rq = {r["name"]: r["id"] for r in
-          d.call("list_requirements")["requirements"]
-          if r.get("source", "").startswith("the mounting round")}
+    rq = {}
+    for asm in ("Car", WITH_DRIVER):
+        d.call("set_active_part", part=asm)
+        rq.update({r["name"]: r["id"] for r in
+                   d.call("list_requirements")["requirements"]
+                   if r.get("source", "").startswith("the mounting round")})
     t = time.time()
     chk = d.request("check_requirements", {"ids": list(rq.values())},
                     timeout=1800)
@@ -672,7 +694,7 @@ def renders(d, rec, key, force):
                                                        "renders.json")))
         rec.r["renders"]["reused"] = True
         return
-    d.call("set_active_part", part="Car")
+    d.call("set_active_part", part=WITH_DRIVER)
     ping = d.call("ping")
     out = {"files": {}}
     mode = "path"

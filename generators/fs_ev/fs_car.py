@@ -61,7 +61,9 @@ HIDDEN_PREFIX = ("chassis_front", "chassis_rear", "upright_FL", "upright_FR",
 CONTROLS_MATERIALS = {   # stage_controls.main's table (its parts' materials)
     "Steering wheel": "carbon_fibre", "Steering column": "steel",
     "Brake pedal": "aluminum_6082_t6", "Pedal box": "aluminum_6061_t6",
-    "Master cylinders": "aluminum_6061_t6", "Seat": "carbon_fibre",
+    "Master cylinder": "aluminum_6061_t6", "Brake reservoir": "plastic_black",
+    "Brake reservoir hose": "rubber", "Balance bar": "steel",
+    "Seat": "carbon_fibre",
     "Firewall insulator (FR4, driver side)": "fr4",
     "Firewall aluminium (TS side)": "aluminum_6061_t6",
     "Head restraint pad": "rubber",
@@ -217,8 +219,13 @@ def build_controls(d, g, out):
         set_part_material(d, pn, mat)
     d.call("add_assembly", name="Cockpit (car)")
     d.call("set_active_part", part="Cockpit (car)")
+    import fs_controls as C
     for pn in CONTROLS_MATERIALS:
         ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
+    # the second circuit's cylinder, reservoir and feed hose
+    for pn in C.TWICE:
+        ok(d.call("add_occurrence", part=pn, name=pn + " 2", fixed=True,
+                  transform=C.second_placement(pn)), pn)
     out["controls"] = {"steering_wheel_centre_xz": st["W"],
                        "parts": list(CONTROLS_MATERIALS)}
     return st

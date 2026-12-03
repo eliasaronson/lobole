@@ -227,6 +227,11 @@ SYSTEMS_GROUPS = [
                            "Accelerator", "APPS", "BSE", "Brake pressure")),
     ("harness", ("HV ", "Phase cables", "TS conduit", "LV harness",
                  "P-clip", "Harness clip", "Spacer 10 (harness")),
+    ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee")),
+    ("safety (IA, AIP, harness, jacking)", ("AIP", "Impact attenuator",
+                                            "Driver harness", "Harness ",
+                                            "Rear jacking bar",
+                                            "Push bar eyes")),
 ]
 SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 "LV battery feet", "LV electronics plate", "Spacer",
@@ -234,7 +239,11 @@ SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 "Header tank", "Cold plate pipes", "Master switch panel",
                 "Side shutdown button panel", "TSAL", "Display bracket",
                 "Dash switch panel", "Accelerator pedal", "APPS bracket",
-                "Accelerator stop block", "BSE manifold block")
+                "Accelerator stop block", "BSE manifold block",
+                # round 4 (fs_safety, fs_brakes)
+                "AIP", "Impact attenuator front plate", "Harness shoulder tabs",
+                "Harness eye bosses", "Rear jacking bar", "Push bar eyes",
+                "Brake union tabs", "Brake tee tab")
 
 
 def systems_group(part):
@@ -245,8 +254,11 @@ def systems_group(part):
 
 
 BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
-          "damper_", "Master cylinders", "Segment 2",
-          "TSAC electrical envelopes", "TSAC maintenance plugs",
+          "damper_", "Master cylinder", "Brake reservoir", "Balance bar",
+          "Segment 2",
+          "TSAC AIR (TE", "TSAC main fuse", "TSAC precharge", "TSAC IMD",
+          "TSAC fan", "TSAC HV connector", "TSAC LV connector",
+          "TSAC voltage indicator", "TSAC maintenance plug",
           "Steering wheel")
 
 
@@ -271,7 +283,10 @@ NOT_MODELLED_KG = {
     # and fasteners are all modelled now (fs_bodywork)
     # the suspension's tabs, bolts, nuts, rod ends and bearings are
     # modelled, and since the mounting round every other fastener and tab
-    # (fs_car_mount): what is left is the brake lines and fluid
-    "brake lines and fluid": 1.0,
-    "harness (belts) and impact attenuator": 3.0,
+    # (fs_car_mount); round 4 modelled the brake lines with their fluid
+    # (fs_brakes), the belts, the IA and its AIP (fs_safety). What is left:
+    # the TSAC's internal HV leads and busbars and the AMS's harness, which
+    # round 3's two envelopes carried as 1.1 kg of estimate and the split
+    # parts (one per purchase, fs_accumulator.electrical_items) do not
+    "TSAC internal HV leads, busbars and AMS harness": 0.7,
 }
