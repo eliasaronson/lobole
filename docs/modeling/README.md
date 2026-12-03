@@ -194,9 +194,11 @@ dimensioned, and an Extrude (a Sphere: a Revolve) of it. A solid placed at
 a world coordinate follows nothing (a boss at z = 24.7 stays there when the
 plate becomes 30), reads as a number instead of an intent, and is a second
 dialect a person has to rebuild to edit; this one is ordinary history on
-what it stands on. It is for a fixture, a
-stand-in or a first rough block; a part is modelled on its faces and planes
-from sketches.
+what it stands on. It is for a solid a sketch
+would make identically (a plain spacer, a pin, a plate); a part with a real
+shape is modelled on its faces and planes from sketches, and a primitive
+standing in for one is not a finished part
+([designing a real thing](design-realism.md)).
 
 - **It names what it is `on`**, and there is no other placement: a planar
   face `{feature_id, element}`, `{feature_id}` of a `DatumPlane`, a `Sketch`

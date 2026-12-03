@@ -269,13 +269,16 @@ viewport.
 
 ### Mass overrides
 
-A model is often an ENVELOPE of the thing: a solid tyre torus (a real tyre
-is a few kilograms of rubber and cord), a cell block as one prism, a
-CFRP/Nomex sandwich panel that no library row is, a seat's solid shell. Its
-volume times its material's density is then wrong, and so is every centre
-of mass and inertia built on it. A body's mass override says what it weighs
-instead; the material still says what it IS (its look, a study's
-stiffness, its grade on a drawing, its CAM class).
+Some bodies are what geometry cannot weigh: a CFRP/Nomex sandwich panel
+that no library row is, a bought sealed unit (a cell, a motor) modelled by
+its outside with its inside left out. Their volume times their material's
+density is wrong, and so is every centre of mass and inertia built on it. A
+body's mass override says what it weighs instead. It is not the fix for a
+part modelled as its envelope -- a solid tyre, a solid tank: that part is
+modelled in its real shape, wall and all
+([designing a real thing](../modeling/design-realism.md#mass-is-honest)).
+The override says what a body weighs; the material still says what it IS
+(its look, a study's stiffness, its grade on a drawing, its CAM class).
 
 `set_mass_override {feature_id | body | body_name, density_kg_m3? |
 mass_g?}` addresses a body as `set_material` does and writes its creating
@@ -292,7 +295,7 @@ now).
   Derived copy.
 - `mass_g`: this one body weighs exactly this, spread evenly over its
   volume. A property of that body, so a feature that re-owns it does not
-  carry it (a Split of a 9 kg tyre is not two 9 kg halves); a Derived
+  carry it (a Split of a 9 kg motor is not two 9 kg halves); a Derived
   copy, which is the same body, does.
 
 `Measure::MassOfBodies` is the one reader, so everything that weighs a
@@ -301,7 +304,7 @@ assembly's total, with its centre of mass and `inertia_g_mm2`), the BOM,
 requirements and design sweeps on a mass, motion and contact. An override
 makes the mass known on a body with no material, and wins over an
 occurrence's material (that changes what the bodies are made of, not
-what an envelope was declared to weigh). A study weighs the body's
+what a body was declared to weigh). A study weighs the body's
 elements by the override's density (a `mass_g`'s over the body's volume)
 where it needs one, modal or under gravity (`fem::StudyMaterialRow`), and
 its input key hashes it; a study's own material still replaces everything.

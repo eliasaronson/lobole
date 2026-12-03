@@ -956,8 +956,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "body_name?:string, expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable},
     {"set_mass_override",
-     "What a body WEIGHS when its material's density does not say it: an "
-     "envelope (a solid tyre, a cell block as one prism, a sandwich panel). "
+     "What a body WEIGHS when its material's density does not say it: what "
+     "geometry cannot carry (a sandwich panel no material row is, the "
+     "inside of a bought sealed unit modelled by its outside). Not the fix "
+     "for a part modelled as its envelope: model its real shape. "
      "Addressed as set_material (feature_id | body | body_name, written on "
      "the creating feature). density_kg_m3: its stuff weighs this per "
      "volume (continued like the material through a Boolean, a body "

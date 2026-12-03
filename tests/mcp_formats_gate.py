@@ -138,8 +138,17 @@ def prose_problems(m, desc, tools):
     literals = agent_prose.source_literals(source_files())
     texts = agent_prose.agent_texts(
         m, desc, {n: d for n, (d, _) in tools.items()})
-    topics = set(m.DOC_TOPICS) | {"examples"} | {
+    topics = set(m.DOC_TOPICS) | {"examples", m.WORKFLOW_TOPIC} | {
         e["name"] for e in m.EXAMPLES}
+    # The workflow is reachable by the model itself: a prompt only the user
+    # can invoke in most clients, so the instructions send it to help().
+    if f"help('{m.WORKFLOW_TOPIC}')" not in m.INSTRUCTIONS:
+        problems.append("the instructions do not send the agent to "
+                        f"help('{m.WORKFLOW_TOPIC}')")
+    for topic in ("review-checklist", "design-guide"):
+        if f"help('{topic}')" not in m.WORKFLOW + m.INSTRUCTIONS:
+            problems.append(f"no prompt text sends the agent to "
+                            f"help('{topic}')")
     for name, unknown in agent_prose.scan(texts, desc, names, literals,
                                           topics).items():
         problems.append(f"{name} names what nothing registers: "

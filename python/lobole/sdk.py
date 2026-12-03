@@ -2155,7 +2155,8 @@ class Part(_Tab):
                             name=name, **kw)
 
     # --- primitives ---------------------------------------------------------
-    # A primitive is for a fixture, a stand-in or a first rough block; the
+    # A primitive is for a solid a sketch would make identically (a spacer,
+    # a pin, a plate), never a stand-in for a part with a real shape; the
     # model is built on faces and planes from sketches. Each one is placed
     # `on` something -- "Top"/"Front"/"Right", a planar Face, a datum_plane(),
     # a frame() or a committed Sketch -- and stored as a dimensioned sketch on

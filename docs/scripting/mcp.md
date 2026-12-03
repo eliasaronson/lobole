@@ -176,7 +176,12 @@ with the script's output attached.
 
 ### The workflow prompt
 
-One MCP prompt, `modeling-workflow`, teaches the loop: variables first,
+One MCP prompt, `modeling-workflow`, teaches the loop. Most clients let
+only the user invoke a prompt (in Claude Code it is the slash command
+`/mcp__lobole__modeling-workflow`), so the model could not fetch it itself:
+`help('modeling-workflow')` answers the same text (`WORKFLOW`), and the
+server's `INSTRUCTIONS` send the agent there before it models. The loop:
+variables first,
 constrain fully, read each mutating response's `regen` and `digest`, verify
 with `mass_properties` and `rpc('render_sheet')`, gate assemblies on
 `contact_report`, run `check_literals` on a part built from literals (and
@@ -193,6 +198,17 @@ each load that compresses something, with requirements on
 what is smaller than its elements, `check_study`, the mesh report, whether the peak settled or sits on a
 support's edge, `stale`, and what the model leaves out), and run
 [the review checklist](../inspect/review-checklist.md) before delivery.
+A primitive is only for a solid a sketch would make identically. Its
+manufacturing rules are scoped to the process: the FDM defaults to a
+printed part, and the delivery close names what each kind of part is made
+from (a printed part's STL or 3MF and recipe, a machined part's STEP and
+drawing, a sheet part's flat-pattern DXF, a tube frame's cut list, an
+assembled product's project, BOM and renders). A model of a real product
+is sent to [designing a real thing](../modeling/design-realism.md)
+(`help('design-guide')`): real shapes, hollow fluid parts with hoses on
+their fittings, nothing floating (`check_attachment`), systems as
+sub-assemblies, honest mass, every load direction, and a critical look at
+renders.
 Changing it changes what the benchmark measures.
 
 What it tells an agent it can rely on is held by a test. A claim with no
@@ -212,6 +228,9 @@ test is taken out of the prompt rather than left in untested.
 | a batch given `expect` answers `expect.ok`, or an error naming each number missed with the batch applied | `batch_smoke` |
 | `help('examples')` lists builds that run to their stated numbers | `agent_examples_smoke`, `mcp_smoke` |
 | `help('review-checklist')` serves the checklist | `mcp_smoke`, `packaging_smoke` |
+| `help('modeling-workflow')` serves `WORKFLOW`, and the instructions send the agent there | `mcp_smoke`, `mcp_formats_gate` |
+| `help('design-guide')` serves the design guide | `mcp_smoke`, `mcp_formats_gate` |
+| `check_attachment` lists every part nothing holds to the ground | `attachment_smoke` |
 | every name it uses is an announced tool or a registered RPC | `mcp_formats_gate`, `mcp_smoke` |
 
 The last row is the drift gate, and it covers every text, not only this
@@ -259,8 +278,9 @@ checklist, a section of the simulation README. An agent on this surface
 alone (`uv tool install`, no checkout) could not open one, so `help()`
 serves them: `help('docs/simulation/README.md#buckling')` returns that
 section (from its heading to the next of the same level), the path alone
-the whole page, and `help('review-checklist')` the checklist by its short
-name (`DOC_TOPICS`). `help()` with no argument lists every served document.
+the whole page, `help('review-checklist')` the checklist and
+`help('design-guide')` [designing a real thing](../modeling/design-realism.md)
+by their short names (`DOC_TOPICS`). `help()` with no argument lists every served document.
 They are every area document under `docs/`, the plans left out, shipped in
 the wheel as package data (`pyproject.toml` maps `lobole._docs` to `docs/`;
 in the checkout they are read where they are), and `packaging_smoke` holds
@@ -270,7 +290,7 @@ the wheel to carrying each one and `help` to reading the wheel's.
 `help()` does not serve, or whose `#anchor` names no heading there (the
 anchor rule is the `[docs]` convention test's); a served document's own
 relative links count as its citations. The served documents an agent is
-sent to follow (`AGENT_DOCS`: the checklist) are scanned for names with the
+sent to follow (`AGENT_DOCS`: the checklist and the design guide) are scanned for names with the
 other texts; the rest are reference pages written for this repo's
 developers, full of test and GUI ids, and are held to their citations only.
 
@@ -340,7 +360,8 @@ and its prose.
   SDK or a Vulkan device).
 - `mcp_smoke` (GUI) — models a dimensioned bracket end to end through the
   SDK's stdio client, so the MCP layer itself is exercised, and fails when
-  the prompt it is served is not `WORKFLOW` or names something that is
+  the prompt it is served, or `help('modeling-workflow')`, is not
+  `WORKFLOW`, or the prompt names something that is
   neither a tool nor an RPC; skips without the `mcp` SDK.
 - `workflow_claims_smoke` (headless) and `rpc_digest_gate` (source, no
   app) — the prompt's claims in the table above.

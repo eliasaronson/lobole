@@ -147,7 +147,8 @@ async def run(port):
                    "the served prompt is WORKFLOW")
             unknown = agent_prose.unknown_names(
                 text, desc, names, agent_prose.VOCABULARY["WORKFLOW"],
-                topics=set(lobole.mcp.DOC_TOPICS) | {"examples"})
+                topics=set(lobole.mcp.DOC_TOPICS)
+                | {"examples", lobole.mcp.WORKFLOW_TOPIC})
             expect(not unknown,
                    f"the served prompt names no such tool or RPC: {unknown}")
 
@@ -155,6 +156,16 @@ async def run(port):
             checklist = await call("help", method="review-checklist")
             expect(checklist["text"].startswith("# Design review checklist"),
                    f"help serves the checklist: {checklist['text'][:60]}")
+            # The workflow through help(), for a model that cannot fetch a
+            # prompt itself, and the instructions sending it there.
+            workflow = await call("help", method="modeling-workflow")
+            expect(workflow["text"] == lobole.mcp.WORKFLOW,
+                   "help('modeling-workflow') serves WORKFLOW")
+            expect("help('modeling-workflow')" in instructions,
+                   "the instructions point at help('modeling-workflow')")
+            guide = await call("help", method="design-guide")
+            expect(guide["text"].startswith("# Designing a real thing"),
+                   f"help serves the design guide: {guide['text'][:60]}")
             listed = await call("help", method="examples")
             one = await call("help", example=listed["examples"][0]["name"])
             expect(one["calls"] and one["expect"],

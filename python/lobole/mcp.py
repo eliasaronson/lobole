@@ -53,8 +53,9 @@ the document's variables that drives it on every regeneration (the literal
 is then only its last value). describe's feature_types carry each type's
 typed `contract`: every field, its type and its enum values.
 
-- Box / Cylinder / Sphere — a primitive is for a fixture, a stand-in or a
-  first rough block, and is always placed ON something; it is stored as a
+- Box / Cylinder / Sphere — a primitive is for a solid a sketch would make
+  identically (a plain spacer, a pin, a plate), never a stand-in for a part
+  with a real shape, and is always placed ON something; it is stored as a
   dimensioned Sketch on that thing plus an Extrude (Sphere: a Revolve), one
   undo step, and follows it. "on" is "Top" | "Front" | "Right", a planar
   face {{"feature_id": id, "element": name}}, or {{"feature_id": id}} of a
@@ -671,9 +672,10 @@ The loop that works — follow it every time:
    refs, use distance/radius constraints driven by your variables.
    Model on faces and planes from sketches: a boss is a sketch ON the face
    it stands on (face_ref), so it follows the face when the part changes.
-   Box/Cylinder/Sphere are for a fixture, a stand-in or a first rough block,
-   and are always placed `on` something (a face, a plane, a Frame) — never at
-   a world position.
+   Box/Cylinder/Sphere only where a sketch would give the identical solid
+   (a plain spacer, a pin, a plate); a stand-in envelope is not a finished
+   part. They are always placed `on` something (a face, a plane, a Frame) —
+   never at a world position.
 3. Extrude/Revolve referencing the sketch by the id add_feature returned.
    Never guess ids — read them from tool results or get_state. Unsure of a
    feature's JSON dialect? describe lists feature_types[].params (field
@@ -708,8 +710,11 @@ The loop that works — follow it every time:
    difference as solids. Add {align: true} when you are checking the SHAPE
    and not where it sits — a re-draw whose volume matches to four figures
    scores IoU 0.333 if the reference is a few hundred mm away.
-   The full pre-delivery list: help('review-checklist') (one RPC per box,
-   plus a symptom->cause->fix table for the classic traps).
+   Then check_attachment: every part HELD to the ground by a joint, a
+   screw or a seat -- a mate places a part, touching does not hold it.
+   A product is a tree of sub-assemblies named for its systems, not a flat
+   list of parts. The full pre-delivery list: help('review-checklist') (one
+   RPC per box, plus a symptom->cause->fix table for the classic traps).
 5. For 3D fillets/chamfers: list_elements to get stable edge names, then
    add_feature with type Fillet/Chamfer referencing them. To FIND geometry
    (or assert it): query_geometry takes declarative predicates —
@@ -802,6 +807,16 @@ under Xvfb). Never drive the human's instance — a `gui` one in the
 registry (`instances`) that you did not start, the build they review; start
 your own on a scratch port.
 
+A PRODUCT LOOKS LIKE THE REAL THING. When the model stands for a real
+product, help('design-guide') is the rules, each with its check: every part
+in the real thing's shape from its datasheet (a bought part's housing,
+flanges, ports and connectors; a tyre's real section), tanks and hoses
+hollow with every hose ending ON its fitting, nothing floating, systems as
+sub-assemblies, mass weighed as built, a load case for every direction a
+structure sees in service, and a close, critical look at a render of
+every system beside photographs of the real kind of thing before you call
+it done.
+
 RESEARCH REAL DIMENSIONS FIRST. When the part interfaces with a real product
 (bearings, inserts, screws, connectors, rails), web-search the datasheet
 numbers BEFORE sketching — bore/OD/width for bearings, thread pitch and
@@ -809,7 +824,8 @@ tap/clearance drill for screws, pin pitch for connectors. Never guess a real
 dimension; put each researched number in a named variable with a comment
 citing the source.
 
-MANUFACTURING (FDM defaults — apply unless told otherwise):
+MANUFACTURING. A PRINTED part (FDM defaults — apply to a part meant to be
+printed, unless told otherwise):
 - Walls >= 1.2 mm; any freestanding feature >= 0.4 mm (one nozzle width).
 - Holes mating with hardware: add 0.2-0.3 mm diametral clearance (printed
   holes shrink); press-fits get 0.0-0.1 mm. For a fit that matters, declare
@@ -826,10 +842,19 @@ MANUFACTURING (FDM defaults — apply unless told otherwise):
   rpc('export_print_job', {path, plates}) writes a 3MF the slicer opens
   with those settings per object.
 
+A part made another way is held to that process instead: a machined part
+to its tools and fits (check_fits), a sheet part to its bend rules, a tube
+frame to its copes and cut list; a bought part is modelled, not made.
+
 DELIVERY CADENCE. Do not disappear into a long build: model the base shape,
 show the user (screenshot/render) before detailing; add features, show again;
-then finish (chamfers/fillets) and deliver. Close every job with the exported
-STL path, a parameter table (variable, value, what it drives) so the user can
+then finish (chamfers/fillets) and deliver. Close every job with what the
+part is made from, by how it is made: a printed part's exported STL (or
+export_print_job's 3MF) and its print recipe; a machined part's export_step
+and a drawing (create_drawing, export_drawing); a sheet part's export_dxf
+flat pattern; a tube frame's export_cut_list; an assembled product's saved
+project, its bom (export_bom) and renders of the whole and each system.
+Then a parameter table (variable, value, what it drives) so the user can
 see every knob, and an explicit offer to adjust any of them.
 """
 
@@ -1063,8 +1088,10 @@ class _Server(MCPServer):
 
 # What the server tells a client it is, before any tool or prompt: held
 # to the method tables with every other text (tests/agent_prose.py).
-INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Read the "
-    "modeling-workflow prompt before modeling. The listed tools are the "
+INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
+    "modeling, read help('modeling-workflow') (the loop that works; also "
+    "served as the modeling-workflow prompt), and for a model of a real "
+    "product help('design-guide'). The listed tools are the "
     "conversational surface; EVERY other RPC (assemblies, drawings, studies, "
     "configurations, sketch constraints, imports and exports, raw GUI "
     "actions) is reached "
@@ -1745,8 +1772,10 @@ _reference("set_material", "Assign a material — it drives mass, BOM and FEM as
 
 
 _reference("set_mass_override", "Say what a body WEIGHS when its material's "
-          "density does not: an envelope (a solid tyre, a cell block as one "
-          "prism, a sandwich panel). Address it as set_material. "
+          "density does not: what geometry cannot carry (a sandwich panel no "
+          "material row is, the inside of a bought sealed unit modelled by "
+          "its outside). Not the fix for a part modelled as its envelope -- "
+          "model its real shape. Address it as set_material. "
           "density_kg_m3 (its stuff's density; carried through Booleans, "
           "patterns and Derived copies like the material) OR mass_g (this "
           "one body weighs exactly this, spread evenly). Neither clears it. "
@@ -2993,11 +3022,18 @@ def instances() -> dict:
 # ---------------------------------------------------------------------------
 
 # Short names for the documents the prompt sends an agent to.
-DOC_TOPICS = {"review-checklist": "docs/inspect/review-checklist.md"}
+DOC_TOPICS = {"review-checklist": "docs/inspect/review-checklist.md",
+              "design-guide": "docs/modeling/design-realism.md"}
+
+# help('modeling-workflow') answers WORKFLOW, the text the prompt of that
+# name serves: most clients let only the USER invoke a prompt (Claude
+# Code: a slash command), so the model fetches it through help().
+WORKFLOW_TOPIC = "modeling-workflow"
 
 # The served documents written for an agent to follow, rather than as
 # reference: held to the method tables with every other agent-facing text.
-AGENT_DOCS = ("docs/inspect/review-checklist.md",)
+AGENT_DOCS = ("docs/inspect/review-checklist.md",
+              "docs/modeling/design-realism.md")
 
 
 def _docs_root():
@@ -3100,7 +3136,9 @@ def _document(ask):
 @mcp.tool(description="Documentation for one RPC: what it does, its "
           "arguments, and the traps. Call with no argument for the index of "
           "everything reachable through rpc(), the documents it serves and "
-          "the worked examples. help('review-checklist') (or the path of any "
+          "the worked examples. help('modeling-workflow') returns how to "
+          "model here (read it first); help('review-checklist') or "
+          "help('design-guide') (or the path of any "
           "document a text cites, #anchor and all) returns that document; "
           "help('examples') lists complete builds with their stated "
           "results, and help(example=name) returns one, ready to send. "
@@ -3117,6 +3155,8 @@ def help(method: str = "", example: str = "") -> dict:
                              for e in EXAMPLES],
                 "hint": "help(example=name) returns one: send its `calls` "
                         "as rpc('batch', {calls, expect}), then its `then`."}
+    if method == WORKFLOW_TOPIC:
+        return {"document": WORKFLOW_TOPIC, "text": WORKFLOW}
     if method in DOC_TOPICS or method.startswith("docs/"):
         return _document(method)
     if not method:
@@ -3127,6 +3167,7 @@ def help(method: str = "", example: str = "") -> dict:
                 "importing": {
                     "STEP, IGES, STL, OBJ, PLY, glTF, BREP": "import_step",
                     "DXF, SVG (into a sketch)": "import_sketch"},
+                "workflow": f"help('{WORKFLOW_TOPIC}')",
                 "documents": {"topics": DOC_TOPICS,
                               "served": served_documents()},
                 "examples": [e["name"] for e in EXAMPLES],

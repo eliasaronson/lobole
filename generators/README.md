@@ -100,6 +100,12 @@ Conventions every generator here keeps:
   derive: "twist"`) takes the turn from the placement instead of guessing.
 - **Dimensions carry their provenance**: sourced, read off a photograph,
   assumed, or a design choice, said on the line that holds them.
+- **A product looks like the real thing**: real shapes of made and bought
+  parts, hollow tanks and hoses on their fittings, every part held by a
+  bracket, bolt, clip or weld (`check_attachment`), systems as
+  sub-assemblies, honest mass, and a critical look at close renders
+  ([designing a real thing](../docs/modeling/design-realism.md); the
+  project skill `.claude/skills/lobole-design` points agents there).
 
 ## The big generators as tests
 
