@@ -4,29 +4,6 @@ The Formula Student car (a 2009-placement assembly) found frictions in the
 app; most have landed and are described in the area docs. Two are not
 built.
 
-## Weld notes on a placed sub-assembly's joints
-
-A weld note names its `joint` by id in the view's own assembly
-(docs/drawings/README.md#weld-notes). A joint of a placed sub-assembly
-lives in that sub-assembly's document, whose ids are its own, so a note on
-it needs the placement too.
-
-- `DrawingNote` gains `joint_path`: the occurrence ids from the view's
-  assembly down to the sub-assembly holding the joint (a format change).
-  `DrawingView::hiddenWelds` is keyed the same way, `{path, joint}`.
-- `ui::LayoutDrawingWeldNotes` walks the joints of every placed
-  sub-assembly as well as the top's, each connector's path prefixed with
-  the placement's, so `attach::LeafOf` finds its leaves in the top's
-  flatten and `attach::WeldToes` reads them where they are placed.
-- The note resolves its joint through `assembly::ResolvePath` on the id
-  chain, then the sub-assembly's `FindJointById`; a placement removed or
-  re-placed leaves it unresolved, saying which.
-- `set_weld_note` and `list_drawing_notes` take and give `joint_path`.
-
-Verified in `tests/weld_notes_smoke.py`: the welded frame placed twice in
-a top assembly, a view of the top places one note per weld per placement,
-each leader on its own placement's toe.
-
 ## The first frame after opening a big assembly
 
 The first projection tessellates every part body in parallel
@@ -39,3 +16,23 @@ finished group on the frame, so no frame waits on the mesher. Measure it
 first with `tools/profile.sh --app` on the car, windowed under Xvfb, to
 confirm the prewarm (and not the upload or the outline adjacency) is the
 1.8 s.
+
+## A sandwich core's shear strength
+
+A ply marked `core` carries the section's transverse shear
+(docs/simulation/README.md#laminates), but nothing checks the core's shear
+STRESS against its strength, and a honeycomb core fails in shear (or the
+faces wrinkle) long before a face ply's Tsai-Wu index says so.
+
+- The core ply gets shear strengths (`tau_L`, `tau_W` for a honeycomb's
+  ribbon and transverse directions; one value for a foam), in the material
+  row or the ply.
+- The shell result reports the core's transverse shear stress
+  (Q / (d) with d the faces' centroid distance, Allen) and a core shear
+  index, beside the ply indices; the governing factor of safety includes it.
+- Face wrinkling (Hoff-Mautner, 0.5 (E_f E_c G_c)^(1/3)) as a second index,
+  where the core's E is stated.
+
+Verified against a sandwich beam in three-point bending whose core
+shear failure load is closed-form, and a `[shells]` test that a layup with
+no core strength stated refuses the index rather than reading it as zero.

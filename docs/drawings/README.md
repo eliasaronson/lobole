@@ -720,7 +720,8 @@ whenever it is resolved, as a balloon's number is from the parts list, so
   its words as `resolved_text` ("a4 fillet, 60 long, both sides").
 
 Only the joints of the view's own assembly: a placed sub-assembly is drawn
-as one unit, and a leader cannot name a leaf inside it. Joints of other
+as one unit, and a leader cannot name a leaf inside it. A weldment's welds
+go on its own drawing, as they usually do. Joints of other
 kinds (braze, bond, press, clamp, clip) draw no symbol.
 
 ### Feature control frames
@@ -917,8 +918,8 @@ which writes once the views have landed); the format is chosen by extension and 
   boundary is a circle.
 - Multi-sheet drawings.
 - Surface-finish symbols; the U and J butts, a weld table, and weld notes
-  on joints inside a placed sub-assembly
-  ([plan](../plans/fs-friction.md#weld-notes-on-a-placed-sub-assemblys-joints)); a datum target; a frame's composite
+  on joints inside a placed sub-assembly (draw them on the weldment's own
+  drawing); a datum target; a frame's composite
   (two-row) form, projected zones and datum modifiers; templates and
   styles (one ISO-style look, 3.5 mm text).
 - Balloons placed round several views at once as one problem: each view's
