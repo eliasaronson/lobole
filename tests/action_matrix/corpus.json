@@ -1227,6 +1227,11 @@
       "source": "tests/golden/v244-geometry-requirements.json"
     },
     {
+      "design": "golden/vNEXT-min-radius-away-from",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-min-radius-away-from.json"
+    },
+    {
       "design": "golden/v245-spherical-parts",
       "kind": "golden",
       "source": "tests/golden/v245-spherical-parts.json"

@@ -30,9 +30,14 @@ namespace Measure {
 //
 // With `facing`, only where the surface faces that way counts: a face's
 // sample whose outward normal is within `withinDeg` of it, an edge's sample
-// whose two faces' mean normal is.
+// whose two faces' mean normal is. With `awayFrom` instead, the way differs
+// from place to place: from that point to the sample, or, with `awayAxis`,
+// from the line through it along that axis, square to the line -- the
+// outside of a panel that wraps round a cockpit, or of a ring.
 struct RadiusQuery {
   std::optional<glm::dvec3> facing; // unit
+  std::optional<glm::dvec3> awayFrom;
+  std::optional<glm::dvec3> awayAxis; // unit; only with awayFrom
   double withinDeg = 90.0;
 };
 

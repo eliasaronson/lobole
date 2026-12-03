@@ -63,7 +63,7 @@ and the call a person would make agree by construction.
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
-| `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] with `within_deg?` ([edge radius](#edge-radius)) |
+| `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` (top-level occurrences) ([inside a volume](#inside-a-volume)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
 | `expression` | none, or a part | the evaluator (`req::EvaluateIn`) | as `unit` says (default mm) | `expression`, `unit?`, `document?` (a part), `configuration?` (that part's; 0 = base) ([expression](#expression)) |
@@ -344,7 +344,13 @@ sharp edge reads 0; a hole or an inside fillet turns the other way and is
 not counted. `facing` and `within_deg` (both or neither) keep only the
 surface whose outward normal is within `within_deg` of `facing`, so
 `{facing: [1, 0, 0], within_deg: 60}` bounded `at_least 3` holds the front
-of a nose cone and leaves its back alone. Nothing convex facing that way
+of a nose cone and leaves its back alone. `away_from` {`origin_mm`,
+`direction`?} instead of `facing` asks for a way that follows the surface:
+away from a point, or square to the axis through it, so one requirement
+holds the outside of a body panel wrapping a cockpit (`{origin_mm: [0, 0,
+300], direction: [1, 0, 0]}`, the car's centreline) where `facing` needed
+one per panel ([edge radius](../inspect/README.md#edge-radius); format
+vNEXT). Nothing convex facing that way
 reads the largest number there is (no edge there is too sharp), with
 `detail.none`. `bodies` names some bodies, as `section_area`'s does. A
 sweep measures it at every point.

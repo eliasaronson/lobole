@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/MeasureRadius.h"
+
 // The part-only measures a requirement reads -- a part's mass and volume,
 // the area a plane cuts through it -- on a `const Document&`, so the RPCs
 // (mass_properties, section), a requirement's check and a design sweep's
@@ -82,5 +84,11 @@ struct RadiusReading {
   nlohmann::json detail = nlohmann::json::object();
 };
 RadiusReading MinRadius(const Document& doc, const nlohmann::json& measure);
+
+// The filter of a min_radius measure: `facing` [x, y, z] or `away_from`
+// {origin_mm, direction?} (a point, or the axis through it), exactly one,
+// with `within_deg`, or none of the three. Throws naming what is accepted;
+// what the requirement checks when it is added and loaded.
+Measure::RadiusQuery RadiusQueryFrom(const nlohmann::json& measure);
 
 } // namespace partmeasure

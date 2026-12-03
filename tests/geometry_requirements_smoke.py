@@ -178,6 +178,16 @@ def edge_radius(d):
     expect(r.get("none") is True and "radius_mm" not in r,
            f"nothing convex faces down within 10 deg of a flat bottom: {r}")
     refused(d, "min_radius", "both or neither", facing=[1, 0, 0])
+    refused(d, "min_radius", "not both", facing=[1, 0, 0],
+            away_from={"origin_mm": [0, 0, 0]}, within_deg=10)
+    refused(d, "min_radius", "it takes origin_mm and direction",
+            away_from={"origin_mm": [0, 0, 0], "axis": [1, 0, 0]},
+            within_deg=10)
+    # Away from the block's centre: every outside edge, all round -- sharp.
+    r = d.call("min_radius", away_from={"origin_mm": [20, 10, 5]},
+               within_deg=60)
+    expect(r["sharp"] and r["radius_mm"] == 0.0,
+           f"the outside's sharp edges, away from the centre: {r}")
     d.call("set_variable", name="round_r", expression="2", scope="part")
     edges = d.call("list_elements", body=0)["bodies"][0]["edges"]
     d.call("add_feature", feature={
@@ -193,6 +203,17 @@ def edge_radius(d):
     got = check(d, rid)["edges rounded (T 2.4.1)"]
     expect(got["state"] == "fail", got)
     close(got["value"], 2.0, 1e-3, "the 2 mm round fails a 3 mm minimum")
+    out = add(d, "rounded all round", {
+        "kind": "min_radius", "document": plate,
+        "away_from": {"origin_mm": [20, 10, 5], "direction": [0, 0, 1]},
+        "within_deg": 60}, {"kind": "at_least", "value": 1})
+    got = check(d, out)["rounded all round"]
+    expect(got["state"] == "pass", got)
+    close(got["value"], 2.0, 1e-3, "away from the axis reads the round")
+    refused(d, "add_requirement", "not both", name="x", measure={
+        "kind": "min_radius", "document": plate, "facing": [1, 0, 0],
+        "away_from": {"origin_mm": [0, 0, 0]}, "within_deg": 60},
+        bound={"kind": "at_least", "value": 1})
     d.call("set_variable", name="round_r", expression="4", scope="part")
     expect(rows(d)["edges rounded (T 2.4.1)"]["state"] == "stale",
            "the fillet moved")

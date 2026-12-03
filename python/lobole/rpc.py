@@ -102,7 +102,7 @@ COLUMNS: dict[str, str] = {
     'measure': "a:object, b?:object, kind?:'distance'|'angle'|'both', distance_kind?:string, mode?:'exact'|'mesh', part?:string|int",
     'merge_abort': '',
     'merge_finish': '',
-    'min_radius': 'part?:string|int, bodies?:any[], facing?:number[3], within_deg?:number>0',
+    'min_radius': 'part?:string|int, bodies?:any[], facing?:number[3], away_from?:object, within_deg?:number>0',
     'modify_feature': 'feature:object, feature_id?:int>=0, index?:int>=0, fit?:string, expect_revision?:revision',
     'motion_value': 'study:int>=0, reading:object, against?:object, take?:string, at?:number',
     'motion_video_status': '',
@@ -390,6 +390,7 @@ class MinRadiusParams(TypedDict):
     part: NotRequired[str | int]
     bodies: NotRequired[Sequence[Any]]
     facing: NotRequired[Sequence[float]]
+    away_from: NotRequired[Mapping[str, Any]]
     within_deg: NotRequired[float]
 
 class ModifyFeatureParams(TypedDict):

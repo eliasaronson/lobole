@@ -221,7 +221,7 @@
   "merge_abort": [],
   "merge_finish": [],
   "mesh_study": ["async", "id", "outlive_client", "simulation", "study"],
-  "min_radius": ["bodies", "facing", "part", "within_deg"],
+  "min_radius": ["away_from", "bodies", "facing", "part", "within_deg"],
   "mirror": ["axis", "entity1", "entity2", "link", "near", "radius", "sketch_id", "sources"],
   "modify_feature": ["expect_revision", "feature", "feature_id", "fit", "index"],
   "motion_status": ["include_poses", "study", "trace"],

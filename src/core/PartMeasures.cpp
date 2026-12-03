@@ -174,34 +174,72 @@ glm::dvec3 BoxSize(const Document& doc) {
   return hi - lo;
 }
 
-RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
+namespace {
+
+glm::dvec3 Vec3Of(const nlohmann::json& v, const std::string& what) {
+  if (!v.is_array() || v.size() != 3 ||
+      !std::all_of(v.begin(), v.end(),
+                   [](const nlohmann::json& c) { return c.is_number(); }))
+    throw std::runtime_error("min_radius " + what + " is [x, y, z], not " +
+                             v.dump());
+  return {v[0].get<double>(), v[1].get<double>(), v[2].get<double>()};
+}
+
+} // namespace
+
+Measure::RadiusQuery RadiusQueryFrom(const nlohmann::json& m) {
   Measure::RadiusQuery q;
-  if (m.contains("facing") != m.contains("within_deg"))
+  const bool facing = m.contains("facing"), away = m.contains("away_from");
+  if (facing && away)
+    throw std::runtime_error(
+        "min_radius takes `facing` (one way) or `away_from` (a way that "
+        "follows the surface round a point or an axis), not both");
+  if ((facing || away) != m.contains("within_deg"))
     throw std::runtime_error(
         "min_radius takes `facing` ([x, y, z], the way the surface faces) "
-        "with `within_deg` (how far from it a normal may lean), both or "
-        "neither");
-  if (m.contains("facing")) {
-    const nlohmann::json& f = m.at("facing");
-    if (!f.is_array() || f.size() != 3 ||
-        !std::all_of(f.begin(), f.end(),
-                     [](const nlohmann::json& c) { return c.is_number(); }))
-      throw std::runtime_error("min_radius facing is a direction [x, y, z], "
-                               "not " +
-                               f.dump());
-    const glm::dvec3 d(f[0].get<double>(), f[1].get<double>(),
-                       f[2].get<double>());
+        "or `away_from` ({origin_mm, direction?}) with `within_deg` (how "
+        "far from it a normal may lean), both or neither");
+  if (!facing && !away)
+    return q;
+  if (facing) {
+    const glm::dvec3 d = Vec3Of(m.at("facing"), "facing (a direction)");
     if (!(glm::length(d) > 1e-12))
       throw std::runtime_error("min_radius facing has no length: it is the "
                                "way the surface faces");
-    const nlohmann::json& w = m.at("within_deg");
-    if (!w.is_number() || !(w.get<double>() > 0.0 && w.get<double>() <= 180.0))
-      throw std::runtime_error("min_radius within_deg is an angle above 0 and "
-                               "up to 180, not " +
-                               w.dump());
     q.facing = glm::normalize(d);
-    q.withinDeg = w.get<double>();
+  } else {
+    const nlohmann::json& a = m.at("away_from");
+    if (!a.is_object() || !a.contains("origin_mm"))
+      throw std::runtime_error(
+          "min_radius away_from is {origin_mm: [x, y, z]} (away from a "
+          "point) or {origin_mm, direction: [x, y, z]} (away from the axis "
+          "through it), not " +
+          a.dump());
+    for (const auto& [k, v] : a.items())
+      if (k != "origin_mm" && k != "direction")
+        throw std::runtime_error("min_radius away_from does not take `" + k +
+                                 "`: it takes origin_mm and direction");
+    q.awayFrom = Vec3Of(a.at("origin_mm"), "away_from.origin_mm");
+    if (a.contains("direction")) {
+      const glm::dvec3 d =
+          Vec3Of(a.at("direction"), "away_from.direction (an axis)");
+      if (!(glm::length(d) > 1e-12))
+        throw std::runtime_error("min_radius away_from.direction has no "
+                                 "length: it is the axis's");
+      q.awayAxis = glm::normalize(d);
+    }
   }
+  const nlohmann::json& w = m.at("within_deg");
+  if (!w.is_number() || !(w.get<double>() > 0.0 && w.get<double>() <= 180.0))
+    throw std::runtime_error("min_radius within_deg is an angle above 0 and "
+                             "up to 180, not " +
+                             w.dump());
+  q.withinDeg = w.get<double>();
+  return q;
+}
+
+RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
+  const Measure::RadiusQuery q = RadiusQueryFrom(m);
   std::vector<Body> chosen;
   const std::vector<Body>* bodies = &doc.GetBodies();
   if (m.contains("bodies")) {
@@ -221,8 +259,9 @@ RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
     // Nothing convex faces that way: no edge there is too sharp.
     out.value = std::numeric_limits<double>::max();
     out.detail["none"] = true;
-    out.detail["why"] = q.facing ? "nothing convex faces that way"
-                                 : "nothing on the surface is convex";
+    out.detail["why"] = q.facing || q.awayFrom
+                            ? "nothing convex faces that way"
+                            : "nothing on the surface is convex";
     return out;
   }
   out.value = r->radiusMm;

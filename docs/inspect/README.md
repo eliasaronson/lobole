@@ -1045,7 +1045,7 @@ every later measurement — `CADShape::IsValid` is only a null check.
 
 ### Edge radius
 
-`min_radius {part?, bodies?, facing?, within_deg?}` answers the sharpest
+`min_radius {part?, bodies?, facing? | away_from?, within_deg?}` answers the sharpest
 convex turn of a part's surface (`Measure::MinConvexRadius`,
 `src/core/MeasureRadius.{h,cpp}`): what a rule like "forward-facing edges
 rounded to at least 3 mm" asks. In the B-Rep a rounded edge is a FACE — a
@@ -1064,7 +1064,16 @@ The answer: `radius_mm`, `sharp`, `at_mm`, `normal`, the `body` and its
 `face_index` or `edge_index` with the `element` name when the body names
 it, and how many faces and edges were examined; nothing convex facing that
 way answers `none: true` and why, with no radius. Reference bodies are
-left out. A spline face's least radius is sampled, so read at or above the
+left out.
+
+One direction does not say "the outside" of a panel that wraps round a
+cockpit or of a ring: its outer face faces a different way at each place,
+and an unfiltered reading of a plate is its inner face's sharp edges, 0.
+`away_from` {`origin_mm`, `direction`?} with `within_deg` (instead of
+`facing`, not with it) asks for the way from that point to each sample or,
+with `direction`, from the axis through it, square to the axis: a sample
+counts when its normal is within `within_deg` of that. A sample on the point
+or the axis faces nowhere and is not counted. A spline face's least radius is sampled, so read at or above the
 true one between the samples. The requirement kind `min_radius`
 ([requirements](../requirements/README.md#edge-radius)) bounds it.
 

@@ -1861,7 +1861,8 @@ static constexpr MethodDoc InspectionMethods[] = {
     {"min_radius",
      "The sharpest convex turn of a part's surface "
      "(docs/inspect/README.md#edge-radius) {part?, bodies?: names or "
-     "creating-feature ids, facing?: [x, y, z], within_deg?}: what a rule "
+     "creating-feature ids, facing?: [x, y, z] | away_from?: {origin_mm, "
+     "direction?}, within_deg?}: what a rule "
      "like \"forward-facing edges rounded to 3 mm\" asks. A rounded edge is "
      "a face (a fillet's cylinder, a torus, a spline) read by its least "
      "principal radius on a 9 x 9 grid inside it; a convex edge whose two "
@@ -1869,13 +1870,17 @@ static constexpr MethodDoc InspectionMethods[] = {
      "concave curvature (a hole, an inside fillet) is not an edge and is "
      "not counted. With `facing` (unitless) and `within_deg` (both or "
      "neither), only a sample whose outward normal -- an edge's two faces' "
-     "mean -- is within within_deg of facing counts. Answers {radius_mm, "
+     "mean -- is within within_deg of facing counts. `away_from` instead "
+     "of facing: within within_deg of the way from that point (or, square "
+     "to it, from the axis through it along `direction`) to the sample -- "
+     "the outside of a panel that wraps round, one way at each place. "
+     "Answers {radius_mm, "
      "sharp, at_mm, normal, body, face_index? | edge_index?, element? "
      "{feature_id, element}, faces, edges}; nothing convex facing that way "
      "answers {none: true, why} and no radius. Reference bodies are left "
      "out. The requirement kind `min_radius` bounds radius_mm.",
      "part?:string|int, bodies?:any[], facing?:number[3], "
-     "within_deg?:number>0",
+     "away_from?:object, within_deg?:number>0",
      remote::NoFlags,
      "radius_mm?:number, sharp?:bool, at_mm?:number[], normal?:number[], "
      "body?:string, face_index?:int, edge_index?:int, element?:object, "
@@ -4841,11 +4846,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     return ContainmentJson(*r);
   }
   if (m == "min_radius") {
-    // rpc-params: part, bodies, facing, within_deg
+    // rpc-params: part, bodies, facing, away_from, within_deg
     // rpc-returns-from: src/remote/RemoteInspection.cpp
     const Document& part = SubjectPart(state, doc, p);
     json q = json::object();
-    for (const char* k : {"bodies", "facing", "within_deg"})
+    for (const char* k : {"bodies", "facing", "away_from", "within_deg"})
       if (p.contains(k))
         q[k] = p.at(k);
     const partmeasure::RadiusReading r = partmeasure::MinRadius(part, q);

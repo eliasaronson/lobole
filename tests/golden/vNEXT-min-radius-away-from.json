@@ -1,0 +1,21 @@
+{
+  "format": "designer-document",
+  "version": 251,
+  "requirements": [
+    {"id": 1, "name": "outer edges rounded (T 2.4.1)", "revision": 1,
+     "measure": {"kind": "min_radius", "document": 7,
+                 "away_from": {"origin_mm": [0, 0, 0],
+                               "direction": [1, 0, 0]},
+                 "within_deg": 60},
+     "bound": {"kind": "at_least", "value": 1}},
+    {"id": 2, "name": "nose rounded round its tip", "revision": 1,
+     "measure": {"kind": "min_radius", "document": 7,
+                 "away_from": {"origin_mm": [-200, 0, 150]},
+                 "within_deg": 30},
+     "bound": {"kind": "at_least", "value": 3}}
+  ],
+  "features": [
+    {"type": "Box", "name": "Plate", "id": 1, "position": [0, 0, 0],
+     "width": 80, "depth": 40, "height": 5}
+  ]
+}

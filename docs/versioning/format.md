@@ -390,6 +390,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `min_radius` requirement's measure may carry `away_from` {`origin_mm`, `direction`?} with `within_deg`, instead of `facing`: only a sample whose outward normal is within that angle of the way from the point (or, square to it, from the axis through it) counts ([edge radius](../requirements/README.md#edge-radius)). Both `facing` and `away_from`, either without `within_deg`, a key `away_from` does not take and a direction of no length are refused; a build that does not know the key refuses the file. Golden `vNEXT-min-radius-away-from` |
 
 ## Paths in a project
 

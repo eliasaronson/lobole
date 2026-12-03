@@ -6,6 +6,7 @@
 
 #include "core/InputHash.h"
 #include "core/MotionValue.h"
+#include "core/PartMeasures.h"
 
 #include <algorithm>
 #include <cctype>
@@ -143,7 +144,7 @@ const std::vector<KindSpec>& Specs() {
       {"min_radius",
        true,
        "part",
-       {"document", "bodies", "facing", "within_deg"},
+       {"document", "bodies", "facing", "away_from", "within_deg"},
        {"document"}},
       // How far a lies outside the volume b, mm
       // (docs/requirements/README.md#inside-a-volume).
@@ -447,27 +448,7 @@ void ValidateValues(const std::string& kind, const json& m) {
   } else if (kind == "motion_value") {
     (void)motionvalue::ParseSpec(m, true);
   } else if (kind == "min_radius") {
-    if (m.contains("facing") != m.contains("within_deg"))
-      throw std::runtime_error(
-          "min_radius takes `facing` ([x, y, z], the way the surface faces, "
-          "unitless) with `within_deg` (how far from it a normal may lean), "
-          "both or neither");
-    if (m.contains("facing")) {
-      const json& v = m.at("facing");
-      if (!v.is_array() || v.size() != 3 ||
-          !std::all_of(v.begin(), v.end(),
-                       [](const json& c) { return c.is_number(); }) ||
-          !(std::hypot(v[0].get<double>(), v[1].get<double>(),
-                       v[2].get<double>()) > 1e-12))
-        throw std::runtime_error("min_radius facing is a direction [x, y, z] "
-                                 "of some length, not " +
-                                 v.dump());
-      const double w = m.at("within_deg").get<double>();
-      if (!(w > 0.0 && w <= 180.0))
-        throw std::runtime_error("min_radius within_deg is an angle above 0 "
-                                 "and up to 180, not " +
-                                 m.at("within_deg").dump());
-    }
+    (void)partmeasure::RadiusQueryFrom(m);
   } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
              kind == "insertion" || kind == "contained_in") {
     if (kind == "clearance")

@@ -70,13 +70,32 @@ std::optional<Bend> BendAt(const BRepAdaptor_Surface& surf,
   return b;
 }
 
-bool Faces(const glm::dvec3& normal, const RadiusQuery& q) {
-  if (!q.facing)
+bool Filtered(const RadiusQuery& q) {
+  return q.facing.has_value() || q.awayFrom.has_value();
+}
+
+// The way the surface at `at` is asked to face: `facing`, or away from the
+// point or the axis. Zero where that has no direction (on the point or the
+// axis), which nothing faces.
+glm::dvec3 WantedAt(const glm::dvec3& at, const RadiusQuery& q) {
+  if (q.facing)
+    return *q.facing;
+  glm::dvec3 d = at - *q.awayFrom;
+  if (q.awayAxis)
+    d -= glm::dot(d, *q.awayAxis) * *q.awayAxis;
+  const double len = glm::length(d);
+  return len > 1e-9 ? d / len : glm::dvec3(0.0);
+}
+
+bool Faces(const glm::dvec3& normal, const glm::dvec3& at,
+           const RadiusQuery& q) {
+  if (!Filtered(q))
     return true;
   const double len = glm::length(normal);
-  if (len < 1e-12)
+  const glm::dvec3 want = WantedAt(at, q);
+  if (len < 1e-12 || glm::length(want) < 0.5)
     return false;
-  const double c = std::clamp(glm::dot(normal / len, *q.facing), -1.0, 1.0);
+  const double c = std::clamp(glm::dot(normal / len, want), -1.0, 1.0);
   return angles::ToDegrees(std::acos(c)) <= q.withinDeg + 1e-9;
 }
 
@@ -124,7 +143,7 @@ void FacesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
     };
     const auto offer = [&](double u, double v) {
       const auto b = BendAt(surf, face, u, v);
-      if (!b || b->convex <= 1e-9 || !Faces(b->normal, q))
+      if (!b || b->convex <= 1e-9 || !Faces(b->normal, b->point, q))
         return;
       best.Offer(1.0 / b->convex, false, b->point, b->normal, body, index, -1);
     };
@@ -138,9 +157,10 @@ void FacesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
         if (!in(u, v))
           continue;
         offer(u, v);
-        if (q.facing)
+        if (Filtered(q))
           if (const auto b = BendAt(surf, face, u, v)) {
-            const double d = glm::dot(glm::normalize(b->normal), *q.facing);
+            const double d =
+                glm::dot(glm::normalize(b->normal), WantedAt(b->point, q));
             if (d > bestDot) {
               bestDot = d;
               bu = u;
@@ -152,7 +172,7 @@ void FacesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
     // along one line, between two columns. So from the best sample, walk to
     // where the normal leans least (a pattern search, its steps halving),
     // and read the curvature there too.
-    if (q.facing && bestDot > -2.0) {
+    if (Filtered(q) && bestDot > -2.0) {
       double du = 0.5 * (u1 - u0) / kFaceGrid, dv = 0.5 * (v1 - v0) / kFaceGrid;
       for (int it = 0; it < 60 && (du > 1e-9 || dv > 1e-9); it++) {
         bool moved = false;
@@ -164,7 +184,8 @@ void FacesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
           const auto b = BendAt(surf, face, u, v);
           if (!b)
             continue;
-          const double d = glm::dot(glm::normalize(b->normal), *q.facing);
+          const double d =
+              glm::dot(glm::normalize(b->normal), WantedAt(b->point, q));
           if (d > bestDot + 1e-15) {
             bestDot = d;
             bu = u;
@@ -230,7 +251,7 @@ void EdgesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
       if (glm::length(sum) < 1e-9)
         continue; // a knife edge: no mean direction
       const glm::dvec3 n = glm::normalize(sum);
-      if (!Faces(n, q))
+      if (!Faces(n, P(curve.Value(t)), q))
         continue;
       best.Offer(0.0, true, P(curve.Value(t)), n, body, -1, i - 1);
       break;
