@@ -1408,7 +1408,7 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
               {"modelled_volume_mm3", s.modelledVolumeMm3},
               {"body_volume_mm3", s.bodyVolumeMm3},
               {"left_out", std::move(left)}};
-  // Laminates and their ply peaks, and the junctions split (vNEXT).
+  // Laminates and their ply peaks, and the junctions split (v252).
   if (!s.laminates.empty()) {
     json lams = json::array();
     for (const auto& l : s.laminates) {
@@ -2116,7 +2116,7 @@ bool StudyResultToJson(
       bj["contacts"] = ContactsToJson(b.contacts);
     if (b.shell.on) // v247
       bj["shell"] = ShellToJson(b.shell);
-    // A shell tied to solids, and thin walls meshed too coarsely (vNEXT).
+    // A shell tied to solids, and thin walls meshed too coarsely (v252).
     if (!b.tied.empty()) {
       json t = json::array();
       for (const fem::StudyBodyResult::Tied& x : b.tied)
@@ -2359,12 +2359,12 @@ fem::StudyRuntime StudyResultFromJson(
                                  "or modal result's");
       b.shell = ShellFromJson(bj.at("shell"), what);
     }
-    for (const json& t : bj.value("tied", json::array())) { // vNEXT
+    for (const json& t : bj.value("tied", json::array())) { // v252
       readctx::RefuseUnknownKeys(t, {"body", "solid_nodes"}, what + ": a tie");
       b.tied.push_back(
           {t.at("body").get<std::string>(), t.value("solid_nodes", 0)});
     }
-    for (const json& c : bj.value("coarse_walls", json::array())) { // vNEXT
+    for (const json& c : bj.value("coarse_walls", json::array())) { // v252
       readctx::RefuseUnknownKeys(
           c, {"face", "wall_mm", "element_mm", "radius_mm", "measure", "at"},
           what + ": a coarse wall");

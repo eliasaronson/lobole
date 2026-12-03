@@ -4700,7 +4700,7 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
 plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference
-cases and the golden `tests/golden/simulation/vNEXT-shell-layup.json`; the
+cases and the golden `tests/golden/simulation/v252-shell-layup.json`; the
 coarse-wall measure: `[meshreport]` (the tube and a flat plate).
 
 ## Not done

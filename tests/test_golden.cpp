@@ -2199,8 +2199,8 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
               CHECK(have.shells[i].faces[k].name ==
                     sh[i][1][k].get<std::string>());
             CHECK(have.shells[i].thickness.value == sh[i][2].get<double>());
-            // vNEXT: a laminate and the tied solids, {plies, materials,
-            // tie} (vNEXT-shell-layup); absent, neither.
+            // v252: a laminate and the tied solids, {plies, materials,
+            // tie} (v252-shell-layup); absent, neither.
             if (sh[i].size() > 3) {
               const nlohmann::json& x = sh[i][3];
               CHECK(have.shells[i].layup.plies.size() ==

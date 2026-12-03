@@ -107,7 +107,7 @@ json GeometryJson(const fem::SimGeometry& g) {
         WriteExpr(rj, "thickness_mm", r.thickness);
       if (r.smooth)
         rj["smooth"] = true;
-      // A laminate and the tied solids (vNEXT).
+      // A laminate and the tied solids (v252).
       if (r.layup.On())
         rj["layup"] = DocumentIO::LayupToJson(r.layup);
       if (!r.tie.empty())
