@@ -686,7 +686,9 @@ def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
     # and the 2.8 mm of wall between it and the floor's weld was the
     # lateral cases' hot spot (76 MPa structural, FoS 1.18 welded)
     z_dbl = Z0
-    notch = None if kind == "rear" else (EDGE + 1.0, z_br + 1.0)
+    # (its corners' radius outside the tab's width: inside it, their
+    # fillets came down onto the tab's edge)
+    notch = None if kind == "rear" else (EDGE + 1.0 + NOTCH_R, z_br + 1.0)
     return {"y_bolt": yb, "y_end": y_end, "leg_out_mm": y_end - YO,
             "z_tab": z_tab, "z_br": z_br, "half_w": h, "tab": tab,
             "z_doubler": z_dbl, "doubler_notch": notch}
