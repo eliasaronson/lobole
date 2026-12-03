@@ -13,6 +13,8 @@
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/PrintAllowance.h"
+#include "core/features/ExtrudeFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/io/Serialization.h"
 
@@ -672,4 +674,54 @@ TEST_CASE("A snap hook's nose through another part is relieved, and no more",
   CHECK_FALSE(c.overlaps);
   CHECK(c.snapEngagements.empty());
   CHECK_THAT(c.distance, WithinAbs(0.5, 1e-6));
+}
+
+TEST_CASE("A snap hook on a leaning panel takes a toward typed to a few "
+          "figures",
+          "[snap_hook]") {
+  // A panel square to no world axis: a 30 x 30 plate whose top leans 30
+  // degrees about X. Its normal is (0, -0.5, 0.866...), and nothing typed to
+  // three decimals lies exactly in its plane.
+  const double c = std::cos(std::numbers::pi / 6.0);
+  const double s = std::sin(std::numbers::pi / 6.0);
+  const glm::dvec3 n(0.0, -s, c), u(1.0, 0.0, 0.0);
+  Document doc;
+  auto sk = std::make_unique<SketchFeature>("Panel",
+                                            SketchPlane(glm::dvec3(0.0), n, u));
+  sk->AddRectangle({-15, -15}, {15, 15});
+  doc.AddFeature(std::move(sk));
+  const uint64_t sketchId = doc.GetFeature(0)->GetId();
+  doc.AddFeature(std::make_unique<ExtrudeFeature>("Plate", sketchId, 4.0,
+                                                  ExtrudeMode::NewBody));
+  REQUIRE(doc.Regenerate());
+  const Body& body = doc.GetBodies().front();
+  ElementRef top;
+  glm::dvec3 centre(0.0);
+  for (const auto& [index, name] : body.elementMap.names) {
+    const auto info = Measure::DescribeFaceAt(body, index);
+    if (info && glm::dot(info->normal, n) > 0.999) {
+      top = {body.createdBy, name};
+      centre = info->centroid;
+    }
+  }
+  REQUIRE_FALSE(top.name.empty());
+
+  auto hook = std::make_unique<SnapHookFeature>("Hook", top);
+  // Up the slope, to three decimals: (0, 0.866, 0.5).
+  hook->toward = {0.0, 0.866, 0.5};
+  // The centroid to two decimals: within 0.01 mm of the plane.
+  hook->at = glm::round(centre * 100.0) / 100.0;
+  hook->length = ExprValue{12.0};
+  hook->thickness = ExprValue{2.0};
+  hook->undercut = ExprValue{1.0};
+  doc.AddFeature(std::move(hook));
+  const bool built = doc.Regenerate();
+  INFO(ErrorOf(doc));
+  REQUIRE(built);
+  // Built on the plane: the nose is the typed direction taken into it.
+  const SnapHookFeature::Report& r = Hook(doc)->report;
+  REQUIRE(r.valid);
+  CHECK_THAT(glm::dot(r.toward, n), WithinAbs(0.0, 1e-12));
+  CHECK_THAT(r.toward.y, WithinAbs(c, 1e-3));
+  CHECK_THAT(glm::dot(r.at - centre, n), WithinAbs(0.0, 1e-9));
 }

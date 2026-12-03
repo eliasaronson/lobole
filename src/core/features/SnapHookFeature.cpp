@@ -37,6 +37,14 @@ std::string Mm(double v) {
   return buf;
 }
 
+// A coordinate as it can be copied back into a call: every figure a double
+// carries.
+std::string Full(double v) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%.17g", v);
+  return buf;
+}
+
 double TanDeg(double deg) { return std::tan(deg * std::numbers::pi / 180.0); }
 
 // A point of the hook's outline: x along the beam from the face, v the way
@@ -205,22 +213,32 @@ SnapHookFeature::MakePlan(const std::vector<Body>& bodies,
   if (!body->shape.FacePlane(*faceIdx, centre, normal, uAxis))
     return refuse("a snap hook grows from a FLAT face, and this one is "
                   "curved: pick a planar face, or cut a flat for it");
-  const glm::dvec3 where = at.value_or(centre);
+  // A point and a direction are typed, or copied, to a few figures, and on
+  // a face square to no world axis nothing so typed lies exactly in its
+  // plane. So each is taken onto the plane when it is within what a typed
+  // value carries -- 0.01 mm off it, half a degree out of it -- and refused
+  // past that, the plane printed in full so it can be copied back.
+  constexpr double kAtTolMm = 0.01;
+  const double kTowardTol = std::sin(0.5 * std::numbers::pi / 180.0);
+  glm::dvec3 where = at.value_or(centre);
   if (!at)
     r.derived.push_back("at_mm");
-  if (std::abs(glm::dot(where - centre, normal)) > 1e-6)
-    return refuse("at_mm is " + Mm(std::abs(glm::dot(where - centre, normal))) +
+  const double off = glm::dot(where - centre, normal);
+  if (std::abs(off) > kAtTolMm)
+    return refuse("at_mm is " + Mm(std::abs(off)) +
                   " mm off the face's plane: give a point ON the face (its "
                   "centroid is [" +
-                  Mm(centre.x) + ", " + Mm(centre.y) + ", " + Mm(centre.z) +
-                  "])");
-  const glm::dvec3 nose = glm::normalize(toward);
-  if (std::abs(glm::dot(nose, normal)) > 1e-6)
+                  Full(centre.x) + ", " + Full(centre.y) + ", " +
+                  Full(centre.z) + "])");
+  where -= off * normal;
+  glm::dvec3 nose = glm::normalize(toward);
+  if (std::abs(glm::dot(nose, normal)) > kTowardTol)
     return refuse("toward must lie IN the face's plane (the hook's nose "
                   "points along the face, and the beam stands off it): the "
                   "face's normal is [" +
-                  Mm(normal.x) + ", " + Mm(normal.y) + ", " + Mm(normal.z) +
-                  "]");
+                  Full(normal.x) + ", " + Full(normal.y) + ", " +
+                  Full(normal.z) + "]");
+  nose = glm::normalize(nose - glm::dot(nose, normal) * normal);
   plan.origin = gp_Pnt(where.x, where.y, where.z);
   plan.axis = gp_Dir(normal.x, normal.y, normal.z);
   plan.nose = gp_Dir(nose.x, nose.y, nose.z);

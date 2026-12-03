@@ -892,7 +892,10 @@ the hook keeps them ([toponaming](toponaming.md)).
 
 ### Refusals
 
-A curved face; `at_mm` off the face's plane; `toward` out of it; no length
+A curved face; `at_mm` more than 0.01 mm off the face's plane; `toward`
+more than half a degree out of it (within those, each is taken onto the
+plane, so a face square to no world axis takes values typed to a few
+figures, and the refusal prints the plane in full); no length
 and no catch; neither thickness nor undercut; a derived size without a
 print process, or with a profile that states no line width or layer; a
 material with no yield strain; a tip thicker than the root; an undercut
