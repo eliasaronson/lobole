@@ -1230,13 +1230,21 @@ const SimStoredBytes& SimStoredBytesOf(AppState& state) {
   static SimStoredBytes none;
   static SimStoredBytes cached;
   static uint64_t cachedSlot = 0, cachedEpoch = ~uint64_t{0};
+  static uint64_t cachedResults = 0;
   static size_t cachedMeshes = 0;
   const StudyHost host = StudyHostOf(state);
   if (!host)
     return none;
   const fem::SimDocument& sim = *host.sim;
+  // Which results the store holds, by what they answer: a slot id and a
+  // results epoch are counters a new project starts again, so another
+  // project's simulation could match them and be read as this one's.
+  uint64_t results = 0x5245534Cull;
+  for (const uint64_t id : sim.ResultIds())
+    if (const fem::StudyRuntime* rt = sim.StudyResults(id))
+      results = Mix(Mix(results, id), rt->inputHash);
   if (cachedSlot == host.simSlotId && cachedEpoch == sim.StudyResultsEpoch() &&
-      cachedMeshes == sim.Meshes().size())
+      cachedMeshes == sim.Meshes().size() && cachedResults == results)
     return cached;
   cached = {};
   for (const uint64_t id : sim.ResultIds())
@@ -1257,6 +1265,7 @@ const SimStoredBytes& SimStoredBytesOf(AppState& state) {
   cachedSlot = host.simSlotId;
   cachedEpoch = sim.StudyResultsEpoch();
   cachedMeshes = sim.Meshes().size();
+  cachedResults = results;
   return cached;
 }
 
