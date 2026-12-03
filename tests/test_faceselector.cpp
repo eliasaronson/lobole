@@ -10,11 +10,15 @@
 #include "cad/FaceSelector.h"
 #include "render/Camera.h"
 
+#include "CostCheck.h"
+#include "SameCore.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <ctime>
 #include <map>
 
 using Catch::Matchers::WithinAbs;
@@ -706,4 +710,85 @@ TEST_CASE("two sections leave the wedge between them pickable",
       glm::vec4(1.0f, 0.0f, 0.0f, -3.0f),   // keep x <= -3
       glm::vec4(-1.0f, 0.0f, 0.0f, 5.0f)}); // and x >= -5: empty of material
   CHECK_FALSE(past.PickFace(ray).hit);
+}
+
+// ---- The hover pick, memoized
+// (docs/rendering/README.md#picking) --------
+//
+// The hover pick runs every frame the cursor is over the viewport. With the
+// cursor and the camera still, it is the same ray against the same scene,
+// and on a 2009-placement car the sweep was 20 ms a frame for an answer
+// already known. The second ask is a lookup; anything a pick reads changing
+// makes it sweep again.
+TEST_CASE("the same ray against the same scene is picked once", "[picking]") {
+  // Enough triangles that a sweep is milliseconds: a fine sphere, placed
+  // on one line so a ray along it crosses every box.
+  CADShape sphere = CADKernel::Instance().CreateSphere(glm::dvec3(0.0), 5.0);
+  REQUIRE(sphere.IsValid());
+  const CADShape::Mesh mesh = sphere.GenerateMesh(0.01);
+  const std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  FaceSelector selector;
+  constexpr int kMeshes = 60;
+  for (int i = 0; i < kMeshes; i++)
+    selector.AddMesh(static_cast<uint32_t>(i + 1), vertices, mesh.indices,
+                     mesh.triangleFaces,
+                     glm::translate(glm::mat4(1.0f),
+                                    glm::vec3(float(i) * 11.0f, 0.0f, 0.0f)));
+  INFO((mesh.indices.size() / 3) * kMeshes << " triangles");
+  Ray ray;
+  ray.origin = glm::vec3(-20.0f, 0.3f, 0.2f);
+  ray.direction = glm::vec3(1.0f, 0.0f, 0.0f);
+
+  const auto cpu = [] {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return double(ts.tv_sec) + 1e-9 * double(ts.tv_nsec);
+  };
+  double sweep = 0.0, memo = 0.0;
+  RayHit first, again;
+  {
+    // A ratio of two CPU times holds only on one core (tests/SameCore.h).
+    const SameCore core;
+    const double c0 = cpu();
+    first = selector.PickFace(ray);
+    sweep = cpu() - c0;
+    const double c1 = cpu();
+    for (int i = 0; i < 100; i++)
+      again = selector.PickFace(ray);
+    memo = (cpu() - c1) / 100.0;
+  }
+  REQUIRE(first.hit);
+  CHECK(first.meshId == 1u);
+  CHECK(again.meshId == first.meshId);
+  CHECK(again.faceIndex == first.faceIndex);
+  CHECK(again.distance == first.distance);
+  UNSCOPED_INFO("sweep " << sweep * 1e3 << " ms, memoized " << memo * 1e6
+                         << " us");
+  // A cost check: CPU time, a ratio on one core. The memo is a compare.
+  CHECK_COST(memo * 100.0 < sweep);
+
+  // Each change to what a pick reads is a fresh answer, not the memo's.
+  selector.RemoveMesh(1);
+  const RayHit afterRemove = selector.PickFace(ray);
+  REQUIRE(afterRemove.hit);
+  CHECK(afterRemove.meshId == 2u);
+  selector.UpdateMeshTransform(
+      2, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 50.0f, 0.0f)));
+  CHECK(selector.PickFace(ray).meshId == 3u);
+  // A plane cutting away everything the ray meets before x = 30 leaves the
+  // sphere at 33 the nearest.
+  const std::array<glm::vec4, 1> cut{glm::vec4(-1.0f, 0.0f, 0.0f, -30.0f)};
+  selector.SetClipPlanes(cut);
+  CHECK(selector.PickFace(ray).meshId == 4u);
+  selector.SetClipPlanes(cut); // the same planes again: still the answer
+  CHECK(selector.PickFace(ray).meshId == 4u);
+  selector.SetClipPlanes({});
+  CHECK(selector.PickFace(ray).meshId == 3u);
+  selector.AddMesh(
+      99, vertices, mesh.indices, mesh.triangleFaces,
+      glm::translate(glm::mat4(1.0f), glm::vec3(-10.0f, 0.0f, 0.0f)));
+  CHECK(selector.PickFace(ray).meshId == 99u);
+  selector.Clear();
+  CHECK_FALSE(selector.PickFace(ray).hit);
 }

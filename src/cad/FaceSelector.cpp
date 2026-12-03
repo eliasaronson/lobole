@@ -46,6 +46,7 @@ void FaceSelector::AddMesh(
            indices.size() / 3, meshData->faces.size());
 
   m_meshes.push_back(std::move(meshData));
+  m_pickMemo.valid = false;
 }
 
 void FaceSelector::UpdateMeshTransform(uint32_t meshId,
@@ -55,6 +56,7 @@ void FaceSelector::UpdateMeshTransform(uint32_t meshId,
       mesh->transform = transform;
       // Re-extract faces to update transformed positions
       ExtractFaces(*mesh);
+      m_pickMemo.valid = false;
       break;
     }
   }
@@ -67,6 +69,7 @@ void FaceSelector::RemoveMesh(uint32_t meshId) {
                        return mesh->meshId == meshId;
                      }),
       m_meshes.end());
+  m_pickMemo.valid = false;
 
   // Clear selection if it was on the removed mesh
   if (m_hasSelection && m_selectedMeshId == meshId) {
@@ -79,6 +82,7 @@ void FaceSelector::RemoveMesh(uint32_t meshId) {
 
 void FaceSelector::Clear() {
   m_meshes.clear();
+  m_pickMemo.valid = false;
   ClearSelection();
   ClearHover();
 }
@@ -216,10 +220,23 @@ Ray FaceSelector::ScreenToWorldRay(float screenX, float screenY,
 }
 
 void FaceSelector::SetClipPlanes(std::span<const glm::vec4> planes) {
-  m_clipPlanes.clear(); // keeps the capacity: this runs every frame
+  // Pushed every frame, so the memoized pick is forgotten only when the
+  // planes actually differ from what it was picked against.
+  size_t n = 0;
+  bool same = true;
+  for (const glm::vec4& p : planes) {
+    if (glm::length(glm::vec3(p)) <= 1e-6f) // an all-zero slot is disabled
+      continue;
+    same = same && n < m_clipPlanes.size() && m_clipPlanes[n] == p;
+    n++;
+  }
+  if (same && n == m_clipPlanes.size())
+    return;
+  m_clipPlanes.clear(); // keeps the capacity
   for (const glm::vec4& p : planes)
-    if (glm::length(glm::vec3(p)) > 1e-6f) // an all-zero slot is disabled
+    if (glm::length(glm::vec3(p)) > 1e-6f)
       m_clipPlanes.push_back(p);
+  m_pickMemo.valid = false;
 }
 
 bool FaceSelector::ClippedOut(const glm::vec3& p) const {
@@ -285,6 +302,15 @@ bool FaceSelector::RayHitsBounds(const Ray& ray, const glm::vec3& boundsMin,
 }
 
 RayHit FaceSelector::PickFace(const Ray& ray) const {
+  if (m_pickMemo.valid && m_pickMemo.ray.origin == ray.origin &&
+      m_pickMemo.ray.direction == ray.direction)
+    return m_pickMemo.hit;
+  const RayHit hit = PickFaceUncached(ray);
+  m_pickMemo = {true, ray, hit};
+  return hit;
+}
+
+RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
   RayHit closestHit;
   closestHit.distance = std::numeric_limits<float>::max();
 

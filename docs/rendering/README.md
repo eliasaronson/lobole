@@ -781,6 +781,13 @@ geometry record per mesh.
   normal returns through the inverse-transpose times `sign(det)`.
 - **One face pick per frame**, shared by the occurrence branch, the face/body
   branch and `PickEdge`'s occlusion reference (`SelectionPipeline.cpp`).
+- **At most one per ray and scene.** `FaceSelector` keeps the last pick and
+  its ray, and answers the same ray from it until a mesh is added, moved or
+  removed, or the clip planes change (they are pushed every frame, and
+  forget the memo only when they differ). With the cursor and camera still,
+  the hover pick of a 2009-placement car was 20 ms of every frame;
+  `tests/test_faceselector.cpp` holds the second ask to a lookup and every
+  change to a fresh answer.
 - A **mirrored** placement reports an **inward** face normal, as
   `GetFaceNormal` does; `tests/test_faceselector.cpp` pins that answer.
 

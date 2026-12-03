@@ -197,6 +197,9 @@ private:
   static bool RayHitsBounds(const Ray& ray, const glm::vec3& boundsMin,
                             const glm::vec3& boundsMax);
 
+  // PickFace's sweep, without the memo.
+  RayHit PickFaceUncached(const Ray& ray) const;
+
   // Ray-triangle intersection
   bool RayTriangleIntersect(const Ray& ray, const glm::vec3& v0,
                             const glm::vec3& v1, const glm::vec3& v2,
@@ -206,6 +209,19 @@ private:
   void ExtractFaces(MeshData& meshData);
 
   std::vector<std::unique_ptr<MeshData>> m_meshes;
+
+  // The last PickFace and the ray it answered. The hover pick runs every
+  // frame the cursor is over the viewport, and with the cursor and the
+  // camera still it is the same ray against the same scene: on a 2009-
+  // placement car that was 20 ms a frame for an answer already known
+  // (docs/rendering/README.md#picking). Every change to what a pick reads
+  // -- a mesh added, moved or removed, the clip planes -- forgets it.
+  struct PickMemo {
+    bool valid = false;
+    Ray ray;
+    RayHit hit;
+  };
+  mutable PickMemo m_pickMemo;
 
   // Enabled section planes only, world space. Empty is the ordinary case and
   // costs nothing: no interval, no test.
