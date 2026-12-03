@@ -1235,7 +1235,8 @@ def cooling(D, g):
     zf0, zf1 = min(hz) - 10.0, max(hz) + 10.0
     za = 110.0                        # its axis low: the outlet tank's
     #                                   line passes under the fan (z 136)
-    zf1 = za + 10.0                   # up to the band at the can's side
+    zf1 = max(za + 10.0, max(hz) + 10.0)   # past its holes and up to
+    #                                         the band at the can's side
     D.body(PB, SH.rplate("foot", (min(hx) - 12.0, yf, zf0), (0, 0, 1),
                          (1, 0, 0), rect(0, zf1 - zf0, 0, max(hx) - min(hx)
                                          + 24.0), FT_T, 4.0,
