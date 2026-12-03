@@ -148,9 +148,10 @@ def build_geometry(d, sx, hub_holes_local):
                   HUB_DISC_R[1], *DISC_FLANGE_U, material="aluminum_6061_t6")
     _revolve_ring(d, disc, "bell extension", BELL_IN, BELL_OUT,
                   L["disc_flange"][1] + 3.0, BELL_FLANGE_U[1],
-                  material="titanium")
+                  material="titanium_6al4v")
     _revolve_ring(d, disc, "bell bolting flange", BELL_FLANGE_R[0],
-                  BELL_FLANGE_R[1], *BELL_FLANGE_U, material="titanium")
+                  BELL_FLANGE_R[1], *BELL_FLANGE_U,
+                  material="titanium_6al4v")
     dp = ang_pts(DISC_BOLTS, DISC_PCD / 2.0)
     M.drill(d, disc, axial_holes(dp, BELL_FLANGE_U[0] - 0.5,
                                  BELL_FLANGE_U[1] + 0.5,

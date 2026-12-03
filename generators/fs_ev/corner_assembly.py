@@ -123,12 +123,12 @@ def build_parts(app, pts, sx):
          b0, C.BRAKE["bell_r"][0] - 4.0)
     p.material("steel")
     # the bell is Ti-6Al-4V (the friction ring steel, riveted to it): the
-    # same 2.5 mm section at 4430 against 7850 kg/m^3 (the app's
-    # `titanium` is 4506, a little heavy), ~0.2 kg a corner,
+    # same 2.5 mm section at 4430 against 7850 kg/m^3, ~0.2 kg a corner,
     # with the steel's strength (880 MPa yield) and a tenth of its heat
-    # path into the hub (the mass round)
-    p.material("titanium", body=1)
-    p.material("titanium", body=2)
+    # path into the hub (the mass round). The app's `titanium_6al4v`
+    # (its generic `titanium` is CP Grade 2, 275 MPa)
+    p.material("titanium_6al4v", body=1)
+    p.material("titanium_6al4v", body=2)
     spin_frame(p, pts["axle"])
     made[f"disc_{sx}"] = p
     # caliper (ISR 22-049 envelope; length and width estimated): a C round
