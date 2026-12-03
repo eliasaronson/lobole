@@ -1419,7 +1419,8 @@ std::optional<BomTable> ViewBom(AppState& state, const DrawingView& view,
              std::to_string(inst.part ? inst.part->Version() : 0) + ":" +
              std::to_string(inst.configurationId) + ":" + inst.material + ":" +
              std::to_string(inst.rootOccurrenceId) + ":" +
-             (inst.visible ? "v" : "h") + (inst.mirrored ? "m" : "");
+             (inst.visible ? "v" : "h") + (inst.mirrored ? "m" : "") +
+             (inst.inBom ? "" : "x");
       shown.push_back(std::move(inst));
     }
   static std::map<std::string, BomTable> cache;
@@ -1594,7 +1595,8 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
         }
     if (balloon.text.empty())
       return unresolved("?", "the occurrence this balloon points at is not "
-                             "on the view's parts list (hidden in the view?)");
+                             "on the view's parts list (hidden in the view, "
+                             "or placed out of the BOM?)");
     return drawing::ResolveNote(balloon, sheetView, symbols);
   }
   if (note.table == NoteTable::Bends) {

@@ -98,10 +98,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(and a flexible unit's poses), of the other "
      "hand, where its reflection about `plane` stands -- \"XY\", \"XZ\" or "
      "\"YZ\" (the assembly's planes through its origin) or {origin_mm, "
-     "normal}; it places once and does not follow the source.",
+     "normal}; it places once and does not follow the source. {in_bom: "
+     "false} places a stand-in out of the bill of materials (see "
+     "set_occurrence_in_bom).",
      "part?:string|int, name?:string, transform?:object, visible?:bool, "
      "fixed?:bool, configuration?:string|int|null, material?:string|null, "
-     "flexible?:bool, mirror_of?:object"},
+     "flexible?:bool, mirror_of?:object, in_bom?:bool"},
     {"remove_occurrence",
      "Remove an occurrence. Takes `occurrence` as well as `id`.",
      "id, occurrence"},
@@ -123,8 +125,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "transform:object, type:string, visible:bool, bbox_max?:number[], "
      "bbox_min?:number[], attach_offset?:number[], "
      "attach_rotation?:number[], attach_seat?:object, attached_to?:int, "
-     "flexible?:bool, inner_mate_dofs?:object[], inner_poses?:object[], "
-     "leaf_count?:int, leaves?:string[], material?:string, "
+     "flexible?:bool, in_bom?:bool, inner_mate_dofs?:object[], "
+     "inner_poses?:object[], leaf_count?:int, leaves?:string[], "
+     "material?:string, "
      "attach_error?:string, attach_warning?:string}[]"},
     {"set_occurrence_transform",
      "Set an occurrence's world transform {id, transform: {position, "
@@ -166,6 +169,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "Rigid again drops the poses it kept. Answers the occurrence and "
      "`solve` {errored_mates, flexible: the solve_assembly row}.",
      "flexible, id, occurrence"},
+    {"set_occurrence_in_bom",
+     "Keep an occurrence in or out of the bill of materials {occurrence, "
+     "in_bom}. Out (false): a stand-in that is no part of the product -- a "
+     "driver dummy, a fixture, a test load -- leaves `bom`, `export_bom`, a "
+     "drawing's parts list and `check_sources` (so the `sourced` "
+     "requirement), while it still weighs in `mass_properties` (mass, centre "
+     "of gravity), clashes, attaches and renders. On a sub-assembly it takes "
+     "everything inside out. The BOM's total is then the product's mass, "
+     "less than the assembly's (docs/assemblies/README.md#not-in-the-bom). "
+     "Takes `occurrence` as well as `id`.",
+     "id, in_bom, occurrence"},
     {"set_occurrence_fixed",
      "Fix/free an occurrence for the solver. Takes `occurrence` as well as "
      "`id`.",
@@ -675,7 +689,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the rows (docs/assemblies/README.md#part-sources). check_sources "
      "checks them. `weldments` (present when there are any) lists each "
      "piece weld and braze joints make of several parts, as {parts: "
-     "[paths]} (docs/assemblies/README.md#joints-and-attachment).",
+     "[paths]} (docs/assemblies/README.md#joints-and-attachment). An "
+     "occurrence placed out of the BOM (set_occurrence_in_bom) is not in "
+     "it, nor in its total (docs/assemblies/README.md#not-in-the-bom).",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -3224,6 +3240,11 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     }
     if (p.contains("material"))
       occ.material = OccurrenceMaterial(occ, p.at("material"));
+    if (p.contains("in_bom")) { // docs/assemblies/README.md#not-in-the-bom
+      if (!p.at("in_bom").is_boolean())
+        throw std::runtime_error("in_bom must be true or false");
+      occ.inBom = p.at("in_bom").get<bool>();
+    }
     // v129: placed FLEXIBLE, its sub-assembly's mechanism moves here.
     occ.flexible = p.value("flexible", false);
     if (occ.flexible) {
@@ -3352,7 +3373,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   if (m == "set_occurrence_transform" || m == "set_occurrence_visible" ||
       m == "set_occurrence_fixed" || m == "rename_occurrence" ||
       m == "set_occurrence_configuration" || m == "set_occurrence_flexible" ||
-      m == "set_occurrence_material") {
+      m == "set_occurrence_material" || m == "set_occurrence_in_bom") {
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
@@ -3383,6 +3404,17 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       if (!ui::SetOccurrenceMaterial(
               state, occId,
               mj.is_null() ? std::string() : mj.get<std::string>(), &why))
+        throw std::runtime_error(why);
+      return DocumentIO::OccurrenceToJson(*state.assembly->FindById(occId));
+    }
+    // The panel's "In BOM" checkbox is this same action.
+    if (m == "set_occurrence_in_bom") {
+      if (!p.contains("in_bom") || !p.at("in_bom").is_boolean())
+        throw std::runtime_error(
+            "set_occurrence_in_bom: `in_bom` is required, true or false");
+      std::string why;
+      if (!ui::SetOccurrenceInBom(state, occId, p.at("in_bom").get<bool>(),
+                                  &why))
         throw std::runtime_error(why);
       return DocumentIO::OccurrenceToJson(*state.assembly->FindById(occId));
     }

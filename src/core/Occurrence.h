@@ -115,6 +115,13 @@ struct Occurrence {
 
   bool visible = true;
   bool fixed = false; // grounded flag; an anchor for the placement pass
+  // Part of the PRODUCT (vNEXT2): false keeps this placement -- a driver
+  // dummy, a fixture, a stand-in -- out of the bill of materials and so out
+  // of the sourcing check, while it still weighs in the assembly's mass and
+  // centre of gravity, clashes, attaches and renders like any other
+  // (docs/assemblies/README.md#not-in-the-bom). Composes down the tree: a
+  // sub-assembly placed out of the BOM takes everything in it out.
+  bool inBom = true;
 
   // What this occurrence RIDES ON (docs/parts/README.md#attached-and-mated):
   // the id of another occurrence in the same assembly, with `attachOffset` /

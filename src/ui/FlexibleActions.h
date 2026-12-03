@@ -60,6 +60,12 @@ std::string MirrorRefusal(AppState& state, const Occurrence& occ);
 [[nodiscard]] bool SetOccurrenceMirror(AppState& state, uint64_t occId,
                                        bool mirror, std::string* why,
                                        assembly::SolveReport* report = nullptr);
+// Keeps an occurrence in or out of the bill of materials
+// (Occurrence::inBom, docs/assemblies/README.md#not-in-the-bom): one undo
+// step, no solve -- nothing moves. The RPC's set_occurrence_in_bom and the
+// panel's checkbox are this.
+[[nodiscard]] bool SetOccurrenceInBom(AppState& state, uint64_t occId,
+                                      bool inBom, std::string* why);
 // A new occurrence of `sourceOcc`'s part, configuration and material, of the
 // other hand, standing where the source's reflection about the plane through
 // `origin` with `normal` (world) stands. It places once and does not follow

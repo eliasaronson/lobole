@@ -417,3 +417,35 @@ TEST_CASE("Two readings of a path are refused, naming both",
   const std::string ids = std::to_string(top.GetOccurrences()[1].id);
   REQUIRE(assembly::ResolvePath(top, ids, w.PartById(), w.AsmById()));
 }
+
+// Out of the BOM (docs/assemblies/README.md#not-in-the-bom): composed down
+// the tree like visibility, and saved only when out.
+TEST_CASE("Out of the BOM composes down the tree and round-trips",
+          "[assembly][flatten][bom]") {
+  World w;
+  w.parts[1] = BoxPart();
+  auto sub = std::make_unique<AssemblyDocument>();
+  sub->AddOccurrence(Place("Seat", 1, OccurrenceRef::Part, {0, 0, 0}));
+  w.assemblies[2] = std::move(sub);
+  AssemblyDocument top;
+  Occurrence driver = Place("Driver", 2, OccurrenceRef::Assembly, {0, 0, 0});
+  driver.inBom = false;
+  top.AddOccurrence(driver);
+  top.AddOccurrence(Place("Frame", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto flat = assembly::Flatten(top, w.PartById(), w.AsmById());
+  REQUIRE(flat);
+  REQUIRE(flat->size() == 2);
+  CHECK_FALSE((*flat)[0].inBom); // inside the out-of-BOM sub-assembly
+  CHECK((*flat)[0].visible);     // still drawn, weighed, clashed
+  CHECK((*flat)[1].inBom);
+
+  const nlohmann::json j =
+      DocumentIO::OccurrenceToJson(top.GetOccurrences()[0]);
+  CHECK(j.at("in_bom") == false);
+  CHECK_FALSE(
+      DocumentIO::OccurrenceToJson(top.GetOccurrences()[1]).contains("in_bom"));
+  CHECK_FALSE(DocumentIO::OccurrenceFromJson(j).inBom);
+  nlohmann::json bad = j;
+  bad["in_bom"] = "no";
+  CHECK_THROWS(DocumentIO::OccurrenceFromJson(bad));
+}

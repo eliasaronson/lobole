@@ -1202,6 +1202,21 @@ clicked. `bom` also lists `weldments`
 ([joints and attachment](#joints-and-attachment)). `assembly::MassProperties` aggregates mass, volume and world centre
 of mass by the same visibility rule.
 
+### Not in the BOM
+
+A stand-in that is no part of the product -- a driver dummy, a fixture, a
+test load -- is placed with `in_bom` false (`set_occurrence_in_bom`,
+`add_occurrence {in_bom}`, the occurrence panel's **In BOM** checkbox;
+`Occurrence::inBom`, saved as `in_bom: false`). It leaves the BOM, its
+CSV, a drawing's parts list (a balloon on it is unresolved, saying so) and
+so [`check_sources`](#part-sources) and the `sourced` requirement, which are
+built from the BOM. It still weighs in `mass_properties` (mass, centre of
+gravity), clashes, attaches, renders and moves: only hiding it takes it out
+of those. On a sub-assembly it takes everything inside out, composed down
+the tree as visibility is (`FlatInstance::inBom`). The BOM's total is then
+the product's mass and `mass_properties`' the assembly's, with the stand-in.
+A mirrored copy of one is one too.
+
 ## Part sources
 
 Every part is BOUGHT or MADE, and the project says which
@@ -1790,6 +1805,8 @@ one.
   `a_weld_is_added_by_picking_two_faces` (Check attachment marks the tab,
   the Joint tool refuses a face in the air and adds the weld, the mark
   goes, Ctrl+Z takes it back),
+  `in_bom_unticked_keeps_a_stand_in_out` (the occurrence editor's In BOM
+  takes the row's quantity down in one undo step),
   `dragging_a_limited_revolute_stops_at_its_limit`, and `motion_video_frames_are_the_view` (a filmed frame is the
   viewport, not the window). `GuiTestsFlexible.cpp` (category `flexible`):
   tick Flexible (and the refusal for a unit with nothing fixed), pick a

@@ -174,6 +174,44 @@ def main():
         expect(lines[-1].count(",") == lines[0].count(","),
                f"total row field count: {lines[-1]}")
 
+        # --- a stand-in out of the BOM, still in the mass -----------------
+        # (docs/assemblies/README.md#not-in-the-bom): a driver dummy leaves
+        # the rows, the total and the sourcing check, and still weighs.
+        d.call("add_part", name="dummy")
+        dummy = box(d, (0, 0, 0), (10, 10, 10), "Dummy")
+        d.call("set_material", feature_id=dummy["id"], material="steel")
+        d.call("set_active_part", part="rig")
+        before_bom = d.call("bom")["total"]["mass_g"]
+        before_mass = d.call("mass_properties")["total"]["mass_g"]
+        placed = d.call("add_occurrence", part="dummy", in_bom=False,
+                        transform={"position": [0, -40, 0],
+                                   "orientation": [0, 0, 0, 1]})
+        bom = d.call("bom")
+        expect("dummy" not in {r["part"] for r in bom["rows"]},
+               f"out of the BOM: {bom['rows']}")
+        expect(abs(bom["total"]["mass_g"] - before_bom) < 1e-9,
+               f"the BOM's total is the product's: {bom['total']}")
+        mass = d.call("mass_properties")["total"]["mass_g"]
+        expect(abs(mass - before_mass - steel_g) < 1e-6,
+               f"still in the mass: {mass} vs {before_mass} + {steel_g}")
+        sources = d.call("check_sources")
+        expect("dummy" not in {r["part"] for r in sources["rows"]},
+               f"out of the sourcing check: {sources['rows']}")
+        occ = next(o for o in d.call("list_occurrences")["occurrences"]
+                   if o["id"] == placed["id"])
+        expect(occ.get("in_bom") is False, f"listed out: {occ}")
+        # A refusal changes nothing; back in, it is a row again.
+        try:
+            d.call("set_occurrence_in_bom", occurrence=placed["id"],
+                   in_bom="no")
+            raise AssertionError("a non-bool in_bom was accepted")
+        except Exception as e:  # noqa: BLE001
+            expect("true or false" in str(e), f"refusal: {e}")
+        d.call("set_occurrence_in_bom", occurrence=placed["id"], in_bom=True)
+        bom = d.call("bom")
+        expect("dummy" in {r["part"] for r in bom["rows"]},
+               f"back in the BOM: {bom['rows']}")
+
         print("bom_smoke: OK")
     finally:
         app.terminate()

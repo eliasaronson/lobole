@@ -156,6 +156,27 @@ bool SetOccurrenceMirror(AppState& state, uint64_t occId, bool mirror,
   return true;
 }
 
+bool SetOccurrenceInBom(AppState& state, uint64_t occId, bool inBom,
+                        std::string* why) {
+  if (!state.assembly) {
+    if (why)
+      *why = "the active document is not an assembly";
+    return false;
+  }
+  Occurrence* occ = state.assembly->FindById(occId);
+  if (occ == nullptr) {
+    if (why)
+      *why = "no occurrence with id " + std::to_string(occId);
+    return false;
+  }
+  if (occ->inBom == inBom)
+    return true;
+  SnapshotAssembly(state);
+  occ->inBom = inBom;
+  state.assembly->BumpVersion();
+  return true;
+}
+
 uint64_t AddMirrorCopy(AppState& state, uint64_t sourceOcc,
                        const glm::dvec3& origin, const glm::dvec3& normal,
                        const std::string& name, std::string* why) {
@@ -195,6 +216,7 @@ uint64_t AddMirrorCopy(AppState& state, uint64_t sourceOcc,
   copy.refKind = src->refKind;
   copy.configurationId = src->configurationId;
   copy.material = src->material;
+  copy.inBom = src->inBom; // a mirrored stand-in is still one
   // A flexible unit's poses are in its own frame, so the other hand's
   // mechanism stands as the mirror image of the source's.
   copy.flexible = src->flexible;

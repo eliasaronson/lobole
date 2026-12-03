@@ -395,6 +395,7 @@ into the history above, numbered, when the branch lands
 | v | Change |
 |---|--------|
 | vNEXT | Material slug `titanium_6al4v` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `vNEXT-materials-ti64` |
+| vNEXT2 | Occurrence key `in_bom` (`false`: out of the bill of materials and the sourcing check, still in the mass; [assemblies](../assemblies/README.md#not-in-the-bom)); an older build refuses it. Golden `vNEXT2-occurrence-in-bom` |
 
 ## Paths in a project
 
@@ -449,8 +450,10 @@ orientation}, visible, fixed}` plus optional `ref_kind` (a sub-assembly),
 `configuration_id` (a part's or a sub-assembly's configuration; v135 for a
 part), `attached_to` (with `attach_offset` / `attach_rotation`, and v157's
 `attach_seat`, the faces it is seated on), `material`
-(v135: what this placement of a part is made of) and `flexible` (v129, with
-the `inner_poses` and `inner_mate_dofs` it keeps). `orientation` is a
+(v135: what this placement of a part is made of), `flexible` (v129, with
+the `inner_poses` and `inner_mate_dofs` it keeps) and `in_bom` (vNEXT2:
+`false` for a stand-in kept out of the bill of materials, written only
+then). `orientation` is a
 quaternion
 `[x, y, z, w]`. Occurrences reference parts by **stable id**, never by name,
 so renaming a part cannot break an assembly. The stored `transform` is always

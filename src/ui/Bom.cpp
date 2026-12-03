@@ -179,8 +179,8 @@ BomTable ComputeBomOf(AppState& state,
   };
   std::vector<Ball> balls;
   const auto addLeaf = [&](const assembly::FlatInstance& inst) {
-    if (!inst.visible)
-      return; // hidden or suppressed, here or above: out of the BOM
+    if (!inst.visible || !inst.inBom)
+      return; // hidden, suppressed or placed out of it: out of the BOM
     // One line per part, configuration and material: what is made, and
     // what it is made of.
     BomRow* row = nullptr;
@@ -310,7 +310,9 @@ BomTable ComputeBomOf(AppState& state,
     rowWears.push_back(inst.material);
   };
   for (const assembly::FlatInstance& inst : leaves) {
-    if (!inst.visible)
+    // Hidden or suppressed, or placed out of the BOM (a driver dummy, a
+    // fixture: docs/assemblies/README.md#not-in-the-bom), here or above.
+    if (!inst.visible || !inst.inBom)
       continue;
     if (const SphericalInnerRingFeature* ball = SoleInnerRingOf(inst.part))
       balls.push_back({&inst, ball->designation});

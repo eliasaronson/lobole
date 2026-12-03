@@ -2057,6 +2057,8 @@ void DrawRelationSides(AppState& state, Relation& r) {
   }
 }
 
+void DrawInBomCheckbox(AppState& state, uint64_t occId);
+
 // A part placement's two settings: which of the part's configurations it
 // is, and what it is made of
 // (docs/assemblies/README.md#configurations-per-placement). The same actions
@@ -2166,11 +2168,36 @@ void DrawPartPlacement(AppState& state, Occurrence& sel) {
     ImGui::SetTooltip("Place the part's opposite hand here: its bodies "
                       "reflected about the part's own XZ plane. The BOM "
                       "lists the two hands apart.");
+  DrawInBomCheckbox(state, occId);
   if (refusedHere) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
     ImGui::TextWrapped("%s", state.asmEditRefusal.c_str());
     ImGui::PopStyleColor();
   }
+}
+
+// In or out of the bill of materials
+// (docs/assemblies/README.md#not-in-the-bom), for a part placement and a
+// sub-assembly placement alike: the action set_occurrence_in_bom is.
+void DrawInBomCheckbox(AppState& state, uint64_t occId) {
+  const Occurrence* live = state.assembly->FindById(occId);
+  if (live == nullptr)
+    return;
+  bool inBom = live->inBom;
+  if (ImGui::Checkbox("In BOM###occ_in_bom", &inBom)) {
+    std::string why;
+    state.asmEditRefusalFor = occId;
+    if (SetOccurrenceInBom(state, occId, inBom, &why))
+      state.asmEditRefusal.clear();
+    else
+      state.asmEditRefusal = why;
+    return;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Part of the product. Off for a stand-in -- a driver "
+                      "dummy, a fixture: it leaves the BOM, the parts list "
+                      "and the sourcing check, and still weighs in the mass "
+                      "and centre of gravity, clashes and renders.");
 }
 
 // A sub-assembly placement's two settings
@@ -2256,6 +2283,7 @@ void DrawSubAssemblyPlacement(AppState& state, Occurrence& sel) {
     ImGui::SetTooltip("Place the whole unit's opposite hand here: every part "
                       "in it reflected, its standard parts (screws, "
                       "bearings) kept in their own hand.");
+  DrawInBomCheckbox(state, occId);
   if (refusedHere) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
     ImGui::TextWrapped("%s", state.asmEditRefusal.c_str());

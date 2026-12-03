@@ -43,6 +43,10 @@ json OccurrenceToJson(const Occurrence& o) {
     j["transform"]["mirror"] = true;
   j["visible"] = o.visible;
   j["fixed"] = o.fixed;
+  // vNEXT2: out of the bill of materials
+  // (docs/assemblies/README.md#not-in-the-bom), written only when it is.
+  if (!o.inBom)
+    j["in_bom"] = false;
   // What it rides on (v72). Omitted when free, so every existing assembly
   // serializes byte-identically.
   if (o.attachedTo != 0) {
@@ -102,13 +106,13 @@ json OccurrenceToJson(const Occurrence& o) {
 
 Occurrence OccurrenceFromJson(const json& j) {
   readctx::RequireTag(j, "Occurrence", "occurrence");
-  readctx::RefuseUnknownKeys(j,
-                             {"type", "id", "name", "part_id", "ref_kind",
-                              "part_version", "transform", "visible", "fixed",
-                              "attached_to", "attach_offset", "attach_rotation",
-                              "attach_seat", "configuration_id", "material",
-                              "flexible", "inner_poses", "inner_mate_dofs"},
-                             "occurrence");
+  readctx::RefuseUnknownKeys(
+      j,
+      {"type", "id", "name", "part_id", "ref_kind", "part_version", "transform",
+       "visible", "fixed", "in_bom", "attached_to", "attach_offset",
+       "attach_rotation", "attach_seat", "configuration_id", "material",
+       "flexible", "inner_poses", "inner_mate_dofs"},
+      "occurrence");
   Occurrence o;
   o.id = j.at("id").get<uint64_t>();
   o.name = j.value("name", std::string{});
@@ -155,6 +159,12 @@ Occurrence OccurrenceFromJson(const json& j) {
   }
   o.visible = j.value("visible", true);
   o.fixed = j.value("fixed", false);
+  if (j.contains("in_bom")) { // vNEXT2
+    if (!j.at("in_bom").is_boolean())
+      throw std::runtime_error("occurrence '" + o.name +
+                               "': in_bom must be true or false");
+    o.inBom = j.at("in_bom").get<bool>();
+  }
   o.attachedTo = j.value("attached_to", uint64_t{0}); // v72
   // Written only beside what it rides on: without it, a save would drop
   // them and the rider would come loose with no word.

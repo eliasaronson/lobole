@@ -542,6 +542,7 @@ struct FlatInstance {
   // the root places this part directly.
   std::vector<uint64_t> innerIds;
   bool visible = true; // every level's visibility, ANDed
+  bool inBom = true;   // every level's Occurrence::inBom, ANDed
 
   // The tree `world` and `path` flatten away, for a consumer that writes the
   // tree back out (STEP export). `levels` are the sub-assembly placements

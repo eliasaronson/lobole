@@ -92,6 +92,7 @@ struct FlattenCtx {
   std::vector<FlatInstance::Level> levels; // sub-assembly placements, path
   std::vector<FlatInstance> out;
   std::string error;
+  int outOfBom = 0; // placements on the current path that are not in the BOM
 };
 
 // `owner` is the placement whose sub-assembly `asmDoc` is when that
@@ -129,9 +130,11 @@ bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
     ctx.ids.push_back(occ.id);
   // The placement chooses the sub-assembly's configuration (v56): two
   // Gangways, one "short", one "long", from one document.
+  ctx.outOfBom += occ.inBom ? 0 : 1;
   const bool ok =
       FlattenInto(ctx, *sub, world, rootOccurrenceId, visible, depth + 1,
                   occ.configurationId, occ.flexible ? &occ : nullptr, mirrored);
+  ctx.outOfBom -= occ.inBom ? 0 : 1;
   ctx.levels.pop_back();
   ctx.names.pop_back();
   ctx.stack.pop_back();
@@ -199,6 +202,7 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
     if (!ctx.names.empty())
       fi.innerIds.push_back(occ.id); // the leaf's own id inside its parent
     fi.visible = visible;
+    fi.inBom = occ.inBom && ctx.outOfBom == 0;
     fi.levels = ctx.levels;
     fi.occurrenceId = occ.id;
     fi.local = local;
@@ -212,7 +216,7 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
 std::expected<std::vector<FlatInstance>, std::string>
 Flatten(const AssemblyDocument& top, const PartResolver& partById,
         const AssemblyResolver& asmById, int maxDepth, bool mirrored) {
-  FlattenCtx ctx{partById, asmById, maxDepth, {}, {}, {}, {}, {}, {}};
+  FlattenCtx ctx{partById, asmById, maxDepth, {}, {}, {}, {}, {}, {}, 0};
   // The top itself uses its own active configuration (nobody placed it).
   if (!FlattenInto(ctx, top, glm::dmat4(1.0), 0, true, 0, 0, nullptr, mirrored))
     return std::unexpected(ctx.error);

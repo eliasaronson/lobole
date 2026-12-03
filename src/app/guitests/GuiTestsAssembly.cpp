@@ -3387,6 +3387,60 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->assembly->GetJoints().empty());
   };
 
+  // Out of the BOM (docs/assemblies/README.md#not-in-the-bom): the
+  // occurrence editor's In BOM checkbox, the action set_occurrence_in_bom
+  // is -- one undo step, the row's quantity down, and nothing else moved.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "in_bom_unticked_keeps_a_stand_in_out");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Document& doc = *Doc();
+    doc.AddFeature(std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 20.0,
+                                                20.0, 20.0));
+    doc.Regenerate();
+    ctx->Yield(2);
+    const uint64_t partId = s_App->parts[0].id;
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Car"));
+    Occurrence frame;
+    frame.name = "Frame";
+    frame.partId = partId;
+    frame.fixed = true;
+    s_App->assembly->AddOccurrence(frame);
+    Occurrence dummy;
+    dummy.name = "Driver";
+    dummy.partId = partId;
+    dummy.position = glm::dvec3(0.0, 40.0, 0.0);
+    dummy.fixed = true;
+    const uint64_t driver = s_App->assembly->AddOccurrence(dummy);
+    ctx->Yield(4);
+    const auto quantity = [] {
+      const ui::BomTable bom = ui::ComputeBom(*s_App);
+      return bom.rows.empty() ? 0 : bom.rows[0].quantity;
+    };
+    IM_CHECK_EQ(quantity(), 2);
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+
+    ctx->ItemDoubleClick(
+        ("//###Model/###occ_" + std::to_string(driver)).c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->asmEditOccurrence, driver);
+    ctx->ItemClick("//###ToolWindow/###occ_in_bom");
+    ctx->Yield(2);
+    IM_CHECK(!s_App->assembly->FindById(driver)->inBom);
+    IM_CHECK(s_App->assembly->FindById(driver)->visible); // still drawn
+    IM_CHECK_EQ(quantity(), 1);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    ctx->ItemClick("//###ToolWindow/###occ_edit_done");
+    ctx->Yield();
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->FindById(driver)->inBom);
+    IM_CHECK_EQ(quantity(), 2);
+  };
+
   // A fastener is placed by clicking a hole's rim (docs/parts/README.md).
   //
   // The whole verb: arm from the toolbar, click the rim in the viewport, and
