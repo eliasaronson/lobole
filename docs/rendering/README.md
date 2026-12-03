@@ -508,6 +508,34 @@ pass through a pipeline with alpha blending and depth writes off, at the
 instance's alpha. Ghosts are not sorted, and they are excluded from the
 shadow-caster and SSAO-prepass sets.
 
+### Buffer memory
+
+Every mesh and outline asset is a vertex and an index buffer, and every
+outline instance an index buffer per frame slot. Each is its own `VkBuffer`,
+but none takes a `vkAllocateMemory` of its own: `vkutil::BufferPool`
+(`render/VulkanCommon.h`) binds it at an offset in a large block (32 MB, one
+list of blocks per memory type, a request past a quarter of a block in a
+block of its own), and frees a block with its last range. Host-visible
+blocks are mapped once, so an outline edge buffer is a pointer into one
+(`PooledMemory::mapped`). `MeshRenderer` and `OutlineRenderer` each own a
+pool, freed in `Shutdown` after their assets -- and so rebuilt with the
+device.
+
+An upload batch (`vkutil::StagingBatch`) stages through one arena of
+mapped, host-visible chunks: the first the size of the first upload, each
+next one twice the last up to 32 MB. One submit and one wait land the
+batch, as before.
+
+The reason is cost, not a handle limit (no device here has one, see
+`TotalDeviceAllocations`). An allocation is a trip into the driver's kernel
+half, and its cost grows with how many are live: the first projection of
+the Formula Student car (2009 placements of 317 part bodies) made 8376 of
+them and spent 20 s of the main thread in system time, 10-22 s of wall.
+Pooled it makes 20, in 1.2 s of which 0.8 s is the parallel tessellation.
+The `Assembly synced` line counts a sync's allocations, and
+`tests/open_big_assembly_smoke.py` holds a generated assembly of that shape
+to a handful of them and to a main-thread CPU budget.
+
 ### The part render cache
 
 A document edit rebuilds the renderers' view of the document
@@ -549,7 +577,10 @@ of the owner table, `app/GpuOwners.cpp`) is WIREFRAME: static edges plus view-de
   `lineWidth` is the traced still's pen, which the raster pass does not read.
 - Edge index buffers are per frame slot, host-visible and written in place —
   no staging copy, no device wait during interaction — and created on demand
-  per slot (`EnsureEdgeBuffer`), so unused slots cost nothing.
+  per slot (`EnsureEdgeBuffer`), so unused slots cost nothing. They are
+  ranges of the renderer's pooled, mapped blocks
+  ([buffer memory](#buffer-memory)): one allocation each cost a windowed
+  open of a 2009-placement assembly a 6.5 s stall on its first frames.
 
 `tests/test_outline_edges.cpp` covers the adjacency and classification; a
 hidden `[.outline-perf]` case is the benchmark.

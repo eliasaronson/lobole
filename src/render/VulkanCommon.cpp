@@ -6,8 +6,11 @@
 #include "common/Logger.h"
 #include "common/RuntimePaths.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <fstream>
+#include <iterator>
 
 namespace vkutil {
 
@@ -246,11 +249,48 @@ StagingBatch::StagingBatch(VkDevice device, VkPhysicalDevice physicalDevice,
 
 StagingBatch::~StagingBatch() { Flush(); }
 
+bool StagingBatch::Stage(VkDeviceSize size, const void* src, VkBuffer& buffer,
+                         VkDeviceSize& offset) {
+  // 16: a safe alignment for a copy source on every device, and it keeps
+  // each upload's bytes on their own cache lines.
+  constexpr VkDeviceSize kAlign = 16;
+  Chunk* chunk = m_chunks.empty() ? nullptr : &m_chunks.back();
+  if (chunk != nullptr) {
+    const VkDeviceSize at = (chunk->used + kAlign - 1) & ~(kAlign - 1);
+    if (at + size > chunk->size)
+      chunk = nullptr;
+  }
+  if (chunk == nullptr) {
+    Chunk fresh;
+    fresh.size = std::max(size, std::max(m_nextChunk, kMinChunk));
+    m_nextChunk = std::min(fresh.size * 2, kMaxChunk);
+    if (!CreateBuffer(m_device, m_physicalDevice, fresh.size,
+                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      fresh.buffer, fresh.memory))
+      return false;
+    if (vkMapMemory(m_device, fresh.memory, 0, fresh.size, 0, &fresh.mapped) !=
+        VK_SUCCESS) {
+      DestroyBuffer(m_device, fresh.buffer, fresh.memory);
+      return false;
+    }
+    m_chunks.push_back(fresh);
+    chunk = &m_chunks.back();
+  }
+  offset = (chunk->used + kAlign - 1) & ~(kAlign - 1);
+  memcpy(static_cast<char*>(chunk->mapped) + offset, src,
+         static_cast<size_t>(size));
+  chunk->used = offset + size;
+  buffer = chunk->buffer;
+  return true;
+}
+
 bool StagingBatch::Upload(VkDeviceSize size, const void* src,
-                          VkBufferUsageFlags usage, VkBuffer& outBuffer,
-                          VkDeviceMemory& outMemory) {
+                          VkBufferUsageFlags usage, BufferPool& pool,
+                          VkBuffer& outBuffer, PooledMemory& outMemory) {
   outBuffer = VK_NULL_HANDLE;
-  outMemory = VK_NULL_HANDLE;
+  outMemory = PooledMemory{};
   if (size == 0 || src == nullptr)
     return false;
 
@@ -264,55 +304,253 @@ bool StagingBatch::Upload(VkDeviceSize size, const void* src,
     }
   }
 
-  Staged staging;
-  if (!CreateBuffer(m_device, m_physicalDevice, size,
-                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                    staging.buffer, staging.memory)) {
+  VkBuffer staging = VK_NULL_HANDLE;
+  VkDeviceSize stagingOffset = 0;
+  if (!Stage(size, src, staging, stagingOffset)) {
     m_failed = true;
     return false;
   }
 
-  void* data = nullptr;
-  vkMapMemory(m_device, staging.memory, 0, size, 0, &data);
-  memcpy(data, src, static_cast<size_t>(size));
-  vkUnmapMemory(m_device, staging.memory);
-
-  if (!CreateBuffer(m_device, m_physicalDevice, size,
-                    VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer,
-                    outMemory)) {
-    DestroyBuffer(m_device, staging.buffer, staging.memory);
+  if (!pool.CreateBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage,
+                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer,
+                         outMemory)) {
     m_failed = true;
     return false;
   }
 
   VkBufferCopy region{};
+  region.srcOffset = stagingOffset;
   region.size = size;
-  vkCmdCopyBuffer(m_cb, staging.buffer, outBuffer, 1, &region);
-  // Held until Flush: the copy has not executed yet, so freeing the source now
-  // would be a use-after-free on the GPU.
-  m_staging.push_back(staging);
+  vkCmdCopyBuffer(m_cb, staging, outBuffer, 1, &region);
+  // The arena is held until Flush: the copy has not executed yet, so freeing
+  // its source now would be a use-after-free on the GPU.
+  m_pending++;
   return true;
 }
 
 bool StagingBatch::Flush() {
-  if (m_cb == VK_NULL_HANDLE) {
-    const bool ok = !m_failed;
-    m_failed = false;
-    return ok;
+  bool ok = !m_failed;
+  if (m_cb != VK_NULL_HANDLE) {
+    // ONE submit + ONE wait for everything recorded since construction.
+    ok = ok &&
+         EndSingleTimeCommands(m_device, m_pool, m_queue, m_cb) == VK_SUCCESS;
+    m_cb = VK_NULL_HANDLE;
   }
-  // ONE submit + ONE wait for everything recorded since construction.
-  const VkResult result =
-      EndSingleTimeCommands(m_device, m_pool, m_queue, m_cb);
-  m_cb = VK_NULL_HANDLE;
-  for (Staged& s : m_staging)
-    DestroyBuffer(m_device, s.buffer, s.memory);
-  m_staging.clear();
-  const bool ok = !m_failed && result == VK_SUCCESS;
+  for (Chunk& c : m_chunks) {
+    void* mapped = c.mapped;
+    DestroyBuffer(m_device, c.buffer, c.memory, &mapped);
+  }
+  m_chunks.clear();
+  m_nextChunk = 0;
+  m_pending = 0;
   m_failed = false;
   return ok;
+}
+
+// ---------------------------------------------------------------- BufferPool
+
+void BufferPool::Init(VkDevice device, VkPhysicalDevice physicalDevice,
+                      VkDeviceSize blockSize) {
+  Destroy();
+  m_device = device;
+  m_physicalDevice = physicalDevice;
+  m_blockSize = blockSize;
+}
+
+bool BufferPool::Carve(Block& block, VkDeviceSize size, VkDeviceSize alignment,
+                       VkDeviceSize& offset) {
+  for (size_t i = 0; i < block.free.size(); i++) {
+    const auto [start, length] = block.free[i];
+    const VkDeviceSize at = (start + alignment - 1) / alignment * alignment;
+    if (at + size > start + length)
+      continue;
+    // Split the range: what is left before the aligned start, and after.
+    const VkDeviceSize before = at - start;
+    const VkDeviceSize after = start + length - (at + size);
+    block.free.erase(block.free.begin() + static_cast<ptrdiff_t>(i));
+    if (after > 0)
+      block.free.insert(block.free.begin() + static_cast<ptrdiff_t>(i),
+                        {at + size, after});
+    if (before > 0)
+      block.free.insert(block.free.begin() + static_cast<ptrdiff_t>(i),
+                        {start, before});
+    offset = at;
+    return true;
+  }
+  return false;
+}
+
+void BufferPool::Release(Block& block, VkDeviceSize offset, VkDeviceSize size) {
+  // Kept sorted by offset; merged with the neighbours it touches.
+  auto it = std::lower_bound(
+      block.free.begin(), block.free.end(), offset,
+      [](const auto& range, VkDeviceSize o) { return range.first < o; });
+  it = block.free.insert(it, {offset, size});
+  if (std::next(it) != block.free.end() &&
+      it->first + it->second == std::next(it)->first) {
+    it->second += std::next(it)->second;
+    block.free.erase(std::next(it));
+  }
+  if (it != block.free.begin() &&
+      std::prev(it)->first + std::prev(it)->second == it->first) {
+    std::prev(it)->second += it->second;
+    block.free.erase(it);
+  }
+}
+
+uint32_t BufferPool::NewBlock(VkDeviceSize size, uint32_t typeIndex,
+                              bool hostVisible) {
+  Block block;
+  block.size = size;
+  block.typeIndex = typeIndex;
+  VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  info.allocationSize = size;
+  info.memoryTypeIndex = typeIndex;
+  if (vkAllocateMemory(m_device, &info, nullptr, &block.memory) != VK_SUCCESS) {
+    LOG_ERROR("Vulkan: a {} byte buffer block could not be allocated (this "
+              "process has made {} device allocations)",
+              size, g_deviceAllocations.load());
+    return UINT32_MAX;
+  }
+  g_deviceAllocations.fetch_add(1, std::memory_order_relaxed);
+  if (hostVisible && vkMapMemory(m_device, block.memory, 0, VK_WHOLE_SIZE, 0,
+                                 &block.mapped) != VK_SUCCESS) {
+    vkFreeMemory(m_device, block.memory, nullptr);
+    return UINT32_MAX;
+  }
+  block.free.push_back({0, size});
+  for (uint32_t i = 0; i < m_blocks.size(); i++)
+    if (m_blocks[i].memory == VK_NULL_HANDLE) {
+      m_blocks[i] = std::move(block);
+      return i;
+    }
+  m_blocks.push_back(std::move(block));
+  return static_cast<uint32_t>(m_blocks.size() - 1);
+}
+
+void BufferPool::FreeBlock(Block& block) {
+  if (block.memory == VK_NULL_HANDLE)
+    return;
+  if (block.mapped != nullptr)
+    vkUnmapMemory(m_device, block.memory);
+  vkFreeMemory(m_device, block.memory, nullptr);
+  block = Block{};
+}
+
+bool BufferPool::CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                              VkMemoryPropertyFlags props, VkBuffer& buffer,
+                              PooledMemory& memory) {
+  buffer = VK_NULL_HANDLE;
+  memory = PooledMemory{};
+  if (m_device == VK_NULL_HANDLE || size == 0 ||
+      (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0)
+    return false;
+
+  VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bufferInfo.size = size;
+  bufferInfo.usage = usage;
+  bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (vkCreateBuffer(m_device, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+    LOG_ERROR("Vulkan: vkCreateBuffer failed for {} bytes", size);
+    buffer = VK_NULL_HANDLE;
+    return false;
+  }
+  VkMemoryRequirements req;
+  vkGetBufferMemoryRequirements(m_device, buffer, &req);
+  const uint32_t typeIndex =
+      FindMemoryType(m_physicalDevice, req.memoryTypeBits, props);
+  if (typeIndex == kNoMemoryType) {
+    vkDestroyBuffer(m_device, buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+    return false;
+  }
+  const bool hostVisible = (props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+  const VkDeviceSize alignment = std::max<VkDeviceSize>(req.alignment, 16);
+
+  uint32_t index = UINT32_MAX;
+  VkDeviceSize offset = 0;
+  if (req.size <= m_blockSize / 4) {
+    for (uint32_t i = 0; i < m_blocks.size() && index == UINT32_MAX; i++) {
+      Block& b = m_blocks[i];
+      if (b.memory != VK_NULL_HANDLE && b.typeIndex == typeIndex &&
+          b.size == m_blockSize && (b.mapped != nullptr) == hostVisible &&
+          Carve(b, req.size, alignment, offset))
+        index = i;
+    }
+    if (index == UINT32_MAX) {
+      index = NewBlock(m_blockSize, typeIndex, hostVisible);
+      if (index != UINT32_MAX &&
+          !Carve(m_blocks[index], req.size, alignment, offset)) {
+        FreeBlock(m_blocks[index]);
+        index = UINT32_MAX;
+      }
+    }
+  } else { // too big to share a block: one of its own
+    index = NewBlock(req.size, typeIndex, hostVisible);
+    if (index != UINT32_MAX)
+      Carve(m_blocks[index], req.size, 1, offset);
+  }
+  if (index == UINT32_MAX) {
+    vkDestroyBuffer(m_device, buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+    return false;
+  }
+  Block& block = m_blocks[index];
+  if (vkBindBufferMemory(m_device, buffer, block.memory, offset) !=
+      VK_SUCCESS) {
+    Release(block, offset, req.size);
+    if (block.live == 0)
+      FreeBlock(block);
+    vkDestroyBuffer(m_device, buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+    return false;
+  }
+  block.live++;
+  memory.memory = block.memory;
+  memory.offset = offset;
+  memory.size = req.size;
+  memory.block = index;
+  memory.mapped = block.mapped != nullptr
+                      ? static_cast<char*>(block.mapped) + offset
+                      : nullptr;
+  return true;
+}
+
+void BufferPool::DestroyBuffer(VkBuffer& buffer, PooledMemory& memory) {
+  if (buffer != VK_NULL_HANDLE) {
+    vkDestroyBuffer(m_device, buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+  }
+  if (memory.block < m_blocks.size() &&
+      m_blocks[memory.block].memory == memory.memory &&
+      memory.memory != VK_NULL_HANDLE) {
+    Block& block = m_blocks[memory.block];
+    Release(block, memory.offset, memory.size);
+    if (--block.live == 0)
+      FreeBlock(block);
+  }
+  memory = PooledMemory{};
+}
+
+void BufferPool::Destroy() {
+  if (m_device != VK_NULL_HANDLE)
+    for (Block& b : m_blocks)
+      FreeBlock(b);
+  m_blocks.clear();
+}
+
+size_t BufferPool::BlockCount() const {
+  size_t n = 0;
+  for (const Block& b : m_blocks)
+    n += b.memory != VK_NULL_HANDLE;
+  return n;
+}
+
+size_t BufferPool::LiveRanges() const {
+  size_t n = 0;
+  for (const Block& b : m_blocks)
+    n += b.live;
+  return n;
 }
 
 std::vector<char> ReadFile(const std::string& path) {

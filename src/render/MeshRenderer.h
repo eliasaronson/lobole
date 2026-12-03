@@ -86,10 +86,11 @@ public:
   std::vector<Vertex3D> vertices; // CPU copy kept for updates/picking
   std::vector<uint32_t> indices;
 
+  // In the renderer's BufferPool (docs/rendering/README.md#buffer-memory).
   VkBuffer vertexBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
+  vkutil::PooledMemory vertexBufferMemory;
   VkBuffer indexBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
+  vkutil::PooledMemory indexBufferMemory;
 
   // Local-space bounds, cached at (re)upload so the per-frame shadow
   // frustum fit only transforms 8 corners per instance.
@@ -481,6 +482,9 @@ private:
   // Open only between BeginAssetBatch/EndAssetBatch; CreateAssetBuffers uses
   // it when set and a one-shot batch of its own otherwise.
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;
+  // Where every asset's vertex and index buffers live: a few large blocks
+  // rather than an allocation each. Freed in Shutdown, after the assets.
+  vkutil::BufferPool m_bufferPool;
   // See OutlineRenderer: one device wait per batch of removals, not one per
   // asset destroyed. A resync of an assembly drops every instance in a row.
   bool m_deviceIdle = false;

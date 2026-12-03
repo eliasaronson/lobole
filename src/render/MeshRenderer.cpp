@@ -84,6 +84,7 @@ bool MeshRenderer::Initialize(VkDevice device, VkPhysicalDevice physicalDevice,
   m_graphicsQueue = graphicsQueue;
   m_queueFamily = queueFamily;
   m_commandPool = commandPool;
+  m_bufferPool.Init(device, physicalDevice);
 
   if (!CreateDescriptorSetLayout())
     return false;
@@ -111,6 +112,7 @@ void MeshRenderer::Shutdown() {
   }
   m_assets.clear();
   m_instances.clear();
+  m_bufferPool.Destroy();
 
   // Cleanup uniform buffers
   for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
@@ -1085,8 +1087,8 @@ bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
   vkutil::StagingBatch& batch = m_assetBatch ? *m_assetBatch : oneShot;
   auto uploadViaStaging = [&](VkDeviceSize size, const void* src,
                               VkBufferUsageFlags usage, VkBuffer& outBuffer,
-                              VkDeviceMemory& outMemory) {
-    return batch.Upload(size, src, usage, outBuffer, outMemory);
+                              vkutil::PooledMemory& outMemory) {
+    return batch.Upload(size, src, usage, m_bufferPool, outBuffer, outMemory);
   };
 
   if (!uploadViaStaging(vertexBufferSize, asset->vertices.data(),
@@ -1122,7 +1124,6 @@ void MeshRenderer::DestroyAssetBuffers(MeshAsset* asset) {
   if (!asset)
     return;
 
-  vkutil::DestroyBuffer(m_device, asset->vertexBuffer,
-                        asset->vertexBufferMemory);
-  vkutil::DestroyBuffer(m_device, asset->indexBuffer, asset->indexBufferMemory);
+  m_bufferPool.DestroyBuffer(asset->vertexBuffer, asset->vertexBufferMemory);
+  m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
 }

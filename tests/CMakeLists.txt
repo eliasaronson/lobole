@@ -538,6 +538,17 @@ add_test(NAME offscreen_smoke
 set_tests_properties(offscreen_smoke PROPERTIES LABELS slow TIMEOUT 300
                      SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 
+# A big assembly's first projection stays cheap: device allocations and
+# main-thread CPU of the first capture (cost), on a generated assembly of
+# 240 torus parts in 600 placements
+# (docs/rendering/README.md#buffer-memory). Offscreen; skips (77) without a
+# Vulkan device.
+add_test(NAME open_big_assembly_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/open_big_assembly_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(open_big_assembly_smoke PROPERTIES LABELS slow TIMEOUT 300
+                     SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
+
 # The light rig follows the camera: the back of a block reads as its front,
 # and Lock lights to model switches that off (docs/rendering/README.md#the-light-rig).
 add_test(NAME render_light_rig_smoke

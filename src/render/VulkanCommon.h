@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 // Vulkan boilerplate shared by every renderer.
@@ -87,22 +88,18 @@ bool AllocateImageMemory(VkDevice device, VkPhysicalDevice physicalDevice,
                          VkImage image, VkMemoryPropertyFlags props,
                          VkDeviceMemory& memory);
 
-// How many device allocations this process has made, ever. Every buffer and
-// every image here takes its OWN `vkAllocateMemory` — there is no
-// sub-allocator — and a 299-part assembly builds 1196 of them for 51 MB.
+// How many device allocations this process has made, ever: every
+// `vkAllocateMemory` below, a BufferPool's blocks included.
 //
-// This exists because that sounded like a ceiling and turned out not to be
-// one, which is the reason to measure rather than reason. `maxMemoryAllocation
-// Count` has a Vulkan FLOOR of 4096, and a review inferred from that a limit
-// of "around 1000 parts". Measured 2026-09-01 on every device this project
-// targets — NVIDIA RTX 4060, Intel Arc (MTL), and llvmpipe, which is what CI
-// runs — all three report **4294967295**. There is no handle ceiling on any of
-// them, and the sub-allocator that finding implied is not needed.
-//
-// The counter stays because it is what settled that, and because a driver
-// reporting the spec floor is exactly what a port would meet: app/GpuOwners.cpp
-// logs the limit beside the device name, so a machine that DOES impose one says
-// so on the first line of its log rather than at the allocation that fails.
+// There is no handle ceiling to watch for: `maxMemoryAllocationCount` has a
+// Vulkan floor of 4096, and every device this project targets (NVIDIA RTX
+// 4060, Intel Arc, llvmpipe) reports 4294967295; app/GpuOwners.cpp logs the
+// limit beside the device name, so a port to one that reports the floor says
+// so on the first line of its log. What made the count worth cutting was its
+// COST: each allocation is a trip into the driver's kernel half, and the
+// first projection of a 2009-placement car made 8376 of them, 20 s of system
+// time on the main thread (docs/rendering/README.md#buffer-memory). Hence
+// BufferPool.
 //
 // Monotonic on purpose. A live count would need every `vkFreeMemory` site to
 // route through one place, and a counter that drifts is worse than none. The
@@ -139,6 +136,79 @@ void ClearDeviceLost();
 bool CopyBuffer(VkDevice device, VkCommandPool pool, VkQueue queue,
                 VkBuffer src, VkBuffer dst, VkDeviceSize size);
 
+// A range of one of a BufferPool's blocks, bound to one buffer. The memory
+// handle is the BLOCK's: never freed or mapped by the holder, only handed
+// back through the pool that gave it.
+struct PooledMemory {
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  VkDeviceSize offset = 0;
+  VkDeviceSize size = 0;
+  void* mapped = nullptr; // at `offset`, when the block is host-visible
+  uint32_t block = UINT32_MAX;
+};
+
+// Buffer memory sub-allocated from large blocks, so a bulk upload makes a
+// handful of `vkAllocateMemory` calls rather than one per buffer
+// (docs/rendering/README.md#buffer-memory). Each buffer is still its own
+// VkBuffer, bound at an offset in a block, so nothing that binds or copies
+// one changes.
+//
+// One block list per memory type; host-visible blocks are mapped once, at
+// creation, and a range's `mapped` points into that mapping. A request past
+// a quarter of a block gets a block of its own. A block is freed when its
+// last range is. Not thread-safe: a renderer's pool is used on the thread
+// that owns the renderer.
+//
+// Every buffer must go back through DestroyBuffer before Destroy, which
+// frees the blocks (a renderer's Shutdown, after its assets).
+class BufferPool {
+public:
+  BufferPool() = default;
+  // Calls nothing: by then the device may be gone. Destroy frees.
+  ~BufferPool() = default;
+  BufferPool(const BufferPool&) = delete;
+  BufferPool& operator=(const BufferPool&) = delete;
+
+  void Init(VkDevice device, VkPhysicalDevice physicalDevice,
+            VkDeviceSize blockSize = kDefaultBlockSize);
+  // As vkutil::CreateBuffer: false with both handles null on failure. A
+  // usage taking a device address is refused (its blocks would need the
+  // allocate flag; nothing pooled takes one).
+  bool CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                    VkMemoryPropertyFlags props, VkBuffer& buffer,
+                    PooledMemory& memory);
+  // Tolerates null handles; clears both.
+  void DestroyBuffer(VkBuffer& buffer, PooledMemory& memory);
+  // Frees every block. Safe to call twice.
+  void Destroy();
+
+  [[nodiscard]] size_t BlockCount() const;
+  [[nodiscard]] size_t LiveRanges() const;
+
+  static constexpr VkDeviceSize kDefaultBlockSize = 32ull << 20;
+
+private:
+  struct Block {
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize size = 0;
+    uint32_t typeIndex = 0;
+    void* mapped = nullptr;
+    // Free ranges, offset -> size, coalesced.
+    std::vector<std::pair<VkDeviceSize, VkDeviceSize>> free;
+    size_t live = 0;
+  };
+  bool Carve(Block& block, VkDeviceSize size, VkDeviceSize alignment,
+             VkDeviceSize& offset);
+  void Release(Block& block, VkDeviceSize offset, VkDeviceSize size);
+  uint32_t NewBlock(VkDeviceSize size, uint32_t typeIndex, bool hostVisible);
+  void FreeBlock(Block& block);
+
+  VkDevice m_device = VK_NULL_HANDLE;
+  VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
+  VkDeviceSize m_blockSize = kDefaultBlockSize;
+  std::vector<Block> m_blocks; // a freed block's slot is reused
+};
+
 // Many device-local uploads behind ONE submit and ONE wait.
 //
 // The per-buffer form above (CopyBuffer -> EndSingleTimeCommands) drains the
@@ -161,12 +231,13 @@ public:
   StagingBatch(const StagingBatch&) = delete;
   StagingBatch& operator=(const StagingBatch&) = delete;
 
-  // Creates the device-local buffer, copies `src` into a staging buffer, and
-  // records the transfer. False (with both out-handles null) if any allocation
-  // failed; the batch is then poisoned and Flush() reports false too, so a
-  // caller may check only the final Flush if it prefers.
+  // Creates the device-local buffer in `pool`, copies `src` into the
+  // batch's staging arena, and records the transfer. False (with both
+  // out-handles null) if any allocation failed; the batch is then poisoned
+  // and Flush() reports false too, so a caller may check only the final
+  // Flush if it prefers.
   bool Upload(VkDeviceSize size, const void* src, VkBufferUsageFlags usage,
-              VkBuffer& outBuffer, VkDeviceMemory& outMemory);
+              BufferPool& pool, VkBuffer& outBuffer, PooledMemory& outMemory);
 
   // Submits everything recorded, waits, and frees the staging buffers. Safe to
   // call twice (the second is a no-op) and safe with nothing recorded.
@@ -174,7 +245,7 @@ public:
 
   // How many uploads are pending — the number a naive path would have turned
   // into separate submits. For logging the win, not for control flow.
-  [[nodiscard]] size_t Pending() const { return m_staging.size(); }
+  [[nodiscard]] size_t Pending() const { return m_pending; }
 
 private:
   VkDevice m_device = VK_NULL_HANDLE;
@@ -182,11 +253,25 @@ private:
   VkCommandPool m_pool = VK_NULL_HANDLE;
   VkQueue m_queue = VK_NULL_HANDLE;
   VkCommandBuffer m_cb = VK_NULL_HANDLE;
-  struct Staged {
+  // The staging arena: host-visible chunks, mapped once, filled front to
+  // back. The first is sized to the first upload (a one-shot batch of one
+  // asset stays small) and each next one doubles, up to kMaxChunk, so a
+  // bulk build of hundreds of megabytes stages through a dozen allocations
+  // instead of one per buffer.
+  struct Chunk {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    void* mapped = nullptr;
+    VkDeviceSize size = 0;
+    VkDeviceSize used = 0;
   };
-  std::vector<Staged> m_staging;
+  static constexpr VkDeviceSize kMinChunk = 256ull << 10;
+  static constexpr VkDeviceSize kMaxChunk = 32ull << 20;
+  bool Stage(VkDeviceSize size, const void* src, VkBuffer& buffer,
+             VkDeviceSize& offset);
+  std::vector<Chunk> m_chunks;
+  VkDeviceSize m_nextChunk = 0;
+  size_t m_pending = 0;
   bool m_failed = false;
 };
 

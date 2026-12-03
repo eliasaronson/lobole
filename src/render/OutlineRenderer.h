@@ -135,10 +135,11 @@ private:
   // its edges. Both are a property of the SHAPE, so every placement of the
   // same part reads one copy.
   struct OutlineAsset {
+    // In m_bufferPool (docs/rendering/README.md#buffer-memory).
     VkBuffer vertexBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory vertexBufferMemory = VK_NULL_HANDLE;
+    vkutil::PooledMemory vertexBufferMemory;
     VkBuffer indexBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory indexBufferMemory = VK_NULL_HANDLE;
+    vkutil::PooledMemory indexBufferMemory;
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
     outline::EdgeAdjacency adjacency;
@@ -155,7 +156,8 @@ private:
     // prefix | per-view silhouette suffix] — per instance, because the
     // camera sits somewhere different in each one's local space. GPU side:
     // one persistently mapped
-    // host-visible buffer per frame in flight, allocated once at worst case
+    // host-visible buffer per frame in flight (a range of a mapped block of
+    // m_bufferPool), allocated once at worst case
     // (MaxIndexCount) — updates are a memcpy into the slot whose fence the
     // frame loop already waited on, so no reallocation, no staging copy and
     // no mid-frame vkDeviceWaitIdle, and an in-flight frame can never see
@@ -164,7 +166,7 @@ private:
     uint32_t staticIndexCount = 0;
     uint64_t edgeVersion = 1; // bumped whenever edgeIndices changes
     VkBuffer edgeIndexBuffers[MAX_FRAMES_IN_FLIGHT] = {};
-    VkDeviceMemory edgeIndexBufferMemory[MAX_FRAMES_IN_FLIGHT] = {};
+    vkutil::PooledMemory edgeIndexBufferMemory[MAX_FRAMES_IN_FLIGHT] = {};
     void* edgeIndexMapped[MAX_FRAMES_IN_FLIGHT] = {};
     uint32_t uploadedIndexCount[MAX_FRAMES_IN_FLIGHT] = {};
     uint64_t uploadedVersion[MAX_FRAMES_IN_FLIGHT] = {};
@@ -261,6 +263,10 @@ private:
   size_t MeshSlot(uint32_t id) const { return SlotOf(id, m_meshes.size()); }
   // Open only between BeginAssetBatch/EndAssetBatch (see MeshRenderer).
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;
+  // Every asset's buffers and every instance's edge index buffers: a few
+  // large blocks rather than an allocation each (2009 placements made 6027
+  // mapped edge buffers). Freed in Shutdown, after everything in it.
+  vkutil::BufferPool m_bufferPool;
   [[nodiscard]] OutlineAsset* AssetOf(const OutlineMesh& mesh);
   [[nodiscard]] const OutlineAsset* AssetOf(const OutlineMesh& mesh) const;
   uint32_t m_nextMeshId = 1;

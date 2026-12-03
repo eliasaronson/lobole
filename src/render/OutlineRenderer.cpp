@@ -52,6 +52,7 @@ bool OutlineRenderer::Initialize(VkDevice device,
   m_graphicsQueue = graphicsQueue;
   m_queueFamily = queueFamily;
   m_commandPool = commandPool;
+  m_bufferPool.Init(device, physicalDevice);
 
   // Wide lines: a quick still draws its lines k times wider at k times the
   // size. app/GpuOwners.cpp enables the feature wherever the device has it.
@@ -116,21 +117,18 @@ void OutlineRenderer::Shutdown() {
     if (!mesh)
       continue;
     for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
-      if (mesh->edgeIndexBuffers[f] != VK_NULL_HANDLE) {
-        vkutil::DestroyBuffer(m_device, mesh->edgeIndexBuffers[f],
-                              mesh->edgeIndexBufferMemory[f],
-                              &mesh->edgeIndexMapped[f]);
-      }
+      m_bufferPool.DestroyBuffer(mesh->edgeIndexBuffers[f],
+                                 mesh->edgeIndexBufferMemory[f]);
+      mesh->edgeIndexMapped[f] = nullptr;
     }
   }
   for (auto& asset : m_assets) {
     if (!asset)
       continue;
-    vkutil::DestroyBuffer(m_device, asset->vertexBuffer,
-                          asset->vertexBufferMemory);
-    vkutil::DestroyBuffer(m_device, asset->indexBuffer,
-                          asset->indexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->vertexBuffer, asset->vertexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
   }
+  m_bufferPool.Destroy();
 
   // Cleanup uniform buffers
   for (size_t i = 0; i < m_outlineUniformBuffers.size(); i++) {
@@ -682,8 +680,8 @@ uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
   vkutil::StagingBatch& batch = m_assetBatch ? *m_assetBatch : oneShot;
   auto uploadViaStaging = [&](VkDeviceSize size, const void* src,
                               VkBufferUsageFlags usage, VkBuffer& outBuffer,
-                              VkDeviceMemory& outMemory) {
-    return batch.Upload(size, src, usage, outBuffer, outMemory);
+                              vkutil::PooledMemory& outMemory) {
+    return batch.Upload(size, src, usage, m_bufferPool, outBuffer, outMemory);
   };
 
   const VkDeviceSize vertexBufferSize = sizeof(Vertex3D) * vertices.size();
@@ -703,10 +701,8 @@ uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
     // DID succeed, and freeing a pending transfer's destination is a
     // use-after-free once it executes.
     batch.Flush();
-    vkutil::DestroyBuffer(m_device, asset->vertexBuffer,
-                          asset->vertexBufferMemory);
-    vkutil::DestroyBuffer(m_device, asset->indexBuffer,
-                          asset->indexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->vertexBuffer, asset->vertexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
     return 0;
   }
 
@@ -907,9 +903,8 @@ void OutlineRenderer::ReleaseAsset(uint32_t assetId) {
     // Same batched wait as RemoveMesh: an in-flight frame may still hold
     // these buffers.
     WaitDeviceIdleOnce();
-    vkutil::DestroyBuffer(m_device, asset.vertexBuffer,
-                          asset.vertexBufferMemory);
-    vkutil::DestroyBuffer(m_device, asset.indexBuffer, asset.indexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset.vertexBuffer, asset.vertexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset.indexBuffer, asset.indexBufferMemory);
     m_assets[AssetSlot(assetId)].reset();
   }
 }
@@ -928,18 +923,14 @@ void OutlineRenderer::RemoveMesh(uint32_t meshId) {
   // The shape's buffers go when the LAST placement of it does, exactly as
   // MeshRenderer's assets do.
   if (OutlineAsset* asset = AssetOf(*mesh); asset && --asset->refCount <= 0) {
-    vkutil::DestroyBuffer(m_device, asset->vertexBuffer,
-                          asset->vertexBufferMemory);
-    vkutil::DestroyBuffer(m_device, asset->indexBuffer,
-                          asset->indexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->vertexBuffer, asset->vertexBufferMemory);
+    m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
     m_assets[AssetSlot(mesh->assetId)].reset();
   }
   for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
-    if (mesh->edgeIndexBuffers[f] != VK_NULL_HANDLE) {
-      vkutil::DestroyBuffer(m_device, mesh->edgeIndexBuffers[f],
-                            mesh->edgeIndexBufferMemory[f],
-                            &mesh->edgeIndexMapped[f]);
-    }
+    m_bufferPool.DestroyBuffer(mesh->edgeIndexBuffers[f],
+                               mesh->edgeIndexBufferMemory[f]);
+    mesh->edgeIndexMapped[f] = nullptr;
   }
   m_meshes[MeshSlot(meshId)].reset();
 }
@@ -971,17 +962,17 @@ void OutlineRenderer::EnsureEdgeBuffer(OutlineMesh& mesh, uint32_t slot) {
       sizeof(uint32_t) * asset->adjacency.MaxIndexCount();
   if (bytes == 0)
     return;
-  if (!vkutil::CreateBuffer(
-          m_device, m_physicalDevice, bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-          mesh.edgeIndexBuffers[slot], mesh.edgeIndexBufferMemory[slot])) {
+  if (!m_bufferPool.CreateBuffer(bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                 mesh.edgeIndexBuffers[slot],
+                                 mesh.edgeIndexBufferMemory[slot])) {
     LOG_ERROR("OutlineRenderer: edge index buffer alloc failed ({} bytes)",
               bytes);
     return; // left null; the draw path skips a slot with no buffer
   }
-  vkMapMemory(m_device, mesh.edgeIndexBufferMemory[slot], 0, bytes, 0,
-              &mesh.edgeIndexMapped[slot]);
+  // The block is mapped for its whole life; this is a pointer into it.
+  mesh.edgeIndexMapped[slot] = mesh.edgeIndexBufferMemory[slot].mapped;
   // Nothing uploaded into it yet; the caller's version check fills it.
   mesh.uploadedVersion[slot] = 0;
   mesh.uploadedIndexCount[slot] = 0;
