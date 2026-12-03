@@ -9,10 +9,11 @@ axis outboard (u in fs_corner.LAYOUT), so ONE part is placed at all four
 corners (the wheel is the same front and rear, and a rotation places it on
 either side: no mirror is needed for a body of revolution).
 
-- `wheel`: the Hoosier 43075 16.0x7.5-10 tire, a carcass of revolution
-  (OD, section width on our rim, tread width, bead from TIRE_BOUGHT; its
-  wall thicknesses are an envelope), weighed by its catalogue mass with a
-  mass override; and the two Keizer spun shells, each revolved from the
+- `wheel`: the Hoosier 43075 16.0x7.5-10 tire, a slick's carcass of
+  revolution (flat tread, square shoulders, the sidewall over the shells'
+  flange curls to the bead on their seats: TIRE_BOUGHT's OD, section and
+  tread widths; the carcass's walls typical, 9.5 under the tread and 6 at
+  the sidewall), weighed by its catalogue mass with a mass override; and the two Keizer spun shells, each revolved from the
   section of Keizer's own STEP (KA-08-07-8 inner 10x6 "bc", KA-08-08-9 outer
   10x1.25; scratch/fs_ev/vendor/keizer/step, traced through the axis by the
   app's project_section at 0.05 mm), with the 12 x 0.281 in holes on the
@@ -21,7 +22,8 @@ either side: no mirror is needed for a body of revolution).
 - `wheelcentre`: ours, 7075-T6: a 0.25 in clamp ring between the shells'
   mounting flanges (the 12 holes), a tube out through the outer half's
   bore, and the face that bolts to the hub's flange (fs_corner LAYOUT
-  `hub_flange`, u 84-90; six M8 on a 96 mm PCD, a 60 mm spigot bore).
+  `hub_flange`, u 84-90; six M8 on a 96 mm PCD, a 60 mm spigot bore, six
+  12 mm lightening holes between the studs), anodised.
 """
 import math
 
@@ -81,29 +83,61 @@ OUTER_RZ = [
     8.75), (96.18, 7.62), (95.32, 5.57), (94.90, 4.96), (94.39, 4.42),
     (93.65, 3.86), (92.99, 3.53), (92.11, 3.27), (91.19, 3.17)]
 JOINT_U = RIM["joint_u_mm"]          # (57.15, 63.5): the centre ring between
-# the tire's section (u, r), u >= 0 half, mirrored: bead on the shells' bead
-# seats (r 127.0, the seat's taper at the flange) and against the flanges'
-# inner faces (u +-95.25); widest (section width on our 7.5 in rim) at
-# r 172; the tread (185.4 wide) at the OD. Wall: 5 mm sidewall, 9 mm under
-# the tread (an envelope: the mass is the catalogue's, by override).
-_TIRE_OUT = [(95.25, 127.0), (95.25, 137.0), (100.5, 147.0),
-             (TIRE["section_width_on_rim_mm"] / 2, 172.0), (104.0, 190.0),
-             (98.0, 200.0), (TIRE["tread_width_mm"] / 2, TIRE["od_mm"] / 2)]
-_TIRE_IN = [(84.0, TIRE["od_mm"] / 2 - 9.0), (89.0, 196.0), (95.0, 188.0),
-            (100.5, 172.0), (95.5, 150.0), (89.0, 137.0), (80.0, 127.0)]
+# The tire's section, (u, r) with its corner radii, from Hoosier's data for
+# the 43075 (OD 411.5, tread 185.4, section 211 on our 7.5 in rim:
+# TIRE_BOUGHT) and the Keizer shells it sits on (INNER_RZ / OUTER_RZ):
+# - the bead on the shells' seats (r 126.6-126.7 from u 81.8 to 89.6), its
+#   heel up the seat's fillet to the flanges' inner faces (the shells'
+#   metal from u +-95.14 out: the 190.5 mm between flanges), 0.14 mm in
+#   from them, then over the flanges' curls (their tops r 138.84 at
+#   u 99.65) 1.5 mm clear;
+# - the lower sidewall leaving the curl's lip in sight (u 102.5 at the
+#   curl's top) and out to the section width (u +-105.5) by r 160, straight
+#   from there to the shoulder, a slick's square shoulder (R 13: the tread's
+#   185.4 is where it turns down), the tread flat across;
+# - inside, the carcass 9.5 mm under the tread, 6 mm at the sidewall,
+#   10 mm through the bead (the wire and its filler): so the inertia is
+#   where the rubber is. The mass is the catalogue's (override).
+# It was a polygon that skipped the tread (the section went from one
+# shoulder down the inside, across the bead and up the other side): two
+# sidewall discs joined at the bead, the cotton reel the renders showed.
+TIRE_R = TIRE["od_mm"] / 2.0                       # 205.75
+TIRE_HALF_W = TIRE["section_width_on_rim_mm"] / 2.0   # 105.5
+TIRE_SHOULDER_R = 13.0          # TIRE_HALF_W - 13 = 92.5 ~ the tread's 92.7
+TIRE_TREAD_T, TIRE_WALL_T = 9.5, 6.0
+_BEAD_R = 126.85                # on the seats (126.6-126.7), 0.15 over
+_FLANGE_U = 95.0                # the flanges' inner faces at 95.14-95.3
+_CURL_TOP = 140.3               # over the curl's 138.84
+_TIRE_OUTER = [((81.0, _BEAD_R), 0.0), ((89.4, _BEAD_R), 0.0),
+               ((_FLANGE_U, 134.0), 0.0), ((_FLANGE_U, _CURL_TOP), 1.5),
+               ((102.5, _CURL_TOP), 3.0), ((TIRE_HALF_W, 160.0), 20.0),
+               ((TIRE_HALF_W, TIRE_R), TIRE_SHOULDER_R)]
+_TIRE_INNER = [((TIRE_HALF_W - TIRE_WALL_T, TIRE_R - TIRE_TREAD_T), 6.0),
+               ((TIRE_HALF_W - TIRE_WALL_T, 152.0), 10.0),
+               ((81.0, 136.0), 3.0)]
 CENTRE = {"ring_r": (58.0, 96.0), "tube_r": (58.0, 62.0),
           "face_u": (90.0, 95.0), "face_r_in": 30.0,
-          "hub_bolts": 6, "hub_pcd": 96.0, "hub_hole": 8.4}
+          "hub_bolts": 6, "hub_pcd": 96.0, "hub_hole": 8.4,
+          "lightening_d": 12.0}
 
 
 def tire_section():
-    """The tire's closed section (r, u) for a revolve about Z."""
-    out = [(u, r) for u, r in _TIRE_OUT]
-    inn = [(u, r) for u, r in _TIRE_IN]
-    half = out + inn                        # u >= 0, bead base to bead base
-    full = half + [(-u, r) for u, r in reversed(half)]
-    # (r, z) for the sketch on XZ (U = r, V = z)
-    return [(r, u) for u, r in full]
+    """The tire's closed section as ((r, u), corner radius) vertices, for
+    a sketch on XZ (U = r, V = u: the wheel's spin axis): the outside from
+    the right bead's toe over the tread to the left one's, then the
+    carcass's inside back."""
+    right = _TIRE_OUTER
+    left = [((-u, r), rr) for (u, r), rr in reversed(_TIRE_OUTER)]
+    inner_l = [((-u, r), rr) for (u, r), rr in reversed(_TIRE_INNER)]
+    inner_r = list(_TIRE_INNER)
+    loop = right + left + inner_l + inner_r
+    return [((r, u), rr) for (u, r), rr in loop]
+
+
+def tire_entities():
+    import _lib as L
+    return L.rounded([((float(r), float(u)), float(rr))
+                      for (r, u), rr in tire_section()])
 
 
 def _shell(rz, z0, tol=0.1):
@@ -140,7 +174,11 @@ def build_wheel(app, name="wheel"):
     from lobole.sdk import Plane
     p = U.fresh_part(app, name)
     xz = Plane.xz().json()
-    U._revolve(p, "tire", tire_section(), xz)
+    sk = U._add(p, {"type": "Sketch", "name": "tire profile", "plane": xz,
+                    "entities": tire_entities()})
+    U._add(p, {"type": "Revolve", "name": "tire", "sketch_id": sk,
+               "axis": {"kind": "z"}, "angle_deg": 360.0,
+               "mode": "new_body"})
     U._revolve(p, "rim inner half", _shell(INNER_RZ, JOINT_U[0]), xz)
     U._revolve(p, "rim outer half", _shell(OUTER_RZ, JOINT_U[1]), xz)
     holes(p, "rim bolt holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
@@ -155,6 +193,13 @@ def build_wheel(app, name="wheel"):
     app.call("set_active_part", part=name)
     app.call("set_mass_override", body_name="tire",
              mass_g=TIRE["mass_kg"] * 1000.0)
+    # how they look (no mass): the rubber near black and matt, the spun
+    # shells satin, not a mirror
+    app.call("set_appearance", body_name="tire", color=[0.018] * 3,
+             roughness=0.85, metallic=0.0)
+    for b in ("rim inner half", "rim outer half"):
+        app.call("set_appearance", body_name=b, color=[0.62, 0.62, 0.63],
+                 roughness=0.35, metallic=1.0)
     return p
 
 
@@ -187,10 +232,17 @@ def build_centre(app, name="wheelcentre"):
           RIM["bolt_pcd_mm"], RIM["bolts"], RIM["bolt_hole_mm"])
     holes(p, "hub bolt holes", f0 - 1.0, f1 + 1.0, c["hub_pcd"],
           c["hub_bolts"], c["hub_hole"], math.pi / c["hub_bolts"])
+    # six lightening holes in the face between the studs (14.6 mm of
+    # ligament to each stud's hole, 6 to the bore and to the tube)
+    holes(p, "face lightening holes", f0 - 1.0, f1 + 1.0, c["hub_pcd"],
+          c["hub_bolts"], c["lightening_d"], 0.0)
     U._add(p, {"type": "Frame", "name": "spin", "kind": "explicit",
                "origin": [0, 0, 0], "z_axis": [0, 0, 1],
                "x_axis": [1, 0, 0]})
     p.material("aluminum_7075_t6")
+    app.call("set_active_part", part=name)
+    app.call("set_appearance", body=0, color=[0.03, 0.03, 0.035],
+             roughness=0.35, metallic=0.6)        # anodised black
     return p
 
 

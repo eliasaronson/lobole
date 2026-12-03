@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Close-up renders of the car's subsystems, to LOOK at against photographs
+of real cars: the tyre and wheel, the steering wheel, the dash, the
+cooling at the radiator and at the motors, the TS bay's electronics, the
+rear wing's mounting.
+
+    tools/nix-run 'python3 generators/fs_ev/closeups.py --port <port>
+        [--project scratch/fs_ev/car.lob] [--prefix realism_after]
+        [--only tyre,dash] [--path]'
+
+Writes scratch/fs_ev/<prefix>_<view>.png. The bodywork (and, for views
+inside the car, the driver) is hidden where it stands between the camera
+and what the view is for; nothing is saved.
+"""
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "python"))
+
+OUT = os.path.join(ROOT, "scratch", "fs_ev")
+
+# name: (eye, target, what to hide in `Car` by top-level occurrence name)
+VIEWS = {
+    "tyre": ((-650.0, 1250.0, 420.0), (0.0, 600.0, 190.0), ()),
+    "tyre_section": ((0.0, 1500.0, 197.0), (0.0, 600.0, 197.0), ()),
+    "steering_wheel": ((760.0, 260.0, 760.0), (300.0, 0.0, 560.0),
+                       ("Bodywork (car)",)),
+    "dash": ((-250.0, 420.0, 820.0), (220.0, 0.0, 560.0),
+             ("Bodywork (car)",)),
+    "cooling_radiator": ((420.0, 1100.0, 650.0), (480.0, 360.0, 200.0),
+                         ("Bodywork (car)",)),
+    "cooling_front_motor": ((-380.0, 1050.0, 520.0), (40.0, 470.0, 200.0),
+                            ("Bodywork (car)",)),
+    "cooling_rear_motor": ((1900.0, 1050.0, 600.0), (1450.0, 420.0, 180.0),
+                           ("Bodywork (car)",)),
+    "ts_bay": ((700.0, -700.0, 800.0), (1000.0, 0.0, 250.0),
+               ("Bodywork (car)", "Cockpit (car)")),
+    "rear_wing_mount": ((2300.0, 900.0, 800.0), (1700.0, 0.0, 600.0),
+                        ("Bodywork (car)",)),
+    "rear_wing_front": ((800.0, -1100.0, 1100.0), (1750.0, 0.0, 700.0),
+                        ("Bodywork (car)",)),
+    "front_wing_mount": ((-1300.0, 700.0, 500.0), (-650.0, 0.0, 150.0),
+                         ()),
+    "master_switches": ((1300.0, -900.0, 600.0), (1250.0, -290.0, 450.0),
+                        ("Bodywork (car)",)),
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--project", default="scratch/fs_ev/car.lob")
+    ap.add_argument("--prefix", default="realism")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--path", action="store_true",
+                    help="path-traced (slow) instead of quick")
+    ap.add_argument("--no-open", action="store_true",
+                    help="render the project already open")
+    a = ap.parse_args()
+    from lobole import Client
+    d = Client(a.port, timeout=900)
+    if not a.no_open:
+        d.request("open_project", {"path": a.project}, timeout=900)
+    d.call("set_active_part", part="Car")
+    occ = {o["name"]: o["id"] for o in
+           d.call("list_occurrences")["occurrences"]}
+    only = [v for v in a.only.split(",") if v]
+    for name, (eye, tgt, hide) in VIEWS.items():
+        if only and name not in only:
+            continue
+        d.call("set_active_part", part="Car")
+        for nm, oid in occ.items():
+            d.call("set_occurrence_visible", id=oid, visible=nm not in hide)
+        d.call("set_camera", eye=list(eye), target=list(tgt),
+               up=[0.0, 0.0, 1.0])
+        path = os.path.join(OUT, f"{a.prefix}_{name}.png")
+        args = {"path": path, "width": 1400, "height": 1000, "fit": False}
+        if a.path:
+            args.update(mode="path", samples=96)
+        else:
+            args.update(mode="quick", supersample=2)
+        r = d.request("render_still", args, timeout=900)
+        print(name, path, r.get("ok", True))
+    d.call("set_active_part", part="Car")
+    for oid in occ.values():
+        d.call("set_occurrence_visible", id=oid, visible=True)
+
+
+if __name__ == "__main__":
+    main()
