@@ -1864,4 +1864,59 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
 #endif
 }
 
+bool LaidUpMasses(const Document& part, const SimGeometry& geometry,
+                  const std::vector<double>& densityKgM3,
+                  std::vector<LaidUpMass>& out, std::string* error) {
+  out.clear();
+  if (geometry.shells.empty())
+    return true;
+  std::vector<ResolvedShell> shells;
+  if (!ResolveShells(part, geometry, shells, error))
+    return false;
+  const std::vector<::Body>& bodies = part.GetBodies();
+  for (const ResolvedShell& rs : shells) {
+    const ShellPlan& plan = rs.plan;
+    if (plan.layups.empty())
+      continue;
+    const ::Body& body = bodies[rs.bodyIndex];
+    if (body.massOverride.massG)
+      continue; // a stated mass is the body's mass
+    const double rho = rs.bodyIndex < static_cast<int>(densityKgM3.size())
+                           ? densityKgM3[rs.bodyIndex]
+                           : 0.0;
+    const std::vector<TopoDS_Face> all = FacesOf(body.shape.GetShape());
+    LaidUpMass m;
+    m.bodyIndex = rs.bodyIndex;
+    bool known = true;
+    for (size_t i = 0; i < plan.faces.size(); ++i) {
+      const double a = AreaOf(all[plan.faces[i]]); // mm^2
+      const int l = i < plan.faceLayup.size() ? plan.faceLayup[i] : -1;
+      if (l >= 0) {
+        double kgPerM2 = 0.0;
+        for (const PlySpec& p : plan.layups[l].plies)
+          for (const PlyMaterialSpec& pm : plan.layups[l].materials)
+            if (pm.name == p.material)
+              kgPerM2 += pm.densityKgM3 * p.thicknessMm * 1e-3;
+        m.massG += kgPerM2 * a * 1e-3; // kg/m^2 x mm^2 = 1e-3 g
+        m.laminateAreaMm2 += a;
+      } else if (rho > 0.0) {
+        m.massG += rho * a * plan.thickness[i] * 1e-6; // kg/m^3 x mm^3
+      } else {
+        known = false;
+      }
+    }
+    const double rest =
+        std::max(0.0, plan.bodyVolumeMm3 - plan.modelledVolumeMm3);
+    if (rest > 1e-6 * plan.bodyVolumeMm3) {
+      if (rho > 0.0)
+        m.massG += rho * rest * 1e-6;
+      else
+        known = false;
+    }
+    if (known)
+      out.push_back(m);
+  }
+  return true;
+}
+
 } // namespace fem

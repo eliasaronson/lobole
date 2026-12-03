@@ -675,7 +675,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "pieces}]: the printed parts holding Derived copies of it. "
      "`total.made_mass_g` weighs the whole as made: printed rows printed, "
      "the rest solid. A row whose mass rests on a body's mass override "
-     "(set_mass_override) lists those bodies in `overridden`. A part placed "
+     "(set_mass_override) lists those bodies in `overridden`. A body a "
+     "simulation's shells give a LAMINATE (a sandwich skin modelled as a "
+     "thick solid) is weighed as laid up -- its faces' area times the "
+     "layup's mass per area, the rest of the body solid -- and the row "
+     "says so in `laid_up` {bodies, simulation} "
+     "(docs/simulation/README.md#laid-up-mass). A part placed "
      "as modelled and mirrored is two rows, `hand` as_modelled / mirrored, "
      "each the other's `pair` (its row index; absent when the part is "
      "placed in one hand), the mirrored one named by the part's hand_names "
@@ -5590,6 +5595,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // The bodies whose mass is an override, not their material's.
       if (!r.overridden.empty())
         row["overridden"] = r.overridden;
+      // The bodies weighed as laid up, by a simulation's laminate.
+      if (!r.laidUp.empty())
+        row["laid_up"] = {{"bodies", r.laidUp}, {"simulation", r.laidUpIn}};
       // A printed part: what one weighs as it prints, or why that is not
       // known; null for a part not printed. And the plates it prints on.
       if (r.printed)

@@ -102,6 +102,23 @@ shell::Section SectionOfLayup(const Layup& layup);
 bool ResolveShells(const Document& part, const SimGeometry& geometry,
                    std::vector<ResolvedShell>& out, std::string* error);
 
+// What a body the geometry step LAYS UP weighs as built
+// (docs/simulation/README.md#laid-up-mass): each picked face's area times its
+// laminate's mass per area (an isotropic face's, its wall times the body's
+// density), plus the body's volume the faces do not model at its density.
+// Only bodies with a laminate on a face; one whose mass is an override
+// (mass_g) keeps it. `densityKgM3` is the body's effective density (0 =
+// unknown: then only a body every face of which is laid up and whose
+// faces model all of it is weighed). Refused as ResolveShells refuses.
+struct LaidUpMass {
+  int bodyIndex = -1;
+  double massG = 0.0;
+  double laminateAreaMm2 = 0.0; // the laid-up faces' area
+};
+bool LaidUpMasses(const Document& part, const SimGeometry& geometry,
+                  const std::vector<double>& densityKgM3,
+                  std::vector<LaidUpMass>& out, std::string* error);
+
 // The plan's bodies the geometry step models as shells, marked
 // (StudyBodyPlan::shell); refused as ShellStudyRefusal and ResolveShells
 // refuse, and for a symmetry cut, a bonded group or a contact beside one.

@@ -8,6 +8,8 @@
 #include "core/AssemblySolve.h"
 #include "core/ContactFollower.h"
 #include "core/Measure.h"
+#include "core/fem/SimDocument.h"
+#include "ui/AppActionsInternal.h" // SlotSim (a simulation lays a part up)
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DockLayout.h" // PanelHeading
@@ -1260,6 +1262,20 @@ void DrawBomWindow(AppState& state) {
     if (s.kind == DocKind::Part && s.doc)
       // SaveStamp, not Version: a part's source moves no Version.
       key = key * 1315423911ull + s.doc->SaveStamp();
+  // A simulation's shells lay a part up, which its row's mass reads
+  // (docs/simulation/README.md#laid-up-mass).
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].kind == DocKind::Simulation)
+      if (const fem::SimDocument* sim = SlotSim(state, i))
+        for (const fem::ShellRegion& r : sim->Geometry().shells) {
+          key = key * 1315423911ull + std::hash<std::string>{}(r.body) +
+                r.faces.size();
+          for (const fem::PlySpec& ply : r.layup.plies)
+            key = key * 31 + std::hash<double>{}(ply.thicknessMm) +
+                  std::hash<std::string>{}(ply.material);
+          for (const fem::PlyMaterialSpec& pm : r.layup.materials)
+            key = key * 31 + std::hash<double>{}(pm.densityKgM3);
+        }
   if (cachedAsm != static_cast<const void*>(state.assembly.get()) ||
       cachedKey != key) {
     cache = ComputeBom(state);

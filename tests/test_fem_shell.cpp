@@ -10,6 +10,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/Document.h"
+#include "core/Feature.h"
 #include "core/fem/FemShell.h"
 #include "core/fem/FemShellStudy.h"
 
@@ -1041,4 +1043,49 @@ TEST_CASE("laminate: a [0/90]s plate under pressure against Navier",
       CHECK(-r[0].plies[0][3].sigma1Min == Approx(pk.sigma1Max).epsilon(1e-6));
     }
   }
+}
+
+// A laid-up body weighs its plies (docs/simulation/README.md#laid-up-mass):
+// a 10 mm sandwich panel modelled as a solid of its skin's CFRP weighs its
+// two 0.5 mm skins and its 9 mm honeycomb, which is what the BOM counts.
+TEST_CASE("laminate: a laid-up body weighs its plies, not its solid",
+          "[fem][shells][mass]") {
+  Document doc;
+  doc.AddFeature(std::make_unique<BoxFeature>("Panel", glm::dvec3(0.0), 100.0,
+                                              100.0, 10.0));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 1);
+  const auto ply = [](const char* name, double rho, double e) {
+    fem::PlyMaterialSpec m;
+    m.name = name;
+    m.e1Gpa = m.e2Gpa = e;
+    m.g12Gpa = m.g13Gpa = m.g23Gpa = 0.4 * e;
+    m.nu12 = 0.1;
+    m.densityKgM3 = rho;
+    return m;
+  };
+  fem::ShellRegion r;
+  r.body = doc.GetBodies()[0].name;
+  r.layup.materials = {ply("skin", 1550.0, 60.0), ply("core", 48.0, 0.1)};
+  r.layup.plies = {{"skin", 0.5, 0.0, false},
+                   {"core", 9.0, 0.0, true},
+                   {"skin", 0.5, 0.0, false}};
+  fem::SimGeometry g;
+  g.shells = {r};
+  std::vector<fem::LaidUpMass> out;
+  std::string err;
+  const bool ok = fem::LaidUpMasses(doc, g, {1550.0}, out, &err);
+  INFO(err);
+  REQUIRE(ok);
+  REQUIRE(out.size() == 1);
+  // 100 x 100 mm of (2 x 0.5 mm x 1550 + 9 mm x 48) kg/m^3 = 19.82 g; the
+  // solid would be 155 g.
+  CHECK(out[0].massG ==
+        Approx(1e4 * (2 * 0.5 * 1550.0 + 9.0 * 48.0) * 1e-6).epsilon(1e-3));
+  CHECK(out[0].laminateAreaMm2 == Approx(1e4).epsilon(1e-6));
+  // No layup, nothing laid up: the body is weighed solid.
+  g.shells[0].layup = {};
+  g.shells[0].thickness = ExprValue(10.0);
+  REQUIRE(fem::LaidUpMasses(doc, g, {1550.0}, out, &err));
+  CHECK(out.empty());
 }

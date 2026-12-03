@@ -1202,6 +1202,12 @@ clicked. `bom` also lists `weldments`
 ([joints and attachment](#joints-and-attachment)). `assembly::MassProperties` aggregates mass, volume and world centre
 of mass by the same visibility rule.
 
+A part a simulation lays up -- a sandwich skin modelled as a thick solid,
+with a [laminate](../simulation/README.md#laminates) on its shell faces --
+is weighed as laid up: the row's mass is the laminate's
+([laid-up mass](../simulation/README.md#laid-up-mass)), and `laid_up`
+{bodies, simulation} says which bodies and whose layup.
+
 ### Not in the BOM
 
 A stand-in that is no part of the product -- a driver dummy, a fixture, a

@@ -4586,6 +4586,23 @@ shear (a honeycomb core is a ply, and its section takes 5/6 of the plies'
 shear rather than G_c d^2/c), interlaminar stresses, progressive failure,
 and drawing a ply's index on the part.
 
+### Laid-up mass
+
+A laminate says what its skin WEIGHS as well as how it bends, and the bill
+of materials reads it: a body a part simulation's shells lay up (a layup
+on any of its faces) is weighed, in that part's BOM row, as laid up --
+each picked face's area times its laminate's mass per area (the plies'
+density times thickness; an isotropic face's own wall times the body's
+density), plus the body's volume the faces do not model at the body's
+density (`fem::LaidUpMasses`). A sandwich skin modelled as a 10 mm solid
+of CFRP weighs its two skins and its core, not 10 mm of CFRP. The row
+says so in `laid_up` {bodies, simulation}. A body with a `mass_g`
+override keeps it; a simulation whose shells no longer resolve leaves the
+body solid, with a warning naming why; two simulations laying one body up
+to different masses keep the first, with a warning. The simulation's
+configuration must be the row's. `mass_properties` still weighs the model
+as modelled: the solid is the geometry, the layup is the build.
+
 ### Thick-to-thin junctions
 
 Several shell regions may name one body: zones of one skin, each its own
