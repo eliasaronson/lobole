@@ -75,9 +75,10 @@ std::set<uint64_t> ResolveBodies(const Document& doc,
   return out;
 }
 
-Measure::DocumentMass MassOf(const std::vector<Body>& bodies) {
+Measure::DocumentMass MassOf(const std::vector<Body>& bodies,
+                             const Measure::LaidUpBodies* laidUp) {
   std::string err;
-  const auto mass = Measure::MassOfBodies(bodies, &err);
+  const auto mass = Measure::MassOfBodies(bodies, &err, {}, laidUp);
   if (!mass)
     throw std::runtime_error(err);
   if (mass->bodies.empty())

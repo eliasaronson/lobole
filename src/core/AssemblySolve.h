@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/AssemblyLoopSolve.h"
+#include "core/MassProps.h"
 #include "core/Occurrence.h"
 
 #include <glm/glm.hpp>
@@ -660,6 +661,8 @@ struct OccurrenceMass {
   glm::dmat3 inertiaGmm2{0.0};
   // Its bodies whose mass is an override (Measure::DocumentMass::overridden).
   std::vector<std::string> overridden;
+  // Its bodies weighed as laid up (Measure::DocumentMass::laidUp).
+  std::vector<std::string> laidUp;
 };
 
 // The inertia of masses about their common centre, world axes, g mm^2: each
@@ -694,7 +697,15 @@ struct AssemblyMass {
   std::vector<std::string> skipped; // occurrences that could not be measured
   // "<occurrence path>/<body>" for every body weighed by its mass override.
   std::vector<std::string> overridden;
+  // "<occurrence path>/<body>" for every body weighed as laid up.
+  std::vector<std::string> laidUp;
 };
+
+// The bodies of a leaf that a simulation lays up, by body index: what
+// MassProperties weighs them as (the BOM's own, ui::LaidUpOf). nullptr
+// weighs every body solid.
+using LaidUpResolver =
+    std::function<Measure::LaidUpBodies(const FlatInstance&)>;
 
 // Aggregate every visible, non-suppressed occurrence's part mass into world
 // space. Reuses Measure::MassOfBodies per part, then transforms each CoM by the
@@ -705,6 +716,7 @@ struct AssemblyMass {
 // to get the pre-A5, top-level-only behaviour.
 AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
                             const PartResolver& partById,
-                            const AssemblyResolver& asmById = nullptr);
+                            const AssemblyResolver& asmById = nullptr,
+                            const LaidUpResolver& laidUpOf = nullptr);
 
 } // namespace assembly

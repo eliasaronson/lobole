@@ -1402,7 +1402,12 @@ static constexpr MethodDoc InspectionMethods[] = {
      "`density` is then the effective one, a mass_g's over the volume); "
      "a part's `total`, an assembly occurrence row and the assembly's "
      "`total` list the bodies so weighed in `overridden` "
-     "(docs/inspect/README.md#mass-overrides). The bbox here is MEASURED off "
+     "(docs/inspect/README.md#mass-overrides). A body a part simulation's "
+     "shells lay up weighs as laid up, as the BOM weighs it: `mass_source` "
+     "`laid_up`, `laid_up` {simulation, solid_mass_g}, its centre and "
+     "inertia the solid's scaled to that mass; `total.laid_up` (and an "
+     "assembly occurrence's `laid_up`) names those bodies "
+     "(docs/simulation/README.md#laid-up-mass). The bbox here is MEASURED off "
      "the surfaces, the same "
      "box "
      "get_state and the digest report. "
@@ -1450,19 +1455,21 @@ static constexpr MethodDoc InspectionMethods[] = {
      "surface_area_mm2:number, volume_mm3:number, density?:number, "
      "volume_uncertainty_mm3?:number, area_uncertainty_mm2?:number, "
      "printed?:object|null, obox_mm?:object|null, mass_source:string, "
-     "mass_override?:{density_kg_m3?:number, mass_g?:number}}[], "
+     "mass_override?:{density_kg_m3?:number, mass_g?:number}, "
+     "laid_up?:{simulation:string, solid_mass_g?:number}}[], "
      "warnings?:string[], "
      "bbox_mm:{max:number[], min:number[], size:number[]}|null, "
      "obox_mm:{size:number[], axes:number[][], center:number[], "
      "axes_from:string, note?:string}|null, "
      "total:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, volume_mm3:number, inertia_g_mm2?:number[][], "
-     "inertia_why?:string, printed?:object, overridden?:string[]}, "
+     "inertia_why?:string, printed?:object, overridden?:string[], "
+     "laid_up?:string[]}, "
      "occurrences?:{center_of_mass_mm:number[], center_of_mass_from:string, "
      "mass_g:number|null, name:string, occurrence:int, part_id:int, "
      "inertia_g_mm2?:number[][], inertia_why?:string, "
      "volume_mm3:number, mass_from:string, printed?:object, "
-     "overridden?:string[]}[]"},
+     "overridden?:string[], laid_up?:string[]}[]"},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -5952,8 +5959,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       massDoc = ResolvePartParam(state, p.at("part"));
     if (massDoc == nullptr && state.assembly) {
       const assembly::PartResolver resolve = ui::PartResolverFor(state);
+      // Laid up as the BOM weighs it (docs/simulation/README.md
+      // #laid-up-mass).
       const assembly::AssemblyMass am = assembly::MassProperties(
-          *state.assembly, resolve, ui::AssemblyResolverFor(state));
+          *state.assembly, resolve, ui::AssemblyResolverFor(state),
+          ui::LaidUpResolverFor(state));
       const auto flat = assembly::Flatten(*state.assembly, resolve,
                                           ui::AssemblyResolverFor(state));
       // Each occurrence's printed estimate, by its leaf: MassProperties
@@ -5988,6 +5998,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         entry["center_of_mass_from"] = om.massKnown ? "mass" : "volume";
         if (!om.overridden.empty())
           entry["overridden"] = om.overridden; // weighed by their override
+        if (!om.laidUp.empty())
+          entry["laid_up"] = om.laidUp; // weighed as a simulation lays up
         if (om.massKnown)
           entry["inertia_g_mm2"] = Mat3Json(om.inertiaGmm2);
         else
@@ -6104,6 +6116,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             {"mass_g", am.massKnown ? json(am.massG) : json(nullptr)}}}};
       if (!am.overridden.empty())
         out["total"]["overridden"] = am.overridden;
+      if (!am.laidUp.empty())
+        out["total"]["laid_up"] = am.laidUp;
       // The solid total's inertia about that centre of mass: each
       // occurrence's own carried there (parallel axis).
       if (am.massKnown) {
@@ -6159,8 +6173,18 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       subset.push_back(bodies[only]);
     // The function a requirement's mass and a design sweep's point read
     // (core/PartMeasures.h), so the three agree by construction.
+    // Laid up as the BOM weighs it (docs/simulation/README.md#laid-up-mass),
+    // by index in the list weighed.
+    Measure::LaidUpBodies laid = ui::LaidUpOf(state, *massDoc);
+    if (only >= 0) {
+      Measure::LaidUpBodies one;
+      if (const auto it = laid.find(static_cast<size_t>(only));
+          it != laid.end())
+        one.emplace(0, it->second);
+      laid = std::move(one);
+    }
     const std::optional<Measure::DocumentMass> mass =
-        partmeasure::MassOf(only >= 0 ? subset : bodies);
+        partmeasure::MassOf(only >= 0 ? subset : bodies, &laid);
     // The bodies MassOfBodies weighed, in its order (it skips references),
     // and each one's index among the part's bodies: a reference body before
     // a real one shifts every row after it.
@@ -6225,7 +6249,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       // Where the mass came from: the material, or the body's override
       // (set_mass_override), whose value is beside it.
       entry["mass_source"] = bm.massSource;
-      if (bm.massSource != "material" && i < weighed.size()) {
+      if (bm.massSource == "laid_up") {
+        entry["laid_up"] = {{"simulation", bm.laidUpIn}};
+        if (bm.solidMassG > 0.0)
+          entry["laid_up"]["solid_mass_g"] = bm.solidMassG;
+      } else if (bm.massSource != "material" && i < weighed.size()) {
         json o = json::object();
         if (weighed[i]->massOverride.densityKgM3)
           o["density_kg_m3"] = *weighed[i]->massOverride.densityKgM3;
@@ -6277,6 +6305,8 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                {"mass_g", mass->massKnown ? json(mass->massG) : json(nullptr)}};
     if (!mass->overridden.empty())
       total["overridden"] = mass->overridden; // weighed by their override
+    if (!mass->laidUp.empty())
+      total["laid_up"] = mass->laidUp; // weighed as a simulation lays up
     if (mass->massKnown)
       total["inertia_g_mm2"] = Mat3Json(mass->inertiaGmm2);
     else

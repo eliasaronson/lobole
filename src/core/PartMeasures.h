@@ -37,7 +37,9 @@ std::set<uint64_t> ResolveBodies(const Document& doc,
 
 // Measure::MassOfBodies over `bodies`, refused as mass_properties refuses:
 // a computation that failed, no bodies, or only reference bodies.
-Measure::DocumentMass MassOf(const std::vector<Body>& bodies);
+// `laidUp` weighs those bodies as laid up (Measure::LaidUp).
+Measure::DocumentMass MassOf(const std::vector<Body>& bodies,
+                             const Measure::LaidUpBodies* laidUp = nullptr);
 
 // The area a plane cuts through `bodies`, and -- `enclosed` -- the area the
 // cut material RINGS (docs/inspect/README.md#enclosed-area), with a note

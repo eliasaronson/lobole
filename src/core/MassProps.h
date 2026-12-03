@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,9 +39,15 @@ struct BodyMass {
   // mass override's (a mass_g's is mass / volume).
   double density = 0.0;
   // Where the mass came from: "material", "density_override" (the body's
-  // MassOverride::densityKgM3) or "mass_override" (its massG). An override
-  // wins over the material, an occurrence's included.
+  // MassOverride::densityKgM3), "mass_override" (its massG) or "laid_up" (a
+  // simulation's shells lay it up: LaidUp). An override wins over the
+  // material, an occurrence's included; a laid-up mass wins over the
+  // material and a density override, never over a mass_g override.
   std::string massSource = "material";
+  // A laid-up body's: the simulation that lays it up, and what its solid
+  // would weigh of its material (0 when the material has no density).
+  std::string laidUpIn;
+  double solidMassG = 0.0;
   bool massKnown = false;
   double massG = 0.0; // valid when massKnown
   // The MASS's: `inertia` x density, g mm^2, about the CoM, world axes;
@@ -59,6 +66,8 @@ struct DocumentMass {
   // The bodies whose mass is an override (BodyMass::massSource not
   // "material"), by name: what every total that sums them names.
   std::vector<std::string> overridden;
+  // The bodies weighed as laid up (massSource "laid_up"), by name.
+  std::vector<std::string> laidUp;
   // Every body's mass inertia carried to `centerOfMass` (parallel axis),
   // g mm^2, world axes; valid when massKnown.
   glm::dmat3 inertiaGmm2{0.0};
@@ -76,8 +85,20 @@ struct DocumentMass {
 std::optional<double> OverrideDensity(const Body& body,
                                       double volumeMm3 = -1.0);
 
+// A body weighed as LAID UP (docs/simulation/README.md#laid-up-mass): the
+// mass a simulation's shells give it (fem::LaidUpMasses), and that
+// simulation's name. Its centre and inertia stay the solid's, scaled to the
+// mass: a body's mass spread as its volume is.
+struct LaidUp {
+  double massG = 0.0;
+  std::string simulation;
+};
+// By the body's index in the list weighed.
+using LaidUpBodies = std::map<size_t, LaidUp>;
+
 std::optional<DocumentMass>
 MassOfBodies(const std::vector<Body>& bodies, std::string* error = nullptr,
-             const std::string& materialOverride = {});
+             const std::string& materialOverride = {},
+             const LaidUpBodies* laidUp = nullptr);
 
 } // namespace Measure

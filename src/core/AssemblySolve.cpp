@@ -2632,7 +2632,8 @@ glm::dmat3 InertiaAbout(const std::vector<PointInertia>& parts,
 
 AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
                             const PartResolver& partById,
-                            const AssemblyResolver& asmById) {
+                            const AssemblyResolver& asmById,
+                            const LaidUpResolver& laidUpOf) {
   AssemblyMass out;
   // By mass when every occurrence's is known; else the volume centroid,
   // which `massKnown` false labels (the RPC says `center_of_mass_from`).
@@ -2653,8 +2654,10 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     if (!inst.visible)
       continue; // BOM convention: hidden/suppressed occurrences don't count
     std::string err;
-    const auto mass =
-        Measure::MassOfBodies(inst.part->GetBodies(), &err, inst.material);
+    const Measure::LaidUpBodies laid =
+        laidUpOf ? laidUpOf(inst) : Measure::LaidUpBodies{};
+    const auto mass = Measure::MassOfBodies(inst.part->GetBodies(), &err,
+                                            inst.material, &laid);
     if (!mass) {
       out.skipped.push_back(inst.path + " (" + err + ")");
       out.massKnown = false;
@@ -2682,6 +2685,9 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     om.overridden = mass->overridden;
     for (const std::string& body : mass->overridden)
       out.overridden.push_back(inst.path + "/" + body);
+    om.laidUp = mass->laidUp;
+    for (const std::string& body : mass->laidUp)
+      out.laidUp.push_back(inst.path + "/" + body);
     out.occurrences.push_back(om);
 
     out.volume += mass->volume;

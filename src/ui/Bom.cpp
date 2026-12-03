@@ -164,79 +164,85 @@ BomTable ComputeBom(AppState& state) {
   return ComputeBomOf(state, FlattenActiveAssembly(state));
 }
 
-namespace {
-// A row's bodies weighed as LAID UP (docs/simulation/README.md#laid-up-mass):
-// a simulation of this part whose shells give a body a laminate says what
-// that body weighs as built, which the BOM counts instead of its solid. Two
-// simulations laying one body up to different masses keep the first, and
-// say so.
-void ApplyLaidUpMass(AppState& state, const assembly::FlatInstance& inst,
-                     const Document& part, const Measure::DocumentMass& mass,
-                     BomRow& row, std::vector<std::string>& warnings) {
-  const std::vector<Body>& bodies = part.GetBodies();
-  std::vector<double> rho(bodies.size(), 0.0);
-  std::vector<const Measure::BodyMass*> solid(bodies.size(), nullptr);
-  for (size_t b = 0, i = 0; b < bodies.size(); b++) {
-    if (bodies[b].reference)
-      continue;
-    if (i < mass.bodies.size()) {
-      solid[b] = &mass.bodies[i];
-      rho[b] = mass.bodies[i].massKnown ? mass.bodies[i].density : 0.0;
-    }
-    i++;
-  }
-  std::map<int, std::pair<double, std::string>> laid; // body -> mass, sim
+Measure::LaidUpBodies LaidUpOf(AppState& state, uint64_t partId,
+                               uint64_t configurationId, const Document& part,
+                               const std::string& material,
+                               const std::string& partName,
+                               std::vector<std::string>* warnings) {
+  // A body a part simulation's shells give a laminate weighs what it is
+  // built of (docs/simulation/README.md#laid-up-mass). Two simulations
+  // laying one body up to different masses keep the first, and say so.
+  Measure::LaidUpBodies out;
+  std::vector<size_t> sims;
   for (size_t s = 0; s < state.parts.size(); s++) {
     if (state.parts[s].kind != DocKind::Simulation)
       continue;
     const fem::SimDocument* sim = SlotSim(state, s);
-    if (sim == nullptr || sim->Subject().kind != fem::SubjectKind::Part ||
-        sim->Subject().docId != inst.partId ||
-        sim->Subject().configuration != inst.configurationId ||
-        sim->Geometry().shells.empty())
-      continue;
+    if (sim != nullptr && sim->Subject().kind == fem::SubjectKind::Part &&
+        sim->Subject().docId == partId &&
+        sim->Subject().configuration == configurationId &&
+        !sim->Geometry().shells.empty())
+      sims.push_back(s);
+  }
+  if (sims.empty())
+    return out;
+  // Each body's density, kg/m^3, where the laminate leaves its material.
+  const std::vector<Body>& bodies = part.GetBodies();
+  const auto solid = Measure::MassOfBodies(bodies, nullptr, material);
+  std::vector<double> rho(bodies.size(), 0.0);
+  if (solid)
+    for (size_t b = 0, i = 0; b < bodies.size(); b++) {
+      if (bodies[b].reference)
+        continue;
+      if (i < solid->bodies.size() && solid->bodies[i].massKnown)
+        rho[b] = solid->bodies[i].density;
+      i++;
+    }
+  for (const size_t s : sims) {
+    const fem::SimDocument* sim = SlotSim(state, s);
     std::vector<fem::LaidUpMass> got;
     std::string why;
     if (!fem::LaidUpMasses(part, sim->Geometry(), rho, got, &why)) {
-      warnings.push_back("part '" + row.partName + "': simulation '" +
-                         state.parts[s].name +
-                         "' lays it up, but its shells do not resolve (" + why +
-                         "), so it is weighed solid");
+      if (warnings)
+        warnings->push_back("part '" + partName + "': simulation '" +
+                            state.parts[s].name +
+                            "' lays it up, but its shells do not resolve (" +
+                            why + "), so it is weighed solid");
       continue;
     }
     for (const fem::LaidUpMass& m : got) {
-      const auto [it, fresh] = laid.emplace(
-          m.bodyIndex, std::make_pair(m.massG, state.parts[s].name));
-      if (!fresh && std::abs(it->second.first - m.massG) >
-                        1e-3 * std::max(it->second.first, m.massG))
-        warnings.push_back("part '" + row.partName + "': body '" +
-                           bodies[m.bodyIndex].name + "' is laid up by '" +
-                           it->second.second + "' and '" + state.parts[s].name +
-                           "' to different masses; the BOM weighs the first");
+      const auto [it, fresh] =
+          out.emplace(static_cast<size_t>(m.bodyIndex),
+                      Measure::LaidUp{m.massG, state.parts[s].name});
+      if (!fresh && warnings &&
+          std::abs(it->second.massG - m.massG) >
+              1e-3 * std::max(it->second.massG, m.massG))
+        warnings->push_back("part '" + partName + "': body '" +
+                            bodies[m.bodyIndex].name + "' is laid up by '" +
+                            it->second.simulation + "' and '" +
+                            state.parts[s].name +
+                            "' to different masses; the first is weighed");
     }
   }
-  if (laid.empty())
-    return;
-  double total = 0.0;
-  bool known = true;
-  for (size_t b = 0; b < bodies.size(); b++) {
-    if (solid[b] == nullptr)
-      continue;
-    if (const auto it = laid.find(static_cast<int>(b)); it != laid.end()) {
-      total += it->second.first;
-      row.laidUp.push_back(bodies[b].name);
-      if (row.laidUpIn.empty())
-        row.laidUpIn = it->second.second;
-    } else if (solid[b]->massKnown) {
-      total += solid[b]->massG;
-    } else {
-      known = false;
-    }
-  }
-  row.massKnown = known;
-  row.unitMassG = known ? total : 0.0;
+  return out;
 }
-} // namespace
+
+Measure::LaidUpBodies LaidUpOf(AppState& state, const Document& part) {
+  for (size_t s = 0; s < state.parts.size(); s++)
+    if (state.parts[s].kind == DocKind::Part && SlotDoc(state, s) == &part)
+      return LaidUpOf(state, state.parts[s].id, part.ActiveConfiguration(),
+                      part, "", state.parts[s].name, nullptr);
+  return {};
+}
+
+assembly::LaidUpResolver LaidUpResolverFor(AppState& state) {
+  return [&state](const assembly::FlatInstance& inst) {
+    if (inst.part == nullptr)
+      return Measure::LaidUpBodies{};
+    return LaidUpOf(state, inst.partId, inst.configurationId, *inst.part,
+                    inst.material, inst.path, nullptr);
+  };
+}
 
 BomTable ComputeBomOf(AppState& state,
                       const std::vector<assembly::FlatInstance>& leaves) {
@@ -304,13 +310,19 @@ BomTable ComputeBomOf(AppState& state,
       fresh.partName = "(missing part)"; // dangling reference — mass unknown
       table.warnings.push_back("'" + inst.path +
                                "' references a missing part — mass unknown");
-    } else if (const auto mass = Measure::MassOfBodies(
-                   part->GetBodies(), nullptr, inst.material)) {
+    } else if (const Measure::LaidUpBodies laid =
+                   LaidUpOf(state, inst.partId, inst.configurationId, *part,
+                            inst.material, fresh.partName, &table.warnings);
+               const auto mass = Measure::MassOfBodies(
+                   part->GetBodies(), nullptr, inst.material, &laid)) {
       fresh.unitVolume = mass->volume;
       fresh.massKnown = mass->massKnown;
       fresh.unitMassG = mass->massG;
       fresh.overridden = mass->overridden;
-      ApplyLaidUpMass(state, inst, *part, *mass, fresh, table.warnings);
+      fresh.laidUp = mass->laidUp;
+      for (const Measure::BodyMass& bm : mass->bodies)
+        if (fresh.laidUpIn.empty() && !bm.laidUpIn.empty())
+          fresh.laidUpIn = bm.laidUpIn;
       for (size_t i = 0; i < mass->bodies.size(); i++) {
         if (i == 0)
           fresh.material = mass->bodies[i].material;

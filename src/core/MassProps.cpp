@@ -30,13 +30,15 @@ std::optional<double> OverrideDensity(const Body& body, double volumeMm3) {
 
 std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
                                          std::string* error,
-                                         const std::string& materialOverride) {
+                                         const std::string& materialOverride,
+                                         const LaidUpBodies* laidUp) {
   DocumentMass out;
   // Both moments, because which one is the centre is known only at the end:
   // by mass when every body's density is known, else the volume centroid
   // (and `massKnown` false says which it is).
   glm::dvec3 volumeMoment(0.0), massMoment(0.0);
-  for (const Body& body : bodies) {
+  for (size_t bi = 0; bi < bodies.size(); bi++) {
+    const Body& body = bodies[bi];
     if (body.reference)
       continue; // a Derived ghost weighs nothing here (it is another part)
     CADShape::MassProps mp;
@@ -86,20 +88,37 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
             ? 0.0
             : CADMaterials::MaterialLibrary::GetMaterialOrDefault(bm.material)
                   .density;
-    if (body.massOverride.densityKgM3) {
+    const LaidUp* lu = nullptr;
+    if (laidUp != nullptr)
+      if (const auto it = laidUp->find(bi); it != laidUp->end())
+        lu = &it->second;
+    // A laid-up mass was weighed with the density override where the
+    // laminate leaves the body's own material, so it wins over that one;
+    // a stated mass is the body's mass and wins over both.
+    if (lu != nullptr && !body.massOverride.massG && mp.volume > 0.0) {
+      // As built: the laminate's mass, spread as the volume is.
+      if (body.massOverride.densityKgM3)
+        density = *body.massOverride.densityKgM3;
+      bm.solidMassG = density * mp.volume * 1e-6;
+      density = lu->massG / (mp.volume * 1e-6);
+      bm.massSource = "laid_up";
+      bm.laidUpIn = lu->simulation;
+      out.laidUp.push_back(bm.name);
+    } else if (body.massOverride.densityKgM3) {
       density = *body.massOverride.densityKgM3;
       bm.massSource = "density_override";
     } else if (body.massOverride.massG && mp.volume > 0.0) {
       density = *body.massOverride.massG / (mp.volume * 1e-6);
       bm.massSource = "mass_override";
     }
-    if (bm.massSource != "material")
+    if (bm.massSource != "material" && bm.massSource != "laid_up")
       out.overridden.push_back(bm.name);
     if (density > 0.0) {
       bm.density = density;
       bm.massKnown = true;
       // A mass override's mass is the one asked, not a round trip of it.
       bm.massG = bm.massSource == "mass_override" ? *body.massOverride.massG
+                 : bm.massSource == "laid_up"     ? lu->massG
                                                   : density * mp.volume * 1e-6;
       // g/mm^3 = kg/m^3 * 1e-6.
       for (int r = 0; r < 3; r++)

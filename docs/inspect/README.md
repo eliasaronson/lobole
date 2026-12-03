@@ -327,6 +327,10 @@ the effective one). A part's `total`, each assembly occurrence row and the
 assembly's `total` list the overridden bodies in `overridden`; a BOM row
 does too, and the BOM panel stars its mass and names them in the hover.
 The Properties dock says "Includes a mass override" with the names.
+A fourth source, `laid_up`, is a body a part simulation's shells give a
+laminate, weighed as built and as the BOM weighs it
+([simulation](../simulation/README.md#laid-up-mass)); a `mass_g`
+override still wins over it.
 
 The override is out of the regen chain hash, as the material is: setting
 one is a cache hit and a restamp, never a rebuild.

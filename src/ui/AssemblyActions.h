@@ -296,6 +296,24 @@ BomTable ComputeBom(AppState& state); // empty without an active assembly
 BomTable ComputeBomOf(AppState& state,
                       const std::vector<assembly::FlatInstance>& leaves);
 
+// The bodies of part `partId` (in configuration `configurationId`) that a
+// part simulation's shells lay up, by body index, each with its laid-up mass
+// (docs/simulation/README.md#laid-up-mass) -- what the BOM, mass_properties
+// and a requirement's mass all weigh them as. `material` is an occurrence's
+// override ("" for the part's own). A simulation whose shells no longer
+// resolve, or two laying one body up to different masses, adds a warning
+// naming `partName` to `warnings` (when given); the first stands.
+Measure::LaidUpBodies LaidUpOf(AppState& state, uint64_t partId,
+                               uint64_t configurationId, const Document& part,
+                               const std::string& material,
+                               const std::string& partName,
+                               std::vector<std::string>* warnings);
+// The same for a part document open in a slot, in its active configuration;
+// empty for a document no part slot holds.
+Measure::LaidUpBodies LaidUpOf(AppState& state, const Document& part);
+// assembly::MassProperties' resolver over LaidUpOf.
+assembly::LaidUpResolver LaidUpResolverFor(AppState& state);
+
 // What is wrong with a fastener already placed, or an empty list.
 //
 // The staleness gate (docs/parts/README.md#checking-placed-fasteners): a

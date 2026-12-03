@@ -4714,8 +4714,15 @@ says so in `laid_up` {bodies, simulation}. A body with a `mass_g`
 override keeps it; a simulation whose shells no longer resolve leaves the
 body solid, with a warning naming why; two simulations laying one body up
 to different masses keep the first, with a warning. The simulation's
-configuration must be the row's. `mass_properties` still weighs the model
-as modelled: the solid is the geometry, the layup is the build.
+configuration must be the row's. `mass_properties` (a part's, by `part`
+or in front, and an assembly's total), a requirement's mass and the BOM
+read the one number (`ui::LaidUpOf`, handed to `Measure::MassOfBodies`):
+the body's row says `mass_source: laid_up` and `laid_up` {simulation,
+solid_mass_g}, the total names the bodies in `laid_up`. Its centre of
+mass and inertia are the solid's scaled to the laid-up mass (the mass
+spread as the volume is), which is not exactly where a skin's mass sits.
+A design sweep's point still weighs the solid: it re-builds the part
+without its simulations (`laid_up_mass_smoke`).
 
 ### Thick-to-thin junctions
 
