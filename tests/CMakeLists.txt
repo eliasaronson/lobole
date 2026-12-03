@@ -538,8 +538,9 @@ add_test(NAME offscreen_smoke
 set_tests_properties(offscreen_smoke PROPERTIES LABELS slow TIMEOUT 300
                      SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 
-# A big assembly's first projection stays cheap: device allocations and
-# main-thread CPU of the first capture (cost), on a generated assembly of
+# Opening a big assembly and its first projection stay cheap: device
+# allocations and main-thread CPU of the first capture (cost), open_project's
+# wall clock under host_load (responsiveness), on a generated assembly of
 # 240 torus parts in 600 placements
 # (docs/rendering/README.md#buffer-memory). Offscreen; skips (77) without a
 # Vulkan device.

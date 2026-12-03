@@ -2399,6 +2399,15 @@ frame, on detached copies -- under a framing's identity.
 `frametime/job_tab_idle_and_switch` bounds both costs
 (docs/rendering/frame-pacing.md#tests).
 
+A caller about to read many cold tight boxes warms them first with
+`CADShape::WarmTightBoxes`: the surfaces are bounded on `parallel::For`
+workers, shapes sharing a TShape by one worker, and every memo (and the
+located-box entry) is written on the calling thread. The workers only read
+the geometry, never the triangulation, so no worker writes to a shape.
+`ui::VisibleSceneBounds` warms a tab's bodies this way before a tight fit
+([opening a big assembly](../assemblies/README.md#opening-a-big-assembly));
+`tests/test_cadkernel.cpp` holds the warmed boxes to the one-thread ones.
+
 `mass_properties` reads its boxes from the same memos: each body's tight box,
 and the total's grown from them (an assembly's occurrences through the
 located-box cache), so a repeat call on an unchanged part costs a millisecond

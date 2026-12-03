@@ -315,7 +315,22 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
     // Every visible leaf part of the tree, placed (A5). Bounding only the
     // top level would put a new section's default cut, and the camera, in
     // the wrong place for a nested model.
-    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    const std::vector<assembly::FlatInstance> flat =
+        FlattenActiveAssembly(state);
+    if (tight) {
+      // Each part's bodies once, on every core: the camera fit on opening
+      // a 317-part car bounded them one by one, 98% of the open
+      // (docs/assemblies/README.md#opening-a-big-assembly). The loop below
+      // then reads memos.
+      std::vector<const CADShape*> shapes;
+      for (const assembly::FlatInstance& inst : flat)
+        if (inst.visible && inst.part != nullptr)
+          for (const Body& body : inst.part->GetBodies())
+            if (!body.IsMesh())
+              shapes.push_back(&body.shape);
+      CADShape::WarmTightBoxes(shapes);
+    }
+    for (const assembly::FlatInstance& inst : flat) {
       if (!inst.visible)
         continue;
       const Document* part = inst.part;
@@ -342,6 +357,13 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
       }
     }
   } else if (state.document) {
+    if (tight) {
+      std::vector<const CADShape*> shapes;
+      for (const Body& body : state.document->GetBodies())
+        if (!body.IsMesh())
+          shapes.push_back(&body.shape);
+      CADShape::WarmTightBoxes(shapes);
+    }
     for (const auto& body : state.document->GetBodies()) {
       glm::dvec3 bmin, bmax;
       BodyBounds(body, bmin, bmax, tight);

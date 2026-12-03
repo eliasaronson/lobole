@@ -372,9 +372,13 @@ can cancel it; a `--file` project still opens as before. GUI
   pointer: the scope is its own, and the adopt points the part at the
   project's.
 - `AdoptProject(state, LoadedProject&&)` swaps the slots in, activates,
-  syncs the project scope, solves an assembly and frames — milliseconds, on
-  the main thread, except that framing a job tab builds the bodies it cuts
-  (a configured part is a regeneration), which its first frame would
+  syncs the project scope, solves an assembly and frames — on the main
+  thread. Framing bounds every visible body by its tight box, warmed on
+  every core first ([opening a big
+  assembly](../assemblies/README.md#opening-a-big-assembly)): a fraction of
+  a second for the 2009 placements of the Formula Student car, where one
+  body at a time it was 3-7 s. Framing a job tab also builds the bodies it
+  cuts (a configured part is a regeneration), which its first frame would
   otherwise do: 2 s for the chess set's undersides job, sixteen
   configurations of one piece.
 

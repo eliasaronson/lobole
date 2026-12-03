@@ -5,6 +5,7 @@
 #include "cad/BoundedRead.h"
 #include "cad/Integrate.h"
 #include "common/DesignerVersion.h"
+#include "core/Parallel.h"
 
 #include <array>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <numeric>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 #ifdef HAVE_OPENCASCADE
 #pragma message("Compiling with OpenCASCADE support")
@@ -665,6 +667,76 @@ void CADShape::GetBoundingBox(glm::dvec3& min, glm::dvec3& max,
   m_boxValid[slot] = true;
   if (tight && !m_shape.Location().IsIdentity())
     TheLocatedBoxCache().Store(m_shape, min, max);
+}
+
+void CADShape::WarmTightBoxes(const std::vector<const CADShape*>& shapes) {
+  struct Item {
+    const CADShape* shape = nullptr;
+    glm::dvec3 lo{0.0}, hi{0.0};
+    bool ok = false;
+  };
+  std::vector<Item> items;
+  std::unordered_set<const CADShape*> seen;
+  for (const CADShape* s : shapes) {
+    if (s == nullptr || !s->IsValid() || s->m_boxValid[1] ||
+        !seen.insert(s).second)
+      continue;
+    glm::dvec3 lo, hi;
+    if (TheLocatedBoxCache().Find(s->m_shape, lo, hi)) {
+      s->m_boxMin[1] = lo;
+      s->m_boxMax[1] = hi;
+      s->m_boxValid[1] = true;
+      continue;
+    }
+    items.push_back({s});
+  }
+  if (items.size() < 2) { // nothing to share out
+    for (const Item& it : items) {
+      glm::dvec3 lo, hi;
+      it.shape->GetBoundingBox(lo, hi, /*tight=*/true);
+    }
+    return;
+  }
+  // One group per TShape, as PrewarmTessellations groups its meshing: two
+  // located copies of one TShape are bounded by the same worker.
+  std::unordered_map<const void*, std::vector<size_t>> byTShape;
+  for (size_t i = 0; i < items.size(); i++)
+    byTShape[items[i].shape->m_shape.TShape().get()].push_back(i);
+  std::vector<const std::vector<size_t>*> groups;
+  groups.reserve(byTShape.size());
+  for (const auto& [tshape, members] : byTShape)
+    groups.push_back(&members);
+  parallel::For(groups.size(), [&](size_t g) {
+    for (const size_t i : *groups[g]) {
+      Item& it = items[i];
+      Bnd_Box box;
+      try {
+        AddTight(it.shape->m_shape, box);
+      } catch (const Standard_Failure&) {
+        continue; // left to GetBoundingBox below, on this thread
+      }
+      if (!box.IsVoid()) {
+        double xmin, ymin, zmin, xmax, ymax, zmax;
+        box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+        it.lo = glm::dvec3(xmin, ymin, zmin);
+        it.hi = glm::dvec3(xmax, ymax, zmax);
+      }
+      it.ok = true;
+    }
+  });
+  // The memos, on this thread: what GetBoundingBox would have stored.
+  for (const Item& it : items) {
+    if (!it.ok) {
+      glm::dvec3 lo, hi;
+      it.shape->GetBoundingBox(lo, hi, /*tight=*/true);
+      continue;
+    }
+    it.shape->m_boxMin[1] = it.lo;
+    it.shape->m_boxMax[1] = it.hi;
+    it.shape->m_boxValid[1] = true;
+    if (!it.shape->m_shape.Location().IsIdentity())
+      TheLocatedBoxCache().Store(it.shape->m_shape, it.lo, it.hi);
+  }
 }
 
 CADShape CADShape::Union(const CADShape& other) const {

@@ -17,6 +17,9 @@ instance and captured once.
   itself, so it is judged on any machine.
 - COST: the same capture's main-thread CPU time (user + system), which
   other work does not inflate.
+- RESPONSIVENESS: open_project's wall clock. Its time is the camera fit's
+  tight bounding boxes, bounded on every core; judged by host_load, so a
+  busy machine skips it rather than fails it.
 
 Usage: open_big_assembly_smoke.py <path-to-designer-binary>
 """
@@ -157,6 +160,12 @@ def main():
         expect(capture_cpu < 2.0,
                f"the first capture took {capture_cpu:.2f} s of main-thread "
                f"CPU (budget 2.0)")
+        # Responsiveness: the camera fit bounds every ring's torus; on every
+        # core that is a fraction of the one-core time (measured 0.5 s
+        # against 1.9 s on 22 threads).
+        host_load.judge(took, took.seconds < 1.2,
+                        f"open_project took {took.seconds:.2f} s (budget "
+                        f"1.2)", expect, "open_big_assembly_smoke")
     finally:
         app.terminate()
         app.wait(30)

@@ -1876,3 +1876,51 @@ TEST_CASE("UnionOf fuses only what may touch, in body order, once",
   CHECK_FALSE(CADShape::UnionOf({parts[0], CADShape()}).IsValid());
   CHECK_FALSE(CADShape::UnionOf({}).IsValid());
 }
+
+TEST_CASE("tight boxes warmed on every core are the ones one thread finds",
+          "[kernel][bbox]") {
+  // CADShape::WarmTightBoxes, the camera fit's warm on opening a big
+  // assembly (docs/assemblies/README.md#opening-a-big-assembly): the boxes
+  // are bounded on workers and stored here, and must be the very boxes the
+  // one-thread path computes -- including for two located copies of one
+  // TShape, which one worker bounds.
+  CADShape::ForgetSharedTightBoxes();
+  auto& k = CADKernel::Instance();
+  std::vector<CADShape> shapes;
+  for (int i = 0; i < 12; i++) {
+    shapes.push_back(k.CreateSphere(glm::dvec3(i, 2.0 * i, -i), 1.0 + i));
+    shapes.push_back(k.CreateCone(glm::dvec3(-i, 0, 3), glm::dvec3(0, 1, 1),
+                                  2.0 + i, 0.5, 4.0 + i));
+  }
+  const CADShape source =
+      k.CreateCylinder(glm::dvec3(3, -2, 7), glm::dvec3(1, 0, 0), 4.0, 25.0);
+  for (const double deg : {17.0, 17.0, 63.0})
+    shapes.push_back(source.Transformed(
+        glm::rotate(glm::dmat4(1.0), glm::radians(deg), glm::dvec3(1, 1, 0))));
+  // The single-thread answers, from copies taken while every memo is cold.
+  std::vector<std::pair<glm::dvec3, glm::dvec3>> expected;
+  for (const CADShape& s : shapes) {
+    const CADShape fresh = s.DetachedUnlocated().LocatedLike(s);
+    glm::dvec3 lo, hi;
+    fresh.GetBoundingBox(lo, hi, /*tight=*/true);
+    expected.emplace_back(lo, hi);
+  }
+  CADShape::ForgetSharedTightBoxes();
+  std::vector<const CADShape*> ptrs;
+  for (const CADShape& s : shapes) {
+    REQUIRE_FALSE(s.HasTightBox());
+    ptrs.push_back(&s);
+  }
+  CADShape::WarmTightBoxes(ptrs);
+  for (size_t i = 0; i < shapes.size(); i++) {
+    INFO("shape " << i);
+    REQUIRE(shapes[i].HasTightBox());
+    glm::dvec3 lo, hi;
+    shapes[i].GetBoundingBox(lo, hi, /*tight=*/true);
+    CHECK(glm::length(lo - expected[i].first) < 1e-9);
+    CHECK(glm::length(hi - expected[i].second) < 1e-9);
+  }
+  // The located ones are remembered by identity too, as GetBoundingBox
+  // remembers them: two placements, the repeated 17 degrees one entry.
+  CHECK(CADShape::SharedTightBoxCount() == 2);
+}

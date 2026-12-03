@@ -134,6 +134,14 @@ public:
   void ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const;
   [[nodiscard]] static size_t SharedTightBoxCount();
   static void ForgetSharedTightBoxes();
+  // Fills the tight-box memo of every shape here that has none yet, the
+  // surfaces bounded on parallel::For workers: a caller about to read
+  // hundreds of them (the camera fit over an assembly) waits for the
+  // slowest group rather than for the sum. Shapes sharing a TShape are
+  // bounded by one worker, the workers only READ the geometry, and every
+  // memo is written on the calling thread, which keeps the rule above
+  // (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape).
+  static void WarmTightBoxes(const std::vector<const CADShape*>& shapes);
   // A deep copy (BRepBuilderAPI_Copy) at NO location: it shares no TShape
   // with this one, so a worker may evaluate it while the frame meshes the
   // original. `LocatedLike` puts a shape at another's location without
@@ -625,6 +633,7 @@ public:
   }
   static size_t SharedTightBoxCount() { return 0; }
   static void ForgetSharedTightBoxes() {}
+  static void WarmTightBoxes(const std::vector<const CADShape*>&) {}
   CADShape DetachedUnlocated() const { return CADShape(); }
   CADShape LocatedLike(const CADShape&) const { return CADShape(); }
   double Volume() const { return 0.0; }
