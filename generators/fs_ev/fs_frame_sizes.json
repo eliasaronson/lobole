@@ -30,6 +30,10 @@
   "Footwell post 2 R": [
    19.05,
    1.245
+  ],
+  "MH base": [
+   25.4,
+   2.4
   ]
  },
  "torsion_nm_per_deg": 3217,
