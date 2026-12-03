@@ -38,8 +38,9 @@ Topic pages:
 
 There is no `VulkanContext` object: the device, queue and pools are globals
 defined in `app/GpuOwners.cpp` and declared in its header, which `main.cpp`
-reads them through. Every buffer and image takes its own `vkAllocateMemory` (no
-sub-allocator); the startup log prints the device's
+reads them through. Mesh and outline buffers are sub-allocated from pooled
+blocks ([buffer memory](#buffer-memory)); every other buffer and image takes
+its own `vkAllocateMemory`. The startup log prints the device's
 `maxMemoryAllocationCount` beside the selected GPU because the Vulkan floor
 for it is 4096.
 

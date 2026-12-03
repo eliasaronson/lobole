@@ -1682,16 +1682,15 @@ void BuildRows(const std::string& firstName) {
   {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(g_PhysicalDevice, &props);
-    // maxMemoryAllocationCount beside the device name, because every buffer
-    // and image takes its own vkAllocateMemory (no sub-allocator) and a
-    // 299-part assembly makes 1196 of them. Every device this project targets
-    // reports 4294967295 — no ceiling (measured 2026-09-01: NVIDIA, Intel Arc,
-    // llvmpipe). The Vulkan FLOOR is 4096 though, so a driver that imposes a
-    // real limit is a port away, and running out of handles looks nothing like
-    // running out of memory: the 51 MB those 1196 hold is unremarkable, and an
-    // external GPU monitor would show nothing wrong. Logging it means such a
-    // machine says so on its first line rather than at the allocation that
-    // fails.
+    // maxMemoryAllocationCount beside the device name. Mesh and outline
+    // buffers come from pooled blocks (vkutil::BufferPool), but every other
+    // buffer and image takes its own vkAllocateMemory. Every device this
+    // project targets reports 4294967295 — no ceiling (measured 2026-09-01:
+    // NVIDIA, Intel Arc, llvmpipe). The Vulkan FLOOR is 4096 though, so a
+    // driver that imposes a real limit is a port away, and running out of
+    // handles looks nothing like running out of memory: an external GPU
+    // monitor would show nothing wrong. Logging it means such a machine says
+    // so on its first line rather than at the allocation that fails.
     LOG_INFO("Selected GPU: {} (type {}), max device allocations {}",
              props.deviceName, static_cast<int>(props.deviceType),
              props.limits.maxMemoryAllocationCount);

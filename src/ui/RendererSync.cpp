@@ -1582,11 +1582,11 @@ void SyncAssemblyRenderers(AppState& state) {
   using SyncClock = std::chrono::steady_clock;
   const auto syncStart = SyncClock::now();
   // Device ALLOCATIONS this sync makes, not bytes — a work-volume signal the
-  // phase timings above cannot give. Each buffer and image takes its own
-  // vkAllocateMemory (no sub-allocator), and a cold 299-part build makes 1196
-  // of them; a sync that suddenly makes ten times what it used to has stopped
-  // reusing something, which shows here before it shows in the clock.
-  // (No device we target imposes a limit — see VulkanCommon.h.)
+  // phase timings above cannot give. The assets' buffers are pooled
+  // (vkutil::BufferPool), so a cold build of a 2009-placement car makes 20,
+  // where a buffer each made 8376 and cost 20 s of driver time; a sync that
+  // suddenly makes many more has stopped pooling something, which shows here
+  // before it shows in the clock (docs/rendering/README.md#buffer-memory).
   const uint64_t allocsAtStart = vkutil::TotalDeviceAllocations();
   double buildMs = 0, instanceMs = 0, pickMs = 0, prewarmMs = 0;
   size_t builtParts = 0, instanceCount = 0;
