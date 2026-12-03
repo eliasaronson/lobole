@@ -52,6 +52,26 @@ VIEWS = {
                          ()),
     "master_switches": ((1300.0, -900.0, 600.0), (1250.0, -290.0, 450.0),
                         ("Bodywork (car)",)),
+    # the cockpit: from the front left, above (the review's view); from
+    # the driver's eye; the switch panel beside the wheel; the dash's
+    # side (the line over the hoop)
+    "cockpit_front_left": ((-700.0, 900.0, 1100.0), (250.0, 0.0, 520.0),
+                           ()),
+    "cockpit_driver": ((815.0, 0.0, 765.0), (150.0, 0.0, 520.0), ()),
+    "cockpit_switch": ((560.0, -520.0, 700.0), (200.0, -200.0, 480.0),
+                       ("Bodywork (car)",)),
+    "cockpit_side": ((250.0, -1300.0, 600.0), (250.0, 0.0, 560.0),
+                     ("Bodywork (car)",)),
+    "rear_wing_side": ((1800.0, -1500.0, 850.0), (1800.0, 0.0, 850.0),
+                       ()),
+    "rear_wing_flaps": ((2400.0, -900.0, 1200.0), (1800.0, 0.0, 850.0),
+                        ()),
+    "damper": ((-150.0, -650.0, 750.0), (150.0, -250.0, 520.0),
+               ("Bodywork (car)",)),
+    "pedals": ((-150.0, 450.0, 600.0), (-380.0, 0.0, 200.0),
+               ("Bodywork (car)",)),
+    "tsac_plugs": ((1700.0, -700.0, 900.0), (1450.0, 0.0, 300.0),
+                   ("Bodywork (car)",)),
 }
 
 

@@ -255,7 +255,12 @@ def tab(D, g, part, mname, near, n, holes_b, hole_a=(0.0,), t=TAB_T,
     r = m["od"] / 2.0
     a0, a1 = min(hole_a) - w / 2.0, max(hole_a) + w / 2.0
     lat = r * math.sqrt(max(0.0, 1.0 - (ax @ n) ** 2))
-    sup = max(float((Q + s / max(ax @ u, 1e-6) * ax) @ n) + lat
+    # (the tube's point under the tab's a = s; with b_hint flipping u,
+    # ax @ u is negative: its sign is kept, it was clamped to 1e-6 and
+    # threw the tab millions of mm off)
+    au = float(ax @ u)
+    au = au if abs(au) > 1e-6 else 1e-6
+    sup = max(float((Q + s / au * ax) @ n) + lat
               for s in np.linspace(a0, a1, 7))
     base = Q + n * (sup + WELD_GAP - float(Q @ n))
     hb = list(holes_b)
@@ -1666,66 +1671,103 @@ M22 = {"head_d": 30.0, "head_l": 12.0, "block_d": 26.0, "block_l": 45.0}
 
 
 def dash(D, g, st):
-    """The dash panel over the front hoop's top bar (the display and the
-    AMS / IMD / TS-off lamps in the driver's sight, a visor over them),
-    the switch panel right of the wheel (the cockpit shutdown button, TS
-    on, the ready-to-drive sound), the quick release, and what is bought
-    for the steering wheel (fs_wheel: buttons, the drive-mode rotary, the
-    paddles and their switches, the connector and its coiled lead)."""
+    """The dash, packaged as an FS car's (fs_cockpit: the geometry and its
+    checks): a CFRP cowl behind the front hoop's top bar, no higher than
+    the hoop; under it the AiM display on a machined angle bracket hung
+    from two tabs on the bar, tilted to the driver's eye and seen over
+    the wheel's flat top; the AMS, IMD and TS-off lamps on the cowl's
+    top; the cockpit shutdown button and TS on on a switch panel on the
+    hoop's right leg beside the wheel's right grip, facing the driver;
+    the ready-to-drive sounder in the cowl's cheek. Then the quick
+    release and what is bought for the steering wheel (fs_wheel)."""
+    import fs_cockpit as K
     out = {}
-    # --- the dash panel on two tabs on the front hoop's top bar -----------
+    Lk = K.layout(g, st)
+    # --- two tabs on the front hoop's top bar, under it, facing rearward -
     TB = "Dash tabs (frame weld-on)"
     D.part(TB, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
     hs = []
-    for y in (45.0, -45.0):
-        tb = tab(D, g, TB, "Front hoop", (161.0, y, 605.0), (1, 0, 0),
-                 [26.0], name=f"display tab y {y:.0f}")
-        hs.append(tb)
-    xp = float(hs[0]["o"][0])
+    for y in (K.TAB_Y, -K.TAB_Y):
+        hs.append(tab(D, g, TB, "Front hoop", (161.0, y, 605.0), (1, 0, 0),
+                      [K.TAB_HOLE_BELOW], name=f"dash tab y {y:.0f}",
+                      b_hint=(0, 0, -1)))
+    xt = float(hs[0]["o"][0])               # the tabs' rear faces
     zh = float(hs[0]["holes"][0][2])
-    # the panel: 3 mm CFRP (a layup on a flat tool), x = xp .. xp + 3,
-    # from just over the tabs' holes to past the display's top; its top
-    # edge carries the visor
-    DP = "Dash panel"
-    D.part(DP, "carbon_fibre", made("layup", "3 mm CFRP plate, the visor "
-           "bonded on; drawing"), drawing=True)
-    dw, dh, dd = 169.4, 97.0, 23.0           # AiM MXS 1.3 Strada (AiM)
-    dzc = zh + 30.0
-    pz0, pz1 = zh - 14.0, dzc + dh / 2.0 + 14.0
-    py = 162.0
-    ins = [(y, dzc + dz) for y in (-66.0, 66.0) for dz in (-30.0,)]
-    lamps = [("AMS indicator (Eaton M22-L-R + M22-LED230-R)", py - 34.0,
-              dzc + 22.0, "M22-L-R with an LED element (red); EV 5.8.12",
-              SH.LENS_RED),
-             ("IMD indicator (Eaton M22-L-R + M22-LED230-R)", py - 34.0,
-              dzc - 18.0, "M22-L-R with an LED element (red); EV 6.3.8",
-              SH.LENS_RED),
-             ("TS off indicator (Eaton M22-L-G + M22-LED230-G)", -py + 34.0,
-              dzc + 2.0, "M22-L-G with an LED element (green)", SH.GREEN)]
-    holes = [(float(t_["holes"][0][1]), zh, 5.0) for t_ in hs]
-    holes += [(y, z, HOLE["M4"]) for y, z in ins]
-    holes += [(y, z, 22.3) for _, y, z, _, _ in lamps]
-    # the display's lead through the panel
-    holes += [(0.0, dzc - 20.0, 26.0)]
-    D.body(DP, SH.rplate("panel", (xp, 0.0, 0.0), (0, 1, 0), (0, 0, 1),
-                         [(-py, pz0), (py, pz0), (py, pz1), (-py, pz1)],
-                         3.0, radii=[10.0, 10.0, 16.0, 16.0], holes=holes,
-                         look=None))
-    # the visor: a 2 mm plate from the panel's top edge toward the driver,
-    # 12 deg down, over the display and the lamps (the sun on the screen)
-    vang = math.radians(12.0)
-    vd = (math.cos(vang), 0.0, -math.sin(vang))
-    D.body(DP, SH.rplate("visor", (xp + 3.0, 0.0, pz1 - 2.0), (0, 1, 0),
-                         vd, [(-py, 0.0), (py, 0.0), (py - 8.0, 52.0),
-                              (-py + 8.0, 52.0)], 2.0,
-                         radii=[0.0, 0.0, 8.0, 8.0]))
-    for t_ in hs:
-        h = t_["holes"][0]
-        D.bolt((xp - t_["t"], h[1], h[2]), (1, 0, 0), t_["t"] + 3.0,
-               nut=False, length=8, why="dash panel to its tab on the front "
-               "hoop (an M5 insert bonded in the panel)")
-    # --- the display: AiM MXS 1.3 Strada -------------------------------
+    Lk = K.layout(g, st, x_tab=xt, z_hole=zh)
+    n, v = Lk["n"], Lk["v"]
+    ey = np.array([0.0, 1.0, 0.0])
+    cw = Lk["cowl"]
+    t = cw["t"]
+    # --- the cowl: a CFRP moulding, its front flange on the tabs ---------
+    CW = "Dash cowl"
+    D.part(CW, "carbon_fibre", made("layup", "1.2 mm CFRP (four 0.3 mm "
+           "twill plies) on a male tool: the top, the cheeks, the rear lip "
+           "and the front flange one moulding; drawing"), drawing=True)
+    x0, x1 = cw["x0"], cw["x1"]
+    z0, z1 = cw["z_top0"], cw["z_top1"]
+    half = cw["half"]
+    fz0 = cw["flange_z"][0]
+    # the front flange, against the tabs (x0 .. x0 + t)
+    D.body(CW, SH.rplate("flange", (x0, -half, fz0), ey, (0, 0, 1),
+                         [(0, 0), (2 * half, 0), (2 * half, z0 - t - fz0),
+                          (0, z0 - t - fz0)], t, radii=[4.0, 4.0, 0.0, 0.0],
+                         holes=[(y + half, zh - fz0, HOLE["M5"])
+                                for y in (K.TAB_Y, -K.TAB_Y)]))
+    # the top: a plate on the slope from the flange's top to the lip
+    ut = unit(np.array([x1 - x0, 0.0, z1 - z0]))
+    Lt = float(np.linalg.norm([x1 - x0, z1 - z0]))
+    lamp_holes = []
+    for lp in Lk["lamps"]:
+        a_ = float((lp["p"] - np.array([x0, 0.0, z0])) @ ut)
+        lamp_holes.append((a_, lp["p"][1] + half, 22.3))
+    top_o = np.array([x0, -half, z0]) - np.array([-ut[2], 0.0, ut[0]]) * t
+    D.body(CW, SH.rplate("top", top_o, ut, ey,
+                         [(0, 0), (Lt, 0), (Lt, 2 * half), (0, 2 * half)],
+                         t, radii=[0.0, 6.0, 6.0, 0.0], holes=lamp_holes))
+    # the rear lip, turned down
+    D.body(CW, SH.rplate("lip", (x1 - t, -half, z1 - t - cw["lip"]), ey,
+                         (0, 0, 1), [(0, 0), (2 * half, 0),
+                                     (2 * half, cw["lip"]), (0, cw["lip"])],
+                         t, radii=[3.0, 3.0, 0.0, 0.0]))
+    # the cheeks: from the flange to the lip, down to the cheeks' edge
+    cheek = [(x0 + t, cw["bottom"]), (x0 + t, z0 - t), (x1 - t, z1 - t),
+             (x1 - t, z1 - t - cw["lip"]), (x1 - 40.0, cw["bottom"])]
+    for sd in (1.0, -1.0):
+        yo = sd * half if sd > 0 else -half + t
+        D.body(CW, SH.rplate(f"cheek {'LR'[sd < 0]}", (0.0, yo, 0.0),
+                             (1, 0, 0), (0, 0, 1), cheek, t,
+                             radii=[10.0, 0.0, 0.0, 0.0, 10.0],
+                             holes=[(214.0, 520.0, 21.0)] if sd > 0 else []))
+    # --- the display mount: a machined 6061 angle --------------------------
+    DM = "Display mount"
+    D.part(DM, "aluminum_6061_t6", made("machined", "6061-T6: a flange on "
+           "the hoop's two tabs and a web at the display's angle; drawing"),
+           drawing=True)
+    xf = Lk["mount_flange_x"]
+    foot = Lk["foot"]
+    D.body(DM, SH.rplate("flange", (xf, -90.0, foot[2]), ey, (0, 0, 1),
+                         [(0, 0), (180.0, 0), (180.0, zh + 14.0 - foot[2]),
+                          (0, zh + 14.0 - foot[2])], K.MOUNT_T,
+                         radii=[0.0, 0.0, 6.0, 6.0],
+                         holes=[(90.0 + y, zh - foot[2], HOLE["M5"])
+                                for y in (K.TAB_Y, -K.TAB_Y)]))
+    dw, dh, dd = K.DISPLAY["w"], K.DISPLAY["h"], K.DISPLAY["d"]
+    web_len = 6.0 + dh + 8.0
+    ins = [(-66.0, -6.0 - 30.0), (66.0, -6.0 - 30.0)]   # (y, along v)
+    # the web: from the foot down along -v, its front face at the foot,
+    # extruded back (along -n) its thickness
+    D.body(DM, SH.rplate("web", foot - ey * 90.0, ey, -v,
+                         [(0, 0), (180.0, 0), (180.0, web_len),
+                          (0, web_len)], K.MOUNT_T,
+                         radii=[0.0, 0.0, 8.0, 8.0],
+                         holes=[(90.0 + y, -a_, HOLE["M4"]) for y, a_ in ins]
+                         + [(90.0, 6.0 + dh / 2.0 + 20.0, 26.0)]))
+    for y in (K.TAB_Y, -K.TAB_Y):
+        D.bolt((xt - 3.0, y, zh), (1, 0, 0), 3.0 + t + K.MOUNT_T,
+               why="the dash cowl's flange and the display mount on their "
+               "tab on the front hoop's top bar")
+    # --- the display: AiM MXS 1.3 Strada, its back on 4 mm spacers -------
     DSP = "Display (AiM MXS 1.3 Strada)"
     D.part(DSP, "plastic_black", bought(
         "AiM Tech", "MXS 1.3 Strada (CAN kit XA3MXSST12A010)", 480.0,
@@ -1735,131 +1777,163 @@ def dash(D, g, st):
         "the four buttons under it, the 37-pin connector behind (AiM's "
         "drawing); the two M4 inserts on its back are assumed"),
         mass_g=480.0)
-    x0 = xp + 3.0 + 4.0                 # 4 mm spacers off the panel
-    D.body(DSP, SH.rplate("case", (x0, -dw / 2, dzc - dh / 2), (0, 1, 0),
-                          (0, 0, 1), [(0, 0), (dw, 0), (dw, dh), (0, dh)],
-                          dd - 3.0, radii=9.0,
-                          holes=[(y + dw / 2, z - (dzc - dh / 2), 4.0)
-                                 for y, z in ins], look=SH.SATIN_BLACK))
-    # the bezel: the case's front 3 mm with the screen recessed 1.5 in it
-    sw, sh_ = 112.0, 66.0
-    D.body(DSP, SH.rplate("bezel", (x0 + dd - 3.0, -dw / 2, dzc - dh / 2),
-                          (0, 1, 0), (0, 0, 1), [(0, 0), (dw, 0), (dw, dh),
-                                                 (0, dh)], 1.5, radii=9.0,
-                          look=SH.BLACK))
-    D.body(DSP, SH.rplate("bezel frame", (x0 + dd - 1.5, -dw / 2,
-                                          dzc - dh / 2), (0, 1, 0),
-                          (0, 0, 1), [(0, 0), (dw, 0), (dw, dh), (0, dh)],
-                          1.5, radii=9.0,
+    # the display's frame: o its back face's lower left (y -dw/2), u = y,
+    # v = up its face, n toward the eye
+    back_top = foot + n * K.SPACER - v * 6.0
+    o = back_top - v * dh - ey * (dw / 2.0)
+
+    def at(a_, b_, c_):
+        return o + ey * a_ + v * b_ + n * c_
+    D.body(DSP, SH.rplate("case", at(0, 0, 0), ey, v,
+                          [(0, 0), (dw, 0), (dw, dh), (0, dh)], dd - 3.0,
+                          radii=9.0, holes=[(dw / 2 + y, dh + a_ + 6.0, 4.0)
+                                            for y, a_ in ins],
+                          look=SH.SATIN_BLACK))
+    sw, sh_ = K.DISPLAY["screen"]
+    D.body(DSP, SH.rplate("bezel", at(0, 0, dd - 3.0), ey, v,
+                          [(0, 0), (dw, 0), (dw, dh), (0, dh)], 1.5,
+                          radii=9.0, look=SH.BLACK))
+    D.body(DSP, SH.rplate("bezel frame", at(0, 0, dd - 1.5), ey, v,
+                          [(0, 0), (dw, 0), (dw, dh), (0, dh)], 1.5,
+                          radii=9.0,
                           holes=[(dw / 2, dh / 2 - 2.0, 0.0,
-                                  [(dw / 2 + a, dh / 2 - 2.0 + b) for a, b in
-                                   ((-sw / 2, -sh_ / 2), (sw / 2, -sh_ / 2),
-                                    (sw / 2, sh_ / 2), (-sw / 2, sh_ / 2))])]
+                                  [(dw / 2 + a_, dh / 2 - 2.0 + b_)
+                                   for a_, b_ in ((-sw / 2, -sh_ / 2),
+                                                  (sw / 2, -sh_ / 2),
+                                                  (sw / 2, sh_ / 2),
+                                                  (-sw / 2, sh_ / 2))])]
                           + [(dw / 2 + k * 11.0 - 49.5, dh - 8.0, 4.0)
                              for k in range(10)], look=SH.BLACK))
-    D.body(DSP, SH.rplate("screen", (x0 + dd - 1.6, -sw / 2,
-                                     dzc - 2.0 - sh_ / 2), (0, 1, 0),
-                          (0, 0, 1), [(0, 0), (sw, 0), (sw, sh_), (0, sh_)],
+    D.body(DSP, SH.rplate("screen", at(dw / 2 - sw / 2,
+                                       dh / 2 - 2.0 - sh_ / 2, dd - 1.6),
+                          ey, v, [(0, 0), (sw, 0), (sw, sh_), (0, sh_)],
                           0.1, radii=1.0, look=SH.SCREEN))
-    for k in range(10):                 # the shift lights in their windows
+    for k in range(10):
         y = k * 11.0 - 49.5
-        D.body(DSP, SH.rev(f"shift light {k + 1}", (x0 + dd - 1.6, y,
-                                                    dzc + dh / 2 - 8.0),
-                           (1, 0, 0), [(0.0, 0.0), (1.9, 0.0), (1.9, 1.0),
-                                       (0.0, 1.0)],
+        D.body(DSP, SH.rev(f"shift light {k + 1}",
+                           at(dw / 2 + y, dh - 8.0, dd - 1.6), n,
+                           [(0.0, 0.0), (1.9, 0.0), (1.9, 1.0), (0.0, 1.0)],
                            look=SH.LENS_RED if k > 6 else (
                                SH.YELLOW if k > 3 else SH.GREEN)))
-    for k in range(4):                  # the buttons under the screen
+    for k in range(4):
         y = -36.0 + 24.0 * k
-        D.body(DSP, SH.rplate(f"button {k + 1}", (x0 + dd, y - 7.0,
-                                                  dzc - dh / 2 + 4.0),
-                              (0, 1, 0), (0, 0, 1),
+        D.body(DSP, SH.rplate(f"button {k + 1}",
+                              at(dw / 2 + y - 7.0, 4.0, dd), ey, v,
                               [(0, 0), (14.0, 0), (14.0, 7.0), (0, 7.0)],
                               1.2, radii=2.5, look=SH.SATIN_BLACK))
-    # its connector (a 37-pin Deutsch Autosport behind, the lead through
-    # the panel's grommet into the LV harness)
-    cp = (x0, 0.0, dzc - 20.0)
-    for b_ in SH.circ_connector("connector", cp, (-1, 0, 0), 22.0, 34.0,
+    # its 37-pin connector out of its back, through the web's grommet
+    cp = back_top - v * (6.0 + dh / 2.0 + 20.0 - 6.0)
+    for b_ in SH.circ_connector("connector", cp, -n, 22.0, 34.0,
                                 boot_d=11.0):
         D.body(DSP, b_)
-    for y, z in ins:
-        D.bolt((xp, y, z), (1, 0, 0), 3.0 + 4.0, size="M4", nut=False,
-               length=12, why="display to the dash panel through a 4 mm "
+    conn_end = cp - n * 34.0
+    for y, a_ in ins:
+        hp = foot + ey * y + v * a_ - n * K.MOUNT_T
+        D.bolt(hp, n, K.MOUNT_T + K.SPACER, size="M4", nut=False,
+               length=12, why="the display to its mount through a 4 mm "
                "spacer (its inserts)")
-        D.body(DP, cyl(f"spacer y {y:.0f}", (xp + 3.0, y, z),
-                       (xp + 7.0, y, z), 4.5, HOLE["M4"] / 2))
-    out["display"] = {"x": [x0, x0 + dd], "y": [-dw / 2, dw / 2],
-                      "z": [dzc - dh / 2, dzc + dh / 2]}
-    # the lamps in the panel, their fronts toward the driver (+x)
-    for nm, y, z, pn, look in lamps:
+        D.body(DM, cyl(f"spacer y {y:.0f}", foot + ey * y + v * a_,
+                       foot + ey * y + v * a_ + n * K.SPACER, 4.5,
+                       HOLE["M4"] / 2))
+    lo = min(float((o + v * dh * k_ + n * c_)[2]) for k_ in (0, 1)
+             for c_ in (0, dd))
+    out["display"] = {"face_centre": [round(float(c), 1) for c in
+                                      at(dw / 2, dh / 2, dd)],
+                      "normal": [round(float(c), 3) for c in n],
+                      "low_z": round(lo, 1),
+                      "connector_end": [round(float(c), 1) for c in conn_end]}
+    # --- the lamps on the cowl's top --------------------------------------
+    lamp_pn = {"AMS": ("AMS indicator (Eaton M22-L-R + M22-LED230-R)",
+                       "M22-L-R with an LED element (red); EV 5.8.12",
+                       SH.LENS_RED),
+               "IMD": ("IMD indicator (Eaton M22-L-R + M22-LED230-R)",
+                       "M22-L-R with an LED element (red); EV 6.3.8",
+                       SH.LENS_RED),
+               "TS off": ("TS off indicator (Eaton M22-L-G + "
+                          "M22-LED230-G)", "M22-L-G with an LED element "
+                          "(green); EV 4.10.10", SH.GREEN)}
+    nt = np.array([-ut[2], 0.0, ut[0]])        # the top's outward normal
+    out["lamps"] = {}
+    for lp in Lk["lamps"]:
+        nm, pn, look = lamp_pn[lp["name"]]
         D.part(nm, "plastic_black", bought(
             "Eaton", pn, 40.0, None, "M22 family: front ring 29.7, "
             "22.3 mm hole, fixing adapter and LED element behind (Eaton's "
             "M22 drawing)", verified=False), mass_g=40.0)
-        for b_ in SH.m22(nm.split(" (")[0], (xp + 3.0, y, z), (1, 0, 0),
-                         kind="lamp", cap=look, panel_t=3.0):
+        a_ = float((lp["p"] - np.array([x0, 0.0, z0])) @ ut)
+        pt = np.array([x0, lp["p"][1], z0]) + ut * a_
+        for b_ in SH.m22(nm.split(" (")[0], pt, nt, kind="lamp", cap=look,
+                         panel_t=t, up=(1, 0, 0)):
             D.body(nm, b_)
-        D.joint("clamp", (nm, (xp + 1.5, y, z), "cylinder", 11.15, None),
-                (DP, (xp + 1.5, y, z), "cylinder", 11.15, None),
-                "held in the dash panel by its fixing adapter")
-    out["lamps"] = {nm.split(" (")[0]: [xp + 3.0, y, z]
-                    for nm, y, z, _, _ in lamps}
-    # --- switch panel right of the wheel --------------------------------------
+        D.joint("clamp", (nm, tuple(pt - nt * t / 2), "cylinder", 11.15,
+                          None),
+                (CW, tuple(pt - nt * t / 2), "cylinder", 11.15, None),
+                "held in the cowl by its fixing adapter")
+        out["lamps"][nm.split(" (")[0]] = [round(float(c), 1) for c in pt]
+    # --- the sounder in the cowl's left cheek ----------------------------
+    SND = "Ready-to-drive sound (Mallory PK-20A35EW-24VQ)"
+    D.part(SND, "plastic_black", bought(
+        "Mallory Sonalert", "PK-20A35EW-24VQ", 8.4, None,
+        "dia 28 x 25.2 with its panel nut, 95 dB at 30 cm"), mass_g=8.4)
+    ps = np.array([214.0, half, 520.0])
+    D.body(SND, SH.rev("body", ps - ey * (t + 22.0), ey,
+                       [(0.0, 0.0), (10.5, 0.0), (10.5, 22.0), (0.0, 22.0)],
+                       look=SH.BLACK))
+    D.body(SND, SH.rev("face", ps, ey, [(1.5, 0.0), (14.0, 0.0),
+                                        (14.0, 3.0, 1.0), (1.5, 3.2)],
+                       look=SH.BLACK))
+    D.joint("clamp", (SND, tuple(ps - ey * t / 2), "cylinder", 10.5, None),
+            (CW, tuple(ps - ey * t / 2), "cylinder", 10.5, None),
+            "held in the cowl's cheek by its panel nut")
+    # --- the switch panel on the hoop's right leg, facing the driver -----
     SPN = "Dash switch panel"
     D.part(SPN, "aluminum_6061_t6", made("sheet", "3 mm 6061"),
            sheet={"material": "aluminum_6061_t6", "gauge": "3mm"})
-    tb = tab(D, g, TB, "Front hoop", (161.0, -245.0, 435.0), (0, 1, 0),
-             [26.0], hole_a=(-15.0, 15.0), name="switch panel tab",
-             b_hint=(1, 0, 0))
-    yp = float(tb["o"][1])
-    hz = [(float(h[0]), float(h[2])) for h in tb["holes"]]
-    px0, px1, pz0, pz1 = 180.0, 308.0, 408.0, 530.0
+    ns = Lk["switch_n"]
+    tb = tab(D, g, TB, "Front hoop", (161.0, K.SWITCH["y"],
+                                      K.SWITCH["near_z"]), ns,
+             [K.SWITCH["hole_b"]], hole_a=(-16.0, 16.0),
+             name="switch panel tab", b_hint=(0, 1, 0))
+    pu, pb = tb["u"], tb["b"]        # u down the leg, b inboard
+    po = tb["o"]
+    (ua0, ua1), (pb0, pb1) = K.SWITCH["u"], K.SWITCH["b"]
     items = [("Cockpit shutdown button (Eaton M22-PV + M22-A + M22-K01)",
-              225.0, 492.0, "mush38", "M22-PV (38 mm, pull to release; "
-              "cat. 216876)", 39.0 + 40.0, None),
-             ("TS on button (Eaton M22-DG-G + M22-A + M22-K10)", 262.0,
-              500.0, "flush", "M22-DG-G + M22-A + M22-K10", 50.0, SH.GREEN),
-             ("Ready-to-drive sound (Mallory PK-20A35EW-24VQ)", 262.0,
-              445.0, "sounder", "PK-20A35EW-24VQ", 8.4, None)]
-    holes = [(x - px0, z - pz0, HOLE["M5"]) for x, z in hz]
-    for nm, x, z, kind, pn, m, cap in items:
-        holes.append((x - px0, z - pz0, 22.3 if kind != "sounder" else 21.0))
-    D.body(SPN, SH.rplate("panel", (px0, yp, pz0), (0, 0, 1), (1, 0, 0),
-                          [(0, 0), (pz1 - pz0, 0), (pz1 - pz0, px1 - px0),
-                           (0, px1 - px0)], 3.0, radii=6.0,
-                          holes=[(b, a, d) for a, b, d in holes]))
-    for x, z in hz:
-        D.bolt((x, yp + 3.0, z), (0, -1, 0), 3.0 + tb["t"],
-               why="dash switch panel to its tab on the front hoop")
-    for nm, x, z, kind, pn, m, cap in items:
-        vend = "Mallory Sonalert" if "Mallory" in nm else "Eaton"
+              "mush38", "M22-PV (38 mm, pull to release; cat. 216876)",
+              39.0 + 40.0, None, K.SWITCH["items"]["shutdown"]),
+             ("TS on button (Eaton M22-DG-G + M22-A + M22-K10)", "flush",
+              "M22-DG-G + M22-A + M22-K10", 50.0, SH.GREEN,
+              K.SWITCH["items"]["TS on"])]
+    holes = [(a_, K.SWITCH["hole_b"], HOLE["M5"]) for a_ in (-16.0, 16.0)]
+    holes += [(ua, bb, 22.3) for *_, (ua, bb) in items]
+    D.body(SPN, SH.rplate("panel", po + pu * ua0 + pb * pb0, pu, pb,
+                          [(0, 0), (ua1 - ua0, 0), (ua1 - ua0, pb1 - pb0),
+                           (0, pb1 - pb0)], 3.0, radii=8.0,
+                          holes=[(a_ - ua0, bb - pb0, dd_)
+                                 for a_, bb, dd_ in holes]))
+    for hpt in tb["holes"]:
+        D.bolt(hpt + ns * 3.0, -ns, 3.0 + tb["t"],
+               why="the switch panel to its tab on the front hoop's leg")
+    out["switch_panel"] = {}
+    for nm, kind, pn, m, cap, (ua, bb) in items:
         D.part(nm, "plastic_black", bought(
-            vend, pn, m, None, "M22 family (Eaton's drawing: front ring "
-            "29.7, 22.3 mm hole, fixing adapter, contact elements)"
-            if vend == "Eaton" else "dia 28 x 25.2 with its panel nut, 95 "
-            "dB at 30 cm", verified=vend != "Eaton" or "PV" in pn),
-            mass_g=m)
-        p = (x, yp + 3.0, z)
-        if kind == "sounder":
-            # Mallory's PK: a round body through the hole, its nut, the
-            # sounder's face with the port
-            D.body(nm, SH.rev("body", (x, yp + 3.0 - 22.0, z), (0, 1, 0),
-                              [(0.0, 0.0), (10.5, 0.0), (10.5, 22.0),
-                               (0.0, 22.0)], look=SH.BLACK))
-            D.body(nm, SH.rev("face", p, (0, 1, 0),
-                              [(1.5, 0.0), (14.0, 0.0), (14.0, 3.0, 1.0),
-                               (1.5, 3.2)], look=SH.BLACK))
-            rr = 10.5
-        else:
-            for b_ in SH.m22(nm.split(" (")[0], p, (0, 1, 0), kind=kind,
-                             cap=cap, panel_t=3.0, up=(0, 0, 1)):
-                D.body(nm, b_)
-            rr = 11.15
-        D.joint("clamp", (nm, (x, yp + 1.5, z), "cylinder", rr, None),
-                (SPN, (x, yp + 1.5, z), "cylinder", rr, None),
-                "held in the panel by its fixing adapter / nut")
-    out["switch_panel"] = {"cockpit_button": [225.0, yp + 27.0, 492.0],
-                           "cockpit_button_d": 38.0}
+            "Eaton", pn, m, None, "M22 family (Eaton's drawing: front ring "
+            "29.7, 22.3 mm hole, fixing adapter, contact elements)",
+            verified="PV" in pn), mass_g=m)
+        p_ = po + pu * ua + pb * bb + ns * 3.0
+        for b_ in SH.m22(nm.split(" (")[0], p_, ns, kind=kind, cap=cap,
+                         panel_t=3.0, up=-pu):
+            D.body(nm, b_)
+        D.joint("clamp", (nm, tuple(p_ - ns * 1.5), "cylinder", 11.15,
+                          None),
+                (SPN, tuple(p_ - ns * 1.5), "cylinder", 11.15, None),
+                "held in the panel by its fixing adapter")
+        if kind == "mush38":
+            out["switch_panel"]["cockpit_button"] = [
+                round(float(c), 1) for c in p_ + ns * 24.0]
+            out["switch_panel"]["cockpit_button_d"] = 38.0
+    out["cockpit"] = K.check(g, {
+        "cockpit_button": out["switch_panel"]["cockpit_button"],
+        "display_low_z": out["display"]["low_z"]})
     # --- quick release ---------------------------------------------------------
     import fs_controls as C
     import fs_wheel as FW
@@ -2392,7 +2466,7 @@ def harness(D, g, info):
            (900.0, -238.0, 300.0), (760.0, -268.0, 300.0),
            (640.0, -268.0, 300.0), (560.0, -240.0, 302.0),
            (300.0, -240.0, 306.0), (272.0, -200.0, 316.0),
-           (230.0, -200.0, 385.0), (205.0, -212.0, 398.0)]
+           (240.0, -160.0, 360.0), (205.0, -150.0, 380.0)]
     # (the harness is one part: its rear trunk's clamp in the VCU holds it)
     D.route("LV trunk front", "lv", pts, lv["od_mm"],
             part="LV harness", mirror=False,
@@ -2401,11 +2475,14 @@ def harness(D, g, info):
                           None, None, "OD and kg/m ESTIMATED"),
             material="copper", kg_m=lv["kg_m"])
     br = C["lv_branch"]
-    for nm, p2 in (("LV to the display", [(205.0, -212.0, 398.0),
-                                          (200.0, -150.0, 560.0),
-                                          (200.0, -60.0, 600.0)]),
-                   ("LV to the pedals", [(205.0, -212.0, 398.0),
-                                         (150.0, -200.0, 420.0),
+    ce = info["dash"]["display"]["connector_end"]
+    # (the junction inboard of the switch panel on the hoop's right leg)
+    for nm, p2 in (("LV to the display", [(205.0, -150.0, 380.0),
+                                          (190.0, -120.0, 440.0),
+                                          (ce[0] - 10.0, -40.0, ce[2]),
+                                          (ce[0], 0.0, ce[2])]),
+                   ("LV to the pedals", [(205.0, -150.0, 380.0),
+                                         (150.0, -150.0, 400.0),
                                          (-300.0, -195.0, 420.0),
                                          (-420.0, -158.0, 300.0),
                                          (-424.0, -158.0, 130.0),

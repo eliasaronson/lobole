@@ -713,10 +713,13 @@ def zones(g, info):
          "behind the driver's compartment (behind the main hoop), within "
          "150 mm of the head's centre height"),
         ("Zone T 11.4.4 cockpit shutdown button", "T 11.4.4",
-         {"x": (L["x_fh"], L["x_fh"] + 300.0), "y": (-300.0, 300.0),
+         {"x": (L["x_fh"] - 60.0, L["x_fh"] + 300.0), "y": (-300.0, 300.0),
           "z": (380.0, 620.0)},
          ["Cockpit shutdown button (Eaton M22-PV + M22-A + M22-K01)"],
-         "beside the steering wheel, between the front hoop and the wheel"),
+         "beside the steering wheel, between the front hoop and the wheel "
+         "(its head; its contact block behind the panel may reach 60 mm "
+         "ahead of the hoop's plane: the panel is on the hoop's leg); "
+         "fs_cockpit.check: unobstructed at any wheel angle, in reach"),
         ("Zone EV 4.4.2 TS bay (inside the side impact structure)",
          "EV 4.4.2",
          {"x": (570.0, L["x_mh"]), "y": (-300.0, 300.0), "z": (42.0, 372.0)},
@@ -1016,6 +1019,35 @@ def main():
             for k, v in ch.items()},
         "how": "the generator's kinematics (fs_hardpoints.solve_pose) move "
         "each end cap's fitting; the hose from its last clip"})
+    # the dash packaged (fs_cockpit): the sightline over the hoop, the
+    # screen over the wheel, the cockpit shutdown button beside it
+    ck = D["info"]["dash"]["cockpit"]
+    rec.r["cockpit"] = ck
+    rec.r["extra_rules"].append({
+        "id": "T 11.4.4 (reach)", "summary": "the cockpit shutdown button "
+        ">= 24 mm, in easy reach of the belted driver, alongside the wheel "
+        "and unobstructed by it", "result": "pass" if
+        ck["shutdown_button"]["pass"] else "FAIL",
+        "value": {k: ck["shutdown_button"][k] for k in (
+            "diameter_mm", "seen_at_radius_in_wheel_plane_mm",
+            "from_the_right_grip_mm")},
+        "how": ck["shutdown_button"]["how"]})
+    rec.r["extra_rules"].append({
+        "id": "dash (design)", "summary": "the dash under the line from the "
+        "eye over the front hoop; the screen seen over the wheel and under "
+        "the cowl; every dash part over T 4.2's template",
+        "result": "pass" if (ck["dash_under_the_hoop_line"]["pass"] and
+                             ck["screen"]["pass"] and ck["below"]["pass"])
+        else "FAIL",
+        "value": {"under_the_hoop_line_mm":
+                  ck["dash_under_the_hoop_line"]["least_margin_mm"],
+                  "screen_over_the_wheel_mm": min(
+                      r["margin_mm"] for r in ck["screen"]["corners"]),
+                  "over_the_template_mm":
+                  ck["below"]["over_the_template_mm"],
+                  "track_seen_from_mm_ahead":
+                  ck["over_the_hoop"]["ahead_of_the_front_axle_mm"]},
+        "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
     with rec.step("save"):
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))

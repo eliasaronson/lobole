@@ -322,12 +322,42 @@ def m22(name, p, n, kind="flush", cap=None, panel_t=3.0, contacts=1,
                       - v * 20.0, u, v, [(0, 0), (30.0, 0), (30.0, 40.0),
                                          (0, 40.0)], 9.0, radii=2.0,
                       look=BLACK))
+    # each element (a contact block, or a lamp's LED element) as Eaton
+    # draws it: a 12 mm wide black housing clipped on the adapter, its
+    # stepped back carrying the two screw-clamp terminals, a colour band
+    # saying what it is (green NO, red NC, the LED's colour)
+    band = {"lamp": cap, "mush38": RED, "mush45": RED}.get(kind, GREEN)
     for k in range(contacts):
         x0 = -13.0 + 14.0 * k if contacts > 1 else -6.0
-        out.append(rplate(f"{name} contact {k + 1}",
-                          p + n * (zb - 9.0 - 34.0) + u * x0 - v * 15.0,
-                          u, v, [(0, 0), (12.0, 0), (12.0, 30.0),
-                                 (0, 30.0)], 34.0, radii=1.0, look=WHITE))
+        c0 = p + n * (zb - 9.0) + u * (x0 + 6.0)
+        out += contact_block(f"{name} contact {k + 1}", c0, u, v, n,
+                             band=band or GREEN)
+    return out
+
+
+def contact_block(name, c0, u, v, n, band=None):
+    """An Eaton M22 element behind its adapter, from c0 (the adapter's
+    back face, the element's centre line) along -n: the housing 12 x 30 x
+    28, the terminal step 12 x 24 x 6 behind it, two terminal screws on
+    the step's back face and the colour band round the housing (Eaton's
+    M22-K10 / M22-LED drawing: 12 x 30 x 34 overall; the step and the
+    screws' places read off the product view, not a fetched drawing)."""
+    out = [rplate(f"{name} housing", c0 - n * 28.0 - u * 6.0 - v * 15.0,
+                  u, v, [(0, 0), (12.0, 0), (12.0, 30.0), (0, 30.0)], 28.0,
+                  radii=1.0, look=SATIN_BLACK),
+           rplate(f"{name} terminals", c0 - n * 34.0 - u * 6.0 - v * 12.0,
+                  u, v, [(0, 0), (12.0, 0), (12.0, 24.0), (0, 24.0)], 6.0,
+                  radii=1.0, look=BLACK)]
+    for s_ in (-7.0, 7.0):
+        out.append(rev(f"{name} screw {'ab'[s_ > 0]}",
+                       c0 - n * 34.0 + v * s_, -n,
+                       [(0.0, 0.0), (2.6, 0.0), (2.6, 1.6, 0.5),
+                        (0.0, 1.6)], look=ZINC))
+    if band:
+        # a printed band on the housing's side (no body overlaps another)
+        out.append(rplate(f"{name} band", c0 + u * 6.0 - v * 15.0
+                          - n * 22.0, v, n, [(0, 0), (30.0, 0), (30.0, 8.0),
+                                             (0, 8.0)], 0.4, look=band))
     return out
 
 
@@ -436,3 +466,23 @@ def plane_face(faces, normal, near):
     if not c:
         raise SystemExit(f"no plane face with normal {normal}")
     return min(c, key=lambda f: math.dist(f["centroid"], near))["name"]
+
+
+def convex_hull(points):
+    """The convex hull of 2D points (Andrew's monotone chain), CCW."""
+    p = sorted(set((round(x, 3), round(z, 3)) for x, z in points))
+    if len(p) < 3:
+        return p
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in p:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(p):
+        while len(up) >= 2 and cross(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
