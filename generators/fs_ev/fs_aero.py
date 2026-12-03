@@ -217,14 +217,19 @@ REAR_OUTER_Y = S.TRACK_R_MM / 2.0 + S.TIRE_WIDTH_MM / 2.0    # 690.25
 REAR_INNER_Y = S.TRACK_R_MM / 2.0 - S.TIRE_WIDTH_MM / 2.0    # 499.75
 TIRE_TOP_Z = S.TIRE_LOADED_R_MM + TIRE_R                # 400.4
 
-SKIN = 1.2          # mm, CFRP skin of every element (a 4-ply 0.3 mm
-#                     prepreg layup; the element is a hollow skin, its
+SKIN = 0.9          # mm, CFRP skin of every element (four 0.22 mm
+#                     200 gsm prepreg plies, [0/45/-45/0]; it was 1.2,
+#                     four 0.3 mm plies: the mass round took 0.3 off
+#                     because T 8.3 deflected the wings 5.0 / 1.2 mm of
+#                     10 and the skins' aero bending stress is ~10 MPa,
+#                     README "Mass round"); the element is a hollow skin, its
 #                     trailing 15 % filled solid where the skin's two
 #                     sides would meet)
 TE_THICK = 3.0      # blunt TE: two 1.2 mm rounds (T 2.4.1 >= 1 mm) and a
 #                     0.6 mm flat between them
 TE_ROUND = 1.2      # the TE edges' fillet, >= T 2.4.1's 1 mm
-PLATE = 3.0         # endplates, CFRP, edges rounded
+PLATE = 2.5         # endplates, CFRP, edges rounded (3.0 until the mass
+#                     round; PLATE_ROUND must stay under half of it)
 PLATE_ROUND = 1.2   # their perimeter fillet (>= 1 mm, < half the plate)
 BEAD_D = 6.4        # a forward-facing endplate edge's bead: R 3.2 >= 3 mm
 STAY = 6.0          # a stay at each pylon: a CFRP plate round every element
@@ -609,8 +614,11 @@ def build_element(d, sec, y_lo, y_hi, tag, fem=False):
                  nm + " end round")
     inner = sec["inner"]
     ip, ik, _ = fit_open(inner, 24)
-    c_hi = y_hi - (FREE_CAP if free_hi else 0.0)
-    c_lo = y_lo + (FREE_CAP if free_lo else 0.0)
+    # at a fused end the cut runs 1 mm past the end face (the plate it is
+    # fused to closes it): a cut ending ON the end face left an invalid
+    # face at the 0.9 mm skin's thin aft web
+    c_hi = y_hi - FREE_CAP if free_hi else y_hi + 1.0
+    c_lo = y_lo + FREE_CAP if free_lo else y_lo - 1.0
     sk2 = _spline_sketch(d, nm + " inside", c_hi, ip, ik)
     _add(d, {"type": "Extrude", "name": nm + " hollow", "sketch_id": sk2,
              "distance": float(c_hi - c_lo), "mode": "cut",

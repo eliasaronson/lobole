@@ -55,7 +55,8 @@ SKIN_E_GPA = 50.0         # quasi-isotropic T700/epoxy, as fs_aero.CFRP_QI
 SKIN_KG_M3 = 1550.0
 FACE = 0.6                # mm, each sandwich face (two 0.3 mm plies)
 CORE_KG_M3 = 48.0         # Nomex honeycomb 3.2 mm cell, 48 kg/m^3
-SHELL = 1.2               # mm, nose and sidepod skins (solid CFRP: the
+SHELL = 0.9               # mm, nose and sidepod skins, four 0.22 mm plies
+#                           (1.2 until the mass round; solid CFRP: the
 #                           app weighs them as built)
 
 # --- the design -----------------------------------------------------------------
