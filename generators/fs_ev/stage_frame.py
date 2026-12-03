@@ -44,9 +44,11 @@ import fs_templates as T       # noqa: E402
 import fs_frame as F           # noqa: E402
 import fs_frame_beam as B      # noqa: E402
 import fs_frame_fem as M       # noqa: E402
+import fs_studies as FSS        # noqa: E402
 from lobole.client import Client  # noqa: E402
 
 OUT = os.path.join(ROOT, "scratch", "fs_ev")
+CACHE = os.path.join(OUT, "cache", "frame_studies.json")
 
 
 class Receipt:
@@ -462,6 +464,70 @@ def beam_studies(d, g, rec, rules):
     return out
 
 
+def beam_key(g):
+    """What the beam studies are built from: the members as designed, the
+    analysis module's source, the hardpoints the loads land on."""
+    import hashlib
+    blob = [[m["name"], m["role"], m["od"], m["wall"],
+             [[round(float(c), 3) for c in p] for p in m["points"]]]
+            for m in g.members]
+    h = hashlib.sha1(json.dumps(blob, default=_jsonable).encode())
+    for f in (B.__file__, os.path.join(HERE, "fs_hardpoints.json")):
+        h.update(open(f, "rb").read())
+    return h.hexdigest()
+
+
+def beam_studies_gated(d, g, rec, rules, studies):
+    """beam_studies when the studies run (fs_studies), its cached answer
+    when the frame has not changed since, else every rule it backs
+    unchecked."""
+    key = beam_key(g)
+    got = studies.get(key, "beam")
+    if got is not None:
+        rec.r["beam"] = dict(got["beam"], cached=True)
+        rec.r["torsion"] = dict(got["torsion"], cached=True)
+        rules.extend(got["rules"])
+        return rec.r["beam"]
+    if not studies.run:
+        rec.r["beam"] = studies.skip("frame beam studies")
+        rec.r["torsion"] = {"state": FSS.UNCHECKED}
+        for rid in sorted({"T 3.16.1"} | {r for _, r, _ in
+                                          B.rule_cases(g)}):
+            rules.append(dict(R.report(rid, None, None, "its beam study "
+                                       "was not run (fs_studies)",
+                                       by="stage_frame (app)"),
+                              result=FSS.UNCHECKED))
+        return None
+    n0 = len(rules)
+    out = beam_studies(d, g, rec, rules)
+    studies.put(key, {"beam": rec.r["beam"], "torsion": rec.r["torsion"],
+                      "rules": rules[n0:]}, "beam")
+    return out
+
+
+def check_only(d, args, studies):
+    """--check: the beam studies on the saved frame.lob, no rebuild; the
+    receipt's beam, torsion and the rules they back replaced."""
+    rp = os.path.join(OUT, "frame.json")
+    rec = Receipt()
+    rec.r = json.load(open(rp))
+    rec.r["steps"] = []
+    g = F.design()
+    F.place_templates(g)
+    ids = {"T 3.16.1"} | {r for _, r, _ in B.rule_cases(g)}
+    rules = [r for r in rec.r.get("rules", []) if r["id"] not in ids]
+    with rec.step("open the saved project (--check)"):
+        d.request("open_project", {"path": args.save or
+                                   os.path.join(OUT, "frame.lob")},
+                  timeout=900)
+    with rec.step("beam study: torsion, the car's design cases, the rule "
+                  "cases"):
+        beam_studies_gated(d, g, rec, rules, studies)
+    rec.r["rules"] = rules
+    rec.r["checked_only"] = True
+    rec.write(rp)
+
+
 # ---------------------------------------------------------------------------
 def accumulator_tabs(d, g, rec, asm):
     """The accumulator's weld-on tabs (fs_accumulator.mounts reads them off
@@ -613,7 +679,9 @@ def main():
                     "member from its role's T 3.2.1 minimum) and write "
                     "fs_frame_sizes.json before building")
     ap.add_argument("--save", help="save the project here")
+    FSS.add_args(ap)
     args = ap.parse_args()
+    studies = FSS.Studies(CACHE, args)
     os.makedirs(OUT, exist_ok=True)
     rec = Receipt()
     old = os.path.join(OUT, "frame.json")
@@ -626,6 +694,8 @@ def main():
     d = Client(port=args.port, timeout=600.0)
 
     d = Client(port=args.port, timeout=600.0)
+    if args.check:
+        return check_only(d, args, studies)
     if args.size:
         with rec.step("sizing on the beam study (fs_frame_sizes.json)"):
             rec.r["sizing"] = size_members(d)
@@ -753,16 +823,19 @@ def main():
 
     with rec.step("beam study: torsion, the car's design cases, the rule "
                   "cases"):
-        beam = beam_studies(d, g, rec, rules)
-        print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; over: "
-              f"{beam['over'] or 'none'}")
+        beam = beam_studies_gated(d, g, rec, rules, studies)
+        if beam:
+            print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; "
+                  f"over: {beam['over'] or 'none'}")
+        rec.r["studies_mode"] = studies.summary()
     with rec.step("torsion cross-check (fs_frame_fem, the generator's "
                   "Euler-Bernoulli model)"):
         tor = M.torsion(g)
         rec.r["torsion"]["cross_check"] = {
             "generator_nm_per_deg": round(tor["stiffness_nm_per_deg"], 1),
             "app_over_generator": round(beam["torsion_nm_per_deg"] /
-                                        tor["stiffness_nm_per_deg"], 3),
+                                        tor["stiffness_nm_per_deg"], 3)
+            if beam else None,
             "note": "the generator measures the twist by sum(uz y)/sum(y^2) "
             "and models tabs as 1000x-stiff beams; the app by a least-"
             "squares rotation and exact rigid links"}

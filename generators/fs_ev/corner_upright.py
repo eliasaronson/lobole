@@ -691,10 +691,38 @@ def machined(app, pts, name="upright_FL"):
     return part
 
 
+STUDIES = [None]    # stage_corner's fs_studies.Studies (None: always run)
+
+
 def statics(app, part, pts, clock, label):
     """One static study, every case (load cases share K), on the GPU when
     the mesh is big enough: per case the maximum von Mises and the factor
-    of safety against 7075's yield."""
+    of safety against 7075's yield. With the studies off (fs_studies) its
+    cached answer for this upright, or unchecked."""
+    import hashlib
+    import json as _j
+    st_ = STUDIES[0]
+    key = hashlib.sha1(_j.dumps([label, MACH, MACH_AXLE.get(pts["axle"]),
+                                 {k: v for k, v in pts.items()},
+                                 {k: v for k, v in loads_local(pts).items()},
+                                 part.volume()], sort_keys=True,
+                                default=str).encode()
+                       + open(__file__, "rb").read()).hexdigest()
+    if st_ is not None:
+        got = st_.get(key, "upright")
+        if got is not None:
+            return got
+        if not st_.run:
+            return dict(st_.skip(f"{label} static"),
+                        cases={c: {"state": "unchecked (studies not run)"}
+                               for c in loads_local(pts)})
+    out = _statics(app, part, pts, clock, label)
+    if st_ is not None:
+        st_.put(key, out, "upright")
+    return out
+
+
+def _statics(app, part, pts, clock, label):
     F = faces(part, pts)
     part.activate()
     sid = app.add_study(type="static", name=f"{label} static")["id"]

@@ -40,6 +40,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
+import fs_studies as FSS          # noqa: E402
 import fs_spec as S                # noqa: E402
 import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
@@ -458,7 +459,7 @@ def section_masses(masses):
             for n in A.SECTION_SERIES]
 
 
-def run_fem(d, rec, ms, masses, cache, recompute):
+def run_fem(d, rec, ms, masses, cache, recompute, run=True):
     """The six EV 5.5.8 cases, each its own static study: the container's
     own mass by `gravity` at the case's acceleration, the contents' as a
     Force on the face each bears on. Supports: every bracket plate's
@@ -488,10 +489,15 @@ def run_fem(d, rec, ms, masses, cache, recompute):
     key = hashlib.sha1(json.dumps(setup, sort_keys=True,
                                   default=str).encode()).hexdigest()
     if not recompute and cache.get("key") == key:
-        rec.r["studies"] = cache["studies"]
+        rec.r["studies"] = [dict(x, cached=True) for x in cache["studies"]]
         rec.r["fem_setup"] = cache["setup"]
         print("   studies: cached")
-        return cache["studies"]
+        return rec.r["studies"]
+    if not run:
+        # studies off (fs_studies) and no cache that matches
+        rec.r["studies"] = [{"case": name, "state": FSS.UNCHECKED}
+                            for name, _, _ in A.LOAD_CASES]
+        return rec.r["studies"]
     participants = [{"occurrence": occs[A.PARTS["floor"]], "role": "meshed",
                      "mesh_size": MESH_MM}]
     for n, i in occs.items():
@@ -667,8 +673,7 @@ def firewall_check(g, ms):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--recompute", action="store_true")
-    ap.add_argument("--no-studies", action="store_true")
+    FSS.add_args(ap)
     ap.add_argument("--fem-only", action="store_true",
                     help="a development run: build, mass and the studies; "
                     "no requirements, lift or clash checks (its receipt "
@@ -1086,10 +1091,18 @@ def main():
                if x["state"] == "clash"]
         print("   mounts/tabs/shell clashing the frame:", bad)
 
-    if not args.no_studies:
-        with rec.step("FEM: EV 5.5.8 at 40/40/20 g (assembly studies)"):
-            studies = run_fem(d, rec, ms, rec.r["masses"], cache,
-                              args.recompute)
+    with rec.step("FEM: EV 5.5.8 at 40/40/20 g (assembly studies)"):
+        run = args.studies or args.check
+        studies = run_fem(d, rec, ms, rec.r["masses"], cache,
+                          args.recompute and run, run)
+        rec.r["studies_mode"] = {"solved": run, "cached": any(
+            x.get("cached") for x in studies)}
+        if any(x.get("state") == FSS.UNCHECKED for x in studies):
+            rules[0] = dict(R.report("EV 5.5.8", None, None, "its study "
+                                     "was not run (fs_studies)",
+                                     by="stage_accumulator (app)"),
+                            result=FSS.UNCHECKED)
+        else:
             worst = max((s for s in studies if s.get("max_von_mises_mpa")),
                         key=_vm, default=None)
             tabs_ok = all(t["fos_welded_180"] >= 1.0

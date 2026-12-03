@@ -280,7 +280,12 @@ def main():
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--retopo", action="store_true",
                     help="re-run the upright topology (its inputs changed)")
+    import fs_studies as FSS
+    FSS.add_args(ap)
     args = ap.parse_args()
+    import corner_upright as U_
+    U_.STUDIES[0] = FSS.Studies(str(OUT / "cache" / "corner_studies.json"),
+                                args)
     steps = args.steps.split(",")
     clock = Clock()
     d = connect(args.port)

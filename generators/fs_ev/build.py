@@ -58,6 +58,10 @@ STAGES = [
     ("systems", "stage_systems.py", [], "systems.json", ["car.lob"], 1800),
 ]
 NAMES = [s[0] for s in STAGES]
+# the stages that hold studies (FEM, beam, topology): off unless --studies
+# (fs_studies); `--check` reruns these on their saved projects
+STUDY_STAGES = ("frame", "corner", "accumulator", "controls", "aero")
+UNCHECKED = "unchecked (studies not run)"
 
 
 def local_imports(path, seen=None):
@@ -171,6 +175,10 @@ def _gen_rel(path):
         p = os.path.realpath(os.fspath(path))
     except TypeError:
         return None
+    if os.path.dirname(p) == OUT and p.endswith(".json"):
+        # another stage's receipt read as data (fs_car_mass reads
+        # aero.json's laid-up masses): an input like a module
+        return os.path.relpath(p, ROOT) if os.path.isfile(p) else None
     if not p.startswith(GEN + os.sep):
         return None
     d, b = os.path.split(p)
@@ -214,6 +222,17 @@ def trace_stage(record, script, argv):
                 used.add(rel)
         used.add(os.path.relpath(os.path.join(HERE, script), ROOT))
         used -= written
+        # a receipt is an input only when an EARLIER stage writes it: its
+        # own (read for the previous run's numbers) and a later stage's
+        # (fs_laptime reads car.json) would make the stage stale after
+        # every build
+        k = [i for i, s_ in enumerate(STAGES) if s_[1] == script]
+        later = [s_[3] for s_ in STAGES[k[0]:]] if k else []
+        for r_ in later:
+            used.discard(os.path.relpath(os.path.join(OUT, r_), ROOT))
+        used = {u for u in used if not (u.startswith("scratch/") and
+                                        os.path.basename(u) not in
+                                        [s_[3] for s_ in STAGES])}
         # the runner is no input of what it runs
         used.discard(os.path.relpath(os.path.abspath(__file__), ROOT))
         hashes = {}
@@ -332,8 +351,9 @@ def rules_report():
         for r in rec.get("extra_rules") or []:
             res = r.get("result", "")
             e = {"stage": stage, "result": res if isinstance(res, str) and
-                 res in ("pass", "FAIL") else ("not checked" if "not" in
-                                               str(res) else str(res)),
+                 res in ("pass", "FAIL", UNCHECKED) else
+                 ("FAIL" if str(res).lower() == "fail" else
+                  "not checked" if "not" in str(res) else str(res)),
                  "value": r.get("value"), "note": r.get("how") or str(res)}
             tgt = rows if r["id"] in rows else extra
             tgt.setdefault(r["id"], {"id": r["id"], "summary":
@@ -349,6 +369,7 @@ def rules_report():
         for rid, row in _req_rows(rec, stage):
             e = {"stage": stage, "result": "pass" if row["state"] == "pass"
                  else ("FAIL" if row["state"] == "fail" else
+                       UNCHECKED if row["state"] == UNCHECKED else
                        str(row["state"])), "value": row["value"],
                  "note": "app requirement: " + row["name"]}
             if "negative control" in row["name"] or "(control" in \
@@ -389,6 +410,10 @@ def rules_report():
         res = [e["result"] for e in r["evidence"]]
         if any(x == "FAIL" for x in res):
             r["status"] = "fail"
+        elif any(x == UNCHECKED for x in res):
+            # a study-backed row whose study was not run: never pass
+            r["status"] = UNCHECKED
+            r["why"] = "its study was not run and has no matching cache"
         elif any(x == "pass" for x in res):
             r["status"] = "pass"
         elif r.get("kind") == "doc" or r["id"] in OWNER_IF_UNCHECKED:
@@ -495,6 +520,14 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--only", help="comma list of stages (or 'report')")
     ap.add_argument("--force", default="", help="comma list: run anyway")
+    ap.add_argument("--studies", action="store_true",
+                    help="solve the stages' studies (off by default: a "
+                    "study whose cache still matches is reported cached, "
+                    "the rest unchecked); a stage last run without them "
+                    "runs again with them")
+    ap.add_argument("--check", action="store_true",
+                    help="no rebuild: run the studies and checks of each "
+                    "stage that holds studies against its saved project")
     ap.add_argument("--dry-run", action="store_true",
                     help="run nothing: say which stages are fresh and which "
                     "would run, and write the report from the receipts")
@@ -517,10 +550,28 @@ def main():
                os.path.relpath(rp, ROOT), "inputs": len(files),
                "inputs_from": "its last traced run" if isinstance(
                    keys.get(name), dict) else "its static import closure"}
-        if stored_key(keys.get(name)) == key and os.path.exists(rp) and \
-                name not in force:
+        entry = keys.get(name)
+        had_studies = isinstance(entry, dict) and entry.get("studies")
+        want_studies = args.studies or args.check
+        stage_extra = list(extra)
+        if want_studies and name in STUDY_STAGES:
+            stage_extra.append("--studies")
+        if args.check:
+            if name not in STUDY_STAGES:
+                row["ran"] = False
+                row["why"] = "--check: no studies"
+                summary["stages"].append(row)
+                continue
+            stage_extra.append("--check")
+        if not args.check and stored_key(entry) == key and \
+                os.path.exists(rp) and name not in force and not (
+                    want_studies and name in STUDY_STAGES and
+                    not had_studies):
             row["ran"] = False
-            row["why"] = "inputs unchanged since its last run"
+            row["why"] = "inputs unchanged since its last run" + (
+                "" if name not in STUDY_STAGES else
+                (" (its studies solved then)" if had_studies else
+                 " (its studies not run: build.py --studies or --check)"))
         elif name not in keys and os.path.exists(rp) and \
                 name not in force and os.path.getmtime(rp) >= max(
                     os.path.getmtime(os.path.join(ROOT, f)) for f in files):
@@ -548,8 +599,8 @@ def main():
             # runs leaves it stale, not recorded as built
             proj_at_start = projects_digest(projects)
             static_at_start = stage_key(script, projects)[0]
-            rc, wall, log, note = run_stage(name, script, extra, args.port,
-                                            cap, rp)
+            rc, wall, log, note = run_stage(name, script, stage_extra,
+                                            args.port, cap, rp)
             row.update({"ran": True, "rc": rc, "wall_s": wall, "log": log})
             if note:
                 row["note"] = note
@@ -564,7 +615,9 @@ def main():
                 t = json.load(open(tr))
                 k, _ = stage_key(script, projects, t["inputs"], t["hashes"],
                                  proj_at_start)
-                keys[name] = {"key": k, "inputs": t["inputs"]}
+                keys[name] = {"key": k, "inputs": t["inputs"],
+                              "studies": bool(want_studies and
+                                              name in STUDY_STAGES)}
                 row["inputs"] = len(t["inputs"])
                 row["inputs_from"] = "this run's trace"
             else:
