@@ -1320,8 +1320,22 @@ process's start: 5.7k DOF 45 MB, 31k 186 MB, 66k 423 MB, 143k 1.17 GB, 205k
 refused before anything is solved, naming both numbers: "a buckling solve of
 N degrees of freedom would need about X GB, and Y GB is free". A modal
 study's shift-invert factors K - σM, a factor of the same pattern, at any
-size: it is refused on the same estimate ("a modal solve of N degrees of
-freedom ..."), an upper bound for it. So is a static study's direct solve,
+size, and is refused on that factor's OWN size: the fill-reducing ordering
+and the elimination tree are computed first (`analyzePattern`, no values),
+which counts the factor's non-zeros exactly, and `fem::ModalSolveBytes`
+adds what is held beside it -- K permuted for the factor and the Lanczos
+basis -- before a value is factored ("a modal solve of N degrees of
+freedom would need about X GB (its factor has F non-zeros), and Y GB is
+free"). The factor is what dominates: the FS car's rear wing (a 1.5 m
+CFRP wing as solid tet10, 694 590 free DOF at a 60 mm mesh_size, its thin
+sections setting the size) peaks 3.61 GB, 0.82 GB of it the meshed study
+before the solve, 2.25 GB the factor's 187.6 M non-zeros, 0.30 GB K's
+permuted copy, 0.10 GB M: 2.79 GB over the meshed study, which
+`ModalSolveBytes` counts as 2.73 GB and asks a tenth more of (3.0 GB). The buckling
+calibration it was refused on before read the same run as 13.1 GB (the
+car's generator met 9.3 GB on its own mesh), so a modal study that fits in
+8 GB was refused as needing more. A smaller factor than AMD's would need a nested-dissection
+ordering (METIS), which the build does not carry. So is a static study's direct solve,
 which only a caller that raises the iterative threshold gets near ("a
 direct solve of N degrees of freedom ..."): a factor that will not fit is
 never left to the OOM killer.

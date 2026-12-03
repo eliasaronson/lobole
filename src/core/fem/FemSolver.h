@@ -579,10 +579,25 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
 // below zero, where K - s M is positive definite) for `numModes` elastic
 // modes after them. Every mode carries its effective mass per direction,
 // and `massKg` (when given) the body's mass.
+//
+// `availableBytes` > 0 refuses a solve whose factor will not fit, before it
+// is factored: the factor's size is counted EXACTLY (the fill-reducing
+// ordering and the elimination tree, no values), with what is held beside it
+// (ModalSolveBytes). The buckling calibration it used to be refused on read
+// a 694k-DOF wing as 13.1 GB; it peaks 2.8 GB over its mesh
+// (docs/simulation/README.md#the-method).
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const Supports& supports, int numModes, std::string* error,
-           bool freeFree = false, double* massKg = nullptr);
+           bool freeFree = false, double* massKg = nullptr,
+           uint64_t availableBytes = 0);
+
+// What a modal solve of `dofs` free DOF holds beside its mesh, bytes: the
+// factor's `factorNonZeros` (values and row indices), the permuted copy of
+// K the factorization makes (`stiffnessNonZeros`), and the Lanczos basis of
+// `basisVectors` vectors and the modes.
+uint64_t ModalSolveBytes(uint64_t factorNonZeros, uint64_t stiffnessNonZeros,
+                         size_t dofs, int basisVectors);
 
 // Linear buckling (docs/simulation/README.md#buckling) about the base state
 // `baseDisplacement` (the static answer under `supports`, one per node):

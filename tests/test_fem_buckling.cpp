@@ -455,6 +455,24 @@ TEST_CASE("a modal run that will not fit in memory is refused, naming both "
   CHECK_THAT(err, ContainsSubstring("a modal solve of"));
   CHECK_THAT(err, ContainsSubstring("GB is free"));
   CHECK(rt.bodies.empty());
+
+  // Refused on the factor's own size, not on the buckling calibration,
+  // which reads a modal run 3-5 times too big (a 694k-DOF wing at 12.8 GB
+  // that peaks 2.8 GB over its mesh): half of what the calibration asks is
+  // plenty, and the run solves.
+  const size_t n = in.bodies.front().mesh.nodes.size();
+  const size_t dofs =
+      3 * (n - std::min(n, in.bodies.front().fixedNodes.size()));
+  options.availableBytes = fem::BucklingMemoryEstimate(dofs) / 2;
+  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  fem::StudyRuntime fits;
+  const bool ok = fem::SolvePreparedStudy(in, fits, &err, options);
+  INFO(err);
+  CHECK(ok);
+  // What it counts is in the order of what a factor of that pattern holds.
+  const uint64_t counted =
+      12 * 1000 + 24 * 10 + 12 * 100 + 4 * 10 + 8 * 10 * 24;
+  CHECK(fem::ModalSolveBytes(1000, 100, 10, 20) == counted + counted / 10);
 }
 
 #endif // HAVE_NETGEN

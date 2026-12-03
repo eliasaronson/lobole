@@ -2070,9 +2070,22 @@ public:
       : k(k), m(m) {}
   Eigen::Index rows() const { return k.rows(); }
   Eigen::Index cols() const { return k.rows(); }
+  // The fill-reducing ordering and the factor's shape, no values: what the
+  // factor will hold is known before a byte of it is written. A shift of
+  // zero then factors on it.
+  uint64_t Analyze() {
+    solver.analyzePattern(k);
+    analyzed = solver.info() == Eigen::Success;
+    return analyzed ? static_cast<uint64_t>(
+                          solver.matrixL().nestedExpression().nonZeros())
+                    : 0;
+  }
   void set_shift(const Scalar& sigma) {
     if (sigma == 0.0) {
-      solver.compute(k);
+      if (analyzed)
+        solver.factorize(k);
+      else
+        solver.compute(k);
     } else {
       const Eigen::SparseMatrix<double> a = k - sigma * m;
       solver.compute(a);
@@ -2091,6 +2104,7 @@ private:
   const Eigen::SparseMatrix<double>& m;
   Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> solver;
   bool factored = false;
+  bool analyzed = false;
 };
 
 // SpdShiftInvert with known modes set apart (a free-free study's six rigid
@@ -2109,6 +2123,7 @@ public:
   Eigen::Index rows() const { return inner.rows(); }
   Eigen::Index cols() const { return inner.cols(); }
   void set_shift(const Scalar& sigma) { inner.set_shift(sigma); }
+  uint64_t Analyze() { return inner.Analyze(); }
   bool ok() const { return inner.ok(); }
   void perform_op(const Scalar* xIn, Scalar* yOut) const {
     inner.perform_op(xIn, yOut);
@@ -2150,7 +2165,7 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const Supports& supports, int numModes, std::string* error,
-           bool freeFree, double* massKg) {
+           bool freeFree, double* massKg, uint64_t availableBytes) {
   auto fail = [&](const std::string& m)
       -> std::optional<std::vector<FemResults::ModeShape>> {
     if (error)
@@ -2385,6 +2400,27 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
   if (nev < 1)
     return fail("mesh too small for the requested modes");
   const int ncv = std::min(std::max(2 * nev + 1, 20), nFree);
+  // The factor dominates (L is 62 % of a 694k-DOF wing's peak), and its
+  // size is known exactly from the ordering before a value is written: a
+  // solve that will not fit is refused here, not by the OOM killer.
+  const uint64_t factorNonZeros = op.Analyze();
+  const uint64_t need =
+      ModalSolveBytes(factorNonZeros, static_cast<uint64_t>(K.nonZeros()),
+                      static_cast<size_t>(nFree), ncv + nev);
+  LOG_INFO("fem: modal solve of {} DOF: factor {} non-zeros, {:.2f} GB "
+           "beside the mesh",
+           nFree, factorNonZeros, need / 1e9);
+  if (availableBytes > 0 && need > availableBytes) {
+    char buf[360];
+    std::snprintf(buf, sizeof buf,
+                  "a modal solve of %d degrees of freedom would need about "
+                  "%.2f GB (its factor has %.3g non-zeros), and %.2f GB is "
+                  "free -- its eigensolve factors the stiffness directly, so "
+                  "it was not started. A coarser mesh_size solves it",
+                  nFree, need / 1e9, static_cast<double>(factorNonZeros),
+                  availableBytes / 1e9);
+    return fail(buf);
+  }
   Spectra::SymGEigsShiftSolver<OpType, BOpType, Spectra::GEigsMode::ShiftInvert>
       geigs(op, Bop, nev, ncv, sigma);
   // The constructor sets the shift, which is where the factorization happens.
@@ -2645,7 +2681,7 @@ SolveModal(const FemMesh&, const std::vector<Material>&,
 }
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh&, const std::vector<Material>&, const Supports&, int,
-           std::string* error, bool, double*) {
+           std::string* error, bool, double*, uint64_t) {
   if (error)
     *error = "built without modal support (Spectra not found)";
   return std::nullopt;
@@ -2745,7 +2781,7 @@ SolveModal(const FemMesh&, const std::vector<Material>&,
 }
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh&, const std::vector<Material>&, const Supports&, int,
-           std::string* error) {
+           std::string* error, bool, double*, uint64_t) {
   if (error)
     *error = "built without FEM solver support (Eigen not found)";
   return std::nullopt;
@@ -2768,6 +2804,20 @@ SolveBuckling(const FemMesh&, const std::vector<Material>&, const Supports&,
 }
 
 #endif // HAVE_FEM_SOLVER
+
+uint64_t ModalSolveBytes(uint64_t factorNonZeros, uint64_t stiffnessNonZeros,
+                         size_t dofs, int basisVectors) {
+  // Measured on the FS car's rear wing at 694590 DOF (factor 187.6 M
+  // non-zeros, K 24.7 M): 2.79 GB over the meshed study's resident set,
+  // which the sum below counts as 2.73 GB (the allocator's own, and
+  // Spectra's small matrices, are not in it): a tenth more bounds it.
+  const uint64_t n = dofs;
+  const uint64_t counted =
+      12 * factorNonZeros + 24 * n +                   // L; columns, D
+      12 * stiffnessNonZeros + 4 * n +                 // K permuted
+      8 * n * static_cast<uint64_t>(basisVectors + 4); // basis, modes
+  return counted + counted / 10;
+}
 
 std::optional<FaceMotion>
 FitFaceMotion(const FemMesh& mesh, const std::vector<glm::dvec3>& displacement,
