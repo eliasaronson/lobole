@@ -247,6 +247,10 @@ def build_aero(d, out):
     return list(D)
 
 
+BODY_PANELS = "Bodywork: panels"
+BODY_SHELLS = "Bodywork: undertray, nose, sidepods"
+
+
 def build_bodywork(d, g, out):
     """fs_bodywork's undertray, nose, sidepods (CFRP), the body panels,
     the floor closeout and the panels' tabs, in 'Bodywork (car)' with the
@@ -269,12 +273,25 @@ def build_bodywork(d, g, out):
         set_part_material(d, pn, "carbon_fibre")
     rep = B.build_body_panels(d, DB, lambda dd, pn, mat:
                               set_part_material(dd, pn, mat))
-    parts += B.body_parts(DB)
-    d.call("add_assembly", name="Bodywork (car)")
-    d.call("set_active_part", part="Bodywork (car)")
-    for pn in parts:
+    panels = B.body_parts(DB)
+    # two sub-assemblies: the body panels (with their tabs, floor and
+    # screws) and the aero bodies (undertray, nose, sidepods: their screws
+    # come with the mounting round, fs_car_mount)
+    d.call("add_assembly", name=BODY_PANELS)
+    d.call("set_active_part", part=BODY_PANELS)
+    for pn in panels:
         ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
     n = B.place_fasteners(d, DB)
+    d.call("add_assembly", name=BODY_SHELLS)
+    d.call("set_active_part", part=BODY_SHELLS)
+    for pn in parts:
+        ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
+    d.call("add_assembly", name="Bodywork (car)")
+    d.call("set_active_part", part="Bodywork (car)")
+    for an, on in ((BODY_PANELS, "Body panels"),
+                   (BODY_SHELLS, "Undertray, nose and sidepods")):
+        ok(d.call("add_occurrence", part=an, name=on, fixed=True), an)
+    parts += panels
     out["bodywork"] = {"parts": list(parts), "ride_z_mm": B.RIDE_Z,
                        "fasteners": n,
                        "panel_rounds": {k: v.get("rounded")
