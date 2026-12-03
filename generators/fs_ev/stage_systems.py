@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S                  # noqa: E402
 import fs_systems as SY              # noqa: E402
+import fs_shapes as SH               # noqa: E402
 import fs_systems_calc as SC         # noqa: E402
 import fs_templates as T             # noqa: E402
 import susp_hardware as HW           # noqa: E402
@@ -70,11 +71,29 @@ def build_body(d, b):
     k = b["k"]
     if k == "box":
         return T.box(d, b["name"], {"x": b["x"], "y": b["y"], "z": b["z"]})
+    if k == "rev":
+        # the profile's plane holds the axis: u = e (r), v = w (z), so
+        # its normal is e x w (V = N x U)
+        e, w = np.array(b["e"]), np.array(b["w"])
+        plane = {"origin": b["a"], "normal": [float(c) for c in
+                                              np.cross(e, w)],
+                 "uAxis": b["e"]}
+        ents = SH.rounded_entities([(r, z) for r, z, _ in b["prof"]],
+                                   [rr for _, _, rr in b["prof"]])
+        sk = add(d, {"type": "Sketch", "name": b["name"] + " profile",
+                     "plane": plane, "entities": ents})
+        return add(d, {"type": "Revolve", "name": b["name"],
+                       "sketch_id": sk, "axis": {
+                           "kind": "custom", "origin": b["a"],
+                           "direction": b["w"]},
+                       "angle_deg": 360.0, "mode": "new_body"})
     if k == "plate":
         u, n = np.array(b["u"]), np.array(b["n"])
         plane = {"origin": b["o"], "normal": b["n"], "uAxis": b["u"]}
-        ents = T._poly(b["poly"]) + [_circle((a, c), dd)
-                                     for a, c, dd in b["holes"]]
+        outline = SH.rounded_entities(b["poly"], b["radii"]) \
+            if any(r > 0 for r in b.get("radii") or ()) \
+            else T._poly(b["poly"])
+        ents = outline + [_circle((a, c), dd) for a, c, dd in b["holes"]]
         for lp in b.get("loops", []):
             ents += T._poly(lp)
         sk = add(d, {"type": "Sketch", "name": b["name"] + " sketch",
@@ -98,20 +117,30 @@ def build_body(d, b):
             else b["wall"]
         rb = float(b.get("rb", 10.0))
         while True:
+            # a former too big for a straight ("incomplete") or a sweep
+            # OpenCASCADE cannot make with it: a tighter one, the failed
+            # features removed
+            cv = None
             try:
                 cv = add(d, {"type": "Curve3D", "name": b["name"] + " path",
                              "kind": "bent_path", "radius": rb,
                              "points": [[float(v) for v in p] for p in pts]})
-                break
-            except Exception as e:      # noqa: BLE001 - a tighter former
-                if "incomplete" not in str(e) or rb < 0.6 * od:
+                f = {"type": "Pipe", "name": b["name"], "path_id": cv,
+                     "outer_diameter": float(od), "mode": "new_body"}
+                f["wall_thickness"] = float(wall)
+                fid = add(d, f)
+                b["rb_used"] = rb
+                return fid
+            except (SystemExit, Exception) as e:   # noqa: BLE001
+                msg = str(e)
+                if not ("incomplete" in msg or "sweep failed" in msg) \
+                        or rb < 0.6 * od:
                     raise
+                for ft in reversed(d.call("get_state").get("features",
+                                                           [])):
+                    if ft.get("name") in (b["name"], b["name"] + " path"):
+                        d.call("delete_feature", feature_id=ft["id"])
                 rb /= 1.5
-        b["rb_used"] = rb
-        f = {"type": "Pipe", "name": b["name"], "path_id": cv,
-             "outer_diameter": float(od), "mode": "new_body"}
-        f["wall_thickness"] = float(wall)
-        return add(d, f)
     raise SystemExit(f"unknown body kind {k}")
 
 
@@ -146,6 +175,17 @@ def build_part(d, p, log=print):
     calls = [{"method": "set_material",
               "params": {"body": i, "material": p["material"]}}
              for i in range(n)]
+    # a body of another material (fs_shapes: `mat`) and every body's look
+    # (`look`: set_appearance, never the mass)
+    for b, fid in zip(p["bodies"], fids):
+        if fid is None:
+            continue
+        if b.get("mat"):
+            calls.append({"method": "set_material", "params": {
+                "feature_id": fid, "material": b["mat"]}})
+        if b.get("look"):
+            calls.append({"method": "set_appearance", "params": dict(
+                b["look"], feature_id=fid)})
     if calls:
         d.request("batch", {"calls": calls}, timeout=300.0)
     if p.get("mass_g") and n:
@@ -183,40 +223,18 @@ def make_drawings(d, parts):
     return len(names)
 
 
-def build_systems(d, D, log=print):
-    """Every part of fs_systems.design() as a part, the `Systems (car)`
-    assembly placing them (a mirrored part twice: its left at identity and
-    its right as transform.mirror), the standard fasteners. Returns
-    {part: [creating feature ids]} for the welds."""
-    t0 = time.time()
-    fids = {}
-    for p in D["parts"].values():
-        fids[p["name"]] = build_part(d, p, log)
-    log(f"   systems: {len(D['parts'])} parts in {time.time() - t0:.0f} s")
-    make_drawings(d, D["parts"].values())
-    d.call("add_assembly", name=ASM)
-    d.call("set_active_part", part=ASM)
-    occ = {}
-    for p in D["parts"].values():
-        r = ok(d.call("add_occurrence", part=p["name"], name=p["name"],
-                      fixed=True), p["name"])
-        occ[p["name"]] = r["id"]
-        for k, dp in enumerate((p.get("occurrences") or [])[1:]):
-            r = ok(d.call("add_occurrence", part=p["name"],
-                          name=f"{p['name']} ({k + 2})", fixed=True,
-                          transform={"position": [float(v) for v in dp],
-                                     "orientation": [0, 0, 0, 1]}),
-                   p["name"])
-            occ[f"{p['name']} ({k + 2})"] = r["id"]
-        if p["mirror"]:
-            r = ok(d.call("add_occurrence", part=p["name"],
-                          name=p["name"] + " (R)", fixed=True,
-                          transform={"position": [0, 0, 0],
-                                     "orientation": [0, 0, 0, 1],
-                                     "mirror": True}), p["name"] + " R")
-            occ[p["name"] + " (R)"] = r["id"]
+def folder_name(gname):
+    """The sub-assembly's part name (unique in the document)."""
+    return f"Systems: {gname}"
+
+
+def fastener_calls(D, gname):
+    """The add_fastener calls for the screws, washers and nuts of one
+    system."""
     calls = []
     for f in D["fasteners"]:
+        if f.get("group") != gname:
+            continue
         ax = np.array(f["axis"])
         head = np.array(f["head"])
         calls.append({"method": "add_fastener", "params": {
@@ -239,12 +257,67 @@ def build_systems(d, D, log=print):
                 "standard": "iso4032", "size": f["size"],
                 "position": [float(v) for v in pn],
                 "orientation": HW.quat_z(-ax)}})
-    for c in calls:            # add_fastener runs outside a batch
-        r = d.call("add_fastener", **c["params"])
-        if isinstance(r, dict) and r.get("error"):
-            raise SystemExit(f"fasteners: {r}")
-    log(f"   systems: assembly, {len(D['fasteners'])} screws "
-        f"({len(calls)} fasteners) in {time.time() - t0:.0f} s")
+    return calls
+
+
+def build_systems(d, D, log=print):
+    """Every part of fs_systems.design() as a part, the `Systems (car)`
+    assembly placing them (a mirrored part twice: its left at identity and
+    its right as transform.mirror), the standard fasteners. Returns
+    {part: [creating feature ids]} for the welds."""
+    t0 = time.time()
+    fids = {}
+    for p in D["parts"].values():
+        fids[p["name"]] = build_part(d, p, log)
+    log(f"   systems: {len(D['parts'])} parts in {time.time() - t0:.0f} s")
+    make_drawings(d, D["parts"].values())
+    # one sub-assembly per system (fs_systems.GROUPS), each placed at the
+    # identity in `Systems (car)`: the parts and their fasteners
+    groups = list(SY.GROUPS)
+    for p in D["parts"].values():
+        if p.get("group") not in groups:
+            raise SystemExit(f"{p['name']}: no system ({p.get('group')})")
+    occ = {}
+    sub = {}
+    for gname in groups:
+        an = folder_name(gname)
+        d.call("add_assembly", name=an)
+        d.call("set_active_part", part=an)
+        for p in D["parts"].values():
+            if p["group"] != gname:
+                continue
+            r = ok(d.call("add_occurrence", part=p["name"], name=p["name"],
+                          fixed=True), p["name"])
+            occ[p["name"]] = [gname, r["id"]]
+            for k, dp in enumerate((p.get("occurrences") or [])[1:]):
+                r = ok(d.call("add_occurrence", part=p["name"],
+                              name=f"{p['name']} ({k + 2})", fixed=True,
+                              transform={"position": [float(v) for v in dp],
+                                         "orientation": [0, 0, 0, 1]}),
+                       p["name"])
+                occ[f"{p['name']} ({k + 2})"] = [gname, r["id"]]
+            if p["mirror"]:
+                r = ok(d.call("add_occurrence", part=p["name"],
+                              name=p["name"] + " (R)", fixed=True,
+                              transform={"position": [0, 0, 0],
+                                         "orientation": [0, 0, 0, 1],
+                                         "mirror": True}), p["name"] + " R")
+                occ[p["name"] + " (R)"] = [gname, r["id"]]
+        calls = fastener_calls(D, gname)
+        for c in calls:            # add_fastener runs outside a batch
+            r = d.call("add_fastener", **c["params"])
+            if isinstance(r, dict) and r.get("error"):
+                raise SystemExit(f"fasteners: {r}")
+    d.call("add_assembly", name=ASM)
+    d.call("set_active_part", part=ASM)
+    for gname in groups:
+        an = folder_name(gname)
+        sub[gname] = ok(d.call("add_occurrence", part=an, name=gname,
+                               fixed=True), an)["id"]
+    # each part's occurrence as its id chain from `Systems (car)`
+    occ = {k: [sub[v[0]], v[1]] for k, v in occ.items()}
+    log(f"   systems: {len(groups)} sub-assemblies, {len(D['fasteners'])} "
+        f"screws in {time.time() - t0:.0f} s")
     return {"fids": fids, "occ": occ}
 
 
@@ -255,7 +328,11 @@ _FACES = {}
 def part_faces(d, part):
     if part not in _FACES:
         d.call("set_active_part", part=part)
-        _FACES[part] = [f for b in d.call("list_elements")["bodies"]
+        # each face with the feature that made its BODY: a face a later
+        # cut renamed (a drilled port's) is made by the cut, and a joint
+        # names a face by its body's feature
+        _FACES[part] = [dict(f, body_fid=b.get("created_by"))
+                        for b in d.call("list_elements")["bodies"]
                         for f in b.get("faces", [])]
     return _FACES[part]
 
@@ -378,7 +455,7 @@ def make_joints(d, D, built, top, systems_path):
                     cands = face_candidates(part_faces(d, part), q, kind,
                                             rad, nn)
                     side = {"occurrence": systems_path[0],
-                            "inner_path": systems_path[1:] + [oid]}
+                            "inner_path": systems_path[1:] + list(oid)}
                 if not cands:
                     err = f"no face of {part} near {pt}"
                     break
@@ -391,10 +468,12 @@ def make_joints(d, D, built, top, systems_path):
             last = None
             for fa in sides[0][1]:
                 for fb in sides[1][1]:
-                    a = dict(sides[0][0], face={"feature_id": fa["made_by"],
-                                                "element": fa["name"]})
-                    b = dict(sides[1][0], face={"feature_id": fb["made_by"],
-                                                "element": fb["name"]})
+                    a = dict(sides[0][0], face={
+                        "feature_id": fa.get("body_fid") or fa["made_by"],
+                        "element": fa["name"]})
+                    b = dict(sides[1][0], face={
+                        "feature_id": fb.get("body_fid") or fb["made_by"],
+                        "element": fb["name"]})
                     try:
                         done = d.request("add_joint", {
                             "kind": j["kind"], "a": a, "b": b,
@@ -423,7 +502,7 @@ def accelerator_pivot(d, D):
     h = p["half"]
     M.drill(d, "Pedal box", [(c, (0, 1.0, 0), 12.5, -h - 1.0, h + 1.0)],
             "throttle pivot hole")
-    d.call("set_active_part", part=ASM)
+    d.call("set_active_part", part=folder_name("Dash and driver controls"))
     M.bolt(d, (p["x"], p["y"] - h, p["z"]), (0, -1.0, 0), "M12", 2 * h)
     return {"bolt": "M12 8.8", "grip_mm": 2 * h}
 
@@ -505,7 +584,7 @@ def weld_tabs(d, D, g, top, frame_path, systems_path, built):
                 rows_.append(("L", oid))
         for hand, oid in rows_:
             bb = {"occurrence": systems_path[0], "inner_path":
-                  systems_path[1:] + [oid],
+                  systems_path[1:] + list(oid),
                   "face": {"feature_id": under["ref_id"],
                            "element": under["name"]}}
             src = alts if hand == "L" else frame_faces(
@@ -921,6 +1000,22 @@ def main():
     rec.r["requirements"] = rec.r["zones"].get("rows", [])
     rec.r["round4"] = round4_rules(D, g)
     rec.r["extra_rules"] = rec.r["round4"]["rules"]
+    # the coolant hoses to the motors over travel and lock (the realism
+    # round: fs_systems.coolant_hose_checks)
+    ch = D["info"].get("cooling_hoses") or {}
+    rec.r["cooling_hoses"] = ch
+    rec.r["extra_rules"].append({
+        "id": "T 7.2 (hoses, design)", "summary": "each motor's coolant "
+        "hoses over +-30 mm of travel and the rack to either lock: never "
+        "taut (1.08 x the longest span), no bend under silicone's 40 mm, "
+        "10 mm off the tire's inner sidewall", "result": "pass" if ch and
+        all(v.get("pass") for v in ch.values()) else "fail",
+        "value": {k: {kk: v.get(kk) for kk in (
+            "length_mm", "span_max_mm", "taut_margin",
+            "bend_r_at_shortest_mm", "tire_clear_mm")}
+            for k, v in ch.items()},
+        "how": "the generator's kinematics (fs_hardpoints.solve_pose) move "
+        "each end cap's fitting; the hose from its last clip"})
     with rec.step("save"):
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))
