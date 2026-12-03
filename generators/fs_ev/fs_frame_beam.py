@@ -256,27 +256,18 @@ def bolt_group(points, force, at):
     return [tuple(x[3 * i:3 * i + 3]) for i in range(n)]
 
 
-TAB_BOLT_MM = 12.7 + 14.0   # a mount's bolt off the tube's axis: the tube's
-#                             radius and fs_accumulator's BOLT_IN (an ISO
-#                             7093 washer clear of the tube)
-
-
 def tsac_tab_loads(g, accel_ms2):
-    """The accumulator's inertia (TSAC_KG at its centre of mass, 83 mm over
-    the box's floor as built) at its mounts (fs_frame.tsac_mount_nodes: the
-    floor is triangulated for them), shared as a rigid bolt group: each
-    bolt's force at its node, with the moment of the bolt's offset from
-    the tube's axis (inboard along the rear floor cross, behind the MH
-    base). Returns [(point, force, moment)]."""
+    """The accumulator's inertia (TSAC_KG at its centre of mass) at its
+    mounts (fs_frame.tsac_mount_nodes: the floor is triangulated for them),
+    shared as a rigid bolt group among the bolts where fs_accumulator.mounts
+    puts them (behind the MH base, ahead of the rear floor cross, on the
+    tabs' tops): each bolt's force at its node, with the moment of the
+    bolt's offset from the node. Returns [(point, force, moment)]."""
+    import fs_accumulator as A
     cog = tsac_cog()
-    nodes = [np.asarray(q, float) for q in F.tsac_mount_nodes(g)]
-    bolts = []
-    for q in nodes:
-        if abs(q[0] - g.lay["x_mh"]) < 1.0:
-            off = np.array([1.0, 0.0, 0.0])
-        else:
-            off = np.array([0.0, -np.sign(q[1]), 0.0])
-        bolts.append(q + off * TAB_BOLT_MM)
+    ms, _, _ = A.mounts(g)
+    nodes = [np.asarray(m["node"], float) for m in ms]
+    bolts = [np.asarray(m["bolt_car_mm"], float) for m in ms]
     f = TSAC_KG * np.asarray(accel_ms2, float)
     shares = bolt_group(bolts, f, cog)
     return [(tuple(q), tuple(fs), tuple(np.cross(bp - q, fs)))
@@ -378,9 +369,11 @@ def tsac_cases(g):
     return rows
 
 
-TSAC_KG = 46.0   # the accumulator stage's corrected pack (45.4 kg as built,
-#                  car.json by_system) and the P50B's +1.4 kg (README "Power
-#                  and the cells"), to the next kg below the rounding
+TSAC_KG = 51.0   # the accumulator stage's corrected pack, 49.9 kg (its
+#                  receipt's mass.accumulator_kg, 2026-12-02), rounded up
+#                  for what the round-4 structure adds; stage_accumulator
+#                  fails its check if the pack outgrows it
+TSAC_COG_OVER_FLOOR = 83.6   # the same receipt's cog_over_box_floor_mm
 
 
 # ---------------------------------------------------------------------------
@@ -587,7 +580,7 @@ def sprung_cog():
 def tsac_cog():
     box = S.ACCUMULATOR_BOX
     return np.array([(box["x"][0] + box["x"][1]) / 2.0, 0.0,
-                     box["z"][0] + 83.0])
+                     box["z"][0] + TSAC_COG_OVER_FLOOR])
 
 
 def add_studies(d, g, part, rule_part=None):

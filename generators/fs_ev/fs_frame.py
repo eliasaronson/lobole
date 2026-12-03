@@ -190,8 +190,10 @@ def layout():
                     f"{L['accumulator'][k]}: update fs_spec (the accumulator "
                     f"phase reads it)")
     # Rear impact structure: 25 mm behind the TSAC (T 3.15.3) to its tubes'
-    # front surface.
-    L["x_rear_tsac"] = x0 + ax + 25.0 + r
+    # front surface. From the box the accumulator is BUILT to (fs_spec's,
+    # asserted within 0.5 mm of x0 + ax above), not the unrounded x0 + ax:
+    # the two differed by 0.015 mm and the clearance read 24.985.
+    L["x_rear_tsac"] = S.ACCUMULATOR_BOX["x"][1] + 25.0 + r
     L["x_rear"] = L["x_rear_tsac"]
     # The main hoop's top: as low as T 4.3.1 allows with the spec's design
     # clearance (55 mm against the rule's 50), solved.
