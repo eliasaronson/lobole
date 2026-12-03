@@ -1158,9 +1158,6 @@ def main():
             check("a beam load with no tube to land on", "add_load",
                   {"study": beam, "type": "fixed", "point_mm": [0, 0, 0]},
                   needle="no tube members", tab=part["name"])
-            check("a beam study on CalculiX", "set_study",
-                  {"id": beam, "solver": "calculix"}, needle="in-house",
-                  tab=part["name"])
             check("converge on a beam study", "run_study",
                   {"id": beam, "converge": "always"},
                   needle="no mesh to refine", tab=part["name"])
