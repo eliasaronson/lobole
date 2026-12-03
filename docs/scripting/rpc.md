@@ -309,6 +309,13 @@ A part or an assembly with none has nothing to list (`list_studies` answers
 `[]`) and anything else is refused, saying `add_study` makes one:
 `add_study` makes its simulation ("<subject> simulation") BEHIND the tab in
 front, once what it is given is checked, so a refused one leaves no tab.
+`add_study {subject}` (a part's or an assembly's tab, name or id) names
+whose simulation outright, whatever is in front, and a `simulation` that
+analyses something else is refused; its answer says the study's `subject`
+{id, name}. "In front" is whatever the last WRITE left there: a read with
+`part` switches nothing, but an SDK write on another part's handle
+(`Part.material()`, any edit) activates that part, so a script that weighs
+or edits one part and then adds a study names its subject.
 
 The simulations themselves have five verbs. `list_simulations {subject?}`
 lists them (the names and ids `simulation` takes), with each one's

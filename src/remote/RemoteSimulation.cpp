@@ -882,6 +882,20 @@ std::string SimulationNames(const ui::AppState& state,
 // tab in front; else the one simulation of the part or assembly in front --
 // several are refused, naming them. 0 when the part or assembly in front
 // has none (MakeFirstSimulation makes one for add_study).
+const ui::PartSlot& SubjectSlotOf(ui::AppState& state, const json& v);
+
+// The part or assembly a call names as `subject` (add_study's), else the
+// one in front; null when the tab in front is neither.
+const ui::PartSlot* SubjectOrFront(ui::AppState& state, const RpcParams& p) {
+  if (p.contains("subject"))
+    return &SubjectSlotOf(state, p.at("subject"));
+  if (state.activePart < 0 ||
+      static_cast<size_t>(state.activePart) >= state.parts.size() ||
+      (!state.document && !state.assembly))
+    return nullptr;
+  return &state.parts[state.activePart];
+}
+
 uint64_t ResolveSimulationSlot(ui::AppState& state, const RpcParams& p) {
   std::vector<size_t> all;
   for (size_t i = 0; i < state.parts.size(); i++)
@@ -902,11 +916,13 @@ uint64_t ResolveSimulationSlot(ui::AppState& state, const RpcParams& p) {
         (all.empty() ? std::string("none") : SimulationNames(state, all)) +
         ")");
   }
-  if (const uint64_t front = ui::ActiveSimSlotId(state))
-    return front;
-  if (state.activePart < 0 ||
-      static_cast<size_t>(state.activePart) >= state.parts.size() ||
-      (!state.document && !state.assembly)) {
+  // A `subject` names the part or assembly whose simulation is meant, in
+  // front or not: what a read of another part leaves in front is not the
+  // call's business.
+  if (!p.contains("subject"))
+    if (const uint64_t front = ui::ActiveSimSlotId(state))
+      return front;
+  if (SubjectOrFront(state, p) == nullptr) {
     const char* kind = state.drawing ? "a drawing"
                        : state.job   ? "a job"
                                      : "not a part";
@@ -915,7 +931,7 @@ uint64_t ResolveSimulationSlot(ui::AppState& state, const RpcParams& p) {
         "; studies live in a simulation of a part or an assembly -- switch to "
         "one of those tabs, or name it with `simulation`");
   }
-  const ui::PartSlot& front = state.parts[state.activePart];
+  const ui::PartSlot& front = *SubjectOrFront(state, p);
   const std::vector<size_t> mine = ui::SimulationSlotsFor(state, front.id);
   if (mine.size() > 1)
     throw std::runtime_error("'" + front.name + "' has " +
@@ -932,6 +948,11 @@ uint64_t ResolveSimulationSlot(ui::AppState& state, const RpcParams& p) {
 // assembly in front, made once what the call is given is checked.
 uint64_t MakeFirstSimulation(ui::AppState& state, const std::string& m,
                              const RpcParams& p) {
+  const ui::PartSlot* subject = SubjectOrFront(state, p);
+  if (subject == nullptr)
+    throw std::runtime_error("studies live in a simulation of a part or an "
+                             "assembly: name one with `subject`");
+  const bool onAssembly = subject->kind == ui::DocKind::Assembly;
   if (m == "add_study") {
     (void)p.value("name", std::string{}); // read: a wrong type refuses here
     fem::AnalysisType type = fem::AnalysisType::Static;
@@ -942,10 +963,10 @@ uint64_t MakeFirstSimulation(ui::AppState& state, const std::string& m,
         !fem::AnalysisTypeFromString(want, type))
       throw std::runtime_error("study type '" + want +
                                "' is not one of: " + fem::kAnalysisTypeNames);
-    if (type == fem::AnalysisType::Topology && state.assembly)
+    if (type == fem::AnalysisType::Topology && onAssembly)
       throw std::runtime_error("topology optimisation is a part study; an "
                                "assembly study is static or modal");
-    if (type == fem::AnalysisType::Thermal && state.assembly)
+    if (type == fem::AnalysisType::Thermal && onAssembly)
       throw std::runtime_error(
           "a thermal study is a part study's: an assembly study does not "
           "solve heat yet (docs/simulation/README.md#not-done)");
@@ -960,14 +981,14 @@ uint64_t MakeFirstSimulation(ui::AppState& state, const std::string& m,
       if (const std::string why = fem::StudyModelRefusal(model, type);
           !why.empty())
         throw std::runtime_error(why);
-      if (model == fem::StudyModel::Beam && state.assembly)
+      if (model == fem::StudyModel::Beam && onAssembly)
         throw std::runtime_error("a beam study is a part's: it reads one "
                                  "part's tube members");
     }
   } else if (p.contains("study")) {
     throw std::runtime_error("no such study");
   }
-  return ui::SimulationSlotFor(state, state.parts[state.activePart].id, true);
+  return ui::SimulationSlotFor(state, subject->id, true);
 }
 
 // A display call's simulation, brought forward and in simulation mode.
@@ -1431,7 +1452,10 @@ static constexpr MethodDoc SimulationMethods[] = {
      "Add a study {type: static|modal|topology|buckling|thermal, name?} to a "
      "simulation (`simulation`, or as enter_simulation finds one); on a part "
      "or an assembly that has none, its simulation is made, behind the tab "
-     "in front, which does not switch. "
+     "in front, which does not switch. `subject` (a part's or an "
+     "assembly's tab, name or id) names whose simulation, whatever is in "
+     "front; without it, the simulation in front, else the part or assembly "
+     "in front. The answer says `subject` {id, name}. "
      "(thermal: steady heat conduction, a part study's; "
      "docs/simulation/README.md#thermal). `kind` is "
      "accepted for the same thing — the enum, the file and `list_studies` "
@@ -1452,7 +1476,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(add_load point_mm), solved in milliseconds on the call; `solver: "
      "calculix` solves it on CalculiX's B32R beams instead "
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
-     "kind, material, model, name, type, simulation"},
+     "kind, material, model, name, type, simulation, subject"},
     {"remove_study",
      "Remove a study {id}. `study` names the same thing here and in every "
      "verb that ACTS ON a study (set_study, mesh_study, run_study, "
@@ -3244,6 +3268,15 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     // other add_ verbs take (add_mate, add_load, add_cam_op, add_relation).
     // This one asked for `kind` and then reported `type` back, so the word
     // you wrote was not the word you read. Both are accepted.
+    if (p.contains("subject")) {
+      const ui::PartSlot& named = SubjectSlotOf(state, p.at("subject"));
+      if (host.sim->Subject().docId != named.id)
+        throw std::runtime_error(
+            "simulation '" +
+            state.parts[*ui::SlotIndexById(state, simSlot)].name +
+            "' analyses '" + host.sim->Subject().name + "', not the subject '" +
+            named.name + "'");
+    }
     fem::AnalysisType type = fem::AnalysisType::Static;
     const bool hasKind = p.contains("kind") || p.contains("type");
     const std::string want = p.contains("type")
@@ -3287,7 +3320,16 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     json out{{"id", s->id},
              {"name", s->name},
-             {"type", fem::AnalysisTypeToString(s->type)}};
+             {"type", fem::AnalysisTypeToString(s->type)},
+             // Whose study it is: a caller that assumed the part in front
+             // sees at once that it was another.
+             {"subject",
+              {{"id", host.sim->Subject().docId},
+               {"name", [&] {
+                  const auto at =
+                      ui::SlotIndexById(state, host.sim->Subject().docId);
+                  return at ? state.parts[*at].name : host.sim->Subject().name;
+                }()}}}};
     if (s->IsBeam())
       out["model"] = "beam";
     if (s->material)

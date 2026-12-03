@@ -41,6 +41,12 @@ def expect(condition, message):
         raise AssertionError(message)
 
 
+def st_sim(a, subject):
+    """The name of `subject`'s simulation tab."""
+    sims = a.list_simulations()["simulations"]
+    return next(s["name"] for s in sims if s["subject"]["name"] == subject)
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -90,6 +96,26 @@ def main():
                        f"alpha's volume is 1000, got {value}")
             if name == "bodies":
                 expect(value == "A", f"alpha's body is A, got {value!r}")
+
+        # ---- A study goes where it is told, not where a read left things --
+        # mass_properties on alpha (beta in front) leaves beta in front, so
+        # add_study without a subject is beta's -- and its answer says so;
+        # with `subject` it is alpha's whatever is in front.
+        a.mass_properties(part="alpha")
+        expect(active_bodies() == ["B"], "mass_properties switched the tab")
+        st = a.add_study(name="beta's")
+        expect(st["subject"]["name"] == "beta",
+               f"add_study after a read of alpha is beta's: {st}")
+        st = a.add_study(name="alpha's", subject="alpha")
+        expect(st["subject"]["name"] == "alpha",
+               f"add_study {{subject: alpha}} is alpha's: {st}")
+        expect(active_bodies() == ["B"], "add_study {subject} switched the tab")
+        try:
+            a.add_study(name="x", subject="alpha", simulation=st_sim(a, "beta"))
+            raise AssertionError("a subject the simulation does not analyse "
+                                 "was accepted")
+        except RuntimeError as e:
+            expect("not the subject" in str(e), f"the refusal says why: {e}")
 
         # ---- The same from an ASSEMBLY tab, where there is no part doc ----
         rig = a.assembly("rig")

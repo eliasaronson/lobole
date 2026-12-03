@@ -1066,10 +1066,20 @@ static std::string BatchRefusalFor(const ui::AppState& state,
       if (display && (named != 0 ? named != front : front == 0))
         return "shows a simulation that is not the active tab: it would "
                "switch to it, and a batch's rollback cannot switch back";
-      if (m == "add_study" && named == 0 && front == 0 && active != nullptr &&
+      // rpc-params: subject
+      const ui::PartSlot* target = active;
+      if (m == "add_study" && params.contains("subject"))
+        for (const ui::PartSlot& slot : state.parts)
+          if ((params.at("subject").is_string() &&
+               slot.name == params.at("subject").get<std::string>()) ||
+              (params.at("subject").is_number_unsigned() &&
+               slot.id == params.at("subject").get<uint64_t>()))
+            target = &slot;
+      if (m == "add_study" && named == 0 &&
+          (front == 0 || params.contains("subject")) && target != nullptr &&
           !params.contains("simulation") &&
-          ui::SimulationSlotsFor(state, active->id).empty())
-        return "would make '" + active->name +
+          ui::SimulationSlotsFor(state, target->id).empty())
+        return "would make '" + target->name +
                "' its first simulation, a tab of its own, which a batch's "
                "rollback cannot take away -- add one study first, outside "
                "the batch";
