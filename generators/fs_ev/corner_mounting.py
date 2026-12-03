@@ -86,6 +86,20 @@ CAP_SCREW_R = 30.0
 CAP_SCREWS = 4
 CAP_BOLT = ("iso4762", "M5", 16.0)
 CAP_PART = "Motor end cap"
+# The cooling jacket (AMK: "the liquid cooling jacket must be designed and
+# constructed by the user"): the 1.5 mm annulus between the motor's housing
+# and the sleeve (fs_corner.SHIELD_GAP), sealed by an O-ring at each end,
+# fed and drained through the end cap. Two bosses on the cap's inboard
+# face take the coolant fittings (G 1/8, tapped 8.8), at r 42 either side
+# of the top (70 / 110 deg from the corner's x, which is the car's -x: the
+# front port forward of the top, the rear one behind it), each drilled
+# through to a groove in the cap's boss that meets the annulus; the motor's
+# lead leaves through an M20 x 1.5 gland behind the centre (180 deg, r 24).
+PORT_R = 42.0
+PORT_ANG = (70.0, 110.0)
+PORT_BOSS = (8.0, 8.0)          # its radius, its height off the cap's face
+PORT_TAP = 8.8                  # G 1/8 tapping
+GLAND = {"r": 24.0, "ang": 180.0, "hole": 20.5}
 
 
 def ang_pts(n, r, phase=0.0):
@@ -167,17 +181,54 @@ def build_cap(d):
     """The motor's end cap (one part for all four corners): a plate on
     the sleeve's end face and a boss on the motor's face."""
     d.call("add_part", name=CAP_PART)
-    _revolve_ring(d, CAP_PART, "plate", 0.0, SLEEVE_OUT,
-                  SLEEVE_END - CAP_T, SLEEVE_END)
+    plate = _revolve_ring(d, CAP_PART, "plate", 0.0, SLEEVE_OUT,
+                          SLEEVE_END - CAP_T, SLEEVE_END)
     _revolve_ring(d, CAP_PART, "boss", 0.0, SLEEVE_IN - 1.0, SLEEVE_END,
                   L["motor"][0])
     mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
     M.drill(d, CAP_PART, axial_holes(mp, SLEEVE_END - CAP_T - 0.5,
                                      L["motor"][0] + 0.5,
                                      M.clearance_d("M5")), "screw hole")
+    # the coolant ports' bosses and their tapped holes, the lead's gland
+    u_f = SLEEVE_END - CAP_T
+    br, bh = PORT_BOSS
+    pp = port_pts()
+    for k, (x, y) in enumerate(pp):
+        d.call("set_active_part", part=CAP_PART)
+        sk = M.ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"port boss {k + 1}", "plane": {
+                "origin": [0.0, 0.0, float(u_f - bh)],
+                "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]},
+            "entities": [{"type": "circle", "center": [float(x), float(y)],
+                          "radius": float(br)}]}), "port boss")
+        bf = M.ok(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"port boss {k + 1}",
+            "sketch_id": sk["id"], "distance": float(bh),
+            "mode": "new_body"}), "port boss")["id"]
+        # one machined plate: the boss fused to it
+        plate = M.ok(d.call("add_feature", feature={
+            "type": "Boolean", "name": f"port boss {k + 1} on the plate",
+            "target_id": plate, "tool_id": bf, "op": "union"}),
+            "port boss")["id"]
+    M.drill(d, CAP_PART, axial_holes(pp, u_f - bh - 0.5, SLEEVE_END + 0.5,
+                                     PORT_TAP), "coolant port (G 1/8)")
+    M.drill(d, CAP_PART, axial_holes([gland_pt()], u_f - 0.5,
+                                     L["motor"][0] + 0.5, GLAND["hole"]),
+            "lead gland (M20 x 1.5)")
     d.call("set_active_part", part=CAP_PART)
     for b in range(len(d.call("get_state")["bodies"])):
         d.call("set_material", body=b, material="aluminum_7075_t6")
+
+
+def port_pts():
+    """The coolant ports' centres in the cap's frame (x, y)."""
+    return [(PORT_R * math.cos(math.radians(a)),
+             PORT_R * math.sin(math.radians(a))) for a in PORT_ANG]
+
+
+def gland_pt():
+    a = math.radians(GLAND["ang"])
+    return (GLAND["r"] * math.cos(a), GLAND["r"] * math.sin(a))
 
 
 def fasteners_local():

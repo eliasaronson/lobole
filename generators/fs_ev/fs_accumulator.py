@@ -1425,15 +1425,172 @@ def _mass_override(d, part, mass_g):
                      mass_g=mass_g * b["volume_mm3"] / v), f"{part} mass")
 
 
+def _look(d, fid, rgb, rough=0.5, metal=0.0):
+    d.call("set_appearance", feature_id=fid, color=list(rgb),
+           roughness=rough, metallic=metal)
+
+
+BLACK_ = (0.015, 0.015, 0.016)
+GREEN_PCB = (0.02, 0.12, 0.05)
+ZINC_ = (0.55, 0.56, 0.58)
+
+
+def _rbox(d, name, xs, ys, zs, r):
+    """A box whose vertical edges are rounded r (lines and tangent arcs)."""
+    import _lib as L
+    pts = [((xs[0], ys[0]), r), ((xs[1], ys[0]), r), ((xs[1], ys[1]), r),
+           ((xs[0], ys[1]), r)]
+    return _extrude(d, name, _plane_z(zs[0]), L.rounded(pts),
+                    zs[1] - zs[0])
+
+
+def _cyl(d, name, c, axis, a, b, r, ri=0.0):
+    """A cylinder (a tube for ri > 0) along the world axis 'x', 'y' or
+    'z' through c (the other two coordinates), from a to b along it."""
+    if axis == "z":
+        plane, cc = _plane_z(a), (c[0], c[1])
+    elif axis == "x":
+        plane, cc = _plane_x(a), (c[0], c[1])
+    else:
+        plane = {"origin": [0.0, float(a), 0.0], "normal": [0.0, 1.0, 0.0],
+                 "uAxis": [0.0, 0.0, 1.0]}       # u = z, v = x
+        cc = (c[1], c[0])
+    ents = [{"type": "circle", "center": [float(cc[0]), float(cc[1])],
+             "radius": float(r)}]
+    if ri > 0:
+        ents.append({"type": "circle", "center": [float(cc[0]),
+                                                   float(cc[1])],
+                     "radius": float(ri)})
+    return _extrude(d, name, plane, ents, b - a)
+
+
+def _item_shape(d, it):
+    """The bay item as its datasheet draws it, inside its envelope (the
+    boxes the holds and the clearances are sized on): an AIR's base,
+    can and power studs; a fuse's barrel and tags on its holder; a
+    resistor's finned case; a board's PCB, its parts and connectors; a
+    fan's frame, venturi and hub; a connector's flange and body."""
+    nm = it["part"]
+    bx = {b[0]: b[1:] for b in it["boxes"]}
+    if "feet" in bx:
+        xs, ys, zs = bx["feet"]
+        _box(d, "feet", xs, ys, zs)
+    if nm.startswith("TSAC AIR"):
+        xs, ys, zs = bx["body (envelope)"]
+        cx, cy = sum(xs) / 2, sum(ys) / 2
+        _rbox(d, "base", xs, ys, (zs[0], zs[0] + 22.0), 6.0)
+        _cyl(d, "can", (cx, cy), "z", zs[0] + 22.0, zs[1] - 12.0, 27.0)
+        _cyl(d, "cap", (cx, cy), "z", zs[1] - 12.0, zs[1] - 8.0, 22.0)
+        for dx in (-13.0, 13.0):
+            f = _cyl(d, f"stud {dx:+.0f}", (cx + dx, cy), "z", zs[1] - 8.0,
+                     zs[1], 4.0)
+            _look(d, f, ZINC_, 0.3, 1.0)
+    elif nm.startswith("TSAC main fuse"):
+        xs, ys, zs = bx["body (envelope)"]
+        cy = sum(ys) / 2
+        _rbox(d, "holder", xs, ys, (zs[0], zs[0] + 6.0), 3.0)
+        f = _cyl(d, "barrel", (cy, zs[0] + 6.0 + 8.0), "x", xs[0] + 12.0,
+                 xs[1] - 12.0, 8.0)
+        _look(d, f, (0.7, 0.7, 0.68), 0.6)
+        for x0 in (xs[0], xs[1] - 12.0):
+            f = _box(d, f"tag {x0:.0f}", (x0, x0 + 12.0), (cy - 7.0,
+                                                            cy + 7.0),
+                     (zs[0] + 6.0, zs[0] + 9.0))
+            _look(d, f, (0.7, 0.45, 0.25), 0.3, 1.0)
+    elif nm.startswith("TSAC precharge relay"):
+        xs, ys, zs = bx["body (envelope)"]
+        cx, cy = sum(xs) / 2, sum(ys) / 2
+        _rbox(d, "case", xs, ys, (zs[0], zs[1] - 8.0), 4.0)
+        for dy in (-8.0, 8.0):
+            f = _cyl(d, f"stud {dy:+.0f}", (cx, cy + dy), "z", zs[1] - 8.0,
+                     zs[1], 3.0)
+            _look(d, f, ZINC_, 0.3, 1.0)
+    elif nm.startswith("TSAC precharge resistor"):
+        xs, ys, zs = bx["body (envelope)"]
+        _rbox(d, "case", xs, ys, (zs[0], zs[0] + 9.0), 2.0)
+        for k in range(4):
+            y0 = ys[0] + 2.0 + k * (ys[1] - ys[0] - 5.5) / 3.0
+            _box(d, f"fin {k + 1}", (xs[0] + 3.0, xs[1] - 3.0),
+                 (y0, y0 + 1.5), (zs[0] + 9.0, zs[1]))
+    elif nm.startswith(("TSAC IMD", "TSAC AMS master")):
+        xs, ys, zs = bx["board (envelope)"]
+        f = _box(d, "PCB", xs, ys, (zs[0] + 3.0, zs[0] + 4.6))
+        _look(d, f, GREEN_PCB, 0.45)
+        for k, (fx, fy) in enumerate(((0.25, 0.3), (0.7, 0.35),
+                                      (0.45, 0.7))):
+            x0 = xs[0] + fx * (xs[1] - xs[0])
+            y0 = ys[0] + fy * (ys[1] - ys[0])
+            _rbox(d, f"part {k + 1}", (x0 - 8.0, x0 + 8.0),
+                  (y0 - 10.0, y0 + 10.0), (zs[0] + 4.6, zs[1] - 1.0), 1.5)
+        _rbox(d, "connector", (xs[0] + 4.0, xs[1] - 4.0),
+              (ys[1] - 14.0, ys[1] - 2.0), (zs[0] + 4.6, zs[1]), 1.0)
+        for (px, py) in ((xs[0] + 5.0, ys[0] + 5.0), (xs[1] - 5.0,
+                                                       ys[0] + 5.0),
+                         (xs[0] + 5.0, ys[1] - 5.0), (xs[1] - 5.0,
+                                                       ys[1] - 5.0)):
+            f = _cyl(d, f"standoff {px:.0f} {py:.0f}", (px, py), "z",
+                     zs[0], zs[0] + 3.0, 3.0)
+            _look(d, f, ZINC_, 0.3, 1.0)
+    elif nm.startswith("TSAC fan"):
+        xs, ys, zs = bx["fan (envelope)"]
+        cx, cy = sum(xs) / 2, sum(ys) / 2
+        import _lib as L
+        pts = [((xs[0], ys[0]), 5.0), ((xs[1], ys[0]), 5.0),
+               ((xs[1], ys[1]), 5.0), ((xs[0], ys[1]), 5.0)]
+        ents = L.rounded(pts) + [{"type": "circle", "center": [cx, cy],
+                                  "radius": 44.0}]
+        _extrude(d, "frame", _plane_z(zs[0]), ents, zs[1] - zs[0])
+        _cyl(d, "hub", (cx, cy), "z", zs[0] + 2.0, zs[1] - 2.0, 19.0)
+        for k, (ux, uy) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
+            x0, x1 = sorted((cx + ux * 19.0, cx + ux * 44.0)) if ux else \
+                (cx - 2.0, cx + 2.0)
+            y0, y1 = sorted((cy + uy * 19.0, cy + uy * 44.0)) if uy else \
+                (cy - 2.0, cy + 2.0)
+            _box(d, f"strut {k + 1}", (x0, x1), (y0, y1),
+                 (zs[0], zs[0] + 4.0))
+    elif nm.startswith(("TSAC HV connector", "TSAC LV connector")):
+        key = "header (envelope)" if "HV" in nm else "receptacle (envelope)"
+        xs, ys, zs = bx[key]
+        # the flange on the wall's face, the body standing out
+        f = _extrude(d, "flange", {"origin": [0.0, float(ys[0]), 0.0],
+                                   "normal": [0.0, 1.0, 0.0],
+                                   "uAxis": [0.0, 0.0, 1.0]},
+                     __import__("_lib").rounded(
+                         [((zs[0] - 4.0, xs[0] - 4.0), 3.0),
+                          ((zs[1] + 4.0, xs[0] - 4.0), 3.0),
+                          ((zs[1] + 4.0, xs[1] + 4.0), 3.0),
+                          ((zs[0] - 4.0, xs[1] + 4.0), 3.0)]), 3.0)
+        f = _extrude(d, "body", {"origin": [0.0, float(ys[0] + 3.0), 0.0],
+                                 "normal": [0.0, 1.0, 0.0],
+                                 "uAxis": [0.0, 0.0, 1.0]},
+                     __import__("_lib").rounded(
+                         [((zs[0], xs[0]), 5.0), ((zs[1], xs[0]), 5.0),
+                          ((zs[1], xs[1]), 5.0), ((zs[0], xs[1]), 5.0)]),
+                     ys[1] - ys[0] - 3.0)
+        if "HV" in nm:
+            _look(d, f, (0.8, 0.18, 0.0), 0.45)
+    elif nm.startswith("TSAC voltage indicator"):
+        xs, ys, zs = bx["indicator (envelope)"]
+        cx, cz = sum(xs) / 2, sum(zs) / 2
+        _cyl(d, "bezel", (cx, cz), "y", ys[0], ys[0] + 3.0, 9.5)
+        f = _cyl(d, "lens", (cx, cz), "y", ys[0] + 3.0, ys[1], 7.0)
+        _look(d, f, (0.6, 0.01, 0.01), 0.1)
+    else:
+        for name, xs, ys, zs in it["boxes"]:
+            _box(d, name, xs, ys, zs)
+
+
 def build_envelopes(d):
     """Every bay item (electrical_items) as its own part at its first
-    placement, its mass on its envelope, its source declared (a bought
+    placement, drawn as its datasheet shows it within its envelope
+    (_item_shape), its mass on its bodies, its source declared (a bought
     item's catalogue mass where the vendor gives one)."""
     rows = []
     for it in electrical_items():
         _new_part(d, it["part"])
-        for name, xs, ys, zs in it["boxes"]:
-            _box(d, name, xs, ys, zs, "plastic_black")
+        _item_shape(d, it)
+        for i in range(len(d.call("get_state")["bodies"])):
+            d.call("set_material", body=i, material="plastic_black")
         _mass_override(d, it["part"], it["mass_g"])
         src = dict(it["source"])
         if src.get("_catalogue_mass"):

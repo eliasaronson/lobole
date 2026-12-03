@@ -204,6 +204,9 @@ def system_of(lf):
     if top == "Driver":
         return "driver"
     if top.startswith("Systems"):
+        # the system's sub-assembly (fs_systems.GROUPS) names its row
+        if len(lf["path"]) > 1 and lf["path"][1] in SYSTEM_FOLDERS:
+            return "systems: " + SYSTEM_FOLDERS[lf["path"][1]]
         return "systems: " + systems_group(part)
     return "other"
 
@@ -243,7 +246,24 @@ SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 # round 4 (fs_safety, fs_brakes)
                 "AIP", "Impact attenuator front plate", "Harness shoulder tabs",
                 "Harness eye bosses", "Rear jacking bar", "Push bar eyes",
-                "Brake union tabs", "Brake tee tab")
+                "Brake union tabs", "Brake tee tab",
+                # the realism round
+                "Dash panel", "Pump bracket", "Paddles (CFRP)",
+                "Paddle brackets")
+
+
+# `Systems (car)`'s sub-assemblies (fs_systems.GROUPS) and the mass
+# budget's row each is weighed in; their fasteners are their system's
+SYSTEM_FOLDERS = {
+    "TS bay and inverters": "inverters",
+    "LV system": "LV and shutdown",
+    "Shutdown circuit and lights": "LV and shutdown",
+    "Cooling": "cooling",
+    "Dash and driver controls": "dash and controls",
+    "Harness": "harness",
+    "Driver safety, IA and jacking": "safety (IA, AIP, harness, jacking)",
+    "Brake lines": "brake lines",
+}
 
 
 def systems_group(part):

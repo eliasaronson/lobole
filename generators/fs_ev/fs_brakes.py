@@ -227,13 +227,27 @@ def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
     nn = np.asarray(n, float)
     a = h - nn * (t["t"] + UNION["in"])
     b = h + nn * UNION["out"]
-    D.body(UNION_PART, FS.cyl(f"union {tag}", a, b, UNION["r"]))
-    D.body(UNION_PART, FS.cyl(f"union nut {tag}", h, h + nn *
-                              UNION["flange_t"], UNION["flange_r"]))
-    D.joint("clamp", (UNION_PART, tuple(h + nn * 0.5 * UNION["flange_t"]),
-                      "cylinder", UNION["flange_r"], None),
-            ("Brake union tabs (frame weld-on)", tuple(h), "plane", None,
-             tuple(nn)), f"the union's jam nut on its tab ({tag})")
+    # the union: its body through the tab, the jam nut (a hex) on the
+    # tab's face, the 37 deg cone and its thread at each end
+    import fs_shapes as SH
+    L = float(np.linalg.norm(b - a))
+    r = UNION["r"]
+    D.body(UNION_PART, SH.rev(f"union {tag}", a, nn,
+                              [(1.0, 0.0), (r - 1.2, 0.0), (r, 2.0),
+                               (r, L - 2.0), (r - 1.2, L), (1.0, L)],
+                              look=SH.ANOD_BLUE))
+    D.body(UNION_PART, {"k": "plate", "name": f"union nut {tag}",
+                        "o": [float(v) for v in h], "u": [float(v) for v in
+                                                          SH.any_perp(nn)],
+                        "n": [float(v) for v in nn],
+                        "poly": SH.hexagon(2 * UNION["flange_r"] * 0.87),
+                        "t": UNION["flange_t"], "holes": [(0.0, 0.0, 2 * r)],
+                        "loops": [], "look": SH.ANOD_BLUE})
+    D.joint("clamp", (UNION_PART, tuple(h + SH.any_perp(nn) * 6.0),
+                      "plane", None, tuple(-nn)),
+            ("Brake union tabs (frame weld-on)", tuple(h + SH.any_perp(nn)
+                                                       * 6.0), "plane",
+             None, tuple(nn)), f"the union's jam nut on its tab ({tag})")
     return {"line_end": a, "out": b, "dir": nn, "hole": h}
 
 

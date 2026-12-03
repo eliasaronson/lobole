@@ -254,11 +254,14 @@ def harness(D, g):
     for s, tag in ((1.0, "L"), (-1.0, "R")):
         m = np.array([1.0, s, 1.0])
         # the snap hook on the eye
-        D.body(HARNESS, FS.box(f"snap hook {tag}", (hx - HOOK[0] / 2,
-                                                    hx + HOOK[0] / 2),
-                               sorted((s * (EYE_Y - HOOK[1] / 2),
-                                       s * (EYE_Y + HOOK[1] / 2))),
-                               H["hook_z"]))
+        # (a forged hook: its side profile rounded, 8 mm thick)
+        import fs_shapes as SH
+        z0h, z1h = H["hook_z"]
+        D.body(HARNESS, SH.rplate(
+            f"snap hook {tag}", (hx - HOOK[0] / 2, s * EYE_Y + HOOK[1] / 2,
+                                 z0h), (1, 0, 0), (0, 0, 1),
+            FS.rect(0, HOOK[0], 0, z1h - z0h), HOOK[1],
+            [6.0, 6.0, 4.0, 4.0], look=SH.STEEL))
         ht = H["hook_top"] * m
         lap0 = ht + unit(H["lap_end"] * m - ht) * 25.0
         D.body(HARNESS, FS.cyl(f"lap belt adjuster {tag}", ht, lap0, 6.0))

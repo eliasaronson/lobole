@@ -29,6 +29,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import fs_shapes as SH              # noqa: E402
 import fs_spec as S                  # noqa: E402
 import fs_systems_calc as SC         # noqa: E402
 
@@ -101,6 +102,10 @@ class Design:
         self.notes = []
         self._firewall = []     # (x, y, z, d) where the harness passes it
         self.joints = []
+        # the system each part and fastener is filed under (design() sets
+        # it before each system): `Systems (car)` holds one sub-assembly
+        # per system (GROUPS)
+        self.group = None
 
     def part(self, name, material, source, mirror=False, mass_g=None,
              sheet=None, drawing=False, print_process=None, group=None,
@@ -109,7 +114,7 @@ class Design:
             "name": name, "material": material, "source": source,
             "mirror": mirror, "mass_g": mass_g, "sheet": sheet,
             "drawing": drawing, "print": print_process, "bodies": [],
-            "group": group, "occurrences": occurrences})
+            "group": group or self.group, "occurrences": occurrences})
         return p
 
     def body(self, part, b):
@@ -137,7 +142,7 @@ class Design:
         f = {"std": std, "size": size, "length": float(length),
              "head": [float(v) for v in head],
              "axis": [float(v) for v in unit(axis)], "grip": float(grip),
-             "nut": nut, "washer": washer, "why": why}
+             "nut": nut, "washer": washer, "why": why, "group": self.group}
         self.fasteners.append(f)
         if both:
             m = dict(f, head=[float(v) for v in mir(head)],
@@ -146,7 +151,8 @@ class Design:
         return f
 
     def route(self, name, kind, pts, od, wall=0.0, part=None, mirror=True,
-              source=None, material="rubber", kg_m=None, bend_r=None):
+              source=None, material="rubber", kg_m=None, bend_r=None,
+              look=None):
         r = {"name": name, "kind": kind, "points": [list(map(float, p))
                                                     for p in pts],
              "od": float(od), "wall": float(wall), "mirror": mirror,
@@ -157,14 +163,21 @@ class Design:
             self.part(nm, material, source, mirror=mirror)
         L = route_length(r["points"])
         r["length_mm"] = round(L, 1)
-        self.body(nm, {"k": "pipe", "name": name, "pts": r["points"],
-                       "od": od, "wall": wall, "rb": r["bend_r"]})
+        b = self.body(nm, {"k": "pipe", "name": name, "pts": r["points"],
+                           "od": od, "wall": wall, "rb": r["bend_r"]})
+        if look or kind in ROUTE_LOOK:
+            b["look"] = look or ROUTE_LOOK[kind]
         if kg_m:
             pp = self.parts[nm]
             pp["mass_g"] = (pp.get("mass_g") or 0.0) + kg_m * L
             pp.setdefault("mass_rows", []).append(
                 {"route": name, "length_mm": round(L, 1), "kg_m": kg_m})
         return r
+
+
+# how each kind of route looks (set_appearance; the mass is by the metre)
+ROUTE_LOOK = {"hv": SH.ORANGE, "lv": SH.BLACK, "conduit": SH.BLACK,
+              "hose": SH.SILICONE_BLUE}
 
 
 def route_length(pts):
@@ -408,13 +421,108 @@ def ts_bay(D, g):
                     (0, 1, 0), rect(0, pl, 0, pw), ph,
                     [(xs - INV_X[0], ys - (yc - pw / 2), d) for xs, ys, d
                      in th]))
-    D.body(I, box("power stage and controller (envelope)",
-                  (INV_X[0] + 1.5, INV_X[1] - 1.5),
-                  (yc - INV["w"] / 2, yc + INV["w"] / 2),
-                  (zf + ph, zf + INV["h"])))
-    D.parts[I]["mass_split"] = {"cold plate": 2000.0,
-                                "power stage and controller (envelope)":
-                                    4300.0}
+    D.parts[I]["bodies"][-1]["mass_g"] = 2000.0
+    D.parts[I]["bodies"][-1]["look"] = SH.ALU
+    # the two inverters on the plate, as AMK's drawing and product view
+    # show them (PDK 205481 5.1, 3.3): each a power stage (its module and
+    # board) and, on four posts, the controller card under an X-braced
+    # top frame; between them the connection board and the DC link. The
+    # 4.3 kg over the plate is shared by estimate (the stages 1.3 kg each,
+    # the cards and frames 0.45, the centre 0.8)
+    y0, y1 = yc - INV["w"] / 2 + 1.5, yc + INV["w"] / 2 - 1.5
+    zt = zf + INV["h"]
+    GREEN_PCB = {"color": [0.02, 0.12, 0.05], "roughness": 0.45,
+                 "metallic": 0.0}
+    BLUE_PCB = {"color": [0.05, 0.12, 0.3], "roughness": 0.45,
+                "metallic": 0.0}
+    for k, (xa, xb) in enumerate(((INV_X[0] + 3.0, INV_X[0] + 153.0),
+                                  (INV_X[1] - 153.0, INV_X[1] - 3.0))):
+        tag = "I1" if k == 0 else "I2"
+        D.body(I, dict(SH.rplate(f"{tag} power module", (xa + 20.0, y0 + 30.0,
+                                                          zf + ph),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, xb - xa - 40.0, 0, y1 - y0 - 60.0),
+                                 22.0, 4.0, look=SH.BLACK), mass_g=900.0))
+        D.body(I, dict(SH.rplate(f"{tag} power board", (xa, y0, zf + ph + 22.0),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, xb - xa, 0, y1 - y0), 2.0, 3.0,
+                                 look=GREEN_PCB), mass_g=250.0))
+        D.body(I, dict(SH.rplate(f"{tag} gate board", (xa + 10.0, y0 + 10.0,
+                                                        zf + ph + 62.0),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, xb - xa - 20.0, 0, y1 - y0 - 20.0),
+                                 2.0, 3.0, look=GREEN_PCB), mass_g=150.0))
+        for (px, py) in ((xa + 5.0, y0 + 5.0), (xb - 5.0, y0 + 5.0),
+                         (xa + 5.0, y1 - 5.0), (xb - 5.0, y1 - 5.0)):
+            D.body(I, dict(SH.rev(f"{tag} post {px:.0f} {py:.0f}",
+                                  (px, py, zf + ph), (0, 0, 1),
+                                  [(0.0, 0.0), (3.5, 0.0),
+                                   (3.5, zt - 4.0 - zf - ph),
+                                   (0.0, zt - 4.0 - zf - ph)],
+                                  look=SH.STEEL), mass_g=10.0))
+        D.body(I, dict(SH.rplate(f"{tag} controller card", (xa, y0,
+                                                             zt - 6.0),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, xb - xa, 0, y1 - y0), 1.6, 3.0,
+                                 look=BLUE_PCB), mass_g=120.0))
+        # the top frame: a 2 mm plate, an X left between four windows
+        w, h_ = xb - xa, y1 - y0
+        cx_, cy_ = w / 2, h_ / 2
+        win = []
+        for (ax_, ay_), (bx_, by_) in (((10.0, 10.0), (w - 10.0, 10.0)),
+                                       ((w - 10.0, 10.0), (w - 10.0,
+                                                           h_ - 10.0)),
+                                       ((w - 10.0, h_ - 10.0),
+                                        (10.0, h_ - 10.0)),
+                                       ((10.0, h_ - 10.0), (10.0, 10.0))):
+            # a triangle between the edge and the X's centre, inset 8
+            m = ((ax_ + bx_) / 2, (ay_ + by_) / 2)
+            tri = [(ax_ + (cx_ - ax_) * 0.12, ay_ + (cy_ - ay_) * 0.12),
+                   (bx_ + (cx_ - bx_) * 0.12, by_ + (cy_ - by_) * 0.12),
+                   (cx_ + (m[0] - cx_) * 0.25, cy_ + (m[1] - cy_) * 0.25)]
+            # each window shrunk about its centre: the frame's diagonals
+            # stand between them
+            tc = (sum(q[0] for q in tri) / 3, sum(q[1] for q in tri) / 3)
+            tri = [(tc[0] + 0.75 * (q[0] - tc[0]), tc[1] + 0.75 * (q[1]
+                                                                 - tc[1]))
+                   for q in tri]
+            win.append((tc[0], tc[1], 0.0, tri))
+        D.body(I, dict(SH.rplate(f"{tag} top frame", (xa, y0, zt - 4.0),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, w, 0, h_), 2.0, 4.0, holes=win,
+                                 look=SH.ALU), mass_g=330.0))
+    xc0, xc1 = INV_X[0] + 153.0, INV_X[1] - 153.0
+    D.body(I, dict(SH.rplate("connection board", (xc0 + 14.0, y0 + 10.0,
+                                                   zf + ph),
+                             (1, 0, 0), (0, 1, 0),
+                             rect(0, 2.0, 0, y1 - y0 - 20.0), 95.0, 1.0,
+                             look=GREEN_PCB), mass_g=150.0))
+    for k, yy in enumerate((y0 + 40.0, y0 + 90.0, y0 + 140.0)):
+        D.body(I, dict(SH.rev(f"DC link capacitor {k + 1}",
+                              ((xc0 + xc1) / 2.0 + 6.0, yy, zf + ph),
+                              (0, 0, 1), [(0.0, 0.0), (11.0, 0.0),
+                                          (11.0, 58.0, 1.5), (0.0, 58.0)],
+                              look=SH.BLUE), mass_g=150.0))
+    # the power terminals the cables land on: the DC link's (rear end,
+    # outboard), each channel's motor phases (I2's at the rear end, I1's
+    # on its outboard side)
+    for nm_, xs_, ys_, zs_ in (
+            ("DC terminal block", (INV_X[1] - 19.5, INV_X[1] - 1.5),
+             (yc + 56.0, yc + 88.0), (zf + ph + 24.0, zf + ph + 70.0)),
+            ("I2 phase terminals", (INV_X[1] - 19.5, INV_X[1] - 1.5),
+             (yc + 22.0, yc + 50.0), (zf + ph + 2.0, zf + ph + 22.0)),
+            ("I1 phase terminals", (INV_X[0] + 35.0, INV_X[0] + 65.0),
+             (yc + INV["w"] / 2 - 15.0, yc + INV["w"] / 2),
+             (zf + ph + 72.0, zf + ph + 100.0))):
+        D.body(I, dict(SH.rplate(nm_, (xs_[0], ys_[0], zs_[0]), (1, 0, 0),
+                                 (0, 1, 0), rect(0, xs_[1] - xs_[0], 0,
+                                                 ys_[1] - ys_[0]),
+                                 zs_[1] - zs_[0], 2.0, look=SH.BLACK),
+                       mass_g=20.0))
+    for b_ in SH.rect_connector("X08 logic connector",
+                                ((xc0 + xc1) / 2.0, y0 + 20.0, zt - 20.0),
+                                (0, 0, 1), 22.0, 12.0, 20.0, up=(1, 0, 0)):
+        D.body(I, dict(b_, mass_g=20.0))
     # --- lid (Al, TS side) and its insulator (FR4, driver side) -------------
     yl = 262.0
     lid_poly = rect(x0 - 3.0, 1171.0, -yl, yl)   # 0.5 over the front
@@ -521,6 +629,104 @@ def enclosure_walls(D):
                         [(x - x0 - wt, z - zf, d) for x, z, d in H[side]]))
 
 
+def unit_bodies(nm, o, size):
+    """The LV plate's units as their datasheets draw them, on their base
+    at o (the min corner), size (x, y, z)."""
+    x, y, z = map(float, o)
+    lx, ly, lz = size
+    out = []
+    if nm.startswith("VCU"):
+        # AEM VCU200: a black anodised die-cast case, ribbed lid, its two
+        # sealed connectors on the +x end (the harness side)
+        out.append(SH.rplate("case", (x, y, z), (1, 0, 0), (0, 1, 0),
+                             rect(0, lx, 0, ly), lz - 6.0, 8.0,
+                             look=SH.ANOD_BLACK))
+        out.append(SH.rplate("lid", (x + 3.0, y + 3.0, z + lz - 6.0),
+                             (1, 0, 0), (0, 1, 0),
+                             rect(0, lx - 6.0, 0, ly - 6.0), 4.0, 6.0,
+                             look=SH.ANOD_BLACK))
+        for k in range(5):
+            out.append(SH.rplate(f"rib {k + 1}", (x + 18.0 + k * 22.0,
+                                                  y + 15.0, z + lz - 2.0),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, 4.0, 0, ly - 30.0), 2.0, 1.5,
+                                 look=SH.ANOD_BLACK))
+        for k, yc in enumerate((y + ly * 0.27, y + ly * 0.73)):
+            out += SH.rect_connector(f"connector {k + 1}",
+                                     (x + lx, yc, z + lz / 2.0), (1, 0, 0),
+                                     62.0, 22.0, 34.0, up=(0, 0, 1))
+    elif nm.startswith("DC-DC"):
+        # MEAN WELL SD-25: the perforated steel case, its terminal block
+        # on the +x end
+        out.append(SH.rplate("case", (x, y, z), (1, 0, 0), (0, 1, 0),
+                             rect(0, lx - 12.0, 0, ly), lz, 1.5,
+                             look=SH.ZINC))
+        for k in range(6):
+            out.append(SH.rplate(f"vent {k + 1}", (x + 10.0 + 9.0 * k,
+                                                   y + 8.0, z + lz),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, 4.0, 0, ly - 16.0), 0.4, 1.8,
+                                 look=SH.BLACK))
+        out.append(SH.rplate("terminal block", (x + lx - 12.0, y + 3.0, z),
+                             (1, 0, 0), (0, 1, 0), rect(0, 12.0, 0, ly - 6.0),
+                             lz * 0.6, 1.0, look=SH.BLACK))
+        for k in range(5):
+            out.append(SH.rev(f"terminal screw {k + 1}",
+                              (x + lx - 6.0, y + 7.0 + k * (ly - 14.0) / 4,
+                               z + lz * 0.6), (0, 0, 1),
+                              [(0.0, 0.0), (2.6, 0.0), (2.6, 1.6),
+                               (0.0, 1.6)], look=SH.ZINC))
+    elif nm.startswith("LV fuse"):
+        # Blue Sea 5045: the black base, six blade fuses, its clear cover
+        out.append(SH.rplate("base", (x, y, z), (1, 0, 0), (0, 1, 0),
+                             rect(0, lx, 0, ly), 12.0, 4.0, look=SH.BLACK))
+        cols = [SH.RED, SH.BLUE, SH.YELLOW, SH.GREEN, SH.RED, SH.WHITE]
+        for k in range(6):
+            out.append(SH.rplate(f"fuse {k + 1}", (x + 12.0 + (k % 2) * 34.0,
+                                                   y + 14.0 + (k // 2)
+                                                   * 26.0, z + 12.0),
+                                 (1, 0, 0), (0, 1, 0), rect(0, 19.0, 0, 5.0),
+                                 18.0, 1.0, look=cols[k]))
+        out.append(SH.rplate("cover", (x + 2.0, y + 2.0, z + lz - 3.0),
+                             (1, 0, 0), (0, 1, 0),
+                             rect(0, lx - 4.0, 0, ly - 4.0), 3.0, 4.0,
+                             look={"color": [0.55, 0.6, 0.62],
+                                   "roughness": 0.08, "metallic": 0.0}))
+    elif nm.startswith(("BSPD", "Shutdown circuit")):
+        # a printed PETG box round the team's board: rounded, its lid
+        # inset, the board's sealed connector on the +x end
+        out.append(SH.rplate("box", (x, y, z), (1, 0, 0), (0, 1, 0),
+                             rect(0, lx, 0, ly), lz - 2.0, 5.0,
+                             look=SH.SATIN_BLACK))
+        out.append(SH.rplate("lid", (x + 2.0, y + 2.0, z + lz - 2.0),
+                             (1, 0, 0), (0, 1, 0),
+                             rect(0, lx - 4.0, 0, ly - 4.0), 2.0, 3.5,
+                             look=SH.BLACK))
+        out += SH.rect_connector("connector", (x + lx, y + ly / 2,
+                                               z + lz / 2 - 2.0),
+                                 (1, 0, 0), 30.0, 13.0, 22.0, up=(0, 0, 1))
+    elif nm.startswith("Inertia"):
+        # Sensata's crash sensor: a round housing on a square flange, the
+        # red reset button on top, its connector on the side
+        out.append(SH.rplate("flange", (x, y, z), (1, 0, 0), (0, 1, 0),
+                             rect(0, lx, 0, ly), 4.0, 6.0, look=SH.BLACK))
+        out.append(SH.rev("housing", (x + lx / 2, y + ly / 2, z + 4.0),
+                          (0, 0, 1), [(0.0, 0.0), (24.0, 0.0),
+                                      (24.0, lz - 16.0, 3.0),
+                                      (16.0, lz - 12.0), (0.0, lz - 12.0)],
+                          look=SH.BLACK))
+        out.append(SH.rev("reset button", (x + lx / 2, y + ly / 2,
+                                           z + lz - 8.0), (0, 0, 1),
+                          [(0.0, -0.5), (9.0, -0.5), (9.0, 8.0, 2.0),
+                           (0.0, 8.0)], look=SH.RED))
+        out += SH.rect_connector("connector", (x + lx / 2 + 24.0,
+                                               y + ly / 2, z + 20.0),
+                                 (1, 0, 0), 16.0, 12.0, 20.0, up=(0, 0, 1))
+    else:
+        raise SystemExit(f"unit_bodies: no shape for {nm}")
+    return out
+
+
 # ---------------------------------------------------------------------------
 LVB = {"x": (842.0, 1110.0), "y": (199.5, 255.5), "wall": 2.0,
        "cells": "8s5p, 40 x A123 ANR26650M1B, axes along x: 4 slices of "
@@ -555,10 +761,21 @@ def lv_battery(D, g):
     D.part(cells, "aluminum_6061_t6", bought(
         "A123 Systems / Lithium Werks", "ANR26650M1B (300832-001), 40 "
         "cells", cm, "https://www.lithiumwerks.com/wp-content/uploads/2022/"
-        "08/26650-Power-Cell-080322.pdf", "the cell block as one envelope "
-        "of the 40 cells (76.0 g each, catalogue)"), mass_g=cm)
-    D.body(cells, box("cell block", (x0 + w, x1 - w), (y0 + w, y1 - w),
-                      (zb + w, zt - w)))
+        "08/26650-Power-Cell-080322.pdf", "the 40 cells, 26 x 65 each "
+        "(76.0 g each, catalogue)"), mass_g=cm)
+    # the 40 cells as they lie: four slices along x, each 2 x 5 (axes
+    # along x), A123's 26 x 65 can
+    rc = 12.95
+    for sl in range(4):
+        xa = x0 + w + 1.0 + sl * 66.0
+        for iy in range(2):
+            for iz in range(5):
+                c = (y0 + w + rc + iy * 2 * rc, zb + w + rc + iz * 2 * rc)
+                D.body(cells, dict(SH.rev(
+                    f"cell {sl + 1}.{iy + 1}.{iz + 1}", (xa, c[0], c[1]),
+                    (1, 0, 0), [(0.0, 0.0), (rc, 0.0, 0.8), (rc, 65.0, 0.8),
+                                (0.0, 65.0)], look=SH.GREEN),
+                    mass_g=SC.LFP_CELL["mass_g"]))
     # feet on tabs on the rail
     FT = "LV battery feet"
     D.part(FT, "aluminum_6061_t6", made("sheet", "3 mm 6061, laser-cut"),
@@ -587,10 +804,10 @@ def lv_battery(D, g):
                          None, (0, 0, 1)),
                 ("LV battery case", (xf, (y0 + y1) / 2, zb), "plane", None,
                  (0, 0, -1)), "the feet welded to the case's bottom")
-    D.joint("bond", (cells, ((x0 + x1) / 2, (y0 + y1) / 2, zb + w), "plane",
-                     None, (0, 0, -1)),
-            (C, ((x0 + x1) / 2, (y0 + y1) / 2, zb + w), "plane", None,
-             (0, 0, 1)), "the cell block bonded (and strapped) into the "
+    cb = (x0 + w + 31.0, y0 + w + 12.95, zb + w)
+    D.joint("bond", (cells, cb, "cylinder", 12.95, None),
+            (C, cb, "plane", None, (0, 0, 1)),
+            "the cells bonded in their holders (and strapped) into the "
             "case")
     return {"x": (x0, x1), "y": (y0, y1), "z": (zb, zt)}
 
@@ -649,7 +866,7 @@ def lv_plate(D, g):
         # part's catalogue mass (it weighed as solid aluminium until the
         # mass round, 0.29 kg each)
         printed = src.get("process") == "printed"
-        D.part(nm, "plastic_white" if (src["source"] == "bought" and
+        D.part(nm, "plastic_black" if (src["source"] == "bought" and
                                        "VCU" not in nm) or printed
                else "aluminum_6061_t6", src,
                mass_g=mg if src["source"] == "bought" or printed else None,
@@ -658,12 +875,21 @@ def lv_plate(D, g):
         # a 2 mm flange under the body, 8 mm proud at the x ends, a hole
         # each end
         hx = [(cx - 4.0, cy + ly / 2), (cx + lx + 4.0, cy + ly / 2)]
-        D.body(nm, plate("flange", (cx - 8.0, cy, zc), (1, 0, 0), (0, 1, 0),
-                         rect(0, lx + 16.0, 0, ly), 2.0,
-                         [(a - (cx - 8.0), b - cy, HOLE["M4"])
-                          for a, b in hx]))
-        D.body(nm, box("body (envelope)", (cx, cx + lx), (cy, cy + ly),
-                       (zc + 2.0, zc + 2.0 + lz)))
+        # its base: the housing's mounting flange, an ear at each x end
+        ew = min(ly, 22.0)
+        fl = [(0.0, (ly - ew) / 2), (8.0, (ly - ew) / 2), (8.0, 0.0),
+              (lx + 8.0, 0.0), (lx + 8.0, (ly - ew) / 2),
+              (lx + 16.0, (ly - ew) / 2), (lx + 16.0, (ly + ew) / 2),
+              (lx + 8.0, (ly + ew) / 2), (lx + 8.0, ly), (8.0, ly),
+              (8.0, (ly + ew) / 2), (0.0, (ly + ew) / 2)]
+        D.body(nm, SH.rplate("flange", (cx - 8.0, cy, zc), (1, 0, 0),
+                             (0, 1, 0), fl, 2.0,
+                             [5.0, 0, 0, 2.0, 0, 5.0, 5.0, 0, 2.0, 2.0, 0,
+                              5.0],
+                             holes=[(a - (cx - 8.0), b - cy, HOLE["M4"])
+                                    for a, b in hx]))
+        for b_ in unit_bodies(nm, (cx, cy, zc + 2.0), (lx, ly, lz)):
+            D.body(nm, b_)
         for a, b in hx:
             holes.append((a, b, HOLE["M4"]))
             D.bolt((a, b, zc + 2.0), (0, 0, -1), 4.0, size="M4", length=8,
@@ -688,44 +914,197 @@ def lv_plate(D, g):
 # ---------------------------------------------------------------------------
 # cooling: two identical circuits, the left one modelled, the right mirrored
 RAD = {"x": (410.0, 464.0), "core_x": (412.0, 462.0), "y": (290.0, 444.0),
-       "z": (66.0, 346.0), "tank": 20.0}
+       "z": (60.0, 352.0), "tank": 26.0}
 # a Setrab ProLine STD core 240 long x 154 high x 50 deep (fs_systems_calc
-# CORE scales to it: cooling() re-runs it), the end tanks ESTIMATED 20 mm
-PUMP = {"x": (600.0, 750.0), "y": (285.0, 345.0), "z": (95.0, 165.0)}
+# CORE scales to it: cooling() re-runs it), the end tanks ESTIMATED 26 mm
+# (20 until the realism round: too low for the 3/4 in outlet's tail)
 FAN = {"x": (512.0, 550.0), "y": (297.0, 437.0), "z": (136.0, 276.0)}
-HOSE_MAIN = 20.0      # 1/2 in silicone, OD
-HOSE_BR = 16.5        # 3/8 in silicone, OD
+# the hoses: silicone (Samco-class, 4 mm wall; the 1/4 in vent line 3 mm),
+# their bore and outside, kg/m of hose (1.2 g/cm3) and of water inside
+HOSE = {
+    "3/4": {"id": 19.0, "od": 27.0, "kg_m": 0.347 + 0.284},
+    "1/2": {"id": 12.7, "od": 20.7, "kg_m": 0.252 + 0.127},
+    "3/8": {"id": 9.5, "od": 16.5, "kg_m": 0.172 + 0.071},
+    "1/4": {"id": 6.35, "od": 12.35, "kg_m": 0.106 + 0.032},
+}
+HOSE_MAIN = HOSE["1/2"]["od"]
+HOSE_BR = HOSE["3/8"]["od"]
+CLAMP_G = 12.0          # a worm-drive clamp, 9 mm band (ESTIMATE)
+
+
+def hose_source(size):
+    h = HOSE[size]
+    return bought("Samco Sport", f"silicone coolant hose {size} in "
+                  f"({h['id']} mm) bore, by the metre", None, None,
+                  f"bore {h['id']}, outside {h['od']} (4 mm wall; 3 for "
+                  "1/4 in); kg/m of hose and water ESTIMATED",
+                  verified=False)
+
+
+def hose_part(size):
+    return f"Coolant hose {size} in"
+
+
+def fitting(D, part, name, p, d, size, joint_to=None, why=None, look=None,
+            length=None, spigot=False):
+    """A hose barb for a `size` hose standing out of a port at p along d,
+    its bodies into `part`. Returns (root, tip): the hose is drawn on from
+    its root (the hex's face) past its tip."""
+    h = HOSE[size]
+    bodies, root, tip = SH.barb(name, p, d, h["id"], length=length,
+                                look=look or SH.ALU, spigot=spigot)
+    for b in bodies:
+        D.body(part, b)
+    return root, tip
+
+
+def clamp(D, root, tip, size, d, up=None, part=None):
+    """A worm-drive clamp on a hose's end over its barb (between the root
+    and the tip: over the ridges), into the set's part."""
+    CP = part or "Hose clamps (worm drive)"
+    if CP not in D.parts:
+        D.part(CP, "stainless_steel", bought(
+            "Norma / Mikalor class", "worm-drive hose clamps, 9 mm W4 band, "
+            "sized per hose (one part holds the set)", None, None,
+            f"~{CLAMP_G:.0f} g each ESTIMATED; each placed at its pose, the "
+            "set's mass n x that by override", verified=False), mirror=True)
+        D.parts[CP]["n"] = 0
+    D.parts[CP]["n"] += 1
+    D.parts[CP]["mass_g"] = CLAMP_G * D.parts[CP]["n"]
+    c = (np.asarray(root, float) + np.asarray(tip, float)) / 2.0
+    for b in SH.hose_clamp_bodies(f"clamp {D.parts[CP]['n']}", c, d,
+                                  HOSE[size]["od"], up=up):
+        D.body(CP, b)
+    return c
+
+
+def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
+         bend_r=None, part=None, look=None, lead=None, clamp_up=None):
+    """A hose from barb a (root, tip, out direction) through `via` to
+    barb b: drawn on each barb from its root past its tip, clamped there,
+    and clamp-jointed to what each barb is on (joint_a / joint_b: the
+    part, and its face's point)."""
+    (ra, ta), (rb, tb) = a, b
+    da, db = unit(da), unit(db)
+    # straight off each barb for a bend's length before it turns (else the
+    # bend starts on the barb and the bore leaves its axis)
+    br_ = bend_r or max(1.5 * HOSE[size]["od"], 16.0)
+    la, lb = (lead if isinstance(lead, tuple) else (lead, lead)) \
+        if lead is not None else (br_, br_)
+    pts = [tuple(ra), tuple(np.asarray(ta) + da * 5.0),
+           tuple(np.asarray(ta) + da * (5.0 + la))] + \
+        [tuple(map(float, v)) for v in via] + \
+        [tuple(np.asarray(tb) + db * (5.0 + lb)),
+         tuple(np.asarray(tb) + db * 5.0), tuple(rb)]
+    # a point on the straight between its neighbours is no bend (the
+    # path's arc through it has no centre): drop it
+    keep = [pts[0]]
+    for i in range(1, len(pts) - 1):
+        u_ = unit(np.subtract(pts[i], keep[-1]))
+        w_ = unit(np.subtract(pts[i + 1], pts[i]))
+        if float(u_ @ w_) < math.cos(math.radians(4.0)):
+            keep.append(pts[i])
+    pts = keep + [pts[-1]]
+    pn = part or hose_part(size)
+    D.route(name, "hose", pts, HOSE[size]["od"],
+            wall=(HOSE[size]["od"] - HOSE[size]["id"]) / 2.0, part=pn,
+            source=hose_source(size), kg_m=HOSE[size]["kg_m"],
+            bend_r=bend_r or max(1.5 * HOSE[size]["od"], 16.0), look=look)
+    for (r_, t_, d_), jt in (((ra, ta, da), joint_a), ((rb, tb, db),
+                                                       joint_b)):
+        clamp(D, r_, t_, size, d_, up=clamp_up)
+        if jt:
+            other, q = jt
+            # the hose's end face (its normal back along the barb) on the
+            # barb's root face (the hex's or the weld bead's, along it)
+            D.joint("clamp", (pn, tuple(r_), "plane", None, tuple(-d_)),
+                    (other, tuple(q), "plane", None, tuple(d_)),
+                    f"{name}: clamped on {other if isinstance(other, str) else other['ext'][-1]}'s barb",
+                    mirror=True)
+    return pts
+
+
+def corner_frame(axle):
+    """The left corner's frame in the car at static (the end cap's and
+    the motor's: x the car's -x, z the spin axis outboard, y = z x x)."""
+    import fs_hardpoints as H
+    g = H.corner(axle, H.load()["solution"][axle])
+    wc = np.asarray(g["WC"], float)
+    lz = unit(g["axis"])
+    lx = np.array([-1.0, 0.0, 0.0])
+    ly = np.cross(lz, lx)
+    return g, wc, lx, ly, lz
+
+
+def motor_ports(axle):
+    """The left motor's end cap's coolant ports and lead gland (car frame,
+    static): each its face's point and out direction (inboard)."""
+    import corner_mounting as CM
+    g, wc, lx, ly, lz = corner_frame(axle)
+    u_f = CM.SLEEVE_END - CM.CAP_T
+    out = {"g": g, "frame": (wc, lx, ly, lz)}
+    (x1, y1), (x2, y2) = CM.port_pts()
+    out["front"] = (wc + lx * x1 + ly * y1 + lz * (u_f - CM.PORT_BOSS[1]),
+                    -lz)
+    out["rear"] = (wc + lx * x2 + ly * y2 + lz * (u_f - CM.PORT_BOSS[1]),
+                   -lz)
+    gx, gy = CM.gland_pt()
+    out["gland"] = (wc + lx * gx + ly * gy + lz * u_f, -lz)
+    return out
 
 
 def cooling(D, g):
     """One circuit: radiator (inlet in the sidepod's front) with its fan
-    on a shroud, the pump, the header tank, the catch can, the hoses to
-    the inverter unit and the two motors of the side."""
+    on a shroud, the pump, the header tank, the catch can; their ports
+    (the hoses are plumbing()'s)."""
     (rx0, rx1), (ry0, ry1), (rz0, rz1) = RAD["x"], RAD["y"], RAD["z"]
     tk = RAD["tank"]
     R = "Radiator"
     D.part(R, "aluminum_6061_t6", bought(
         "Setrab", "ProLine STD, core 240 x 154 x 50 (custom length within "
-        "the STD range 210-280 x 154-294)", 1450.0,
+        "the STD range 210-280 x 154-294), welded hose tails 3/4 in "
+        "(outlet) and 1/2 in (inlet)", 1450.0,
         "https://www.setrab.com/products-overview/proline-std-cooler/",
-        "envelope from the STD range's core; the end tanks and the mass "
-        "(1.1 kg dry + 0.35 L water) ESTIMATED", verified=False),
+        "the core block, the two end tanks (rounded ends), the hose tails "
+        "and the lugs; the end tanks' size and the mass (1.1 kg dry + "
+        "0.35 L water) ESTIMATED", verified=False),
         mirror=True, mass_g=1450.0)
-    D.body(R, box("core", RAD["core_x"], (ry0, ry1), (rz0 + tk, rz1 - tk)))
+    D.body(R, box("core", RAD["core_x"], (ry0 + 3.0, ry1 - 3.0),
+                  (rz0 + tk, rz1 - tk)))
+    D.parts[R]["bodies"][-1]["look"] = {"color": [0.25, 0.25, 0.26],
+                                        "roughness": 0.7, "metallic": 0.8}
+    for side, y0 in (("in", ry0), ("out", ry1 - 3.0)):
+        D.body(R, box(f"core side plate {side}", RAD["core_x"],
+                      (y0, y0 + 3.0), (rz0 + tk, rz1 - tk)))
     sh = []              # the shroud's screws into the tanks
     for zz in (rz0 + tk / 2, rz1 - tk / 2):
-        for yy in (ry0 + 30.0, ry1 - 30.0):
+        for yy in (ry0 + 50.0, ry1 - 50.0):
             sh.append((yy, zz))
     for nm, z0 in (("bottom tank", rz0), ("top tank", rz1 - tk)):
         hs = [(yy - ry0, zz - z0, 5.0) for yy, zz in sh
               if z0 <= zz <= z0 + tk]
-        D.body(R, plate(nm, (rx0, ry0, z0), (0, 1, 0), (0, 0, 1),
-                        rect(0, ry1 - ry0, 0, tk), rx1 - rx0, hs))
-    # ports (barbs, 1/2 in) on the tanks' rear faces
-    p_in = (rx1, ry1 - 14.0, rz1 - tk / 2)
-    p_out = (rx1, ry0 + 14.0, rz0 + tk / 2)
-    for nm, p in (("inlet barb", p_in), ("outlet barb", p_out)):
-        D.body(R, cyl(nm, p, (p[0] + 20.0, p[1], p[2]), 7.0))
+        D.body(R, SH.rplate(nm, (rx0, ry0, z0), (0, 1, 0), (0, 0, 1),
+                            rect(0, ry1 - ry0, 0, tk), rx1 - rx0, 7.0,
+                            holes=hs, look=SH.ALU))
+    # the hose tails welded on the tanks' rear faces
+    p_in = np.array([rx1, ry1 - 14.0, rz1 - tk / 2])
+    p_out = np.array([rx1, ry0 + 30.0, rz0 + 11.0])  # low: its hose
+    #                                    under the shroud's bottom
+    D._cool = {}
+    # (each tail through its hole in the shroud's flange, its collar on
+    # the flange's face)
+    sf = np.array([3.0, 0.0, 0.0])
+    D._cool["rad_in"] = fitting(D, R, "inlet tail", p_in + sf, (1, 0, 0),
+                                "1/2",
+                                spigot=True)
+    D._cool["rad_out"] = fitting(D, R, "outlet tail", p_out + sf, (1, 0, 0),
+                                 "3/4", spigot=True)
+    # the header tank's line into the outlet tank (it feeds the pump's
+    # suction through the tank)
+    p_hd = np.array([rx1, ry1 - 10.0, rz0 + tk / 2])
+    D._cool["rad_header"] = fitting(D, R, "header tail", p_hd + sf,
+                                    (1, 0, 0),
+                                    "1/4", spigot=True)
     # lugs: 3 mm plates in the radiator's inboard face plane, past the
     # tanks fore and aft, bolted through a spacer to tabs on the frame
     TB = "Radiator tabs (frame weld-on)"
@@ -744,10 +1123,11 @@ def cooling(D, g):
                      size="M6", name=f"tab {mn} x {xx:.0f}")
             hp = tb["holes"][0]
             gap = yl - float(hp[1])
-            D.body(R, plate(f"lug x {xx:.0f} z {zz:.0f}", (xx - 9.0, yl,
-                                                           zz - 10.0),
-                            (0, 0, 1), (1, 0, 0), rect(0, 20.0, 0, 18.0),
-                            3.0, [(10.0, 9.0, HOLE["M6"])]))
+            D.body(R, SH.rplate(f"lug x {xx:.0f} z {zz:.0f}",
+                                (xx - 9.0, yl, zz - 10.0), (0, 0, 1),
+                                (1, 0, 0), rect(0, 20.0, 0, 18.0), 3.0,
+                                radii=[0.0, 0.0, 0.0, 0.0],
+                                holes=[(10.0, 9.0, HOLE["M6"])]))
             if gap > 0.3:
                 D.body(SPC, cyl(f"spacer {mn} {xx:.0f}", (hp[0], hp[1],
                                                          hp[2]),
@@ -756,56 +1136,89 @@ def cooling(D, g):
                    3.0 + max(gap, 0.0) + tb["t"], size="M6", both=True,
                    why=f"radiator lug to its tab on {mn}")
     # the fan's shroud (CFRP layup) on the tanks, the fan on its rear plate
-    SH = "Radiator fan shroud"
-    D.part(SH, "carbon_fibre", made("layup", "2 mm CFRP, wet layup on a "
+    SH_ = "Radiator fan shroud"
+    D.part(SH_, "carbon_fibre", made("layup", "2 mm CFRP, wet layup on a "
            "printed tool (T 7.2.7: rated > 100 C); drawing"), drawing=True,
            mirror=True)
     fx0, fx1 = FAN["x"]
     for nm, z0 in (("bottom flange", rz0), ("top flange", rz1 - tk)):
         hs = [(yy - ry0, zz - z0, HOLE["M5"]) for yy, zz in sh
               if z0 <= zz <= z0 + tk]
-        port = p_out if z0 == rz0 else p_in
-        hs.append((port[1] - ry0, port[2] - z0, 16.0))
-        D.body(SH, plate(nm, (rx1, ry0, z0), (0, 1, 0), (0, 0, 1),
-                         rect(0, ry1 - ry0, 0, tk), 3.0, hs))
+        for port, dh in (((p_out, 21.5), (p_hd, 10.0)) if z0 == rz0
+                         else ((p_in, 17.0),)):
+            hs.append((port[1] - ry0, port[2] - z0, dh))
+        D.body(SH_, plate(nm, (rx1, ry0, z0), (0, 1, 0), (0, 0, 1),
+                          rect(0, ry1 - ry0, 0, tk), 3.0, hs))
     zc0, zc1 = rz0 + tk, rz1 - tk
-    D.body(SH, box("side in", (rx1, fx0), (ry0, ry0 + 2.0), (zc0, zc1)))
-    D.body(SH, box("side out", (rx1, fx0), (ry1 - 2.0, ry1), (zc0, zc1)))
-    D.body(SH, box("bottom", (rx1 + 3.0, fx0), (ry0 + 2.0, ry1 - 2.0),
-                   (zc0, zc0 + 2.0)))
-    D.body(SH, box("top", (rx1 + 3.0, fx0), (ry0 + 2.0, ry1 - 2.0),
-                   (zc1 - 2.0, zc1)))
+    D.body(SH_, box("side in", (rx1, fx0), (ry0, ry0 + 2.0), (zc0, zc1)))
+    # the outboard side carries the hoses' P-clips (holes cut by them)
+    D._shroud_out = {"x": (rx1, fx0), "y": ry1, "z": (zc0, zc1),
+                     "holes": []}
+    D.body(SH_, box("bottom", (rx1 + 3.0, fx0), (ry0 + 2.0, ry1 - 2.0),
+                    (zc0, zc0 + 2.0)))
+    D.body(SH_, box("top", (rx1 + 3.0, fx0), (ry0 + 2.0, ry1 - 2.0),
+                    (zc1 - 2.0, zc1)))
     fc = ((FAN["y"][0] + FAN["y"][1]) / 2, (FAN["z"][0] + FAN["z"][1]) / 2)
     fh = [(fc[0] + dy, fc[1] + dz) for dy in (-62.25, 62.25)
           for dz in (-62.25, 62.25)]
-    D.body(SH, plate("rear plate", (fx0 - 3.0, ry0, zc0), (0, 1, 0),
-                     (0, 0, 1), rect(0, ry1 - ry0, 0, zc1 - zc0), 3.0,
-                     [(fc[0] - ry0, fc[1] - zc0, 136.0)]
-                     + [(a - ry0, b - zc0, HOLE["M4"]) for a, b in fh]))
+    D.body(SH_, plate("rear plate", (fx0 - 3.0, ry0, zc0), (0, 1, 0),
+                      (0, 0, 1), rect(0, ry1 - ry0, 0, zc1 - zc0), 3.0,
+                      [(fc[0] - ry0, fc[1] - zc0, 136.0)]
+                      + [(a - ry0, b - zc0, HOLE["M4"]) for a, b in fh]))
     for yy, zz in sh:
         D.bolt((rx1 + 3.0, yy, zz), (-1, 0, 0), 3.0, nut=False, length=12,
                both=True, why="shroud flange into the radiator tank")
     FN = "Radiator fan (San Ace 140, 24 V)"
-    D.part(FN, "plastic_white", bought(
+    D.part(FN, "plastic_black", bought(
         "Sanyo Denki", "9GV1424P1G001", 630.0,
         "https://products.sanyodenki.com/en/sanace/dc/dc-fan/"
         "9GV1424P1G001/", "140 x 140 x 38 mm, 24 V, 55.2 W, 8.8 m3/min, "
-        "640 Pa (catalogue); envelope"), mirror=True, mass_g=630.0)
-    D.body(FN, plate("fan frame (envelope)", (fx0, FAN["y"][0], FAN["z"][0]),
-                     (0, 1, 0), (0, 0, 1), rect(0, 140.0, 0, 140.0),
-                     fx1 - fx0, [(a - FAN["y"][0], b - FAN["z"][0],
-                                  HOLE["M4"]) for a, b in fh]))
+        "640 Pa (catalogue): the frame with its venturi and corner "
+        "flanges, the hub on its four struts, seven blades"), mirror=True,
+        mass_g=630.0)
+    fyc, fzc = fc
+    D.body(FN, SH.rplate("frame", (fx0, FAN["y"][0], FAN["z"][0]),
+                         (0, 1, 0), (0, 0, 1), rect(0, 140.0, 0, 140.0),
+                         fx1 - fx0, 6.0,
+                         holes=[(a - FAN["y"][0], b - FAN["z"][0],
+                                 HOLE["M4"]) for a, b in fh]
+                         + [(70.0, 70.0, 134.0)], look=SH.BLACK))
+    D.body(FN, SH.rev("hub", (fx0 + 2.0, fyc, fzc), (1, 0, 0),
+                      [(0.0, 0.0), (29.0, 0.0, 2.0), (29.0, 34.0, 2.0),
+                       (0.0, 34.0)], look=SH.BLACK))
+    for k in range(4):                 # the struts on the outlet side
+        a = math.radians(45.0 + 90.0 * k)
+        u = np.array([0.0, math.cos(a), math.sin(a)])
+        v = np.array([1.0, 0.0, 0.0])
+        D.body(FN, plate(f"strut {k + 1}",
+                         np.array([fx1 - 6.0, fyc, fzc]) + u * 27.0
+                         - np.cross(v, u) * 2.0, u, v,
+                         rect(0, 41.0, 0, 6.0), 4.0))
+    for k in range(7):                 # the blades, 20 deg to the plane
+        a = 2 * math.pi * k / 7
+        u = np.array([0.0, math.cos(a), math.sin(a)])
+        w = np.array([0.0, -math.sin(a), math.cos(a)])
+        tw = math.radians(20.0)
+        vv = math.cos(tw) * w + math.sin(tw) * np.array([1.0, 0.0, 0.0])
+        D.body(FN, SH.rplate(f"blade {k + 1}",
+                             np.array([fx0 + 18.0, fyc, fzc]) + u * 28.0
+                             - vv * 16.0, u, vv,
+                             [(0, 0), (38.0, -4.0), (38.0, 34.0),
+                              (0, 32.0)], 1.5, radii=[0, 8.0, 8.0, 0],
+                             look=SH.BLACK))
     for yy, zz in fh:
         D.bolt((fx1, yy, zz), (-1, 0, 0), (fx1 - fx0) + 3.0, size="M4",
                both=True, why="fan to its shroud")
-    # the pump on a tab on the SIS rear diagonal (its own bracket's foot)
+    # --- the pump: Davies Craig EBP40 24 V on a clamp bracket ------------
     P = "Coolant pump (Davies Craig EBP40 24 V)"
     D.part(P, "aluminum_6061_t6", bought(
         "Davies Craig", "9041 (EBP40 24 V)", 570.0,
         "https://daviescraig.com.au/electric-booster-pumps",
-        "12-28 V, 2.5 A, 37 L/min free, 0.85 bar shut-off; envelope and "
-        "foot ESTIMATED (no drawing found)", verified=False), mirror=True,
-        mass_g=570.0)
+        "12-28 V, 2.5 A, 37 L/min free, 0.85 bar shut-off: the motor's "
+        "can, the pump's head with its axial inlet and radial outlet "
+        "spigots (20 mm: Davies Craig's listing, not a drawing), its "
+        "2-pin plug; the sizes are from photographs, ESTIMATED",
+        verified=False), mirror=True, mass_g=570.0)
     TP = "Pump tabs (frame weld-on)"
     D.part(TP, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
@@ -814,53 +1227,92 @@ def cooling(D, g):
     yf = float(tb["o"][1])
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
+    PB = "Pump bracket"
+    D.part(PB, "aluminum_6061_t6", made("weldment", "a 6 mm 6061 foot "
+           "(tapped M5) and a 2 mm band round the pump's can, welded, a "
+           "rubber liner; drawing"), drawing=True, mirror=True)
+    FT_T = 6.0
     zf0, zf1 = min(hz) - 10.0, max(hz) + 10.0
-    FT_T = 6.0       # the foot: tapped M5 (the body sits on it, no room
-    #                  for a nut), the screws from the tab's side
-    D.body(P, plate("foot", (min(hx) - 10.0, yf, zf0), (0, 0, 1), (1, 0, 0),
-                    rect(0, zf1 - zf0, 0, max(hx) - min(hx) + 20.0), FT_T,
-                    [(z - zf0, x - min(hx) + 10.0, 5.0)
-                     for x, z in zip(hx, hz)]))
-    pz = (PUMP["z"][0] + PUMP["z"][1]) / 2.0
-    D.body(P, box("body (envelope)", PUMP["x"], (yf + FT_T, yf + FT_T + 60.0),
-                  PUMP["z"]))
-    py = yf + FT_T + 30.0
-    pin = (PUMP["x"][0] - 20.0, py, pz)
-    pout = (PUMP["x"][1] + 20.0, py, pz)
-    D.body(P, cyl("inlet barb", pin, (PUMP["x"][0], py, pz), 8.0))
-    D.body(P, cyl("outlet barb", (PUMP["x"][1], py, pz), pout, 8.0))
+    za = 110.0                        # its axis low: the outlet tank's
+    #                                   line passes under the fan (z 136)
+    zf1 = za + 10.0                   # up to the band at the can's side
+    D.body(PB, SH.rplate("foot", (min(hx) - 12.0, yf, zf0), (0, 0, 1),
+                         (1, 0, 0), rect(0, zf1 - zf0, 0, max(hx) - min(hx)
+                                         + 24.0), FT_T, 4.0,
+                         holes=[(z - zf0, x - min(hx) + 12.0, 5.0)
+                                for x, z in zip(hx, hz)]))
+    rc, Lc = 32.0, 100.0              # the can
+    rh, Lh = 41.0, 30.0               # the head
+    ya = yf + FT_T + 4.0 + rc         # the pump's axis (its head, dia
+    #                                   82, clear of the tab)
+    xc0 = min(hx) - 12.0              # the can over the foot, the head
+    #                                   (dia 82) ahead of it
+    D.body(PB, SH.rev("band", (min(hx) - 4.0, ya, za), (1, 0, 0),
+                      [(rc + 0.05, 0.0), (rc + 4.05, 0.0), (rc + 4.05, 30.0),
+                       (rc + 0.05, 30.0)]))
+    D.body(P, SH.rev("can", (xc0, ya, za), (1, 0, 0),
+                     [(0.0, 0.0), (rc, 0.0), (rc, Lc - 6.0, 6.0),
+                      (rc - 10.0, Lc), (0.0, Lc)], look=SH.BLACK))
+    D.body(P, SH.rev("head", (xc0, ya, za), (-1, 0, 0),
+                     [(0.0, 0.0), (rh, 0.0, 2.0), (rh, Lh - 4.0, 4.0),
+                      (16.0, Lh), (0.0, Lh)], look=SH.ALU))
+    pin_face = np.array([xc0 - Lh, ya, za])
+    D._cool["pump_in"] = fitting(D, P, "inlet spigot", pin_face, (-1, 0, 0),
+                                 "3/4", spigot=True)
+    pout_face = np.array([xc0 - Lh / 2.0, ya, za + rh - 2.0])
+    D._cool["pump_out"] = fitting(D, P, "outlet spigot", pout_face,
+                                  (0, 0, 1), "3/4", spigot=True)
+    for b_ in SH.rect_connector("plug", (xc0 + Lc, ya, za), (1, 0, 0), 14.0,
+                                10.0, 24.0, up=(0, 0, 1)):
+        D.body(P, b_)
+    D.joint("clamp", (P, (xc0 + 15.0, ya, za + rc), "cylinder", rc, None),
+            (PB, (xc0 + 15.0, ya, za + rc), "cylinder", rc + 0.05, None),
+            "the pump's can in its bracket's band")
     for h in tb["holes"]:
         D.bolt((h[0], yf - tb["t"], h[2]), (0, 1, 0), tb["t"], nut=False,
-               length=8, both=True, why="pump foot to its tab (tapped "
-               "foot)")
-    # header tank (0.2 L) on the SIS upper, the circuit's high point
+               length=8, both=True, why="pump bracket's foot to its tab "
+               "(tapped foot)")
+    D._cool["pump_axis"] = (ya, za)
+    # --- header tank (0.2 L) on the SIS upper, the circuit's high point --
     HT = "Header tank (0.2 L)"
-    D.part(HT, "aluminum_6061_t6", made("weldment", "6061 tube and plate, "
-           "TIG-welded, pressure cap; drawing"), drawing=True, mirror=True)
+    D.part(HT, "aluminum_6061_t6", made("weldment", "6061: a 60 x 1.5 tube "
+           "with 2 mm ends, a filler neck for a 0.9 bar cap, an overflow "
+           "and an outlet tail, its mounting plate, TIG-welded; drawing"),
+           drawing=True, mirror=True)
     tb = tab(D, g, TP, "SIS upper L", (1000.0, 296.0, 372.0), (0, 1, 0),
              [28.0], hole_a=(-14.0, 14.0), name="header tank tab",
              b_hint=(0, 0, -1))
     yf = float(tb["o"][1])
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
-    D.body(HT, plate("plate", (min(hx) - 10.0, yf, min(hz) - 35.0),
-                     (0, 0, 1), (1, 0, 0), rect(0, 45.0, 0, max(hx) - min(hx)
-                                                + 20.0), 6.0,
-                     [(z - min(hz) + 35.0, x - min(hx) + 10.0, 5.0)
-                      for x, z in zip(hx, hz)]))
+    D.body(HT, SH.rplate("plate", (min(hx) - 10.0, yf, min(hz) - 35.0),
+                         (0, 0, 1), (1, 0, 0),
+                         rect(0, 45.0, 0, max(hx) - min(hx) + 20.0), 6.0,
+                         4.0, holes=[(z - min(hz) + 35.0, x - min(hx) + 10.0,
+                                      5.0) for x, z in zip(hx, hz)]))
     tcx = (min(hx) + max(hx)) / 2.0
-    # a 60 x 1.5 tube with 2 mm end caps (it was one solid cylinder, 0.6
-    # kg of aluminium for a 0.2 L tank): 0.20 L inside
+    R_, T_ = 30.0, 1.5
     tz0, tz1 = min(hz) - 70.0, min(hz) + 8.0
-    ty = yf + 6.0 + 30.0
-    D.body(HT, cyl("tank", (tcx, ty, tz0 + 2.0), (tcx, ty, tz1 - 2.0),
-                   30.0, 28.5))
-    D.body(HT, cyl("tank bottom cap", (tcx, ty, tz0), (tcx, ty, tz0 + 2.0),
-                   30.0))
-    D.body(HT, cyl("tank top cap", (tcx, ty, tz1 - 2.0), (tcx, ty, tz1),
-                   30.0))
-    D._header = (tcx, yf + 36.0, min(hz) - 70.0)
-    D._header_top = min(hz) + 8.0
+    ty = yf + 6.0 + R_
+    rb = 3.0                         # the outlet's bore, through the floor
+    rn_o, rn_i, nh = 12.0, 10.5, 20.0   # the filler neck
+    D.body(HT, SH.rev("tank", (tcx, ty, tz0), (0, 0, 1),
+                      [(rb, 0.0), (R_, 0.0, 3.0), (R_, tz1 - tz0, 3.0),
+                       (rn_o, tz1 - tz0), (rn_o, tz1 - tz0 + nh),
+                       (rn_i, tz1 - tz0 + nh), (rn_i, tz1 - tz0 - 2.0),
+                       (R_ - T_, tz1 - tz0 - 2.0, 1.5), (R_ - T_, 2.0, 1.5),
+                       (rb, 2.0)], look=SH.ALU))
+    D.body(HT, SH.rev("pressure cap", (tcx, ty, tz1 + nh - 4.0), (0, 0, 1),
+                      [(rn_o + 0.5, 0.0), (17.0, 0.0), (17.0, 12.0, 2.0),
+                       (0.0, 14.0), (0.0, 4.0), (rn_o + 0.5, 4.0)],
+                      look=SH.ANOD_BLACK))
+    D._cool["header_out"] = fitting(D, HT, "outlet tail", (tcx, ty, tz0),
+                                    (0, 0, -1), "1/4", spigot=True)
+    D._cool["header_vent"] = fitting(D, HT, "overflow tail",
+                                     (tcx, ty + rn_o - 0.5, tz1 + 8.0),
+                                     (0, 1, 0), "1/4", spigot=True)
+    D._header = (tcx, ty, tz0)
+    D._header_top = tz1 + nh
     for h in tb["holes"]:
         D.bolt((h[0], yf - tb["t"], h[2]), (0, 1, 0), tb["t"], nut=False,
                length=8, both=True, why="header tank to its tab (tapped "
@@ -871,25 +1323,38 @@ def cooling(D, g):
         "OBP Motorsport", "0.5 L round bulkhead-mount alloy catch tank "
         "(GT2i ref. 56062)", None, "https://www.vividracing.com/obp-"
         "motorsport-05l-round-bulkhead-mount-oil-catch-tank-p-154753734.html",
-        "dia 90 x 90 mm, 13 mm push-on (retailer); mass not found",
-        verified=False), mirror=True, mass_g=350.0)
+        "dia 90 x 90 mm, 13 mm push-on (retailer): the spun can (1.5 mm), "
+        "its lid with the inlet and the breather, the bracket; mass not "
+        "found (350 g ESTIMATED)", verified=False), mirror=True,
+        mass_g=350.0)
     tb = tab(D, g, TP, "Main hoop", (1153.0, 300.0, 300.0), (0, 1, 0),
              [25.0], hole_a=(-15.0, 15.0), name="catch can tab",
              b_hint=(1, 0, 0))
     yf = float(tb["o"][1])
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
-    D.body(CC, plate("bracket", (1170.0, yf, min(hz) - 15.0), (0, 0, 1),
-                     (1, 0, 0), rect(0, max(hz) - min(hz) + 30.0, 0, 105.0),
-                     3.0, [(z - min(hz) + 15.0, x - 1170.0, HOLE["M5"])
-                           for x, z in zip(hx, hz)]))
-    D.body(CC, cyl("can", (1230.0, yf + 3.0 + 45.0, 255.0),
-                   (1230.0, yf + 3.0 + 45.0, 345.0), 45.0))
+    D.body(CC, SH.rplate("bracket", (1170.0, yf, min(hz) - 15.0),
+                         (0, 0, 1), (1, 0, 0),
+                         rect(0, max(hz) - min(hz) + 30.0, 0, 105.0), 3.0,
+                         4.0, holes=[(z - min(hz) + 15.0, x - 1170.0,
+                                      HOLE["M5"]) for x, z in zip(hx, hz)]))
+    cy = yf + 3.0 + 45.0
+    D.body(CC, SH.rev("can", (1230.0, cy, 255.0), (0, 0, 1),
+                      [(0.0, 0.0), (45.0, 0.0, 4.0), (45.0, 86.0),
+                       (43.5, 86.0), (43.5, 1.5, 3.0), (0.0, 1.5)],
+                      look=SH.ALU))
+    D.body(CC, SH.rev("lid", (1230.0, cy, 341.0), (0, 0, 1),
+                      [(0.0, 0.0), (46.5, 0.0), (46.5, 6.0, 1.5),
+                       (0.0, 6.0)], look=SH.ANOD_BLACK))
+    D._cool["can_in"] = fitting(D, CC, "inlet", (1185.0, cy, 268.0),
+                                (-1, 0, 0), "1/4", spigot=True)
+    for b_ in SH.barb("breather", (1230.0, cy, 347.0), (0, 0, 1), 6.35,
+                      look=SH.ALU, spigot=True)[0]:
+        D.body(CC, b_)
     for h in tb["holes"]:
         D.bolt((h[0], yf + 3.0, h[2]), (0, -1, 0), 3.0 + tb["t"],
                both=True, why="catch can bracket to its tab")
-    D._cool = {"p_in": p_in, "p_out": p_out, "pump_in": pin,
-               "pump_out": pout, "can": (1230.0, yf + 48.0, 345.0)}
+    D._cool["can"] = (1185.0, cy, 268.0)
 
 
 # ---------------------------------------------------------------------------
@@ -1035,12 +1500,28 @@ def safety(D, g):
                                    (sw[1][1] - sw[0][1], 0.0, 0.0)]
     for nm, x, z in sw[:1]:
         pn = SWP
-        D.body(pn, plate(f"{nm} front plate", (x - 34.0, yo, z - 25.0),
-                         (1, 0, 0), (0, 0, 1), rect(0, 68.0, 0, 50.0), 4.0,
-                         [(4.0, 25.0, HOLE["M4"]), (64.0, 25.0, HOLE["M4"])]))
-        D.body(pn, box(f"{nm} key (50 wide)", (x - 25.0, x + 25.0),
-                       (yo - 34.0, yo - 4.0), (z - 6.0, z + 6.0)))
-        D.body(pn, cyl(f"{nm} body", (x, yp, z), (x, yp + 55.0, z), 25.0))
+        # HELLA's isolator: the black front flange on the panel's outer
+        # face, the red removable key in its barrel, the body behind the
+        # panel with its two M8 terminal studs
+        D.body(pn, SH.rplate(f"{nm} front plate", (x - 34.0, yo, z - 25.0),
+                             (1, 0, 0), (0, 0, 1), rect(0, 68.0, 0, 50.0),
+                             4.0, 8.0, holes=[(4.0, 25.0, HOLE["M4"]),
+                                              (64.0, 25.0, HOLE["M4"])],
+                             look=SH.BLACK))
+        D.body(pn, SH.rev(f"{nm} key barrel", (x, yo - 4.0, z), (0, -1, 0),
+                          [(0.0, 0.0), (16.0, 0.0), (16.0, 8.0, 2.0),
+                           (0.0, 8.0)], look=SH.BLACK))
+        D.body(pn, SH.rplate(f"{nm} key", (x - 25.0, yo - 12.0, z - 6.0),
+                             (1, 0, 0), (0, 0, 1), rect(0, 50.0, 0, 12.0),
+                             22.0, 5.0, look=SH.RED))
+        D.body(pn, SH.rev(f"{nm} body", (x, yp, z), (0, 1, 0),
+                          [(0.0, 0.0), (25.0, 0.0), (25.0, 50.0, 4.0),
+                           (0.0, 50.0)], look=SH.BLACK))
+        for dz in (-12.0, 12.0):
+            D.body(pn, SH.rev(f"{nm} terminal {dz:+.0f}", (x, yp + 50.0,
+                                                           z + dz),
+                              (0, 1, 0), [(0.0, 0.0), (4.0, 0.0), (4.0, 14.0),
+                                          (0.0, 14.0)], look=SH.ZINC))
     for nm, x, z in sw:
         for dx in (-30.0, 30.0):
             D.bolt((x + dx, yo - 4.0, z), (0, 1, 0), 4.0 + 3.0, size="M4",
@@ -1051,8 +1532,21 @@ def safety(D, g):
         "envelope ESTIMATED: dia 12 through the panel, 30 long; EV 4.7: "
         "two TSMPs and a GND socket next to the master switches",
         verified=False), mass_g=36.0)
+    jl = {"TSMP +": SH.RED, "TSMP -": SH.BLACK, "GND": SH.GREEN}
     for nm, x, z in jacks:
-        D.body(TJ, cyl(nm, (x, yo - 8.0, z), (x, yp + 22.0, z), 6.0))
+        # Staubli's shrouded socket: the collar on the panel's face, the
+        # body through it, the nut behind
+        D.body(TJ, SH.rev(f"{nm} collar", (x, yo, z), (0, -1, 0),
+                          [(2.0, 0.0), (8.0, 0.0), (8.0, 6.0, 1.0),
+                           (2.0, 8.0)], look=jl[nm]))
+        D.body(TJ, SH.rev(f"{nm} body", (x, yo, z), (0, 1, 0),
+                          [(2.0, 0.0), (6.0, 0.0), (6.0, yp + 22.0 - yo),
+                           (2.0, yp + 22.0 - yo)], look=SH.ZINC))
+        D.body(TJ, {"k": "plate", "name": f"{nm} nut", "o": [x, yp, z],
+                    "u": [1.0, 0.0, 0.0], "n": [0.0, 1.0, 0.0],
+                    "poly": SH.hexagon(14.0), "t": 3.0,
+                    "holes": [(0.0, 0.0, 12.0)], "loops": [],
+                    "look": SH.ZINC})
         D.joint("clamp", (TJ, (x, yp - 1.5, z), "cylinder", 6.0, None),
                 (MS, (x, yp - 1.5, z), "cylinder", 6.0, None),
                 f"{nm} socket held in the panel by its nut")
@@ -1074,7 +1568,7 @@ def safety(D, g):
     D.body(SB, plate("panel", (px0, yp + 3.0, pz0), (1, 0, 0), (0, 0, 1),
                      rect(0, px1 - px0, 0, pz1 - pz0), 3.0,
                      [(x - px0, z - pz0, HOLE["M5"]) for x, z in hs]
-                     + [(bx - px0, bz - pz0, 22.5)]))
+                     + [(bx - px0, bz - pz0, 22.3)]))
     for x, z in hs:
         D.bolt((x, yp + 3.0, z), (0, -1, 0), 3.0 + tb["t"], both=True,
                why="side shutdown button panel to its tab")
@@ -1084,13 +1578,12 @@ def safety(D, g):
         "https://uk.farnell.com/", "45 mm turn-to-release head (43-45 g) "
         "and its contact block; envelope from the M22 family"),
         mirror=True, mass_g=85.0)
-    D.body(EB, cyl("head", (bx, yp + 3.0, bz), (bx, yp + 28.0, bz), 22.5))
-    D.body(EB, cyl("contact block", (bx, yp + 3.0 - 3.0, bz),
-                   (bx, yp - 42.0, bz), 15.0))
-    D.body(EB, cyl("bezel through the panel", (bx, yp, bz),
-                   (bx, yp + 3.0, bz), 11.25))
-    D.joint("clamp", (EB, (bx, yp + 1.5, bz), "cylinder", 11.25, None),
-            (SB, (bx, yp + 1.5, bz), "cylinder", 11.25, None),
+    for b_ in SH.m22("button", (bx, yp + 3.0, bz), (0, 1, 0),
+                     kind="mush45", panel_t=3.0, contacts=1,
+                     up=(0, 0, 1)):
+        D.body(EB, b_)
+    D.joint("clamp", (EB, (bx, yp + 1.5, bz), "cylinder", 11.15, None),
+            (SB, (bx, yp + 1.5, bz), "cylinder", 11.15, None),
             "the button held in the panel by its M22-A adapter", mirror=True)
     out["side_buttons"] = [[bx, float(yp + 28.0), bz],
                            [bx, -float(yp + 28.0), bz]]
@@ -1111,13 +1604,21 @@ def safety(D, g):
     xp = float(tb["o"][0])
     hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
     zc = 1094.0
-    D.body(TL, plate("base", (xp, 50.0, zc - 26.0), (0, 1, 0), (0, 0, 1),
-                     rect(0, 60.0, 0, 36.0), 6.0,
-                     [(y - 50.0, z - (zc - 26.0), 5.0)
-                      for y, z in hs]))
+    D.body(TL, SH.rplate("base", (xp, 50.0, zc - 26.0), (0, 1, 0),
+                         (0, 0, 1), rect(0, 60.0, 0, 36.0), 6.0, 5.0,
+                         holes=[(y - 50.0, z - (zc - 26.0), 5.0)
+                                for y, z in hs], look=SH.BLACK))
     lc = (xp + 6.0 + 22.0, 80.0)
-    D.body(TL, cyl("lamp", (lc[0], lc[1], zc - 17.0),
-                   (lc[0], lc[1], zc + 17.0), 22.0))
+    # the housing's foot (a printed collar) and the lens over the LED
+    # board: a vertical lamp seen from every side (EV 4.10.8)
+    D.body(TL, SH.rev("lamp foot", (lc[0], lc[1], zc - 17.0), (0, 0, 1),
+                      [(0.0, 0.0), (22.0, 0.0, 1.5), (22.0, 6.0),
+                       (0.0, 6.0)], look=SH.BLACK))
+    D.body(TL, SH.rev("lens", (lc[0], lc[1], zc - 11.0), (0, 0, 1),
+                      [(0.0, 0.0), (20.0, 0.0), (20.0, 22.0, 3.0),
+                       (16.0, 28.0, 4.0), (0.0, 28.0)], look=SH.LENS_CLEAR))
+    D.body(TL, plate("arm", (xp + 6.0, lc[1] - 5.0, zc - 17.0), (1, 0, 0),
+                     (0, 1, 0), rect(0, 7.0, 0, 10.0), 6.0))
     for y, z in hs:
         D.bolt((xp - tb["t"], y, z), (1, 0, 0), tb["t"], nut=False,
                length=8, why="TSAL to its tab (tapped base)")
@@ -1134,14 +1635,20 @@ def safety(D, g):
     xp = float(tb["o"][0])
     hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
     zb = hs[0][1]
-    D.body(BL, plate("bracket", (xp, -55.0, zb - 10.0), (0, 1, 0),
-                     (0, 0, 1), rect(0, 110.0, 0, 20.0), 3.0,
-                     [(y + 55.0, z - (zb - 10.0), HOLE["M5"])
-                      for y, z in hs]))
-    D.body(BL, box("lamp", (xp + 3.0, xp + 28.0), (-75.0, 75.0),
-                   (zb - 50.0, zb - 20.0)))
-    D.body(BL, box("lamp neck", (xp + 3.0, xp + 8.0), (-20.0, 20.0),
-                   (zb - 20.0, zb - 10.0)))
+    D.body(BL, SH.rplate("bracket", (xp, -55.0, zb - 10.0), (0, 1, 0),
+                         (0, 0, 1), rect(0, 110.0, 0, 20.0), 3.0, 3.0,
+                         holes=[(y + 55.0, z - (zb - 10.0), HOLE["M5"])
+                                for y, z in hs], look=SH.BLACK))
+    # HELLA's slim lamp: the black body, its red lens to the rear
+    D.body(BL, SH.rplate("lamp body", (xp + 3.0, -75.0, zb - 50.0),
+                         (0, 1, 0), (0, 0, 1), rect(0, 150.0, 0, 30.0), 17.0,
+                         [10.0, 10.0, 6.0, 6.0], look=SH.BLACK))
+    D.body(BL, SH.rplate("lens", (xp + 20.0, -72.0, zb - 47.0), (0, 1, 0),
+                         (0, 0, 1), rect(0, 144.0, 0, 24.0), 8.0, 8.0,
+                         look=SH.LENS_RED))
+    D.body(BL, SH.rplate("lamp neck", (xp + 3.0, -20.0, zb - 20.0),
+                         (0, 1, 0), (0, 0, 1), rect(0, 40.0, 0, 10.0), 5.0,
+                         [0.0, 0.0, 2.0, 2.0], look=SH.BLACK))
     for y, z in hs:
         D.bolt((xp + 3.0, y, z), (-1, 0, 0), 3.0 + tb["t"],
                why="brake light to its tab")
@@ -1158,11 +1665,14 @@ M22 = {"head_d": 30.0, "head_l": 12.0, "block_d": 26.0, "block_l": 45.0}
 
 
 def dash(D, g, st):
-    """The display over the front hoop's top bar, the switch panel right
-    of the wheel (the cockpit shutdown button and the TS buttons and
-    lights), the quick release."""
+    """The dash panel over the front hoop's top bar (the display and the
+    AMS / IMD / TS-off lamps in the driver's sight, a visor over them),
+    the switch panel right of the wheel (the cockpit shutdown button, TS
+    on, the ready-to-drive sound), the quick release, and what is bought
+    for the steering wheel (fs_wheel: buttons, the drive-mode rotary, the
+    paddles and their switches, the connector and its coiled lead)."""
     out = {}
-    # --- display: AiM MXS 1.3 Strada on a bracket on two tabs ---------------
+    # --- the dash panel on two tabs on the front hoop's top bar -----------
     TB = "Dash tabs (frame weld-on)"
     D.part(TB, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
@@ -1172,42 +1682,127 @@ def dash(D, g, st):
                  [26.0], name=f"display tab y {y:.0f}")
         hs.append(tb)
     xp = float(hs[0]["o"][0])
-    DB = "Display bracket"
-    D.part(DB, "aluminum_6061_t6", made("sheet", "3 mm 6061"),
-           sheet={"material": "aluminum_6061_t6", "gauge": "3mm"})
     zh = float(hs[0]["holes"][0][2])
-    dz0, dz1 = zh - 12.0, zh + 52.0
-    DSP = "Display (AiM MXS 1.3 Strada)"
-    dw, dh, dd = 169.4, 97.0, 23.0
+    # the panel: 3 mm CFRP (a layup on a flat tool), x = xp .. xp + 3,
+    # from just over the tabs' holes to past the display's top; its top
+    # edge carries the visor
+    DP = "Dash panel"
+    D.part(DP, "carbon_fibre", made("layup", "3 mm CFRP plate, the visor "
+           "bonded on; drawing"), drawing=True)
+    dw, dh, dd = 169.4, 97.0, 23.0           # AiM MXS 1.3 Strada (AiM)
     dzc = zh + 30.0
-    ins = [(y, dzc) for y in (-60.0, 60.0)]
-    D.body(DB, plate("bracket", (xp, -75.0, dz0), (0, 1, 0), (0, 0, 1),
-                     rect(0, 150.0, 0, dz1 - dz0), 3.0,
-                     [(float(t_["holes"][0][1]) + 75.0, zh - dz0,
-                       5.0) for t_ in hs]
-                     + [(y + 75.0, z - dz0, HOLE["M4"]) for y, z in ins]))
+    pz0, pz1 = zh - 14.0, dzc + dh / 2.0 + 14.0
+    py = 162.0
+    ins = [(y, dzc + dz) for y in (-66.0, 66.0) for dz in (-30.0,)]
+    lamps = [("AMS indicator (Eaton M22-L-R + M22-LED230-R)", py - 34.0,
+              dzc + 22.0, "M22-L-R with an LED element (red); EV 5.8.12",
+              SH.LENS_RED),
+             ("IMD indicator (Eaton M22-L-R + M22-LED230-R)", py - 34.0,
+              dzc - 18.0, "M22-L-R with an LED element (red); EV 6.3.8",
+              SH.LENS_RED),
+             ("TS off indicator (Eaton M22-L-G + M22-LED230-G)", -py + 34.0,
+              dzc + 2.0, "M22-L-G with an LED element (green)", SH.GREEN)]
+    holes = [(float(t_["holes"][0][1]), zh, 5.0) for t_ in hs]
+    holes += [(y, z, HOLE["M4"]) for y, z in ins]
+    holes += [(y, z, 22.3) for _, y, z, _, _ in lamps]
+    # the display's lead through the panel
+    holes += [(0.0, dzc - 20.0, 26.0)]
+    D.body(DP, SH.rplate("panel", (xp, 0.0, 0.0), (0, 1, 0), (0, 0, 1),
+                         [(-py, pz0), (py, pz0), (py, pz1), (-py, pz1)],
+                         3.0, radii=[10.0, 10.0, 16.0, 16.0], holes=holes,
+                         look=None))
+    # the visor: a 2 mm plate from the panel's top edge toward the driver,
+    # 12 deg down, over the display and the lamps (the sun on the screen)
+    vang = math.radians(12.0)
+    vd = (math.cos(vang), 0.0, -math.sin(vang))
+    D.body(DP, SH.rplate("visor", (xp + 3.0, 0.0, pz1 - 2.0), (0, 1, 0),
+                         vd, [(-py, 0.0), (py, 0.0), (py - 8.0, 52.0),
+                              (-py + 8.0, 52.0)], 2.0,
+                         radii=[0.0, 0.0, 8.0, 8.0]))
     for t_ in hs:
         h = t_["holes"][0]
         D.bolt((xp - t_["t"], h[1], h[2]), (1, 0, 0), t_["t"] + 3.0,
-               nut=False, length=8, why="display bracket to its tab on the "
-               "front hoop (the bracket tapped M5 at its bosses)")
-    D.part(DSP, "plastic_white", bought(
+               nut=False, length=8, why="dash panel to its tab on the front "
+               "hoop (an M5 insert bonded in the panel)")
+    # --- the display: AiM MXS 1.3 Strada -------------------------------
+    DSP = "Display (AiM MXS 1.3 Strada)"
+    D.part(DSP, "plastic_black", bought(
         "AiM Tech", "MXS 1.3 Strada (CAN kit XA3MXSST12A010)", 480.0,
         "https://www.aim-sportline.com/en/products/mxs-strada/",
-        "169.4 x 97 x 23 mm, 480 g (catalogue); envelope, two M4 inserts "
-        "on its back assumed"), mass_g=480.0)
-    D.body(DSP, plate("display", (xp + 7.0, -dw / 2, dzc - dh / 2),
-                      (0, 1, 0), (0, 0, 1), rect(0, dw, 0, dh), dd,
-                      [(y + dw / 2, z - (dzc - dh / 2), 4.0)
-                       for y, z in ins]))
+        "169.4 x 97 x 23 mm, 480 g (catalogue): the case with its rounded "
+        "corners, the 5 in screen in its bezel, the shift lights over it, "
+        "the four buttons under it, the 37-pin connector behind (AiM's "
+        "drawing); the two M4 inserts on its back are assumed"),
+        mass_g=480.0)
+    x0 = xp + 3.0 + 4.0                 # 4 mm spacers off the panel
+    D.body(DSP, SH.rplate("case", (x0, -dw / 2, dzc - dh / 2), (0, 1, 0),
+                          (0, 0, 1), [(0, 0), (dw, 0), (dw, dh), (0, dh)],
+                          dd - 3.0, radii=9.0,
+                          holes=[(y + dw / 2, z - (dzc - dh / 2), 4.0)
+                                 for y, z in ins], look=SH.SATIN_BLACK))
+    # the bezel: the case's front 3 mm with the screen recessed 1.5 in it
+    sw, sh_ = 112.0, 66.0
+    D.body(DSP, SH.rplate("bezel", (x0 + dd - 3.0, -dw / 2, dzc - dh / 2),
+                          (0, 1, 0), (0, 0, 1), [(0, 0), (dw, 0), (dw, dh),
+                                                 (0, dh)], 1.5, radii=9.0,
+                          look=SH.BLACK))
+    D.body(DSP, SH.rplate("bezel frame", (x0 + dd - 1.5, -dw / 2,
+                                          dzc - dh / 2), (0, 1, 0),
+                          (0, 0, 1), [(0, 0), (dw, 0), (dw, dh), (0, dh)],
+                          1.5, radii=9.0,
+                          holes=[(dw / 2, dh / 2 - 2.0, 0.0,
+                                  [(dw / 2 + a, dh / 2 - 2.0 + b) for a, b in
+                                   ((-sw / 2, -sh_ / 2), (sw / 2, -sh_ / 2),
+                                    (sw / 2, sh_ / 2), (-sw / 2, sh_ / 2))])]
+                          + [(dw / 2 + k * 11.0 - 49.5, dh - 8.0, 4.0)
+                             for k in range(10)], look=SH.BLACK))
+    D.body(DSP, SH.rplate("screen", (x0 + dd - 1.6, -sw / 2,
+                                     dzc - 2.0 - sh_ / 2), (0, 1, 0),
+                          (0, 0, 1), [(0, 0), (sw, 0), (sw, sh_), (0, sh_)],
+                          0.1, radii=1.0, look=SH.SCREEN))
+    for k in range(10):                 # the shift lights in their windows
+        y = k * 11.0 - 49.5
+        D.body(DSP, SH.rev(f"shift light {k + 1}", (x0 + dd - 1.6, y,
+                                                    dzc + dh / 2 - 8.0),
+                           (1, 0, 0), [(0.0, 0.0), (1.9, 0.0), (1.9, 1.0),
+                                       (0.0, 1.0)],
+                           look=SH.LENS_RED if k > 6 else (
+                               SH.YELLOW if k > 3 else SH.GREEN)))
+    for k in range(4):                  # the buttons under the screen
+        y = -36.0 + 24.0 * k
+        D.body(DSP, SH.rplate(f"button {k + 1}", (x0 + dd, y - 7.0,
+                                                  dzc - dh / 2 + 4.0),
+                              (0, 1, 0), (0, 0, 1),
+                              [(0, 0), (14.0, 0), (14.0, 7.0), (0, 7.0)],
+                              1.2, radii=2.5, look=SH.SATIN_BLACK))
+    # its connector (a 37-pin Deutsch Autosport behind, the lead through
+    # the panel's grommet into the LV harness)
+    cp = (x0, 0.0, dzc - 20.0)
+    for b_ in SH.circ_connector("connector", cp, (-1, 0, 0), 22.0, 34.0,
+                                boot_d=11.0):
+        D.body(DSP, b_)
     for y, z in ins:
         D.bolt((xp, y, z), (1, 0, 0), 3.0 + 4.0, size="M4", nut=False,
-               length=12, why="display to its bracket through a 4 mm "
+               length=12, why="display to the dash panel through a 4 mm "
                "spacer (its inserts)")
-        D.body(DB, cyl(f"spacer y {y:.0f}", (xp + 3.0, y, z),
+        D.body(DP, cyl(f"spacer y {y:.0f}", (xp + 3.0, y, z),
                        (xp + 7.0, y, z), 4.5, HOLE["M4"] / 2))
-    out["display"] = {"x": [xp + 7.0, xp + 7.0 + dd], "y": [-dw / 2, dw / 2],
+    out["display"] = {"x": [x0, x0 + dd], "y": [-dw / 2, dw / 2],
                       "z": [dzc - dh / 2, dzc + dh / 2]}
+    # the lamps in the panel, their fronts toward the driver (+x)
+    for nm, y, z, pn, look in lamps:
+        D.part(nm, "plastic_black", bought(
+            "Eaton", pn, 40.0, None, "M22 family: front ring 29.7, "
+            "22.3 mm hole, fixing adapter and LED element behind (Eaton's "
+            "M22 drawing)", verified=False), mass_g=40.0)
+        for b_ in SH.m22(nm.split(" (")[0], (xp + 3.0, y, z), (1, 0, 0),
+                         kind="lamp", cap=look, panel_t=3.0):
+            D.body(nm, b_)
+        D.joint("clamp", (nm, (xp + 1.5, y, z), "cylinder", 11.15, None),
+                (DP, (xp + 1.5, y, z), "cylinder", 11.15, None),
+                "held in the dash panel by its fixing adapter")
+    out["lamps"] = {nm.split(" (")[0]: [xp + 3.0, y, z]
+                    for nm, y, z, _, _ in lamps}
     # --- switch panel right of the wheel --------------------------------------
     SPN = "Dash switch panel"
     D.part(SPN, "aluminum_6061_t6", made("sheet", "3 mm 6061"),
@@ -1219,85 +1814,266 @@ def dash(D, g, st):
     hz = [(float(h[0]), float(h[2])) for h in tb["holes"]]
     px0, px1, pz0, pz1 = 180.0, 308.0, 408.0, 530.0
     items = [("Cockpit shutdown button (Eaton M22-PV + M22-A + M22-K01)",
-              200.0, 505.0, 38.0, "M22-PV (38 mm, pull to release; cat. "
-              "216876)", 39.0 + 40.0),
-             ("TS on button (Eaton M22-DG-G + M22-A + M22-K10)", 240.0,
-              505.0, 30.0, "M22-DG-G + M22-A + M22-K10", 50.0),
-             ("Ready-to-drive button (Eaton M22-DG-W + M22-A + M22-K10)",
-              240.0, 465.0, 30.0, "M22-DG-W + M22-A + M22-K10", 50.0),
-             ("AMS indicator (Eaton M22-L-R + M22-LED230-R)", 200.0, 465.0,
-              30.0, "M22-L-R with an LED element", 40.0),
-             ("IMD indicator (Eaton M22-L-R + M22-LED230-R)", 200.0, 445.0,
-              30.0, "M22-L-R with an LED element", 40.0),
-             ("TS off indicator (Eaton M22-L-G + M22-LED230-G)", 240.0,
-              445.0, 30.0, "M22-L-G with an LED element", 40.0),
-             ("Ready-to-drive sound (Mallory PK-20A35EW-24VQ)", 268.0,
-              490.0, 28.0, "PK-20A35EW-24VQ", 8.4)]
-    pos = {0: (225.0, 505.0), 1: (262.0, 505.0), 2: (262.0, 470.0),
-           3: (225.0, 470.0), 4: (225.0, 435.0), 5: (262.0, 435.0),
-           6: (292.0, 470.0)}
-    items = [(nm, pos[i][0], pos[i][1], d, pn, m)
-             for i, (nm, x, z, d, pn, m) in enumerate(items)]
+              225.0, 492.0, "mush38", "M22-PV (38 mm, pull to release; "
+              "cat. 216876)", 39.0 + 40.0, None),
+             ("TS on button (Eaton M22-DG-G + M22-A + M22-K10)", 262.0,
+              500.0, "flush", "M22-DG-G + M22-A + M22-K10", 50.0, SH.GREEN),
+             ("Ready-to-drive sound (Mallory PK-20A35EW-24VQ)", 262.0,
+              445.0, "sounder", "PK-20A35EW-24VQ", 8.4, None)]
     holes = [(x - px0, z - pz0, HOLE["M5"]) for x, z in hz]
-    for nm, x, z, d, pn, m in items:
-        holes.append((x - px0, z - pz0, 22.5 if d >= 30 else 21.0))
-    D.body(SPN, plate("panel", (px0, yp, pz0), (0, 0, 1), (1, 0, 0),
-                      rect(0, pz1 - pz0, 0, px1 - px0), 3.0,
-                      [(b, a, d) for a, b, d in holes]))
+    for nm, x, z, kind, pn, m, cap in items:
+        holes.append((x - px0, z - pz0, 22.3 if kind != "sounder" else 21.0))
+    D.body(SPN, SH.rplate("panel", (px0, yp, pz0), (0, 0, 1), (1, 0, 0),
+                          [(0, 0), (pz1 - pz0, 0), (pz1 - pz0, px1 - px0),
+                           (0, px1 - px0)], 3.0, radii=6.0,
+                          holes=[(b, a, d) for a, b, d in holes]))
     for x, z in hz:
         D.bolt((x, yp + 3.0, z), (0, -1, 0), 3.0 + tb["t"],
                why="dash switch panel to its tab on the front hoop")
-    for nm, x, z, d, pn, m in items:
+    for nm, x, z, kind, pn, m, cap in items:
         vend = "Mallory Sonalert" if "Mallory" in nm else "Eaton"
-        D.part(nm, "plastic_white", bought(vend, pn, m, None,
-               "envelope from the M22 family (30 mm bezel, 22.5 mm hole)"
-               if vend == "Eaton" else "dia 28 x 25.2, 95 dB at 30 cm",
-               verified=vend != "Eaton" or "PV" in pn), mass_g=m)
-        hd = d / 2.0
-        D.body(nm, cyl("head", (x, yp + 3.0, z), (x, yp + 3.0 + 12.0, z),
-                       hd))
-        D.body(nm, cyl("body", (x, yp, z), (x, yp - (45.0 if vend ==
-                                                    "Eaton" else 22.0), z),
-                       13.0 if vend == "Eaton" else 10.0))
-        rr = 11.25 if d >= 30 else 10.5
-        D.body(nm, cyl("through the panel", (x, yp, z), (x, yp + 3.0, z),
-                       rr))
+        D.part(nm, "plastic_black", bought(
+            vend, pn, m, None, "M22 family (Eaton's drawing: front ring "
+            "29.7, 22.3 mm hole, fixing adapter, contact elements)"
+            if vend == "Eaton" else "dia 28 x 25.2 with its panel nut, 95 "
+            "dB at 30 cm", verified=vend != "Eaton" or "PV" in pn),
+            mass_g=m)
+        p = (x, yp + 3.0, z)
+        if kind == "sounder":
+            # Mallory's PK: a round body through the hole, its nut, the
+            # sounder's face with the port
+            D.body(nm, SH.rev("body", (x, yp + 3.0 - 22.0, z), (0, 1, 0),
+                              [(0.0, 0.0), (10.5, 0.0), (10.5, 22.0),
+                               (0.0, 22.0)], look=SH.BLACK))
+            D.body(nm, SH.rev("face", p, (0, 1, 0),
+                              [(1.5, 0.0), (14.0, 0.0), (14.0, 3.0, 1.0),
+                               (1.5, 3.2)], look=SH.BLACK))
+            rr = 10.5
+        else:
+            for b_ in SH.m22(nm.split(" (")[0], p, (0, 1, 0), kind=kind,
+                             cap=cap, panel_t=3.0, up=(0, 0, 1)):
+                D.body(nm, b_)
+            rr = 11.15
         D.joint("clamp", (nm, (x, yp + 1.5, z), "cylinder", rr, None),
                 (SPN, (x, yp + 1.5, z), "cylinder", rr, None),
                 "held in the panel by its fixing adapter / nut")
-    out["switch_panel"] = {"cockpit_button": [200.0, yp + 15.0, 505.0],
+    out["switch_panel"] = {"cockpit_button": [225.0, yp + 27.0, 492.0],
                            "cockpit_button_d": 38.0}
     # --- quick release ---------------------------------------------------------
-    W, u1 = st["W"], st["u1"]
     import fs_controls as C
+    import fs_wheel as FW
+    W, u1 = st["W"], st["u1"]
     t = C.WHEEL_PLATE_T
     a0 = t / 2.0
     QRP = "Steering quick release (XAP ME0001)"
     D.part(QRP, "aluminum_7075_t6", bought(
         QR["vendor"], QR["pn"], QR["mass_g"], QR["url"],
-        "7075-T6, dia 64 x 57.7, 3 x 6 mm on 50.8 PCD; envelope"),
+        "7075-T6, dia 64 x 57.7, 3 x 6 mm on 50.8 PCD (XAP): its wheel "
+        "flange, the body, the release collar and the splined boss"),
         mass_g=QR["mass_g"])
-    c0 = (W[0] + a0 * u1[0], 0.0, W[1] + a0 * u1[1])
-    c1 = (W[0] + (a0 + QR["l"]) * u1[0], 0.0, W[1] + (a0 + QR["l"]) * u1[1])
-    D.body(QRP, plate("hub", c0, (0, 1, 0), (-u1[1], 0, u1[0]),
-                      [(32.0 * math.cos(k * math.pi / 18),
-                        32.0 * math.sin(k * math.pi / 18))
-                       for k in range(36)], QR["l"],
-                      [(C.QR_PCD / 2 * math.cos(a), C.QR_PCD / 2
-                        * math.sin(a), 6.0) for a in C.QR_BOLT_ANGLES]))
+    es = np.array([u1[0], 0.0, u1[1]])
+    o = np.array([W[0], 0.0, W[1]])
+    L = QR["l"]
+    # its wheel flange (the three M6 tapped through it), then the body, the
+    # release collar and the splined boss
+    vv_ = np.array([-u1[1], 0.0, u1[0]])
+    ey_ = np.array([0.0, 1.0, 0.0])
+    D.body(QRP, SH.rplate("flange", o + es * a0, ey_, vv_,
+                          SH.circle_poly(32.0, 48), 7.0,
+                          0.0, holes=[(C.QR_PCD / 2 * math.cos(a),
+                                       C.QR_PCD / 2 * math.sin(a), 6.0)
+                                      for a in C.QR_BOLT_ANGLES]
+                          + [(0.0, 0.0, 24.0)], look=SH.ANOD_RED))
+    D.body(QRP, SH.rev("quick release", o + es * (a0 + 7.0), es,
+                       [(10.0, 0.0), (21.0, 0.0), (21.0, 17.0),
+                        (28.0, 18.0, 1.5), (28.0, 33.0, 1.5), (19.0, 34.0),
+                        (19.0, L - 7.0), (10.0, L - 7.0)],
+                       look=SH.ANOD_RED))
     # three M6 from the wheel's face through its centre plate into the
     # quick release's threads
     vv = np.array([-u1[1], 0.0, u1[0]])
     for a in C.QR_BOLT_ANGLES:
-        hp = (np.array([W[0], 0.0, W[1]]) - np.array([u1[0], 0.0, u1[1]])
-              * (t / 2.0) + C.QR_PCD / 2 * (math.cos(a) * np.array(
-                  [0.0, 1.0, 0.0]) + math.sin(a) * vv))
-        D.bolt(hp, (u1[0], 0.0, u1[1]), t, size="M6", nut=False,
-               length=16, why="steering wheel to its quick release")
-    D.joint("clip", (QRP, c1, "plane", None, None),
-            ({"ext": ["Cockpit (car)", "Steering column"]}, c1, "plane",
-             None, None), "the quick release's hub on the column's spline")
-    out["quick_release"] = {"from": c0, "to": c1}
+        hp = (o - es * (t / 2.0) + C.QR_PCD / 2 * (math.cos(a) * np.array(
+            [0.0, 1.0, 0.0]) + math.sin(a) * vv))
+        D.bolt(hp, es, t, size="M6", nut=False, length=16,
+               why="steering wheel to its quick release")
+    c1 = o + es * (a0 + L)
+    D.joint("clip", (QRP, tuple(c1), "plane", None, None),
+            ({"ext": ["Cockpit (car)", "Steering column"]}, tuple(c1),
+             "plane", None, None), "the quick release's hub on the column's "
+            "spline")
+    out["quick_release"] = {"from": tuple(o + es * a0), "to": tuple(c1)}
+    # --- the steering wheel's bought parts (fs_wheel) ---------------------
+    out["wheel"] = wheel_parts(D, W, u1, t, st["bearing_at"])
+    return out
+
+
+def wheel_parts(D, W, u1, t, bearing_at):
+    """The buttons, the drive-mode rotary, the paddles with their brackets
+    and switches, the connector and its coiled lead, on the steering
+    wheel's plate (fs_wheel's layout; the plate is the controls stage's)."""
+    import fs_wheel as FW
+    o, ea, eb, es = FW.basis(W, u1)
+    WH = {"ext": ["Cockpit (car)", "Steering wheel"]}
+    face = -t / 2.0                     # the driver's face, s
+    back = t / 2.0
+
+    def P(a, b, s):
+        return FW.to_car(W, u1, a, b, s)
+    caps = {"green": SH.GREEN, "blue": SH.BLUE, "yellow": SH.YELLOW,
+            "white": SH.WHITE, "black": SH.BLACK, "red": SH.RED}
+    out = {"buttons": {}}
+    for nm, (a, b), why, cap in FW.BUTTONS:
+        pn = f"Wheel button: {nm} (APEM IZM 16 mm)"
+        D.part(pn, "stainless_steel", bought(
+            "APEM", "IZM series 16 mm momentary pushbutton, IP67 (its cap "
+            f"colour {cap})", 12.0, None, "APEM's IZM drawing: a 19 mm "
+            "bezel 2 mm proud, the cap, the M16 body and its nut behind a "
+            "1-6 mm panel, the switch's tail; " + why, verified=False),
+            mass_g=12.0)
+        p = P(a, b, face)
+        D.body(pn, SH.rev("bezel", p, -es, [(8.1, 0.0), (9.5, 0.0),
+                                            (9.5, 1.4, 0.6), (8.6, 2.0),
+                                            (8.1, 2.0)], look=SH.STEEL))
+        D.body(pn, SH.rev("cap", p, -es, [(0.0, 0.0), (7.6, 0.0),
+                                          (7.6, 1.8, 0.5), (0.0, 1.8)],
+                          look=caps[cap]))
+        D.body(pn, SH.rev("body", p, es, [(5.0, 0.0), (8.0, 0.0),
+                                          (8.0, t + 12.0), (5.0, t + 12.0)],
+                          look=SH.STEEL))
+        D.body(pn, SH.rev("nut", P(a, b, back), es,
+                          [(8.05, 0.0), (11.0, 0.0), (11.0, 3.0),
+                           (8.05, 3.0)], look=SH.STEEL))
+        D.body(pn, SH.rev("tail", P(a, b, back + 12.0), es,
+                          [(0.0, 0.0), (6.0, 0.0), (6.0, 9.0, 1.0),
+                           (0.0, 9.0)], look=SH.BLACK))
+        D.joint("clamp", (pn, tuple(P(a, b, 0.0)), "cylinder", 8.0, None),
+                (WH, tuple(P(a, b, 0.0)), "cylinder", 8.1, None),
+                f"the {nm} button nutted in the wheel's plate")
+        out["buttons"][nm] = [round(float(v), 1) for v in P(a, b, face)]
+    # the drive-mode rotary (Grayhill 56 series, 12 positions) and its knob
+    R = FW.ROTARY
+    RP = "Wheel rotary switch: drive mode (Grayhill 56 series)"
+    D.part(RP, "plastic_black", bought(
+        "Grayhill", "56 series sealed rotary switch, 12 positions, 30 deg "
+        "throw, with a knurled knob", 25.0, None, "Grayhill's 56 series "
+        "drawing: dia 25.4 body behind the panel, 3/8-32 bushing, the 6.35 "
+        "shaft; its knob dia 22", verified=False), mass_g=25.0)
+    a, b = R["c"]
+    D.body(RP, SH.rev("body", P(a, b, back), es,
+                      [(0.0, 0.0), (12.7, 0.0), (12.7, 15.0, 1.0),
+                       (0.0, 15.0)], look=SH.BLACK))
+    D.body(RP, SH.rev("bushing and nut", P(a, b, back), -es,
+                      [(0.0, 0.0), (4.7, 0.0), (4.7, t + 1.0),
+                       (0.0, t + 1.0)], look=SH.STEEL))
+    D.body(RP, SH.rev("knob", P(a, b, face - 1.0), -es,
+                      [(0.0, 0.0), (R["knob_d"] / 2, 0.0),
+                       (R["knob_d"] / 2, R["knob_h"] - 3.0, 1.5),
+                       (R["knob_d"] / 2 - 3.0, R["knob_h"], 2.0),
+                       (0.0, R["knob_h"])], look=SH.ANOD_BLACK))
+    D.joint("clamp", (RP, tuple(P(a, b, 0.0)), "cylinder", 4.7, None),
+            (WH, tuple(P(a, b, 0.0)), "cylinder", R["hole"] / 2, None),
+            "the rotary's bushing nutted in the wheel's plate")
+    # the paddles: a CFRP blade on a machined bracket, a micro-switch under
+    # each blade
+    PD = FW.PADDLE
+    PB = "Paddle brackets"
+    D.part(PB, "aluminum_6061_t6", made("machined", "6061, two brackets "
+           "with the paddles' pivot bores; drawing"), drawing=True)
+    PBL = "Paddles (CFRP)"
+    D.part(PBL, "carbon_fibre", made("machined", "3 mm CFRP plate, "
+           "routed; drawing"), drawing=True)
+    MS = "Paddle micro-switch (Honeywell V7)"
+    D.part(MS, "plastic_black", bought(
+        "Honeywell", "V7 series miniature basic switch (V7-1C17D8)", 8.0,
+        None, "the V7's case 27.8 x 15.9 x 10.3 (Honeywell's drawing): a "
+        "box is its shape", verified=False), mass_g=8.0)
+    br = PD["bracket"]
+    sw = PD["switch"]
+    def back_rect(name, s, a_rng, b_rng, h, r, holes=()):
+        """A rounded rectangle on the plane s, a_rng x b_rng, standing h
+        toward +s (away from the driver): u = a, v = -b (n = +s)."""
+        a0_, a1_ = sorted(a_rng)
+        b0_, b1_ = b_rng
+        return SH.rplate(name, P(a0_, b1_, s), ea, -eb,
+                         [(0, 0), (a1_ - a0_, 0), (a1_ - a0_, b1_ - b0_),
+                          (0, b1_ - b0_)], h, radii=r,
+                         holes=[(ha - a0_, b1_ - hb, dd)
+                                for ha, hb, dd in holes])
+    for nm, sg, why in FW.PADDLES:
+        ac = sg * sum(br["a"]) / 2.0
+        D.body(PB, back_rect(f"bracket {nm}", back,
+                             (sg * br["a"][0], sg * br["a"][1]), br["b"],
+                             PD["s"] - back, 3.0,
+                             [(ac, bb, 4.0) for bb in PD["screws_b"]]))
+        D.body(PBL, back_rect(nm, PD["s"], (sg * PD["a"][0],
+                                             sg * PD["a"][1]), PD["b"],
+                              PD["t"], PD["r"]))
+        D.body(MS, back_rect(f"switch {nm}", back,
+                             (sg * sw["a"][0], sg * sw["a"][1]), sw["b"],
+                             sw["h"], 0.8))
+        for bb in PD["screws_b"]:
+            D.bolt(P(sg * sum(br["a"]) / 2.0, bb, face), es, t, size="M4",
+                   std="iso7380", nut=False, length=12,
+                   why=f"{nm}'s bracket to the wheel's plate (tapped)")
+        cb = P(sg * sum(br["a"]) / 2.0, sum(br["b"]) / 2.0, back)
+        D.joint("bond", (PB, tuple(cb), "plane", None, tuple(-es)),
+                (WH, tuple(cb), "plane", None, tuple(es)),
+                f"{nm}'s bracket on the plate (and its two M4)")
+        cp_ = P(sg * (br["a"][1] - 3.0), sum(br["b"]) / 2.0, PD["s"])
+        D.joint("clamp", (PBL, tuple(cp_), "plane", None, tuple(-es)),
+                (PB, tuple(cp_), "plane", None, tuple(es)),
+                f"{nm} on its pivot in the bracket")
+        cs = P(sg * sum(sw["a"]) / 2.0, sum(sw["b"]) / 2.0, back)
+        D.joint("bond", (MS, tuple(cs), "plane", None, tuple(-es)),
+                (WH, tuple(cs), "plane", None, tuple(es)),
+                f"{nm}'s switch screwed to the plate")
+    # the connector (Deutsch Autosport, 6-way) and its coiled lead
+    CN = "Wheel connector (Deutsch AS 6-way)"
+    D.part(CN, "aluminum_6061_t6", bought(
+        "Deutsch (TE)", "AS series 6-way jam-nut receptacle and plug "
+        "(AS0-08-35PN / AS6-08-35SN class)", 30.0, None, "shell 16, the "
+        "jam nut behind the plate, the plug and its backshell", verified=
+        False), mass_g=30.0)
+    a, b = FW.CONNECTOR["c"]
+    D.body(CN, SH.rev("jam nut", P(a, b, face), -es,
+                      [(8.5, 0.0), (11.0, 0.0), (11.0, 2.5), (8.5, 2.5)],
+                      look=SH.ANOD_BLACK))
+    for b_ in SH.circ_connector("plug", P(a, b, back), es,
+                                FW.CONNECTOR["shell_d"],
+                                FW.CONNECTOR["len"], look=SH.ANOD_BLACK,
+                                boot_d=7.0):
+        D.body(CN, b_)
+    D.joint("clamp", (CN, tuple(P(a, b + 10.0, face)), "plane", None,
+                      tuple(es)),
+            (WH, tuple(P(a, b + 10.0, face)), "plane", None, tuple(-es)),
+            "the connector's receptacle jam-nutted in the plate")
+    # the coiled lead: from the plug's boot round the column (two turns
+    # of a 7 mm cable at r 34) to the column bearing's housing, where its
+    # far plug meets the LV harness's branch
+    import fs_controls as C
+    tail = P(a, b, back + FW.CONNECTOR["len"])
+    bear = np.array([bearing_at[0], 0.0, bearing_at[1]])
+    s0 = float((tail - o) @ es) + 6.0
+    s1 = float((bear - o) @ es) - C.BEARING_LEN / 2.0 - 8.0
+    pts = [tuple(tail), tuple(tail + es * 6.0)]
+    nturn = 2.0
+    N = 36
+    for i in range(1, N + 1):
+        f = i / N
+        ang = -math.pi / 2 + 2 * math.pi * nturn * f
+        s_ = s0 + (s1 - s0) * f
+        pts.append(tuple(o + es * s_ + 34.0 * (math.cos(ang) * ea +
+                                                math.sin(ang) * eb)))
+    D.route("wheel coiled lead", "lv", pts, 7.0, part="Wheel coiled lead "
+            "(6-core, PU)", mirror=False, source=bought(
+                "Lapp", "coiled cable, 6 x 0.25 mm2, PU sheath", None,
+                None, "kg/m ESTIMATED", verified=False),
+            material="copper", kg_m=0.05, bend_r=6.0)
+    D.joint("clamp", ("Wheel coiled lead (6-core, PU)", pts[0], None, None,
+                      None), (CN, pts[0], None, None, None),
+            "the lead in the plug's boot")
+    out["lead_end"] = [float(v) for v in pts[-1]]
     return out
 
 
@@ -1362,13 +2138,22 @@ def accelerator(D, g, pd):
         occurrences=[(0.0, 0.0, 0.0), (s2[0] - s1[0], 0.0, s2[1] - s1[1])])
     for k, (sx, sz) in enumerate((s1,)):
         yb0 = yb - 3.0
-        D.body(VS, plate(f"APPS {k + 1} flange", (sx, yb0, sz), (1, 0, 0),
-                         (0, 0, 1), [(21.0 * math.cos(a), 21.0 * math.sin(a))
-                                     for a in np.linspace(0, 2 * math.pi, 37)
-                                     [:-1]], 3.0, [(-16.0, 0.0, 4.0),
-                                                   (16.0, 0.0, 4.0)]))
-        D.body(VS, cyl(f"APPS {k + 1} body", (sx, yb0 - 3.0, sz),
-                       (sx, yb0 - 25.0, sz), 14.0))
+        # Variohm's Euro-XPD: the two-ear flange, the round body, its
+        # connector out of the side, the D-shaft through the bracket
+        D.body(VS, SH.rplate(f"APPS {k + 1} flange", (sx, yb0, sz),
+                             (1, 0, 0), (0, 0, 1),
+                             [(-21.0, -8.0), (21.0, -8.0), (21.0, 8.0),
+                              (-21.0, 8.0)], 3.0, 7.9,
+                             holes=[(-16.0, 0.0, 4.0), (16.0, 0.0, 4.0)],
+                             look=SH.BLACK))
+        D.body(VS, SH.rev(f"APPS {k + 1} body", (sx, yb0 - 3.0, sz),
+                          (0, -1, 0), [(0.0, 0.0), (14.0, 0.0),
+                                       (14.0, 19.0, 2.0), (0.0, 22.0)],
+                          look=SH.BLACK))
+        for b_ in SH.rect_connector(f"APPS {k + 1} connector",
+                                    (sx, yb0 - 14.0, sz + 13.5), (0, 0, 1),
+                                    16.0, 9.0, 16.0, up=(1, 0, 0)):
+            D.body(VS, b_)
     for k, (sx, sz) in enumerate((s1, s2)):
         for dx in (-16.0, 16.0):
             D.bolt((sx + dx, yb, sz), (0, -1, 0), 3.0, size="M4", nut=False,
@@ -1419,10 +2204,19 @@ def accelerator(D, g, pd):
                           None),
                 (MB, (x, my0 + 17.5, mz1 - 5.0), "cylinder", 5.0, None),
                 f"BSE {k + 1} screwed into the manifold (M10x1)")
+        # TE's XPM10: the M10 thread in the manifold, its hex, the body
+        # and the sealed connector on top
         D.body(BS, cyl(f"BSE {k + 1} thread", (x, my0 + 17.5, mz1 - 10.0),
                        (x, my0 + 17.5, mz1), 5.0))
-        D.body(BS, cyl(f"BSE {k + 1} body", (x, my0 + 17.5, mz1),
-                       (x, my0 + 17.5, mz1 + 45.0), 9.5))
+        D.body(BS, {"k": "plate", "name": f"BSE {k + 1} hex",
+                    "o": [x, my0 + 17.5, mz1], "u": [1.0, 0.0, 0.0],
+                    "n": [0.0, 0.0, 1.0], "poly": SH.hexagon(19.0),
+                    "t": 8.0, "holes": [], "loops": [], "look": SH.STEEL})
+        D.body(BS, SH.rev(f"BSE {k + 1} body", (x, my0 + 17.5, mz1 + 8.0),
+                          (0, 0, 1), [(0.0, 0.0), (8.0, 0.0),
+                                      (8.0, 22.0, 1.0), (6.5, 24.0),
+                                      (6.5, 37.0, 1.0), (0.0, 37.0)],
+                          look=SH.STEEL))
     return {"apps_bracket_y": yb}
 
 
@@ -1445,19 +2239,38 @@ def harness(D, g, info):
     hx0, hx1 = A.XW0 + 15.0, A.XW0 + 75.0
     hy = A.YO + 25.0
     hz = A.Z_FLOOR + 65.0
-    D.body(plug, box("plug", (hx0 + 1.0, hx1 - 1.0), (hy, hy + 31.0),
-                     (hz - 20.0, hz + 20.0)))
+    # TE's HVA280 plug: the moulded body on the header, its latch lever
+    # over it, the two cables' seals leaving its back (outboard: +y)
+    D.body(plug, SH.rplate("plug body", (hx0 + 1.0, hy + 22.0, hz - 24.0),
+                           (1, 0, 0), (0, 0, 1),
+                           rect(0, hx1 - hx0 - 2.0, 0, 48.0), 22.0, 6.0,
+                           look=SH.ORANGE))
+    D.body(plug, SH.rplate("latch", (hx0 + 12.0, hy + 4.0, hz + 24.0),
+                           (1, 0, 0), (0, 1, 0), rect(0, 34.0, 0, 16.0),
+                           4.0, 2.0, look=SH.ORANGE))
+    for k, dz in enumerate((-14.0, 14.0)):
+        D.body(plug, SH.rev(f"cable seal {k + 1}", (hx0 + 20.0 + 20.0 * k,
+                                                     hy + 22.0, hz + dz),
+                            (0, 1, 0), [(5.1, 0.0), (8.0, 0.0),
+                                        (8.0, 6.0, 1.0), (6.0, 9.0),
+                                        (5.1, 9.0)], look=SH.ORANGE))
     D.joint("clip", (plug, ((hx0 + hx1) / 2, hy, hz), "plane", None,
                      (0, -1, 0)),
             ({"ext": ["Accumulator", "TSAC box", "TSAC open",
                       "TSAC HV connector (TE HVA280 header)"]},
              ((hx0 + hx1) / 2, hy, hz), "plane", None, (0, 1, 0)),
             "the plug latched on the TSAC's HV connector (HVIL)")
-    for k, dz in enumerate((-15.0, 15.0)):
+    # (28 mm apart in z: their grommeted holes in the firewall, 16 over
+    # the cable, stay apart)
+    for k, dz in enumerate((-14.0, 14.0)):
         z = hz + dz
-        y0 = hy + 15.5 + 8.0 * (k * 2 - 1)
+        px = hx0 + 20.0 + 20.0 * k      # out of its seal in the plug's back
+        y0 = hy + 40.0                  # inboard of the rear bay's first
+        #                                 diagonal (y 282 at its height)
         yw = 178.0 - 12.0 * k           # through the enclosure's rear wall
-        pts = [(hx0 + 1.0, y0, z), (1196.0, y0, z), (1162.0, yw + 26.0, z),
+        pts = [(px, hy + 22.0, z), (px, hy + 50.0, z), (1228.0, y0, z),
+               (1196.0, y0, z), (1188.0, 225.0, z),
+               (1160.0, 225.0, z),        # square through the firewall
                (e["x1"] + 8.0, yw, z), (INV_X[1] - 1.5, yw, z)]
         D.route(f"HV DC {'+-'[k]}", "hv", pts, C["hv_dc_16"]["od_mm"],
                 part="HV DC cables (Coroplast 9-2611 16 mm2)", mirror=False,
@@ -1474,12 +2287,39 @@ def harness(D, g, info):
                 f"HV DC {'+-'[k]} on the inverter's DC terminal (lug)")
     # --- phase cables to the rear motor (left; the right mirrored) -------------
     ph = C["hv_phase"]
+    # each phase cable ends in an M20 gland in its motor's end cap
+    # (corner_mounting.GLAND: the lead's strain relief, EV 4.5.8)
+    GL = "Motor lead gland (M20 x 1.5)"
+    D.part(GL, "plastic_black", bought(
+        "Lapp", "SKINTOP MS-M 20x1.5 (nickel-plated brass) with its lock "
+        "nut, two a side", 2 * 18.0, None, "AF 24 nut, a 20 mm dome "
+        "(Lapp's drawing); ESTIMATED", verified=False), mirror=True,
+        mass_g=2 * 18.0)
+    gl_end = {}
+    for ax in ("front", "rear"):
+        G, dg = D._motor_ports[ax]["gland"]
+        D.body(GL, {"k": "plate", "name": f"{ax} gland nut",
+                    "o": [float(v) for v in G], "u": [1.0, 0.0, 0.0],
+                    "n": [float(v) for v in dg], "poly": SH.hexagon(24.0),
+                    "t": 5.0, "holes": [(0.0, 0.0, 13.0)], "loops": [],
+                    "look": SH.ZINC})
+        D.body(GL, SH.rev(f"{ax} gland dome", G + dg * 5.0, dg,
+                          [(6.6, 0.0), (13.0, 0.0, 1.0), (12.0, 9.0, 3.0),
+                           (8.0, 17.0, 2.0), (6.6, 17.0)], look=SH.ZINC))
+        gl_end[ax] = G + dg * 22.0
+        cap = {"ext": [f"susp_{ax}", f"motor end cap {ax[0].upper()}L"],
+               "ext_r": [f"susp_{ax}", f"motor end cap {ax[0].upper()}R"]}
+        D.joint("clamp", (GL, tuple(G), "plane", None, None),
+                (cap, tuple(G), "plane", None, tuple(dg)),
+                f"the {ax} motor's lead gland in its end cap", mirror=True)
     pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
            (1420.0, 262.0, 118.0), (1462.0, 320.0, 135.0),
-           (1478.0, 380.0, 160.0), (1505.0, 420.0, 190.0),
-           (1512.0, 432.0, 196.0)]
+           (1478.0, 380.0, 160.0), (1492.0, 388.0, 126.0),
+           (1552.0, 385.0, 130.0), (1564.0, 385.0, 175.0),
+           (gl_end["rear"][0], gl_end["rear"][1] - 18.0, gl_end["rear"][2]),
+           tuple(gl_end["rear"])]
     D.route("phase cable rear L", "hv", pts, ph["od_mm"],
             part="Phase cables (AMK motor cable, orange)", mirror=True,
             source=bought("AMKmotion", "motor cable 3 x 4 mm2 + PE, "
@@ -1492,6 +2332,9 @@ def harness(D, g, info):
     D.joint("clamp", (PC, pts[0], "plane", None, None),
             ("AMK 2WD inverter", pts[0], "plane", None, (1, 0, 0)),
             "the rear phase cable on its inverter's terminals", mirror=True)
+    D.joint("clamp", (PC, pts[-1], None, None, None),
+            (GL, pts[-1], None, None, None),
+            "the rear phase cable through its gland", mirror=True)
     # --- front phase cables: out of the enclosure's side, through the
     # front plate into a conduit along the cockpit's side (left; mirrored)
     xf = D._front["x"]
@@ -1502,7 +2345,9 @@ def harness(D, g, info):
            (250.0, 222.0, 332.0), (195.0, 212.0, 300.0),
            (190.0, 208.0, 200.0), (130.0, 205.0, 188.0),
            (45.0, 205.0, 186.0), (36.0, 250.0, 186.0),
-           (28.0, 320.0, 188.0), (24.0, 400.0, 192.0), (22.0, 446.0, 196.0)]
+           (28.0, 320.0, 188.0),
+           (gl_end["front"][0], gl_end["front"][1] - 25.0, 194.0),
+           tuple(gl_end["front"])]
     D.route("phase cable front L", "hv", pts, ph["od_mm"],
             part="Phase cables (AMK motor cable, orange)", mirror=True,
             material="copper", kg_m=ph["kg_m"])
@@ -1511,6 +2356,9 @@ def harness(D, g, info):
     D.joint("clamp", (PC, pts[0], "plane", None, None),
             ("AMK 2WD inverter", pts[0], "plane", None, (0, 1, 0)),
             "the front phase cable on its inverter's terminals", mirror=True)
+    D.joint("clamp", (PC, pts[-1], None, None, None),
+            (GL, pts[-1], None, None, None),
+            "the front phase cable through its gland", mirror=True)
     qf, _ = on_route(pts, ENC["x"][0] - 1.75)
     D._front["pass"] += [(float(qf[1]), float(qf[2]), 20.0),
                          (-float(qf[1]), float(qf[2]), 20.0)]
@@ -1536,11 +2384,14 @@ def harness(D, g, info):
     # --- LV trunk: LV plate -> forward along the right side -> dash, pedals
     lv = C["lv_trunk"]
     zt = D._lid_top + 30.0
-    pts = [(1000.0, -200.0, 245.0), (1000.0, -224.0, 245.0),
+    # from the VCU's second connector, over the VCU and forward
+    pts = [(1121.5, -46.7, 241.8), (1142.0, -46.7, 241.8),
+           (1150.0, -70.0, 275.0), (1120.0, -110.0, 300.0),
+           (1000.0, -215.0, 292.0),
            (900.0, -238.0, 300.0), (760.0, -268.0, 300.0),
            (640.0, -268.0, 300.0), (560.0, -240.0, 302.0),
-           (300.0, -240.0, 306.0), (272.0, -215.0, 320.0),
-           (230.0, -210.0, 380.0), (205.0, -212.0, 398.0)]
+           (300.0, -240.0, 306.0), (272.0, -200.0, 316.0),
+           (230.0, -200.0, 385.0), (205.0, -212.0, 398.0)]
     # (the harness is one part: its rear trunk's clamp in the VCU holds it)
     D.route("LV trunk front", "lv", pts, lv["od_mm"],
             part="LV harness", mirror=False,
@@ -1563,8 +2414,9 @@ def harness(D, g, info):
                 material="copper", kg_m=br["kg_m"])
     # LV rear: LV plate -> through the firewall -> master switches,
     # TSAC LV connector, TSAL, side buttons, brake light
-    pts = [(1087.5, -100.0, 245.0), (1105.0, -100.0, 245.0),
-           (1125.0, -150.0, zt + 20.0),
+    # from the VCU's first connector (unit_bodies: its sealed plug on the
+    # case's +x end)
+    pts = [(1121.5, -143.3, 241.8), (1142.0, -143.3, 241.8),
            (1160.0, -165.0, 275.0), (1195.0, -215.0, 300.0),
            (1240.0, -265.0, 330.0), (1250.0, -265.0, 410.0),
            (1288.0, -238.0, 460.0), (1288.0, -246.0, 475.0)]
@@ -1614,26 +2466,35 @@ def clips(D, g):
     near (EV 4.5.8: the HV ones also hold at their ends, in glands)."""
     R = {r["name"]: r for r in D.routes}
     rows = []
-    for rn, mname, xs, mirror, d in (
+    # (route, member, at x, mirrored, diameter, the tab's normal (None:
+    # from the tube toward the cable), the ear's side): the rear coolant
+    # hoses dip onto tabs laid flat on the rear lower rail, their ears to
+    # either side so the two clips stay clear of each other's hose
+    for rn, mname, xs, mirror, d, nz, side in (
             ("TS conduit front L", "SIS upper L", (600.0, 520.0), True,
-             20.0),
+             20.0, None, 1.0),
             ("phase cable rear L", "Rear lower rail L", (1262.0,), True,
-             13.0),
-            ("hose to the rear motor", "Rear lower rail L", (1250.0,), True,
-             16.5)):
+             13.0, None, 1.0),
+            ("hose to the rear motor", "Rear lower rail L", (1232.0,), True,
+             16.5, (0.0, 0.0, 1.0), -1.0),
+            ("hose from the rear motor", "Rear lower rail L", (1285.0,),
+             True, 16.5, (0.0, 0.0, 1.0), 1.0)):
         r = R[rn]
         for x in xs:
             P, cdir = on_route(r["points"], x)
             m = member(g, mname)
             Q, ax = closest_on(m, P)
-            n = perp(P - Q, ax)
-            hands = [(P, n, cdir, mname)]
+            n = perp(P - Q, ax) if nz is None else np.asarray(nz, float)
+            hands = [(P, n, cdir, mname, side)]
             if mirror:
                 hands.append((mir(P), mir(n), mir(cdir),
                               mname[:-1] + ("R" if mname.endswith("L")
-                                            else "L")))
-            for PP, nn, cc, mm in hands:
-                h = clip(D, g, mm, PP, d, nn, cc,
+                                            else "L"),
+                              side if nz is None else -side))
+            if rn.startswith("hose"):
+                D._hose_anchor[rn] = (P, cdir)
+            for PP, nn, cc, mm, sd in hands:
+                h = clip(D, g, mm, PP, d, nn, cc, side=sd,
                          name=f"clip tab {rn} x {x:.0f} {mm[-1]}")
                 rows.append({"route": rn, "member": mm,
                              "at": [round(float(v), 1) for v in PP]})
@@ -1652,67 +2513,127 @@ def firewall_crossings(D, x_fw=1174.0):
                 q = a + t * (b - a)
                 for s in ((1.0, -1.0) if r["mirror"] else (1.0,)):
                     if abs(q[1]) < 290.0:     # inside the firewall's sides
+                        # a route crossing at an angle cuts an ellipse:
+                        # the hole takes its long axis
+                        c_ = abs(float(unit(b - a)[0]))
                         out.append((x_fw, float(q[1] * s), float(q[2]),
-                                    r["od"] + 16.0, r["name"]))
+                                    round(r["od"] / max(c_, 0.3) + 16.0,
+                                          1), r["name"]))
     return out
 
 
+def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None):
+    """A P-clip round a hose (centre P, diameter d, along c) whose ear lies
+    on a part's wall (a point on it, its outward normal n), an M5 and a
+    nut through the ear and the wall: the hose's centre must be d/2 + 0.6
+    + CLIP_T off the wall. Returns the hole's centre on the wall."""
+    P, c, n = np.asarray(P, float), unit(c), unit(n)
+    off = float((P - np.asarray(wall_pt, float)) @ n)
+    need = d / 2 + 0.6 + CLIP_T
+    if abs(off - need) > 0.3:
+        raise SystemExit(f"{name}: the hose is {off:.1f} off the wall, "
+                         f"its clip takes {need:.1f}")
+    bd = unit(np.cross(n, c))
+    CP = f"P-clip {d:.0f} mm"
+    if CP not in D.parts:
+        D.part(CP, "aluminum_6061_t6", bought(
+            "HellermannTyton", f"ALU series P-clip for {d:.0f} mm, the set "
+            "on the car", None, "https://www.hellermanntyton.co.uk/products/"
+            "alu13c/211-15130", "aluminium with a chloroprene liner; one "
+            "part holds the set (each clip at its own pose), its mass n x "
+            "8.4 g by override", verified=False))
+        D.parts[CP]["per_unit_g"] = 8.4 if d < 18 else 12.0
+    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * (
+        1 + sum(1 for b in D.parts[CP]["bodies"] if b["name"].startswith(
+            "loop")))
+    foot = P - n * (d / 2 + 0.6)        # the loop's foot on the wall
+    hole = foot + bd * (d / 2 + 0.6 + CLIP_T + 7.0) - n * CLIP_T
+    # the left clip and its mirror image (the set's part is not mirrored:
+    # the right hand's clip is its own bodies, as clips() places both)
+    hb_ = d / 2 + 0.6 + CLIP_T + 7.0
+    for k_, M_ in enumerate((np.eye(3), np.diag([1.0, -1.0, 1.0]))):
+        Pm, cm, nm_, bdm, fm = (M_ @ P, M_ @ c, M_ @ n, M_ @ bd, M_ @ foot)
+        D.body(CP, cyl(f"loop {len(D.parts[CP]['bodies'])}", Pm - cm * 6.5,
+                       Pm + cm * 6.5, d / 2 + 0.6 + CLIP_T, d / 2 + 0.6))
+        # (the ear extrudes along u x v, off the wall: a reflection turns
+        # that round, so the mirror's v is -bd)
+        sg_ = 1.0 if k_ == 0 else -1.0
+        D.body(CP, plate(f"ear {len(D.parts[CP]['bodies'])}",
+                         fm - nm_ * CLIP_T, cm, sg_ * bdm,
+                         rect(-6.5, 6.5, *sorted((0.0, sg_ * (d / 2 + 14.0)))),
+                         CLIP_T, [(0.0, sg_ * hb_, HOLE["M5"])]))
+    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * sum(
+        1 for b in D.parts[CP]["bodies"] if b["name"].startswith("loop"))
+    wall_hole = hole
+    D.bolt(hole + n * CLIP_T, -n, CLIP_T + 2.0, both=True,
+           why=f"P-clip on {part}")
+    D.joint("clamp", (CP, tuple(foot - n * CLIP_T / 2), "plane", None,
+                      None), (part, tuple(foot - n * CLIP_T), "plane", None,
+                              tuple(n)), f"{name}: the clip screwed to "
+            f"{part}", mirror=True)
+    return wall_hole
+
+
+def _approach(f, d):
+    """The point 5 mm past a barb's tip (root, tip), out along d."""
+    return tuple(np.asarray(f[1], float) + unit(d) * 5.0)
+
+
 def plumbing(D, g):
-    """The coolant hoses of one circuit (left; the right mirrored)."""
-    C = SC.CABLE
+    """The coolant hoses of one circuit (left; the right mirrored), each
+    from a barb to a barb, clamped at both ends: radiator -> pump ->
+    inverter -> tee -> each motor's jacket -> the return Y -> radiator;
+    the header tank into the radiator's outlet tank, its overflow to the
+    catch can."""
     c = D._cool
-    hs = bought("Samco Sport", "silicone hose 1/2 in (12.7 mm) bore, by the "
-                "metre", None, None, "OD 20; kg/m with water ESTIMATED",
-                verified=False)
-    hb = bought("Samco Sport", "silicone hose 3/8 in (9.5 mm) bore, by the "
-                "metre", None, None, "OD 16.5; kg/m with water ESTIMATED",
-                verified=False)
-    main_kg = 0.30
-    br_kg = C["hose"]["kg_m"]
     e = D._enc
-    pi, po = c["p_in"], c["p_out"]
-    pin, pout = c["pump_in"], c["pump_out"]
+    yo = e["yo"]
+    R = "Radiator"
+    P = "Coolant pump (Davies Craig EBP40 24 V)"
+    BU = "Coolant bulkhead union (3/4 in)"
+    TE = "Coolant tee (3/4 in to 2 x 3/8 in)"
+    YR = "Coolant return Y (2 x 3/8 in to 1/2 in)"
+    MF = "Motor coolant fittings (3/8 in x G 1/8)"
     ZU = (90.0, 130.0)                 # the bulkhead unions: out, in
-    # radiator -> pump: under the shroud, then up to the pump's inlet
-    D.route("hose radiator to pump", "hose",
-            [(po[0] + 20.0, po[1], po[2]), (500.0, po[1], po[2]),
-             (530.0, po[1], 68.0),
-             (pin[0] - 24.0, pin[1], pin[2] - 10.0),
-             (pin[0] - 12.0, pin[1], pin[2]), pin], HOSE_MAIN,
-            part="Coolant hose 1/2 in", source=hs, kg_m=main_kg)
-    # pump -> inverter (the enclosure's left wall, front zone)
-    D.route("hose pump to inverter", "hose",
-            [pout, (pout[0] + 14.0, pout[1], pout[2]),
-             (805.0, 300.0, ZU[1]), (770.0, 262.0, ZU[1]),
-             (770.0, e["yo"] + 16.0, ZU[1])],
-            HOSE_MAIN, part="Coolant hose 1/2 in", source=hs, kg_m=main_kg,
-            bend_r=20.0)
-    # inverter -> the Y
-    tee = (812.0, 330.0, 90.0)
-    D.route("hose inverter to tee", "hose",
-            [(770.0, e["yo"] + 16.0, ZU[0]), (770.0, 262.0, ZU[0]),
-             (782.0, tee[1], tee[2]), (tee[0] - 16.0, tee[1], tee[2])],
-            HOSE_MAIN, part="Coolant hose 1/2 in", source=hs, kg_m=main_kg,
-            bend_r=20.0)
-    BU = "Coolant bulkhead union (1/2 in)"
+    XU = 772.0                         # its tail's hex (25 AF) clear of
+    #                                    the TS bay's front plate, its
+    #                                    inner end of the cold plate
+    # --- the unions through the enclosure's left wall ---------------------
     D.part(BU, "aluminum_6061_t6", bought(
-        "Goodridge", "1/2 in push-on bulkhead union (G1/4 inside)", None,
-        None, "envelope ESTIMATED", verified=False), mirror=True,
-        mass_g=60.0)
+        "Goodridge", "3/4 in hose to G 1/4 bulkhead union with its jam "
+        "nuts", 60.0, None, "the body through a 16 mm hole, a jam nut "
+        "inside, the hose tail's hex outside; ESTIMATED", verified=False),
+        mirror=True, mass_g=60.0)
+    wt = ENC["wall"]
+    un = {}
     for z in ZU:
-        D.body(BU, cyl(f"union z {z:.0f}", (770.0, e["yo"] - 10.0, z),
-                       (770.0, e["yo"] + 16.0, z), 8.0))
-        D._enc_wall_holes["left"].append((770.0, z, 16.0))
-        D._enc_wall_holes["right"].append((770.0, z, 16.0))
+        D.body(BU, SH.rev(f"body z {z:.0f}", (XU, yo - wt - 4.0 - 10.0, z),
+                          (0, 1, 0), [(0.0, 0.0), (6.5, 0.0), (6.5, 10.0),
+                                      (8.0, 10.0), (8.0, wt + 14.0),
+                                      (0.0, wt + 14.0)], look=SH.ANOD_BLUE))
+        D.body(BU, {"k": "plate", "name": f"jam nut z {z:.0f}",
+                    "o": [XU, yo - wt - 4.0, z], "u": [1.0, 0.0, 0.0],
+                    "n": [0.0, 1.0, 0.0], "poly": SH.hexagon(19.0),
+                    "t": 4.0, "holes": [(0.0, 0.0, 16.0)], "loops": [],
+                    "look": SH.ANOD_BLUE})
+        un[z] = fitting(D, BU, f"tail z {z:.0f}", (XU, yo, z), (0, 1, 0),
+                        "3/4", look=SH.ANOD_BLUE)
+        D._enc_wall_holes["left"].append((XU, z, 16.0))
+        D._enc_wall_holes["right"].append((XU, z, 16.0))
+        D.joint("clamp", (BU, (XU, yo - wt / 2, z), "cylinder", 8.0, None),
+                ("Inverter enclosure", (XU, yo - wt / 2, z), "cylinder", 8.0,
+                 None), "the union's jam nut on the enclosure's wall",
+                mirror=True)
     # inside: rigid pipes from the unions to the cold plate's ports (G1/4
     # on the plate's front face, ASSUMED at y 120 and 159.5, z 85-90)
     PP = "Cold plate pipes (inside the enclosure)"
     D.part(PP, "aluminum_6061_t6", made("tube", "6061 tube 10 x 1, bent "
            "and brazed to G1/4 fittings"), mirror=True)
+    y_in = yo - wt - 4.0 - 10.0
     for k, pts in enumerate((
-            [(770.0, e["yo"] - 10.0, ZU[1]), (770.0, 120.0, ZU[1]),
-             (770.0, 120.0, 85.0), (INV_X[0], 120.0, 85.0)],
-            [(770.0, e["yo"] - 10.0, ZU[0]), (770.0, 159.5, ZU[0]),
+            [(XU, y_in, ZU[1]), (XU, 120.0, ZU[1]), (XU, 120.0, 85.0),
+             (INV_X[0], 120.0, 85.0)],
+            [(XU, y_in, ZU[0]), (XU, 159.5, ZU[0]),
              (INV_X[0], 159.5, ZU[0])])):
         D.body(PP, {"k": "pipe", "name": f"pipe {k}", "pts": pts,
                     "od": 10.0, "wall": 1.0, "rb": 4.0})
@@ -1721,87 +2642,258 @@ def plumbing(D, g):
                 "a cold plate pipe in its G1/4 port", mirror=True)
         D.joint("clamp", (PP, pts[0], "plane", None, None),
                 (BU, pts[0], "plane", None, None),
-                "a cold plate pipe on its union's inner end", mirror=True)
-    TE = "Coolant tee (1/2 in, 3/8 in branches)"
+                "a cold plate pipe in its union's compression end",
+                mirror=True)
+    # --- the tee and the return Y ------------------------------------------
     D.part(TE, "aluminum_6061_t6", bought(
-        "Goodridge", "1/2 in to 2 x 3/8 in barbed Y", None, None,
-        "envelope ESTIMATED", verified=False), mirror=True, mass_g=40.0)
-    D.body(TE, cyl("tee body", (tee[0] - 16.0, tee[1], tee[2]),
-                   (tee[0] + 16.0, tee[1], tee[2]), 9.0))
-    D.body(TE, cyl("tee branch", (tee[0], tee[1] + 8.0, tee[2]),
-                   (tee[0], tee[1] + 24.0, tee[2]), 6.5))
-    # the Y -> the front motor: outboard of the radiator, out through the
-    # sidepod's inlet; -> the rear motor: out of the sidepod's rear port.
-    # The returns into the radiator's top tank over the shroud.
-    fm = [(tee[0], tee[1] + 24.0, tee[2]), (tee[0], tee[1] + 40.0, tee[2]),
-          (tee[0], 400.0, 100.0),
-          (700.0, 455.0, 118.0), (400.0, 455.0, 118.0),
-          (330.0, 428.0, 112.0), (300.0, 428.0, 112.0),
-          (150.0, 425.0, 160.0), (70.0, 438.0, 205.0),
-          (56.0, 452.0, 208.0)]
-    D.route("hose to the front motor", "hose", fm, HOSE_BR,
-            part="Coolant hose 3/8 in", source=hb, kg_m=br_kg)
-    rm = [(tee[0] + 16.0, tee[1], tee[2]), (tee[0] + 36.0, tee[1], tee[2]),
-          (900.0, 340.0, 105.0),
-          (1100.0, 340.0, 112.0), (1160.0, 340.0, 118.0),
-          (1300.0, 330.0, 130.0), (1425.0, 335.0, 140.0),
-          (1445.0, 380.0, 150.0), (1478.0, 425.0, 172.0),
-          (1485.0, 432.0, 175.0)]
-    D.route("hose to the rear motor", "hose", rm, HOSE_BR,
-            part="Coolant hose 3/8 in", source=hb, kg_m=br_kg)
-    fr = [(76.0, 452.0, 225.0), (95.0, 436.0, 225.0), (160.0, 420.0, 190.0),
-          (300.0, 428.0, 148.0), (330.0, 428.0, 148.0),
-          (400.0, 455.0, 150.0), (560.0, 455.0, 160.0),
-          (580.0, 455.0, 300.0), (560.0, 448.0, 336.0),
-          (pi[0] + 45.0, pi[1], pi[2]), (pi[0] + 20.0, pi[1], pi[2])]
-    D.route("hose from the front motor", "hose", fr, HOSE_BR,
-            part="Coolant hose 3/8 in", source=hb, kg_m=br_kg)
-    rr = [(1490.0, 432.0, 215.0), (1470.0, 415.0, 205.0),
-          (1440.0, 370.0, 180.0), (1430.0, 355.0, 170.0),
-          (1300.0, 350.0, 160.0), (1160.0, 345.0, 158.0),
-          (1100.0, 345.0, 158.0), (800.0, 420.0, 200.0),
-          (610.0, 455.0, 230.0), (600.0, 455.0, 290.0)]
-    D.route("hose from the rear motor", "hose", rr, HOSE_BR,
-            part="Coolant hose 3/8 in", source=hb, kg_m=br_kg)
-    # each hose clamped on what it ends on (worm-drive clips, the T 7.2.4
-    # seal): a clamp joint between the hose's end and the barb's
-    H1, H3 = "Coolant hose 1/2 in", "Coolant hose 3/8 in"
-    for hp, pt, other in (
-            (H1, (po[0] + 20.0, po[1], po[2]), "Radiator"),
-            (H1, pin, "Coolant pump (Davies Craig EBP40 24 V)"),
-            (H1, pout, "Coolant pump (Davies Craig EBP40 24 V)"),
-            (H1, (770.0, e["yo"] + 16.0, ZU[1]), BU),
-            (H1, (770.0, e["yo"] + 16.0, ZU[0]), BU),
-            (H1, (tee[0] - 16.0, tee[1], tee[2]), TE),
-            (H3, (tee[0] + 16.0, tee[1], tee[2]), TE),
-            (H3, (pi[0] + 20.0, pi[1], pi[2]), "Radiator")):
-        D.joint("clamp", (hp, pt, "plane", None, None),
-                (other, pt, "plane", None, None), f"{hp} clamped on "
-                f"{other}'s barb", mirror=True)
-    for z in ZU:
-        D.joint("clamp", (BU, (770.0, e["yo"] - 1.0, z), "cylinder", 8.0,
-                          None),
-                ("Inverter enclosure", (770.0, e["yo"] - 1.0, z),
-                 "cylinder", 8.0, None),
-                "the union's lock nut on the enclosure's wall", mirror=True)
-    # header tank -> pump inlet line; header vent -> catch can
-    h = D._header
-    D.route("header to pump", "hose", [h, (h[0], h[1], 150.0),
-                                       (700.0, 420.0, 150.0),
-                                       (pin[0] - 10.0, 390.0, pin[2])],
-            8.0, part="Coolant hose 3/8 in", source=hb, kg_m=0.06)
-    ht = D._header_top
-    D.route("header vent to catch can", "hose",
-            [(h[0], h[1], ht), (h[0], h[1], ht + 20.0),
-             (h[0] + 50.0, h[1] + 20.0, ht + 20.0),
-             (h[0] + 70.0, 360.0, 172.0), (1170.0, 362.0, 172.0),
-             (1170.0, 366.0, 365.0), (c["can"][0], c["can"][1], 365.0),
-             (c["can"][0], c["can"][1], c["can"][2])],
-            8.0, part="Coolant hose 3/8 in", source=hb, kg_m=0.06,
-            bend_r=10.0)
+        "Goodridge", "3/4 in to 2 x 3/8 in barbed tee (6061, anodised)",
+        45.0, None, "a 28 mm body with its three tails; ESTIMATED",
+        verified=False), mirror=True, mass_g=45.0)
+    tee = np.array([880.0, 330.0, 90.0])
+    D.body(TE, SH.rev("body", tee - np.array([16.0, 0, 0]), (1, 0, 0),
+                      [(0.0, 0.0), (14.0, 0.0, 2.0), (14.0, 32.0, 2.0),
+                       (0.0, 32.0)], look=SH.ANOD_BLUE))
+    t_in = fitting(D, TE, "inlet", tee - np.array([16.0, 0, 0]),
+                   (-1, 0, 0), "3/4", look=SH.ANOD_BLUE, spigot=True)
+    t_r = fitting(D, TE, "to the rear", tee + np.array([16.0, 0, 0]),
+                  (1, 0, 0), "3/8", look=SH.ANOD_BLUE, spigot=True)
+    t_f = fitting(D, TE, "to the front", tee + np.array([0, 14.0, 0]),
+                  (0, 1, 0), "3/8", look=SH.ANOD_BLUE, spigot=True)
+    D.part(YR, "aluminum_6061_t6", bought(
+        "Goodridge", "2 x 3/8 in to 1/2 in barbed Y (6061, anodised)", 35.0,
+        None, "a 24 mm body with its three tails; ESTIMATED",
+        verified=False), mirror=True, mass_g=35.0)
+    yr = np.array([605.0, 454.05, 300.0])
+    D.body(YR, SH.rev("body", yr - np.array([15.0, 0, 0]), (1, 0, 0),
+                      [(0.0, 0.0), (12.0, 0.0, 2.0), (12.0, 30.0, 2.0),
+                       (0.0, 30.0)], look=SH.ANOD_BLUE))
+    y_out = fitting(D, YR, "to the radiator", yr - np.array([15.0, 0, 0]),
+                    (-1, 0, 0), "1/2", look=SH.ANOD_BLUE, spigot=True)
+    y_r = fitting(D, YR, "from the rear", yr + np.array([15.0, 0, 0]),
+                  (1, 0, 0), "3/8", look=SH.ANOD_BLUE, spigot=True)
+    y_f = fitting(D, YR, "from the front", yr - np.array([0, 0, 12.0]),
+                  (0, 0, -1), "3/8", look=SH.ANOD_BLUE, spigot=True)
+    # --- the motors' fittings in their end caps (corner_mounting) ----------
+    D.part(MF, "aluminum_6061_t6", bought(
+        "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised), four a "
+        "side", 4 * 15.0, None, "15 g each ESTIMATED", verified=False),
+        mirror=True,
+        mass_g=4 * 15.0)
+    mp = {ax: motor_ports(ax) for ax in ("front", "rear")}
+    mfit = {}
+    for ax in ("front", "rear"):
+        for k in ("front", "rear"):
+            p, d_ = mp[ax][k]
+            mfit[(ax, k)] = fitting(D, MF, f"{ax} motor {k} port", p, d_,
+                                    "3/8", look=SH.ANOD_BLUE)
+            cap = {"ext": [f"susp_{ax}", f"motor end cap {ax[0].upper()}L"],
+                   "ext_r": [f"susp_{ax}",
+                             f"motor end cap {ax[0].upper()}R"]}
+            D.joint("clamp", (MF, tuple(p), "plane", None, tuple(-d_)),
+                    (cap, tuple(p), "plane", None, tuple(d_)),
+                    f"the {ax} motor's {k} coolant fitting in its end cap",
+                    mirror=True)
+    D._motor_ports = mp
+    dm = {ax: mp[ax]["front"][1] for ax in mp}
+    H34, H12, H38, H14 = "3/4", "1/2", "3/8", "1/4"
+    J = {}
+    # radiator -> pump -> the enclosure's upper union
+    hose(D, "hose radiator to pump", H34, c["rad_out"], (1, 0, 0),
+         c["pump_in"], (-1, 0, 0), [], lead=(48.0, 8.0),
+         clamp_up=(0, -1, 0),
+         joint_a=(R, c["rad_out"][0]),
+         joint_b=(P, c["pump_in"][0]))
+    po = c["pump_out"]
+    hose(D, "hose pump to inverter", H34, po, (0, 0, 1), un[ZU[1]],
+         (0, 1, 0), [(760.0, po[1][1], po[1][2] + 40.0),
+                     (777.0, 312.0, 128.0)],
+         joint_a=(P, po[0]), joint_b=(BU, un[ZU[1]][0]))
+    # the lower union -> the tee
+    hose(D, "hose inverter to tee", H34, un[ZU[0]], (0, 1, 0), t_in,
+         (-1, 0, 0), [(XU, 330.0, ZU[0])],
+         joint_a=(BU, un[ZU[0]][0]),
+         joint_b=(TE, t_in[0]))
+    # the tee -> each motor (supply into the end cap's front port; the
+    # rear port is the return)
+    pf_s = mfit[("front", "front")]
+    pf_r = mfit[("front", "rear")]
+    pr_s = mfit[("rear", "front")]
+    pr_r = mfit[("rear", "rear")]
+    ys = 454.05                     # along the shroud's outboard wall
+    # (ahead of the sidepod the hoses keep to y <= 395 from x 60 to 200:
+    # the front tire's inner face reaches y 419 there at full lock)
+    fs_via = [(t_f[1][0], 400.0, 100.0), (700.0, ys, 160.0),
+              (400.0, ys, 200.0), (330.0, 410.0, 212.0),
+              (280.0, 395.0, 120.0), (190.0, 393.0, 120.0),
+              (120.0, 392.0, 213.0), (60.0, 392.0, 213.0)]
+    hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
+         dm["front"], fs_via, joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]))
+    rs_via = [(950.0, 340.0, 105.0),
+              (1100.0, 342.0, 115.0), (1160.0, 338.0, 110.0),
+              (1214.0, 330.0, 81.0), (1250.0, 330.0, 81.0),
+              (1300.0, 325.0, 115.0),
+              (1425.0, 320.0, 150.0),
+              (1460.0, 380.0, 180.0), (1500.0, 390.0, 225.0)]
+    hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
+         dm["rear"], rs_via, joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]))
+    # each motor -> the return Y
+    fr_via = [(60.0, 392.0, 240.0),
+              (130.0, 392.0, 240.0), (190.0, 395.0, 155.0),
+              (280.0, 400.0, 155.0), (330.0, 410.0, 240.0),
+              (400.0, ys, 240.0), (560.0, ys, 240.0),
+              (590.0, ys, 240.0)]
+    hose(D, "hose from the front motor", H38, pf_r, dm["front"], y_f,
+         (0, 0, -1), fr_via, joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]))
+    rr_via = [(1545.0, 385.0, 265.0), (1470.0, 375.0, 230.0),
+              (1430.0, 360.0, 170.0), (1300.0, 348.0, 95.0),
+              (1303.0, 352.0, 81.0), (1267.0, 352.0, 81.0),
+              (1200.0, 356.0, 96.0),
+              (1137.0, 362.0, 100.0),
+              (1100.0, 362.0, 110.0), (800.0, 420.0, 200.0),
+              (680.0, ys, 300.0)]
+    hose(D, "hose from the rear motor", H38, pr_r, dm["rear"], y_r,
+         (1, 0, 0), rr_via, joint_a=(MF, pr_r[0]), joint_b=(YR, y_r[0]))
+    # the Y -> the radiator's top tank
+    ri = c["rad_in"]
+    hose(D, "hose return to radiator", H12, y_out, (-1, 0, 0), ri,
+         (1, 0, 0), [],
+         joint_a=(YR, y_out[0]), joint_b=(R, ri[0]))
+    # the header tank -> the radiator's outlet tank; its overflow -> the
+    # catch can
+    ho, hv = c["header_out"], c["header_vent"]
+    rh = c["rad_header"]
+    hose(D, "header to radiator", H14, ho, (0, 0, -1), rh, (1, 0, 0),
+         [(700.0, 430.0, 140.0), (560.0, 438.0, 100.0)],
+         joint_a=("Header tank (0.2 L)", ho[0]), joint_b=(R, rh[0]))
+    cin = c["can_in"]
+    hose(D, "header overflow to catch can", H14, hv, (0, 1, 0), cin,
+         (-1, 0, 0), [(hv[1][0] + 60.0, hv[1][1] + 15.0, 300.0),
+                     (1110.0, 362.0, 172.0), (1150.0, cin[1][1], 200.0)],
+         lead=8.0,
+         joint_a=("Header tank (0.2 L)", hv[0]),
+         joint_b=("Coolant catch can (OBP 0.5 L)", cin[0]))
+    # the front hoses clipped to the shroud's outboard wall (the hose
+    # checks' fixed ends), the shroud's wall built with their holes
+    so = D._shroud_out
+    D._hose_anchor = {}
+    for rn, x in (("hose to the front motor", 476.0),
+                  ("hose from the front motor", 490.0)):
+        r = [rr for rr in D.routes if rr["name"] == rn][0]
+        Pc, cd = on_route(r["points"], x)
+        h = wall_clip(D, Pc, HOSE_BR, cd, (x, so["y"], Pc[2]), (0, 1, 0),
+                      "Radiator fan shroud", f"{rn} at x {x:.0f}")
+        so["holes"].append((h[0], h[2]))
+        D._hose_anchor[rn] = (Pc, cd)
+    D.body("Radiator fan shroud", plate(
+        "side out", (so["x"][0], so["y"], so["z"][0]), (1, 0, 0), (0, 0, 1),
+        rect(0, so["x"][1] - so["x"][0], 0, so["z"][1] - so["z"][0]), 2.0,
+        [(x - so["x"][0], z - so["z"][0], HOLE["M5"])
+         for x, z in so["holes"]]))
+    # the set of clamps, held on the hoses they close
+    cc = (np.asarray(pf_s[0]) + np.asarray(pf_s[1])) / 2.0
+    q = cc + SH.any_perp(dm["front"]) * (HOSE[H38]["od"] / 2.0 + 0.02)
+    D.joint("clamp", ("Hose clamps (worm drive)", tuple(q), "cylinder",
+                      HOSE[H38]["od"] / 2.0 + 0.05, None),
+            (hose_part(H38), tuple(q), "cylinder", HOSE[H38]["od"] / 2.0,
+             None), "the clamps tight on their hoses", mirror=True)
     # the sidepod's rear cap is crossed by the rear hoses: a port in it
-    D._sidepod_rear_port = {"y": (330.0, 372.0), "z": (90.0, 180.0),
+    D._sidepod_rear_port = {"y": (328.0, 380.0), "z": (86.0, 212.0),
                             "r": 12.0}
+
+
+def coolant_hose_checks(D):
+    """Each motor's two hoses over the suspension's travel and the
+    steering's lock (fs_brakes.hose_check's method: the port moved with
+    the upright by fs_hardpoints.solve_pose), from the hose's last fixed
+    point (the shroud's clip at the front, the rear rail's at the rear)
+    to its fitting: the hose's length there against the longest span
+    (never taut) and its bend at the shortest (an arc of that length)
+    against silicone's minimum radius."""
+    import json as _j
+    import fs_brakes as FB
+    import fs_hardpoints as H
+    BEND_MIN = 40.0           # 3/8 in silicone, 4 mm wall: ~2.5 x OD
+    hp = _j.load(open(os.path.join(HERE, "fs_hardpoints.json")))
+    out = {}
+    for rn, ax, k in (("hose to the front motor", "front", "front"),
+                      ("hose from the front motor", "front", "rear"),
+                      ("hose to the rear motor", "rear", "front"),
+                      ("hose from the rear motor", "rear", "rear")):
+        r = [rr for rr in D["routes"] if rr["name"] == rn][0]
+        pts = np.asarray(r["points"], float)
+        port, dport = D["motor_ports"][ax][k]
+        g = D["motor_ports"][ax]["g"]
+        A, adir = D["hose_anchor"][rn]
+        # the length from the anchor to the fitting along the hose: the
+        # anchor's segment found, the rest summed toward the fitting
+        A = np.asarray(A, float)
+        best = None
+        for i in range(len(pts) - 1):
+            a_, b_ = pts[i], pts[i + 1]
+            t_ = float(np.clip((A - a_) @ (b_ - a_) / max(
+                (b_ - a_) @ (b_ - a_), 1e-9), 0.0, 1.0))
+            dd = float(np.linalg.norm(a_ + t_ * (b_ - a_) - A))
+            if best is None or dd < best[0]:
+                best = (dd, i)
+        i0 = best[1]
+        if rn.startswith("hose from"):
+            seg = np.vstack([pts[:i0 + 1], [A]])
+        else:
+            seg = np.vstack([[A], pts[i0 + 1:]])
+        L = float(np.sum(np.linalg.norm(seg[1:] - seg[:-1], axis=1)))
+        lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] \
+            if ax == "front" else 0.0
+        rows = []
+        # the tire's inner sidewall (its face at the section width, r 140
+        # to the OD) at each pose against the hose's fixed run (all but
+        # its last 150 mm, which follows the upright)
+        import corner_wheel as CW
+        wc = np.asarray(g["WC"], float)
+        ax_ = unit(g["axis"])
+        e1 = np.array([1.0, 0.0, 0.0])
+        e2 = np.cross(ax_, e1)
+        ring = [wc - ax_ * CW.TIRE_HALF_W + rr * (math.cos(a) * e1 +
+                                                  math.sin(a) * e2)
+                for rr in (140.0, 175.0, CW.TIRE_R)
+                for a in np.linspace(0, 2 * math.pi, 73)[:-1]]
+        tail = 150.0
+        fixed = []
+        sg = seg if not rn.startswith("hose from") else seg[::-1]
+        # sg runs from the anchor to the fitting
+        dist = np.concatenate([[0.0], np.cumsum(np.linalg.norm(
+            sg[1:] - sg[:-1], axis=1))])
+        for i in range(len(sg) - 1):
+            for t_ in np.linspace(0, 1, 8):
+                dd = dist[i] + t_ * (dist[i + 1] - dist[i])
+                if dd <= dist[-1] - tail:
+                    fixed.append(sg[i] + t_ * (sg[i + 1] - sg[i]))
+        fixed = np.asarray(fixed)
+        clear = []
+        for travel in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
+            for rack in ((-lock, 0.0, lock) if lock else (0.0,)):
+                x = H.solve_pose(g, travel, rack)
+                Rm, f = H.pose_points(g, x)
+                tp = np.array([f(q) for q in ring])
+                dmin = min(float(np.min(np.linalg.norm(tp - q, axis=1)))
+                           for q in fixed)
+                clear.append(dmin - HOSE["3/8"]["od"] / 2.0)
+                q = f(port) + (Rm @ dport) * 30.0     # past the barb
+                rows.append({"travel_mm": travel, "rack_mm": rack,
+                             "span_mm": round(float(np.linalg.norm(
+                                 q - A)), 1)})
+        smax = max(rr_["span_mm"] for rr_ in rows)
+        smin = min(rr_["span_mm"] for rr_ in rows)
+        free = L - 30.0
+        rmin = FB._arc_radius(smin, free)
+        out[rn] = {"length_mm": round(L, 1), "span_min_mm": smin,
+                   "span_max_mm": smax, "taut_margin": round(free / smax, 3),
+                   "bend_r_at_shortest_mm": round(rmin, 1),
+                   "bend_r_min_mm": BEND_MIN,
+                   "tire_clear_mm": round(min(clear), 1),
+                   "pass": free >= FB.SLACK * smax and rmin >= BEND_MIN
+                   and min(clear) >= 10.0,
+                   "poses": rows}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1816,34 +2908,56 @@ def design(g=None):
     D = Design()
     st, pd, se, fw, hr, rm = C.cockpit(g)
     info = {}
+    D.group = "TS bay and inverters"
     info["ts_bay"] = ts_bay(D, g)
+    D.group = "LV system"
     info["lv_battery"] = lv_battery(D, g)
     info["lv_plate"] = lv_plate(D, g)
+    D.group = "Cooling"
     cooling(D, g)
     plumbing(D, g)
+    D.group = "Shutdown circuit and lights"
     info["safety"] = safety(D, g)
+    D.group = "Dash and driver controls"
     info["dash"] = dash(D, g, st)
     info["accelerator"] = accelerator(D, g, pd)
+    D.group = "Harness"
     harness(D, g, info)
+    D.group = "TS bay and inverters"
     front_plate(D, g)
     enclosure_walls(D)
     # round 4: the IA and AIP, the driver's harness, the jacks' and the
     # push bar's points (fs_safety); the brake lines (fs_brakes)
     import fs_brakes
     import fs_safety
+    D.group = "Driver safety, IA and jacking"
     fs_safety.design(D, g, info)
+    D.group = "Brake lines"
     info["brakes"] = fs_brakes.design(D, g, info, pd)
+    D.group = None
     D._firewall = firewall_crossings(D)
     if getattr(D, "_fw_screw", None):
         x, y, z = D._fw_screw
         D._firewall.append((x, y, z, HOLE["M5"], "brake tee screw"))
-    return {"parts": D.parts, "fasteners": D.fasteners, "routes": D.routes,
+    out = {"parts": D.parts, "fasteners": D.fasteners, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,
             "sidepod_rear_port": getattr(D, "_sidepod_rear_port", None),
             "joints": D.joints,
             "joints_driver": getattr(D, "joints_driver", []),
             "brake_passes": getattr(D, "_brake_passes", []),
-            "accel_pivot": getattr(D, "_accel_pivot", None)}
+            "accel_pivot": getattr(D, "_accel_pivot", None),
+            "motor_ports": D._motor_ports,
+            "hose_anchor": D._hose_anchor}
+    info["cooling_hoses"] = coolant_hose_checks(out)
+    return out
+
+
+# the systems' sub-assemblies, in the order they are built, and the mass
+# budget's row each is weighed in (fs_car_mass.SYSTEM_FOLDERS keeps the
+# same table so weighing imports nothing of the layout)
+GROUPS = ["TS bay and inverters", "LV system", "Cooling",
+          "Shutdown circuit and lights", "Dash and driver controls",
+          "Harness", "Driver safety, IA and jacking", "Brake lines"]
 
 
 def group_of(part):
