@@ -34,7 +34,7 @@ SHELL_MESH_MM = 5.0     # the shells' element size (the skins' 0.9 mm wall:
 #                         a shell's element is sized on the span, not the
 #                         wall)
 CAP_S = 1800.0          # a study's wall-clock cap (a hang guard)
-VERSION = 1             # bump to invalidate every cached shell study
+VERSION = 2             # bump to invalidate every cached shell study
 
 
 def _key(*parts):
@@ -150,12 +150,54 @@ def _wait(d, sid, cap=CAP_S):
         time.sleep(2.0)
 
 
-def setup_cases(d, name, regions, supports, cases, mesh=SHELL_MESH_MM):
+def sideways(rows):
+    """The sideways mode: the one carrying the most effective mass along
+    y (the first mode whose y share is its largest can be a local one:
+    the rear wing's first, 32 Hz, moved 23 g of its 6 kg sideways)."""
+    rows = [r for r in rows or [] if r.get("effective_mass_kg")]
+    return max(rows, key=lambda r: r["effective_mass_kg"][1]) if rows \
+        else None
+
+
+def modal(d, part, name, regions, supports, mesh=SHELL_MESH_MM, n=6):
+    """The part's modes on its shell model (the same shells and
+    supports): each mode's frequency and its effective mass along y; the
+    sideways mode is the first whose y share is the largest of its three
+    (docs/simulation/README.md#free-free-modes, effective mass)."""
+    t0 = time.time()
+    sid = d.call("add_study", name=name, subject=part)["id"]
+    d.call("set_study", id=sid, type="modal", mesh_size=float(mesh),
+           num_modes=n)
+    d.call("set_sim_geometry", shells=regions)
+    for s_ in supports:
+        d.call("add_load", study=sid, **s_)
+    d.call("run_study", id=sid, **{"async": True})
+    st, wall = _wait(d, sid)
+    if st.get("error") or not st.get("has_results", True):
+        print(f"   {name}: did not solve: {st.get('error') or st}",
+              flush=True)
+        return {"error": f"did not solve: {st.get('error') or st}"}
+    res = d.call("study_results", id=sid)
+    b = [x for x in res["bodies"] if x.get("modes")]
+    modes = b[0]["modes"] if b else []
+    rows = [{"hz": round(m["frequency_hz"], 1),
+             "effective_mass_kg": [round(v, 4) for v in
+                                   m.get("effective_mass_kg") or [0, 0, 0]]}
+            for m in modes]
+    side = sideways(rows)
+    return {"modes": rows, "sideways_hz": side and side["hz"],
+            "first_hz": rows[0]["hz"] if rows else None,
+            "wall_s": round(time.time() - t0, 1), "solver": res.get("solver")}
+
+
+def setup_cases(d, name, regions, supports, cases, mesh=SHELL_MESH_MM,
+                part=None):
     """One static study on the active part: the shells (the simulation's
     geometry, which the BOM weighs the layup by whether or not the study
     is solved), the supports, a load case per entry of `cases` [(case,
     [loads])]. Returns (study id, the geometry's answer)."""
-    sid = d.call("add_study", name=name)["id"]
+    sid = d.call("add_study", name=name,
+                 **({"subject": part} if part else {}))["id"]
     d.call("set_study", id=sid, type="static", converge="never",
            mesh_size=float(mesh),
            load_cases=[{"name": c, "weight": 1.0} for c, _ in cases])
@@ -266,6 +308,17 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
     # filled trailing edge, where the shell has no nodes)
     t83 = A.load_cases(dw, ids, faces, te_frac=0.92, point_r=10.0)
     sup = A.supports(dw, faces)
+    if dw["wing"]["name"] == "Front wing":
+        # the front pylons' bolted patch on the shell's own (picked, outer)
+        # face: on the inner face, the wall's far side, the mid-surface
+        # lies exactly half the wall away, and the right one held no node
+        fx, fz = dw["wing"]["pylon_fix"]
+        y1 = dw["wing"]["pylon_y"][1]
+        sup = [{"type": "fixed",
+                "face": A.plane_face(faces, [0.0, sd, 0.0],
+                                     [fx, sd * y1, fz]),
+                "region": {"center_mm": [fx, sd * y1, fz],
+                           "radius_mm": 12.0}} for sd in (1.0, -1.0)]
     lat = WB.lateral_load(dw, wing_kg)
     # the lateral case: the inertia over the elements' skins by area (the
     # skin is most of the mass), the endplates' side force on them
@@ -294,7 +347,11 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
             return dict(ld, face={"feature_id": fused["created_by"],
                                   "element": ld["face"]})
         return ld
-    sup = [own(x) for x in sup]
+    # the pylons' bolted patches 16 mm round (the M6's washer and the
+    # tab's clamp): at 12 the right front pylon's patch, on its far side
+    # from the picked face, held no node of the shell
+    sup = [own(dict(x, region=dict(x["region"], radius_mm=16.0))
+               if x.get("region") else x) for x in sup]
     cases = [(c, [own(x) for x in lds]) for c, lds in cases]
     key = _key("wing shell", VERSION, A.geometry_key(dw), regions, sup,
                cases, SHELL_MESH_MM, braced, WB.STAY_X, WB.Z_UP, WB.Z_LO,
@@ -305,7 +362,7 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
                       "material": L.TWILL_SOURCE},
            "lateral_load": lat, "braced": braced, "key": key}
     setup = setup_cases(d, f"{wn}: T 8.3 + lateral (shell)", regions, sup,
-                        cases)
+                        cases, part=part)
     got = studies.get(key)
     if got is None and not studies.run:
         row.update(studies.skip(f"{wn}: T 8.3 + lateral (shell)"))
@@ -318,7 +375,14 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
                                regions, sup, cases, setup=setup)
         if "error" not in res:
             res["sway"] = _sway(d, sid, part, dw, ids)
-            studies.put(key, res)
+            # the sideways mode, a modal study on the same shells (the
+            # Rayleigh estimate from the sway stays as its cross-check)
+            res["modal"] = modal(d, part, f"{wn}: modes (shell)", regions,
+                                 sup)
+            if "error" not in res["modal"]:
+                # (a result whose modal study did not answer is not kept:
+                # the next run solves it again)
+                studies.put(key, res)
         got = res
     row.update({k: v for k, v in got.items() if k != "cases"})
     if "error" in got:
@@ -345,16 +409,27 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
     sway = got.get("sway")
     k = lat["force_n"] / max(sway or lr.get("max_displacement_mm") or
                              1e-9, 1e-9) * 1e3
-    mode = math.sqrt(k / wing_kg) / (2.0 * math.pi)
+    rayleigh = math.sqrt(k / wing_kg) / (2.0 * math.pi)
+    md = got.get("modal") or {}
+    sw = sideways(md.get("modes"))
+    mode = (sw or {}).get("hz") or rayleigh
     lrow = {"wing": wn, "model": part, "load": lat, "braced": braced,
             "max_displacement_mm": lr.get("max_displacement_mm"),
             "fos": lr.get("factor_of_safety"),
             "sway_at_cog_mm": sway,
             "stiffness_n_per_mm": round(k / 1e3, 1),
             "lateral_mode_hz": round(mode, 1),
-            "mode_how": "Rayleigh: sqrt(k / m) / 2 pi, k = F / the sway "
-            "at the wing's centre of mass (the lateral case's, sampled "
-            "there), m the wing's mass",
+            "modes": md.get("modes"), "modal_wall_s": md.get("wall_s"),
+            "rayleigh_hz": round(rayleigh, 1),
+            "sideways_mode_effective_mass_kg": (sw or {}).get(
+                "effective_mass_kg"),
+            "mode_how": ("a modal study on the same shells and supports: "
+                         "the mode carrying the most effective mass "
+                         "sideways" if sw else
+                         "Rayleigh (the modal study did not answer: " +
+                         str(md.get("error")) + ")") + "; the Rayleigh "
+            "estimate sqrt(k / m) / 2 pi from the lateral case's sway at "
+            "the centre of mass beside it",
             "cached": got.get("cached", False)}
     if braced:
         lrow["stays"] = WB.stay_hand_check(lat["force_n"])
@@ -498,7 +573,8 @@ def undertray_study(d, DB, studies):
                       "10 mm": L.kg_m2(regions[1]["layup"]),
                       "core": L.NOMEX_SOURCE, "faces": L.TWILL_SOURCE},
            "key": key}
-    setup = setup_cases(d, "Undertray: T 8.3 (shell)", regions, sup, cases)
+    setup = setup_cases(d, "Undertray: T 8.3 (shell)", regions, sup, cases,
+                        part=pn)
     got = studies.get(key)
     if got is None and not studies.run:
         row.update(studies.skip("Undertray: T 8.3 (shell)"))

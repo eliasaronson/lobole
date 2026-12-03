@@ -220,11 +220,12 @@ def build_refs(d, g, rec):
     return made
 
 
-def solve_one(d, name, mesh, material, supports, load):
+def solve_one(d, name, mesh, material, supports, load, subject=None):
     """One static study, one load, on the GPU's iterative path: each case
     is its own study so a case cut off by STUDY_CAP_S costs only itself
     and the per-case cache keeps the others."""
-    st = d.call("add_study", type="static", name=name)
+    st = d.call("add_study", type="static", name=name,
+                **({"subject": subject} if subject else {}))
     sid = st.get("id", st.get("study"))
     ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
               converge="never"), "set_study")
@@ -292,7 +293,7 @@ def run_solid_crosscheck(d, dw, ids, studies, D):
         return row
     if got is None:
         got = solve_one(d, f"{w['name']}: {cname} (solid)", MESH_MM, mat,
-                        sup, ld)
+                        sup, ld, subject=pn)
         if "error" not in got:
             studies.put(key, got, "solid")
     row.update(got)
