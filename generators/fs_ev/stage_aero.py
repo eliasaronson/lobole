@@ -43,6 +43,8 @@ import fs_frame as F               # noqa: E402
 import fs_templates as T           # noqa: E402
 import fs_aero as A                # noqa: E402
 import fs_bodywork as B            # noqa: E402
+import fs_studies as FSS          # noqa: E402
+import aero_studies as AS          # noqa: E402
 from stage_frame import Receipt, _jsonable   # noqa: E402
 from lobole.client import Client   # noqa: E402
 
@@ -263,290 +265,38 @@ def solve_one(d, name, mesh, material, supports, load):
             "max_displacement_mm": dmax, "at": at}
 
 
-def run_wing_study(d, dw, ids, rec, cache, recompute, D):
-    """T 8.3.1 / 8.3.2 on one wing's FEM model (fs_aero.equivalent_modulus:
-    solid elements at the skin's bending stiffness, no cosmetic rounds):
-    one study per load, deflection read."""
+def run_solid_crosscheck(d, dw, ids, studies, D):
+    """The front wing's T 8.3.1 on the main element as the solid model it
+    was checked on before the shells (fs_aero.equivalent_modulus: solid
+    elements whose modulus gives the weakest element's skin its bending
+    stiffness, no rounds): kept as the cross-check beside the shell's
+    answer, one case."""
     w = dw["wing"]
     pn = w["name"] + " (FEM model)"
     d.call("set_active_part", part=pn)
     faces = A.find_faces(d)
-    cases = A.load_cases(dw, ids, faces)
+    cname, rid, ld, lim = A.load_cases(dw, ids, faces)[0]
     sup = A.supports(dw, faces)
     mat, ratios = A.equivalent_modulus(D, wing=w["name"])
-    setup = {"mesh": MESH_MM, "material": mat, "cases": cases,
-             "supports": sup, "design": A.geometry_key(dw)}
-    key = hashlib.sha1(json.dumps(setup, sort_keys=True,
+    key = hashlib.sha1(json.dumps(["solid", A.geometry_key(dw), MESH_MM,
+                                   mat, sup, ld], sort_keys=True,
                                   default=str).encode()).hexdigest()
-    if not recompute and key in cache:
-        print(f"   {w['name']}: cached")
-        return dict(cache[key], cached=True)
-    percase = cache.setdefault("cases", {})
-    out = {"wing": w["name"], "model": pn, "mesh_mm": MESH_MM,
-           "material": dict(mat, note="the elements SOLID with E scaled so "
-                            "the weakest element's solid section has its "
-                            "1.2 mm skin's bending stiffness; endplates, "
-                            "pylons and the stiffer elements are softer "
-                            "than built (deflections are upper bounds); "
-                            "stress is not read. The skin itself (E 50 GPa "
-                            "quasi-isotropic CFRP) cannot be meshed with "
-                            "tets at a usable size and the app has no "
-                            "shells"),
+    row = {"wing": w["name"], "model": pn, "case": cname, "rule": rid,
+           "limit_mm": lim, "mesh_mm": MESH_MM, "material": mat,
            "section_ratios": ratios,
-           "supports": [dict(s, face="(pylon foot)") for s in sup],
-           "cases": []}
-    for cname, rid, ld, lim in cases:
-        ck = hashlib.sha1(json.dumps([setup["design"], MESH_MM, mat, sup,
-                                      ld], sort_keys=True,
-                                     default=str).encode()).hexdigest()
-        if not recompute and ck in percase:
-            r = dict(percase[ck], cached=True)
-        else:
-            r = solve_one(d, f"{w['name']}: {cname}", MESH_MM, mat, sup,
-                          ld)
-            if "error" not in r:
-                percase[ck] = r
-                os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-                with open(CACHE, "w") as fh:
-                    json.dump(cache, fh, indent=1, default=_jsonable)
-        r.update({"case": cname, "rule": rid, "load_n": ld["magnitude"],
-                  "direction": ld["direction"], "region": ld["region"],
-                  "limit_mm": lim,
-                  "pass": r["max_displacement_mm"] is not None and
-                  r["max_displacement_mm"] <= lim})
-        out["cases"].append(r)
-        print(f"   {cname}: {r['max_displacement_mm']} mm (<= {lim}), "
-              f"{r.get('solver')}, {r.get('wall_s')} s, {r.get('nodes')} "
-              f"nodes {r.get('error', '')}", flush=True)
-    if all("error" not in c for c in out["cases"]):
-        cache[key] = out
-        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        with open(CACHE, "w") as fh:
-            json.dump(cache, fh, indent=1, default=_jsonable)
-    return out
-
-
-def _solve(d, name, kind, mesh, material, supports, loads):
-    """One study (static or modal) on the active part, polled; its
-    results or an error row."""
-    st = d.call("add_study", type=kind, name=name)
-    sid = st.get("id", st.get("study"))
-    ok(d.call("set_study", study=sid, mesh_size=mesh, material=material),
-       "set_study")
-    for s_ in supports:
-        ok(d.call("add_load", study=sid, **s_), "support")
-    for ld in loads:
-        ok(d.call("add_load", study=sid, **ld), name)
-    t = time.time()
-    d.call("run_study", study=sid, **{"async": True})
-    while True:
-        s_ = d.call("study_status", study=sid)
-        if not s_.get("running"):
-            break
-        if time.time() - t > STUDY_CAP_S:
-            d.call("cancel_study", study=sid)
-            return {"error": f"cancelled after {STUDY_CAP_S:.0f} s"}
-        time.sleep(2.0)
-    if s_.get("error") or not s_.get("has_results"):
-        return {"error": f"did not solve: {s_.get('error') or s_}"}
-    res = d.call("study_results", study=sid)
-    res["wall_s"] = round(time.time() - t, 1)
-    return res
-
-
-def run_lateral_studies(d, D, rec, cache, recompute, brace=True):
-    """Each wing under the lateral case (fs_wing_brace): a model of its
-    as-built stiffness (the elements solid at CFRP's full modulus -- over
-    stiff, which matters little: what moves sideways is the pylons -- the
-    rear wing's crossed stays fused in as solid rods of the same modulus,
-    a quarter of their steel's: conservative), held at its pylons' mounts
-    as the T 8.3 cases are; a static study (deflection, the pylons' stress
-    against CFRP's 300 MPa first ply), and the first sideways mode by
-    Rayleigh from it (the wing a rigid mass on its mounts' stiffness)."""
-    import fs_wing_brace as WB
-
-    def add(d_, f):
-        return ok(d_.call("add_feature", feature=f), f.get("name"))["id"]
-    out = []
-    for wn, dw in D.items():
-        pn = f"{wn} lateral{'' if brace else ' unbraced'} (FEM model)"
-        geo = rec.r["wings"][wn]
-        braced = wn == "Rear wing" and brace
-        key = hashlib.sha1(json.dumps([A.geometry_key(dw), MESH_MM,
-                                       WB.LAT_G, WB.YAW_DEG, WB.STAY_X,
-                                       WB.Z_UP, WB.Z_LO, WB.STAY_TUBE,
-                                       geo["mass_kg_app"], braced],
-                                      default=str).encode()).hexdigest()
-        lat = cache.setdefault("lateral", {})
-        if not recompute and key in lat:
-            out.append(dict(lat[key], cached=True))
-            continue
-        part(d, pn)
-        ids = A.build_wing(d, dw, fem=True)
-        body = ids["body"]
-        if braced:
-            for st in WB.stays():
-                cv = add(d, {"type": "Curve3D", "name": f"{st['name']} axis",
-                             "kind": "bent_path", "radius": 10.0,
-                             "points": [list(map(float, st["up"])),
-                                        list(map(float, st["lo"]))]})
-                rod = add(d, {"type": "Pipe", "name": st["name"],
-                              "path_id": cv, "outer_diameter":
-                              WB.STAY_TUBE[0], "wall_thickness": 0.0,
-                              "mode": "new_body"})
-                body = add(d, {"type": "Boolean", "name": f"fuse {rod}",
-                               "target_id": body, "tool_id": rod,
-                               "op": "union"})
-                for pin in (st["up"], st["lo"]):
-                    sy = 1.0 if pin[1] > 0 else -1.0
-                    yf = sy * WB.pylon_faces()
-                    # the clevis as a solid lug from the pylon's face to
-                    # round the pin
-                    sk = add(d, {"type": "Sketch", "name": "lug", "plane": {
-                        "origin": [float(pin[0]), float(yf), float(pin[2])],
-                        "normal": [0.0, -sy, 0.0], "uAxis": [1.0, 0.0, 0.0]},
-                        "entities": [{"type": "circle", "center": [0.0, 0.0],
-                                      "radius": 11.0}]})
-                    lug = add(d, {"type": "Extrude", "name": "lug",
-                                  "sketch_id": sk, "distance":
-                                  float(abs(yf - pin[1])) + 6.0,
-                                  "mode": "new_body"})
-                    body = add(d, {"type": "Boolean", "name": f"fuse {lug}",
-                                   "target_id": body, "tool_id": lug,
-                                   "op": "union"})
-        faces = A.find_faces(d)
-        sup = A.supports(dw, faces)
-        vol = sum(b["volume_mm3"] for b in d.call(
-            "mass_properties", part=pn)["bodies"])
-        wing_kg = geo["mass_kg_app"] + (0.0 if not braced else 0.5)
-        mat = dict(A.CFRP_QI, density_kg_m3=round(wing_kg / (vol * 1e-9),
-                                                   1))
-        L = WB.lateral_load(dw, wing_kg)
-        bs = d.call("mass_properties", part=wn)["bodies"]
-        mt = sum(b["mass_g"] for b in bs)
-        cg = [sum(b["mass_g"] * b["center_of_mass_mm"][i] for b in bs) / mt
-              for i in range(3)]
-        # the force at the wing's centre of mass, carried by the main
-        # element's upper skin (a shear traction along the span: the
-        # skin's own bending does not enter, as it would through an
-        # endplate's face pushed flat)
-        face = A.skin_face(faces, ids["elements"][0], up=True)
-        load = {"type": "remote", "face": face, "force_n": L["force_n"],
-                "direction": [0.0, -1.0, 0.0],
-                "point_mm": [float(v) for v in cg]}
-        t = time.time()
-        # (mass_properties of the real wing above left that part in front:
-        # the study goes to the model's simulation)
-        d.call("set_active_part", part=pn)
-        rs = _solve(d, f"{wn}: lateral", "static", MESH_MM, mat, sup,
-                    [load])
-        rm = {}
-        row = {"wing": wn, "model": pn, "load": L, "point_mm": cg,
-               "material": mat, "braced": braced,
-               "wall_s": round(time.time() - t, 1)}
-        if "error" in rs:
-            row["error"] = rs.get("error")
-        else:
-            def v(r, k):
-                x = r.get(k)
-                return x.get("value") if isinstance(x, dict) else x
-            row["max_displacement_mm"] = v(rs, "max_displacement_mm")
-            row["max_von_mises_mpa"] = v(rs, "max_von_mises_mpa")
-            row["fos"] = round(A.CFRP_QI["yield_mpa"] /
-                               max(row["max_von_mises_mpa"], 1e-6), 2)
-            # the sideways mode by Rayleigh: the wing a rigid mass on its
-            # mounts' stiffness F / its sway at the centre of mass. A modal study at this mesh needs
-            # ~9.3 GB for its direct eigensolve (the instance has 8): the
-            # sway is a one-mass mode, which this estimate is exact for
-            # the sway: the loaded skin's rigid motion carried to the
-            # centre of mass (probe_study)
-            d.call("set_active_part", part=pn)
-            st_ = [x for x in d.call("list_studies").get("studies", [])
-                   if x.get("name") == f"{wn}: lateral"]
-            sway = None
-            if st_:
-                pr = d.call("probe_study", study=st_[-1]["id"], face=face,
-                            at=[float(v) for v in cg])
-                da = pr.get("displacement_at_mm") or pr.get(
-                    "translation_mm")
-                if da:
-                    sway = abs(float(da[1]))
-            row["sway_at_cog_mm"] = None if sway is None else round(sway, 3)
-            dk = sway if sway else row["max_displacement_mm"]
-            k = L["force_n"] / max(dk, 1e-9) * 1e3
-            lat_f = math.sqrt(k / wing_kg) / (2.0 * math.pi)
-            row["stiffness_n_per_mm"] = round(k / 1e3, 1)
-            row["lateral_mode_hz"] = round(lat_f, 1)
-            row["mode_how"] = ("Rayleigh: sqrt(k / m) / 2 pi, k = F / the "
-                               "sway at the centre of mass, m the wing's "
-                               "mass")
-            if braced:
-                row["stays"] = WB.stay_hand_check(L["force_n"])
-            row["pass"] = (row["max_displacement_mm"] <= WB.DEFL_MAX_MM
-                           and row["fos"] >= WB.FOS_MIN
-                           and (lat_f or 0.0) >= WB.MODE_MIN_HZ)
-            lat[key] = row
-            os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-            with open(CACHE, "w") as fh:
-                json.dump(cache, fh, indent=1, default=_jsonable)
-        print(f"   {wn} lateral: {row.get('max_displacement_mm')} mm, "
-              f"FoS {row.get('fos')}, lateral mode "
-              f"{row.get('lateral_mode_hz')} Hz {row.get('error', '')}",
-              flush=True)
-        out.append(row)
-    return out
-
-
-def run_undertray_study(d, DB, cache, recompute):
-    """T 8.3.1 / 8.3.2 on the undertray's FEM model (fs_bodywork: the
-    panel solid at the 10 mm sandwich's bending stiffness, no rounds, no
-    vents), held at its mounts: one study per load, deflection read."""
-    pn = "Undertray (FEM model)"
-    d.call("set_active_part", part=pn)
-    faces = B.faces_of(d)
-    cases = B.undertray_cases(DB, faces)
-    sup = B.undertray_supports(DB, faces)
-    mat = B.fem_material()
-    design = B.geometry_key(DB)
-    percase = cache.setdefault("cases", {})
-    out = {"wing": "Undertray", "model": pn, "mesh_mm": MESH_MM,
-           "material": dict(mat, note="the panel SOLID, its modulus giving "
-                            "it the bending stiffness of a 10 mm sandwich "
-                            f"({B.FACE} mm CFRP faces, E {B.SKIN_E_GPA:.0f} "
-                            "GPa, on Nomex): the 5 mm centre and the 3 mm "
-                            "solid fences are softer than built, so the "
-                            "deflections are upper bounds, except that the "
-                            "core's shear compliance is not in it (it adds "
-                            "deflection under a point load); stress is not "
-                            "read"),
-           "e_equivalent_gpa": {"5 mm": round(B.sandwich_e_gpa(B.THIN), 2),
-                                "10 mm": round(B.sandwich_e_gpa(B.THICK),
-                                               2)},
-           "supports": [dict(s, face="(5 mm zone's top, at a mount)")
-                        for s in sup], "cases": []}
-    for cname, rid, ld, lim in cases:
-        ck = hashlib.sha1(json.dumps([design, MESH_MM, mat, sup, ld],
-                                     sort_keys=True, default=str).encode()
-                          ).hexdigest()
-        if not recompute and ck in percase:
-            r = dict(percase[ck], cached=True)
-        else:
-            r = solve_one(d, f"Undertray: {cname}", MESH_MM, mat, sup, ld)
-            if "error" not in r:
-                percase[ck] = r
-                os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-                with open(CACHE, "w") as fh:
-                    json.dump(cache, fh, indent=1, default=_jsonable)
-        r.update({"case": cname, "rule": rid, "load_n": ld["magnitude"],
-                  "direction": ld["direction"], "region": ld["region"],
-                  "limit_mm": lim,
-                  "pass": r["max_displacement_mm"] is not None and
-                  r["max_displacement_mm"] <= lim})
-        out["cases"].append(r)
-        print(f"   undertray {cname}: {r['max_displacement_mm']} mm "
-              f"(<= {lim}), {r.get('solver')}, {r.get('wall_s')} s "
-              f"{r.get('error', '')}", flush=True)
-    return out
+           "how": "the elements SOLID, E scaled to the weakest element's "
+           "skin bending stiffness; global bending only (no skin denting)"}
+    got = studies.get(key, "solid")
+    if got is None and not studies.run:
+        row.update(studies.skip(f"{pn}: {cname} (solid cross-check)"))
+        return row
+    if got is None:
+        got = solve_one(d, f"{w['name']}: {cname} (solid)", MESH_MM, mat,
+                        sup, ld)
+        if "error" not in got:
+            studies.put(key, got, "solid")
+    row.update(got)
+    return row
 
 
 def t83_result(rows):
@@ -607,22 +357,178 @@ def hand_estimate(D):
             "rows": rows}
 
 
+def build_models(d, D):
+    """'Rear wing (shell model)': the rear wing as built with its crossed
+    stays as steel strips fused to its pylons (aero_studies); 'Front wing
+    (FEM model)': the solid model of the cross-check."""
+    out = {}
+    dw = D["Rear wing"]
+    part(d, "Rear wing (shell model)")
+    out["Rear wing shell"] = A.build_wing(d, dw)
+    out["Rear wing shell"]["body"] = AS.build_brace_strips(
+        d, lambda dd, f: ok(dd.call("add_feature", feature=f),
+                            f.get("name"))["id"],
+        out["Rear wing shell"]["body"])
+    for i in range(len(d.call("get_state")["bodies"])):
+        ok(d.call("set_material", body=i, material="carbon_fibre"),
+           "material")
+    part(d, "Front wing (FEM model)")
+    out["Front wing fem"] = A.build_wing(d, D["Front wing"], fem=True)
+    return out
+
+
+def wing_kg(d, wn):
+    mp = d.call("mass_properties", part=wn)
+    return sum(b["mass_g"] for b in mp["bodies"]) / 1000.0
+
+
+def run_studies(d, D, DB, ids, rec, studies):
+    """Every study of the stage (aero_studies: the wings and the
+    undertray as laminate shells, each part's cases on one factor; the
+    solid cross-check), solved or reported from the cache or unchecked
+    (fs_studies), and the rules they back."""
+    import fs_wing_brace as WB
+    with rec.step("studies: T 8.3 and the lateral case (laminate shells)"):
+        rows = []
+        for wn, dw in D.items():
+            braced = wn == "Rear wing"
+            pn = "Rear wing (shell model)" if braced else wn
+            pid = ids["Rear wing shell"] if braced else ids[wn]
+            rows.append(AS.wing_study(d, wn, dw, pn, pid, studies,
+                                      wing_kg(d, wn) + (0.5 if braced
+                                                        else 0.0), braced))
+        rows.append(AS.undertray_study(d, DB, studies))
+        rec.r["studies"] = rows
+        rec.r["lateral"] = [r["lateral"] for r in rows if "lateral" in r]
+        rec.r["solid_crosscheck"] = run_solid_crosscheck(
+            d, D["Front wing"], ids["Front wing fem"], studies, D)
+        sc = rec.r["solid_crosscheck"]
+        shell_main = next((c for c in rows[0]["cases"]
+                           if c["case"] == sc["case"]), {})
+        sc["shell_max_displacement_mm"] = shell_main.get(
+            "max_displacement_mm")
+        sc["shell_deflection_mm"] = shell_main.get("deflection_mm")
+        rec.r["studies_mode"] = studies.summary()
+    with rec.step("laid-up masses (the BOM, by the shells' layups)"):
+        lu = AS.laid_up(d, {"Front wing": [],
+                            "Rear wing (shell model)": [],
+                            "Undertray (FEM model)": []})
+        # the shell model's two steel strips (its stays' stand-ins) out
+        strip_kg = 2 * AS.BRACE_STRIP[0] * AS.BRACE_STRIP[1] * 7850e-9 * \
+            AS.brace_strip_length()
+        lu["Rear wing (shell model)"]["kg"] = round(
+            lu["Rear wing (shell model)"]["kg"] - strip_kg, 3)
+        lu["Rear wing (shell model)"]["left_out_kg"] = round(strip_kg, 3)
+        rec.r["laid_up"] = {"Front wing": lu["Front wing"],
+                            "Rear wing": lu["Rear wing (shell model)"],
+                            "Undertray": lu["Undertray (FEM model)"],
+                            "how": "the app's BOM over an assembly of the "
+                            "study parts: each laminate face's area times "
+                            "its layup's mass per area, the rest of each "
+                            "body solid (docs/simulation/README.md#laid-up-"
+                            "mass); the rear wing's model stays (steel "
+                            "strips standing for the brace) left out, the "
+                            "undertray's model has no vents (~5 g)"}
+    lat = rec.r["lateral"]
+    rec.r["extra_rules"].append({
+        "id": "lateral (design)", "summary": "each wing under its "
+        "lateral case: deflection <= %.0f mm, FoS >= %.0f, first "
+        "sideways mode >= %.0f Hz" % (WB.DEFL_MAX_MM, WB.FOS_MIN,
+                                       WB.MODE_MIN_HZ),
+        "result": FSS.result_of(lat, lambda r: r.get("pass")),
+        "value": {r["wing"]: {k: r.get(k) for k in (
+            "max_displacement_mm", "fos", "lateral_mode_hz", "state",
+            "cached")} for r in lat},
+        "how": "the lateral case of each wing's laminate shell study "
+        "(aero_studies.wing_study): the inertia over the elements' skins, "
+        "the endplates' side force on them; FoS the laminate's governing "
+        "failure index (Tsai-Wu / max stress) inverted"})
+    rec.r["t83"] = []
+    for s_ in rec.r["studies"]:
+        for c in s_["cases"]:
+            rec.r["t83"].append(dict(c, wing=s_["wing"]))
+    for rid in ("T 8.3.1", "T 8.3.2"):
+        rows_ = [c for c in rec.r["t83"] if c["rule"] == rid]
+        rec.r["extra_rules"].append({
+            "id": rid, "summary": (
+                "200 N over >= 225 cm^2: deflection <= 10 mm" if
+                rid == "T 8.3.1" else "50 N at any point, any "
+                "direction: deflection <= 25 mm") + " (not in "
+            "fs_rules)",
+            "result": FSS.result_of(rows_, lambda c: c.get("pass")),
+            "value": {f"{c['wing']}: {c['case']}":
+                      c.get("deflection_mm", c.get("state"))
+                      for c in rows_},
+            "how": "each part's laminate shell study, one load case a "
+            "case (aero_studies); T 8.3.1 at the loaded area in the "
+            "load-carrying direction, T 8.3.2 the point's motion (the "
+            "rule's words; the largest anywhere is in the row too); the "
+            "shell leaves the filled trailing edges out (an upper bound)"})
+
+
+def ids_from_project(d, D):
+    """The build ids the studies need, read back from a saved aero.lob by
+    the features' names (fs_aero.build_wing names every feature)."""
+    out = {}
+    for pn, wn, key in (("Front wing", "Front wing", "Front wing"),
+                        ("Rear wing (shell model)", "Rear wing",
+                         "Rear wing shell"),
+                        ("Front wing (FEM model)", "Front wing",
+                         "Front wing fem")):
+        d.call("set_active_part", part=pn)
+        feats = d.call("get_state")["features"]
+        by = {f["name"]: f["id"] for f in feats}
+        els = []
+        for e in D[wn]["wing"]["elements"]:
+            for k, _ in enumerate(e["span"]):
+                els.append(by[f"{e['name']} {k}"])
+        fuses = [f["id"] for f in feats if f["type"] == "Boolean" and
+                 f["name"].startswith("fuse ")]
+        out[key] = {"elements": els, "body": fuses[-1]}
+    return out
+
+
+def check_only(d, args, studies):
+    """--check: the saved aero.lob's studies against its geometry, no
+    rebuild; the receipt's study rows and the rules they back replaced."""
+    rp = os.path.join(OUT, "aero.json")
+    old = json.load(open(rp))
+    rec = Receipt()
+    rec.r = dict(old)
+    rec.r["steps"] = []
+    rec.r["extra_rules"] = [r for r in old.get("extra_rules", [])
+                            if r["id"] not in ("T 8.3.1", "T 8.3.2",
+                                               "lateral (design)")]
+    with rec.step("open the saved project (--check)"):
+        d.request("open_project", {"path": args.save}, timeout=900)
+    D = A.design()
+    g = F.design()
+    F.place_templates(g)
+    DB = B.design(g)
+    ids = ids_from_project(d, D)
+    d.call("set_active_part", part="Undertray (FEM model)")
+    d.call("set_material", body=0, material="carbon_fibre")
+    run_studies(d, D, DB, ids, rec, studies)
+    for r_ in rec.r["studies"]:
+        print(f"   {r_['wing']}: {r_.get('error') or r_.get('state') or ''}"
+              f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
+              flush=True)
+    rec.r["checked_only"] = True
+    rec.write(rp)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--recompute", action="store_true")
-    ap.add_argument("--no-studies", action="store_true")
+    FSS.add_args(ap)
     ap.add_argument("--save", default=os.path.join(OUT, "aero.lob"))
     args = ap.parse_args()
     rec = Receipt()
     rules = []
-    cache = {}
-    if os.path.exists(CACHE):
-        try:
-            cache = json.load(open(CACHE))
-        except ValueError:
-            cache = {}
+    studies = FSS.Studies(CACHE, args)
     d = Client(port=args.port, timeout=900.0)
+    if args.check:
+        return check_only(d, args, studies)
 
     with rec.step("design (sections, endplates, pylons, rule numbers)"):
         g = F.design()
@@ -712,9 +618,11 @@ def main():
             for i in range(len(d.call("get_state")["bodies"])):
                 ok(d.call("set_material", body=i, material="carbon_fibre"),
                    "material")
-            part(d, wn + " (FEM model)")
-            ids[wn + " fem"] = A.build_wing(d, dw, fem=True)
             print(f"   {wn}: {time.time() - t:.1f} s")
+        # the models the studies need besides the wings themselves: the
+        # rear wing with its crossed stays (its laminate shell study's),
+        # the front wing's solid model (the cross-check's one case)
+        ids.update(build_models(d, D))
 
     with rec.step("bodywork (undertray and diffuser, nose, sidepods, "
                   "panels, floor closeout, tabs)"):
@@ -740,6 +648,8 @@ def main():
         part(d, "Undertray (FEM model)")
         ids["Undertray fem"] = B.build_undertray(d, DB["undertray"],
                                                  fem=True)
+        ok(d.call("set_material", body=0, material="carbon_fibre"),
+           "material")
         print(f"   bodywork: {time.time() - t:.1f} s")
 
     with rec.step("geometry and mass"):
@@ -1103,48 +1013,14 @@ def main():
                    "DID NOT FAIL"), "value": q["value"]}
         for q in got("negative control")]
 
-    if not args.no_studies:
-        with rec.step("T 8.3 strength cases (static FEM)"):
-            studies = []
-            for wn, dw in D.items():
-                studies.append(run_wing_study(d, dw, ids[wn + " fem"], rec,
-                                              cache, args.recompute, D))
-            studies.append(run_undertray_study(d, DB, cache,
-                                               args.recompute))
-            rec.r["studies"] = studies
-        with rec.step("lateral case (fs_wing_brace): static, its mode"):
-            rec.r["lateral"] = run_lateral_studies(d, D, rec, cache,
-                                                   args.recompute)
-            import fs_wing_brace as WB
-            rec.r["extra_rules"].append({
-                "id": "lateral (design)", "summary": "each wing under its "
-                "lateral case: deflection <= %.0f mm, FoS >= %.0f, first "
-                "sideways mode >= %.0f Hz" % (WB.DEFL_MAX_MM, WB.FOS_MIN,
-                                               WB.MODE_MIN_HZ),
-                "result": "pass" if all(r.get("pass") for r in
-                                        rec.r["lateral"]) else "fail",
-                "value": {r["wing"]: {k: r.get(k) for k in (
-                    "max_displacement_mm", "fos", "lateral_mode_hz")}
-                    for r in rec.r["lateral"]},
-                "how": "fs_wing_brace.lateral_load on each wing's model "
-                "at CFRP's full modulus, static and modal (app studies)"})
-        rec.r["t83"] = []
-        for s in rec.r["studies"]:
-            for c in s["cases"]:
-                rec.r["t83"].append(dict(c, wing=s["wing"]))
-        for rid in ("T 8.3.1", "T 8.3.2"):
-            rows = [c for c in rec.r["t83"] if c["rule"] == rid]
-            rec.r["extra_rules"].append({
-                "id": rid, "summary": (
-                    "200 N over >= 225 cm^2: deflection <= 10 mm" if
-                    rid == "T 8.3.1" else "50 N at any point, any "
-                    "direction: deflection <= 25 mm") + " (not in "
-                "fs_rules)", "result": t83_result(rows),
-                "value": {c["case"]: c["max_displacement_mm"] for c in rows},
-                "how": "app static study per load on each wing's and the "
-                "undertray's FEM model (equivalent-stiffness solids, an "
-                "upper bound on deflection); max displacement anywhere"})
-
+    # saved before the studies: `--check` reruns them on this project
+    with rec.step("save (before the studies)"):
+        d.call("save_project", path=args.save)
+    run_studies(d, D, DB, ids, rec, studies)
+    for r_ in rec.r["studies"]:
+        print(f"   {r_['wing']}: {r_.get('error') or r_.get('state') or ''}"
+              f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
+              flush=True)
     rec.r["extra_rules"].append({
         "id": "T 3.19.4", "summary": "aero ahead of the bulkhead: standard "
         "IA peak 95 kN + the wing mounts' failure load <= 120 kN",

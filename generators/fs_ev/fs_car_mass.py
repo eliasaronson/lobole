@@ -99,6 +99,25 @@ def body_rows(d, part, cache):
     return cache[part]
 
 
+_LAID_UP = {}
+
+
+def laid_up_kg():
+    """{part: kg} the aero stage weighed as laid up (aero.json
+    `laid_up`): the wings and the undertray."""
+    if "v" not in _LAID_UP:
+        import json
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                         "..", "scratch", "fs_ev", "aero.json")
+        v = {}
+        if os.path.exists(p):
+            lu = json.load(open(p)).get("laid_up") or {}
+            v = {k: r["kg"] for k, r in lu.items()
+                 if isinstance(r, dict) and r.get("kg")}
+        _LAID_UP["v"] = v
+    return _LAID_UP["v"]
+
+
 def corrected_bodies(part, mp, acc_corr):
     """Per body (mass_kg, centre, unit inertia about it in mm^2, why): the
     app's own mass where the body is what it models; the correction where
@@ -127,10 +146,13 @@ def corrected_bodies(part, mp, acc_corr):
             m = area * (CC.SEAT_SKIN * 1550.0 + CC.SEAT_FOAM *
                         CC.SEAT_FOAM_KG_M3) * 1e-9
             why = "layup (2 mm CFRP + 8 mm foam), as stage_controls"
+        elif part in laid_up_kg():
+            # the aero stage's laid-up mass (its BOM over the shell
+            # studies' layups), the part's bodies scaled to it below
+            why = "laid up (aero.json laid_up: the app's BOM by the " \
+                "shells' layups)"
         elif part == "Undertray":
-            # one fused body: its layup mass (fs_bodywork's zone areas x
-            # areal mass), at the solid's centre (the 10 mm zones weigh a
-            # little less than their share of the volume: a small error)
+            # no laid-up mass from the aero stage: its layup by the zones
             import fs_bodywork as B
             m = B.undertray_layup_kg(B.undertray(_graph()))
             why = "layup (5/10 mm CFRP-Nomex sandwich), fs_bodywork"
@@ -142,6 +164,11 @@ def corrected_bodies(part, mp, acc_corr):
         elif part == "Head restraint pad":
             m, why = v * 80e-9, "foam 80 kg/m^3, as stage_controls"
         rows.append([m, np.array(b["center_of_mass_mm"], float), unit, why])
+    if part in laid_up_kg():
+        app = sum(r[0] for r in rows) or 1.0
+        k = laid_up_kg()[part] / app
+        for r in rows:
+            r[0] *= k
     if part in acc_corr:
         # stage_accumulator.mass_corrected: the part's corrected mass and
         # CoG; its bodies scaled to that mass for the inertia
@@ -248,7 +275,8 @@ SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 "Harness eye bosses", "Rear jacking bar", "Push bar eyes",
                 "Brake union tabs", "Brake tee tab",
                 # the realism round
-                "Dash panel", "Pump bracket", "Paddles (CFRP)",
+                "Dash cowl", "Display mount", "Pump bracket",
+                "Paddles (CFRP)",
                 "Paddle brackets")
 
 

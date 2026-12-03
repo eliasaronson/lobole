@@ -122,9 +122,34 @@ def _basis(knots, p, u):
     return N[:n]
 
 
+def _basis_all(knots, p, us):
+    """_basis for every u in `us` at once: rows are u, columns the basis
+    functions (the same Cox-de Boor recursion, vectorised over u)."""
+    kn = np.asarray(knots, float)
+    us = np.asarray(us, float)
+    n = len(kn) - p - 1
+    lo, hi = kn[:-1][None, :], kn[1:][None, :]
+    N = ((lo <= us[:, None]) & (us[:, None] < hi)).astype(float)
+    last = (us == kn[-1])
+    if last.any():
+        j = np.where((kn[:-1] < kn[1:]) & (kn[1:] == kn[-1]))[0]
+        N[np.ix_(last, j)] = 1.0
+    for k in range(1, p + 1):
+        m = len(kn) - 1 - k
+        d1 = kn[k:k + m] - kn[:m]
+        d2 = kn[k + 1:k + 1 + m] - kn[1:1 + m]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a = np.where(d1 > 0, (us[:, None] - kn[:m]) / np.where(
+                d1 > 0, d1, 1.0), 0.0) * N[:, :m]
+            b = np.where(d2 > 0, (kn[k + 1:k + 1 + m] - us[:, None]) /
+                         np.where(d2 > 0, d2, 1.0), 0.0) * N[:, 1:1 + m]
+        N = a + b
+    return N[:, :n]
+
+
 def evaluate(poles, knots, n=4000):
     us = np.linspace(0.0, 1.0, n)
-    pts = np.array([_basis(knots, 3, x) @ poles for x in us])
+    pts = _basis_all(knots, 3, us) @ np.asarray(poles, float)
     return us, pts
 
 
@@ -233,11 +258,15 @@ PLATE = 2.5         # endplates, CFRP, edges rounded (3.0 until the mass
 #                     round; PLATE_ROUND must stay under half of it)
 PLATE_ROUND = 1.2   # their perimeter fillet (>= 1 mm, < half the plate)
 BEAD_D = 6.4        # a forward-facing endplate edge's bead: R 3.2 >= 3 mm
-STAY = 6.0          # a stay at each pylon: a CFRP plate round every element
-#                     (their hull), carrying the flaps at the pylon so no
-#                     element hangs off the 3 mm endplates alone (a front
-#                     flap cantilevered from its endplate moved 106 mm
-#                     under T 8.3.1's 200 N)
+STAY = 6.0          # the flap bracket at each pylon: a CFRP plate round
+#                     every element (their hull), each element's section
+#                     cut out of it and the element bonded through it, the
+#                     plate against the pylon's outer face, so no element
+#                     hangs off the 2.5 mm endplates alone (a front flap
+#                     cantilevered from its endplate moved 106 mm under T
+#                     8.3.1's 200 N; 206 mm as a laminate shell). It stood
+#                     inside the pylon's thickness, overlapping the pylon
+#                     and the elements: no part could be made so
 FREE_CAP = 3.0      # a free element end's closing wall (thicker than
 #                     the skin so its 1.2 mm round stays clear of the
 #                     hollow)
@@ -404,7 +433,13 @@ def inner_contour(outline, te, chord, keep=0.85):
     trailing part stays solid: the two skins would meet). Returns points
     (x, z), closed implicitly."""
     P = np.asarray(outline)
-    area = 0.5 * np.sum(P[:-1, 0] * P[1:, 1] - P[1:, 0] * P[:-1, 1])
+    # the shoelace over the CLOSED outline (the TE's 3 mm closes it): left
+    # open, the missing closing term is x_TE * 3 / 2, the size of a small
+    # flap's whole area far from the origin, and flipped the rear flaps'
+    # sign: their "inside" was offset outward and the hollow cut took
+    # their skins away (they rendered as strips, weighed as strips)
+    Q0 = np.roll(P, -1, axis=0)
+    area = 0.5 * np.sum(P[:, 0] * Q0[:, 1] - Q0[:, 0] * P[:, 1])
     t = np.gradient(P, axis=0)
     t /= np.linalg.norm(t, axis=1)[:, None]
     nrm = np.stack([-t[:, 1], t[:, 0]], axis=1)   # left normal
@@ -645,6 +680,100 @@ def build_plate(d, name, poly, y_face, thick, toward, rnd, fem=False):
     return ex
 
 
+def _dist_to_outline(p, P):
+    """The distance from p (x, z) to the polyline P."""
+    P = np.asarray(P, float)
+    a, b = P[:-1], P[1:]
+    ab = b - a
+    t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1),
+                                                     1e-12), 0.0, 1.0)
+    q = a + ab * t[:, None]
+    return float(np.min(np.linalg.norm(q - p, axis=1)))
+
+
+BRACKET_EDGE = 10.0   # the bracket's material round each element's hole
+
+
+def bracket_outline(dw):
+    """The bracket's outline: over x, from the lowest to the highest point
+    of the elements' outlines grown BRACKET_EDGE (an x-monotone envelope:
+    the elements and the slots between them, not the convex hull's
+    corners -- 21 000 / 23 000 mm^2 against the hull's 36 000 / 48 000),
+    its near-straight runs merged (10 deg, 8 mm)."""
+    pts = []
+    for sec in dw["sections"].values():
+        for x, z in np.asarray(sec["outline"])[::2]:
+            for k in range(16):
+                a = 2.0 * math.pi * k / 16.0
+                pts.append((x + BRACKET_EDGE * math.cos(a),
+                            z + BRACKET_EDGE * math.sin(a)))
+    pts = np.asarray(pts)
+    n = 60
+    xs = np.linspace(pts[:, 0].min() - 0.01, pts[:, 0].max() + 0.01, n + 1)
+    up, lo = [], []
+    for i in range(n):
+        m = (pts[:, 0] >= xs[i]) & (pts[:, 0] <= xs[i + 1])
+        if m.any():
+            xm = float(xs[i:i + 2].mean())
+            up.append((xm, float(pts[m, 1].max())))
+            lo.append((xm, float(pts[m, 1].min())))
+    return simplify(up + lo[::-1], min_turn_deg=10.0, min_len=8.0)
+
+
+def build_bracket(d, name, dw, y_face, side, fem=False):
+    """A flap bracket: the elements' hull (dw['stay']) as a STAY-thick
+    plate from the pylon's outer face (y_face) outward (+side), every
+    element's section a hole in it (one sketch: the hull and each
+    section's spline and TE line as inner loops), its outer edges
+    rounded PLATE_ROUND; the holes' edges stay sharp, so the element's
+    skin bears on the whole plate thickness."""
+    if fem:
+        ents = T._poly(simplify(dw["stay"]))
+    else:
+        # the hull's corners rounded in the sketch (tangent arcs, R 20 or
+        # what fits): a smooth perimeter whose two edges a 1.2 mm round
+        # builds on (the hull's 30 facets left none that would)
+        import fs_shapes as SH
+        hull = bracket_outline(dw)
+        ents = SH.rounded_entities(hull, [6.0] * len(hull))
+    if not fem:
+        for sec in dw["sections"].values():
+            poles, knots = sec["poles"], sec["knots"]
+            ents += [{"type": "spline", "degree": 3,
+                      "poles": [[float(a), float(b)] for a, b in poles],
+                      "knots": [float(k) for k in knots]},
+                     {"type": "line",
+                      "a": [float(poles[-1][0]), float(poles[-1][1])],
+                      "b": [float(poles[0][0]), float(poles[0][1])]}]
+    y0 = y_face + STAY if side > 0 else y_face
+    sk = _add(d, {"type": "Sketch", "name": name + " outline",
+                  "plane": T._plane_xz(y0), "entities": ents}, name)
+    ex = _add(d, {"type": "Extrude", "name": name, "sketch_id": sk,
+                  "distance": float(STAY), "mode": "new_body",
+                  "end_mode": "blind"}, name)
+    if fem:
+        return ex
+    outl = [np.asarray(sec["outline"], float)
+            for sec in dw["sections"].values()]
+    eds = [ed for ed in _edges(d, ex) if not ed.get("smooth") and
+           min(_dist_to_outline(np.array([ed["midpoint"][0],
+                                          ed["midpoint"][2]]), P)
+               for P in outl) > 3.0]
+    # the hull's near-straight runs meet tangentially: such an edge
+    # starts no blend, and the app names it; it is left out
+    import re
+    for _ in range(len(eds)):
+        try:
+            _fillet(d, name + " edges", ex, eds, PLATE_ROUND)
+            break
+        except Exception as e:   # noqa: BLE001 - the refusal names it
+            m = re.search(r"edge '([^']+)' starts no blend", str(e))
+            if not m:
+                raise
+            eds = [ed for ed in eds if ed["name"] != m.group(1)]
+    return ex
+
+
 def build_sphere(d, name, c, r):
     sk = _add(d, {"type": "Sketch", "name": name + " half disc",
                   "plane": T._plane_xz(c[1]),
@@ -709,11 +838,11 @@ def build_wing(d, dw, log=print, fem=False):
         ids["pylons"].append(build_plate(d, f"{w['name']} pylon {tag}",
                                          dw["pylon"], yface, PYLON, -side,
                                          PYLON_ROUND, fem))
-        # the stay inside the pylon's thickness (1 mm in from each face:
-        # no coplanar faces)
-        ids.setdefault("stays", []).append(build_plate(
-            d, f"{w['name']} stay {tag}", dw["stay"], side * (y1 - 1.0),
-            STAY, -side, PLATE_ROUND, fem))
+        if fem:
+            # the FEM model's bracket: a plain plate fused through the
+            # solid elements
+            ids.setdefault("stays", []).append(build_bracket(
+                d, f"{w['name']} stay {tag}", dw, side * y1, side, fem))
     elems = list(ids["elements"])
     target = elems[0]
     if fem:
@@ -731,6 +860,21 @@ def build_wing(d, dw, log=print, fem=False):
                           "target_id": target, "tool_id": tool,
                           "op": "union"}, f"{w['name']}: fuse {tool}")
     ids["body"] = target
+    if not fem:
+        # the flap brackets against the pylons' outer faces, the elements'
+        # sections cut out of them (they pass through, bonded), fused to
+        # the wing last: one laid-up structure, as the shell study models
+        # it (a solid tied to the shell needs a support of its own)
+        y1 = w["pylon_y"][1]
+        for side in (1.0, -1.0):
+            tag = "L" if side > 0 else "R"
+            b_ = build_bracket(d, f"{w['name']} stay {tag}", dw, side * y1,
+                               side, fem)
+            ids.setdefault("stays", []).append(b_)
+            target = _add(d, {"type": "Boolean", "name": f"fuse {b_}",
+                              "target_id": target, "tool_id": b_,
+                              "op": "union"}, f"{w['name']}: fuse {b_}")
+        ids["body"] = target
     return ids
 
 
@@ -762,10 +906,13 @@ def find_faces(d):
     return b[0]["faces"]
 
 
-def skin_face(faces, eid, up=True):
+def skin_face(faces, eid, up=True, near_y=None):
     """The outer skin of the element extruded by feature `eid` (the face
     swept from its spline, possibly split into upper and lower by the
-    fillets): the biggest such face, the upward-facing one if split."""
+    fillets, and along the span where the pylons and brackets are fused
+    through it): the biggest such face, the upward-facing one if split;
+    with `near_y`, the piece whose centroid is nearest that span
+    station."""
     pre = f"{eid}/cap0;U0,{eid}/cap1;U0,{eid}/g1;U0"
     c = [f for f in faces if f["name"].startswith(pre)
          and f["area_mm2"] > 5000.0]
@@ -773,10 +920,12 @@ def skin_face(faces, eid, up=True):
         raise SystemExit(f"no skin face for element {eid}")
     if len(c) > 1:
         c = [f for f in c if (f.get("normal", [0, 0, 1])[2] > 0) == up] or c
+    if near_y is not None:
+        return min(c, key=lambda f: abs(f["centroid"][1] - near_y))["name"]
     return max(c, key=lambda f: f["area_mm2"])["name"]
 
 
-def load_cases(dw, ids, faces):
+def load_cases(dw, ids, faces, te_frac=0.97, point_r=None):
     """Every T 8.3 case for one wing: (case name, rule, load dict, the
     deflection limit). 200 N downward (the load-carrying direction) over
     a 225 cm^2 patch at mid-span of each element that can be loaded so
@@ -798,7 +947,8 @@ def load_cases(dw, ids, faces):
         ym = (a + b) / 2.0
         x, z = upper_point(sec, 0.5)
         out.append((f"T 8.3.1 200 N on {e['name']} mid-span", "T 8.3.1", {
-            "type": "force", "face": skin_face(faces, eid[(e["name"], 0)]),
+            "type": "force", "face": skin_face(faces, eid[(e["name"], 0)],
+                                               near_y=ym),
             "magnitude": T831_N, "direction": [0.0, 0.0, -1.0],
             "region": {"center_mm": [x, ym, z], "radius_mm": T831_R}},
             T831_MAX_MM))
@@ -806,11 +956,13 @@ def load_cases(dw, ids, faces):
     sec = secs[last["name"]]
     a, b = last["span"][0]
     yt = (a + b) / 2.0                     # mid-span: the most compliant
-    x, z = upper_point(sec, 0.97)
+    x, z = upper_point(sec, te_frac)
+    pr = point_r or POINT_R
     out.append((f"T 8.3.2 50 N down at {last['name']} TE", "T 8.3.2", {
-        "type": "force", "face": skin_face(faces, eid[(last["name"], 0)]),
+        "type": "force", "face": skin_face(faces, eid[(last["name"], 0)],
+                                           near_y=yt),
         "magnitude": T832_N, "direction": [0.0, 0.0, -1.0],
-        "region": {"center_mm": [x, yt, z], "radius_mm": POINT_R}},
+        "region": {"center_mm": [x, yt, z], "radius_mm": pr}},
         T832_MAX_MM))
     ep = dw["endplate"]
     xr = max(q[0] for q in ep)
@@ -824,7 +976,7 @@ def load_cases(dw, ids, faces):
                             "magnitude": T832_N,
                             "direction": [0.0, -1.0, 0.0],
                             "region": {"center_mm": corner,
-                                       "radius_mm": POINT_R}},
+                                       "radius_mm": pr}},
                 T832_MAX_MM))
     return out
 
