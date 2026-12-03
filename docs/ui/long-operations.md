@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -117,6 +117,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `feature` | an edit's build: the edit, rolled back with no undo step; an RPC's trial of a direct edit: the call, refused, the document as it was; an existing feature's: the feature, marked not built (cancelled), until it is asked for ([heavy features](#heavy-features)) | `direct/cancelling_a_heavy_delete_undoes_it`, `direct/cancelling_a_rebuild_leaves_it_not_built`, `heavy_feature_smoke.py::main`, `A build stops on its cancel and keeps nothing` |
 | `align` | nothing: the import stays where it stood; the waiting `align_import` is refused, and the Align tool keeps the import unmoved with Accept disabled | `scan_align_smoke.py::cancel_align`, `align/a_best_fit_runs_off_the_frame` |
 | `deviation` | nothing: a comparison changes nothing; the waiting `compare_scan` or `set_scan_deviation` is refused saying so and no map is shown, and the Compare to scan tool says it was cancelled | `scan_align_smoke.py::cancel_compare` |
+| `attachment` | nothing: a report on some of the parts would read as the report on all of them; the waiting `check_attachment` is refused saying so, and the marks the last check left stay. Answers already measured stay in the check's cache | `attachment_smoke.py::main` |
 
 ## Cancel, quit and close
 
@@ -481,6 +482,26 @@ parked: the sweep (no pair; bounded by `deadline_s`), mesh mode, a call
 inside `batch` or carrying `expect_revision`, and a call whose keys the
 handler did not all read, which the server refuses before any job starts
 ([inspect](../inspect/README.md#threads)).
+
+## The attachment check
+
+`check_attachment` and the BOM window's Check attachment are an
+`attachment` job, one per ask
+([joints and attachment](../assemblies/README.md#joints-and-attachment)).
+The main thread resolves the references (a refused check starts no job),
+flattens the assembly and hands the worker `attach::Prepare`'s input:
+each body's deep copy (`CADShape::DetachedUnlocated`), its collision mesh
+built from the document's own triangulation, its faces and boxes, the
+joints' faces resolved through the element maps. The worker runs
+`attach::Run` on that alone, its pieces of work (a screw, a seat against a
+leaf, a joint, a mate) on `parallel::For`, and writes the share done to
+`fraction`; the `finish` records the panel's marks for the version that
+was prepared. A synchronous call parks on it
+([requests that wait](../architecture.md#requests-that-wait)); a `batch`
+runs it in place. The copies and every answer are kept in one cache
+between checks, keyed on the body and its placement, so a check after an
+edit copies and measures only what the edit moved. An `attached`
+requirement runs the same graph on its measure's worker.
 
 ## A design sweep
 

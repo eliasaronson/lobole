@@ -1487,8 +1487,21 @@ void DrawBomWindow(AppState& state) {
   // (docs/assemblies/README.md#joints-and-attachment): on demand, beside the
   // fastener check, for the same reason -- it measures the whole assembly.
   // The Model panel marks the occurrences holding a floating part.
-  if (ImGui::Button("Check attachment###bom_check_attachment"))
+  // A job: on a car it measures hundreds of seats and screws
+  // (docs/ui/long-operations.md#the-attachment-check).
+  if (BackgroundJob* job = FindBackgroundJob(state, "attachment")) {
+    JobProgress bar;
+    bar.status = job->label;
+    bar.fraction = job->fraction.load();
+    bar.cancellable = job->cancellable;
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###bom_cancel_attachment";
+    bar.cancelTip = "Stop the check: the marks the last one left stay";
+    if (DrawJobProgress(bar))
+      CancelBackgroundJobs(state, "attachment");
+  } else if (ImGui::Button("Check attachment###bom_check_attachment")) {
     RunAttachmentCheck(state);
+  }
   if (state.attachmentChecked) {
     if (!AttachmentMarksCurrent(state))
       ImGui::TextDisabled("(the assembly changed since; check again)");

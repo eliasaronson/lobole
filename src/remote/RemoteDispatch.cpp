@@ -526,7 +526,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "waiting for; cancelled, the import stays where it stood), `deviation` "
      "(a compare_scan or set_scan_deviation, or the Compare to scan tool's: "
      "what the waiting call is waiting for; cancelled, it is refused and "
-     "nothing is shown). Empty when "
+     "nothing is shown), `attachment` (check_attachment, or the BOM "
+     "window's Check attachment: what the waiting call is waiting for; "
+     "cancelled, it is refused and the marks stay). Empty when "
      "nothing is running. Not the "
      "CAM "
      "job document -- that is list_job_parts.",

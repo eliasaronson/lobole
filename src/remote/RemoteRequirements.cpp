@@ -10,6 +10,7 @@
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
 #include "remote/RemoteSources.h"
+#include "ui/JointTool.h"   // PrepareActiveAttachment (an attached requirement)
 #include "ui/PartSources.h" // SourcesStamp (a sourced requirement's key)
 #include "ui/SimRunActions.h"
 
@@ -2592,13 +2593,7 @@ Taken MeasureSourced(ui::AppState& state, const json& m) {
 // (docs/requirements/README.md#attached). A ground the check refuses (none
 // named and `fixed` in several pieces) throws, so the row is unresolved
 // with the check's own words.
-Taken MeasureAttached(ui::AppState& state, const json& m) {
-  Taken t;
-  json params = json::object();
-  for (const char* key : {"ground", "occurrences"})
-    if (m.contains(key))
-      params[key] = m.at(key);
-  const json r = Call(state, "check_attachment", params);
+void TakeAttached(Taken& t, const json& r) {
   t.pass = r.value("ok", false);
   json findings = json::array();
   for (const json& piece : r.value("floating", json::array()))
@@ -2610,6 +2605,47 @@ Taken MeasureAttached(ui::AppState& state, const json& m) {
     t.detail["findings"] = findings;
   if (!r.value("refused", json::array()).empty())
     t.detail["refused"] = r.at("refused");
+}
+
+// Off the frame (Ctx::async), the check's graph runs on the measure's
+// worker over the copies taken here, as check_attachment's own job does.
+Taken MeasureAttached(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  if (!ctx.async || !state.assembly) {
+    json params = json::object();
+    for (const char* key : {"ground", "occurrences"})
+      if (m.contains(key))
+        params[key] = m.at(key);
+    TakeAttached(t, Call(state, "check_attachment", params));
+    return t;
+  }
+  const auto refs = [&](const char* key) {
+    std::vector<attach::LeafRef> out;
+    if (!m.contains(key))
+      return out;
+    for (const json& e : m.at(key)) {
+      attach::LeafRef r;
+      if (e.is_number_unsigned())
+        r.occurrence = e.get<uint64_t>();
+      else if (e.is_string())
+        r.path = e.get<std::string>();
+      else
+        throw std::runtime_error(std::string("attached `") + key +
+                                 "`: an occurrence id or a path of names, "
+                                 "not " +
+                                 e.dump());
+      out.push_back(std::move(r));
+    }
+    return out;
+  };
+  ui::AttachmentRun run =
+      ui::PrepareActiveAttachment(state, refs("ground"), refs("occurrences"));
+  t.work = [input = std::move(run.input)](Taken& out,
+                                          const std::atomic<bool>& cancel,
+                                          std::atomic<double>& fraction) {
+    TakeAttached(
+        out, remote::AttachmentJson(attach::Run(*input, &cancel, &fraction)));
+  };
   return t;
 }
 
@@ -3039,7 +3075,7 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
   if (kind == "sourced")
     return MeasureSourced(state, m);
   if (kind == "attached")
-    return MeasureAttached(state, m);
+    return MeasureAttached(state, m, ctx);
   if (kind == "motion_clean")
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")

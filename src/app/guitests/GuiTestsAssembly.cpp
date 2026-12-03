@@ -3311,6 +3311,7 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
       ToolbarClick(ctx, "###tb_asm_bom");
     ctx->Yield(2);
     ctx->ItemClick("//###BomWindow/###bom_check_attachment");
+    IM_CHECK(WaitForJobs(ctx, "attachment")); // a job, off the frame
     ctx->Yield(2);
     IM_CHECK(ui::AttachmentMarksCurrent(*s_App));
     IM_CHECK(s_App->floatingOccurrences.contains(tab));
@@ -3374,6 +3375,7 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
       ToolbarClick(ctx, "###tb_asm_bom");
     ctx->Yield(2);
     ctx->ItemClick("//###BomWindow/###bom_check_attachment");
+    IM_CHECK(WaitForJobs(ctx, "attachment")); // a job, off the frame
     ctx->Yield(2);
     IM_CHECK(ui::AttachmentMarksCurrent(*s_App));
     IM_CHECK(s_App->floatingOccurrences.empty());

@@ -685,16 +685,25 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(docs/assemblies/README.md#joints-and-attachment). A mate PLACES a "
      "part; a joint says what HOLDS it, and check_attachment credits it. "
      "`kind` is weld|braze|bond|press|clamp|clip (anything else is refused "
-     "naming them); `a` and `b` are {occurrence: id|name, face: "
+     "naming them); `a` and `b` are {occurrence: id|name, face?: "
      "{feature_id, element}, inner_path?} -- the face of each part where "
      "they meet, inner_path reaching a part inside a placed sub-assembly "
      "as a mate's does. Refused when the two faces are more than 0.1 mm "
-     "apart (the gap named): a joint joins material that touches. It "
-     "places nothing. A weld or a braze also makes the pair one piece: a "
-     "weldment in `bom`, and an assembly study refuses it as a contact. "
-     "Returns {id, name, kind, gap_mm}.",
-     "a, b, kind, name", remote::NoFlags,
-     "id:int, name:string, kind:string, gap_mm:number"},
+     "apart (the gap named): a joint joins material that touches. A face "
+     "later modified (a hole drilled through it) is followed to the face "
+     "it became. Leave `face` out to join the parts WHERE THEY TOUCH: the "
+     "named face pairs within 0.1 mm that face each other are found (a "
+     "face named on one side keeps those on it); one pair, or one holding "
+     "most of the contact, is joined, `all: true` joins each, several "
+     "alike are refused naming them, and parts apart are refused with the "
+     "gap. It places nothing. A weld or a braze also makes the pair one "
+     "piece: a weldment in `bom`, and an assembly study refuses it as a "
+     "contact. Returns {id, name, kind, gap_mm}, with `faces` {a, b, "
+     "contact_mm2} when they were found, and `joints` [{id, gap_mm, a, "
+     "b}] with `all`.",
+     "a, all, b, kind, name", remote::NoFlags,
+     "id:int, name:string, kind:string, gap_mm:number, faces?:{a:object, "
+     "b:object, contact_mm2:number}, joints?:object[]"},
     {"remove_joint", "Remove a joint by `id` (list_joints names them).", "id",
      remote::NoFlags, "removed:int"},
     {"list_joints",
@@ -718,17 +727,30 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the ground is the parts fixed at every level, and the check is "
      "REFUSED when those are not one held piece -- fixed anchors the "
      "solve, it does not say what holds what. `occurrences` (the same "
-     "kinds of reference) limits which parts must reach the ground. "
+     "kinds of reference) limits which parts must reach the ground, AND "
+     "the work: the graph is built out from those parts only until each "
+     "reaches the ground (or its piece is whole), so `refused` and "
+     "`credited` are what was met on the way (`limited: true`). A joint "
+     "face later modified (a hole drilled through it) is followed to the "
+     "face it became. The check runs as an `attachment` background job "
+     "(cancel_background_job), the call answering when it lands; bodies "
+     "and answers are kept between checks, so one after a small edit "
+     "measures what the edit moved. "
      "Returns {ok, ground: [paths], checked, held, floating: [{line, "
      "parts: [{path, occurrence, line, mates, touching, nearest, "
      "nearest_mm}]}] (grouped by the piece they form), refused: [{kind, "
      "name, id?, why, gap_mm?}] (a joint whose faces are apart, a screw "
      "that holds one part to nothing, a mate through a seat whose sides "
-     "are apart), credited: {kind: count}, hidden}. The assembly panel "
-     "marks the top-level occurrences holding a floating part.",
+     "are apart), credited: {kind: count}, hidden, limited, work: "
+     "{explored, joints, screws, seat_pairs, mates, exact_pairs, reused} "
+     "(what was measured, and how much came from the kept answers)}. The "
+     "assembly panel marks the top-level occurrences holding a floating "
+     "part.",
      "ground, occurrences", remote::NoFlags,
      "ok:bool, ground:string[], checked:int, held:int, floating:object[], "
-     "refused:object[], credited:object, hidden:int"},
+     "refused:object[], credited:object, hidden:int, limited:bool, "
+     "work:{explored:int, joints:int, screws:int, seat_pairs:int, mates:int, "
+     "exact_pairs:int, reused:int}"},
     {"add_bearing",
      "Place an ISO 15 ball bearing in the active assembly where told "
      "(docs/parts/README.md#bearings). `designation` is what a supplier "
@@ -1954,16 +1976,19 @@ Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
                              c.at("occurrence").dump() +
                              " names nothing in this assembly. Occurrences: " +
                              OccurrenceCandidates(a));
-  if (!c.contains("face") || !c.at("face").is_object() ||
-      !c.at("face").contains("feature_id") || !c.at("face").contains("element"))
+  // No face: the faces are found where the two parts touch (add_joint).
+  if (c.contains("face") &&
+      (!c.at("face").is_object() || !c.at("face").contains("feature_id") ||
+       !c.at("face").contains("element")))
     throw std::runtime_error(
-        side + " needs `face` {feature_id, element}: a joint joins two "
-               "faces (list_elements names them; created_by in get_state is "
-               "the feature id)");
+        side + " `face` is {feature_id, element}: a joint joins two faces "
+               "(list_elements names them; created_by in get_state is the "
+               "feature id). Leave it out to join the parts where they touch");
   Connector out;
   out.occurrenceId = o->id;
-  out.anchor.face = ElementRef{c.at("face").at("feature_id").get<uint64_t>(),
-                               c.at("face").at("element").get<std::string>()};
+  if (c.contains("face"))
+    out.anchor.face = ElementRef{c.at("face").at("feature_id").get<uint64_t>(),
+                                 c.at("face").at("element").get<std::string>()};
   if (c.contains("inner_path"))
     out.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
   if (o->refKind == OccurrenceRef::Assembly && out.innerPath.empty())
@@ -1998,6 +2023,8 @@ std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
   }
   return out;
 }
+
+} // namespace
 
 json AttachmentJson(const attach::Report& rep) {
   json ground = json::array();
@@ -2040,10 +2067,148 @@ json AttachmentJson(const attach::Report& rep) {
   json credited = json::object();
   for (const attach::Edge& e : rep.edges)
     credited[e.kind] = credited.value(e.kind, 0) + 1;
-  return json{{"ok", rep.Ok()},         {"ground", ground},
-              {"checked", rep.checked}, {"held", rep.checked - floatingCount},
-              {"floating", floating},   {"refused", refused},
-              {"credited", credited},   {"hidden", rep.hidden}};
+  const attach::Work& w = rep.work;
+  return json{{"ok", rep.Ok()},
+              {"ground", ground},
+              {"checked", rep.checked},
+              {"held", rep.checked - floatingCount},
+              {"floating", floating},
+              {"refused", refused},
+              {"credited", credited},
+              {"hidden", rep.hidden},
+              {"limited", rep.limited},
+              {"work",
+               {{"explored", w.explored},
+                {"joints", w.joints},
+                {"screws", w.screws},
+                {"seat_pairs", w.seatPairs},
+                {"mates", w.mates},
+                {"exact_pairs", w.exactPairs},
+                {"reused", w.reused}}}};
+}
+
+namespace {
+
+json FaceJson(const ElementRef& f) {
+  return json{{"feature_id", f.featureId}, {"element", f.name}};
+}
+
+// add_joint without a face on a side: the faces are found where the two
+// parts touch (attach::TouchingFaces). A face named on one side keeps the
+// pairs on it. One pair, or one with most of the contact, is joined; `all`
+// joins each; several alike are refused naming them, and parts apart are
+// refused with the gap.
+json JointWhereTouching(ui::AppState& state, const Joint& asked, bool all) {
+  AssemblyDocument& a = *state.assembly;
+  const std::vector<assembly::FlatInstance> leaves =
+      ui::FlattenActiveAssembly(state);
+  const auto leafOf = [&](const Connector& c) {
+    std::vector<uint64_t> path{c.occurrenceId};
+    path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
+    return attach::LeafOf(leaves, path);
+  };
+  const std::optional<size_t> la = leafOf(asked.a), lb = leafOf(asked.b);
+  if (!la || !lb)
+    throw std::runtime_error(
+        std::string("add_joint: side ") + (!la ? "a" : "b") +
+        " names no part (a sub-assembly needs an inner_path down to a part)");
+  if (*la == *lb)
+    throw std::runtime_error("add_joint: both sides are the same part");
+  const assembly::FlatInstance& A = leaves[*la];
+  const assembly::FlatInstance& B = leaves[*lb];
+  attach::Touching t = attach::TouchingFaces(A, B);
+  // A face named on a side keeps the pairs on that face (followed, as the
+  // check follows it, through later modifications).
+  const auto onFace = [](const assembly::FlatInstance& leaf,
+                         const ElementRef& given, const ElementRef& found) {
+    if (given.featureId != found.featureId)
+      return false;
+    for (const Body& b : leaf.part->GetBodies())
+      if (b.createdBy == given.featureId) {
+        const auto want = assembly::FollowedFace(b.elementMap, given.name);
+        const auto have = b.elementMap.Resolve(found.name);
+        if (want && have && *want == *have)
+          return true;
+      }
+    return false;
+  };
+  const size_t before = t.pairs.size();
+  std::erase_if(t.pairs, [&](const attach::Touching::Pair& pr) {
+    return (asked.a.anchor.face.IsSet() &&
+            !onFace(A, asked.a.anchor.face, pr.a)) ||
+           (asked.b.anchor.face.IsSet() &&
+            !onFace(B, asked.b.anchor.face, pr.b));
+  });
+  const auto pairText = [](const attach::Touching::Pair& pr) {
+    return "a " + std::to_string(pr.a.featureId) + " '" + pr.a.name +
+           "' with b " + std::to_string(pr.b.featureId) + " '" + pr.b.name +
+           "'" +
+           (pr.contactMm2 > 0.0
+                ? std::format(" (about {:.0f} mm2 in contact)", pr.contactMm2)
+                : std::string(" (along a line)"));
+  };
+  if (t.pairs.empty()) {
+    if (before > 0)
+      throw std::runtime_error(
+          "add_joint: '" + A.path + "' and '" + B.path +
+          "' touch, but not on the face named; they touch on " +
+          std::to_string(before) +
+          " face pair(s) -- leave the face out to see them");
+    if (t.gapMm)
+      throw std::runtime_error(
+          "add_joint: '" + A.path + "' and '" + B.path + "' are " +
+          std::format("{:.3f}", *t.gapMm) +
+          " mm apart; a joint joins faces that touch (within " +
+          std::format("{:.2f}", attach::kJointTouchMm) +
+          " mm). Place the part on the other first");
+    throw std::runtime_error("add_joint: '" + A.path + "' and '" + B.path +
+                             "' have no named faces that touch");
+  }
+  std::vector<attach::Touching::Pair> chosen;
+  if (all || t.pairs.size() == 1) {
+    chosen = t.pairs;
+  } else if (t.pairs[0].contactMm2 > 0.0 &&
+             t.pairs[0].contactMm2 >= 4.0 * t.pairs[1].contactMm2) {
+    chosen.push_back(t.pairs[0]); // most of the contact is on one pair
+  } else {
+    std::string list;
+    for (size_t k = 0; k < t.pairs.size() && k < 6; k++)
+      list += (k ? "; " : "") + pairText(t.pairs[k]);
+    if (t.pairs.size() > 6)
+      list += "; and " + std::to_string(t.pairs.size() - 6) + " more";
+    throw std::runtime_error(
+        "add_joint: '" + A.path + "' and '" + B.path + "' touch on " +
+        std::to_string(t.pairs.size()) + " face pairs alike: " + list +
+        ". Name the face on one side (a: {occurrence, face}), or pass "
+        "all: true to join each pair");
+  }
+  ui::SnapshotAssembly(state);
+  json joints = json::array();
+  uint64_t firstId = 0;
+  for (const attach::Touching::Pair& pr : chosen) {
+    Joint j = asked;
+    j.a.anchor.face = pr.a;
+    j.b.anchor.face = pr.b;
+    const uint64_t id = a.AddJoint(j);
+    if (firstId == 0)
+      firstId = id;
+    joints.push_back(json{{"id", id},
+                          {"gap_mm", pr.gapMm},
+                          {"a", FaceJson(pr.a)},
+                          {"b", FaceJson(pr.b)}});
+  }
+  const attach::Touching::Pair& first = chosen.front();
+  json out{{"id", firstId},
+           {"name", asked.name},
+           {"kind", DocumentIO::JointKindToString(asked.kind)},
+           {"gap_mm", first.gapMm},
+           {"faces",
+            {{"a", FaceJson(first.a)},
+             {"b", FaceJson(first.b)},
+             {"contact_mm2", first.contactMm2}}}};
+  if (all)
+    out["joints"] = joints;
+  return out;
 }
 
 json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
@@ -2089,7 +2254,7 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
     return json{{"removed", id}};
   }
   // add_joint
-  // rpc-params: a, b, kind, name
+  // rpc-params: a, all, b, kind, name
   if (!p.contains("kind") || !p.at("kind").is_string())
     throw std::runtime_error("add_joint needs `kind`: one of " + [] {
       std::string s;
@@ -2107,11 +2272,21 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
   joint.b = JointSideFrom(state, p.at("b"), "b");
   if (p.contains("name") && !p.at("name").is_string())
     throw std::runtime_error("add_joint `name` is a string");
+  if (p.contains("all") && !p.at("all").is_boolean())
+    throw std::runtime_error("add_joint `all` is true or false");
+  const bool all = p.value("all", false);
   joint.name = p.value("name", std::string{});
   if (joint.name.empty()) {
     joint.name = DocumentIO::JointKindToString(joint.kind);
     joint.name[0] = static_cast<char>(std::toupper(joint.name[0]));
   }
+  if (!joint.a.anchor.face.IsSet() || !joint.b.anchor.face.IsSet())
+    return JointWhereTouching(state, joint, all);
+  if (all)
+    throw std::runtime_error("add_joint `all` joins every pair of faces "
+                             "where the parts touch; with a face named on "
+                             "each side there is one pair. Leave a face "
+                             "out, or `all`");
   const attach::FaceGap g =
       attach::JointGap(joint, ui::FlattenActiveAssembly(state));
   if (!g.mm)
@@ -2130,6 +2305,63 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
               {"gap_mm", *g.mm}};
 }
 } // namespace
+
+namespace {
+// A check_attachment parked on its `attachment` job: answered when it lands.
+class AttachmentWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    json answer;
+    std::string error;
+  };
+  explicit AttachmentWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json& answer) override {
+    if (!m_run->done)
+      return Next::Wait;
+    if (m_run->error == "cancelled")
+      throw std::runtime_error(
+          "check_attachment was cancelled (cancel_background_job): nothing "
+          "was checked, and the marks the last check left stay");
+    if (!m_run->error.empty())
+      throw std::runtime_error(m_run->error);
+    answer = std::move(m_run->answer);
+    return Next::Answer;
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+} // namespace
+
+std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
+                                             const std::string& m,
+                                             const RpcParams& p) {
+  if (m != "check_attachment" || !state.assembly)
+    return nullptr;
+  try {
+    // Read and prepared on the frame -- the references resolved, the
+    // bodies copied -- so a refused check starts no job.
+    const std::vector<attach::LeafRef> ground = LeafRefs(p, "ground");
+    const std::vector<attach::LeafRef> only = LeafRefs(p, "occurrences");
+    if (!p.UnknownKeys().empty())
+      return nullptr; // refused by the server, against what was read
+    ui::AttachmentRun run = ui::PrepareActiveAttachment(state, ground, only);
+    auto wait = std::make_shared<AttachmentWait::Run>();
+    ui::StartAttachmentJob(state, std::move(run),
+                           [wait](ui::AppState&, const attach::Report* rep,
+                                  const std::string& error) {
+                             if (rep != nullptr)
+                               wait->answer = AttachmentJson(*rep);
+                             else
+                               wait->error = error;
+                             wait->done = true;
+                           });
+    return std::make_unique<AttachmentWait>(std::move(wait));
+  } catch (...) {
+    return nullptr; // the handler refuses it, in its own words
+  }
+}
 
 std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                       const RpcParams& p) {
@@ -5056,7 +5288,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return JointRpc(state, m, p);
   };
   if (m == "add_joint") {
-    // rpc-params: a, b, kind, name
+    // rpc-params: a, all, b, kind, name
     // rpc-returns-from: src/remote/RemoteAssembly.cpp
     return joints();
   }

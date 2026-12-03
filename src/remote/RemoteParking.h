@@ -11,7 +11,8 @@
 // other client's requests carry on until the poll answers it. The CAM
 // requests wait on their toolpath passes (remote/RemoteCam.h), the drawing
 // ones on a projection (remote/RemoteDrawings.h), an exact interference of
-// two named sides on its boolean (remote/RemoteInspection.h), a synchronous
+// two named sides on its boolean (remote/RemoteInspection.h), a
+// check_attachment on its job (remote/RemoteAssembly.h), a synchronous
 // requirements check or design sweep on its job
 // (remote/RemoteRequirements.h), an import_step on the import job
 // (remote/RemoteProject.h), an align_import best_fit on its align job

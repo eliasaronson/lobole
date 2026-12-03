@@ -378,13 +378,15 @@ PARKED instead (`RemoteServer::Parked`, `remote::Parking` in
 `RemoteParking.h`): the work goes to background jobs, `PollParked` asks it
 once a tick, after `ReapBackgroundJobs`, whether it is done, and the answer
 -- or a refusal, or the request put back at the head of the queue to run its
-handler from the caches -- goes out then. Six domains park: CAM, on its
+handler from the caches -- goes out then. Seven domains park: CAM, on its
 toolpath passes ([cam/README.md](cam/README.md#requests-that-wait));
 drawings, on their views' projection, except on `--headless`, where the
 synchronous handler holds no frame
 ([drawings](drawings/README.md#requests-that-wait)); an exact
 `interference` of two named sides, on its boolean, in every mode
-([inspect](inspect/README.md#threads)); a synchronous
+([inspect](inspect/README.md#threads)); a `check_attachment`, on its
+`attachment` job ([long
+operations](ui/long-operations.md#the-attachment-check)); a synchronous
 `check_requirements` with something to measure, on the check's job
 ([requirements](requirements/README.md#checking-is-a-job)), and a
 synchronous `design_sweep`, on its job

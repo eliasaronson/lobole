@@ -358,6 +358,8 @@ an `attached` requirement passes when `check_attachment` finds no part
 `detail.findings` names each floating piece in a line. Without `ground`
 the ground is the parts fixed at every level, and the row is
 `unresolved` when those are not one held piece: say which is the frame.
+Its graph runs on the measure's worker over copies taken when it starts,
+as `check_attachment`'s job does, sharing that check's cache.
 
 ### Inside a volume
 

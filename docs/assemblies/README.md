@@ -1248,7 +1248,25 @@ occurrences where no fastener does: `weld`, `braze`, `bond`, `press`,
 origin or a frame is refused: a joint joins material), with `inner_path`
 reaching a part inside a placed sub-assembly. It places nothing and no
 solver sees it. `add_joint` refuses one whose faces are more than 0.1 mm
-apart, naming the gap.
+apart, naming the gap. A face a later feature MODIFIES -- a hole drilled
+through a welded floor, a chamfer on its edge -- is followed to the one
+face its name became through whole, unsplit `;M<tag>` steps, as a
+fastener's seat is (`assembly::FollowedFace`,
+[toponaming](../modeling/toponaming.md#resolution-and-failure)); a face
+split in pieces names no one face, and the joint is refused naming the
+feature that split it.
+
+**Joined where they touch.** `add_joint` with no `face` on a side finds
+the faces itself (`attach::TouchingFaces`): every pair of NAMED faces of
+the two parts within 0.1 mm whose normals face each other where they meet
+-- a box's side standing on a plate along its bottom edge is not a pair --
+with the contact each holds (the smaller face's area times the share of
+a grid over it within 0.1 mm of the other; 0 for a line contact, a tab's
+end on a tube). A face named on one side keeps the pairs on it. One pair,
+or one holding four times the contact of the next, is joined; `all: true`
+joins each pair; several alike (a bar across two rails) are refused
+naming them, and two parts apart are refused with the gap. The answer
+carries the `faces` found.
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that
@@ -1285,7 +1303,12 @@ the gap, and one line to read. `refused` lists what would hold if its
 geometry agreed: a joint whose faces are apart, a screw that holds one part
 to nothing (with the next part past its end and the gap), a mate through a
 seat whose sides are apart. `occurrences` limits which parts must reach the
-ground. An `attached` requirement holds it
+ground, and the work: the graph is built out from those parts, a round
+at a time -- the joints of the leaves reached first, then their screws,
+seats and mates -- and a leaf whose piece already reaches the ground is
+not looked at further. So a system is checked for what it reaches, and
+`refused` and `credited` are what was met on the way (`limited: true`).
+An `attached` requirement holds it
 ([attached](../requirements/README.md#attached)).
 
 A **weld or a braze makes the pair one piece**: `bom` lists each set of
@@ -1295,15 +1318,45 @@ participant (a weld does not lift off; it is `bonded`).
 
 What a floating part touches and how far its nearest neighbour is are read
 off the tessellations (a lower bound, within their deflections: a report,
-not a measurement); every credited hold is exact. The check measures the
-whole assembly and is asked for, not kept: on the FS car's 509 parts it
-takes minutes, most of it seats against their neighbours and the report on
-what floats — `check_attachment`'s log line says where each stage went.
+not a measurement); every credited hold is exact.
+
+**What it costs.** Two bodies are judged by their collision meshes first
+-- triangles further apart than the limit and both deflections are apart
+-- and then exactly, but FACE AGAINST FACE: the face pair the meshes found
+nearest, then each face pair whose triangles come within the limit and
+both deflections, nearest first, until one is within. Extrema between
+whole bodies (a bearing against its upright) were seconds a pair, and a
+net of face pairs two deflections of a metre-long tube wide was most of
+the rest. A screw is traversed against only the bodies whose oriented
+boxes its shank passes; a seat is judged against only the leaves whose
+boxes come within 0.05 mm of it. The pieces of work run in parallel
+(`parallel::For`, the shapes warmed first, `core/Parallel.h`). Bodies and
+answers are kept between checks (`attach::Cache`): each body's deep copy
+and mesh by the shape it was taken of, each answer by exactly the bodies
+and placements it read, so a second check after a small edit measures
+only what moved, and `work` in the answer says how much was measured and
+how much `reused`. On the FS car's 840 leaves the check took about 250 s
+on the frame, and one system as long; it is now a job ([long
+operations](../ui/long-operations.md#the-attachment-check)) holding the
+frame 0.2 s to copy the bodies, and took 10 s for the whole car, 1.3 s for
+the cockpit's 48 parts, 0.1 s for a second check and 2.4 s after moving
+one part (measured 2026-12 on 22 threads) — `check_attachment`'s log line
+says where the time went and what was measured.
+
+**Where it still goes.** On the car, half the workers' time is screws:
+`parts::TraverseAxis` classifies points against the solid
+(`BRepClass3d_SolidClassifier`, whose ray is tested against every B-spline
+edge near it by a global optimisation), now only once per material
+interval where the crossings alternate cleanly in and out
+([deriving a fastener](../parts/README.md#deriving-a-fastener-from-a-hole)). The other half is
+seats against the frame's tubes: a tube a metre long is meshed to 2 mm, so
+"within 0.05 mm" asks its triangles within 2 mm of a bearing's.
 
 In the GUI, Joint on the assembly toolbar (`###tb_joint`) opens a tool
 window: the kind as buttons, a face on each part, the gap, and Add
 (disabled, with the reason, while the faces are apart). The BOM window's
-Check attachment runs the check with the default ground; the Model panel
+Check attachment runs the check with the default ground, as a job (the
+bar and a Cancel in its place while it runs); the Model panel
 then marks each top-level occurrence holding a floating part with a dot
 and `floating`, its tooltip saying why, until the assembly changes. Joints
 are listed in the Model panel, Remove on a row's menu.
@@ -1552,8 +1605,11 @@ one.
   a bolt short of a plate refused with the gap, a weld held and refused a
   millimetre off, a wishbone through a spherical bearing on a bolt in a
   welded tab reaching the frame, ground by id and path through a
-  sub-assembly's weld, joints' file form; golden
-  `assembly/v250-joints.json`),
+  sub-assembly's weld, joints' file form, a weld's face followed through
+  a hole drilled after it, the faces two parts touch on found (and the
+  gap, and two pairs alike), `occurrences` limiting the work it counts, a
+  second check reusing the first's answers, one thread against many, and
+  the cost on 402 bolted leaves; golden `assembly/v250-joints.json`),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
   leaf, the refusals), `test_assembly_exprs.cpp` (a mate bound to a
@@ -1583,7 +1639,9 @@ one.
   `leave_at` in one solve, and a later `leave_at` reused),
   `fastener_stack_smoke.py`, `attachment_smoke.py` (add_joint's refusals,
   a weld holding a tab, the `attached` requirement, `weldments`, the ground
-  refused and named), `drawing_assembly_smoke.py`,
+  refused and named, joined where they touch -- found, apart, two alike,
+  `all` -- and the check as a job, listed while it waits and cancelled),
+  `drawing_assembly_smoke.py`,
   `flexible_subassembly_smoke.py`, `part_configuration_smoke.py` (one part
   placed in two configurations and two materials: BOM lines, mass, STEP
   products, a job part in a configuration, the refusals).
@@ -1614,8 +1672,8 @@ one.
 
 - A joint on EDGES (a fillet weld named by its toe line), and several faces
   a side; a joint names one face on each part. A weld note on a drawing.
-- The attachment check off the frame (as a job) or in parallel: OCC
-  extrema on shared shapes are not proven safe to run side by side.
+- Joining where two parts touch from the GUI: the Joint tool asks for a
+  face on each part; `add_joint` without faces is the RPC's.
 
 - Assembly-level features (a cut through several parts at assembly time):
   it would need per-occurrence geometry, which instancing and the

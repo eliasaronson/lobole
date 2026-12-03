@@ -6,6 +6,11 @@
 #include "core/Attachment.h"
 #include "ui/AppState.h"
 
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
 // Joints and the attachment check in the app
 // (docs/assemblies/README.md#joints-and-attachment).
 //
@@ -15,14 +20,41 @@
 namespace ui {
 
 // The check on the active assembly (attach::Check over its flattened
-// leaves), recorded for the panel's floating marks. Throws what Check
-// throws: an unknown reference, or a ground `fixed` cannot settle.
+// leaves), here and now, recorded for the panel's floating marks. Throws
+// what Check throws: an unknown reference, or a ground `fixed` cannot
+// settle. What a `batch` and the tests call; everything else runs it as a
+// job (StartAttachmentJob).
 attach::Report CheckActiveAttachment(AppState& state,
                                      const std::vector<attach::LeafRef>& ground,
                                      const std::vector<attach::LeafRef>& only);
 
-// The panel's button: the check with the default ground, its refusal (when
-// the ground is not one piece) kept as the summary rather than thrown.
+// The check prepared on the frame for a worker: the active assembly's
+// leaves with deep copies of their bodies (attach::Prepare), through the
+// one cache every check shares, and the assembly's version then. Throws
+// what Prepare throws (an unknown reference): a refused check starts no
+// job.
+struct AttachmentRun {
+  std::shared_ptr<const attach::Input> input;
+  uint64_t version = 0; // the assembly's, when prepared
+};
+AttachmentRun
+PrepareActiveAttachment(AppState& state,
+                        const std::vector<attach::LeafRef>& ground,
+                        const std::vector<attach::LeafRef>& only);
+
+// The check as a cancellable `attachment` job
+// (docs/ui/long-operations.md#the-attachment-check): attach::Run on a
+// worker, `done` on the main thread with the report, or the refusal
+// (`error`; "cancelled" when it was). The marks are recorded for the
+// version prepared before `done` is called. Returns the job's id.
+using AttachmentDone = std::function<void(
+    AppState&, const attach::Report* report, const std::string& error)>;
+uint64_t StartAttachmentJob(AppState& state, AttachmentRun run,
+                            AttachmentDone done);
+
+// The panel's button: the check with the default ground, as a job; its
+// refusal (when the ground is not one piece) kept as the summary rather
+// than thrown. Nothing while one runs.
 void RunAttachmentCheck(AppState& state);
 
 // The marks the last check left are for the assembly as it was then.
