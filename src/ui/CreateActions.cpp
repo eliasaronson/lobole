@@ -352,14 +352,28 @@ void CreatePipe(AppState& state) {
   // path combo lets the user change it.
   // Its outside diameter a tenth of the path's length: a tube that reads as
   // one along any path, where a fixed 2 mm was a hair along a 900 mm one.
+  //
+  // And no wider than the path's tightest bend: a tube whose radius passes
+  // the bend's folds its inside through itself, and the Pipe refuses it (a
+  // helix of radius 2 took a 5 mm tube). The bend read off the curve's own
+  // polyline, each three points' circle.
   const uint64_t path = LastPathId(state);
   double length = 0.0;
+  double tightest = std::numeric_limits<double>::infinity();
   if (state.document != nullptr)
     if (Feature* f = state.document->FindFeatureById(path)) {
       if (auto* cv = dynamic_cast<CurveFeature*>(f)) {
         const auto& poly = cv->Polyline();
         for (size_t i = 1; i < poly.size(); i++)
           length += glm::length(poly[i] - poly[i - 1]);
+        for (size_t i = 1; i + 1 < poly.size(); i++) {
+          const glm::dvec3 a(poly[i - 1]), b(poly[i]), c(poly[i + 1]);
+          const double twiceArea = glm::length(glm::cross(b - a, c - a));
+          if (twiceArea > 1e-12)
+            tightest =
+                std::min(tightest, glm::length(b - a) * glm::length(c - b) *
+                                       glm::length(c - a) / (2.0 * twiceArea));
+        }
       } else if (auto* sk = dynamic_cast<SketchFeature*>(f)) {
         const TopoDS_Wire wire =
             sketch::BuildOpenPathWire(sk->plane, sk->entities);
@@ -372,8 +386,11 @@ void CreatePipe(AppState& state) {
     }
   // No path yet: the tool refuses until one is picked, and the size is the
   // scene's until then.
-  const double diameter = RoundDown125(
+  double diameter = RoundDown125(
       length > 0.0 ? length / 10.0 : 0.25 * double(DatumHalfExtent(state)));
+  if (std::isfinite(tightest) && diameter > tightest)
+    diameter = RoundDown125(tightest); // a radius of half the bend's
+
   auto pi =
       std::make_unique<PipeFeature>(NextName(state, "Pipe"), path, diameter);
   BeginPreviewFeature(state, std::move(pi));

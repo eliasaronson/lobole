@@ -4,6 +4,7 @@
 #include "core/features/PipeFeature.h"
 
 #include "common/Logger.h"
+#include "core/Angles.h"
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
 #include "core/features/SweepFeature.h" // ResolveSweepPathWire, SweepProfileAlongSpine
@@ -11,16 +12,24 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepLProp_CLProps.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRep_Tool.hxx>
 #include <Standard_Failure.hxx>
+#include <gp_Circ.hxx>
+
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Wire.hxx>
+#include <cmath>
+#include <cstdio>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
+#include <string>
 
 namespace {
 
@@ -45,7 +54,93 @@ TopoDS_Wire StartSectionCircle(const TopoDS_Wire& spine, double radius) {
   return wire.IsDone() ? wire.Wire() : TopoDS_Wire();
 }
 
+std::string At(const gp_Pnt& p) {
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "(%.4g, %.4g, %.4g)", p.X(), p.Y(), p.Z());
+  return buf;
+}
+
 } // namespace
+
+static std::string PipeSpineProblem(const TopoDS_Wire& spine, double radius,
+                                    bool bendsOnly = false) {
+  // Why a tube of `radius` cannot sweep `spine`, where: the first place the
+  // path turns tighter than the tube is wide (its inside wall would fold
+  // through itself), has a sharp corner, or doubles back.
+  int index = 0;
+  bool havePrev = false;
+  gp_Vec prevTangent;
+  for (BRepTools_WireExplorer ex(spine); ex.More(); ex.Next(), ++index) {
+    const TopoDS_Edge& e = ex.Current();
+    if (BRep_Tool::Degenerated(e))
+      continue;
+    BRepAdaptor_Curve c(e);
+    const bool reversed = ex.Orientation() == TopAbs_REVERSED;
+    const double t0 = reversed ? c.LastParameter() : c.FirstParameter();
+    const double t1 = reversed ? c.FirstParameter() : c.LastParameter();
+    gp_Pnt p;
+    gp_Vec d;
+    c.D1(t0, p, d);
+    if (reversed)
+      d.Reverse();
+    if (!bendsOnly && havePrev && d.Magnitude() > 1e-12 &&
+        prevTangent.Magnitude() > 1e-12) {
+      const double angle = prevTangent.Angle(d);
+      if (angle > M_PI - 1e-3)
+        return "the path doubles back on itself at " + At(p) + " (segment " +
+               std::to_string(index + 1) + " runs back along segment " +
+               std::to_string(index) + ")";
+      if (angle > 1e-3) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.1f", angles::ToDegrees(angle));
+        return "the path has a sharp corner of " + std::string(buf) +
+               " degrees at " + At(p) + " (between segments " +
+               std::to_string(index) + " and " + std::to_string(index + 1) +
+               "): a tube is swept round a bend, so give the path one (a "
+               "bent path's radius)";
+      }
+    }
+    // The tightest the segment curves: a circle's own radius, else sampled.
+    const int n = c.GetType() == GeomAbs_Circle ? 1 : 64;
+    for (int k = 0; k <= n; ++k) {
+      const double t =
+          c.GetType() == GeomAbs_Circle ? t0 : t0 + (t1 - t0) * k / n;
+      double rc = 0.0;
+      gp_Pnt q;
+      if (c.GetType() == GeomAbs_Circle) {
+        rc = c.Circle().Radius();
+        q = c.Value(0.5 * (t0 + t1));
+      } else {
+        BRepLProp_CLProps props(c, t, 2, 1e-9);
+        q = props.Value();
+        if (!props.IsTangentDefined() && !bendsOnly)
+          return "the path stops and turns at " + At(q) + " (segment " +
+                 std::to_string(index + 1) +
+                 " has a cusp): the curve doubles back on itself";
+        if (!props.IsTangentDefined())
+          continue;
+        const double k2 = props.Curvature();
+        if (k2 < 1e-12)
+          continue;
+        rc = 1.0 / k2;
+      }
+      if (rc < radius * (1.0 - 1e-9)) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf,
+                      "the path bends on a %.4g mm radius at %s (segment %d), "
+                      "tighter than the tube's %.4g mm outer radius: the "
+                      "bend's inside would fold through itself",
+                      rc, At(q).c_str(), index + 1, radius);
+        return buf;
+      }
+    }
+    c.D1(t1, p, prevTangent);
+    if (reversed)
+      prevTangent.Reverse();
+    havePrev = true;
+  }
+  return {};
+}
 
 CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
                         double outerDiameter, double extra,
@@ -66,8 +161,11 @@ CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
     return fail("could not build a section at the tube path's start");
   CADShape solid =
       SweepProfileAlongSpine(section, spine, SweepFrame::CorrectedFrenet);
-  if (!solid.IsValid() || solid.Volume() < 1e-9)
-    return fail("the tube's outer sweep failed");
+  if (!solid.IsValid() || solid.Volume() < 1e-9) {
+    const std::string why = PipeSpineProblem(spine, r);
+    return fail("the tube's outer sweep failed" +
+                (why.empty() ? std::string() : ": " + why));
+  }
   return solid;
 }
 
@@ -101,6 +199,15 @@ bool PipeFeature::Execute(RegenContext& ctx) {
     return false;
   }
 
+  // A path that bends tighter than the tube's own radius folds the bend's
+  // inside through itself: the sweep can still answer a "valid" solid,
+  // which is not a tube anyone can make. Refused, naming where.
+  if (const std::string why = PipeSpineProblem(spine, rOuter, true);
+      !why.empty()) {
+    SetError("pipe cannot follow its path: " + why);
+    return false;
+  }
+
   const TopoDS_Wire outerWire = StartSectionCircle(spine, rOuter);
   if (outerWire.IsNull()) {
     SetError("pipe could not build a section at the path start");
@@ -109,7 +216,8 @@ bool PipeFeature::Execute(RegenContext& ctx) {
   CADShape result =
       SweepProfileAlongSpine(outerWire, spine, SweepFrame::CorrectedFrenet);
   if (!result.IsValid() || result.Volume() < 1e-9) {
-    SetError("pipe sweep failed");
+    const std::string why = PipeSpineProblem(spine, rOuter);
+    SetError("pipe sweep failed" + (why.empty() ? std::string() : ": " + why));
     return false;
   }
 

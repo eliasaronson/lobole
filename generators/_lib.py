@@ -25,6 +25,7 @@ import os
 import sys
 
 from lobole.client import Client  # noqa: E402
+from lobole.errors import raise_for_regen  # noqa: E402
 
 
 # --- sketch frames --------------------------------------------------------
@@ -139,10 +140,11 @@ def _unit(v):
 # --- the app ------------------------------------------------------------------
 
 def check(r, what):
-    """Raise on a failed regeneration; print its warnings. Returns r."""
+    """Raise lobole.RegenFailed (naming each failed feature and why) on a
+    failed regeneration -- an error a caller can catch, not SystemExit;
+    print its warnings. Returns r."""
     regen = r.get("regen", {}) if isinstance(r, dict) else {}
-    if regen and not regen.get("ok", True):
-        raise SystemExit(f"REGEN FAILED after {what}: {regen}")
+    raise_for_regen(r, what)
     for w in regen.get("warnings", []) if regen else []:
         print(f"  warning after {what}: {w}")
     return r

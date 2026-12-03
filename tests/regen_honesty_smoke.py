@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 from lobole.client import Client  # noqa: E402
-from lobole.errors import Refused  # noqa: E402
+from lobole.errors import Refused, RegenFailed, raise_for_regen  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
 from smoke_shapes import box, cylinder  # noqa: E402
 
@@ -92,6 +92,15 @@ def main():
         # --- the reproduction ---------------------------------------------
         act = d.call("set_active_configuration", id=cfg)
         broken(act, "set_active_configuration")
+        # ...and raise_for_regen turns it into an error a caller can catch
+        # (a generator's check raised SystemExit), naming the feature.
+        try:
+            raise_for_regen(act, "the huge configuration")
+            raise AssertionError("raise_for_regen let a failed regen by")
+        except RegenFailed as e:
+            expect("F:" in str(e) and e.failed, f"names the fillet: {e}")
+        expect(raise_for_regen({"regen": {"ok": True}}) == {
+            "regen": {"ok": True}}, "a healthy answer is returned")
         # The legacy hand-rolled keys stay (configuration_smoke reads them),
         # but they are exactly what made this look healthy: one body, and a
         # volume equal to the unfilleted box.

@@ -95,6 +95,7 @@ LoboleError
 │   └── InternalError   the handler fell over; rolled back all the same
 ├── NonFiniteError      the call ran, and its answer held NaN/inf
 ├── ExpectationFailed   the call ran, and missed what its `expect` stated
+├── RegenFailed         the call ran, and left a feature failed (raise_for_regen)
 └── SdkError            misuse the SDK caught without asking the app
 ```
 
@@ -132,6 +133,15 @@ must not do with either is guess:
 `ExpectationFailed` is a batch's or `check_expect`'s [`expect`](rpc.md#expect)
 missing: `.checks` the judged numbers, `.misses` the sentences, `.result`
 the answer. A batch is applied when it raises, as one undo step.
+
+`RegenFailed` is a mutating call that ran and left a feature unable to
+stand: its `regen` says `ok: false`. Nothing raises it by itself --
+a failed feature is an answer, not a refusal -- but
+`lobole.raise_for_regen(result, what)` does, naming each failed feature
+and why, with `.failed` the regen's rows and `.result` the answer. It is
+what a generator's check is (`generators/_lib.py check`), so a broken
+feature arrives as an error a caller can catch rather than as
+`SystemExit`. The change is in the document; `undo` takes it back.
 
 A `Refused` keeps its meaning: nothing changed. `client_transport_smoke`
 holds the three cases against a stand-in server that counts what it is

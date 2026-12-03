@@ -19,10 +19,24 @@ anything can read (`src/core/features/CurveFeature.h`, `Curve3DKind::BentPath`).
 
 A path that cannot be bent — a straight shorter than the bends at its ends
 need, a corner that doubles back — is refused by `add_feature` with that one
-reason and nothing is committed, so the `Pipe` a script adds next never runs
+reason, naming the points (and, when a corner turns back past a right
+angle, which one and by how much), and nothing is committed, so the `Pipe` a script adds next never runs
 on it. A path that breaks later (an edit) still regenerates broken, and the
 pipe on it names it ("pipe path '…' failed to build") rather than calling it
 the wrong kind of path.
+
+Points on a line between two corners are no corner: the straight runs
+through them, and its length is the whole line's (the turn is read by
+`atan2`, so a computed point's rounding is not a bend of 1e-8 rad that no
+arc can be made of). A `Pipe` whose path bends tighter than the tube's
+outer radius is refused naming where ("the path bends on a 5 mm radius at
+(...), tighter than the tube's 15 mm outer radius"): the sweep would fold
+the bend's inside through itself, and could still answer a solid. The
+Pipe tool's default diameter (a tenth of the path's length) is therefore
+no wider than the path's tightest bend, read off its polyline, so a helix
+of radius 2 takes a 2 mm tube rather than a 5 mm one the Pipe refuses. A sweep
+that fails otherwise says why where it can: a sharp corner, a path that
+doubles back, a cusp (`PipeSpineProblem`).
 
 The metal turns SHORT of each corner — on a 152.4 mm former round a right
 angle, by R(√2−1) ≈ 63 mm — so anything asking "where does this member run"

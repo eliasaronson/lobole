@@ -610,9 +610,10 @@ class Frame:
 
     @staticmethod
     def _check(result, what):
-        failed = result.get("regen", {}).get("failed", [])
-        if result.get("error") or failed:
-            raise SystemExit(f"{what}: {failed or result}")
+        from lobole.errors import raise_for_regen
+        if result.get("error"):
+            raise FrameError(f"{what}: {result['error']}")
+        raise_for_regen(result, what)
 
 
 def d_batch(d, calls):

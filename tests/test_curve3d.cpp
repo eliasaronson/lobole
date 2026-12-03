@@ -333,3 +333,59 @@ TEST_CASE("Helix start_deg is an expression and round-trips", "[curve3d]") {
   REQUIRE(doc.Regenerate());
   CHECK(glm::length(c->Polyline().front() - glm::dvec3(0, 2, 0)) < 1e-3);
 }
+
+// Points on a line are one straight: no bend at the middle ones. Computed
+// coordinates put a rounding error in the turn (acos of a dot a hair under
+// 1 is 1.5e-8 rad), which made a bend too small to be an arc and refused
+// the path. A pipe swept down it is a cylinder of the whole length.
+TEST_CASE("A bent path through collinear points is one straight",
+          "[curve3d][bent][pipe]") {
+  for (const double step : {100.0, 33.3}) {
+    Document doc;
+    auto cv = std::make_unique<CurveFeature>("Line", Curve3DKind::BentPath);
+    // Exact, then with the noise a computed point carries.
+    for (int i = 0; i <= 4; i++)
+      cv->points.push_back({0.1 * i * step, 0.7 * i * step, 0.3 * i * step});
+    cv->points.push_back(
+        {0.1 * 4 * step + 50.0, 0.7 * 4 * step, 0.3 * 4 * step});
+    cv->radius = 20.0;
+    CurveFeature* c = AddCurve(doc, std::move(cv));
+    const uint64_t pathId = c->GetId();
+    doc.AddFeature(std::make_unique<PipeFeature>("Tube", pathId, 10.0, 1.0));
+    const bool ok = doc.Regenerate();
+    INFO(c->GetError() << " / " << doc.GetFeature(1)->GetError());
+    REQUIRE(ok);
+    CHECK(c->GetError().empty());
+    REQUIRE(c->Bends().size() == 1); // only the real corner, at point 5
+    CHECK(doc.GetFeature(1)->GetError().empty());
+  }
+}
+
+// A turn back past a right angle is refused saying which point turns the
+// path back and how far, not only that a straight is short.
+TEST_CASE("A path that turns back names the point", "[curve3d][bent]") {
+  auto cv = std::make_unique<CurveFeature>("Back", Curve3DKind::BentPath);
+  cv->points = {{0, 0, 0}, {100, 0, 0}, {0, 8, 0}};
+  cv->radius = 20.0;
+  const std::string why = cv->WhyIncomplete();
+  INFO(why);
+  CHECK(why.find("turns back") != std::string::npos);
+  CHECK(why.find("at point 2") != std::string::npos);
+}
+
+// A pipe on a path that bends tighter than its own radius is refused naming
+// where, not "pipe sweep failed".
+TEST_CASE("A pipe too fat for its bend says where", "[pipe][bent]") {
+  Document doc;
+  auto cv = std::make_unique<CurveFeature>("Path", Curve3DKind::BentPath);
+  cv->points = {{0, 0, 0}, {100, 0, 0}, {100, 100, 0}};
+  cv->radius = 5.0;
+  CurveFeature* c = AddCurve(doc, std::move(cv));
+  doc.AddFeature(std::make_unique<PipeFeature>("Fat", c->GetId(), 30.0, 0.0));
+  doc.Regenerate();
+  const std::string err = doc.GetFeature(1)->GetError();
+  INFO(err);
+  CHECK_FALSE(err.empty());
+  CHECK(err.find("5 mm radius") != std::string::npos);
+  CHECK(err.find("15 mm outer radius") != std::string::npos);
+}

@@ -19,8 +19,9 @@ from lobole.errors import (BudgetExceeded, CallTimedOut, ConnectionLost,
                            DoesNotFit,
                            InternalError, InvalidArgument, LoboleError,
                            MissingArgument,
-                           NonFiniteError, Refused, SdkError, StaleRevision,
-                           StaleSnapshot, UnknownArgument)
+                           NonFiniteError, Refused, RegenFailed, SdkError,
+                           StaleRevision, StaleSnapshot, UnknownArgument,
+                           raise_for_regen)
 from lobole.sdk import App, connect
 
 __all__ = [
@@ -28,5 +29,5 @@ __all__ = [
     "DeviceLost", "ExpectationFailed",
     "DoesNotFit", "InternalError",
     "InvalidArgument", "LoboleError", "MissingArgument", "NonFiniteError",
-    "Refused", "SdkError", "StaleRevision", "StaleSnapshot",
-    "UnknownArgument", "connect"]
+    "Refused", "RegenFailed", "SdkError", "StaleRevision", "StaleSnapshot",
+    "UnknownArgument", "connect", "raise_for_regen"]

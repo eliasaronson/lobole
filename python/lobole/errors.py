@@ -173,6 +173,33 @@ class ExpectationFailed(LoboleError):
         self.checks = checks or []
 
 
+class RegenFailed(LoboleError):
+    """A call that ran and left a feature unable to stand: its response's
+    `regen` says `ok: false` (docs/scripting/rpc.md#what-a-response-carries).
+    Not a refusal -- the change is in the document, and undo takes it back.
+    `failed` are the regen's failed rows, each {index, name, error, ...},
+    and `result` the answer as sent. `raise_for_regen` raises one."""
+
+    def __init__(self, message, failed, result):
+        super().__init__(message)
+        self.failed = failed
+        self.result = result
+
+
+def raise_for_regen(result, what="the call"):
+    """Raise RegenFailed when `result` (a mutating call's answer, or a
+    batch's) left a feature failed; return it otherwise. `what` says which
+    edit, for the message."""
+    regen = result.get("regen") if isinstance(result, dict) else None
+    if not regen or regen.get("ok", True):
+        return result
+    failed = regen.get("failed", [])
+    said = "; ".join(f"{f.get('name', '?')}: {f.get('error', '?')}"
+                     for f in failed) or str(regen)
+    raise RegenFailed(f"{what} left a feature failed: {said}", failed,
+                      result)
+
+
 class SdkError(LoboleError):
     """A refusal from the SDK itself, never from the app: a handle from
     another document, a keyword renamed to carry its unit, a lookup that
