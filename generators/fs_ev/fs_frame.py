@@ -372,9 +372,28 @@ def hoop_points(foot, knee, top, mirror_whole=True):
     return right + list(reversed(left))
 
 
+_DESIGNED = {}
+
+
 def design(pickups=None):
     """The node graph. Returns a Graph with every member, its role (T 3.2.1
-    row) and kind (what the rules call it)."""
+    row) and kind (what the rules call it). Designed once a process (its
+    post settling is ~20 s, and a car stage asked for it six times): a
+    copy of the first, until the JSON it reads changes."""
+    if pickups is not None:
+        return _design(pickups)
+    import copy
+    here = os.path.dirname(os.path.abspath(__file__))
+    stamp = tuple(os.stat(os.path.join(here, f)).st_mtime_ns for f in
+                  ("fs_frame_sizes.json", "fs_hardpoints.json",
+                   "fs_hardpoints_frame.json")
+                  if os.path.exists(os.path.join(here, f)))
+    if _DESIGNED.get("stamp") != stamp:
+        _DESIGNED.update(stamp=stamp, g=_design(None))
+    return copy.deepcopy(_DESIGNED["g"])
+
+
+def _design(pickups=None):
     L = layout()
     g = Graph(L)
     p = L["percy"]

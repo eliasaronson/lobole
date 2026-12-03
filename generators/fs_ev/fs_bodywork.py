@@ -1004,9 +1004,17 @@ def _poly_dist2(pa, pb):
         return 0.0
     d = 1e9
     for P, Q in ((pa, pb), (pb, pa)):
-        for p in P:
-            for i in range(len(Q)):
-                d = min(d, _seg_pt_dist2(p, Q[i], Q[(i + 1) % len(Q)]))
+        # every vertex of P against every edge of Q at once (it was a
+        # point-segment call each: 12 M calls, half the car stage's
+        # bodywork step)
+        P_ = np.asarray(P, float)[:, None, :]
+        A_ = np.asarray(Q, float)
+        B_ = np.roll(A_, -1, axis=0)
+        ab = (B_ - A_)[None, :, :]
+        t = np.clip(((P_ - A_[None]) * ab).sum(-1) /
+                    np.maximum((ab * ab).sum(-1), 1e-12), 0.0, 1.0)
+        q = A_[None] + t[..., None] * ab
+        d = min(d, float(np.sqrt(((P_ - q) ** 2).sum(-1)).min()))
     return d
 
 

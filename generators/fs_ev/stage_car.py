@@ -596,7 +596,25 @@ def clash(d, rec, rows):
                 todo.append((x, y, ia, ib))
     exact = []
     t = time.time()
+    # each leaf pair is screened on its meshes first (~2 ms, the meshes at
+    # 0.18 mm deflection): a pair they read `clear` needs no boolean. The
+    # exact check (~0.15 s a pair, a job on copies of both sides) runs on
+    # the rest. Two thirds of the pairs are clear: the exact calls were
+    # 774 of the sweep's 786 s. On a 150-pair sample the mesh read clear
+    # no pair the exact check did not.
+    mesh_clear = 0
+    t_mesh = 0.0
     for a, b, ia, ib in todo:
+        t1 = time.time()
+        try:
+            m = d.request("interference", {"a": ia, "b": ib,
+                                           "mode": "mesh"}, timeout=600)
+        except Exception:   # noqa: BLE001 - the exact check decides
+            m = {}
+        t_mesh += time.time() - t1
+        if m.get("state") == "clear":
+            mesh_clear += 1
+            continue
         try:
             e = d.request("interference", {"a": ia, "b": ib}, timeout=600)
         except Exception as ex:   # noqa: BLE001 - a receipt row
@@ -624,6 +642,9 @@ def clash(d, rec, rows):
                       "sweep": keep, "sweep_s": round(sweep_s, 1),
                       "flagged_units": [list(x) for x in flagged],
                       "leaf_pairs_checked": len(todo),
+                      "leaf_pairs_mesh_clear": mesh_clear,
+                      "leaf_pairs_exact": len(todo) - mesh_clear,
+                      "mesh_screen_s": round(t_mesh, 1),
                       "exact": exact, "exact_s": round(time.time() - t, 1),
                       "to_resolve": len(open_),
                       "designed": sum(1 for x in exact
