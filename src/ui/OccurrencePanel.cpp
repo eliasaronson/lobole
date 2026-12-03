@@ -2243,7 +2243,7 @@ void DrawSubAssemblyPlacement(AppState& state, Occurrence& sel) {
   // The whole unit as the other hand
   // (docs/assemblies/README.md#mirrored-sub-assemblies).
   bool mirror = live->mirror;
-  if (ImGui::Checkbox("Mirrored###occ_mirror", &mirror)) {
+  if (ImGui::Checkbox("Mirrored###occ_sub_mirror", &mirror)) {
     std::string why;
     state.asmEditRefusalFor = occId;
     if (SetOccurrenceMirror(state, occId, mirror, &why))
