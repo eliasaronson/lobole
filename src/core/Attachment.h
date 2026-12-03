@@ -129,6 +129,9 @@ struct Report {
 // edit measures only what the edit moved. Thread-safe; bounded.
 class Cache;
 std::shared_ptr<Cache> NewCache();
+// Empties it: every copy, mesh and answer. Each record holds its SOURCE
+// shape too, so a cache kept past its project kept every body of it.
+void Clear(Cache& cache);
 
 // Everything a check reads, taken on the main thread: the leaves, their
 // bodies (deep copies when `copies`, so a worker may read them while the

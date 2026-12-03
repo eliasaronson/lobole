@@ -70,6 +70,7 @@ add_executable(designer_tests
     test_project_trust.cpp
     test_project_extension.cpp
     test_project_save_exact.cpp
+    test_project_release.cpp
     test_projectmerge.cpp
     test_projectstamp.cpp
     test_disk_poller.cpp

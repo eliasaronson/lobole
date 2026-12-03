@@ -516,6 +516,40 @@ autosave of a dirty document, which the next start offers.
 Import built by `add_feature`, a `--file` import (each 143, after the grace)
 and a double signal (143, at once).
 
+## A closed project is let go
+
+A project closes when another replaces it -- `new_project`, an open, a
+restore -- and `ui::MarkProjectOpened`, which every one of them ends in,
+lets go of what the process kept of it (`ReleaseClosedProject`,
+`src/ui/ProjectActions.cpp`). Several memos keep shapes by their own
+handles, so that an address is never recycled under a key: the volume
+cache (4096 solids) and the tight-box memo (1024) in `cad/CADKernel.cpp`,
+the collision meshes (`collide`, pruned only when the cache doubles), the
+attachment check's copies and sources (`ui::ForgetAttachmentChecks`) and the
+heavy builds' results (`heavy::ForgetAll`). Bounded rings, but thousands of
+solids deep: after a project closed they held its bodies -- B-rep,
+p-curves, triangulations -- until later work pushed them out, and opening
+the FS frame three times on one instance left the heap one frame bigger
+each time (45, 84, 117 MB in use after each `new_project`; 6 MB each time
+now). Each memo drops the entries that only the memos hold
+(`CADShape::ForgetUnheldShapes`, `collide::ForgetUnheld`): one counts the
+other's handles too (`CADShape::MemoHeldShapes`, `collide::HeldShapes`), or a mesh
+whose source is also a volume's key would keep it for the other forever,
+and they go round until nothing more goes, since a solid let go releases
+faces that may be keys of their own. Nothing the new project uses is
+touched.
+
+Then, on the next frame, `malloc_trim(0)` (`ui::TrimHeapAfterClose`, from
+`PollBackgroundJobs`, after the reap has let go of what the old project's
+jobs held): glibc keeps freed heap in its arenas, and a cgroup's
+`memory.current` counts it, so the mesh guard reading the instance's
+headroom saw the closed project as used. The accumulator project closed
+with 9 MB of its heap in use and 452 MB of RSS until it was trimmed, 108
+after.
+`tests/test_project_release.cpp` holds both: no handle but the test's own on
+the old project's solids, and a third build's close no higher than the
+second's.
+
 ## Crashes and stalls
 
 - **A crash** (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL; on Windows an

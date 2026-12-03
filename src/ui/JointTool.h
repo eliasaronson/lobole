@@ -57,6 +57,11 @@ uint64_t StartAttachmentJob(AppState& state, AttachmentRun run,
 // than thrown. Nothing while one runs.
 void RunAttachmentCheck(AppState& state);
 
+// Lets go of what the checks kept (their bodies' copies, sources and
+// answers): a project closing
+// (docs/architecture.md#a-closed-project-is-let-go).
+void ForgetAttachmentChecks();
+
 // The marks the last check left are for the assembly as it was then.
 [[nodiscard]] bool AttachmentMarksCurrent(const AppState& state);
 

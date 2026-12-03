@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -142,6 +143,20 @@ public:
   // memo is written on the calling thread, which keeps the rule above
   // (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape).
   static void WarmTightBoxes(const std::vector<const CADShape*>& shapes);
+  // Drops every entry of the shared memos (the volume cache, the tight
+  // boxes) whose shape nothing else holds: it can never be asked about
+  // again, and its handle kept the whole solid -- B-rep, p-curves,
+  // triangulation -- alive. The rings are thousands deep, so a closed
+  // project stayed in memory until a later one pushed it out
+  // (docs/architecture.md#a-closed-project-is-let-go).
+  // `alsoHeld` says how many handles another memo holds on each TShape
+  // (the collision cache's), so two memos holding one shape do not keep it
+  // for each other. Returns how many TShapes went.
+  using HeldCounts = std::unordered_map<const void*, size_t>;
+  static size_t ForgetUnheldShapes(const HeldCounts& alsoHeld);
+  // How many handles these memos hold on each TShape, for the other memo's
+  // prune.
+  [[nodiscard]] static HeldCounts MemoHeldShapes();
   // A deep copy (BRepBuilderAPI_Copy) at NO location: it shares no TShape
   // with this one, so a worker may evaluate it while the frame meshes the
   // original. `LocatedLike` puts a shape at another's location without
@@ -634,6 +649,9 @@ public:
   static size_t SharedTightBoxCount() { return 0; }
   static void ForgetSharedTightBoxes() {}
   static void WarmTightBoxes(const std::vector<const CADShape*>&) {}
+  using HeldCounts = std::unordered_map<const void*, size_t>;
+  static size_t ForgetUnheldShapes(const HeldCounts&) { return 0; }
+  static HeldCounts MemoHeldShapes() { return {}; }
   CADShape DetachedUnlocated() const { return CADShape(); }
   CADShape LocatedLike(const CADShape&) const { return CADShape(); }
   double Volume() const { return 0.0; }

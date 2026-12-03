@@ -5,6 +5,7 @@
 #include "ui/FeatureBuildJob.h"
 
 #include "ui/AppState.h"
+#include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
 #include "ui/RequirementsPanel.h"
 #ifdef HAVE_CAM
@@ -52,6 +53,10 @@ void PollBackgroundJobs(AppState& state) {
   // panel, an undo, a configuration switched -- moves its row by the next
   // frame. Microseconds a requirement, and nothing without one.
   RefreshRequirementsInPlace(state);
+
+  // Last: a project closed since the last frame gives its freed heap back,
+  // after the reap above let go of what its jobs held.
+  TrimHeapAfterClose();
 }
 
 // --- The registry ------------------------------------------------------------

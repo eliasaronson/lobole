@@ -39,6 +39,12 @@ std::shared_ptr<attach::Cache> TheCache() {
   return cache;
 }
 
+} // namespace
+
+void ForgetAttachmentChecks() { attach::Clear(*TheCache()); }
+
+namespace {
+
 void Record(AppState& state, const attach::Report& rep, uint64_t version) {
   state.floatingOccurrences.clear();
   for (const std::vector<size_t>& piece : rep.floating)

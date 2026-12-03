@@ -419,6 +419,52 @@ size_t CADShape::SharedTightBoxCount() { return TheLocatedBoxCache().Size(); }
 
 void CADShape::ForgetSharedTightBoxes() { TheLocatedBoxCache().Clear(); }
 
+CADShape::HeldCounts CADShape::MemoHeldShapes() {
+  HeldCounts n;
+  {
+    VolumeCache& v = TheVolumeCache();
+    std::lock_guard<std::mutex> lock(v.mutex);
+    for (const auto& [key, entry] : v.entries)
+      n[key]++;
+  }
+  LocatedBoxCache& b = TheLocatedBoxCache();
+  std::lock_guard<std::mutex> lock(b.mutex);
+  for (const auto& [key, entry] : b.entries)
+    n[key.tshape]++;
+  return n;
+}
+
+size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
+  VolumeCache& v = TheVolumeCache();
+  LocatedBoxCache& b = TheLocatedBoxCache();
+  std::scoped_lock lock(v.mutex, b.mutex);
+  // How many handles the two memos hold on each TShape: an entry goes when
+  // those, and what `alsoHeld` counts, are all the handles there are.
+  std::unordered_map<const TopoDS_TShape*, size_t> ours;
+  for (const auto& [key, entry] : v.entries)
+    ours[key]++;
+  for (const auto& [key, entry] : b.entries)
+    ours[key.tshape]++;
+  std::unordered_set<const TopoDS_TShape*> gone;
+  for (const auto& [t, n] : ours) {
+    const Standard_Transient* h = t;
+    const auto other = alsoHeld.find(t);
+    const size_t theirs = other == alsoHeld.end() ? 0 : other->second;
+    if (h->GetRefCount() <= static_cast<int>(n + theirs))
+      gone.insert(t);
+  }
+  if (gone.empty())
+    return 0;
+  std::erase_if(v.entries,
+                [&](const auto& e) { return gone.contains(e.first); });
+  std::erase_if(v.order, [&](const auto* k) { return gone.contains(k); });
+  std::erase_if(b.entries,
+                [&](const auto& e) { return gone.contains(e.first.tshape); });
+  std::erase_if(b.order,
+                [&](const auto& k) { return gone.contains(k.tshape); });
+  return gone.size();
+}
+
 CADShape CADShape::DetachedUnlocated() const {
   if (m_shape.IsNull())
     return CADShape();

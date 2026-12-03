@@ -360,6 +360,17 @@ public:
 
 std::shared_ptr<Cache> NewCache() { return std::make_shared<Cache>(); }
 
+void Clear(Cache& cache) {
+  std::lock_guard lock(cache.mutex);
+  cache.bodies.clear();
+  cache.lastUsed.clear();
+  cache.bodyCount = 0;
+  cache.pairs.clear();
+  cache.screws.clear();
+  cache.faceGaps.clear();
+  cache.meshGaps.clear();
+}
+
 namespace {
 
 // A body no check has asked for in this many checks is dropped: a part

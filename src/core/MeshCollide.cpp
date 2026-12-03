@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_TShape.hxx>
@@ -801,6 +802,35 @@ void Forget(const CADShape& shape) {
 size_t CacheSize() {
   std::lock_guard<std::mutex> lock(g_mutex);
   return g_cache.size();
+}
+
+size_t ForgetUnheld(const CADShape::HeldCounts& alsoHeld) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unordered_map<const void*, size_t> ours;
+  for (const auto& [key, e] : g_cache)
+    if (!e.source.TShape().IsNull())
+      ours[e.source.TShape().get()]++;
+  const size_t before = g_cache.size();
+  for (auto it = g_cache.begin(); it != g_cache.end();) {
+    const Handle(TopoDS_TShape) & t = it->second.source.TShape();
+    const auto other = t.IsNull() ? alsoHeld.end() : alsoHeld.find(t.get());
+    const size_t theirs = other == alsoHeld.end() ? 0 : other->second;
+    if (t.IsNull() ||
+        t->GetRefCount() <= static_cast<int>(ours[t.get()] + theirs))
+      it = g_cache.erase(it);
+    else
+      ++it;
+  }
+  return before - g_cache.size();
+}
+
+CADShape::HeldCounts HeldShapes() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  CADShape::HeldCounts n;
+  for (const auto& [key, e] : g_cache)
+    if (!e.source.TShape().IsNull())
+      n[e.source.TShape().get()]++;
+  return n;
 }
 
 void ClearCache() {

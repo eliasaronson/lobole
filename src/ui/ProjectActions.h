@@ -227,6 +227,13 @@ void MarkProjectSaved(AppState& state, const std::string& path,
 
 void MarkProjectOpened(AppState& state, const std::string& path);
 
+// Hands the heap a closed project freed back to the system, once, on the
+// frame after it closed (MarkProjectOpened asks): by then the jobs that held
+// its pieces have been reaped. glibc keeps freed memory in its arenas, and a
+// cgroup counts it as used (docs/architecture.md#a-closed-project-is-let-go).
+// PollBackgroundJobs calls it.
+void TrimHeapAfterClose();
+
 // After loading a recovery sidecar: the document belongs at `path` but is
 // deliberately dirty (unsaved recovered changes), so autosave keeps running
 // and a save prompt is meaningful.

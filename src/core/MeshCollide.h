@@ -232,5 +232,15 @@ void Forget(const CADShape& shape);
 // or a test that wants a cold measurement).
 size_t CacheSize();
 void ClearCache();
+// Drops every entry the cache alone keeps alive: a shape nobody else holds
+// can never be asked about again. Each entry holds its shape, so after a
+// project closes they held every body of it, B-rep and triangulation, until
+// the cache next doubled (docs/architecture.md#a-closed-project-is-let-go).
+// `alsoHeld` says how many handles other memos hold on each TShape (the
+// volume and box memos', CADShape::MemoHeldShapes), so two memos holding one
+// shape do not keep it for each other. Returns how many went.
+size_t ForgetUnheld(const CADShape::HeldCounts& alsoHeld);
+// How many of its entries hold each TShape, for the other memos' prune.
+CADShape::HeldCounts HeldShapes();
 
 } // namespace collide

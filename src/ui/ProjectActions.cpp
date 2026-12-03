@@ -24,6 +24,7 @@
 #include "ui/CamPanel.h"           // RefreshCamToolpaths (job undo)
 #include "ui/CamTool.h"            // RunCamVerification (job undo)
 #include "ui/JobActions.h"
+#include "ui/JointTool.h"
 
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
 #include <chrono>
@@ -46,8 +47,10 @@
 #include "core/ElementHistory.h" // topo::ResolveEdgeOnBody (blend edge picks)
 #include "core/Expression.h"
 #include "core/Feature.h"
+#include "core/HeavyBuild.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/MeshCollide.h"
 #include "core/Requirements.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
@@ -104,6 +107,10 @@
 #include <glm/gtc/quaternion.hpp>       // glm::mat4_cast
 
 #include <algorithm>
+#include <atomic>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -1615,7 +1622,39 @@ void MarkUnsavedWorkOpened(AppState& state, const std::string& path) {
 }
 } // namespace
 
+static std::atomic<bool> g_trimPending{false};
+
+// What the process kept of the project just closed, let go
+// (docs/architecture.md#a-closed-project-is-let-go): the memos that hold
+// shapes by their own handles -- the volume and box memos, the collision
+// meshes, the attachment check's copies, the heavy builds' results -- held
+// every body of the old project after its documents were gone, and the
+// freed heap stayed with the allocator (TrimHeapAfterClose, on the next
+// frame). Called with the new project in place; only what no one but the
+// memos holds goes.
+static void ReleaseClosedProject() {
+  ForgetAttachmentChecks();
+  heavy::ForgetAll();
+  // The memos hold each other's shapes (a mesh's source is a volume's key),
+  // so each counts the other's handles; and a solid let go releases the
+  // faces it held, which may be keys too: round until nothing more goes.
+  while (collide::ForgetUnheld(CADShape::MemoHeldShapes()) +
+             CADShape::ForgetUnheldShapes(collide::HeldShapes()) >
+         0)
+    ;
+  g_trimPending.store(true);
+}
+
+void TrimHeapAfterClose() {
+  if (!g_trimPending.exchange(false))
+    return;
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#endif
+}
+
 void MarkProjectOpened(AppState& state, const std::string& path) {
+  ReleaseClosedProject();
   if (!path.empty() && Autosaver::IsUnsavedSlotPath(path)) {
     MarkUnsavedWorkOpened(state, path);
     return;
