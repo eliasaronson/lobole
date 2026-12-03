@@ -7,6 +7,7 @@
 // post-processor (docs/simulation/README.md#vtu-export): the tet10 mesh as
 // VTK_QUADRATIC_TETRA with what the result holds at its nodes.
 
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemSolver.h"
 
 #include <array>
@@ -47,5 +48,14 @@ struct VtuSummary {
 // heat_flux (W/m^2), mode_<k> -- each when the result holds it. Cell data:
 // body, domain, and a topology result's density.
 std::string VtuText(const StudyRuntime& rt, int caseIndex, VtuSummary* summary);
+
+// A beam study's answer (docs/simulation/README.md#vtu-export): the frame
+// model's nodes, each element a VTK_LINE. Point data: displacement (mm) and
+// rotation (rad, about the world axes); cell data: member (its index in the
+// model), axial_n (the signed axial force, + tension, the element's larger
+// end), combined_mpa (the section's largest von Mises over both ends) and
+// fibre_mpa (the extreme fibre's). `caseIndex` picks a case (-1: the first).
+std::string BeamVtuText(const beam::StudyRun& run, int caseIndex,
+                        VtuSummary* summary);
 
 } // namespace fem

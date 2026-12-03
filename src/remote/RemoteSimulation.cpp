@@ -1660,7 +1660,10 @@ static constexpr MethodDoc SimulationMethods[] = {
      "{feature_id, element}, or just the element name — the body that has "
      "it is then found for you. On a study with load cases a force, "
      "pressure, torque or remote load names its `case`; a support names "
-     "none (it holds in every case). `region` puts the load or the support "
+     "none (it holds in every case), except on a BEAM study, whose "
+     "support may name one and holds in that case only "
+     "(docs/simulation/README.md#supports-per-load-case). `region` puts the "
+     "load or the support "
      "on PART of its face, on a part study: {normal, from_mm, to_mm} the "
      "band of the face between the planes n.p = from_mm and n.p = to_mm "
      "(n the unit normal, mm in the part's frame), or {center_mm, "
@@ -2211,7 +2214,10 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(docs/simulation/README.md#a-full-result); a surface result "
      "reopened from disk keeps its boundary surface only and is refused, "
      "saying to run again (run_study {recompute: true}) or to keep the "
-     "whole field. A study with load "
+     "whole field. A BEAM study's frame is written with each element a "
+     "VTK_LINE: point data displacement (mm) and rotation (rad), cell data "
+     "member, axial_n (signed, + tension), combined_mpa and fibre_mpa. A "
+     "study with load "
      "cases names `case` (its name or 0-based index).",
      "case, id, path, study, simulation", remote::NotInBatch},
     {"probe_study",
@@ -4305,10 +4311,13 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         }
     }
     if (p.contains("case")) {
-      if (fem::IsSupport(l.type))
+      // A beam study's support may hold in one case only (a frame held at
+      // other wheels in each: docs/simulation/README.md#beam-studies).
+      if (fem::IsSupport(l.type) && !host.Require(id).IsBeam())
         throw std::runtime_error(
-            "a support holds in every load case, so it names none; `case` "
-            "is for a force or a pressure");
+            "a solid study's support holds in every load case, so it names "
+            "none; `case` is for a force or a pressure (a beam study's "
+            "support may name one)");
       l.loadCase = p.at("case").get<std::string>();
       const fem::Study& st = host.Require(id);
       if (st.FindLoadCase(l.loadCase) < 0) {
@@ -4487,12 +4496,6 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     const fem::StudyRuntime* rt = host.Results(id);
     if (!rt)
       throw std::runtime_error("study has not been run");
-    if (rt->beam)
-      throw std::runtime_error(
-          "a beam study's result is not written as a VTU (it has no solid "
-          "mesh; docs/simulation/README.md#not-done): study_results {nodes: "
-          "true} gives every node's displacement and rotation, and its "
-          "members' section forces");
     int caseIndex = -1;
     if (p.contains("case"))
       caseIndex = CaseIndex(rt->caseNames, p.at("case"));
@@ -4508,7 +4511,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     return json{{"path", path},
                 {"points", done.points},
                 {"cells", done.cells},
-                {"cell_type", "VTK_QUADRATIC_TETRA"},
+                {"cell_type", rt->beam ? "VTK_LINE" : "VTK_QUADRATIC_TETRA"},
                 {"point_data", done.pointData},
                 {"cell_data", done.cellData},
                 {"bytes", done.bytes}};

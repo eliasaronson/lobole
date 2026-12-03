@@ -1003,10 +1003,20 @@ bool ValidateLoadCases(const Study& study, std::string* error) {
   std::vector<int> count(study.loadCases.size(), 0);
   for (const Load& l : study.loads) {
     if (IsSupport(l.type)) {
-      if (!l.loadCase.empty())
+      // A beam study holds a support in one case when it names one (a frame
+      // held at other wheels in each case:
+      // docs/simulation/README.md#beam-studies); a solid study's supports
+      // hold in every case, its stiffness factored once.
+      if (!l.loadCase.empty() && !study.IsBeam())
         return fail("load " + std::to_string(l.id) +
                     " is a support in load case '" + l.loadCase +
-                    "': supports hold in every case, so a support names none");
+                    "': a solid study's supports hold in every case, so a "
+                    "support names none (a beam study's may)");
+      if (!l.loadCase.empty() &&
+          std::none_of(study.loadCases.begin(), study.loadCases.end(),
+                       [&](const LoadCase& c) { return c.name == l.loadCase; }))
+        return fail("load " + std::to_string(l.id) + " names load case '" +
+                    l.loadCase + "'; the study's are " + known());
       continue;
     }
     const int k = study.FindLoadCase(l.loadCase);

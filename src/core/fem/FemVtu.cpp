@@ -3,7 +3,11 @@
 
 #include "core/fem/FemVtu.h"
 
+#include "core/fem/FemBeam.h"
+
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 
 namespace fem {
@@ -228,6 +232,102 @@ std::string VtuText(const StudyRuntime& rt, int caseIndex,
   OpenArray(out, "UInt8", "types", 1);
   for (std::size_t c = 0; c < sum.cells; ++c)
     out += "24\n"; // VTK_QUADRATIC_TETRA
+  CloseArray(out);
+  out += "      </Cells>\n    </Piece>\n  </UnstructuredGrid>\n</VTKFile>\n";
+  sum.bytes = out.size();
+  if (summary)
+    *summary = std::move(sum);
+  return out;
+}
+
+std::string BeamVtuText(const beam::StudyRun& run, int caseIndex,
+                        VtuSummary* summary) {
+  VtuSummary sum;
+  const beam::FrameModel& model = run.model;
+  const beam::CaseResult* c =
+      run.solution.cases.empty()
+          ? nullptr
+          : &run.solution.cases[static_cast<std::size_t>(
+                std::clamp(caseIndex, 0,
+                           static_cast<int>(run.solution.cases.size()) - 1))];
+  sum.points = model.nodes.size();
+  sum.cells = model.elements.size();
+  std::string out;
+  out.reserve(sum.points * 120 + sum.cells * 80 + 4096);
+  out += "<?xml version=\"1.0\"?>\n"
+         "<VTKFile type=\"UnstructuredGrid\" version=\"0.1\" "
+         "byte_order=\"LittleEndian\">\n"
+         "  <UnstructuredGrid>\n";
+  out += "    <Piece NumberOfPoints=\"" + std::to_string(sum.points) +
+         "\" NumberOfCells=\"" + std::to_string(sum.cells) + "\">\n";
+  out += "      <PointData>\n";
+  if (c != nullptr && c->u.size() == model.nodes.size()) {
+    for (const int off : {0, 3}) {
+      const std::string name = off == 0 ? "displacement" : "rotation";
+      OpenArray(out, "Float32", name, 3);
+      for (const auto& u : c->u) {
+        Num(out, u[off]);
+        out += ' ';
+        Num(out, u[off + 1]);
+        out += ' ';
+        Num(out, u[off + 2]);
+        out += '\n';
+      }
+      CloseArray(out);
+      sum.pointData.push_back(name);
+    }
+  }
+  out += "      </PointData>\n      <CellData>\n";
+  OpenArray(out, "Int32", "member", 1);
+  for (const beam::Element& e : model.elements)
+    out += std::to_string(e.member) + "\n";
+  CloseArray(out);
+  sum.cellData.push_back("member");
+  if (c != nullptr && c->ends.size() == model.elements.size()) {
+    const auto cell = [&](const char* name, auto&& of) {
+      OpenArray(out, "Float32", name, 1);
+      for (const auto& ends : c->ends) {
+        Num(out, of(ends));
+        out += '\n';
+      }
+      CloseArray(out);
+      sum.cellData.push_back(name);
+    };
+    cell("axial_n", [](const std::array<beam::EndForces, 2>& e) {
+      return std::abs(e[0].axialSigned) >= std::abs(e[1].axialSigned)
+                 ? e[0].axialSigned
+                 : e[1].axialSigned;
+    });
+    cell("combined_mpa", [](const std::array<beam::EndForces, 2>& e) {
+      return std::max(e[0].combined, e[1].combined);
+    });
+    cell("fibre_mpa", [](const std::array<beam::EndForces, 2>& e) {
+      return std::max(e[0].fibre, e[1].fibre);
+    });
+  }
+  out += "      </CellData>\n      <Points>\n";
+  OpenArray(out, "Float64", "Points", 3);
+  for (const beam::Node& n : model.nodes) {
+    Coord(out, n.p.x);
+    out += ' ';
+    Coord(out, n.p.y);
+    out += ' ';
+    Coord(out, n.p.z);
+    out += '\n';
+  }
+  CloseArray(out);
+  out += "      </Points>\n      <Cells>\n";
+  OpenArray(out, "Int64", "connectivity", 1);
+  for (const beam::Element& e : model.elements)
+    out += std::to_string(e.a) + " " + std::to_string(e.b) + "\n";
+  CloseArray(out);
+  OpenArray(out, "Int64", "offsets", 1);
+  for (std::size_t k = 1; k <= sum.cells; ++k)
+    out += std::to_string(k * 2) + "\n";
+  CloseArray(out);
+  OpenArray(out, "UInt8", "types", 1);
+  for (std::size_t k = 0; k < sum.cells; ++k)
+    out += "3\n"; // VTK_LINE
   CloseArray(out);
   out += "      </Cells>\n    </Piece>\n  </UnstructuredGrid>\n</VTKFile>\n";
   sum.bytes = out.size();

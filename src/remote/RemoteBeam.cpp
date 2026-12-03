@@ -191,9 +191,9 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
   }
 
   // --- its case --------------------------------------------------------
-  if (fem::IsSupport(l.type)) {
-    refuse("case", "a support holds in every case");
-  } else if (p.contains("case")) {
+  // A support may hold in one case only, naming it; one naming none holds
+  // in every case (docs/simulation/README.md#supports-per-load-case).
+  if (p.contains("case")) {
     l.loadCase = p.at("case").get<std::string>();
     if (study.FindLoadCase(l.loadCase) < 0) {
       std::string names;
@@ -204,7 +204,7 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
                                (names.empty() ? std::string(" (it has none)")
                                               : " (it has " + names + ")"));
     }
-  } else if (!study.loadCases.empty()) {
+  } else if (!study.loadCases.empty() && !fem::IsSupport(l.type)) {
     throw std::runtime_error("the study has load cases, so a load names its "
                              "case");
   }

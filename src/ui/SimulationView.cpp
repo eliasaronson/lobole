@@ -1118,6 +1118,29 @@ bool ExportStudyResultVtu(AppState& state, uint64_t studyId,
   const fem::StudyRuntime* stored = host.Results(studyId);
   if (!stored)
     return fail("study has not been run");
+  // A beam study: its frame, each element a line (fem::BeamVtuText).
+  if (stored->beam) {
+    const int cases = static_cast<int>(stored->beam->solution.cases.size());
+    if (caseIndex >= cases && !(caseIndex <= 0 && cases <= 1))
+      return fail("case " + std::to_string(caseIndex) +
+                  " is not one of this study's load cases");
+    std::string err;
+    if (!DocumentIO::AtomicTargetOk(path, &err))
+      return fail("path: " + err);
+    fem::VtuSummary summary;
+    const std::string text =
+        fem::BeamVtuText(*stored->beam, std::max(caseIndex, 0), &summary);
+    if (!DocumentIO::WriteTextAtomic(path, text, &err))
+      return fail("path: " + err);
+    if (out) {
+      out->points = summary.points;
+      out->cells = summary.cells;
+      out->bytes = summary.bytes;
+      out->pointData = summary.pointData;
+      out->cellData = summary.cellData;
+    }
+    return true;
+  }
   const std::shared_ptr<const fem::StudyRuntime> full =
       FullStudyResult(state, studyId);
   if (!full)

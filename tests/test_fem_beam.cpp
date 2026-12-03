@@ -315,6 +315,16 @@ TEST_CASE("Beam: a frame held on a line is refused, naming the axis",
   c.nodal = {{model.anchorNodes[3], {0, 100, 0, 0, 0, 0}}};
   CHECK_FALSE(Solve(model, held, {c}, sol, &err));
   CHECK(err == why);
+
+  // Two FIXED supports on that line a metre from the frame's first node hold
+  // its rotation: their rotations weigh as their translations do. Measured
+  // about that node, the rotation read as free.
+  const FrameModel far =
+      Build({Member("Post", {{0, 400, 0}, {1000, 400, 0}}),
+             Member("Rail", {{1000, 0, 0}, {1000, 800, 0}}, 25.4, 1.65, 4)},
+            {At({1000, 0, 0}), At({1000, 800, 0})});
+  Support a = Fixed(far.anchorNodes[0], 1), b = Fixed(far.anchorNodes[1], 2);
+  CHECK(FreeRigidMotion(far, {a, b}).empty());
 }
 
 TEST_CASE("Beam: a couple through points, and the rotation it reads back",

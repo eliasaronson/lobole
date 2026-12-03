@@ -886,10 +886,27 @@ std::string FreeRigidMotion(const FrameModel& model,
         any = model.nodes[i].p;
         seen = true;
       }
+    // About the supports' centroid, the rotation scaled by their reach
+    // (w = w' / reach): a held rotation and a held translation then weigh
+    // alike. About an arbitrary node a metre away, two fixed supports'
+    // rotations weighed a millionth of their translations and read as free.
+    glm::dvec3 centre(0.0);
+    int held = 0;
+    for (const Support& s : supports)
+      if (comp[s.node] == c) {
+        centre += model.nodes[s.node].p;
+        held++;
+      }
+    if (held > 0)
+      any = centre / double(held);
+    double reach = 1.0;
+    for (const Support& s : supports)
+      if (comp[s.node] == c)
+        reach = std::max(reach, glm::length(model.nodes[s.node].p - any));
     for (const Support& s : supports) {
       if (comp[s.node] != c)
         continue;
-      const glm::dvec3 x = model.nodes[s.node].p - any;
+      const glm::dvec3 x = (model.nodes[s.node].p - any) / reach;
       for (int k = 0; k < 6; k++) {
         if (!s.hold[k])
           continue;
@@ -910,7 +927,8 @@ std::string FreeRigidMotion(const FrameModel& model,
     if (es.eigenvalues()(0) > 1e-9 * top)
       continue;
     const Eigen::Matrix<double, 6, 1> v = es.eigenvectors().col(0);
-    const glm::dvec3 slide(v(0), v(1), v(2)), w(v(3), v(4), v(5));
+    const glm::dvec3 slide(v(0), v(1), v(2)),
+        w = glm::dvec3(v(3), v(4), v(5)) / reach;
     std::string where;
     if (pieces > 1) {
       for (size_t k = 0; k < model.members.size(); k++)

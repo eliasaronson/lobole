@@ -41,8 +41,19 @@ struct Prepared {
   Study study;
   std::shared_ptr<StudyRun> run;
   std::vector<Support> supports;
+  // Per support, the load case it holds in ("" = every case): a frame held
+  // at other wheels in each case (docs/simulation/README.md#beam-studies).
+  std::vector<std::string> supportCase;
   std::vector<CaseLoads> cases;
   std::vector<std::string> names;
+  // The supports case `c` is held by.
+  std::vector<Support> SupportsOf(size_t c) const {
+    std::vector<Support> out;
+    for (size_t i = 0; i < supports.size(); i++)
+      if (supportCase[i].empty() || supportCase[i] == cases[c].name)
+        out.push_back(supports[i]);
+    return out;
+  }
 };
 
 bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
@@ -134,9 +145,15 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
         s.hold[k] = l.hold[k];
         s.hold[3 + k] = l.holdRotation[k];
       }
+    if (!l.loadCase.empty() &&
+        std::none_of(study.loadCases.begin(), study.loadCases.end(),
+                     [&](const LoadCase& c) { return c.name == l.loadCase; }))
+      return fail("support " + std::to_string(l.id) + " names load case '" +
+                  l.loadCase + "', which the study does not have");
     for (const int n : run->loadNodes[i].second) {
       s.node = n;
       supports.push_back(s);
+      out.supportCase.push_back(l.loadCase);
     }
   }
   // The cases: each case's loads (every load when the study has none).
@@ -198,9 +215,59 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
   if (!loaded)
     return failAs("no_loads", "a beam study needs a load: a force, a "
                               "moment, a couple or gravity");
-  if (const std::string free = FreeRigidMotion(run->model, supports);
-      !free.empty())
-    return failAs("no_support", free);
+  // Each case by the supports it is held by.
+  for (size_t c = 0; c < cases.size(); c++) {
+    const std::vector<Support> held = out.SupportsOf(c);
+    const std::string which = cases[c].name.empty()
+                                  ? std::string()
+                                  : "load case '" + cases[c].name + "': ";
+    if (held.empty())
+      return failAs("no_support", which + "no support holds in it: give it one "
+                                          "(add_load type: fixed, case)");
+    if (const std::string free = FreeRigidMotion(run->model, held);
+        !free.empty())
+      return failAs("no_support", which + free);
+  }
+  return true;
+}
+
+// The cases grouped by the supports they are held by, each group solved on
+// one factorisation, the answers put back in the study's case order.
+template <class SolveFn>
+bool SolveByGroups(const Prepared& p, Solution& out, SolveFn solve,
+                   std::string* error) {
+  std::vector<std::vector<size_t>> groups; // case indices
+  std::vector<std::vector<size_t>> keys;   // their supports' indices
+  for (size_t c = 0; c < p.cases.size(); c++) {
+    std::vector<size_t> key;
+    for (size_t i = 0; i < p.supports.size(); i++)
+      if (p.supportCase[i].empty() || p.supportCase[i] == p.cases[c].name)
+        key.push_back(i);
+    const auto it = std::find(keys.begin(), keys.end(), key);
+    if (it == keys.end()) {
+      keys.push_back(key);
+      groups.push_back({c});
+    } else {
+      groups[it - keys.begin()].push_back(c);
+    }
+  }
+  out = Solution{};
+  out.cases.resize(p.cases.size());
+  for (size_t g = 0; g < groups.size(); g++) {
+    std::vector<Support> held;
+    for (size_t i : keys[g])
+      held.push_back(p.supports[i]);
+    std::vector<CaseLoads> cases;
+    for (size_t c : groups[g])
+      cases.push_back(p.cases[c]);
+    Solution part;
+    if (!solve(held, cases, part, error))
+      return false;
+    out.solver = part.solver;
+    out.dof = std::max(out.dof, part.dof);
+    for (size_t k = 0; k < groups[g].size(); k++)
+      out.cases[groups[g][k]] = std::move(part.cases[k]);
+  }
   return true;
 }
 
@@ -231,16 +298,28 @@ bool RunBeamStudy(const Document& doc, const Study& studyIn, StudyRuntime& rt,
   std::string err;
   const Study& study = p.study;
   StudyRun* run = p.run.get();
-  const std::vector<Support>& supports = p.supports;
-  const std::vector<CaseLoads>& cases = p.cases;
   const std::vector<std::string>& names = p.names;
-  if (!Solve(run->model, supports, cases, run->solution, &err))
+  if (!SolveByGroups(
+          p, run->solution,
+          [&](const std::vector<Support>& held,
+              const std::vector<CaseLoads>& cases, Solution& sol,
+              std::string* why) {
+            return Solve(run->model, held, cases, sol, why);
+          },
+          &err))
     return fail(err);
   // On CalculiX (docs/simulation/README.md#a-beam-study-on-calculix): its
   // answer is the result, the in-house one beside it is the agreement.
   if (options.calculix) {
     Solution ccx;
-    if (!BeamOnCalculix(run->model, supports, cases, options, ccx, &err))
+    if (!SolveByGroups(
+            p, ccx,
+            [&](const std::vector<Support>& held,
+                const std::vector<CaseLoads>& cases, Solution& sol,
+                std::string* why) {
+              return BeamOnCalculix(run->model, held, cases, options, sol, why);
+            },
+            &err))
       return fail(err);
     double dIn = 0.0, dCx = 0.0, sIn = 0.0, sCx = 0.0;
     const auto peaks = [&](const Solution& sol, double& d, double& vm) {

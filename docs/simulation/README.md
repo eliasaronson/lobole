@@ -3649,6 +3649,14 @@ holds them `plastic_strain`, `temperature`, `heat_flux` and each mode as
 The arrays are ASCII (floats as the shortest text that reads back), and the
 file is written atomically to `path`, never returned inline.
 
+A [beam study](#beam-studies) writes its frame (`fem::BeamVtuText`): the
+model's nodes as points, each element a `VTK_LINE` (`cell_type` says so),
+point data `displacement` (mm) and `rotation` (rad, world axes), cell data
+`member` (its index in the model's members), `axial_n` (the signed axial
+force, + tension, at the element's larger end), `combined_mpa` and
+`fibre_mpa` (the larger of its two ends'). A beam result is the session's
+(it is not saved), so a reopened one is run first.
+
 VTK wants a tetrahedron right-handed, and Netgen's are left-handed
 ([curved elements that fold](#curved-elements-that-fold)), so a tet whose
 corner volume is negative is written with corners 1 and 2 exchanged and its
@@ -4030,6 +4038,24 @@ the point tied to that nearest point by a rigid link (a tab, exact).
   refused, naming what the model takes; modal and buckling beam studies are
   refused (the element would need its consistent mass and geometric
   stiffness).
+
+### Supports per load case
+
+A beam study's support may name a load case (`add_load {type: fixed, ...,
+case}`), and then holds in that case only; one naming none holds in every
+case. A car frame's cases -- each held at other wheels, each its own
+gravity -- are then one study. The cases are grouped by the supports that
+hold them and each group is solved on one factorisation
+(`SolveByGroups`, `src/core/fem/FemBeamStudy.cpp`), in-house and on
+CalculiX alike, the answers put back in the study's case order; a case's
+`reactions` are its own supports'. A case no support holds, or whose
+supports leave a rigid motion, is refused naming the case, and a support
+naming a case the study does not have is refused naming its cases. A
+solid study's supports still hold in every case (its stiffness is
+factored once, and a support naming a case is refused, saying a beam
+study's may). The support's `case` is the key every load already has, so
+the format did not move: a build before this refuses such a study when it
+runs or checks it, never solves it with the support held everywhere.
 
 ### Beam stresses
 
@@ -4875,24 +4901,12 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
   flexibility and thinning, a requirement over a member subset (a
   `study_result` names one `member`, or all), a design sweep, a beam study
-  on an assembly, a support set per load case (below); in the panel, the
+  on an assembly; in the panel, the
   pinned, moment and couple tools (several picks for a couple) and a held
-  support's rotations; a beam result as a VTU (`export_study_result`); and
-  on CalculiX, a reading of the section forces that clears a joint's knot
+  support's rotations; and on CalculiX, a reading of the section forces that clears a joint's knot
   on an element shorter than 3 OD, a B32R pipe that is not soft in tension
   when short, a beam deck from `export_study_inp`, and the run off the
   frame (it blocks the call, about 0.4 s on the FS frame).
-- **Supports per load case on a beam study (proposal).** A beam study
-  takes any number of supports, but every case shares them: a support
-  naming a case is refused (`ValidateLoadCases`), and the solve factors
-  the stiffness once for all cases. A car frame's cases (each held at
-  different wheels, each its own gravity) then take one study each. The
-  change: a support may carry `case`, held in that case only (none = every
-  case); `fem::beam::Solve` groups the cases by their support set and
-  factors once per group, and a case whose supports leave a rigid motion
-  is refused naming it. It is a format change (a support's `case`, which a
-  build that does not know it refuses) and a solver change: about a day,
-  not built in the round that found it.
 - Suppressing a feature for the analysis on an assembly study beside a
   neighbour, and a symmetry cut on an assembly
   ([the geometry step](#the-geometry-step)); a cut of a modal, buckling or

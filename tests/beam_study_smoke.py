@@ -119,9 +119,21 @@ def main():
         expect(shown.get("unit") == "N", f"the signed axial force: {shown}")
         d.call("set_result_display", study=sid, field="combined_stress",
                range_max="yield")
-        refused(d, "export_study_result", "not written as a VTU", id=sid,
-                path=os.path.join(work, "frame.vtu"))
         d.call("set_result_display", study=sid, field="none")
+
+        # --- the frame as a VTU, each element a line ----------------------
+        # (docs/simulation/README.md#vtu-export)
+        vtu = os.path.join(work, "frame.vtu")
+        out = d.call("export_study_result", id=sid, path=vtu)
+        expect(out["cell_type"] == "VTK_LINE" and
+               out["cells"] == r["elements"] and out["points"] == r["nodes"]
+               and out["point_data"] == ["displacement", "rotation"] and
+               "combined_mpa" in out["cell_data"],
+               f"the frame written: {out}")
+        text = open(vtu).read()
+        expect(text.count("\n3\n") >= 1 and
+               f'NumberOfCells="{r["elements"]}"' in text,
+               "VTK_LINE cells in the file")
 
         rot = {"points_mm": front, "axis_origin_mm": [0, W / 2, 0],
                "axis_dir": [1, 0, 0]}
@@ -145,6 +157,35 @@ def main():
                 members=["Post 9"])
         refused(d, "study_results", "list of member names", id=sid,
                 members="Post 1")
+
+        # --- supports per load case ----------------------------------------
+        # (docs/simulation/README.md#supports-per-load-case): each case held
+        # at its own corners, one study, the cases solved by support set.
+        cs = d.call("add_study", name="Cases", model="beam")["id"]
+        d.call("set_study", id=cs, load_cases=[{"name": "front"},
+                                               {"name": "rear"}])
+        held = {}
+        for case, corners in (("front", (c[0], c[3])), ("rear", (c[1], c[2]))):
+            held[case] = [d.call("add_load", study=cs, type="fixed",
+                                 point_mm=list(p), case=case)["id"]
+                          for p in corners]
+        d.call("add_load", study=cs, type="force", point_mm=list(top[1]),
+               force_n=[0, 0, -1000.0], case="front")
+        d.call("add_load", study=cs, type="force", point_mm=list(top[0]),
+               force_n=[0, 0, -1000.0], case="rear")
+        d.call("run_study", id=cs, recompute=True)
+        res = d.call("study_results", id=cs)
+        for k_case, case in enumerate(("front", "rear")):
+            got = sorted(x["load"] for x in res["cases"][k_case]["reactions"])
+            expect(got == sorted(held[case]),
+                   f"{case} is held by its own supports: {got}")
+            down = sum(x["force_n"][2] for x in res["cases"][k_case]
+                       ["reactions"])
+            expect(abs(down - 1000.0) < 1e-6 * 1000.0,
+                   f"{case}'s supports carry its load: {down}")
+        refused(d, "add_load", "front", study=cs, type="fixed",
+                point_mm=list(c[0]), case="side")
+        d.call("remove_study", id=cs)
 
         # --- requirements on it --------------------------------------------
         refused(d, "add_requirement", "with quantity member_stress",
