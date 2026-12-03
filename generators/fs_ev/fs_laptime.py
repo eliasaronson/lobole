@@ -571,6 +571,39 @@ def sensitivity(p_kw, brake_frac):
     return sens
 
 
+def mass_price(tmin, ef_min, dm=(-10.0, 10.0),
+               maps=((35, 0.4), (35, 0.5), (40, 0.4))):
+    """What a kg is worth: the built pack (C) on the car as measured and
+    with dm kg off or on, scored against THIS run's yardstick (tmin,
+    ef_min held), so the difference is the mass's alone. (The packs'
+    points above are relative to the best modelled time, which moves with
+    the car: a lighter car's points there barely move.)"""
+    pk = PACKS[2]
+    efm = 2 * ef_min
+    rows = []
+    for d in (0.0,) + tuple(dm):
+        q = dict(pk, d_mass_kg=pk["d_mass_kg"] + d)
+        pts = (score(acceleration(q, 80e3)["time_s"], tmin["accel"], 50,
+                     1.7, 0.05)
+               + score(skidpad(q)["time_s"], tmin["skid"], 50, 1.35, 0.05)
+               + score(autocross(q, 80e3)["time_s"], tmin["ax"], 100, 1.4,
+                       0.1))
+        best = 0.0
+        for p_kw, bf in maps:
+            e = endurance(q, p_kw * 1e3, bf)
+            if feasible(e, "forced air"):
+                best = max(best, score(e["time_s"], tmin["end"], 250, 1.5,
+                                       0.1)
+                           + 75 * ((efm - min(e["ef"], efm))
+                                   / (efm - ef_min)) ** 2)
+        rows.append({"d_mass_kg": d, "points": round(pts + best, 2)})
+    lo, hi = rows[1], rows[2]
+    return {"rows": rows, "points_per_kg": round(
+        (lo["points"] - hi["points"]) / (hi["d_mass_kg"] - lo["d_mass_kg"]),
+        3), "note": "pack C, forced air, the best of the maps listed; the "
+        "yardstick is this run's (scoring_assumptions)"}
+
+
 # --- scoring (D 9.1.1, D 9.4) -------------------------------------------
 def score(t, t_min, pmax, tmax_f, pmin_f):
     tmax = tmax_f * t_min
@@ -671,6 +704,8 @@ def main():
         "tmin": {k: round(v, 3) for k, v in tmin.items()},
         "ef_min": round(ef_min, 0),
         "infeasible": "a map that does not finish scores 0 in both"}
+    out["mass_price"] = mass_price(tmin, ef_min)
+    print("mass price", out["mass_price"])
     out["sensitivity"] = sensitivity(35, 0.6)
     out["lap_trace_pack_A_35kw"] = endurance(PACKS[0], 35e3, 0.6,
                                              record=True)["laps_rows"][0]
