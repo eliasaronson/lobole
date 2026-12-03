@@ -3,11 +3,14 @@
 
 #include "core/fem/FemBeamStudy.h"
 
+#include "core/fem/Calculix.h"
+
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -62,8 +65,6 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
   if (const std::string why = StudyModelRefusal(study.model, study.type);
       !why.empty())
     return fail(why);
-  if (study.solver == Solver::Calculix)
-    return failAs("solver", kBeamCalculixRefusal);
   for (const Load& l : study.loads)
     if (const std::string why = LoadModelRefusal(study.model, l); !why.empty())
       return failAs("anchor", "load " + std::to_string(l.id) + ": " + why);
@@ -218,7 +219,7 @@ std::vector<StudyProblem> CheckBeamStudy(const Document& doc,
 }
 
 bool RunBeamStudy(const Document& doc, const Study& studyIn, StudyRuntime& rt,
-                  std::string* error) {
+                  std::string* error, const SolveOptions& options) {
   Prepared p;
   if (!Prepare(doc, studyIn, p, error, nullptr))
     return false;
@@ -235,6 +236,32 @@ bool RunBeamStudy(const Document& doc, const Study& studyIn, StudyRuntime& rt,
   const std::vector<std::string>& names = p.names;
   if (!Solve(run->model, supports, cases, run->solution, &err))
     return fail(err);
+  // On CalculiX (docs/simulation/README.md#a-beam-study-on-calculix): its
+  // answer is the result, the in-house one beside it is the agreement.
+  if (options.calculix) {
+    Solution ccx;
+    if (!BeamOnCalculix(run->model, supports, cases, options, ccx, &err))
+      return fail(err);
+    double dIn = 0.0, dCx = 0.0, sIn = 0.0, sCx = 0.0;
+    const auto peaks = [&](const Solution& sol, double& d, double& vm) {
+      for (const CaseResult& c : sol.cases) {
+        for (const auto& u : c.u)
+          d = std::max(d, std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+        for (const auto& e : c.ends)
+          vm = std::max({vm, e[0].combined, e[1].combined});
+      }
+    };
+    peaks(run->solution, dIn, sIn);
+    peaks(ccx, dCx, sCx);
+    const auto rel = [](double a, double b) {
+      const double m = std::max(std::abs(a), std::abs(b));
+      return m > 0.0 ? std::abs(a - b) / m : 0.0;
+    };
+    run->agreement.compared = true;
+    run->agreement.displacementRel = rel(dCx, dIn);
+    run->agreement.combinedRel = rel(sCx, sIn);
+    run->solution = std::move(ccx);
+  }
 
   rt = StudyRuntime{};
   rt.solver = run->solution.solver;

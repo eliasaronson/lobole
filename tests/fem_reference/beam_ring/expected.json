@@ -1,7 +1,7 @@
 {
   "title": "A ring of bent tube pinched across a diameter",
   "procedure": "static beam",
-  "calculix": false,
+  "calculix": true,
   "model": "two half rings of 20 x 2 steel tube on a 200 mm former, end to end, held at the bottom, 1 kN down at the top",
   "quantities": {
     "pinch": {
@@ -10,7 +10,9 @@
       "value": 1.2606845832685276,
       "unit": "mm",
       "tolerance": 0.003,
-      "reason": "each bend is a chain of chords whose sag is a hundredth of the OD (0.2 mm, 5.1 degrees a chord on R 200): the polygon is a little stiffer and shorter than the circle, about 1e-3 here"
+      "reason": "each bend is a chain of chords whose sag is a hundredth of the OD (0.2 mm, 5.1 degrees a chord on R 200): the polygon is a little stiffer and shorter than the circle, about 1e-3 here",
+      "calculix_tolerance": 0.04,
+      "calculix_reason": "ccx expands each B32R into C3D20R bricks round its pipe section; the deck cuts an element into B32Rs of at most 4 OD with one of 1 OD at each end, and reads its section forces in the middle, clear of the knots ccx makes at joints and supports. On the 800 mm tube that is 0.5 % stiff in bending (uniform B32Rs: 3.0, 1.5, 0.8 and 0.46 % at 8, 4, 2 and 1 OD); a joint's rigid link (a B32R a thousand times stiffer) and a bend's short chords add about as much again. 4 % holds a second program's answer, not the closed form's"
     }
   }
 }

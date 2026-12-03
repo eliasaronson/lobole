@@ -81,7 +81,6 @@ def main():
                 type="fixed", point_mm=[600, 300, 200])
         refused(d, "add_load", "anchored by exactly one", study=sid,
                 type="fixed")
-        refused(d, "set_study", "in-house", id=sid, solver="calculix")
         solid = d.call("add_study", name="Solid")["id"]
         refused(d, "add_load", "a beam study's", study=solid, type="pinned",
                 point_mm=[0, 0, 0])
@@ -111,6 +110,18 @@ def main():
         expect(r["receipt"]["claims"][0]["basis"] == "predicted",
                "a prediction")
         refused(d, "run_study", "", id=sid, rotation={})  # study_results'
+
+        # --- the fields it is drawn by ------------------------------------
+        # (docs/simulation/README.md#the-result-drawn-on-the-tubes)
+        refused(d, "set_result_display", "combined_stress", study=sid,
+                field="von_mises")
+        shown = d.call("set_result_display", study=sid, field="axial_force")
+        expect(shown.get("unit") == "N", f"the signed axial force: {shown}")
+        d.call("set_result_display", study=sid, field="combined_stress",
+               range_max="yield")
+        refused(d, "export_study_result", "not written as a VTU", id=sid,
+                path=os.path.join(work, "frame.vtu"))
+        d.call("set_result_display", study=sid, field="none")
 
         rot = {"points_mm": front, "axis_origin_mm": [0, W / 2, 0],
                "axis_dir": [1, 0, 0]}
@@ -161,6 +172,26 @@ def main():
         stiff = [row for row in rows if row["name"] == "stiff enough"][0]
         expect(abs(stiff["value"] - k) < 1e-6 * k,
                f"the requirement reads the probe: {stiff['value']} vs {k}")
+
+        # --- the same frame on CalculiX (B32R), beside the in-house beams ---
+        # (docs/simulation/README.md#a-beam-study-on-calculix)
+        if d.call("ping").get("features", {}).get("calculix"):
+            d.call("set_study", id=sid, solver="calculix")
+            rc = d.call("run_study", id=sid, recompute=True)
+            agree = rc.get("in_house_agreement", {})
+            expect(rc["solver"].startswith("calculix") and
+                   agree.get("max_displacement_rel", 1) < 0.05 and
+                   agree.get("max_von_mises_rel", 1) < 0.05,
+                   f"CalculiX's answer beside the in-house one: "
+                   f"{rc['solver']} {agree}")
+            kc = d.call("study_results", id=sid, rotation=rot)["cases"][0][
+                "rotation"]["torsional_stiffness_nm_per_deg"]
+            expect(abs(kc - k) < 0.05 * k,
+                   f"the same frame's stiffness on CalculiX: {kc} vs {k}")
+            d.call("set_study", id=sid, solver="auto")
+            d.call("run_study", id=sid, recompute=True)
+        else:
+            print("beam_study_smoke: no CalculiX here, its run skipped")
 
         # --- a reopened beam study has not been run -------------------------
         path = os.path.join(work, "frame.lob")

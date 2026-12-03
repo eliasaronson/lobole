@@ -324,6 +324,12 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
            {"max_vm_at", V3(rt.maxVmAt)},
            {"max_displacement", rt.maxDisplacement},
            {"max_disp_at", V3(rt.maxDispAt)}};
+  // Solved on CalculiX: how far the in-house solve of the same model is
+  // (docs/simulation/README.md#a-beam-study-on-calculix).
+  if (run.agreement.compared)
+    out["in_house_agreement"] = {
+        {"max_displacement_rel", run.agreement.displacementRel},
+        {"max_von_mises_rel", run.agreement.combinedRel}};
   // The frame as modelled.
   double pathMass = 0.0;
   json members = json::array();

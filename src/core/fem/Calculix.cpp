@@ -5,6 +5,7 @@
 // ccx, writing the deck, running it and reading its answer back.
 
 #include "core/fem/Calculix.h"
+#include "core/fem/FemBeam.h"
 #include "core/fem/FemThermal.h"
 
 #include "common/ChildProcess.h"
@@ -3086,6 +3087,423 @@ bool NonlinearOnCalculix(
     }
   }
   return true;
+}
+
+// --- a beam study on CalculiX ----------------------------------------------
+// (docs/simulation/README.md#a-beam-study-on-calculix)
+
+namespace {
+
+// Where a model element's two ends are read in the deck: the middle node
+// of the B32R in its middle, and each end's arc length from that node
+// along the element (signed: the end lies at mid + delta).
+struct BeamDeckEnd {
+  int midNode = 0;
+  double delta = 0.0;
+};
+struct BeamDeckMap {
+  std::vector<std::array<BeamDeckEnd, 2>> ends; // per model element
+  std::vector<int> nodeOf; // per model node: its deck node (a link alias)
+};
+
+glm::dvec3 Square(const glm::dvec3& t) {
+  const glm::dvec3 ref =
+      std::abs(t.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(0, 1, 0);
+  return glm::normalize(glm::cross(ref, t));
+}
+
+bool WriteBeamDeckMapped(std::ostream& out, const beam::FrameModel& model,
+                         const std::vector<beam::Support>& supports,
+                         const beam::CaseLoads& loads, const std::string& title,
+                         BeamDeckMap& map, std::string* error) {
+  const auto fail = [&](const std::string& m) {
+    if (error)
+      *error = m;
+    return false;
+  };
+  if (model.elements.empty())
+    return fail("the frame has no elements to solve");
+  const size_t nModel = model.nodes.size();
+  map = BeamDeckMap{};
+  map.ends.resize(model.elements.size());
+  map.nodeOf.resize(nModel);
+  for (size_t i = 0; i < nModel; i++)
+    map.nodeOf[i] = static_cast<int>(i) + 1;
+  // A link of no length is the same node: its slave is its master's.
+  std::vector<const beam::Link*> links;
+  for (const beam::Link& l : model.links) {
+    if (glm::length(model.nodes[l.slave].p - model.nodes[l.master].p) < 1e-9)
+      map.nodeOf[l.slave] = map.nodeOf[l.master];
+    else
+      links.push_back(&l);
+  }
+  struct Extra {
+    int id;
+    glm::dvec3 p;
+  };
+  std::vector<Extra> extra;
+  int next = static_cast<int>(nModel) + 1;
+  const auto addNode = [&](const glm::dvec3& p) {
+    extra.push_back({next, p});
+    return next++;
+  };
+  struct Sub {
+    int id, a, m, b;
+  };
+  std::vector<std::vector<Sub>> subs(model.elements.size());
+  int nextEl = 1;
+  for (size_t e = 0; e < model.elements.size(); e++) {
+    const beam::Element& el = model.elements[e];
+    const glm::dvec3 pa = model.nodes[el.a].p, pb = model.nodes[el.b].p;
+    const double L = glm::length(pb - pa);
+    if (L <= 1e-9)
+      return fail("the frame has an element of no length at " + Num(pa.x) +
+                  ", " + Num(pa.y) + ", " + Num(pa.z));
+    const double od = model.members[el.member].section.od;
+    // The stations it is cut at: a B32R of kCalculixBeamEndOds OD at each
+    // end (where a joint's knot disturbs the bricks), the rest in pieces of
+    // at most kCalculixBeamLengthOds OD.
+    std::vector<double> cut{0.0};
+    const double h = kCalculixBeamEndOds * od;
+    const double lo = L > 3.0 * h ? h : 0.0, hi = L > 3.0 * h ? L - h : L;
+    if (lo > 0.0)
+      cut.push_back(lo);
+    const int k = std::max(1, static_cast<int>(std::ceil(
+                                  (hi - lo) / (kCalculixBeamLengthOds * od))));
+    for (int i = 1; i <= k; i++)
+      cut.push_back(lo + (hi - lo) * i / k);
+    if (hi < L)
+      cut.push_back(L);
+    int prev = map.nodeOf[el.a];
+    const glm::dvec3 t = (pb - pa) / L;
+    int middle = 0;
+    double sMid = 0.5 * L;
+    for (size_t i = 0; i + 1 < cut.size(); i++) {
+      const double sm = 0.5 * (cut[i] + cut[i + 1]);
+      const int mid = addNode(pa + t * sm);
+      const int end =
+          i + 2 == cut.size() ? map.nodeOf[el.b] : addNode(pa + t * cut[i + 1]);
+      subs[e].push_back({nextEl++, prev, mid, end});
+      prev = end;
+      // Both ends are read at the middle node of the B32R that holds the
+      // element's middle, as far from a joint as it has: next to a joint
+      // (a knot, where ccx ties the expanded sections rigidly) the section
+      // forces ccx reads off its bricks miss the joint's balance by up to a
+      // third of the load (measured on a portal frame's corners); half way
+      // along they are statics.
+      if (cut[i] <= 0.5 * L && 0.5 * L <= cut[i + 1]) {
+        middle = static_cast<int>(i);
+        sMid = sm;
+      }
+    }
+    map.ends[e][0] = {subs[e][middle].m, -sMid};
+    map.ends[e][1] = {subs[e][middle].m, L - sMid};
+  }
+  std::vector<Sub> linkSubs;
+  for (const beam::Link* l : links) {
+    const glm::dvec3 a = model.nodes[l->master].p, b = model.nodes[l->slave].p;
+    const int mid = addNode(0.5 * (a + b));
+    linkSubs.push_back(
+        {nextEl++, map.nodeOf[l->master], mid, map.nodeOf[l->slave]});
+  }
+
+  out << "** Loboele beam study: " << title << "\n";
+  out << "*NODE\n";
+  for (size_t i = 0; i < nModel; i++) {
+    const glm::dvec3& p = model.nodes[i].p;
+    out << i + 1 << ", " << Num(p.x) << ", " << Num(p.y) << ", " << Num(p.z)
+        << "\n";
+  }
+  for (const Extra& x : extra)
+    out << x.id << ", " << Num(x.p.x) << ", " << Num(x.p.y) << ", "
+        << Num(x.p.z) << "\n";
+  double stiffest = 0.0, widest = 0.0;
+  for (const beam::ModelMember& m : model.members) {
+    stiffest = std::max(stiffest, m.material.youngMPa);
+    widest = std::max(widest, m.section.od);
+  }
+  for (size_t e = 0; e < model.elements.size(); e++) {
+    out << "*ELEMENT, TYPE=B32R, ELSET=E" << e + 1 << "\n";
+    for (const Sub& sb : subs[e])
+      out << sb.id << ", " << sb.a << ", " << sb.m << ", " << sb.b << "\n";
+  }
+  for (size_t j = 0; j < linkSubs.size(); j++)
+    out << "*ELEMENT, TYPE=B32R, ELSET=L" << j + 1 << "\n"
+        << linkSubs[j].id << ", " << linkSubs[j].a << ", " << linkSubs[j].m
+        << ", " << linkSubs[j].b << "\n";
+  std::vector<int> memberEls;
+  for (const auto& v : subs)
+    for (const Sub& sb : v)
+      memberEls.push_back(sb.id - 1); // WriteIdLines writes ids from 0
+  out << "*ELSET, ELSET=EMEMBERS\n";
+  WriteIdLines(out, memberEls);
+  // After the elements: a set of beam nodes named before them is not the
+  // set ccx prints.
+  std::vector<int> modelIds;
+  for (size_t i = 0; i < nModel; i++)
+    modelIds.push_back(static_cast<int>(i));
+  out << "*NSET, NSET=NMODEL\n";
+  WriteIdLines(out, modelIds);
+  for (size_t k = 0; k < model.members.size(); k++) {
+    const beam::Material& mat = model.members[k].material;
+    out << "*MATERIAL, NAME=M" << k + 1 << "\n*ELASTIC\n"
+        << Num(mat.youngMPa) << ", " << Num(mat.poisson) << "\n";
+    // kg/m^3 -> t/mm^3, which with mm/s^2 makes N.
+    if (mat.densityKgM3 > 0.0)
+      out << "*DENSITY\n" << Num(mat.densityKgM3 * 1e-12) << "\n";
+  }
+  if (!linkSubs.empty())
+    out << "*MATERIAL, NAME=RIGID\n*ELASTIC\n"
+        << Num(kCalculixLinkStiffness * stiffest) << ", 0.3\n";
+  for (size_t e = 0; e < model.elements.size(); e++) {
+    const beam::ModelMember& m = model.members[model.elements[e].member];
+    const double ro = 0.5 * m.section.od;
+    const double wall = m.section.wall > 0.0 && m.section.wall < ro
+                            ? m.section.wall
+                            : ro; // a solid bar
+    const glm::dvec3 n1 = beam::ElementAxes(model, static_cast<int>(e))[1];
+    out << "*BEAM SECTION, ELSET=E" << e + 1 << ", MATERIAL=M"
+        << model.elements[e].member + 1 << ", SECTION=PIPE\n"
+        << Num(ro) << ", " << Num(wall) << "\n"
+        << Num(n1.x) << ", " << Num(n1.y) << ", " << Num(n1.z) << "\n";
+  }
+  for (size_t j = 0; j < linkSubs.size(); j++) {
+    const glm::dvec3 t = glm::normalize(model.nodes[links[j]->slave].p -
+                                        model.nodes[links[j]->master].p);
+    const glm::dvec3 n1 = Square(t);
+    out << "*BEAM SECTION, ELSET=L" << j + 1
+        << ", MATERIAL=RIGID, SECTION=PIPE\n"
+        << Num(0.5 * widest) << ", " << Num(0.5 * widest) << "\n"
+        << Num(n1.x) << ", " << Num(n1.y) << ", " << Num(n1.z) << "\n";
+  }
+  out << "*BOUNDARY\n";
+  for (const beam::Support& sp : supports)
+    for (int k = 0; k < 6; k++)
+      if (sp.hold[k])
+        out << map.nodeOf[sp.node] << ", " << k + 1 << ", " << k + 1 << "\n";
+  out << "*STEP\n*STATIC\n";
+  bool any = false;
+  for (const auto& [node, f] : loads.nodal)
+    for (int k = 0; k < 6; k++)
+      if (f[k] != 0.0) {
+        if (!any)
+          out << "*CLOAD\n";
+        any = true;
+        out << map.nodeOf[node] << ", " << k + 1 << ", " << Num(f[k]) << "\n";
+      }
+  const double g = glm::length(loads.gravity);
+  if (g > 0.0) {
+    for (const beam::ModelMember& m : model.members)
+      if (m.material.densityKgM3 <= 0.0)
+        return fail(m.body + "'s material (" + m.material.name +
+                    ") has no density, and the case has gravity");
+    const glm::dvec3 d = loads.gravity / g;
+    out << "*DLOAD\nEMEMBERS, GRAV, " << Num(g * 1000.0) << ", " << Num(d.x)
+        << ", " << Num(d.y) << ", " << Num(d.z) << "\n";
+  }
+  out << "*NODE PRINT, NSET=NMODEL\nU\n"
+      << "*NODE FILE, OUTPUT=2D\nU\n"
+      << "*EL FILE, SECTION FORCES, OUTPUT=2D\nS\n"
+      << "*END STEP\n";
+  return true;
+}
+
+// The section forces ccx printed into the .frd (*EL FILE, SECTION FORCES)
+// at each node, {SXX..SZX} as it labels them: the shears along the
+// section's 1 and 2 axes, the normal force, the torque and the moments
+// about 1 and 2.
+bool ReadFrdSectionForces(const std::string& path,
+                          std::map<int, std::array<double, 6>>& out,
+                          std::string* error) {
+  std::ifstream in(path);
+  if (!in) {
+    if (error)
+      *error = "CalculiX wrote no " + fs::path(path).filename().string();
+    return false;
+  }
+  std::string line;
+  bool inBlock = false;
+  while (std::getline(in, line)) {
+    if (!inBlock) {
+      if (line.rfind(" -4  STRESS", 0) == 0)
+        inBlock = true;
+      continue;
+    }
+    if (line.rfind(" -3", 0) == 0)
+      break;
+    if (line.rfind(" -1", 0) != 0 || line.size() < 13 + 6 * 12)
+      continue;
+    const int node = std::atoi(line.substr(3, 10).c_str());
+    std::array<double, 6> v{};
+    for (int k = 0; k < 6; k++)
+      if (!ParseFortran(Trim(line.substr(13 + 12 * k, 12)), v[k])) {
+        if (error)
+          *error =
+              "CalculiX's .frd has a section force it cannot read: " + line;
+        return false;
+      }
+    out[node] = v;
+  }
+  if (out.empty()) {
+    if (error)
+      *error = "CalculiX's .frd holds no section forces";
+    return false;
+  }
+  return true;
+}
+
+// The model nodes' translations from the .dat's first U block: ccx prints
+// the nodes it made from them too (a beam node's expansion), which are
+// passed over.
+bool ReadDatBeamTranslations(const std::string& path, size_t nNodes,
+                             std::vector<glm::dvec3>& out, std::string* error) {
+  std::ifstream in(path);
+  if (!in) {
+    if (error)
+      *error = "CalculiX wrote no " + fs::path(path).filename().string();
+    return false;
+  }
+  out.assign(nNodes, glm::dvec3(0.0));
+  std::vector<char> seen(nNodes, 0);
+  size_t count = 0;
+  std::string line;
+  bool inBlock = false, started = false;
+  while (std::getline(in, line)) {
+    if (!inBlock) {
+      inBlock = line.find("displacements (vx,vy,vz)") != std::string::npos;
+      continue;
+    }
+    std::istringstream ls(line);
+    std::string a, b, c, d;
+    if (!(ls >> a)) {
+      if (started)
+        break;
+      continue;
+    }
+    if (!(ls >> b >> c >> d))
+      break;
+    char* end = nullptr;
+    const long node = std::strtol(a.c_str(), &end, 10);
+    double x = 0, y = 0, z = 0;
+    if (*end != '\0' || !ParseFortran(b, x) || !ParseFortran(c, y) ||
+        !ParseFortran(d, z))
+      break;
+    started = true;
+    if (node < 1 || static_cast<size_t>(node) > nNodes)
+      continue;
+    out[node - 1] = glm::dvec3(x, y, z);
+    if (!seen[node - 1])
+      ++count;
+    seen[node - 1] = 1;
+  }
+  if (count != nNodes) {
+    if (error)
+      *error = "CalculiX printed the displacement of " + std::to_string(count) +
+               " of the frame's " + std::to_string(nNodes) + " nodes";
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+bool WriteBeamDeck(std::ostream& out, const beam::FrameModel& model,
+                   const std::vector<beam::Support>& supports,
+                   const beam::CaseLoads& loads, const std::string& title,
+                   std::string* error) {
+  BeamDeckMap map;
+  return WriteBeamDeckMapped(out, model, supports, loads, title, map, error);
+}
+
+bool BeamOnCalculix(const beam::FrameModel& model,
+                    const std::vector<beam::Support>& supports,
+                    const std::vector<beam::CaseLoads>& cases,
+                    const SolveOptions& options, beam::Solution& out,
+                    std::string* error) {
+  const auto fail = [&](const std::string& m) {
+    if (error)
+      *error = m;
+    return false;
+  };
+  if (!options.calculix)
+    return fail("this study solves on CalculiX, and the run was given none");
+  const CalculixRun& run = *options.calculix;
+  std::vector<beam::GivenCase> given;
+  std::string err;
+  for (size_t ci = 0; ci < cases.size(); ci++) {
+    if (options.cancelled && options.cancelled())
+      return fail("cancelled");
+    std::error_code ec;
+    fs::path dir;
+    if (!MakeRunDir(run, dir, &err))
+      return fail(err);
+    BeamDeckMap map;
+    {
+      std::ofstream deck(dir / "job.inp");
+      std::string title = "frame";
+      if (cases.size() > 1)
+        title += ", load case " + std::to_string(ci + 1);
+      if (!WriteBeamDeckMapped(deck, model, supports, cases[ci], title, map,
+                               &err)) {
+        fs::remove_all(dir, ec);
+        return fail(err);
+      }
+    }
+    std::vector<glm::dvec3> u;
+    std::map<int, std::array<double, 6>> sf;
+    bool keep = true;
+    if (!RunCcx(run, dir, options, keep, &err, [&](std::string* why) {
+          return ReadDatBeamTranslations((dir / "job.dat").string(),
+                                         model.nodes.size(), u, why) &&
+                 ReadFrdSectionForces((dir / "job.frd").string(), sf, why);
+        })) {
+      if (!keep) {
+        fs::remove_all(dir, ec);
+        return fail(err);
+      }
+      return fail(err + " (the run is kept in " + dir.string() + ")");
+    }
+    beam::GivenCase gc;
+    gc.translation = u;
+    for (size_t i = 0; i < model.nodes.size(); i++)
+      gc.translation[i] = u[map.nodeOf[i] - 1]; // a link of no length
+    gc.sections.resize(model.elements.size());
+    for (size_t e = 0; e < model.elements.size(); e++) {
+      const beam::Element& el = model.elements[e];
+      const beam::ModelMember& m = model.members[el.member];
+      const glm::dmat3 R = beam::ElementAxes(model, static_cast<int>(e));
+      const glm::dvec3 t = R[0];
+      // Gravity's line load on it (N/mm), as the deck's GRAV makes it.
+      const glm::dvec3 q =
+          cases[ci].gravity * (m.material.densityKgM3 * m.section.area * 1e-9);
+      for (int side = 0; side < 2; side++) {
+        const BeamDeckEnd& at = map.ends[e][side];
+        const auto it = sf.find(at.midNode);
+        if (it == sf.end())
+          return fail("CalculiX printed no section forces at node " +
+                      std::to_string(at.midNode) + " (the run is kept in " +
+                      dir.string() + ")");
+        const std::array<double, 6>& v = it->second;
+        // {SXX, SYY, SZZ, SXY, SYZ, SZX} = {V1, V2, N, T, M1, M2} on the
+        // section's axes 1 = the element's y, 2 = its z, 3 = its x.
+        const glm::dvec3 fMid = R * glm::dvec3(v[2], v[0], v[1]);
+        const glm::dvec3 mMid = R * glm::dvec3(v[3], v[4], v[5]);
+        // Carried from the middle to the end by the element's equilibrium:
+        // dF/ds = -q, dM/ds = -t x F.
+        const double d = at.delta;
+        const glm::dvec3 f = fMid - q * d;
+        const glm::dvec3 mo =
+            mMid - glm::cross(t, fMid * d - q * (0.5 * d * d));
+        const glm::dvec3 fl = glm::transpose(R) * f;
+        const glm::dvec3 ml = glm::transpose(R) * mo;
+        gc.sections[e][side] = {fl.x, fl.y, fl.z, ml.x, ml.y, ml.z};
+      }
+    }
+    given.push_back(std::move(gc));
+    fs::remove_all(dir, ec);
+  }
+  return beam::CompleteGiven(model, supports, cases, given, run.ccx.Name(), out,
+                             error);
 }
 
 } // namespace fem

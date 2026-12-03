@@ -10,6 +10,7 @@
 // probes and the drawing on the tubes read.
 
 #include "core/fem/FemBeam.h"
+#include "core/fem/FemSolveOptions.h"
 
 #include <cstdint>
 #include <memory>
@@ -44,12 +45,22 @@ struct StudyRun {
   // The study's yield when it states its own material (else each
   // member's), for the receipt.
   std::string material;
+  // Solved on CalculiX: the in-house solve of the same model beside it, as
+  // a solid study's agreement is reported (relative differences of the
+  // peak displacement and the peak combined stress over every case).
+  struct Agreement {
+    bool compared = false;
+    double displacementRel = 0.0, combinedRel = 0.0;
+  } agreement;
 };
 
 // Solves beam study `study` on part `doc`, filling `rt` (its peaks, its
-// case names, `solver`, and `beam`). False with the reason.
+// case names, `solver`, and `beam`). On CalculiX when `options.calculix`
+// is set (docs/simulation/README.md#a-beam-study-on-calculix). False with
+// the reason.
 bool RunBeamStudy(const Document& doc, const Study& study, StudyRuntime& rt,
-                  std::string* error);
+                  std::string* error,
+                  const SolveOptions& options = SolveOptions{});
 
 // What a run of beam study `study` would refuse, before it runs: a load
 // that is not a beam study's or not anchored, a frame with no members or a

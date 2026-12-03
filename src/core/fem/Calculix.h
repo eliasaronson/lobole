@@ -33,6 +33,13 @@
 
 namespace fem {
 
+namespace beam {
+struct FrameModel;
+struct Support;
+struct CaseLoads;
+struct Solution;
+} // namespace beam
+
 // The oldest ccx the suites run (Ubuntu 24.04's 2.21); anything older is
 // refused rather than trusted.
 inline constexpr int kCalculixOldestMinor = 21;
@@ -382,6 +389,45 @@ bool NonlinearOnCalculix(
 // ccx needed.
 bool WriteStudyDeck(const StudyJobInput& in, size_t body, size_t caseIndex,
                     std::ostream& out, const std::string& title,
+                    std::string* error);
+
+// A beam study on CalculiX (docs/simulation/README.md
+// #a-beam-study-on-calculix). The deck for one case: each element of the
+// model as B32R elements of the CalculiX manual (a mid-node at each one's
+// chord middle, an element cut so none is longer than kCalculixBeamLengthOds
+// outer diameters) with *BEAM SECTION, SECTION=PIPE (outer radius, wall)
+// oriented in ElementAxes, a rigid link as a B32R of kCalculixLinkStiffness
+// times the stiffest member's modulus on a solid section, the supports as
+// *BOUNDARY on the six degrees of freedom of their nodes, the point loads as
+// *CLOAD and gravity as *DLOAD GRAV on every member with its *DENSITY. One
+// *STATIC step printing U at the model's nodes to the .dat and each
+// element's section forces (*EL FILE, SECTION FORCES) to the .frd.
+//
+// An element longer than three times kCalculixBeamEndOds OD is cut with a
+// B32R of that length at each end and its section forces read in the
+// middle, clear of the knots ccx makes at its joints: read in the B32R next
+// to a joint they miss its balance by up to a third of the load (a portal
+// frame's corners). Shorter B32Rs than that are softer in tension the
+// shorter they are (0.8 % at 4 OD, 1.9 % at 2 OD, 5.8 % at 1 OD on a tube
+// pulled: the expanded pipe's bricks), so the end ones stop at 2 OD.
+inline constexpr double kCalculixBeamLengthOds = 4.0;
+inline constexpr double kCalculixBeamEndOds = 1.0;
+inline constexpr double kCalculixLinkStiffness = 1000.0;
+bool WriteBeamDeck(std::ostream& out, const beam::FrameModel& model,
+                   const std::vector<beam::Support>& supports,
+                   const beam::CaseLoads& loads, const std::string& title,
+                   std::string* error);
+// Every case of a beam study solved on CalculiX, one run each, the run
+// directory made and swept as a static run's: the translations read from
+// the .dat, each element end's section forces from the section forces ccx
+// printed at the middle node of the B32R in the middle of the element
+// (carried to the end by the element's own equilibrium under its gravity
+// load: next to a joint ccx's are not statics), and the two made a
+// Solution by beam::CompleteGiven.
+bool BeamOnCalculix(const beam::FrameModel& model,
+                    const std::vector<beam::Support>& supports,
+                    const std::vector<beam::CaseLoads>& cases,
+                    const SolveOptions& options, beam::Solution& out,
                     std::string* error);
 
 } // namespace fem

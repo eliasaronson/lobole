@@ -489,7 +489,7 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
     if (sim.Geometry().symmetry.On())
       return fail(kBeamSymmetry);
     rt = StudyRuntime{};
-    if (!beam::RunBeamStudy(*route.doc, route.study, rt, &err))
+    if (!beam::RunBeamStudy(*route.doc, route.study, rt, &err, options))
       return fail(err);
     rt.inputHash = SimStudyInputKey(ctx, studyId);
     rt.solvedPartVersions = ctx.subjectStamps;

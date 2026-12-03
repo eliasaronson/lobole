@@ -103,8 +103,15 @@ def check_static():
                               "and `minimum`" % w)
             if "scale" in spec and not spec.get("scale_reason"):
                 errors.append("%s: a `scale` needs its `scale_reason`" % w)
-            if "known_failure" in spec and not spec["known_failure"]:
-                errors.append("%s: a known_failure names its cause" % w)
+            for key in ("known_failure", "calculix_known_failure"):
+                if key in spec and not spec[key]:
+                    errors.append("%s: a %s names its cause" % (w, key))
+            # A quantity held to its own tolerance on CalculiX, or not read
+            # there, says why (a beam study's B32R is not the closed form).
+            if ("calculix_tolerance" in spec or spec.get("calculix") is False) \
+                    and not spec.get("calculix_reason"):
+                errors.append("%s: a calculix_tolerance or calculix: false "
+                              "needs its calculix_reason" % w)
     for cid, proc in named.items():
         if cid not in ids:
             errors.append("%s lists `%s` under `%s`, and tests/fem_reference "
@@ -130,8 +137,9 @@ def load_case(cid):
     return mod
 
 
-def judge(spec, got):
-    """(passes, error) of one measured value against its spec."""
+def judge(spec, got, solver="in_house"):
+    """(passes, error) of one measured value against its spec: on CalculiX
+    its own `calculix_tolerance` where it states one."""
     if got is None or not isinstance(got, (int, float)) or not math.isfinite(
             got):
         return False, None
@@ -139,7 +147,23 @@ def judge(spec, got):
     if "minimum" in spec:
         return got >= spec["minimum"], None
     err = (got - want) / abs(want) if want != 0 else got
-    return abs(err) <= spec["tolerance"], err
+    tol = spec["tolerance"]
+    if solver == "calculix":
+        tol = spec.get("calculix_tolerance", tol)
+    return abs(err) <= tol, err
+
+
+def known_on(spec, solver):
+    """A miss with a known cause on `solver`: `known_failure` is the
+    in-house solver's, `calculix_known_failure` CalculiX's."""
+    return spec.get("known_failure" if solver == "in_house"
+                    else "calculix_known_failure")
+
+
+def on_solver(spec, solver):
+    """Whether a quantity is read on `solver`: one CalculiX does not answer
+    (`calculix: false`, with its reason) is shown n/a there."""
+    return not (solver == "calculix" and spec.get("calculix") is False)
 
 
 def run_case(d, cid, solver):
@@ -238,12 +262,14 @@ def verdicts(results):
                 out.append("FAIL %s %s: %s" % (cid, solver, r["error"]))
                 continue
             for q, spec in e["quantities"].items():
-                ok, _ = judge(spec, r["values"].get(q))
-                known = spec.get("known_failure")
-                if known and ok and solver == "in_house":
+                if not on_solver(spec, solver):
+                    continue
+                ok, _ = judge(spec, r["values"].get(q), solver)
+                known = known_on(spec, solver)
+                if known and ok:
                     out.append("PASSING-KNOWN-FAILURE %s %s: %s now passes; "
                                "remove its known_failure" % (cid, solver, q))
-                elif not ok and not (known and solver == "in_house"):
+                elif not ok and not known:
                     out.append("FAIL %s %s: %s = %r against %s" % (
                         cid, solver, q, r["values"].get(q),
                         describe_target(spec)))
@@ -293,7 +319,8 @@ def render(results, partial=False):
         "reason is written beside it. A reference is a published value, "
         "never another solver's number: CalculiX "
         "([CalculiX](README.md#calculix)) runs the same study as a "
-        "cross-check, held to the same tolerance. A miss with a known cause "
+        "cross-check, held to the same tolerance or to one it states with its "
+        "reason. A miss with a known cause "
         "stays on this page as a known failure; one that starts passing "
         "fails the run until its entry is removed. How the suite runs and "
         "what it is for: [the reference cases](README.md#reference-cases).",
@@ -322,13 +349,18 @@ def render(results, partial=False):
                 if r["error"]:
                     cells += ["refused", ""]
                     continue
+                if not on_solver(spec, solver):
+                    cells += ["n/a", ""]
+                    continue
                 got = r["values"].get(q)
-                ok, err = judge(spec, got)
-                mark = "" if ok else (" (known failure)" if spec.get(
-                    "known_failure") and solver == "in_house" else " (FAIL)")
+                ok, err = judge(spec, got, solver)
+                mark = "" if ok else (" (known failure)" if known_on(
+                    spec, solver) else " (FAIL)")
                 cells += [fmt(got) + mark, pct(err)]
             tol = ("at least %g" % spec["minimum"] if "minimum" in spec
                    else "%g %%" % (100 * spec["tolerance"]))
+            if "calculix_tolerance" in spec:
+                tol += " (CalculiX %g %%)" % (100 * spec["calculix_tolerance"])
             target = ("%s %s" % (fmt(want), spec["unit"])).strip()
             lines.append(
                 "| %s (`%s`) | %s | %s | %s | %s | %s | <!-- ccx -->%s | "
@@ -346,6 +378,11 @@ def render(results, partial=False):
                                                   spec["scale_reason"])
             if spec.get("known_failure"):
                 text += ". **Known failure:** " + spec["known_failure"]
+            if spec.get("calculix_reason"):
+                text += ". On CalculiX: " + spec["calculix_reason"]
+            if spec.get("calculix_known_failure"):
+                text += ". **Known failure on CalculiX:** " + \
+                    spec["calculix_known_failure"]
             details.append(text + ".")
         details.append("")
     lines += ["", "## The cases", ""] + details

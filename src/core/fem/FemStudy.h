@@ -569,11 +569,6 @@ CADMaterials::MaterialProperties StudyMaterialRow(const Study& study,
 // not: a beam study is static (modal and buckling would need the element's
 // consistent mass and geometric stiffness, which it does not have yet).
 std::string StudyModelRefusal(StudyModel model, AnalysisType type);
-// A beam study is solved in-house: CalculiX's B32 beams are not written yet.
-inline constexpr const char* kBeamCalculixRefusal =
-    "a beam study is solved in-house (solver auto or in_house): the "
-    "CalculiX deck has no beam elements yet "
-    "(docs/simulation/README.md#not-done)";
 // Empty when `load` belongs on a study of `model`; otherwise why not, naming
 // the types the model takes and what anchors them (a point on a beam study,
 // a face on a solid one).

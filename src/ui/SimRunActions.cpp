@@ -237,10 +237,14 @@ bool RunSimStudyAndCache(AppState& state, uint64_t simSlotId, uint64_t studyId,
   const auto started = std::chrono::steady_clock::now();
   // A topology study, and a beam study (solved on the call, in
   // milliseconds: docs/simulation/README.md#beam-studies).
-  if (!options.calculix &&
-      (s->type == fem::AnalysisType::Topology || effective.IsBeam())) {
+  // A beam study on CalculiX runs here too, ccx on the call
+  // (docs/simulation/README.md#a-beam-study-on-calculix).
+  if ((!options.calculix && s->type == fem::AnalysisType::Topology) ||
+      effective.IsBeam()) {
     fem::StudyRuntime rt;
-    if (!fem::RunSimStudy(*sim, ctx, studyId, rt, error))
+    options.cancelled = state.rpcCallerGone;
+    if (!fem::RunSimStudy(*sim, ctx, studyId, rt, fem::ConvergeOptions{},
+                          options, error))
       return false;
     rt.solveSeconds = Seconds(started);
     RememberStudyResult(state, rt);

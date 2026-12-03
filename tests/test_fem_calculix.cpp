@@ -25,6 +25,7 @@
 #include "core/features/BooleanFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemBeam.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/FemThermal.h"
@@ -3411,3 +3412,123 @@ TEST_CASE("an exact answer printed to ccx's seven digits balances a thin bent "
   CHECK_THAT(err, ContainsSubstring("does not balance"));
 }
 #endif
+
+// --- a beam study on CalculiX ----------------------------------------------
+// (docs/simulation/README.md#a-beam-study-on-calculix)
+
+namespace {
+
+fem::beam::MemberInput BeamMember(const std::string& name,
+                                  std::vector<glm::dvec3> pts, double od,
+                                  double wall) {
+  fem::beam::MemberInput m;
+  m.frame.name = name;
+  m.body = name;
+  m.frame.outerDiameter = od;
+  m.wall = wall;
+  m.material = {210000.0, 0.30, 7850.0, 435.0, "steel"};
+  m.frame.path = std::move(pts);
+  m.frame.centreline = m.frame.path;
+  return m;
+}
+
+fem::beam::Support BeamFixed(int node, uint64_t id) {
+  fem::beam::Support s;
+  s.node = node;
+  s.hold.fill(true);
+  s.id = id;
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("CalculiX solves a beam study's frame on B32R beams, beside the "
+          "in-house beams",
+          "[fem][calculix][beam]") {
+  REQUIRE_CCX(ccx);
+  Scratch scratch;
+  using namespace fem::beam;
+  // A cantilever tube in four cases (a tip force across it, a pull, a
+  // torque, gravity) and an L whose second member misses the first by 25
+  // mm (a rigid link). ccx expands each B32R into C3D20R bricks round its
+  // pipe section, so its answer is a second program's, not a closed form:
+  // held to a few percent, with each end's section forces read back the
+  // way the in-house ends are.
+  const double L = 800.0, od = 25.4, wall = 1.65;
+  FrameModel model;
+  std::string err;
+  std::vector<Anchor> anchors(2);
+  anchors[0].point = {0, 0, 0};
+  anchors[1].point = {L, 0, 0};
+  REQUIRE(
+      BuildFrameModel({BeamMember("Tube", {{0, 0, 0}, {L, 0, 0}}, od, wall)},
+                      anchors, model, &err));
+  const int tip = model.anchorNodes[1];
+  const std::vector<Support> supports{BeamFixed(model.anchorNodes[0], 7)};
+  std::vector<CaseLoads> cases(4);
+  cases[0].nodal = {{tip, {0, 0, -200.0, 0, 0, 0}}};
+  cases[1].nodal = {{tip, {10000.0, 0, 0, 0, 0, 0}}};
+  cases[2].nodal = {{tip, {0, 0, 0, 50000.0, 0, 0}}};
+  cases[3].gravity = {0, 0, -9.81};
+  Solution own, theirs;
+  REQUIRE(Solve(model, supports, cases, own, &err));
+  fem::SolveOptions options;
+  options.calculix = RunWith(*ccx, scratch.dir / "runs");
+  const bool ok = BeamOnCalculix(model, supports, cases, options, theirs, &err);
+  INFO(err);
+  REQUIRE(ok);
+  CHECK(theirs.solver == ccx->Name());
+  REQUIRE(theirs.cases.size() == 4);
+  const int root = model.members[0].elements.front();
+  const auto& o = own.cases;
+  const auto& t = theirs.cases;
+  std::printf("calculix beam: tip bend %.6g vs %.6g, stretch %.6g vs %.6g, "
+              "twist %.6g vs %.6g, sag %.6g vs %.6g, root moment %.6g vs "
+              "%.6g\n",
+              t[0].u[tip][2], o[0].u[tip][2], t[1].u[tip][0], o[1].u[tip][0],
+              t[2].u[tip][3], o[2].u[tip][3], t[3].u[tip][2], o[3].u[tip][2],
+              t[0].ends[root][0].moment, o[0].ends[root][0].moment);
+  CHECK(Rel(t[0].u[tip][2], o[0].u[tip][2]) < 0.03);
+  // In tension the expanded pipe is soft, the more the shorter its B32Rs
+  // (the 1 OD ones at each end: 4.6 % here; Calculix.h says why they are).
+  CHECK(Rel(t[1].u[tip][0], o[1].u[tip][0]) < 0.06);
+  CHECK(Rel(t[3].u[tip][2], o[3].u[tip][2]) < 0.03);
+  // The section forces are ccx's, and are statics: exact to its print.
+  CHECK(Rel(t[0].ends[root][0].moment, o[0].ends[root][0].moment) < 1e-3);
+  CHECK(Rel(t[0].ends[root][0].shear, 200.0) < 1e-3);
+  CHECK(t[1].ends[root][0].axialSigned == Catch::Approx(10000.0).epsilon(1e-3));
+  CHECK(Rel(t[2].ends[root][0].torque, 50000.0) < 1e-3);
+  // Under gravity the weight is ccx's own, of the section it expands
+  // (measured 0.16 % off the tube's).
+  CHECK(Rel(t[3].ends[root][0].moment, o[3].ends[root][0].moment) < 5e-3);
+  // The reactions balance the loads.
+  REQUIRE(t[0].reactions.size() == 1);
+  CHECK(t[0].reactions[0].first == 7);
+  CHECK(t[0].reactions[0].second[2] == Catch::Approx(200.0).epsilon(1e-3));
+  CHECK(t[0].reactions[0].second[4] ==
+        Catch::Approx(o[0].reactions[0].second[4]).epsilon(1e-3));
+  // The rotations are the in-house element's answer to ccx's translations.
+  CHECK(Rel(t[2].u[tip][3], o[2].u[tip][3]) < 0.03);
+
+  // An eccentric joint: the link is a stiff B32R.
+  const double a = 600.0, b = 300.0, e = 25.0;
+  FrameModel ell;
+  std::vector<Anchor> at(2);
+  at[0].point = {0, 0, 0};
+  at[1].point = {a, b, e};
+  REQUIRE(BuildFrameModel({BeamMember("Arm", {{0, 0, 0}, {a, 0, 0}}, 40, 2),
+                           BeamMember("Leg", {{a, 0, e}, {a, b, e}}, 40, 2)},
+                          at, ell, &err));
+  REQUIRE(ell.links.size() == 1);
+  std::vector<CaseLoads> one(1);
+  one[0].nodal = {{ell.anchorNodes[1], {100.0, 0, -60.0, 0, 0, 0}}};
+  const std::vector<Support> held{BeamFixed(ell.anchorNodes[0], 1)};
+  Solution ownEll, theirsEll;
+  REQUIRE(Solve(ell, held, one, ownEll, &err));
+  REQUIRE(BeamOnCalculix(ell, held, one, options, theirsEll, &err));
+  const int n = ell.anchorNodes[1];
+  for (int k = 0; k < 3; k += 2)
+    CHECK(Rel(theirsEll.cases[0].u[n][k], ownEll.cases[0].u[n][k]) < 0.03);
+  // Solved, the run directories are gone.
+  CHECK(EntriesIn(scratch.dir / "runs") == 0);
+}

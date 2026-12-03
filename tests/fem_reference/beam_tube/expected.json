@@ -1,7 +1,7 @@
 {
   "title": "A tube bent, twisted and pulled",
   "procedure": "static beam",
-  "calculix": false,
+  "calculix": true,
   "model": "an 800 mm steel tube, 25.4 x 1.65, clamped at one end; three cases at the free end: 200 N across it, 50 N*m about it, 10 kN along it",
   "quantities": {
     "tip_bend": {
@@ -10,7 +10,9 @@
       "value": 18.66527316205811,
       "unit": "mm",
       "tolerance": 1e-06,
-      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding",
+      "calculix_tolerance": 0.04,
+      "calculix_reason": "ccx expands each B32R into C3D20R bricks round its pipe section; the deck cuts an element into B32Rs of at most 4 OD with one of 1 OD at each end, and reads its section forces in the middle, clear of the knots ccx makes at joints and supports. On the 800 mm tube that is 0.5 % stiff in bending (uniform B32Rs: 3.0, 1.5, 0.8 and 0.46 % at 8, 4, 2 and 1 OD); a joint's rigid link (a B32R a thousand times stiffer) and a bend's short chords add about as much again. 4 % holds a second program's answer, not the closed form's"
     },
     "twist": {
       "kind": "theory",
@@ -18,7 +20,9 @@
       "value": 0.028389533546923366,
       "unit": "rad",
       "tolerance": 1e-06,
-      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding",
+      "calculix": false,
+      "calculix_reason": "ccx prints no rotation for a beam node: a rotation on CalculiX is the in-house element's answer to ccx's translations, which under a torque alone are zero, so it would be the in-house number read again"
     },
     "stretch": {
       "kind": "theory",
@@ -26,7 +30,10 @@
       "value": 0.30943772637294137,
       "unit": "mm",
       "tolerance": 1e-06,
-      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding"
+      "reason": "the element is exact at its nodes for a prismatic member under end loads: what is left is rounding",
+      "calculix_tolerance": 0.04,
+      "calculix_reason": "ccx expands each B32R into C3D20R bricks round its pipe section; the deck cuts an element into B32Rs of at most 4 OD with one of 1 OD at each end, and reads its section forces in the middle, clear of the knots ccx makes at joints and supports. On the 800 mm tube that is 0.5 % stiff in bending (uniform B32Rs: 3.0, 1.5, 0.8 and 0.46 % at 8, 4, 2 and 1 OD); a joint's rigid link (a B32R a thousand times stiffer) and a bend's short chords add about as much again. 4 % holds a second program's answer, not the closed form's",
+      "calculix_known_failure": "a B32R's expanded pipe is softer in tension the shorter it is (0.8 % at 4 OD, 1.9 % at 2 OD, 5.8 % at 1 OD, 26 % at 1/2 OD on this tube pulled with uniform B32Rs), and the 1 OD B32Rs the deck puts at each end, which keep its section forces clear of the knots, make this tube 4.6 % soft. A frame's members bend more than they stretch: its peak stresses agree with the in-house ones to 1.5 %"
     },
     "root_stress": {
       "kind": "theory",
@@ -34,7 +41,9 @@
       "value": 232.9688799065988,
       "unit": "MPa",
       "tolerance": 1e-06,
-      "reason": "the section forces are exact at the element's ends"
+      "reason": "the section forces are exact at the element's ends",
+      "calculix_tolerance": 0.001,
+      "calculix_reason": "the section forces are ccx's own, read at the middle of the tube and carried to the clamp by the element's equilibrium: statics, to the six digits the .frd prints"
     }
   }
 }
