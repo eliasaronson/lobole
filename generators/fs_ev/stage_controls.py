@@ -28,6 +28,8 @@ import argparse
 import hashlib
 import json
 import math
+
+import numpy as np
 import os
 import sys
 import time
@@ -150,27 +152,110 @@ def cyl_z(d, name, cx, cy, r, z0, z1):
 UJ_KG = 0.385     # a bought steering U-joint (build_steering)
 
 
+def build_wheel_shell(d, W, u1, t):
+    """The wheel (fs_wheel): the CFRP plate cut to its D with the button,
+    rotary, connector and paddle-bracket holes and the finger openings,
+    and the two grips round its sides, in the active part."""
+    import fs_shapes as SH
+    import fs_wheel as FW
+    o, ea, eb, es = FW.basis(W, u1)
+    # the plate: sketched on its driver's face (s = -t/2), u = a, v = -b
+    # (v = n x u with n = s), extruded t along s
+    def ab(a, b):
+        return (a, -b)
+    poly = [ab(*p) for p, _ in FW.PLATE]
+    ents = SH.rounded_entities(poly, [r for _, r in FW.PLATE])
+    holes = [(FW.ROTARY["c"], FW.ROTARY["hole"])]
+    holes += [(c, FW.BUTTON_HOLE) for _, c, _, _ in FW.BUTTONS]
+    holes += [(FW.CONNECTOR["c"], FW.CONNECTOR["shell_d"] + 1.0)]
+    pb = FW.PADDLE["bracket"]
+    for _, sg, _ in FW.PADDLES:
+        for bb in FW.PADDLE["screws_b"]:
+            holes.append(((sg * sum(pb["a"]) / 2.0, bb), 4.5))
+    ents += [T._circle(ab(*c), dd / 2.0) for c, dd in holes]
+    fc, (fa, fb), fr = FW.FINGER["c"], FW.FINGER["size"], FW.FINGER["r"]
+    for sg in (1.0, -1.0):
+        ca = sg * fc[0]
+        loop = [ab(ca - fa / 2, fc[1] - fb / 2), ab(ca + fa / 2,
+                                                   fc[1] - fb / 2),
+                ab(ca + fa / 2, fc[1] + fb / 2), ab(ca - fa / 2,
+                                                   fc[1] + fb / 2)]
+        ents += SH.rounded_entities(loop, [fr] * 4)
+    pl = {"origin": [float(v) for v in o - es * (t / 2.0)],
+          "normal": [float(v) for v in es], "uAxis": [0.0, 1.0, 0.0]}
+    sk = add(d, {"type": "Sketch", "name": "Wheel plate outline",
+                 "plane": pl, "entities": ents})
+    add(d, {"type": "Extrude", "name": "Wheel plate", "sketch_id": sk,
+            "distance": float(t), "mode": "new_body", "end_mode": "blind"})
+    # the grips: an oval section in (a, s), extruded along b
+    G = FW.GRIP
+    for sg, tag in ((1.0, "L"), (-1.0, "R")):
+        a0, a1 = sorted((sg * G["a"][0], sg * G["a"][1]))
+        s0, s1 = G["s"]
+        # sketch plane normal b: u = a (+y), v = b x y = s
+        sec = [(a0, s0), (a1, s0), (a1, s1), (a0, s1)]
+        pl = {"origin": [float(v) for v in o + eb * G["b"][0]],
+              "normal": [float(v) for v in eb], "uAxis": [0.0, 1.0, 0.0]}
+        sk = add(d, {"type": "Sketch", "name": f"Grip {tag} section",
+                     "plane": pl, "entities": SH.rounded_entities(
+                         sec, [G["r_sec"]] * 4)})
+        fid = add(d, {"type": "Extrude", "name": f"Grip {tag}",
+                      "sketch_id": sk,
+                      "distance": float(G["b"][1] - G["b"][0]),
+                      "mode": "new_body", "end_mode": "blind"})
+        d.call("set_appearance", feature_id=fid, **SH.SUEDE)
+
+
+def uj_bodies(nm, P, ua, ub):
+    """A U-joint at P (x, z) between shafts along ua and ub (x, z unit
+    vectors in the centre plane): yoke A's hub on shaft a and its two
+    ears holding the cross's pin along y, yoke B's hub and ears holding
+    its pin across shaft b in the plane, the cross."""
+    import fs_shapes as SH
+    P3 = np.array([P[0], 0.0, P[1]])
+    a3 = np.array([ua[0], 0.0, ua[1]])
+    b3 = np.array([ub[0], 0.0, ub[1]])
+    y3 = np.array([0.0, 1.0, 0.0])
+    na = np.cross(y3, a3)               # in the plane, square to shaft a
+    nb = np.cross(y3, b3)
+    out = []
+    for tag, ax, lo, hi in (("A", -a3, 14.0, 32.0), ("B", b3, 14.0,
+                                                      32.0)):
+        out.append(SH.rev(f"{nm} yoke {tag} hub", P3 + ax * lo, ax,
+                          [(0.0, 0.0), (12.0, 0.0, 1.0), (12.0, hi - lo),
+                           (0.0, hi - lo)], look=SH.STEEL))
+    for s_ in (1.0, -1.0):
+        # yoke A's ears: normal y, at y +-(9..12.5), along shaft a from
+        # -14 to +6, across it +-8
+        # (each plate extrudes along u x v: -y for A's, -nb for B's, so it
+        # is laid from its outer face)
+        out.append(SH.rplate(f"{nm} yoke A ear {s_:+.0f}",
+                             P3 + y3 * (12.5 if s_ > 0 else -9.0),
+                             -a3, na, [(-6.0, -8.0), (14.0, -8.0),
+                                       (14.0, 8.0), (-6.0, 8.0)], 3.5,
+                             [6.0, 0.0, 0.0, 6.0], look=SH.STEEL))
+        out.append(SH.rplate(f"{nm} yoke B ear {s_:+.0f}",
+                             P3 + nb * (12.5 if s_ > 0 else -9.0),
+                             b3, y3, [(-6.0, -8.0), (14.0, -8.0),
+                                      (14.0, 8.0), (-6.0, 8.0)], 3.5,
+                             [6.0, 0.0, 0.0, 6.0], look=SH.STEEL))
+    out.append(SH.rev(f"{nm} cross pin a", P3 - y3 * 12.5, y3,
+                      [(0.0, 0.0), (5.5, 0.0), (5.5, 25.0), (0.0, 25.0)],
+                      look=SH.ZINC))
+    out.append(SH.rev(f"{nm} cross pin b", P3 - nb * 12.5, nb,
+                      [(0.0, 0.0), (5.5, 0.0), (5.5, 25.0), (0.0, 25.0)],
+                      look=SH.ZINC))
+    return out
+
+
 def build_steering(d, st):
-    """Wheel (rim, centre plate) and the column in two parts: 'Steering
-    wheel' (what T 2.8.6/2.8.8 measure) and 'Steering column' (quick
-    release, column, bearing, joints, shafts, pinion housing)."""
+    """Wheel (its plate and grips, fs_wheel) and the column in two parts:
+    'Steering wheel' (what T 2.8.6/2.8.8 measure) and 'Steering column'
+    (column, bearing, joints, shafts, pinion housing)."""
     W, u1 = st["W"], st["u1"]
-    r_rim = S.WHEEL_DIAMETER_MM / 2.0
-    g = S.WHEEL_GRIP_MM / 2.0
-    part(d, "Steering wheel")
-    n = (-u1[1], u1[0])
-    c = (W[0] + r_rim * n[0], W[1] + r_rim * n[1])
-    sk = add(d, {"type": "Sketch", "name": "Rim section",
-                 "plane": T._plane_xz(0.0),
-                 "entities": [T._circle(c, g)]})
-    add(d, {"type": "Revolve", "name": "Rim", "sketch_id": sk,
-            "axis": {"kind": "custom", "origin": pt3(W),
-                     "direction": [u1[0], 0.0, u1[1]]},
-            "angle_deg": 360.0, "mode": "new_body"})
     t = C.WHEEL_PLATE_T
-    rp = C.WHEEL_PLATE_D / 2.0
-    revolve(d, "Centre plate", W, u1, [(-t / 2, 0.0), (t / 2, 0.0),
-                                        (t / 2, rp), (-t / 2, rp)])
+    part(d, "Steering wheel")
+    build_wheel_shell(d, W, u1, t)
     J1, J2, E = st["J1"], st["J2"], st["pinion_end"]
     u2, u3 = st["u2"], st["u3"]
     # the quick release itself is bought (XAP ME0001) and built with the
@@ -202,21 +287,26 @@ def build_steering(d, st):
              (-C.BEARING_LEN / 2, C.BEARING_D / 2)])
     for nm, P, ua, ub in (("Upper U-joint", J1, u1, u2),
                           ("Lower U-joint", J2, u2, u3)):
-        # envelope: a cylinder along the bisector of the two shafts
-        bis = (ua[0] + ub[0], ua[1] + ub[1])
-        L = math.hypot(*bis)
-        bis = (bis[0] / L, bis[1] / L)
-        fid = revolve(d, nm, P, bis, [(-C.UJ_LEN / 2, 0.0),
-                                      (C.UJ_LEN / 2, 0.0),
-                                      (C.UJ_LEN / 2, C.UJ_D / 2),
-                                      (-C.UJ_LEN / 2, C.UJ_D / 2)])
-        # the envelope is solid; a bought steel needle-bearing joint of
-        # this class weighs ~385 g (a Borgeson 3/4 in steel joint is
-        # listed at 0.85 lb by a retailer: an estimate, not a datasheet),
-        # not the solid's 631 g (the mass round)
-        d.call("set_mass_override", feature_id=fid,
-               density_kg_m3=UJ_KG / (math.pi * (C.UJ_D / 2) ** 2
-                                      * C.UJ_LEN * 1e-9))
+        # a needle-bearing U-joint as its kind is drawn: two yokes (a hub
+        # on each shaft and two ears), the cross between them; inside the
+        # old envelope (dia 40 x 64 on the bisector). A bought steel 3/4
+        # in joint weighs ~385 g (a Borgeson listed at 0.85 lb by a
+        # retailer: an estimate), shared over its bodies by volume
+        import fs_shapes as SH
+        import stage_systems as SS
+        bodies = uj_bodies(nm, P, ua, ub)
+        fids = [SS.build_body(d, b) for b in bodies]
+        for f, b in zip(fids, bodies):
+            if b.get("look"):
+                d.call("set_appearance", feature_id=f, **b["look"])
+        vols = {b_["name"]: b_["volume_mm3"] for b_ in d.call(
+            "mass_properties", part="Steering column")["bodies"]}
+        vt = sum(vols.get(b["name"], 0.0) for b in bodies)
+        for f, b in zip(fids, bodies):
+            v = vols.get(b["name"], 0.0)
+            if v > 0:
+                d.call("set_mass_override", feature_id=f,
+                       mass_g=1000.0 * UJ_KG * v / vt)
     shaft(d, "Intermediate shaft", at(J1, u2, C.UJ_LEN / 2.0 - 2.0),
           at(J2, u2, -C.UJ_LEN / 2.0 + 2.0), C.SHAFT[0], C.SHAFT[1])
     # the pinion's housing from the lower joint to the rack housing's top
