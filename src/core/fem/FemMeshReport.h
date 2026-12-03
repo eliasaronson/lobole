@@ -102,6 +102,30 @@ struct MeshBodyReport {
   std::vector<int> looseDomains;
 };
 
+// A thin wall a tet10 mesh crosses with one element whose elements are
+// long against the wall and its curvature
+// (docs/simulation/README.md#coarse-tet10-on-a-thin-wall): per face, the
+// wall (the median distance across it of the tets that cross it alone),
+// the elements' longest edge h, the angle between neighbouring triangles
+// (h / R on a curved face), and their measure h^2 / (R t), each triangle's
+// weighed by its area. A curved quadratic element that long against its
+// wall locks in membrane, so the wall reads stiff: measured, a 1.2 mm tube
+// at R 20 half as soft as it is at 10-20 mm elements (measure 4 and over),
+// within 3 % at 4 mm (0.7). A flat wall measures 0: one tet10 through it
+// bends right.
+struct CoarseWallFace {
+  int face = -1;
+  double wallMm = 0.0;
+  double elementMm = 0.0;
+  double radiusMm = 0.0; // 0: flat
+  double measure = 0.0;
+  glm::dvec3 at{0.0}; // the face's worst triangle's middle
+};
+inline constexpr double kCoarseWallMeasure = 1.0;
+// The faces of `mesh` past `threshold`, worst first.
+std::vector<CoarseWallFace> CoarseWalls(const FemMesh& mesh,
+                                        double threshold = kCoarseWallMeasure);
+
 // `asked` is what the mesh was made with (its per-face refinements are
 // checked against what came out); `autoSize` the global size used when
 // asked.maxSize is 0.

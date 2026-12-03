@@ -40,6 +40,26 @@ namespace fem::shell {
 inline constexpr const char* kShellSolverName =
     "cpu (shell, Eigen SimplicialLDLT)";
 
+// An orthotropic ply's material in its own axes (1 along the fibre, 2
+// across it in the ply, 3 through it): moduli in MPa, density in t/mm^3,
+// and its strengths in MPa when it states them (all five, or none).
+struct PlyMaterial {
+  std::string name;
+  double e1 = 0.0, e2 = 0.0, g12 = 0.0, nu12 = 0.0, g13 = 0.0, g23 = 0.0;
+  double density = 0.0;
+  bool strengths = false;
+  double xt = 0.0, xc = 0.0, yt = 0.0, yc = 0.0, s12 = 0.0;
+};
+
+// One ply of a laminate: its material (an index into
+// Section::plyMaterials), thickness and fibre angle from the section's
+// reference direction, positive about the shell's top normal.
+struct Ply {
+  int material = 0;
+  double thicknessMm = 0.0;
+  double angleDeg = 0.0;
+};
+
 // A section's stiffness and mass per unit area. Strains are the
 // mid-surface's membrane strain (exx, eyy, gxy) and curvature (kxx, kyy,
 // 2kxy), in the element's own axes; transverse shear (gxz, gyz).
@@ -54,9 +74,44 @@ struct Section {
   // stresses recovered there (an isotropic section's one material).
   std::array<double, 9> Q{};
   Material material;
+  // A laminate (docs/simulation/README.md#laminates): its plies bottom (the
+  // wall's far side) to top (the picked side), z from the mid-surface, and
+  // the world direction its angles are measured from, projected onto each
+  // element. A, B, D and S above are then the laminate's in the reference
+  // direction's axes; each element turns them into its own.
+  std::vector<PlyMaterial> plyMaterials;
+  std::vector<Ply> plies;
+  glm::dvec3 reference{1.0, 0.0, 0.0};
+  bool Layered() const { return !plies.empty(); }
   // An isotropic plate of `m` and thickness `t`: the shear factor 5/6.
   static Section Isotropic(const Material& m, double t);
+  // A laminate by classical laminate theory: A, B, D summed over the plies
+  // and the transverse shear 5/6 of the plies' own. Its thickness is the
+  // plies'.
+  static Section Laminate(std::vector<PlyMaterial> materials,
+                          std::vector<Ply> plies, const glm::dvec3& reference);
 };
+
+// A ply's plane-stress stiffness in its own axes (Q11 Q12 0; Q12 Q22 0; 0 0
+// Q66), and turned by `angleRad` into the axes it lies at that angle from:
+// Q-bar = T^T Q T, T taking an engineering strain into the ply's axes.
+std::array<double, 9> PlyStiffness(const PlyMaterial& m);
+std::array<double, 9> PlyStiffnessAt(const PlyMaterial& m, double angleRad);
+// The strain (exx, eyy, gxy) in axes at `angleRad`: (e11, e22, g12).
+std::array<double, 3> StrainToPly(const std::array<double, 3>& e,
+                                  double angleRad);
+
+// A ply's failure indices under its stress (s1, s2, t12, MPa): the max
+// stress criterion's largest ratio and which (fibre_tension,
+// fibre_compression, matrix_tension, matrix_compression, shear), and Tsai-Wu
+// (F12 = -1/2 sqrt(F11 F22)) as the inverse of its strength ratio, so both
+// read 1 at failure and scale with the load.
+struct PlyFailure {
+  double maxStress = 0.0;
+  const char* mode = "";
+  double tsaiWu = 0.0;
+};
+PlyFailure PlyFailureOf(const PlyMaterial& m, double s1, double s2, double t12);
 
 // A node carried by another as on a rigid link: its six DOF follow
 // `master`'s, u_s = u_m + theta_m x (x_s - x_m) and theta_s = theta_m
@@ -72,6 +127,18 @@ struct Tie {
 // The shell model: its mid-surface triangulated. `normals` point to the
 // side the wall was picked on (its top), unit, one a node; each element is
 // oriented by them.
+// Solid tet10 elements in the same model: a solid body the shell is tied
+// to (docs/simulation/README.md#a-shell-tied-to-a-solid). Their nodes are
+// the model's from `firstNode` on, three DOF each (their rotations are not
+// numbered, and carry nothing); each tet in FemMesh's node order.
+struct Solid {
+  int firstNode = -1; // -1: no solid elements
+  std::vector<std::array<int, 10>> tets;
+  std::vector<int> tetMaterial; // index into materials, one a tet
+  std::vector<Material> materials;
+  bool On() const { return firstNode >= 0 && !tets.empty(); }
+};
+
 struct Model {
   std::vector<glm::dvec3> nodes; // mm, the mid-surface
   std::vector<glm::dvec3> normals;
@@ -80,6 +147,10 @@ struct Model {
   std::vector<int> triFace;    // the B-Rep face, -1 when none
   std::vector<Section> sections;
   std::vector<Tie> ties;
+  Solid solid;
+  bool IsSolidNode(int n) const {
+    return solid.firstNode >= 0 && n >= solid.firstNode;
+  }
 };
 
 // Six DOF a node: ux, uy, uz, rx, ry, rz.
@@ -128,6 +199,14 @@ struct CaseResult {
   // Per node, what the supports exert on the shell there (N, N mm), the
   // internal force less the load; zero at a node nothing holds.
   std::vector<Dof6> reaction;
+  // A laminate's plies (docs/simulation/README.md#laminates): for each
+  // section, empty for an isotropic one, each ply's peaks over the elements
+  // of that section, read in the ply's own axes at its bottom and top.
+  // fem::PlyPeak, in the elements of that section.
+  std::vector<std::vector<PlyPeak>> plies;
+  // The solid elements' stress at their nodes (model.solid), averaged by
+  // element volume, indexed from solid.firstNode; empty without them.
+  std::vector<Stress> solidStress;
   // What every load of the case adds up to (N, and about the origin N mm).
   glm::dvec3 appliedN{0.0};
   glm::dvec3 appliedMomentNmm{0.0};

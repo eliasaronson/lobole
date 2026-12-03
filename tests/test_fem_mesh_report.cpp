@@ -379,3 +379,46 @@ TEST_CASE("check_study is empty for a study that runs, and finds a region "
 }
 
 #endif // HAVE_NETGEN
+
+TEST_CASE("A thin curved wall meshed one tet10 through and long is named "
+          "coarse; a flat one and a fine one are not",
+          "[fem][meshreport][mesher]") {
+  // The docs' tube (docs/simulation/README.md#coarse-tet10-on-a-thin-wall):
+  // R 20, a 1.2 mm wall, 200 long. tet10 read it half as soft as it is at
+  // 10 and 20 mm elements and within 3 % at 4 mm.
+  CADShape outer = CADKernel::Instance().CreateCylinder(
+      glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), 20, 200);
+  CADShape bore = CADKernel::Instance().CreateCylinder(
+      glm::vec3(0, 0, -1), glm::vec3(0, 0, 1), 18.8, 202);
+  CADShape tube = outer.Difference(bore);
+  std::string err;
+  const auto measure = [&](const TopoDS_Shape& s, double size) {
+    fem::MeshSettings ms;
+    ms.maxSize = size;
+    auto mesh = fem::Mesh(s, ms, &err);
+    INFO(err);
+    REQUIRE(mesh.has_value());
+    const auto all = fem::CoarseWalls(*mesh, 0.0);
+    double worst = 0.0;
+    for (const auto& c : all)
+      worst = std::max(worst, c.measure);
+    std::printf("coarse walls at %.0f mm: %zu faces, worst h^2/(R t) %.3g "
+                "(%zu past the threshold)\n",
+                size, all.size(), worst, fem::CoarseWalls(*mesh).size());
+    return std::pair{worst, fem::CoarseWalls(*mesh)};
+  };
+  const auto [m20, c20] = measure(tube.GetShape(), 20.0);
+  CHECK(m20 > 2.0 * fem::kCoarseWallMeasure);
+  // One wall, reported once (its inner and outer faces are its two sides).
+  REQUIRE(c20.size() == 1);
+  CHECK_THAT(c20.front().wallMm, WithinRel(1.2, 0.15));
+  CHECK(c20.front().radiusMm > 5.0);
+  const auto [m4, c4] = measure(tube.GetShape(), 4.0);
+  CHECK(m4 < fem::kCoarseWallMeasure);
+  CHECK(c4.empty());
+  // A flat plate one element through at 20 mm (right, one tet10 through).
+  CADShape plate = CADKernel::Instance().CreateBox(200, 60, 1);
+  const auto [mf, cf] = measure(plate.GetShape(), 20.0);
+  CHECK(mf < 0.05);
+  CHECK(cf.empty());
+}

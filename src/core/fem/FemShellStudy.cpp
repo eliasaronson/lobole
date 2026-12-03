@@ -11,6 +11,9 @@
 #include "core/Feature.h"
 #include "core/fem/Calculix.h"
 #include "core/fem/FemMesher.h"
+#ifdef HAVE_FEM_SOLVER
+#include "core/fem/FemSolverInternal.h"
+#endif
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -368,46 +371,149 @@ std::string ShellStudyRefusal(const Study& study) {
   return {};
 }
 
+std::string LayupRefusal(const Layup& layup) {
+  if (!layup.On())
+    return {};
+  const double rl = std::sqrt(layup.reference[0] * layup.reference[0] +
+                              layup.reference[1] * layup.reference[1] +
+                              layup.reference[2] * layup.reference[2]);
+  if (!(rl > 0.0) || !std::isfinite(rl))
+    return "its reference_direction is not a direction (a non-zero [x, y, "
+           "z])";
+  std::set<std::string> names;
+  for (const PlyMaterialSpec& m : layup.materials) {
+    const std::string at = "ply material '" + m.name + "'";
+    if (m.name.empty())
+      return "a ply material has no name";
+    if (!names.insert(m.name).second)
+      return at + " is stated twice";
+    const struct {
+      const char* key;
+      double v;
+    } positive[] = {{"e1_gpa", m.e1Gpa},   {"e2_gpa", m.e2Gpa},
+                    {"g12_gpa", m.g12Gpa}, {"g13_gpa", m.g13Gpa},
+                    {"g23_gpa", m.g23Gpa}, {"density_kg_m3", m.densityKgM3}};
+    for (const auto& p : positive)
+      if (!(p.v > 0.0) || !std::isfinite(p.v))
+        return at + ": " + p.key + " must be a positive number";
+    // The ply's plane-stress stiffness positive: nu12^2 E2/E1 < 1.
+    if (!(m.nu12 >= 0.0) || !(m.nu12 * m.nu12 * m.e2Gpa / m.e1Gpa < 1.0))
+      return at + ": nu12 must lie in [0, sqrt(e1/e2)) for the ply to be "
+                  "stable";
+    if (m.strengths)
+      for (const double v : {m.xtMpa, m.xcMpa, m.ytMpa, m.ycMpa, m.s12Mpa})
+        if (!(v > 0.0) || !std::isfinite(v))
+          return at + ": its strengths (xt_mpa, xc_mpa, yt_mpa, yc_mpa, "
+                      "s12_mpa, each positive) come all five or none";
+  }
+  for (size_t k = 0; k < layup.plies.size(); ++k) {
+    const PlySpec& p = layup.plies[k];
+    const std::string at = "ply " + std::to_string(k + 1);
+    if (!names.count(p.material)) {
+      std::string known;
+      for (const std::string& n : names)
+        known += (known.empty() ? "" : ", ") + n;
+      return at + " names material '" + p.material +
+             "', which the layup does not state; it states: " +
+             (known.empty() ? std::string("none") : known);
+    }
+    if (!(p.thicknessMm > 0.0) || !std::isfinite(p.thicknessMm))
+      return at + ": thickness_mm must be a positive number";
+    if (!std::isfinite(p.angleDeg))
+      return at + ": angle_deg must be a number";
+  }
+  return {};
+}
+
+shell::Section SectionOfLayup(const Layup& layup) {
+  std::vector<shell::PlyMaterial> mats;
+  std::map<std::string, int> index;
+  for (const PlyMaterialSpec& m : layup.materials) {
+    shell::PlyMaterial pm;
+    pm.name = m.name;
+    pm.e1 = m.e1Gpa * 1000.0;
+    pm.e2 = m.e2Gpa * 1000.0;
+    pm.g12 = m.g12Gpa * 1000.0;
+    pm.g13 = m.g13Gpa * 1000.0;
+    pm.g23 = m.g23Gpa * 1000.0;
+    pm.nu12 = m.nu12;
+    pm.density = m.densityKgM3 * 1e-12;
+    pm.strengths = m.strengths;
+    pm.xt = m.xtMpa;
+    pm.xc = m.xcMpa;
+    pm.yt = m.ytMpa;
+    pm.yc = m.ycMpa;
+    pm.s12 = m.s12Mpa;
+    index[m.name] = static_cast<int>(mats.size());
+    mats.push_back(std::move(pm));
+  }
+  std::vector<shell::Ply> plies;
+  for (const PlySpec& p : layup.plies)
+    plies.push_back({index.at(p.material), p.thicknessMm, p.angleDeg});
+  return shell::Section::Laminate(
+      std::move(mats), std::move(plies),
+      glm::dvec3(layup.reference[0], layup.reference[1], layup.reference[2]));
+}
+
 bool ResolveShells(const Document& part, const SimGeometry& geometry,
                    std::vector<ResolvedShell>& out, std::string* error) {
   out.clear();
   const std::vector<::Body>& bodies = part.GetBodies();
+  const auto bodyNamed = [&](const std::string& name) {
+    for (size_t b = 0; b < bodies.size(); ++b)
+      if (bodies[b].name == name)
+        return static_cast<int>(b);
+    return -1;
+  };
+  const auto knownBodies = [&]() {
+    std::string known;
+    for (const ::Body& b : bodies)
+      known += (known.empty() ? "" : ", ") + b.name;
+    return known;
+  };
+  // Each region's body and faces; several regions of one body are its
+  // zones, merged below.
+  struct Zone {
+    size_t region = 0;
+    std::vector<int> faces;
+  };
+  std::vector<int> order;                 // bodies, in first-named order
+  std::map<int, std::vector<Zone>> zones; // body -> its regions
   for (size_t r = 0; r < geometry.shells.size(); ++r) {
     const ShellRegion& region = geometry.shells[r];
     const std::string what = "shell " + std::to_string(r + 1);
-    ResolvedShell rs;
+    int bodyIndex = -1;
     std::vector<int> faces;
     if (region.faces.empty()) {
-      for (size_t b = 0; b < bodies.size(); ++b)
-        if (bodies[b].name == region.body)
-          rs.bodyIndex = static_cast<int>(b);
-      if (rs.bodyIndex < 0) {
-        std::string known;
-        for (const ::Body& b : bodies)
-          known += (known.empty() ? "" : ", ") + b.name;
+      bodyIndex = bodyNamed(region.body);
+      if (bodyIndex < 0)
         return Refuse(error, what + ": the part has no body '" + region.body +
-                                 "'; it has: " + known);
-      }
+                                 "'; it has: " + knownBodies());
     } else {
       for (const ElementRef& ref : region.faces) {
         ResolvedFace rf;
         if (!ResolveFace(part, ref, what + "'s face", rf, error))
           return false;
-        if (rs.bodyIndex >= 0 && rf.bodyIndex != rs.bodyIndex)
+        if (bodyIndex >= 0 && rf.bodyIndex != bodyIndex)
           return Refuse(error, what + ": its faces lie on two bodies ('" +
-                                   bodies[rs.bodyIndex].name + "' and '" +
+                                   bodies[bodyIndex].name + "' and '" +
                                    bodies[rf.bodyIndex].name +
                                    "'); a shell is one body's wall");
-        rs.bodyIndex = rf.bodyIndex;
+        bodyIndex = rf.bodyIndex;
         faces.push_back(rf.faceIndex);
       }
     }
-    const ::Body& body = bodies[rs.bodyIndex];
+    if (const std::string why = LayupRefusal(region.layup); !why.empty())
+      return Refuse(error, what + "'s layup: " + why);
+    if (region.layup.On() && region.thickness.value > 0.0)
+      return Refuse(error, what + ": a layup's wall is its plies'; state "
+                                  "thickness_mm or a layup, not both");
+    const ::Body& body = bodies[bodyIndex];
     const TopoDS_Shape shape = body.shape.GetShape();
-    const std::vector<TopoDS_Face> all = FacesOf(shape);
     if (faces.empty()) {
       // One side of the sheet: from its largest face, every face joined
       // to it smoothly.
+      const std::vector<TopoDS_Face> all = FacesOf(shape);
       int seed = -1;
       double best = 0.0;
       for (size_t f = 0; f < all.size(); ++f) {
@@ -431,16 +537,60 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     }
     std::sort(faces.begin(), faces.end());
     faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
-    for (const ResolvedShell& o : out)
-      if (o.bodyIndex == rs.bodyIndex)
-        return Refuse(error, what + ": body '" + body.name +
-                                 "' already has a shell; one shell a body, "
-                                 "its faces all listed in it");
-    // The wall: stated (or the sheet's gauge), checked against what is
-    // measured across each face; else measured.
-    double stated = region.thickness.value;
-    if (!(stated > 0.0) && part.SheetMetal())
-      stated = part.SheetMetal()->thickness;
+    if (!zones.count(bodyIndex))
+      order.push_back(bodyIndex);
+    for (const Zone& z : zones[bodyIndex])
+      for (const int f : faces)
+        if (std::binary_search(z.faces.begin(), z.faces.end(), f))
+          return Refuse(error, what + ": " + FaceLabel(body, f) + " is shell " +
+                                   std::to_string(z.region + 1) +
+                                   "'s too; a face is one region's (its own "
+                                   "wall or layup)");
+    zones[bodyIndex].push_back({r, std::move(faces)});
+  }
+  // A tied body: a solid of the part, not a shell itself, tied to one shell.
+  std::map<int, int> tiedBy; // solid body -> shell body
+  for (size_t r = 0; r < geometry.shells.size(); ++r)
+    for (const std::string& name : geometry.shells[r].tie) {
+      const std::string what = "shell " + std::to_string(r + 1);
+      const int b = bodyNamed(name);
+      if (b < 0)
+        return Refuse(error, what + " ties body '" + name +
+                                 "', which the part does not have; it has: " +
+                                 knownBodies());
+      if (zones.count(b))
+        return Refuse(error, what + " ties body '" + name +
+                                 "', which is a shell itself: a tie joins "
+                                 "a shell to a solid");
+      int self = -1;
+      for (const auto& [body, zs] : zones)
+        for (const Zone& z : zs)
+          if (z.region == r)
+            self = body;
+      const auto [it, fresh] = tiedBy.emplace(b, self);
+      if (!fresh && it->second != self)
+        return Refuse(error, what + " ties body '" + name +
+                                 "', which another shell ties already: a "
+                                 "solid is tied to one shell");
+    }
+  for (const int bodyIndex : order) {
+    const ::Body& body = bodies[bodyIndex];
+    const std::string what = "body '" + body.name + "''s shell";
+    ResolvedShell rs;
+    rs.bodyIndex = bodyIndex;
+    // Every zone's faces, each with its region.
+    std::vector<std::pair<int, size_t>> faceRegion;
+    for (const Zone& z : zones[bodyIndex]) {
+      rs.regions.push_back(z.region);
+      for (const int f : z.faces)
+        faceRegion.push_back({f, z.region});
+    }
+    std::sort(faceRegion.begin(), faceRegion.end());
+    std::vector<int> faces;
+    for (const auto& [f, r] : faceRegion)
+      faces.push_back(f);
+    const TopoDS_Shape shape = body.shape.GetShape();
+    const std::vector<TopoDS_Face> all = FacesOf(shape);
     std::vector<std::vector<WallRay>> rays;
     const std::vector<double> walls = WallsAcross(shape, all, faces, &rays);
     // Two picked faces each the other's far side are both sides of one
@@ -471,27 +621,57 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
                                "would be modelled twice. Pick one of them");
     }
     rs.plan.faces = faces;
+    // Each region's section: a layup is a section of its own, one for the
+    // region; a wall is the region's stated one, the sheet's gauge, or each
+    // face's own.
+    std::map<size_t, int> layupOf;
     for (size_t i = 0; i < faces.size(); ++i) {
+      const size_t r = faceRegion[i].second;
+      const ShellRegion& region = geometry.shells[r];
+      const std::string zone = "shell " + std::to_string(r + 1);
       const std::optional<double> measured =
           walls[i] > 0.0 ? std::optional<double>(walls[i]) : std::nullopt;
+      double stated = region.layup.On() ? region.layup.ThicknessMm()
+                                        : region.thickness.value;
+      if (!(stated > 0.0) && part.SheetMetal())
+        stated = part.SheetMetal()->thickness;
+      int layup = -1;
+      if (region.layup.On()) {
+        auto it = layupOf.find(r);
+        if (it == layupOf.end()) {
+          it =
+              layupOf.emplace(r, static_cast<int>(rs.plan.layups.size())).first;
+          rs.plan.layups.push_back(region.layup);
+        }
+        layup = it->second;
+      }
+      rs.plan.faceLayup.push_back(layup);
       if (stated > 0.0) {
         if (measured && std::abs(*measured - stated) > 0.1 * stated)
-          return Refuse(error, what + ": the wall under " +
-                                   FaceLabel(body, faces[i]) + " measures " +
-                                   Mm(*measured) + ", not the " + Mm(stated) +
-                                   " stated (accepted: within a tenth); "
-                                   "state its wall, or leave thickness_mm "
-                                   "out to take each face's own");
+          return Refuse(
+              error,
+              zone + ": the wall under " + FaceLabel(body, faces[i]) +
+                  " measures " + Mm(*measured) + ", not the " + Mm(stated) +
+                  (region.layup.On() ? " its plies add up to" : " stated") +
+                  " (accepted: within a tenth); " +
+                  (region.layup.On()
+                       ? std::string("state the plies of that wall")
+                       : std::string("state its wall, or leave "
+                                     "thickness_mm out to take each "
+                                     "face's own")));
         rs.plan.thickness.push_back(stated);
       } else {
         if (!measured || !(*measured > 0.0))
-          return Refuse(error, what + ": the wall under " +
+          return Refuse(error, zone + ": the wall under " +
                                    FaceLabel(body, faces[i]) +
                                    " could not be measured; state "
                                    "thickness_mm");
         rs.plan.thickness.push_back(*measured);
       }
     }
+    for (const auto& [solid, shellBody] : tiedBy)
+      if (shellBody == bodyIndex)
+        rs.plan.tied.push_back(solid);
     // What the faces model, against the body.
     rs.plan.bodyVolumeMm3 = body.shape.Volume();
     double pickedArea = 0.0;
@@ -598,6 +778,27 @@ bool PlanSimShells(const Document& part, const SimGeometry& geometry,
                                  "' is a shell, and a shell is solved alone: "
                                  "not in a bonded group or beside a contact");
       bp.shell = std::make_shared<const ShellPlan>(rs.plan);
+      if (!rs.plan.tied.empty() && study.type != AnalysisType::Static)
+        return Refuse(error, "body '" + bp.bodyName +
+                                 "' is a shell tied to a solid, which is "
+                                 "solved static; its modal solve is not "
+                                 "built");
+      for (const int t : rs.plan.tied) {
+        const StudyBodyPlan* solid = nullptr;
+        for (const StudyBodyPlan& o : plan.bodies)
+          if (o.bodyIndex == t)
+            solid = &o;
+        if (solid == nullptr)
+          return Refuse(error, "body '" + bp.bodyName + "' is tied to body " +
+                                   std::to_string(t) +
+                                   ", which the study does not solve");
+        if (!solid->members.empty() || !solid->partners.empty() ||
+            !solid->contacts.empty())
+          return Refuse(error, "body '" + solid->bodyName +
+                                   "' is tied to the shell '" + bp.bodyName +
+                                   "', and a tied solid is not in a bonded "
+                                   "group or beside a contact");
+      }
     }
   return true;
 }
@@ -615,8 +816,11 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   shell::Model& m = job->model;
   const size_t nn = surf->nodes.size();
   std::map<int, double> faceT;
-  for (size_t i = 0; i < sp.faces.size(); ++i)
+  std::map<int, int> faceLayup;
+  for (size_t i = 0; i < sp.faces.size(); ++i) {
     faceT[sp.faces[i]] = sp.thickness[i];
+    faceLayup[sp.faces[i]] = i < sp.faceLayup.size() ? sp.faceLayup[i] : -1;
+  }
   // Each face's triangles turned to its outward normal: Netgen keeps a
   // face's orientation over all of it, so its largest triangle says which
   // way.
@@ -670,13 +874,17 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   }
   m.tris = tris;
   m.triFace = surf->triFace;
-  std::map<double, int> sectionOf;
+  // A section a wall (the body's material) or a laminate (its layup's).
+  std::map<std::pair<int, double>, int> sectionOf;
   for (size_t t = 0; t < tris.size(); ++t) {
-    const double th = faceT[surf->triFace[t]];
-    auto it = sectionOf.find(th);
+    const int lay = faceLayup[surf->triFace[t]];
+    const double th = lay >= 0 ? 0.0 : faceT[surf->triFace[t]];
+    auto it = sectionOf.find({lay, th});
     if (it == sectionOf.end()) {
-      it = sectionOf.emplace(th, static_cast<int>(m.sections.size())).first;
-      m.sections.push_back(shell::Section::Isotropic(bp.mat, th));
+      it = sectionOf.emplace(std::pair{lay, th}, int(m.sections.size())).first;
+      m.sections.push_back(lay >= 0 ? SectionOfLayup(sp.layups[lay])
+                                    : shell::Section::Isotropic(bp.mat, th));
+      job->sectionLaminate.push_back(lay);
     }
     m.triSection.push_back(it->second);
   }
@@ -1073,6 +1281,73 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     }
   }
 
+  // Where two zones' walls differ (#thick-to-thin-junctions), a node their
+  // faces share is split: a copy on each wall's own mid-surface (half that
+  // wall in from the picked side, along that wall's own normal), the
+  // thickest's the node itself and every other tied to it as a rigid link,
+  // the offset between the mid-surfaces carried exactly. A node held, or
+  // already in a tie, keeps the walls' mean.
+  {
+    std::vector<char> busy(nn, 0);
+    for (const shell::Hold& h : job->holds)
+      busy[h.node] = 1;
+    for (const shell::Tie& t : m.ties)
+      busy[t.slave] = busy[t.master] = 1;
+    std::vector<std::vector<int>> trisAt(nn);
+    for (size_t t = 0; t < tris.size(); ++t)
+      for (int k = 0; k < 3; ++k)
+        trisAt[tris[t][k]].push_back(static_cast<int>(t));
+    for (size_t i = 0; i < nn; ++i) {
+      if (busy[i] || trisAt[i].empty())
+        continue;
+      // Its triangles by wall: the walls more than 1 % apart.
+      std::map<double, std::vector<int>> byWall;
+      for (const int t : trisAt[i]) {
+        const double th = faceT[surf->triFace[t]];
+        bool merged = false;
+        for (auto& [w, list] : byWall)
+          if (std::abs(w - th) <= 0.01 * std::max(w, th)) {
+            list.push_back(t);
+            merged = true;
+            break;
+          }
+        if (!merged)
+          byWall[th].push_back(t);
+      }
+      if (byWall.size() < 2)
+        continue;
+      const auto place = [&](double w, const std::vector<int>& list) {
+        glm::dvec3 n(0.0);
+        for (const int t : list)
+          n += glm::cross(surf->nodes[tris[t][1]] - surf->nodes[tris[t][0]],
+                          surf->nodes[tris[t][2]] - surf->nodes[tris[t][0]]);
+        n = glm::length(n) > 0.0 ? glm::normalize(n) : m.normals[i];
+        return std::pair{surf->nodes[i] - 0.5 * w * n, n};
+      };
+      // The thickest wall keeps the node.
+      auto thick = std::prev(byWall.end());
+      const auto [pm, nm] = place(thick->first, thick->second);
+      m.nodes[i] = pm;
+      m.normals[i] = nm;
+      for (auto it = byWall.begin(); it != thick; ++it) {
+        const auto [pc, nc] = place(it->first, it->second);
+        const int copy = static_cast<int>(m.nodes.size());
+        m.nodes.push_back(pc);
+        m.normals.push_back(nc);
+        for (const int t : it->second)
+          for (int k = 0; k < 3; ++k)
+            if (m.tris[t][k] == static_cast<int>(i))
+              m.tris[t][k] = copy;
+        m.ties.push_back({copy, static_cast<int>(i)});
+        job->copies[static_cast<int>(i)].push_back(copy);
+      }
+    }
+    if (!job->copies.empty())
+      LOG_INFO("fem shell: {} nodes split where walls of different "
+               "thickness meet, each copy tied to the thickest's",
+               job->copies.size());
+  }
+
   // The drawn mesh: the picked faces where they were picked, tri6 with
   // straight midsides.
   FemMesh& d = jb.mesh;
@@ -1116,7 +1391,31 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   rep.modelledVolumeMm3 = sp.modelledVolumeMm3;
   rep.bodyVolumeMm3 = sp.bodyVolumeMm3;
   rep.leftOut = sp.leftOut;
+  rep.junctionNodes = static_cast<int>(job->copies.size());
+  for (size_t l = 0; l < sp.layups.size(); ++l) {
+    const Layup& lay = sp.layups[l];
+    StudyBodyResult::Shell::Laminate lam;
+    for (size_t i = 0; i < sp.faces.size(); ++i)
+      if (i < sp.faceLayup.size() && sp.faceLayup[i] == static_cast<int>(l))
+        lam.faces.push_back(sp.faces[i]);
+    lam.reference = lay.reference;
+    for (const PlySpec& p : lay.plies) {
+      StudyBodyResult::Shell::Laminate::Ply ply;
+      ply.material = p.material;
+      ply.thicknessMm = p.thicknessMm;
+      ply.angleDeg = p.angleDeg;
+      for (const PlyMaterialSpec& pm : lay.materials)
+        if (pm.name == p.material) {
+          ply.strengths = pm.strengths;
+          lam.massPerAreaKgM2 += pm.densityKgM3 * p.thicknessMm * 1e-3;
+        }
+      lam.plies.push_back(ply);
+    }
+    rep.laminates.push_back(std::move(lam));
+  }
 
+  job->tiedBodies = sp.tied;
+  job->shape = bp.shape;
   jb.bodyIndex = bp.bodyIndex;
   jb.bodyName = bp.bodyName;
   jb.mat = bp.mat;
@@ -1124,9 +1423,18 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   return true;
 }
 
-bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
+namespace {
+
+// SolveShellBody, or with a model of the shell and what is tied to it
+// (`model`, `holds`, `cases` all set: SolveTiedShell's), whose every case
+// answer is handed back in `allOut`.
+bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
                     StudyBodyResult& sbr, StudyRuntime& rt,
-                    const SolveOptions& options, std::string* error) {
+                    const SolveOptions& options, std::string* error,
+                    const shell::Model* model,
+                    const std::vector<shell::Hold>* holds,
+                    const std::vector<shell::Case>* givenCases,
+                    std::vector<shell::CaseResult>* allOut) {
   const ShellJob& job = *jb.shell;
   const std::string who = "body '" + jb.bodyName + "': ";
   shell::Options so;
@@ -1168,17 +1476,60 @@ bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
     }
     sbr.results.modalMassKg = massKg;
   } else {
-    std::vector<shell::Case> cases = job.cases;
+    std::vector<shell::Case> cases = givenCases ? *givenCases : job.cases;
     const glm::dvec3 g = in.gravity * 1000.0; // m/s^2 -> mm/s^2
     for (shell::Case& c : cases)
       c.gravity = g;
     const auto all =
-        shell::SolveStatic(job.model, job.holds, cases, &err, so, &stats);
+        shell::SolveStatic(model ? *model : job.model,
+                           holds ? *holds : job.holds, cases, &err, so, &stats);
     if (!all)
       return Refuse(error, who + err);
+    if (allOut)
+      *allOut = *all;
     const double yield = jb.mat.yieldMPa;
+    // A node of a laminate's element has no yield to read (its plies'
+    // failure indices are its strength): no factor of safety there.
+    std::vector<char> layered(job.model.nodes.size(), 0);
+    for (size_t e = 0; e < job.model.tris.size(); ++e)
+      if (job.model.sections[job.model.triSection[e]].Layered())
+        for (const int n : job.model.tris[e])
+          layered[n] = 1;
+    for (const auto& [n, cs] : job.copies)
+      for (const int c : cs)
+        layered[n] = layered[n] || layered[c];
     std::vector<FemResults> results;
-    for (const shell::CaseResult& cr : *all) {
+    size_t caseIndex = 0;
+    for (const shell::CaseResult& cr0 : *all) {
+      // A node split at a junction is drawn as the copy whose surfaces are
+      // the more stressed: the thin side's, as a rule.
+      shell::CaseResult crw;
+      const shell::CaseResult* use = &cr0;
+      if (!job.copies.empty()) {
+        crw = cr0;
+        for (const auto& [n, cs] : job.copies)
+          for (const int c : cs)
+            if (std::max(cr0.vmTop[c], cr0.vmBottom[c]) >
+                std::max(crw.vmTop[n], crw.vmBottom[n])) {
+              crw.top[n] = cr0.top[c];
+              crw.bottom[n] = cr0.bottom[c];
+              crw.vmTop[n] = cr0.vmTop[c];
+              crw.vmBottom[n] = cr0.vmBottom[c];
+            }
+        use = &crw;
+      }
+      const shell::CaseResult& cr = *use;
+      for (size_t s = 0; s < job.sectionLaminate.size(); ++s) {
+        const int l = job.sectionLaminate[s];
+        if (l < 0 || s >= cr.plies.size() || cr.plies[s].empty())
+          continue;
+        auto& peaks = sbr.shell.laminates[l].peaks;
+        if (peaks.size() <= caseIndex)
+          peaks.resize(caseIndex + 1);
+        // Two sections of one laminate (never: one a layup) would merge.
+        peaks[caseIndex] = cr.plies[s];
+      }
+      ++caseIndex;
       FemResults r;
       r.displacement = onDisplay(
           [&](int n) { return glm::dvec3(cr.u[n][0], cr.u[n][1], cr.u[n][2]); },
@@ -1202,7 +1553,8 @@ bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
         const double vb = shell::VonMises(r.stressBottom[k]);
         r.vonMises[k] = std::max(vt, vb);
         r.stress[k] = vt >= vb ? r.stressTop[k] : r.stressBottom[k];
-        if (yield > 0.0 && r.vonMises[k] > 0.0)
+        if (yield > 0.0 && r.vonMises[k] > 0.0 &&
+            !layered[job.displayOf[k].first])
           r.nodeFactorOfSafety[k] = yield / r.vonMises[k];
         if (r.vonMises[k] > r.maxVonMises) {
           r.maxVonMises = r.vonMises[k];
@@ -1216,10 +1568,14 @@ bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
           r.maxDispAt = jb.mesh.nodes[k];
         }
       }
-      if (yield > 0.0 && r.maxVonMises > 0.0) {
-        r.factorOfSafety = yield / r.maxVonMises;
-        r.fosAt = r.maxVmAt;
-      }
+      // The least of the nodes' (a laminate's have none).
+      for (size_t k = 0; k < nd; ++k)
+        if (r.nodeFactorOfSafety[k] < kUnboundedFactor &&
+            (r.factorOfSafety <= 0.0 ||
+             r.nodeFactorOfSafety[k] < r.factorOfSafety)) {
+          r.factorOfSafety = r.nodeFactorOfSafety[k];
+          r.fosAt = jb.mesh.nodes[k];
+        }
       for (const ShellJob::Support& s : job.supports) {
         FemResults::SupportReaction rr;
         rr.support = s.id;
@@ -1263,6 +1619,249 @@ bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
            job.model.tris.size(), stats.dofs, stats.factorNonZeros,
            stats.factorBytes / 1e9, stats.assembleSeconds, stats.factorSeconds);
   return true;
+}
+
+} // namespace
+
+bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
+                    StudyBodyResult& sbr, StudyRuntime& rt,
+                    const SolveOptions& options, std::string* error) {
+  return SolveShellWith(in, jb, sbr, rt, options, error, nullptr, nullptr,
+                        nullptr, nullptr);
+}
+
+bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
+                    const std::vector<StudyJobBody*>& solids,
+                    StudyBodyResult& sbr,
+                    std::vector<StudyBodyResult>& solidResults,
+                    StudyRuntime& rt, const SolveOptions& options,
+                    std::string* error) {
+#ifndef HAVE_FEM_SOLVER
+  (void)in, (void)jb, (void)solids, (void)sbr, (void)solidResults, (void)rt,
+      (void)options;
+  return Refuse(error, "built without Eigen: no solve");
+#else
+  const ShellJob& job = *jb.shell;
+  const std::string who = "body '" + jb.bodyName + "': ";
+  if (in.type != AnalysisType::Static)
+    return Refuse(error, who + "a shell tied to a solid is solved static; "
+                               "its modal solve is not built");
+  shell::Model m = job.model;
+  std::vector<shell::Hold> holds = job.holds;
+  std::vector<shell::Case> cases = job.cases;
+  const int shellNodes = static_cast<int>(m.nodes.size());
+  m.solid.firstNode = shellNodes;
+  // Each shell node's master (a node split at a junction, or tied across
+  // a filled edge, carries no DOF of its own).
+  std::vector<int> shellMaster(shellNodes);
+  std::iota(shellMaster.begin(), shellMaster.end(), 0);
+  for (const shell::Tie& t : m.ties)
+    shellMaster[t.slave] = t.master;
+  Bnd_Box box;
+  BRepBndLib::Add(job.shape, box);
+  double meanWall = 0.0;
+  for (const auto& [f, t] : job.report.faceThickness)
+    meanWall = std::max(meanWall, t);
+  const double tol = 0.02 * meanWall + 1e-4;
+  box.Enlarge(tol);
+  std::vector<int> offsets, tiedCount;
+  for (StudyJobBody* sp : solids) {
+    StudyJobBody& s = *sp;
+    const std::string sw =
+        "body '" + s.bodyName + "' (tied to '" + jb.bodyName + "'): ";
+    if (!s.pins.empty() || !s.contacts.empty() || !s.stabilized.empty() ||
+        !s.rigidPartners.empty())
+      return Refuse(error, sw + "a tied solid takes fixed and held supports, "
+                                "forces, pressures and gravity; a pin or a "
+                                "contact on it is not built");
+    const int offset = static_cast<int>(m.nodes.size());
+    offsets.push_back(offset);
+    const int matBase = static_cast<int>(m.solid.materials.size());
+    const std::vector<Material> mats =
+        s.materials.empty() ? std::vector<Material>{s.mat} : s.materials;
+    m.solid.materials.insert(m.solid.materials.end(), mats.begin(), mats.end());
+    for (const glm::dvec3& p : s.mesh.nodes) {
+      m.nodes.push_back(p);
+      m.normals.push_back(glm::dvec3(0, 0, 1));
+    }
+    for (size_t t = 0; t < s.mesh.tets.size(); ++t) {
+      std::array<int, 10> q = s.mesh.tets[t];
+      for (int& v : q)
+        v += offset;
+      m.solid.tets.push_back(q);
+      const int dom = s.mesh.tetDomain.empty() ? 0 : s.mesh.tetDomain[t];
+      m.solid.tetMaterial.push_back(matBase +
+                                    std::clamp(dom, 0, int(mats.size()) - 1));
+    }
+    std::vector<char> held(s.mesh.nodes.size(), 0);
+    for (const int n : s.fixedNodes) {
+      shell::Hold h;
+      h.node = n + offset;
+      h.dof = {true, true, true, false, false, false};
+      holds.push_back(h);
+      held[n] = 1;
+    }
+    for (const HeldNode& hn : s.held) {
+      shell::Hold h;
+      h.node = hn.node + offset;
+      for (int k = 0; k < 3; ++k) {
+        if (!hn.held[k])
+          continue;
+        int axis = -1;
+        for (int a = 0; a < 3; ++a)
+          if (std::abs(std::abs(hn.frame[k][a]) - 1.0) < 1e-9)
+            axis = a;
+        if (axis < 0 || hn.value[k] != 0.0)
+          return Refuse(error, sw + "a held support along a world axis is "
+                                    "built on a tied solid; one in a frame "
+                                    "of its own, or prescribing a motion, "
+                                    "is not");
+        h.dof[axis] = true;
+      }
+      holds.push_back(h);
+      held[hn.node] = 1;
+    }
+    // Its face loads, each case's, as nodal forces.
+    for (size_t k = 0; k < cases.size(); ++k) {
+      const std::vector<FaceLoad>& loads = s.caseLoads.empty() ? s.faceLoads
+                                           : k < s.caseLoads.size()
+                                               ? s.caseLoads[k]
+                                               : s.faceLoads;
+      if (loads.empty())
+        continue;
+      const size_t n3 = 3 * s.mesh.nodes.size();
+      std::vector<int> dofMap(n3);
+      std::iota(dofMap.begin(), dofMap.end(), 0);
+      Eigen::VectorXd F = Eigen::VectorXd::Zero(static_cast<int>(n3));
+      std::string err;
+      if (!internal::AssembleFaceLoads(s.mesh, loads, dofMap, F, &err))
+        return Refuse(error, sw + err);
+      for (size_t i = 0; i < s.mesh.nodes.size(); ++i) {
+        const glm::dvec3 f(F(3 * i), F(3 * i + 1), F(3 * i + 2));
+        if (f != glm::dvec3(0.0))
+          cases[k].nodal.push_back(
+              {int(i) + offset, {f.x, f.y, f.z, 0.0, 0.0, 0.0}});
+      }
+    }
+    // The tie: every surface node touching the shell body, carried by the
+    // nearest shell node (its master) as a rigid link.
+    std::set<int> surface;
+    for (const FemMesh::BoundaryTri& bt : s.mesh.boundary)
+      for (const int v : bt.nodes)
+        surface.insert(v);
+    int count = 0;
+    for (const int v : surface) {
+      if (held[v])
+        continue;
+      const glm::dvec3& p = s.mesh.nodes[v];
+      if (box.IsOut(gp_Pnt(p.x, p.y, p.z)) || Distance(p, job.shape) > tol)
+        continue;
+      int best = -1;
+      double bd = 0.0;
+      for (int q = 0; q < shellNodes; ++q) {
+        const double d = glm::length(m.nodes[q] - p);
+        if (best < 0 || d < bd) {
+          best = q;
+          bd = d;
+        }
+      }
+      if (best < 0)
+        continue;
+      m.ties.push_back({v + offset, shellMaster[best]});
+      ++count;
+    }
+    if (count == 0)
+      return Refuse(error, sw + "none of its surface touches '" + jb.bodyName +
+                               "' (within " + Mm(tol) +
+                               "), so nothing ties them; a tie bonds bodies "
+                               "where they touch");
+    tiedCount.push_back(count);
+    LOG_INFO("fem shell: '{}' tied to '{}' at {} of its surface nodes",
+             s.bodyName, jb.bodyName, count);
+  }
+  std::vector<shell::CaseResult> all;
+  if (!SolveShellWith(in, jb, sbr, rt, options, error, &m, &holds, &cases,
+                      &all))
+    return false;
+  // Each solid's fields from its nodes in the model.
+  solidResults.clear();
+  for (size_t si = 0; si < solids.size(); ++si) {
+    StudyJobBody& s = *solids[si];
+    const int offset = offsets[si];
+    sbr.tied.push_back({s.bodyName, tiedCount[si]});
+    StudyBodyResult r;
+    r.bodyIndex = s.bodyIndex;
+    r.bodyName = s.bodyName;
+    r.tied.push_back({jb.bodyName, tiedCount[si]});
+    std::vector<FemResults> results;
+    const double yield = s.mat.yieldMPa;
+    for (const shell::CaseResult& cr : all) {
+      FemResults f;
+      const size_t n = s.mesh.nodes.size();
+      f.displacement.resize(n);
+      f.stress.resize(n);
+      f.vonMises.resize(n);
+      f.nodeFactorOfSafety.assign(n, kUnboundedFactor);
+      for (size_t i = 0; i < n; ++i) {
+        const int g = offset + int(i);
+        f.displacement[i] = {cr.u[g][0], cr.u[g][1], cr.u[g][2]};
+        f.stress[i] = cr.solidStress[g - shellNodes];
+        f.vonMises[i] = shell::VonMises(f.stress[i]);
+        if (yield > 0.0 && f.vonMises[i] > 0.0)
+          f.nodeFactorOfSafety[i] = yield / f.vonMises[i];
+        if (f.vonMises[i] > f.maxVonMises) {
+          f.maxVonMises = f.vonMises[i];
+          f.maxVmNode = int(i);
+          f.maxVmAt = s.mesh.nodes[i];
+        }
+        const double u = glm::length(f.displacement[i]);
+        if (u > f.maxDisplacement) {
+          f.maxDisplacement = u;
+          f.maxDispNode = int(i);
+          f.maxDispAt = s.mesh.nodes[i];
+        }
+      }
+      if (yield > 0.0 && f.maxVonMises > 0.0) {
+        f.factorOfSafety = yield / f.maxVonMises;
+        f.fosAt = f.maxVmAt;
+      }
+      for (const SupportFacets& sf : s.supports) {
+        FemResults::SupportReaction rr;
+        rr.support = sf.id;
+        rr.type = sf.type;
+        std::set<int> once;
+        for (const int t : sf.tris)
+          for (const int v : s.mesh.boundary[t].nodes)
+            once.insert(v);
+        for (const int v : once) {
+          const glm::dvec3 fv(cr.reaction[offset + v][0],
+                              cr.reaction[offset + v][1],
+                              cr.reaction[offset + v][2]);
+          rr.forceN += fv;
+          rr.momentNmm += glm::cross(s.mesh.nodes[v], fv);
+        }
+        f.reactions.push_back(rr);
+      }
+      if (f.maxVonMises > rt.maxVonMises) {
+        rt.maxVonMises = f.maxVonMises;
+        rt.maxVmAt = f.maxVmAt;
+        rt.maxVmBody = s.bodyName;
+      }
+      if (f.maxDisplacement > rt.maxDisplacement) {
+        rt.maxDisplacement = f.maxDisplacement;
+        rt.maxDispAt = f.maxDispAt;
+        rt.maxDispBody = s.bodyName;
+      }
+      results.push_back(std::move(f));
+    }
+    r.results = results.front();
+    if (!in.caseNames.empty())
+      r.cases = std::move(results);
+    r.mesh = std::move(s.mesh);
+    solidResults.push_back(std::move(r));
+  }
+  return true;
+#endif
 }
 
 } // namespace fem

@@ -160,6 +160,79 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
     }
     out["surfaces"] = std::move(surfaces);
   }
+  if (s.junctionNodes > 0)
+    out["junction_nodes"] = s.junctionNodes;
+  // Each laminate's plies (docs/simulation/README.md#laminates): what it
+  // is, and each ply's peaks in its own axes for case `k`.
+  if (!s.laminates.empty()) {
+    json lams = json::array();
+    const size_t kc = k < 0 ? 0 : static_cast<size_t>(k);
+    for (const auto& l : s.laminates) {
+      json plies = json::array();
+      const std::vector<fem::PlyPeak>* peaks =
+          kc < l.peaks.size() ? &l.peaks[kc]
+          : l.peaks.empty()   ? nullptr
+                              : &l.peaks.front();
+      double thickness = 0.0;
+      for (size_t i = 0; i < l.plies.size(); ++i) {
+        const auto& p = l.plies[i];
+        thickness += p.thicknessMm;
+        json pj = {{"ply", i + 1},
+                   {"material", p.material},
+                   {"thickness_mm", p.thicknessMm},
+                   {"angle_deg", p.angleDeg}};
+        if (peaks && i < peaks->size()) {
+          const fem::PlyPeak& q = (*peaks)[i];
+          pj["sigma1_mpa"] = {{"max", q.sigma1Max}, {"min", q.sigma1Min}};
+          pj["sigma2_mpa"] = {{"max", q.sigma2Max}, {"min", q.sigma2Min}};
+          pj["tau12_max_mpa"] = q.tau12Max;
+          if (p.strengths)
+            pj["failure"] = {
+                {"max_stress", q.maxStress},
+                {"mode", q.mode},
+                {"max_stress_at_mm",
+                 {q.maxStressAt.x, q.maxStressAt.y, q.maxStressAt.z}},
+                {"tsai_wu", q.tsaiWu},
+                {"tsai_wu_at_mm", {q.tsaiWuAt.x, q.tsaiWuAt.y, q.tsaiWuAt.z}}};
+          else
+            pj["failure"] = nullptr;
+        }
+        plies.push_back(std::move(pj));
+      }
+      json lj = {{"faces", l.faces},
+                 {"reference_direction",
+                  {l.reference[0], l.reference[1], l.reference[2]}},
+                 {"thickness_mm", thickness},
+                 {"mass_per_area_kg_m2", l.massPerAreaKgM2},
+                 {"plies", std::move(plies)}};
+      // The ply that fails first, on either index.
+      if (peaks) {
+        double worst = -1.0;
+        json gov;
+        for (size_t i = 0; i < l.plies.size() && i < peaks->size(); ++i)
+          if (l.plies[i].strengths) {
+            const fem::PlyPeak& q = (*peaks)[i];
+            const double fi = std::max(q.tsaiWu, q.maxStress);
+            if (fi > worst) {
+              worst = fi;
+              gov = {{"ply", i + 1},
+                     {"tsai_wu", q.tsaiWu},
+                     {"max_stress", q.maxStress},
+                     {"mode", q.mode}};
+            }
+          }
+        if (worst >= 0.0)
+          lj["governing"] = std::move(gov);
+        else
+          lj["governing"] = nullptr;
+        if (worst < 0.0)
+          lj["note"] = "no ply states its strengths (xt_mpa, xc_mpa, yt_mpa, "
+                       "yc_mpa, s12_mpa), so no failure index is read";
+      }
+      lams.push_back(std::move(lj));
+    }
+    out["laminates"] = std::move(lams);
+  }
   return out;
 }
 

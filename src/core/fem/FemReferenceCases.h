@@ -26,6 +26,7 @@ inline constexpr ReferenceProcedure kReferenceProcedures[] = {
     // tools/fem_reference.py reads each list as one string.
     // clang-format off
     {"static tet10", "le1, kirsch, lame_rate, lame_tpu, bar, cantilever, mh_beam, mh_cylinder, bearing_lug"},
+    {"static shell", "shell_plate, shell_roof, shell_laminate, shell_step, shell_solid_t"},
     // clang-format on
     {"modal tet10", "fv32, modal_beam, free_beam"},
     {"buckling tet10", "euler_column"},
@@ -33,7 +34,6 @@ inline constexpr ReferenceProcedure kReferenceProcedures[] = {
     {"contact (CalculiX)", "contact_block"},
     {"plasticity (CalculiX)", "plastic_bar"},
     {"static beam", "beam_tube, beam_ring, beam_portal, beam_offset"},
-    {"static shell", "shell_plate, shell_roof"},
     {"modal shell", "shell_modal"},
 };
 

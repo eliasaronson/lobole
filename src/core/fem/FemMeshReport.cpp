@@ -265,4 +265,156 @@ MeshBodyReport ReportMesh(const FemMesh& mesh, const MeshSettings& asked,
   return r;
 }
 
+std::vector<CoarseWallFace> CoarseWalls(const FemMesh& mesh, double threshold) {
+  // Each node's faces, from the boundary triangles.
+  std::vector<std::vector<int>> facesOf(mesh.nodes.size());
+  for (const auto& bt : mesh.boundary)
+    for (int k = 0; k < 3; ++k) {
+      auto& f = facesOf[bt.nodes[k]];
+      if (std::find(f.begin(), f.end(), bt.faceIndex) == f.end())
+        f.push_back(bt.faceIndex);
+    }
+  // Faces that share a node touch: a corner, not across a wall.
+  std::set<std::pair<int, int>> touching;
+  for (const auto& f : facesOf)
+    for (std::size_t i = 0; i < f.size(); ++i)
+      for (std::size_t j = i + 1; j < f.size(); ++j)
+        touching.insert({std::min(f[i], f[j]), std::max(f[i], f[j])});
+  // Each boundary node's normal on each of its faces (its triangles' mean).
+  std::map<std::pair<int, int>, glm::dvec3> nodeNormal;
+  for (const auto& bt : mesh.boundary) {
+    const glm::dvec3 n =
+        glm::cross(mesh.nodes[bt.nodes[1]] - mesh.nodes[bt.nodes[0]],
+                   mesh.nodes[bt.nodes[2]] - mesh.nodes[bt.nodes[0]]);
+    for (int k = 0; k < 3; ++k)
+      nodeNormal[{bt.nodes[k], bt.faceIndex}] += n;
+  }
+  for (auto& [key, n] : nodeNormal)
+    if (glm::length(n) > 0.0)
+      n = glm::normalize(n);
+  // A tet all of whose corners are on the boundary and that reaches two
+  // faces that do not touch crosses the wall between them alone: the
+  // distance across (the least, over its corner pairs on the two faces, of
+  // their offset along the one face's normal) is a sample of it.
+  std::map<int, std::vector<double>> across;
+  std::map<int, std::map<int, int>> partners; // the faces across from each
+  for (const auto& e : mesh.tets) {
+    bool onBoundary = true;
+    for (int k = 0; k < 4 && onBoundary; ++k)
+      onBoundary = !facesOf[e[k]].empty();
+    if (!onBoundary)
+      continue;
+    double best = -1.0;
+    int fa = -1, fb = -1;
+    for (int i = 0; i < 4; ++i)
+      for (int j = i + 1; j < 4; ++j)
+        for (int a : facesOf[e[i]])
+          for (int b : facesOf[e[j]]) {
+            if (a == b || touching.count({std::min(a, b), std::max(a, b)}))
+              continue;
+            const glm::dvec3 n = nodeNormal[{e[i], a}];
+            const double d =
+                std::abs(glm::dot(mesh.nodes[e[j]] - mesh.nodes[e[i]], n));
+            if (d > 0.0 && (best < 0.0 || d < best)) {
+              best = d;
+              fa = a;
+              fb = b;
+            }
+          }
+    if (fa < 0)
+      continue;
+    across[fa].push_back(best);
+    across[fb].push_back(best);
+    ++partners[fa][fb];
+    ++partners[fb][fa];
+  }
+  // Each such face's triangles: the longest edge h, and the angle to the
+  // triangles beside it on the same face (h / R where it is curved).
+  std::map<std::pair<int, int>, std::vector<int>> byEdge;
+  for (std::size_t t = 0; t < mesh.boundary.size(); ++t) {
+    const auto& bt = mesh.boundary[t];
+    if (!across.count(bt.faceIndex))
+      continue;
+    for (int k = 0; k < 3; ++k) {
+      const int a = bt.nodes[k], b = bt.nodes[(k + 1) % 3];
+      byEdge[{std::min(a, b), std::max(a, b)}].push_back(int(t));
+    }
+  }
+  const auto normal = [&](int t) {
+    const auto& n = mesh.boundary[t].nodes;
+    const glm::dvec3 c = glm::cross(mesh.nodes[n[1]] - mesh.nodes[n[0]],
+                                    mesh.nodes[n[2]] - mesh.nodes[n[0]]);
+    return glm::length(c) > 0.0 ? glm::normalize(c) : glm::dvec3(0.0);
+  };
+  std::vector<CoarseWallFace> out;
+  for (auto& [face, samples] : across) {
+    std::sort(samples.begin(), samples.end());
+    const double wall = samples[samples.size() / 2];
+    if (!(wall > 0.0))
+      continue;
+    double area = 0.0, hSum = 0.0, thSum = 0.0, mSum = 0.0;
+    glm::dvec3 worstAt(0.0);
+    double worst = -1.0;
+    for (std::size_t t = 0; t < mesh.boundary.size(); ++t) {
+      const auto& bt = mesh.boundary[t];
+      if (bt.faceIndex != face)
+        continue;
+      const glm::dvec3 p[3] = {mesh.nodes[bt.nodes[0]], mesh.nodes[bt.nodes[1]],
+                               mesh.nodes[bt.nodes[2]]};
+      const double a = 0.5 * glm::length(glm::cross(p[1] - p[0], p[2] - p[0]));
+      const double h =
+          std::max({glm::length(p[1] - p[0]), glm::length(p[2] - p[1]),
+                    glm::length(p[0] - p[2])});
+      const glm::dvec3 n = normal(int(t));
+      double th = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        const int u = bt.nodes[k], v = bt.nodes[(k + 1) % 3];
+        for (const int o : byEdge[{std::min(u, v), std::max(u, v)}])
+          if (o != int(t) && mesh.boundary[o].faceIndex == face)
+            th = std::max(
+                th, std::acos(std::clamp(glm::dot(n, normal(o)), -1.0, 1.0)));
+      }
+      const double m = h * th / wall;
+      area += a;
+      hSum += a * h;
+      thSum += a * th;
+      mSum += a * m;
+      if (m > worst) {
+        worst = m;
+        worstAt = (p[0] + p[1] + p[2]) / 3.0;
+      }
+    }
+    if (!(area > 0.0) || mSum / area <= threshold)
+      continue;
+    CoarseWallFace c;
+    c.face = face;
+    c.wallMm = wall;
+    c.elementMm = hSum / area;
+    const double theta = thSum / area;
+    c.radiusMm = theta > 0.0 ? c.elementMm / theta : 0.0;
+    c.measure = mSum / area;
+    c.at = worstAt;
+    out.push_back(c);
+  }
+  // One wall, one report: a face whose usual partner across (its other
+  // side) is reported already is left out.
+  std::vector<CoarseWallFace> once;
+  std::set<int> reported;
+  for (const CoarseWallFace& c : out) {
+    int partner = -1, most = 0;
+    for (const auto& [f, n] : partners[c.face])
+      if (n > most) {
+        most = n;
+        partner = f;
+      }
+    if (partner >= 0 && reported.count(partner))
+      continue;
+    reported.insert(c.face);
+    once.push_back(c);
+  }
+  std::sort(once.begin(), once.end(),
+            [](const auto& a, const auto& b) { return a.measure > b.measure; });
+  return once;
+}
+
 } // namespace fem

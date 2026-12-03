@@ -56,6 +56,11 @@ struct Frame {
   glm::dvec3 e1{0.0}, e2{0.0}, e3{0.0};
   double area = 0.0;
   double longest = 0.0;
+  // A laminate's: the angle of its reference direction, projected onto the
+  // element, from e1 about e3; `square` when the direction is within 6
+  // degrees of the element's normal and has no direction in it to give.
+  double phi = 0.0;
+  bool square = false;
 };
 
 bool FrameOf(const Model& m, int e, Frame& f) {
@@ -84,6 +89,14 @@ bool FrameOf(const Model& m, int e, Frame& f) {
   f.area = 0.5 * twiceArea;
   f.longest =
       std::max({l01, glm::length(p[2] - p[1]), glm::length(p[0] - p[2])});
+  const int si = m.triSection.empty() ? 0 : m.triSection[e];
+  if (si >= 0 && si < static_cast<int>(m.sections.size()) &&
+      m.sections[si].Layered()) {
+    const glm::dvec3 r = m.sections[si].reference;
+    const glm::dvec3 rp = r - glm::dot(r, f.e3) * f.e3;
+    f.square = glm::length(rp) < 0.1 * glm::length(r);
+    f.phi = std::atan2(glm::dot(rp, f.e2), glm::dot(rp, f.e1));
+  }
   // A sliver the frame cannot carry: its area under a millionth of its
   // longest edge squared.
   return f.area > 1e-9 * f.longest * f.longest;
@@ -213,6 +226,62 @@ void ShearAt(const Frame& f, double r, double s, double bs[2][18]) {
   }
 }
 
+// A laminate's A, B, D and S in an element's axes: each ply's stiffness
+// turned by its angle plus the element's `phi`, summed through the
+// thickness (z from the mid-surface).
+struct Stiffness {
+  double thicknessMm = 0.0;
+  std::array<double, 9> A{}, B{}, D{};
+  std::array<double, 4> S{};
+};
+
+Stiffness LaminateAt(const Section& sec, double phi) {
+  Stiffness k;
+  double total = 0.0;
+  for (const Ply& p : sec.plies)
+    total += p.thicknessMm;
+  k.thicknessMm = total;
+  double z0 = -0.5 * total;
+  for (const Ply& p : sec.plies) {
+    const PlyMaterial& pm = sec.plyMaterials[p.material];
+    const double th = p.angleDeg * M_PI / 180.0 + phi;
+    const std::array<double, 9> q = PlyStiffnessAt(pm, th);
+    const double z1 = z0 + p.thicknessMm;
+    const double d1 = z1 - z0, d2 = 0.5 * (z1 * z1 - z0 * z0),
+                 d3 = (z1 * z1 * z1 - z0 * z0 * z0) / 3.0;
+    for (int i = 0; i < 9; ++i) {
+      k.A[i] += q[i] * d1;
+      k.B[i] += q[i] * d2;
+      k.D[i] += q[i] * d3;
+    }
+    // Transverse shear: gamma_13 = c gxz + s gyz, gamma_23 = -s gxz + c gyz.
+    const double c = std::cos(th), sn = std::sin(th);
+    const double T[2][2] = {{c, sn}, {-sn, c}};
+    const double G[2] = {pm.g13, pm.g23};
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j) {
+        double v = 0.0;
+        for (int a = 0; a < 2; ++a)
+          v += T[a][i] * G[a] * T[a][j];
+        k.S[2 * i + j] += 5.0 / 6.0 * v * d1;
+      }
+    z0 = z1;
+  }
+  return k;
+}
+
+Stiffness ElementStiffnessOf(const Section& sec, const Frame& f) {
+  if (sec.Layered())
+    return LaminateAt(sec, f.phi);
+  Stiffness k;
+  k.thicknessMm = sec.thicknessMm;
+  k.A = sec.A;
+  k.B = sec.B;
+  k.D = sec.D;
+  k.S = sec.S;
+  return k;
+}
+
 // The three midside points, weight A/3 each: exact for a quadratic.
 constexpr double kMid[3][3] = {
     {0.5, 0.5, 0.0}, {0.0, 0.5, 0.5}, {0.5, 0.0, 0.5}};
@@ -220,7 +289,8 @@ constexpr double kMid[3][3] = {
 using Mat18 = std::array<double, 324>;
 
 // K in the element's own axes and corner order.
-Mat18 LocalStiffness(const Frame& f, const Section& sec) {
+Mat18 LocalStiffness(const Frame& f, const Section& section) {
+  const Stiffness sec = ElementStiffnessOf(section, f);
   Mat18 k{};
   const auto addBtDB = [&](const double* const* bRow, int nr, const double* Dm,
                            const double* const* cRow, int nc, double w) {
@@ -374,6 +444,112 @@ std::string Vec(const glm::dvec3& v) {
 }
 
 } // namespace
+
+std::array<double, 9> PlyStiffness(const PlyMaterial& m) {
+  const double nu21 = m.e1 > 0.0 ? m.nu12 * m.e2 / m.e1 : 0.0;
+  const double d = 1.0 - m.nu12 * nu21;
+  const double q11 = m.e1 / d, q22 = m.e2 / d, q12 = m.nu12 * m.e2 / d;
+  return {q11, q12, 0.0, q12, q22, 0.0, 0.0, 0.0, m.g12};
+}
+
+namespace {
+// Engineering strain (xx, yy, xy) into axes at `a`: rows of T.
+void StrainRotation(double a, double T[3][3]) {
+  const double c = std::cos(a), s = std::sin(a);
+  const double r[3][3] = {{c * c, s * s, c * s},
+                          {s * s, c * c, -c * s},
+                          {-2.0 * c * s, 2.0 * c * s, c * c - s * s}};
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      T[i][j] = r[i][j];
+}
+} // namespace
+
+std::array<double, 9> PlyStiffnessAt(const PlyMaterial& m, double angleRad) {
+  const std::array<double, 9> q = PlyStiffness(m);
+  double T[3][3];
+  StrainRotation(angleRad, T);
+  std::array<double, 9> out{};
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) {
+      double v = 0.0;
+      for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b)
+          v += T[a][i] * q[3 * a + b] * T[b][j];
+      out[3 * i + j] = v;
+    }
+  return out;
+}
+
+std::array<double, 3> StrainToPly(const std::array<double, 3>& e,
+                                  double angleRad) {
+  double T[3][3];
+  StrainRotation(angleRad, T);
+  std::array<double, 3> out{};
+  for (int i = 0; i < 3; ++i)
+    out[i] = T[i][0] * e[0] + T[i][1] * e[1] + T[i][2] * e[2];
+  return out;
+}
+
+PlyFailure PlyFailureOf(const PlyMaterial& m, double s1, double s2,
+                        double t12) {
+  PlyFailure f;
+  if (!m.strengths)
+    return f;
+  const struct {
+    double r;
+    const char* mode;
+  } ratios[] = {
+      {s1 >= 0.0 ? s1 / m.xt : -s1 / m.xc,
+       s1 >= 0.0 ? "fibre_tension" : "fibre_compression"},
+      {s2 >= 0.0 ? s2 / m.yt : -s2 / m.yc,
+       s2 >= 0.0 ? "matrix_tension" : "matrix_compression"},
+      {std::abs(t12) / m.s12, "shear"},
+  };
+  for (const auto& r : ratios)
+    if (r.r > f.maxStress || f.mode[0] == '\0') {
+      f.maxStress = r.r;
+      f.mode = r.mode;
+    }
+  const double F1 = 1.0 / m.xt - 1.0 / m.xc, F2 = 1.0 / m.yt - 1.0 / m.yc;
+  const double F11 = 1.0 / (m.xt * m.xc), F22 = 1.0 / (m.yt * m.yc);
+  const double F66 = 1.0 / (m.s12 * m.s12);
+  const double F12 = -0.5 * std::sqrt(F11 * F22);
+  // F(R s) = a R^2 + b R = 1: R the strength ratio, the index 1/R.
+  const double a =
+      F11 * s1 * s1 + F22 * s2 * s2 + F66 * t12 * t12 + 2.0 * F12 * s1 * s2;
+  const double b = F1 * s1 + F2 * s2;
+  if (a > 0.0)
+    f.tsaiWu = 2.0 * a / (-b + std::sqrt(b * b + 4.0 * a));
+  else if (b > 0.0)
+    f.tsaiWu = b;
+  return f;
+}
+
+Section Section::Laminate(std::vector<PlyMaterial> materials,
+                          std::vector<Ply> plies, const glm::dvec3& reference) {
+  Section s;
+  s.plyMaterials = std::move(materials);
+  s.plies = std::move(plies);
+  s.reference = reference;
+  const Stiffness k = LaminateAt(s, 0.0);
+  s.thicknessMm = k.thicknessMm;
+  s.A = k.A;
+  s.B = k.B;
+  s.D = k.D;
+  s.S = k.S;
+  double z0 = -0.5 * k.thicknessMm;
+  for (const Ply& p : s.plies) {
+    const double rho = s.plyMaterials[p.material].density;
+    const double z1 = z0 + p.thicknessMm;
+    s.massPerArea += rho * (z1 - z0);
+    s.rotaryPerArea += rho * (z1 * z1 * z1 - z0 * z0 * z0) / 3.0;
+    z0 = z1;
+  }
+  s.material.densityTPerMM3 =
+      k.thicknessMm > 0.0 ? s.massPerArea / k.thicknessMm : 0.0;
+  return s;
+}
 
 Section Section::Isotropic(const Material& m, double t) {
   Section s;
@@ -570,6 +746,10 @@ Numbering Number(const Model& m, const std::vector<Hold>& holds) {
     for (int a = 0; a < 3; ++a)
       for (int b = 0; b < 3; ++b)
         n.adjacent[n.master[t[a]]].push_back(n.master[t[b]]);
+  for (const std::array<int, 10>& t : m.solid.tets)
+    for (int a = 0; a < 10; ++a)
+      for (int b = 0; b < 10; ++b)
+        n.adjacent[n.master[t[a]]].push_back(n.master[t[b]]);
   for (int i = 0; i < nn; ++i) {
     std::vector<int>& a = n.adjacent[i];
     a.push_back(i);
@@ -596,9 +776,10 @@ Numbering Number(const Model& m, const std::vector<Hold>& holds) {
     for (int k = 0; k < 6; ++k)
       held[h.node][k] = held[h.node][k] || h.dof[k];
   n.index.assign(nn, {-1, -1, -1, -1, -1, -1});
+  // A solid node's rotations carry nothing: not numbered.
   for (int node : n.nodeOrder)
     if (n.master[node] == node)
-      for (int k = 0; k < 6; ++k)
+      for (int k = 0; k < (m.IsSolidNode(node) ? 3 : 6); ++k)
         if (!held[node][k])
           n.index[node][k] = n.dofs++;
   return n;
@@ -639,6 +820,85 @@ SpMat LowerPattern(const Numbering& n) {
     }
   K.makeCompressed();
   return K;
+}
+
+// One element's matrix over `nodes` (six DOF a node, node-major) into the
+// lower triangle, each tied corner carried on its master (T^T k T).
+void AddElement(const Numbering& n, const int* nodes, int count,
+                std::vector<double>& ke, SpMat& K) {
+  const int dim = 6 * count;
+  bool tied = false;
+  for (int k = 0; k < count; ++k)
+    tied = tied || n.master[nodes[k]] != nodes[k];
+  if (tied) {
+    // Each corner's T is I but for -[r]x from its master's rotations into
+    // its translations: k T adds k[:, transl] (-[r]x) to the rotation
+    // columns, and T^T does the same to the rows.
+    for (int k = 0; k < count; ++k) {
+      const glm::dvec3 r = n.arm[nodes[k]];
+      if (r == glm::dvec3(0.0))
+        continue;
+      const double A[3][3] = {{0, r.z, -r.y}, {-r.z, 0, r.x}, {r.y, -r.x, 0}};
+      // Columns.
+      for (int a = 0; a < dim; ++a)
+        for (int j = 0; j < 3; ++j) {
+          double v = 0.0;
+          for (int i = 0; i < 3; ++i)
+            v += ke[a * dim + 6 * k + i] * A[i][j];
+          ke[a * dim + 6 * k + 3 + j] += v;
+        }
+      // Rows.
+      for (int b = 0; b < dim; ++b)
+        for (int j = 0; j < 3; ++j) {
+          double v = 0.0;
+          for (int i = 0; i < 3; ++i)
+            v += A[i][j] * ke[(6 * k + i) * dim + b];
+          ke[(6 * k + 3 + j) * dim + b] += v;
+        }
+    }
+  }
+  std::vector<int> idx(dim);
+  for (int k = 0; k < count; ++k)
+    for (int c = 0; c < 6; ++c)
+      idx[6 * k + c] = n.index[n.master[nodes[k]]][c];
+  for (int a = 0; a < dim; ++a) {
+    if (idx[a] < 0)
+      continue;
+    for (int b = 0; b < dim; ++b) {
+      if (idx[b] < 0 || idx[a] < idx[b])
+        continue;
+      const double v = ke[a * dim + b];
+      if (v != 0.0)
+        K.coeffRef(idx[a], idx[b]) += v;
+    }
+  }
+}
+
+// A tet10's stiffness in the six-DOF layout (its rotations zero).
+std::vector<double> SolidElement(const Model& m, int t) {
+  const std::array<int, 10>& tet = m.solid.tets[t];
+  std::array<glm::dvec3, 10> x;
+  for (int k = 0; k < 10; ++k)
+    x[k] = m.nodes[tet[k]];
+  const Material& mat =
+      m.solid
+          .materials[m.solid.tetMaterial.empty() ? 0 : m.solid.tetMaterial[t]];
+  const std::array<double, 900> k3 =
+      Tet10Stiffness(x, mat.youngMPa, mat.poisson);
+  std::vector<double> k6(60 * 60, 0.0);
+  for (int a = 0; a < 10; ++a)
+    for (int i = 0; i < 3; ++i)
+      for (int b = 0; b < 10; ++b)
+        for (int j = 0; j < 3; ++j)
+          k6[(6 * a + i) * 60 + 6 * b + j] = k3[(3 * a + i) * 30 + 3 * b + j];
+  return k6;
+}
+
+void AddSolids(const Model& m, const Numbering& n, SpMat& K) {
+  for (size_t t = 0; t < m.solid.tets.size(); ++t) {
+    std::vector<double> k6 = SolidElement(m, int(t));
+    AddElement(n, m.solid.tets[t].data(), 10, k6, K);
+  }
 }
 
 // Adds every element's matrix (`of`) into the lower triangle `K`.
@@ -807,6 +1067,19 @@ bool Frames(const Model& m, std::vector<Frame>& frames, std::string* error) {
               Vec((m.nodes[t[0]] + m.nodes[t[1]] + m.nodes[t[2]]) / 3.0) +
               " mm is degenerate (no area)");
     }
+  for (size_t e = 0; e < m.tris.size(); ++e)
+    if (frames[e].square) {
+      const std::array<int, 3>& t = m.tris[e];
+      return Fail(
+          error,
+          "the layup's reference direction " +
+              Vec(SectionOf(m, int(e)).reference) +
+              " is square to the shell at " +
+              Vec((m.nodes[t[0]] + m.nodes[t[1]] + m.nodes[t[2]]) / 3.0) +
+              " mm (within 6 degrees of its normal), so it gives "
+              "the plies no direction there; state one that lies "
+              "along the surface");
+    }
   return true;
 }
 
@@ -845,6 +1118,7 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
     ke[e] = ToWorld(frames[e], LocalStiffness(frames[e], SectionOf(m, int(e))));
   SpMat K = LowerPattern(num);
   AddLower(m, num, K, [&](int e) { return ke[e]; });
+  AddSolids(m, num, K);
   st.assembleSeconds = Since(t0);
   Ldlt ldlt;
   if (!Factor(m, holds, K, ldlt, options, st, error))
@@ -906,6 +1180,20 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
             SectionOf(m, int(e)).massPerArea * frames[e].area / 3.0;
         for (int k = 0; k < 3; ++k)
           addForce(m.tris[e][k], w * c.gravity);
+      }
+    if (glm::dot(c.gravity, c.gravity) > 0.0)
+      for (size_t t = 0; t < m.solid.tets.size(); ++t) {
+        const auto& q = m.solid.tets[t];
+        const glm::dvec3 a = m.nodes[q[1]] - m.nodes[q[0]],
+                         b = m.nodes[q[2]] - m.nodes[q[0]],
+                         d = m.nodes[q[3]] - m.nodes[q[0]];
+        const double vol = std::abs(glm::dot(a, glm::cross(b, d))) / 6.0;
+        const Material& mat = m.solid.materials[m.solid.tetMaterial.empty()
+                                                    ? 0
+                                                    : m.solid.tetMaterial[t]];
+        const double mass = mat.densityTPerMM3 * vol;
+        for (int k = 0; k < 10; ++k)
+          addForce(q[k], (k < 4 ? -0.05 : 0.2) * mass * c.gravity);
       }
     // A tied node's load on its master.
     std::vector<Dof6> fc = f;
@@ -973,7 +1261,8 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       }
       const Frame& fr = frames[e];
       VecToLocal(fr, ug, ul);
-      const Section& sec = SectionOf(m, int(e));
+      const Section& section = SectionOf(m, int(e));
+      const Stiffness sec = ElementStiffnessOf(section, fr);
       Ops o;
       const double cen[3] = {1.0 / 3, 1.0 / 3, 1.0 / 3};
       MembraneAt(fr, cen, o);
@@ -1005,18 +1294,86 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       for (int q = 0; q < 2; ++q)
         r.shear[e][q] =
             stab * (sec.S[2 * q] * gam[0] + sec.S[2 * q + 1] * gam[1]);
-      // Surface stresses: the strain at z = +-t/2 through Q.
+      // Surface stresses: the strain at z = +-t/2 through Q (a laminate's
+      // through the ply there, turned into the element's axes).
       double sl[3][3]; // top, mid, bottom; local xx yy xy
       const double zs[3] = {0.5 * tt, 0.0, -0.5 * tt};
       for (int s = 0; s < 3; ++s) {
         double ez[3];
         for (int q = 0; q < 3; ++q)
           ez[q] = eps[q] + zs[s] * kap[q];
+        std::array<double, 9> Qz = section.Q;
+        if (section.Layered()) {
+          // The ply at z: the top's top ply, the bottom's bottom, the
+          // middle's the one the mid-surface lies in (the upper at a
+          // boundary).
+          double z0 = -0.5 * tt;
+          size_t at = 0;
+          for (size_t k = 0; k < section.plies.size(); ++k) {
+            const double z1 = z0 + section.plies[k].thicknessMm;
+            if (zs[s] >= z0 - 1e-12 * tt)
+              at = k;
+            z0 = z1;
+          }
+          if (s == 2)
+            at = 0;
+          const Ply& ply = section.plies[at];
+          Qz = PlyStiffnessAt(section.plyMaterials[ply.material],
+                              ply.angleDeg * M_PI / 180.0 + fr.phi);
+        }
         for (int q = 0; q < 3; ++q) {
           double v = 0.0;
           for (int p = 0; p < 3; ++p)
-            v += sec.Q[3 * q + p] * ez[p];
+            v += Qz[3 * q + p] * ez[p];
           sl[s][q] = v;
+        }
+      }
+      // Each ply's stress in its own axes at its bottom and top, and its
+      // failure indices.
+      if (section.Layered()) {
+        const int si = m.triSection.empty() ? 0 : m.triSection[e];
+        if (r.plies.empty())
+          r.plies.resize(m.sections.size());
+        std::vector<PlyPeak>& peaks = r.plies[si];
+        if (peaks.empty())
+          peaks.resize(section.plies.size());
+        const glm::dvec3 mid =
+            (m.nodes[t[0]] + m.nodes[t[1]] + m.nodes[t[2]]) / 3.0;
+        double z0 = -0.5 * tt;
+        for (size_t k = 0; k < section.plies.size(); ++k) {
+          const Ply& ply = section.plies[k];
+          const PlyMaterial& pm = section.plyMaterials[ply.material];
+          const double th = ply.angleDeg * M_PI / 180.0 + fr.phi;
+          const std::array<double, 9> q = PlyStiffness(pm);
+          PlyPeak& pk = peaks[k];
+          for (const double z : {z0, z0 + ply.thicknessMm}) {
+            const std::array<double, 3> e12 = StrainToPly(
+                {eps[0] + z * kap[0], eps[1] + z * kap[1], eps[2] + z * kap[2]},
+                th);
+            const double s1 = q[0] * e12[0] + q[1] * e12[1];
+            const double s2 = q[3] * e12[0] + q[4] * e12[1];
+            const double t12 = q[8] * e12[2];
+            pk.sigma1Max = std::max(pk.sigma1Max, s1);
+            pk.sigma1Min = std::min(pk.sigma1Min, s1);
+            pk.sigma2Max = std::max(pk.sigma2Max, s2);
+            pk.sigma2Min = std::min(pk.sigma2Min, s2);
+            pk.tau12Max = std::max(pk.tau12Max, std::abs(t12));
+            const PlyFailure fl = PlyFailureOf(pm, s1, s2, t12);
+            if (pm.strengths &&
+                (pk.maxStressElement < 0 || fl.maxStress > pk.maxStress)) {
+              pk.maxStress = fl.maxStress;
+              pk.mode = fl.mode;
+              pk.maxStressElement = static_cast<int>(e);
+              pk.maxStressAt = mid;
+            }
+            if (pm.strengths &&
+                (pk.tsaiWuElement < 0 || fl.tsaiWu > pk.tsaiWu)) {
+              pk.tsaiWu = fl.tsaiWu;
+              pk.tsaiWuElement = static_cast<int>(e);
+              pk.tsaiWuAt = mid;
+            }
+          }
+          z0 += ply.thicknessMm;
         }
       }
       const Stress gT = Tensor(fr, sl[0]), gM = Tensor(fr, sl[1]),
@@ -1030,6 +1387,54 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
           sB[nd][q] += fr.area * gB[q];
         }
       }
+    }
+    if (m.solid.On()) {
+      const int first = m.solid.firstNode;
+      r.solidStress.assign(nn - first, Stress{});
+      std::vector<double> vsum(nn - first, 0.0);
+      // tet10 corners and midsides in natural coordinates.
+      static const double kAt[10][3] = {
+          {0, 0, 0},     {1, 0, 0},     {0, 1, 0},   {0, 0, 1},
+          {0.5, 0, 0},   {0.5, 0.5, 0}, {0, 0.5, 0}, {0, 0, 0.5},
+          {0.5, 0, 0.5}, {0, 0.5, 0.5}};
+      for (size_t t = 0; t < m.solid.tets.size(); ++t) {
+        const auto& q = m.solid.tets[t];
+        std::vector<double> k6 = SolidElement(m, int(t));
+        double ug[60];
+        for (int k = 0; k < 10; ++k)
+          for (int d = 0; d < 6; ++d)
+            ug[6 * k + d] = d < 3 ? r.u[q[k]][d] : 0.0;
+        for (int a = 0; a < 60; ++a) {
+          if (a % 6 >= 3)
+            continue;
+          double v = 0.0;
+          for (int b = 0; b < 60; ++b)
+            v += k6[a * 60 + b] * ug[b];
+          fint[q[a / 6]][a % 6] += v;
+        }
+        std::array<glm::dvec3, 10> x, u;
+        for (int k = 0; k < 10; ++k) {
+          x[k] = m.nodes[q[k]];
+          u[k] = glm::dvec3(r.u[q[k]][0], r.u[q[k]][1], r.u[q[k]][2]);
+        }
+        const Material& mat = m.solid.materials[m.solid.tetMaterial.empty()
+                                                    ? 0
+                                                    : m.solid.tetMaterial[t]];
+        const glm::dvec3 a = x[1] - x[0], b = x[2] - x[0], d = x[3] - x[0];
+        const double vol = std::abs(glm::dot(a, glm::cross(b, d))) / 6.0;
+        for (int k = 0; k < 10; ++k) {
+          const std::array<double, 6> sg = Tet10Stress(
+              x, u, mat.youngMPa, mat.poisson, kAt[k][0], kAt[k][1], kAt[k][2]);
+          const int at = q[k] - first;
+          vsum[at] += vol;
+          for (int c = 0; c < 6; ++c)
+            r.solidStress[at][c] += vol * sg[c];
+        }
+      }
+      for (size_t i = 0; i < vsum.size(); ++i)
+        if (vsum[i] > 0.0)
+          for (int c = 0; c < 6; ++c)
+            r.solidStress[i][c] /= vsum[i];
     }
     r.reaction.assign(nn, Dof6{});
     for (const Hold& h : holds)
@@ -1104,6 +1509,11 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
   Fail(error, "built without Spectra: no modal solve");
   return std::nullopt;
 #else
+  if (m.solid.On()) {
+    Fail(error, "a shell tied to a solid is solved static: its modal "
+                "solve is not built");
+    return std::nullopt;
+  }
   SolveStats st;
   std::vector<Frame> frames;
   if (!Frames(m, frames, error))

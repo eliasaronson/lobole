@@ -2199,6 +2199,20 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
               CHECK(have.shells[i].faces[k].name ==
                     sh[i][1][k].get<std::string>());
             CHECK(have.shells[i].thickness.value == sh[i][2].get<double>());
+            // vNEXT: a laminate and the tied solids, {plies, materials,
+            // tie} (vNEXT-shell-layup); absent, neither.
+            if (sh[i].size() > 3) {
+              const nlohmann::json& x = sh[i][3];
+              CHECK(have.shells[i].layup.plies.size() ==
+                    x.value("plies", size_t{0}));
+              CHECK(have.shells[i].layup.materials.size() ==
+                    x.value("materials", size_t{0}));
+              CHECK(have.shells[i].tie ==
+                    x.value("tie", std::vector<std::string>{}));
+            } else {
+              CHECK_FALSE(have.shells[i].layup.On());
+              CHECK(have.shells[i].tie.empty());
+            }
           }
         }
         // v229: a free-free modal study and what a study's result keeps

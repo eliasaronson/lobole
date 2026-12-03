@@ -1402,12 +1402,50 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
       lj["continues"] = true;
     left.push_back(std::move(lj));
   }
-  return {{"elements", s.elements},
-          {"nodes", s.nodes},
-          {"faces", std::move(faces)},
-          {"modelled_volume_mm3", s.modelledVolumeMm3},
-          {"body_volume_mm3", s.bodyVolumeMm3},
-          {"left_out", std::move(left)}};
+  json out = {{"elements", s.elements},
+              {"nodes", s.nodes},
+              {"faces", std::move(faces)},
+              {"modelled_volume_mm3", s.modelledVolumeMm3},
+              {"body_volume_mm3", s.bodyVolumeMm3},
+              {"left_out", std::move(left)}};
+  // Laminates and their ply peaks, and the junctions split (vNEXT).
+  if (!s.laminates.empty()) {
+    json lams = json::array();
+    for (const auto& l : s.laminates) {
+      json plies = json::array();
+      for (const auto& p : l.plies)
+        plies.push_back({{"material", p.material},
+                         {"thickness_mm", p.thicknessMm},
+                         {"angle_deg", p.angleDeg},
+                         {"strengths", p.strengths}});
+      json peaks = json::array();
+      for (const auto& c : l.peaks) {
+        json cj = json::array();
+        for (const fem::PlyPeak& k : c)
+          cj.push_back({{"s1", {k.sigma1Min, k.sigma1Max}},
+                        {"s2", {k.sigma2Min, k.sigma2Max}},
+                        {"t12", k.tau12Max},
+                        {"max_stress",
+                         {k.maxStress, k.maxStressElement, k.maxStressAt.x,
+                          k.maxStressAt.y, k.maxStressAt.z}},
+                        {"mode", k.mode},
+                        {"tsai_wu",
+                         {k.tsaiWu, k.tsaiWuElement, k.tsaiWuAt.x, k.tsaiWuAt.y,
+                          k.tsaiWuAt.z}}});
+        peaks.push_back(std::move(cj));
+      }
+      lams.push_back(
+          {{"faces", l.faces},
+           {"reference", {l.reference[0], l.reference[1], l.reference[2]}},
+           {"plies", std::move(plies)},
+           {"mass_per_area_kg_m2", l.massPerAreaKgM2},
+           {"peaks", std::move(peaks)}});
+    }
+    out["laminates"] = std::move(lams);
+  }
+  if (s.junctionNodes > 0)
+    out["junction_nodes"] = s.junctionNodes;
+  return out;
 }
 
 fem::StudyBodyResult::Shell ShellFromJson(const json& j,
@@ -1418,7 +1456,7 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
   readctx::RefuseUnknownKeys(j,
                              {"elements", "nodes", "faces",
                               "modelled_volume_mm3", "body_volume_mm3",
-                              "left_out"},
+                              "left_out", "laminates", "junction_nodes"},
                              at);
   fem::StudyBodyResult::Shell s;
   s.on = true;
@@ -1442,6 +1480,61 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
     lo.feature = l.value("feature", std::string());
     lo.continues = l.value("continues", false);
     s.leftOut.push_back(std::move(lo));
+  }
+  s.junctionNodes = j.value("junction_nodes", 0);
+  for (const json& lj : j.value("laminates", json::array())) {
+    readctx::RefuseUnknownKeys(
+        lj, {"faces", "reference", "plies", "mass_per_area_kg_m2", "peaks"},
+        at + "'s laminate");
+    fem::StudyBodyResult::Shell::Laminate l;
+    l.faces = lj.at("faces").get<std::vector<int>>();
+    const json& r = lj.at("reference");
+    for (int k = 0; k < 3; ++k)
+      l.reference[k] = r.at(k).get<double>();
+    l.massPerAreaKgM2 = lj.value("mass_per_area_kg_m2", 0.0);
+    for (const json& pj : lj.at("plies")) {
+      readctx::RefuseUnknownKeys(
+          pj, {"material", "thickness_mm", "angle_deg", "strengths"},
+          at + "'s ply");
+      fem::StudyBodyResult::Shell::Laminate::Ply p;
+      p.material = pj.at("material").get<std::string>();
+      p.thicknessMm = pj.at("thickness_mm").get<double>();
+      p.angleDeg = pj.at("angle_deg").get<double>();
+      p.strengths = pj.value("strengths", false);
+      l.plies.push_back(std::move(p));
+    }
+    for (const json& cj : lj.value("peaks", json::array())) {
+      std::vector<fem::PlyPeak> c;
+      for (const json& kj : cj) {
+        readctx::RefuseUnknownKeys(
+            kj, {"s1", "s2", "t12", "max_stress", "mode", "tsai_wu"},
+            at + "'s ply peak");
+        fem::PlyPeak k;
+        k.sigma1Min = kj.at("s1").at(0).get<double>();
+        k.sigma1Max = kj.at("s1").at(1).get<double>();
+        k.sigma2Min = kj.at("s2").at(0).get<double>();
+        k.sigma2Max = kj.at("s2").at(1).get<double>();
+        k.tau12Max = kj.at("t12").get<double>();
+        const json& ms = kj.at("max_stress");
+        k.maxStress = ms.at(0).get<double>();
+        k.maxStressElement = ms.at(1).get<int>();
+        k.maxStressAt = {ms.at(2).get<double>(), ms.at(3).get<double>(),
+                         ms.at(4).get<double>()};
+        k.mode = kj.value("mode", std::string());
+        const json& tw = kj.at("tsai_wu");
+        k.tsaiWu = tw.at(0).get<double>();
+        k.tsaiWuElement = tw.at(1).get<int>();
+        k.tsaiWuAt = {tw.at(2).get<double>(), tw.at(3).get<double>(),
+                      tw.at(4).get<double>()};
+        c.push_back(std::move(k));
+      }
+      if (c.size() != l.plies.size())
+        throw std::runtime_error(
+            at + "'s laminate has " + std::to_string(l.plies.size()) +
+            " plies and a case's peaks for " + std::to_string(c.size()));
+      l.peaks.push_back(std::move(c));
+    }
+    s.laminates.push_back(std::move(l));
   }
   return s;
 }
@@ -2023,6 +2116,24 @@ bool StudyResultToJson(
       bj["contacts"] = ContactsToJson(b.contacts);
     if (b.shell.on) // v247
       bj["shell"] = ShellToJson(b.shell);
+    // A shell tied to solids, and thin walls meshed too coarsely (vNEXT).
+    if (!b.tied.empty()) {
+      json t = json::array();
+      for (const fem::StudyBodyResult::Tied& x : b.tied)
+        t.push_back({{"body", x.body}, {"solid_nodes", x.solidNodes}});
+      bj["tied"] = std::move(t);
+    }
+    if (!b.coarseWalls.empty()) {
+      json cw = json::array();
+      for (const fem::StudyBodyResult::CoarseWall& c : b.coarseWalls)
+        cw.push_back({{"face", c.face},
+                      {"wall_mm", c.wallMm},
+                      {"element_mm", c.elementMm},
+                      {"radius_mm", c.radiusMm},
+                      {"measure", c.measure},
+                      {"at", {c.at.x, c.at.y, c.at.z}}});
+      bj["coarse_walls"] = std::move(cw);
+    }
     bodies.push_back(std::move(bj));
   }
   out["bodies"] = std::move(bodies);
@@ -2247,6 +2358,25 @@ fem::StudyRuntime StudyResultFromJson(
                                  "' carries a shell model, which is a static "
                                  "or modal result's");
       b.shell = ShellFromJson(bj.at("shell"), what);
+    }
+    for (const json& t : bj.value("tied", json::array())) { // vNEXT
+      readctx::RefuseUnknownKeys(t, {"body", "solid_nodes"}, what + ": a tie");
+      b.tied.push_back(
+          {t.at("body").get<std::string>(), t.value("solid_nodes", 0)});
+    }
+    for (const json& c : bj.value("coarse_walls", json::array())) { // vNEXT
+      readctx::RefuseUnknownKeys(
+          c, {"face", "wall_mm", "element_mm", "radius_mm", "measure", "at"},
+          what + ": a coarse wall");
+      fem::StudyBodyResult::CoarseWall w;
+      w.face = c.at("face").get<int>();
+      w.wallMm = c.at("wall_mm").get<double>();
+      w.elementMm = c.at("element_mm").get<double>();
+      w.radiusMm = c.value("radius_mm", 0.0);
+      w.measure = c.at("measure").get<double>();
+      w.at = {c.at("at").at(0).get<double>(), c.at("at").at(1).get<double>(),
+              c.at("at").at(2).get<double>()};
+      b.coarseWalls.push_back(w);
     }
     if (kind == "buckling") {
       if (!bj.contains("buckling"))

@@ -1,0 +1,68 @@
+{
+  "format": "designer-document",
+  "version": 252,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Wing"
+  },
+  "mesh": {
+    "size": 4.0
+  },
+  "geometry": {
+    "shells": [
+      {
+        "faces": [
+          {"element": "1/face5", "feature_id": 1}
+        ],
+        "layup": {
+          "reference_direction": [1.0, 0.0, 0.0],
+          "materials": {
+            "T700 UD": {
+              "e1_gpa": 135.0, "e2_gpa": 9.0, "g12_gpa": 5.0, "nu12": 0.3,
+              "g13_gpa": 5.0, "g23_gpa": 3.0, "density_kg_m3": 1550.0,
+              "xt_mpa": 2000.0, "xc_mpa": 1200.0, "yt_mpa": 50.0,
+              "yc_mpa": 200.0, "s12_mpa": 70.0
+            },
+            "glass": {
+              "e1_gpa": 40.0, "e2_gpa": 10.0, "g12_gpa": 4.0, "nu12": 0.28,
+              "g13_gpa": 4.0, "g23_gpa": 3.5, "density_kg_m3": 1900.0
+            }
+          },
+          "plies": [
+            {"material": "T700 UD", "thickness_mm": 0.2, "angle_deg": 0.0},
+            {"material": "glass", "thickness_mm": 0.25, "angle_deg": 45.0},
+            {"material": "T700 UD", "thickness_mm": 0.2, "angle_deg": -45.0}
+          ]
+        },
+        "tie": ["Bracket"]
+      },
+      {
+        "faces": [
+          {"element": "1/face2", "feature_id": 1}
+        ],
+        "thickness_mm": 2.0
+      }
+    ]
+  },
+  "studies": [
+    {
+      "id": 10,
+      "loads": [
+        {
+          "face": {
+            "element": "1/face1",
+            "feature_id": 1
+          },
+          "id": 11,
+          "magnitude": 0.0,
+          "type": "fixed"
+        }
+      ],
+      "mesh_size": 0.0,
+      "name": "Wing skin as a laminate",
+      "type": "Study"
+    }
+  ]
+}

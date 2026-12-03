@@ -793,6 +793,35 @@ uint64_t GeometryHash(const SimGeometry& geometry) {
       }
       h.F64(r.thickness.value);
       h.U64(r.smooth ? 1 : 0);
+      // A laminate and the tied solids, only when there are any: a region
+      // without them hashes as it did before them.
+      if (r.layup.On()) {
+        h.Str("layup");
+        for (const double v : r.layup.reference)
+          h.F64(v);
+        h.U64(r.layup.materials.size());
+        for (const PlyMaterialSpec& m : r.layup.materials) {
+          h.Str(m.name);
+          for (const double v : {m.e1Gpa, m.e2Gpa, m.g12Gpa, m.nu12, m.g13Gpa,
+                                 m.g23Gpa, m.densityKgM3})
+            h.F64(v);
+          h.U64(m.strengths ? 1 : 0);
+          for (const double v : {m.xtMpa, m.xcMpa, m.ytMpa, m.ycMpa, m.s12Mpa})
+            h.F64(v);
+        }
+        h.U64(r.layup.plies.size());
+        for (const PlySpec& p : r.layup.plies) {
+          h.Str(p.material);
+          h.F64(p.thicknessMm);
+          h.F64(p.angleDeg);
+        }
+      }
+      if (!r.tie.empty()) {
+        h.Str("tie");
+        h.U64(r.tie.size());
+        for (const std::string& b : r.tie)
+          h.Str(b);
+      }
     }
   }
   const uint64_t d = h.Digest();

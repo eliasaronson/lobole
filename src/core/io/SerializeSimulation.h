@@ -58,6 +58,17 @@ LoadSimulation(const std::string& path);
 bool SimResultToJson(const fem::SimDocument& sim, const fem::StudyRuntime& rt,
                      nlohmann::json& out);
 
+// A shell region's laminate (docs/simulation/README.md#laminates), as the
+// file and the RPC both write it:
+//   {reference_direction: [x, y, z], materials: {NAME: {e1_gpa, e2_gpa,
+//    g12_gpa, nu12, g13_gpa, g23_gpa, density_kg_m3, xt_mpa?, xc_mpa?,
+//    yt_mpa?, yc_mpa?, s12_mpa?}}, plies: [{material, thickness_mm,
+//    angle_deg}]}
+// FromJson throws, naming `at` and what is accepted, on an unknown key, a
+// missing number or a ply naming no stated material (fem::LayupRefusal).
+nlohmann::json LayupToJson(const fem::Layup& layup);
+fem::Layup LayupFromJson(const nlohmann::json& j, const std::string& at);
+
 // One stored mesh as a json whose arrays ride under kResultData (positions
 // f64: a mesh is solved on again, not only drawn). FromJson throws on a
 // malformed one: counts that disagree, an index past the nodes.

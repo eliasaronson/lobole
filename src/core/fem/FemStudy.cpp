@@ -30,6 +30,7 @@
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemMeshReport.h"
 #include "core/fem/FemShellStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemThermal.h"
@@ -1979,7 +1980,11 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
                     ": a modal study's supports are fixed; a pin holds where "
                     "a load presses the part onto it, and a mode has none");
     }
-    if (!hasFixed && !study.freeFree)
+    const bool tied = siblings != nullptr &&
+                      std::find(siblings->heldThroughTie.begin(),
+                                siblings->heldThroughTie.end(),
+                                body.name) != siblings->heldThroughTie.end();
+    if (!hasFixed && !study.freeFree && !tied)
       return fail("body '" + body.name + "' has loads but no fixed support" +
                   (study.type == AnalysisType::Modal
                        ? std::string(" (a modal study of the part hanging "
@@ -3958,10 +3963,37 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
   if (anyContact && !options.calculix)
     return fail("a study with a contact solves on CalculiX, and this run was "
                 "given no ccx to run it with");
+  // The solids tied to a shell (docs/simulation/README.md
+  // #a-shell-tied-to-a-solid) are solved with it, in its turn.
+  std::set<int> tiedSolids;
+  for (const StudyJobBody& jb : in.bodies)
+    if (jb.shell)
+      tiedSolids.insert(jb.shell->tiedBodies.begin(),
+                        jb.shell->tiedBodies.end());
   for (StudyJobBody& jb : in.bodies) {
+    if (!jb.shell && tiedSolids.count(jb.bodyIndex))
+      continue;
     StudyBodyResult sbr;
     sbr.bodyIndex = jb.bodyIndex;
     sbr.bodyName = jb.bodyName;
+    if (jb.shell && !jb.shell->tiedBodies.empty()) {
+      std::vector<StudyJobBody*> solids;
+      for (const int t : jb.shell->tiedBodies)
+        for (StudyJobBody& o : in.bodies)
+          if (!o.shell && o.bodyIndex == t)
+            solids.push_back(&o);
+      if (solids.size() != jb.shell->tiedBodies.size())
+        return fail("body '" + jb.bodyName +
+                    "': a solid tied to it was not meshed with the study");
+      std::vector<StudyBodyResult> solidResults;
+      if (!SolveTiedShell(in, jb, solids, sbr, solidResults, rt, options, &err))
+        return fail(err);
+      sbr.mesh = std::move(jb.mesh);
+      rt.bodies.push_back(std::move(sbr));
+      for (StudyBodyResult& r : solidResults)
+        rt.bodies.push_back(std::move(r));
+      continue;
+    }
     if (jb.shell) {
       if (!SolveShellBody(in, jb, sbr, rt, options, &err))
         return fail(err);
@@ -4193,6 +4225,13 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       if (!jb.caseLoads.empty())
         sbr.cases = std::move(*all);
     }
+    // A thin wall one tet10 through, long against its wall and curvature,
+    // reads stiff (docs/simulation/README.md#coarse-tet10-on-a-thin-wall):
+    // said in the result, not left to be found.
+    if (in.type != AnalysisType::Thermal && !jb.mesh.tets.empty())
+      for (const CoarseWallFace& c : CoarseWalls(jb.mesh))
+        sbr.coarseWalls.push_back(
+            {c.face, c.wallMm, c.elementMm, c.radiusMm, c.measure, c.at});
     sbr.mesh = std::move(jb.mesh);
     rt.bodies.push_back(std::move(sbr));
   }

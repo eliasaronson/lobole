@@ -706,6 +706,27 @@ struct Convergence {
   std::vector<ConvergenceStep> steps;
 };
 
+// One ply's peaks over a laminate's elements (docs/simulation/README.md
+// #laminates), read in the ply's own axes at its bottom and top: the fibre
+// direction's stress (1), across it (2) and the in-plane shear (12), MPa;
+// and, for a ply whose material states its strengths, the failure indices'
+// peaks and where (an element's middle, mm). The max-stress index names
+// its mode (fibre_tension, fibre_compression, matrix_tension,
+// matrix_compression, shear); Tsai-Wu's is the inverse of its strength
+// ratio, so both read 1 at failure and scale with the load.
+struct PlyPeak {
+  double sigma1Max = 0.0, sigma1Min = 0.0;
+  double sigma2Max = 0.0, sigma2Min = 0.0;
+  double tau12Max = 0.0;
+  double maxStress = 0.0;
+  std::string mode;
+  int maxStressElement = -1;
+  glm::dvec3 maxStressAt{0.0};
+  double tsaiWu = 0.0;
+  int tsaiWuElement = -1;
+  glm::dvec3 tsaiWuAt{0.0};
+};
+
 // One body of a study: its mesh and solved fields (all derived/transient).
 // For a topology study `results` is empty and `density` carries the optimized
 // per-tet density (parallel to mesh.tets); for static/modal `density` is empty.
@@ -912,8 +933,49 @@ struct StudyBodyResult {
       bool continues = false;
     };
     std::vector<LeftOut> leftOut;
+    // Its laminates (docs/simulation/README.md#laminates), one a region
+    // with a layup: the faces it covers, its plies bottom to top, and each
+    // case's ply peaks ([case][ply]; one case without load cases).
+    struct Laminate {
+      std::vector<int> faces;
+      std::array<double, 3> reference{1.0, 0.0, 0.0};
+      struct Ply {
+        std::string material;
+        double thicknessMm = 0.0;
+        double angleDeg = 0.0;
+        bool strengths = false;
+      };
+      std::vector<Ply> plies;
+      double massPerAreaKgM2 = 0.0;
+      std::vector<std::vector<PlyPeak>> peaks;
+    };
+    std::vector<Laminate> laminates;
+    // Nodes split where two zones' walls meet (#thick-to-thin-junctions),
+    // each copy on its own wall's mid-surface and tied to the thickest's.
+    int junctionNodes = 0;
   };
   Shell shell;
+  // A shell and the solids tied to it (docs/simulation/README.md
+  // #a-shell-tied-to-a-solid), solved as one: on each side, the other
+  // body's name and the solid nodes the tie carries.
+  struct Tied {
+    std::string body;
+    int solidNodes = 0;
+  };
+  std::vector<Tied> tied;
+  // A solid body's thin walls meshed too coarsely for tet10 to be trusted
+  // (docs/simulation/README.md#coarse-tet10-on-a-thin-wall): a face crossed
+  // by one element whose elements are long against its wall and its
+  // curvature, h^2 / (R t) past kCoarseWallMeasure.
+  struct CoarseWall {
+    int face = -1;
+    double wallMm = 0.0;
+    double elementMm = 0.0; // the face's mean triangle edge
+    double radiusMm = 0.0;  // its smallest radius of curvature, 0 = flat
+    double measure = 0.0;   // h^2 / (R t)
+    glm::dvec3 at{0.0};
+  };
+  std::vector<CoarseWall> coarseWalls;
   // The results of case `k` (the only ones when there are no cases).
   const FemResults& Case(int k) const {
     return k >= 0 && k < static_cast<int>(cases.size()) ? cases[k] : results;
@@ -1069,6 +1131,11 @@ struct StudySiblings {
   std::function<bool(uint64_t id)> stale;
   // Every study, for naming the alternatives in a refusal.
   std::function<std::vector<const Study*>()> all;
+  // The bodies a shell tie joins (docs/simulation/README.md
+  // #a-shell-tied-to-a-solid), by name: one of them held is all of them
+  // held, so a loaded one without a support of its own is not refused
+  // here (the tied solve names a motion they leave free).
+  std::vector<std::string> heldThroughTie;
 };
 
 // (Document is forward-declared at global scope by FemStudy.h.)

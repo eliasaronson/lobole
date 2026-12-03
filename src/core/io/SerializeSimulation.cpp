@@ -8,7 +8,8 @@
 
 #include "common/Logger.h"
 #include "core/InputHash.h"
-#include "core/fem/FemSolver.h" // StudyRuntime
+#include "core/fem/FemShellStudy.h" // LayupRefusal
+#include "core/fem/FemSolver.h"     // StudyRuntime
 #include "core/io/Serialization.h"
 #include "core/io/SerializationInternal.h"
 
@@ -106,6 +107,11 @@ json GeometryJson(const fem::SimGeometry& g) {
         WriteExpr(rj, "thickness_mm", r.thickness);
       if (r.smooth)
         rj["smooth"] = true;
+      // A laminate and the tied solids (vNEXT).
+      if (r.layup.On())
+        rj["layup"] = DocumentIO::LayupToJson(r.layup);
+      if (!r.tie.empty())
+        rj["tie"] = r.tie;
       out["shells"].push_back(std::move(rj));
     }
   }
@@ -198,9 +204,11 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
       const std::string at = "geometry.shells[" + std::to_string(i) + "]";
       if (!rj.is_object())
         throw std::runtime_error(at + " is not an object");
-      readctx::RefuseUnknownKeys(
-          rj, {"body", "faces", "thickness_mm", "thickness_mm_expr", "smooth"},
-          at);
+      readctx::RefuseUnknownKeys(rj,
+                                 {"body", "faces", "thickness_mm",
+                                  "thickness_mm_expr", "smooth", "layup",
+                                  "tie"},
+                                 at);
       fem::ShellRegion r;
       if (rj.contains("body")) {
         if (!rj.at("body").is_string())
@@ -229,6 +237,18 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
       if (!(r.thickness.value >= 0.0) || !std::isfinite(r.thickness.value))
         throw std::runtime_error(at + ": thickness_mm is 0 (measured) or "
                                       "above");
+      if (rj.contains("layup"))
+        r.layup = DocumentIO::LayupFromJson(rj.at("layup"), at + ".layup");
+      if (rj.contains("tie")) {
+        const json& tl = rj.at("tie");
+        if (!tl.is_array())
+          throw std::runtime_error(at + ": `tie` is a list of body names");
+        for (const json& b : tl) {
+          if (!b.is_string() || b.get<std::string>().empty())
+            throw std::runtime_error(at + ": `tie` is a list of body names");
+          r.tie.push_back(b.get<std::string>());
+        }
+      }
       g.shells.push_back(std::move(r));
     }
   }
@@ -819,6 +839,139 @@ LoadSimulation(const std::string& path) {
     LOG_ERROR("Failed to load simulation from {}: {}", file.string(), e.what());
     return std::unexpected(LoadError(e));
   }
+}
+
+} // namespace DocumentIO
+
+namespace DocumentIO {
+
+json LayupToJson(const fem::Layup& layup) {
+  json mats = json::object();
+  for (const fem::PlyMaterialSpec& m : layup.materials) {
+    json mj = {{"e1_gpa", m.e1Gpa},
+               {"e2_gpa", m.e2Gpa},
+               {"g12_gpa", m.g12Gpa},
+               {"nu12", m.nu12},
+               {"g13_gpa", m.g13Gpa},
+               {"g23_gpa", m.g23Gpa},
+               {"density_kg_m3", m.densityKgM3}};
+    if (m.strengths) {
+      mj["xt_mpa"] = m.xtMpa;
+      mj["xc_mpa"] = m.xcMpa;
+      mj["yt_mpa"] = m.ytMpa;
+      mj["yc_mpa"] = m.ycMpa;
+      mj["s12_mpa"] = m.s12Mpa;
+    }
+    mats[m.name] = std::move(mj);
+  }
+  json plies = json::array();
+  for (const fem::PlySpec& p : layup.plies)
+    plies.push_back({{"material", p.material},
+                     {"thickness_mm", p.thicknessMm},
+                     {"angle_deg", p.angleDeg}});
+  return {{"reference_direction",
+           {layup.reference[0], layup.reference[1], layup.reference[2]}},
+          {"materials", std::move(mats)},
+          {"plies", std::move(plies)}};
+}
+
+fem::Layup LayupFromJson(const json& j, const std::string& at) {
+  const auto fail = [&](const std::string& m) {
+    throw std::runtime_error(at + ": " + m);
+  };
+  if (!j.is_object())
+    fail("a layup is {reference_direction, materials, plies}");
+  for (const auto& [k, v] : j.items())
+    if (k != "reference_direction" && k != "materials" && k != "plies")
+      fail("unknown key '" + k +
+           "' (accepted: reference_direction, materials, plies)");
+  fem::Layup l;
+  const auto number = [&](const json& o, const char* key,
+                          const std::string& where) {
+    if (!o.contains(key) || !o.at(key).is_number())
+      fail(where + ": `" + key + "` is a number, and is required");
+    return o.at(key).get<double>();
+  };
+  if (!j.contains("reference_direction"))
+    fail("`reference_direction` is required: the world direction the "
+         "plies' angles are measured from");
+  {
+    const json& r = j.at("reference_direction");
+    if (!r.is_array() || r.size() != 3 ||
+        !std::all_of(r.begin(), r.end(),
+                     [](const json& x) { return x.is_number(); }))
+      fail("reference_direction is [x, y, z]");
+    for (int k = 0; k < 3; ++k)
+      l.reference[k] = r[k].get<double>();
+  }
+  if (!j.contains("materials") || !j.at("materials").is_object() ||
+      j.at("materials").empty())
+    fail("`materials` is {NAME: {e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa, "
+         "g23_gpa, density_kg_m3, and xt_mpa, xc_mpa, yt_mpa, yc_mpa, "
+         "s12_mpa together or none}}");
+  for (const auto& [name, mj] : j.at("materials").items()) {
+    const std::string where = "material '" + name + "'";
+    if (!mj.is_object())
+      fail(where + " is an object of its constants");
+    static const char* kKeys[] = {
+        "e1_gpa",        "e2_gpa", "g12_gpa", "nu12",   "g13_gpa", "g23_gpa",
+        "density_kg_m3", "xt_mpa", "xc_mpa",  "yt_mpa", "yc_mpa",  "s12_mpa"};
+    for (const auto& [k, v] : mj.items())
+      if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* a) {
+            return k == a;
+          }) == std::end(kKeys))
+        fail(where + ": unknown key '" + k +
+             "' (accepted: e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa, g23_gpa, "
+             "density_kg_m3, xt_mpa, xc_mpa, yt_mpa, yc_mpa, s12_mpa)");
+    fem::PlyMaterialSpec m;
+    m.name = name;
+    m.e1Gpa = number(mj, "e1_gpa", where);
+    m.e2Gpa = number(mj, "e2_gpa", where);
+    m.g12Gpa = number(mj, "g12_gpa", where);
+    m.nu12 = number(mj, "nu12", where);
+    m.g13Gpa = number(mj, "g13_gpa", where);
+    m.g23Gpa = number(mj, "g23_gpa", where);
+    m.densityKgM3 = number(mj, "density_kg_m3", where);
+    int strengths = 0;
+    for (const char* k : {"xt_mpa", "xc_mpa", "yt_mpa", "yc_mpa", "s12_mpa"})
+      strengths += mj.contains(k) ? 1 : 0;
+    if (strengths != 0 && strengths != 5)
+      fail(where + ": its strengths (xt_mpa, xc_mpa, yt_mpa, yc_mpa, "
+                   "s12_mpa) come all five or none");
+    if (strengths == 5) {
+      m.strengths = true;
+      m.xtMpa = number(mj, "xt_mpa", where);
+      m.xcMpa = number(mj, "xc_mpa", where);
+      m.ytMpa = number(mj, "yt_mpa", where);
+      m.ycMpa = number(mj, "yc_mpa", where);
+      m.s12Mpa = number(mj, "s12_mpa", where);
+    }
+    l.materials.push_back(std::move(m));
+  }
+  if (!j.contains("plies") || !j.at("plies").is_array() ||
+      j.at("plies").empty())
+    fail("`plies` is a list of {material, thickness_mm, angle_deg}, bottom "
+         "(the wall's far side) to top (the picked side)");
+  for (size_t k = 0; k < j.at("plies").size(); ++k) {
+    const json& pj = j.at("plies")[k];
+    const std::string where = "ply " + std::to_string(k + 1);
+    if (!pj.is_object())
+      fail(where + " is {material, thickness_mm, angle_deg}");
+    for (const auto& [key, v] : pj.items())
+      if (key != "material" && key != "thickness_mm" && key != "angle_deg")
+        fail(where + ": unknown key '" + key +
+             "' (accepted: material, thickness_mm, angle_deg)");
+    if (!pj.contains("material") || !pj.at("material").is_string())
+      fail(where + ": `material` names one of the layup's materials");
+    fem::PlySpec p;
+    p.material = pj.at("material").get<std::string>();
+    p.thicknessMm = number(pj, "thickness_mm", where);
+    p.angleDeg = number(pj, "angle_deg", where);
+    l.plies.push_back(std::move(p));
+  }
+  if (const std::string why = fem::LayupRefusal(l); !why.empty())
+    fail(why);
+  return l;
 }
 
 } // namespace DocumentIO

@@ -12,6 +12,7 @@
 #include "core/Occurrence.h"
 #include "core/Units.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemMeshReport.h" // kCoarseWallMeasure
 #include "core/fem/FemReferenceCases.h"
 #include "core/fem/FemShellStudy.h"
 #include "core/fem/FemSolver.h"
@@ -19,6 +20,7 @@
 #include "core/fem/FemTopo.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
+#include "core/io/SerializeSimulation.h" // LayupFromJson
 #include "remote/RemoteBeam.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // RequireFreshTabName
@@ -1171,8 +1173,20 @@ json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
       rj["thickness_mm"] = r.thickness.value;
     if (!r.thickness.expr.empty())
       rj["thickness_mm_expr"] = r.thickness.expr;
-    if (ok && i < resolved.size())
-      rj["resolved"] = remote::ShellPlanJson(*subject, resolved[i]);
+    if (r.layup.On())
+      rj["layup"] = DocumentIO::LayupToJson(r.layup);
+    if (!r.tie.empty())
+      rj["tie"] = r.tie;
+    // What it resolves to: its body's shell, every region of that body
+    // together (several regions of one body are its zones).
+    const fem::ResolvedShell* mine = nullptr;
+    if (ok)
+      for (const fem::ResolvedShell& rs : resolved)
+        if (std::find(rs.regions.begin(), rs.regions.end(), i) !=
+            rs.regions.end())
+          mine = &rs;
+    if (mine != nullptr)
+      rj["resolved"] = remote::ShellPlanJson(*subject, *mine);
     else if (!why.empty())
       rj["error"] = why;
     shells.push_back(std::move(rj));
@@ -1286,7 +1300,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "datum?:{id:int, name:string}, face?:{feature_id:int, "
      "element:string}}|null, shells:{body?:string, faces:{feature_id:int, "
      "element:string}[], thickness_mm?:number, thickness_mm_expr?:string, "
-     "measured:bool, smooth?:bool, resolved?:object, error?:string}[]}}[]"},
+     "measured:bool, smooth?:bool, layup?:object, tie?:string[], "
+     "resolved?:object, error?:string}[]}}[]"},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1353,7 +1368,22 @@ static constexpr MethodDoc SimulationMethods[] = {
      "checked against what is measured across each face (within a tenth), "
      "default each face's own measured wall or a sheet-metal part's gauge; "
      "smooth?: true adds to each listed face every face joined to it "
-     "smoothly}. "
+     "smoothly; layup?: the section as a ply stack in place of "
+     "thickness_mm (docs/simulation/README.md#laminates), "
+     "{reference_direction: [x, y, z] (the world direction the plies' "
+     "angles are measured from, projected onto the surface), materials: "
+     "{NAME: {e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa, g23_gpa, "
+     "density_kg_m3, and xt_mpa, xc_mpa, yt_mpa, yc_mpa, s12_mpa all five or "
+     "none}}, plies: [{material: NAME, thickness_mm, angle_deg}] bottom (the "
+     "far side) to top (the picked side)} -- its total checked against the "
+     "wall as a stated one is, its plies' stresses and failure indices "
+     "(max stress, Tsai-Wu) in study_results' shell block; tie?: [names of "
+     "solid bodies of the part] solved with the shell as tet10, bonded where "
+     "they touch, the shell's rotations carried into them "
+     "(#a-shell-tied-to-a-solid; static only)}. Several entries may name "
+     "one body: zones of it, each its own faces and wall or layup, a node "
+     "where two walls meet split onto each wall's mid-surface and tied "
+     "(#thick-to-thin-junctions); a face in two entries is refused. "
      "A body with a shell is meshed as shells, all of it: the picked faces "
      "triangulated and moved half a wall in, and what they do not cover is "
      "not modelled -- the answer's `shells[].left_out` names those faces "
@@ -1883,7 +1913,9 @@ static constexpr MethodDoc SimulationMethods[] = {
     {"study_results",
      "Result summary: {type, elements, nodes, stale} plus a `bodies` "
      "array, one entry PER BODY, because a part study meshes and solves each "
-     "body separately (a part's bodies share no bonded contact); an assembly "
+     "body separately (a part's bodies share no bonded contact, but for a "
+     "shell's `tie`: docs/simulation/README.md#a-shell-tied-to-a-solid, each "
+     "side's `tied`); an assembly "
      "study bonds its participants "
      "(docs/simulation/README.md#assembly-studies). A body carries "
      "max_displacement_mm: {value, at}, max_von_mises_mpa: {value, at} and "
@@ -1895,7 +1927,18 @@ static constexpr MethodDoc SimulationMethods[] = {
      "docs/simulation/README.md#free-free-modes); the static "
      "maxima are "
      "also aggregated at the top level. Read a modal result as "
-     "`bodies[i].frequencies_hz` — this row used to name the per-body keys "
+     "`bodies[i].frequencies_hz`. A shell body's `shell` block carries, for "
+     "a laminate, `laminates`: [{faces, reference_direction, thickness_mm, "
+     "mass_per_area_kg_m2, plies: [{ply, material, thickness_mm, angle_deg, "
+     "sigma1_mpa {max, min}, sigma2_mpa, tau12_max_mpa, failure: "
+     "{max_stress, mode, tsai_wu, max_stress_at_mm, tsai_wu_at_mm} | null "
+     "(no strengths)}], governing}] (docs/simulation/README.md#laminates), "
+     "and `junction_nodes`. A solid wall meshed one tet10 through and long "
+     "against its wall and curvature puts `coarse_walls` [{body, face, "
+     "element?, wall_mm, element_mm, radius_mm, measure, "
+     "trusted_element_mm, at_mm}] and a warning in this answer and "
+     "run_study's (#coarse-tet10-on-a-thin-wall). This row used to name the "
+     "per-body keys "
      "as though they were top-level, which is a KeyError rather than a wrong "
      "answer, but only after the solve has been paid for. Refused with "
      "\"study has not been run\" when there is "
@@ -3010,11 +3053,12 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                                      e.dump());
           for (const auto& [k, x] : e.items())
             if (k != "faces" && k != "body" && k != "thickness_mm" &&
-                k != "thickness_mm_expr" && k != "smooth")
+                k != "thickness_mm_expr" && k != "smooth" && k != "layup" &&
+                k != "tie")
               throw std::runtime_error(at + ": unknown key '" + k +
                                        "' (accepted: faces, body, "
                                        "thickness_mm, thickness_mm_expr, "
-                                       "smooth)");
+                                       "smooth, layup, tie)");
           if (e.contains("smooth") && !e.at("smooth").is_boolean())
             throw std::runtime_error(at + ": smooth is true or false");
           fem::ShellRegion r;
@@ -3079,6 +3123,31 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                                        "out to measure it); got " +
                                        std::to_string(t.value));
             r.thickness = t;
+          }
+          // A laminate (docs/simulation/README.md#laminates) and the solid
+          // bodies bonded to the shell (#a-shell-tied-to-a-solid).
+          if (e.contains("layup")) {
+            if (given)
+              throw std::runtime_error(
+                  at + ": a layup's wall is its plies'; state thickness_mm "
+                       "or a layup, not both");
+            r.layup = DocumentIO::LayupFromJson(e.at("layup"), at + ".layup");
+          }
+          if (e.contains("tie")) {
+            const json& tl = e.at("tie");
+            if (!tl.is_array() || tl.empty())
+              throw std::runtime_error(at +
+                                       ": tie is a list of the solid "
+                                       "bodies' names; got " +
+                                       tl.dump());
+            for (const json& b : tl) {
+              if (!b.is_string())
+                throw std::runtime_error(at +
+                                         ": tie is a list of the solid "
+                                         "bodies' names; got " +
+                                         b.dump());
+              r.tie.push_back(b.get<std::string>());
+            }
           }
           g.shells.push_back(std::move(r));
         }
@@ -4685,6 +4754,50 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         if (reused)
           j["started"] = false;
       }
+      // A thin wall one tet10 through and long against its wall and its
+      // curvature reads stiff (docs/simulation/README.md
+      // #coarse-tet10-on-a-thin-wall): every answer says so, in the run's
+      // own response as in study_results.
+      json coarse = json::array();
+      for (const fem::StudyBodyResult& b : rt->bodies)
+        for (const fem::StudyBodyResult::CoarseWall& c : b.coarseWalls) {
+          const double trusted =
+              c.radiusMm > 0.0 ? std::sqrt(c.radiusMm * c.wallMm) : 0.0;
+          const std::string* name =
+              host.part != nullptr && b.bodyIndex >= 0 &&
+                      b.bodyIndex < int(host.part->GetBodies().size())
+                  ? host.part->GetBodies()[b.bodyIndex].elementMap.NameOf(
+                        c.face)
+                  : nullptr;
+          json cj = {{"body", b.bodyName},
+                     {"face", c.face},
+                     {"wall_mm", c.wallMm},
+                     {"element_mm", c.elementMm},
+                     {"radius_mm", c.radiusMm},
+                     {"measure", c.measure},
+                     {"trusted_element_mm", trusted},
+                     {"at_mm", {c.at.x, c.at.y, c.at.z}}};
+          if (name != nullptr)
+            cj["element"] = *name;
+          coarse.push_back(std::move(cj));
+          char buf[900];
+          std::snprintf(
+              buf, sizeof buf,
+              "body '%s': face %d's %.3g mm wall is one tet10 through, its "
+              "elements %.3g mm long on a %.3g mm radius (h^2/(R t) = %.2g, "
+              "trusted under %.2g): a curved quadratic tet that long against "
+              "its wall locks, and reads the wall too stiff -- measured on a "
+              "1.2 mm tube, half as soft as it is at 10 mm elements. Refine "
+              "the face to %.2g mm (add_refinement), or model the wall as a "
+              "shell (set_sim_geometry {shells: [{body: '%s'}]})",
+              b.bodyName.c_str(), c.face, c.wallMm, c.elementMm, c.radiusMm,
+              c.measure, fem::kCoarseWallMeasure, trusted, b.bodyName.c_str());
+          if (!j.contains("warnings") || !j.at("warnings").is_array())
+            j["warnings"] = json::array();
+          j["warnings"].push_back(buf);
+        }
+      if (!coarse.empty())
+        j["coarse_walls"] = std::move(coarse);
       return j;
     };
 

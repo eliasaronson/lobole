@@ -843,3 +843,202 @@ TEST_CASE("shell study: a web standing on a flange's far side is tied to "
   CHECK(ties > 0);
   CHECK(shell == Approx(solid).epsilon(0.05));
 }
+
+// ---- Laminates (docs/simulation/README.md#laminates) ----------------------
+
+namespace {
+
+// Reddy's ply (Mechanics of Laminated Composite Plates and Shells, 2nd ed.,
+// the material of his Navier tables): E1/E2 = 25, G12 = G13 = 0.5 E2, G23 =
+// 0.2 E2, nu12 = 0.25; E2 = 10 GPa here.
+PlyMaterial ReddyPly() {
+  PlyMaterial p;
+  p.name = "reddy";
+  p.e2 = 10000.0;
+  p.e1 = 25.0 * p.e2;
+  p.g12 = p.g13 = 0.5 * p.e2;
+  p.g23 = 0.2 * p.e2;
+  p.nu12 = 0.25;
+  p.density = 1.6e-9;
+  return p;
+}
+
+Section CrossPly(double h, const glm::dvec3& ref = {1, 0, 0},
+                 double turn = 0.0) {
+  std::vector<Ply> plies;
+  for (const double a : {0.0, 90.0, 90.0, 0.0})
+    plies.push_back({0, h / 4.0, a + turn});
+  return Section::Laminate({ReddyPly()}, plies, ref);
+}
+
+// The Navier series of first-order shear deformation theory for a
+// simply supported (SS-1) specially orthotropic plate a x a under a uniform
+// q: w at the middle, and the curvatures there (Reddy, ch. 6/7).
+struct Navier {
+  double w = 0.0, kx = 0.0, ky = 0.0;
+};
+Navier NavierPlate(const Section& s, double a, double q) {
+  const double D11 = s.D[0], D12 = s.D[1], D22 = s.D[4], D66 = s.D[8];
+  const double S55 = s.S[0], S44 = s.S[3];
+  Navier out;
+  for (int m = 1; m < 400; m += 2)
+    for (int n = 1; n < 400; n += 2) {
+      const double al = m * kPi / a, be = n * kPi / a;
+      Eigen::Matrix3d K;
+      K << S55 * al * al + S44 * be * be, S55 * al, S44 * be, S55 * al,
+          D11 * al * al + D66 * be * be + S55, (D12 + D66) * al * be, S44 * be,
+          (D12 + D66) * al * be, D66 * al * al + D22 * be * be + S44;
+      const Eigen::Vector3d F(16.0 * q / (kPi * kPi * m * n), 0.0, 0.0);
+      const Eigen::Vector3d x = K.fullPivLu().solve(F);
+      // w = W sin sin, phi_x = X cos sin, phi_y = Y sin cos, at the middle.
+      const double sm = std::sin(m * kPi / 2), sn = std::sin(n * kPi / 2);
+      out.w += x(0) * sm * sn;
+      out.kx += -al * x(1) * sm * sn; // d(phi_x)/dx
+      out.ky += -be * x(2) * sm * sn;
+    }
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("laminate: classical laminate theory's ABD and the ply rotation",
+          "[fem][shells]") {
+  const PlyMaterial p = ReddyPly();
+  const std::array<double, 9> q = PlyStiffness(p);
+  const double nu21 = p.nu12 * p.e2 / p.e1, d = 1 - p.nu12 * nu21;
+  CHECK(q[0] == Approx(p.e1 / d));
+  CHECK(q[4] == Approx(p.e2 / d));
+  CHECK(q[1] == Approx(p.nu12 * p.e2 / d));
+  CHECK(q[8] == Approx(p.g12));
+  // Turned 90 degrees the ply's axes swap; at 45 the textbook terms.
+  const std::array<double, 9> q90 = PlyStiffnessAt(p, kPi / 2);
+  CHECK(q90[0] == Approx(q[4]));
+  CHECK(q90[4] == Approx(q[0]));
+  CHECK(std::abs(q90[2]) < 1e-9 * q[0]);
+  const std::array<double, 9> q45 = PlyStiffnessAt(p, kPi / 4);
+  CHECK(q45[0] == Approx(0.25 * (q[0] + 2 * (q[1] + 2 * q[8]) + q[4])));
+  CHECK(q45[2] == Approx(0.25 * (q[0] - q[4])));
+  // [0/90/90/0], 1 mm: A = t/2 (Q0 + Q90), B = 0, D11 the 0s' outer
+  // quarters (7/8 of t^3/12) and the 90s' inner (1/8).
+  const Section s = CrossPly(1.0);
+  CHECK(s.thicknessMm == Approx(1.0));
+  CHECK(s.A[0] == Approx(0.5 * (q[0] + q[4])));
+  for (double b : s.B)
+    CHECK(std::abs(b) < 1e-12 * s.A[0]);
+  CHECK(s.D[0] == Approx((7.0 * q[0] + q[4]) / 8.0 / 12.0));
+  CHECK(s.D[4] == Approx((7.0 * q[4] + q[0]) / 8.0 / 12.0));
+  CHECK(s.S[0] == Approx(5.0 / 6.0 * 0.5 * (p.g13 + p.g23)));
+  CHECK(s.massPerArea == Approx(1.6e-9));
+  // [0/90], unsymmetric: B11 = (Q90 - Q0) t^2 / 8.
+  const Section u =
+      Section::Laminate({p}, {{0, 0.5, 0.0}, {0, 0.5, 90.0}}, {1, 0, 0});
+  CHECK(u.B[0] == Approx((q[4] - q[0]) / 8.0));
+}
+
+TEST_CASE("laminate: a ply's failure indices", "[fem][shells]") {
+  PlyMaterial p = ReddyPly();
+  p.strengths = true;
+  p.xt = 1500, p.xc = 1200, p.yt = 50, p.yc = 250, p.s12 = 70;
+  // Each strength alone reads 1 on both criteria.
+  const struct {
+    double s1, s2, t12;
+    const char* mode;
+  } at[] = {{1500, 0, 0, "fibre_tension"}, {-1200, 0, 0, "fibre_compression"},
+            {0, 50, 0, "matrix_tension"},  {0, -250, 0, "matrix_compression"},
+            {0, 0, 70, "shear"},           {0, 0, -70, "shear"}};
+  for (const auto& c : at) {
+    const PlyFailure f = PlyFailureOf(p, c.s1, c.s2, c.t12);
+    CHECK(f.maxStress == Approx(1.0));
+    CHECK(std::string(f.mode) == c.mode);
+    CHECK(f.tsaiWu == Approx(1.0));
+    // Half the stress: max stress halves; Tsai-Wu's index is the inverse
+    // of the strength ratio, so it halves too.
+    const PlyFailure h = PlyFailureOf(p, c.s1 / 2, c.s2 / 2, c.t12 / 2);
+    CHECK(h.maxStress == Approx(0.5));
+    CHECK(h.tsaiWu == Approx(0.5));
+  }
+  // Combined, by hand: s1 = 600, s2 = 20, t12 = 30.
+  const double F1 = 1 / 1500.0 - 1 / 1200.0, F2 = 1 / 50.0 - 1 / 250.0;
+  const double F11 = 1 / (1500.0 * 1200), F22 = 1 / (50.0 * 250);
+  const double F66 = 1 / (70.0 * 70), F12 = -0.5 * std::sqrt(F11 * F22);
+  const double a = F11 * 360000 + F22 * 400 + F66 * 900 + 2 * F12 * 12000;
+  const double b = F1 * 600 + F2 * 20;
+  const double R = (-b + std::sqrt(b * b + 4 * a)) / (2 * a);
+  const PlyFailure f = PlyFailureOf(p, 600, 20, 30);
+  CHECK(f.tsaiWu == Approx(1.0 / R));
+  CHECK(f.maxStress == Approx(30.0 / 70.0));
+  CHECK(std::string(f.mode) == "shear");
+  // No strengths, no index.
+  CHECK(PlyFailureOf(ReddyPly(), 600, 20, 30).tsaiWu == 0.0);
+}
+
+TEST_CASE("laminate: a [0/90]s plate under pressure against Navier",
+          "[fem][shells]") {
+  // Simply supported (SS-1: w and the edge's tangential rotation held),
+  // a/h = 100 and 10, uniform q, on a structured mesh: the middle's
+  // deflection and the bottom ply's stresses against the series.
+  const double a = 100.0, q = 0.01;
+  for (const double h : {1.0, 10.0}) {
+    // The plies' axes from a reference direction the mesh does not follow:
+    // the plate turned 30 degrees in its plane and the layup with it.
+    for (const double turn : {0.0, 30.0, -1.0}) {
+      // -1: unturned, the edges' tangential rotations held too (SS-1 as
+      // Navier's series assumes it, a hard support).
+      const bool hard = turn < 0.0;
+      const double c = hard ? 1.0 : std::cos(turn * kPi / 180),
+                   s = hard ? 0.0 : std::sin(turn * kPi / 180);
+      const Section sec = CrossPly(h, {c, s, 0.0});
+      // The hard support on a finer mesh: what is left of the error is the
+      // mesh's (+0.69 % at 32 a side, a/h 100).
+      const int n = hard ? 64 : 32;
+      Grid g = MakeGrid(
+          n, n,
+          [&](double u, double v) {
+            const double x = a * u, y = a * v;
+            return glm::dvec3(c * x - s * y, s * x + c * y, 0.0);
+          },
+          sec);
+      std::vector<Hold> holds;
+      for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) {
+          if (i != 0 && j != 0 && i != n && j != n)
+            continue;
+          // Across the plate; the edge's tangential rotation is left free
+          // (a soft support), which at these a/h moves the middle by
+          // under the tolerance.
+          Hold hd = HoldOf(g.Node(i, j), {2});
+          if (hard && (i == 0 || i == n))
+            hd.dof[3] = true;
+          if (hard && (j == 0 || j == n))
+            hd.dof[4] = true;
+          holds.push_back(hd);
+        }
+      holds.push_back(HoldOf(g.Node(0, 0), {0, 1, 5}));
+      holds.push_back(HoldOf(g.Node(n, 0), {1}));
+      Case cs;
+      for (size_t e = 0; e < g.model.tris.size(); ++e)
+        cs.pressure.push_back({int(e), q});
+      const auto r = Solve(g.model, holds, cs);
+      const double w = -r[0].u[g.Node(n / 2, n / 2)][2];
+      const Navier nv = NavierPlate(sec, a, q);
+      std::printf("[0/90]s a/h %.0f turned %.0f%s: w %.6g, Navier %.6g "
+                  "(%+.2f %%)\n",
+                  a / h, hard ? 0.0 : turn, hard ? " hard" : "", w, nv.w,
+                  100 * (w / nv.w - 1));
+      CHECK(w == Approx(nv.w).epsilon(hard ? 0.005 : h > 1.0 ? 0.03 : 0.015));
+      // The bottom 0 ply's fibre stress peaks at the middle: Q z k, the
+      // series' w along the load (-z), so its curvatures turned over.
+      const std::array<double, 9> q0 = PlyStiffness(ReddyPly());
+      const double z = -0.5 * h;
+      const double s1 = -(q0[0] * z * nv.kx + q0[1] * z * nv.ky);
+      REQUIRE(r[0].plies.size() == 1);
+      REQUIRE(r[0].plies[0].size() == 4);
+      const auto& pk = r[0].plies[0][0];
+      std::printf("  bottom ply sigma1 %.5g, Navier %.5g (%+.2f %%)\n",
+                  pk.sigma1Max, s1, 100 * (pk.sigma1Max / s1 - 1));
+      CHECK(pk.sigma1Max == Approx(s1).epsilon(0.04));
+      // Symmetric: the top 0 ply in compression as much.
+      CHECK(-r[0].plies[0][3].sigma1Min == Approx(pk.sigma1Max).epsilon(1e-6));
+    }
+  }
+}

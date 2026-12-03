@@ -25,6 +25,7 @@
 #include "core/fem/FemMesher.h"
 #include "core/fem/FemStudy.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -88,12 +89,48 @@ struct SymmetryPlane {
            face.name == o.face.name && flip == o.flip;
   }
 };
+// A laminate's section (docs/simulation/README.md#laminates): the ply
+// materials, stated (the library has no orthotropic rows), and the plies
+// bottom (the wall's far side) to top (the picked side), each fibre angle
+// from `reference` (a world direction, projected onto the surface) about
+// the picked side's normal. Moduli GPa, strengths MPa (all five or none),
+// density kg/m^3.
+struct PlyMaterialSpec {
+  std::string name;
+  double e1Gpa = 0.0, e2Gpa = 0.0, g12Gpa = 0.0, nu12 = 0.0, g13Gpa = 0.0,
+         g23Gpa = 0.0, densityKgM3 = 0.0;
+  bool strengths = false;
+  double xtMpa = 0.0, xcMpa = 0.0, ytMpa = 0.0, ycMpa = 0.0, s12Mpa = 0.0;
+  bool operator==(const PlyMaterialSpec&) const = default;
+};
+struct PlySpec {
+  std::string material;
+  double thicknessMm = 0.0;
+  double angleDeg = 0.0;
+  bool operator==(const PlySpec&) const = default;
+};
+struct Layup {
+  std::array<double, 3> reference{1.0, 0.0, 0.0};
+  std::vector<PlyMaterialSpec> materials;
+  std::vector<PlySpec> plies;
+  bool On() const { return !plies.empty(); }
+  double ThicknessMm() const {
+    double t = 0.0;
+    for (const PlySpec& p : plies)
+      t += p.thicknessMm;
+    return t;
+  }
+  bool operator==(const Layup&) const = default;
+};
+
 // A wall modelled as a shell (docs/simulation/README.md#shell-studies): the
 // faces of one side of it on one body, and its thickness. `faces` empty:
 // the body's (`body`, by name) largest face and every face joined to it
 // smoothly, one side of a sheet. `thickness` 0: each face's own wall,
 // measured across it. `smooth`: each face listed with the faces joined to
-// it smoothly. A part's only, on the subject.
+// it smoothly. Several regions may name one body, each its own faces and
+// section: zones of one skin (#thick-to-thin-junctions). A part's only, on
+// the subject.
 struct ShellRegion {
   std::string body;
   std::vector<ElementRef> faces;
@@ -101,11 +138,17 @@ struct ShellRegion {
   // Each listed face with every face joined to it smoothly (a skin's TE
   // round, a sheet's bends), as `body` alone takes its largest face's.
   bool smooth = false;
+  // The section as a ply stack instead of `thickness` (#laminates).
+  Layup layup;
+  // Solid bodies of the part bonded to this shell's body where they touch,
+  // solved with it as tet10 (#a-shell-tied-to-a-solid), by name.
+  std::vector<std::string> tie;
   bool operator==(const ShellRegion& o) const {
     if (body != o.body || smooth != o.smooth ||
         faces.size() != o.faces.size() ||
         thickness.value != o.thickness.value ||
-        thickness.expr != o.thickness.expr)
+        thickness.expr != o.thickness.expr || !(layup == o.layup) ||
+        tie != o.tie)
       return false;
     for (size_t i = 0; i < faces.size(); ++i)
       if (faces[i].featureId != o.faces[i].featureId ||

@@ -391,6 +391,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A simulation's shell region may carry `layup` {`reference_direction` [x, y, z], `materials` {NAME: {`e1_gpa`, `e2_gpa`, `g12_gpa`, `nu12`, `g13_gpa`, `g23_gpa`, `density_kg_m3`, and `xt_mpa`, `xc_mpa`, `yt_mpa`, `yc_mpa`, `s12_mpa` all five or none}}, `plies` [{`material`, `thickness_mm`, `angle_deg`}]} in place of `thickness_mm` ([laminates](../simulation/README.md#laminates)), and `tie` [body names]: solids of the part solved with the shell, bonded where they touch ([a shell tied to a solid](../simulation/README.md#a-shell-tied-to-a-solid)); several regions may name one body, each its own faces and section. A stored result's shell body may carry `laminates` (each ply's peaks per case) and `junction_nodes`, and any body `tied` and `coarse_walls` ([coarse tet10 on a thin wall](../simulation/README.md#coarse-tet10-on-a-thin-wall)). An unknown key, a ply naming a material the layup does not state, strengths not all five and a layup beside `thickness_mm` are refused; an older build refuses the keys. Golden `vNEXT-shell-layup` |
 
 ## Paths in a project
 

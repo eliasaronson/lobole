@@ -16,7 +16,10 @@
 #include "core/fem/FemSolver.h"
 #include "core/fem/SimDocument.h"
 
+#include <TopoDS_Shape.hxx>
+
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -27,6 +30,13 @@ namespace fem {
 struct ShellPlan {
   std::vector<int> faces;        // the picked faces, in the body
   std::vector<double> thickness; // mm, one a face
+  // Each face's laminate (an index into `layups`), -1 for an isotropic
+  // wall of the body's material (docs/simulation/README.md#laminates).
+  std::vector<int> faceLayup;
+  std::vector<Layup> layups;
+  // The solid bodies tied to this shell (docs/simulation/README.md
+  // #a-shell-tied-to-a-solid), their indices in the part.
+  std::vector<int> tied;
   double modelledVolumeMm3 = 0.0;
   double bodyVolumeMm3 = 0.0;
   std::vector<StudyBodyResult::Shell::LeftOut> leftOut;
@@ -53,6 +63,17 @@ struct ShellJob {
   // The drawn mesh (StudyJobBody::mesh): its node k is shell node
   // displayOf[k].first, or the middle of the two when they differ.
   std::vector<std::pair<int, int>> displayOf;
+  // Each section's laminate (an index into report.laminates), -1 for an
+  // isotropic wall.
+  std::vector<int> sectionLaminate;
+  // A node split where walls of different thickness meet: its copies (the
+  // thinner walls', each tied to it).
+  std::map<int, std::vector<int>> copies;
+  // The solid bodies tied to the shell (their indices in the part), and the
+  // shell body's shape, which a solid's surface nodes are tied where they
+  // touch (docs/simulation/README.md#a-shell-tied-to-a-solid).
+  std::vector<int> tiedBodies;
+  TopoDS_Shape shape;
   StudyBodyResult::Shell report;
 };
 
@@ -68,8 +89,16 @@ struct ShellJob {
 // less than half the body.
 struct ResolvedShell {
   int bodyIndex = -1;
+  std::vector<size_t> regions; // the geometry step's shells it merges
   ShellPlan plan;
 };
+
+// Why `layup` is not a laminate: a ply naming a material it does not
+// state, a modulus or thickness not positive, an unstable nu12, strengths
+// not all five; empty when it is one (or has no plies).
+[[nodiscard]] std::string LayupRefusal(const Layup& layup);
+// The shell section of a laminate (LayupRefusal empty), in solver units.
+shell::Section SectionOfLayup(const Layup& layup);
 bool ResolveShells(const Document& part, const SimGeometry& geometry,
                    std::vector<ResolvedShell>& out, std::string* error);
 
@@ -89,5 +118,18 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
 bool SolveShellBody(const StudyJobInput& in, StudyJobBody& jb,
                     StudyBodyResult& sbr, StudyRuntime& rt,
                     const SolveOptions& options, std::string* error);
+
+// The shell body and the solid bodies tied to it solved as one static
+// system: each solid meshed as tet10 with its own supports and face loads,
+// every node of its surface that touches the shell body tied to the
+// nearest shell node as a rigid link (the shell's rotations reach the
+// solid). Fills `sbr` as SolveShellBody does and one result a solid, in
+// `solids`' order.
+bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
+                    const std::vector<StudyJobBody*>& solids,
+                    StudyBodyResult& sbr,
+                    std::vector<StudyBodyResult>& solidResults,
+                    StudyRuntime& rt, const SolveOptions& options,
+                    std::string* error);
 
 } // namespace fem

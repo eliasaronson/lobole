@@ -1,0 +1,10 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Wing"},
+  "mesh_size": 4.0,
+  "studies": [[10, "Wing skin as a laminate", true]],
+  "geometry": {"shells": [["", ["1/face5"], 0.0,
+                           {"plies": 3, "materials": 2,
+                            "tie": ["Bracket"]}],
+                          ["", ["1/face2"], 2.0]]},
+  "next_id_above": 10
+}
