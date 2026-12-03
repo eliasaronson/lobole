@@ -205,3 +205,105 @@ def fasteners_local():
                     (x, y, SLEEVE_END - CAP_T), (0, 0, -1.0), None,
                     "motor", "upright"))
     return out
+
+
+MIR = np.diag([1.0, -1.0, 1.0])
+
+
+def _fasten(d, name, a_occ, b_occ):
+    """A fastened mate (derive: pose) so the suspension's studies carry a
+    fastener with the part it is in: it places, the fastener holds."""
+    return M.ok(d.call("add_mate", type="fastened", name=name,
+                       a={"occurrence": a_occ, "origin": True},
+                       b={"occurrence": b_occ, "origin": True},
+                       derive="pose"), name)["id"]
+
+
+def _occ(d, asm, name):
+    d.call("set_active_part", part=asm)
+    for o in d.call("list_occurrences")["occurrences"]:
+        if o["name"] == name:
+            return o
+    raise SystemExit(f"{asm}: no occurrence '{name}'")
+
+
+def mount_axle(d, axle):
+    """One axle's corners held together, in its suspension assembly
+    (susp_front / susp_rear: the corner stage's own project, which the car
+    starts from): the left parts drilled and completed (build_geometry),
+    the motor's end caps placed, every fastener placed on both sides and
+    fastened to the part it rides on, the bearings pressed in and the end
+    caps clamped. The right corner is the left one mirrored."""
+    asm = f"susp_{axle}"
+    sx = {"front": "FL", "rear": "RL"}[axle]
+    rx = sx[0] + "R"
+    have = {p["name"] for p in d.call("list_parts")["parts"]}
+    if CAP_PART not in have:
+        build_cap(d)
+    T = M.Tree(d, asm)
+    hub = {s: T[f"hub_{s}"] for s in (sx, rx)}
+    wc = {s: T[f"wheelcentre_{s}"] for s in (sx, rx)}
+    # the studs' places in the hub's frame, from each side's centre
+    need = []
+    for s in (sx, rx):
+        for x, y in ang_pts(6, HUB_PCD / 2.0, HUB_PHASE):
+            w = M.Tree.world(wc[s], (x, y, HUB_FLANGE[0]))
+            q = M.Tree.local(hub[s], w)
+            if not any(np.hypot(q[0] - a, q[1] - b) < 0.05
+                       for a, b in need):
+                need.append((float(q[0]), float(q[1])))
+    build_geometry(d, sx, need)
+    # the end caps: the left on the left motor's placement, the right its
+    # mirror (as the right corner's parts are)
+    mo = _occ(d, asm, f"motor_{sx}")
+    cap = M.ok(d.call("add_occurrence", part=CAP_PART,
+                      name=f"motor end cap {sx}",
+                      transform=mo["transform"]), "cap")["id"]
+    _fasten(d, f"motor end cap {sx} on motor", mo["id"], cap)
+    capr = M.ok(d.call("add_occurrence", name=f"motor end cap {rx}",
+                       mirror_of={"occurrence": cap, "plane": "XZ"}),
+                "cap R")["id"]
+    mor = _occ(d, asm, f"motor_{rx}")
+    _fasten(d, f"motor end cap {rx} on motor", mor["id"], capr)
+    occ = {o["name"]: o["id"] for o in
+           d.call("list_occurrences")["occurrences"]}
+    n = 0
+    for (what, std, size, length, head, out, nut_u, rides,
+         frame) in fasteners_local():
+        for s in (sx, rx):
+            ref = wc[s] if frame == "wheel" else hub[s]
+            if frame == "upright" and s == rx:
+                # the right corner is the left mirrored: its fastener is
+                # the left one's mirror image (a screw keeps its hand:
+                # placed, not mirrored)
+                hl = M.Tree.world(hub[sx], head)
+                ol = M.Tree.world_dir(hub[sx], out)
+                h, o = MIR @ hl, MIR @ ol
+                nu = None if nut_u is None else MIR @ M.Tree.world(
+                    hub[sx], (head[0], head[1], nut_u))
+            else:
+                h = M.Tree.world(ref, head)
+                o = M.Tree.world_dir(ref, out)
+                nu = None if nut_u is None else M.Tree.world(
+                    ref, (head[0], head[1], nut_u))
+            grip = 0.0 if nu is None else float(np.linalg.norm(h - nu))
+            d.call("set_active_part", part=asm)
+            sc, nt = M.bolt(d, h, o, size, grip, std=std,
+                            nut=nu is not None, length=length,
+                            name=f"{what} {s}")
+            part_occ = occ[f"{rides}_{s}"]
+            _fasten(d, f"{what} {s} {n}", part_occ, sc)
+            if nt:
+                _fasten(d, f"{what} nut {s} {n}", part_occ, nt)
+            n += 1
+    rows = [{"axle": axle, "fasteners": n}]
+    # the bearings pressed in, the end caps clamped on the sleeves' ends
+    T2 = M.Tree(d, asm)
+    for s in (sx, rx):
+        for other in ("upright_mach", "hub"):
+            M.join_touching(d, "press", f"bearings {s} in {other}",
+                            T2[f"bearings_{s}"], T2[f"{other}_{s}"])
+        M.join_touching(d, "clamp", f"motor end cap {s} on the sleeve",
+                        T2[f"motor end cap {s}"], T2[f"upright_mach_{s}"])
+        rows.append({"corner": s, "press": 2, "clamp": 1})
+    return rows

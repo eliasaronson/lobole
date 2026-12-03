@@ -159,6 +159,15 @@ def run(d, g_gear, clock, axles=("front", "rear")):
         t0 = time.time()
         out[axle]["upright_joints"] = upright_contacts(app, d, axle)
         clock(f"corner {axle}: the joints on the uprights", t0)
+    # what holds each corner together (corner_mounting: the fasteners,
+    # their holes and flanges, the end caps, the bearings pressed in), in
+    # this project, so the corner stage's own corners are fastened and the
+    # car, which starts from it, need not
+    import corner_mounting as CMT
+    for axle in axles:
+        t0 = time.time()
+        out[axle]["fastening"] = CMT.mount_axle(d, axle)
+        clock(f"corner {axle}: fastened (corner_mounting)", t0)
     d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
     return out
 
