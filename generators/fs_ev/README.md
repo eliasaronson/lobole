@@ -70,6 +70,8 @@ minute.
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
+| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses to the calipers and their check over the suspension's travel and the steering's lock (`hose_check`); fs_systems data |
+| `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
 | `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
@@ -118,8 +120,10 @@ part builders and assemblies, `stage_controls`' builders,
 places sub-assemblies at the identity (every stage models in the car
 frame): `Frame (car)` (the frame and the accumulator's weld-on tabs),
 `susp_front`, `susp_rear`, `Accumulator`, `Cockpit (car)`, `Aero (car)`,
-`Bodywork (car)` (undertray, nose, sidepods), `Systems (car)`
-([the systems](#the-systems)) and a `Driver`. Once they are placed, every
+`Bodywork (car)` (undertray, nose, sidepods) and `Systems (car)`
+([the systems](#the-systems)). The driver is no part of the car (nothing
+bought or made): `Car with driver` places `Car` and `Driver`, and the
+harness's joint to the driver is made there. Once they are placed, every
 weld-on tab of the systems is welded to its frame tube and the systems'
 other joints are made (`add_joint`, in `Car`). The
 suspension's frame and upright stand-ins are hidden, which also takes them
@@ -156,7 +160,8 @@ the part it rides on so the suspension's studies carry it.
   lays a 4 mm plate beside a horizontal tube, its face flush with the
   part's, its edge 0.05 mm off the tube where the tube comes nearest the
   plate (the weld's root gap).
-- **Corners** (`corner_mounting.py`): the wheel's shells to our centre with
+- **Corners** (`corner_mounting.mount_axle`, run by the corner stage in its own
+  project, `corner_on_suspension.lob`, which the car starts from): the wheel's shells to our centre with
   Keizer's 12 holes (12 x ISO 4762 M6x20 + nuts); the centre to the hub on
   six M8 studs and nuts on the centre's 96 mm PCD, not a centre lock (a
   lock's nut, pegs and larger hub weigh ~0.4 kg a corner more, and nothing
@@ -205,7 +210,8 @@ the part it rides on so the suspension's studies carry it.
   nose on three steel wedges welded to the bulkhead's front (M5 through
   the skin); each sidepod hung from its cockpit surround panel on three
   M5 and nuts.
-- **The driver** is left out: the harness is the next round's.
+- **The driver** is held by the harness ([Brakes, restraint,
+  ...](#the-drivers-harness-t-45-t-5)).
 
 Where every part comes from is `fs_car_mount.SOURCES` (the first prefix
 that matches): the frame from its cut list; plates under 5 mm laser-cut
@@ -779,6 +785,128 @@ What would take mass out first: the enclosure and the TS bay's layers in
 of discharge), a lighter radiator shroud; and the frame's 9 kg over its
 target remains the largest single item.
 
+## Brakes, restraint, the impact attenuator and the jacks (round 4)
+
+`fs_brakes.py` and `fs_safety.py` lay these out as `fs_systems` data
+(`fs_systems.design()` calls them), so they are built, welded, bolted,
+jointed and sourced as the systems are, in `Systems (car)`. The numbers
+below are in `systems.json` `round4` (and its `extra_rules`).
+
+### The brake system
+
+- **Two circuits (T 6.1.2)**, each from a Tilton 76-625 (5/8 in, the
+  pedal stage's choice) through its top -3AN outlet (the end port is
+  plugged: a fitting there would stand ahead of the bulkhead's rear plane,
+  T 3.20.1) into the BSE manifold (its pressure sensor), so the BSE reads
+  each circuit. The front circuit tees in the manifold; the rear one in a
+  -3AN tee screwed to the firewall's TS face.
+- **Hard lines**: 3/16 in Cunifer (copper-nickel: flares cleanly, does not
+  corrode, approved for brake pipe), 0.089 kg/m with fluid. The front pair
+  run on the pedal tray to the footwell's first posts (the right one forward
+  under the first cylinder's nose, round the accelerator's stop and APPS
+  bracket); the rear trunk climbs the footwell's left side, runs along the
+  cockpit's side under the phase cable's conduit (and outside the seat's
+  side wall), through a grommeted hole in the firewall to the tee. One
+  part, one purchase by the metre (`Brake line (Cunifer, 4.76 mm)`).
+- **Unions**: a -3AN bulkhead union through a 3 mm tab welded behind each
+  footwell's first post (low on it: above, its diagonal crosses the hose's
+  way out) and behind each rear bay's first post.
+- **Flex hoses**: Goodridge -3 PTFE braided, union to caliper. The ISR's
+  port is on the inboard half's leading end (its inboard face sits on the
+  upright's lug: no room for a fitting; its outer face is 5.8 mm under the
+  rim, T 2.6.4), and the hose runs forward round the upright 118 mm off
+  the axis (the upright reaches 109, the rim is past 127: the dev loop's
+  radial scans), inboard of the motor's end, under the upper wishbone's
+  front leg, and out through the footwell's side (the bodywork opens round
+  its every pose: `snapshots/bodywork_systems.json` `passes`).
+- **Over travel and lock** (`fs_brakes.hose_check`, the generator's: the
+  inlet moved with the upright by `fs_hardpoints.solve_pose`, +-30 mm and
+  the rack to either lock): the hose is 1.08 x its longest span between
+  its two 15 mm straight ends (never taut) and an arc of its free length on
+  the shortest bends no tighter than Goodridge's 51 mm. Front 525 mm long,
+  span 383-455 mm, tightest arc R 205 mm; rear 420 mm, 335-348 mm, R 207.
+  Not checked: the modelled hose swept through those poses against the
+  corner's parts (the clash sweep sees it at static only: the plan's
+  item 9).
+- **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
+  reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
+  their own part now (`Master cylinders` was two cylinders and two
+  reservoirs in one row). The cylinders sit 2.50 in apart, the bar's
+  clevis centres (Tilton: within 0.1 in; they were 70 mm); the second is
+  the first's mirror image, so each one's lower flange bolt is outboard
+  (inboard, the second's met the brake pedal's pivot bolt). The reservoirs
+  stand on a shelf welded to the MC bracket (they stood on nothing); the
+  bar's bearing sleeve is pressed into the pedal's bar bore, each clevis
+  pinned to its cylinder's pushrod.
+
+### The driver's harness (T 4.5, T 5)
+
+A six-point FHR harness to FIA 8853/2016 (Schroth Profi II-6 FHR: 3 in
+lap, 2 in shoulder straps, allowed with a frontal head restraint, T 5.2.1;
+part number to confirm), one part (one purchase), 1.5 kg by estimate.
+
+- **Reclined seat (50 deg, T 5.1.4)**: the lap belts at 67.4 deg in side
+  view (T 5.4.5: 60-80), the crotch straps at the lap anchors with the
+  driver sitting on them (T 5.6.1's second setup; reclined, so they carry
+  tilt-lock adjusters, T 5.2.1).
+- **Lap and crotch anchors**: a 7/16-20 UNF eye bolt (pivots in side view,
+  T 5.4.3) in a 4130 boss welded on the seat cross at |y| 233, between the
+  seat's side (229) and the lower rail (248); the belts' snap hooks clipped
+  on it. 19.5 kN a side together (T 4.5.4) is the frame's case at the lap
+  node (`fs_frame_beam`). The seat is notched at each rear corner for the
+  anchor and its belts (T 5.4.2: through the seat at the bottom of its
+  sides; T 5.3.3: the notch rolled or grommeted).
+- **Shoulder anchors**: the wrap round the bar the frame was drawn for
+  cannot be made where the struts land (y +-100: the strut is welded where
+  the loop would pass, and wraps beside it are 118 or 282 mm apart against
+  T 5.5.4's 180-230), and the seat's back is 21 mm in front of the bar. So
+  a 5 mm 4130 tab is welded on the bar's top at each strut's node, the
+  strap's bolt-in fitting on it with an M12 8.8 (T 4.5.5: steel over 1.6
+  mm, no test): 200 mm apart (T 5.5.4), the strap -12.7 deg from the
+  shoulder (T 5.5.5: +10 to -20); the load goes straight into the strut. A
+  slot in the seat's back for each.
+- **The driver is held**: the camlock lies on the driver's trunk and a
+  clamp joint (the belts worn tight, T 5.2.3) joins them, so
+  `check_attachment` credits the driver through the harness, its eye
+  bolts, bosses and tabs to the frame. The driver is no part of the car
+  (nothing bought or made), so `Car` is the product (its `sourced`
+  requirement covers every row) and `Car with driver` places `Car` and
+  `Driver`: the `attached` requirement, the mass with the driver and the
+  renders read it.
+
+### The impact attenuator and the AIP (T 3.17, T 3.19)
+
+- **Why not the standard IA**: FSAE's Type 12 (Impaxx 700, 0.7 kg) is 14 x
+  12 in at its base. On this bulkhead (outside 395 x 340, its floor at z 55
+  for the CoG) it would stand from z <= 78, and the front wing's main
+  element runs under the nose to 11 mm ahead of the AIP at z 99: the
+  standard IA sits in the wing, and it may not be trimmed.
+- **Ours, tested (T 3.19)**: a pre-crushed aluminium honeycomb block,
+  bought cut to size with a certified crush strength (Plascore CrushLite,
+  2.0 MPa), 220 x 110 x 230 mm (over T 3.17.2's 200 x 100 x 200), z
+  163-273 (over the wing, under 350), inside the nose's tip; a 1 mm 5052
+  front plate bonded over its cells (a closed front). By hand: 48.4 kN of
+  crush force over 70 % of its length absorbs 7790 J (T 3.19.1: 7350), 18.9
+  g average with a 1.15 dynamic factor (20 g); 0.40 kg against the standard
+  one's 0.70. The drop test (with this AIP and its welds) is what proves it.
+- **The AIP**: 1.5 mm steel (T 3.17.3's baseline) welded round its
+  perimeter on the bulkhead's front face, out to the tubes' centrelines and
+  not past their outsides, 1.37 kg; the IA bonded to it (3M DP460, 31 MPa
+  lap shear). The nose's brackets moved outboard of its edge.
+- Not settled: T 3.19.4. The aero stage reads it by the third method
+  (95 kN plus the wing mounts' failure load), but the front wing's main
+  element passes in front of the AIP's lower 45 mm, and the rule asks for a
+  physical test when a non-crushable object is in front view of the AIP.
+
+### The jacks and the push bar (T 13.1, T 13.2)
+
+Every wheel is driven, so the jacks lift all four 75 mm (T 13.2.1): two,
+the front one under the bulkhead's bottom tube, the rear one under a 300 mm
+25.4 x 1.65 4130 bar on two stubs welded to the rear bottom tube, 33 mm over
+the diffuser's top (a jack's saddle slides in there); both points carry
+T 13.2.4's orange triangles. The push bar (T 13.1: push and pull) pins
+through a 6 mm 4130 eye welded on each rear upright, rearward at z 175-225.
+
 ## The frame
 
 `stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.3 kg with the
@@ -1012,25 +1140,40 @@ abreast leaves a 21.9 mm pitch, no lane; 6 x 6 places a section needs
 405 mm of length against 357). The two 24s sections sit at the front,
 where the air is coolest.
 
-- **Container**: 5052-class aluminium, welded. The floor and every
-  vertical wall (the outer ones, the central wall, the four cross walls,
-  the partition) 8ga, 3.264 mm, over EV 5.5.5's 3.2 and 2.3 because the
-  slotted walls need it (Structure, below); the lid 2.5 mm. The internal
+- **Container**: 5052-class aluminium, welded. The floor and the
+  central wall 8ga (3.264 mm), the outer walls and the partition 6ga
+  (4.115), the four cross walls 4 mm, over EV 5.5.5's 3.2 and 2.3 because
+  the slotted walls need it for a factor of safety of 1.5 (Structure,
+  below); the lid 2.5 mm. The internal
   walls reach the lid (EV 5.5.11). Nomex liners on every compartment wall
   and FR4 under each segment (EV 5.5.7). Aluminium is 8.0 kg of sheet
   against 16.5 kg of steel as strong (the walls' thickness scaled by the
   welded yields, 89.6 against 180 MPa: `material_choice`).
 - The container stops 0.5 mm short of the box's rear face: the frame
   reserves exactly T 3.15.3's 25 mm to the rear impact structure, which
-  the app's exact clearance read as 24.985 on the built tubes; it reads
-  25.48 now.
-- **Front bay** (101 mm): the AIRs, fuse and precharge in a 2 mm FR4 box
-  (EV 5.5.17: solid insulation between them and the cells, so the
-  partition may be slotted for the air), the AMS master and IMD, the HV
-  and LV connectors and the voltage indicator on the left wall (EV 5.4.2,
-  5.5.19), and the fans under the lid.
-- **Maintenance plugs**: seven, one at each section's downstream end and
-  one at the pack end, so both poles of every segment open (EV 5.4.7).
+  the app's exact clearance read as 24.985 on the built tubes (the frame
+  placed its rear plane from its own unrounded accumulator end, 0.015 mm
+  short of `fs_spec.ACCUMULATOR_BOX`'s; it reads the box now). It reads
+  25.5.
+- **Front bay** (97 mm): the two AIRs (TE EV200), the main fuse
+  (Littelfuse L70QS200), the precharge relay (TE LEV100) and resistor
+  (Arcol HS50) in a 2 mm FR4 box (EV 5.5.17: solid insulation between them
+  and the cells, so the partition may be slotted for the air), the IMD
+  (Bender IR155-3204) and our AMS master board beside it, the HV header
+  (TE HVA280), the LV receptacle (Deutsch DT04-12PA) and the voltage
+  indicator on the left wall (EV 5.4.2, 5.5.19), and four fans (Sanyo
+  Denki 9HV0924P1G001, two stacked at each of two places) under the lid.
+  Each is its own part with its source (`fs_accumulator.electrical_items`;
+  until round 4 they were one part of several vendors' envelopes, no BOM
+  row's one purchase), held on its own: the floor items on screws through
+  their feet into rivnuts in the floor, the fans on M4 through the lid and
+  both fans of a stack to a nut, the connectors on screws from inside
+  through the wall, the indicator by its panel nut. Part numbers marked
+  `_verified: False` in their sources are to confirm with the vendor.
+- **Maintenance plugs**: seven (Amphenol SurLok Plus pairs), one part
+  placed at each section's downstream end and one at the pack end, so
+  both poles of every segment open (EV 5.4.7); each clipped on its
+  segment's cover, the pack end's on the partition.
 - **Sections** (EV 5.3.4, app expression requirements): 100.8 V, 5.44
   MJ and 6.82 kg for the largest (24s: its segment, its liners and both
   cross walls), against 120 V, 6 MJ and 12 kg. Two negative controls fail
@@ -1105,7 +1248,7 @@ rails' sides went: they sat in the floor's plane where the posts,
 diagonals and floor diagonals converge on the nodes, and the car found 19
 clashes there.
 
-- **The frame's tab** is a 10 mm steel plate lying on the tube's top at
+- **The frame's tab** is a 12 mm steel plate (10 until round 4) lying on the tube's top at
   the node (weld gap 0.1), reaching past the tube to the bolt; its nut
   hangs beside the tube. On the top it is above every floor tube (their
   tops at z 67.7), so nothing converging on the node in the floor's plane
@@ -1116,7 +1259,9 @@ clashes there.
   tab 1.5 mm off the mount post.
 - **The container's bracket** is an 8 mm plate welded edge-on to a
   2.5 mm doubler on the wall, two 6 x 60 mm gussets (EV 5.5.9), lying on
-  the tab (Structure, below, says why each is that size). A bent L
+  the tab (Structure, below, says why each is that size). Every doubler
+  runs down to the floor's edge; at the front, where the frame's tab runs
+  in under the plate, it is notched over the tab's width (corners R 4). A bent L
   bracket's 7.5 mm inside radius left the front bolt's washer no flat:
   the front plates stop 1 mm behind the firewall's TS face (checked
   against `fs_controls.firewall`), so the box lifts straight up past it.
@@ -1128,13 +1273,16 @@ clashes there.
   frame stage's lift-out (EV 5.3.1) passes with the new brackets, and
   fails with the harness struts welded, as it must.
 - **Loads** (EV 5.5.8 as a rigid bolt group, the pack's corrected mass at
-  its CoG): up to 4.9 kN fore-aft and 6.1 kN lateral a bolt, 3.7 kN
+  its CoG): up to 4.9 kN fore-aft and 6.3 kN lateral a bolt, 3.8 kN
   vertical. The tabs by hand, as a cantilever off the tube at 180 MPa
-  welded: 137-140 MPa (FoS 1.29-1.31); the bolts' shear FoS 2.8-3.6.
-  The frame's own EV 5.5.8 case (fs_frame_beam.tsac_tab_loads) puts the
-  rear bolts 26.7 mm inboard ON the cross's axis: they are 25.7 mm ahead
-  of it here (a nut cannot hang under the tube), which adds a torsion in
-  the cross of the vertical load times 25.7 mm.
+  welded: 95-98 MPa (FoS 1.83-1.90); the bolts' shear FoS 2.8-3.6; the
+  bracket's bearing 1.56-2.03 on its own 6061 as welded (103 MPa x 1.5;
+  round 3 read it on 5052's 89.6).
+  The frame's own EV 5.5.8 case (fs_frame_beam.tsac_tab_loads) shares
+  51 kg (the pack's 49.9, rounded up; `stage_accumulator` fails a pack
+  heavier) among the bolts where `fs_accumulator.mounts` puts them, each
+  bolt's force at its node with the moment of its offset (round 3 carried
+  46 kg on bolts 26.7 mm inboard on the cross's axis).
 
 ### Structure (EV 5.5.8)
 
@@ -1146,57 +1294,63 @@ underside, fixed where it is clamped to the frame's tab: an assembly study
 takes no pin support, and a fixed bore put a rigid clamp's singularity on
 every bolt hole (the preloaded M8, ~16 kN, against at most 3.8 kN of lift
 keeps the joint closed; the bolt's bearing is checked by hand, 76-99 MPa,
-FoS 1.36 on 1.5 x the welded yield). Judged as the first round was: the
-structural stress 1 t from the peak's re-entrant weld corner (the peak
-itself is one node on a singular corner), on 5052's welded 89.6 MPa:
+FoS 1.56-2.03). Judged as the first round was: the structural stress 1 t
+from the peak's re-entrant weld corner (the peak itself is one node on a
+singular corner; a peak on a thin wall's face is read from 0.5 mm inside
+it), on 5052's welded 89.6 MPa. Round 4 set a design target of 1.5 on
+every case, the frame's tabs and the bracket's bearing (round 3: 1.09):
 
-| case | governing place | structural stress | FoS welded | FoS H32 (raw peak) |
-|---|---|---|---|---|
-| +x 40 g | the rear wall's slot corner (the off-support peak) | 81.9 MPa | 1.09 | 1.58 |
-| -x 40 g | the partition's slot corner | 78.4 MPa | 1.14 | 1.82 |
-| +y / -y 40 g | a front doubler's corner on the front wall | 76.0 / 75.4 MPa | 1.18 / 1.19 | 1.25 / 1.28 |
-| -z / +z 20 g | the same | 40.2 MPa | 2.23 | 2.96 |
+| case | governing place | structural stress | FoS welded |
+|---|---|---|---|
+| +x 40 g | the front doubler's notch | 50.0 MPa | 1.79 |
+| -x 40 g | the same | 50.3 MPa | 1.78 |
+| +y / -y 40 g | a cross wall's slot corner | 44.7 / 36.3 MPa | 2.00 / 2.47 |
+| -z / +z 20 g | a rear doubler on the floor | 22.4 MPa | 4.00 |
 
-Three designs failed on the way, and each failure moved the design:
-5 mm plate brackets (the plate bent beside the bolt and the gussets'
-tips punched the 2.5 mm wall: 170-206 MPa), then 2.5 mm slotted walls
-(the segments' 40 g fore-aft bent them to 123-130 MPa at the slots'
-corners). So the brackets are 8 mm plates with 6 x 60 mm gussets on a
-2.5 mm doubler (the rear ones down onto the floor's edge), the vertical
-walls 8ga, the slots' corners rounded 5 mm. The first mesh of the slotted
-walls was refused at ~12 M tets: slots beside the side walls left 1 mm
-webs, which Netgen refines to 1 mm; the half lanes there take their air
-sideways instead.
+What moved it: the outer walls and the partition 6ga (the rear wall and
+the partition bent at the central wall, 78-82 MPa at 8ga), the cross walls
+4 mm (with the rest at 6ga the -x case moved to cross wall 2, 62.7 MPa),
+the front doublers down to the floor round a notch over the tab (their
+bottom stopped 2.8 mm over the floor's weld, and that strip was the
+lateral cases' hot spot, 76 MPa), the notch's corners rounded (square,
+59.8 MPa), the frame's tabs 12 mm: 0.81 kg of sheet and 0.08 of tab.
+
+Earlier designs that failed: 5 mm plate brackets (the plate bent beside
+the bolt and the gussets' tips punched the 2.5 mm wall: 170-206 MPa), then
+2.5 mm slotted walls (123-130 MPa at the slots' corners). The first mesh
+of the slotted walls was refused at ~12 M tets: slots beside the side
+walls left 1 mm webs, which Netgen refines to 1 mm; the half lanes there
+take their air sideways instead.
 
 The frame's tabs by hand (`tab_stress`: a cantilever off the tube's top,
-the bolt's vertical force at its lever from the weld toe): 137-140 MPa
-against T 3.2.4's 180 welded, FoS 1.29-1.31; the bolts' shear FoS 2.8
+the bolt's vertical force at its lever from the weld toe): 95-98 MPa
+against T 3.2.4's 180 welded, FoS 1.83-1.90; the bolts' shear FoS 2.8
 (rear) and 3.6 (front). The cells' mounting stress (EV 5.5.14): 0.059 MPa
 compression and 0.019 shear against 1.0 and 0.05.
 
 ### Mass
 
-**49.9 kg** corrected (the cells at the datasheet's 71 g, PC-V0 holders,
-FR4, Nomex and the envelopes' stated masses over the app's volumes; the
-app's own sum is 47.8), CoG (1457.9, -1.7, 156.4), 83.7 mm over the box's
-floor:
+**49.85 kg** corrected (the cells at the datasheet's 71 g, PC-V0 holders,
+FR4, Nomex and the bay items' masses over the app's volumes; the app's own
+sum is 47.9), CoG (1460.8, -1.9, 157.0), 84.3 mm over the box's floor:
 
 | what | kg |
 |---|---|
 | cells (420 x 71 g) | 29.82 |
 | holders, busbars, separators, covers, sense boards | 6.92 |
-| container (floor, walls, lid; 8ga and 2.5) | 7.83 |
+| container (floor, walls, lid; 8ga, 6ga, 4 mm and 2.5) | 8.87 |
 | liners | 0.47 |
-| electrical envelopes: fans 1.0, AIRs/fuse/precharge 1.9, AMS/IMD 0.6, connectors 0.3 | 3.82 |
+| the bay's items: fans 1.0, AIRs 0.86, fuse, precharge relay and resistor 0.32, IMD and AMS board 0.2, connectors and indicator 0.32 | 2.70 |
 | AIR box, maintenance plugs | 0.72 |
 | brackets and gussets | 0.35 |
-| the frame's four tabs (the frame's mass) | (0.40) |
+| the frame's four tabs (the frame's mass) | (0.48) |
 
-Against what was assumed: the frame's EV 5.5.8 case carries 46.0 kg
-(`fs_frame_beam.TSAC_KG`), the lap model pack C at 47.1 (the first
-round's 45.7 + 1.4), the car's budget 45.7. The 8ga walls are 1.2 kg of
-the difference, the fans 1.0, the sixth section's walls and the AIR box
-the rest.
+The structure added 1.04 kg (the thicker walls and doublers); the split
+took 1.12 kg out, round 3's envelopes' estimate of the TSAC's internal
+HV leads, busbars and AMS harness, which no part models now: the car's
+allowance carries it (`fs_car_mass.NOT_MODELLED_KG`, 0.7 kg). The frame's
+EV 5.5.8 case carries 51 kg (`fs_frame_beam.TSAC_KG`); the lap model
+weighs the car as built.
 
 ## The corners
 

@@ -10,11 +10,11 @@ reviews asked for that is not built yet.
   the inverters and the cooling, LV and shutdown parts are modelled from
   their datasheets' outlines (no vendor STEP fetched), several of them with
   estimated dimensions (marked in `systems.json` `design.sources`).
-- **Some BOM rows are several purchases**: a modelled part that holds
-  several vendors' envelopes cannot be bought under one part number.
-- **The systems are checked at static only**: the hoses and phase cables
-  to the hub motors are not run over the suspension's travel and the
-  steering's lock, and nothing checks the cables' bend radii or the
+- **The wheel is bought under two vendors' names**: one modelled part for
+  the Hoosier and the Keizer shells.
+- **The systems are checked at static only**: the coolant hoses and
+  phase cables to the hub motors are not run over the suspension's travel
+  and the steering's lock, and nothing checks the cables' bend radii or the
   EV 4.4.3 interlocks along the TS wiring and a suspension member.
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: inside the RPE and
   within 75 mm of the main hoop's top, every position tried leaves 30-50 %
@@ -33,16 +33,14 @@ fixed by its owner.
 7. **Bought parts**: vendor STEPs where fetchable (motor, caliper, damper,
    the AMK inverter on request), checked against the envelopes they
    replace; the estimated envelopes' dimensions confirmed.
-8. **Split the multi-vendor envelopes** so every BOM row is one purchase:
-   the accumulator's `TSAC electrical envelopes` (fans, AIRs, fuse,
-   precharge, AMS master, IMD, connectors) and `TSAC maintenance plugs`
-   are one part each and stay unsourced; the wheel is bought under two
-   vendors' names. The corner stage's own project should carry the
-   corners' fastening features (`corner_mounting.py`, applied at the car
-   stage now so the uprights' topology is not re-run).
+8. **The wheel's two purchases**: the tire and the shells as their own
+   parts (the BOM's last row that is two vendors').
 9. **The systems in motion**: the hub motors' hoses and phase cables as
    flexible runs checked over the suspension's travel and the steering's
-   lock, the interlock wires along them.
+   lock (as the brake hoses are: `fs_brakes.hose_check`), the interlock
+   wires along them; and the brake hoses' modelled runs swept through
+   those poses against the corner's parts (only their lengths and bends
+   are checked at the poses; the clash sweep sees them at static).
 10. **The TSAL**: two lamps (one each side of the hoop's top) or a mount
     the rule's reading allows, re-checked by the rays.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
@@ -52,7 +50,7 @@ fixed by its owner.
 
 `python3 generators/fs_ev/build.py --port <port>`: the rules report has no
 failing row; the car receipt's `clash.to_resolve` is 0 and every suspension
-joint's contact requirement passes; the car's `attached` requirement and
-each system's `sourced` requirement pass; `systems.json`'s zones pass and
+joint's contact requirement passes; the car's `attached` requirement (the driver held by the harness) and
+the `sourced` requirements of each system and of the whole car pass; `systems.json`'s zones pass and
 its TSAL rays see the lamp from every azimuth but the rule's allowance; the
 car's mass and CoG are reported against 205 kg and 270 mm.
