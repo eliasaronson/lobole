@@ -33,6 +33,14 @@ volumes, across regenerations of the golden corpus.
   whose **body** owns the name (the body's `createdBy`), which is not
   necessarily the feature that made the face: a hole cut into a box leaves its
   bore on the box's body. Resolution finds that body and looks the name up.
+  This is the design, not a gap: the name says which feature MADE the face
+  (the `7/` of `7/p3/bore`, `list_elements`' `made_by`), the id which BODY
+  it is on, so a later cut's face is named by the cut and addressed on the
+  body it went into. A drilled port on a block made by feature 2, drilled by
+  Hole 7: `{feature_id: 2, element: "7/p3/bore"}` (`list_elements {made_by:
+  7, role: "bore"}` finds it; its body's `created_by` is the id). A
+  reference that names the cut's id instead is refused saying which id the
+  face is on (`FindOwningBody`), by a feature and by a mate or joint alike.
 
 ## Naming grammar
 

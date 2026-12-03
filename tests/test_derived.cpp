@@ -1062,3 +1062,55 @@ TEST_CASE("a copied sketch is behind its source when only a spline's knots "
   REQUIRE(source->Regenerate());
   CHECK(derived::IsStale(*d, *source, host));
 }
+
+// A face a later cut made (a drilled port) keeps the cut's tag in its NAME
+// and lives on the body the cut went into, whose creating feature is what a
+// reference's feature_id names (docs/modeling/toponaming.md). A mate that
+// names the cut's id instead is told which id the face is on, not "no body
+// created by feature N".
+TEST_CASE("a mate on a drilled face names the body's feature",
+          "[assembly][toponaming]") {
+  auto part = std::make_unique<Document>();
+  part->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::vec3(0, 0, -10.0f), 20.0, 20.0, 10.0));
+  const uint64_t blockId = part->GetFeature(0)->GetId();
+  SketchPlane plane(glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0));
+  auto sk = std::make_unique<SketchFeature>("Centres", plane);
+  sk->AddEntity(sketch::Point{glm::vec2(10.0f, 10.0f)});
+  part->AddFeature(std::move(sk));
+  const uint64_t skId = part->GetFeature(1)->GetId();
+  part->AddFeature(
+      std::make_unique<HoleFeature>("Drill", skId, HoleKind::Simple, 4.0, 6.0));
+  const uint64_t drillId = part->GetFeature(2)->GetId();
+  REQUIRE(part->Regenerate());
+  REQUIRE(part->GetBodies().size() == 1);
+  const Body& body = part->GetBodies()[0];
+  CHECK(body.createdBy == blockId);
+  std::string bore;
+  for (const auto& [index, name] : body.elementMap.names)
+    if (name.rfind(std::to_string(drillId) + "/", 0) == 0 &&
+        name.find("bore") != std::string::npos)
+      bore = name;
+  REQUIRE(!bore.empty());
+
+  AssemblyDocument asmDoc;
+  Occurrence occ;
+  occ.name = "block";
+  occ.partId = 2;
+  const uint64_t occId = asmDoc.AddOccurrence(occ);
+  const assembly::PartResolver partById = [&](uint64_t id,
+                                              uint64_t) -> const Document* {
+    return id == 2 ? part.get() : nullptr;
+  };
+  Connector c;
+  c.occurrenceId = occId;
+  c.anchor.face = ElementRef{drillId, bore};
+  std::string why;
+  CHECK_FALSE(assembly::ConnectorLocalFrame(c, asmDoc, partById, &why));
+  CHECK_THAT(
+      why, ContainsSubstring("{feature_id: " + std::to_string(blockId) + "}"));
+  c.anchor.face = ElementRef{blockId, bore};
+  why.clear();
+  CHECK(assembly::ConnectorLocalFrame(c, asmDoc, partById, &why).has_value());
+  INFO(why);
+}

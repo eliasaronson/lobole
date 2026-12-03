@@ -4,6 +4,7 @@
 #include "core/AssemblySolve.h"
 #include "core/CamProfileMath.h"
 #include "core/ContactFollower.h"
+#include "core/ElementHistory.h"
 #include "core/Handedness.h"
 #include "core/features/BearingFeature.h"
 #include "core/features/CamProfileFeature.h"
@@ -967,6 +968,15 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     // the solve composes with the occurrence matrix.
     return placed(FrameMatrix(origin, xHint, /*z=*/primary));
   }
+  // The usual cause: the face named by the feature that MADE it (a hole's
+  // bore, a cut's wall) instead of the one that created its body; the
+  // reference's feature_id is the body's created_by
+  // (docs/modeling/toponaming.md). Say which id it is on.
+  std::string why;
+  if (topo::FindOwningBody(part->GetBodies(), ref, topo::ElementKind::Face,
+                           "face", &why) == nullptr &&
+      !why.empty())
+    return fail(why);
   return fail("no body created by feature " + std::to_string(ref.featureId) +
               " on its part (feature deleted or contributing nothing?)");
 }
