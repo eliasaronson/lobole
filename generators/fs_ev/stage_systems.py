@@ -115,7 +115,14 @@ def build_body(d, b):
         od = 2.0 * b["r"] if k == "cyl" else b["od"]
         wall = (b["r"] - b["ri"] if b.get("ri") else 0.0) if k == "cyl" \
             else b["wall"]
-        rb = float(b.get("rb", 10.0))
+        rb0 = rb = float(b.get("rb", 10.0))
+        # the app refuses a bend tighter than the tube's own radius, so the
+        # former never goes under it; a path whose corner still does not
+        # fit there loses that corner's point (named in the refusal) and
+        # starts again at the full former
+        rb_min = od / 2.0 + 0.5
+        pts = [list(map(float, p)) for p in pts]
+        dropped = []
         while True:
             # a former too big for a straight ("incomplete") or a sweep
             # OpenCASCADE cannot make with it: a tighter one, the failed
@@ -133,14 +140,29 @@ def build_body(d, b):
                 return fid
             except (SystemExit, Exception) as e:   # noqa: BLE001
                 msg = str(e)
-                if not ("incomplete" in msg or "sweep failed" in msg) \
-                        or rb < 0.6 * od:
+                fits = ("incomplete" in msg or "sweep failed" in msg or
+                        "tighter than the tube" in msg)
+                if not fits:
                     raise
                 for ft in reversed(d.call("get_state").get("features",
                                                            [])):
                     if ft.get("name") in (b["name"], b["name"] + " path"):
                         d.call("delete_feature", feature_id=ft["id"])
-                rb /= 1.5
+                if rb > rb_min + 1e-6 and "tighter than the tube" not in msg:
+                    rb = max(rb / 1.5, rb_min)
+                    continue
+                # at the tube's own radius: drop the corner it names
+                import re
+                m = re.search(r"at point (\d+)", msg) or re.search(
+                    r"between points (\d+) and (\d+)", msg) or re.search(
+                    r"segment (\d+)", msg)
+                if not m or len(pts) <= 2 or len(dropped) >= 4:
+                    raise
+                k_ = int(m.group(1))
+                k_ = min(max(k_, 1), len(pts) - 2)
+                dropped.append(pts.pop(k_))
+                b["points_dropped"] = dropped
+                rb = rb0
     raise SystemExit(f"unknown body kind {k}")
 
 

@@ -84,6 +84,34 @@ def closest_on(m, p):
     return best[1], best[2]
 
 
+def bent_axis(m, n=12):
+    """Member m's axis as the bender makes it: each corner replaced by its
+    arc on the member's former (centreline radius), sampled; a member
+    with no former keeps its corners. The inside of a bend lies off the
+    straight segments' cylinders, toward whatever sits there."""
+    R = m.get("former")
+    P = [np.asarray(p, float) for p in m["points"]]
+    if not R or len(P) < 3:
+        return {**m, "points": P}
+    out = [P[0]]
+    for a, v, b in zip(P, P[1:], P[2:]):
+        d1, d2 = unit(v - a), unit(b - v)
+        th = math.acos(max(-1.0, min(1.0, float(d1 @ d2))))
+        if th < 1e-3:
+            out.append(v)
+            continue
+        r_ = min(R, 0.49 * min(np.linalg.norm(v - a),
+                                np.linalg.norm(b - v)) / math.tan(th / 2))
+        s0 = v - d1 * r_ * math.tan(th / 2)
+        n1 = unit(d2 - (d2 @ d1) * d1)       # toward the bend's centre
+        c = s0 + n1 * r_
+        for k in range(n + 1):
+            ph = th * k / n
+            out.append(c + r_ * (-math.cos(ph) * n1 + math.sin(ph) * d1))
+    out.append(P[-1])
+    return {**m, "points": out}
+
+
 def y_on(m, x):
     a, b = np.asarray(m["points"][0], float), np.asarray(m["points"][-1],
                                                            float)
@@ -275,17 +303,23 @@ def tab(D, g, part, mname, near, n, holes_b, hole_a=(0.0,), t=TAB_T,
     holes = [(ha, hbb, HOLE[size]) for ha in hole_a for hbb in hb]
     # the whole tube (a bend near the tab, the other segment) must stay
     # under the tab's face: push the plane out by any shortfall
-    short = 0.0
-    for aa in np.linspace(a0, a1, 7):
-        for bb in np.linspace(b0, b1, 9):
-            q = base + aa * u + bb * b
-            Qq, _ = closest_on(m, q)
-            dd = float(np.linalg.norm(q - Qq))
-            # only where the tube is on the tab's underside
-            if float((q - Qq) @ n) > 0:
-                short = max(short, r + WELD_GAP - dd)
-    if short > 0:
-        base = base + n * short
+    # (against the tube as bent, sampled finely, repeated until nothing
+    # is short: a push along n moves a point off a tube it meets at an
+    # angle by less than the push)
+    mb = bent_axis(m)
+    for _ in range(8):
+        short = 0.0
+        for aa in np.linspace(a0, a1, 25):
+            for bb in np.linspace(b0, b1, 25):
+                q = base + aa * u + bb * b
+                Qq, _ = closest_on(mb, q)
+                dd = float(np.linalg.norm(q - Qq))
+                # only where the tube is on the tab's underside
+                if float((q - Qq) @ n) > 0:
+                    short = max(short, r + WELD_GAP - dd)
+        if short <= 1e-4:
+            break
+        base = base + n * (short + 1e-3)
     D.body(part, plate(name or f"tab {mname} {len(D.parts[part]['bodies'])}",
                        base, u, b, rect(a0, a1, b0, b1), t, holes))
     top = base + n * t
@@ -1709,9 +1743,18 @@ def dash(D, g, st):
     half = cw["half"]
     fz0 = cw["flange_z"][0]
     # the front flange, against the tabs (x0 .. x0 + t)
+    # the flange notched where the steering column's hanger passes up to
+    # the bar (fs_controls.COLUMN_HANGER_Y, its 4 mm and a 3 mm gap each
+    # side)
+    import fs_controls as C_
+    ya = C_.COLUMN_HANGER_Y - C_.COLUMN_SUPPORT_T - 3.0 + half
+    yb = C_.COLUMN_HANGER_Y + 3.0 + half
+    hn = min(z0 - t - fz0 - 6.0, 600.0 - fz0)
     D.body(CW, SH.rplate("flange", (x0, -half, fz0), ey, (0, 0, 1),
-                         [(0, 0), (2 * half, 0), (2 * half, z0 - t - fz0),
-                          (0, z0 - t - fz0)], t, radii=[4.0, 4.0, 0.0, 0.0],
+                         [(0, 0), (ya, 0), (ya, hn), (yb, hn), (yb, 0),
+                          (2 * half, 0), (2 * half, z0 - t - fz0),
+                          (0, z0 - t - fz0)], t,
+                         radii=[0.0, 0.0, 2.0, 2.0, 0.0, 4.0, 4.0, 0.0],
                          holes=[(y + half, zh - fz0, HOLE["M5"])
                                 for y in (K.TAB_Y, -K.TAB_Y)]))
     # the top: a plate on the slope from the flange's top to the lip
@@ -2477,9 +2520,14 @@ def harness(D, g, info):
     br = C["lv_branch"]
     ce = info["dash"]["display"]["connector_end"]
     # (the junction inboard of the switch panel on the hoop's right leg)
+    cn = info["dash"]["display"]["normal"]
+    # on its axis, 30 mm out; the harness stops 1 mm short of the plug's
+    # end (it is the plug's cable, drawn up to it)
+    ca = (ce[0] - 30.0 * cn[0], 0.0, ce[2] - 30.0 * cn[2])
+    ce = (ce[0] - 1.0 * cn[0], ce[1], ce[2] - 1.0 * cn[2])
     for nm, p2 in (("LV to the display", [(205.0, -150.0, 380.0),
-                                          (190.0, -120.0, 440.0),
-                                          (ce[0] - 10.0, -40.0, ce[2]),
+                                          (175.0, -90.0, 440.0),
+                                          (ca[0], -20.0, ca[2]), ca,
                                           (ce[0], 0.0, ce[2])]),
                    ("LV to the pedals", [(205.0, -150.0, 380.0),
                                          (150.0, -150.0, 400.0),
@@ -2714,7 +2762,7 @@ def plumbing(D, g):
             [(XU, y_in, ZU[0]), (XU, 159.5, ZU[0]),
              (INV_X[0], 159.5, ZU[0])])):
         D.body(PP, {"k": "pipe", "name": f"pipe {k}", "pts": pts,
-                    "od": 10.0, "wall": 1.0, "rb": 4.0})
+                    "od": 10.0, "wall": 1.0, "rb": 6.0})  # >= its 5 mm radius (the app refuses tighter)
         D.joint("clamp", (PP, pts[-1], "plane", None, None),
                 ("AMK 2WD inverter", pts[-1], "plane", None, (-1, 0, 0)),
                 "a cold plate pipe in its G1/4 port", mirror=True)
@@ -2823,8 +2871,8 @@ def plumbing(D, g):
     hose(D, "hose from the front motor", H38, pf_r, dm["front"], y_f,
          (0, 0, -1), fr_via, joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]))
     rr_via = [(1545.0, 385.0, 265.0), (1470.0, 375.0, 230.0),
-              (1430.0, 360.0, 170.0), (1300.0, 348.0, 95.0),
-              (1303.0, 352.0, 81.0), (1267.0, 352.0, 81.0),
+              (1430.0, 360.0, 170.0), (1312.0, 351.0, 81.0),
+              (1267.0, 352.0, 81.0),
               (1200.0, 356.0, 96.0),
               (1137.0, 362.0, 100.0),
               (1100.0, 362.0, 110.0), (800.0, 420.0, 200.0),

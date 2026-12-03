@@ -309,10 +309,17 @@ def build_systems(d, g, out):
     import fs_systems as SY
     import stage_systems as SS
     D = SY.design(g)
+    SS.BUILD_ERRORS.clear()
     built = SS.build_systems(d, D, log=lambda *a: None)
     out["systems"] = {"parts": len(D["parts"]),
                       "fasteners": len(D["fasteners"]),
-                      "routes": len(D["routes"])}
+                      "routes": len(D["routes"]),
+                      # a body the app refused: the receipt's (they were
+                      # collected and never reported: a part built empty)
+                      "build_errors": list(SS.BUILD_ERRORS)}
+    for e in SS.BUILD_ERRORS:
+        print(f"   !! {e['part']} / {e['body']}: {e['error'][:200]}",
+              flush=True)
     return D, built
 
 

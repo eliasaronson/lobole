@@ -58,7 +58,7 @@ LAMP_X = 222.0
 # facing the driver (tilted back 20 deg); in the tab's frame u runs down
 # the leg, b inboard: the mushroom high, TS on under it, both inboard of
 # the tube and outboard of the cowl's cheek
-SWITCH = {"y": -246.0, "near_z": 430.0, "tilt_deg": 20.0, "hole_b": 22.0,
+SWITCH = {"y": -246.0, "near_z": 415.0, "tilt_deg": 20.0, "hole_b": 22.0,
           "u": (-30.0, 80.0), "b": (16.0, 70.0), "t": 3.0,
           "items": {"shutdown": (-8.0, 48.0), "TS on": (50.0, 48.0)}}
 
