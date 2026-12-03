@@ -4,6 +4,7 @@
 #include "ui/JointTool.h"
 
 #include "cad/CADKernel.h"         // ArmOccSignalHandlers
+#include "core/AssemblySolve.h"    // FollowedFace
 #include "core/io/Serialization.h" // JointKindToString
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
@@ -91,13 +92,27 @@ Joint ToolJoint(const AppState& state) {
   return j;
 }
 
-// The picked faces' gap, and why Add is refused when it is.
+// The picked faces' gap, and why Add is refused when it is; where they
+// touch, the pair Add joins.
 void Refresh(AppState& state) {
   AppState::JointTool& tool = state.jointTool;
   tool.gapMm.reset();
   tool.why.clear();
+  tool.found.clear();
+  tool.alike = false;
   if (!(tool.haveA && tool.haveB) || !state.assembly)
     return;
+  if (tool.touching) {
+    const TouchingPlan plan =
+        PlanJointWhereTouching(state, ToolJoint(state), /*all=*/false);
+    tool.why = plan.why;
+    tool.alike = plan.alike;
+    if (!plan.chosen.empty()) {
+      tool.gapMm = plan.chosen.front().gapMm;
+      tool.found = TouchingPairText(plan.chosen.front());
+    }
+    return;
+  }
   const attach::FaceGap g =
       attach::JointGap(ToolJoint(state), FlattenActiveAssembly(state));
   tool.gapMm = g.mm;
@@ -231,19 +246,137 @@ std::vector<std::vector<std::string>> ActiveWeldments(AppState& state) {
   return out;
 }
 
+std::string TouchingPairText(const attach::Touching::Pair& pr) {
+  return "a " + std::to_string(pr.a.featureId) + " '" + pr.a.name +
+         "' with b " + std::to_string(pr.b.featureId) + " '" + pr.b.name + "'" +
+         (pr.contactMm2 > 0.0
+              ? std::format(" (about {:.0f} mm2 in contact)", pr.contactMm2)
+              : std::string(" (along a line)"));
+}
+
+TouchingPlan PlanJointWhereTouching(AppState& state, const Joint& asked,
+                                    bool all) {
+  TouchingPlan plan;
+  if (!state.assembly) {
+    plan.why = "the active document is not an assembly";
+    return plan;
+  }
+  const std::vector<assembly::FlatInstance> leaves =
+      FlattenActiveAssembly(state);
+  const auto leafOf = [&](const Connector& c) {
+    std::vector<uint64_t> path{c.occurrenceId};
+    path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
+    return attach::LeafOf(leaves, path);
+  };
+  const std::optional<size_t> la = leafOf(asked.a), lb = leafOf(asked.b);
+  if (!la || !lb) {
+    plan.why = std::string("side ") + (!la ? "a" : "b") +
+               " names no part (a sub-assembly needs an inner_path down to "
+               "a part)";
+    return plan;
+  }
+  if (*la == *lb) {
+    plan.why = "both sides are the same part";
+    return plan;
+  }
+  const assembly::FlatInstance& A = leaves[*la];
+  const assembly::FlatInstance& B = leaves[*lb];
+  plan.aPath = A.path;
+  plan.bPath = B.path;
+  attach::Touching t = attach::TouchingFaces(A, B);
+  // A face named on a side keeps the pairs on that face (followed, as the
+  // check follows it, through later modifications).
+  const auto onFace = [](const assembly::FlatInstance& leaf,
+                         const ElementRef& given, const ElementRef& found) {
+    if (given.featureId != found.featureId)
+      return false;
+    for (const Body& b : leaf.part->GetBodies())
+      if (b.createdBy == given.featureId) {
+        const auto want = assembly::FollowedFace(b.elementMap, given.name);
+        const auto have = b.elementMap.Resolve(found.name);
+        if (want && have && *want == *have)
+          return true;
+      }
+    return false;
+  };
+  const size_t before = t.pairs.size();
+  std::erase_if(t.pairs, [&](const attach::Touching::Pair& pr) {
+    return (asked.a.anchor.face.IsSet() &&
+            !onFace(A, asked.a.anchor.face, pr.a)) ||
+           (asked.b.anchor.face.IsSet() &&
+            !onFace(B, asked.b.anchor.face, pr.b));
+  });
+  plan.pairs = t.pairs.size();
+  if (t.pairs.empty()) {
+    if (before > 0)
+      plan.why = "'" + A.path + "' and '" + B.path +
+                 "' touch, but not on the face named; they touch on " +
+                 std::to_string(before) +
+                 " face pair(s) -- leave the face out to see them";
+    else if (t.gapMm)
+      plan.why = "'" + A.path + "' and '" + B.path + "' are " +
+                 std::format("{:.3f}", *t.gapMm) +
+                 " mm apart; a joint joins faces that touch (within " +
+                 std::format("{:.2f}", attach::kJointTouchMm) +
+                 " mm). Place the part on the other first";
+    else
+      plan.why = "'" + A.path + "' and '" + B.path +
+                 "' have no named faces that touch";
+    return plan;
+  }
+  if (all || t.pairs.size() == 1) {
+    plan.chosen = t.pairs;
+  } else if (t.pairs[0].contactMm2 > 0.0 &&
+             t.pairs[0].contactMm2 >= 4.0 * t.pairs[1].contactMm2) {
+    plan.chosen.push_back(t.pairs[0]); // most of the contact is on one pair
+  } else {
+    std::string list;
+    for (size_t k = 0; k < t.pairs.size() && k < 6; k++)
+      list += (k ? "; " : "") + TouchingPairText(t.pairs[k]);
+    if (t.pairs.size() > 6)
+      list += "; and " + std::to_string(t.pairs.size() - 6) + " more";
+    plan.alike = true;
+    plan.why = "'" + A.path + "' and '" + B.path + "' touch on " +
+               std::to_string(t.pairs.size()) + " face pairs alike: " + list;
+  }
+  return plan;
+}
+
+std::vector<uint64_t> AddJointsWhereTouching(AppState& state,
+                                             const Joint& asked,
+                                             const TouchingPlan& plan) {
+  std::vector<uint64_t> ids;
+  if (!state.assembly || plan.chosen.empty())
+    return ids;
+  SnapshotAssembly(state);
+  for (const attach::Touching::Pair& pr : plan.chosen) {
+    Joint j = asked;
+    j.a.anchor.face = pr.a;
+    j.b.anchor.face = pr.b;
+    ids.push_back(state.assembly->AddJoint(j));
+  }
+  return ids;
+}
+
 void ArmJointFace(AppState& state, bool second) {
+  const bool touching = state.jointTool.touching;
   state.slotPick = {
       kJointToolSlot,
       static_cast<int>(second ? PickSlot::JointFaceB : PickSlot::JointFaceA),
       SelectionKindBit(SelectionItem::Kind::Connector), /*multi=*/false,
-      second ? "Pick the face it is joined to, on another part"
-             : "Pick a face of the joint, on the first part"};
+      touching ? (second ? "Pick the part it is joined to"
+                         : "Pick the first part of the joint")
+               : (second ? "Pick the face it is joined to, on another part"
+                         : "Pick a face of the joint, on the first part")};
 }
 
 void OpenJointTool(AppState& state) {
-  const JointKind kind = state.jointTool.kind; // the last kind stays chosen
+  // The last kind and mode stay chosen.
+  const JointKind kind = state.jointTool.kind;
+  const bool touching = state.jointTool.touching;
   state.jointTool = AppState::JointTool{};
   state.jointTool.kind = kind;
+  state.jointTool.touching = touching;
   state.jointTool.open = true;
   ArmJointFace(state, /*second=*/false);
 }
@@ -265,12 +398,16 @@ void JointFacePicked(AppState& state, const SelectionItem& item) {
   Connector c;
   c.occurrenceId = item.id;
   c.innerPath = item.innerPath;
-  c.anchor.face = item.element;
+  // Where they touch, the click names the PART; the faces are found.
+  if (!tool.touching)
+    c.anchor.face = item.element;
   const Connector& other = second ? tool.a : tool.b;
   if ((second ? tool.haveA : tool.haveB) &&
       other.occurrenceId == c.occurrenceId && other.innerPath == c.innerPath) {
-    state.slotPick.miss = "both faces are on the same part — pick a face on "
-                          "the part it is joined to";
+    state.slotPick.miss =
+        tool.touching ? "that is the same part — pick the part it is joined to"
+                      : "both faces are on the same part — pick a face on "
+                        "the part it is joined to";
     return;
   }
   (second ? tool.b : tool.a) = c;
@@ -281,22 +418,37 @@ void JointFacePicked(AppState& state, const SelectionItem& item) {
   Refresh(state);
 }
 
-bool AddJointFromTool(AppState& state) {
+bool AddJointFromTool(AppState& state, bool all) {
   AppState::JointTool& tool = state.jointTool;
   Refresh(state);
-  if (!state.assembly || !(tool.haveA && tool.haveB) || !tool.why.empty())
+  if (!state.assembly || !(tool.haveA && tool.haveB))
     return false;
-  SnapshotAssembly(state);
-  state.assembly->AddJoint(ToolJoint(state));
-  tool.added++;
+  if (tool.touching) {
+    if (!tool.why.empty() && !(all && tool.alike))
+      return false;
+    const TouchingPlan plan =
+        PlanJointWhereTouching(state, ToolJoint(state), all);
+    if (plan.chosen.empty())
+      return false;
+    tool.added += static_cast<int>(
+        AddJointsWhereTouching(state, ToolJoint(state), plan).size());
+  } else {
+    if (!tool.why.empty())
+      return false;
+    SnapshotAssembly(state);
+    state.assembly->AddJoint(ToolJoint(state));
+    tool.added++;
+  }
   // Back to picking: a tab is welded along more than one face, and a frame
   // carries many tabs.
   const JointKind kind = tool.kind;
   const int added = tool.added;
+  const bool touching = tool.touching;
   tool = AppState::JointTool{};
   tool.open = true;
   tool.kind = kind;
   tool.added = added;
+  tool.touching = touching;
   ArmJointFace(state, /*second=*/false);
   return true;
 }
@@ -327,6 +479,33 @@ void DrawJointToolWindow(AppState& state) {
     ImGui::EndDisabled();
   }
 
+  // What a side is: a face picked on each part, or the two parts, joined
+  // where they touch (docs/assemblies/README.md#joints-and-attachment).
+  ImGui::TextDisabled("Join");
+  for (const bool touching : {false, true}) {
+    if (touching)
+      ImGui::SameLine();
+    ImGui::BeginDisabled(tool.touching == touching);
+    if (ImGui::Button(touching ? "Where they touch###joint_mode_touch"
+                               : "Picked faces###joint_mode_faces")) {
+      tool.touching = touching;
+      tool.haveA = tool.haveB = false;
+      tool.a = tool.b = Connector{};
+      tool.why.clear();
+      tool.found.clear();
+      tool.alike = false;
+      tool.gapMm.reset();
+      state.slotPick.miss.clear();
+      ArmJointFace(state, /*second=*/false);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(touching ? "Pick the two parts; the faces they touch "
+                                   "on are found."
+                                 : "Pick the face on each part the joint "
+                                   "holds.");
+  }
+
   const bool armedA =
       state.slotPick.featureId == kJointToolSlot &&
       state.slotPick.slot == static_cast<int>(PickSlot::JointFaceA);
@@ -337,7 +516,8 @@ void DrawJointToolWindow(AppState& state) {
     const bool have = second ? tool.haveB : tool.haveA;
     const bool armed = second ? armedB : armedA;
     const Connector& c = second ? tool.b : tool.a;
-    const char* label = second ? "Face B" : "Face A";
+    const char* label = tool.touching ? (second ? "Part B" : "Part A")
+                                      : (second ? "Face B" : "Face A");
     ImGui::TextDisabled("%s", label);
     ImGui::SameLine();
     const std::string id = std::string(have ? "Re-pick" : "Pick") +
@@ -346,7 +526,7 @@ void DrawJointToolWindow(AppState& state) {
       ArmJointFace(state, second);
     ImGui::SameLine();
     if (armed)
-      ImGui::TextDisabled("click a face…");
+      ImGui::TextDisabled(tool.touching ? "click the part…" : "click a face…");
     else if (have) {
       const Occurrence* o = state.assembly->FindById(c.occurrenceId);
       ImGui::Text("%s", o != nullptr ? o->name.c_str() : "?");
@@ -359,10 +539,16 @@ void DrawJointToolWindow(AppState& state) {
 
   ImGui::Separator();
   if (!(tool.haveA && tool.haveB)) {
-    ImGui::TextDisabled("Pick a face on each part; a joint holds faces that "
-                        "touch.");
+    ImGui::TextDisabled(tool.touching
+                            ? "Pick the two parts; the faces they touch on "
+                              "are found."
+                            : "Pick a face on each part; a joint holds faces "
+                              "that touch.");
   } else if (tool.why.empty()) {
-    ImGui::Text("faces touch (%.3f mm)", tool.gapMm.value_or(0.0));
+    if (tool.touching)
+      ImGui::TextWrapped("joins %s", tool.found.c_str());
+    else
+      ImGui::Text("faces touch (%.3f mm)", tool.gapMm.value_or(0.0));
   } else {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
     ImGui::TextWrapped("%s", tool.why.c_str());
@@ -379,6 +565,12 @@ void DrawJointToolWindow(AppState& state) {
   if (ImGui::Button("Add###joint_add"))
     (void)AddJointFromTool(state);
   ImGui::EndDisabled();
+  // Several pairs alike: each its own joint, or a face picked instead.
+  if (tool.touching && tool.alike) {
+    ImGui::SameLine();
+    if (ImGui::Button("Join each pair###joint_add_all"))
+      (void)AddJointFromTool(state, /*all=*/true);
+  }
   ImGui::SameLine();
   if (ImGui::Button("Close###joint_done"))
     CloseJointTool(state);

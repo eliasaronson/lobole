@@ -2193,109 +2193,28 @@ json FaceJson(const ElementRef& f) {
 }
 
 // add_joint without a face on a side: the faces are found where the two
-// parts touch (attach::TouchingFaces). A face named on one side keeps the
-// pairs on it. One pair, or one with most of the contact, is joined; `all`
-// joins each; several alike are refused naming them, and parts apart are
-// refused with the gap.
+// parts touch (ui::PlanJointWhereTouching, which the Joint tool's "Where
+// they touch" mode is too). One pair, or one with most of the contact, is
+// joined; `all` joins each; several alike are refused naming them, and
+// parts apart are refused with the gap.
 json JointWhereTouching(ui::AppState& state, const Joint& asked, bool all) {
-  AssemblyDocument& a = *state.assembly;
-  const std::vector<assembly::FlatInstance> leaves =
-      ui::FlattenActiveAssembly(state);
-  const auto leafOf = [&](const Connector& c) {
-    std::vector<uint64_t> path{c.occurrenceId};
-    path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
-    return attach::LeafOf(leaves, path);
-  };
-  const std::optional<size_t> la = leafOf(asked.a), lb = leafOf(asked.b);
-  if (!la || !lb)
+  const ui::TouchingPlan plan = ui::PlanJointWhereTouching(state, asked, all);
+  if (plan.chosen.empty())
     throw std::runtime_error(
-        std::string("add_joint: side ") + (!la ? "a" : "b") +
-        " names no part (a sub-assembly needs an inner_path down to a part)");
-  if (*la == *lb)
-    throw std::runtime_error("add_joint: both sides are the same part");
-  const assembly::FlatInstance& A = leaves[*la];
-  const assembly::FlatInstance& B = leaves[*lb];
-  attach::Touching t = attach::TouchingFaces(A, B);
-  // A face named on a side keeps the pairs on that face (followed, as the
-  // check follows it, through later modifications).
-  const auto onFace = [](const assembly::FlatInstance& leaf,
-                         const ElementRef& given, const ElementRef& found) {
-    if (given.featureId != found.featureId)
-      return false;
-    for (const Body& b : leaf.part->GetBodies())
-      if (b.createdBy == given.featureId) {
-        const auto want = assembly::FollowedFace(b.elementMap, given.name);
-        const auto have = b.elementMap.Resolve(found.name);
-        if (want && have && *want == *have)
-          return true;
-      }
-    return false;
-  };
-  const size_t before = t.pairs.size();
-  std::erase_if(t.pairs, [&](const attach::Touching::Pair& pr) {
-    return (asked.a.anchor.face.IsSet() &&
-            !onFace(A, asked.a.anchor.face, pr.a)) ||
-           (asked.b.anchor.face.IsSet() &&
-            !onFace(B, asked.b.anchor.face, pr.b));
-  });
-  const auto pairText = [](const attach::Touching::Pair& pr) {
-    return "a " + std::to_string(pr.a.featureId) + " '" + pr.a.name +
-           "' with b " + std::to_string(pr.b.featureId) + " '" + pr.b.name +
-           "'" +
-           (pr.contactMm2 > 0.0
-                ? std::format(" (about {:.0f} mm2 in contact)", pr.contactMm2)
-                : std::string(" (along a line)"));
-  };
-  if (t.pairs.empty()) {
-    if (before > 0)
-      throw std::runtime_error(
-          "add_joint: '" + A.path + "' and '" + B.path +
-          "' touch, but not on the face named; they touch on " +
-          std::to_string(before) +
-          " face pair(s) -- leave the face out to see them");
-    if (t.gapMm)
-      throw std::runtime_error(
-          "add_joint: '" + A.path + "' and '" + B.path + "' are " +
-          std::format("{:.3f}", *t.gapMm) +
-          " mm apart; a joint joins faces that touch (within " +
-          std::format("{:.2f}", attach::kJointTouchMm) +
-          " mm). Place the part on the other first");
-    throw std::runtime_error("add_joint: '" + A.path + "' and '" + B.path +
-                             "' have no named faces that touch");
-  }
-  std::vector<attach::Touching::Pair> chosen;
-  if (all || t.pairs.size() == 1) {
-    chosen = t.pairs;
-  } else if (t.pairs[0].contactMm2 > 0.0 &&
-             t.pairs[0].contactMm2 >= 4.0 * t.pairs[1].contactMm2) {
-    chosen.push_back(t.pairs[0]); // most of the contact is on one pair
-  } else {
-    std::string list;
-    for (size_t k = 0; k < t.pairs.size() && k < 6; k++)
-      list += (k ? "; " : "") + pairText(t.pairs[k]);
-    if (t.pairs.size() > 6)
-      list += "; and " + std::to_string(t.pairs.size() - 6) + " more";
-    throw std::runtime_error(
-        "add_joint: '" + A.path + "' and '" + B.path + "' touch on " +
-        std::to_string(t.pairs.size()) + " face pairs alike: " + list +
-        ". Name the face on one side (a: {occurrence, face}), or pass "
-        "all: true to join each pair");
-  }
-  ui::SnapshotAssembly(state);
+        "add_joint: " + plan.why +
+        (plan.alike ? ". Name the face on one side (a: {occurrence, face}), "
+                      "or pass all: true to join each pair"
+                    : ""));
+  const std::vector<attach::Touching::Pair>& chosen = plan.chosen;
+  const std::vector<uint64_t> ids =
+      ui::AddJointsWhereTouching(state, asked, plan);
   json joints = json::array();
-  uint64_t firstId = 0;
-  for (const attach::Touching::Pair& pr : chosen) {
-    Joint j = asked;
-    j.a.anchor.face = pr.a;
-    j.b.anchor.face = pr.b;
-    const uint64_t id = a.AddJoint(j);
-    if (firstId == 0)
-      firstId = id;
-    joints.push_back(json{{"id", id},
-                          {"gap_mm", pr.gapMm},
-                          {"a", FaceJson(pr.a)},
-                          {"b", FaceJson(pr.b)}});
-  }
+  const uint64_t firstId = ids.front();
+  for (size_t k = 0; k < chosen.size(); k++)
+    joints.push_back(json{{"id", ids[k]},
+                          {"gap_mm", chosen[k].gapMm},
+                          {"a", FaceJson(chosen[k].a)},
+                          {"b", FaceJson(chosen[k].b)}});
   const attach::Touching::Pair& first = chosen.front();
   json out{{"id", firstId},
            {"name", asked.name},

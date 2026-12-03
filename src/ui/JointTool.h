@@ -69,13 +69,39 @@ void ForgetAttachmentChecks();
 // BOM lists as weldments.
 std::vector<std::vector<std::string>> ActiveWeldments(AppState& state);
 
+// Joining two parts WHERE THEY TOUCH, with no face picked on a side: the
+// face pairs attach::TouchingFaces finds between the two sides' parts (a
+// face given on a side keeps the pairs on it, followed through later
+// modifications). One pair, or one with most of the contact (four times the
+// next's area), is chosen; `all` chooses each; several alike are refused
+// with `alike` set, listing them in `why`. add_joint without a face and the
+// Joint tool's "Where they touch" mode are this
+// (docs/assemblies/README.md#joints-and-attachment).
+struct TouchingPlan {
+  std::vector<attach::Touching::Pair> chosen; // empty when refused
+  std::string why;    // the refusal, without a caller's prefix
+  bool alike = false; // refused for several pairs alike (`all` would join)
+  size_t pairs = 0;   // the touching pairs found (on the faces given)
+  std::string aPath, bPath;
+};
+TouchingPlan PlanJointWhereTouching(AppState& state, const Joint& asked,
+                                    bool all);
+// The plan's joints added, one undo step: `asked` with each chosen pair's
+// faces. Returns their ids.
+std::vector<uint64_t> AddJointsWhereTouching(AppState& state,
+                                             const Joint& asked,
+                                             const TouchingPlan& plan);
+// "a 3 'face2' with b 7 'face5' (about 120 mm2 in contact)".
+std::string TouchingPairText(const attach::Touching::Pair& pair);
+
 void OpenJointTool(AppState& state);
 void CloseJointTool(AppState& state);
 void ArmJointFace(AppState& state, bool second);
 // Routed from SlotPickClicked for kJointToolSlot.
 void JointFacePicked(AppState& state, const SelectionItem& item);
 // Adds the picked joint; false (with tool.why set) when it is refused.
-bool AddJointFromTool(AppState& state);
+// Where they touch, `all` joins each pair of several alike.
+bool AddJointFromTool(AppState& state, bool all = false);
 void DrawJointToolWindow(AppState& state);
 
 } // namespace ui

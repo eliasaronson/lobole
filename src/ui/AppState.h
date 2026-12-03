@@ -2461,6 +2461,13 @@ struct AppState {
     std::optional<double> gapMm;
     std::string why; // why Add is refused, once both faces are picked
     int added = 0;
+    // "Where they touch" (docs/assemblies/README.md#joints-and-attachment):
+    // a part on each side, no face; the faces are found. `found` says which
+    // pair Add joins; `alike` that several touch alike, which Join all
+    // joins.
+    bool touching = false;
+    std::string found;
+    bool alike = false;
   } jointTool;
 
   // The last "Check attachment" answer (docs/assemblies/README.md

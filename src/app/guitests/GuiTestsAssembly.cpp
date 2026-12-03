@@ -3441,6 +3441,106 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(quantity(), 2);
   };
 
+  // Where they touch (docs/assemblies/README.md#joints-and-attachment):
+  // the Joint tool's second mode takes a PART on each side, wherever it is
+  // clicked, and finds the faces -- add_joint without a face, in the GUI.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_weld_is_added_where_two_parts_touch");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Document& doc = *Doc();
+    doc.AddFeature(std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 20.0,
+                                                20.0, 20.0));
+    doc.Regenerate();
+    ctx->Yield(2);
+    const uint64_t partId = s_App->parts[0].id;
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Weldment"));
+    Occurrence tubeOcc;
+    tubeOcc.name = "Tube";
+    tubeOcc.partId = partId;
+    tubeOcc.fixed = true;
+    const uint64_t tube = s_App->assembly->AddOccurrence(tubeOcc);
+    Occurrence tabOcc;
+    tabOcc.name = "Tab";
+    tabOcc.partId = partId;
+    tabOcc.position = glm::dvec3(10.0, 0.0, 20.0); // on the tube, overhanging
+    const uint64_t tab = s_App->assembly->AddOccurrence(tabOcc);
+    Occurrence loose;
+    loose.name = "Loose";
+    loose.partId = partId;
+    loose.position = glm::dvec3(-60.0, 0.0, 0.0); // 40 mm of air away
+    const uint64_t looseId = s_App->assembly->AddOccurrence(loose);
+    ctx->Yield(4);
+
+    const glm::vec3 tubeTop(5.0f, 10.0f, 20.0f);
+    const glm::vec3 tabTop(20.0f, 10.0f, 40.0f); // NOT the touching face
+    const glm::vec3 looseTop(-50.0f, 10.0f, 20.0f);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(-10.0f, 10.0f, 25.0f));
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(glm::vec3(-10.0f, 10.0f, 25.0f) +
+                               glm::vec3(-90.0f, -110.0f, 90.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_joint");
+    ctx->Yield(2);
+    IM_CHECK(s_App->jointTool.open);
+    ctx->ItemClick("//Joint###ToolWindow/###joint_kind_weld");
+    ctx->ItemClick("//Joint###ToolWindow/###joint_mode_touch");
+    ctx->Yield();
+    IM_CHECK(s_App->jointTool.touching);
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kJointToolSlot);
+    const auto pick = [&](const glm::vec3& at) {
+      ctx->MouseMoveToPos(WorldToWindow(at));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(3);
+    };
+    // A part 40 mm away: refused with the gap, Add disabled.
+    pick(tubeTop);
+    IM_CHECK(s_App->jointTool.haveA);
+    IM_CHECK_EQ(s_App->jointTool.a.occurrenceId, tube);
+    IM_CHECK(!s_App->jointTool.a.anchor.face.IsSet()); // a part, not a face
+    pick(looseTop);
+    IM_CHECK(s_App->jointTool.haveB);
+    IM_CHECK_EQ(s_App->jointTool.b.occurrenceId, looseId);
+    IM_CHECK(s_App->jointTool.why.find("apart") != std::string::npos);
+    {
+      const ImGuiTestItemInfo add =
+          ctx->ItemInfo("//Joint###ToolWindow/###joint_add");
+      IM_CHECK((add.ItemFlags & ImGuiItemFlags_Disabled) != 0);
+    }
+    // The tab, clicked on its top -- a face that touches nothing: the
+    // faces it stands on the tube by are found.
+    ctx->ItemClick("//Joint###ToolWindow/###joint_pick_b");
+    ctx->Yield();
+    pick(tabTop);
+    IM_CHECK_EQ(s_App->jointTool.b.occurrenceId, tab);
+    IM_CHECK_STR_EQ(s_App->jointTool.why.c_str(), "");
+    IM_CHECK(!s_App->jointTool.found.empty());
+    ctx->ItemClick("//Joint###ToolWindow/###joint_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetJoints().size(), (size_t)1);
+    const Joint j = s_App->assembly->GetJoints()[0];
+    IM_CHECK(j.kind == JointKind::Weld);
+    IM_CHECK(j.a.anchor.face.IsSet() && j.b.anchor.face.IsSet());
+    // What it joined touches: the same gap the face mode checks.
+    const attach::FaceGap g =
+        attach::JointGap(j, ui::FlattenActiveAssembly(*s_App));
+    IM_CHECK(g.mm.has_value() && *g.mm <= attach::kJointTouchMm);
+    IM_CHECK(s_App->jointTool.touching); // the mode stays for the next
+    ctx->ItemClick("//Joint###ToolWindow/###joint_done");
+    ctx->Yield(2);
+
+    // One undo step takes it back.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->GetJoints().empty());
+    s_App->jointTool.touching = false; // the next test opens in face mode
+  };
+
   // A fastener is placed by clicking a hole's rim (docs/parts/README.md).
   //
   // The whole verb: arm from the toolbar, click the rim in the viewport, and

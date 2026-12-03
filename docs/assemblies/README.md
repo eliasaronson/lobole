@@ -1340,7 +1340,8 @@ end on a tube). A face named on one side keeps the pairs on it. One pair,
 or one holding four times the contact of the next, is joined; `all: true`
 joins each pair; several alike (a bar across two rails) are refused
 naming them, and two parts apart are refused with the gap. The answer
-carries the `faces` found.
+carries the `faces` found. `ui::PlanJointWhereTouching` is the one rule:
+the RPC and the Joint tool's **Where they touch** mode both read it.
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that
@@ -1428,7 +1429,13 @@ seats against the frame's tubes: a tube a metre long is meshed to 2 mm, so
 
 In the GUI, Joint on the assembly toolbar (`###tb_joint`) opens a tool
 window: the kind as buttons, a face on each part, the gap, and Add
-(disabled, with the reason, while the faces are apart). The BOM window's
+(disabled, with the reason, while the faces are apart). **Where they
+touch** (`###joint_mode_touch`, beside **Picked faces**) picks a PART on
+each side instead -- a click anywhere on it -- and finds the faces as
+`add_joint` without faces does: the window says which pair Add joins, or
+why none (the gap, no named faces touching), and when several pairs touch
+alike it lists them and offers **Join each pair**. The mode stays chosen
+for the next joint. The BOM window's
 Check attachment runs the check with the default ground, as a job (the
 bar and a Cancel in its place while it runs); the Model panel
 then marks each top-level occurrence holding a floating part with a dot
@@ -1813,6 +1820,9 @@ one.
   goes, Ctrl+Z takes it back),
   `in_bom_unticked_keeps_a_stand_in_out` (the occurrence editor's In BOM
   takes the row's quantity down in one undo step),
+  `a_weld_is_added_where_two_parts_touch` (the touch mode refuses a part
+  40 mm away with the gap, finds the faces from a click on a face that
+  touches nothing, and the joint it adds holds faces within 0.1 mm),
   `dragging_a_limited_revolute_stops_at_its_limit`, and `motion_video_frames_are_the_view` (a filmed frame is the
   viewport, not the window). `GuiTestsFlexible.cpp` (category `flexible`):
   tick Flexible (and the refusal for a unit with nothing fixed), pick a
@@ -1827,8 +1837,6 @@ one.
 - A joint on EDGES (a fillet weld named by its toe line), and several faces
   a side; a joint names one face on each part. A weld's strength from its
   size; weld forms beyond a fillet and a square butt.
-- Joining where two parts touch from the GUI: the Joint tool asks for a
-  face on each part; `add_joint` without faces is the RPC's.
 
 - Assembly-level features (a cut through several parts at assembly time):
   it would need per-occurrence geometry, which instancing and the
