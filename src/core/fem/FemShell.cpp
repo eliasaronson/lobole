@@ -3,6 +3,8 @@
 
 #include "core/fem/FemShell.h"
 
+#include "core/Angles.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -244,7 +246,7 @@ Stiffness LaminateAt(const Section& sec, double phi) {
   double z0 = -0.5 * total;
   for (const Ply& p : sec.plies) {
     const PlyMaterial& pm = sec.plyMaterials[p.material];
-    const double th = p.angleDeg * M_PI / 180.0 + phi;
+    const double th = angles::ToRadians(p.angleDeg) + phi;
     const std::array<double, 9> q = PlyStiffnessAt(pm, th);
     const double z1 = z0 + p.thicknessMm;
     const double d1 = z1 - z0, d2 = 0.5 * (z1 * z1 - z0 * z0),
@@ -1319,7 +1321,7 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
             at = 0;
           const Ply& ply = section.plies[at];
           Qz = PlyStiffnessAt(section.plyMaterials[ply.material],
-                              ply.angleDeg * M_PI / 180.0 + fr.phi);
+                              angles::ToRadians(ply.angleDeg) + fr.phi);
         }
         for (int q = 0; q < 3; ++q) {
           double v = 0.0;
@@ -1343,7 +1345,7 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
         for (size_t k = 0; k < section.plies.size(); ++k) {
           const Ply& ply = section.plies[k];
           const PlyMaterial& pm = section.plyMaterials[ply.material];
-          const double th = ply.angleDeg * M_PI / 180.0 + fr.phi;
+          const double th = angles::ToRadians(ply.angleDeg) + fr.phi;
           const std::array<double, 9> q = PlyStiffness(pm);
           PlyPeak& pk = peaks[k];
           for (const double z : {z0, z0 + ply.thicknessMm}) {
