@@ -679,6 +679,80 @@ int FaceNear(const TopoDS_Shape& s, const glm::dvec3& n,
 
 } // namespace
 
+// A support on a rim face holds the rim's own row of nodes, not every node
+// within half the wall of it: a 200 x 20 x 12 steel strip, its top face the
+// shell (12 mm wall), held (translations) at both end rims, simply
+// supported, under a pressure. On 4 mm elements, under half the wall, the
+// old rule held the first rows too, clamped the ends and read the strip
+// stiffer than on 8 mm elements; now the two meshes agree with each other
+// and with Timoshenko's simply supported beam.
+TEST_CASE("shell study: a rim support holds the rim's own nodes",
+          "[fem][shells]") {
+  const double L = 200.0, b = 20.0, t = 12.0, q = 0.1, E = 210000.0, nu = 0.3;
+  const auto run = [&](double size) {
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(L, b, t).Shape();
+    fem::StudyPlan plan;
+    plan.type = fem::AnalysisType::Static;
+    fem::StudyBodyPlan bp;
+    bp.bodyName = "Strip";
+    bp.shape = box;
+    bp.settings.maxSize = size;
+    bp.mat = Mat(E, nu, 7.85e-9);
+    bp.mat.yieldMPa = 250.0;
+    auto sp = std::make_shared<fem::ShellPlan>();
+    sp->faces = {FaceAlong(box, {0, 0, 1})};
+    sp->thickness = {t};
+    sp->modelledVolumeMm3 = sp->bodyVolumeMm3 = L * b * t;
+    bp.shell = sp;
+    bp.loads = {
+        {FaceAlong(box, {-1, 0, 0}), LoadOf(fem::LoadType::Held, 1)},
+        {FaceAlong(box, {1, 0, 0}), LoadOf(fem::LoadType::Held, 2)},
+        {FaceAlong(box, {0, 0, 1}), LoadOf(fem::LoadType::Pressure, 3, q)}};
+    // Held, not clamped: translations only.
+    for (int k = 0; k < 2; ++k)
+      bp.loads[k].second.hold = {true, true, true};
+    plan.bodies.push_back(bp);
+    fem::StudyJobInput in;
+    std::string err;
+    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    fem::StudyRuntime rt;
+    const bool ok = fem::SolvePreparedStudy(in, rt, &err);
+    INFO(err);
+    REQUIRE(ok);
+    const fem::StudyBodyResult& r = rt.bodies[0];
+    double w = 0.0, best = 1e9;
+    int heldOffRim = 0;
+    for (size_t i = 0; i < r.mesh.nodes.size(); ++i) {
+      const double d = glm::length(glm::dvec2(r.mesh.nodes[i]) -
+                                   glm::dvec2(0.5 * L, 0.5 * b));
+      if (d < best) {
+        best = d;
+        w = r.results.displacement[i].z;
+      }
+      const double x = r.mesh.nodes[i].x;
+      if (glm::length(r.results.displacement[i]) < 1e-12 && x > 1e-6 &&
+          x < L - 1e-6)
+        ++heldOffRim;
+    }
+    return std::pair{w, heldOffRim};
+  };
+  const auto [coarse, coarseHeld] = run(8.0);
+  const auto [fine, fineHeld] = run(4.0);
+  const double I = b * t * t * t / 12.0, G = E / (2.0 * (1.0 + nu));
+  const double p = q * b;
+  const double beam = 5.0 * p * std::pow(L, 4) / (384.0 * E * I) +
+                      p * L * L / (8.0 * (5.0 / 6.0) * G * b * t);
+  std::printf("rim support: w %.6f (8 mm), %.6f (4 mm), beam %.6f; held "
+              "off the rim %d, %d\n",
+              coarse, fine, beam, coarseHeld, fineHeld);
+  // Nothing is held but the two rims' own rows.
+  CHECK(coarseHeld == 0);
+  CHECK(fineHeld == 0);
+  CHECK(fine == Approx(coarse).epsilon(0.03));
+  // A strip, not a beam: a little stiffer across (Poisson), never 13 %.
+  CHECK(-fine == Approx(beam).epsilon(0.08));
+}
+
 TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
           "shut, and matches its solid",
           "[fem][shells][slow]") {

@@ -953,13 +953,54 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
             on[tris[t][k]] = 1;
         }
     } else {
+      // A RIM: a face that meets a picked face along an edge reaches the
+      // nodes on that edge and no others. Its own row only: by distance
+      // (below) a fine mesh of a thick wall had every row within half the
+      // wall of the rim held, and clamped a simply supported end.
+      TopoDS_Compound rim;
+      BRep_Builder rb;
+      rb.MakeCompound(rim);
+      bool anyRim = false;
+      for (TopExp_Explorer e(all[face], TopAbs_EDGE); e.More(); e.Next()) {
+        bool shared = false;
+        for (const auto& [f, t] : faceT) {
+          for (TopExp_Explorer pe(all[f], TopAbs_EDGE); pe.More() && !shared;
+               pe.Next())
+            shared = pe.Current().IsSame(e.Current());
+          if (shared)
+            break;
+        }
+        if (shared) {
+          rb.Add(rim, e.Current());
+          anyRim = true;
+        }
+      }
+      if (anyRim) {
+        Bnd_Box box;
+        BRepBndLib::Add(rim, box);
+        double tMax = 0.0;
+        for (const double v : sp.thickness)
+          tMax = std::max(tMax, v);
+        box.Enlarge(1e-3 * (1.0 + tMax));
+        for (size_t i = 0; i < nn; ++i) {
+          // The node where it was meshed, on the picked face: on the rim
+          // edge itself to the mesher's precision.
+          const glm::dvec3& q = surf->nodes[i];
+          if (box.IsOut(gp_Pnt(q.x, q.y, q.z)))
+            continue;
+          if (inside(q) && Distance(q, rim) <= 1e-3 * (1.0 + wall[i]))
+            on[i] = 1;
+        }
+      }
+      // Any other face (the wall's other side): the nodes whose mid-surface
+      // point lies within its half wall.
       Bnd_Box box;
       BRepBndLib::Add(all[face], box);
       double tMax = 0.0;
       for (const double v : sp.thickness)
         tMax = std::max(tMax, v);
       box.Enlarge(tMax);
-      for (size_t i = 0; i < nn; ++i) {
+      for (size_t i = 0; i < nn && !anyRim; ++i) {
         const glm::dvec3& p = m.nodes[i];
         if (box.IsOut(gp_Pnt(p.x, p.y, p.z)))
           continue;

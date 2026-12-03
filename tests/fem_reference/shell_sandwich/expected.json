@@ -2,7 +2,7 @@
   "title": "A sandwich beam under pressure: its core's shear and its face's wrinkling",
   "procedure": "static shell",
   "calculix": false,
-  "model": "a 300 x 20 x 11 mm strip, its top face a sandwich layup of two 0.5 mm faces (E 60 GPa, nu 0) on a 10 mm honeycomb core (G13 = G23 30 MPa, its ribbon along the span; shear strengths 1.2 MPa along the ribbon and 0.8 across it; flatwise modulus 100 MPa), simply supported at its ends, 0.01 MPa on its top; 8 mm elements (longer than a rim support's reach into an 11 mm wall); the core's shear index (at the supports) and the top face's wrinkling index (at mid-span)",
+  "model": "a 300 x 20 x 11 mm strip, its top face a sandwich layup of two 0.5 mm faces (E 60 GPa, nu 0) on a 10 mm honeycomb core (G13 = G23 30 MPa, its ribbon along the span; shear strengths 1.2 MPa along the ribbon and 0.8 across it; flatwise modulus 100 MPa), simply supported at its ends, 0.01 MPa on its top; 8 mm elements; the core's shear index (at the supports) and the top face's wrinkling index (at mid-span)",
   "quantities": {
     "core_shear_index": {
       "kind": "theory",

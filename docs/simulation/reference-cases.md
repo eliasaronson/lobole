@@ -219,7 +219,7 @@ Verifies static shell. a cylindrical roof, mid-surface radius 25, 50 long, 80 de
 
 ### A sandwich beam under pressure: its core's shear and its face's wrinkling (`shell_sandwich`)
 
-Verifies static shell. a 300 x 20 x 11 mm strip, its top face a sandwich layup of two 0.5 mm faces (E 60 GPa, nu 0) on a 10 mm honeycomb core (G13 = G23 30 MPa, its ribbon along the span; shear strengths 1.2 MPa along the ribbon and 0.8 across it; flatwise modulus 100 MPa), simply supported at its ends, 0.01 MPa on its top; 8 mm elements (longer than a rim support's reach into an 11 mm wall); the core's shear index (at the supports) and the top face's wrinkling index (at mid-span).
+Verifies static shell. a 300 x 20 x 11 mm strip, its top face a sandwich layup of two 0.5 mm faces (E 60 GPa, nu 0) on a 10 mm honeycomb core (G13 = G23 30 MPa, its ribbon along the span; shear strengths 1.2 MPa along the ribbon and 0.8 across it; flatwise modulus 100 MPa), simply supported at its ends, 0.01 MPa on its top; 8 mm elements; the core's shear index (at the supports) and the top face's wrinkling index (at mid-span).
 
 - **core_shear_index**, theory: an element's shear force is constant over it, so the peak is read at the first row of elements, a third of an element in from the support: q (L/2 - h/3) is under the support's by 2 % at 8 mm, and Netgen's unstructured first row is uneven; the structured [shells] test reads its failure load to 0.1 %.
 - **wrinkling_index**, theory: at mid-span the moment is flat, and an element there reads it to under a percent (the [shells] three-point bending test, +0.7 %).

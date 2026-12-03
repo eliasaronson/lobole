@@ -9,10 +9,9 @@ The core's shear index at the supports (Allen: the shear force over the
 lever between the faces' centroids) and the top face's wrinkling index at
 mid-span (Hoff and Mautner), against the beam's statics.
 
-8 mm elements, longer than the wall: a support on a rim face holds every
-node within 0.55 of the wall of it (6 mm here), so at 4 mm it would hold
-the first rows too and clamp the ends -- the strip 13 % stiffer and its
-core's shear doubled at the support corners. At 8 mm it holds the rim."""
+8 mm elements. A support on a rim face holds the rim's own row of nodes,
+so the case reads the same on finer meshes: at 3 mm (3043 nodes) the
+core's index is -0.64 % and the face's -0.01 %."""
 
 import math
 

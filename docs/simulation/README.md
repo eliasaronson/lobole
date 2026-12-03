@@ -4504,9 +4504,17 @@ along (1, 0, 0) through ...").
 The study's own, on faces, each reaching the shell where the face is:
 
 - a picked face, its own triangles;
-- any other face -- the wall's other side, a rim -- the shell nodes whose
-  mid-surface point lies within its half wall of it, and the triangles (or,
-  on a rim, the edges) all of whose nodes do;
+- a rim, a face that meets a picked face along an edge, the nodes on that
+  edge and no others, and the element edges between them. It once took
+  every node whose mid-surface point lay within half the wall of it, which
+  on elements shorter than half a thick wall held several rows and clamped
+  a simply supported end: a 200 x 20 x 12 steel strip held at its rims read
+  0.029 mm at mid-span on 8 mm elements and 0.016 on 4 mm against
+  Timoshenko's 0.0695; holding the rim alone it reads 0.06937 and 0.06939
+  (`[shells]`, `shell study: a rim support holds the rim's own nodes`);
+- any other face -- the wall's other side -- the shell nodes whose
+  mid-surface point lies within its half wall of it, and the triangles all
+  of whose nodes do;
 - a load on part of a face (`region`), what of that is in the region (read
   where the faces were picked).
 
@@ -4687,13 +4695,10 @@ within 3 %, the ribbon along the span reading tau_L's strength and across
 it tau_W's. Through the RPC on Netgen's mesh it is the `shell_sandwich`
 reference case: the same strip under a uniform pressure, the core's index
 at the supports (+0.92 %) and the face's at mid-span (-0.05 %), at 8 mm
-elements. Not finer: a
-support on a rim face holds every node within 0.55 of the wall of it, 6 mm
-on this 11 mm wall, so 4 mm elements hold the first rows as well and clamp
-the ends -- the strip 13 % stiffer and the core's shear doubled at the
-support corners. A thick sandwich held at its rim wants elements longer
-than half its wall there, or a hold that reaches the rim alone, which
-there is not yet.
+elements, and -0.64 % and -0.01 % at 3 mm: a support on a rim face holds
+the rim's own row of nodes ([supports and loads](#supports-and-loads)), so
+a thick sandwich held at its rim reads the same on elements shorter than
+its wall.
 
 ### Laid-up mass
 
