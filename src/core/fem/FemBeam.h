@@ -187,6 +187,12 @@ struct EndForces {
   double fibre = 0.0;
 };
 
+// The stresses read off the section forces at one element end, `sec` the
+// internal forces on the cut whose outward normal is the element's +x, in
+// its own axes {N, Vy, Vz, T, My, Mz} (ElementAxes): what Solve reports per
+// end, and what a CalculiX answer's section forces are read through.
+EndForces EndForcesOf(const Section& s, const std::array<double, 6>& sec);
+
 struct CaseResult {
   std::string name;
   std::vector<std::array<double, 6>> u;       // per node
@@ -203,6 +209,10 @@ struct Solution {
   int dof = 0;
 };
 
+// Element `e`'s axes as columns: x along it (a to b), y and z square to it.
+// A section force or a CalculiX beam's section orientation is in these.
+glm::dmat3 ElementAxes(const FrameModel& model, int e);
+
 // The rigid motion the supports leave free, in words; empty when none is.
 std::string FreeRigidMotion(const FrameModel& model,
                             const std::vector<Support>& supports);
@@ -212,6 +222,26 @@ std::string FreeRigidMotion(const FrameModel& model,
 bool Solve(const FrameModel& model, const std::vector<Support>& supports,
            const std::vector<CaseLoads>& cases, Solution& out,
            std::string* error);
+
+// A second program's answer (CalculiX: docs/simulation/README.md
+// #a-beam-study-on-calculix) made a Solution. Per case, every node's
+// translation and every element end's section forces (as EndForcesOf takes
+// them) are the other program's; the rotations, which it does not print,
+// are this model's answer to those translations (each free rotation solved
+// with every translation held where it was given), and each support's
+// reaction is what balances the section forces and the loads at its node
+// (its rigid group's). False with the reason when the rotations cannot be
+// solved.
+struct GivenCase {
+  std::vector<glm::dvec3> translation;                        // per node
+  std::vector<std::array<std::array<double, 6>, 2>> sections; // per element
+};
+bool CompleteGiven(const FrameModel& model,
+                   const std::vector<Support>& supports,
+                   const std::vector<CaseLoads>& cases,
+                   const std::vector<GivenCase>& given,
+                   const std::string& solverName, Solution& out,
+                   std::string* error);
 
 // Equal forces at `points` that sum to `torqueNmm` about the axis through
 // `origin` along `axis`. Without a `direction`, each is square to the axis
@@ -246,5 +276,37 @@ struct MemberPeak {
 };
 std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
                                     const CaseResult& r);
+
+// --- the result drawn on the tubes --------------------------------------
+// (docs/simulation/README.md#the-result-drawn-on-the-tubes)
+
+// What a member's surface is coloured by: each a field of the element
+// ends, interpolated along the member between them.
+enum class MemberField {
+  Combined,       // EndForces::combined, MPa
+  Fibre,          // EndForces::fibre, MPa
+  AxialStress,    // N / A, signed (tension positive), MPa
+  Bending,        // EndForces::bendingStress, MPa
+  AxialForce,     // N, signed (tension positive), N
+  FactorOfSafety, // the member's yield over combined (0 yield: none)
+  Displacement    // |u| of the surface point, mm
+};
+// A point of member `member`'s tube surface (its own tessellation's
+// vertex): the value of `field` there and its displacement. It is mapped to
+// the arc length of its foot on the member's path; its centreline moves as
+// the element's ends say (along it linearly, across it the cubic their
+// rotations give) and the section turns with the rotation interpolated
+// between them, carrying the point's offset from the axis. A point past
+// the modelled span (a mitred end drawn long) takes the span end's.
+struct SurfaceSample {
+  double value = 0.0;
+  glm::dvec3 displacement{0.0};
+};
+SurfaceSample SampleSurface(const FrameModel& model, const CaseResult& r,
+                            int member, const glm::dvec3& p, MemberField field);
+// The arc length along member `member`'s path of the point of it nearest
+// `p`, and that point.
+double ArcLengthOn(const FrameModel& model, int member, const glm::dvec3& p,
+                   glm::dvec3* foot = nullptr);
 
 } // namespace fem::beam

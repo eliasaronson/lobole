@@ -33,8 +33,23 @@ enum class ResultField {
   PlasticStrain,    // equivalent plastic strain
   ContactPressure,
   Temperature,
-  HeatFlux
+  HeatFlux,
+  // A beam study's (docs/simulation/README.md#the-result-drawn-on-the-tubes),
+  // read off the element ends; Displacement and FactorOfSafety are both
+  // models'.
+  CombinedStress, // the largest von Mises over the section
+  FibreStress,    // the extreme fibre's
+  AxialStress,    // N / A, signed
+  BendingStress,  // M c / I
+  AxialForce      // N, signed
 };
+// Which models a field is drawn on: a beam study's fields are read off its
+// element ends, a solid's off its nodes; displacement and the factor of
+// safety are both.
+bool IsBeamField(ResultField f);
+bool IsSolidField(ResultField f);
+// "combined_stress, fibre_stress, ..., displacement, factor_of_safety"
+std::string BeamFieldKeys();
 
 struct ResultFieldSpec {
   ResultField field;

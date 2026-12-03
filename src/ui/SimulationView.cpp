@@ -4,6 +4,7 @@
 #include "ui/SimulationView.h"
 
 #include "cad/CADMaterials.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemMeshReport.h"
 #include "core/fem/FemVtu.h"
 #include "core/io/Serialization.h"
@@ -25,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <unordered_map>
 
 namespace ui {
@@ -490,6 +492,16 @@ std::optional<fem::ResultField> ResultFieldOf(SimulationState::Field f) {
     return fem::ResultField::PlasticStrain;
   case F::ContactPressure:
     return fem::ResultField::ContactPressure;
+  case F::CombinedStress:
+    return fem::ResultField::CombinedStress;
+  case F::FibreStress:
+    return fem::ResultField::FibreStress;
+  case F::AxialStress:
+    return fem::ResultField::AxialStress;
+  case F::BendingStress:
+    return fem::ResultField::BendingStress;
+  case F::AxialForce:
+    return fem::ResultField::AxialForce;
   case F::None:
   case F::Shape:
   case F::Density:
@@ -503,7 +515,8 @@ SimulationState::Field FieldOfResult(fem::ResultField f) {
   for (F c : {F::VonMises, F::Displacement, F::Temperature, F::HeatFlux,
               F::PrincipalMax, F::PrincipalMid, F::PrincipalMin,
               F::AcrossLayers, F::InterlayerFactor, F::FactorOfSafety,
-              F::PlasticStrain, F::ContactPressure})
+              F::PlasticStrain, F::ContactPressure, F::CombinedStress,
+              F::FibreStress, F::AxialStress, F::BendingStress, F::AxialForce})
     if (ResultFieldOf(c) == f)
       return c;
   return F::None;
@@ -536,6 +549,13 @@ std::string KindRefusal(const StudyHost& host, const fem::Study& s,
     return topo ? "" : "shape and density are a topology study's views";
   if (topo)
     return "a topology study shows its shape or its density";
+  // A beam study's fields are read off its element ends
+  // (docs/simulation/README.md#the-result-drawn-on-the-tubes).
+  if (const auto rf = ResultFieldOf(field);
+      rf && s.IsBeam() && !fem::IsBeamField(*rf))
+    return std::string(fem::SpecOf(*rf).key) +
+           " is a solid study's field: a beam study shows " +
+           fem::BeamFieldKeys();
   const bool modal = s.type == fem::AnalysisType::Modal ||
                      s.type == fem::AnalysisType::Buckling;
   if (modal && field != F::VonMises && field != F::Displacement)
@@ -563,6 +583,17 @@ std::string FieldRefusal(AppState& state, uint64_t studyId,
   if (!rt)
     return "the study has not been run";
   const auto rf = ResultFieldOf(field);
+  if (s->IsBeam()) {
+    if (!rt->beam)
+      return "the study has not been run";
+    if (rf == fem::ResultField::FactorOfSafety) {
+      for (const fem::beam::ModelMember& m : rt->beam->model.members)
+        if (m.material.yieldMPa > 0.0)
+          return "";
+      return "the members' material has no yield strength";
+    }
+    return "";
+  }
   const bool modal = s->type == fem::AnalysisType::Modal ||
                      s->type == fem::AnalysisType::Buckling;
   if (!rf || modal)
@@ -584,6 +615,10 @@ std::optional<double> YieldClampMPa(AppState& state, uint64_t studyId) {
   if (!s || !rt)
     return std::nullopt;
   std::optional<double> least;
+  if (rt->beam)
+    for (const fem::beam::ModelMember& m : rt->beam->model.members)
+      if (m.material.yieldMPa > 0.0 && (!least || m.material.yieldMPa < *least))
+        least = m.material.yieldMPa;
   for (const fem::StudyBodyResult& b : rt->bodies) {
     const double y = MaterialOfBody(state, host, *s, b.bodyIndex).yieldMPa;
     if (y > 0.0 && (!least || y < *least))
@@ -623,6 +658,218 @@ uint64_t ResultOverlayKey(const AppState& state, const StudyHost& host,
   return key | 1ull;
 }
 
+namespace {
+
+// The legend's bar over a field whose extent `shown` holds: what it spans,
+// its off-scale ends, and the largest scalar a vertex is drawn at.
+double FinishBar(const SimulationState& sim, const fem::ResultFieldSpec* spec,
+                 bool anyUnbounded, ShownField& shown) {
+  // What the bar spans. A magnitude starts at zero and a signed field at
+  // its least value; a normalized one is 0..1; a factor runs from its least
+  // value to four times it, past which every node reads as safe.
+  if (shown.normalized) {
+    shown.barLo = 0.0;
+    shown.barHi = 1.0;
+  } else if (spec->factor) {
+    shown.barLo = shown.lo;
+    shown.barHi = std::min(shown.hi, 4.0 * shown.lo);
+    if (!(shown.barHi > shown.barLo))
+      shown.barHi = shown.hi;
+  } else {
+    shown.barLo = spec->isSigned ? shown.lo : 0.0;
+    shown.barHi = shown.hi;
+  }
+  if (!shown.normalized) {
+    if (sim.clampLo)
+      shown.barLo = sim.rangeLo;
+    if (sim.clampHi && sim.rangeHi > shown.barLo)
+      shown.barHi = sim.rangeHi;
+  }
+  const double eps = 1e-9 * std::max(std::abs(shown.barHi), 1.0);
+  shown.under = shown.lo < shown.barLo - eps;
+  shown.over = shown.hi > shown.barHi + eps || anyUnbounded;
+  // A factor's own top is not a limit anyone set: what is safer than it is
+  // drawn in the top colour, and the tick says "and above". Only a range the
+  // user set has an off-scale colour there.
+  if (!shown.normalized && spec->factor && !sim.clampHi && shown.over) {
+    shown.over = false;
+    shown.topOpen = true;
+  }
+  return shown.topOpen ? 1.0 : 2.0;
+}
+
+// A beam study's result drawn on its members' own tessellation
+// (docs/simulation/README.md#the-result-drawn-on-the-tubes): each vertex
+// mapped onto its member's path, coloured by the field there and moved by
+// the beam's displacement (fem::beam::SampleSurface).
+bool BuildBeamOverlay(AppState& state, const StudyHost& host,
+                      const fem::StudyRuntime& rt,
+                      std::vector<FieldVertex>& verts,
+                      std::vector<uint32_t>& indices, FieldStyle& style,
+                      ShownField& shown) {
+  const SimulationState& sim = state.simulation;
+  const auto rf = ResultFieldOf(sim.field);
+  const Document* doc = host.GeometryPart();
+  if (!rt.beam || !rf || !fem::IsBeamField(*rf) || doc == nullptr)
+    return false;
+  using MF = fem::beam::MemberField;
+  MF mf = MF::Combined;
+  switch (*rf) {
+  case fem::ResultField::FibreStress:
+    mf = MF::Fibre;
+    break;
+  case fem::ResultField::AxialStress:
+    mf = MF::AxialStress;
+    break;
+  case fem::ResultField::BendingStress:
+    mf = MF::Bending;
+    break;
+  case fem::ResultField::AxialForce:
+    mf = MF::AxialForce;
+    break;
+  case fem::ResultField::FactorOfSafety:
+    mf = MF::FactorOfSafety;
+    break;
+  case fem::ResultField::Displacement:
+    mf = MF::Displacement;
+    break;
+  default:
+    break;
+  }
+  const fem::beam::StudyRun& run = *rt.beam;
+  if (run.solution.cases.empty())
+    return false;
+  const int caseIdx =
+      rt.caseNames.empty()
+          ? 0
+          : std::clamp(sim.activeCase, 0,
+                       static_cast<int>(run.solution.cases.size()) - 1);
+  const fem::beam::CaseResult& cr = run.solution.cases[caseIdx];
+  struct Sampled {
+    std::vector<glm::vec3> position;
+    std::vector<double> value;
+    std::vector<glm::dvec3> disp;
+    std::vector<uint32_t> indices;
+    std::string body;
+  };
+  std::vector<Sampled> members;
+  shown = ShownField{};
+  const fem::ResultFieldSpec& spec = fem::SpecOf(*rf);
+  shown.title = spec.title;
+  shown.unit = spec.unit;
+  shown.reversed = spec.factor;
+  bool anyUnbounded = false;
+  for (size_t k = 0; k < run.model.members.size(); k++) {
+    const fem::beam::ModelMember& m = run.model.members[k];
+    const Body* body = nullptr;
+    for (const Body& b : doc->GetBodies())
+      if (b.name == m.body)
+        body = &b;
+    if (body == nullptr)
+      continue;
+    const auto tess = TessellationFor(state, *body);
+    if (!tess || tess->vertices.empty())
+      continue;
+    Sampled smp;
+    smp.body = m.body;
+    // The tessellation's triangles run the length of a straight tube; the
+    // field varies along it, so every edge longer than half the OD is
+    // halved (longest first, each edge's midpoint made once, so the
+    // triangles on either side of it share it).
+    std::vector<glm::dvec3> pts;
+    pts.reserve(tess->vertices.size());
+    for (const Vertex3D& v : tess->vertices)
+      pts.push_back(glm::dvec3(v.position));
+    const double limit = 0.5 * m.section.od;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> midOf;
+    const auto midpoint = [&](uint32_t a, uint32_t b) {
+      const auto key = std::minmax(a, b);
+      const auto it = midOf.find(key);
+      if (it != midOf.end())
+        return it->second;
+      pts.push_back(0.5 * (pts[a] + pts[b]));
+      const uint32_t id = static_cast<uint32_t>(pts.size() - 1);
+      midOf.emplace(key, id);
+      return id;
+    };
+    std::vector<std::array<uint32_t, 3>> stack;
+    for (size_t i = 0; i + 2 < tess->indices.size(); i += 3)
+      stack.push_back(
+          {tess->indices[i], tess->indices[i + 1], tess->indices[i + 2]});
+    while (!stack.empty()) {
+      const std::array<uint32_t, 3> t = stack.back();
+      stack.pop_back();
+      int longest = 0;
+      double len = 0.0;
+      for (int e = 0; e < 3; e++) {
+        const double l = glm::length(pts[t[(e + 1) % 3]] - pts[t[e]]);
+        if (l > len) {
+          len = l;
+          longest = e;
+        }
+      }
+      if (len <= limit) {
+        smp.indices.insert(smp.indices.end(), t.begin(), t.end());
+        continue;
+      }
+      const uint32_t a = t[longest], b = t[(longest + 1) % 3],
+                     c = t[(longest + 2) % 3];
+      const uint32_t mid = midpoint(a, b);
+      stack.push_back({a, mid, c});
+      stack.push_back({mid, b, c});
+    }
+    for (const glm::dvec3& p : pts) {
+      const glm::vec3 vp(p);
+      const fem::beam::SurfaceSample at =
+          fem::beam::SampleSurface(run.model, cr, static_cast<int>(k), p, mf);
+      smp.position.push_back(vp);
+      smp.value.push_back(at.value);
+      smp.disp.push_back(at.displacement);
+      anyUnbounded = anyUnbounded || at.value >= fem::kUnboundedFactor;
+    }
+    const fem::FieldRange range = fem::RangeOf(smp.value);
+    if (range.loNode >= 0) {
+      if (!shown.hasExtremes || range.lo < shown.lo) {
+        shown.lo = range.lo;
+        shown.loAt = glm::dvec3(smp.position[range.loNode]);
+        shown.loDisp = smp.disp[range.loNode];
+        shown.loBody = m.body;
+      }
+      if (!shown.hasExtremes || range.hi > shown.hi) {
+        shown.hi = range.hi;
+        shown.hiAt = glm::dvec3(smp.position[range.hiNode]);
+        shown.hiDisp = smp.disp[range.hiNode];
+        shown.hiBody = m.body;
+      }
+      shown.hasExtremes = true;
+    }
+    members.push_back(std::move(smp));
+  }
+  if (!shown.hasExtremes)
+    return false;
+  const double tMax = FinishBar(sim, &spec, anyUnbounded, shown);
+  const double span = shown.barHi - shown.barLo;
+  for (const Sampled& smp : members) {
+    const uint32_t base = static_cast<uint32_t>(verts.size());
+    for (size_t i = 0; i < smp.position.size(); i++) {
+      FieldVertex v;
+      v.position = smp.position[i];
+      v.displacement = glm::vec3(smp.disp[i]);
+      const double t = span > 0.0 ? (smp.value[i] - shown.barLo) / span : 0.0;
+      v.scalar = static_cast<float>(std::clamp(t, -1.0, tMax));
+      v.edge = glm::vec3(1.0f);
+      verts.push_back(v);
+    }
+    for (const uint32_t i : smp.indices)
+      indices.push_back(base + i);
+  }
+  style = FieldStyle{};
+  style.reversed = shown.reversed;
+  return true;
+}
+
+} // namespace
+
 bool BuildResultOverlay(AppState& state, const StudyHost& host,
                         const fem::StudyRuntime& rt, const fem::Study& study,
                         std::vector<FieldVertex>& verts,
@@ -631,6 +878,8 @@ bool BuildResultOverlay(AppState& state, const StudyHost& host,
   const SimulationState& sim = state.simulation;
   if (!KindRefusal(host, study, sim.field).empty())
     return false;
+  if (study.IsBeam())
+    return BuildBeamOverlay(state, host, rt, verts, indices, style, shown);
   const bool topo = study.type == fem::AnalysisType::Topology;
   const bool modal = study.type == fem::AnalysisType::Modal ||
                      study.type == fem::AnalysisType::Buckling;
@@ -722,39 +971,8 @@ bool BuildResultOverlay(AppState& state, const StudyHost& host,
   }
   if (!shown.hasExtremes)
     return false;
-  // What the bar spans. A magnitude starts at zero and a signed field at
-  // its least value; a normalized one is 0..1; a factor runs from its least
-  // value to four times it, past which every node reads as safe.
-  if (shown.normalized) {
-    shown.barLo = 0.0;
-    shown.barHi = 1.0;
-  } else if (spec->factor) {
-    shown.barLo = shown.lo;
-    shown.barHi = std::min(shown.hi, 4.0 * shown.lo);
-    if (!(shown.barHi > shown.barLo))
-      shown.barHi = shown.hi;
-  } else {
-    shown.barLo = spec->isSigned ? shown.lo : 0.0;
-    shown.barHi = shown.hi;
-  }
-  if (!shown.normalized) {
-    if (sim.clampLo)
-      shown.barLo = sim.rangeLo;
-    if (sim.clampHi && sim.rangeHi > shown.barLo)
-      shown.barHi = sim.rangeHi;
-  }
+  const double tMax = FinishBar(sim, spec, anyUnbounded, shown);
   const double span = shown.barHi - shown.barLo;
-  const double eps = 1e-9 * std::max(std::abs(shown.barHi), 1.0);
-  shown.under = shown.lo < shown.barLo - eps;
-  shown.over = shown.hi > shown.barHi + eps || anyUnbounded;
-  // A factor's own top is not a limit anyone set: what is safer than it is
-  // drawn in the top colour, and the tick says "and above". Only a range the
-  // user set has an off-scale colour there.
-  if (!shown.normalized && spec->factor && !sim.clampHi && shown.over) {
-    shown.over = false;
-    shown.topOpen = true;
-  }
-  const double tMax = shown.topOpen ? 1.0 : 2.0;
 
   // A half model drawn whole on request: each triangle again, reflected in
   // the symmetry plane, its displacement reflected with it and its winding

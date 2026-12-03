@@ -13,6 +13,7 @@
 #include "core/Requirements.h"
 #include "core/features/DatumAxisFeature.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
@@ -1967,6 +1968,49 @@ void DrawStudyMaterial(AppState& state, const fem::Study& s) {
     MessageText(kError, refusal);
 }
 
+// What the study models the part as (docs/simulation/README.md
+// #beam-studies): its solids, or its tube frame as beams. A model the study
+// cannot become is listed greyed with why: a beam study is static and a
+// part's, and a load that does not belong on it must go first.
+static void DrawStudyModelCombo(AppState& state, const fem::Study& s) {
+  const StudyHost host = StudyHostOf(state);
+  LeftLabel("Model");
+  const char* preview = s.IsBeam() ? "Beam (tube frame)" : "Solid";
+  if (!ImGui::BeginCombo("###study_model", preview))
+    return;
+  for (const fem::StudyModel model :
+       {fem::StudyModel::Solid, fem::StudyModel::Beam}) {
+    std::string why = fem::StudyModelRefusal(model, s.type);
+    if (why.empty() && model == fem::StudyModel::Beam && host.OnAssembly())
+      why = "a beam study is a part's: it reads one part's tube members";
+    for (const fem::Load& l : s.loads)
+      if (why.empty())
+        if (const std::string w = fem::LoadModelRefusal(model, l); !w.empty())
+          why =
+              "load " + std::to_string(l.id) + ": " + w + " (remove it first)";
+    const bool beam = model == fem::StudyModel::Beam;
+    const std::string label =
+        std::string(beam ? "Beam (tube frame)" : "Solid") + "###model_" +
+        fem::StudyModelToString(model);
+    ImGui::BeginDisabled(!why.empty() && s.model != model);
+    if (ImGui::Selectable(label.c_str(), s.model == model) &&
+        s.model != model) {
+      ModifyStudy(state, s.id, "Set study model", [&](fem::Study& cs) {
+        cs.model = model;
+        if (!fem::SolverRefusal(cs.solver, cs.type).empty())
+          cs.solver = fem::Solver::Auto;
+      });
+      // A field is one model's.
+      state.simulation.field = SimulationState::Field::None;
+    }
+    ImGui::EndDisabled();
+    if (!why.empty() && s.model != model &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("%s", why.c_str());
+  }
+  ImGui::EndCombo();
+}
+
 void DrawStudySettings(AppState& state, const fem::Study* s) {
   // What the last Run refused, where the study is set up: it says what to
   // fix, or how to install the solver.
@@ -2020,6 +2064,7 @@ void DrawStudySettings(AppState& state, const fem::Study* s) {
     state.simulation.field = SimulationState::Field::None;
     state.simulation.activeMode = 0;
   }
+  DrawStudyModelCombo(state, *s);
   DrawSolverCombo(state, *s);
   DrawStudyMaterial(state, *s);
   if (s->shapeFrom.study == 0)
@@ -2653,7 +2698,9 @@ LegendMore LegendMoreOf(AppState& state, const fem::Study& s,
   m.markers = m.range;
   m.yield = m.range && (sim.field == LegendField::VonMises ||
                         sim.field == LegendField::PrincipalMax ||
-                        sim.field == LegendField::PrincipalMin);
+                        sim.field == LegendField::PrincipalMin ||
+                        sim.field == LegendField::CombinedStress ||
+                        sim.field == LegendField::FibreStress);
   const StudyHost host = StudyHostOf(state);
   m.mirror = host && host.sim->Geometry().symmetry.On();
   return m;
@@ -2697,6 +2744,12 @@ void DrawLegendFieldCombo(AppState& state, const fem::Study& s,
         F::AcrossLayers,    F::InterlayerFactor, F::PlasticStrain,
         F::ContactPressure, F::Temperature};
     static constexpr F kThermal[] = {F::Temperature, F::HeatFlux};
+    // A beam study's fields, then the solid ones it does not have, greyed
+    // with why (docs/simulation/README.md#the-result-drawn-on-the-tubes).
+    static constexpr F kBeam[] = {
+        F::CombinedStress, F::FibreStress,  F::AxialStress,    F::BendingStress,
+        F::AxialForce,     F::Displacement, F::FactorOfSafety, F::VonMises,
+        F::PrincipalMax,   F::PrincipalMid, F::PrincipalMin};
     // What this study's kind has at all: a plastic strain only with
     // plasticity, a contact pressure only with a contact, a temperature
     // only under a thermal load. One its result does not hold is listed
@@ -2726,6 +2779,9 @@ void DrawLegendFieldCombo(AppState& state, const fem::Study& s,
     };
     if (k.thermal)
       for (F f : kThermal)
+        item(f);
+    else if (s.IsBeam())
+      for (F f : kBeam)
         item(f);
     else
       for (F f : kStatic)
@@ -3076,12 +3132,13 @@ void DrawFieldLegend(AppState& state) {
     studyLine = shown->subject;
   else if (study)
     studyLine = study->name + " \xc2\xb7 " +
-                (meshBar         ? "mesh"
-                 : kind.buckling ? "buckling"
-                 : kind.modal    ? "modal"
-                 : kind.topo     ? "topology"
-                 : kind.thermal  ? "thermal"
-                                 : "static");
+                (meshBar           ? "mesh"
+                 : kind.buckling   ? "buckling"
+                 : kind.modal      ? "modal"
+                 : kind.topo       ? "topology"
+                 : kind.thermal    ? "thermal"
+                 : study->IsBeam() ? "beam"
+                                   : "static");
 
   // The ticks: the ends and the quarters, so a colour halfway up the bar is
   // a number too.
@@ -4689,6 +4746,105 @@ void SimulationApplyToFace(AppState& state, uint64_t occurrenceId,
               std::string("Add ") + LoadLabel(load.type) + " load",
               [&](fem::Study& cs) { cs.loads.push_back(load); });
   sim.tool = SimulationState::Tool::None; // one placement per arm
+}
+
+bool SimulationApplyToBeam(AppState& state, const ElementRef& face,
+                           const glm::dvec3& hit) {
+  SimulationState& sim = state.simulation;
+  const StudyHost host = StudyHostOf(state);
+  if (!host || host.OnAssembly() || sim.tool == SimulationState::Tool::None)
+    return false;
+  const fem::Study* s = host.Find(sim.activeStudyId);
+  const Document* doc = host.GeometryPart();
+  if (!s || !s->IsBeam() || !doc)
+    return false;
+  sim.placeRefusal.clear();
+  fem::Load load;
+  switch (sim.tool) {
+  case SimulationState::Tool::Fixed:
+    load.type = fem::LoadType::Fixed;
+    break;
+  case SimulationState::Tool::Held:
+    load.type = fem::LoadType::Held;
+    break;
+  case SimulationState::Tool::Force:
+    load.type = fem::LoadType::Force;
+    break;
+  default:
+    sim.placeRefusal =
+        "a beam study takes Fixed, Held and Force from the toolbar, each "
+        "placed by clicking a tube; pinned, moment and couple are placed "
+        "over the RPC (add_load)";
+    return true;
+  }
+  // The frame as the study models it: the click is the nearest point of
+  // the nearest member's path, or the joint when it lands within one OD of
+  // one.
+  const fem::beam::PartMembers part = fem::beam::MembersOfPart(*doc);
+  fem::beam::FrameModel model;
+  std::string err;
+  if (!fem::beam::BuildFrameModel(part.members, {}, model, &err)) {
+    sim.placeRefusal = err;
+    return true;
+  }
+  int best = -1;
+  double bestD = std::numeric_limits<double>::infinity();
+  glm::dvec3 foot(0.0);
+  for (size_t k = 0; k < model.members.size(); k++) {
+    glm::dvec3 q;
+    fem::beam::ArcLengthOn(model, static_cast<int>(k), hit, &q);
+    if (glm::length(q - hit) < bestD) {
+      bestD = glm::length(q - hit);
+      best = static_cast<int>(k);
+      foot = q;
+    }
+  }
+  if (best < 0 || bestD > model.members[best].section.od) {
+    sim.placeRefusal = "'" + face.name +
+                       "' is not a tube member's: a beam study's loads go "
+                       "on its tubes (a Pipe on a bent path)";
+    return true;
+  }
+  for (const fem::beam::ModelJoint& j : model.joints) {
+    const double od = std::min(model.members[j.joint.a].section.od,
+                               model.members[j.joint.b].section.od);
+    if (glm::length(j.joint.pa - foot) <= od) {
+      load.joint = {model.members[j.joint.a].name,
+                    model.members[j.joint.b].name};
+      break;
+    }
+  }
+  if (!load.OnJoint())
+    load.pointsMm.push_back(
+        {ExprValue(foot.x), ExprValue(foot.y), ExprValue(foot.z)});
+  if (load.type == fem::LoadType::Held) {
+    load.hold = sim.pendingHold;
+    if (!load.hold[0] && !load.hold[1] && !load.hold[2]) {
+      sim.placeRefusal = "Tick the directions it holds (x, y, z), then "
+                         "click the tube";
+      return true;
+    }
+  }
+  load.id = host.AllocateId();
+  if (load.type == fem::LoadType::Force) {
+    load.magnitude = sim.pendingMagnitude;
+    load.magnitude.expr = sim.pendingMagnitudeExpr;
+    // Into the tube where it was clicked (from the surface point to its
+    // axis), unless a direction was given.
+    const glm::dvec3 in = foot - hit;
+    load.direction = sim.directionOverridden || glm::length(in) < 1e-9
+                         ? sim.pendingDirection
+                         : glm::normalize(in);
+    if (!s->loadCases.empty())
+      load.loadCase = s->FindLoadCase(sim.pendingCase) >= 0
+                          ? sim.pendingCase
+                          : s->loadCases.front().name;
+  }
+  ModifyStudy(state, s->id,
+              std::string("Add ") + LoadLabel(load.type) + " load",
+              [&](fem::Study& cs) { cs.loads.push_back(load); });
+  sim.tool = SimulationState::Tool::None; // one placement per arm
+  return true;
 }
 
 } // namespace ui

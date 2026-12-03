@@ -14,6 +14,7 @@
 #include "core/MassProps.h"
 #include "core/Parallel.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "render/Camera.h"
@@ -782,10 +783,18 @@ void SyncFieldRenderer(AppState& state) {
         state.meshRenderer->SetInstanceVisible(id, false);
     state.gpu.hiddenMeshes = std::move(want);
   };
-  const auto bodiesOf = [](const fem::StudyRuntime* rt) {
+  const auto bodiesOf = [&](const fem::StudyRuntime* rt) {
     std::vector<int> out;
     for (const fem::StudyBodyResult& b : rt->bodies)
       out.push_back(b.bodyIndex);
+    // A beam study's members, drawn by the overlay on their own surfaces.
+    if (rt->beam && host.GeometryPart())
+      for (const fem::beam::ModelMember& m : rt->beam->model.members) {
+        const auto& bodies = host.GeometryPart()->GetBodies();
+        for (size_t i = 0; i < bodies.size(); i++)
+          if (bodies[i].name == m.body)
+            out.push_back(static_cast<int>(i));
+      }
     return out;
   };
   const auto clear = [&]() {

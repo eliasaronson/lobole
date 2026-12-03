@@ -1444,7 +1444,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "path, joined where the frame's Copes (else the nearest path within "
      "one OD) say, an eccentric joint by an exact rigid link; static only "
      "(modal and buckling on beams are refused), its loads at points "
-     "(add_load point_mm), solved in milliseconds on the call.",
+     "(add_load point_mm), solved in milliseconds on the call; `solver: "
+     "calculix` solves it on CalculiX's B32R beams instead "
+     "(docs/simulation/README.md#a-beam-study-on-calculix).",
      "kind, material, model, name, type, simulation"},
     {"remove_study",
      "Remove a study {id}. `study` names the same thing here and in every "
@@ -2117,7 +2119,10 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(its torque over that rotation). `members` [names] answers those "
      "members only, each a body or a Pipe name (an unknown one refused "
      "naming them): their rows, and each case's maxima and the receipt "
-     "over them.",
+     "over them. Solved on CalculiX (set_study solver: calculix), "
+     "`in_house_agreement` {max_displacement_rel, max_von_mises_rel} "
+     "compares it with the in-house beams' answer "
+     "(docs/simulation/README.md#a-beam-study-on-calculix).",
      "id, layer_normal, members, nodes, rotation, study, simulation"},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
@@ -2131,7 +2136,12 @@ static constexpr MethodDoc SimulationMethods[] = {
      "frame, MPa) | interlayer_factor (the material's interlayer strength "
      "over it) | plastic_strain (a plastic study's) | contact_pressure (MPa, "
      "a contact study's, run in this session) | temperature | heat_flux | "
-     "shape | density | none. A field the study's result does not hold is "
+     "shape | density | none; a BEAM study's, drawn on its tubes "
+     "(docs/simulation/README.md#the-result-drawn-on-the-tubes): "
+     "combined_stress | fibre_stress | bending_stress (MPa) | axial_stress "
+     "(MPa) | axial_force (N; both signed, tension positive) | displacement "
+     "| factor_of_safety, a solid study's field refused on it and its own "
+     "on a solid one. A field the study's result does not hold is "
      "refused, saying what is missing. `range_min` / `range_max` clamp the "
      "legend in the field's own unit (null gives that end back to the "
      "field): past them the picture takes the over and under colours. "
@@ -3503,9 +3513,6 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       if (const std::string why = fem::StudyModelRefusal(s.model, s.type);
           !why.empty())
         throw std::runtime_error(why);
-      if (s.IsBeam() && p.contains("solver") &&
-          p.at("solver").get<std::string>() == "calculix")
-        throw std::runtime_error(fem::kBeamCalculixRefusal);
       // A study made buckling takes its own default number of factors
       // unless the call gives one.
       if (s.type == fem::AnalysisType::Buckling &&
@@ -4480,6 +4487,12 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     const fem::StudyRuntime* rt = host.Results(id);
     if (!rt)
       throw std::runtime_error("study has not been run");
+    if (rt->beam)
+      throw std::runtime_error(
+          "a beam study's result is not written as a VTU (it has no solid "
+          "mesh; docs/simulation/README.md#not-done): study_results {nodes: "
+          "true} gives every node's displacement and rotation, and its "
+          "members' section forces");
     int caseIndex = -1;
     if (p.contains("case"))
       caseIndex = CaseIndex(rt->caseNames, p.at("case"));
@@ -6451,10 +6464,12 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           std::string(key) == "range_max") {
         using F = ui::SimulationState::Field;
         if (field != F::VonMises && field != F::PrincipalMax &&
-            field != F::PrincipalMin)
+            field != F::PrincipalMin && field != F::CombinedStress &&
+            field != F::FibreStress)
           throw std::runtime_error("range_max \"yield\" tops a stress "
                                    "read against yield (von_mises, "
-                                   "principal_max, principal_min); field " +
+                                   "principal_max, principal_min, "
+                                   "combined_stress, fibre_stress); field " +
                                    f + " is not one");
         const std::optional<double> y =
             ui::YieldClampMPa(state, study.value_or(frontStudy()));

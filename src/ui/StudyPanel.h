@@ -57,6 +57,13 @@ void SimulationApplyToFace(AppState& state, const ElementRef& face);
 // in the panel rather than silently dropped.
 void SimulationApplyToFace(AppState& state, uint64_t occurrenceId,
                            const ElementRef& face);
+// On a beam study (docs/simulation/README.md#beam-studies): the armed
+// support or force placed at the clicked tube, at the point of its path
+// under `hit` (`point_mm`), or at a joint when the click lands within one OD
+// of one. False when the active study is not a part's beam study, and the
+// face pick is the solid one's.
+bool SimulationApplyToBeam(AppState& state, const ElementRef& face,
+                           const glm::dvec3& hit);
 
 // Boundary-condition glyphs while simulation mode is active. A pressure is
 // a FIELD of arrows over its face (one per grid cell, into the local

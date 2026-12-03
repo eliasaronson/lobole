@@ -415,6 +415,9 @@ void ConsumeMeasure(AppState& state, const Candidate& c) {
   MeasureElementClicked(state, e);
 }
 void ConsumeSimFace(AppState& state, const Candidate& c) {
+  // A beam study places at the point of the tube that was clicked.
+  if (SimulationApplyToBeam(state, c.item.element, glm::dvec3(c.hitPoint)))
+    return;
   // On an assembly tab the item's id is the occurrence the face is on (S1).
   SimulationApplyToFace(state, c.item.id, c.item.element);
 }

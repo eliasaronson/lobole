@@ -362,3 +362,89 @@ TEST_CASE("Beam: the section's von Mises is its true maximum round the tube",
   CHECK(SectionVonMises(s, {1000, 0, 0, 0, M, 0}) ==
         Approx(1000 / s.area + M * c / s.inertia).epsilon(1e-4));
 }
+
+TEST_CASE("Beam: a second program's translations are completed with this "
+          "model's rotations",
+          "[fem][beam]") {
+  // CompleteGiven (docs/simulation/README.md#a-beam-study-on-calculix):
+  // handed the in-house translations, the rotations it solves are the
+  // in-house ones, for a frame with a bend, a link and a torque.
+  const double a = 600.0, b = 300.0, e = 25.0, od = 40.0, wall = 2.0;
+  MemberInput arm = Member("Arm", {{0, 0, 0}, {a, 0, 0}}, od, wall, 3);
+  MemberInput leg = Member("Leg", {{a, 0, e}, {a, b, e}}, od, wall, 2);
+  const FrameModel model = Build({arm, leg}, {At({0, 0, 0}), At({a, b, e})});
+  REQUIRE(model.links.size() == 1);
+  CaseLoads c;
+  c.nodal = {{model.anchorNodes[1], {100, -50, 80, 2e4, 0, 0}}};
+  c.gravity = {0, 0, -9.81};
+  const std::vector<Support> supports{Fixed(model.anchorNodes[0])};
+  Solution own;
+  std::string err;
+  REQUIRE(Solve(model, supports, {c}, own, &err));
+  GivenCase g;
+  for (const auto& u : own.cases[0].u)
+    g.translation.push_back({u[0], u[1], u[2]});
+  g.sections.resize(model.elements.size());
+  Solution done;
+  const bool ok = CompleteGiven(model, supports, {c}, {g}, "given", done, &err);
+  INFO(err);
+  REQUIRE(ok);
+  CHECK(done.solver == "given");
+  double worst = 0.0, largest = 0.0;
+  for (size_t n = 0; n < model.nodes.size(); n++)
+    for (int k = 3; k < 6; k++) {
+      worst = std::max(worst,
+                       std::abs(done.cases[0].u[n][k] - own.cases[0].u[n][k]));
+      largest = std::max(largest, std::abs(own.cases[0].u[n][k]));
+    }
+  CHECK(largest > 0.0);
+  CHECK(worst < 1e-9 * largest);
+}
+
+TEST_CASE("Beam: the result drawn on a tube is the beam's at its surface",
+          "[fem][beam]") {
+  // SampleSurface (docs/simulation/README.md#the-result-drawn-on-the-tubes):
+  // a cantilever along x under a tip force along -z. A point on the tube's
+  // top at the tip moves as the tip node does plus the section's turn
+  // carrying it; at the root it reads the root end's combined stress; half
+  // way the bending stress is half the root's; the axial force is signed.
+  const double L = 800.0, P = 200.0, od = 25.4, wall = 1.65;
+  const FrameModel model =
+      Build({Member("Tube", {{0, 0, 0}, {L, 0, 0}}, od, wall, 4)},
+            {At({0, 0, 0}), At({L, 0, 0})});
+  const int tip = model.anchorNodes[1];
+  const CaseResult r = SolveOne(model, {Fixed(model.anchorNodes[0])},
+                                {{tip, {-1000.0, 0, -P, 0, 0, 0}}});
+  const double c = 0.5 * od;
+  const SurfaceSample atTip =
+      SampleSurface(model, r, 0, {L, 0, c}, MemberField::Displacement);
+  const glm::dvec3 u(r.u[tip][0], r.u[tip][1], r.u[tip][2]);
+  const glm::dvec3 th(r.u[tip][3], r.u[tip][4], r.u[tip][5]);
+  const glm::dvec3 want = u + glm::cross(th, glm::dvec3(0, 0, c));
+  CHECK(atTip.displacement.x == Approx(want.x).epsilon(1e-9));
+  CHECK(atTip.displacement.z == Approx(want.z).epsilon(1e-9));
+  CHECK(atTip.value == Approx(glm::length(want)).epsilon(1e-9));
+  // The cubic between the ends: a quarter of the way along the tip
+  // element the centreline is the cantilever's own curve, which the cubic
+  // holds exactly for an end load.
+  const Section s = Section::Tube(od, wall, kSteel.poisson);
+  const double EI = kSteel.youngMPa * s.inertia;
+  const double x = 0.9 * L;
+  const double v = P * x * x * (3 * L - x) / (6 * EI) +
+                   P * x / (s.shearFactor * kSteel.ShearMPa() * s.area);
+  CHECK(-SampleSurface(model, r, 0, {x, 0, 0}, MemberField::Displacement)
+             .displacement.z == Approx(v).epsilon(1e-3));
+  const double rootCombined = r.ends[model.members[0].elements[0]][0].combined;
+  CHECK(SampleSurface(model, r, 0, {0, c, 0}, MemberField::Combined).value ==
+        Approx(rootCombined).epsilon(1e-12));
+  const double rootBending =
+      r.ends[model.members[0].elements[0]][0].bendingStress;
+  CHECK(SampleSurface(model, r, 0, {0.5 * L, 0, -c}, MemberField::Bending)
+            .value == Approx(0.5 * rootBending).epsilon(1e-9));
+  CHECK(SampleSurface(model, r, 0, {0.3 * L, c, 0}, MemberField::AxialForce)
+            .value == Approx(-1000.0).epsilon(1e-9));
+  CHECK(SampleSurface(model, r, 0, {0.3 * L, c, 0}, MemberField::AxialStress)
+            .value == Approx(-1000.0 / s.area).epsilon(1e-9));
+  CHECK(SampleSurface(model, r, 0, {0, c, 0}, MemberField::FactorOfSafety)
+            .value == Approx(kSteel.yieldMPa / rootCombined).epsilon(1e-12));
+}

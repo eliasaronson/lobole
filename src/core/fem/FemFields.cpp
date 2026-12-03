@@ -36,6 +36,15 @@ const std::vector<ResultFieldSpec>& ResultFieldSpecs() {
        false, true},
       {ResultField::HeatFlux, "heat_flux", "heat flux", "W/m\xC2\xB2", false,
        false},
+      {ResultField::CombinedStress, "combined_stress", "combined stress", "MPa",
+       false, false},
+      {ResultField::FibreStress, "fibre_stress", "fibre stress", "MPa", false,
+       false},
+      {ResultField::AxialStress, "axial_stress", "axial stress", "MPa", false,
+       true},
+      {ResultField::BendingStress, "bending_stress", "bending stress", "MPa",
+       false, false},
+      {ResultField::AxialForce, "axial_force", "axial force", "N", false, true},
   };
   return k;
 }
@@ -58,6 +67,42 @@ std::string ResultFieldKeys() {
   std::string out;
   for (const ResultFieldSpec& s : ResultFieldSpecs())
     out += (out.empty() ? "" : ", ") + std::string(s.key);
+  return out;
+}
+
+bool IsBeamField(ResultField f) {
+  switch (f) {
+  case ResultField::CombinedStress:
+  case ResultField::FibreStress:
+  case ResultField::AxialStress:
+  case ResultField::BendingStress:
+  case ResultField::AxialForce:
+  case ResultField::Displacement:
+  case ResultField::FactorOfSafety:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool IsSolidField(ResultField f) {
+  switch (f) {
+  case ResultField::CombinedStress:
+  case ResultField::FibreStress:
+  case ResultField::AxialStress:
+  case ResultField::BendingStress:
+  case ResultField::AxialForce:
+    return false;
+  default:
+    return true;
+  }
+}
+
+std::string BeamFieldKeys() {
+  std::string out;
+  for (const ResultFieldSpec& s : ResultFieldSpecs())
+    if (IsBeamField(s.field))
+      out += (out.empty() ? "" : ", ") + std::string(s.key);
   return out;
 }
 
@@ -114,6 +159,13 @@ std::vector<double> NodalField(const FemResults& r, ResultField f,
       *why = m;
     return std::vector<double>{};
   };
+  if (!IsSolidField(f)) {
+    if (why)
+      *why = std::string(SpecOf(f).key) +
+             " is a beam study's field (model: beam), read off its element "
+             "ends";
+    return {};
+  }
   const auto needStress = [&]() { return !r.stress.empty(); };
   static const char* kNoStress =
       "the result keeps no stress tensor (a modal or thermal result, or one "
@@ -204,6 +256,12 @@ std::vector<double> NodalField(const FemResults& r, ResultField f,
     for (const glm::dvec3& q : r.heatFlux)
       out.push_back(glm::length(q));
     return out;
+  case ResultField::CombinedStress:
+  case ResultField::FibreStress:
+  case ResultField::AxialStress:
+  case ResultField::BendingStress:
+  case ResultField::AxialForce:
+    break; // a beam study's: refused above
   }
   return out;
 }

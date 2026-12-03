@@ -909,7 +909,14 @@ struct SimulationState {
     InterlayerFactor,
     FactorOfSafety,
     PlasticStrain,
-    ContactPressure
+    ContactPressure,
+    // A beam study's, drawn on the tubes
+    // (docs/simulation/README.md#the-result-drawn-on-the-tubes).
+    CombinedStress,
+    FibreStress,
+    AxialStress,
+    BendingStress,
+    AxialForce
   };
   Field field = Field::None;
   // The mesh the Mesh action made, drawn in place of the body

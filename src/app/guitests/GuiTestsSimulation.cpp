@@ -5,6 +5,7 @@
 #include "app/guitests/GuiTestsCommon.h"
 #include "cad/CADMaterials.h"
 #include "core/Measure.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/SimDocument.h"
 #include "remote/RemoteSimulation.h"
 #include "remote/RpcParams.h"
@@ -142,6 +143,155 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
     // Straight down in the world frame — a hand-written axis here once
     // sagged the part sideways and bent it about the wrong axis.
     IM_CHECK(glm::length(study->gravity - conv::kGravity) < 1e-9);
+    ui::ExitSimulation(*s_App);
+    ctx->Yield();
+  };
+
+  // A beam study of a tube frame, made in the panel
+  // (docs/simulation/README.md#beam-studies): the Model combo makes the
+  // study a beam one, the supports and the load go on by clicking tubes
+  // (each the point of the path under the cursor), Run solves it on the
+  // call, and the legend's combined stress is drawn on the tubes
+  // themselves, its top the frame's peak on the member that has it; a
+  // solid study's field is listed greyed.
+  t = IM_REGISTER_TEST(engine, "sim", "beam_study_on_a_frame");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    using Field = ui::SimulationState::Field;
+    ctx->SetRef("//##MainMenuBar");
+    // A portal: two columns and a beam across their tops, 25.4 x 1.65
+    // steel tube. Built through the command layer (the members are the
+    // tube system's, docs/tube/README.md); the study is clicked.
+    const double H = 600.0, L = 800.0, od = 25.4;
+    const auto member = [&](const char* name, glm::dvec3 a, glm::dvec3 b) {
+      auto curve = std::make_unique<CurveFeature>(std::string(name) + " CL",
+                                                  Curve3DKind::BentPath);
+      curve->points = {a, b};
+      curve->radius = ExprValue(2.0 * od);
+      s_App->commands->Execute(
+          std::make_unique<AddFeatureCommand>(std::move(curve)), *Doc());
+      const uint64_t path =
+          Doc()->GetFeature(Doc()->FeatureCount() - 1)->GetId();
+      auto pipe = std::make_unique<PipeFeature>(name, path, od, 1.65);
+      pipe->SetMaterial("steel");
+      s_App->commands->Execute(
+          std::make_unique<AddFeatureCommand>(std::move(pipe)), *Doc());
+    };
+    member("Left", {0, 0, 0}, {0, 0, H});
+    member("Right", {L, 0, 0}, {L, 0, H});
+    member("Top", {0, 0, H}, {L, 0, H});
+    ctx->Yield(2);
+    IM_CHECK_EQ(Doc()->GetBodies().size(), (size_t)3);
+
+    ToolbarClick(ctx, "###tb_simulation");
+    ctx->Yield(2);
+    const uint64_t studyId = s_App->simulation.activeStudyId;
+    ctx->ItemClick("//###ToolWindow/###study_model");
+    ctx->Yield();
+    IM_CHECK_SILENT(ctx->UiContext->OpenPopupStack.Size > 0);
+    ImGuiWindow* popup = ctx->UiContext->OpenPopupStack.back().Window;
+    IM_CHECK_SILENT(popup != nullptr);
+    ctx->ItemClick(
+        (std::string("//") + popup->Name + "/**/###model_beam").c_str());
+    ctx->Yield(2);
+    IM_CHECK(Sim()->FindStudy(studyId)->IsBeam());
+
+    // Looking at the frame from the front, z up.
+    const glm::vec3 mid(0.5f * L, 0.0f, 0.5f * H);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(mid);
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(mid - glm::vec3(0.0f, 2000.0f, 0.0f));
+    ctx->Yield(3);
+    const auto click = [&](const char* tool, glm::vec3 at) {
+      ToolbarClick(ctx, tool);
+      ctx->Yield();
+      ctx->MouseMoveToPos(WorldToWindow(at));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+    };
+    click("###tb_sim_fixed", {0.0f, 0.0f, 20.0f});
+    click("###tb_sim_fixed", {static_cast<float>(L), 0.0f, 20.0f});
+    ToolbarClick(ctx, "###tb_sim_force");
+    ctx->Yield();
+    ctx->ItemInputValue("//###ToolWindow/###sim_magnitude", "500");
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(0.5f * L, 0.0f, H)));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+
+    const fem::Study* st = Sim()->FindStudy(studyId);
+    IM_CHECK_EQ(st->loads.size(), (size_t)3);
+    IM_CHECK(st->loads[0].type == fem::LoadType::Fixed);
+    IM_CHECK(st->loads[2].type == fem::LoadType::Force);
+    for (const fem::Load& l : st->loads)
+      IM_CHECK_EQ(l.pointsMm.size(), (size_t)1);
+    // Each the point of the path under the click: on the centreline.
+    const auto& p = st->loads[2].pointsMm[0];
+    IM_CHECK(std::abs(p[0].value - 0.5 * L) < 2.0);
+    IM_CHECK(std::abs(p[1].value) < 1e-6);
+    IM_CHECK(std::abs(p[2].value - H) < 1e-6);
+    // Into the tube where it was clicked: away from the camera.
+    IM_CHECK(st->loads[2].direction.y > 0.95);
+    IM_CHECK(std::abs(st->loads[2].magnitude - 500.0) < 1e-9);
+    SimFocusStudy(ctx);
+
+    ToolbarClick(ctx, "###tb_sim_run");
+    IM_CHECK(WaitForStudyResult(ctx, studyId));
+    const fem::StudyRuntime* rt = Sim()->StudyResults(studyId);
+    IM_CHECK(rt != nullptr && rt->beam != nullptr);
+    ctx->Yield(2);
+
+    ctx->ItemClick("//##FieldLegend/###result_field");
+    ctx->Yield();
+    {
+      IM_CHECK_SILENT(ctx->UiContext->OpenPopupStack.Size > 0);
+      const std::string popupName =
+          std::string("//") +
+          ctx->UiContext->OpenPopupStack.back().Window->Name;
+      // A solid study's field is there, greyed with why.
+      IM_CHECK(ctx->ItemExists((popupName + "/**/###field_von_mises").c_str()));
+      ctx->ItemClick((popupName + "/**/###field_von_mises").c_str());
+      ctx->Yield();
+      IM_CHECK(s_App->simulation.field != Field::VonMises);
+      IM_CHECK(ui::FieldRefusal(*s_App, studyId, Field::VonMises)
+                   .find("combined_stress") != std::string::npos);
+    }
+    if (ctx->UiContext->OpenPopupStack.Size == 0) {
+      ctx->ItemClick("//##FieldLegend/###result_field");
+      ctx->Yield();
+    }
+    {
+      const std::string popupName =
+          std::string("//") +
+          ctx->UiContext->OpenPopupStack.back().Window->Name;
+      ctx->ItemClick((popupName + "/**/###field_combined_stress").c_str());
+      ctx->Yield(3);
+    }
+    IM_CHECK(s_App->simulation.field == Field::CombinedStress);
+    const ui::ShownField* shown = s_App->simulation.shown.get();
+    IM_CHECK(shown != nullptr);
+    IM_CHECK(shown->title == "combined stress");
+    IM_CHECK(shown->unit == "MPa");
+    // The colour's top is the frame's peak, read on the tube's surface next
+    // to the element end that has it, on that member.
+    IM_CHECK(shown->hasExtremes);
+    // (The portal is symmetric: either column may be the one named.)
+    const fem::beam::FrameModel& model = rt->beam->model;
+    const int hot = model.FindMember(shown->hiBody);
+    IM_CHECK(hot >= 0);
+    const double hotPeak =
+        fem::beam::MemberPeaks(model, rt->beam->solution.cases[0])[hot]
+            .combined;
+    ctx->LogInfo("beam overlay: top %g on %s (its peak %g); frame %g on %s",
+                 shown->hi, shown->hiBody.c_str(), hotPeak, rt->maxVonMises,
+                 rt->maxVmBody.c_str());
+    IM_CHECK(hotPeak > rt->maxVonMises * (1.0 - 1e-6));
+    IM_CHECK(shown->hi <= hotPeak * (1.0 + 1e-9));
+    IM_CHECK(shown->hi > 0.9 * hotPeak);
+    // The overlay stands in for the tubes: their own render is hidden.
+    IM_CHECK_EQ(s_App->gpu.hiddenMeshes.size(), (size_t)3);
     ui::ExitSimulation(*s_App);
     ctx->Yield();
   };

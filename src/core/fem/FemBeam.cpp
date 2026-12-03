@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/fem/FemBeam.h"
+#include "core/fem/FemSolver.h"
 
 #include "core/Document.h"
 #include "core/features/CopeFeature.h"
@@ -133,6 +134,25 @@ double SectionVonMises(const Section& s, const std::array<double, 6>& f,
   if (atDeg)
     *atDeg = bestAt;
   return best;
+}
+
+EndForces EndForcesOf(const Section& s, const std::array<double, 6>& sec) {
+  EndForces ef;
+  ef.axialSigned = sec[0];
+  ef.axial = std::abs(sec[0]);
+  ef.shear = std::hypot(sec[1], sec[2]);
+  ef.torque = std::abs(sec[3]);
+  ef.moment = std::hypot(sec[4], sec[5]);
+  const double cfib = 0.5 * s.od;
+  ef.axialStress = ef.axial / s.area;
+  ef.bendingStress = ef.moment * cfib / s.inertia;
+  ef.torsionStress = ef.torque * cfib / s.polar;
+  ef.shearStress = 2.0 * ef.shear / s.area;
+  const double sigma = ef.axialStress + ef.bendingStress;
+  ef.fibre =
+      std::sqrt(sigma * sigma + 3.0 * ef.torsionStress * ef.torsionStress);
+  ef.combined = SectionVonMises(s, sec);
+  return ef;
 }
 
 int FrameModel::FindMember(const std::string& name) const {
@@ -712,6 +732,116 @@ std::array<double, 12> LineLoad(const glm::dvec3& a, const glm::dvec3& b,
   return {f.x, f.y, f.z, m.x, m.y, m.z, f.x, f.y, f.z, -m.x, -m.y, -m.z};
 }
 
+// What the assembly keeps of each element: its axes, its local stiffness
+// and its length (0: a degenerate element, skipped).
+struct Prepared {
+  glm::dmat3 R;
+  Mat12 kl;
+  double L = 0.0;
+};
+
+void DofsOf(const Groups& g, int node, std::array<int, 6>& idx,
+            std::array<std::array<double, 6>, 6>& S) {
+  const int r = g.root[node];
+  for (int k = 0; k < 6; k++)
+    idx[k] = g.dofOf[r] + k;
+  S = Follow(g.offset[node]);
+}
+
+// Every element's global stiffness carried to its nodes' roots' DOF.
+void Assemble(const FrameModel& model, const Groups& g,
+              std::vector<Prepared>& prep, Eigen::SparseMatrix<double>& Kall) {
+  prep.assign(model.elements.size(), Prepared{});
+  Kall.resize(g.dofs, g.dofs);
+  std::vector<Eigen::Triplet<double>> all;
+  for (size_t e = 0; e < model.elements.size(); e++) {
+    const Element& el = model.elements[e];
+    const ModelMember& m = model.members[el.member];
+    const glm::dvec3 a = model.nodes[el.a].p, b = model.nodes[el.b].p;
+    Prepared& p = prep[e];
+    p.L = glm::length(b - a);
+    if (p.L <= 1e-9)
+      continue;
+    p.R = LocalAxes(a, b);
+    p.kl = LocalStiffness(m.section, m.material, p.L);
+    // Global element stiffness kg = T^T kl T, T = blockdiag(R^T x4).
+    Eigen::Matrix<double, 12, 12> kl, T = Eigen::Matrix<double, 12, 12>::Zero();
+    for (int i = 0; i < 12; i++)
+      for (int j = 0; j < 12; j++)
+        kl(i, j) = p.kl[i][j];
+    for (int blk = 0; blk < 4; blk++)
+      for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+          T(3 * blk + i, 3 * blk + j) = p.R[i][j]; // row i = axis i
+    const Eigen::Matrix<double, 12, 12> kg = T.transpose() * kl * T;
+    // Carried through each node's follow matrix to its root's DOF.
+    Eigen::Matrix<double, 12, 12> S = Eigen::Matrix<double, 12, 12>::Zero();
+    std::array<int, 12> idx{};
+    for (int side = 0; side < 2; side++) {
+      std::array<int, 6> ix{};
+      std::array<std::array<double, 6>, 6> Sn{};
+      DofsOf(g, side == 0 ? el.a : el.b, ix, Sn);
+      for (int i = 0; i < 6; i++) {
+        idx[6 * side + i] = ix[i];
+        for (int j = 0; j < 6; j++)
+          S(6 * side + i, 6 * side + j) = Sn[i][j];
+      }
+    }
+    const Eigen::Matrix<double, 12, 12> kr = S.transpose() * kg * S;
+    for (int i = 0; i < 12; i++)
+      for (int j = 0; j < 12; j++)
+        if (kr(i, j) != 0.0)
+          all.emplace_back(idx[i], idx[j], kr(i, j));
+  }
+  Kall.setFromTriplets(all.begin(), all.end());
+}
+
+// The reduced load vector of case `c` (its nodal loads and gravity's
+// consistent line loads), and each element's fixed-end forces.
+bool LoadVector(const FrameModel& model, const Groups& g,
+                const std::vector<Prepared>& prep, const CaseLoads& c,
+                Eigen::VectorXd& Fall,
+                std::vector<std::array<double, 12>>& fixedEnd,
+                std::string* error) {
+  Fall = Eigen::VectorXd::Zero(g.dofs);
+  fixedEnd.assign(model.elements.size(), std::array<double, 12>{});
+  const auto addAt = [&](int node, const std::array<double, 6>& f) {
+    std::array<int, 6> ix{};
+    std::array<std::array<double, 6>, 6> S{};
+    DofsOf(g, node, ix, S);
+    for (int j = 0; j < 6; j++)
+      for (int i = 0; i < 6; i++)
+        Fall(ix[j]) += S[i][j] * f[i]; // S^T f
+  };
+  for (const auto& [node, f] : c.nodal)
+    addAt(node, f);
+  const bool gravity = glm::dot(c.gravity, c.gravity) > 0.0;
+  for (size_t e = 0; e < model.elements.size(); e++) {
+    if (!gravity || prep[e].L <= 1e-9)
+      continue;
+    const Element& el = model.elements[e];
+    const ModelMember& m = model.members[el.member];
+    if (m.material.densityKgM3 <= 0.0) {
+      if (error)
+        *error = m.body + "'s material (" + m.material.name +
+                 ") has no density, and the case has gravity";
+      return false;
+    }
+    // kg/m^3 * mm^2 * m/s^2 -> N/mm: rho A g 1e-9.
+    const glm::dvec3 q =
+        c.gravity * (m.material.densityKgM3 * m.section.area * 1e-9);
+    fixedEnd[e] = LineLoad(model.nodes[el.a].p, model.nodes[el.b].p, q);
+    std::array<double, 6> fa{}, fb{};
+    for (int i = 0; i < 6; i++) {
+      fa[i] = fixedEnd[e][i];
+      fb[i] = fixedEnd[e][6 + i];
+    }
+    addAt(el.a, fa);
+    addAt(el.b, fb);
+  }
+  return true;
+}
+
 } // namespace
 
 std::string FreeRigidMotion(const FrameModel& model,
@@ -855,64 +985,13 @@ bool Solve(const FrameModel& model, const std::vector<Support>& supports,
   out.dof = nfree;
 
   // Assembly: each element's global 12x12 carried to its nodes' roots.
+  std::vector<Prepared> prep;
+  Eigen::SparseMatrix<double> Kall;
+  Assemble(model, g, prep, Kall);
   const auto dofsOf = [&](int node, std::array<int, 6>& idx,
                           std::array<std::array<double, 6>, 6>& S) {
-    const int r = g.root[node];
-    for (int k = 0; k < 6; k++)
-      idx[k] = g.dofOf[r] + k;
-    S = Follow(g.offset[node]);
+    DofsOf(g, node, idx, S);
   };
-  struct Prepared {
-    glm::dmat3 R;
-    Mat12 kl;
-    double L = 0.0;
-  };
-  std::vector<Prepared> prep(model.elements.size());
-  Eigen::SparseMatrix<double> Kall(g.dofs, g.dofs);
-  {
-    std::vector<Eigen::Triplet<double>> all;
-    for (size_t e = 0; e < model.elements.size(); e++) {
-      const Element& el = model.elements[e];
-      const ModelMember& m = model.members[el.member];
-      const glm::dvec3 a = model.nodes[el.a].p, b = model.nodes[el.b].p;
-      Prepared& p = prep[e];
-      p.L = glm::length(b - a);
-      if (p.L <= 1e-9)
-        continue;
-      p.R = LocalAxes(a, b);
-      p.kl = LocalStiffness(m.section, m.material, p.L);
-      // Global element stiffness kg = T^T kl T, T = blockdiag(R^T x4).
-      Eigen::Matrix<double, 12, 12> kl,
-          T = Eigen::Matrix<double, 12, 12>::Zero();
-      for (int i = 0; i < 12; i++)
-        for (int j = 0; j < 12; j++)
-          kl(i, j) = p.kl[i][j];
-      for (int blk = 0; blk < 4; blk++)
-        for (int i = 0; i < 3; i++)
-          for (int j = 0; j < 3; j++)
-            T(3 * blk + i, 3 * blk + j) = p.R[i][j]; // row i = axis i
-      const Eigen::Matrix<double, 12, 12> kg = T.transpose() * kl * T;
-      // Carried through each node's follow matrix to its root's DOF.
-      Eigen::Matrix<double, 12, 12> S = Eigen::Matrix<double, 12, 12>::Zero();
-      std::array<int, 12> idx{};
-      for (int side = 0; side < 2; side++) {
-        std::array<int, 6> ix{};
-        std::array<std::array<double, 6>, 6> Sn{};
-        dofsOf(side == 0 ? el.a : el.b, ix, Sn);
-        for (int i = 0; i < 6; i++) {
-          idx[6 * side + i] = ix[i];
-          for (int j = 0; j < 6; j++)
-            S(6 * side + i, 6 * side + j) = Sn[i][j];
-        }
-      }
-      const Eigen::Matrix<double, 12, 12> kr = S.transpose() * kg * S;
-      for (int i = 0; i < 12; i++)
-        for (int j = 0; j < 12; j++)
-          if (kr(i, j) != 0.0)
-            all.emplace_back(idx[i], idx[j], kr(i, j));
-    }
-    Kall.setFromTriplets(all.begin(), all.end());
-  }
   // The free-free block.
   Eigen::SparseMatrix<double> K(nfree, nfree);
   {
@@ -934,40 +1013,10 @@ bool Solve(const FrameModel& model, const std::vector<Support>& supports,
 
   for (const CaseLoads& c : cases) {
     // The reduced load vector: nodal loads and gravity's line loads.
-    Eigen::VectorXd Fall = Eigen::VectorXd::Zero(g.dofs);
-    std::vector<std::array<double, 12>> fixedEnd(model.elements.size());
-    const auto addAt = [&](int node, const std::array<double, 6>& f) {
-      std::array<int, 6> ix{};
-      std::array<std::array<double, 6>, 6> S{};
-      dofsOf(node, ix, S);
-      for (int j = 0; j < 6; j++)
-        for (int i = 0; i < 6; i++)
-          Fall(ix[j]) += S[i][j] * f[i]; // S^T f
-    };
-    for (const auto& [node, f] : c.nodal)
-      addAt(node, f);
-    const bool gravity = glm::dot(c.gravity, c.gravity) > 0.0;
-    for (size_t e = 0; e < model.elements.size(); e++) {
-      fixedEnd[e].fill(0.0);
-      if (!gravity || prep[e].L <= 1e-9)
-        continue;
-      const Element& el = model.elements[e];
-      const ModelMember& m = model.members[el.member];
-      if (m.material.densityKgM3 <= 0.0)
-        return fail(m.body + "'s material (" + m.material.name +
-                    ") has no density, and the case has gravity");
-      // kg/m^3 * mm^2 * m/s^2 -> N/mm: rho A g 1e-9.
-      const glm::dvec3 q =
-          c.gravity * (m.material.densityKgM3 * m.section.area * 1e-9);
-      fixedEnd[e] = LineLoad(model.nodes[el.a].p, model.nodes[el.b].p, q);
-      std::array<double, 6> fa{}, fb{};
-      for (int i = 0; i < 6; i++) {
-        fa[i] = fixedEnd[e][i];
-        fb[i] = fixedEnd[e][6 + i];
-      }
-      addAt(el.a, fa);
-      addAt(el.b, fb);
-    }
+    Eigen::VectorXd Fall;
+    std::vector<std::array<double, 12>> fixedEnd;
+    if (!LoadVector(model, g, prep, c, Fall, fixedEnd, error))
+      return false;
     Eigen::VectorXd F(nfree);
     for (int i = 0; i < g.dofs; i++)
       if (freeIndex[i] >= 0)
@@ -1049,35 +1098,271 @@ bool Solve(const FrameModel& model, const std::vector<Support>& supports,
             v += p.kl[6 * side + i][j] * ul[j];
           f[i] = v;
         }
-        EndForces& ef = r.ends[e][side];
-        // The force ON the element at its start is minus the section's
-        // tension there; at its end, the section's tension.
-        ef.axialSigned = side == 0 ? -f[0] : f[0];
-        ef.axial = std::abs(f[0]);
-        ef.shear = std::hypot(f[1], f[2]);
-        ef.torque = std::abs(f[3]);
-        ef.moment = std::hypot(f[4], f[5]);
-        const Section& s = m.section;
-        const double cfib = 0.5 * s.od;
-        ef.axialStress = ef.axial / s.area;
-        ef.bendingStress = ef.moment * cfib / s.inertia;
-        ef.torsionStress = ef.torque * cfib / s.polar;
-        ef.shearStress = 2.0 * ef.shear / s.area;
-        const double sigma = ef.axialStress + ef.bendingStress;
-        ef.fibre = std::sqrt(sigma * sigma +
-                             3.0 * ef.torsionStress * ef.torsionStress);
         // The section's own: the internal forces on the cut whose outward
         // normal is +x (minus the force on the element at its start).
         std::array<double, 6> sec{};
         for (int i = 0; i < 6; i++)
           sec[i] = side == 0 ? -f[i] : f[i];
-        ef.combined = SectionVonMises(s, sec);
+        r.ends[e][side] = EndForcesOf(m.section, sec);
       }
     }
     out.cases.push_back(std::move(r));
   }
   return true;
 #endif
+}
+
+glm::dmat3 ElementAxes(const FrameModel& model, int e) {
+  const Element& el = model.elements[e];
+  return LocalAxes(model.nodes[el.a].p, model.nodes[el.b].p);
+}
+
+bool CompleteGiven(const FrameModel& model,
+                   const std::vector<Support>& supports,
+                   const std::vector<CaseLoads>& cases,
+                   const std::vector<GivenCase>& given,
+                   const std::string& solverName, Solution& out,
+                   std::string* error) {
+  out = Solution{};
+  out.solver = solverName;
+  const auto fail = [&](std::string why) {
+    if (error)
+      *error = std::move(why);
+    return false;
+  };
+#ifndef HAVE_FEM_SOLVER
+  (void)model;
+  (void)supports;
+  (void)cases;
+  (void)given;
+  return fail("this build has no FEM solver (Eigen was not found)");
+#else
+  if (given.size() != cases.size())
+    return fail("the answer has " + std::to_string(given.size()) +
+                " cases, and the study " + std::to_string(cases.size()));
+  Groups g;
+  if (!GroupsOf(model, supports, g, error))
+    return false;
+  std::vector<Prepared> prep;
+  Eigen::SparseMatrix<double> Kall;
+  Assemble(model, g, prep, Kall);
+  // The unknowns: every root's rotation that no support holds. Its
+  // translations are given.
+  std::vector<bool> held(g.dofs, false);
+  for (const Support& s : supports)
+    for (int k = 3; k < 6; k++)
+      if (s.hold[k])
+        held[g.dofOf[s.node] + k] = true;
+  std::vector<int> freeIndex(g.dofs, -1);
+  int nfree = 0;
+  for (size_t i = 0; i < model.nodes.size(); i++)
+    if (g.root[i] == static_cast<int>(i))
+      for (int k = 3; k < 6; k++)
+        if (!held[g.dofOf[i] + k])
+          freeIndex[g.dofOf[i] + k] = nfree++;
+  out.dof = g.dofs;
+  Eigen::SparseMatrix<double> K(nfree, nfree);
+  {
+    std::vector<Eigen::Triplet<double>> t;
+    for (int c = 0; c < Kall.outerSize(); ++c)
+      for (Eigen::SparseMatrix<double>::InnerIterator it(Kall, c); it; ++it) {
+        const int i = freeIndex[it.row()], j = freeIndex[it.col()];
+        if (i >= 0 && j >= 0)
+          t.emplace_back(i, j, it.value());
+      }
+    K.setFromTriplets(t.begin(), t.end());
+  }
+  Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
+  if (nfree > 0) {
+    ldlt.compute(K);
+    if (ldlt.info() != Eigen::Success)
+      return fail("the rotations of the frame's nodes could not be solved "
+                  "from the translations given: a member is free to turn "
+                  "on its own axis");
+  }
+  for (size_t ci = 0; ci < cases.size(); ci++) {
+    const CaseLoads& c = cases[ci];
+    const GivenCase& gc = given[ci];
+    if (gc.translation.size() != model.nodes.size() ||
+        gc.sections.size() != model.elements.size())
+      return fail("the answer does not cover every node and element");
+    Eigen::VectorXd Fall;
+    std::vector<std::array<double, 12>> fixedEnd;
+    if (!LoadVector(model, g, prep, c, Fall, fixedEnd, error))
+      return false;
+    // The given translations on every root; the rotations solved.
+    Eigen::VectorXd uall = Eigen::VectorXd::Zero(g.dofs);
+    for (size_t i = 0; i < model.nodes.size(); i++)
+      if (g.root[i] == static_cast<int>(i))
+        for (int k = 0; k < 3; k++)
+          uall(g.dofOf[i] + k) = gc.translation[i][k];
+    CaseResult r;
+    r.name = c.name;
+    if (nfree > 0) {
+      const Eigen::VectorXd rest = Fall - Kall * uall;
+      Eigen::VectorXd F(nfree);
+      for (int i = 0; i < g.dofs; i++)
+        if (freeIndex[i] >= 0)
+          F(freeIndex[i]) = rest(i);
+      const Eigen::VectorXd x = ldlt.solve(F);
+      if (ldlt.info() != Eigen::Success || !x.allFinite())
+        return fail("the rotations of the frame's nodes did not solve");
+      const double fn = F.norm();
+      r.residual = fn > 0.0 ? (K * x - F).norm() / fn : 0.0;
+      for (int i = 0; i < g.dofs; i++)
+        if (freeIndex[i] >= 0)
+          uall(i) = x(freeIndex[i]);
+    }
+    r.u.resize(model.nodes.size());
+    for (size_t i = 0; i < model.nodes.size(); i++) {
+      std::array<int, 6> ix{};
+      std::array<std::array<double, 6>, 6> S{};
+      DofsOf(g, static_cast<int>(i), ix, S);
+      for (int k = 0; k < 6; k++) {
+        double v = 0.0;
+        for (int j = 0; j < 6; j++)
+          v += S[k][j] * uall(ix[j]);
+        r.u[i][k] = v;
+      }
+      // A node's own translation is the program's, not its root's carried.
+      for (int k = 0; k < 3; k++)
+        r.u[i][k] = gc.translation[i][k];
+    }
+    // The ends, and what each element pushes on its nodes: at its start the
+    // section's forces, at its end their negative (world axes).
+    r.ends.resize(model.elements.size());
+    std::vector<glm::dvec3> onForce(model.nodes.size(), glm::dvec3(0.0)),
+        onMoment(model.nodes.size(), glm::dvec3(0.0));
+    for (size_t e = 0; e < model.elements.size(); e++) {
+      const Element& el = model.elements[e];
+      const ModelMember& m = model.members[el.member];
+      const glm::dmat3 R = ElementAxes(model, static_cast<int>(e));
+      for (int side = 0; side < 2; side++) {
+        const std::array<double, 6>& sec = gc.sections[e][side];
+        r.ends[e][side] = EndForcesOf(m.section, sec);
+        const glm::dvec3 f = R * glm::dvec3(sec[0], sec[1], sec[2]);
+        const glm::dvec3 mo = R * glm::dvec3(sec[3], sec[4], sec[5]);
+        const int n = side == 0 ? el.a : el.b;
+        const double sg = side == 0 ? 1.0 : -1.0;
+        onForce[n] += sg * f;
+        onMoment[n] += sg * mo;
+      }
+    }
+    for (const auto& [node, f] : c.nodal) {
+      onForce[node] += glm::dvec3(f[0], f[1], f[2]);
+      onMoment[node] += glm::dvec3(f[3], f[4], f[5]);
+    }
+    // A support balances its rigid group: every node of it, its moment
+    // taken about the support's node.
+    for (const Support& s : supports) {
+      glm::dvec3 rf(0.0), rm(0.0);
+      for (size_t i = 0; i < model.nodes.size(); i++) {
+        if (g.root[i] != s.node)
+          continue;
+        rf -= onForce[i];
+        rm -= onMoment[i] + glm::cross(g.offset[i], onForce[i]);
+      }
+      std::array<double, 6> rr{};
+      for (int k = 0; k < 3; k++) {
+        rr[k] = s.hold[k] ? rf[k] : 0.0;
+        rr[3 + k] = s.hold[3 + k] ? rm[k] : 0.0;
+      }
+      bool merged = false;
+      for (auto& [id, sum] : r.reactions)
+        if (id == s.id) {
+          for (int k = 0; k < 6; k++)
+            sum[k] += rr[k];
+          merged = true;
+        }
+      if (!merged)
+        r.reactions.push_back({s.id, rr});
+    }
+    out.cases.push_back(std::move(r));
+  }
+  return true;
+#endif
+}
+
+double ArcLengthOn(const FrameModel& model, int member, const glm::dvec3& p,
+                   glm::dvec3* foot) {
+  const ModelMember& m = model.members[member];
+  const Foot f =
+      FootOn(m.path, 0.0, std::numeric_limits<double>::infinity(), p);
+  if (foot)
+    *foot = f.q;
+  return f.s;
+}
+
+SurfaceSample SampleSurface(const FrameModel& model, const CaseResult& r,
+                            int member, const glm::dvec3& p,
+                            MemberField field) {
+  SurfaceSample out;
+  const ModelMember& m = model.members[member];
+  if (m.elements.empty() || r.u.size() != model.nodes.size() ||
+      r.ends.size() != model.elements.size())
+    return out;
+  const double s = ArcLengthOn(model, member, p);
+  // The element the point's foot lies in (the first or last past the span).
+  int e = m.elements.front();
+  for (const int k : m.elements) {
+    e = k;
+    if (s <= model.elements[k].sb)
+      break;
+  }
+  const Element& el = model.elements[e];
+  const double len = el.sb - el.sa;
+  const double xi = len > 0.0 ? std::clamp((s - el.sa) / len, 0.0, 1.0) : 0.0;
+  const auto endValue = [&](int side) {
+    const EndForces& f = r.ends[e][side];
+    switch (field) {
+    case MemberField::Combined:
+    case MemberField::FactorOfSafety:
+      return f.combined;
+    case MemberField::Fibre:
+      return f.fibre;
+    case MemberField::AxialStress:
+      return f.axialSigned / m.section.area;
+    case MemberField::Bending:
+      return f.bendingStress;
+    case MemberField::AxialForce:
+      return f.axialSigned;
+    case MemberField::Displacement:
+      break;
+    }
+    return 0.0;
+  };
+
+  // The centreline's motion and the section's turn at xi.
+  const glm::dvec3 pa = model.nodes[el.a].p, pb = model.nodes[el.b].p;
+  const double L = glm::length(pb - pa);
+  const glm::dvec3 t = L > 0.0 ? (pb - pa) / L : glm::dvec3(1, 0, 0);
+  const auto& A = r.u[el.a];
+  const auto& B = r.u[el.b];
+  const glm::dvec3 ua(A[0], A[1], A[2]), ub(B[0], B[1], B[2]);
+  const glm::dvec3 ta(A[3], A[4], A[5]), tb(B[3], B[4], B[5]);
+  const double x2 = xi * xi, x3 = x2 * xi;
+  const double h1 = 1.0 - 3.0 * x2 + 2.0 * x3, h2 = L * (xi - 2.0 * x2 + x3),
+               h3 = 3.0 * x2 - 2.0 * x3, h4 = L * (x3 - x2);
+  const glm::dvec3 axA = glm::dot(ua, t) * t, axB = glm::dot(ub, t) * t;
+  const glm::dvec3 centre = (1.0 - xi) * axA + xi * axB + h1 * (ua - axA) +
+                            h2 * glm::cross(ta, t) + h3 * (ub - axB) +
+                            h4 * glm::cross(tb, t);
+  const glm::dvec3 turn = (1.0 - xi) * ta + xi * tb;
+  const glm::dvec3 c = pa + xi * (pb - pa);
+  out.displacement = centre + glm::cross(turn, p - c);
+
+  if (field == MemberField::Displacement) {
+    out.value = glm::length(out.displacement);
+  } else {
+    out.value = (1.0 - xi) * endValue(0) + xi * endValue(1);
+    if (field == MemberField::FactorOfSafety) {
+      const double y = m.material.yieldMPa;
+      out.value = y <= 0.0          ? 0.0
+                  : out.value > 0.0 ? y / out.value
+                                    : kUnboundedFactor;
+    }
+  }
+  return out;
 }
 
 } // namespace fem::beam
