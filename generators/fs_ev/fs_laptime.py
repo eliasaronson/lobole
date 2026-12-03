@@ -42,15 +42,25 @@ RHO = 1.20            # air, kg/m^3 (25 deg C)
 
 # --- the car ----------------------------------------------------------------
 # Mass: the car stage's corrected mass of the modelled parts plus the
-# allowance for what is not modelled (fs_car_mass.NOT_MODELLED_KG), as the
-# README's table: 185.9 + 29 = 214.9 kg; plus the 75 kg driver.
+# allowance for what is not modelled (fs_car_mass.NOT_MODELLED_KG), plus the
+# 75 kg driver. That car carries pack C as built (the P50B 140s3p in six
+# sections, fs_accumulator): each pack's d_mass_kg below is its difference
+# from pack C, so C adds nothing (until round 4 C added its 1.4 kg over the
+# first round's pack A a second time).
+
+
+def _car():
+    try:
+        with open(os.path.join(OUT, "car.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def car_mass_kg():
     try:
-        with open(os.path.join(OUT, "car.json")) as f:
-            m = json.load(f)["mass"]["without_driver"]["mass_kg"]
-    except (OSError, KeyError, ValueError):
+        m = _car()["mass"]["without_driver"]["mass_kg"]
+    except KeyError:
         m = S.TARGET["car_mass_kg"] - sum(CM.NOT_MODELLED_KG.values())
     return m + sum(CM.NOT_MODELLED_KG.values())
 
@@ -81,8 +91,19 @@ MU = 1.60             # ASSUMPTION: a warm Hoosier-class slick, peak; FS TTC
 #                       data put it at 1.5-1.7 at FS loads (sensitivity below)
 MU_ENDURANCE = 0.92   # ASSUMPTION: endurance runs at this share of the grip
 #                       limit (driver margin over 22 km, tire wear, traffic)
-H_COG = 0.289         # m, with driver (car.json mass.with_driver cog_mm z)
-FRONT = 0.464         # static front share with driver (car.json)
+def _cog_front():
+    """The CoG height (m) and the static front share with the driver, the
+    car stage's (car.json); the targets' where it has not run."""
+    c = _car()
+    try:
+        return (c["mass"]["with_driver"]["cog_mm"][2] / 1000.0,
+                c["splits"]["front_pct"] / 100.0)
+    except KeyError:
+        return (S.TARGET["cog_height_mm"] / 1000.0,
+                sum(S.TARGET["front_weight_pct"]) / 200.0)
+
+
+H_COG, FRONT = _cog_front()
 L_WB = S.WHEELBASE_MM / 1000.0
 
 # Driveline: four AMK DD5-14-10-POW through the stepped planetary
@@ -181,23 +202,24 @@ def pack(name, cell, n_s, n_p, sections, d_mass_kg=0.0, note=""):
 
 
 PACKS = [
-    pack("A: P45B 140s3p, 5 x 28s (as built)", "P45B", 140, 3, [28] * 5),
+    pack("A: P45B 140s3p, 5 x 28s (the first round's)", "P45B", 140, 3,
+         [28] * 5, -1.4, "one wall fewer than C, 420 lighter cells"),
     # 4p: 6 MJ a section (EV 5.3.4) caps a 4p section at 21s; 140s = 7 x 20s.
     # +140 cells (+9.8 kg) and two more walled sections, holders, busbars
     # (ASSUMPTION +3 kg): +12.8 kg.
-    pack("B: P45B 140s4p, 7 x 20s", "P45B", 140, 4, [20] * 7, 12.8,
+    pack("B: P45B 140s4p, 7 x 20s", "P45B", 140, 4, [20] * 7, 12.8 - 1.4,
          "560 cells; two more walled sections"),
     # P50B: 21 Wh a cell by EV 5.1.2 caps a 3p section at 26s (5.90 MJ);
     # 140s = 4 x 23s + 2 x 24s, six sections. The same 420 cells, +1 g each,
     # one more wall (ASSUMPTION +1 kg).
-    pack("C: P50B 140s3p, 6 x 23-24s", "P50B", 140, 3, [24, 24, 23, 23, 23,
-                                                         23], 1.4,
-         "the same 420 cells; six walled sections instead of five"),
+    pack("C: P50B 140s3p, 6 x 23-24s (as built)", "P50B", 140, 3,
+         [24, 24, 23, 23, 23, 23], 0.0,
+         "the car's pack: its mass is in the car's"),
     # P50B 4p: 6 MJ caps a 4p section at 19s (5.75 MJ); 140s = 4 x 18s +
     # 4 x 17s, eight sections. +140 cells (+9.9 kg), three more walls and
     # holders (ASSUMPTION +3.5 kg).
     pack("D: P50B 140s4p, 8 x 17-18s", "P50B", 140, 4, [18] * 4 + [17] * 4,
-         13.4, "560 cells; eight walled sections"),
+         13.4 - 1.4, "560 cells; eight walled sections"),
 ]
 
 
