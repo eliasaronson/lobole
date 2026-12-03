@@ -533,12 +533,18 @@ double RotationAbout(const CaseResult& r, const FrameModel& model,
 std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
                                     const CaseResult& r) {
   std::vector<MemberPeak> out(model.members.size());
+  std::vector<bool> seen(model.members.size(), false);
   for (size_t e = 0; e < model.elements.size() && e < r.ends.size(); e++) {
     const Element& el = model.elements[e];
     MemberPeak& p = out[el.member];
     for (int end = 0; end < 2; end++) {
       const EndForces& f = r.ends[e][end];
       p.axial = std::max(p.axial, f.axial);
+      p.axialMax =
+          seen[el.member] ? std::max(p.axialMax, f.axialSigned) : f.axialSigned;
+      p.axialMin =
+          seen[el.member] ? std::min(p.axialMin, f.axialSigned) : f.axialSigned;
+      seen[el.member] = true;
       p.shear = std::max(p.shear, f.shear);
       p.torque = std::max(p.torque, f.torque);
       p.moment = std::max(p.moment, f.moment);

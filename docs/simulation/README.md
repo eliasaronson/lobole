@@ -4041,6 +4041,18 @@ SES top load, 263 MPa against 172 at the fibre). A member's factor of
 safety is its material's yield (the study's own material when it states
 one) over its combined stress.
 
+`axial_n` is the axial force's largest magnitude along a member;
+`axial_max_n` and `axial_min_n` are the same force SIGNED, tension positive:
+the most tensile and the most compressive anywhere along it (a member in
+compression throughout has both below 0; under gravity N varies along it).
+`axial_min_n` below 0 is the compression an Euler check reads
+(`fem::beam::MemberPeaks`, from each element end's `axialSigned`).
+`study_results {members: [names]}` answers some members only, each a body
+or a Pipe name (an unknown one refused naming them): their rows, each
+case's maxima and the receipt's least factor of safety over them, with
+`members_asked`; the top-level `max_von_mises` stays the whole frame's
+(`tests/beam_study_smoke.py`).
+
 ### What the result says
 
 Each body gets `buckling_factors` (every factor found, signed, ascending by
@@ -4535,11 +4547,23 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
   the RPC). Adaptive refinement over the whole field (the convergence check
   refines only the faces its peaks lie on). On a beam
   study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
-  flexibility and thinning, a member subset, a design sweep, a beam study
-  on an assembly, and, planned in
+  flexibility and thinning, a requirement over a member subset (a
+  `study_result` names one `member`, or all), a design sweep, a beam study
+  on an assembly, a support set per load case (below), and, planned in
   [../plans/beam-elements-display.md](../plans/beam-elements-display.md),
   drawing the result on the tubes and a CalculiX cross-check
   (`solver: calculix` is refused on a beam study).
+- **Supports per load case on a beam study (proposal).** A beam study
+  takes any number of supports, but every case shares them: a support
+  naming a case is refused (`ValidateLoadCases`), and the solve factors
+  the stiffness once for all cases. A car frame's cases (each held at
+  different wheels, each its own gravity) then take one study each. The
+  change: a support may carry `case`, held in that case only (none = every
+  case); `fem::beam::Solve` groups the cases by their support set and
+  factors once per group, and a case whose supports leave a rigid motion
+  is refused naming it. It is a format change (a support's `case`, which a
+  build that does not know it refuses) and a solver change: about a day,
+  not built in the round that found it.
 - Suppressing a feature for the analysis on an assembly study beside a
   neighbour, and a symmetry cut on an assembly
   ([the geometry step](#the-geometry-step)); a cut of a modal, buckling or

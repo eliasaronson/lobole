@@ -131,6 +131,17 @@ TEST_CASE("Beam: a cantilever, a twisted and a pulled tube hold their closed "
     const CaseResult pull =
         SolveOne(model, {Fixed(root)}, {{tip, {F, 0, 0, 0, 0, 0}}});
     CHECK(pull.u[tip][0] == Approx(F * L / (E * s.area)).epsilon(1e-9));
+    // The axial force signed, tension positive: pulled, then pushed.
+    const MemberPeak pulled = MemberPeaks(model, pull)[0];
+    CHECK(pulled.axial == Approx(F).epsilon(1e-9));
+    CHECK(pulled.axialMax == Approx(F).epsilon(1e-9));
+    CHECK(pulled.axialMin == Approx(F).epsilon(1e-9));
+    const CaseResult push =
+        SolveOne(model, {Fixed(root)}, {{tip, {-F, 0, 0, 0, 0, 0}}});
+    const MemberPeak pushed = MemberPeaks(model, push)[0];
+    CHECK(pushed.axial == Approx(F).epsilon(1e-9));
+    CHECK(pushed.axialMax == Approx(-F).epsilon(1e-9));
+    CHECK(pushed.axialMin == Approx(-F).epsilon(1e-9));
   }
 }
 

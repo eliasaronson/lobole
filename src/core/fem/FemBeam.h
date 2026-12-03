@@ -233,8 +233,12 @@ double RotationAbout(const CaseResult& r, const FrameModel& model,
 // Per member: the largest section forces, the combined stress and where
 // along the member it peaks (arc length from its path's start), the factor
 // of safety (0: the material has no yield).
+// axialMax and axialMin are the axial force SIGNED, tension positive: the
+// most tensile and the most compressive along the member (a member in
+// compression throughout has both below 0), what an Euler check reads.
 struct MemberPeak {
   double axial = 0.0, shear = 0.0, torque = 0.0, moment = 0.0;
+  double axialMax = 0.0, axialMin = 0.0;
   double combined = 0.0, combinedAtMm = 0.0;
   double fibre = 0.0, fibreAtMm = 0.0;
   double axialStress = 0.0, bendingStress = 0.0;

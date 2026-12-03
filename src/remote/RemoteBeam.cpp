@@ -280,6 +280,36 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
     }
     probe = pr;
   }
+  // Results for some members: each a body or a Pipe name, refused naming
+  // them when unknown.
+  std::vector<bool> asked(model.members.size(), true);
+  json askedNames = nullptr;
+  if (probes && p.contains("members")) {
+    const json& ms = p.at("members");
+    std::string known;
+    for (const fem::beam::ModelMember& mm : model.members)
+      known += (known.empty() ? "" : ", ") + mm.body;
+    if (!ms.is_array() || ms.empty())
+      throw std::runtime_error("members is a list of member names (" + known +
+                               ")");
+    std::fill(asked.begin(), asked.end(), false);
+    askedNames = json::array();
+    for (const json& n : ms) {
+      if (!n.is_string())
+        throw std::runtime_error("members holds names, not " + n.dump());
+      const std::string name = n.get<std::string>();
+      bool found = false;
+      for (size_t k = 0; k < model.members.size(); k++)
+        if (model.members[k].body == name || model.members[k].name == name) {
+          asked[k] = true;
+          found = true;
+        }
+      if (!found)
+        throw std::runtime_error("no member is called '" + name +
+                                 "': the members are " + known);
+      askedNames.push_back(name);
+    }
+  }
 
   json out{{"type", "static"},
            {"model", "beam"},
@@ -350,9 +380,13 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
     double peak = 0.0, fibrePeak = 0.0;
     std::string peakAt, fibreAt;
     for (size_t k = 0; k < peaks.size(); k++) {
+      if (!asked[k])
+        continue;
       const fem::beam::MemberPeak& pk = peaks[k];
       json row{{"name", model.members[k].body},
                {"axial_n", pk.axial},
+               {"axial_max_n", pk.axialMax},
+               {"axial_min_n", pk.axialMin},
                {"shear_n", pk.shear},
                {"torque_nmm", pk.torque},
                {"moment_nmm", pk.moment},
@@ -463,6 +497,8 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
     cases.push_back(std::move(cj));
   }
   out["cases"] = std::move(cases);
+  if (!askedNames.is_null())
+    out["members_asked"] = askedNames;
   out["not_checked"] = json::array(
       {"a bent tube's extra flexibility (the ovalisation Karman's factor "
        "describes) and its wall thinned on the outside of the bend: each bend "
@@ -487,9 +523,12 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
                      "no member's material has a yield strength, so there is "
                      "no factor of safety");
   } else {
-    receipt::Claim cl("no member yields (factor of safety >= 1)", solver,
-                      worstFos >= 1.0 ? receipt::Verdict::Pass
-                                      : receipt::Verdict::Fail);
+    receipt::Claim cl(
+        askedNames.is_null() ? "no member yields (factor of safety >= 1)"
+                             : "no member asked for yields (factor of safety "
+                               ">= 1)",
+        solver,
+        worstFos >= 1.0 ? receipt::Verdict::Pass : receipt::Verdict::Fail);
     cl.basis = receipt::Basis::Predicted;
     cl.value = worstFos;
     cl.unit = "x";

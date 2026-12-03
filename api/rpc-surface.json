@@ -356,7 +356,7 @@
   "split": ["at", "crossing", "entity_id", "sketch_id"],
   "split_for_printing": ["bed_mm", "body", "cuts", "dry_run", "part", "prefix"],
   "stack_up": ["part", "terms"],
-  "study_results": ["id", "layer_normal", "nodes", "rotation", "simulation", "study"],
+  "study_results": ["id", "layer_normal", "members", "nodes", "rotation", "simulation", "study"],
   "study_status": ["id", "job", "simulation", "study"],
   "suppress_feature": ["feature_id", "suppressed"],
   "topo_to_body": ["name", "path", "simulation", "smooth", "study", "threshold"],

@@ -2056,7 +2056,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "wall_mm, material, path_length_mm, modelled_mm}], joints [{members, "
      "kind: cope | mitre | near, at_mm, eccentricity_mm, linked}], "
      "unattached, not_modelled [{body, why}], mass_kg (node to node), "
-     "path_mass_kg}, cases [{name, members [{name, axial_n, shear_n, "
+     "path_mass_kg}, cases [{name, members [{name, axial_n (the largest "
+     "magnitude), axial_max_n and axial_min_n (signed, tension positive: "
+     "the most tensile and the most compressive along the member), shear_n, "
      "torque_nmm, moment_nmm, axial_stress_mpa, bending_stress_mpa, "
      "combined_stress_mpa, at_mm (arc length along the member's path), "
      "fibre_stress_mpa, fibre_at_mm, factor_of_safety}], "
@@ -2069,8 +2071,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "probe: per case the least-squares rigid rotation (rotation_deg) of "
      "the nodes nearest those points about the axis, and, when the case "
      "has one couple about the same axis, torsional_stiffness_nm_per_deg "
-     "(its torque over that rotation).",
-     "id, layer_normal, nodes, rotation, study, simulation"},
+     "(its torque over that rotation). `members` [names] answers those "
+     "members only, each a body or a Pipe name (an unknown one refused "
+     "naming them): their rows, and each case's maxima and the receipt "
+     "over them.",
+     "id, layer_normal, members, nodes, rotation, study, simulation"},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
      "the deformation {study, field, deform_scale?, mode? (0-based, which "
@@ -4736,9 +4741,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     // A beam study's answer (docs/simulation/README.md#beam-studies); its
     // probes are study_results' alone.
     if (m == "study_results" && !s->IsBeam()) {
-      if (p.contains("nodes") || p.contains("rotation"))
-        throw std::runtime_error("nodes and rotation read a beam study's "
-                                 "result (model: beam)");
+      if (p.contains("nodes") || p.contains("rotation") ||
+          p.contains("members"))
+        throw std::runtime_error("nodes, rotation and members read a beam "
+                                 "study's result (model: beam)");
     }
     if (s->IsBeam()) {
       if (!rt->beam)

@@ -118,6 +118,23 @@ def main():
             "rotation"]["torsional_stiffness_nm_per_deg"]
         expect(k and k > 0, f"a torsional stiffness: {k}")
 
+        # --- some members, and the axial force signed ----------------------
+        some = d.call("study_results", id=sid, members=["Post 1", "Post 2"])
+        names = [m["name"] for m in some["cases"][0]["members"]]
+        expect(sorted(names) == ["Post 1", "Post 2"] and
+               some["members_asked"] == ["Post 1", "Post 2"],
+               f"the two members asked for, and no others: {names}")
+        for m in some["cases"][0]["members"]:
+            expect(m["axial_min_n"] <= m["axial_max_n"] and
+                   abs(m["axial_n"] - max(abs(m["axial_min_n"]),
+                                          abs(m["axial_max_n"])))
+                   < 1e-6 * max(1.0, m["axial_n"]),
+                   f"the signed axial force brackets its magnitude: {m}")
+        refused(d, "study_results", "the members are", id=sid,
+                members=["Post 9"])
+        refused(d, "study_results", "list of member names", id=sid,
+                members="Post 1")
+
         # --- requirements on it --------------------------------------------
         refused(d, "add_requirement", "with quantity member_stress",
                 name="x", measure={"kind": "study_result", "document": doc,
