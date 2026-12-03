@@ -1716,10 +1716,19 @@ one.
   a hole drilled after it, the faces two parts touch on found (and the
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
-  the cost on 402 bolted leaves; golden `assembly/v250-joints.json`),
+  the cost on 402 bolted leaves, a weld's weld and its refusals; goldens
+  `assembly/v250-joints.json`, `assembly/vNEXT2-joint-weld.json`),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
-  leaf, the refusals), `test_assembly_exprs.cpp` (a mate bound to a
+  leaf, the refusals), `test_assembly_mirror.cpp` (`-L mirror`: a
+  mirrored part's bodies, mass and connector frames, a revolute's sense, a
+  rider's hand, the symmetric touch; a mirrored corner whose every leaf is
+  the left corner's mirror image with its bearing and screw as modelled, a
+  mate into it, a flexible mirrored corner, two mirrors cancelling; golden
+  `assembly/vNEXT-mirrored-subassembly.json`; the four-bar of mirrored parts
+  is in `test_assembly_loops.cpp`, the study parity in `test_fem.cpp`, the
+  render parity in `render_pixel_smoke.py`, the wire in `mirror_smoke.py`),
+  `test_assembly_exprs.cpp` (a mate bound to a
   variable turning with it, a limit narrowed past the mate and kept, every
   owner's units, a lone assembly's unknown variable, rename and delete
   across a part, an assembly and a study, and the probe that every number
@@ -1806,9 +1815,6 @@ one.
 - A source per occurrence or per configuration (a part bought in one size
   and made in another), and an explicit output named on a source (a drawing
   held outside the project): the output is only found.
-- A mirrored sub-assembly (a whole corner as the other hand): the same S
-  pushed down the tree, its standard parts keeping their hand. Refused today
-  ([mirrored occurrences](#mirrored-occurrences)).
 - More than one level of flexibility; a GUI drag of a flexible unit's
   planar or ball mates (`set_mate` with a path poses a turn and a slide
   only).

@@ -122,8 +122,11 @@ them:
   overlap meant by design (a crush rib, a press fit on faces with no size
   tolerance) reads as a clash, and so does a snap hook in
   `check_insertion`, which reads sections along a slide.
-- **A weld as a record** (length, size, symbol, a weld table). Welded joins
-  are currently flush mates or unioned solids.
+- **Welds beyond a fillet and a butt.** A weld joint states its form
+  (fillet or square butt), throat, length and sides, and a drawing writes it
+  as an ISO 2553 note ([weld notes](drawings/README.md#weld-notes)); V, U,
+  J, plug and spot welds, a weld table, a weld's strength from its size,
+  and notes on welds inside a placed sub-assembly are not there.
 - **Fasteners:** property classes, torque and preload (`check_fasteners`
   checks length and engagement, not load); Phillips drives; a countersunk
   screw in a plain bore (refused today); inserts, rivets, dowel pins and

@@ -846,7 +846,9 @@ which writes once the views have landed); the format is chosen by extension and 
   seams as silhouettes, balloons/datums/tables as `NoteGraphics`, leader
   ends, the tapped callout with its thread, class limits, a Ø across two
   walls, an extreme on a circle, centre marks, the label-on-view rule, the
-  title block's rows, the v147 golden and its refusals.
+  title block's rows, the v147 golden and its refusals; a weld note's
+  symbol on one side, both and none, and the vNEXT2 golden and its
+  refusals.
 - `tests/test_drawing_frames.cpp` (`[drawing]`): what each symbol may
   carry and every refusal, a frame's compartments and its leader, aligned
   values (their turn, their box, the exporters' rotate and text matrix), a
@@ -859,6 +861,11 @@ which writes once the views have landed); the format is chosen by extension and 
   turned, balloons laid out with none crossing and laid out again, an
   ASME B18.3 screw BOUGHT and a 6082-T6 grade in the list and the title
   block, and a reopen.
+- `tests/weld_notes_smoke.py`: two uprights welded to a plate, a weld
+  note on each from the front with its leader on the toe and its words the
+  joint's, a `set_joint_weld` read with no new layout, one hidden and kept
+  off and shown again, the top view that cannot see a toe saying so, the
+  SVG's numbers.
 - `tests/drawing_sheet_smoke.py`: a section view, its Ø across the walls
   with class and limits, a datum, the title block, a parts list numbered
   for its balloons with a hidden occurrence left out, export, a reopen
@@ -896,7 +903,8 @@ which writes once the views have landed); the format is chosen by extension and 
   by clicking, the derived zone, a refusal shown with Accept off, a frame
   under a dimension from its row and by its value, one undo step),
   `drawing/detail_view_by_press_and_drag`,
-  `drawing/balloons_from_the_view_row`, and
+  `drawing/balloons_from_the_view_row`,
+  `drawing/weld_notes_from_the_view_row`, and
   `defaults/drawing_sessions_wait_for_a_pick`.
 
 ## Not done
