@@ -1860,6 +1860,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
              put("young_gpa", mp.youngGPa);
              put("poisson", mp.poisson);
              put("yield_mpa", mp.yieldMPa);
+             put("ultimate_mpa", mp.ultimateMPa);
              put("interlayer_mpa", mp.interlayerMPa);
              if (mp.yieldStrainPct > 0.0) {
                j["yield_strain_pct"] = mp.yieldStrainPct;

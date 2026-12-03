@@ -394,6 +394,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Material slug `titanium_6al4v` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `vNEXT-materials-ti64` |
 
 ## Paths in a project
 

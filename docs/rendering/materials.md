@@ -98,6 +98,17 @@ what a drawing's parts list and title block print: a grade row its grade
 that no grade was chosen (`MaterialLibrary::GradeOf`,
 [../drawings/README.md](../drawings/README.md#parts-lists-and-balloons)).
 
+Titanium has a grade row beside the generic one: `titanium_6al4v`
+(Ti-6Al-4V, ASTM Grade 5, annealed), what a machined titanium part is
+made of. 4430 kg/m³, E 113.8 GPa and nu 0.342 (ASM Aerospace
+Specification Metals' Grade 5 annealed datasheet, MatWeb data), yield
+830 MPa and an ultimate of 900 MPa, the annealed condition's minimums as
+voestalpine's Grade 5 datasheet gives them (the ASM sheet's typical 880 and
+950 are not), 6.7 W/(m·K) and 8.6e-6 per K over 20-100 °C. Its grade is
+`Ti-6Al-4V`; the generic `titanium` keeps commercially pure titanium's
+density. A row's ultimate strength, where one is cited, is reported as
+`ultimate_mpa` in `describe`'s materials and read by no study.
+
 `MaterialLibrary::FamilySlug` reads a grade as its family (`aluminum`) for
 a consumer that knows materials only that way: CAM's chipload classes
 (`cam::CutClassOf`). Sheet metal's bend data and the tube rules are for one

@@ -1,0 +1,20 @@
+{
+  "format": "designer-document",
+  "version": 255,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Disc bell",
+      "id": 1,
+      "material": "titanium_6al4v",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 10.0,
+      "height": 5.0,
+      "depth": 4.0
+    }
+  ]
+}

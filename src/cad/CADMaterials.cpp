@@ -115,6 +115,10 @@ void MaterialLibrary::InitializeMaterials() {
       0.04f,                          // Standard metal reflectance
       "Titanium"};
 
+  // Ti-6Al-4V looks like the titanium it is.
+  materials[MaterialType::TITANIUM_6AL4V] = materials[MaterialType::TITANIUM];
+  materials[MaterialType::TITANIUM_6AL4V].name = "Titanium Ti-6Al-4V";
+
   materials[MaterialType::ALUMINUM_6082_T6] =
       materials[MaterialType::ALUMINUM_6061_T6];
   materials[MaterialType::ALUMINUM_6082_T6].name = "Aluminium 6082-T6";
@@ -383,6 +387,9 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::GOLD].density = 19300.0f;
   materials[MaterialType::SILVER].density = 10490.0f;
   materials[MaterialType::TITANIUM].density = 4506.0f;
+  // Ti-6Al-4V: ASM Aerospace Specification Metals, "Titanium Ti-6Al-4V
+  // (Grade 5), Annealed" datasheet (MatWeb data): 4.43 g/cc.
+  materials[MaterialType::TITANIUM_6AL4V].density = 4430.0;
   materials[MaterialType::PLASTIC_WHITE].density = 1040.0f;
   materials[MaterialType::PLASTIC_BLACK].density = 1040.0f;
   materials[MaterialType::PETG].density = 1270.0f;
@@ -518,6 +525,15 @@ void MaterialLibrary::InitializeMaterials() {
   elastic(MaterialType::GOLD, 79.0f, 0.44f, 0.0f);
   elastic(MaterialType::SILVER, 83.0f, 0.37f, 0.0f);
   elastic(MaterialType::TITANIUM, 116.0f, 0.32f, 880.0f);
+  // Ti-6Al-4V annealed: E 113.8 GPa and nu 0.342 from the ASM datasheet
+  // above (its typical yield 880 MPa and ultimate 950 MPa are not a
+  // minimum); yield and ultimate are the MINIMUM of the annealed condition,
+  // Rp0.2 830 MPa and Rm 900 MPa, as voestalpine Specialty Metals'
+  // "Titanium Grade 5 (Ti6Al4V)" datasheet (2026) gives them (Rp0.2 830-1000,
+  // Rm 900-1070 N/mm^2), close to ASTM B265/B348 Grade 5's 828/895, which
+  // were not read.
+  elastic(MaterialType::TITANIUM_6AL4V, 113.8, 0.342, 830.0);
+  materials[MaterialType::TITANIUM_6AL4V].ultimateMPa = 900.0;
   elastic(MaterialType::PLASTIC_WHITE, 2.5f, 0.35f, 50.0f);
   elastic(MaterialType::PLASTIC_BLACK, 2.5f, 0.35f, 50.0f);
   // Filament datasheets (tensile bars printed flat): E 2.0-2.2 GPa, yield
@@ -665,6 +681,9 @@ void MaterialLibrary::InitializeMaterials() {
   // 130-160 W/(m K) across tempers, the low end taken; expansion 23.4e-6
   // per K over 20-100 C.
   thermal(MaterialType::ALUMINUM_7075_T6, 130.0, 23.4e-6);
+  // Ti-6Al-4V: the ASM datasheet above: 6.7 W/(m K); 8.6e-6 per K over
+  // 20-100 C.
+  thermal(MaterialType::TITANIUM_6AL4V, 6.7, 8.6e-6);
   // Polycarbonate, BULK: Makrolon GP sheet (above): conductivity 1.35
   // BTU in/(hr ft^2 F) (ASTM C177) = 0.1947 W/(m K); expansion 3.75e-5 per
   // F (ASTM D696) = 6.75e-5 per K.
@@ -745,6 +764,7 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::ALUMINUM_6061_T6].grade = "6061-T6";
   materials[MaterialType::ALUMINUM_6082_T6].grade = "6082-T6";
   materials[MaterialType::ALUMINUM_7075_T6].grade = "7075-T6";
+  materials[MaterialType::TITANIUM_6AL4V].grade = "Ti-6Al-4V";
   materials[MaterialType::BIMETAL_KANTHAL_94S].grade = "KANTHAL 94S";
   materials[MaterialType::STEEL_4130_NORMALIZED].grade = "AISI 4130 N";
   materials[MaterialType::DEFAULT].grade.clear();
@@ -794,6 +814,7 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
       {MaterialType::GOLD, "gold"},
       {MaterialType::SILVER, "silver"},
       {MaterialType::TITANIUM, "titanium"},
+      {MaterialType::TITANIUM_6AL4V, "titanium_6al4v"},
       {MaterialType::BIMETAL_KANTHAL_94S, "bimetal_kanthal_94s"},
       {MaterialType::ALUMINUM_6061_T6, "aluminum_6061_t6"},
       {MaterialType::ALUMINUM_6082_T6, "aluminum_6082_t6"},
@@ -879,6 +900,8 @@ std::string MaterialLibrary::FamilySlug(const std::string& slug) {
     return "aluminum";
   if (slug == "steel_4130_normalized")
     return "steel";
+  if (slug == "titanium_6al4v")
+    return "titanium";
   return slug;
 }
 

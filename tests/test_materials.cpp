@@ -397,3 +397,23 @@ TEST_CASE("AISI 4130 normalized is a steel, a tube material, and cited "
   INFO(why);
   REQUIRE(size.has_value());
 }
+
+// Ti-6Al-4V (Grade 5, annealed), as cited in CADMaterials.cpp: not the
+// generic `titanium` row, whose density is commercially pure titanium's.
+TEST_CASE("Ti-6Al-4V carries its datasheets' numbers", "[materials]") {
+  const auto& m = MaterialLibrary::GetMaterialOrDefault("titanium_6al4v");
+  CHECK(m.density == 4430.0);
+  CHECK(m.youngGPa == 113.8);
+  CHECK(std::abs(m.poisson - 0.342) < 1e-9);
+  CHECK(m.yieldMPa == 830.0);
+  CHECK(m.ultimateMPa == 900.0);
+  CHECK(m.conductivityWmK == 6.7);
+  CHECK(m.expansionPerK == 8.6e-6);
+  CHECK(ElasticDataRefusal(m).empty());
+  CHECK(MaterialLibrary::GradeOf("titanium_6al4v") == "Ti-6Al-4V");
+  CHECK(MaterialLibrary::FamilySlug("titanium_6al4v") == "titanium");
+  CHECK(MaterialLibrary::GetMaterialOrDefault("titanium").density != m.density);
+  MaterialType t{};
+  REQUIRE(MaterialLibrary::TryMaterialTypeFromString("titanium_6al4v", t));
+  CHECK(MaterialLibrary::Slug(t) == "titanium_6al4v");
+}

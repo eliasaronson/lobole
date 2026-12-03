@@ -28,6 +28,11 @@ enum class MaterialType {
   GOLD,
   SILVER,
   TITANIUM,
+  // Ti-6Al-4V (ASTM Grade 5, UNS R56400), annealed: the alloy a machined
+  // titanium part is made of. Its own row because the generic `titanium` is
+  // commercially pure titanium's density, and a grade is what a drawing
+  // orders and what a study's yield is.
+  TITANIUM_6AL4V,
   // KANTHAL 94S thermostatic bimetal, roll-bonded strip (two NiCr steels):
   // bought by its curvature constant, not modelled by its layers, whose
   // data the maker does not publish. A row for its mass, conductivity and
@@ -168,6 +173,9 @@ struct MaterialProperties {
   double youngGPa = 0.0; // Young's modulus, GPa
   double poisson = 0.0;  // Poisson's ratio (dimensionless)
   double yieldMPa = 0.0; // yield strength, MPa (0 = no factor-of-safety)
+  // Ultimate tensile strength, MPa; 0 = none cited. Reported, not read by
+  // any study.
+  double ultimateMPa = 0.0;
   // A printed material's tensile strength ACROSS its layers, MPa: what
   // pulls a layer off the one below (docs/simulation/README.md
   // #printed-layers). 0 = not a printed material, or unknown.
