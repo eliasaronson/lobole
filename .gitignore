@@ -90,8 +90,11 @@ uv.lock
 # tools/ci-local.sh build trees (one per container image)
 .ci-local/
 
-# Local agent, direnv and editor state
-.claude/
+# Local agent, direnv and editor state. The project's Claude Code skills
+# are shared and committed; everything else under .claude/ (settings,
+# settings.local.json, worktrees) stays local.
+.claude/*
+!.claude/skills/
 .direnv/
 .envrc
 .nix-env/
