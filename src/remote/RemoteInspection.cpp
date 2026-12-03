@@ -1613,8 +1613,11 @@ static constexpr MethodDoc InspectionMethods[] = {
      "one is pathological (two lofted propellers 151 mm apart take 55 s, "
      "because every face pair is equally far and nothing prunes). "
      "A side may be {feature_id, point_mm: [x,y,z]}: a point snapped onto "
-     "that body's surface (`snapped_a`/`snapped_b` give the point and "
-     "`moved_mm`). A MESH body (docs/inspect/README.md#mesh-bodies) on its "
+     "that body's surface (`snapped_a`/`snapped_b` give the point, "
+     "`moved_mm`, and `inside` with `signed_mm`: negative when the point "
+     "was inside the solid (a mesh body's by its winding number), so a "
+     "buried point is a depth and never reads as clear). A MESH body "
+     "(docs/inspect/README.md#mesh-bodies) on its "
      "own gives kind 'mesh': triangles, components, closed, area, size, "
      "boundary loops, and volume_mm3 only when it closes (open: null and "
      "`volume_refused` naming the loops); to anything else, the minimum "
@@ -8048,6 +8051,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         side->snapped = {
             {"point_mm", {snap->point.x, snap->point.y, snap->point.z}},
             {"moved_mm", snap->moved}};
+        // Inside the material, the distance it moved is a DEPTH: signed_mm
+        // is negative there, so a point buried in a body never reads as
+        // clear of it (docs/inspect/README.md#mesh-bodies).
+        side->snapped["inside"] = snap->inside;
+        side->snapped["signed_mm"] = snap->inside ? -snap->moved : snap->moved;
       }
       return side;
     };

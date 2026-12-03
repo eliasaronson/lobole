@@ -117,10 +117,31 @@ std::optional<Snap> SnapPoint(const std::vector<Body>& bodies,
     if (q && (!best || glm::distance(*q, p) < best->moved))
       best = Snap{*q, glm::distance(*q, p)};
   }
-  if (!best)
+  if (!best) {
     why = featureId == 0 ? "there is no body to put the point on"
                          : "feature " + std::to_string(featureId) +
                                " has no body to put the point on";
+    return best;
+  }
+  // Was it inside? A point already on the surface is not; one inside any of
+  // the bodies is, whichever surface it snapped to: a B-Rep solid by its
+  // classifier, a mesh body by its generalised winding number (over a half
+  // inside, which also reads an open scan's inside).
+  constexpr double kOnSurfaceMm = 1e-6;
+  best->inside = false;
+  if (best->moved > kOnSurfaceMm)
+    for (const Body& b : bodies) {
+      if (b.reference || (featureId != 0 && b.createdBy != featureId))
+        continue;
+      const bool in = b.IsMesh() ? TreeOf(b)->Winding(p) > 0.5
+                      : b.shape.IsValid()
+                          ? b.shape.ContainsPoint(p, kOnSurfaceMm)
+                          : false;
+      if (in) {
+        best->inside = true;
+        break;
+      }
+    }
   return best;
 }
 

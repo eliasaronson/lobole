@@ -162,7 +162,13 @@ geometry, so what is measured on it is exact to the mesh
 - **A point on a body** is `{feature_id, point_mm: [x, y, z]}` on either
   side of `measure`: snapped to the nearest surface point (a mesh's by its
   tree, a B-Rep's exactly), and the reply's `snapped_a` / `snapped_b` give
-  the snapped point and `moved_mm`. Two points measure point to point.
+  the snapped point and `moved_mm`. They also say whether the point was
+  INSIDE the material: `inside`, and `signed_mm`, which is `moved_mm`
+  negated inside, so a point buried 4 mm in an upright reads -4 (a depth)
+  and not "4 mm clear". A point inside any of the side's solids is inside,
+  whichever surface it snapped to (a B-Rep by `BRepClass3d_SolidClassifier`,
+  a mesh body by its generalised winding number, over a half); one already
+  on the surface is not. Two points measure point to point.
 - **Between a mesh body and anything else** the minimum distance comes from
   `mesh::Bvh`; a B-Rep side is tessellated on a copy at a thousandth of its
   size, and that deflection is the reply's `tolerance_mm` (0 between two

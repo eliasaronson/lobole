@@ -108,6 +108,17 @@ TEST_CASE("A mesh import is a mesh body with its own triangles",
   REQUIRE(snap);
   CHECK(std::abs(glm::length(snap->point) - s.radius) <= s.radiusTolerance);
   CHECK_THAT(snap->moved, WithinAbs(100.0 - s.radius, s.radiusTolerance));
+  CHECK_FALSE(snap->inside);
+  // From the centre it moves by the radius INTO the material: a depth, told
+  // by the mesh's winding number (docs/inspect/README.md#mesh-bodies).
+  const auto buried =
+      meshmeasure::SnapPoint(doc.GetBodies(), 0, {0.0, 0.0, 0.0}, why);
+  REQUIRE(buried);
+  CHECK(buried->inside);
+  // The nearest of a noisy sphere's points from its centre: a radius, less
+  // the deepest dent.
+  CHECK(buried->moved > 0.99 * s.radius);
+  CHECK(buried->moved <= s.radius + s.radiusTolerance);
   fs::remove(stl);
 }
 

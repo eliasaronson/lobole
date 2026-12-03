@@ -10,6 +10,7 @@
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
+#include "core/MeshMeasure.h"
 #include "core/features/BooleanFeature.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -1806,4 +1807,31 @@ TEST_CASE("A face on an import's second body resolves", "[measure]") {
   // The 2x3x4 box's faces are 6, 8 or 12 mm^2 -- never the unit box's 1.
   CHECK(second->area > 5.0);
   CHECK(!Measure::Describe(bodies, {7, "7/b3/face0"}).has_value());
+}
+
+// A point on a B-Rep body says whether it was inside the material
+// (docs/inspect/README.md#mesh-bodies): a point buried 4 mm in a block is a
+// depth, not "4 mm clear".
+TEST_CASE("A point snapped onto a solid says it was inside", "[measure]") {
+  Document doc;
+  doc.AddFeature(std::make_unique<BoxFeature>("Upright", glm::dvec3(0.0), 20.0,
+                                              20.0, 20.0));
+  doc.Regenerate();
+  REQUIRE(doc.GetBodies().size() == 1);
+  glm::dvec3 lo, hi;
+  doc.GetBodies()[0].shape.GetBoundingBox(lo, hi, true);
+  std::string why;
+  const glm::dvec3 inside = lo + glm::dvec3(4.0, 10.0, 10.0);
+  const auto in = meshmeasure::SnapPoint(doc.GetBodies(), 0, inside, why);
+  REQUIRE(in);
+  CHECK(in->inside);
+  CHECK_THAT(in->moved, WithinAbs(4.0, 1e-6));
+  const glm::dvec3 outside = lo + glm::dvec3(-4.0, 10.0, 10.0);
+  const auto out = meshmeasure::SnapPoint(doc.GetBodies(), 0, outside, why);
+  REQUIRE(out);
+  CHECK_FALSE(out->inside);
+  CHECK_THAT(out->moved, WithinAbs(4.0, 1e-6));
+  const auto on = meshmeasure::SnapPoint(doc.GetBodies(), 0, lo, why);
+  REQUIRE(on);
+  CHECK_FALSE(on->inside);
 }

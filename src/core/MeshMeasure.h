@@ -46,9 +46,13 @@ std::string OpenWhy(const Stats& s);
 
 // The point on body `featureId`'s bodies (0: any) nearest `p`, and how far
 // it moved. A mesh body's by its tree; a B-Rep's exactly.
+//
+// `inside` says whether `p` was INSIDE the material of those bodies, so the
+// distance it moved is a depth, not a clearance.
 struct Snap {
   glm::dvec3 point{0.0};
   double moved = 0.0;
+  bool inside = false;
 };
 std::optional<Snap> SnapPoint(const std::vector<Body>& bodies,
                               uint64_t featureId, const glm::dvec3& p,
