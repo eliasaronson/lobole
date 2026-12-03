@@ -26,6 +26,8 @@
 # Usage:
 #   tools/profile.sh --test '[cam]'            # a Catch2 selection
 #   tools/profile.sh --app scratch/build_x.py  # the app, driven by a script
+#   tools/profile.sh --app x.py --gui          # ... windowed, under Xvfb
+#   tools/profile.sh --app x.py --offscreen    # ... the offscreen renderer
 #   tools/profile.sh -- build/lobole --headless --remote 8901
 #
 # Options:
@@ -33,6 +35,10 @@
 #                timer rates, so a periodic workload is not sampled in lockstep)
 #   --out DIR    where perf.data and the report go (default build/profile)
 #   --keep       do not delete a previous run's data first
+#   --gui        with --app: the WINDOWED app (--hidden) under Xvfb, so the
+#                frame loop -- the first frame, a sync, a present -- is in the
+#                profile; the default --headless instance has no frame at all
+#   --offscreen  with --app: the offscreen renderer (drawn when asked)
 #
 # Reading the output: the report is inclusive-by-caller (`perf report -g`), so
 # start at the top of the flat list for "what burns cycles" and follow the call
@@ -47,6 +53,7 @@ OUT="$ROOT/build/profile"
 KEEP=0
 MODE=""
 ARG=""
+INSTANCE=headless
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,8 +62,10 @@ while [ $# -gt 0 ]; do
     --freq) FREQ="${2:?}"; shift 2 ;;
     --out)  OUT="${2:?}";  shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --gui) INSTANCE=gui; shift ;;
+    --offscreen) INSTANCE=offscreen; shift ;;
     --) MODE=cmd; shift; break ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "profile: unknown option $1 (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -121,7 +130,7 @@ case "$MODE" in
     [ -x "$BIN" ] || { echo "profile: build designer first" >&2; exit 1; }
     PORT="$("$ROOT/tools/scratch_port.py")" || {
       echo "profile: no scratch port free" >&2; exit 1; }
-    echo "profile: recording $BIN --headless on port $PORT, driven by $ARG"
+    echo "profile: recording $BIN --$INSTANCE on port $PORT, driven by $ARG"
     ;;
 esac
 
@@ -158,10 +167,29 @@ if [ "$MODE" = app ]; then
   # and its opens land in their recently-opened list. Its port is still claimed
   # machine-wide (/tmp/lobole-ports-<uid>), whatever its state directory.
   mkdir -p "$OUT/app-config" "$OUT/app-state"
+  # --gui runs the windowed app, hidden, on an Xvfb of its own: perf runs
+  # INSIDE xvfb-run, so the X server's samples stay out of the profile and the
+  # app is still perf's child. RECORD_PID is then xvfb-run, which perf's exit
+  # ends, and the ownership check below walks up from the app to it.
+  LAUNCH=()
+  APP_FLAG=(--headless)
+  case "$INSTANCE" in
+    offscreen) APP_FLAG=(--offscreen) ;;
+    gui)
+      XVFB_RUN="$("$ROOT/tools/xvfb-run-path")" || {
+        echo "profile: --gui needs xvfb-run (tools/xvfb-run-path found none)" >&2
+        exit 1; }
+      # GLFW prefers Wayland whenever WAYLAND_DISPLAY is set
+      # (tools/headless-preview.sh --gui says what that did).
+      unset WAYLAND_DISPLAY
+      LAUNCH=("$XVFB_RUN" -a -s '-screen 0 1280x720x24')
+      APP_FLAG=(--hidden)
+      ;;
+  esac
   XDG_CONFIG_HOME="$OUT/app-config" XDG_STATE_HOME="$OUT/app-state" \
     LOBOLE_NO_DIALOG=1 \
-    "${PDEATH[@]}" "${PERF_RECORD[@]}" -- \
-    "$BIN" --headless --remote "$PORT" --exit-with-parent --autosave 0 &
+    "${PDEATH[@]}" "${LAUNCH[@]}" "${PERF_RECORD[@]}" -- \
+    "$BIN" "${APP_FLAG[@]}" --remote "$PORT" --exit-with-parent --autosave 0 &
   RECORD_PID=$!
   APP_PID=""
   stop_app() {
@@ -182,11 +210,23 @@ if [ "$MODE" = app ]; then
       python3 -c 'import json, sys; print(json.load(sys.stdin).get("pid", ""))' \
         2>/dev/null || true
   }
-  for _ in $(seq 1 150); do
+  # Ours when RECORD_PID is among its first few ancestors: perf directly,
+  # or xvfb-run above perf under --gui.
+  descends_from_record() {
+    local p="$1"
+    for _ in 1 2 3; do
+      p="$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)"
+      [ -n "$p" ] || return 1
+      [ "$p" = "$RECORD_PID" ] && return 0
+    done
+    return 1
+  }
+  # A windowed start (Vulkan device, swapchain, ray tracing) takes longer
+  # than a headless one: 60 s rather than 30.
+  for _ in $(seq 1 300); do
     kill -0 "$RECORD_PID" 2>/dev/null || break
     CAND="$(ping_pid)"
-    if [ -n "$CAND" ] && [ "$(sed -n 's/^PPid:[[:space:]]*//p' \
-        "/proc/$CAND/status" 2>/dev/null)" = "$RECORD_PID" ]; then
+    if [ -n "$CAND" ] && descends_from_record "$CAND"; then
       APP_PID="$CAND"
       break
     fi

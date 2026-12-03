@@ -21,6 +21,7 @@
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
 #include <atomic>
 #include <chrono>
+#include <format>
 #include <map>
 #include <thread>
 #include <utility>
@@ -213,6 +214,10 @@ void SyncGeometryDelta(AppState& state) {
       add(state.deltaExtraShape, glm::vec3(0.02f, 0.35f, 0.06f));
 }
 
+// How much of a frame placing finished parts may take
+// (LandFinishedTessellations): what lands past it waits for the next frame.
+constexpr double kLandingBudgetMs = 8.0;
+
 // Which active tab drives the sync, and its change counter. Empty = no tab
 // whose geometry the renderers mirror. NOT a sentinel value: a fresh document
 // and a fresh drawing are both at version 0, and reading that as "nothing to
@@ -237,13 +242,13 @@ static std::optional<uint64_t> ActiveRenderVersion(AppState& state) {
 }
 
 bool RenderMeshesCurrent(AppState& state) {
-  if (!state.meshRenderer)
+  if (!state.meshRenderer || ProjectionPending(state))
     return false;
   const std::optional<uint64_t> active = ActiveRenderVersion(state);
   return active && *active == state.gpu.syncedDocumentVersion;
 }
 
-void SyncDocumentRenderers(AppState& state) {
+void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
   // The section cuts reach the PICK from here, every frame and ahead of both
   // gates below: the cut is a fragment discard, so without them a pick lands
   // on the material it removed — you section an assembly to reach a part
@@ -280,9 +285,28 @@ void SyncDocumentRenderers(AppState& state) {
     state.syncedSectionPlanes = SectionPlanes(state);
     state.gpu.syncedDocumentVersion = UINT64_MAX; // force the rebuild below
   }
-  if (activeVersion == state.gpu.syncedDocumentVersion)
-    return;
+  const bool complete = wait == ProjectionWait::Complete;
+  if (activeVersion == state.gpu.syncedDocumentVersion) {
+    // Nothing to resync: place what the tessellation jobs have finished
+    // since, a frame's share of it -- or, for a reader, all of it, which
+    // first means waiting for the rest. Off the assembly they are let go.
+    if (!state.tessellationJobs.empty()) {
+      if (complete && state.assembly)
+        for (const std::shared_ptr<TessellationJob>& job :
+             state.tessellationJobs)
+          WaitTessellationJob(*job);
+      LandFinishedTessellations(state, complete ? -1.0 : kLandingBudgetMs);
+      // A part edited while it was meshed asked for the resync below.
+      if (activeVersion == state.gpu.syncedDocumentVersion)
+        return;
+    } else {
+      return;
+    }
+  }
   state.gpu.syncedDocumentVersion = activeVersion;
+  // Leaving the assembly: what its jobs are meshing has nowhere to go.
+  if (!state.assembly)
+    CancelTessellationJobs(state);
 
   for (const auto& m : state.gpu.documentMeshes) {
     state.meshRenderer->RemoveMesh(m.meshId);
@@ -315,7 +339,7 @@ void SyncDocumentRenderers(AppState& state) {
     return;
 
   if (state.assembly) {
-    SyncAssemblyRenderers(state);
+    SyncAssemblyRenderers(state, complete);
     return;
   }
 
@@ -1556,7 +1580,182 @@ void FollowPlaybackCaps(AppState& state) {
         cap.meshId, !SequencePlaybackHides(state, cap.occurrenceId));
 }
 
-void SyncAssemblyRenderers(AppState& state) {
+namespace {
+
+using SyncClock = std::chrono::steady_clock;
+
+double MsSince(SyncClock::time_point t) {
+  return std::chrono::duration<double, std::milli>(SyncClock::now() - t)
+      .count();
+}
+
+// What one assembly sync (or one landing) spent where: the log line's
+// breakdown.
+struct AssemblySyncTally {
+  double buildMs = 0, instanceMs = 0, pickMs = 0;
+  size_t builtParts = 0, instanceCount = 0;
+};
+
+// The cache entry for one part as drawn: its bodies' tessellations, looks and
+// assets. `warm` is the part's meshes when a prewarm or a job made them
+// (the GPU upload is here, on the main thread), null to mesh here.
+PartRenderCacheEntry BuildPartEntry(AppState& state,
+                                    const assembly::FlatInstance& inst,
+                                    const Document* part,
+                                    std::vector<CpuBody>* warm) {
+  PartRenderCacheEntry entry;
+  entry.docVersion = PartStamp(*part);
+  std::vector<SharedBody>& shared = entry.bodies;
+  const auto& bodies = part->GetBodies();
+  // The fallback palette is seeded from the PART, not from the order
+  // parts happen to be encountered in. It used to be a counter running
+  // across the whole assembly, so hiding one occurrence could renumber
+  // every part after it and silently recolour unrelated geometry — and a
+  // cached colour would then disagree with a freshly built one.
+  size_t palette = static_cast<size_t>(inst.partId);
+  for (size_t bodyIdx = 0; bodyIdx < bodies.size(); bodyIdx++) {
+    const auto& body = bodies[bodyIdx];
+    SharedBody sb;
+    // A Derived ghost is drawn on its OWN part's tab and nowhere else:
+    // in the assembly the thing it copies is already here, at its own
+    // occurrence. Drawing both put a second servo and a second horn
+    // inside the real ones — visibly a different colour, offset by the
+    // copy's placement, and impossible to select apart. PrewarmTessella-
+    // tions already skipped them; this loop did not, so they were meshed
+    // on the fallback path and instanced anyway. The empty slot keeps
+    // bodyIdx aligned with the part's GetBodies() (picking reads it).
+    if (body.reference) {
+      shared.push_back(std::move(sb));
+      continue;
+    }
+    // The geometry comes from the app-wide shape cache, so a body drawn
+    // on its own part tab, here, and as a Derived copy is tessellated
+    // and uploaded ONCE. Normally the mesh is already computed (by
+    // PrewarmTessellations or a tessellation job); meshing inside the
+    // lookup is the fallback for a part that was not in the missing list.
+    CpuBody* pre = nullptr;
+    if (warm != nullptr && bodyIdx < warm->size() &&
+        !(*warm)[bodyIdx].vertices.empty())
+      pre = &(*warm)[bodyIdx];
+    sb.tess = body.IsMesh() ? TessellationFor(state, body)
+                            : LookupOrBuildTessellation(state, body.shape, pre);
+    if (!sb.tess) {
+      shared.push_back(std::move(sb)); // keep index alignment
+      continue;
+    }
+    // Resolve order: appearance > material > displayColor > palette
+    // (ui/BodyAppearance.h — the part-tab loop and the exports share it).
+    // A placement made of another material than its part wears it.
+    const BodyLook look = ResolveBodyLook(body, palette, inst.material);
+    sb.palette = look.palette;
+    sb.runs = MeshLookRunsFor(body, look, sb.tess->triangleFaces);
+    if (state.outlineRenderer)
+      OutlineAssetFor(state, *sb.tess);
+    if (look.hasMaterial) {
+      const CADMaterials::MaterialProperties& mat = look.mat;
+      sb.hasMaterial = true;
+      sb.albedo = mat.baseColor;
+      sb.pbr =
+          glm::vec4(mat.metallic, mat.roughness, mat.specular, mat.reflectance);
+      sb.pattern = mat.pattern;
+      sb.patternScale = mat.patternScale;
+      sb.patternContrast = mat.patternContrast;
+      sb.alpha = CADMaterials::ViewportAlpha(mat);
+    }
+    shared.push_back(std::move(sb));
+  }
+  for (const SharedBody& sb : entry.bodies) {
+    if (!sb.tess)
+      continue;
+    // What this entry keeps alive through its shared_ptr. The shape
+    // cache has its own budget over the same bytes; this one bounds how
+    // many PARTS the assembly layer pins, which is what its LRU is for.
+    entry.gpuBytes += sb.tess->bytes;
+  }
+  return entry;
+}
+
+// One leaf placed: an instance per body in both renderers and the pick, its
+// documentMeshes rows, and its section caps.
+void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
+               const Occurrence& occ, const PartRenderCacheEntry& entry,
+               AssemblySyncTally& tally) {
+  // The flattened world transform, offset by the TOP-LEVEL occurrence's
+  // explode vector — exploding a sub-assembly moves the whole unit, not
+  // each of its parts to its own corner — and posed by a playback.
+  const glm::dmat4 world =
+      DrawnLeafWorld(state, occ, inst.world, inst.innerIds);
+  // The model composes in double; the renderers take float, here.
+  const glm::mat4 xf(world);
+  for (size_t bi = 0; bi < entry.bodies.size(); bi++) {
+    const SharedBody& sb = entry.bodies[bi];
+    if (!sb.tess)
+      continue; // empty body
+    const auto instanceStart = SyncClock::now();
+    uint32_t meshId = state.meshRenderer->AddInstance(sb.tess->meshAsset, xf);
+    if (sb.hasMaterial) {
+      state.meshRenderer->SetInstanceMaterial(meshId, sb.albedo, sb.pbr);
+      state.meshRenderer->SetInstanceProcedural(
+          meshId, sb.pattern, sb.patternScale, sb.patternContrast);
+      if (sb.alpha < 1.0f) // glass: see-through, after the material
+        state.meshRenderer->SetInstanceGlass(meshId, sb.alpha);
+    } else {
+      state.meshRenderer->SetInstanceColor(meshId, sb.palette);
+    }
+    if (!sb.runs.empty())
+      state.meshRenderer->SetInstanceLookRuns(meshId, sb.runs);
+    uint32_t outlineId = 0;
+    if (state.outlineRenderer && sb.tess->outlineAsset != 0) {
+      // Untransformed vertices + a per-instance model matrix (A2.5): the
+      // outline draws at the occurrence transform via a push constant, so a
+      // live drag is a SetMeshTransform matrix update, not a re-upload — and
+      // since R? the geometry itself is shared, so placing the sixth copy of
+      // a bracket uploads nothing at all.
+      outlineId = state.outlineRenderer->AddInstance(sb.tess->outlineAsset, xf);
+    }
+    tally.instanceMs += MsSince(instanceStart);
+    tally.instanceCount++;
+    const auto pickStart = SyncClock::now();
+    if (state.faceSelector)
+      state.faceSelector->AddMesh(meshId, sb.tess->vertices, sb.tess->indices,
+                                  sb.tess->triangleFaces, xf, sb.tess->edges,
+                                  sb.tess->solid, sb.tess->bvh);
+    tally.pickMs += MsSince(pickStart);
+    // localXf: the leaf's place inside the unit. xf = DisplayMatrix(occ) *
+    // localXf by construction, which is what lets the drag path recompose
+    // it per frame without a resync.
+    // A part an assembly sequence being played has not put in yet.
+    if (SequencePlaybackHides(state, occ.id)) {
+      state.meshRenderer->SetInstanceVisible(meshId, false);
+      if (state.outlineRenderer && outlineId != 0)
+        state.outlineRenderer->SetMeshVisible(outlineId, false);
+    }
+    state.gpu.documentMeshes.push_back(
+        {meshId, outlineId, bi, occ.id,
+         glm::inverse(OccurrenceMatrix(occ)) * inst.world, inst.partId,
+         inst.innerIds, sb.tess->edges, inst.configurationId, inst.mirrored});
+  }
+
+  // Section caps (I3), recorded with where the leaf stood, so a playback
+  // can move them with it (FollowPlaybackCaps).
+  if (!SectionPlanes(state).empty()) {
+    const size_t leaf = state.gpu.sectionCapLeaves.size();
+    state.gpu.sectionCapLeaves.push_back(
+        {occ.id, inst.innerIds,
+         glm::inverse(OccurrenceMatrix(occ)) * inst.world, world});
+    const size_t firstCap = state.gpu.sectionCapMeshes.size();
+    AddLeafCaps(state, *inst.part, entry.bodies, xf, occ.id, leaf);
+    // A part a sequence has not put in yet has no cut face either.
+    if (SequencePlaybackHides(state, occ.id))
+      for (size_t c = firstCap; c < state.gpu.sectionCapMeshes.size(); c++)
+        state.meshRenderer->SetInstanceVisible(
+            state.gpu.sectionCapMeshes[c].meshId, false);
+  }
+}
+
+} // namespace
+
+void SyncAssemblyRenderers(AppState& state, bool complete) {
   if (!state.partRenderCache)
     state.partRenderCache = std::make_shared<PartRenderCacheStore>();
   PartRenderCacheStore& cache = *state.partRenderCache;
@@ -1579,7 +1778,6 @@ void SyncAssemblyRenderers(AppState& state) {
   // outline uploads, then the un-cached rebuild), and both times the guess
   // about which half was slow was wrong. The breakdown is logged, so the next
   // regression is read rather than re-profiled.
-  using SyncClock = std::chrono::steady_clock;
   const auto syncStart = SyncClock::now();
   // Device ALLOCATIONS this sync makes, not bytes — a work-volume signal the
   // phase timings above cannot give. The assets' buffers are pooled
@@ -1588,39 +1786,90 @@ void SyncAssemblyRenderers(AppState& state) {
   // suddenly makes many more has stopped pooling something, which shows here
   // before it shows in the clock (docs/rendering/README.md#buffer-memory).
   const uint64_t allocsAtStart = vkutil::TotalDeviceAllocations();
-  double buildMs = 0, instanceMs = 0, pickMs = 0, prewarmMs = 0;
-  size_t builtParts = 0, instanceCount = 0;
-  const auto elapsedMsSince = [](SyncClock::time_point t) {
-    return std::chrono::duration<double, std::milli>(SyncClock::now() - t)
-        .count();
-  };
+  AssemblySyncTally tally;
+  double prewarmMs = 0;
 
   // Which parts this sync will have to tessellate, gathered BEFORE the loop
   // so they can be meshed in parallel (PrewarmTessellations). On a warm cache
   // this list is empty and the whole phase costs one walk of the tree.
+  //
+  // A frame's sync does not wait for a big list: it starts a tessellation
+  // job and draws what is cached, and the parts are placed as they finish
+  // (LandFinishedTessellations). A complete sync -- every reader's -- waits
+  // for the jobs in flight and meshes whatever is still missing itself.
   const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
   PrewarmedParts prewarmed;
+  // What a job is still meshing: left out of this sync, placed as it lands.
+  std::unordered_set<PartRenderKey, PartRenderKeyHash> inFlight;
+  size_t jobBodies = 0;
   {
-    std::vector<PartRenderKey> missing;
-    std::unordered_set<PartRenderKey, PartRenderKeyHash> seen;
+    std::vector<std::pair<PartRenderKey, const Document*>> missing;
+    std::unordered_map<PartRenderKey, const Document*, PartRenderKeyHash>
+        partOf;
     for (const assembly::FlatInstance& inst : flat) {
       const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
                               inst.mirrored};
-      if (!inst.visible || !seen.insert(key).second)
-        continue;
-      const Document* part = inst.part;
-      if (part == nullptr)
+      if (!inst.visible || inst.part == nullptr ||
+          !partOf.emplace(key, inst.part).second)
         continue;
       const auto entry = cache.parts.find(key);
       if (entry == cache.parts.end() ||
-          entry->second.docVersion != PartStamp(*part))
-        missing.push_back(key);
+          entry->second.docVersion != PartStamp(*inst.part))
+        missing.emplace_back(key, inst.part);
     }
-    if (!missing.empty()) {
-      const auto warmStart = SyncClock::now();
-      PrewarmTessellations(state, missing, prewarmed);
-      prewarmMs = elapsedMsSince(warmStart);
+    // What the jobs have finished, kept when it is still this version of
+    // its part. A complete sync takes it all, which first means waiting.
+    if (!missing.empty() || complete) {
+      for (const std::shared_ptr<TessellationJob>& job :
+           state.tessellationJobs) {
+        if (complete)
+          WaitTessellationJob(*job);
+        for (FinishedPart& done : TakeFinishedParts(*job)) {
+          const auto part = partOf.find(done.key);
+          if (part != partOf.end() && PartStamp(*part->second) == done.stamp)
+            prewarmed[done.key] = std::move(done.bodies);
+        }
+      }
     }
+    std::vector<std::pair<PartRenderKey, const Document*>> uncovered;
+    size_t uncoveredBodies = 0;
+    for (const auto& [key, part] : missing) {
+      if (prewarmed.count(key) != 0)
+        continue;
+      bool covered = false;
+      if (!complete)
+        for (const std::shared_ptr<TessellationJob>& job :
+             state.tessellationJobs)
+          covered = covered || TessellationJobCovers(*job, key);
+      if (covered) {
+        inFlight.insert(key);
+        continue;
+      }
+      uncovered.emplace_back(key, part);
+      uncoveredBodies += part->GetBodies().size();
+    }
+    if (!uncovered.empty()) {
+      if (!complete && uncoveredBodies >= state.tessellationJobMinBodies) {
+        state.tessellationJobs.push_back(
+            StartTessellationJob(state, uncovered));
+        jobBodies += TessellationJobBodies(*state.tessellationJobs.back());
+        for (const auto& [key, part] : uncovered)
+          inFlight.insert(key);
+      } else {
+        std::vector<PartRenderKey> keys;
+        keys.reserve(uncovered.size());
+        for (const auto& [key, part] : uncovered)
+          keys.push_back(key);
+        const auto warmStart = SyncClock::now();
+        PrewarmTessellations(state, keys, prewarmed);
+        prewarmMs = MsSince(warmStart);
+      }
+    }
+    // A job whose every part has been taken is done with.
+    std::erase_if(state.tessellationJobs,
+                  [](const std::shared_ptr<TessellationJob>& job) {
+                    return TessellationJobSpent(*job);
+                  });
   }
 
   // A5: the LEAF parts of the tree, placed. A top-level part occurrence is a
@@ -1642,7 +1891,6 @@ void SyncAssemblyRenderers(AppState& state) {
     const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
     if (rootOcc == nullptr)
       continue;
-    const Occurrence& occ = *rootOcc;
 
     touched.insert(key);
     auto it = cache.parts.find(key);
@@ -1654,158 +1902,24 @@ void SyncAssemblyRenderers(AppState& state) {
       it = cache.parts.end();
     }
     if (it == cache.parts.end()) {
+      // Still meshing: placed when it lands, not meshed here.
+      if (inFlight.count(key) != 0)
+        continue;
       const auto buildStart = SyncClock::now();
-      builtParts++;
+      tally.builtParts++;
       // First time we see this part at this version: tessellate its bodies +
       // create assets. Everything below is what the cache exists to skip.
-      PartRenderCacheEntry entry;
-      entry.docVersion = PartStamp(*part);
-      std::vector<SharedBody>& shared = entry.bodies;
-      const auto& bodies = part->GetBodies();
-      // The fallback palette is seeded from the PART, not from the order
-      // parts happen to be encountered in. It used to be a counter running
-      // across the whole assembly, so hiding one occurrence could renumber
-      // every part after it and silently recolour unrelated geometry — and a
-      // cached colour would then disagree with a freshly built one.
-      size_t palette = static_cast<size_t>(inst.partId);
       const auto warm = prewarmed.find(key);
-      for (size_t bodyIdx = 0; bodyIdx < bodies.size(); bodyIdx++) {
-        const auto& body = bodies[bodyIdx];
-        SharedBody sb;
-        // A Derived ghost is drawn on its OWN part's tab and nowhere else:
-        // in the assembly the thing it copies is already here, at its own
-        // occurrence. Drawing both put a second servo and a second horn
-        // inside the real ones — visibly a different colour, offset by the
-        // copy's placement, and impossible to select apart. PrewarmTessella-
-        // tions already skipped them; this loop did not, so they were meshed
-        // on the fallback path and instanced anyway. The empty slot keeps
-        // bodyIdx aligned with the part's GetBodies() (picking reads it).
-        if (body.reference) {
-          shared.push_back(std::move(sb));
-          continue;
-        }
-        // The geometry comes from the app-wide shape cache, so a body drawn
-        // on its own part tab, here, and as a Derived copy is tessellated
-        // and uploaded ONCE. Normally the mesh is already computed
-        // (PrewarmTessellations, above); meshing inside the lookup is the
-        // fallback for a part that was not in the missing list.
-        CpuBody* pre = nullptr;
-        if (warm != prewarmed.end() && bodyIdx < warm->second.size() &&
-            !warm->second[bodyIdx].vertices.empty())
-          pre = &warm->second[bodyIdx];
-        sb.tess = body.IsMesh()
-                      ? TessellationFor(state, body)
-                      : LookupOrBuildTessellation(state, body.shape, pre);
-        if (!sb.tess) {
-          shared.push_back(std::move(sb)); // keep index alignment
-          continue;
-        }
-        // Resolve order: appearance > material > displayColor > palette
-        // (ui/BodyAppearance.h — the part-tab loop and the exports share it).
-        // A placement made of another material than its part wears it.
-        const BodyLook look = ResolveBodyLook(body, palette, inst.material);
-        sb.palette = look.palette;
-        sb.runs = MeshLookRunsFor(body, look, sb.tess->triangleFaces);
-        if (state.outlineRenderer)
-          OutlineAssetFor(state, *sb.tess);
-        if (look.hasMaterial) {
-          const CADMaterials::MaterialProperties& mat = look.mat;
-          sb.hasMaterial = true;
-          sb.albedo = mat.baseColor;
-          sb.pbr = glm::vec4(mat.metallic, mat.roughness, mat.specular,
-                             mat.reflectance);
-          sb.pattern = mat.pattern;
-          sb.patternScale = mat.patternScale;
-          sb.patternContrast = mat.patternContrast;
-          sb.alpha = CADMaterials::ViewportAlpha(mat);
-        }
-        shared.push_back(std::move(sb));
-      }
-      for (const SharedBody& sb : entry.bodies) {
-        if (!sb.tess)
-          continue;
-        // What this entry keeps alive through its shared_ptr. The shape
-        // cache has its own budget over the same bytes; this one bounds how
-        // many PARTS the assembly layer pins, which is what its LRU is for.
-        entry.gpuBytes += sb.tess->bytes;
-      }
-      it = cache.parts.emplace(key, std::move(entry)).first;
-      buildMs += elapsedMsSince(buildStart);
+      it = cache.parts
+               .emplace(key,
+                        BuildPartEntry(state, inst, part,
+                                       warm == prewarmed.end() ? nullptr
+                                                               : &warm->second))
+               .first;
+      tally.buildMs += MsSince(buildStart);
     }
     it->second.lastUsed = cache.syncSerial;
-
-    // The flattened world transform, offset by the TOP-LEVEL occurrence's
-    // explode vector — exploding a sub-assembly moves the whole unit, not
-    // each of its parts to its own corner — and posed by a playback.
-    const glm::dmat4 world =
-        DrawnLeafWorld(state, occ, inst.world, inst.innerIds);
-    // The model composes in double; the renderers take float, here.
-    const glm::mat4 xf(world);
-    for (size_t bi = 0; bi < it->second.bodies.size(); bi++) {
-      const SharedBody& sb = it->second.bodies[bi];
-      if (!sb.tess)
-        continue; // empty body
-      const auto instanceStart = SyncClock::now();
-      uint32_t meshId = state.meshRenderer->AddInstance(sb.tess->meshAsset, xf);
-      if (sb.hasMaterial) {
-        state.meshRenderer->SetInstanceMaterial(meshId, sb.albedo, sb.pbr);
-        state.meshRenderer->SetInstanceProcedural(
-            meshId, sb.pattern, sb.patternScale, sb.patternContrast);
-        if (sb.alpha < 1.0f) // glass: see-through, after the material
-          state.meshRenderer->SetInstanceGlass(meshId, sb.alpha);
-      } else {
-        state.meshRenderer->SetInstanceColor(meshId, sb.palette);
-      }
-      if (!sb.runs.empty())
-        state.meshRenderer->SetInstanceLookRuns(meshId, sb.runs);
-      uint32_t outlineId = 0;
-      if (state.outlineRenderer && sb.tess->outlineAsset != 0) {
-        // Untransformed vertices + a per-instance model matrix (A2.5): the
-        // outline draws at the occurrence transform via a push constant, so a
-        // live drag is a SetMeshTransform matrix update, not a re-upload — and
-        // since R? the geometry itself is shared, so placing the sixth copy of
-        // a bracket uploads nothing at all.
-        outlineId =
-            state.outlineRenderer->AddInstance(sb.tess->outlineAsset, xf);
-      }
-      instanceMs += elapsedMsSince(instanceStart);
-      instanceCount++;
-      const auto pickStart = SyncClock::now();
-      if (state.faceSelector)
-        state.faceSelector->AddMesh(meshId, sb.tess->vertices, sb.tess->indices,
-                                    sb.tess->triangleFaces, xf, sb.tess->edges,
-                                    sb.tess->solid, sb.tess->bvh);
-      pickMs += elapsedMsSince(pickStart);
-      // localXf: the leaf's place inside the unit. xf = DisplayMatrix(occ) *
-      // localXf by construction, which is what lets the drag path recompose
-      // it per frame without a resync.
-      // A part an assembly sequence being played has not put in yet.
-      if (SequencePlaybackHides(state, occ.id)) {
-        state.meshRenderer->SetInstanceVisible(meshId, false);
-        if (state.outlineRenderer && outlineId != 0)
-          state.outlineRenderer->SetMeshVisible(outlineId, false);
-      }
-      state.gpu.documentMeshes.push_back(
-          {meshId, outlineId, bi, occ.id,
-           glm::inverse(OccurrenceMatrix(occ)) * inst.world, inst.partId,
-           inst.innerIds, sb.tess->edges, inst.configurationId, inst.mirrored});
-    }
-
-    // Section caps (I3), recorded with where the leaf stood, so a playback
-    // can move them with it (FollowPlaybackCaps).
-    if (!SectionPlanes(state).empty()) {
-      const size_t leaf = state.gpu.sectionCapLeaves.size();
-      state.gpu.sectionCapLeaves.push_back(
-          {occ.id, inst.innerIds,
-           glm::inverse(OccurrenceMatrix(occ)) * inst.world, world});
-      const size_t firstCap = state.gpu.sectionCapMeshes.size();
-      AddLeafCaps(state, *part, it->second.bodies, xf, occ.id, leaf);
-      // A part a sequence has not put in yet has no cut face either.
-      if (SequencePlaybackHides(state, occ.id))
-        for (size_t c = firstCap; c < state.gpu.sectionCapMeshes.size(); c++)
-          state.meshRenderer->SetInstanceVisible(
-              state.gpu.sectionCapMeshes[c].meshId, false);
-    }
+    PlaceLeaf(state, inst, *rootOcc, it->second, tally);
   }
   // Land every upload this sync recorded before anything reads the assets.
   if (state.meshRenderer)
@@ -1854,11 +1968,150 @@ void SyncAssemblyRenderers(AppState& state) {
   LOG_INFO("Assembly synced: {} occurrences, {} instances, {} parts cached "
            "({} tessellated) in {:.0f} ms [build {:.0f}, instances {:.0f}, "
            "picking {:.0f}, of which parallel tessellation {:.0f}], "
-           "{} device allocations ({} total)",
-           state.assembly->OccurrenceCount(), instanceCount, cache.parts.size(),
-           builtParts, elapsedMsSince(syncStart), buildMs, instanceMs, pickMs,
-           prewarmMs, vkutil::TotalDeviceAllocations() - allocsAtStart,
-           vkutil::TotalDeviceAllocations());
+           "{} device allocations ({} total){}",
+           state.assembly->OccurrenceCount(), tally.instanceCount,
+           cache.parts.size(), tally.builtParts, MsSince(syncStart),
+           tally.buildMs, tally.instanceMs, tally.pickMs, prewarmMs,
+           vkutil::TotalDeviceAllocations() - allocsAtStart,
+           vkutil::TotalDeviceAllocations(),
+           inFlight.empty()
+               ? std::string()
+               : std::format("; {} parts ({} bodies) meshing in a job",
+                             inFlight.size(), jobBodies));
+}
+
+namespace {
+// What the landings of the jobs now in flight have placed, logged once the
+// last of them is done: a frame each would be a line each.
+struct LandingTotals {
+  size_t parts = 0, instances = 0, frames = 0;
+  double mainMs = 0, worstMs = 0;
+};
+LandingTotals g_landed;
+// The leaves of each part, from one walk of the tree per assembly version:
+// a walk of a 2009-placement car is tens of milliseconds, a frame's whole
+// landing budget, and the tree does not change while its parts land.
+struct LandingIndex {
+  const AssemblyDocument* assembly = nullptr;
+  uint64_t version = UINT64_MAX;
+  uint64_t syncSerial = UINT64_MAX; // the full sync it follows
+  std::vector<assembly::FlatInstance> flat;
+  std::unordered_map<PartRenderKey, std::vector<size_t>, PartRenderKeyHash>
+      leavesOf;
+};
+LandingIndex g_landingIndex;
+} // namespace
+
+void LandFinishedTessellations(AppState& state, double budgetMs) {
+  if (state.tessellationJobs.empty())
+    return;
+  // Off the assembly the results have nowhere to go, and slot ids may be
+  // reused before it comes back: let the jobs go. Each stops at the body it
+  // is meshing.
+  if (!state.assembly || !state.meshRenderer) {
+    CancelTessellationJobs(state);
+    g_landed = {};
+    g_landingIndex = {};
+    return;
+  }
+  if (!state.partRenderCache)
+    state.partRenderCache = std::make_shared<PartRenderCacheStore>();
+  PartRenderCacheStore& cache = *state.partRenderCache;
+  const auto start = SyncClock::now();
+  LandingIndex& index = g_landingIndex;
+  const std::vector<assembly::FlatInstance>& flat = index.flat;
+  const auto& leavesOf = index.leavesOf;
+  bool batch = false;
+  AssemblySyncTally tally;
+  size_t landed = 0;
+  for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs) {
+    while (budgetMs < 0.0 || MsSince(start) < budgetMs) {
+      // One part at a time, so the budget is looked at between them: one
+      // big part's upload and placements are 20-30 ms on their own.
+      std::vector<FinishedPart> done = TakeFinishedParts(*job, 1);
+      if (done.empty())
+        break;
+      if (!batch) {
+        if (index.assembly != state.assembly.get() ||
+            index.version != state.assembly->Version() ||
+            index.syncSerial != cache.syncSerial) {
+          index.assembly = state.assembly.get();
+          index.version = state.assembly->Version();
+          index.syncSerial = cache.syncSerial;
+          index.flat = FlattenActiveAssembly(state);
+          index.leavesOf.clear();
+          for (size_t i = 0; i < flat.size(); i++)
+            if (flat[i].visible && flat[i].part != nullptr)
+              index
+                  .leavesOf[PartRenderKey{flat[i].partId,
+                                          flat[i].configurationId,
+                                          flat[i].material, flat[i].mirrored}]
+                  .push_back(i);
+        }
+        state.meshRenderer->BeginAssetBatch();
+        if (state.outlineRenderer)
+          state.outlineRenderer->BeginAssetBatch();
+        batch = true;
+      }
+      for (FinishedPart& part : done) {
+        const auto leaves = leavesOf.find(part.key);
+        if (leaves == leavesOf.end() || cache.parts.count(part.key) != 0)
+          continue; // not drawn here any more, or drawn already
+        const assembly::FlatInstance& first = flat[leaves->second.front()];
+        if (PartStamp(*first.part) != part.stamp) {
+          // Edited while it was meshed: the next sync meshes this version.
+          state.gpu.syncedDocumentVersion = UINT64_MAX;
+          continue;
+        }
+        const auto buildStart = SyncClock::now();
+        auto it =
+            cache.parts
+                .emplace(part.key,
+                         BuildPartEntry(state, first, first.part, &part.bodies))
+                .first;
+        tally.buildMs += MsSince(buildStart);
+        it->second.lastUsed = cache.syncSerial;
+        for (const size_t leaf : leaves->second) {
+          const Occurrence* rootOcc =
+              state.assembly->FindById(flat[leaf].rootOccurrenceId);
+          if (rootOcc != nullptr)
+            PlaceLeaf(state, flat[leaf], *rootOcc, it->second, tally);
+        }
+        landed++;
+      }
+    }
+  }
+  if (batch) {
+    state.meshRenderer->EndAssetBatch();
+    if (state.outlineRenderer)
+      state.outlineRenderer->EndAssetBatch();
+  }
+  if (landed != 0) {
+    const double ms = MsSince(start);
+    g_landed.parts += landed;
+    g_landed.instances += tally.instanceCount;
+    g_landed.frames++;
+    g_landed.mainMs += ms;
+    g_landed.worstMs = std::max(g_landed.worstMs, ms);
+  }
+  std::erase_if(state.tessellationJobs,
+                [](const std::shared_ptr<TessellationJob>& job) {
+                  return TessellationJobSpent(*job);
+                });
+  if (state.tessellationJobs.empty())
+    g_landingIndex = {}; // its part pointers are not kept past the jobs
+  if (state.tessellationJobs.empty() && g_landed.frames != 0) {
+    LOG_INFO("Assembly: {} parts ({} instances) placed as they finished "
+             "meshing, over {} frames: {:.0f} ms of them in all, the most "
+             "in one frame {:.0f} ms",
+             g_landed.parts, g_landed.instances, g_landed.frames,
+             g_landed.mainMs, g_landed.worstMs);
+    g_landed = {};
+  }
+}
+
+bool ProjectionPending(const AppState& state) {
+  return state.assembly != nullptr && !state.tessellationJobs.empty();
 }
 
 // In-context editing (A4): appends the context assembly's other occurrences
@@ -1960,6 +2213,11 @@ void SyncInContextGhosts(AppState& state) {
           {meshId, /*outlineId=*/0, bi, inst.rootOccurrenceId, inst.world, {}});
     }
   }
+}
+
+void FinishTessellationJobs(AppState& state) {
+  for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs)
+    WaitTessellationJob(*job);
 }
 
 } // namespace ui

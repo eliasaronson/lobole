@@ -1474,8 +1474,8 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
 
 | | offscreen | windowed |
 |---|---|---|
-| `open_project` | 1.1-1.4 s | 1.2 s |
-| first projection | 2.0 s (the first capture) | 1.8 s (the first frame) |
+| `open_project` | 1.1-1.4 s | 1.0-1.2 s |
+| first projection | 2.0 s (the first capture) | no frame waits: the parts appear over 2-4 s |
 | after it | idle | 2 ms of UI a frame |
 
 - **Loading the files** is under 0.1 s: every part reads its baked geometry
@@ -1484,14 +1484,55 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   (`FitCameraToDocument`). `VisibleSceneBounds` warms the boxes on every
   core first (`CADShape::WarmTightBoxes`,
   [modeling](../modeling/README.md#bounding-boxes-are-memoized-on-the-shape));
-  one body at a time it was 98% of the open, 3-7 s.
-- **The first projection** tessellates each part body once, in parallel
-  (`PrewarmTessellations`, 0.8-1.3 s), and uploads it into pooled buffer
-  memory ([rendering](../rendering/README.md#buffer-memory)); a device
-  allocation per buffer was 10-22 s of driver time, and the windowed first
-  frames a 6.5 s stall more. Offscreen this runs at the first capture
+  one body at a time it was 98% of the open, 3-7 s. It is most of what the
+  open's own frame still holds (about 1 s windowed).
+- **The first projection** tessellates each part body once, in parallel,
+  and uploads it into pooled buffer memory
+  ([rendering](../rendering/README.md#buffer-memory)); a device allocation
+  per buffer was 10-22 s of driver time, and the windowed first frames a
+  6.5 s stall more. Offscreen this runs at the first capture
   ([lazy projection](../rendering/README.md#offscreen-mode-and-lazy-projection)),
-  windowed on the first frame.
+  and waits for every part: a capture shows the whole assembly.
+- **Windowed, the tessellation is a job.** A frame's sync
+  (`SyncDocumentRenderers(state, ProjectionWait::Frame)`) whose missing
+  parts add up to `AppState::tessellationJobMinBodies` (48) bodies starts a
+  `TessellationJob` (`src/ui/TessellationCache.cpp`) and draws what is
+  cached; the job meshes on worker threads, grouped by TShape as the
+  prewarm is, and each frame places the parts that have finished
+  (`LandFinishedTessellations`, `RendererSync.cpp`) into the projection as
+  it stands -- upload, outline asset, instances and pick meshes -- one part
+  at a time for up to 8 ms of the frame. Fewer bodies (a part edit, a small
+  assembly) are meshed before the frame draws, as before
+  (`PrewarmTessellations`), so they appear whole in the frame that asked.
+  - Measured with `tools/profile.sh --app ... --gui` on the car first: the
+    1.65 s first frame was the prewarm (1.17 s, the main thread waiting on
+    it), the outline adjacency (about 0.17 s, `BuildEdgeAdjacency`), the
+    pick meshes (0.08 s) and the uploads; the open's own frame before it,
+    1 s of camera fit. The adjacency is now built on the worker with the
+    mesh ([rendering](../rendering/README.md#outline-adjacency-is-built-with-the-mesh)).
+  - Now (windowed under Xvfb, the RTX 4060, three runs): the first
+    projection's frame 2-4 ms; the job 2.0-2.3 s on 8 threads; the parts
+    placed over 37-42 frames, 0.64-0.74 s of main thread in all and at most
+    55-71 ms in one frame (one big part's upload and placements); `ping`
+    answers within 0.16 s throughout, where it waited 1.9-2.6 s.
+  - **A worker meshes a deep copy** of its body (`BRepBuilderAPI_Copy`,
+    no triangulation): the frames run meanwhile, and the document's shape
+    may be meshed on the main thread too (a Derived copy on another tab)
+    or be a boolean's argument, which writes to it
+    ([inspect](../inspect/README.md#query-booleans-are-non-destructive)).
+    The copy costs the job about 0.6 s of its 2 s and the frame nothing.
+    Every RPC but `ping` and `frame_stats` waits for the jobs before it
+    runs (`FinishTessellationJobs`), so a call that runs the kernel never
+    meets a worker reading the shape.
+  - **A reader finishes it.** `SyncRenderersToDocument` (every capture,
+    every RPC that resolves a render mesh) waits for the jobs and places
+    everything; `RenderMeshesCurrent` is false while a job is pending, and
+    a remote `screenshot` is held until it is not
+    ([rendering](../rendering/README.md#screenshots)).
+  - A part edited while it was meshed is dropped when it lands (its
+    `PartStamp` moved) and meshed again by the next sync; leaving the
+    assembly, or replacing the project, cancels the jobs (each worker stops
+    at the body it is on).
 - **After it**, the hover pick runs once per ray and scene, and not at all
   with the cursor off the window ([picking](../rendering/README.md#picking));
   both swept every triangle each frame, 21-45 ms. A MOVING cursor is a
@@ -1504,7 +1545,10 @@ on an open. `tests/open_big_assembly_smoke.py` opens a generated assembly of
 the same shape (240 torus parts, 600 placements, sub-assemblies) in a fresh
 offscreen instance and holds the first capture's device allocations and
 main-thread CPU (cost) and `open_project`'s wall clock (responsiveness,
-under `host_load`).
+under `host_load`). The GUI test `assembly/a_big_assemblys_parts_land_as_they_mesh`
+drives the job on a small assembly (threshold one body): the starting frame
+draws nothing, later frames place the same instances a whole sync makes, a
+reader's sync finishes it, and leaving the tab lets it go.
 
 ## Clash sweeps: what a check costs
 

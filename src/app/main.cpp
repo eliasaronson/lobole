@@ -2929,7 +2929,10 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     // Before the sync: it can regenerate, and the projection must see the
     // bodies it settled on rather than last frame's.
     ui::SyncSketchViewRollback(g_App);
-    ui::SyncDocumentRenderers(g_App);
+    // A frame's sync: a big assembly's missing parts are meshed as a job and
+    // placed as they finish, so no frame waits on the mesher
+    // (docs/assemblies/README.md#opening-a-big-assembly).
+    ui::SyncDocumentRenderers(g_App, ui::ProjectionWait::Frame);
     // Rebuild the FEM field overlay (and hide/show bodies) when the study or
     // result changes; cheap no-op otherwise.
     ui::SyncFieldRenderer(g_App);

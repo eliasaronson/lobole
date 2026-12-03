@@ -13,6 +13,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
+#include "ui/RendererSync.h" // ProjectionPending, SyncRenderersToDocument
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
 #include "ui/ViewActions.h"
@@ -258,6 +259,74 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     // with a nicer name: dropping the cache frees it.
     ui::ReleasePartRenderCache(*s_App);
     IM_CHECK_EQ(s_App->outlineRenderer->AssetCount(), (size_t)0);
+  };
+
+  // A big assembly's missing parts are meshed as a JOB and placed as they
+  // finish (docs/assemblies/README.md#opening-a-big-assembly): the frame
+  // that starts it draws what is cached -- here nothing -- and later frames
+  // place the parts, the same instances a whole sync makes. A reader's sync
+  // (SyncRenderersToDocument) finishes the job there and then. The
+  // threshold is set to one body so a fixture box takes the job's path.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_big_assemblys_parts_land_as_they_mesh");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Lands");
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield();
+    // Put back however the test ends: a failed check returns early, and the
+    // tests after it in the shard must not take the job's path.
+    struct Restore {
+      size_t was = s_App->tessellationJobMinBodies;
+      ~Restore() { s_App->tessellationJobMinBodies = was; }
+    } restore;
+    s_App->tessellationJobMinBodies = 1;
+    const auto place = [](const char* name, int n) {
+      for (int i = 0; i < n; ++i) {
+        Occurrence o;
+        o.name = std::string(name) + " " + std::to_string(i + 1);
+        o.partId = s_App->parts[0].id;
+        o.fixed = true;
+        o.position = glm::vec3(60.0f * static_cast<float>(i), 0.0f, 0.0f);
+        s_App->assembly->AddOccurrence(o);
+      }
+    };
+
+    // The frame: the job starts, nothing is drawn yet, and a screenshot
+    // would wait for it.
+    place("Copy", 3);
+    ctx->Yield();
+    IM_CHECK(ui::ProjectionPending(*s_App));
+    IM_CHECK(!ui::RenderMeshesCurrent(*s_App));
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)0);
+    // ... and the frames after it place the parts as they land.
+    for (int f = 0; f < 600 && ui::ProjectionPending(*s_App); ++f)
+      ctx->Yield();
+    IM_CHECK(!ui::ProjectionPending(*s_App));
+    IM_CHECK(ui::RenderMeshesCurrent(*s_App));
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)3);
+    IM_CHECK_EQ(s_App->outlineRenderer->MeshCount(), (size_t)3);
+    IM_CHECK_EQ(s_App->outlineRenderer->AssetCount(), (size_t)1);
+
+    // A reader's sync does not leave it half drawn: it finishes the job.
+    ui::ReleasePartRenderCache(*s_App);
+    s_App->assembly->BumpVersion();
+    ctx->Yield();
+    IM_CHECK(ui::ProjectionPending(*s_App));
+    ui::SyncRenderersToDocument(*s_App);
+    IM_CHECK(!ui::ProjectionPending(*s_App));
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)3);
+
+    // Leaving the assembly lets a job in flight go.
+    ui::ReleasePartRenderCache(*s_App);
+    s_App->assembly->BumpVersion();
+    ctx->Yield();
+    IM_CHECK(!s_App->tessellationJobs.empty());
+    ui::SetActivePart(*s_App, 0);
+    ctx->Yield(2);
+    IM_CHECK(s_App->tessellationJobs.empty());
   };
 
   // Switching away from an assembly tab and back must NOT rebuild it.

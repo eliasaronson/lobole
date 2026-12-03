@@ -1296,11 +1296,11 @@ def cmd_profile(args, rows):
     skip = Runner(args.binary, False, None, args.scale, 1).skip_reason(wl)
     if skip:
         raise Refusal(f"{wl.name} would be skipped: {skip}")
-    if wl.kind != "headless" or wl.launches:
+    if wl.launches or wl.kind not in ("headless", "offscreen"):
         flag = "--offscreen" if wl.kind == "offscreen" else "--headless"
-        say(f"profile: {wl.name} needs {'its own launch' if wl.launches else 'an --offscreen instance'}"
-            ", which tools/profile.sh --app cannot start (it launches "
-            "--headless). Profile the instance yourself:\n"
+        say(f"profile: {wl.name} needs its own launch"
+            ", which tools/profile.sh --app does not make for it. "
+            "Profile the instance yourself:\n"
             f"  tools/profile.sh -- {args.binary} {flag} --remote "
             "$(tools/scratch_port.py) --autosave 0 --exit-with-parent\n"
             f"and drive it with the workload's body from "
@@ -1317,6 +1317,8 @@ def cmd_profile(args, rows):
                    os.path.join(ROOT, "tests")]))
     say(f"profile: driver {driver}")
     cmd = [os.path.join(HERE, "profile.sh"), "--app", driver]
+    if wl.kind == "offscreen":
+        cmd.append("--offscreen")
     say("profile: " + shlex.join(cmd))
     return subprocess.call(cmd)
 

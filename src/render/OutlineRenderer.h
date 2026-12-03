@@ -72,6 +72,12 @@ public:
   // instance, 394 ms of a 670 ms resync on a 98-instance dock.
   uint32_t CreateAsset(const std::vector<Vertex3D>& vertices,
                        const std::vector<uint32_t>& indices);
+  // The same with the adjacency already built, off the main thread: the
+  // assembly sync's tessellation job builds it beside the mesh
+  // (docs/rendering/README.md#outline-adjacency-is-built-with-the-mesh).
+  uint32_t CreateAsset(const std::vector<Vertex3D>& vertices,
+                       const std::vector<uint32_t>& indices,
+                       outline::EdgeAdjacency adjacency);
   uint32_t AddInstance(uint32_t assetId,
                        const glm::mat4& transform = glm::mat4(1.0f));
   // Keeps an asset alive with no instances on it, so its upload and its edge

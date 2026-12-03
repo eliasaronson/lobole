@@ -511,8 +511,13 @@ bool RemoteServer::WantsScreenshot(std::string& path) {
   // apart: 300 frames is several times the longest animation, and after it the
   // capture goes ahead rather than leaving a client with no answer.
   constexpr int kMaxHeldFrames = 300;
-  if (m_state != nullptr && m_state->camera != nullptr &&
-      m_state->camera->IsAnimating() &&
+  //
+  // Nor while a big assembly is still appearing: the frames place its parts
+  // as their meshes finish (docs/assemblies/README.md#opening-a-big-assembly),
+  // and a capture part way through shows half a car.
+  if (m_state != nullptr &&
+      ((m_state->camera != nullptr && m_state->camera->IsAnimating()) ||
+       ui::ProjectionPending(*m_state)) &&
       m_screenshotHeldFrames < kMaxHeldFrames) {
     m_screenshotHeldFrames++;
     return false;

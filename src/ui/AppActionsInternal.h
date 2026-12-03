@@ -11,13 +11,16 @@
 
 #include "cad/CADKernel.h"       // CADShape (the tessellation cache key)
 #include "render/MeshRenderer.h" // LineVertex3D, Vertex3D
+#include "render/OutlineEdges.h" // outline::EdgeAdjacency (built with a mesh)
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct Body;
@@ -104,6 +107,9 @@ struct BodyTessellation {
   // outline, and the camera's 197 ghost bodies would otherwise pay for 197
   // outline uploads nobody looks at.
   uint32_t outlineAsset = 0;
+  // The outline's edge adjacency when a worker built it with the mesh
+  // (CpuBody::adjacency), waiting for that first use; spent by it.
+  std::optional<outline::EdgeAdjacency> outlineAdjacency;
   size_t bytes = 0;        // device bytes the two assets hold, for the budget
   uint64_t lastSerial = 0; // sync it was last used in (LRU)
 };
@@ -249,7 +255,11 @@ inline constexpr size_t kPartRenderCacheBudgetBytes = 256u * 1024 * 1024;
 void EvictPartRenderCache(AppState& state, uint64_t partSlotId);
 
 // Defined in AssemblyActions.cpp; called by SyncDocumentRenderers (AppActions).
-void SyncAssemblyRenderers(AppState& state);
+void SyncAssemblyRenderers(AppState& state, bool complete);
+// Places what the tessellation jobs have finished since the last sync, into
+// the projection as it stands (no resync), for up to `budgetMs` of the frame
+// -- all of it when negative. RendererSync.cpp.
+void LandFinishedTessellations(AppState& state, double budgetMs);
 void SyncInContextGhosts(AppState& state);
 
 // ---------------------------------------------------------------------------
@@ -293,6 +303,11 @@ struct CpuBody {
   // The pick's tree over its triangles, built on the worker with the mesh
   // (BrepPickTree, docs/rendering/README.md#picking); null when small.
   std::shared_ptr<const mesh::Bvh> bvh;
+  // The outline's edge adjacency, built on the worker too when the sync has
+  // an outline renderer: it was a sixth of the first frame's main-thread
+  // time on a 355-part assembly
+  // (docs/rendering/README.md#outline-adjacency-is-built-with-the-mesh).
+  std::optional<outline::EdgeAdjacency> adjacency;
 };
 using PrewarmedParts =
     std::unordered_map<PartRenderKey, std::vector<CpuBody>, PartRenderKeyHash>;
@@ -310,6 +325,44 @@ void PrewarmTessellations(AppState& state,
 std::shared_ptr<BodyTessellation>
 LookupOrBuildTessellation(AppState& state, const CADShape& shape,
                           CpuBody* prebuilt);
+
+// The assembly sync's tessellation as a JOB: the parts a frame found
+// missing, meshed on worker threads while the frames go on drawing what is
+// ready (docs/assemblies/README.md#opening-a-big-assembly). Each worker
+// meshes a deep copy of its shape, so nothing the job does writes to a shape
+// the document holds. Defined in TessellationCache.cpp; AppState keeps the
+// jobs in flight (tessellationJobs).
+struct TessellationJob;
+// One part a job finished: its meshes, and the PartStamp it was meshed at --
+// an edit since makes them another version's, and the sync drops them.
+struct FinishedPart {
+  PartRenderKey key;
+  uint64_t stamp = 0;
+  std::vector<CpuBody> bodies;
+};
+// Starts meshing `parts` -- each key with the document the sync resolved it
+// to (FlatInstance::part) -- and returns at once. A part with nothing to mesh
+// finishes immediately, with no bodies.
+std::shared_ptr<TessellationJob> StartTessellationJob(
+    AppState& state,
+    const std::vector<std::pair<PartRenderKey, const Document*>>& parts);
+// Does the job mesh this part (finished or not)?
+[[nodiscard]] bool TessellationJobCovers(const TessellationJob& job,
+                                         const PartRenderKey& key);
+// Up to `maxParts` of the parts finished since the last take.
+std::vector<FinishedPart> TakeFinishedParts(TessellationJob& job,
+                                            size_t maxParts = SIZE_MAX);
+// Waits until every worker is done, or until `timeoutMs` passes when it is
+// not negative. True when the job has nothing left to mesh.
+bool WaitTessellationJob(TessellationJob& job, double timeoutMs = -1.0);
+// Every part meshed AND taken: the job can be let go.
+[[nodiscard]] bool TessellationJobSpent(const TessellationJob& job);
+// How many bodies the job meshes, and how long it has run: for the log.
+[[nodiscard]] size_t TessellationJobBodies(const TessellationJob& job);
+[[nodiscard]] double TessellationJobAgeMs(const TessellationJob& job);
+// Stops every job in flight and lets them go: a project replaced (slot ids
+// are reused, and a job's keys would name the new project's parts).
+void CancelTessellationJobs(AppState& state);
 
 // A millimetre figure for a message, trimmed and without a signed zero --
 // "the axis meets its face -0 mm away" is not a sentence anyone should read.

@@ -307,9 +307,12 @@ beside the numbers.
 `run --profile WORKLOAD` writes the workload's setup and one timed body as
 a driver script that reads `LOBOLE_PORT`, then runs `tools/profile.sh --app
 <driver>`, so a regression `compare` found is one command from a call graph.
-`profile.sh --app` launches `--headless` only, so for an `--offscreen` or a
-startup workload it prints the `tools/profile.sh -- …` command for an
-instance instead. The profiled instance, like the harness's, has a private
+`profile.sh --app` launches `--headless` by default; `--offscreen` profiles
+the offscreen renderer and `--gui` the windowed app, hidden, under an Xvfb
+of its own (perf inside it, so the X server stays out of the profile) --
+the only one with a frame loop, so the only one that shows what a frame
+waits on. For a startup workload `run --profile` prints the
+`tools/profile.sh -- …` command for an instance instead. The profiled instance, like the harness's, has a private
 config and state directory and `--autosave 0`.
 
 ## The kernel's error-handler lock
@@ -396,7 +399,6 @@ private directory. Where there is no systemd user manager it passes
 
 ## What it does not do yet
 
-- `profile.sh --app` cannot profile an `--offscreen` instance.
 - The fixture's hash does not cover the Python SDK (`python/lobole`) a
   generator uses; a change there that alters what a generator builds needs
   the fixture removed by hand (`rm -r ~/.cache/lobole/bench/fixtures/<name>-*`).

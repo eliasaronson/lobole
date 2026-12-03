@@ -1370,6 +1370,13 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   const std::string& m = request.method;
   Document* doc = state.document.get();
   handled = true;
+  // A tessellation job's workers copy the document's shapes while the frames
+  // run; a call about to run the kernel here (a boolean writes to its
+  // arguments) waits until they are done. Two calls touch no shape and the
+  // poll loops depend on them answering while a big assembly is still
+  // appearing (docs/assemblies/README.md#opening-a-big-assembly).
+  if (m != "ping" && m != "frame_stats")
+    ui::FinishTessellationJobs(state);
   // The method's typed contract, if it has one (an inspection contract or a
   // typed row, docs/scripting/rpc.md#typed-contracts). ProcessPending has
   // checked a single call already; this is the check a batch's calls get

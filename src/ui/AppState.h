@@ -90,6 +90,7 @@ class DiskPoller; // ui/DiskPoller.h
 // Defined in AppActionsInternal.h, where Vertex3D is complete.
 struct PartRenderCacheStore;
 struct BodyTessellationCache;
+struct TessellationJob; // AppActionsInternal.h
 
 struct GeometryChange {
   bool valid = false;
@@ -3147,6 +3148,17 @@ struct AppState {
   // Per-BODY tessellation + GPU assets keyed by shape identity, shared by
   // the part tab and the in-context ghosts (AppActionsInternal.h).
   std::shared_ptr<BodyTessellationCache> tessellationCache;
+  // The assembly parts a frame found missing, being meshed on worker threads
+  // while the frames draw what is ready, and placed as each part finishes
+  // (docs/assemblies/README.md#opening-a-big-assembly). Empty when nothing
+  // is being meshed. A job's destructor stops and joins its workers.
+  std::vector<std::shared_ptr<TessellationJob>> tessellationJobs;
+  // How many missing BODIES make a frame's sync start a job rather than mesh
+  // them before it draws. Below it nothing changes: a part edit, or a small
+  // assembly, still appears whole in the frame that asked, which is also
+  // what keeps a GUI test that opens a small assembly and clicks it exact. A
+  // test sets 1 to drive the job on a small assembly.
+  size_t tessellationJobMinBodies = 48;
   // Section CAPS, keyed by shape placement + planes. Scrubbing a mechanism
   // with a cut on rebuilt every cap every step — an OCC half-space boolean
   // per body — and most of an assembly does not move between two poses.

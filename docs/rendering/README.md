@@ -549,7 +549,10 @@ revision, since editing a configuration moves no `Version`) -- it keeps the
 tessellation and both renderer assets, holding its own reference through
 `MeshRenderer::RetainAsset` / `OutlineRenderer::RetainAsset`, so the assets
 survive the instance teardown at the head of every resync. One asset serves
-every occurrence of a part in one configuration and material.
+every occurrence of a part in one configuration and material. Parts a
+tessellation job is still meshing are left out of a windowed resync and
+added to the projection as they finish, without one
+([assemblies](../assemblies/README.md#opening-a-big-assembly)).
 Eviction is LRU against `kPartRenderCacheBudgetBytes` (256 MB,
 `AppActionsInternal.h`) and never evicts what the current sync draws. A
 visibility toggle is a full resync through this cache.
@@ -585,6 +588,18 @@ of the owner table, `app/GpuOwners.cpp`) is WIREFRAME: static edges plus view-de
 
 `tests/test_outline_edges.cpp` covers the adjacency and classification; a
 hidden `[.outline-perf]` case is the benchmark.
+
+### Outline adjacency is built with the mesh
+
+`BuildEdgeAdjacency` is pure CPU over a mesh's positions and indices, so the
+assembly sync's tessellation workers (`PrewarmTessellations` and the
+tessellation job, `TessellationCache.cpp`) build it beside the mesh into
+`CpuBody::adjacency`; the cache entry keeps it (`BodyTessellation::
+outlineAdjacency`) until its first outline asset takes it
+(`OutlineRenderer::CreateAsset(vertices, indices, adjacency)`). On the
+Formula Student car it was about 0.17 s of the first frame's main thread
+([assemblies](../assemblies/README.md#opening-a-big-assembly)). A part tab's
+outline still builds it on first use.
 
 ## Lighting
 
@@ -933,7 +948,11 @@ including overlays; a still of only the model is `render_still {mode:
 A camera move animates for about a second, so a capture taken straight after
 one shows a frame part way through the turn. A remote `screenshot` is
 therefore held while the camera is animating (`RemoteServer::WantsScreenshot`),
-for at most 300 frames, and then taken anyway. The `view` RPC snaps rather
+for at most 300 frames, and then taken anyway. It is held the same way
+while a big assembly's parts are still being placed as their meshes finish
+(`ui::ProjectionPending`,
+[assemblies](../assemblies/README.md#opening-a-big-assembly)): a capture
+part way through shows half of it. The `view` RPC snaps rather
 than animates; `menu_click`, the view cube and align-to-face do not, which is
 why the wait sits where every capture passes through.
 

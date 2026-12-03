@@ -664,6 +664,19 @@ bool OutlineRenderer::CreateDescriptorSets() {
 // Utility function implementations will be added in the next part...
 uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
                                       const std::vector<uint32_t>& indices) {
+  // Precompute edge adjacency once PER SHAPE; classification per view is then
+  // a flat pass (see OutlineEdges.h). It used to run per instance, which is
+  // the same answer computed once per placement of the same part.
+  return CreateAsset(vertices, indices,
+                     outline::BuildEdgeAdjacency(
+                         vertices.empty() ? nullptr : &vertices[0].position,
+                         vertices.size(), sizeof(Vertex3D), indices.data(),
+                         indices.size()));
+}
+
+uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
+                                      const std::vector<uint32_t>& indices,
+                                      outline::EdgeAdjacency adjacency) {
   auto asset = std::make_unique<OutlineAsset>();
   asset->vertexCount = static_cast<uint32_t>(vertices.size());
   asset->indexCount = static_cast<uint32_t>(indices.size());
@@ -706,12 +719,7 @@ uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
     return 0;
   }
 
-  // Precompute edge adjacency once PER SHAPE; classification per view is then
-  // a flat pass (see OutlineEdges.h). It used to run per instance, which is
-  // the same answer computed once per placement of the same part.
-  asset->adjacency = outline::BuildEdgeAdjacency(
-      vertices.empty() ? nullptr : &vertices[0].position, vertices.size(),
-      sizeof(Vertex3D), indices.data(), indices.size());
+  asset->adjacency = std::move(adjacency);
 
   const uint32_t assetId = m_nextAssetId++;
   m_assets.push_back(std::move(asset));

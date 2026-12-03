@@ -84,7 +84,11 @@
 
 #include <Standard_Failure.hxx> // ...and what it converts faults into
 
+#include <BRepBuilderAPI_Copy.hxx> // the job meshes a copy of its shape
+
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 // One tessellation per SHAPE, and the threads that build them ahead of the
@@ -124,6 +128,9 @@ void EvictPartRenderCache(AppState& state, uint64_t partSlotId) {
 }
 
 void ReleasePartRenderCache(AppState& state) {
+  // A job in flight names parts by slot id, and the ids are about to be
+  // reused.
+  CancelTessellationJobs(state);
   if (state.partRenderCache) {
     state.partRenderCache->parts.clear();
   }
@@ -311,8 +318,14 @@ uint32_t OutlineAssetFor(AppState& state, BodyTessellation& entry) {
     return 0;
   if (entry.outlineAsset != 0)
     return entry.outlineAsset;
-  entry.outlineAsset =
-      state.outlineRenderer->CreateAsset(entry.vertices, entry.indices);
+  if (entry.outlineAdjacency) {
+    entry.outlineAsset = state.outlineRenderer->CreateAsset(
+        entry.vertices, entry.indices, std::move(*entry.outlineAdjacency));
+    entry.outlineAdjacency.reset();
+  } else {
+    entry.outlineAsset =
+        state.outlineRenderer->CreateAsset(entry.vertices, entry.indices);
+  }
   state.outlineRenderer->RetainAsset(entry.outlineAsset);
   if (state.tessellationCache) {
     const size_t extra = TessellationBytes(entry);
@@ -416,6 +429,29 @@ void ForgetTessellationAssets(AppState& state, bool release) {
 //     which SHARES its TShape. So rather than trust it, work is GROUPED BY
 //     TSHAPE below: shapes that share one are always meshed by the same
 //     thread, which makes the race impossible instead of merely absent.
+namespace {
+
+// One body's CPU mesh, everything the sync would otherwise compute on the
+// main thread: the triangles, the edge polylines, the pick's tree and, with
+// `withOutline`, the outline's edge adjacency. Pure CPU, no AppState and no
+// Vulkan; the only shape it writes is `shape`'s own triangulation.
+void MeshBodyInto(const CADShape& shape, bool withOutline, CpuBody& dst) {
+  CADShape::Mesh m = shape.GenerateMesh();
+  if (m.vertices.empty())
+    return;
+  dst.vertices = CADMeshConverter::ConvertCADMeshToVertices(m);
+  dst.indices = std::move(m.indices);
+  dst.triangleFaces = std::move(m.triangleFaces);
+  dst.edges = shape.GenerateEdgePolylines(0.1);
+  dst.bvh = BrepPickTree(dst.vertices, dst.indices);
+  if (withOutline)
+    dst.adjacency = outline::BuildEdgeAdjacency(
+        &dst.vertices[0].position, dst.vertices.size(), sizeof(Vertex3D),
+        dst.indices.data(), dst.indices.size());
+}
+
+} // namespace
+
 uint64_t PartStamp(const Document& part) {
   return part.Version() ^
          (part.ConfigurationsRevision() * 0x9E3779B97F4A7C15ull);
@@ -459,16 +495,9 @@ void PrewarmTessellations(AppState& state,
   for (auto& [tshape, items] : byTShape)
     groups.push_back(&items);
 
-  const auto meshOne = [&out](const Item& item) {
-    CADShape::Mesh m = item.shape->GenerateMesh();
-    if (m.vertices.empty())
-      return;
-    CpuBody& dst = out[item.partId][item.bodyIndex];
-    dst.vertices = CADMeshConverter::ConvertCADMeshToVertices(m);
-    dst.indices = std::move(m.indices);
-    dst.triangleFaces = std::move(m.triangleFaces);
-    dst.edges = item.shape->GenerateEdgePolylines(0.1);
-    dst.bvh = BrepPickTree(dst.vertices, dst.indices);
+  const bool withOutline = state.outlineRenderer != nullptr;
+  const auto meshOne = [&out, withOutline](const Item& item) {
+    MeshBodyInto(*item.shape, withOutline, out[item.partId][item.bodyIndex]);
   };
 
   // `out` is pre-sized above and every item writes its own slot, so the map
@@ -553,6 +582,7 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
     entry->triangleFaces = std::move(prebuilt->triangleFaces);
     entry->edges = std::move(prebuilt->edges);
     entry->bvh = std::move(prebuilt->bvh);
+    entry->outlineAdjacency = std::move(prebuilt->adjacency);
   } else {
     CADShape::Mesh mesh = shape.GenerateMesh();
     if (mesh.vertices.empty())
@@ -571,6 +601,223 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
   cache.bytes += entry->bytes;
   bucket.push_back(entry);
   return entry;
+}
+
+// --- the tessellation job (AppActionsInternal.h) ---------------------------
+//
+// PrewarmTessellations, without the wait: the same work, grouped by TShape
+// the same way, on threads that outlive the sync that started them. A frame
+// takes what has finished (TakeFinishedParts) and places it; the rest lands
+// on later frames (LandFinishedTessellations).
+//
+// The difference that matters is that the main thread now RUNS while the
+// workers mesh, and the shapes are the document's. A mesher writes the
+// triangulation onto every face it meshes, and the main thread may mesh the
+// same TShape meanwhile (a Derived copy on another tab, an in-context ghost)
+// or run a boolean on it, which writes p-curves onto its edges
+// (docs/inspect/README.md#query-booleans-are-non-destructive). So a worker
+// meshes a deep COPY of its shape (BRepBuilderAPI_Copy, geometry and
+// topology in the same order, no triangulation): it reads the document's
+// shape once and writes only to its own. The copy costs a little of the
+// workers' time and none of the frame's.
+struct TessellationJob {
+  struct Part {
+    PartRenderKey key;
+    uint64_t stamp = 0;
+    std::vector<CpuBody> bodies;
+    std::atomic<size_t> remaining{0};
+  };
+  struct Item {
+    size_t part = 0;
+    size_t body = 0;
+    CADShape shape; // a handle on the document's shape: keeps it alive
+  };
+  // Fixed once the workers start; only the slots of `parts` change.
+  std::vector<std::unique_ptr<Part>> parts;
+  std::unordered_map<PartRenderKey, size_t, PartRenderKeyHash> index;
+  std::vector<std::vector<Item>> groups;
+  size_t bodies = 0;
+  size_t threads = 0;
+  bool withOutline = false;
+  std::chrono::steady_clock::time_point started;
+
+  std::atomic<size_t> next{0};
+  std::atomic<bool> cancel{false};
+  std::atomic<size_t> running{0};
+  std::mutex mu;
+  std::condition_variable cv;
+  std::vector<size_t> finished; // under mu: parts done and not yet taken
+  size_t taken = 0;             // main thread only
+  std::vector<std::thread> workers;
+
+  TessellationJob() = default;
+  TessellationJob(const TessellationJob&) = delete;
+  TessellationJob& operator=(const TessellationJob&) = delete;
+  ~TessellationJob() {
+    // A worker checks between bodies, so this waits for at most the body
+    // each one is meshing.
+    cancel.store(true);
+    for (std::thread& t : workers)
+      if (t.joinable())
+        t.join();
+  }
+
+  void PartDone(size_t part) {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      finished.push_back(part);
+    }
+    cv.notify_all();
+  }
+
+  void Work() {
+    ArmOccSignalHandlers(); // per thread, as in PrewarmTessellations
+    for (;;) {
+      const size_t g = next.fetch_add(1, std::memory_order_relaxed);
+      if (g >= groups.size() || cancel.load(std::memory_order_relaxed))
+        break;
+      for (Item& item : groups[g]) {
+        if (cancel.load(std::memory_order_relaxed))
+          break;
+        Part& part = *parts[item.part];
+        try {
+          BRepBuilderAPI_Copy copier(item.shape.GetShape(),
+                                     /*copyGeom=*/Standard_True,
+                                     /*copyMesh=*/Standard_False);
+          if (copier.IsDone())
+            MeshBodyInto(CADShape(copier.Shape()), withOutline,
+                         part.bodies[item.body]);
+        } catch (const Standard_Failure& e) {
+          LOG_WARN("Tessellation failed for part {}: {}", part.key.part,
+                   e.GetMessageString());
+        } catch (const std::exception& e) {
+          LOG_WARN("Tessellation failed for part {}: {}", part.key.part,
+                   e.what());
+        }
+        item.shape = CADShape(); // the job's hold on it, let go early
+        if (part.remaining.fetch_sub(1) == 1)
+          PartDone(item.part);
+      }
+    }
+    if (running.fetch_sub(1) == 1) {
+      if (!cancel.load())
+        LOG_INFO("Tessellation job: {} bodies of {} parts meshed in {:.0f} ms "
+                 "on {} threads",
+                 bodies, parts.size(),
+                 std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - started)
+                     .count(),
+                 threads);
+      std::lock_guard<std::mutex> lock(mu);
+      cv.notify_all();
+    }
+  }
+};
+
+std::shared_ptr<TessellationJob> StartTessellationJob(
+    AppState& state,
+    const std::vector<std::pair<PartRenderKey, const Document*>>& keys) {
+  auto job = std::make_shared<TessellationJob>();
+  job->started = std::chrono::steady_clock::now();
+  job->withOutline = state.outlineRenderer != nullptr;
+  std::unordered_map<const void*, size_t> groupOf;
+  std::vector<size_t> empty;
+  for (const auto& [key, doc] : keys) {
+    if (job->index.count(key) != 0)
+      continue;
+    const size_t pi = job->parts.size();
+    job->index.emplace(key, pi);
+    auto part = std::make_unique<TessellationJob::Part>();
+    part->key = key;
+    size_t count = 0;
+    if (doc != nullptr) {
+      part->stamp = PartStamp(*doc);
+      const auto& bodies = doc->GetBodies();
+      part->bodies.resize(bodies.size());
+      for (size_t bi = 0; bi < bodies.size(); bi++) {
+        // As PrewarmTessellations: a derived ghost is not drawn here, and a
+        // mesh body has its own triangles.
+        if (!bodies[bi].shape.IsValid() || bodies[bi].reference ||
+            bodies[bi].IsMesh())
+          continue;
+        const void* tshape = bodies[bi].shape.GetShape().TShape().get();
+        auto [it, fresh] = groupOf.emplace(tshape, job->groups.size());
+        if (fresh)
+          job->groups.emplace_back();
+        job->groups[it->second].push_back({pi, bi, bodies[bi].shape});
+        count++;
+      }
+    }
+    part->remaining.store(count);
+    job->bodies += count;
+    if (count == 0)
+      empty.push_back(pi);
+    job->parts.push_back(std::move(part));
+  }
+  job->finished = std::move(empty);
+  // Half the cores, capped, as the prewarm measured.
+  const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+  const size_t workers =
+      std::min<size_t>({job->groups.size(), std::max(1u, hw / 2), 8});
+  job->running.store(workers);
+  job->threads = workers;
+  TessellationJob* raw = job.get();
+  for (size_t t = 0; t < workers; t++)
+    job->workers.emplace_back([raw] { raw->Work(); });
+  return job;
+}
+
+bool TessellationJobCovers(const TessellationJob& job,
+                           const PartRenderKey& key) {
+  return job.index.count(key) != 0;
+}
+
+std::vector<FinishedPart> TakeFinishedParts(TessellationJob& job,
+                                            size_t maxParts) {
+  std::vector<size_t> ready;
+  {
+    std::lock_guard<std::mutex> lock(job.mu);
+    const size_t n = std::min(maxParts, job.finished.size());
+    ready.assign(job.finished.begin(), job.finished.begin() + n);
+    job.finished.erase(job.finished.begin(), job.finished.begin() + n);
+  }
+  std::vector<FinishedPart> out;
+  out.reserve(ready.size());
+  for (const size_t pi : ready) {
+    TessellationJob::Part& part = *job.parts[pi];
+    out.push_back({part.key, part.stamp, std::move(part.bodies)});
+  }
+  job.taken += ready.size();
+  return out;
+}
+
+bool WaitTessellationJob(TessellationJob& job, double timeoutMs) {
+  std::unique_lock<std::mutex> lock(job.mu);
+  const auto done = [&job] { return job.running.load() == 0; };
+  if (timeoutMs < 0.0) {
+    job.cv.wait(lock, done);
+    return true;
+  }
+  return job.cv.wait_for(
+      lock, std::chrono::duration<double, std::milli>(timeoutMs), done);
+}
+
+bool TessellationJobSpent(const TessellationJob& job) {
+  return job.running.load() == 0 && job.taken == job.parts.size();
+}
+
+size_t TessellationJobBodies(const TessellationJob& job) { return job.bodies; }
+
+double TessellationJobAgeMs(const TessellationJob& job) {
+  return std::chrono::duration<double, std::milli>(
+             std::chrono::steady_clock::now() - job.started)
+      .count();
+}
+
+void CancelTessellationJobs(AppState& state) {
+  for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs)
+    job->cancel.store(true);
+  state.tessellationJobs.clear(); // each destructor joins its workers
 }
 
 } // namespace ui

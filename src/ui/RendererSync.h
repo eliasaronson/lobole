@@ -87,9 +87,28 @@ void InjectDeviceLoss(AppState& state, const std::string& who);
 // on.
 void EndRendersForRebuild(AppState& state);
 
+// How complete a sync has to leave the projection. `Complete` is every
+// reader's: a capture, an RPC that resolves a render mesh, a test. `Frame`
+// is the windowed loop's: an assembly whose missing parts add up to
+// AppState::tessellationJobMinBodies is meshed as a job, and each frame draws
+// what has finished, placing the rest as it lands
+// (docs/assemblies/README.md#opening-a-big-assembly).
+enum class ProjectionWait { Complete, Frame };
+
 // Mirrors document bodies into the renderers when the document version
 // changed (edit, undo, redo). Call once per frame before drawing.
-void SyncDocumentRenderers(AppState& state);
+void SyncDocumentRenderers(AppState& state,
+                           ProjectionWait wait = ProjectionWait::Complete);
+
+// Is a tessellation job still meshing parts the projection does not show
+// yet? A screenshot waits for it as it waits for the camera.
+[[nodiscard]] bool ProjectionPending(const AppState& state);
+
+// Waits until every tessellation job has meshed what it holds (what it
+// meshed lands at the next sync). For a caller about to run the kernel on
+// the main thread: a job's workers read the document's shapes while they
+// copy them, and a boolean writes to its arguments.
+void FinishTessellationJobs(AppState& state);
 
 // The whole document->renderer projection as ONE idempotent unit, in the
 // order the steps depend on each other. Every step is version- or key-gated,
