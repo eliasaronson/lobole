@@ -97,14 +97,15 @@ def input_key():
         if os.path.basename(f) in ("stage_car.py", "build.py",
                                    "fs_car_mass.py"):
             continue     # measuring and reporting, not building
-        h.update(f.encode())
+        h.update(os.path.basename(f).encode())
         h.update(open(f, "rb").read())
     for lob in ("corner_on_suspension.lob", "corner.lob"):
         for f in sorted(glob.glob(os.path.join(OUT, lob, "**"),
                                   recursive=True)):
             if os.path.isfile(f):
                 st = os.stat(f)
-                h.update(f"{f}{st.st_size}{st.st_mtime_ns}".encode())
+                h.update(f"{os.path.relpath(f, OUT)}{st.st_size}"
+                         f"{st.st_mtime_ns}".encode())
     return h.hexdigest()[:16]
 
 

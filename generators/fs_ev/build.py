@@ -94,8 +94,11 @@ def stage_key(script, projects):
         for f in sorted(glob.glob(os.path.join(OUT, p, "**"),
                                   recursive=True)):
             if os.path.isfile(f) and "/.git/" not in f:
+                # by its path inside scratch/fs_ev, so a checkout copied
+                # whole (a worktree, cp -a) keeps its keys
                 st = os.stat(f)
-                h.update(f"{f}{st.st_size}{st.st_mtime_ns}".encode())
+                h.update(f"{os.path.relpath(f, OUT)}{st.st_size}"
+                         f"{st.st_mtime_ns}".encode())
     return h.hexdigest()[:16], [os.path.relpath(f, ROOT) for f in files]
 
 
@@ -391,6 +394,9 @@ def main():
                 raise SystemExit(f"{name} must run (its inputs changed): "
                                  "pass --port")
             print(f"== {name}: running {script}", flush=True)
+            # the key of the inputs as the stage STARTS: an edit made while
+            # it runs leaves it stale, not recorded as built
+            key_at_start = key
             rc, wall, log, note = run_stage(name, script, extra, args.port,
                                             cap, rp)
             row.update({"ran": True, "rc": rc, "wall_s": wall, "log": log})
@@ -402,7 +408,7 @@ def main():
                 json.dump(summary, open(os.path.join(OUT, "fs_ev.json"),
                                         "w"), indent=1, default=str)
                 raise SystemExit(f"{name} failed ({rc}); log: {log}")
-            keys[name] = stage_key(script, projects)[0]
+            keys[name] = key_at_start
             os.makedirs(os.path.dirname(KEYS), exist_ok=True)
             json.dump(keys, open(KEYS, "w"), indent=1)
         rec = _load(receipt)
