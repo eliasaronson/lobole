@@ -2209,8 +2209,8 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
                     x.value("materials", size_t{0}));
               CHECK(have.shells[i].tie ==
                     x.value("tie", std::vector<std::string>{}));
-              // vNEXT4: the ply that is a sandwich's core
-              // (vNEXT4-sandwich-core); absent, none.
+              // v258: the ply that is a sandwich's core
+              // (v258-sandwich-core); absent, none.
               for (size_t k = 0; k < have.shells[i].layup.plies.size(); ++k)
                 CHECK(have.shells[i].layup.plies[k].core ==
                       (static_cast<int>(k) == x.value("core", -1)));

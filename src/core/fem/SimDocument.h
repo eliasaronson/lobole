@@ -107,7 +107,7 @@ struct PlySpec {
   std::string material;
   double thicknessMm = 0.0;
   double angleDeg = 0.0;
-  // A sandwich's CORE (vNEXT4, docs/simulation/README.md#sandwich-cores):
+  // A sandwich's CORE (v258, docs/simulation/README.md#sandwich-cores):
   // the section's transverse shear is then the core's G d^2 / c, the
   // faces' left out.
   bool core = false;

@@ -115,7 +115,7 @@ struct Occurrence {
 
   bool visible = true;
   bool fixed = false; // grounded flag; an anchor for the placement pass
-  // Part of the PRODUCT (vNEXT2): false keeps this placement -- a driver
+  // Part of the PRODUCT (v256): false keeps this placement -- a driver
   // dummy, a fixture, a stand-in -- out of the bill of materials and so out
   // of the sourcing check, while it still weighs in the assembly's mass and
   // centre of gravity, clashes, attaches and renders like any other
@@ -372,7 +372,7 @@ enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
 // (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
 // whose size nobody has stated is still a weld.
 // Fillet and square butt (v254); single-V, single-bevel, plug and spot
-// (vNEXT3), ISO 2553's elementary symbols for them.
+// (v257), ISO 2553's elementary symbols for them.
 enum class WeldForm { Unstated, Fillet, Butt, V, Bevel, Plug, Spot };
 struct WeldSpec {
   WeldForm form = WeldForm::Unstated;

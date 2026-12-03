@@ -869,7 +869,7 @@ json LayupToJson(const fem::Layup& layup) {
     json pj{{"material", p.material},
             {"thickness_mm", p.thicknessMm},
             {"angle_deg", p.angleDeg}};
-    if (p.core) // vNEXT4, written only for a core
+    if (p.core) // v258, written only for a core
       pj["core"] = true;
     plies.push_back(std::move(pj));
   }
@@ -972,7 +972,7 @@ fem::Layup LayupFromJson(const json& j, const std::string& at) {
     p.material = pj.at("material").get<std::string>();
     p.thicknessMm = number(pj, "thickness_mm", where);
     p.angleDeg = number(pj, "angle_deg", where);
-    if (pj.contains("core")) { // vNEXT4
+    if (pj.contains("core")) { // v258
       if (!pj.at("core").is_boolean())
         fail(where + ": `core` is true or false");
       p.core = pj.at("core").get<bool>();

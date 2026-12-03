@@ -43,7 +43,7 @@ json OccurrenceToJson(const Occurrence& o) {
     j["transform"]["mirror"] = true;
   j["visible"] = o.visible;
   j["fixed"] = o.fixed;
-  // vNEXT2: out of the bill of materials
+  // v256: out of the bill of materials
   // (docs/assemblies/README.md#not-in-the-bom), written only when it is.
   if (!o.inBom)
     j["in_bom"] = false;
@@ -159,7 +159,7 @@ Occurrence OccurrenceFromJson(const json& j) {
   }
   o.visible = j.value("visible", true);
   o.fixed = j.value("fixed", false);
-  if (j.contains("in_bom")) { // vNEXT2
+  if (j.contains("in_bom")) { // v256
     if (!j.at("in_bom").is_boolean())
       throw std::runtime_error("occurrence '" + o.name +
                                "': in_bom must be true or false");
@@ -1137,7 +1137,7 @@ namespace {
 constexpr std::pair<const char*, WeldForm> kWeldForms[] = {
     {"fillet", WeldForm::Fillet},
     {"butt", WeldForm::Butt},
-    // vNEXT3: ISO 2553's single-V and single-bevel butts, plug and spot.
+    // v257: ISO 2553's single-V and single-bevel butts, plug and spot.
     {"v", WeldForm::V},
     {"bevel", WeldForm::Bevel},
     {"plug", WeldForm::Plug},
