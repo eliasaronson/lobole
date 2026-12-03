@@ -33,6 +33,10 @@ std::vector<uint64_t> BalloonViews(AppState& state);
 // Lays a balloon on every row of the parts list round `viewIds`, and says
 // what came of it in state.drawingMessage. False when it was refused.
 bool LayOutBalloons(AppState& state, const std::vector<uint64_t>& viewIds);
+// Lays a weld note on every weld joint `viewIds` show
+// (docs/drawings/README.md#weld-notes), saying what came of it in
+// state.drawingMessage. False when it was refused.
+bool LayOutWeldNotes(AppState& state, const std::vector<uint64_t>& viewIds);
 
 // The sessions on the sheet: hover, the pick, the drag, the preview. Called
 // from DrawSheet after the dimensions are drawn.

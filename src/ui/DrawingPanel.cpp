@@ -893,7 +893,7 @@ void DrawViewsSection(AppState& state) {
     ImGui::PopTextWrapPos();
   }
 
-  uint64_t removeView = 0, balloonView = 0;
+  uint64_t removeView = 0, balloonView = 0, weldView = 0;
   for (const DrawingView& view : state.drawing->GetViews()) {
     const auto it = state.drawingRenders.find(view.id);
     const bool rendered = it != state.drawingRenders.end();
@@ -928,8 +928,8 @@ void DrawViewsSection(AppState& state) {
     const auto slot = SlotIndexById(state, view.sourceDocId);
     const bool ofAssembly = !view.detail.on && !projecting && slot &&
                             state.parts[*slot].kind == DocKind::Assembly;
-    row.menu = [&state, &removeView, &balloonView, viewId, canBendTable,
-                canDetail, ofAssembly] {
+    row.menu = [&state, &removeView, &balloonView, &weldView, viewId,
+                canBendTable, canDetail, ofAssembly] {
       if (ImGui::BeginMenu("Scale###dwg_view_scale")) {
         DrawingView* v = state.drawing->FindView(viewId);
         // Any scale, or an expression of the project's variables it stays
@@ -999,6 +999,10 @@ void DrawViewsSection(AppState& state) {
       // A balloon on every row of the parts list, round this view.
       if (ofAssembly && ImGui::MenuItem("Lay out balloons###dwg_view_balloons"))
         balloonView = viewId;
+      // A weld note on every weld joint this view shows.
+      if (ofAssembly &&
+          ImGui::MenuItem("Lay out weld notes###dwg_view_weld_notes"))
+        weldView = viewId;
       ImGui::Separator();
       if (ImGui::MenuItem(ICON_FA_TRASH_CAN " Delete###dwg_view_delete"))
         removeView = viewId;
@@ -1012,6 +1016,8 @@ void DrawViewsSection(AppState& state) {
   }
   if (balloonView != 0)
     LayOutBalloons(state, {balloonView});
+  if (weldView != 0)
+    LayOutWeldNotes(state, {weldView});
 }
 
 // The dimensions, as rows: the kind and its value, red when a reference no

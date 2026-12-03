@@ -281,6 +281,8 @@ const char* NoteStyleToString(NoteStyle s) {
     return "datum";
   case NoteStyle::Fcf:
     return "fcf";
+  case NoteStyle::Weld:
+    return "weld";
   }
   return "text";
 }
@@ -294,6 +296,8 @@ bool NoteStyleFromString(const std::string& s, NoteStyle& out) {
     out = NoteStyle::Datum;
   else if (s == "fcf")
     out = NoteStyle::Fcf;
+  else if (s == "weld")
+    out = NoteStyle::Weld;
   else
     return false;
   return true;
@@ -301,7 +305,7 @@ bool NoteStyleFromString(const std::string& s, NoteStyle& out) {
 
 std::string UnknownNoteStyle(const std::string& given) {
   return "unknown note style '" + given +
-         "' (expected one of: text, balloon, datum, fcf)";
+         "' (expected one of: text, balloon, datum, fcf, weld)";
 }
 
 namespace {

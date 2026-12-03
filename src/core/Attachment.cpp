@@ -18,6 +18,7 @@
 #include "core/parts/FastenerProfile.h"
 #include "core/parts/FastenerTable.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -33,9 +34,12 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <Geom_Surface.hxx>
 #include <Standard_Failure.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Vertex.hxx>
@@ -1818,6 +1822,73 @@ FaceGap GapBetween(const FlatInstance& a, const ElementRef& faceA,
   }
   g.mm = *d;
   return g;
+}
+
+std::vector<glm::dvec3> EdgePoints(const FlatInstance& leaf,
+                                   const ElementRef& edge, int samples) {
+  std::vector<glm::dvec3> out;
+  if (leaf.part == nullptr || samples < 1)
+    return out;
+  for (const Body& b : leaf.part->GetBodies()) {
+    if (b.createdBy != edge.featureId)
+      continue;
+    const std::optional<int> idx = b.elementMap.ResolveEdge(edge.name);
+    if (!idx)
+      continue;
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(b.shape.GetShape(), TopAbs_EDGE, edges);
+    if (*idx < 0 || *idx >= edges.Extent())
+      return out;
+    BRepAdaptor_Curve c(TopoDS::Edge(edges(*idx + 1)));
+    const double t0 = c.FirstParameter(), t1 = c.LastParameter();
+    for (int k = 0; k <= samples; ++k) {
+      const gp_Pnt p = c.Value(t0 + (t1 - t0) * k / samples);
+      out.push_back(
+          glm::dvec3(leaf.world * glm::dvec4(p.X(), p.Y(), p.Z(), 1)));
+    }
+    return out;
+  }
+  return out;
+}
+
+std::vector<std::vector<glm::dvec3>>
+WeldToes(const FlatInstance& a, const ElementRef& faceA, const FlatInstance& b,
+         const ElementRef& faceB, double tolMm) {
+  std::vector<std::vector<glm::dvec3>> out;
+  if (a.part == nullptr || b.part == nullptr)
+    return out;
+  const DocFace fa = ResolveDocFace(*a.part, faceA, a.path);
+  const DocFace fb = ResolveDocFace(*b.part, faceB, b.path);
+  if (fa.body == nullptr || fb.body == nullptr)
+    return out;
+  const TopoDS_Shape sa = FaceShape(*fa.body, fa.face);
+  const TopoDS_Shape sb = FaceShape(*fb.body, fb.face);
+  if (sa.IsNull() || sb.IsNull())
+    return out;
+  const TopoDS_Shape wa = sa.Moved(LocOf(a.world));
+  const TopoDS_Shape wb = sb.Moved(LocOf(b.world));
+  // Each boundary edge of one face that lies on the other all along it --
+  // nine points, ends included -- is a toe, as a polyline in world mm.
+  const auto toes = [&](const TopoDS_Shape& face, const TopoDS_Shape& other) {
+    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+      BRepAdaptor_Curve c(TopoDS::Edge(e.Current()));
+      const double t0 = c.FirstParameter(), t1 = c.LastParameter();
+      std::vector<glm::dvec3> line;
+      bool on = true;
+      for (int k = 0; k <= 8 && on; ++k) {
+        const gp_Pnt p = c.Value(t0 + (t1 - t0) * k / 8.0);
+        const auto d =
+            ExactDistance(BRepBuilderAPI_MakeVertex(p).Vertex(), other);
+        on = d && *d <= tolMm;
+        line.push_back({p.X(), p.Y(), p.Z()});
+      }
+      if (on)
+        out.push_back(std::move(line));
+    }
+  };
+  toes(wa, wb);
+  toes(wb, wa);
+  return out;
 }
 
 FaceGap JointGap(const Joint& joint, const std::vector<FlatInstance>& leaves) {

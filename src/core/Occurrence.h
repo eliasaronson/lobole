@@ -360,12 +360,25 @@ struct Mate {
 // material. It places nothing: no solver sees it.
 enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
 
+// What a WELD joint says of its weld (vNEXT2,
+// docs/assemblies/README.md#a-welds-size): what a drawing's weld note writes
+// (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
+// whose size nobody has stated is still a weld.
+enum class WeldForm { Unstated, Fillet, Butt };
+struct WeldSpec {
+  WeldForm form = WeldForm::Unstated;
+  std::optional<double> aMm;      // a fillet's throat (ISO 2553 `a`), mm
+  std::optional<double> lengthMm; // unset: all along the joint
+  bool bothSides = false;         // welded on both sides of the joint
+};
+
 struct Joint {
   uint64_t id = 0;  // stable, shares the assembly's id counter
   std::string name; // display label (cosmetic)
   JointKind kind = JointKind::Weld;
   Connector a;
   Connector b;
+  std::optional<WeldSpec> weld; // a weld only
 };
 
 // A weld or a braze makes the two one piece (a weldment): what the BOM and an

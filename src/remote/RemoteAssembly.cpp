@@ -717,16 +717,28 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "piece: a weldment in `bom`, and an assembly study refuses it as a "
      "contact. Returns {id, name, kind, gap_mm}, with `faces` {a, b, "
      "contact_mm2} when they were found, and `joints` [{id, gap_mm, a, "
-     "b}] with `all`.",
-     "a, all, b, kind, name", remote::NoFlags,
+     "b}] with `all`. A weld may say its weld, `weld` {form?: "
+     "fillet|butt, a_mm? (a fillet's throat), length_mm? (absent: all "
+     "along), both_sides?} (docs/assemblies/README.md#a-welds-size): what "
+     "a drawing's weld note writes.",
+     "a, all, b, kind, name, weld", remote::NoFlags,
      "id:int, name:string, kind:string, gap_mm:number, faces?:{a:object, "
      "b:object, contact_mm2:number}, joints?:object[]"},
     {"remove_joint", "Remove a joint by `id` (list_joints names them).", "id",
      remote::NoFlags, "removed:int"},
+    {"set_joint_weld",
+     "Say (or change) a weld joint's weld: {joint: id, weld: {form?: "
+     "fillet|butt, a_mm?, length_mm?, both_sides?}}, or weld: null to "
+     "unstate it (docs/assemblies/README.md#a-welds-size). a_mm is a "
+     "fillet's throat (ISO 2553 `a`), length_mm the weld's length (absent: "
+     "all along the joint). Refused on a joint that is not a weld, for a "
+     "size that is not positive and for a throat on a butt weld. A drawing's "
+     "weld notes read it when they are drawn, so they change with it.",
+     "joint, weld", remote::NoFlags, "id:int, weld:object|null"},
     {"list_joints",
-     "The active assembly's joints, each {id, name, kind, a, b, gap_mm} "
-     "(the faces' distance now, mm; null with `why` when a side no longer "
-     "resolves).",
+     "The active assembly's joints, each {id, name, kind, a, b, gap_mm, "
+     "weld?} (the faces' distance now, mm; null with `why` when a side no "
+     "longer resolves; `weld` when a weld's form or size is stated).",
      "", remote::NoFlags, "joints:object[]"},
     {"check_attachment",
      "What HOLDS each part to the ground "
@@ -2296,6 +2308,8 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
                {"a", JointSideJson(a, j.a)},
                {"b", JointSideJson(a, j.b)},
                {"gap_mm", g.mm ? json(*g.mm) : json(nullptr)}};
+      if (j.weld)
+        row["weld"] = DocumentIO::WeldSpecToJson(*j.weld);
       if (!g.mm)
         row["why"] = g.why;
       rows.push_back(std::move(row));
@@ -2319,8 +2333,40 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
     a.RemoveJoint(id);
     return json{{"removed", id}};
   }
+  if (m == "set_joint_weld") {
+    // rpc-params: joint, weld
+    if (!p.contains("joint") || !p.at("joint").is_number_unsigned())
+      throw std::runtime_error("set_joint_weld needs `joint`, a joint id "
+                               "(list_joints)");
+    Joint* j = nullptr;
+    for (Joint& cand : a.GetJoints())
+      if (cand.id == p.at("joint").get<uint64_t>())
+        j = &cand;
+    if (j == nullptr)
+      throw std::runtime_error("no joint " + p.at("joint").dump() +
+                               " here (list_joints names them)");
+    if (!p.contains("weld"))
+      throw std::runtime_error("set_joint_weld needs `weld`: {form?, a_mm?, "
+                               "length_mm?, both_sides?}, or null to unstate "
+                               "it");
+    std::optional<WeldSpec> weld;
+    if (!p.at("weld").is_null()) {
+      if (j->kind != JointKind::Weld)
+        throw std::runtime_error(
+            "joint '" + j->name + "' is a " +
+            DocumentIO::JointKindToString(j->kind) +
+            "; only a weld carries a weld's form and size");
+      weld = DocumentIO::WeldSpecFromJson(p.at("weld"));
+    }
+    ui::SnapshotAssembly(state);
+    j->weld = weld;
+    a.BumpVersion();
+    return json{
+        {"id", j->id},
+        {"weld", weld ? DocumentIO::WeldSpecToJson(*weld) : json(nullptr)}};
+  }
   // add_joint
-  // rpc-params: a, all, b, kind, name
+  // rpc-params: a, all, b, kind, name, weld
   if (!p.contains("kind") || !p.at("kind").is_string())
     throw std::runtime_error("add_joint needs `kind`: one of " + [] {
       std::string s;
@@ -2336,6 +2382,13 @@ json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
                              "element}, inner_path?}");
   joint.a = JointSideFrom(state, p.at("a"), "a");
   joint.b = JointSideFrom(state, p.at("b"), "b");
+  if (p.contains("weld") && !p.at("weld").is_null()) {
+    if (joint.kind != JointKind::Weld)
+      throw std::runtime_error(
+          std::string("add_joint `weld` is a weld's form and size; a ") +
+          DocumentIO::JointKindToString(joint.kind) + " has none");
+    joint.weld = DocumentIO::WeldSpecFromJson(p.at("weld"));
+  }
   if (p.contains("name") && !p.at("name").is_string())
     throw std::runtime_error("add_joint `name` is a string");
   if (p.contains("all") && !p.at("all").is_boolean())
@@ -5397,7 +5450,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return JointRpc(state, m, p);
   };
   if (m == "add_joint") {
-    // rpc-params: a, all, b, kind, name
+    // rpc-params: a, all, b, kind, name, weld
+    // rpc-returns-from: src/remote/RemoteAssembly.cpp
+    return joints();
+  }
+  if (m == "set_joint_weld") {
+    // rpc-params: joint, weld
     // rpc-returns-from: src/remote/RemoteAssembly.cpp
     return joints();
   }

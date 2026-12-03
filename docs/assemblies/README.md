@@ -1399,6 +1399,17 @@ then marks each top-level occurrence holding a floating part with a dot
 and `floating`, its tooltip saying why, until the assembly changes. Joints
 are listed in the Model panel, Remove on a row's menu.
 
+### A weld's size
+
+A weld joint may say its weld (`Joint::weld`, a `WeldSpec`): its `form`
+(`fillet` or `butt`), a fillet's throat `a_mm` (ISO 2553's `a`), its
+`length_mm` (none: all along the joint) and `both_sides`. All optional: a
+weld nobody has sized is still a weld. `add_joint {weld}` states it,
+`set_joint_weld {joint, weld}` changes it (null unstates it), `list_joints`
+reports it. Refused on any other kind, for a size that is not positive and
+for a throat on a butt weld. Nothing in the attachment check reads it; a
+drawing's [weld notes](../drawings/README.md#weld-notes) write it.
+
 ## Clearance assertions
 
 A declared clearance between two top-level occurrences is a project
@@ -1643,7 +1654,7 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 - Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
   `src/remote/RemoteSources.cpp`.
 - Joints and attachment: `add_joint`, `remove_joint`, `list_joints`,
-  `check_attachment`.
+  `set_joint_weld`, `check_attachment`.
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in
   `src/remote/RemoteRequirements.cpp`).
@@ -1767,7 +1778,8 @@ one.
 ## Not built
 
 - A joint on EDGES (a fillet weld named by its toe line), and several faces
-  a side; a joint names one face on each part. A weld note on a drawing.
+  a side; a joint names one face on each part. A weld's strength from its
+  size; weld forms beyond a fillet and a square butt.
 - Joining where two parts touch from the GUI: the Joint tool asks for a
   face on each part; `add_joint` without faces is the RPC's.
 

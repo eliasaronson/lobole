@@ -71,6 +71,10 @@ as a cache ([saved projections](README.md#saved-projections)).
   on an occurrence, shows that part's item number from the list.
   `layout_balloons` puts one on every row for you, round the views you name,
   with no two leaders crossing.
+- **Weld notes**: `layout_weld_notes` puts an ISO 2553 weld symbol on every
+  weld joint of the assembly the views show, its arrow on the weld's toe,
+  its size and length read from the joint (`set_joint_weld`); see
+  [weld notes](README.md#weld-notes).
 - **Datum**: a `datum` note — the letter in a box, a triangle on the
   feature. It is a datum FEATURE: a feature control frame names it by its
   letter, so each letter is used once on a sheet (and never I, O or Q).
@@ -187,6 +191,8 @@ add_drawing_note {text, position: [x, y], view?, ref?: {feature_id, element}
                   fcf?: {symbol, tolerance_mm, diameter?, modifier?: "mmc"|"lmc",
                          datums?: ["A", "B"]}, dim?, dry_run?}
 layout_balloons {views: [ids]} # a balloon on every parts-list row, none crossing
+layout_weld_notes {views: [ids]}       # a weld symbol on every weld joint shown
+set_weld_note {view, joint, shown}     # hide one, or show it again
 list_drawing_notes / remove_drawing_note {id}
 check_drawing {drawing?}       # stale views, dangling refs, overlapping labels
 export_drawing {path}          # .svg or .pdf

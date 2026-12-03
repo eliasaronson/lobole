@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "app/guitests/GuiTestsCommon.h"
+#include "core/Attachment.h"
 #include "core/drawing/DrawingProjection.h" // ProjectPoint
+#include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
@@ -638,6 +640,81 @@ void RegisterDrawingGuiTests(ImGuiTestEngine* engine) {
     ToolbarClick(ctx, "###tb_dwg_balloons");
     ctx->Yield(3);
     IM_CHECK_EQ(NotesOfStyle(NoteStyle::Balloon), (size_t)2);
+  };
+
+  // "Lay out weld notes" on an assembly view's row: one weld symbol per
+  // weld joint the view shows, its arrow on the toe and its words the
+  // joint's (docs/drawings/README.md#weld-notes).
+  t = IM_REGISTER_TEST(engine, "drawing", "weld_notes_from_the_view_row");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    Doc()->AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::dvec3(0.0), 80, 40, 8));
+    ctx->Yield(2);
+    const uint64_t plate = s_App->parts[s_App->activePart].id;
+    ui::SetActivePart(*s_App, ui::AddPart(*s_App, "Upright"));
+    Doc()->AddFeature(
+        std::make_unique<BoxFeature>("Upright", glm::dvec3(0.0), 8, 20, 40));
+    ctx->Yield(2);
+    const uint64_t upright = s_App->parts[s_App->activePart].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Weldment");
+    ui::SetActivePart(*s_App, asmIdx);
+    const uint64_t weldment = s_App->parts[asmIdx].id;
+    Occurrence o;
+    o.name = "Plate";
+    o.partId = plate;
+    o.fixed = true;
+    const uint64_t base = s_App->assembly->AddOccurrence(o);
+    o.name = "Upright";
+    o.partId = upright;
+    o.position = glm::dvec3(36.0, 10.0, 8.0);
+    const uint64_t up = s_App->assembly->AddOccurrence(o);
+    ctx->Yield(3);
+    const auto leaves = ui::FlattenActiveAssembly(*s_App);
+    const auto la = attach::LeafOf(leaves, {up});
+    const auto lb = attach::LeafOf(leaves, {base});
+    IM_CHECK(la.has_value() && lb.has_value());
+    const attach::Touching touch =
+        attach::TouchingFaces(leaves[*la], leaves[*lb]);
+    IM_CHECK(!touch.pairs.empty());
+    Joint j;
+    j.name = "Fillet";
+    j.kind = JointKind::Weld;
+    j.a.occurrenceId = up;
+    j.a.anchor.face = touch.pairs.front().a;
+    j.b.occurrenceId = base;
+    j.b.anchor.face = touch.pairs.front().b;
+    WeldSpec w;
+    w.form = WeldForm::Fillet;
+    w.aMm = 4.0;
+    j.weld = w;
+    s_App->assembly->AddJoint(j);
+    ctx->Yield(2);
+    ui::SetActivePart(*s_App, ui::AddDrawing(*s_App, "Sheet"));
+    ctx->Yield(3);
+    DrawingView v;
+    v.name = "front";
+    v.sourceDocId = weldment;
+    v.orientation = ViewOrientation::Front;
+    v.scale = 0.0;
+    const uint64_t view = ui::AddDrawingViewPlaced(*s_App, v);
+    ctx->Yield(3);
+
+    const std::string row = "//###Model/**/###dwg_view_" + std::to_string(view);
+    ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/###dwg_view_weld_notes");
+    ctx->Yield(3);
+    ctx->LogInfo("%s", s_App->drawingMessage.c_str());
+    IM_CHECK(!s_App->drawingMessageIsError);
+    IM_CHECK_EQ(NotesOfStyle(NoteStyle::Weld), (size_t)1);
+    for (const DrawingNote& n : s_App->drawing->GetNotes())
+      if (n.style == NoteStyle::Weld) {
+        const drawing::ResolvedNote rn = ui::ResolveDrawingNote(*s_App, n);
+        IM_CHECK(rn.resolved);
+        IM_CHECK(rn.hasLeader);
+        IM_CHECK_STR_EQ(rn.weldSize.c_str(), "a4");
+      }
   };
 
   // The drawing sessions' half of the defaults gate

@@ -222,6 +222,113 @@ TEST_CASE("Balloons, datums and tables draw from one description",
   CHECK(drawing::NoteGraphics(plain).empty());
 }
 
+TEST_CASE("A weld note draws its ISO 2553 symbol from what its joint says",
+          "[drawing][notes][weld]") {
+  // docs/drawings/README.md#weld-notes
+  drawing::ResolvedNote weld;
+  weld.style = NoteStyle::Weld;
+  weld.pos = {100, 100};
+  weld.hasLeader = true;
+  weld.anchor = {60, 80};
+  weld.weldSymbol = drawing::WeldSymbol::Fillet;
+  weld.weldSize = "a4";
+  weld.weldLength = "60";
+  weld.text = "a4 fillet, 60 long";
+  const double w = drawing::WeldNoteWidth(weld);
+  const auto one = drawing::NoteGraphics(weld);
+  // The reference line across the note, at its height.
+  bool reference = false, dashed = false;
+  int below = 0, above = 0;
+  for (const auto& l : one.lines) {
+    if (std::abs(l.a.y - 100) < 1e-9 && std::abs(l.b.y - 100) < 1e-9 &&
+        std::abs(std::abs(l.b.x - l.a.x) - w) < 1e-9 && !l.dashed)
+      reference = true;
+    dashed = dashed || l.dashed;
+    for (const glm::dvec2& p : {l.a, l.b}) {
+      below += p.y < 100 - 1e-9 && p.y > 95 ? 1 : 0;
+      above += p.y > 100 + 1e-9 && p.y < 105 && !l.dashed ? 1 : 0;
+    }
+  }
+  CHECK(reference);
+  CHECK(dashed); // one side: the identification line
+  CHECK(below > 0);
+  CHECK(above == 0); // the triangle on the arrow side only
+  // The size before the symbol, the length after it.
+  REQUIRE(one.texts.size() == 2);
+  CHECK(one.texts[0].text == "a4");
+  CHECK(one.texts[1].text == "60");
+  CHECK(one.texts[0].pos.x < one.texts[1].pos.x);
+  // The arrowhead on the toe, from the end of the line nearer it.
+  REQUIRE(one.fills.size() == 1);
+  CHECK(glm::length(one.fills[0][0] - weld.anchor) < 1e-9);
+  glm::dvec2 mn, mx;
+  drawing::NoteBox(weld, mn, mx);
+  CHECK(mx.x - mn.x == Approx(w));
+
+  weld.weldBothSides = true;
+  const auto both = drawing::NoteGraphics(weld);
+  bool anyDashed = false;
+  int up = 0;
+  for (const auto& l : both.lines) {
+    anyDashed = anyDashed || l.dashed;
+    for (const glm::dvec2& p : {l.a, l.b})
+      up += p.y > 100 + 1e-9 && p.y < 105 ? 1 : 0;
+  }
+  CHECK_FALSE(anyDashed);
+  CHECK(up > 0);
+  CHECK(both.texts.size() == 4); // the numbers on both sides
+
+  // Nothing stated: the reference line and the arrow, no symbol, no
+  // numbers, no identification line.
+  drawing::ResolvedNote bare;
+  bare.style = NoteStyle::Weld;
+  bare.pos = {100, 100};
+  const auto plain = drawing::NoteGraphics(bare);
+  CHECK(plain.lines.size() == 1);
+  CHECK(plain.texts.empty());
+}
+
+TEST_CASE("Drawing golden loads and round-trips (vNEXT2 weld notes)",
+          "[drawing][serialization][golden][weld]") {
+  const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
+                                       "tests" / "golden" / "drawing" /
+                                       "vNEXT2-weld-notes.json";
+  auto dwg = testio::LoadDrawing(golden.string());
+  REQUIRE(dwg != nullptr);
+  REQUIRE(dwg->GetNotes().size() == 1);
+  const DrawingNote& n = dwg->GetNotes()[0];
+  CHECK(n.style == NoteStyle::Weld);
+  CHECK(n.joint == 5);
+  CHECK(dwg->GetViews()[0].hiddenWelds == std::vector<uint64_t>{6});
+  const std::filesystem::path tmp =
+      std::filesystem::temp_directory_path() / "dwg_weld_rt.json";
+  REQUIRE(testio::SaveDrawing(*dwg, tmp.string()));
+  auto back = testio::LoadDrawing(tmp.string());
+  REQUIRE(back != nullptr);
+  CHECK(back->GetNotes()[0].joint == 5);
+  CHECK(back->GetViews()[0].hiddenWelds == std::vector<uint64_t>{6});
+  std::filesystem::remove(tmp);
+
+  std::ifstream in(golden);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  const std::string text = ss.str();
+  for (const auto& [from, to] :
+       {std::pair{"\"style\": \"weld\"", "\"style\": \"text\""},
+        std::pair{"\"joint\": 5", "\"joint\": 0"},
+        std::pair{"\"style\": \"weld\"", "\"style\": \"seam\""},
+        std::pair{"\"hidden_welds\": [6]", "\"hidden_welds\": [\"six\"]"}}) {
+    INFO(to);
+    std::string t = text;
+    t.replace(t.find(from), std::string(from).size(), to);
+    const std::filesystem::path p =
+        std::filesystem::temp_directory_path() / "dwg_weld_bad.json";
+    std::ofstream(p) << t;
+    CHECK(testio::LoadDrawing(p.string()) == nullptr);
+    std::filesystem::remove(p);
+  }
+}
+
 TEST_CASE("A leader stops at the side of its words", "[drawing][notes]") {
   const glm::dvec2 at{100, 100};
   const glm::dvec2 left = drawing::LeaderEnd({50, 100}, at, "ABC");

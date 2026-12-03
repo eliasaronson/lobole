@@ -1123,6 +1123,66 @@ std::vector<std::string> JointKindNames() {
   return out;
 }
 
+namespace {
+constexpr std::pair<const char*, WeldForm> kWeldForms[] = {
+    {"fillet", WeldForm::Fillet}, {"butt", WeldForm::Butt}};
+} // namespace
+
+json WeldSpecToJson(const WeldSpec& w) {
+  json j = json::object();
+  for (const auto& [name, f] : kWeldForms)
+    if (f == w.form)
+      j["form"] = name;
+  if (w.aMm)
+    j["a_mm"] = *w.aMm;
+  if (w.lengthMm)
+    j["length_mm"] = *w.lengthMm;
+  if (w.bothSides)
+    j["both_sides"] = true;
+  return j;
+}
+
+WeldSpec WeldSpecFromJson(const json& j) {
+  if (!j.is_object())
+    throw std::runtime_error("a joint's weld is an object {form?, a_mm?, "
+                             "length_mm?, both_sides?}");
+  readctx::RefuseUnknownKeys(j, {"form", "a_mm", "length_mm", "both_sides"},
+                             "joint weld");
+  WeldSpec w;
+  if (j.contains("form")) {
+    const std::string f =
+        j.at("form").is_string() ? j.at("form").get<std::string>() : "";
+    bool known = false;
+    for (const auto& [name, form] : kWeldForms)
+      if (f == name) {
+        w.form = form;
+        known = true;
+      }
+    if (!known)
+      throw std::runtime_error("unknown weld form '" + j.at("form").dump() +
+                               "' (expected one of: " + NameList(kWeldForms) +
+                               ")");
+  }
+  for (const auto& [key, field] :
+       {std::pair{"a_mm", &w.aMm}, std::pair{"length_mm", &w.lengthMm}}) {
+    if (!j.contains(key))
+      continue;
+    if (!j.at(key).is_number() || !(j.at(key).get<double>() > 0.0))
+      throw std::runtime_error(std::string("a weld's ") + key +
+                               " is a positive number of millimetres");
+    *field = j.at(key).get<double>();
+  }
+  if (w.aMm && w.form == WeldForm::Butt)
+    throw std::runtime_error("a_mm is a fillet weld's throat; a butt weld "
+                             "has none");
+  if (j.contains("both_sides")) {
+    if (!j.at("both_sides").is_boolean())
+      throw std::runtime_error("a weld's both_sides is true or false");
+    w.bothSides = j.at("both_sides").get<bool>();
+  }
+  return w;
+}
+
 json JointToJson(const Joint& joint) {
   json j;
   j["type"] = "Joint";
@@ -1131,19 +1191,28 @@ json JointToJson(const Joint& joint) {
   j["kind"] = JointKindToString(joint.kind);
   j["a"] = ConnectorToJson(joint.a);
   j["b"] = ConnectorToJson(joint.b);
+  if (joint.weld) // vNEXT2
+    j["weld"] = WeldSpecToJson(*joint.weld);
   return j;
 }
 
 Joint JointFromJson(const json& j) {
   readctx::RequireTag(j, "Joint", "joint");
-  readctx::RefuseUnknownKeys(j, {"type", "id", "name", "kind", "a", "b"},
-                             "joint");
+  readctx::RefuseUnknownKeys(
+      j, {"type", "id", "name", "kind", "a", "b", "weld"}, "joint");
   Joint joint;
   joint.id = j.at("id").get<uint64_t>();
   joint.name = j.value("name", std::string{});
   joint.kind = JointKindFromString(j.at("kind").get<std::string>());
   joint.a = ConnectorFromJson(j.at("a"));
   joint.b = ConnectorFromJson(j.at("b"));
+  if (j.contains("weld")) { // vNEXT2
+    if (joint.kind != JointKind::Weld)
+      throw std::runtime_error("joint " + std::to_string(joint.id) +
+                               ": only a weld carries `weld`, and this is a " +
+                               JointKindToString(joint.kind));
+    joint.weld = WeldSpecFromJson(j.at("weld"));
+  }
   for (const Connector* c : {&joint.a, &joint.b})
     if (c->anchor.origin || c->anchor.frameId != 0 || !c->anchor.face.IsSet())
       throw std::runtime_error(

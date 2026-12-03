@@ -393,6 +393,7 @@ into the history above, numbered, when the branch lands
 | v | Change |
 |---|--------|
 | vNEXT | An occurrence of a sub-assembly may carry `transform.mirror: true`: the whole unit as the other hand, every part in it reflected and its standard parts kept in their own hand ([mirrored sub-assemblies](../assemblies/README.md#mirrored-sub-assemblies)); a flexible unit's `inner_poses` stay in its own frame. An older build refuses it. Golden `vNEXT-mirrored-subassembly` (assembly) |
+| vNEXT2 | A weld joint may carry `weld` {`form`?: `fillet` \| `butt`, `a_mm`?, `length_mm`?, `both_sides`?}, its weld's form and size ([a weld's size](../assemblies/README.md#a-welds-size)); a drawing note may be of style `weld`, naming its joint in `joint`, and a drawing view may carry `hidden_welds` [joint ids] ([weld notes](../drawings/README.md#weld-notes)). `weld` on another kind, an unknown key or form, a size that is not positive, a throat on a butt weld, `joint` on another style or a weld note without one are refused; an older build refuses the keys. Goldens `vNEXT2-joint-weld` (assembly), `vNEXT2-weld-notes` (drawing) |
 
 ## Paths in a project
 

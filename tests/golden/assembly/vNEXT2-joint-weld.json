@@ -1,0 +1,112 @@
+{
+  "format": "designer-document",
+  "version": 254,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Tube",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Tab",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          20.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "joints": [
+    {
+      "type": "Joint",
+      "id": 3,
+      "name": "Tab fillet",
+      "kind": "weld",
+      "a": {
+        "occurrence": 1,
+        "anchor": {
+          "face": {
+            "feature_id": 1,
+            "element": "1/face5"
+          }
+        }
+      },
+      "b": {
+        "occurrence": 2,
+        "anchor": {
+          "face": {
+            "feature_id": 1,
+            "element": "1/face4"
+          }
+        }
+      },
+      "weld": {
+        "form": "fillet",
+        "a_mm": 4.0,
+        "length_mm": 60.0,
+        "both_sides": true
+      }
+    },
+    {
+      "type": "Joint",
+      "id": 4,
+      "name": "Tab root",
+      "kind": "weld",
+      "a": {
+        "occurrence": 1,
+        "anchor": {
+          "face": {
+            "feature_id": 1,
+            "element": "1/face2"
+          }
+        }
+      },
+      "b": {
+        "occurrence": 2,
+        "anchor": {
+          "face": {
+            "feature_id": 1,
+            "element": "1/face3"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -24,6 +24,7 @@
 #include "cad/FaceSelector.h"
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
+#include "core/Attachment.h"
 #include "core/Command.h"
 #include "core/ElementHistory.h" // topo::ResolveEdgeOnBody (blend edge picks)
 #include "core/Expression.h"
@@ -1527,6 +1528,39 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
     DrawingNote table = note;
     table.text = BomTableText(state, *bom, note.text);
     return drawing::ResolveNote(table, sheetView, symbols);
+  }
+  if (note.style == NoteStyle::Weld) {
+    // Everything it says is its joint's, read now: an edit of the weld
+    // redraws it (docs/drawings/README.md#weld-notes).
+    const AssemblyDocument* asmDoc =
+        view ? AssemblyDocById(state, view->sourceDocId) : nullptr;
+    if (asmDoc == nullptr)
+      return unresolved("weld", "a weld note stands on a view of an assembly");
+    const Joint* joint = asmDoc->FindJointById(note.joint);
+    if (joint == nullptr || joint->kind != JointKind::Weld)
+      return unresolved("weld", "joint " + std::to_string(note.joint) +
+                                    " is no longer a weld of that assembly");
+    DrawingNote shown = note;
+    shown.text = WeldNoteText(*joint);
+    drawing::ResolvedNote rn = drawing::ResolveNote(shown, sheetView, symbols);
+    if (joint->weld) {
+      const WeldSpec& w = *joint->weld;
+      rn.weldSymbol = w.form == WeldForm::Fillet ? drawing::WeldSymbol::Fillet
+                      : w.form == WeldForm::Butt
+                          ? drawing::WeldSymbol::Butt
+                          : drawing::WeldSymbol::Unstated;
+      rn.weldBothSides = w.bothSides;
+      char buf[32];
+      if (w.aMm) {
+        std::snprintf(buf, sizeof buf, "a%g", *w.aMm);
+        rn.weldSize = buf;
+      }
+      if (w.lengthMm) {
+        std::snprintf(buf, sizeof buf, "%g", *w.lengthMm);
+        rn.weldLength = buf;
+      }
+    }
+    return rn;
   }
   if (note.style == NoteStyle::Balloon && note.text.empty()) {
     // The item number of the part the leader points at, in the same list
@@ -3072,6 +3106,327 @@ bool LayoutDrawingBalloons(AppState& state,
                                bom->rows[item.row - 1].partName, pl.centre});
     }
   }
+  return true;
+}
+
+std::string WeldNoteText(const Joint& joint) {
+  std::string out;
+  char buf[48];
+  const WeldSpec w = joint.weld.value_or(WeldSpec{});
+  if (w.aMm) {
+    std::snprintf(buf, sizeof buf, "a%g ", *w.aMm);
+    out += buf;
+  }
+  out += w.form == WeldForm::Fillet ? "fillet"
+         : w.form == WeldForm::Butt ? "butt"
+                                    : "weld";
+  if (w.lengthMm) {
+    std::snprintf(buf, sizeof buf, ", %g long", *w.lengthMm);
+    out += buf;
+  }
+  if (w.bothSides)
+    out += ", both sides";
+  return out;
+}
+
+bool LayoutDrawingWeldNotes(AppState& state,
+                            const std::vector<uint64_t>& viewIds,
+                            WeldNoteLayoutReport& report, std::string* error,
+                            bool update, const std::vector<uint64_t>& joints) {
+  const auto fail = [&](std::string why) {
+    if (error)
+      *error = std::move(why);
+    return false;
+  };
+  if (!state.drawing)
+    return fail("the active document is not a drawing");
+  if (viewIds.empty())
+    return fail("name the views the weld notes go on (`views`)");
+  uint64_t source = 0;
+  for (uint64_t id : viewIds) {
+    const DrawingView* v = state.drawing->FindView(id);
+    if (!v)
+      return fail("no view " + std::to_string(id) + " on this sheet");
+    if (!AssemblyDocById(state, v->sourceDocId))
+      return fail("view '" + v->name +
+                  "' draws a part; weld notes are an assembly's joints");
+    if (source != 0 && v->sourceDocId != source)
+      return fail("the views are of different assemblies");
+    source = v->sourceDocId;
+  }
+  const AssemblyDocument* asmDoc = AssemblyDocById(state, source);
+  for (uint64_t j : joints) {
+    const Joint* joint = asmDoc->FindJointById(j);
+    if (joint == nullptr || joint->kind != JointKind::Weld)
+      return fail("joint " + std::to_string(j) +
+                  " is not a weld of that assembly (list_joints names them)");
+  }
+  if (update)
+    UpdateDrawingRendersNow(state);
+  for (uint64_t id : viewIds)
+    if (DrawingViewProjecting(state, id))
+      return fail("view '" + state.drawing->FindView(id)->name +
+                  "' is still projecting; lay the weld notes out once it "
+                  "has landed");
+  for (uint64_t id : viewIds)
+    if (!state.drawingRenders.contains(id) ||
+        !state.drawingRenders.at(id).hasGeometry)
+      return fail("view " + std::to_string(id) + " has no projection: " +
+                  (state.drawingRenders.contains(id)
+                       ? state.drawingRenders.at(id).error
+                       : std::string("update the drawing")));
+  const auto flat = assembly::Flatten(*asmDoc, PartResolverFor(state),
+                                      AssemblyResolverFor(state));
+  if (!flat)
+    return fail("the assembly cannot be walked: " + flat.error());
+
+  // Each weld on the view that shows the most of its toe lines.
+  struct Item {
+    uint64_t joint = 0;
+    std::string text;
+    std::vector<AnchorRef> anchors;
+  };
+  std::map<uint64_t, std::vector<Item>> byView;
+  size_t found = 0;
+  for (const Joint& joint : asmDoc->GetJoints()) {
+    if (joint.kind != JointKind::Weld)
+      continue;
+    if (!joints.empty() &&
+        std::find(joints.begin(), joints.end(), joint.id) == joints.end())
+      continue;
+    const std::string label =
+        "joint " + std::to_string(joint.id) + " '" + joint.name + "'";
+    const auto leafOf = [&](const Connector& c) {
+      std::vector<uint64_t> path{c.occurrenceId};
+      path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
+      return attach::LeafOf(*flat, path);
+    };
+    const auto la = leafOf(joint.a), lb = leafOf(joint.b);
+    if (!la || !lb) {
+      report.unplaced.push_back(label + ": a side names no part");
+      continue;
+    }
+    // The toe lines in the world, then on each view: the anchors are
+    // points on either side's visible edges that lie on one, so the arrow
+    // ends where the weld runs whichever part's line the view draws there
+    // (from the front, the plate's top edge in front of the upright's).
+    const auto toes =
+        attach::WeldToes((*flat)[*la], joint.a.anchor.face, (*flat)[*lb],
+                         joint.b.anchor.face, attach::kJointTouchMm);
+    uint64_t bestView = 0;
+    std::vector<AnchorRef> best;
+    for (uint64_t v : viewIds) {
+      const DrawingView* dv = state.drawing->FindView(v);
+      const bool listed =
+          std::find(joints.begin(), joints.end(), joint.id) != joints.end();
+      if (!listed && std::find(dv->hiddenWelds.begin(), dv->hiddenWelds.end(),
+                               joint.id) != dv->hiddenWelds.end())
+        continue;
+      if (dv->explodedView != 0)
+        continue; // its parts stand apart: no toe is where the weld is
+      glm::dvec3 viewDir, up;
+      ViewAxes(*dv, viewDir, up);
+      const double scale = dv->scale != 0.0 ? dv->scale : 1.0;
+      const glm::dvec2 at = DrawingFoldedPosition(state, *dv).pos;
+      std::vector<std::vector<glm::dvec2>> onSheet;
+      for (const auto& line : toes) {
+        std::vector<glm::dvec2> pts;
+        for (const glm::dvec3& p : line)
+          pts.push_back(at + scale * drawing::ProjectPoint(p, viewDir, up));
+        onSheet.push_back(std::move(pts));
+      }
+      const drawing::SheetView& sv = state.drawingRenders.at(v);
+      std::vector<AnchorRef> anchors;
+      // Both parts' lines meet at a toe, so no clearance from the
+      // neighbour is asked.
+      // A point counts where the edge it is on passes through the toe IN
+      // THE MODEL there: from the top, the upright's top outline is drawn
+      // over its foot, and is not the weld.
+      const auto toSheet = [&](const glm::dvec3& p) {
+        return at + scale * drawing::ProjectPoint(p, viewDir, up);
+      };
+      const auto onToe3d = [&](const glm::dvec3& p) {
+        for (const auto& line : toes)
+          for (size_t i = 0; i + 1 < line.size(); ++i) {
+            const glm::dvec3 d = line[i + 1] - line[i];
+            const double L2 = glm::dot(d, d);
+            const double t =
+                L2 > 0.0 ? std::clamp(glm::dot(p - line[i], d) / L2, 0.0, 1.0)
+                         : 0.0;
+            if (glm::length(line[i] + t * d - p) < 0.2)
+              return true;
+          }
+        return false;
+      };
+      for (const size_t leaf : {*la, *lb})
+        for (AnchorRef& a :
+             BalloonAnchors(sv, v, (*flat)[leaf].rootOccurrenceId, 0.0)) {
+          bool onToe = false;
+          for (const auto& pts : onSheet)
+            onToe =
+                onToe || (pts.size() >= 2 && PointToPolyline(a.at, pts) < 0.05);
+          if (!onToe || !a.ref.edge.IsSet())
+            continue;
+          bool there = false;
+          for (const glm::dvec3& p :
+               attach::EdgePoints((*flat)[leaf], a.ref.edge, 64))
+            there =
+                there || (glm::length(toSheet(p) - a.at) < 0.3 && onToe3d(p));
+          if (there)
+            anchors.push_back(a);
+        }
+      if (anchors.size() > best.size()) {
+        best = std::move(anchors);
+        bestView = v;
+      }
+    }
+    if (bestView == 0) {
+      report.unplaced.push_back(
+          label + ": none of these views draws its toe line visibly (hidden "
+                  "by the view, behind another part, or seen end on)");
+      continue;
+    }
+    ++found;
+    byView[bestView].push_back(
+        {joint.id, WeldNoteText(joint), std::move(best)});
+  }
+  if (!joints.empty() && found == 0)
+    return fail(report.unplaced.empty() ? std::string("nothing to place")
+                                        : report.unplaced.front());
+
+  SnapshotDrawing(state);
+  // The weld notes already on these views go -- only the named joints' when
+  // `joints` names some -- and a named joint is shown again.
+  {
+    auto& notes = state.drawing->GetNotes();
+    const auto named = [&](uint64_t j) {
+      return joints.empty() ||
+             std::find(joints.begin(), joints.end(), j) != joints.end();
+    };
+    notes.erase(std::remove_if(notes.begin(), notes.end(),
+                               [&](const DrawingNote& n) {
+                                 return n.style == NoteStyle::Weld &&
+                                        named(n.joint) &&
+                                        std::find(viewIds.begin(),
+                                                  viewIds.end(),
+                                                  n.viewId) != viewIds.end();
+                               }),
+                notes.end());
+    for (uint64_t v : viewIds) {
+      DrawingView* dv = state.drawing->FindView(v);
+      for (uint64_t j : joints)
+        std::erase(dv->hiddenWelds, j);
+    }
+    state.drawing->BumpVersion();
+  }
+
+  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
+  std::vector<std::pair<glm::dvec2, glm::dvec2>> taken;
+  taken.push_back({chrome.titleBlockMin, chrome.titleBlockMax});
+  AvoidViewTexts(state, taken);
+  for (const DrawingDim& dm : state.drawing->GetDims()) {
+    const drawing::ResolvedDim rd = ResolveDrawingDim(state, dm);
+    if (!rd.resolved)
+      continue;
+    glm::dvec2 mn, mx;
+    drawing::DimLabelBox(rd, mn, mx);
+    taken.push_back({mn, mx});
+  }
+  for (const DrawingNote& n : state.drawing->GetNotes()) {
+    const auto rn = ResolveDrawingNote(state, n);
+    glm::dvec2 mn, mx;
+    drawing::NoteBox(rn, mn, mx);
+    taken.push_back({mn, mx});
+  }
+  for (uint64_t v : viewIds) {
+    auto it = byView.find(v);
+    if (it == byView.end())
+      continue;
+    const drawing::SheetView& sv = state.drawingRenders.at(v);
+    drawing::BalloonLayoutInput in;
+    in.viewMin = sv.bboxMin;
+    in.viewMax = sv.bboxMax;
+    in.borderMin = chrome.borderMin;
+    in.borderMax = chrome.borderMax;
+    in.avoid = taken;
+    for (const auto& [id, other] : state.drawingRenders)
+      if (id != v && other.hasGeometry)
+        in.avoid.push_back({other.bboxMin, other.bboxMax});
+    std::vector<double> halfWidth;
+    for (const Item& item : it->second) {
+      // Placed as a balloon as wide as the note: its reference line's
+      // middle where the balloon's centre would be.
+      DrawingNote probe;
+      probe.style = NoteStyle::Weld;
+      probe.joint = item.joint;
+      probe.viewId = v;
+      const drawing::ResolvedNote rn = ResolveDrawingNote(state, probe);
+      drawing::BalloonItem bi;
+      bi.radius = 0.5 * drawing::WeldNoteWidth(rn);
+      halfWidth.push_back(bi.radius);
+      for (const AnchorRef& a : item.anchors)
+        bi.anchors.push_back({a.at, a.cost});
+      in.items.push_back(std::move(bi));
+    }
+    const drawing::BalloonLayout layout = drawing::LayoutBalloons(in);
+    if (!layout.error.empty()) {
+      const DrawingView* dv = state.drawing->FindView(v);
+      return fail("view '" + (dv ? dv->name : std::to_string(v)) +
+                  "': " + layout.error);
+    }
+    for (size_t i = 0; i < it->second.size(); ++i) {
+      const Item& item = it->second[i];
+      const drawing::BalloonPlacement& pl = layout.placements[i];
+      DrawingNote n;
+      n.style = NoteStyle::Weld;
+      n.viewId = v;
+      n.joint = item.joint;
+      n.leader = item.anchors[pl.anchor].ref;
+      n.pos = pl.centre;
+      const uint64_t id = state.drawing->AddNote(n);
+      const double r = halfWidth[i];
+      taken.push_back({pl.centre - glm::dvec2(r), pl.centre + glm::dvec2(r)});
+      report.placed.push_back({id, v, item.joint, item.text, pl.centre});
+    }
+  }
+  return true;
+}
+
+bool SetWeldNoteShown(AppState& state, uint64_t viewId, uint64_t jointId,
+                      bool shown, WeldNoteLayoutReport* report,
+                      std::string* why) {
+  const auto fail = [&](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return false;
+  };
+  if (!state.drawing)
+    return fail("the active document is not a drawing");
+  DrawingView* view = state.drawing->FindView(viewId);
+  if (view == nullptr)
+    return fail("no view " + std::to_string(viewId) + " on this sheet");
+  const AssemblyDocument* asmDoc = AssemblyDocById(state, view->sourceDocId);
+  if (asmDoc == nullptr)
+    return fail("view '" + view->name +
+                "' draws a part; weld notes are an assembly's joints");
+  const Joint* joint = asmDoc->FindJointById(jointId);
+  if (joint == nullptr || joint->kind != JointKind::Weld)
+    return fail("joint " + std::to_string(jointId) +
+                " is not a weld of that assembly (list_joints names them)");
+  if (shown) {
+    WeldNoteLayoutReport local;
+    return LayoutDrawingWeldNotes(state, {viewId}, report ? *report : local,
+                                  why, true, {jointId});
+  }
+  SnapshotDrawing(state);
+  std::erase_if(state.drawing->GetNotes(), [&](const DrawingNote& n) {
+    return n.style == NoteStyle::Weld && n.joint == jointId &&
+           n.viewId == viewId;
+  });
+  if (std::find(view->hiddenWelds.begin(), view->hiddenWelds.end(), jointId) ==
+      view->hiddenWelds.end())
+    view->hiddenWelds.push_back(jointId);
+  state.drawing->BumpVersion();
   return true;
 }
 

@@ -234,6 +234,41 @@ bool LayoutDrawingBalloons(AppState& state,
                            BalloonLayoutReport& report, std::string* error,
                            bool update = true);
 
+// A weld note for every weld joint of the views' assembly
+// (docs/drawings/README.md#weld-notes): on each view in `viewIds` that draws
+// a toe line of it visibly -- an edge of one side's part lying on the other
+// side's face -- unless the view hides it (`hiddenWelds`), its leader on that
+// edge, the notes on a ring round the view as balloons are. The weld notes
+// already on those views are replaced. One undo step. `update` as
+// LayoutDrawingBalloons. `joints` narrows it to those joints and leaves the
+// views' other weld notes standing (set_weld_note's show).
+struct WeldNoteLayoutReport {
+  struct Placed {
+    uint64_t note = 0, view = 0, joint = 0;
+    std::string text;
+    glm::dvec2 position{0.0};
+  };
+  std::vector<Placed> placed;
+  std::vector<std::string> unplaced; // a joint no view shows, and why
+};
+bool LayoutDrawingWeldNotes(AppState& state,
+                            const std::vector<uint64_t>& viewIds,
+                            WeldNoteLayoutReport& report, std::string* error,
+                            bool update = true,
+                            const std::vector<uint64_t>& joints = {});
+
+// Hides one joint's weld note on a view (its note goes, and the view lists
+// the joint in `hiddenWelds`, so a later layout leaves it off) or shows it
+// again (placed as the layout would). One undo step. False with `why` when
+// the view or the joint is not there, or a shown note has no visible toe.
+bool SetWeldNoteShown(AppState& state, uint64_t viewId, uint64_t jointId,
+                      bool shown, WeldNoteLayoutReport* report,
+                      std::string* why);
+
+// What a weld note says of its joint, as words ("a4 fillet, 60, both
+// sides"; "weld" when nothing is stated).
+std::string WeldNoteText(const Joint& joint);
+
 // The next free letter for a section or detail view on the active sheet
 // (A, B, ... skipping I, O and Q, and those its sections and details use).
 std::string NextViewLetter(AppState& state);

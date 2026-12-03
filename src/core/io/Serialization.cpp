@@ -2337,6 +2337,8 @@ json DrawingViewToJson(const DrawingView& v) {
   }
   if (v.explodedView != 0) // v203
     j["exploded_view"] = v.explodedView;
+  if (!v.hiddenWelds.empty()) // vNEXT2
+    j["hidden_welds"] = v.hiddenWelds;
   // Each number's text beside it (`scale_expr`, `position_expr` [x, y]):
   // v224, docs/drawings/README.md#numbers-that-are-expressions.
   drawing::VisitViewExprs(
@@ -2351,7 +2353,7 @@ DrawingView DrawingViewFromJson(const json& j) {
       {"id", "name", "source", "orientation", "scale", "position",
        "show_hidden", "quality", "hidden", "base_view", "scale_expr",
        "configuration", "rotation_deg", "section", "detail", "exploded_view",
-       "position_expr", "rotation_deg_expr"},
+       "position_expr", "rotation_deg_expr", "hidden_welds"},
       "drawing view");
   DrawingView v;
   v.id = j.value("id", uint64_t{0});
@@ -2382,6 +2384,14 @@ DrawingView DrawingViewFromJson(const json& j) {
     throw std::runtime_error("exploded_view " + j.at("exploded_view").dump() +
                              " is not an exploded view's id");
   v.explodedView = j.value("exploded_view", uint64_t{0});
+  if (j.contains("hidden_welds")) { // vNEXT2: joint ids
+    const json& hw = j.at("hidden_welds");
+    if (!hw.is_array() || !std::all_of(hw.begin(), hw.end(), [](const json& x) {
+          return readctx::IsWhole(x);
+        }))
+      throw std::runtime_error("hidden_welds is a list of joint ids");
+    v.hiddenWelds = hw.get<std::vector<uint64_t>>();
+  }
   if (j.contains("section")) {
     const json& sj = j.at("section");
     readctx::RefuseUnknownKeys(sj, {"point", "label", "point_expr"}, "section");
@@ -2441,6 +2451,8 @@ json DrawingNoteToJson(const DrawingNote& n) {
   }
   if (n.attachDim != 0) // v151
     j["dim"] = n.attachDim;
+  if (n.style == NoteStyle::Weld) // vNEXT2
+    j["joint"] = n.joint;
   drawing::VisitNoteExprs(
       const_cast<DrawingNote&>(n),
       [&](const ExprSlot& slot) { WriteSlotText(j, slot); });
@@ -2448,10 +2460,10 @@ json DrawingNoteToJson(const DrawingNote& n) {
 }
 
 DrawingNote DrawingNoteFromJson(const json& j) {
-  readctx::RefuseUnknownKeys(
-      j,
-      {"id", "text", "pos", "view", "leader", "table", "style", "fcf", "dim"},
-      "drawing note");
+  readctx::RefuseUnknownKeys(j,
+                             {"id", "text", "pos", "view", "leader", "table",
+                              "style", "fcf", "dim", "joint"},
+                             "drawing note");
   DrawingNote n;
   n.id = j.value("id", uint64_t{0});
   n.text = j.value("text", std::string{});
@@ -2497,6 +2509,21 @@ DrawingNote DrawingNoteFromJson(const json& j) {
       throw std::runtime_error(why);
   }
   n.attachDim = j.value("dim", uint64_t{0});
+  // vNEXT2: a weld note names its joint, and only a weld note does.
+  if (j.contains("joint") != (n.style == NoteStyle::Weld))
+    throw std::runtime_error(
+        n.style == NoteStyle::Weld
+            ? std::string("a weld note names its joint in `joint`")
+            : "`joint` is a weld note's; this note's style is " +
+                  std::string(NoteStyleToString(n.style)));
+  if (n.style == NoteStyle::Weld) {
+    if (!readctx::IsWhole(j.at("joint")) || j.at("joint").get<uint64_t>() == 0)
+      throw std::runtime_error("a weld note's joint " + j.at("joint").dump() +
+                               " is not a joint's id");
+    if (n.viewId == 0)
+      throw std::runtime_error("a weld note stands on a view (`view`)");
+    n.joint = j.at("joint").get<uint64_t>();
+  }
   drawing::VisitNoteExprs(n,
                           [&](const ExprSlot& slot) { ReadSlotText(j, slot); });
   return n;

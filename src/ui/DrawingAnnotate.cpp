@@ -556,6 +556,25 @@ bool LayOutBalloons(AppState& state, const std::vector<uint64_t>& viewIds) {
   return true;
 }
 
+bool LayOutWeldNotes(AppState& state, const std::vector<uint64_t>& viewIds) {
+  EndDrawingTools(state);
+  WeldNoteLayoutReport report;
+  std::string error;
+  if (!LayoutDrawingWeldNotes(state, viewIds, report, &error,
+                              !state.drawingDeferProjection)) {
+    state.drawingMessage = "No weld notes: " + error;
+    state.drawingMessageIsError = true;
+    return false;
+  }
+  std::string msg = "Laid out " + std::to_string(report.placed.size()) +
+                    (report.placed.size() == 1 ? " weld note" : " weld notes");
+  for (const std::string& u : report.unplaced)
+    msg += "; " + u;
+  state.drawingMessage = msg;
+  state.drawingMessageIsError = !report.unplaced.empty();
+  return true;
+}
+
 void HandleDrawingAnnotateTools(ImDrawList* dl, AppState& state) {
   if (!state.drawing)
     return;

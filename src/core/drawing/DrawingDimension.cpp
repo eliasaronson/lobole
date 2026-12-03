@@ -976,6 +976,24 @@ bool IsTableText(const std::string& text) {
   return text.find('\t') != std::string::npos;
 }
 
+namespace {
+// A weld symbol's pieces (ISO 2553): the symbol's width along the reference
+// line and its height off it, the gap between it and its numbers, and the
+// room at each end of the line.
+constexpr double kWeldSymbolW = 3.5, kWeldSymbolH = 3.5;
+constexpr double kWeldGapMM = 0.8, kWeldPadMM = 2.0;
+constexpr double kWeldDashOffsetMM = 1.2; // the identification line
+} // namespace
+
+double WeldNoteWidth(const ResolvedNote& n) {
+  double w = kWeldPadMM + kWeldSymbolW + kWeldPadMM;
+  if (!n.weldSize.empty())
+    w += TextWidthMM(n.weldSize, 3.5) + kWeldGapMM;
+  if (!n.weldLength.empty())
+    w += TextWidthMM(n.weldLength, 3.5) + kWeldGapMM;
+  return std::max(w, 16.0);
+}
+
 SheetGraphics NoteGraphics(const ResolvedNote& n) {
   SheetGraphics g;
   // Text on the line: a 3.5 mm font's cap height is about 2.5 mm, so a
@@ -1082,6 +1100,68 @@ SheetGraphics NoteGraphics(const ResolvedNote& n) {
     }
     return g;
   }
+  if (n.style == NoteStyle::Weld) {
+    // ISO 2553 system A: the reference line, the symbol on its arrow side
+    // (under it) and, welded on one side only, the dashed identification
+    // line over it; on both sides the symbol stands on both and there is no
+    // dashed line. The size before the symbol, the length after.
+    const double w = WeldNoteWidth(n);
+    const double x0 = n.pos.x - 0.5 * w, x1 = n.pos.x + 0.5 * w;
+    const double y = n.pos.y;
+    g.lines.push_back({{x0, y}, {x1, y}, 0.35});
+    double x = x0 + kWeldPadMM;
+    const auto number = [&](const std::string& t) {
+      if (t.empty())
+        return;
+      for (const double side : {-1.0, 1.0}) {
+        if (side > 0.0 && !n.weldBothSides)
+          break;
+        g.texts.push_back({{x, side < 0.0 ? y - kWeldSymbolH + 0.2 : y + 0.8},
+                           t,
+                           false,
+                           3.5});
+      }
+      x += TextWidthMM(t, 3.5) + kWeldGapMM;
+    };
+    number(n.weldSize);
+    const double sx = x, ex = x + kWeldSymbolW;
+    for (const double side : {-1.0, 1.0}) {
+      if (side > 0.0 && !n.weldBothSides)
+        break;
+      const double ty = y + side * kWeldSymbolH;
+      if (n.weldSymbol == WeldSymbol::Fillet) {
+        // The fillet's triangle: its upright leg first, its hypotenuse
+        // falling to the line.
+        g.lines.push_back({{sx, y}, {sx, ty}, 0.35});
+        g.lines.push_back({{sx, ty}, {ex, y}, 0.35});
+      } else if (n.weldSymbol == WeldSymbol::Butt) {
+        // A square butt weld: two bars.
+        g.lines.push_back({{sx + 0.8, y}, {sx + 0.8, ty}, 0.35});
+        g.lines.push_back({{ex - 0.8, y}, {ex - 0.8, ty}, 0.35});
+      }
+    }
+    x = ex + kWeldGapMM;
+    number(n.weldLength);
+    if (n.weldSymbol != WeldSymbol::Unstated && !n.weldBothSides) {
+      SheetGraphics::Line dash{
+          {x0, y + kWeldDashOffsetMM}, {x1, y + kWeldDashOffsetMM}, 0.25};
+      dash.dashed = true;
+      g.lines.push_back(dash);
+    }
+    if (n.hasLeader) {
+      // The arrow line from the end of the reference line nearer the toe,
+      // an arrowhead on the joint.
+      const glm::dvec2 from(n.anchor.x > n.pos.x ? x1 : x0, y);
+      if (glm::length(n.anchor - from) > 1e-6) {
+        const glm::dvec2 d = glm::normalize(n.anchor - from);
+        const glm::dvec2 across(-d.y, d.x);
+        const glm::dvec2 base = n.anchor - d * 2.2;
+        g.lines.push_back({from, base, 0.25});
+        g.fills.push_back({n.anchor, base + across * 0.8, base - across * 0.8});
+      }
+    }
+    return g;
+  }
   if (n.style == NoteStyle::Datum) {
     const double h = kDatumBoxHalfMM;
     const glm::dvec2 lo = n.pos - glm::dvec2(h), hi = n.pos + glm::dvec2(h);
@@ -1124,6 +1204,12 @@ void NoteBox(const ResolvedNote& n, glm::dvec2& mn, glm::dvec2& mx) {
   if (n.style == NoteStyle::Datum) {
     mn = n.pos - glm::dvec2(kDatumBoxHalfMM);
     mx = n.pos + glm::dvec2(kDatumBoxHalfMM);
+    return;
+  }
+  if (n.style == NoteStyle::Weld) {
+    const double w = WeldNoteWidth(n);
+    mn = n.pos - glm::dvec2(0.5 * w, kWeldSymbolH + 1.0);
+    mx = n.pos + glm::dvec2(0.5 * w, kWeldSymbolH + 1.0);
     return;
   }
   if (n.style == NoteStyle::Fcf) {

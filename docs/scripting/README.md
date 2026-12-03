@@ -163,7 +163,8 @@ for toolpath passes (`cam_toolpath`, `cam_post`, `cam_verify`,
 while it waits ([cam/README.md](../cam/README.md#requests-that-wait)); so
 does a drawing request waiting for its views' projection (`update_drawing`,
 `check_drawing`, `export_drawing`, `add_drawing_view`, `set_drawing_view`,
-`layout_balloons`; `update_drawing {async: true}` answers at once)
+`layout_balloons`, `layout_weld_notes`, `set_weld_note`;
+`update_drawing {async: true}` answers at once)
 ([drawings](../drawings/README.md#requests-that-wait)).
 
 ## Recording and replay

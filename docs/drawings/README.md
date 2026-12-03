@@ -369,8 +369,8 @@ connections are answered.
 - `add_drawing_view` (auto-placed) and `set_drawing_view` have the view they
   are about to add or change projected first, into the projection cache
   (`ui::PrefetchDrawingView`), and are dispatched when that lands, so the
-  handler's own projection is a cache hit; `layout_balloons` waits for the
-  update; `remove_drawing_view` waits only for a run in flight.
+  handler's own projection is a cache hit; `layout_balloons`,
+  `layout_weld_notes` and `set_weld_note` wait for the update; `remove_drawing_view` waits only for a run in flight.
 - `update_drawing {async: true}` answers at once with the views as they are
   (a projecting one marked `projecting`) and the job's id, for a client that
   would rather poll `background_jobs`. A cancel refuses a waiting request.
@@ -671,6 +671,55 @@ every row of the sheet's parts list, round the views it is given:
 `check_drawing` reports any two balloon leaders that cross
 (`balloon_leaders_cross`), however they were placed.
 
+### Weld notes
+
+An assembly's weld joints ([joints](../assemblies/README.md#joints-and-attachment))
+go on its drawing as weld symbols, ISO 2553 style (system A): a note of
+style `weld` naming its `joint`. Everything it says is read from the joint
+whenever it is resolved, as a balloon's number is from the parts list, so
+`set_joint_weld` redraws it with no new layout:
+
+- **What it draws.** An arrow line to the weld's toe, a reference line, and
+  on it the elementary symbol of the joint's
+  [weld](../assemblies/README.md#a-welds-size): a fillet's triangle or a
+  square butt's two bars, the throat (`a4`) before it and the length after
+  (none: all along). Welded on one side, the symbol hangs under the line
+  (the arrow side) with the dashed identification line over it; on both
+  sides it stands on both and there is no dashed line. A joint that states
+  no weld draws the bare reference line: welded, size not stated.
+  `drawing::NoteGraphics`, so the viewport, SVG and PDF draw one symbol.
+- **Where its arrow ends.** On the weld's toe: the joint's toe lines are
+  each boundary edge of one side's face that lies on the other side's face
+  all along it (within 0.1 mm, `attach::WeldToes`) -- for an upright welded
+  to a plate, the edges of the upright's foot. Projected onto the view, the
+  arrow may end on any point of either part's visible lines that lies on
+  one: from the front the plate's top edge stands in front of the
+  upright's foot, and the point where the upright's side meets it is the
+  toe. The edge must pass through the toe in the model there, not only on
+  the sheet: from the top, the upright's top outline is drawn over its foot
+  and is not the weld, so a view that cannot see a toe says so. It is an
+  ordinary note leader on that edge, so it follows the model
+  as every leader does. An exploded view draws no weld note: its parts
+  stand apart.
+- **Placing them.** `layout_weld_notes {views}`
+  (`ui::LayoutDrawingWeldNotes`) puts one on every weld joint of the views'
+  assembly, on the view that draws the most of its toe visibly, on the same
+  rings round the view as balloons (`drawing::LayoutBalloons`, each note a
+  balloon as wide as it is). The weld notes on those views are replaced; a
+  joint no view shows a toe of is `unplaced`, saying so (hidden by the
+  view, behind another part, or seen end on). In the GUI, **Lay out weld
+  notes** in a view row's menu.
+- **Hiding one.** `set_weld_note {view, joint, shown: false}` removes it and
+  lists the joint in the view's `hidden_welds`, so a later layout leaves it
+  off; `shown: true` places it again. `add_drawing_note` refuses the style:
+  a weld note is a joint's.
+- **Listing them.** `list_drawing_notes` gives each with its `joint` and
+  its words as `resolved_text` ("a4 fillet, 60 long, both sides").
+
+Only the joints of the view's own assembly: a placed sub-assembly is drawn
+as one unit, and a leader cannot name a leaf inside it. Joints of other
+kinds (braze, bond, press, clamp, clip) draw no symbol.
+
 ### Feature control frames
 
 A `style: "fcf"` note is a feature control frame (ISO 1101; ASME Y14.5
@@ -761,14 +810,14 @@ which writes once the views have landed); the format is chosen by extension and 
 | a saved projection's files | `src/core/io/SerializeDrawingProjections.cpp`, `Serialization.cpp` (the directory form) |
 | the `drawing` job | `src/ui/DrawingJob.{h,cpp}` |
 | section cut, hatching | `src/core/drawing/DrawingSection.{h,cpp}` |
-| balloon layout | `src/core/drawing/DrawingBalloons.{h,cpp}` |
+| balloon layout (and weld notes') | `src/core/drawing/DrawingBalloons.{h,cpp}` |
 | dimension and note resolution, bend tables | `src/core/drawing/DrawingDimension.{h,cpp}`, `DrawingCallout.{h,cpp}` |
 | sheet-space render structures | `src/core/drawing/DrawingRender.h` |
 | validation | `src/core/drawing/DrawingValidate.{h,cpp}` |
 | SVG / PDF | `src/core/drawing/DrawingExport.{h,cpp}` |
 | update, placement, folding, export glue | `src/ui/DrawingActions.{h,cpp}` |
 | panel, sheet viewport, dimension picking | `src/ui/DrawingPanel.cpp`, toolbar in `src/ui/Toolbar.cpp` |
-| datum, frame and detail sessions, balloon layout from the GUI | `src/ui/DrawingAnnotate.cpp` |
+| datum, frame and detail sessions, balloon and weld note layout from the GUI | `src/ui/DrawingAnnotate.cpp` |
 | RPCs, and the requests that wait | `src/remote/RemoteDrawings.cpp` |
 
 ## Tests
@@ -856,7 +905,9 @@ which writes once the views have landed); the format is chosen by extension and 
   section plane is square to one of the seven orientations; a detail's
   boundary is a circle.
 - Multi-sheet drawings.
-- Weld and surface-finish symbols; a datum target; a frame's composite
+- Surface-finish symbols; weld symbols beyond a fillet and a square butt
+  (V, U, J, plug, spot), a weld table, and weld notes on joints inside a
+  placed sub-assembly; a datum target; a frame's composite
   (two-row) form, projected zones and datum modifiers; templates and
   styles (one ISO-style look, 3.5 mm text).
 - Balloons placed round several views at once as one problem: each view's

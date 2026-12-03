@@ -187,6 +187,22 @@ struct FaceGap {
 FaceGap GapBetween(const assembly::FlatInstance& a, const ElementRef& faceA,
                    const assembly::FlatInstance& b, const ElementRef& faceB);
 
+// A named edge of a placed leaf as `samples` + 1 points along it, world mm
+// (empty when the name does not resolve).
+std::vector<glm::dvec3> EdgePoints(const assembly::FlatInstance& leaf,
+                                   const ElementRef& edge, int samples);
+
+// A joint's toe lines: each boundary edge of one side's face that lies on
+// the other side's face all along it (within `tolMm`), as a polyline in
+// world mm -- where a fillet weld's toe runs, and what a drawing's weld
+// note points at (docs/drawings/README.md#weld-notes). Empty when a face
+// does not resolve or nothing lies on the other.
+std::vector<std::vector<glm::dvec3>> WeldToes(const assembly::FlatInstance& a,
+                                              const ElementRef& faceA,
+                                              const assembly::FlatInstance& b,
+                                              const ElementRef& faceB,
+                                              double tolMm);
+
 // A joint's sides in `top` as leaves, and their faces' gap: what add_joint
 // and the joint tool check before adding one, and the check credits.
 FaceGap JointGap(const Joint& joint,

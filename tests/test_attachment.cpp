@@ -345,6 +345,66 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
   CHECK(doc->AllocateId() >= 5);
 }
 
+TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
+          "[attachment][io]") {
+  // vNEXT2 (docs/assemblies/README.md#a-welds-size).
+  Joint j;
+  j.id = 3;
+  j.kind = JointKind::Weld;
+  j.a.occurrenceId = 1;
+  j.a.anchor.face = ElementRef{1, "1/face5"};
+  j.b.occurrenceId = 2;
+  j.b.anchor.face = ElementRef{1, "1/face4"};
+  CHECK_FALSE(DocumentIO::JointToJson(j).contains("weld"));
+  WeldSpec w;
+  w.form = WeldForm::Fillet;
+  w.aMm = 4.0;
+  w.lengthMm = 60.0;
+  w.bothSides = true;
+  j.weld = w;
+  const nlohmann::json json = DocumentIO::JointToJson(j);
+  CHECK(json.at("weld") == nlohmann::json{{"form", "fillet"},
+                                          {"a_mm", 4.0},
+                                          {"length_mm", 60.0},
+                                          {"both_sides", true}});
+  const Joint back = DocumentIO::JointFromJson(json);
+  REQUIRE(back.weld);
+  CHECK(back.weld->form == WeldForm::Fillet);
+  CHECK(*back.weld->aMm == 4.0);
+  CHECK(*back.weld->lengthMm == 60.0);
+  CHECK(back.weld->bothSides);
+
+  const auto refused = [&](nlohmann::json bad, const char* needle) {
+    CHECK_THROWS_WITH(DocumentIO::JointFromJson(bad),
+                      Catch::Matchers::ContainsSubstring(needle));
+  };
+  nlohmann::json bad = json;
+  bad["kind"] = "bond";
+  refused(bad, "only a weld carries");
+  bad = json;
+  bad["weld"]["form"] = "plug";
+  refused(bad, "fillet, butt");
+  bad = json;
+  bad["weld"]["a_mm"] = 0.0;
+  refused(bad, "positive");
+  bad = json;
+  bad["weld"]["throat"] = 4.0;
+  refused(bad, "throat");
+  bad = json;
+  bad["weld"]["form"] = "butt";
+  refused(bad, "butt weld has none");
+
+  const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
+                                       "tests" / "golden" / "assembly" /
+                                       "vNEXT2-joint-weld.json";
+  auto doc = testio::LoadAssembly(golden.string());
+  REQUIRE(doc);
+  REQUIRE(doc->GetJoints().size() == 2);
+  REQUIRE(doc->GetJoints()[0].weld);
+  CHECK(doc->GetJoints()[0].weld->bothSides);
+  CHECK_FALSE(doc->GetJoints()[1].weld);
+}
+
 namespace {
 
 // A 40 x 40 x 10 floor, and a hole drilled down through its top at (30, 30)

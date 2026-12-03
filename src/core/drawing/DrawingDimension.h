@@ -94,6 +94,9 @@ inline constexpr double kDimOffsetGapMM = 8.0;
 // exactly.
 glm::dvec2 DefaultDimOffset(const DrawingDim& dim, const SheetView& view);
 
+// The ISO 2553 elementary symbol a weld note draws on its reference line.
+enum class WeldSymbol { Unstated, Fillet, Butt };
+
 // A note ready to draw: the text at its anchor, plus the leader line end
 // when the note points at picked geometry (resolved like a dim ref).
 struct ResolvedNote {
@@ -110,7 +113,18 @@ struct ResolvedNote {
   // centre.
   FeatureControlFrame fcf;
   std::string fcfTolerance;
+  // A weld symbol (style Weld, vNEXT2; docs/drawings/README.md#weld-notes):
+  // what its joint says, as the sheet writes it. `pos` is the middle of its
+  // reference line; `text` the same words for a list.
+  WeldSymbol weldSymbol = WeldSymbol::Unstated;
+  bool weldBothSides = false;
+  std::string weldSize;   // "a4", "" when unstated
+  std::string weldLength; // "60", "" when all along
 };
+
+// A weld note's reference line length, mm: its symbol and its two numbers
+// with room either side.
+[[nodiscard]] double WeldNoteWidth(const ResolvedNote& note);
 
 // The point a ref names on a view, as a dimension or a leader resolves it:
 // an end, an extreme, a circle's centre or a curve's midpoint. False when

@@ -1625,6 +1625,14 @@ add_test(NAME mirror_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(mirror_smoke PROPERTIES TIMEOUT 120)
 
+# Weld notes on a drawing: the joint's weld, layout_weld_notes, following the
+# joint, hiding and showing one, a view that cannot see the toe
+# (docs/drawings/README.md#weld-notes). Headless.
+add_test(NAME weld_notes_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/weld_notes_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(weld_notes_smoke PROPERTIES TIMEOUT 120)
+
 # Part sources: the BOM's source columns, check_sources, the refusals, a
 # catalogue mass, the sourced requirement, undo
 # (docs/assemblies/README.md#part-sources). Headless.
