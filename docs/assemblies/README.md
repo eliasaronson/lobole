@@ -1372,6 +1372,45 @@ without measuring (`stale` when either occurrence, or what it places, has
 changed since), and an assembly saved with `assertions/` loads them as
 requirements.
 
+## Opening a big assembly
+
+What opening an assembly costs, measured on the Formula Student car (9
+sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
+4060, under other load, so each figure is a range):
+
+| | offscreen | windowed |
+|---|---|---|
+| `open_project` | 1.1-1.4 s | 1.2 s |
+| first projection | 2.0 s (the first capture) | 1.8 s (the first frame) |
+| after it | idle | 2 ms of UI a frame |
+
+- **Loading the files** is under 0.1 s: every part reads its baked geometry
+  ([versioning](../versioning/README.md#baked-geometry)).
+- **The camera fit** bounds every visible part body by its tight box
+  (`FitCameraToDocument`). `VisibleSceneBounds` warms the boxes on every
+  core first (`CADShape::WarmTightBoxes`,
+  [modeling](../modeling/README.md#bounding-boxes-are-memoized-on-the-shape));
+  one body at a time it was 98% of the open, 3-7 s.
+- **The first projection** tessellates each part body once, in parallel
+  (`PrewarmTessellations`, 0.8-1.3 s), and uploads it into pooled buffer
+  memory ([rendering](../rendering/README.md#buffer-memory)); a device
+  allocation per buffer was 10-22 s of driver time, and the windowed first
+  frames a 6.5 s stall more. Offscreen this runs at the first capture
+  ([lazy projection](../rendering/README.md#offscreen-mode-and-lazy-projection)),
+  windowed on the first frame.
+- **After it**, the hover pick runs once per ray and scene, and not at all
+  with the cursor off the window ([picking](../rendering/README.md#picking));
+  both swept every triangle each frame, 21-45 ms. A MOVING cursor still
+  sweeps the meshes its ray crosses, every frame: at most that 20 ms on the
+  car, since a B-Rep tessellation is picked triangle by triangle.
+
+The attachment check, requirement and clash checks and autosave do not run
+on an open. `tests/open_big_assembly_smoke.py` opens a generated assembly of
+the same shape (240 torus parts, 600 placements, sub-assemblies) in a fresh
+offscreen instance and holds the first capture's device allocations and
+main-thread CPU (cost) and `open_project`'s wall clock (responsiveness,
+under `host_load`).
+
 ## Clash sweeps: what a check costs
 
 - `Measure::ContactBetween(..., wantDistance)` runs an exact boolean (overlap
