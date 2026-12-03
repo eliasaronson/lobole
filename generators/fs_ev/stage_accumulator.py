@@ -44,6 +44,7 @@ import fs_spec as S                # noqa: E402
 import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
 import fs_accumulator as A         # noqa: E402
+import fs_frame_beam as FB         # noqa: E402
 from stage_frame import Receipt, _jsonable   # noqa: E402
 from lobole.client import Client   # noqa: E402
 
@@ -191,8 +192,23 @@ def place_open(d):
     d.call("add_assembly", name="TSAC open")
     d.call("set_active_part", part="TSAC open")
     o = place_walls(d, {})
-    for key in ("liners", "airbox", "envelopes"):
+    for key in ("liners", "airbox"):
         o[key] = occ(d, A.PARTS[key], A.PARTS[key])
+    place_items(d, o)
+    return o
+
+
+def place_items(d, o):
+    """The bay's items, each part at every placement (fs_accumulator.
+    electrical_items: one part per purchase)."""
+    for part, name, at in A.item_placements():
+        o[name] = occ(d, part, name, at)
+    return o
+
+
+def place_plugs(d, o):
+    for name, at in A.plug_placements():
+        o[name] = occ(d, A.PLUG_PART, name, at)
     return o
 
 
@@ -204,8 +220,8 @@ def place_box(d):
     d.call("add_assembly", name="TSAC box")
     d.call("set_active_part", part="TSAC box")
     o = {"open": occ(d, "TSAC open", "TSAC open"),
-         "lid": occ(d, A.PARTS["lid"], A.PARTS["lid"]),
-         "plugs": occ(d, A.PARTS["plugs"], A.PARTS["plugs"])}
+         "lid": occ(d, A.PARTS["lid"], A.PARTS["lid"])}
+    place_plugs(d, o)
     for k in range(A.SECTIONS):
         o[f"seg{k}"] = occ(d, segment_part(k), f"Segment {k + 1}",
                            A.segment_origin(k))
@@ -219,8 +235,9 @@ def place_shell(d):
     with its 420 cells."""
     d.call("add_assembly", name="TSAC shell")
     d.call("set_active_part", part="TSAC shell")
-    return {key: occ(d, A.PARTS[key], A.PARTS[key])
-            for key in ("floor", "u", "side", "lid", "envelopes")}
+    o = {key: occ(d, A.PARTS[key], A.PARTS[key])
+         for key in ("floor", "u", "side", "lid")}
+    return place_items(d, o)
 
 
 def build_segment_envelope(d, name="Segment envelope (lift check)"):
@@ -291,14 +308,11 @@ def mass_corrected(d, part):
     mp = d.call("mass_properties", part=part)
     tot_m, mom = 0.0, [0.0, 0.0, 0.0]
     seg = part in A.SEGMENT_PART.values()
-    env = {e[0]: e[4] for e in A.ENVELOPES}
     for b in mp["bodies"]:
         name, vol = b["name"], b["volume_mm3"]
-        if part == A.PARTS["envelopes"]:
-            m = env[name] * 1000.0
-        elif part == A.PARTS["plugs"]:
-            m = A.PLUG_KG * 1000.0
-        elif seg and name.startswith("Cells"):
+        # (the bay's items and the plugs carry their masses by override:
+        # their app mass is it)
+        if seg and name.startswith("Cells"):
             m = cells_in(vol) * A.CELL["mass_max_g"]
         elif seg and "cap" in name:
             m = vol * 1.200e-3
@@ -343,8 +357,8 @@ def load_faces(d):
         (P["u"], "front inner"): (0, A.XW0 + A.WALL_T, +1),
         (P["u"], "right inner"): (1, -A.W_IN / 2, +1),
         (P["side"], "inner"): (1, A.W_IN / 2, -1),
-        (P["centre"], "-y"): (1, -A.WALL_T / 2, -1),
-        (P["centre"], "+y"): (1, A.WALL_T / 2, +1),
+        (P["centre"], "-y"): (1, -A.INNER_T / 2, -1),
+        (P["centre"], "+y"): (1, A.INNER_T / 2, +1),
         (P["cross"], "front"): (0, xc[0], -1),
         (P["cross"], "rear"): (0, xc[1], +1),
         (P["partition"], "front"): (0, A.X_PART, -1),
@@ -375,7 +389,7 @@ def bore_of(d, part):
     return hits[0]["name"]
 
 
-def structural_reads(d, sid, simname, at, ms):
+def structural_reads(d, sid, simname, at, ms, nudged=False):
     """The stress near a peak on a re-entrant weld corner (a plate's edge
     bonded on another's face: a singularity, one node, whose value grows
     with the mesh). From the peak, along each of the six axis directions
@@ -405,6 +419,24 @@ def structural_reads(d, sid, simname, at, ms):
                 "s_04t": round(row[0.4 * t][0], 1),
                 "s_1t": round(row[t][0], 1),
                 "iiw": round(1.67 * row[0.4 * t][0] - 0.67 * row[t][0], 1)}
+    if not dirs and not nudged:
+        # a peak node on a thin wall's FACE (a slot's corner): every step
+        # from it along an axis leaves the material on one side and runs
+        # along the face on the others. Start again 0.5 mm into the wall,
+        # along whichever axis the sample says is material (the mirror
+        # case's peak lay mid-wall and read so; -y read its raw peak)
+        for ax in range(3):
+            for sg in (-1.0, 1.0):
+                p = list(at)
+                p[ax] += sg * 0.5
+                v = d.call("sample_study", id=sid, simulation=simname,
+                           at_mm=p)
+                if v["distance_mm"] < 0.05:
+                    r = structural_reads(d, sid, simname, p, ms,
+                                         nudged=True)
+                    if r.get("corner"):
+                        r["nudged_from_mm"] = at
+                        return r
     if not dirs:
         return {"corner": False, "note": "no direction stays in material"}
     along = [k for k, v in dirs.items() if v["s_1t"] >= 0.8 * peak]
@@ -725,8 +757,10 @@ def main():
         d.call("add_assembly", name="TSAC box (flat)")
         d.call("set_active_part", part="TSAC box (flat)")
         place_walls(d, {})
-        for key in ("liners", "airbox", "envelopes", "lid", "plugs"):
+        for key in ("liners", "airbox", "lid"):
             occ(d, A.PARTS[key], A.PARTS[key])
+        place_items(d, {})
+        place_plugs(d, {})
         for k in range(A.SECTIONS):
             occ(d, segment_part(k), f"Segment {k + 1}", A.segment_origin(k))
         d.call("add_assembly", name="TSAC segment removal")
@@ -778,7 +812,7 @@ def main():
                       ("u", "side", "centre", "cross", "partition", "lid"))
         rules.append(R.report("EV 5.5.5", t_floor >= 3.2 and t_walls >= 2.3,
                               {"bottom_mm": t_floor, "walls_lid_min_mm":
-                               t_walls, "internal_walls_mm": A.WALL_T,
+                               t_walls, "internal_walls_mm": A.INNER_T,
                                "material": "aluminium"},
                               "the app's sheet-metal rules of each part",
                               by="stage_accumulator (app)"))
@@ -809,8 +843,16 @@ def main():
         masses = {f"segment{n}": mass_corrected(d, A.SEGMENT_PART[n])
                   for n in set(A.SECTION_SERIES)}
         for k in ("floor", "u", "side", "centre", "cross", "partition",
-                  "lid", "liners", "airbox", "envelopes", "plugs"):
+                  "lid", "liners", "airbox"):
             masses[k] = mass_corrected(d, A.PARTS[k])
+        # the bay's items and the plugs over all their placements, from
+        # their data (each part's mass is its override)
+        masses["envelopes"] = A.items_mass()
+        pb = A.plug_boxes()
+        masses["plugs"] = {"mass_g": round(1000.0 * A.PLUG_KG * len(pb), 1),
+                           "cog_mm": [round(sum((b[i + 1][0] + b[i + 1][1])
+                                                / 2.0 for b in pb)
+                                            / len(pb), 1) for i in range(3)]}
         for i in range(len(ms)):
             masses[f"bracket{i}"] = mass_corrected(d, A.bracket_part(i))
             masses[f"gusset{i}"] = mass_corrected(d, A.gusset_part(i))
@@ -880,9 +922,8 @@ def main():
                 mp["occurrences"]) / sum(o["mass_g"] for o in
                                          mp["occurrences"]), 1)
                 for i in range(3)],
-            "assumed": {"fs_frame_beam.TSAC_KG": 46.0,
-                        "cog_over_box_floor_mm": 83.0,
-                        "laptime_d_mass_kg_pack_C_over_A": 1.4},
+            "assumed": {"fs_frame_beam.TSAC_KG": FB.TSAC_KG,
+                        "cog_over_box_floor_mm": FB.TSAC_COG_OVER_FLOOR},
             "cog_over_box_floor_mm": round(cog[2] - A.Z0, 1),
             "cells_kg": round(cells_kg, 2),
             "note": "corrected = the app's volumes and CoGs with the real "
@@ -1065,7 +1106,19 @@ def main():
                     s["fos_welded_structural"] for s in studies),
                 "frame_tabs_fos_min": min(t["fos_welded_180"] for t in
                                           rec.r["tab_check"].values()),
-                "cell_stress_pass": rec.r["cell_stress_ev_5_5_14"]["pass"]},
+                "cell_stress_pass": rec.r["cell_stress_ev_5_5_14"]["pass"],
+                "bracket_bearing_fos_min": min(
+                    t["bearing_fos_155"] for t in
+                    rec.r["tab_check"].values()),
+                # the design's own target (round 4): every one of the
+                # three at 1.5 or more, not only the rule's 1.0
+                "design_fos_target": 1.5,
+                "design_target_met": min(
+                    [s["fos_welded_structural"] for s in studies]
+                    + [t["fos_welded_180"] for t in
+                       rec.r["tab_check"].values()]
+                    + [t["bearing_fos_155"] for t in
+                       rec.r["tab_check"].values()]) >= 1.5},
                 "app static assembly studies (GPU), 5052 welded yield 89.6 "
                 "MPa, judged on the structural stress at 1 t from a peak "
                 "that is one node on a re-entrant weld corner; the frame's "
@@ -1143,6 +1196,12 @@ def main():
                      "plugs": len(A.plug_boxes()),
                      "how": "one at each section's downstream end and one "
                      "at the pack end: both poles of every segment"},
+        "EV 5.5.8 design mass": {
+            "pass": rec.r["mass"]["accumulator_kg"] <= FB.TSAC_KG,
+            "accumulator_kg": rec.r["mass"]["accumulator_kg"],
+            "frame_case_kg": FB.TSAC_KG,
+            "how": "the frame's EV 5.5.8 case (fs_frame_beam.TSAC_KG) "
+            "carries at least the pack as built"},
         "T 10.1.4": {"pass": A.EDGE / A.HOLE >= 1.5,
                      "e_over_d": round(A.EDGE / A.HOLE, 2)},
         "EV 5.8.4": {"pass": (rec.r["thermal"].get("hottest_no_derate_c")

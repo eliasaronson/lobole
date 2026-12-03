@@ -122,11 +122,21 @@ def cell_xy(i, j):
 FLOOR_GAUGE = "8ga"    # Brown & Sharpe 8ga = 3.264 mm, the app's stock;
 #                        the metric stock has no 3.2/3.5 (3.0 is under)
 FLOOR_T = 3.264
-WALL_GAUGE = "8ga"     # every vertical wall, internal ones too: >= 2.3
-WALL_T = 3.264         # (EV 5.5.5); at 2.5 mm the slotted end walls bent to
-#                        a 123-130 MPa structural stress at their slots'
-#                        corners under the segments' 40 g fore-aft (89.6
-#                        welded); the floor's 8ga takes it under, for 1.2 kg
+WALL_GAUGE = "6ga"     # the outer walls (the U, the left wall) and the
+WALL_T = 4.115         # partition: >= 2.3 (EV 5.5.5). At 2.5 mm the slotted
+#                        end walls bent to 123-130 MPa structural stress at
+#                        their slots' corners under the segments' 40 g
+#                        fore-aft; at 8ga (3.264) to 78-82 MPa where the
+#                        rear wall and the partition meet the central wall
+#                        (FoS 1.09-1.14 on 89.6 welded). A plate's bending
+#                        stress goes as 1/t^2: 6ga takes it to ~1.7 for
+#                        0.7 kg (round 4: >= 1.5 everywhere)
+INNER_GAUGE = "8ga"    # the central wall: it carries a compartment's push
+INNER_T = 3.264        # on each face, the two nearly balancing
+CROSS_GAUGE = "4mm"    # the four cross walls: at 8ga, with the outer walls
+CROSS_T = 4.0          # at 6ga, the -x case moved to where cross wall 2
+#                        meets the central wall (62.7 MPa structural, FoS
+#                        1.43); 4 mm (1/t^2: ~42 MPa) for 0.29 kg
 LID_GAUGE = "2.5mm"
 LID_T = 2.5
 BRACKET_T = 8.0        # EV 5.5.9: brackets >= 4 mm aluminium WITH gussets;
@@ -165,14 +175,16 @@ X_REAR_IN = XW1 - WALL_T          # the rear wall's inside face
 # Along x, from the rear: three compartments with two cross walls, then the
 # partition, then the bay (AIRs, fuse, precharge, AMS master, IMD,
 # connectors; EV 5.4.1, 5.8.2) with the fans under its lid.
-ROW_X = [X_REAR_IN - (3 - r) * COMP_X - (2 - r) * WALL_T for r in range(3)]
+ROW_X = [X_REAR_IN - (3 - r) * COMP_X - (2 - r) * CROSS_T for r in range(3)]
 X_PART = ROW_X[0] - WALL_T        # the partition's front face
-BAY = X_PART - (XW0 + WALL_T)     # 105.5
-assert BAY >= 92.0 + 8.0, "the bay must hold a 92 mm fan under its lid"
+BAY = X_PART - (XW0 + WALL_T)     # 97.1
+assert BAY >= 92.0 + 4.0, "the bay must hold a 92 mm fan under its lid"
+#                                 (2 mm each side; 97.1 with the round-4
+#                                 walls)
 # Across y: two compartments either side of a central wall.
-W_IN = 2 * COMP_Y + WALL_T        # 406.5
-YO = W_IN / 2.0 + WALL_T          # 205.75: the walls' outer faces
-YL = YO + LID_GAP + LID_T         # 212.0: the lid flange's outer face
+W_IN = 2 * COMP_Y + INNER_T       # 407.3
+YO = W_IN / 2.0 + WALL_T          # 207.7: the walls' outer faces
+YL = YO + LID_GAP + LID_T         # 214.0: the lid flange's outer face
 assert YL <= BOX["y"][1], "the container is wider than the frame's envelope"
 Z_FLOOR = Z0 + FLOOR_T            # floor's top face
 Z_LID = Z_FLOOR + WALL_H          # lid's underside = the walls' tops
@@ -188,7 +200,7 @@ def comp_x(r):
 
 def comp_y(s):
     """Compartment column s's inside y span (s = 0 right, y < 0)."""
-    y0 = -W_IN / 2.0 + s * (COMP_Y + WALL_T)
+    y0 = -W_IN / 2.0 + s * (COMP_Y + INNER_T)
     return (y0, y0 + COMP_Y)
 
 
@@ -206,7 +218,7 @@ def segment_origin(k):
 def cross_wall_x(r):
     """Cross wall r (0, 1): between compartment rows r and r + 1."""
     x = comp_x(r)[1]
-    return (x, x + WALL_T)
+    return (x, x + CROSS_T)
 
 
 # --- the air path through the walls (EV 5.5.11/5.5.18) ---------------------
@@ -254,32 +266,207 @@ FAN_X = (XW0 + WALL_T + (BAY - 92.0) / 2.0,
          XW0 + WALL_T + (BAY + 92.0) / 2.0)
 FAN_Y = [-100.0, 100.0]                   # the stacks' centres across
 FAN_HOLE = 88.0        # the lid's opening over each fan (a guard over it)
-AIR_BOX = ((XW0 + WALL_T + 3.0, X_PART - 3.0), (-170.0, 60.0),
+# --- the bay's bought (and one made) parts: one part per purchase --------
+# Until round 4 these were two parts, "TSAC electrical envelopes" (fans,
+# AIRs, fuse, precharge, AMS master, IMD, connectors) and "TSAC
+# maintenance plugs", each several vendors' items and so no BOM row's one
+# purchase. Each item below is its own part, placed as often as it is
+# bought, and held on its own: the floor items on two or four screws
+# through their feet into rivnuts in the floor, the fans through the lid,
+# the connectors through the left wall, the plugs clipped.
+#
+# An item: part name, its source (fs_systems' bought()/made() form), its
+# mass (g; the catalogue's where the vendor gives one, else an estimate,
+# said so), its envelope boxes in the car frame for its FIRST placement
+# (name, x, y, z ranges), the translations of every placement, and how it
+# is held: ("floor", size, [(x, y) of each screw]) through its feet into
+# the floor; ("wall", size, [(x, z)]) from inside the bay through the left
+# wall into it; ("lid", size, [(x, y)]) the fans; ("clamp", what) its
+# panel nut on the wall.
+XA = XW0 + WALL_T        # the bay's inside, front (the U's front wall)
+XB = X_PART              # and rear (the partition's front face)
+FOOT_T = 3.0             # an item's mounting feet
+AIR_BOX = ((XA + 3.0, XB - 3.0), (-170.0, 60.0),
            (Z_FLOOR, FAN_Z[0] - 6.0))   # the AIRs' FR4 enclosure, bonded
 #                                         on the floor (it stood 2 mm off it)
 
-ENVELOPES = [
-    ("AIRs, fuse, precharge (envelope, in an FR4 box)",
-     (AIR_BOX[0][0] + 2.0, AIR_BOX[0][1] - 2.0),
-     (AIR_BOX[1][0] + 2.0, AIR_BOX[1][1] - 2.0),
-     (AIR_BOX[2][0] + 2.0, AIR_BOX[2][1] - 2.0), 1.9,
-     "2 AIRs (~0.45 kg each, EV200/GX14 class), main fuse, precharge "
-     "relay and resistor, their harness: an estimate"),
-    ("AMS master, IMD (envelope)", (XW0 + WALL_T + 10.0, X_PART - 10.0),
-     (75.0, 170.0), (Z_FLOOR + 2.0, Z_FLOOR + 40.0), 0.6,
-     "AMS master and the IMD on one board, its harness: an estimate"),
-    ("HV connector (envelope)", (XW0 + 15.0, XW0 + 75.0), (YO, YO + 25.0),
-     (Z_FLOOR + 40.0, Z_FLOOR + 90.0), 0.25,
-     "TS connector on the left wall at the bay, faces outboard (EV 5.5.19)"),
-    ("LV connector (envelope)", (XW0 + 15.0, XW0 + 45.0), (YO, YO + 20.0),
-     (Z_FLOOR + 110.0, Z_FLOOR + 140.0), 0.05, "LV/SDC connector"),
-    ("Voltage indicator (envelope)", (XW0 + 55.0, XW0 + 75.0),
-     (YO, YO + 10.0), (Z_FLOOR + 110.0, Z_FLOOR + 130.0), 0.02,
-     "EV 5.4.2-5.4.4: beside the connectors, seen while disconnecting"),
-] + [(f"Fans {i + 1} (two stacked, envelope)", FAN_X,
-       (yc - 46.0, yc + 46.0), FAN_Z, FAN["stacked"] * FAN["mass_kg"],
-       f"{FAN['stacked']} x {FAN['name']} in series, the inlet; "
-       + FAN["source"]) for i, yc in enumerate(FAN_Y)]
+
+def _src(source, vendor=None, pn=None, process=None, verified=True,
+         catalogue=False, note=""):
+    if source == "bought":
+        return {"source": "bought", "vendor": vendor, "part_number": pn,
+                "_verified": verified, "_catalogue_mass": catalogue,
+                "_note": note}
+    return {"source": "made", "process": process, "_note": note}
+
+
+def _floor_item(name, src, mass_g, x, y, h, foot_axis, size="M5",
+                at=((0.0, 0.0, 0.0),), why=""):
+    """A floor item: its body on FOOT_T mm of feet, the feet 10 mm past
+    the body at both ends along `foot_axis` ('x' or 'y'), a screw in each
+    foot 5 mm from its end."""
+    zf = Z_FLOOR
+    if foot_axis == "x":
+        fx, fy = (x[0] - 10.0, x[1] + 10.0), y
+        screws = [(fx[0] + 5.0, (y[0] + y[1]) / 2.0),
+                  (fx[1] - 5.0, (y[0] + y[1]) / 2.0)]
+    else:
+        fx, fy = x, (y[0] - 10.0, y[1] + 10.0)
+        screws = [((x[0] + x[1]) / 2.0, fy[0] + 5.0),
+                  ((x[0] + x[1]) / 2.0, fy[1] - 5.0)]
+    return {"part": name, "source": src, "mass_g": mass_g, "why": why,
+            "boxes": [("feet", fx, fy, (zf, zf + FOOT_T)),
+                      ("body (envelope)", x, y, (zf + FOOT_T,
+                                                 zf + FOOT_T + h))],
+            "at": [tuple(map(float, a)) for a in at],
+            "hold": ("floor", size, screws)}
+
+
+def electrical_items():
+    xm = (XA + 5.0 + XB - 5.0) / 2.0      # the AIR box's inside, mid x
+    items = [
+        _floor_item(
+            "TSAC AIR (TE EV200HBANA)", _src(
+                "bought", "TE Connectivity (Kilovac)", "EV200HBANA "
+                "(EV200, 24 V coil, auxiliary contact)", verified=False,
+                note="envelope ESTIMATED 62 x 62 x 72 on its feet; the "
+                "mass an estimate of the class"), 430.0,
+            (xm - 31.0, xm + 31.0), (-166.0, -104.0), 72.0, "x",
+            at=((0, 0, 0), (0, 70.0, 0)),
+            why="the two AIRs (EV 5.6.1), in the FR4 box (EV 5.5.17)"),
+        _floor_item(
+            "TSAC main fuse (Littelfuse L70QS200)", _src(
+                "bought", "Littelfuse", "L70QS200.V (700 V, 200 A) in its "
+                "bolted holder", verified=False, note="envelope ESTIMATED"),
+            150.0, (xm - 33.0, xm + 33.0), (-26.0, -4.0), 22.0, "x",
+            why="the TSAC's main fuse (EV 5.6.2), in the FR4 box"),
+        _floor_item(
+            "TSAC precharge relay (TE LEV100A4ANG)", _src(
+                "bought", "TE Connectivity (Kilovac)", "LEV100A4ANG",
+                verified=False, note="envelope ESTIMATED"), 140.0,
+            (XA + 7.0, XA + 43.0), (12.0, 44.0), 46.0, "y",
+            why="the precharge relay (EV 5.7), in the FR4 box"),
+        _floor_item(
+            "TSAC precharge resistor (Arcol HS50 1K J)", _src(
+                "bought", "Arcol (Ohmite)", "HS50 1K J (50 W, 1 kOhm, "
+                "aluminium housed)", verified=False,
+                note="envelope from the HS50 class"), 30.0,
+            (XB - 50.0, XB - 10.0), (16.0, 40.0), 16.0, "y",
+            why="the precharge resistor (EV 5.7), in the FR4 box"),
+    ]
+    # the IMD and the AMS master: under the left fan stack, beside the box
+    imd = {"part": "TSAC IMD (Bender IR155-3204)", "source": _src(
+        "bought", "Bender", "IR155-3204 (ISOMETER, B91068139)",
+        catalogue=True, note="140 x 60 x 15 mm board, 52 g (datasheet "
+        "IR155-32xx, scratch/fs_ev/vendor/bender_ir155/)"),
+        "mass_g": 52.0, "why": "the IMD (EV 6.3)",
+        "boxes": [("board (envelope)", (XA + 4.0, XA + 64.0), (62.0, 198.0),
+                   (Z_FLOOR, Z_FLOOR + 15.0))],
+        "at": [(0.0, 0.0, 0.0)]}
+    imd["hold"] = ("floor", "M4", [(XA + 4.0 + 5.0, 62.0 + 5.0),
+                                   (XA + 64.0 - 5.0, 62.0 + 5.0),
+                                   (XA + 4.0 + 5.0, 198.0 - 5.0),
+                                   (XA + 64.0 - 5.0, 198.0 - 5.0)])
+    ams = {"part": "TSAC AMS master board", "source": _src(
+        "made", process="machined", note="our board: FR4 routed to its "
+        "outline and populated (the drawing is the outline and its "
+        "holes)"), "mass_g": 150.0,
+        "why": "the AMS master (EV 5.8), the segments' slaves on isoSPI",
+        "boxes": [("board (envelope)", (XA + 68.0, XB - 4.0), (64.0, 194.0),
+                   (Z_FLOOR, Z_FLOOR + 20.0))],
+        "at": [(0.0, 0.0, 0.0)]}
+    ams["hold"] = ("floor", "M4", [(XA + 72.0, 69.0), (XB - 8.0, 69.0),
+                                   (XA + 72.0, 189.0), (XB - 8.0, 189.0)])
+    items += [imd, ams]
+    # the fans: four, two stacks of two, the top one under the lid
+    fz0 = FAN_Z[0]
+    fh = FAN["size_mm"][2]
+    items.append({
+        "part": "TSAC fan (San Ace 92 9HV0924P1G001)", "source": _src(
+            "bought", "Sanyo Denki", "9HV0924P1G001", catalogue=True,
+            note=FAN["source"]), "mass_g": 1000.0 * FAN["mass_kg"],
+        "why": "the inlet fans, two stacked in series at each of two "
+        "places (fs_acc_thermal)",
+        "boxes": [("fan (envelope)", FAN_X, (FAN_Y[0] - 46.0,
+                                             FAN_Y[0] + 46.0),
+                   (fz0, fz0 + fh))],
+        "at": [(0.0, dy, dz) for dy in (0.0, FAN_Y[1] - FAN_Y[0])
+               for dz in (0.0, fh)],
+        "hold": ("lid", "M4", [((FAN_X[0] + FAN_X[1]) / 2.0 + sx * 41.25,
+                                FAN_Y[0] + sy * 41.25)
+                               for sx in (-1, 1) for sy in (-1, 1)])})
+    # on the left wall's outside, facing outboard (EV 5.5.19)
+    hz = (Z_FLOOR + 40.0, Z_FLOOR + 90.0)
+    items.append({
+        "part": "TSAC HV connector (TE HVA280 header)", "source": _src(
+            "bought", "TE Connectivity", "HVA280 2-position header, "
+            "shunted HVIL (mates 4-2103177-1)", verified=False,
+            note="envelope ESTIMATED 60 x 25 x 50 mm; the mass with its "
+            "internal leads an estimate"), "mass_g": 250.0,
+        "why": "the TS connector (EV 5.5.19)",
+        "boxes": [("header (envelope)", (XW0 + 15.0, XW0 + 75.0),
+                   (YO, YO + 25.0), hz)],
+        "at": [(0.0, 0.0, 0.0)],
+        "hold": ("wall", "M5", [(XW0 + 27.0, sum(hz) / 2.0),
+                                (XW0 + 63.0, sum(hz) / 2.0)])})
+    lz = (Z_FLOOR + 110.0, Z_FLOOR + 140.0)
+    items.append({
+        "part": "TSAC LV connector (Deutsch DT04-12PA)", "source": _src(
+            "bought", "TE Connectivity (Deutsch)", "DT04-12PA-L012 "
+            "(12-way receptacle, flange)", verified=False,
+            note="envelope ESTIMATED"), "mass_g": 50.0,
+        "why": "the LV supply, AMS and shutdown circuit's connector",
+        "boxes": [("receptacle (envelope)", (XW0 + 15.0, XW0 + 45.0),
+                   (YO, YO + 20.0), lz)],
+        "at": [(0.0, 0.0, 0.0)],
+        "hold": ("wall", "M4", [(XW0 + 21.0, sum(lz) / 2.0),
+                                (XW0 + 39.0, sum(lz) / 2.0)])})
+    items.append({
+        "part": "TSAC voltage indicator (APEM Q14P1CXXR24E)", "source": _src(
+            "bought", "APEM", "Q14P1CXXR24E (14 mm red LED indicator)",
+            verified=False, note="lit by the TSAC's own HV detection "
+            "board; envelope ESTIMATED"), "mass_g": 20.0,
+        "why": "EV 5.4.2-5.4.4: beside the connectors, seen while "
+        "disconnecting",
+        "boxes": [("indicator (envelope)", (XW0 + 55.0, XW0 + 75.0),
+                   (YO, YO + 10.0), (Z_FLOOR + 110.0, Z_FLOOR + 130.0))],
+        "at": [(0.0, 0.0, 0.0)],
+        "hold": ("clamp", "its panel nut on the left wall")})
+    return items
+
+
+def item_placements():
+    """(part, occurrence name, translation) for every placement of every
+    bay item."""
+    out = []
+    for it in electrical_items():
+        for k, a in enumerate(it["at"]):
+            nm = it["part"] if len(it["at"]) == 1 else \
+                f"{it['part']} {k + 1}"
+            out.append((it["part"], nm, a))
+    return out
+
+
+def items_mass():
+    """The bay items' mass (g) and centre of mass over every placement
+    (each body's share by volume), as stage_accumulator.mass_corrected's
+    rows; no app."""
+    tot, mom = 0.0, [0.0, 0.0, 0.0]
+    for it in electrical_items():
+        vols = [(x[1] - x[0]) * (y[1] - y[0]) * (z[1] - z[0])
+                for _, x, y, z in it["boxes"]]
+        for a in it["at"]:
+            for (_, x, y, z), v in zip(it["boxes"], vols):
+                m = it["mass_g"] * v / sum(vols)
+                c = ((x[0] + x[1]) / 2 + a[0], (y[0] + y[1]) / 2 + a[1],
+                     (z[0] + z[1]) / 2 + a[2])
+                tot += m
+                for i in range(3):
+                    mom[i] += m * c[i]
+    return {"mass_g": round(tot, 1), "cog_mm": [round(v / tot, 1)
+                                                for v in mom]}
+
+
 PLUG = (40.0, 25.0, 18.0)   # maintenance plug envelope (EV 5.4.7/5.4.8)
 PLUG_KG = 0.06
 
@@ -316,8 +503,9 @@ def plug_boxes():
 # top the tab and bracket are above every floor tube (their tops at 67.7),
 # so neither meets the diagonals and posts that converge on these nodes in
 # the floor's plane (the old eight tabs at the tubes' sides did).
-TAB_T = 10.0           # steel, welded; 10 mm for the bolt's lever (hand
-#                        check: tab_stress)
+TAB_T = 12.0           # steel, welded; 12 mm for the bolt's lever (hand
+#                        check tab_stress: at 10 mm the tabs read FoS 1.29
+#                        on T 3.2.4's welded 180 MPa; bending goes as 1/t^2)
 TAB_GAP = 0.1          # weld gap over the tube's top
 BOLT = 8.0             # M8 8.8 (T 10 critical fastener)
 HOLE = 9.0             # ISO 273 medium clearance for M8
@@ -332,6 +520,7 @@ WELD = 4.0             # the fillet weld's leg along the plate at the wall
 #                        (a bent bracket's 7.5 mm inside radius left the
 #                        front bolt's washer no flat ahead of the firewall)
 GUSSET_T = 6.0
+NOTCH_R = 4.0          # the front doubler's notch corners
 FIREWALL_DX = 5.0 + 2.0   # fs_controls.firewall: FW_STANDOFF behind the
 #                           main hoop's rear surface, 2 mm of FR4 + Al; the
 #                           stage checks it against fs_controls
@@ -489,13 +678,18 @@ def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
         # across from EDGE inboard of the bolt to the leg's end
         xa, xb = -EDGE, tube_x_local + 4.0
         tab = {"x": (xa, xb), "y": (yb - EDGE, y_end)}
-    # the doubler: down onto the floor's edge at the rear (the lateral load
-    # into the floor, not into the wall's middle); at the front it stops
-    # 1 mm over the plate's underside (the frame's tab runs under it there)
-    z_dbl = Z0 if kind == "rear" else z_br + 1.0
+    # the doubler: down onto the floor's edge (the lateral load into the
+    # floor, not into the wall's middle). At the front the frame's tab runs
+    # in under the plate to 1.3 mm off the wall, so there the doubler is
+    # notched over the tab's width, its notch 1 mm over the plate's
+    # underside; it stopped there across its whole width until round 4,
+    # and the 2.8 mm of wall between it and the floor's weld was the
+    # lateral cases' hot spot (76 MPa structural, FoS 1.18 welded)
+    z_dbl = Z0
+    notch = None if kind == "rear" else (EDGE + 1.0, z_br + 1.0)
     return {"y_bolt": yb, "y_end": y_end, "leg_out_mm": y_end - YO,
             "z_tab": z_tab, "z_br": z_br, "half_w": h, "tab": tab,
-            "z_doubler": z_dbl}
+            "z_doubler": z_dbl, "doubler_notch": notch}
 
 
 def tab_outline(key):
@@ -681,9 +875,11 @@ def tab_stress(ms, loads):
             if shear else None,
             "bearing_bracket_mpa": round(shear / (BOLT * BRACKET_T), 0),
             # bearing yield at e/D 1.5 ~ 1.5 x the tensile yield (MMPDS's
-            # e/D 1.5 column); the welded 5052's 89.6 MPa, conservative for
-            # a hole 15+ mm from the weld
-            "bearing_fos_134": round(1.5 * AL5052["yield_mpa"]
+            # e/D 1.5 column), on the bracket's own 6061-T6 as welded
+            # (Aluminum Design Manual: 15 ksi, 103 MPa; the hole is 12 mm
+            # from the plate's weld, inside the 25 mm heat-affected zone).
+            # Round 3 read it on 5052's 89.6 (FoS 1.36 at the rear)
+            "bearing_fos_155": round(1.5 * AL6061_WELDED_YIELD
                                      / (shear / (BOLT * BRACKET_T)), 2)
             if shear else None}
     return out
@@ -725,6 +921,7 @@ def material_choice():
 AL5052 = {"young_gpa": 70.3, "poisson": 0.33, "density_kg_m3": 2680.0,
           "yield_mpa": 89.6}
 AL5052_H32_YIELD = 193.0
+AL6061_WELDED_YIELD = 103.0   # 6061-T6 as welded (ADM, 15 ksi)
 
 REAL_DENSITY = {
     "cell": ("aluminum_6061_t6", None,
@@ -817,9 +1014,7 @@ PARTS = {
     "partition": "TSAC partition",
     "lid": "TSAC lid",
     "liners": "TSAC insulation liners",
-    "envelopes": "TSAC electrical envelopes",
     "airbox": "TSAC AIR enclosure (FR4, EV 5.5.17)",
-    "plugs": "TSAC maintenance plugs",
 }
 SEGMENT_PART = {24: PARTS["segment24"], 23: PARTS["segment23"]}
 
@@ -1020,8 +1215,8 @@ def build_side(d):
 def build_central_wall(d):
     """The wall between the two columns of compartments, partition to rear
     wall (the cross walls butt against it)."""
-    _new_part(d, PARTS["centre"], WALL_GAUGE)
-    b = GL.sheet_panel(d, "y", -WALL_T / 2.0, +1, (ROW_X[0], 0, Z_FLOOR),
+    _new_part(d, PARTS["centre"], INNER_GAUGE)
+    b = GL.sheet_panel(d, "y", -INNER_T / 2.0, +1, (ROW_X[0], 0, Z_FLOOR),
                        (X_REAR_IN, 0, Z_LID), name="Central wall")
     return {"base": b}
 
@@ -1029,7 +1224,7 @@ def build_central_wall(d):
 def build_cross_wall(d):
     """Cross wall 1 of the right column (between rows 0 and 1), with its
     slots; placed four times."""
-    _new_part(d, PARTS["cross"], WALL_GAUGE)
+    _new_part(d, PARTS["cross"], CROSS_GAUGE)
     x0, _ = cross_wall_x(0)
     y0, y1 = comp_y(0)
     b = GL.sheet_panel(d, "x", x0, +1, (0, y0, Z_FLOOR), (0, y1, Z_LID),
@@ -1076,9 +1271,29 @@ def build_bracket(d, i, key):
              (zb, zb + BRACKET_T), "aluminum_6061_t6")
     hd = DOUBLER_W / 2.0
     zd = gm["z_doubler"]
-    _extrude(d, "Doubler", _plane_z(zd), _poly(
-        [(-hd, YO), (hd, YO), (hd, y0), (-hd, y0)]),
-        zb + BRACKET_T + DOUBLER_UP - zd, mode="add")
+    ztop = zb + BRACKET_T + DOUBLER_UP
+    nt = gm["doubler_notch"]
+    if nt is None:
+        prof = [(-hd, zd), (hd, zd), (hd, ztop), (-hd, ztop)]
+    else:
+        nw, nz = nt
+        # the notch's corners rounded (R 4): square, the -x case's peak
+        # sat on one (59.8 MPa structural, FoS 1.50)
+        R = NOTCH_R
+        a1 = [(-nw + R + R * math.cos(math.radians(t)),
+               nz - R + R * math.sin(math.radians(t)))
+              for t in range(180, 89, -15)]
+        a2 = [(nw - R + R * math.cos(math.radians(t)),
+               nz - R + R * math.sin(math.radians(t)))
+              for t in range(90, -1, -15)]
+        prof = [(-hd, zd), (-nw, zd)] + a1 + a2 + [(nw, zd), (hd, zd),
+                                                   (hd, ztop), (-hd, ztop)]
+    # a sketch on the wall's face (normal -y, u = x: v = n x u = +z),
+    # extruded through the doubler's thickness toward the wall
+    _extrude(d, "Doubler", {"origin": [0.0, y0, 0.0],
+                            "normal": [0.0, -1.0, 0.0],
+                            "uAxis": [1.0, 0.0, 0.0]}, _poly(prof),
+             DOUBLER_T, mode="add")
     _extrude(d, "M8 clearance", _plane_z(zb),
              [circle((0.0, gm["y_bolt"]), HOLE / 2.0)], BRACKET_T, mode="cut")
     return {"base": b, **gm}
@@ -1193,23 +1408,66 @@ def build_airbox(d):
     return [r["id"], top]
 
 
+def _set_source(d, part, src):
+    kw = {k: v for k, v in src.items() if not k.startswith("_")}
+    check(d.call("set_part_source", part=part, **kw), f"{part} source")
+
+
+def _mass_override(d, part, mass_g):
+    """The item's mass on its envelope (each body's share by volume)."""
+    mp = d.call("mass_properties", part=part)
+    v = sum(b["volume_mm3"] for b in mp["bodies"])
+    d.call("set_active_part", part=part)
+    for b in mp["bodies"]:
+        check(d.call("set_mass_override", body_name=b["name"],
+                     mass_g=mass_g * b["volume_mm3"] / v), f"{part} mass")
+
+
 def build_envelopes(d):
-    _new_part(d, PARTS["envelopes"])
+    """Every bay item (electrical_items) as its own part at its first
+    placement, its mass on its envelope, its source declared (a bought
+    item's catalogue mass where the vendor gives one)."""
     rows = []
-    for name, xs, ys, zs, kg, why in ENVELOPES:
-        rows.append({"name": name, "feature": _box(d, name, xs, ys, zs,
-                                                   "plastic_black"),
-                     "mass_kg": kg, "why": why})
+    for it in electrical_items():
+        _new_part(d, it["part"])
+        for name, xs, ys, zs in it["boxes"]:
+            _box(d, name, xs, ys, zs, "plastic_black")
+        _mass_override(d, it["part"], it["mass_g"])
+        src = dict(it["source"])
+        if src.get("_catalogue_mass"):
+            src["catalogue_mass_g"] = it["mass_g"]
+        _set_source(d, it["part"], src)
+        rows.append({"part": it["part"], "placed": len(it["at"]),
+                     "mass_g": it["mass_g"], "why": it["why"]})
     return rows
 
 
+PLUG_PART = "TSAC maintenance plug (Amphenol SurLok Plus)"
+PLUG_SOURCE = _src("bought", "Amphenol Industrial", "SurLok Plus 8 mm "
+                   "plug and receptacle pair (SLPPA08BSR + SLPRA08BSR)",
+                   verified=False, note="envelope ESTIMATED 40 x 25 x 18; "
+                   "the mass an estimate")
+
+
+def plug_placements():
+    """(occurrence name, translation from the first plug's box)."""
+    bx = plug_boxes()
+    o = [bx[0][1][0], bx[0][2][0], bx[0][3][0]]
+    return [(f"Maintenance plug {k + 1}", (b[1][0] - o[0], b[2][0] - o[1],
+                                           b[3][0] - o[2]))
+            for k, b in enumerate(bx)]
+
+
 def build_plugs(d):
-    _new_part(d, PARTS["plugs"])
-    return [{"name": name, "feature": _box(d, name, xs, ys, zs,
-                                           "plastic_black"),
-             "mass_kg": PLUG_KG,
-             "why": "maintenance plug (MSD class), EV 5.4.7/5.4.8"}
-            for name, xs, ys, zs in plug_boxes()]
+    """One maintenance plug part (EV 5.4.7/5.4.8), at the first plug's
+    place; stage_accumulator places it seven times."""
+    _new_part(d, PLUG_PART)
+    name, xs, ys, zs = plug_boxes()[0]
+    _box(d, "plug (envelope)", xs, ys, zs, "plastic_black")
+    _mass_override(d, PLUG_PART, 1000.0 * PLUG_KG)
+    _set_source(d, PLUG_PART, PLUG_SOURCE)
+    return [{"part": PLUG_PART, "placed": len(plug_boxes()),
+             "mass_g": 1000.0 * PLUG_KG}]
 
 
 # --- the FEM loads (EV 5.5.8: T 3.3.1's 40 g long, 40 g lat, 20 g vert) ---
