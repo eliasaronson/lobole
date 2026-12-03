@@ -1445,12 +1445,14 @@ are listed in the Model panel, Remove on a row's menu.
 ### A weld's size
 
 A weld joint may say its weld (`Joint::weld`, a `WeldSpec`): its `form`
-(`fillet` or `butt`), a fillet's throat `a_mm` (ISO 2553's `a`), its
+(`fillet`, `butt` -- a square butt --, `v` and `bevel` -- the single-V and
+single-bevel butts --, `plug` or `spot`, ISO 2553's elementary welds), a
+fillet's throat `a_mm` (ISO 2553's `a`), its
 `length_mm` (none: all along the joint) and `both_sides`. All optional: a
 weld nobody has sized is still a weld. `add_joint {weld}` states it,
 `set_joint_weld {joint, weld}` changes it (null unstates it), `list_joints`
 reports it. Refused on any other kind, for a size that is not positive and
-for a throat on a butt weld. Nothing in the attachment check reads it; a
+for a throat on any form but a fillet. Nothing in the attachment check reads it; a
 drawing's [weld notes](../drawings/README.md#weld-notes) write it.
 
 ## Clearance assertions
@@ -1836,7 +1838,7 @@ one.
 
 - A joint on EDGES (a fillet weld named by its toe line), and several faces
   a side; a joint names one face on each part. A weld's strength from its
-  size; weld forms beyond a fillet and a square butt.
+  size; the U and J butts.
 
 - Assembly-level features (a cut through several parts at assembly time):
   it would need per-occurrence geometry, which instancing and the

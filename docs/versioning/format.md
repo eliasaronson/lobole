@@ -396,6 +396,7 @@ into the history above, numbered, when the branch lands
 |---|--------|
 | vNEXT | Material slug `titanium_6al4v` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming one. Golden `vNEXT-materials-ti64` |
 | vNEXT2 | Occurrence key `in_bom` (`false`: out of the bill of materials and the sourcing check, still in the mass; [assemblies](../assemblies/README.md#not-in-the-bom)); an older build refuses it. Golden `vNEXT2-occurrence-in-bom` |
+| vNEXT3 | Weld forms `v`, `bevel`, `plug` and `spot` (ISO 2553's single-V and single-bevel butts, plug and spot; [a weld's size](../assemblies/README.md#a-welds-size)); an older build refuses the form. Golden `vNEXT3-weld-forms` |
 
 ## Paths in a project
 

@@ -739,7 +739,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "contact. Returns {id, name, kind, gap_mm}, with `faces` {a, b, "
      "contact_mm2} when they were found, and `joints` [{id, gap_mm, a, "
      "b}] with `all`. A weld may say its weld, `weld` {form?: "
-     "fillet|butt, a_mm? (a fillet's throat), length_mm? (absent: all "
+     "fillet|butt|v|bevel|plug|spot, a_mm? (a fillet's throat), "
+     "length_mm? (absent: all "
      "along), both_sides?} (docs/assemblies/README.md#a-welds-size): what "
      "a drawing's weld note writes.",
      "a, all, b, kind, name, weld", remote::NoFlags,
@@ -749,11 +750,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      remote::NoFlags, "removed:int"},
     {"set_joint_weld",
      "Say (or change) a weld joint's weld: {joint: id, weld: {form?: "
-     "fillet|butt, a_mm?, length_mm?, both_sides?}}, or weld: null to "
+     "fillet|butt|v|bevel|plug|spot (ISO 2553's fillet, square butt, "
+     "single-V butt, single-bevel butt, plug and spot), a_mm?, length_mm?, "
+     "both_sides?}}, or weld: null to "
      "unstate it (docs/assemblies/README.md#a-welds-size). a_mm is a "
      "fillet's throat (ISO 2553 `a`), length_mm the weld's length (absent: "
      "all along the joint). Refused on a joint that is not a weld, for a "
-     "size that is not positive and for a throat on a butt weld. A drawing's "
+     "size that is not positive and for a throat on any but a fillet. A "
+     "drawing's "
      "weld notes read it when they are drawn, so they change with it.",
      "joint, weld", remote::NoFlags, "id:int, weld:object|null"},
     {"list_joints",

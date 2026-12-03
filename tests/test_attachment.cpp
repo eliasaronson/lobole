@@ -382,8 +382,11 @@ TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
   bad["kind"] = "bond";
   refused(bad, "only a weld carries");
   bad = json;
-  bad["weld"]["form"] = "plug";
-  refused(bad, "fillet, butt");
+  bad["weld"]["form"] = "u"; // ISO 2553's U butt is not built
+  refused(bad, "fillet, butt, v, bevel, plug, spot");
+  bad = json;
+  bad["weld"]["form"] = "plug"; // a plug has no throat
+  refused(bad, "plug weld has none");
   bad = json;
   bad["weld"]["a_mm"] = 0.0;
   refused(bad, "positive");

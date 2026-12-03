@@ -371,7 +371,9 @@ enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
 // docs/assemblies/README.md#a-welds-size): what a drawing's weld note writes
 // (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
 // whose size nobody has stated is still a weld.
-enum class WeldForm { Unstated, Fillet, Butt };
+// Fillet and square butt (v254); single-V, single-bevel, plug and spot
+// (vNEXT3), ISO 2553's elementary symbols for them.
+enum class WeldForm { Unstated, Fillet, Butt, V, Bevel, Plug, Spot };
 struct WeldSpec {
   WeldForm form = WeldForm::Unstated;
   std::optional<double> aMm;      // a fillet's throat (ISO 2553 `a`), mm

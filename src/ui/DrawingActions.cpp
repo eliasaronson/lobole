@@ -1546,10 +1546,29 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
     drawing::ResolvedNote rn = drawing::ResolveNote(shown, sheetView, symbols);
     if (joint->weld) {
       const WeldSpec& w = *joint->weld;
-      rn.weldSymbol = w.form == WeldForm::Fillet ? drawing::WeldSymbol::Fillet
-                      : w.form == WeldForm::Butt
-                          ? drawing::WeldSymbol::Butt
-                          : drawing::WeldSymbol::Unstated;
+      switch (w.form) {
+      case WeldForm::Unstated:
+        rn.weldSymbol = drawing::WeldSymbol::Unstated;
+        break;
+      case WeldForm::Fillet:
+        rn.weldSymbol = drawing::WeldSymbol::Fillet;
+        break;
+      case WeldForm::Butt:
+        rn.weldSymbol = drawing::WeldSymbol::Butt;
+        break;
+      case WeldForm::V:
+        rn.weldSymbol = drawing::WeldSymbol::V;
+        break;
+      case WeldForm::Bevel:
+        rn.weldSymbol = drawing::WeldSymbol::Bevel;
+        break;
+      case WeldForm::Plug:
+        rn.weldSymbol = drawing::WeldSymbol::Plug;
+        break;
+      case WeldForm::Spot:
+        rn.weldSymbol = drawing::WeldSymbol::Spot;
+        break;
+      }
       rn.weldBothSides = w.bothSides;
       char buf[32];
       if (w.aMm) {
@@ -3119,9 +3138,29 @@ std::string WeldNoteText(const Joint& joint) {
     std::snprintf(buf, sizeof buf, "a%g ", *w.aMm);
     out += buf;
   }
-  out += w.form == WeldForm::Fillet ? "fillet"
-         : w.form == WeldForm::Butt ? "butt"
-                                    : "weld";
+  switch (w.form) {
+  case WeldForm::Fillet:
+    out += "fillet";
+    break;
+  case WeldForm::Butt:
+    out += "butt";
+    break;
+  case WeldForm::V:
+    out += "single-V butt";
+    break;
+  case WeldForm::Bevel:
+    out += "single-bevel butt";
+    break;
+  case WeldForm::Plug:
+    out += "plug";
+    break;
+  case WeldForm::Spot:
+    out += "spot";
+    break;
+  case WeldForm::Unstated:
+    out += "weld";
+    break;
+  }
   if (w.lengthMm) {
     std::snprintf(buf, sizeof buf, ", %g long", *w.lengthMm);
     out += buf;
@@ -3224,19 +3263,36 @@ bool LayoutDrawingWeldNotes(AppState& state,
       if (!listed && std::find(dv->hiddenWelds.begin(), dv->hiddenWelds.end(),
                                joint.id) != dv->hiddenWelds.end())
         continue;
-      if (dv->explodedView != 0)
-        continue; // its parts stand apart: no toe is where the weld is
+      // An exploded view stands the parts apart: the toe is drawn where
+      // each side's part stands, so a side's edge is read against the toe
+      // moved by that side's own offset (docs/drawings/README.md#weld-notes).
+      const ExplodedView* exploded =
+          dv->explodedView != 0 ? asmDoc->FindExplodedViewById(dv->explodedView)
+                                : nullptr;
+      if (dv->explodedView != 0 && exploded == nullptr)
+        continue; // its exploded view is gone; the view says so itself
+      const auto offsetOf = [&](size_t leaf) {
+        return exploded != nullptr
+                   ? ExplodedOffset(*asmDoc, *exploded,
+                                    (*flat)[leaf].rootOccurrenceId,
+                                    (*flat)[leaf].innerIds)
+                   : glm::dvec3(0.0);
+      };
       glm::dvec3 viewDir, up;
       ViewAxes(*dv, viewDir, up);
       const double scale = dv->scale != 0.0 ? dv->scale : 1.0;
       const glm::dvec2 at = DrawingFoldedPosition(state, *dv).pos;
-      std::vector<std::vector<glm::dvec2>> onSheet;
-      for (const auto& line : toes) {
-        std::vector<glm::dvec2> pts;
-        for (const glm::dvec3& p : line)
-          pts.push_back(at + scale * drawing::ProjectPoint(p, viewDir, up));
-        onSheet.push_back(std::move(pts));
-      }
+      const auto onSheetAt = [&](const glm::dvec3& off) {
+        std::vector<std::vector<glm::dvec2>> lines;
+        for (const auto& line : toes) {
+          std::vector<glm::dvec2> pts;
+          for (const glm::dvec3& p : line)
+            pts.push_back(at +
+                          scale * drawing::ProjectPoint(p + off, viewDir, up));
+          lines.push_back(std::move(pts));
+        }
+        return lines;
+      };
       const drawing::SheetView& sv = state.drawingRenders.at(v);
       std::vector<AnchorRef> anchors;
       // Both parts' lines meet at a toe, so no clearance from the
@@ -3260,7 +3316,9 @@ bool LayoutDrawingWeldNotes(AppState& state,
           }
         return false;
       };
-      for (const size_t leaf : {*la, *lb})
+      for (const size_t leaf : {*la, *lb}) {
+        const glm::dvec3 off = offsetOf(leaf);
+        const std::vector<std::vector<glm::dvec2>> onSheet = onSheetAt(off);
         for (AnchorRef& a :
              BalloonAnchors(sv, v, (*flat)[leaf].rootOccurrenceId, 0.0)) {
           bool onToe = false;
@@ -3272,11 +3330,12 @@ bool LayoutDrawingWeldNotes(AppState& state,
           bool there = false;
           for (const glm::dvec3& p :
                attach::EdgePoints((*flat)[leaf], a.ref.edge, 64))
-            there =
-                there || (glm::length(toSheet(p) - a.at) < 0.3 && onToe3d(p));
+            there = there ||
+                    (glm::length(toSheet(p + off) - a.at) < 0.3 && onToe3d(p));
           if (there)
             anchors.push_back(a);
         }
+      }
       if (anchors.size() > best.size()) {
         best = std::move(anchors);
         bestView = v;

@@ -1135,7 +1135,13 @@ std::vector<std::string> JointKindNames() {
 
 namespace {
 constexpr std::pair<const char*, WeldForm> kWeldForms[] = {
-    {"fillet", WeldForm::Fillet}, {"butt", WeldForm::Butt}};
+    {"fillet", WeldForm::Fillet},
+    {"butt", WeldForm::Butt},
+    // vNEXT3: ISO 2553's single-V and single-bevel butts, plug and spot.
+    {"v", WeldForm::V},
+    {"bevel", WeldForm::Bevel},
+    {"plug", WeldForm::Plug},
+    {"spot", WeldForm::Spot}};
 } // namespace
 
 json WeldSpecToJson(const WeldSpec& w) {
@@ -1182,9 +1188,10 @@ WeldSpec WeldSpecFromJson(const json& j) {
                                " is a positive number of millimetres");
     *field = j.at(key).get<double>();
   }
-  if (w.aMm && w.form == WeldForm::Butt)
-    throw std::runtime_error("a_mm is a fillet weld's throat; a butt weld "
-                             "has none");
+  if (w.aMm && w.form != WeldForm::Fillet && w.form != WeldForm::Unstated)
+    throw std::runtime_error("a_mm is a fillet weld's throat; a " +
+                             j.at("form").get<std::string>() +
+                             " weld has none");
   if (j.contains("both_sides")) {
     if (!j.at("both_sides").is_boolean())
       throw std::runtime_error("a weld's both_sides is true or false");

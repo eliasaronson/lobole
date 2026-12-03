@@ -95,7 +95,7 @@ inline constexpr double kDimOffsetGapMM = 8.0;
 glm::dvec2 DefaultDimOffset(const DrawingDim& dim, const SheetView& view);
 
 // The ISO 2553 elementary symbol a weld note draws on its reference line.
-enum class WeldSymbol { Unstated, Fillet, Butt };
+enum class WeldSymbol { Unstated, Fillet, Butt, V, Bevel, Plug, Spot };
 
 // A note ready to draw: the text at its anchor, plus the leader line end
 // when the note points at picked geometry (resolved like a dim ref).

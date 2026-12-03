@@ -681,9 +681,10 @@ whenever it is resolved, as a balloon's number is from the parts list, so
 
 - **What it draws.** An arrow line to the weld's toe, a reference line, and
   on it the elementary symbol of the joint's
-  [weld](../assemblies/README.md#a-welds-size): a fillet's triangle or a
-  square butt's two bars, the throat (`a4`) before it and the length after
-  (none: all along). Welded on one side, the symbol hangs under the line
+  [weld](../assemblies/README.md#a-welds-size): a fillet's triangle, a
+  square butt's two bars, a single-V's V, a single-bevel's upright and
+  slant, a plug's box open on the line or a spot's circle, the throat
+  (`a4`) before it and the length after (none: all along). Welded on one side, the symbol hangs under the line
   (the arrow side) with the dashed identification line over it; on both
   sides it stands on both and there is no dashed line. A joint that states
   no weld draws the bare reference line: welded, size not stated.
@@ -699,8 +700,10 @@ whenever it is resolved, as a balloon's number is from the parts list, so
   the sheet: from the top, the upright's top outline is drawn over its foot
   and is not the weld, so a view that cannot see a toe says so. It is an
   ordinary note leader on that edge, so it follows the model
-  as every leader does. An exploded view draws no weld note: its parts
-  stand apart.
+  as every leader does. On an [exploded view](#exploded-views) the parts
+  stand apart, so each side's edges are read against the toe moved by
+  that side's own offset: the arrow lands on an upright's foot where the
+  upright stands, or on the plate's top where the foot was.
 - **Placing them.** `layout_weld_notes {views}`
   (`ui::LayoutDrawingWeldNotes`) puts one on every weld joint of the views'
   assembly, on the view that draws the most of its toe visibly, on the same
@@ -913,9 +916,9 @@ which writes once the views have landed); the format is chosen by extension and 
   section plane is square to one of the seven orientations; a detail's
   boundary is a circle.
 - Multi-sheet drawings.
-- Surface-finish symbols; weld symbols beyond a fillet and a square butt
-  (V, U, J, plug, spot), a weld table, and weld notes on joints inside a
-  placed sub-assembly; a datum target; a frame's composite
+- Surface-finish symbols; the U and J butts, a weld table, and weld notes
+  on joints inside a placed sub-assembly
+  ([plan](../plans/fs-friction.md#weld-notes-on-a-placed-sub-assemblys-joints)); a datum target; a frame's composite
   (two-row) form, projected zones and datum modifiers; templates and
   styles (one ISO-style look, 3.5 mm text).
 - Balloons placed round several views at once as one problem: each view's

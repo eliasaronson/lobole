@@ -137,6 +137,40 @@ def main():
         refused(d, "set_weld_note", "toe", view=top, joint=j1["id"],
                 shown=True)
 
+        # --- an exploded view: the toe where each part stands ----------------
+        # The uprights lifted 80 mm off the plate: the note's arrow lands on
+        # an upright's foot where it stands, or on the plate's top where the
+        # foot was (docs/drawings/README.md#weld-notes).
+        d.call("set_active_part", part="frame")
+        ev = d.call("add_exploded_view", name="lifted")["id"]
+        for u in ups:
+            d.call("set_explode_step", view=ev, occurrence=u,
+                   offset=[0, 0, 80])
+        d.call("set_explode", view=0)
+        d.call("set_active_part", part="dwg")
+        apart = d.call("add_drawing_view", source="frame",
+                       orientation="front", position=[200, 250], scale=0.5,
+                       exploded_view="lifted")["id"]
+        out = d.call("layout_weld_notes", views=[apart])
+        expect(len(out["placed"]) == 2 and not out["unplaced"],
+               f"both welds placed on the exploded view: {out}")
+        on_apart = [n for n in welds(d) if n["view"] == apart]
+        expect(len(on_apart) == 2 and
+               all(n["resolved"] and n["leader_resolved"] for n in on_apart),
+               f"its notes resolve: {on_apart}")
+
+        # --- ISO 2553's other elementary welds ---------------------------------
+        d.call("set_active_part", part="frame")
+        refused(d, "set_joint_weld", "fillet", joint=j2["id"],
+                weld={"form": "v", "a_mm": 3})
+        refused(d, "set_joint_weld", "spot", joint=j2["id"],
+                weld={"form": "u"})
+        d.call("set_joint_weld", joint=j2["id"],
+               weld={"form": "v", "length_mm": 40})
+        d.call("set_active_part", part="dwg")
+        texts = {n["resolved_text"] for n in welds(d) if n["joint"] == j2["id"]}
+        expect(texts == {"single-V butt, 40 long"}, f"a V's note: {texts}")
+
         # --- the sheet carries it ----------------------------------------------
         svg = os.path.join(tmp, "frame.svg")
         d.call("export_drawing", path=svg)

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <vector>
 
@@ -1138,6 +1139,34 @@ SheetGraphics NoteGraphics(const ResolvedNote& n) {
         // A square butt weld: two bars.
         g.lines.push_back({{sx + 0.8, y}, {sx + 0.8, ty}, 0.35});
         g.lines.push_back({{ex - 0.8, y}, {ex - 0.8, ty}, 0.35});
+      } else if (n.weldSymbol == WeldSymbol::V) {
+        // A single-V butt: a V opening away from the line.
+        const double mx = 0.5 * (sx + ex);
+        g.lines.push_back({{mx, y}, {sx, ty}, 0.35});
+        g.lines.push_back({{mx, y}, {ex, ty}, 0.35});
+      } else if (n.weldSymbol == WeldSymbol::Bevel) {
+        // A single-bevel butt: the square leg on the left, the bevel
+        // opening to the right.
+        const double mx = 0.5 * (sx + ex);
+        g.lines.push_back({{sx + 0.8, y}, {sx + 0.8, ty}, 0.35});
+        g.lines.push_back({{sx + 0.8, y}, {mx + 1.0, ty}, 0.35});
+      } else if (n.weldSymbol == WeldSymbol::Plug) {
+        // A plug or slot weld: a box standing on the line, open there.
+        g.lines.push_back({{sx + 0.4, y}, {sx + 0.4, ty}, 0.35});
+        g.lines.push_back({{sx + 0.4, ty}, {ex - 0.4, ty}, 0.35});
+        g.lines.push_back({{ex - 0.4, ty}, {ex - 0.4, y}, 0.35});
+      } else if (n.weldSymbol == WeldSymbol::Spot) {
+        // A spot weld: a circle, its centre half its size off the line.
+        const glm::dvec2 c(0.5 * (sx + ex), y + side * 0.5 * kWeldSymbolH);
+        const double r = 0.45 * kWeldSymbolH;
+        constexpr int kSegments = 16;
+        for (int k = 0; k < kSegments; ++k) {
+          const double a0 = 2.0 * std::numbers::pi * k / kSegments;
+          const double a1 = 2.0 * std::numbers::pi * (k + 1) / kSegments;
+          g.lines.push_back({c + r * glm::dvec2(std::cos(a0), std::sin(a0)),
+                             c + r * glm::dvec2(std::cos(a1), std::sin(a1)),
+                             0.35});
+        }
       }
     }
     x = ex + kWeldGapMM;
