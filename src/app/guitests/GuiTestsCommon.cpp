@@ -29,6 +29,8 @@
 #include "ui/TemplateActions.h"
 #include "ui/ViewActions.h"
 
+#include "imgui_te_internal.h" // the engine's locate cache (RunTestWithReset)
+
 #include <chrono>
 #include <format>
 
@@ -285,6 +287,19 @@ std::unordered_map<ImGuiTest*, void (*)(ImGuiTestContext*)> g_origTestFunc;
 
 void RunTestWithReset(ImGuiTestContext* ctx) {
   ResetAppForTest();
+  // The engine's item-locate cache. A lookup (ItemClick, ItemInfo) leaves a
+  // task that the engine refreshes every frame and keeps for 20 frames after
+  // its last use, and while it lives a lookup of the same id answers AT ONCE
+  // with the last frame's rect instead of gathering it over the next frame.
+  // So a test's first click on an item its predecessor also clicked ran a
+  // frame earlier than it does alone: cam/a_device_rebuild_keeps_the_playback,
+  // after a test that ended clicking the CAM tab, read that tab in the one
+  // frame a newly shown leading tab is still laid out at the END of its bar
+  // (ImGui sorts it to the front at the next layout), aimed there, and
+  // hovered History (docs/ui/testing.md#independence-any-partition-is-valid).
+  for (ImGuiTestInfoTask* task : ctx->Engine->InfoTasks)
+    IM_DELETE(task);
+  ctx->Engine->InfoTasks.clear();
   ui::ResetJobEditAudit();
   ui::ResetLinkAudit();
   const auto it = g_origTestFunc.find(ctx->Test);

@@ -99,6 +99,14 @@ replaces the project with a fresh one holding a single part tab.
   whole shard.
 - Settings are reset so the developer's own config never decides whether a
   test passes.
+- The test engine's item-locate cache is emptied (`RunTestWithReset`). A
+  lookup leaves a task the engine keeps refreshing for 20 frames, and while
+  it lives the next lookup of that id answers at once with the last frame's
+  rect instead of gathering it over the next frame. So a test's first click
+  on an item its predecessor clicked happened a frame earlier than alone:
+  a CAM tab clicked the frame after the job appeared was still where ImGui
+  first lays out a new leading tab, at the end of the bar, and the click
+  landed on History.
 
 Deliberately **not** reset: the renderers and the ImGui context (expensive,
 and rebuilt from the document anyway). A process per test would isolate more
