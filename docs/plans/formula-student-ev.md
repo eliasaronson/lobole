@@ -23,9 +23,8 @@ reviews asked for that is not built yet.
 - **The car is 241.7 kg against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round"): a kg is worth 0.7
   points, and the frame, the pack and the bought drive are 147 kg of it.
-  Two levers are left: the suspension's frame tabs (3.8 kg) and smaller
-  envelopes, and the pack, where the lap model scores a heavier 4p pack
-  (D) 4.7 points over the built one.
+  The levers left: the suspension's frame tabs (3.8 kg), the pedal tray
+  and the rear wing's pylons.
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -54,10 +53,11 @@ fixed by its owner.
 12. **Mass, what is left**: the suspension's 30 frame tabs redesigned
     (the box brackets and their spacer bosses: `fs_suspension`, re-running
     the suspension and corner stages); the pedal tray pocketed against a
-    study of its 2 kN load path; the steering's pinion and bearing
-    housings as built, not solid steel. Then the pack: D (P50B 140s4p,
-    eight sections) against C on the accumulator thermal model with its
-    rows, and, if it holds, the longer box and rear bay it needs.
+    study of its 2 kN load path; the rear wing's 8 mm pylons and its flap
+    brackets thinned against the laminate shell study (the pylons' FoS is
+    13 in the lateral case). Pack D was weighed against C on the
+    accumulator's row model and does not fit this layout (README "Pack D
+    against C"): it waits for a wheelbase change.
 
 ## Verification
 

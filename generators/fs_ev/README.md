@@ -26,28 +26,61 @@ tools/headless-preview.sh --stop $port
 ```
 
 `build.py` runs the stages in order (frame, suspension, corner, accumulator,
-controls, aero, car, systems), each its own script. A stage runs only when something
-it is built from changed since its last run: its key hashes the generator
-modules it imports (followed through the imports), the JSON beside them and
-the projects of the stages it opens (`scratch/fs_ev/cache/build_keys.json`).
-An unchanged stage keeps its receipt. Each stage also caches its own app
-studies, so a stage that does run re-solves only what moved.
+controls, aero, car, systems), each its own script. A stage runs only when
+something it read changed since its last run. Each stage is started under
+`build.py --trace-stage`, which records every `generators/` module it
+imported and every file it opened for reading (the JSON beside the
+modules, the snapshots, an earlier stage's receipt), each with its
+content's hash as read; the stage's key is those hashes and the digest of
+the stage projects it opens (`scratch/fs_ev/cache/build_keys.json`, the
+record `cache/trace_<stage>.json`). So an edit re-runs only the stages
+that read the edited file: `fs_aero.py` re-runs aero and car (the
+others never import it). A stage never run under `build.py` is keyed on
+its static import closure until it is. A file edited while its stage runs
+is recorded as such, so the stage stays stale.
 
-- `--only car,report` runs some stages; `--only report` rebuilds the rules
-  report from the receipts without an instance.
+**Studies are off by default.** Iterating on geometry, a stage builds and
+checks it and skips its studies (FEM, beam, topology): a study whose
+cache key still matches the geometry and set-up is reported as its
+cached result, marked `cached`; one that does not is reported
+`unchecked (studies not run)`, and so is every rule or requirement it
+backs, in the receipt and the rules report: never pass.
+
+- `build.py --port P`: iterate. The stages whose inputs changed, no
+  studies.
+- `build.py --port P --studies`: the same, solving the studies; a stage
+  last run without them runs again with them.
+- `build.py --port P --check`: no rebuild: each stage that holds studies
+  (frame, corner, accumulator, controls, aero) runs its studies and
+  checks against its saved project (`--studies --check`; frame and aero
+  open their saved project, the others rebuild theirs, which is cheap
+  next to their studies).
+- `--only car,report` runs some stages; `--only report` rebuilds the
+  rules report from the receipts without an instance.
 - `--force frame` runs a stage whose inputs did not change.
 - `--dry-run` runs nothing: it says which stages are fresh and which are
-  stale (and which of their inputs are newer than the receipt), and writes
-  the rules report from the receipts as they are.
+  stale (and which of their inputs are newer than the receipt), and
+  writes the rules report from the receipts as they are.
 - Each stage runs on its own too: `python3 generators/fs_ev/stage_<x>.py
-  --port <port>`; they take `--recompute` (re-solve cached studies) and
-  `--no-studies` where they have studies.
+  --port <port>`, with `--studies`, `--recompute` (with `--studies`:
+  solve every study again) and `--check`.
 
-A cold build is about an hour, most of it the stages' studies (aero ~29 min,
-accumulator ~6 min). The car stage builds its project in ~5 min (the
-wings' fillets ~2.5 min, the frame ~1.5 min) and caches it on its inputs;
-measuring, the clash sweep and the renders of a cached car take under a
-minute.
+**What a build costs** (measured on this machine, a full `--studies`
+build after the round of 2026-12, with other agents building beside it):
+frame 109 s, suspension 854 s (817 of it `check_requirements` over 289
+contact requirements: one app call), corner 251 s, accumulator 445 s
+(EV 5.5.8's studies 267), controls 20 s, aero 434-545 s (the wings'
+fused bodies and fillets ~265, the laminate shell studies 71-128 when
+they solve, nothing when cached), car 900-1320 s (the longer with other
+builds on the machine): aero parts 192-308, systems 120-197, mounting
+212-326, the clash sweep 150-177 (~4300 leaf pairs, ~3050 of them
+cleared on their meshes first, ~1215 to the exact interference), renders
+~60. Without `--studies` a stage's studies cost nothing; the car stage
+(1618 s before) lost its time to Python, not the app: the bodywork's
+point-in-polygon loops (~145 s, vectorized) and an exact interference
+call for every touching leaf pair (786 s, now screened on the meshes).
+What remains in the car stage is the app's: the boolean fuses and their
+geometry checks of the wings, the mounting's mates, the exact pairs.
 
 ## Modules
 
@@ -67,8 +100,11 @@ minute.
 | `fs_accumulator.py` | the P50B pack: cells, segments, the container in sheet metal with its air slots, its mounts and the frame's tabs, the hand checks (cell stress, tab bending, bolt-group loads) |
 | `fs_acc_thermal.py` | the accumulator's cooling row by row: the fans against the cell bank's pressure drop, the cells' conductance, endurance with the air warming along the pack and the power map's derate; no app |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
-| `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons |
-| `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; its own module because `fs_hardpoints.py` imports `fs_aero.py`, so an edit there re-keys every stage |
+| `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons, flap brackets |
+| `aero_studies.py`, `fs_laminates.py` | the wings' and the undertray's studies as laminate shells, every case of a part on one factor; the plies (a twill prepreg, a Nomex core) and their mass per area ([laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells)) |
+| `fs_studies.py` | when a stage solves its studies (`--studies`, `--check`) and what it reports when it does not |
+| `fs_cockpit.py` | the dash's layout under the front hoop's line and its checks: the sightline, the screen over the wheel, the cockpit shutdown button beside it ([dash](#dash-and-driver-controls)) |
+| `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses to the calipers and their check over the suspension's travel and the steering's lock (`hose_check`); fs_systems data |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
@@ -370,8 +406,9 @@ car). CoG with the driver 255.9 -> 255.7 mm.
   pack's power and thermal margin are worth more than its mass. The other
   way pays: pack D (P50B 140s4p, eight sections) scores 381.2 against C's
   376.5 in `laptime.json` despite its +12 kg, because 50 kW finishes
-  endurance with it; it needs a longer accumulator box and rear bay
-  (the plan's item 12).
+  endurance with it; on the accumulator's row model it holds thermally
+  but nets +2.5 points and does not fit this layout ([Pack D against
+  C](#pack-d-against-c-the-plans-item-12)).
 - **The frame's tubes**: every primary member is at its T 3.2.1 row's
   area (25.4 x 1.65 has 123.1 mm^2 against the row's 119): 25.4 x 1.6,
   the row's own section, would take 0.7 kg off the 24.5 kg of impact and
@@ -400,8 +437,8 @@ car). CoG with the driver 255.9 -> 255.7 mm.
   (3.8 kg, the box brackets and their spacer bosses; a redesign re-runs
   the suspension and corner stages), the pedal tray's 1.06 kg (6 mm
   plate with no study of its 2 kN load path to pocket it against), the
-  wing pylons and stays (no stress model of the plates), the steering's
-  pinion and bearing housings (solid steel envelopes, 0.5 kg).
+  wing pylons and stays (no stress model of the plates). The steering's
+  housings are built now (the column 1.62 -> 1.38 kg).
 
 **The target.** 205 kg is not reachable without losing points. Of the
 241.7 kg, 146.6 are items the round kept for a reason: the frame at the
@@ -413,6 +450,38 @@ items): 39 % of all of them, the wings' downforce among them. **The
 target that maximises points for this layout is the car as built,
 241.7 kg**, less what the "not done" list above finds (~2-3 kg); the next
 points are in the pack (D), not in mass.
+
+### Pack D against C (the plan's item 12)
+
+`fs_acc_thermal.pack_d` (`accumulator_thermal.json` `pack_d`): D (P50B
+140s4p, eight sections) as C's bank grown along the air, 20 rows of 28
+cells for C's 15, the same four fans re-solved on the longer bank, both
+packs at the lap model's best endurance maps, derate on.
+
+| pack, map | endurance | hottest row | derated laps | endurance + efficiency |
+|---|---|---|---|---|
+| C, 35 kW, braking 0.5 | 1337.1 s | 51.8 C | 5 | 205.4 |
+| C, 35 kW, braking 0.4 (its best) | 1346.0 s | 51.4 C | 3 | 209.1 |
+| D, 35 kW | 1337.9 s | 47.6 C | 0 | 209.3 |
+| D, 45 kW | 1318.2 s | 52.1 C | 5 | 214.2 |
+| D, 50 kW (its best) | 1314.5 s | 52.7 C | 8 | 214.7 |
+
+**D holds thermally**: no row reaches the derate's 58 C cut-off at 50 kW,
+the hottest 52.7 C. On the row model it is worth +5.6 points in
+endurance and efficiency over C's best, 2.2 fewer than the lap model's
+uniform-air +7.8; with the lap model's other events (acceleration and
+autocross and skidpad lose 3.1 to D's +12 kg) **+2.5 points net**.
+
+**Not built: it does not fit this layout.** D's box is a third longer
+(640 mm for 480) and can only grow rearward (the main hoop and the
+firewall are ahead of it): the rear bay and the frame's rear plane move
+160 mm back, past the rear axle further, with the undertray's diffuser,
+the rear wing's T 8.2.3a box and the jacking bar after them. Its 12 kg
+at x ~1650 and the pack's centre 80 mm further back put the CoG at x
+~850 (from 807): **44.8 % on the front axle against the 45-49 % target**
+(47.6 % now), before the longer bay's own tube (~1 kg, -0.7 points). A
+pack that pays 2.5 points and breaks the balance is a wheelbase change,
+which re-runs every stage from the hardpoints up: not this round's.
 
 ### Rules
 
@@ -509,10 +578,12 @@ would otherwise face.
   mm into the 211 mm Hoosier: 4400 mm^3 each side). The ramp now starts 3
   mm behind the rear plane's tubes (x 1731.5; it started at 1700, under
   the moved rear bottom tube, 22 300 mm^3 in it, and left the 1.7 mm step
-  no fillet built on): every edge rounds again. 3.7 kg by its layup. T 8.3
-  (GPU, 12-26 s a case): 0.9-1.7 mm under 200 N (<= 10), 0.8-3.0 mm under
-  50 N (<= 25), the model the panel solid at the 10 mm sandwich's bending
-  stiffness (upper bounds but for core shear).
+  no fillet built on): every edge rounds again. 3.6 kg laid up (the BOM
+  over its sandwich shells). T 8.3 as a Nomex-sandwich shell, the six
+  cases on one factor ([laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells)):
+  1.5-2.1 mm under 200 N at the load (<= 10), 1.3-2.9 mm under 50 N
+  (<= 25), the core's shear now in it (the old solid model read
+  0.9-3.0 mm without it).
 - **Nose**: derived from the frame now: its tip 42 mm ahead of the IA
   envelope (x -824), its rear 3 mm ahead of the AIP (x -586.5; it ended at
   -492, inside the bulkhead moved forward to -569, and round the master
@@ -528,15 +599,79 @@ would otherwise face.
   170, where the main hoop brace ran through their front edge: 3443 mm^3),
   24 mm clear of it now; the front pylons at |y| 232 and the front flaps'
   inner ends at 226 (were 214 / 208), outboard of the footwell's side
-  panels. T 8.3 on both wings re-run: 1.14-5.74 mm (front), 0.06-2.99
-  (rear) with the mass round's 0.9 mm skins and 2.5 mm endplates, every
-  case passing.
+  panels. T 8.3 on both wings as laminate shells: the table under
+  [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells).
 - **Aero forces, a hand estimate** (`aero_forces`, no CFD): the planforms
   moved under 1 %, so the downforce is where it was: 133 / 370 N front and
   195 / 543 N rear at 15 / 25 m/s. The drag is new, the same kind of
   number (CD0 0.025 and the induced CL^2 / (pi 0.9 AR_e), the endplates
   1.5 times the aspect ratio): 24 / 67 N front, 37 / 104 N rear. The
   floor's, the body's and the wheels' are not estimated.
+
+### The wings' and the undertray's studies are laminate shells
+
+`aero_studies.py`, run by the aero stage (`aero.json` `studies`,
+`lateral`, `solid_crosscheck`, `laid_up`). Each part is solved as what it
+is, its skins and plates as shells with their plies (`fs_laminates`;
+docs/simulation/README.md#shell-studies, #laminates):
+
+- **The wings**: the elements' skins a 0.9 mm four-ply twill (0/45/45/0,
+  the 0 along the span), the endplates 2.5 mm (ten plies), the pylons
+  8 mm (32), the flap brackets 6 mm (24), the trailing-edge rounds at the
+  wall measured under them (they lie over the filled trailing edge, which
+  the model ties across and does not stiffen). The rear wing's model
+  (`Rear wing (shell model)`) carries its crossed stays as steel strips
+  of the tube's area fused to the pylons (pinned in the car, their
+  bending carries nothing).
+- **The undertray**: its 5 mm and 10 mm zones and the diffuser as Nomex
+  sandwiches (0.6 mm twill faces, HRH-10-1/8-3.0 core: its L and W shear
+  and wrinkling read), the fences 3 mm twill.
+- **Every case of a part is a load case of ONE static study**: the mesh
+  and the factor are made once. The wings: T 8.3.1's 200 N on the first
+  and last elements, T 8.3.2's 50 N at the last element's trailing edge
+  and at the endplate's corner, and the lateral case (the wing's inertia
+  at 2.4 g over the elements' skins by area, the endplates' side force at
+  25 m/s and 15 deg of yaw on them). The undertray: its six cases.
+- **Each case reads** its deflection (anywhere) and the laminate's
+  governing failure index (Tsai-Wu or max stress of every ply, a core's
+  shear and its faces' wrinkling) as a factor of safety.
+- **The cross-check**: the front wing's T 8.3.1 on the main element on
+  the solid model it was checked on before (the elements solid at their
+  skin's bending stiffness), beside the shell's answer.
+- **Laid-up mass**: the BOM weighs each laminated part by its layup (each
+  face's area times its plies' mass per area, the rest of the body
+  solid); `fs_car_mass` scales the car's wings and undertray to it.
+
+`aero.json` (T 8.3.1 read at the loaded area in the load-carrying
+direction, T 8.3.2 the point's motion: the rule's words; the largest
+motion anywhere beside it; FoS the laminate's governing index inverted):
+
+| part, case | deflection | anywhere | FoS | limit |
+|---|---|---|---|---|
+| front wing, 200 N on the main element | 5.3 mm | 8.6 | 5.1 | 10 |
+| front wing, 200 N on the flap | **9.0 mm** | 15.0 (the endplate's top rear corner) | 1.4 | 10 |
+| front wing, 50 N at the flap's trailing edge | 4.9 | 5.1 | 5.5 | 25 |
+| front wing, 50 N at the endplate's corner | 0.9 | 1.0 | 11.4 | 25 |
+| rear wing, 200 N on the main / on flap 2 | 0.5 / 1.7 | 1.0 / 2.3 | 7.3 / 6.7 | 10 |
+| rear wing, 50 N at flap 2's trailing edge / the endplate | 1.0 / 0.2 | | 17 / 14 | 25 |
+| undertray, 200 N (three places) | 1.5-2.1 | 1.7-3.2 | 6.7-16 | 10 |
+| undertray, 50 N (three points) | 1.3-2.9 | | 9.6-16 | 25 |
+
+**The front flap is the wing's weak element**: 9.0 mm of the rule's 10
+on a model that leaves 27 % of the wing's material out (its filled
+trailing edges), an upper bound; the old smeared solid read the main
+element 5.8 mm where the shell reads 5.3 at the load (8.6 anywhere),
+and could not see the flap's skin and endplate moving. The undertray's
+5 mm sandwich's core shear governs at FoS 1.06 (index 0.94 against
+HRH-10's 0.69 MPa across the ribbon): where, the result does not say,
+and a fixed 12 mm patch on a sandwich concentrates core shear at its
+edge (docs/simulation/README.md#sandwich-cores); the built panel has a
+potted insert at each mount, which the model does not, so this is read
+as the mounts' detail to check, not the panel's. Its deflections are a
+fifth of the limit. The studies
+take 46 s (front wing, five cases), 96 s (rear, five) and 74 s
+(undertray, six) on one factor each, against ~460 s for the T 8.3 cases
+one study a case before.
 
 ### Cockpit and controls on the new frame
 
@@ -816,9 +951,9 @@ the accumulator put them.
 |---|---|---|---|
 | LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs and GND beside them (EV 4.7.1) | right side behind the main hoop, centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop) |
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
-| cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel right of the wheel | T 11.4.4: zone requirement |
-| TS on button; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel | EV 4.11, 4.12: listed |
-| AMS, IMD, TS-off lights | Eaton M22-L pilot lights | the dash panel, either side of the display | EV 5.8.12, 6.3.8, 4.10.10: listed |
+| cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel on the front hoop's right leg, beside the wheel's right grip, facing the driver | T 11.4.4: zone requirement; `fs_cockpit.check` (unobstructed at any wheel angle, in reach) |
+| TS on button; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel; the sounder in the dash cowl's left cheek | EV 4.11, 4.12: listed |
+| AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
 | TSAL | printed PETG housing, LED board | a vertical lamp on a tab behind the main hoop's top bar at y 80, z 1077-1111 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
@@ -828,16 +963,44 @@ A rain light is not an FS rule (it is FSAE's); none is fitted.
 
 ### Dash and driver controls
 
-- **Dash panel:** a 3 mm CFRP panel bolted to two tabs on the front hoop's
-  top bar, a visor over it; on it the AiM MXS 1.3 Strada (169.4 x 97 x 23,
-  480 g: its case, the bezel with the 5 in screen recessed, ten shift
-  lights, four buttons, the 37-pin connector through the panel) on 4 mm
-  spacers, its centre at z ~660, over the wheel from the eye; and either
-  side of it the AMS and IMD lamps (red, EV 5.8.12 / EV 6.3.8: in the
-  driver's sight) and the TS-off lamp (green), Eaton M22 pilot lights.
-- **Switch panel** right of the wheel, on a tab on the front hoop's right
-  leg, facing the driver: the cockpit shutdown button (a 38 mm mushroom),
-  TS on, the ready-to-drive sounder.
+- **The dash** (`fs_cockpit`: the geometry and its checks; built in
+  `fs_systems.dash`). The front hoop is the line the driver looks over: a
+  dash standing above it hides the track. It stood 80 mm over the hoop's
+  top on the centre line (`cockpit_before_*.png`). Now, behind the hoop's
+  top bar, a **CFRP cowl** (1.2 mm, a 3-ply layup: its top, cheeks, rear
+  lip and front flange one moulding) whose top is 2.5 mm under the hoop's
+  top, its cheeks down to z 470 inside the hoop's legs; under it the
+  **AiM display on a machined 6061 angle bracket** (a flange on two tabs
+  under the top bar, through the cowl's flange; a web at the display's
+  angle, the display on 4 mm spacers), **tilted 22 deg back so its screen
+  faces the driver's eye**; on the cowl's top the **AMS and IMD lamps
+  (left) and the TS-off lamp (right)**, beside the display so their
+  bodies hide none of it, seen from the seat and from outside over the
+  cockpit opening (EV 5.8.12, EV 6.3.8: "from inside and outside the
+  cockpit"; EV 4.10.10); the ready-to-drive sounder in the cowl's left
+  cheek. The **cockpit shutdown button and TS on** are on a 3 mm 6061
+  panel on a tab on the hoop's right leg under its knee, facing the
+  driver, inboard of the tube and outboard of the cowl: no plate standing
+  out beside the frame.
+- **The checks** (`fs_cockpit.check`, the generator's side-view lines
+  from the eye; `systems.json` `cockpit`; the eye ASSUMED 90 mm ahead of
+  the helmet's centre and 8 mm under it): the line over the hoop's top
+  sees the track from 2640 mm ahead of the front axle (12.5 deg
+  down; the nose is under it); every dash part is under that line
+  (6.5 mm at the least: the dash hides nothing the hoop does not);
+  every screen corner is seen over the wheel's D plate, grips and knob
+  straight ahead (8.6 mm in the wheel's plane at the least) and
+  under the cowl's lip; the shutdown button (38 mm, T 11.4.4's >= 24) is
+  seen 169 mm from the wheel's axis in its plane, outside the 145 mm
+  any part of the wheel sweeps, so no wheel angle hides it, 229 mm
+  from the right grip (a forearm's reach); every dash part is 51 mm
+  over T 4.2's template (its top z 418.7). T 2.8.6 / T 2.8.8 (the wheel
+  within 250 mm of the hoop, its top under the hoop's) are unchanged; the
+  cowl's rear lip is 70 mm ahead of the wheel's swept front.
+- **The lamps' backs** (`fs_shapes.contact_block`): Eaton's M22 element as
+  drawn, a 12 mm black housing with its stepped terminal block, two
+  terminal screws and the colour band (green NO, red NC, the LED's
+  colour), not a white box.
 - **Steering wheel** (`fs_wheel`; [the realism round](#parts-that-look-like-the-real-thing)):
   the D plate and grips, six buttons (ready-to-drive among them), the
   drive-mode rotary, two paddles, its connector and coiled lead.
@@ -970,15 +1133,10 @@ the real part gives the same solid.
   Deutsch AS 6-way connector and its coiled lead two turns round the
   column to the column bearing. No display or shift lights on the wheel:
   the AiM has both.
-- **The dash**: a 3 mm CFRP panel on the front hoop's tabs, a visor over
-  it against the sun on the screen; the AiM MXS 1.3 Strada drawn from
-  AiM's drawing (the case's rounded corners, the bezel with the 5 in
-  screen recessed, the ten shift lights, four buttons, its 37-pin
-  connector through the panel); the AMS and IMD lamps (red, EV 5.8.12 /
-  EV 6.3.8) and the TS-off lamp moved from the switch panel low on the
-  right into the driver's sight either side of the display. The switch
-  panel keeps the cockpit shutdown button (a 38 mm mushroom), TS on and
-  the ready-to-drive sounder.
+- **The dash**: the realism round's 3 mm CFRP panel stood 80 mm over the
+  front hoop's top, in the driver's view of the track; it is packaged
+  under the hoop's line now ([dash and driver
+  controls](#dash-and-driver-controls)).
 - **Cooling** (`fs_systems.cooling`, `plumbing`): every hose hollow
   (silicone, 4 mm wall; 3 mm for the 1/4 in lines), drawn on from its
   barb's root and clamped (a worm-drive clamp on each end, 62 a car),
@@ -1042,21 +1200,20 @@ the real part gives the same solid.
   them and the frame's rear top cross under them, the pylons are a braced
   frame. The lateral case: the wing's mass at 2.4 g (1.6 g cornering x
   1.5 for a kerb) plus its endplates' side force at 25 m/s and 15 deg of
-  yaw (q x 1.5 plates x S x pi AR / 2 x yaw), at the wing's centre of
-  mass (a remote load). Requirements: deflection <= 5 mm (MARGIN: so the
-  loaded wing stays inside T 8.2's box), FoS >= 2 on CFRP's 300 MPa first
-  ply, the sideways mode >= 25 Hz (over wheel hop), by Rayleigh from the
-  static stiffness (a modal study at the 10 mm mesh needs ~9.3 GB for its
-  direct eigensolve; the instance has 8). `aero.json` `lateral`: the
-  rear wing 145 N (125 of it inertia), 0.07 mm, 0.04 mm of sway at its
-  centre of mass, 3.8 kN/mm, the sideways mode ~135 Hz, the pylons'
-  peak 4.4 MPa (FoS 68); unbraced (the dev loop, the same model without
-  the stays) it read 1.25 mm, 108 N/mm, ~24 Hz: the stays take the mode
-  from under the requirement to five times it. Each stay by hand: 217 N
-  along it with all the force on one, buckling at 10.5 kN (48 x). The
-  front wing passes as it is: 88 N, 0.49 mm, ~37 Hz, peak 25 MPa (FoS
-  12) -- its pylons are short and their mount is modelled as a fixed
-  24 mm patch at the bolt, so this is an upper bound on its stiffness.
+  yaw (q x 1.5 plates x S x pi AR / 2 x yaw), a load case of each wing's
+  laminate shell study ([laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells):
+  the inertia over the elements' skins by area, the side force on the
+  endplates; in the rear wing's model the stays are steel strips of the
+  tube's area fused to the pylons). Requirements: deflection <= 5 mm
+  (MARGIN: so the loaded wing stays inside T 8.2's box), FoS >= 2 on the
+  laminate's governing index, the sideways mode >= 25 Hz (over wheel
+  hop), now a modal study on the same shells (the mode carrying the most
+  effective mass sideways; the Rayleigh estimate from the static sway
+  beside it). `aero.json` `lateral`: the rear wing 161 N (142 of it
+  inertia), 0.58 mm, FoS 13, its sideways mode **45.6 Hz** (0.66 kg of
+  effective mass; Rayleigh read 73), the front wing 81 N, 1.8 mm, FoS 8,
+  **35.5 Hz** (2.0 kg; Rayleigh 30). Each stay by hand: 249 N along it
+  with all the force on one, buckling at 10.5 kN (42 x).
 
 **The boxes and cylinders that stay, and why** (each is what a sketch of
 the part would give): the weld-on tabs, brackets, panels and plates (cut
@@ -1068,9 +1225,19 @@ block cut to size) and its front plate; the accumulator's busbars, FR4
 liners, separator and covers; the BSE manifold, the accelerator's stop
 block and pad, the brake tee (machined blocks); the wing mounts'
 welded plates and the firewall's stand-off blocks (fs_car_mount); a
-micro-switch's case. **Not yet drawn** (still envelopes): the TSAC's
-maintenance plugs and the AMS slaves with their sense harness inside the
-segments, the dampers (no spring), the master cylinders.
+micro-switch's case. The last envelopes are drawn now: the dampers (the
+TTX25's head, adjusters, body, collar, seat and bump rubber, and a
+Hyperco spring of its own, its seat 45 mm from the rocker's eye where
+the pushrod clears it), the master cylinders (Tilton's body, port boss,
+two-bolt flange, pushrod and boot), the TSAC's maintenance plugs
+(housing, plug, handle) and each segment's AMS slave (board, IC,
+transformer, headers and the sense looms), the steering's pinion and
+column bearing housings (6061 round their bearings; they were solid
+steel). The column hangs from the front hoop's top bar by a 4 mm steel
+hanger beside the display (y -98) and a carrier square to the column
+round its bearing; the carrier is no wider than T 4.2.1's 50 mm band
+where it dips into the cross-section template, its arm out to the
+hanger 3 mm over the template's top.
 
 ## Brakes, restraint, the impact attenuator and the jacks (round 4)
 
