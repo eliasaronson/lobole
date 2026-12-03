@@ -251,7 +251,8 @@ three suites that passed alone):
   `drawing_parked_smoke`, `cam_parked_smoke`, `remote_smoke`,
   `requirements_smoke`, the reuse checks in `fem_async_smoke`,
   `topo_smoke`, `motion_smoke`, `study_jobs_smoke` and
-  `study_reopen_smoke`, and `drawing_quality_smoke`'s budget.
+  `study_reopen_smoke`, `drawing_quality_smoke`'s budget, and
+  `open_big_assembly_smoke`'s `open_project`.
 - **Hang guard** -- `PumpUntil`, `WaitFor`, a `< 30` s wait loop, a ctest
   `TIMEOUT`, `test_occ_patches`' deadline check (ten times the longest
   silence). It ends a hang rather than judging speed, so it stays as it is,
