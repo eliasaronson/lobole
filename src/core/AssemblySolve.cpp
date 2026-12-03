@@ -220,32 +220,73 @@ Flatten(const AssemblyDocument& top, const PartResolver& partById,
 }
 
 namespace {
-// One step of a path: match an occurrence in `doc` by id (all digits) or by
-// name. Returns nullptr when absent; sets `ambiguous` when a NAME matches
-// more than one, which is possible because names are not unique.
-const Occurrence* StepInto(const AssemblyDocument& doc, const std::string& step,
-                           bool& ambiguous) {
-  ambiguous = false;
-  const bool numeric = !step.empty() && step.find_first_not_of("0123456789") ==
-                                            std::string::npos;
-  if (numeric) {
-    const uint64_t id = std::stoull(step);
+// The occurrences of `doc` one step of `ref` (from `at`) can name, each with
+// where the rest of the path starts (npos at the end). A step is an id (all
+// digits, up to the next "/") or a NAME -- and a name may hold a "/" itself
+// (an inch thread is written "7/16-20", and a fastener is named by its
+// designation), so a name is matched whole against the text and must end
+// where the path does or at a "/".
+struct StepMatch {
+  const Occurrence* occ;
+  size_t next;
+};
+std::vector<StepMatch> StepsInto(const AssemblyDocument& doc,
+                                 const std::string& ref, size_t at) {
+  std::vector<StepMatch> out;
+  const size_t slash = ref.find('/', at);
+  const std::string first = ref.substr(
+      at, slash == std::string::npos ? std::string::npos : slash - at);
+  const auto after = [&](size_t end) {
+    return end == ref.size() ? std::string::npos : end + 1;
+  };
+  if (!first.empty() &&
+      first.find_first_not_of("0123456789") == std::string::npos) {
+    const uint64_t id = std::stoull(first);
     for (const Occurrence& o : doc.GetOccurrences())
       if (o.id == id)
-        return &o;
-    return nullptr;
+        out.push_back({&o, after(at + first.size())});
   }
-  const Occurrence* hit = nullptr;
   for (const Occurrence& o : doc.GetOccurrences()) {
-    if (o.name != step)
+    if (o.name.empty() || ref.compare(at, o.name.size(), o.name) != 0)
       continue;
-    if (hit != nullptr) {
-      ambiguous = true;
-      return nullptr;
-    }
-    hit = &o;
+    const size_t end = at + o.name.size();
+    const bool already =
+        std::any_of(out.begin(), out.end(), [&](const StepMatch& m) {
+          return m.occ == &o && m.next == after(end);
+        }); // named by its own id
+    if ((end == ref.size() || ref[end] == '/') && !already)
+      out.push_back({&o, after(end)});
   }
-  return hit;
+  return out;
+}
+
+// One full reading of a path: the occurrences it steps through.
+using PathReading = std::vector<const Occurrence*>;
+
+// Every reading of `ref` from `at` down from `doc`, at most `limit` of them
+// (two already say "ambiguous").
+void ReadPath(const AssemblyDocument& doc, const std::string& ref, size_t at,
+              const AssemblyResolver& asmById, int depthLeft,
+              PathReading& stack, std::vector<PathReading>& out,
+              std::string& deepest) {
+  for (const StepMatch& m : StepsInto(doc, ref, at)) {
+    if (out.size() >= 2)
+      return;
+    stack.push_back(m.occ);
+    if (m.next == std::string::npos) {
+      out.push_back(stack);
+    } else if (depthLeft > 0) {
+      const AssemblyDocument* sub = m.occ->refKind == OccurrenceRef::Assembly
+                                        ? asmById(m.occ->partId)
+                                        : nullptr;
+      if (sub != nullptr)
+        ReadPath(*sub, ref, m.next, asmById, depthLeft - 1, stack, out,
+                 deepest);
+      else if (deepest.empty())
+        deepest = "'" + m.occ->name + "' is a part, so nothing is inside it";
+    }
+    stack.pop_back();
+  }
 }
 } // namespace
 
@@ -254,40 +295,56 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
                                                 const PartResolver& partById,
                                                 const AssemblyResolver& asmById,
                                                 int maxDepth) {
-  std::vector<std::string> steps;
-  size_t start = 0;
-  while (start <= ref.size()) {
-    const size_t slash = ref.find('/', start);
-    steps.push_back(ref.substr(
-        start, slash == std::string::npos ? std::string::npos : slash - start));
-    if (slash == std::string::npos)
-      break;
-    start = slash + 1;
-  }
-  if (steps.empty() || steps.front().empty())
+  if (ref.empty() || ref.front() == '/')
     return std::unexpected("empty occurrence path");
-  if (static_cast<int>(steps.size()) > maxDepth + 1)
-    return std::unexpected("occurrence path is deeper than " +
-                           std::to_string(maxDepth) + " levels");
+  std::vector<PathReading> readings;
+  PathReading stack;
+  std::string deepest;
+  ReadPath(top, ref, 0, asmById, maxDepth, stack, readings, deepest);
+  if (readings.size() > 1) {
+    std::string a, b;
+    for (const Occurrence* o : readings[0])
+      a += (a.empty() ? "" : "/") + std::to_string(o->id);
+    for (const Occurrence* o : readings[1])
+      b += (b.empty() ? "" : "/") + std::to_string(o->id);
+    return std::unexpected(
+        "'" + ref + "' names more than one occurrence (ids " + a + " and " + b +
+        ") -- names are not unique, and a name may hold a "
+        "'/' -- use the ids instead (list_occurrences "
+        "shows them)");
+  }
+  if (readings.empty()) {
+    if (!deepest.empty())
+      return std::unexpected(deepest);
+    // Say how far it got: the longest prefix of whole steps that resolves.
+    std::string got, missing = ref;
+    const AssemblyDocument* doc = &top;
+    size_t at = 0;
+    while (doc != nullptr) {
+      const std::vector<StepMatch> ms = StepsInto(*doc, ref, at);
+      if (ms.size() != 1 || ms[0].next == std::string::npos)
+        break;
+      got = ref.substr(0, ms[0].next - 1);
+      missing = ref.substr(ms[0].next);
+      at = ms[0].next;
+      doc = ms[0].occ->refKind == OccurrenceRef::Assembly
+                ? asmById(ms[0].occ->partId)
+                : nullptr;
+    }
+    if (static_cast<int>(std::count(ref.begin(), ref.end(), '/')) > maxDepth &&
+        got.empty())
+      return std::unexpected("occurrence path is deeper than " +
+                             std::to_string(maxDepth) + " levels");
+    return std::unexpected("no occurrence '" + missing + "'" +
+                           (got.empty() ? "" : " inside '" + got + "'"));
+  }
 
-  const AssemblyDocument* doc = &top;
   PathHit hit;
   std::string canonical;
-  const Occurrence* owner = nullptr; // the placement `doc` is inside
-  for (size_t i = 0; i < steps.size(); i++) {
-    if (doc == nullptr)
-      return std::unexpected("'" + steps[i - 1] +
-                             "' is a part, so nothing is inside it");
-    bool ambiguous = false;
-    const Occurrence* occ = StepInto(*doc, steps[i], ambiguous);
-    if (ambiguous)
-      return std::unexpected("'" + steps[i] +
-                             "' names more than one occurrence here — use its "
-                             "id instead (list_occurrences shows them)");
-    if (occ == nullptr)
-      return std::unexpected("no occurrence '" + steps[i] + "'" +
-                             (i ? " inside '" + steps[i - 1] + "'" : ""));
-    hit.owner = doc;
+  const Occurrence* owner = nullptr; // the placement the next step is inside
+  for (size_t i = 0; i < readings[0].size(); i++) {
+    const Occurrence* occ = readings[0][i];
+    hit.owner = i == 0 ? &top : asmById(owner->partId);
     hit.occ = occ;
     const HandedPlacement handed = HandedStep(
         owner != nullptr && owner->flexible ? InnerPlacement(*owner, *occ)
@@ -299,8 +356,6 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
     if (i == 0)
       hit.rootId = occ->id;
     canonical += (canonical.empty() ? "" : "/") + std::to_string(occ->id);
-    doc = occ->refKind == OccurrenceRef::Assembly ? asmById(occ->partId)
-                                                  : nullptr;
   }
   hit.path = canonical;
   return hit;

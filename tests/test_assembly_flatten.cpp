@@ -357,3 +357,63 @@ TEST_CASE("The v135 golden: part placements in configurations and materials",
   bad["material"] = "wood_teak";
   CHECK_THROWS(DocumentIO::OccurrenceFromJson(bad));
 }
+
+// A name may hold a "/" itself -- an inch thread is written "7/16-20", and a
+// fastener is named by its designation -- and a path of names still reaches
+// it (docs/assemblies/README.md#paths-of-names).
+TEST_CASE("A path reaches a name that holds a slash", "[assembly][flatten]") {
+  World w;
+  w.parts[1] = BoxPart();
+  auto sub = std::make_unique<AssemblyDocument>();
+  sub->AddOccurrence(
+      Place("Eye bolt 7/16-20", 1, OccurrenceRef::Part, {5, 0, 0}));
+  sub->AddOccurrence(Place("Eye bolt 7", 1, OccurrenceRef::Part, {9, 0, 0}));
+  w.assemblies[2] = std::move(sub);
+  AssemblyDocument top;
+  top.AddOccurrence(Place("Sub", 2, OccurrenceRef::Assembly, {100, 0, 0}));
+  top.AddOccurrence(Place("1/4-20 x 3/4", 1, OccurrenceRef::Part, {0, 7, 0}));
+
+  const auto bolt = assembly::ResolvePath(top, "Sub/Eye bolt 7/16-20",
+                                          w.PartById(), w.AsmById());
+  INFO((bolt ? std::string() : bolt.error()));
+  REQUIRE(bolt);
+  CHECK(bolt->occ->name == "Eye bolt 7/16-20");
+  CHECK_THAT(bolt->world[3].x, WithinAbs(105.0, 1e-9));
+  // The shorter name is its own occurrence, not a step into the longer.
+  const auto seven =
+      assembly::ResolvePath(top, "Sub/Eye bolt 7", w.PartById(), w.AsmById());
+  REQUIRE(seven);
+  CHECK(seven->occ->name == "Eye bolt 7");
+  // A top-level name with slashes, and nothing past it.
+  const auto screw =
+      assembly::ResolvePath(top, "1/4-20 x 3/4", w.PartById(), w.AsmById());
+  REQUIRE(screw);
+  CHECK_THAT(screw->world[3].y, WithinAbs(7.0, 1e-9));
+  const auto past =
+      assembly::ResolvePath(top, "1/4-20 x 3/4/x", w.PartById(), w.AsmById());
+  REQUIRE_FALSE(past);
+  CHECK(past.error().find("is a part") != std::string::npos);
+  const auto none =
+      assembly::ResolvePath(top, "Sub/Nope", w.PartById(), w.AsmById());
+  REQUIRE_FALSE(none);
+  CHECK(none.error() == "no occurrence 'Nope' inside 'Sub'");
+}
+
+TEST_CASE("Two readings of a path are refused, naming both",
+          "[assembly][flatten]") {
+  // "A/B" is both the top-level "A/B" and "B" inside the sub-assembly "A".
+  World w;
+  w.parts[1] = BoxPart();
+  auto sub = std::make_unique<AssemblyDocument>();
+  sub->AddOccurrence(Place("B", 1, OccurrenceRef::Part, {0, 0, 0}));
+  w.assemblies[2] = std::move(sub);
+  AssemblyDocument top;
+  top.AddOccurrence(Place("A", 2, OccurrenceRef::Assembly, {0, 0, 0}));
+  top.AddOccurrence(Place("A/B", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto hit = assembly::ResolvePath(top, "A/B", w.PartById(), w.AsmById());
+  REQUIRE_FALSE(hit);
+  CHECK(hit.error().find("more than one") != std::string::npos);
+  // Its ids say which.
+  const std::string ids = std::to_string(top.GetOccurrences()[1].id);
+  REQUIRE(assembly::ResolvePath(top, ids, w.PartById(), w.AsmById()));
+}

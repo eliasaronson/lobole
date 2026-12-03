@@ -181,6 +181,21 @@ struct UnionFind {
   void Join(size_t a, size_t b) { parent[Find(a)] = Find(b); }
 };
 
+// Does `path` name this leaf or a placement above it? Compared level by
+// level, never as a string prefix: a name may hold a "/" itself (an inch
+// thread, "7/16-20"), so "Eye bolt 7" is not above "Eye bolt 7/16-20".
+bool NamesLeafOrAbove(const FlatInstance& leaf, const std::string& path) {
+  std::string chain;
+  const auto step = [&](const std::string& name) {
+    chain += (chain.empty() ? "" : "/") + name;
+    return chain == path;
+  };
+  for (const FlatInstance::Level& l : leaf.levels)
+    if (step(l.name))
+      return true;
+  return step(leaf.name);
+}
+
 std::vector<size_t> Resolve(const std::vector<LeafRef>& refs,
                             const std::vector<FlatInstance>& leaves,
                             const AssemblyDocument& top, const char* what) {
@@ -194,8 +209,7 @@ std::vector<size_t> Resolve(const std::vector<LeafRef>& refs,
     for (size_t i = 0; i < leaves.size(); i++) {
       const bool hit = r.occurrence != 0
                            ? leaves[i].rootOccurrenceId == r.occurrence
-                           : leaves[i].path == r.path ||
-                                 leaves[i].path.starts_with(r.path + "/");
+                           : NamesLeafOrAbove(leaves[i], r.path);
       if (hit) {
         out.push_back(i);
         found++;

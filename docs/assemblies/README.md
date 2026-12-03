@@ -248,14 +248,29 @@ skips a dangling reference rather than failing.
   occurrence; on a flexible one, a path that enters at a moving part mates
   that part.
 - Paths are read-only. `assembly::ResolvePath` takes an id chain (`"12/47"`)
-  or an unambiguous name path; `interference`, `measure` and `frame` accept
-  one, so a question can cross the boundary. Editing a sub-assembly's contents
-  happens on its own tab.
+  or an unambiguous [path of names](#paths-of-names); `interference`,
+  `measure` and `frame` accept one, so a question can cross the boundary.
+  Editing a sub-assembly's contents happens on its own tab.
 - `add_occurrence` refuses a reference that would close a cycle
   (`WouldCycle`); `delete_part` refuses while any assembly places the
   document.
 - Staleness is transitive: `SubtreeVersions` stamps every document version in
   the subtree, so an edit inside a sub-assembly re-solves and resyncs the top.
+
+### Paths of names
+
+A path's steps are separated by `/`, and a name may hold a `/` itself: an
+inch thread is written `7/16-20`, and a fastener's occurrence is named by
+its designation (`1/4-20 x 3/4`). So a step is matched as a WHOLE name
+against the text, ending where the path does or at a `/`, and every reading
+of the path is tried: `Sub/Eye bolt 7/16-20` reaches the eye bolt inside
+`Sub` and `Sub/Eye bolt 7` its neighbour of that name. A step of digits is
+also an id. A path that reads two ways (a top-level `A/B` beside `B`
+inside `A`) is refused, naming both id chains, as a name shared by two
+occurrences is; the ids always reach one. `check_attachment`'s
+`ground`/`occurrences` paths compare level by level the same way, never as
+a string prefix. Names are not restricted: refusing a `/` would refuse the
+designations the app writes itself.
 
 ### Flexible sub-assemblies
 
