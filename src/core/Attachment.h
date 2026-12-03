@@ -20,10 +20,13 @@
 #include "core/AssemblySolve.h"
 #include "core/Occurrence.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -81,6 +84,20 @@ struct Has {
   std::string line;                 // all of it, in one sentence
 };
 
+// The work a check did, by kind: what `occurrences` limits and a second
+// check after a small edit reuses. Counted, never timed, so a test can say
+// "less work" without a clock.
+struct Work {
+  size_t explored = 0; // leaves whose holds were looked for
+  // Measured now rather than reused, each:
+  size_t joints = 0;     // a joint's face gap
+  size_t screws = 0;     // a screw's shank traversed
+  size_t seatPairs = 0;  // a seat against a leaf it may touch
+  size_t mates = 0;      // a mate through a seat
+  size_t exactPairs = 0; // exact face-to-face distances among them
+  size_t reused = 0;     // answers taken from the cache instead
+};
+
 struct Report {
   std::vector<std::string> paths; // per leaf: FlatInstance::path
   std::vector<uint64_t> roots;    // per leaf: its top-level occurrence
@@ -96,8 +113,45 @@ struct Report {
   std::vector<std::string> pieceLines; // per floating piece, one sentence
   size_t checked = 0;                  // the leaves that had to reach ground
   size_t hidden = 0;                   // invisible leaves, left out
+  // With `only`, the graph is built out from those leaves until each reaches
+  // the ground (or its piece is whole), so edges and refusals are the ones
+  // met on the way, not the assembly's.
+  bool limited = false;
+  Work work;
   bool Ok() const { return floating.empty(); }
 };
+
+// What a check keeps between runs
+// (docs/assemblies/README.md#joints-and-attachment): each body's deep copy
+// and collision mesh, by the shape it was
+// taken of, and every answer the graph is built from, by exactly what it
+// read -- the bodies and where they are placed. A second check after an
+// edit measures only what the edit moved. Thread-safe; bounded.
+class Cache;
+std::shared_ptr<Cache> NewCache();
+
+// Everything a check reads, taken on the main thread: the leaves, their
+// bodies (deep copies when `copies`, so a worker may read them while the
+// frame meshes the documents), the screws' sizes, the joints' faces
+// resolved, the mates, the ground and what must reach it. `cache` null
+// takes a fresh one for this check alone. Throws what Check throws for an
+// unknown or ambiguous reference, and nothing else.
+struct Input;
+std::shared_ptr<const Input>
+Prepare(const AssemblyDocument& top,
+        const std::vector<assembly::FlatInstance>& leaves,
+        const assembly::AssemblyResolver& asmById,
+        const std::vector<LeafRef>& ground, const std::vector<LeafRef>& only,
+        std::shared_ptr<Cache> cache, bool copies);
+
+// The graph over a prepared input, on any thread: no Document is read.
+// `cancel` is read between pieces (a cancelled check throws Cancelled);
+// `fraction` is written 0..1. `threads` 0 takes parallel::Workers().
+struct Cancelled : std::runtime_error {
+  Cancelled() : std::runtime_error("the attachment check was cancelled") {}
+};
+Report Run(const Input& input, const std::atomic<bool>* cancel = nullptr,
+           std::atomic<double>* fraction = nullptr, size_t threads = 0);
 
 // The graph and its verdict. `leaves` is assembly::Flatten of `top`;
 // `asmById` resolves the sub-assemblies whose joints and mates are read.
@@ -106,11 +160,13 @@ struct Report {
 // solve and does not say what holds what. `only` non-empty limits which
 // leaves must reach ground. An unknown or ambiguous reference throws naming
 // what there is.
+// Prepare (no copies) and Run, here and now.
 Report Check(const AssemblyDocument& top,
              const std::vector<assembly::FlatInstance>& leaves,
              const assembly::AssemblyResolver& asmById,
              const std::vector<LeafRef>& ground,
-             const std::vector<LeafRef>& only = {});
+             const std::vector<LeafRef>& only = {},
+             std::shared_ptr<Cache> cache = nullptr, size_t threads = 0);
 
 // The leaf a connector of `top` names: [occurrence] + innerPath. nullopt when
 // it reaches no leaf part (a gone occurrence, a sub-assembly with no path).
@@ -118,7 +174,9 @@ std::optional<size_t> LeafOf(const std::vector<assembly::FlatInstance>& leaves,
                              const std::vector<uint64_t>& idPath);
 
 // How far apart two named faces of two placed leaves are, mm; or why that
-// cannot be said (a face that no longer resolves names itself).
+// cannot be said (a face that no longer resolves names itself). A face a
+// later feature modified -- a hole drilled through it -- is followed to the
+// one face it became (assembly::FollowedFace), as a seat's is.
 struct FaceGap {
   std::optional<double> mm;
   std::string why;
@@ -130,6 +188,25 @@ FaceGap GapBetween(const assembly::FlatInstance& a, const ElementRef& faceA,
 // and the joint tool check before adding one, and the check credits.
 FaceGap JointGap(const Joint& joint,
                  const std::vector<assembly::FlatInstance>& leaves);
+
+// The touching face pairs of two placed leaves: what add_joint without
+// faces joins (docs/assemblies/README.md#joints-and-attachment). Each pair
+// is two NAMED faces within kJointTouchMm whose normals face each other
+// there (a box's side meeting a plate along its bottom edge is not a pair),
+// the most contact first: `contactMm2` estimates the area they share (0 for
+// a line contact, a tab's end on a tube). `gapMm` is the leaves' nearest
+// distance when nothing touches.
+struct Touching {
+  struct Pair {
+    ElementRef a, b;
+    double gapMm = 0.0;
+    double contactMm2 = 0.0;
+  };
+  std::vector<Pair> pairs;
+  std::optional<double> gapMm; // set when `pairs` is empty
+};
+Touching TouchingFaces(const assembly::FlatInstance& a,
+                       const assembly::FlatInstance& b);
 
 // The joints' fused pieces (weld and braze): each a set of leaves joined by
 // one of those whose faces touch, two leaves or more. What the BOM calls a

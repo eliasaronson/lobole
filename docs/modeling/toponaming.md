@@ -343,11 +343,14 @@ It never picks the nearer piece.
 
 An assembly's references resolve against the part's FINAL body, so a
 feature added after them does reach them. A mate connector still fails,
-suggesting the names that extend its own. A fastener's seat follows the one
-face its name became through whole, unsplit `;M<tag>` steps -- the same
-face, modified (a chamfer on its rim) -- and fails on a split
-(`;M<tag>[…]` or `;M<tag>.<i>`), naming the feature that split it
-([attached and mated](../parts/README.md#attached-and-mated)).
+suggesting the names that extend its own. A fastener's seat, and a
+joint's face, follow the one face the name became through whole, unsplit
+`;M<tag>` steps -- the same face, modified (a chamfer on its rim, a hole
+drilled through a welded floor) -- and fail on a split (`;M<tag>[…]` or
+`;M<tag>.<i>`), naming the feature that split it
+(`assembly::FollowedFace`; [attached and
+mated](../parts/README.md#attached-and-mated),
+[joints](../assemblies/README.md#joints-and-attachment)).
 
 A face appearance (v164) also resolves against the FINAL body — its name is
 looked up in the creating feature's body after every feature, so a face a

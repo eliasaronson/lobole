@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "CostCheck.h"
 #include "TestIO.h"
 #include "TestPaths.h"
 #include <catch2/catch_test_macros.hpp>
@@ -13,11 +14,14 @@
 #include "core/Feature.h"
 #include "core/Occurrence.h"
 #include "core/features/FastenerFeature.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/features/SphericalFeatures.h"
 #include "core/io/Serialization.h"
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -65,8 +69,9 @@ struct World {
   }
   attach::Report Check(const AssemblyDocument& top,
                        std::vector<attach::LeafRef> ground = {},
-                       std::vector<attach::LeafRef> only = {}) {
-    return attach::Check(top, Flat(top), Asm(), ground, only);
+                       std::vector<attach::LeafRef> only = {},
+                       std::shared_ptr<attach::Cache> cache = nullptr) {
+    return attach::Check(top, Flat(top), Asm(), ground, only, std::move(cache));
   }
 };
 
@@ -338,4 +343,233 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
   CHECK(doc->GetJoints()[1].b.innerPath == std::vector<uint64_t>{7});
   // A later id is never reused.
   CHECK(doc->AllocateId() >= 5);
+}
+
+namespace {
+
+// A 40 x 40 x 10 floor, and a hole drilled down through its top at (30, 30)
+// when `drilled`: the hole a generator cuts after the welds.
+std::unique_ptr<Document> Floor(bool drilled) {
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(
+      std::make_unique<BoxFeature>("Floor", glm::dvec3(0.0), 40.0, 40.0, 10.0));
+  if (drilled) {
+    auto at = std::make_unique<SketchFeature>(
+        "At", SketchPlane(glm::vec3(0, 0, 10), glm::vec3(0, 0, 1),
+                          glm::vec3(1, 0, 0)));
+    at->AddEntity(sketch::Point{{30, 30}, 1});
+    doc->AddFeature(std::move(at));
+    auto hole = std::make_unique<HoleFeature>(
+        "Drill", doc->GetFeature(1)->GetId(), HoleKind::Simple, 6.0, 10.0);
+    hole->through = true;
+    doc->AddFeature(std::move(hole));
+  }
+  doc->Regenerate();
+  return doc;
+}
+
+bool Same(const ElementRef& a, const ElementRef& b) {
+  return a.featureId == b.featureId && a.name == b.name;
+}
+
+const attach::Edge* EdgeOf(const attach::Report& r, const std::string& kind) {
+  for (const attach::Edge& e : r.edges)
+    if (e.kind == kind)
+      return &e;
+  return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("A weld's face survives a hole drilled through it afterwards",
+          "[assembly][attachment]") {
+  World w;
+  w.parts[1] = Floor(false);
+  const uint64_t tab = w.Box({10, 10, 10});
+  AssemblyDocument a;
+  const uint64_t f = Place(a, "Floor", 1, {0, 0, 0}, true);
+  const uint64_t t = Place(a, "Wall", tab, {5, 5, 10});
+  const ElementRef top = Facing(*w.parts[1], {0, 0, 1});
+  REQUIRE(top.IsSet());
+  a.AddJoint(Weld(f, top, t, Facing(*w.parts[tab], {0, 0, -1})));
+  REQUIRE(w.Check(a).Ok());
+
+  // The hole renames the top it goes through: the name the weld holds no
+  // longer resolves as it is, and the face it became is followed.
+  w.parts[1] = Floor(true);
+  const Body& floor = w.parts[1]->GetBodies().front();
+  INFO(top.name);
+  CHECK_FALSE(floor.elementMap.Resolve(top.name).has_value());
+  REQUIRE(assembly::FollowedFace(floor.elementMap, top.name).has_value());
+  const attach::Report r = w.Check(a);
+  INFO((r.refused.empty() ? std::string() : r.refused.front().why));
+  CHECK(r.Ok());
+  CHECK(r.refused.empty());
+  CHECK(EdgeOf(r, "weld") != nullptr);
+  const attach::FaceGap g = attach::JointGap(a.GetJoints().front(), w.Flat(a));
+  REQUIRE(g.mm);
+  CHECK_THAT(*g.mm, WithinAbs(0.0, 1e-6));
+}
+
+TEST_CASE("Two parts are joined where they touch", "[assembly][attachment]") {
+  World w;
+  const uint64_t floor = w.Box({40, 40, 10});
+  const uint64_t tab = w.Box({10, 10, 10});
+  const uint64_t bar = w.Box({30, 10, 10});
+  // Two floors side by side, a bar bridging both: the same contact on each.
+  auto twin = std::make_unique<Document>();
+  twin->AddFeature(
+      std::make_unique<BoxFeature>("L", glm::dvec3(0.0), 20.0, 10.0, 10.0));
+  twin->AddFeature(std::make_unique<BoxFeature>("R", glm::dvec3(25, 0, 0), 20.0,
+                                                10.0, 10.0));
+  twin->Regenerate();
+  REQUIRE(twin->GetBodies().size() == 2);
+  w.parts[2] = std::move(twin);
+  AssemblyDocument a;
+  Place(a, "Floor", floor, {0, 0, 0}, true);
+  Place(a, "Tab", tab, {5, 5, 10});       // on the floor: one face pair
+  Place(a, "Loose", tab, {25, 25, 11.5}); // 1.5 mm above it
+  Place(a, "Twin", 2, {0, 100, 0}, true);
+  Place(a, "Bar", bar, {7.5, 100, 10}); // across both of the twin's tops
+  const std::vector<assembly::FlatInstance> flat = w.Flat(a);
+  const auto leaf = [&](const std::string& path) {
+    for (const assembly::FlatInstance& f : flat)
+      if (f.path == path)
+        return f;
+    FAIL("no leaf " << path);
+    return assembly::FlatInstance{};
+  };
+
+  // Found: the floor's top and the tab's bottom, and not the tab's sides,
+  // which meet the floor only along their bottom edges.
+  const attach::Touching on = attach::TouchingFaces(leaf("Floor"), leaf("Tab"));
+  REQUIRE(on.pairs.size() == 1);
+  CHECK(Same(on.pairs[0].a, Facing(*w.parts[floor], {0, 0, 1})));
+  CHECK(Same(on.pairs[0].b, Facing(*w.parts[tab], {0, 0, -1})));
+  CHECK_THAT(on.pairs[0].contactMm2, WithinAbs(100.0, 1.0));
+
+  // Apart: nothing found, and how far.
+  const attach::Touching off =
+      attach::TouchingFaces(leaf("Floor"), leaf("Loose"));
+  CHECK(off.pairs.empty());
+  REQUIRE(off.gapMm);
+  CHECK_THAT(*off.gapMm, WithinAbs(1.5, 1e-6));
+
+  // Two pairs alike: the bar on each of the twin's tops, the same contact.
+  const attach::Touching two = attach::TouchingFaces(leaf("Twin"), leaf("Bar"));
+  REQUIRE(two.pairs.size() == 2);
+  CHECK(two.pairs[0].a.featureId != two.pairs[1].a.featureId);
+  CHECK_THAT(two.pairs[0].contactMm2, WithinAbs(two.pairs[1].contactMm2, 5.0));
+}
+
+namespace {
+
+// `n` brackets bolted to one plate, each with its own screw, in a row; and
+// the same again on a second plate held to nothing.
+struct Bolted {
+  World w;
+  AssemblyDocument a;
+};
+std::unique_ptr<Bolted> BoltedRow(int n) {
+  auto b = std::make_unique<Bolted>();
+  World& w = b->w;
+  const uint64_t plate = w.Box({20.0 * n, 20, 10});
+  const uint64_t bracket = w.Box({16, 16, 6});
+  const uint64_t screw =
+      w.Add(std::make_unique<FastenerFeature>("S", "iso4762def", "M6", 16.0));
+  Place(b->a, "Plate", plate, {0, 0, 0}, true);
+  Place(b->a, "Other plate", plate, {0, 200, 0});
+  for (int i = 0; i < n; i++)
+    for (double y : {0.0, 200.0}) {
+      const std::string side = y > 0.0 ? "far " : "";
+      Place(b->a, side + "Bracket " + std::to_string(i), bracket,
+            {20.0 * i + 2, y + 2, 10});
+      Place(b->a, side + "Bolt " + std::to_string(i), screw,
+            {20.0 * i + 10, y + 10, 16}, false, kDown);
+    }
+  return b;
+}
+
+} // namespace
+
+TEST_CASE("occurrences limits the work to what those parts reach",
+          "[assembly][attachment]") {
+  auto b = BoltedRow(12);
+  World& w = b->w;
+  const attach::Report all = w.Check(b->a, {{0, "Plate"}});
+  CHECK_FALSE(all.Ok()); // the far row is held to its plate, not to ground
+  CHECK(all.work.screws == 24);
+  CHECK(all.work.explored == 50);
+
+  // One bracket: its bolt, the plate (ground) -- not the other 23 screws.
+  const attach::Report one = w.Check(b->a, {{0, "Plate"}}, {{0, "Bracket 3"}});
+  CHECK(one.Ok());
+  CHECK(one.limited);
+  CHECK(one.checked == 1);
+  CHECK(one.work.screws <= 2);
+  CHECK(one.work.explored <= 3);
+
+  // One bracket on the far plate: its piece is explored whole (the plate,
+  // every bracket and bolt on it) and nothing on the near one.
+  const attach::Report far =
+      w.Check(b->a, {{0, "Plate"}}, {{0, "far Bracket 3"}});
+  REQUIRE(far.floating.size() == 1);
+  CHECK(far.floating[0].size() == 1);
+  CHECK(far.work.screws == 12);
+  CHECK(far.work.explored <= 26);
+}
+
+TEST_CASE("A second check reuses what the first measured",
+          "[assembly][attachment]") {
+  auto b = BoltedRow(6);
+  World& w = b->w;
+  const std::shared_ptr<attach::Cache> cache = attach::NewCache();
+  const attach::Report first = w.Check(b->a, {{0, "Plate"}}, {}, cache);
+  CHECK(first.work.reused == 0);
+  // Move one bracket's bolt: only its screw is traversed again.
+  for (const Occurrence& o : b->a.GetOccurrences())
+    if (o.name == "Bolt 2")
+      b->a.FindById(o.id)->position.z += 0.5;
+  const attach::Report second = w.Check(b->a, {{0, "Plate"}}, {}, cache);
+  CHECK(first.work.screws == 12);
+  CHECK(second.work.reused >= 11);
+  CHECK(second.work.screws == 1); // the moved one, traversed again
+  // ...and the same verdict, edge for edge.
+  CHECK(second.edges.size() == first.edges.size());
+  CHECK(second.refused.size() == first.refused.size());
+}
+
+TEST_CASE("The check on a few hundred bolted parts costs seconds of CPU",
+          "[assembly][attachment]") {
+  // 100 brackets and 100 bolts on each of two plates, the far ones held to
+  // nothing so the report on what floats is paid for too: 402 leaves.
+  auto b = BoltedRow(100);
+  World& w = b->w;
+  const std::clock_t start = std::clock();
+  const attach::Report r = w.Check(b->a, {{0, "Plate"}});
+  const double cpu = static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+  INFO("CPU " << cpu << " s");
+  CHECK(r.work.screws == 200);
+  REQUIRE(r.floating.size() == 1);
+  CHECK(r.floating[0].size() == 201);
+  // Measured 0.0 s on a P-core (2026-12); the old check (extrema between
+  // whole bodies, a face-pair net two deflections wide) took minutes.
+  CHECK_COST(cpu < 60.0);
+}
+
+TEST_CASE("The check gives the same answer on one thread as on many",
+          "[assembly][attachment]") {
+  auto b = BoltedRow(20);
+  World& w = b->w;
+  const attach::Report one = attach::Check(b->a, w.Flat(b->a), w.Asm(),
+                                           {{0, "Plate"}}, {}, nullptr, 1);
+  const attach::Report many = attach::Check(b->a, w.Flat(b->a), w.Asm(),
+                                            {{0, "Plate"}}, {}, nullptr, 8);
+  REQUIRE(one.edges.size() == many.edges.size());
+  for (size_t k = 0; k < one.edges.size(); k++) {
+    CHECK(one.edges[k].a == many.edges[k].a);
+    CHECK(one.edges[k].b == many.edges[k].b);
+    CHECK(one.edges[k].kind == many.edges[k].kind);
+  }
+  CHECK(one.pieceLines == many.pieceLines);
 }

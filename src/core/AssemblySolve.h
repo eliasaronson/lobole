@@ -141,6 +141,16 @@ struct SolveReport {
 // version, so a solve, and every solve of a drag, pays for them once.
 // `prints`, when given, receives the prints as they now are and the names
 // followed, for the caller that may store them (SolveAssembly).
+// The face `name` names on `map`; when the name no longer resolves, the ONE
+// face it became through later modifications -- its name plus whole,
+// unsplit `;M<tag>` steps (a chamfer on a bolt hole's rim, a hole drilled
+// through a welded face): what a seat's faces and a joint's follow
+// (docs/assemblies/README.md#joints-and-attachment). A split (`.i`, a
+// qualified piece), or several faces claiming the name, is no one face:
+// nullopt, with `splitBy` the feature that split it when that is why.
+std::optional<int> FollowedFace(const ElementMap& map, const std::string& name,
+                                uint64_t* splitBy = nullptr);
+
 struct ConnectorPrints {
   std::optional<sketch::ElementPrint> face, snap, snap2;
   std::string faceFollowed, snapFollowed, snap2Followed; // new names, or ""

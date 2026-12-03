@@ -624,6 +624,31 @@ void TakePrints(Connector& c, const ConnectorPrints& p) {
 
 } // namespace
 
+std::optional<int> FollowedFace(const ElementMap& map, const std::string& name,
+                                uint64_t* splitBy) {
+  if (const auto exact = map.Resolve(name))
+    return exact;
+  // The one face whose name is this one plus whole, unsplit `;M<tag>`
+  // steps. Any other descendant beside it (a split piece) and there is no
+  // one face.
+  int descendants = 0;
+  std::optional<int> modified;
+  for (const auto& [idx, later] : map.names) {
+    uint64_t by = 0;
+    const Descent d = DescentOf(name, later, &by);
+    if (d == Descent::None)
+      continue;
+    ++descendants;
+    if (d == Descent::Modified)
+      modified = idx;
+    if (d == Descent::Split && splitBy != nullptr && *splitBy == 0)
+      *splitBy = by;
+  }
+  if (descendants == 1 && modified)
+    return modified;
+  return std::nullopt;
+}
+
 std::optional<glm::dmat4>
 ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     const PartResolver& partById, std::string* whyNot,
@@ -725,24 +750,9 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
   for (const Body& body : part->GetBodies()) {
     if (body.createdBy != ref.featureId)
       continue;
-    auto faceIdx = body.elementMap.Resolve(ref.name);
-    if (!faceIdx && followModified) {
-      // A seat follows its face through later modifications: the one face
-      // whose name is this one plus whole, unsplit `;M<tag>` steps. Any
-      // other descendant beside it (a split piece) and there is no one face.
-      int descendants = 0;
-      std::optional<int> modified;
-      for (const auto& [idx, name] : body.elementMap.names) {
-        const Descent d = DescentOf(ref.name, name);
-        if (d == Descent::None)
-          continue;
-        ++descendants;
-        if (d == Descent::Modified)
-          modified = idx;
-      }
-      if (descendants == 1 && modified)
-        faceIdx = modified;
-    }
+    // A seat follows its face through later modifications (FollowedFace).
+    auto faceIdx = followModified ? FollowedFace(body.elementMap, ref.name)
+                                  : body.elementMap.Resolve(ref.name);
     if (!faceIdx) {
       // Owner found, name no longer resolves. The usual cause: a feature
       // added AFTER the mate modified the face, extending its history name
