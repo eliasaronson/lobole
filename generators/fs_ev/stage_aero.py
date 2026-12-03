@@ -426,8 +426,9 @@ def run_studies(d, D, DB, ids, rec, studies):
                             "how": "the app's BOM over an assembly of the "
                             "study parts: each laminate face's area times "
                             "its layup's mass per area, the rest of each "
-                            "body solid (docs/simulation/README.md#laid-up-"
-                            "mass); the rear wing's model stays (steel "
+                            "body solid ("
+                            "docs/simulation/README.md#laid-up-mass); the "
+                            "rear wing's model stays (steel "
                             "strips standing for the brace) left out, the "
                             "undertray's model has no vents (~5 g)"}
     lat = rec.r["lateral"]
