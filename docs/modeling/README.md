@@ -2484,7 +2484,9 @@ pieces interfere fails outright.
 ## RPCs
 
 `add_feature` (JSON dialect = `feature_types`), `modify_feature` (replaces the
-whole spec, keeps the id), `delete_feature`, `suppress_feature {feature_id,
+whole spec, keeps the id, the name and what set_material, set_mass_override
+and set_appearance put on it unless the spec names them:
+[modify keeps what it does not name](../scripting/rpc.md#modify-keeps-what-it-does-not-name)), `delete_feature`, `suppress_feature {feature_id,
 suppressed}`, `set_rollback {feature_id | index}`, `set_material` and
 `set_appearance` (`{feature_id | body | body_name}`, on the body's creating
 feature; a Boolean, pattern or Split's body continues its source's material:

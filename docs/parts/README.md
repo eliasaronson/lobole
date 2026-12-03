@@ -694,7 +694,9 @@ A rod end's shank carries its thread as a **thread region of its hand**
 (`ThreadRegion::rightHand`, `core/Feature.h`): external on a male, the
 tapped bore on a female, the catalogue's thread length. It engages a tapped
 hole or a Thread feature with engagement of the same thread AND hand, so
-the overlap is relieved as a screw's is, and clashes with any other — a
+the overlap is relieved as a screw's is (a tapped bore at whatever size its
+table drilled: [thread engagement](../modeling/holes-and-threads.md#thread-engagement)),
+and clashes with any other — a
 left-hand shank in a right-hand hole is an interference of the thread's
 overlap. A Thread feature stamps its hand (`hand`), a tapped Hole and a
 generated screw are right-hand; the geometry cache carries the hand
