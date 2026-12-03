@@ -147,6 +147,9 @@ def cyl_z(d, name, cx, cy, r, z0, z1):
 
 
 # ---------------------------------------------------------------------------
+UJ_KG = 0.385     # a bought steering U-joint (build_steering)
+
+
 def build_steering(d, st):
     """Wheel (rim, centre plate) and the column in two parts: 'Steering
     wheel' (what T 2.8.6/2.8.8 measure) and 'Steering column' (quick
@@ -203,9 +206,17 @@ def build_steering(d, st):
         bis = (ua[0] + ub[0], ua[1] + ub[1])
         L = math.hypot(*bis)
         bis = (bis[0] / L, bis[1] / L)
-        revolve(d, nm, P, bis, [(-C.UJ_LEN / 2, 0.0), (C.UJ_LEN / 2, 0.0),
-                                (C.UJ_LEN / 2, C.UJ_D / 2),
-                                (-C.UJ_LEN / 2, C.UJ_D / 2)])
+        fid = revolve(d, nm, P, bis, [(-C.UJ_LEN / 2, 0.0),
+                                      (C.UJ_LEN / 2, 0.0),
+                                      (C.UJ_LEN / 2, C.UJ_D / 2),
+                                      (-C.UJ_LEN / 2, C.UJ_D / 2)])
+        # the envelope is solid; a bought steel needle-bearing joint of
+        # this class weighs ~385 g (a Borgeson 3/4 in steel joint is
+        # listed at 0.85 lb by a retailer: an estimate, not a datasheet),
+        # not the solid's 631 g (the mass round)
+        d.call("set_mass_override", feature_id=fid,
+               density_kg_m3=UJ_KG / (math.pi * (C.UJ_D / 2) ** 2
+                                      * C.UJ_LEN * 1e-9))
     shaft(d, "Intermediate shaft", at(J1, u2, C.UJ_LEN / 2.0 - 2.0),
           at(J2, u2, -C.UJ_LEN / 2.0 + 2.0), C.SHAFT[0], C.SHAFT[1])
     # the pinion's housing from the lower joint to the rack housing's top

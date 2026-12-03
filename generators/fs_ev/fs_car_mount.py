@@ -953,13 +953,14 @@ SOURCES = [
     ("arb_", _m("weldment", "the anti-roll bar's torsion bar and arms")),
     ("rocker_", _m("machined", "7075-T6 plates")),
     ("damper_body_", _b("Öhlins Racing", "GTTX25 (TTX 25 MkII FSAE 200/57)",
-                        url="https://www.ohlins.eu/en/products/automotive/"
-                        "ttx-25-mkii-fsae-200--6682", why="one damper is "
-                        "two rows (body, shaft); 394 g a damper without "
-                        "spring, not split between them")),
+                        353.0, url="https://www.ohlins.eu/en/products/"
+                        "automotive/ttx-25-mkii-fsae-200--6682", why="one "
+                        "damper is two rows (body, shaft); Öhlins' 394 g a "
+                        "damper without spring, split by the modelled "
+                        "volumes (the solid envelope weighed 624 g)")),
     ("damper_shaft_", _b("Öhlins Racing", "GTTX25 (TTX 25 MkII FSAE "
-                         "200/57), its shaft and eye", url="https://www."
-                         "ohlins.eu/en/products/automotive/ttx-25-mkii-"
+                         "200/57), its shaft and eye", 41.0, url="https://"
+                         "www.ohlins.eu/en/products/automotive/ttx-25-mkii-"
                          "fsae-200--6682")),
     # corners
     ("wheelcentre", _m("machined", "7075-T6, ours (corner_wheel)")),
@@ -970,9 +971,12 @@ SOURCES = [
                  "part (tire and shells)")),
     ("upright_mach_", _m("machined", "7075-T6 (corner_upright.machined)")),
     ("motor_", _b("AMK Arnold Müller", "DD5-14-10-POW-18600-B5", 3550.0)),
-    ("bearings_", _b("SKF", "71816 CDGB/P4 + 61814-2RS1 (a pair a corner)")),
+    ("bearings_", _b("SKF", "71816 CDGB/P4 + 61814-2RS1 (a pair a corner)",
+                     290.0, why="catalogue 0.15 + 0.14 kg (the modelled "
+                     "rings without their balls' clearance weighed 419 g)")),
     ("hub_", _m("machined", "6061-T6 (the carrier's output)")),
-    ("disc_", _m("machined", "steel disc and bell, laser-cut and ground")),
+    ("disc_", _m("machined", "steel friction ring laser-cut and ground, "
+                 "riveted to a machined Ti-6Al-4V bell")),
     ("caliper_", _b("ISR (via HPS)", "22-049", 290.0)),
     ("Motor end cap", _m("machined", "7075-T6 (corner_mounting)")),
     # accumulator
