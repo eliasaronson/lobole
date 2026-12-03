@@ -814,9 +814,17 @@ ThreadSpans(const Body& body, const TopLoc_Location& loc) {
     if (surface.GetType() != GeomAbs_Cylinder)
       continue;
     const auto cylinder = surface.Cylinder();
-    const double expected =
-        region.external ? spec->majorDia : threads::TapDrill(*spec);
-    if (std::abs(2 * cylinder.Radius() - expected) > 1e-4)
+    // A stud is its major diameter. A tapped bore is any size between the
+    // thread's basic minor diameter and its major: the tap drill is a
+    // table's choice, not the thread's, and two tables disagree -- the tap
+    // maker's that a Hole's tapped fit drills (M8: 6.8) and D - P (6.75).
+    // Matching one exact number left every tapped Hole's bore unrelieved,
+    // so a rod end screwed into one read as a clash
+    // (docs/modeling/holes-and-threads.md#thread-engagement).
+    const double dia = 2 * cylinder.Radius();
+    if (region.external ? std::abs(dia - spec->majorDia) > 1e-4
+                        : dia < threads::MinorDiameter(*spec) - 1e-4 ||
+                              dia >= spec->majorDia - 1e-4)
       continue;
     const auto origin = cylinder.Location();
     const auto dir = cylinder.Axis().Direction();

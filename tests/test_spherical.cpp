@@ -17,6 +17,8 @@
 #include "core/Measure.h"
 #include "core/ThreadStandards.h"
 #include "core/features/BooleanFeature.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/features/SphericalFeatures.h"
 #include "core/features/ThreadFeature.h"
 #include "core/io/Serialization.h"
@@ -708,4 +710,56 @@ TEST_CASE("A swivel's ball turned by hand stays turned through the solve",
       glm::mat3_cast(state.assembly->FindById(rod.inner)->orientation)[2];
   CHECK(std::acos(std::clamp(z.z, -1.0, 1.0)) ==
         Catch::Approx(swivel->coneRad->value).margin(1e-6));
+}
+
+TEST_CASE("A rod end screwed into a tapped Hole engages its thread",
+          "[actions][parts][swivel]") {
+  // A Hole's tapped fit drills the tap maker's size (M8: 6.8), not D - P
+  // (6.75): the engagement check took only the one and left the rod end in
+  // the hole a 157 mm3 clash, `engaged_thread_pairs` 0.
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  ui::SetActivePart(state, ui::AddPart(state, "Block"));
+  const uint64_t blockPart = state.parts[state.activePart].id;
+  Document& doc = *state.document;
+  doc.AddFeature(std::make_unique<CylinderFeature>(
+      "Block", glm::dvec3(0, 0, 0), glm::dvec3(0, 0, 1), 15.0, 20.0));
+  auto mouth = std::make_unique<SketchFeature>(
+      "Mouth",
+      SketchPlane(glm::vec3(0, 0, 20), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0)));
+  mouth->AddEntity(sketch::Point{{0, 0}, 1});
+  doc.AddFeature(std::move(mouth));
+  auto hole = std::make_unique<HoleFeature>(
+      "Tapped", doc.GetFeature(doc.FeatureCount() - 1)->GetId(),
+      HoleKind::Simple, 1.0, 15.0);
+  hole->fitThread = "M8";
+  hole->fitKind = "tapped";
+  doc.AddFeature(std::move(hole));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetFeature(doc.FeatureCount() - 1)->GetError().empty());
+  const Body& body = doc.GetBodies().front();
+  REQUIRE(body.threadRegions.size() == 1);
+  const ElementRef bore = body.threadRegions.front().face;
+  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
+  Occurrence occ;
+  occ.partId = blockPart;
+  occ.name = "Block";
+  occ.fixed = true;
+  const uint64_t blockOcc = state.assembly->AddOccurrence(occ);
+
+  ui::RodEndRequest place;
+  place.series = "K";
+  const ui::RodEndFit fit =
+      ui::FitRodEnd(state, ui::RimPick{blockOcc, bore, {}}, place);
+  INFO(fit.why);
+  REQUIRE(fit.ok);
+  // Placed as the interference RPC places them: world-space copies.
+  const auto contact = Measure::ContactBetween(
+      ui::OccurrenceSubtreeBodies(state, blockOcc), glm::dmat4(1.0),
+      ui::OccurrenceSubtreeBodies(state, fit.placed.outer), glm::dmat4(1.0));
+  REQUIRE(contact);
+  CHECK(contact->engagedThreadPairs == 1);
+  CHECK(contact->volume < 1e-6);
 }

@@ -417,8 +417,12 @@ declare it:
 
 `Measure` (`src/core/Measure.cpp`, `ThreadSpans` / `RemoveThreadEngagement`)
 relieves only the common cylindrical span of an internal/external pair with a
-known designation, the same major diameter and pitch, the face diameter the
-standard expects (major for external, tap drill for internal), coaxial axes,
+known designation, the same major diameter and pitch, a face of a thread's
+size (an external one at its major diameter; an internal one anywhere from
+its basic minor diameter up to its major, because the tap drill is a table's
+choice -- a tapped Hole drills the tap maker's 6.8 for M8 where `TapDrill`
+says 6.75, and a check that took only one of them left every tapped Hole's
+bore unrelieved), coaxial axes,
 and an overlap of at least the larger of each side's `minimum_engagement` and
 one pitch. Anything else — an unknown designation, a stale face, a wrong axis,
 diameter or pitch, too little overlap — gets no relief, and any other
