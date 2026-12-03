@@ -20,6 +20,7 @@
 #include "core/features/ThreadFeature.h"
 #include "core/io/Serialization.h"
 #include "core/parts/SphericalTable.h"
+#include "remote/RemoteAssembly.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BearingActions.h"
@@ -587,4 +588,65 @@ TEST_CASE("fit_rod_end refuses a face with no thread",
       rig.state, ui::RimPick{rig.blockOcc, rig.bore, {}}, ui::RodEndRequest{});
   CHECK_FALSE(fit.ok);
   CHECK_THAT(fit.why, ContainsSubstring("no thread"));
+}
+
+TEST_CASE("A bought part is named where it is placed", "[actions][parts]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
+  const auto call = [&](const std::string& method,
+                        const nlohmann::json& params) {
+    const remote::RpcParams p{params};
+    const auto r = remote::HandleAssemblyRpc(state, method, p);
+    REQUIRE(r.has_value());
+    return *r;
+  };
+  const auto nameOf = [&](uint64_t id) {
+    const Occurrence* o = state.assembly->FindById(id);
+    REQUIRE(o != nullptr);
+    return o->name;
+  };
+
+  const nlohmann::json rod =
+      call("add_rod_end",
+           {{"designation", "SIKAC 8 M"}, {"name", "Pushrod FL outer"}});
+  CHECK(nameOf(rod.at("occurrence").get<uint64_t>()) == "Pushrod FL outer");
+  CHECK(nameOf(rod.at("inner").get<uint64_t>()) ==
+        "Pushrod FL outer inner ring");
+  const nlohmann::json bolt =
+      call("add_fastener", {{"standard", "iso4017"},
+                            {"size", "M8"},
+                            {"length", 35.0},
+                            {"name", "LCA FL front bolt"}});
+  CHECK(nameOf(bolt.at("occurrence").get<uint64_t>()) == "LCA FL front bolt");
+  const nlohmann::json bearing =
+      call("add_bearing", {{"designation", "6200"}, {"name", "Rocker FL"}});
+  CHECK(nameOf(bearing.at("occurrence").get<uint64_t>()) == "Rocker FL");
+  // Without a name it is the designation, as before.
+  const nlohmann::json plain =
+      call("add_fastener",
+           {{"standard", "iso4017"}, {"size", "M8"}, {"length", 35.0}});
+  CHECK(nameOf(plain.at("occurrence").get<uint64_t>()) == "ISO 4017 M8x35");
+  // A name that is not one is refused before anything is placed.
+  const size_t before = state.assembly->GetOccurrences().size();
+  const size_t steps = state.assemblyHistory.undo.size();
+  CHECK_THROWS_WITH(
+      call("add_rod_end", {{"designation", "SIKAC 8 M"}, {"name", ""}}),
+      ContainsSubstring("non-empty string"));
+  CHECK_THROWS_WITH(call("add_fastener", {{"standard", "iso4017"},
+                                          {"size", "M8"},
+                                          {"length", 35.0},
+                                          {"name", 3}}),
+                    ContainsSubstring("non-empty string"));
+  CHECK(state.assembly->GetOccurrences().size() == before);
+  CHECK(state.assemblyHistory.undo.size() == steps);
+  // Named in the placement's own undo step: one undo takes both away.
+  REQUIRE(ui::UndoAssembly(state));
+  CHECK(state.assembly->GetOccurrences().size() == before - 1);
+  REQUIRE(ui::UndoAssembly(state)); // the bearing
+  REQUIRE(ui::UndoAssembly(state)); // the named bolt
+  REQUIRE(ui::UndoAssembly(state)); // the rod end, both pieces at once
+  CHECK(state.assembly->GetOccurrences().empty());
 }

@@ -92,6 +92,21 @@ about fasteners. A fastener is **refused on a part tab**: CAM would machine a
 screw body in a part, mass and BOM would count it as the part, and
 `check_geometry` would flag it as a disconnected component.
 
+### Naming what is placed
+
+The PART is its designation, and so is its BOM row: what a purchase order
+needs. The OCCURRENCE is named that too unless the call says otherwise, so
+an assembly holding 250 of them has 250 "ISO 4017 M8x35". Every placing
+call (`add_fastener`, `fit_fastener`, `add_bearing`, `fit_bearing`,
+`add_spherical_bearing`, `add_rod_end`, `fit_rod_end`,
+`add_retaining_ring`, `fit_retaining_ring`) takes an optional `name` for the
+occurrence it places ("LCA FL front bolt"): a fitted joint's nut and washers
+become "<name> nut" and "<name> washer", a swivel's ball "<name> inner
+ring". It is named inside the placement's own undo step, and a `name` that
+is not a non-empty string is refused before anything is placed
+(`tests/test_spherical.cpp`, "A bought part is named where it is placed").
+`rename_occurrence` renames one afterwards.
+
 ### Placing is one undo step
 
 Every placement — `add_fastener`, `add_bearing`, `add_retaining_ring`, the

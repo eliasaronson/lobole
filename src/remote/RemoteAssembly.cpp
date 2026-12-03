@@ -20,6 +20,7 @@
 #include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "core/parts/BearingTable.h"
+#include "core/parts/FastenerProfile.h"
 #include "core/parts/RetainingRingTable.h"
 #include "core/parts/SphericalTable.h"
 #include "remote/RemoteHelpers.h"
@@ -573,8 +574,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "length in MILLIMETRES (the 20 of \"M6x20\"; an inch screw's 3/4 in. "
      "is 19.05), `size` is the thread "
      "designation (\"M6\", \"1/4-20\") rather than a measure, and "
-     "`position` is model mm.",
-     "drive, length, orientation, position, size, standard",
+     "`position` is model mm. `name` names the occurrence (\"LCA front "
+     "bolt\"; the BOM row stays the designation); without it the "
+     "occurrence is the designation, like every other of its size.",
+     "drive, length, name, orientation, position, size, standard",
      remote::NotInBatch},
     {"fit_fastener",
      "Derive a fastener from a picked hole RIM and place it "
@@ -628,8 +631,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "its HOLE (the face and bore it is seated on, by name) when the hole "
      "moves inside that part; a piece that could not be tied to a hole is "
      "listed in "
-     "`warnings`.",
-     "drive, dry_run, far_end, nut, rim, size, standard, washer, "
+     "`warnings`. `name` names the screw's occurrence, and its nut and "
+     "washers \"<name> nut\" and \"<name> washer\" (the BOM rows stay "
+     "the designations).",
+     "drive, dry_run, far_end, name, nut, rim, size, standard, washer, "
      "washer_under_head, washer_under_nut",
      remote::NotInBatch},
     {"bom",
@@ -767,8 +772,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "aggregates. Refused on a part tab. {position (model mm), orientation "
      "[x,y,z,w]} place it: the bearing's axis is its local +Z, side A on "
      "z = 0. `fit_bearing` derives all of that from a picked seat and is "
-     "what you usually want.",
-     "designation, orientation, position", remote::NotInBatch,
+     "what you usually want. `name` names the occurrence (the BOM row stays "
+     "the designation).",
+     "designation, name, orientation, position", remote::NotInBatch,
      "occurrence:int, part:string"},
     {"list_bearings",
      "The ISO 15 table this build carries, before anything is placed "
@@ -817,8 +823,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "outer, its cone the catalogue's tilt angle. Mate the ball's bore "
      "(`<id>/bore`) to the pin and the outer ring's outside to its housing. "
      "{position (model mm): the sphere's centre, orientation [x,y,z,w]: the "
-     "bore axis is local +Z}. Refused on a part tab. One undo step.",
-     "designation, orientation, position", remote::NotInBatch,
+     "bore axis is local +Z}. Refused on a part tab. One undo step. `name` "
+     "names the outer ring's occurrence and the ball \"<name> inner ring\" "
+     "(the BOM row stays the designation).",
+     "designation, name, orientation, position", remote::NotInBatch,
      "inner:int, mate:int, occurrence:int, part:string"},
     {"list_rod_ends",
      "The rod ends this build carries "
@@ -849,8 +857,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "a tapped hole or stud of the same thread and hand, and clashes with "
      "any other. {position (model mm): the eye's centre, orientation "
      "[x,y,z,w]: the bore axis is local +Z, the shank local +X}. "
-     "fit_rod_end screws one into a picked thread instead.",
-     "designation, orientation, position", remote::NotInBatch,
+     "fit_rod_end screws one into a picked thread instead. `name` names "
+     "the housing's occurrence and the ball \"<name> inner ring\" (the BOM "
+     "row stays the designation).",
+     "designation, name, orientation, position", remote::NotInBatch,
      "inner:int, mate:int, occurrence:int, part:string"},
     {"fit_rod_end",
      "Screw a rod end into (or onto) a picked THREADED face "
@@ -865,8 +875,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "at both ends is refused: use add_rod_end); the shank goes in by the "
      "shorter of the two threads (`engagement_mm`), and a fastened mate "
      "`Thread` holds it there as placed. Placing is add_rod_end's: housing, "
-     "ball and `Swivel`. {dry_run: true} derives without placing.",
-     "designation, dry_run, series, thread", remote::NotInBatch,
+     "ball and `Swivel`. {dry_run: true} derives without placing. `name` "
+     "names the housing and its ball as add_rod_end's does.",
+     "designation, dry_run, name, series, thread", remote::NotInBatch,
      "candidates:string[], designation:string, engagement_mm:number, "
      "inner:int, male:bool, mate:int, occurrence:int, right_hand:bool, "
      "summary:string, thread:string, thread_mate:int"},
@@ -885,8 +896,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "diameter, so in its groove it overlaps the floor by (d2 - d3)/2. Its "
      "groove is a RetainingRingGroove feature on the part (add_feature). "
      "fit_retaining_ring puts one INTO its groove; this places one where "
-     "told.",
-     "orientation, position, size, standard", remote::NotInBatch,
+     "told. `name` names the occurrence (the BOM row stays the "
+     "designation).",
+     "name, orientation, position, size, standard", remote::NotInBatch,
      "occurrence, part"},
     {"fit_retaining_ring",
      "Put the retaining ring a GROOVE takes into it "
@@ -906,8 +918,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "named pair). check_seat counts a ring seated beside a bearing ring as "
      "locating it. Refused: a face no groove made, a groove on several "
      "placements without `occurrence`, a groove that already holds a ring. "
-     "`dry_run` works it out without placing.",
-     "dry_run, groove", remote::NotInBatch,
+     "`dry_run` works it out without placing. `name` names the occurrence "
+     "(the BOM row stays the designation).",
+     "dry_run, groove, name", remote::NotInBatch,
      "designation:string, groove_feature:int, occurrence:int, "
      "orientation:number[], parent:int, part:string, position:number[], "
      "size_mm:number, standard:string, summary:string"},
@@ -951,8 +964,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "bearing closes a redundant loop; ask for it where the bearing is the "
      "joint); with no seat found, other_mate is 0 and the summary says so. "
      "{dry_run: true} derives "
-     "without placing.",
-     "designation, dry_run, mate_other, seat, series", remote::NotInBatch,
+     "without placing. `name` names the bearing's occurrence (the BOM row "
+     "stays the designation).",
+     "designation, dry_run, mate_other, name, seat, series", remote::NotInBatch,
      "candidates:string[], designation:string, mate:int, "
      "occurrence:int, other_mate:int, "
      "other_ring:{diameter_check:object, ring:string, seat:object}, "
@@ -1883,6 +1897,46 @@ json FlexibleRows(ui::AppState& state, const assembly::SolveReport& rep) {
 }
 
 namespace {
+
+// The `name` a call placing a standard part may give the occurrence it
+// places: read and checked before anything is placed, so a refused name
+// changes nothing. nullopt when none was given (the designation stays the
+// name).
+std::optional<std::string> PlacedName(const RpcParams& p) {
+  if (!p.contains("name"))
+    return std::nullopt;
+  const json& n = p.at("name");
+  if (!n.is_string() || n.get<std::string>().empty())
+    throw std::runtime_error(
+        "name is the occurrence's name, a non-empty string, not " + n.dump());
+  return n.get<std::string>();
+}
+
+// Names an occurrence just placed (inside the call's own undo step).
+void NamePlaced(ui::AppState& state, uint64_t id, const std::string& name) {
+  if (id == 0)
+    return;
+  if (Occurrence* o = state.assembly->FindById(id))
+    o->name = name;
+}
+
+// A fastener's companion, named for what it is to the joint: "<name> nut",
+// "<name> washer", from the standard its part was made to.
+std::string CompanionName(const std::string& name,
+                          const std::string& designation) {
+  for (const parts::Profile& prof : parts::AllProfiles())
+    if (designation.rfind(prof.designation + " ", 0) == 0) {
+      if (prof.kind == parts::Kind::Nut)
+        return name + " nut";
+      if (prof.kind == parts::Kind::Washer)
+        return name + " washer";
+    }
+  return name + " " + designation;
+}
+
+} // namespace
+
+namespace {
 // What a contact relation's geometry filled (list_relations): in b's unit,
 // degrees for a turning follower.
 json ContactTableJson(const contact::Model& m) {
@@ -2526,6 +2580,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return SequenceJson(*state.assembly);
   }
   if (m == "fit_fastener") {
+    const auto placedName = PlacedName(p);
     ui::RimPick rim;
     const auto& r = p.at("rim");
     std::tie(rim.element.featureId, rim.element.name) =
@@ -2558,6 +2613,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const ui::FastenerFit fit = ui::FitFastenerToHole(state, rim, request);
     if (!fit.ok)
       throw std::runtime_error(fit.why);
+    if (placedName)
+      for (size_t i = 0; i < fit.placed.size(); i++)
+        NamePlaced(state, fit.placed[i],
+                   i == 0 ? *placedName
+                          : CompanionName(*placedName, i < fit.parts.size()
+                                                           ? fit.parts[i]
+                                                           : std::string{}));
     return json{{"occurrence", fit.occurrence},
                 {"size", fit.size},
                 {"clearance", fit.clearance},
@@ -2576,6 +2638,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                 {"warnings", fit.warnings}};
   }
   if (m == "add_fastener") {
+    const auto placedName = PlacedName(p);
     glm::dvec3 position(0.0);
     if (p.contains("position"))
       position = remote::Vec3Param(p.at("position"), "position");
@@ -2590,12 +2653,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (id == 0)
       throw std::runtime_error(error);
     std::string placed;
+    if (placedName)
+      NamePlaced(state, id, *placedName);
     for (const Occurrence& o : state.assembly->GetOccurrences())
       if (o.id == id)
         placed = o.name;
     return json{{"occurrence", id}, {"part", placed}};
   }
   if (m == "add_bearing") {
+    const auto placedName = PlacedName(p);
     glm::dvec3 position(0.0);
     if (p.contains("position"))
       position = remote::Vec3Param(p.at("position"), "position");
@@ -2608,6 +2674,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                        orientation, &error);
     if (id == 0)
       throw std::runtime_error(error);
+    if (placedName)
+      NamePlaced(state, id, *placedName);
     const Occurrence* placed = state.assembly->FindById(id);
     return json{{"occurrence", id},
                 {"part", placed != nullptr ? placed->name : std::string{}}};
@@ -2725,6 +2793,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                 {"source", parts::SphericalSource()}};
   }
   if (m == "add_spherical_bearing" || m == "add_rod_end") {
+    const auto placedName = PlacedName(p);
     glm::dvec3 position(0.0);
     if (p.contains("position"))
       position = remote::Vec3Param(p.at("position"), "position");
@@ -2740,12 +2809,17 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                       &error);
     if (placed.outer == 0)
       throw std::runtime_error(error);
+    if (placedName) {
+      NamePlaced(state, placed.outer, *placedName);
+      NamePlaced(state, placed.inner, *placedName + " inner ring");
+    }
     return json{{"occurrence", placed.outer},
                 {"inner", placed.inner},
                 {"mate", placed.mate},
                 {"part", placed.part}};
   }
   if (m == "fit_rod_end") {
+    const auto placedName = PlacedName(p);
     ui::RimPick thread;
     const auto& r = p.at("thread");
     std::tie(thread.element.featureId, thread.element.name) =
@@ -2760,6 +2834,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const ui::RodEndFit fit = ui::FitRodEnd(state, thread, request);
     if (!fit.ok)
       throw std::runtime_error(fit.why);
+    if (placedName) {
+      NamePlaced(state, fit.placed.outer, *placedName);
+      NamePlaced(state, fit.placed.inner, *placedName + " inner ring");
+    }
     return json{
         {"designation", fit.designation}, {"candidates", fit.candidates},
         {"thread", fit.thread},           {"male", fit.male},
@@ -2769,6 +2847,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         {"thread_mate", fit.threadMate}};
   }
   if (m == "add_retaining_ring") {
+    const auto placedName = PlacedName(p);
     glm::dvec3 position(0.0);
     if (p.contains("position"))
       position = remote::Vec3Param(p.at("position"), "position");
@@ -2781,6 +2860,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         position, orientation, &error);
     if (id == 0)
       throw std::runtime_error(error);
+    if (placedName)
+      NamePlaced(state, id, *placedName);
     const Occurrence* placed = state.assembly->FindById(id);
     return json{{"occurrence", id},
                 {"part", placed != nullptr ? placed->name : std::string{}}};
@@ -2817,6 +2898,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                 {"rings", std::move(out)}};
   }
   if (m == "fit_retaining_ring") {
+    const auto placedName = PlacedName(p);
     ui::RimPick groove;
     const auto& r = p.at("groove");
     std::tie(groove.element.featureId, groove.element.name) =
@@ -2828,6 +2910,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         ui::FitRetainingRing(state, groove, p.value("dry_run", false));
     if (!fit.ok)
       throw std::runtime_error(fit.why);
+    if (placedName)
+      NamePlaced(state, fit.occurrence, *placedName);
     const Occurrence* placed = fit.occurrence != 0
                                    ? state.assembly->FindById(fit.occurrence)
                                    : nullptr;
@@ -2845,6 +2929,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                 {"summary", fit.summary}};
   }
   if (m == "fit_bearing") {
+    const auto placedName = PlacedName(p);
     ui::RimPick seat;
     const auto& r = p.at("seat");
     std::tie(seat.element.featureId, seat.element.name) =
@@ -2860,6 +2945,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const ui::BearingFit fit = ui::FitBearing(state, seat, request);
     if (!fit.ok)
       throw std::runtime_error(fit.why);
+    if (placedName)
+      NamePlaced(state, fit.occurrence, *placedName);
     return json{{"designation", fit.designation},
                 {"candidates", fit.candidates},
                 {"shaft", fit.shaft},
