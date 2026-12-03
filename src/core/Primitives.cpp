@@ -52,7 +52,9 @@ const char* AcceptedOn() {
          "\"Right\" (a world plane); {feature_id, element} (a planar face); "
          "or {feature_id} of a DatumPlane, a Sketch (its plane) or a Frame "
          "(a mate connector). There is no bare world position: for a point "
-         "off those, put it on a DatumPlane or a Frame placed there";
+         "off those, put it on a DatumPlane or a Frame placed there ({type: "
+         "Frame, kind: explicit, origin: [x, y, z], z_axis: [x, y, z]}: a "
+         "Cylinder on it stands at the origin along z_axis)";
 }
 
 const char* AcceptedKeys(Kind kind) {

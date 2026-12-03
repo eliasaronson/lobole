@@ -207,6 +207,14 @@ from sketches.
   frame is the sketch-on-face frame: origin at its centroid, normal outward,
   u from `CADShape::FacePlane`. A curved face is refused, pointing at a
   Frame of it.
+- **A cylinder at a world point along any axis** stands on a Frame placed
+  there: `{type: Frame, kind: explicit, origin: [x, y, z], z_axis: [x, y,
+  z], x_axis?}`, then `{type: Cylinder, on: {feature_id: <the frame>},
+  diameter, height}`, its axis the frame's Z from the origin (`reversed`
+  the other way); one `batch` with `{"$ref": 1}` (the Frame's call) as the feature id does both
+  in one undo step. Its side is an analytic cylinder a Thread engages, which
+  a Pipe's bore is not. The Frame's origin takes expressions like any
+  other, so the cylinder moves with a variable.
 - **The sketch is exactly determined (DOF 0).** Box: a rectangle
   (`AddRectangle`, or `AddRectangleCentered` when `centered`, the default),
   a `distance_x`/`distance_y` from the sketch origin to its centre or low
