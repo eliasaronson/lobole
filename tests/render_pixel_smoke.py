@@ -146,6 +146,67 @@ def build_scene(d, scratch):
     d.call("set_camera", target=[70, 55, 20], eye=[300, -210, 190])
 
 
+def mirror_parity(d, scratch):
+    """The opposite hand renders as the real thing
+    (docs/assemblies/README.md#mirrored-occurrences): a bracket placed
+    mirrored, the same bracket baked mirrored into a part of its own (a
+    Derived copy and a mirror Pattern), and the bracket inside a sub-assembly
+    placed mirrored -- each beside the bracket as modelled, at the same
+    world pose, under the same camera -- are byte-identical renders. No
+    renderer knows about hands (the mirrored bodies are real solids), so this
+    guards a regression: a reflection read as a rotation, an inside-out
+    solid, a render cache keyed without the hand. Returns an error or None.
+    """
+    from smoke_shapes import box
+    d.call("new_project")
+    d.call("add_part", name="bracket")
+    plate = box(d, (0, 10, 0), (40, 30, 8), "Plate")
+    box(d, (5, 15, 8), (8, 6, 25), "Post", mode="add")
+    # A material, so every body draws in its colour rather than a part's
+    # own tint: the baked part is another part.
+    d.call("set_material", feature_id=plate["id"], material="steel")
+    bodies = d.call("get_state")["bodies"]
+    if len(bodies) != 1:
+        return f"the bracket is one body: {bodies}"
+    parts = {p["name"]: p for p in d.call("list_parts")["parts"]}
+    d.call("add_part", name="baked")
+    derived = d.call("add_feature", feature={
+        "type": "Derived", "name": "bracket", "source_part":
+        parts["bracket"]["id"], "reference": False})
+    d.call("add_feature", feature={
+        "type": "Pattern", "name": "other hand", "kind": "mirror",
+        "source_id": derived["id"], "base_plane": "xz", "count": 2})
+    baked = d.call("get_state")["bodies"]
+    d.call("add_assembly", name="unit")
+    d.call("add_occurrence", part="bracket", fixed=True)
+    ident = {"position": [0, 0, 0], "orientation": [0, 0, 0, 1]}
+    scenes = {
+        "mirrored occurrence": [("bracket", False), ("bracket", True)],
+        "baked copy": [("baked", False)],
+        "mirrored sub-assembly": [("bracket", False), ("unit", True)],
+    }
+    shots = {}
+    for name, occs in scenes.items():
+        d.call("add_assembly", name=name)
+        for part, mirror in occs:
+            d.call("add_occurrence", part=part, fixed=True,
+                   transform=dict(ident, mirror=mirror))
+        d.call("set_camera", target=[20, 0, 10], eye=[160, -140, 120])
+        shot = os.path.join(scratch, f"parity-{len(shots)}.png")
+        d.call("screenshot", path=shot)
+        d.call("screenshot", path=shot)
+        shots[name] = open(shot, "rb").read()
+    want = shots["mirrored occurrence"]
+    for name, got in shots.items():
+        if got != want:
+            return (f"'{name}' renders differently from the mirrored "
+                    f"occurrence ({len(got)} vs {len(want)} bytes; the shots "
+                    f"are in {scratch}; the baked part: {baked})")
+    print(f"  ok: a mirrored occurrence, a baked copy and a mirrored "
+          f"sub-assembly render byte-identically ({len(want)} bytes)")
+    return None
+
+
 def main():
     args = sys.argv[1:]
     record = "--record" in args
@@ -230,6 +291,12 @@ def main():
                 return 1
             print(f"  ok: {len(rebuilt)} bytes identical before and after a "
                   f"device rebuild ({renderer['last_rebuild']['ms']:.0f} ms)")
+
+        # Compared with itself, not a baseline: it holds on any device.
+        why = mirror_parity(d, scratch)
+        if why:
+            print(f"render_pixel_smoke: {why}")
+            return 1
 
         if record:
             os.makedirs(BASELINE_DIR, exist_ok=True)

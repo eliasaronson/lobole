@@ -8,10 +8,13 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "cad/CADKernel.h"
+#include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
+#include "core/features/ExtrudeFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/fem/FemMesher.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
@@ -28,6 +31,7 @@
 #include <gp_Pnt.hxx>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <array>
 #include <cmath>
@@ -2290,6 +2294,120 @@ TEST_CASE("S2: a bonded participant that touches nothing is refused by name",
   CHECK(role == fem::ParticipantRole::Bonded);
   CHECK(std::string(fem::ParticipantRoleToString(role)) == "bonded");
 }
+
+#ifdef HAVE_NETGEN
+// The study parity of a mirrored occurrence
+// (docs/assemblies/README.md#mirrored-occurrences): the study meshes
+// FlatInstance::part, the part's opposite hand, so a cantilevered L placed
+// mirrored answers what the same L built as its mirror image by hand
+// answers, at the same pose, under the same loads.
+TEST_CASE("An assembly study of a mirrored part is the study of its mirror "
+          "image",
+          "[fem][assembly][mirror]") {
+  // An L in XY, 40 long and 30 up its short arm, 8 wide, 10 thick; `sign`
+  // -1 builds its mirror image about XZ by hand.
+  const auto buildL = [](double sign) {
+    auto doc = std::make_unique<Document>();
+    auto sk = std::make_unique<SketchFeature>("L", SketchPlane(PlaneType::XY));
+    const std::vector<glm::dvec2> pts{{0, 0},         {40, 0},
+                                      {40, 8 * sign}, {8, 8 * sign},
+                                      {8, 30 * sign}, {0, 30 * sign}};
+    for (size_t i = 0; i < pts.size(); ++i)
+      sk->AddEntity(sketch::Line{pts[i], pts[(i + 1) % pts.size()]});
+    doc->AddFeature(std::move(sk));
+    const uint64_t sketchId = doc->GetFeature(0)->GetId();
+    auto pad = std::make_unique<ExtrudeFeature>("Pad", sketchId, 10.0,
+                                                ExtrudeMode::NewBody);
+    pad->SetMaterial("steel");
+    doc->AddFeature(std::move(pad));
+    doc->Regenerate();
+    REQUIRE(doc->GetBodies().size() == 1);
+    return doc;
+  };
+  const auto left = buildL(1.0), right = buildL(-1.0);
+  const assembly::PartResolver resolve = [&](uint64_t id, uint64_t) {
+    return id == 1 ? left.get() : right.get();
+  };
+  const assembly::AssemblyResolver none = [](uint64_t) {
+    return static_cast<const AssemblyDocument*>(nullptr);
+  };
+  // Clamped on its long arm's end (x = 40), pressed on its short arm's end
+  // (|y| = 30): a cantilever that bends, in a way a wrong hand would move.
+  const auto solve = [&](uint64_t part, bool mirror) {
+    AssemblyDocument asmDoc;
+    Occurrence o;
+    o.name = "L";
+    o.partId = part;
+    o.mirror = mirror;
+    o.position = {12, -7, 30};
+    o.orientation =
+        glm::angleAxis(0.6, glm::normalize(glm::dvec3(0.3, 1, 0.4)));
+    const uint64_t occ = asmDoc.AddOccurrence(o);
+    const auto flat = assembly::Flatten(asmDoc, resolve, none);
+    REQUIRE(flat);
+    REQUIRE(flat->size() == 1);
+    const assembly::FlatInstance inst = flat->front();
+    CHECK(inst.mirrored == mirror);
+    fem::AssemblyStudyContext ctx;
+    ctx.placedBodies = [inst](uint64_t) {
+      std::vector<Body> out;
+      for (const Body& b : inst.part->GetBodies())
+        out.push_back(PlacedBody(b, inst.world));
+      return out;
+    };
+    std::string clampFace, pressFace;
+    const Body& b = inst.part->GetBodies()[0];
+    for (const auto& [faceIndex, name] : b.elementMap.names) {
+      const auto info = Measure::DescribeFaceAt(b, faceIndex);
+      if (!info)
+        continue;
+      if (std::abs(info->centroid.x - 40.0) < 1e-6)
+        clampFace = name;
+      if (std::abs(std::abs(info->centroid.y) - 30.0) < 1e-6)
+        pressFace = name;
+    }
+    REQUIRE_FALSE(clampFace.empty());
+    REQUIRE_FALSE(pressFace.empty());
+    fem::Study s;
+    s.id = 1;
+    s.name = "cantilever";
+    s.meshSize = 3.0;
+    s.participants.push_back(
+        {occ, fem::ParticipantRole::Meshed, ExprValue{0.0}});
+    fem::Load fix;
+    fix.id = 10;
+    fix.type = fem::LoadType::Fixed;
+    fix.occurrenceId = occ;
+    fix.face = ElementRef{0, clampFace};
+    s.loads.push_back(fix);
+    fem::Load press;
+    press.id = 11;
+    press.type = fem::LoadType::Pressure;
+    press.occurrenceId = occ;
+    press.face = ElementRef{0, pressFace};
+    press.magnitude = 2.0;
+    s.loads.push_back(press);
+    fem::StudyPlan plan;
+    std::string err;
+    REQUIRE(fem::PlanAssemblyStudy(asmDoc, s, ctx, plan, &err));
+    fem::StudyJobInput input;
+    REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+    fem::StudyRuntime rt;
+    REQUIRE(fem::SolvePreparedStudy(input, rt, &err));
+    INFO(err);
+    return std::pair{rt.maxDisplacement, rt.maxVonMises};
+  };
+  const auto [dMirrored, sMirrored] = solve(1, true);
+  const auto [dBaked, sBaked] = solve(2, false);
+  const auto [dLeft, sLeft] = solve(1, false);
+  INFO("mirrored " << dMirrored << " mm, " << sMirrored << " MPa; baked "
+                   << dBaked << " mm, " << sBaked << " MPa; as modelled "
+                   << dLeft << " mm");
+  REQUIRE(dBaked > 0.0);
+  CHECK(std::abs(dMirrored - dBaked) <= 1e-6 * dBaked);
+  CHECK(std::abs(sMirrored - sBaked) <= 1e-6 * sBaked);
+}
+#endif // HAVE_NETGEN
 
 // A weld makes the pair one piece
 // (docs/assemblies/README.md#joints-and-attachment): a welded neighbour as a

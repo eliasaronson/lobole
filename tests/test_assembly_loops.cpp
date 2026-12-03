@@ -8,6 +8,7 @@
 #include "core/AssemblyLoopSolve.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
+#include "core/Handedness.h"
 #include "core/Occurrence.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FrameFeature.h"
@@ -1549,4 +1550,77 @@ TEST_CASE("Limits that do not bind cost a loop nothing; resting on them it "
       CHECK_COST(restExcess <= 5e-3);
     }
   }
+}
+
+TEST_CASE("A four-bar of mirrored parts closes through their mates, as the "
+          "mirror image",
+          "[assembly][solve][loops][mirror]") {
+  // Links whose pins are off their own X axis, so nothing about them is
+  // symmetric under the part's reflection: the mirrored four-bar's frames
+  // are the mirror image, made proper (hand::MirroredFrame), and the loop
+  // solver composes only those
+  // (docs/assemblies/README.md#mirrored-occurrences).
+  auto ground = Link({{0, 0, 0}, {100, 12, 0}});
+  auto crank = Link({{0, 0, 0}, {24, 18, 0}});
+  auto coupler = Link({{0, 0, 0}, {86, -20, 0}});
+  auto rocker = Link({{0, 0, 0}, {50, 30, 0}});
+  const std::vector<Document*> parts{ground.get(), crank.get(), coupler.get(),
+                                     rocker.get()};
+  const assembly::PartResolver resolve = [&](uint64_t id,
+                                             uint64_t) -> const Document* {
+    return id >= 1 && id <= parts.size() ? parts[id - 1] : nullptr;
+  };
+  const auto frameId = [&](size_t part, size_t i) {
+    return parts[part]->GetFeature(i)->GetId();
+  };
+  struct Built {
+    AssemblyDocument doc;
+    uint64_t occ[4] = {};
+  };
+  const auto build = [&](bool mirror) {
+    Built b;
+    for (uint64_t i = 0; i < 4; i++) {
+      Occurrence o = MakeOcc(i + 1, {0, 40.0 * i, 0}, i == 0);
+      o.mirror = mirror;
+      b.occ[i] = b.doc.AddOccurrence(o);
+    }
+    b.doc.AddMate(
+        FrameMate("main", b.occ[0], frameId(0, 0), b.occ[1], frameId(1, 0)));
+    b.doc.AddMate(FrameMate("crank pin", b.occ[1], frameId(1, 1), b.occ[2],
+                            frameId(2, 0)));
+    b.doc.AddMate(FrameMate("rocker pin", b.occ[2], frameId(2, 1), b.occ[3],
+                            frameId(3, 1)));
+    b.doc.AddMate(FrameMate("rocker pivot", b.occ[0], frameId(0, 1), b.occ[3],
+                            frameId(3, 0)));
+    // The opposite hand turns the opposite way: every seed negated.
+    const double sense = mirror ? -1.0 : 1.0;
+    const double seeds[] = {1.1, -0.7, 0.9, 1.0};
+    for (size_t i = 0; i < 4; i++)
+      b.doc.GetMates()[i].rotation = sense * seeds[i];
+    return b;
+  };
+  Built left = build(false), right = build(true);
+  const assembly::SolveReport rl = assembly::Solve(left.doc, resolve);
+  const assembly::SolveReport rr = assembly::Solve(right.doc, resolve);
+  REQUIRE(rl.loopMates == 1);
+  REQUIRE(rr.loopMates == 1);
+  REQUIRE(rl.loopsClosed);
+  CHECK(rr.loopsClosed);
+  CHECK(rr.erroredMates == 0);
+  CHECK(rr.dof == rl.dof);
+
+  // Every pin of the mirrored four-bar stands at the mirror image of the
+  // left's, read from the placements written back.
+  const auto pin = [&](const Built& b, size_t part, size_t i) {
+    const Occurrence* o = b.doc.FindById(b.occ[part]);
+    const glm::dmat4 f = FrameOf(*parts[part], i).Matrix();
+    return glm::dvec3(o->Rigid() * (o->mirror ? hand::MirroredFrame(f) : f) *
+                      glm::dvec4(0, 0, 0, 1));
+  };
+  for (size_t part = 0; part < 4; part++)
+    for (size_t i = 0; i < 2; i++) {
+      const glm::dvec3 l = pin(left, part, i), r = pin(right, part, i);
+      INFO("link " << part << " pin " << i);
+      CHECK(glm::length(r - glm::dvec3(l.x, -l.y, l.z)) < 1e-3);
+    }
 }
