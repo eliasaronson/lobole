@@ -1874,7 +1874,14 @@ library's material is a `scale` with its `scale_reason` (FV32's density).
   solver. CalculiX runs the same study where a case asks
   (`"calculix": true`, or `"only"` for a contact and a plastic study,
   which solve nowhere else) and is held to the same tolerance: a
-  cross-check reported beside the reference.
+  cross-check reported beside the reference. Where CalculiX's element is
+  not the one the closed form is exact for (a beam study's B32R, a
+  brick expansion, against a Timoshenko beam exact at its nodes), a
+  quantity states its own `calculix_tolerance` with its
+  `calculix_reason`; one CalculiX does not answer is `"calculix": false`
+  with its reason (shown n/a), and a miss with a known cause there is a
+  `calculix_known_failure` ([a beam study on
+  CalculiX](#a-beam-study-on-calculix)).
 - A tolerance is never widened to pass. A miss with a known cause is a
   `known_failure`, which stays on the page; a known failure that starts
   passing fails the run until its entry is removed.
@@ -1946,7 +1953,7 @@ A study's `solver` is `auto`, `in_house` or `calculix` (`fem::Solver`;
 absent from the file when `auto`, v204). `auto` and `in_house` solve every
 linear analysis in-house; a [nonlinear](#nonlinear-static) study, or one
 with a [contact](#contact), on `auto` solves on CalculiX
-(`fem::EffectiveSolver`), and on `in_house` is refused. `calculix` solves a **static**, **buckling** or **thermal** study only:
+(`fem::EffectiveSolver`), and on `in_house` is refused. `calculix` solves a **static** (a [beam study](#a-beam-study-on-calculix) too), **buckling** or **thermal** study only:
 on a modal or topology study it is refused (`fem::SolverRefusal`) by
 `set_study`, by the panel, by the file reader and by the run, never quietly
 solved in-house. The
@@ -4053,6 +4060,106 @@ case's maxima and the receipt's least factor of safety over them, with
 `members_asked`; the top-level `max_von_mises` stays the whole frame's
 (`tests/beam_study_smoke.py`).
 
+### The result drawn on the tubes
+
+A beam study's result is drawn on the members' own surfaces, through the
+same `FieldRenderer` a solid study's contour uses (`BuildBeamOverlay`,
+`src/ui/SimulationView.cpp`; the tube bodies' own render hidden while it
+shows). Each member's tessellation is refined until no edge is longer than
+half its OD (a straight tube's triangles otherwise run its whole length,
+and the field varies along it), and each vertex is mapped to the arc length
+of its foot on the member's path (`fem::beam::SampleSurface`). Its value is
+interpolated along the member between the element ends; its displacement is
+the centreline's -- along the element linearly, across it the cubic the end
+rotations give -- plus the section's rotation, interpolated between the
+ends, applied to its offset from the axis. A vertex past the modelled span
+(a mitred end drawn long) takes the span end's.
+
+The fields (`fem::ResultField`, the legend's picker and `set_result_display
+{field}` alike): `combined_stress` (the largest von Mises over the section),
+`fibre_stress`, `bending_stress`, `axial_stress` (N/A) and `axial_force`
+(N), both SIGNED with tension positive, and `displacement` and
+`factor_of_safety` (each member's yield over its combined stress), which a
+solid study has too. A solid study's other fields are listed greyed on a
+beam study with why, and refused by `set_result_display`, naming the beam
+fields; a beam field on a solid study is refused the same way. `range_max
+"yield"` tops `combined_stress` and `fibre_stress` at the least yield of
+the members. `export_study_result` refuses a beam study: it has no solid
+mesh for a VTU ([not done](#not-done)). Tests: `[beam]` (a surface point's
+value and displacement against the element's), the GUI's
+`sim/beam_study_on_a_frame`.
+
+### A beam study in the panel
+
+The study's **Model** combo (Solid, Beam (tube frame)) makes a study a beam
+one; a model the study cannot become is listed greyed with why (a beam
+study is static and a part's, and a load that does not belong on it must go
+first). On a beam study the **Fixed**, **Held** and **Force** tools place
+by clicking a tube (`SimulationApplyToBeam`): the point of the nearest
+member's path under the click becomes the load's `point_mm`, or its
+`joint` when the click lands within one OD of a joint. A force pushes into
+the tube where it was clicked (from the surface point to the axis) unless
+a direction is given. The other tools are refused on a beam study, saying
+that pinned, moment and couple are placed over the RPC.
+
+### A beam study on CalculiX
+
+`set_study {solver: calculix}` (or the panel's Solver combo) solves a beam
+study on CalculiX as its second, independent program
+(`fem::BeamOnCalculix`, `src/core/fem/Calculix.cpp`), one ccx run per case,
+on the call as the in-house beams are (about 0.4 s for the FS frame):
+
+- **The deck** (`fem::WriteBeamDeck`): each element of the model as
+  `B32R` beams with `*BEAM SECTION, SECTION=PIPE` (outer radius, wall; ccx
+  takes a pipe on the reduced-integration element only), oriented in the
+  element's own axes (`fem::beam::ElementAxes`). An element is cut into
+  B32Rs of at most 4 OD, with one of 1 OD at each end when it is longer
+  than 3 OD (`kCalculixBeamLengthOds`, `kCalculixBeamEndOds`). A rigid
+  link is a B32R a thousand times the stiffest member's modulus on a solid
+  section (ccx refuses a rigid MPC on a beam's nodes, and a rotation in an
+  `*EQUATION` does not reach the beam), a link of no length the same node.
+  Supports are `*BOUNDARY` on their nodes' six degrees of freedom, point
+  loads `*CLOAD`, gravity `*DLOAD GRAV` on every member with its
+  `*DENSITY`.
+- **The answer.** ccx expands each B32R into C3D20R bricks round its
+  section, so its answer is a second program's, not a closed form. The
+  translations of the model's nodes are read from the `.dat`; each
+  element's section forces from the `.frd` (`*EL FILE, SECTION FORCES`) at
+  the middle node of the B32R in its middle, carried to both ends by the
+  element's own equilibrium (dF/ds = -q, dM/ds = -t x F). Read next to a
+  joint -- where ccx ties the expanded sections into a rigid knot -- they
+  missed the joint's balance by up to a third of the load on a portal
+  frame's corners, and the FS frame's peak stresses by 30 to 50 %; read in
+  the middle they are statics. ccx prints no rotation for a beam node, so
+  the rotations are the in-house element's answer to ccx's translations
+  (each free rotation solved with every translation held where ccx put
+  it), and each support's reaction is what balances the section forces and
+  the loads at its node (`fem::beam::CompleteGiven`). Stresses, peaks and
+  the drawing are then read as for the in-house answer.
+- **Beside it**, the in-house solve of the same model:
+  `in_house_agreement` {`max_displacement_rel`, `max_von_mises_rel`} in
+  `study_results`, as a solid study reports it.
+
+**Measured.** The beam reference cases run on it ([reference
+cases](#reference-cases), `"calculix": true`): the cantilever's tip
+-0.49 %, the portal's sway -0.35 %, the L-frame's offset tip -1.75 %, the
+ring's pinch -2.85 % (a quantity's own `calculix_tolerance`, 4 %, with its
+`calculix_reason`) and the clamp's stress exact to the `.frd`'s six
+digits. Two are not CalculiX's to answer: the twist (a rotation is the
+in-house element's, so it is `calculix: false`), and the stretch, a
+`calculix_known_failure`: a B32R's expanded pipe is softer in tension the
+shorter it is (0.8 % at 4 OD, 1.9 % at 2, 5.8 % at 1, 26 % at 1/2, a tube
+pulled with uniform B32Rs), and the 1 OD ends make the 800 mm tube 4.6 %
+soft. On the FS frame (`scratch/fs_ev/frame.lob`) the four studies' peak
+displacements agree with the in-house ones to 2 to 9 %, and the torsion,
+cornering and bump studies' peak stresses to 1.5 %, on the same member;
+the braking study's peak sits at a joint whose element is shorter than
+3 OD, where the reading cannot clear the knot, and misses it by 28 %.
+Tests: `[calculix][beam]` (a cantilever in four cases and an eccentric L
+against the in-house beams, each end's section forces and the reactions),
+`tests/beam_study_smoke.py` (the box frame's torsional stiffness on both
+programs within 5 %).
+
 ### What the result says
 
 Each body gets `buckling_factors` (every factor found, signed, ascending by
@@ -4750,10 +4857,13 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
   flexibility and thinning, a requirement over a member subset (a
   `study_result` names one `member`, or all), a design sweep, a beam study
-  on an assembly, a support set per load case (below), and, planned in
-  [../plans/beam-elements-display.md](../plans/beam-elements-display.md),
-  drawing the result on the tubes and a CalculiX cross-check
-  (`solver: calculix` is refused on a beam study).
+  on an assembly, a support set per load case (below); in the panel, the
+  pinned, moment and couple tools (several picks for a couple) and a held
+  support's rotations; a beam result as a VTU (`export_study_result`); and
+  on CalculiX, a reading of the section forces that clears a joint's knot
+  on an element shorter than 3 OD, a B32R pipe that is not soft in tension
+  when short, a beam deck from `export_study_inp`, and the run off the
+  frame (it blocks the call, about 0.4 s on the FS frame).
 - **Supports per load case on a beam study (proposal).** A beam study
   takes any number of supports, but every case shares them: a support
   naming a case is refused (`ValidateLoadCases`), and the solve factors

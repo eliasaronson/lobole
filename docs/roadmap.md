@@ -184,11 +184,10 @@ them:
   built; a wall joined inside another's face and shell and solid elements
   in one body are not.
 - **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
-  drawing the result on the tubes, the panel and CalculiX `B32` as a
-  cross-check are planned
-  ([plans/beam-elements-display.md](plans/beam-elements-display.md));
-  modal and buckling on beams, and a bent tube's flexibility (Karman) and
-  thinning, are not.
+  the result drawn on the tubes, the panel's model combo and tube picks,
+  and CalculiX `B32R` as a cross-check are built; modal and buckling on
+  beams, a bent tube's flexibility (Karman) and thinning, and the panel's
+  pinned, moment and couple tools are not.
 
 ## 5. Interchange
 
