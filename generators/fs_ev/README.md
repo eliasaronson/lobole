@@ -63,7 +63,7 @@ minute.
 | `fs_suspension.py` | the suspension's parts and assembly: wishbones with their welded housings, links with threaded inserts, the rocker's plates, the frame's tabs; its mates, motion studies and requirements |
 | `susp_hardware.py` | what each joint is (the bought bearing or rod end, its bolt, which part holds which), and the joints' loads |
 | `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, the brake's layout inside the bought rim; the upright's topology study and its machined form; the corners on the suspension, the right ones mirrored |
-| `corner_wheel.py` | the bought wheel: the Hoosier's carcass, the Keizer shells from their STEP's sections, our centre |
+| `corner_wheel.py` | the bought wheel: the Hoosier's section (flat tread, square shoulders, the bead on the Keizer seats), the Keizer shells from their STEP's sections, our centre |
 | `fs_accumulator.py` | the P50B pack: cells, segments, the container in sheet metal with its air slots, its mounts and the frame's tabs, the hand checks (cell stress, tab bending, bolt-group loads) |
 | `fs_acc_thermal.py` | the accumulator's cooling row by row: the fans against the cell bank's pressure drop, the cells' conductance, endurance with the air warming along the pack and the power map's derate; no app |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
@@ -72,6 +72,10 @@ minute.
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses to the calipers and their check over the suspension's travel and the steering's lock (`hose_check`); fs_systems data |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
+| `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
+| `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
+| `fs_wing_brace.py` | the rear wing's crossed stays, and the lateral load case both wings are checked under (the aero stage's studies) |
+| `closeups.py` | close-up renders of each subsystem (`scratch/fs_ev/<prefix>_<view>.png`), to look at against photographs |
 | `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
 | `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
@@ -121,8 +125,9 @@ part builders and assemblies, `stage_controls`' builders,
 places sub-assemblies at the identity (every stage models in the car
 frame): `Frame (car)` (the frame and the accumulator's weld-on tabs),
 `susp_front`, `susp_rear`, `Accumulator`, `Cockpit (car)`, `Aero (car)`,
-`Bodywork (car)` (undertray, nose, sidepods) and `Systems (car)`
-([the systems](#the-systems)). The driver is no part of the car (nothing
+`Bodywork (car)` (two sub-assemblies: the body panels with their tabs,
+floor and screws; the undertray, nose and sidepods with theirs) and
+`Systems (car)` (one sub-assembly per system: [the systems](#the-systems)). The driver is no part of the car (nothing
 bought or made): `Car with driver` places `Car` and `Driver`, and the
 harness's joint to the driver is made there. Once they are placed, every
 weld-on tab of the systems is welded to its frame tube and the systems'
@@ -201,7 +206,11 @@ the part it rides on so the suspension's studies carry it.
   the pylon's fix -- the point the aero stage's T 8.3 study holds it, and
   the fuse T 3.19.4 asks for; the rear pylons each in two clevises (ears
   either side of the pylon) welded on the rear top cross and the rear top,
-  an M6 through each. The panels open round the brackets.
+  an M6 through each; the rear wing's two crossed stays on their rod ends,
+  pinned (M6) in clevises each bolted through a pylon with two M6, the rod
+  ends screwed into the stays' inserts ([the wings
+  sideways](#parts-that-look-like-the-real-thing)). The panels open round
+  the brackets.
 - **Bodywork**: the panels on their welded tabs as before (no tab within
   a bend's reach of a hoop corner: those stood 1.4-3.5 mm off the tube);
   the undertray on 19 tabs beside the lower rails and ahead of the floor
@@ -225,11 +234,11 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-03, the mass round)
+## The car as measured (2026-12-03, the realism round)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
 because the app's assembly total weighs envelopes as solids (326.3 kg
-with the driver's segments, `Car with driver`).
+with the driver's segments, `Car with driver`: 328.8 kg).
 The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
 as-modelled car's mass centre) moved to the car's origin, each corrected
 body's difference (corrected minus as modelled) added there with the
@@ -247,20 +256,32 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 241.0 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 241.7 kg | <= 205 | miss |
-| mass with driver | 316.0 kg | | |
-| CoG with driver (x from the front axle, z up) | 805.7, 1.6, 255.7 mm | z <= 270 | pass |
-| CoG without driver | 889.5, 2.1, 224.3 mm | | |
-| front / rear, with driver | 47.7 / 52.3 % | 45-49 % front | pass |
-| tilt (T 2.9.3), static rigid criterion | h 256 < 344 mm; tips at 66.7 deg | 60 deg | pass |
+| mass without driver, modelled parts | 243.5 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled | 244.2 kg | <= 205 | miss |
+| mass with driver | 318.5 kg | | |
+| CoG with driver (x from the front axle, z up) | 806.9, 1.7, 254.9 mm | z <= 270 | pass |
+| CoG without driver | 890.3, 2.2, 223.5 mm | | |
+| front / rear, with driver | 47.6 / 52.4 % | 45-49 % front | pass |
+| tilt (T 2.9.3), static rigid criterion | h 255 < 344 mm; tips at 66.8 deg | 60 deg | pass |
 | lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 151 / 127 / 37 kg m^2 | | |
-| with driver (app) | 168 / 146 / 41 kg m^2 | | |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 152 / 128 / 38 kg m^2 | | |
+| with driver (app) | 168 / 147 / 41 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.51 kg | <= 30 | miss |
 
-The table is the mass round's run (every stage re-run): 7.0 kg under
+The realism round ([Parts that look like the real thing](#parts-that-look-like-the-real-thing))
+added 2.5 kg to the mass round's 241.0 (244.2 against its 241.7 with the
+allowance): cooling +2.6 (the pump lines 3/4 in, since the EBP40's
+spigots are 20 mm; the hoses hollow with their water, 62 clamps, the
+fittings and unions, the hollow tanks with necks and caps; the pump
+brackets), the rear wing's stays, rod ends and clevises +0.5, the dash
+panel and the wheel's buttons and paddles +0.4, the harness's connector
+and glands with its fasteners now in its folder +1.0 (the systems'
+fasteners row is gone: each system's are in its folder); LV -0.5 and
+controls -0.8 (the drawn units and the D wheel weigh less than their
+envelopes). CoG with the driver 0.8 mm lower.
+
+The mass round's run (every stage re-run) was 7.0 kg under
 round 4's 248.0, of which 3.7 kg is design and 3.3 kg envelopes that were
 weighed as solids ([Mass round](#mass-round)). Round 4 against round 3 (242.7
 kg modelled, 246.7 with its 4 kg allowance): +5.3 kg modelled, +2.0 with
@@ -282,17 +303,16 @@ structure +1.04, its split -1.12). CoG with the driver 0.5 mm lower.
 | suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 17.1 | 17.1 | 6.9 | 225 |
 | corners x4 (wheel, tire, upright, motor and its end cap, planetary, hub, bearings, disc, caliper) | 62.2 | 62.2 | 40.5 | 199 |
 | accumulator (cells, container, bay items, mounts and their fasteners: [The accumulator](#mass)) | 50.1 | 48.4 | 40.0 | 157 |
-| controls and cockpit (with the rack's mount and their bolts, the brake's bought parts; the accelerator is the systems') | 11.3 | 20.9 | 2.3 | 314 |
-| aero (two wings, their bolts) | 8.3 | 8.3 | 0.1 | 477 |
+| controls and cockpit (with the rack's mount and their bolts, the brake's bought parts; the accelerator is the systems') | 10.5 | 20.1 | 1.5 | 302 |
+| aero (two wings, the rear's stays, their bolts) | 8.8 | 8.8 | 0.2 | 480 |
 | bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and their screws) | 9.0 | 29.6 | 0.3 | 156 |
-| systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 16.1 | 16.1 | 12.6 | 133 |
-| systems: cooling (radiators, fans, shrouds, pumps, tanks, hoses with water) | 9.4 | 9.4 | 8.2 | 197 |
-| systems: LV and shutdown (LV battery, electronics, switches, buttons, TSAL, brake light) | 7.4 | 7.4 | 5.4 | 260 |
-| systems: dash and controls (display, switch panel, QR, accelerator, APPS, BSE) | 1.8 | 1.8 | 1.0 | 423 |
-| systems: harness (HV, phase, LV, conduit, clips) | 1.8 | 1.8 | 1.7 | 226 |
+| systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 16.2 | 16.2 | 12.8 | 125 |
+| systems: cooling (radiators, fans, shrouds, pumps, tanks, hollow hoses with water, fittings, clamps) | 12.0 | 12.0 | 10.5 | 195 |
+| systems: LV and shutdown (LV battery, electronics, switches, buttons, TSAL, brake light) | 6.9 | 6.9 | 4.9 | 246 |
+| systems: dash and controls (dash panel, display, lamps, switch panel, QR, the wheel's buttons and paddles, accelerator, APPS, BSE) | 2.2 | 2.2 | 1.3 | 436 |
+| systems: harness (HV, phase, LV, conduit, clips, glands) | 2.8 | 2.8 | 2.6 | 253 |
 | systems: brake lines (hard lines, unions, tee, hoses, with fluid) | 0.7 | 0.7 | 0.6 | 193 |
-| systems: safety (IA, AIP, harness and its anchors, jacking bar, push bar eyes) | 4.2 | 4.2 | 2.1 | 236 |
-| systems: their fasteners | 0.9 | 0.9 | 0.9 | 270 |
+| systems: safety (IA, AIP, harness and its anchors, jacking bar, push bar eyes) | 4.4 | 4.4 | 2.2 | 245 |
 | driver | 75.0 | 64.0 | | 357 |
 
 The suspension doubled (8.1 -> 16.6 kg): the 30 frame tabs are 3.8 kg
@@ -608,18 +628,18 @@ no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
 the worm-drive clip), a cable's end on its terminal, a button in its panel
 (the M22 fixing adapter), the cell block in its case (`bond`), a sensor in
 its manifold. `check_attachment` with the frame as the ground, restricted
-to `Systems (car)`: **408 of 408 parts reach the frame**, and the car's
+to `Systems (car)`: **455 of 455 parts reach the frame**, and the car's
 `attached` requirement (in `Car with driver`: every system and the
-driver) passes over all 1301.
+driver) passes.
 
 **Every part has a source** (`set_part_source`): bought with the vendor's
 part number (and its catalogue mass where the vendor gives one, the
 envelope's mass overridden to it), or made with the process and what makes
 it: a laser-cut part is a flat sheet part (its own blank, with sheet rules),
 a weldment, layup, machined or turned part has a drawing, the TSAL's housing
-a print process. `check_sources` on `Systems (car)`: **142 rows (88 bought,
-54 made), all passing**, and its `sourced` requirement passes, as does
-the whole car's (349 rows: 165 bought, 184 made). Part numbers that are
+a print process. `check_sources` on `Systems (car)`: **167 rows (109 bought,
+58 made), all passing**, and its `sourced` requirement passes, as does
+the whole car's (377 rows: 187 bought, 190 made). Part numbers that are
 a catalogue designation not yet confirmed with the vendor are marked so in
 `systems.json` `design.sources` (`_verified`).
 
@@ -628,8 +648,11 @@ a catalogue designation not yet confirmed with the vendor are marked so in
 **Choice: AMKmotion RACING KIT 4WD, i.e. two 2WD inverters (KW26-S5-FSE,
 two channels on one liquid-cooled plate each), 339 x 183 x 131 mm and 6.3
 kg each** (PDK 205481 2022/15, `vendor/amk_kw26/`; the vendor publishes no
-STEP, so each is an envelope from the dimensional drawing: the 339 x 180 x
-20 cold plate and the boards over it, its catalogue mass by override). The
+STEP, so each is drawn from the dimensional drawing and the product view:
+the 339 x 180 x 20 cold plate, and over it each channel's power module and
+boards on four posts under an X-braced top frame, the connection board and
+the DC link between them; its catalogue mass shared over them by
+estimate). The
 motors are AMK's DD5-14-10-POW, whose encoder and parameters the AMK
 firmware reads; the kit's older quad unit (241 x 339 x 183, 11 kg, 1.6 kg
 lighter) is no longer in AMK's 2023 kit list. The 7 kg allowance was 5.6 kg
@@ -723,14 +746,43 @@ radiators 2 x 55.2 W = 350 W rated against T 11.11.1's 500 W.
 
 **Mounting:** the radiator's four lugs bolted (M6) through turned spacers
 to tabs on the lower rail and the SIS upper; the shroud screwed into the
-tanks, the fan through the shroud; the pump's foot on a tab on the SIS rear
-diagonal; the header tank on a tab on the SIS upper; the catch can's
-bracket on a tab on the main hoop's leg behind the firewall. The hoses run
-under the sidepod's skin outboard of the radiator, leave through its inlet
-to the front motor (inboard of the tire, between the tie rod and the
-pushrod) and behind the sidepod to the rear motor (under the rear UCA's
-front leg), clamped on their barbs; the motor's jacket ports are taken as
-the upright's inboard face (the jacket itself is the corner's).
+tanks, the fan through the shroud; the pump in a welded band bracket whose
+foot is screwed to a tab on the SIS rear diagonal; the header tank on a
+tab on the SIS upper; the catch can's bracket on a tab on the main hoop's
+leg behind the firewall.
+
+**The plumbing** (`plumbing`): every hose hollow (silicone, its wall),
+drawn on from its barb's root, a worm-drive clamp on each end, each end
+jointed to what its barb is on. Radiator (its welded 3/4 in outlet tail,
+low on the bottom tank so the hose passes under the shroud) -> pump (the
+EBP40's 20 mm spigots: these two lines are 3/4 in; `fs_systems_calc.pump`
+still prices the main run as 1/2 in, so its 10.4 L/min is low) -> the
+TS bay's upper bulkhead union (3/4 in tail, jam-nutted through the
+enclosure's wall, its inner end the cold plate's pipe) -> the lower
+union -> a 3/4 to 2 x 3/8 in tee -> each motor's jacket -> a 2 x 3/8 to
+1/2 in return Y -> the radiator's top tank. **The motors' jackets**:
+AMK leaves the jacket to the user; here it is the 1.5 mm annulus between
+the motor and the sleeve (fs_corner.SHIELD_GAP), O-ring sealed, fed
+through two G 1/8 ports in bosses on the end cap's inboard face
+(`corner_mounting.PORT_*`: r 42, 70 and 110 deg, either side of the top),
+each with a 3/8 in tail; supply into the front port, return from the rear.
+The header tank's outlet feeds the radiator's outlet tank (1/4 in), its
+overflow the catch can's side inlet. The front pair run outboard of the
+radiator clipped to the shroud's outboard wall (P-clips through it), out
+through the sidepod's inlet and, ahead of it, inboard of y 395 (the front
+tire's inner sidewall reaches y 419 at full lock) to the cap; the rear
+pair clipped to flat tabs on the rear lower rails, out of the sidepod's
+rear port.
+
+**Over travel and lock** (`coolant_hose_checks`, `systems.json`
+`cooling_hoses`): from each hose's clip to its fitting, the fitting
+moved with the upright (fs_hardpoints.solve_pose, +-30 mm and the rack to
+either lock): the hose's length there at least 1.08 x the longest span,
+its bend at the shortest no tighter than 40 mm (3/8 in silicone), 10 mm
+clear of the tire's inner sidewall: all four pass (the front supply
+657 mm, 1.12 x its longest span of 561, the rear return 431 mm, 1.24 x
+335; the tightest arc R 167; the front hoses 18-23 mm off the tire at
+full lock, the rear ones 112-115).
 
 ### The LV system
 
@@ -765,7 +817,9 @@ the accumulator put them.
 | LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs and GND beside them (EV 4.7.1) | right side behind the main hoop, centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop) |
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel right of the wheel | T 11.4.4: zone requirement |
-| TS on, R2D buttons; AMS, IMD, TS-off lights; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel | EV 4.11, 5.8.12, 6.3.8, 4.10.10, 4.12: listed |
+| TS on button; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel | EV 4.11, 4.12: listed |
+| AMS, IMD, TS-off lights | Eaton M22-L pilot lights | the dash panel, either side of the display | EV 5.8.12, 6.3.8, 4.10.10: listed |
+| ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
 | TSAL | printed PETG housing, LED board | a vertical lamp on a tab behind the main hoop's top bar at y 80, z 1077-1111 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
@@ -774,16 +828,22 @@ A rain light is not an FS rule (it is FSAE's); none is fitted.
 
 ### Dash and driver controls
 
-- **Display:** AiM MXS 1.3 Strada (169.4 x 97 x 23, 480 g) on a bracket
-  bolted to two tabs on the front hoop's top bar: its centre at z ~630 is
-  over the wheel's rim from the eye (the rim's top at 600 hides anything
-  lower at the wheel).
+- **Dash panel:** a 3 mm CFRP panel bolted to two tabs on the front hoop's
+  top bar, a visor over it; on it the AiM MXS 1.3 Strada (169.4 x 97 x 23,
+  480 g: its case, the bezel with the 5 in screen recessed, ten shift
+  lights, four buttons, the 37-pin connector through the panel) on 4 mm
+  spacers, its centre at z ~660, over the wheel from the eye; and either
+  side of it the AMS and IMD lamps (red, EV 5.8.12 / EV 6.3.8: in the
+  driver's sight) and the TS-off lamp (green), Eaton M22 pilot lights.
 - **Switch panel** right of the wheel, on a tab on the front hoop's right
-  leg, facing the driver: the cockpit shutdown button, TS on, R2D, the
-  AMS / IMD / TS-off lights, the RTDS.
+  leg, facing the driver: the cockpit shutdown button (a 38 mm mushroom),
+  TS on, the ready-to-drive sounder.
+- **Steering wheel** (`fs_wheel`; [the realism round](#parts-that-look-like-the-real-thing)):
+  the D plate and grips, six buttons (ready-to-drive among them), the
+  drive-mode rotary, two paddles, its connector and coiled lead.
 - **Quick release:** XAP ME0001 (3-point, 7075, dia 64 x 57.7, 115 g),
-  bought, its three M6 through the wheel's centre plate; fs_controls'
-  QR envelope is its size now.
+  bought, drawn as its flange, body, release collar and splined boss, its
+  three M6 through the wheel's plate.
 - **Accelerator pedal** (it was three bodies in the pedal box): its own
   machined 7075 part on the pedal box's pivot shaft, a stop block on the
   tray; **APPS:** two Variohm Euro-XPD-2832-836-214-911-00 (Hall,
@@ -816,11 +876,11 @@ against the straight line from where it leaves (`systems.json`
 ### What is checked, and where
 
 - **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
-  part among the car's: **0 pairs to resolve** (68 designed, 1022
-  touching, 2402 leaf pairs checked).
-- **Sources** (`systems.json` `sources`): 142 rows, 0 failing.
-- **Attachment** (`systems.json` `attachment`): 408 checked, 408 held
-  (36 tab welds, 56 joints, the rest by fasteners and seats); the
+  part among the car's: **0 pairs to resolve** (68 designed, 1106
+  touching, 3634 leaf pairs checked).
+- **Sources** (`systems.json` `sources`): 167 rows, 0 failing.
+- **Attachment** (`systems.json` `attachment`): 455 checked, 455 held
+  (44 tab welds, 152 joints, the rest by fasteners and seats); the
   accelerator pedal turns on an M12 8.8 pivot bolt through the pedal box's
   throttle clevises (`stage_systems.accelerator_pivot`, after the mounting
   round drills the brake pedal's), the steering wheel is held by the quick
@@ -875,6 +935,142 @@ over the five dynamic events** against round 4's yardstick (376.6 then;
 The systems' mass round took the TS bay to 1.5 / 2 / 1 mm sheet (-1.28
 kg) and weighed the header tanks and the printed housings as built (-1.41
 kg); the LV battery stays 8s5p ([Mass round](#mass-round)).
+
+## Parts that look like the real thing
+
+Rendered close up, the car read as a model, not a car: ~70 parts were
+envelopes, and a few were wrong. Each is now drawn from its datasheet
+(`scratch/fs_ev/realism_before_*.png` and `realism_*.png`, made by
+`closeups.py`, are the same views before and after). The rule a
+primitive is judged by: a box or a cylinder stays only where a sketch of
+the real part gives the same solid.
+
+- **The tyre** (`corner_wheel`): its section skipped the tread (it ran
+  from one shoulder down the inside, across the bead and up the other
+  side): two sidewall discs joined at the bead, the cotton reel the
+  renders showed. Now the Hoosier's section: a flat 185 mm tread, square
+  shoulders (R 13), the sidewall at the 211 mm section width down to the
+  bead on the Keizer seats, over the flange curls 1.5 mm clear (0.13 mm
+  from both shells by `measure`); a carcass 9.5 mm under the tread and 6
+  at the sidewall, so its inertia is where the rubber is (the mass stays
+  the catalogue's 3.63 kg by override). Near-black and matt, the shells
+  satin; the wheel centre has six 12 mm lightening holes between its
+  studs and is anodised.
+- **The steering wheel** (`fs_wheel`, built by `stage_controls`): a 5 mm
+  CFRP plate cut to a D (flat top and bottom), two suede grips on PA12
+  cores round its sides with the finger openings beside them, inside
+  the round rim's swept circle (`fs_wheel.check`: 134.5 mm over the
+  centre at any angle against the rim's 137.2, so T 2.8.6 / T 2.8.8 and
+  the front hoop drawn for them hold). On it (`fs_systems.wheel_parts`,
+  bought): six APEM IZM 16 mm buttons -- ready-to-drive (EV 4.11.4; it
+  left the switch panel), launch, regen mode, radio, the dash's page and
+  acknowledge, traction control --, a Grayhill 56 twelve-position rotary
+  for the endurance maps, two CFRP paddles on machined brackets over
+  Honeywell V7 switches (right: regen, proportional; left: launch), a
+  Deutsch AS 6-way connector and its coiled lead two turns round the
+  column to the column bearing. No display or shift lights on the wheel:
+  the AiM has both.
+- **The dash**: a 3 mm CFRP panel on the front hoop's tabs, a visor over
+  it against the sun on the screen; the AiM MXS 1.3 Strada drawn from
+  AiM's drawing (the case's rounded corners, the bezel with the 5 in
+  screen recessed, the ten shift lights, four buttons, its 37-pin
+  connector through the panel); the AMS and IMD lamps (red, EV 5.8.12 /
+  EV 6.3.8) and the TS-off lamp moved from the switch panel low on the
+  right into the driver's sight either side of the display. The switch
+  panel keeps the cockpit shutdown button (a 38 mm mushroom), TS on and
+  the ready-to-drive sounder.
+- **Cooling** (`fs_systems.cooling`, `plumbing`): every hose hollow
+  (silicone, 4 mm wall; 3 mm for the 1/4 in lines), drawn on from its
+  barb's root and clamped (a worm-drive clamp on each end, 62 a car),
+  each end jointed to what its barb is on; no hose ends in the air. The
+  ports: the radiator's welded tails (3/4 in out, 1/2 in in, 1/4 in from
+  the header tank) through the shroud; the pump (the EBP40's can, head
+  and 20 mm spigots: so the pump's two lines are 3/4 in) in a welded
+  band bracket; the TS bay's bulkhead unions (3/4 in, jam-nutted, 3 mm
+  behind the bay's front plate); a 3/4 to 2 x 3/8 in tee and a 2 x 3/8 to
+  1/2 in return Y (the rear motor's return used to stop beside the
+  front's); the motors' jackets -- AMK leaves the jacket to the user: it
+  is the 1.5 mm annulus between the motor and the sleeve, fed through two
+  G 1/8 ports in bosses on the end cap (`corner_mounting`), each with a
+  3/8 in tail; the header tank (a hollow 60 x 1.5 tube with 2 mm ends, a
+  filler neck and its 0.9 bar cap, outlet and overflow tails) and the
+  OBP catch can (hollow, its lid, inlet and breather). The motor's lead
+  leaves through an M20 gland in the cap. The front hoses run clipped to
+  the shroud's outboard wall, the rear ones to flat tabs on the rear
+  lower rails; from there each is checked over +-30 mm of travel and the
+  rack to either lock (`coolant_hose_checks`, fs_brakes' method; the tire
+  at lock reaches y 419 ahead of the sidepod, so the hoses keep inboard
+  of 395 there): `systems.json` `cooling_hoses`, all four passing
+  ([the plumbing](#cooling-two-circuits-a-radiator-in-each-sidepod)).
+- **Units on the LV plate** (`unit_bodies`): the VCU200's anodised case,
+  ribbed lid and two sealed connectors (the harness's trunks now leave
+  from them), the SD-25 DC-DC's case and terminal block, the fuse block
+  with its six fuses under a clear cover, the printed BSPD and SDC boxes
+  with their lids and connectors, the crash sensor's housing and red
+  reset button. **The inverters**: the cold plate and, per AMK's drawing,
+  each channel's power module, boards on four posts and the X-braced top
+  frame, the connection board and DC link between them. The LV battery's
+  40 cells, the master switches (HELLA's flange, key and body with its
+  studs), the TSMP sockets, the side shutdown buttons (M22 45 mm
+  mushrooms), the TSAL (a lens on its foot), the brake light (body and
+  red lens), the HV plug (its body, latch and cable seals; the HV cables
+  leave its back), the APPS and BSE sensors, the brake unions, the
+  harness's snap hooks; inside the TSAC the AIRs, fuse, precharge relay
+  and resistor, the IMD and AMS boards, the fans and the connectors
+  (`fs_accumulator._item_shape`, inside the envelopes the holds and
+  clearances were sized on). The steering U-joints are yokes and a cross.
+
+- **Folders**: `Systems (car)` was 408 leaves in one list. It holds one
+  sub-assembly per system now (`fs_systems.GROUPS`), each with its parts
+  and their fasteners: TS bay and inverters, LV system, Cooling, Shutdown
+  circuit and lights, Dash and driver controls, Harness, Driver safety
+  IA and jacking, Brake lines; the mass budget's rows read the folder
+  (`fs_car_mass.SYSTEM_FOLDERS`). `Bodywork (car)` (166 leaves) is two:
+  the body panels with their tabs, floor and screws, and the undertray,
+  nose and sidepods with theirs. The suspension assemblies (262 leaves,
+  most of them fasteners) keep their shape: their mates and motion
+  studies are the corner stage's, made in one assembly, and a folder per
+  corner would have to carry the studies across sub-assemblies.
+
+- **The wings sideways** (`fs_wing_brace`, the aero stage's `lateral`):
+  the rear wing stood on two 8 mm CFRP pylons in the car's lengthwise
+  plane with nothing across them. Two stays now cross between them (an
+  X in rear view, 40 mm apart so they pass): each a 4130 1/2 x 0.035 in
+  tube on two SKF SAKAC 6 M rod ends pinned in machined 6061 clevises
+  bolted through the pylons (two M6 each), from one pylon's upper inner
+  face (z 660) to the other's lower (z 405). With the main element over
+  them and the frame's rear top cross under them, the pylons are a braced
+  frame. The lateral case: the wing's mass at 2.4 g (1.6 g cornering x
+  1.5 for a kerb) plus its endplates' side force at 25 m/s and 15 deg of
+  yaw (q x 1.5 plates x S x pi AR / 2 x yaw), at the wing's centre of
+  mass (a remote load). Requirements: deflection <= 5 mm (MARGIN: so the
+  loaded wing stays inside T 8.2's box), FoS >= 2 on CFRP's 300 MPa first
+  ply, the sideways mode >= 25 Hz (over wheel hop), by Rayleigh from the
+  static stiffness (a modal study at the 10 mm mesh needs ~9.3 GB for its
+  direct eigensolve; the instance has 8). `aero.json` `lateral`: the
+  rear wing 145 N (125 of it inertia), 0.07 mm, 0.04 mm of sway at its
+  centre of mass, 3.8 kN/mm, the sideways mode ~135 Hz, the pylons'
+  peak 4.4 MPa (FoS 68); unbraced (the dev loop, the same model without
+  the stays) it read 1.25 mm, 108 N/mm, ~24 Hz: the stays take the mode
+  from under the requirement to five times it. Each stay by hand: 217 N
+  along it with all the force on one, buckling at 10.5 kN (48 x). The
+  front wing passes as it is: 88 N, 0.49 mm, ~37 Hz, peak 25 MPa (FoS
+  12) -- its pylons are short and their mount is modelled as a fixed
+  24 mm patch at the bolt, so this is an upper bound on its stiffness.
+
+**The boxes and cylinders that stay, and why** (each is what a sketch of
+the part would give): the weld-on tabs, brackets, panels and plates (cut
+from sheet); the turned spacers, the P-clips' loops, the stays' and the
+jacking bar's tubes, the eye bolts' shanks and collars; the radiator's
+core (a finned block is a block to the outside) and the shroud's walls;
+the TS bay enclosure's flange strip and centre rib; the IA (a honeycomb
+block cut to size) and its front plate; the accumulator's busbars, FR4
+liners, separator and covers; the BSE manifold, the accelerator's stop
+block and pad, the brake tee (machined blocks); the wing mounts'
+welded plates and the firewall's stand-off blocks (fs_car_mount); a
+micro-switch's case. **Not yet drawn** (still envelopes): the TSAC's
+maintenance plugs and the AMS slaves with their sense harness inside the
+segments, the dampers (no spring), the master cylinders.
 
 ## Brakes, restraint, the impact attenuator and the jacks (round 4)
 
@@ -1458,9 +1654,11 @@ every stage reads (`TIRE_OD_MM`, `TIRE_WIDTH_MM`, `RIM_WIDTH_MM`) is set
 from them.
 
 - **Tire: Hoosier 43075, 16.0 x 7.5-10, R20** (LC0 for a cold event): a
-  carcass of revolution, OD 411.5, 211 wide on our rim, the tread 185 wide
-  (its walls are an envelope), weighed by the catalogue's 3.63 kg with a
-  mass override on its body. The wheel centre stays at the hardpoints'
+  slick's section revolved, OD 411.5, a flat 185 mm tread, square
+  shoulders, 211 wide on our rim, its bead on the shells' seats and over
+  their flange curls (0.13 mm off each shell); the carcass 9.5 mm under
+  the tread and 6 at the sidewall (typical walls, not Hoosier's), weighed
+  by the catalogue's 3.63 kg with a mass override on its body. The wheel centre stays at the hardpoints'
   197.2 mm; the Hoosier's loaded radius is ~199.75 by an estimate, and
   the 2.5 mm is the pushrods' ride-height adjustment (their LH/RH rod
   ends), not new hardpoints.
@@ -1473,7 +1671,7 @@ from them.
 - **Our centre**, 7075-T6, 0.56 kg: a 0.25 in clamp ring between the
   shells' mounting flanges, a tube out through the outer half's bore, and
   the face that bolts to the hub's flange (six M8 on 96 mm, a 60 mm
-  spigot). One `wheel` and one `wheelcentre` part, each placed at all four
+  spigot, six 12 mm lightening holes between the studs). One `wheel` and one `wheelcentre` part, each placed at all four
   corners (a body of revolution needs no mirror). Wheel and tire: 6.0 kg
   a corner as modelled (the class estimate was 6.2).
 
@@ -1681,6 +1879,20 @@ the frame's narrow pickup envelope, unchanged from the first round.
   bearings are envelopes from their datasheets.
 - **Studies driven from a parent assembly**: the film is the suspension's
   own study; `scratch/fs_ev/friction-car.md` has the details.
+- **`contained_in` and overlapping bodies**: a part whose bodies overlap
+  (an M22 button's ring with its stem through it) read as wholly outside
+  its zone (73 mm) though each body alone is inside; `fs_shapes.m22`'s
+  bodies touch and never overlap.
+- **A sideways mode**: a modal study of the rear wing at the 10 mm mesh
+  wants ~9.3 GB for its direct eigensolve, over the instance's 8; the
+  lateral mode is Rayleigh's from the static stiffness.
+- **Swept hoses**: a `Curve3D` through three collinear points, or doubling
+  back within its bend radius, fails ("incomplete", "sweep failed");
+  `fs_systems.hose` adds straight leads off each barb and prunes collinear
+  points, and `stage_systems` retries a failed pipe at a tighter bend.
+- **Joints to drilled faces**: a face a later cut made (a port drilled in
+  a boss) is named by the cut, not by the body, so `stage_systems` names
+  the body's own feature (`body_fid`) when it joins one.
 
 ## Open design questions
 
