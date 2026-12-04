@@ -295,6 +295,50 @@ def main(binary):
             if mode == "exact" and hits:
                 expect(abs(hits[0].get("volume_mm3", 0) - 10000.0) < 1.0,
                        f"its volume ({hits[0].get('volume_mm3')})")
+
+        # --- a flagged unit pair names its leaves -----------------------------
+        # A loose board through both of the unit's: the sweep flags the pair
+        # (Stack, board) and lists the two leaf pairs under it, each with
+        # what a named call takes; confirm: exact weighs every leaf clash.
+        stack = [o for o in d.call("list_occurrences")["occurrences"]
+                 if o["name"] == "Stack"][0]
+        rogue = d.call("add_occurrence", part="Board",
+                       transform={"position": [0, -500, 15]})["id"]
+        sw = d.call("interference", mode="mesh", confirm="exact")
+        unit = [h for h in sw["clashes"]
+                if {h.get("a_ref"), h.get("b_ref")} == {stack["id"], rogue}]
+        expect(len(unit) == 1 and len(unit[0].get("leaf_pairs", [])) == 2
+               and unit[0].get("leaf_pairs_checked") == 2,
+               f"the unit pair lists its two leaf pairs ({unit})")
+        mine = [c for c in sw.get("leaf_clashes", [])
+                if c["a_ref"] == rogue or c["b_ref"] == rogue
+                or (isinstance(c["a_ref"], str)
+                    and c["a_ref"].startswith(f"{stack['id']}/")
+                    and isinstance(c["b_ref"], str))]
+        vols = sorted(round(c.get("exact", {}).get("volume_mm3", 0))
+                      for c in mine)
+        expect(vols == [5000, 10000, 15000]
+               and all(c["exact"].get("state") == "clash" for c in mine),
+               f"every leaf clash weighed exactly ({vols})")
+        for c in mine:
+            named = d.call("interference", a=c["a_ref"], b=c["b_ref"])
+            expect(abs(named["volume_mm3"] - c["exact"]["volume_mm3"]) < 1e-6
+                   and named["state"] == c["exact"]["state"],
+                   f"the sweep's exact answer is the named call's ({c})")
+        expect(sw.get("confirm", {}).get("checked")
+               == len(sw["leaf_clashes"]),
+               f"confirm says what it checked ({sw.get('confirm')})")
+        expect("leaf_clashes" not in d.call("interference", mode="mesh",
+                                            leaves=False),
+               "leaves: false lists none")
+        for bad, why in (({"mode": "exact", "confirm": "exact"}, "mode exact"),
+                         ({"mode": "mesh", "confirm": "precise"},
+                          "exact")):
+            try:
+                d.call("interference", **bad)
+                expect(False, f"{bad} must be refused")
+            except RuntimeError as e:
+                expect(why in str(e), f"refused naming why: {str(e)[:90]}")
     finally:
         app.terminate()
 

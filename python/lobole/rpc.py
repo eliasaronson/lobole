@@ -79,7 +79,7 @@ COLUMNS: dict[str, str] = {
     'get_state': 'part?:string|int',
     'get_units': '',
     'import_sketch': 'path:string, sketch_id?:int>=0, plane?:any, units?:string, layers?:string[], construction_layers?:string[], keep_origin?:bool',
-    'interference': "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, deadline_s?:number, touch_tol?:number",
+    'interference': "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, deadline_s?:number, touch_tol?:number, leaves?:bool, confirm?:'exact'",
     'list_assertions': '',
     'list_catalogs': '',
     'list_configurations': 'part?:string|int',
@@ -390,6 +390,8 @@ class InterferenceParams(TypedDict):
     max_pairs: NotRequired[int]
     deadline_s: NotRequired[float]
     touch_tol: NotRequired[float]
+    leaves: NotRequired[bool]
+    confirm: NotRequired[Literal['exact']]
 
 class ListConfigurationsParams(TypedDict):
     part: NotRequired[str | int]

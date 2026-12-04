@@ -1927,7 +1927,27 @@ static constexpr MethodDoc InspectionMethods[] = {
      "sub-assembly as one unit), and inside each placed sub-assembly its "
      "own occurrences against each other, named by path (\"Box/Lid\"), so "
      "every two parts are paired once, where their branches part; "
-     "`occurrences` counts the units swept. A part INSIDE a "
+     "`occurrences` counts the units swept. A clashing pair of units of "
+     "which one is a sub-assembly is resolved to its LEAVES: every leaf "
+     "pair under it whose boxes meet is checked the same way (on the "
+     "sweep's workers) and the entry lists the ones that clash as "
+     "`leaf_pairs` [{a, b (path labels), a_ref, b_ref (what a named "
+     "{a, b} call takes: a top-level occurrence's id, or the id chain "
+     "\"2/17\" into a sub-assembly), and the mode's site}] with "
+     "`leaf_pairs_checked`; every entry carries `a_ref`/`b_ref` too, and "
+     "the top-level `leaf_clashes` [{a, b, a_ref, b_ref}] is every clashing "
+     "leaf pair of the sweep in one list (a flagged pair of two parts as "
+     "it is, a sub-assembly's as its leaf_pairs), so confirming a mesh "
+     "sweep exactly is one named exact call per entry -- or none: with "
+     "mode mesh, confirm: 'exact' checks every leaf_clashes entry exactly "
+     "on the sweep's workers (meshes built first, the booleans "
+     "non-destructive) and puts the named exact pair's answer under its "
+     "`exact` {clash, volume_mm3, distance, state, site; error on a failed "
+     "boolean}, with `confirm` {pairs, checked, states, elapsed_s, "
+     "unchecked? (past deadline_s, which this pass gets afresh)}; touch_tol "
+     "splits its touching from clear. leaves: false skips the resolution. "
+     "A part "
+     "INSIDE a "
      "sub-assembly is "
      "addressed by path — \"Gangway/Board 19\", or the id chain \"2/17\" "
      "when a name repeats — which is the only way to ask a question that "
@@ -1976,7 +1996,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "to the mesh (`mode` mesh, `tolerance_mm` the B-Rep side's "
      "tessellation); an open mesh is refused.",
      "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, "
-     "deadline_s?:number, touch_tol?:number"},
+     "deadline_s?:number, touch_tol?:number, leaves?:bool, "
+     "confirm?:'exact'"},
     {"contact_report",
      "Contact graph: connected components (len 1 = one connected "
      "structure), per-pair state/distance, near_misses (gap <= near_tol, "
@@ -5120,6 +5141,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         // overlapping a wall inside a sub-assembly was invisible here.
         std::vector<Target> occs;
         std::vector<size_t> groupOf; // the assembly level a unit pairs in
+        // The leaves under each unit (each a unit of its own, the deepest
+        // of its chain), and what a named `interference` call takes for one:
+        // a top-level occurrence's id, or the id chain into a sub-assembly.
+        std::vector<std::vector<size_t>> leavesOf;
+        std::vector<json> refOf;
         {
           // A unit by its id chain from the top, and a level by its
           // parent's chain (the top: empty).
@@ -5161,18 +5187,48 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                 t.label = d == 0 && t.occ ? t.occ->name : label;
                 occs.push_back(std::move(t));
                 groupOf.push_back(g);
+                leavesOf.emplace_back();
+                std::string ids;
+                for (size_t k = 0; k <= d; ++k)
+                  ids += (k ? "/" : "") + std::to_string(chain[k]);
+                refOf.push_back(d == 0 ? json(chain[0]) : json(ids));
               }
               std::vector<Body>& into = occs[it->second].bodies;
               into.insert(into.end(), placed.begin(), placed.end());
             }
+            const size_t leaf = unitAt.at(chain);
+            for (size_t d = 0; d < chain.size(); ++d)
+              leavesOf[unitAt.at(std::vector<uint64_t>(chain.begin(),
+                                                       chain.begin() + d + 1))]
+                  .push_back(leaf);
           }
         }
         std::vector<glm::dvec3> mins(occs.size()), maxs(occs.size());
         std::vector<size_t> keep;
+        std::vector<char> bounded(occs.size(), 0);
         for (size_t i = 0; i < occs.size(); ++i)
           if (Measure::WorldBounds(occs[i].bodies, glm::dmat4(1.0), mins[i],
-                                   maxs[i]))
+                                   maxs[i])) {
             keep.push_back(i);
+            bounded[i] = 1;
+          }
+        const bool resolveLeaves = p.value("leaves", true);
+        // A mesh sweep's leaf clashes checked exactly as well, on the
+        // workers: what a caller did with one named exact call a pair.
+        const std::string confirm = p.value("confirm", std::string());
+        if (!confirm.empty() && confirm != "exact")
+          throw std::runtime_error("interference confirm '" + confirm +
+                                   "' is not one of: exact");
+        const bool confirmExact = confirm == "exact";
+        if (confirmExact && mode != "mesh")
+          throw std::runtime_error(
+              "interference confirm: exact re-checks a MESH sweep's clashes "
+              "exactly; mode exact already checks every pair that way");
+        if (confirmExact && !resolveLeaves)
+          throw std::runtime_error(
+              "interference confirm: exact checks the sweep's leaf_clashes, "
+              "which leaves: false turns off");
+        const double touchTol = p.value("touch_tol", 1e-3);
         std::vector<glm::dvec3> km, kx;
         std::vector<size_t> kg;
         for (size_t i : keep) {
@@ -5184,14 +5240,27 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         const double deadline = p.value("deadline_s", 20.0);
         SweepPlan plan = PlanSweep(km, kx, 0.0, maxPairs, &kg);
         json pairs = json::array();
+        // Every clashing pair of LEAVES, wherever the sweep met it: a
+        // flagged pair of two parts as it is, a flagged pair with a
+        // sub-assembly side as its leaf_pairs.
+        json leafClashes = json::array();
+        std::vector<std::pair<size_t, size_t>> leafUnits; // the same, units
         bool any = false;
         // A pair's answer. In mesh mode a hit carries no volume and no
         // site: a volume measured off triangles is the TESSELLATION's
         // volume, and reporting one would invite exactly the false precision
         // this method is not for. Exact carries the overlap solid's.
+        struct LeafHit {
+          size_t a = 0, b = 0;         // units, each a leaf
+          Measure::SetContact contact; // exact mode only
+        };
         struct PairAnswer {
           bool clash = false;
           Measure::SetContact contact; // exact mode only
+          // A clashing pair of units, at least one a sub-assembly: the leaf
+          // pairs under it that clash, checked the same way, in leaf order.
+          std::vector<LeafHit> leaves;
+          size_t leafPairsChecked = 0;
         };
         // The pairs the exact check relieved as press fits: not clashes, so
         // not in `pairs`, and listed apart so a clean sweep still says what
@@ -5209,6 +5278,34 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                 a.contact = pairContact(ta, tb);
                 a.clash = a.contact.volume > 1e-9;
               }
+              const std::vector<size_t>& la = leavesOf[keep[ki]];
+              const std::vector<size_t>& lb = leavesOf[keep[kj]];
+              if (!a.clash || !resolveLeaves ||
+                  (la.size() < 2 && lb.size() < 2))
+                return a;
+              // Which leaves: every pair whose boxes meet, as the sweep
+              // pairs units, asked the same question.
+              for (size_t x : la)
+                for (size_t y : lb) {
+                  if (!bounded[x] || !bounded[y])
+                    continue;
+                  const glm::dvec3 gap =
+                      glm::max(glm::max(mins[x] - maxs[y], mins[y] - maxs[x]),
+                               glm::dvec3(0.0));
+                  if (glm::length(gap) > 0.0)
+                    continue;
+                  a.leafPairsChecked++;
+                  LeafHit h{x, y, {}};
+                  bool hit = false;
+                  if (mode == "mesh") {
+                    hit = pairMesh(occs[x], occs[y]);
+                  } else {
+                    h.contact = pairContact(occs[x], occs[y]);
+                    hit = h.contact.volume > 1e-9;
+                  }
+                  if (hit)
+                    a.leaves.push_back(std::move(h));
+                }
               return a;
             },
             [&](size_t ki, size_t kj, const PairAnswer& a) {
@@ -5227,6 +5324,43 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                        {"b", occs[keep[kj]].label},
                        {"clash", true}};
               nameSides(hit, occs[keep[ki]], occs[keep[kj]]);
+              // Two units by their labels and what a named call takes.
+              const auto sides = [&](size_t x, size_t y) {
+                return json{{"a", occs[x].label},
+                            {"b", occs[y].label},
+                            {"a_ref", refOf[x]},
+                            {"b_ref", refOf[y]}};
+              };
+              hit["a_ref"] = refOf[keep[ki]];
+              hit["b_ref"] = refOf[keep[kj]];
+              const bool resolved =
+                  resolveLeaves && (leavesOf[keep[ki]].size() > 1 ||
+                                    leavesOf[keep[kj]].size() > 1);
+              if (resolveLeaves && !resolved) {
+                leafClashes.push_back(sides(keep[ki], keep[kj]));
+                leafUnits.emplace_back(keep[ki], keep[kj]);
+              }
+              if (resolved) {
+                json leaves = json::array();
+                for (const LeafHit& h : a.leaves) {
+                  leafClashes.push_back(sides(h.a, h.b));
+                  leafUnits.emplace_back(h.a, h.b);
+                  json leaf = sides(h.a, h.b);
+                  if (mode == "mesh") {
+                    AddOverlapBound(leaf, glm::max(mins[h.a], mins[h.b]),
+                                    glm::min(maxs[h.a], maxs[h.b]));
+                  } else {
+                    leaf["volume_mm3"] = h.contact.volume;
+                    if (h.contact.overlaps)
+                      remote::AddOverlapSite(leaf, h.contact.centroid,
+                                             h.contact.overlapMin,
+                                             h.contact.overlapMax);
+                  }
+                  leaves.push_back(std::move(leaf));
+                }
+                hit["leaf_pairs"] = std::move(leaves);
+                hit["leaf_pairs_checked"] = a.leafPairsChecked;
+              }
               if (mode == "mesh") {
                 AddOverlapBound(hit, glm::dvec3(glm::max(km[ki], km[kj])),
                                 glm::dvec3(glm::min(kx[ki], kx[kj])));
@@ -5255,6 +5389,55 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                  {"pairs", pairs},
                  {"clashes", pairs},
                  {"mode", mode}};
+        if (confirmExact) {
+          // Every mesh the pass reads is built here, on one thread: a mesh
+          // written onto a shape a worker's boolean reads is the race
+          // core/Parallel.h describes (RunContactSweep does the same).
+          for (const auto& [x, y] : leafUnits)
+            for (const size_t u : {x, y})
+              for (const Body& b : occs[u].bodies)
+                if (b.shape.IsValid())
+                  collide::Warm(b.shape);
+          SweepPlan exact;
+          for (size_t k = 0; k < leafUnits.size(); ++k) {
+            exact.exact.emplace_back(k, k);
+            exact.gap.push_back(0.0);
+          }
+          std::map<std::string, size_t> states;
+          RunSweep(
+              exact, deadline,
+              [&](size_t k, size_t) -> json {
+                const auto& [x, y] = leafUnits[k];
+                // The named pair's answer, on the shared shapes: every
+                // query boolean is non-destructive.
+                try {
+                  return ExactPairAnswer(occs[x].bodies, occs[y].bodies,
+                                         touchTol, json::object(), false);
+                } catch (const Standard_Failure& e) {
+                  return json{
+                      {"error",
+                       std::string("interference check failed: ") +
+                           (e.GetMessageString() ? e.GetMessageString()
+                                                 : "OpenCASCADE failure")}};
+                } catch (const std::exception& e) {
+                  return json{{"error", e.what()}};
+                }
+              },
+              [&](size_t k, size_t, const json& answer) {
+                states[answer.value("state", std::string("error"))]++;
+                leafClashes[k]["exact"] = answer;
+              },
+              nullptr, nullptr, /*booleans=*/true);
+          json c{{"pairs", leafUnits.size()},
+                 {"checked", exact.exact.size()},
+                 {"states", states},
+                 {"elapsed_s", exact.elapsed}};
+          if (exact.overBudget != 0)
+            c["unchecked"] = exact.overBudget; // past deadline_s
+          out["confirm"] = std::move(c);
+        }
+        if (resolveLeaves)
+          out["leaf_clashes"] = std::move(leafClashes);
         if (mode == "mesh") {
           out["deflection_mm"] = meshDeflection.load();
           out["relieves"] = kMeshRelievesNothing;
