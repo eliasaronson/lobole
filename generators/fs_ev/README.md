@@ -112,6 +112,8 @@ geometry checks of the wings, the mounting's mates, the exact pairs.
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
 | `fs_wing_brace.py` | the rear wing's crossed stays, and the lateral load case both wings are checked under (the aero stage's studies) |
 | `closeups.py` | close-up renders of each subsystem (`scratch/fs_ev/<prefix>_<view>.png`), to look at against photographs |
+| `mount_views.py` | a close-up of every suspension tab on the frame, from the joints themselves (`scratch/fs_ev/<prefix>_<corner>_<joint>.png`) |
+| `fs_folders.py` | the bottom tab bar's folders: every stage files its tabs by subsystem before it saves ([Folders](#folders)) |
 | `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
 | `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
@@ -196,7 +198,10 @@ nyloc nuts, 8.8 or better: T 10's critical fasteners), each fastened to
 the part it rides on so the suspension's studies carry it.
 
 - **The frame's tabs** (the suspension's 30, the accumulator's four, the
-  body panels') are welded to every tube they touch. Steel parts that sit
+  body panels') are welded to every tube they touch; a suspension tab or
+  a panel's tab by each of its bodies (an ear, a web), so an ear standing
+  off its tube is a problem in the receipt, not a tab welded by its other
+  ear. Steel parts that sit
   on a tube are welded; an aluminium or CFRP part is bolted to steel tabs
   welded beside the tube (no frame tube is drilled): `fs_mount.tube_tab`
   lays a 4 mm plate beside a horizontal tube, its face flush with the
@@ -711,7 +716,8 @@ then the exact boolean for each flagged pair, resolved to its leaves by
 their id chains (a bought bolt's occurrences all share its name): ~750 leaf
 pairs, ~5 min. Ten overlaps are by design (`stage_car.DESIGNED`: each
 damper's shaft in its body, the pedal box's master cylinders, the driver
-stand-in). 311 pairs touch: the suspension's joints (every ball on its
+stand-in, matched by its whole occurrence name: a substring match also
+exempted the `Driver safety` system and the `Driver harness`). 311 pairs touch: the suspension's joints (every ball on its
 bolt, every bolt in its clevis, every tab on the frame) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
@@ -733,6 +739,19 @@ sweep and fixed in `fs_car_mount`: the rack strip's nuts in the rails,
 the nose's top bracket in the top panel, the rim bolts' nuts 0.2 mm into
 the shell's flange, the master cylinders' bolts in each other and in the
 brake pedal's pivot bolt, an undertray tab on the rear floor diagonal.
+
+### Folders
+
+Every stage files its project's tabs before it saves (`fs_folders.file_tabs`,
+by name, first rule wins): Frame, Suspension tabs, Wishbones and links,
+Rockers dampers ARB, Wheels, Uprights hubs motors, Brakes, Steering,
+Accumulator and its cells, Cockpit safety jacking, Aero, Bodywork, the
+systems' (TS bay and inverters, Cooling, LV system, Shutdown and lights,
+Dash and driver controls, Harness and cables), Drawings and
+Sub-assemblies; the app's Standard parts stays. The main assemblies
+(`Car`, `Car with driver`, each stage's own) stay at the top level. A tab
+no rule names goes in `Unfiled` and the receipt's `tab_folders.unfiled`
+lists it.
 
 ### Renders
 
@@ -1299,14 +1318,21 @@ A six-point FHR harness to FIA 8853/2016 (Schroth Profi II-6 FHR: 3 in
 lap, 2 in shoulder straps, allowed with a frontal head restraint, T 5.2.1;
 part number to confirm), one part (one purchase), 1.5 kg by estimate.
 
-- **Reclined seat (50 deg, T 5.1.4)**: the lap belts at 67.4 deg in side
-  view (T 5.4.5: 60-80), the crotch straps at the lap anchors with the
+- **Reclined seat (50 deg, T 5.1.4)**: the lap belts at 71.2 deg in side
+  view from the eye they pivot on (T 5.4.5: 60-80), the crotch straps at the lap anchors with the
   driver sitting on them (T 5.6.1's second setup; reclined, so they carry
   tilt-lock adjusters, T 5.2.1).
 - **Lap and crotch anchors**: a 7/16-20 UNF eye bolt (pivots in side view,
   T 5.4.3) in a 4130 boss welded on the seat cross at |y| 233, between the
-  seat's side (229) and the lower rail (248); the belts' snap hooks clipped
-  on it. 19.5 kN a side together (T 4.5.4) is the frame's case at the lap
+  seat's side (229) and the lower rail (248), turned in its boss until
+  the eye stands in the lap belt's vertical plane. The snap hook hangs
+  through the eye along the belt's pull (its bottom bar in the eye's bore,
+  its top edges on it: the clip joint), the lap belt and the crotch strap
+  sewn round its top bar through its slot, as wide as the belt. The
+  crotch strap runs from the hook down inside the seat's side to the pan
+  and on it to the groin (it was a plate on edge from the hook that
+  dipped through the pan, 3230 mm^3 in the seat that the clash sweep's
+  driver exemption passed: "Driver" matched the harness's names). 19.5 kN a side together (T 4.5.4) is the frame's case at the lap
   node (`fs_frame_beam`). The seat is notched at each rear corner for the
   anchor and its belts (T 5.4.2: through the seat at the bottom of its
   sides; T 5.3.3: the notch rolled or grommeted).
@@ -1318,7 +1344,10 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
   strap's bolt-in fitting on it with an M12 8.8 (T 4.5.5: steel over 1.6
   mm, no test): 200 mm apart (T 5.5.4), the strap -12.7 deg from the
   shoulder (T 5.5.5: +10 to -20); the load goes straight into the strut. A
-  slot in the seat's back for each.
+  slot in the seat's back for each. The strap is looped through the
+  fitting's slot round its end bar and lies flat on the fitting (edge-on:
+  the M12 is horizontal), turning through 90 deg to lie flat over the
+  shoulder (it ended 30 mm off the fitting, square to it).
 - **The driver is held**: the camlock lies on the driver's trunk and a
   clamp joint (the belts worn tight, T 5.2.3) joins them, so
   `check_attachment` credits the driver through the harness, its eye
@@ -1971,8 +2000,10 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   square to its link gets its tilt in the swivel (`set_mate
   {ball_rotation}`); every static tilt is in the receipt and inside its
   cone, and both axles' studies solve every sample.
-- **Bolts**: ISO 4017 with ISO 4032 nuts, their lengths from the grip and
-  the table's series; at the upright's ball joints (no room for a nut:
+- **Bolts**: ISO 4017 with ISO 4032 nuts, each length and the ISO 7089
+  washers under its nut chosen together (`susp_hardware.bolt_stack`) for
+  1-3 threads past the nut (the table steps 5 mm; before, up to 6
+  threads stood out; the receipt's `joints_thread_past_nut_mm`); at the upright's ball joints (no room for a nut:
   the arm and the web are under the inner ear) the bolt goes 21 mm into a
   steel wire thread insert, 1.75 d, the bolt's full strength in 7075; in a
   box bracket it is tapped into the 10 mm near ear. Every bolt is an
@@ -1989,12 +2020,24 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   at the machined uprights in the corner stage (the bolts in their clevises,
   the balls on their bosses), **all passing**.
 - **The tabs**: one part each, welded to the tube `fs_frame` routes the
-  pickup to (16-40 mm off its surface): each ear's neck runs to where the
-  tube's axis crosses its plane and the tube is cut out of it, so the tab
-  ends ON the tube; a contact requirement holds it against the frame's
-  tubes near the axle (the `chassis_*` part, the frame's own members from
-  `fs_frame.design()`). The car hides `chassis_*`; the tabs then touch the
-  real frame.
+  pickup to (16-40 mm off its surface): each ear's neck runs to the
+  nearest point of the member's own polyline (bends and all) where the
+  ear's middle plane passes through the tube, and the member, at its
+  bend radius, is cut out of it, so every ear ends ON the tube, coped to
+  it. An ear whose plane misses the tube (it lies along the bolt, past
+  one ear but short of the other: the front LCA's rear pivot on the
+  front hoop, the rear LCA's front pivot on the floor cross) is joined
+  to the other by a web across the gap, saddled on the tube: a U-bracket
+  (`tab_web` in the receipt). A neck is turned off the wishbone leg's
+  room (+-8 deg), which severed the front LCA's rear ear and left hooks
+  of plate on its eye. Each tab BODY is measured against the frame's
+  tubes near the axle (the `chassis_*` part, the frame's own members
+  from `fs_frame.design()`) and the stage refuses one off it
+  (`tab_bodies_on_tubes`; a per-part contact requirement passed a tab
+  touching by one ear while the other stood 9 mm off, 16 mm at the rear
+  LCA, 4 mm at the front damper). The car hides `chassis_*`; the tabs
+  then touch the real frame. `mount_views.py` renders each tab
+  (`scratch/fs_ev/mounts_<prefix>_<corner>_<joint>.png`).
 - **The threads' hands are not checked.** A rod end's shank in a tapped
   insert should engage a thread of its hand and clash with the other; over
   RPC no rod end's thread is ever relieved (`friction-suspension.md` 13),
