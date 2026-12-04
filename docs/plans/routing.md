@@ -129,7 +129,7 @@ route: { bore_mm, stub_mm?, internal_mm? }
 
 | field | meaning |
 |---|---|
-| `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal, a barb's OD for a hose |
+| `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal; at a hose's end on a barb, the bore of the clamp's band it is clamped in (the hose's outside passes inside it) |
 | `stub_mm` | the straight the run keeps out of the frame before it may bend (SolidWorks' connection-point stub, Creo's entry port). Unset, it is 1.5 × the run's diameter: a default derived from what it acts on, as CLAUDE.md requires |
 | `internal_mm` | length inside a connector, added to a wire's cut length (Creo's `INTERNAL_LEN`) |
 
@@ -183,8 +183,10 @@ a tangent wherever the node has one.
   minimum of the scale-free L x integral(kappa^2 ds), since the plain
   integral has no minimum with the length free; a cubic's U then bends
   to about 0.9 d/2 at its tip, not within 5 % of d/2 as this plan first
-  said; and at a given length a span keeps its taut ratio of magnitudes,
-  since the least-energy member of a length is not unique). What R3 adds: a breakout's
+  said; at a given length a span keeps its taut ratio of magnitudes,
+  since the least-energy member of a length is not unique; and the extra
+  length is not shared in proportion to taut length but placed where it
+  bends the run least, a via point's direction turning to take it). What R3 adds: a breakout's
   further segments leave it with a free tangent, chosen by the same
   energy minimum over its direction.
 

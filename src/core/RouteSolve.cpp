@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 
 namespace route {
@@ -338,6 +339,44 @@ void FitAndSpacing(const Route& r, const Section& section,
   solved.checks.push_back(c);
 }
 
+// The minimum of f on [lo, hi]: the best of 9 samples, then golden
+// section between its neighbours.
+double MinimiseScalar(const std::function<double(double)>& f, double lo,
+                      double hi) {
+  constexpr int n = 8;
+  int best = 0;
+  double fb = std::numeric_limits<double>::infinity();
+  for (int i = 0; i <= n; i++) {
+    const double v = f(lo + (hi - lo) * i / n);
+    if (v < fb - 1e-15) {
+      fb = v;
+      best = i;
+    }
+  }
+  const double h = (hi - lo) / n;
+  double a = lo + h * std::max(best - 1, 0), b = lo + h * std::min(best + 1, n);
+  constexpr double kR = 0.6180339887498949;
+  double c = b - kR * (b - a), d = a + kR * (b - a);
+  double fc = f(c), fd = f(d);
+  for (int i = 0; i < 14; i++) {
+    if (fc < fd) {
+      b = d;
+      d = c;
+      fd = fc;
+      c = b - kR * (b - a);
+      fc = f(c);
+    } else {
+      a = c;
+      c = d;
+      fc = fd;
+      d = a + kR * (b - a);
+      fd = f(d);
+    }
+  }
+  const double x = 0.5 * (a + b);
+  return f(x) <= fb ? x : lo + h * best;
+}
+
 // A hose or a cable: one cubic Hermite span per pair of consecutive nodes
 // (docs/assemblies/routing.md#flexible-routes).
 std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
@@ -416,14 +455,130 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     solved->lengthMode = "taut";
   }
   const double Rmin = section.minBendRadiusMm;
+  // The extra length goes where it bends the run least: in equal steps,
+  // each to the span whose taking it leaves the route's tightest radius
+  // largest. (Shared in proportion to taut length, a long near-straight
+  // span took most of it, and a cubic whose ends point along its chord can
+  // only lengthen by folding back: a cusp.)
+  // A via point holds the run's position, not its direction. Taut, the
+  // run passes it along the Catmull-Rom direction; given length to place,
+  // each via's direction turns (up to ~70 degrees, two angles, by golden
+  // sections) to the one whose two spans, sharing their length, bend
+  // least tightly: a cubic whose ends are held along its chord could only
+  // take the length by folding.
+  if (spanTotal - tautSum > 1e-6) {
+    const std::vector<glm::dvec3> crT = T;
+    std::vector<double> share(n - 1);
+    for (size_t i = 0; i + 1 < n; i++)
+      share[i] = taut[i] * spanTotal / std::max(tautSum, 1e-9);
+    for (size_t v = 1; v + 1 < n; v++) {
+      if (nodes[v].stop)
+        continue;
+      const glm::dvec3 cr = T[v];
+      const glm::dvec3 e1 = glm::normalize(
+          glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
+                                              : glm::dvec3(1, 0, 0)));
+      const glm::dvec3 e2 = glm::cross(cr, e1);
+      const double both = share[v - 1] + share[v];
+      double ga = 0.0, gb = 0.0;
+      const auto score = [&](double a, double b) {
+        const glm::dvec3 d =
+            glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
+        const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
+        const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
+        // (scored cheaply: the length split by the chords, each span with
+        // equal magnitudes; the shapes are solved properly below)
+        const double c0 = glm::length(P[v] - P[v - 1]),
+                     c1 = glm::length(P[v + 1] - P[v]);
+        const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
+        const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
+        const auto a0 =
+            hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
+        const auto a1 =
+            hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
+        if (!a0.met || !a1.met)
+          return 1e12;
+        const double cap = 10.0 * both;
+        return -std::min({hermite::MinRadius(a0.span),
+                          hermite::MinRadius(a1.span), cap}) +
+               1e-6 * (a * a + b * b);
+      };
+      constexpr double kTurn = 1.2; // radians, each way
+      ga =
+          MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn, kTurn);
+      gb =
+          MinimiseScalar([&](double b) { return score(ga, b); }, -kTurn, kTurn);
+      ga =
+          MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn, kTurn);
+      if (score(ga, gb) < score(0.0, 0.0))
+        T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
+    }
+    // The spans a turned via touches, taut again; kept only while the run
+    // still has length to place (a turn that made it longer taut than its
+    // length is undone).
+    auto ends2 = ends;
+    auto spans2 = spans;
+    auto taut2 = taut;
+    double sum2 = 0.0;
+    for (size_t i = 0; i + 1 < n; i++) {
+      if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
+        ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
+        spans2[i] = hermite::Taut(ends2[i]);
+        taut2[i] = hermite::Length(spans2[i]);
+      }
+      sum2 += taut2[i];
+    }
+    if (sum2 < spanTotal - 1e-6) {
+      ends = std::move(ends2);
+      spans = std::move(spans2);
+      taut = std::move(taut2);
+      tautSum = sum2;
+    } else {
+      T = crT;
+    }
+  }
+  std::vector<double> target = taut;
+  const double extra = spanTotal - tautSum;
+  if (extra > 1e-6) {
+    const auto radiusAt = [&](size_t i, double L) {
+      if (L <= taut[i] + 1e-9)
+        return hermite::MinRadius(spans[i]);
+      const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
+      return at.met ? hermite::MinRadius(at.span) : 0.0;
+    };
+    std::vector<double> r(n - 1);
+    for (size_t i = 0; i + 1 < n; i++)
+      r[i] = radiusAt(i, target[i]);
+    constexpr int kSteps = 24;
+    const double step = extra / kSteps;
+    for (int k = 0; k < kSteps; k++) {
+      size_t best = 0;
+      double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
+      for (size_t j = 0; j + 1 < n; j++) {
+        const double rj = radiusAt(j, target[j] + step);
+        double m = rj;
+        for (size_t i = 0; i + 1 < n; i++)
+          if (i != j)
+            m = std::min(m, r[i]);
+        if (m > bestMin * (1.0 + 1e-9) ||
+            (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)) {
+          best = j;
+          bestMin = m;
+          bestOwn = rj;
+          bestR = rj;
+        }
+      }
+      target[best] += step;
+      r[best] = bestR;
+    }
+  }
   for (size_t i = 0; i + 1 < n; i++) {
-    const double target = taut[i] * spanTotal / std::max(tautSum, 1e-9);
-    if (target > taut[i] + 1e-6) {
-      const auto at = hermite::AtLength(ends[i], target, Rmin, &spans[i]);
+    if (target[i] > taut[i] + 1e-6) {
+      const auto at = hermite::AtLength(ends[i], target[i], Rmin, &spans[i]);
       if (!at.met) {
         if (why)
           *why = "the span from " + nodes[i].label + " to " +
-                 nodes[i + 1].label + " cannot be made " + Fmt(target) +
+                 nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
                  " mm long";
         return nullptr;
       }
@@ -497,11 +652,15 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       c.note = "its tightest bend is " + Fmt(minR) + " mm; the " +
                KindName(r.kind) + " bends no tighter than " + Fmt(Rmin) +
                " mm" +
-               (c.status == "pass"
-                    ? std::string()
-                    : std::string(": at that length no shape between its "
-                                  "ends bends gently enough -- move a node "
-                                  "or change its length"));
+               (c.status == "pass" ? std::string()
+                : solved->lengthMode == "taut"
+                    ? std::string(": taut, no shape between its ends bends "
+                                  "gently enough -- move a node")
+                    : std::string(": its length cannot be placed without a "
+                                  "fold (a span whose ends point along its "
+                                  "chord lengthens only by folding back) -- "
+                                  "add a via point off the line, or cut it "
+                                  "shorter"));
     }
     solved->checks.push_back(c);
   }

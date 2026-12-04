@@ -60,7 +60,7 @@ route: { bore_mm, stub_mm?, internal_mm? }
 
 | field | meaning |
 |---|---|
-| `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal, a barb's outside for a hose |
+| `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal; at a hose's end on a barb, the bore of the clamp's band it is clamped in (the hose's outside passes inside it) |
 | `stub_mm` | the straight the run keeps out of the frame before it may bend. Unset: 1.5 x the run's diameter |
 | `internal_mm` | the length inside a connector, added to a wire's cut length (wires arrive with R3) |
 
@@ -141,13 +141,23 @@ that family that bends least:
   U whose tightest radius is about 0.9 x d/2 at its tip (a cubic is no
   half circle; it is rounder towards its ends).
 - **With slack or a fixed length**, the route's taut length (stubs
-  included) times 1 + slack, or the fixed length, is shared between the
-  spans in proportion to their taut lengths, and each span keeps its taut
-  shape's ratio of magnitudes, scaled (regula falsi, 32-point Gauss
-  quadrature) to its length. The least integral(kappa^2 ds) of a given
-  length, which the first design took, is not unique: two mirror shapes,
-  each with one end looped wider, tie, and the search jumped between them
-  as an end moved.
+  included) times 1 + slack, or the fixed length, is what its spans share.
+  A via point holds the run's position, not its direction: given length
+  to place, each via first turns its direction (up to about 70 degrees,
+  two angles by golden section) to the one whose two spans bend least
+  tightly at their share. The extra length is then given out in 24 equal
+  steps, each to the span whose taking it leaves the route's tightest
+  radius largest. Each span keeps its taut shape's ratio of magnitudes,
+  scaled (regula falsi, 32-point Gauss quadrature) to its length. Shared
+  in proportion to taut length, with the via directions held, a long
+  span running along its chord took most of the slack, and a cubic whose
+  ends point along its chord can only lengthen by folding back: a cusp of
+  1-3 mm where the hose was 32-115 mm taut. Two facing ports with nothing
+  between them still have only the fold; the `bend_radius` note then says
+  so and asks for a via point off the line. (The least integral(kappa^2
+  ds) of a given length, which the first design took per span, is not
+  unique either: two mirror shapes tie, and the search jumped between
+  them as an end moved.)
 - **Too tight.** When that shape bends tighter than the minimum radius,
   the span takes the shape of the same length whose tightest radius is
   largest; when even that is too tight the run is built and its
@@ -157,12 +167,19 @@ that family that bends least:
   and a route left so by a move is errored with it.
 
 A span's taut solve costs about 0.4 ms (a coarse grid over the two
-magnitudes, then nested golden sections; measured 2026-12 on this
-machine), the length that follows a few tens of microseconds, and neither
-needs the kernel; an unchanged route does not solve at all. The part holds a Curve3D of kind
+magnitudes, then nested golden sections), the length that follows a few
+tens of microseconds, turning a via a few tens of milliseconds; none of
+it needs the kernel, and an unchanged route does not solve at all. What a
+changed hose costs is its part's regeneration: about 0.2 s for a 560 mm
+hose through one via (a rigid line 0.05 s; measured 2026-12 on this
+machine), most of it the Pipe's hollowing boolean between the swept
+tori. The part holds a Curve3D of kind
 `hermite`: its points and, per piece, the start and end tangents, each
-piece built as the exact cubic Bezier of its span (a straight where both
-are zero), swept by a Pipe (a cable's with no wall, solid).
+piece built as biarcs within 0.1 mm of its span (a straight where both
+tangents are zero), swept by a Pipe (a cable's with no wall, solid). Arcs
+sweep into tori and cylinders, as fast to mesh, weigh and clash as a bent
+tube: the exact cubic swept into an approximated high-degree surface that
+cost about 2 s a hose downstream. The cut length is the spans' own.
 
 ## Checks
 

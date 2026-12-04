@@ -194,3 +194,39 @@ TEST_CASE("A hose bent too tight takes the roundest shape and says so",
   CHECK(tight->checks.front().status == "fail");
   CHECK(tight->checks.front().where.has_value());
 }
+
+TEST_CASE("Slack goes where it bends the run least, not into a fold",
+          "[route]") {
+  // Two nearly coaxial ports and a via off their line: shared in proportion
+  // to taut length, the slack went into the longer, straighter span, which
+  // can only lengthen by folding back, and made a cusp.
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {0, 0, 0}, {1, 0, 0}), Point(2, {120, 45, 0}),
+      Port(3, {400, 30, 0}, {-1, -0.05, 0})};
+  const auto taut = Solve(Hose(), HoseSection(20.0), nodes);
+  REQUIRE(taut);
+  Route slack = Hose();
+  slack.slackPct = 5.0;
+  const auto s = Solve(slack, HoseSection(20.0), nodes);
+  REQUIRE(s);
+  CHECK_THAT(s->lengthMm, WithinAbs(taut->lengthMm * 1.05, 0.01));
+  INFO("taut " << taut->minRadiusMm << " mm, 5 % slack " << s->minRadiusMm
+               << " mm");
+  CHECK(s->minRadiusMm > 0.5 * taut->minRadiusMm);
+
+  // A via all but on the line still turns to take its share; two facing
+  // ports with nothing between have nowhere to put length but a fold, and
+  // the check says so.
+  const std::vector<route::ResolvedNode> onLine = {
+      Port(1, {0, 0, 0}, {1, 0, 0}), Point(2, {300, 1, 0}),
+      Port(3, {400, 1.5, 0}, {-1, 0, 0})};
+  const auto v = Solve(slack, HoseSection(20.0), onLine);
+  REQUIRE(v);
+  CHECK(v->checks.front().status == "pass");
+  const std::vector<route::ResolvedNode> straight = {
+      Port(1, {0, 0, 0}, {1, 0, 0}), Port(3, {400, 1.5, 0}, {-1, 0, 0})};
+  const auto f = Solve(slack, HoseSection(20.0), straight);
+  REQUIRE(f);
+  CHECK(f->checks.front().status == "fail");
+  CHECK_THAT(f->checks.front().note, ContainsSubstring("via point off"));
+}
