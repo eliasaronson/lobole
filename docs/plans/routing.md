@@ -489,37 +489,11 @@ docs/versioning/format.md's *Pending changes*.
 Each step lands on its own, with its docs folded into a new
 routing page in docs/assemblies (linked from its README), and its tests tagged `[route]`.
 
-1. **R1: route points, the route object, rigid routes.** Landed; what it
-   built is docs/assemblies/routing.md, which carries the Known limits.
-   - What lands:
-     - `Frame`'s route block;
-     - the route type library (built-in rigid and hose entries, project
-       entries, `list_route_types`, `add_route_type`);
-     - `Route` in `AssemblyDocument`, and its serialization;
-     - `route::Solve` with the rigid kind on the bent-path builder;
-     - the route part, its stamp, its occurrence and the refusals;
-     - `add_route`, `set_route`, `remove_route`, `list_routes`;
-     - `errored_routes` in assembly answers;
-     - the `bend_radius`, `fit` and `clip_off_straight` checks.
-   - Verified by:
-     - `test_route.cpp`: a route through a moved occurrence follows it; an
-       unresolved stop errors and names the node; a mate to a route part is
-       refused; one solve per edit.
-     - The golden.
-     - A `refused_calls_smoke` case.
-     - A `regen_honesty_smoke` case: deleting a clip's frame errors the
-       route in the delete's own answer.
-     - fs_ev's seven brake lines rebuilt as rigid routes on via points on
-       the frame, with their cut lengths within 1 mm of today's.
-2. **R2: flexible routes.** Landed; docs/assemblies/routing.md is what it
-   built (the Hermite solve, slack and fixed length, the `hermite` curve,
-   `insert_route_node`, `route_report` without a study, and the
-   `does_not_reach` and `clip_spacing` checks). Still to verify it on:
-   fs_ev's brake hoses and coolant hoses as routes from their barbs'
-   frames (the `hose()` primitive keeps its barbs and clamps but no
-   longer computes points), the `T 6.1.8`/`T 7.2` rules reading
-   `route_report`.
-3. **R3: wires, bundles, BOM.**
+1. **R1: route points, the route object, rigid routes**, and **R2:
+   flexible routes**: landed; docs/assemblies/routing.md is what they
+   built, and fs_ev's brake lines, brake hoses and coolant hoses are
+   routes (generators/fs_ev/README.md, the brake system).
+2. **R3: wires, bundles, BOM.**
    - What lands: `set_route_wires`, the tree topology with breakouts, the
      bundle diameter per segment, the wire cut lengths, the mass override,
      `BomRow::lengthMm`, and `export_route_cut_list`.
@@ -530,7 +504,7 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
      - A cycle refused.
      - fs_ev's LV trunk and its five branches as one route with a wire
        list, replacing `harness_lengths`' arithmetic.
-4. **R4: over a motion.**
+3. **R4: over a motion.**
    - What lands: `route_report {study}`, clearance per pose,
      `length_change`, and the requirement kinds.
    - Verified by:
@@ -540,7 +514,7 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
        corner's travel × lock study. This replaces `fs_brakes.hose_check`
        and `coolant_hose_checks`, and closes the systems-in-motion item of
        docs/plans/formula-student-ev.md.
-5. **R5: GUI.**
+4. **R5: GUI.**
    - What lands: the Route command, port glyphs, the port-to-port drag,
      clip drop, live re-route during a gizmo drag, via handles, and the
      panel section.
@@ -552,7 +526,7 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
        refusal without one).
    - `render_pixel_smoke.py` passes, since the overlay touches
      `RendererSync.cpp`.
-6. **R6: the flattened harness drawing.**
+5. **R6: the flattened harness drawing.**
    - What lands: a drawing view that lays the tree out at true length from
      a picked root (segments straight, breakout angles fanned), with labels
      on segment lengths and branch names, and the wire table.

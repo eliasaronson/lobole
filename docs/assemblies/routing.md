@@ -220,7 +220,8 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
     every call of a batch);
   - a mate to it is refused, as is moving, unfixing or removing its
     occurrence (`remove_route` removes the route, its occurrence and its
-    part).
+    part). A joint to it is taken: it places nothing, and says what holds
+    a part the run carries (a clamp on a hose).
 - `check_attachment` reads a built route as a hold
   ([joints and attachment](README.md#joints-and-attachment)): its part is
   held by the parts its stops are frames of, and holds them to each other,
@@ -313,6 +314,12 @@ route it answers has `.insert(node, after=None)` and `.report()`.
 
 ## Known limits
 
+- **Length is placed without knowing what is around the run.** Under
+  slack or a fixed length the extra goes to the spans and via directions
+  that keep the route's tightest radius largest; nothing steers it away
+  from a neighbour, so a hose run in a narrow channel can be pushed into
+  its walls (the car's brake hoses inside the rim are built taut for this
+  reason, their cut length checked by the generator over travel until R4).
 - **One geometry, the active configuration's.** A route part holds the
   active configuration's run, so a BOM of another configuration reads the
   active one's lengths. Each route answer says which configuration its
