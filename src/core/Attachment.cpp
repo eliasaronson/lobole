@@ -664,12 +664,22 @@ struct MateIn {
   std::optional<size_t> la, lb;
 };
 
+// A route (docs/assemblies/routing.md): its part is held by the parts its
+// stops are frames of, and holds them to each other -- a hose is what holds
+// a tee between two runs. Its via points hold nothing.
+struct RouteIn {
+  std::string name;
+  std::optional<size_t> part; // the route part's leaf
+  std::vector<std::optional<size_t>> stops;
+};
+
 struct Input {
   std::shared_ptr<Cache> cache;
   std::vector<LeafIn> leaves;
   std::vector<size_t> nodes; // the visible leaves
   std::vector<JointIn> joints;
   std::vector<MateIn> mates;
+  std::vector<RouteIn> routes;
   std::vector<size_t> ground; // named; empty: the fixed ones
   bool groundNamed = false;
   std::vector<size_t> must;
@@ -833,6 +843,22 @@ std::shared_ptr<const Input> Prepare(const AssemblyDocument& top,
       in->mates.push_back(std::move(mi));
     }
 
+  // Routes: a built one joins its part to each stop's part.
+  for (const DocVisit& v : docs)
+    for (const Route& r : v.doc->GetRoutes()) {
+      if (!r.error.empty() || r.occurrenceId == 0)
+        continue;
+      RouteIn ri;
+      ri.name = r.name.empty() ? "route" : r.name;
+      IdPath pp = v.prefix;
+      pp.push_back(r.occurrenceId);
+      ri.part = leafAt(pp);
+      for (const RouteNode& n : r.nodes)
+        if (n.kind == RouteNodeKind::Stop)
+          ri.stops.push_back(leafAt(SidePath(v.prefix, n.at)));
+      in->routes.push_back(std::move(ri));
+    }
+
   if (!groundRefs.empty()) {
     in->groundNamed = true;
     for (size_t g : Resolve(groundRefs, leaves, top, "ground"))
@@ -904,6 +930,12 @@ public:
       if (MateCounts(k))
         for (const auto& side : {in.mates[k].la, in.mates[k].lb})
           m_matesOf[*side].push_back(k);
+    // A built route holds at once: nothing to measure.
+    for (const RouteIn& r : in.routes)
+      if (r.part)
+        for (const auto& st : r.stops)
+          if (st && *st != *r.part)
+            Credit(*r.part, *st, "route", r.name);
   }
 
   Report rep;

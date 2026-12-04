@@ -636,3 +636,41 @@ TEST_CASE("The check gives the same answer on one thread as on many",
   }
   CHECK(one.pieceLines == many.pieceLines);
 }
+
+TEST_CASE("A route holds the parts its stops are on, through its part",
+          "[assembly][attachment][route]") {
+  // A hose between a fixed radiator and a tee that nothing else holds: the
+  // tee hangs on the hose (docs/assemblies/routing.md), and the hose's part
+  // is held by its stops. Its via points hold nothing.
+  World w;
+  const uint64_t box = w.Box({20, 20, 20});
+  AssemblyDocument a;
+  const uint64_t rad = Place(a, "Radiator", box, {0, 0, 0}, true);
+  const uint64_t tee = Place(a, "Tee", box, {200, 0, 0});
+  const uint64_t hosePart = Place(a, "Hose", box, {100, 100, 0}, true);
+  const uint64_t loose = Place(a, "Bracket", box, {100, -100, 0});
+  Route r;
+  r.kind = RouteKind::Hose;
+  r.name = "Hose";
+  r.occurrenceId = hosePart;
+  RouteNode s1, v, s2;
+  s1.id = 1;
+  s1.at.occurrenceId = rad;
+  v.id = 2;
+  v.kind = RouteNodeKind::Via;
+  v.at.occurrenceId = loose;
+  s2.id = 3;
+  s2.at.occurrenceId = tee;
+  r.nodes = {s1, v, s2};
+  const uint64_t rid = a.AddRoute(r);
+
+  const attach::Report held = w.Check(a, {{rad, ""}});
+  CHECK_FALSE(Floats(held, "Tee"));
+  CHECK_FALSE(Floats(held, "Hose"));
+  CHECK(Floats(held, "Bracket")); // a via point holds nothing
+
+  // A route that does not build holds nothing.
+  a.FindRouteById(rid)->error = "its frame is gone";
+  const attach::Report broken = w.Check(a, {{rad, ""}});
+  CHECK(Floats(broken, "Tee"));
+}

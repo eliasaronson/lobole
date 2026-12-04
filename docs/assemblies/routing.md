@@ -221,6 +221,11 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
   - a mate to it is refused, as is moving, unfixing or removing its
     occurrence (`remove_route` removes the route, its occurrence and its
     part).
+- `check_attachment` reads a built route as a hold
+  ([joints and attachment](README.md#joints-and-attachment)): its part is
+  held by the parts its stops are frames of, and holds them to each other,
+  as a hose is what holds a tee between two runs. A via point holds
+  nothing, and a route in error holds nothing.
 - The part's version is left out of what `AssemblyPartsStale` compares, so
   the route's own write never asks for another solve: one solve per edit,
   which `test_route.cpp` counts.
