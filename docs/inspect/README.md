@@ -1060,9 +1060,10 @@ midpoint of each inner shell classified against its outer skin ("a cavity
 reaches outside the body"): `BRepCheck_Analyzer` tests one sample point per
 shell, chosen by face order, so its verdict on a void that pokes through the
 wall followed an order the offset builder takes from shape addresses.
-Each point is asked of the skin's tessellation first, made once at 5e-5 of
-the skin's diagonal (a fortieth of the body's own: a laid-up wing's 0.9 mm
-skin is thinner than that): a point further from its triangles than four times
+Each point is asked of the skin's tessellation first, made once at 1e-4 of
+the skin's diagonal (a twentieth of the body's own: a laid-up wing's 0.9 mm
+skin is thinner than that; finer, the mesh cost more than the points it
+spared, coarser, most points came back to the exact classifier): a point further from its triangles than four times
 their deflection lies on the same side of the skin as of them, which a ray parity
 down the mesh's tree answers (`collide::Mesh::DistanceTo`, `Contains`); only
 a point nearer the skin -- a cavity coming up to it, which is where one
@@ -1124,7 +1125,7 @@ the front wing's three cavities against its B-spline skin took 14 s of a
 15 s check, ~16 s a fuse and ~200 s of the wing's build, because
 `BRepClass3d_SolidClassifier` rebuilds its maps and intersects its ray with
 every B-spline edge near it for each point. Screened by the skin's mesh, the
-same check takes 1.45 s, the rear wing's 9.3 s 0.7 s,
+same check takes 1.5 s, the rear wing's 9.3 s 0.8 s,
 with the same verdicts. A cavity's surfaces cannot simply be proven apart
 from the skin's and one point classified: the wing's aft web comes within
 0.06 mm of the skin, so the per-point screen is what holds.

@@ -2101,7 +2101,7 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
       return inside.State() == TopAbs_OUT;
     };
     // Each point is first asked of the skin's tessellation, made once, at a
-    // tenth of the body's deflection (a laid-up wing's 0.9 mm skin is
+    // twentieth of the body's deflection (a laid-up wing's 0.9 mm skin is
     // thinner than the body's): a point further from it than twice its
     // deflection (four times: a triangle's middle can sag past the stated
     // chord deflection) is on the same side of the skin as of its triangles,
@@ -2119,7 +2119,7 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
         if (!box.IsVoid()) {
           const double diag = std::sqrt(box.SquareExtent());
           skinMesh =
-              collide::Mesh::Build(CADShape(TopoDS_Shape(outer)), 5e-5 * diag);
+              collide::Mesh::Build(CADShape(TopoDS_Shape(outer)), 1e-4 * diag);
         }
       }
       if (skinMesh && !skinMesh->Empty()) {
