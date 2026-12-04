@@ -230,6 +230,11 @@ def system_of(lf):
         return "bodywork"
     if top == "Driver":
         return "driver"
+    if not lf["path"] and systems_group(part) not in ("other",
+                                                       "fasteners"):
+        # a route's own part (docs/assemblies/routing.md#the-route-part),
+        # placed in the car itself: its system's row by its name
+        return "systems: " + systems_group(part)
     if top.startswith("Systems"):
         # the system's sub-assembly (fs_systems.GROUPS) names its row
         if len(lf["path"]) > 1 and lf["path"][1] in SYSTEM_FOLDERS:
@@ -244,7 +249,7 @@ def system_of(lf):
 SYSTEMS_GROUPS = [
     ("inverters", ("AMK 2WD inverter", "Inverter enclosure", "TS bay",
                    "Cold plate pipes")),
-    ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs",
+    ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs", "hose ",
                  "Spacer 10 (radiator)")),
     ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
                          "Inertia switch", "Spacer 10 x 5", "Master switch",
@@ -257,7 +262,8 @@ SYSTEMS_GROUPS = [
                            "Accelerator", "APPS", "BSE", "Brake pressure")),
     ("harness", ("HV ", "Phase cables", "TS conduit", "LV harness",
                  "P-clip", "Harness clip", "Spacer 10 (harness")),
-    ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee")),
+    ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
+                     "Spacer 10 (brake")),
     ("safety (IA, AIP, harness, jacking)", ("AIP", "Impact attenuator",
                                             "Driver harness", "Harness ",
                                             "Rear jacking bar",

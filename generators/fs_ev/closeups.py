@@ -75,6 +75,19 @@ VIEWS = {
                ("Bodywork (car)",)),
     "tsac_plugs": ((1700.0, -700.0, 900.0), (1450.0, 0.0, 300.0),
                    ("Bodywork (car)",)),
+    # the brake lines and hoses (the routing round): the cylinders and
+    # the manifold, the rear circuit's trunk along the cockpit's side,
+    # the tee and the rear unions, each axle's hose to its caliper
+    "brake_pedals": ((-120.0, 520.0, 520.0), (-470.0, 60.0, 120.0),
+                     ("Bodywork (car)", "Aero (car)")),
+    "brake_side": ((450.0, -250.0, 1050.0), (480.0, 260.0, 300.0),
+                   ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "brake_rear": ((900.0, 650.0, 750.0), (1250.0, 0.0, 235.0),
+                   ("Bodywork (car)", "Aero (car)")),
+    "brake_front_hose": ((-650.0, 120.0, 850.0), (-110.0, 430.0, 190.0),
+                         ("Bodywork (car)", "Aero (car)")),
+    "brake_rear_hose": ((1950.0, 120.0, 850.0), (1400.0, 430.0, 200.0),
+                        ("Bodywork (car)", "Aero (car)")),
 }
 
 

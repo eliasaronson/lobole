@@ -26,16 +26,27 @@ sys.path.insert(0, HERE)
 
 import fs_systems as FS               # noqa: E402
 
-LINE = {"od": 4.76, "wall": 0.71, "kg_m": 0.089, "bend_r": 6.0}
+LINE_TYPE = "brake_tube_4_75_cunifer"
+LINE = {"od": 4.75, "bend_r": 14.25, "stub": 1.5 * 4.75, "port_bore": 4.8,
+        "max_unsupported_mm": 450.0}
 #   3/16 in Cunifer (90/10 copper-nickel) brake line: flares cleanly, no
-#   corrosion; 0.080 kg/m of tube and 0.009 of fluid (ESTIMATE)
-HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 51.0}
+#   corrosion. Its section, mass and minimum bend (3 x its diameter, to the
+#   centreline) are the app's route-type library's entry (LINE_TYPE); the
+#   stub is the app's default (1.5 x the diameter); a clip at most 450 mm
+#   from the next support (the usual 12-18 in of brake-pipe practice, an
+#   ESTIMATE, not a rule)
+HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
+HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
 UNION = {"r": 4.5, "flange_r": 8.0, "flange_t": 3.0, "in": 12.0,
          "out": 15.0}          # -3AN bulkhead union through a 9 mm hole
 MANIFOLD = (-505.0, -465.0, 125.0, 160.0)    # fs_systems.accelerator's
-LINE_PART = "Brake line (Cunifer, 4.76 mm)"
+MC_PART = "Master cylinder"            # fs_controls.MC_PART
+MC_FRAME = "brake outlet"              # its -3AN top outlet's frame
+MANIFOLD_PART = "BSE manifold block"
+CLIP_PART = "Brake line clips (P-clip 3/16 in)"
+CLIP_TABS = "Brake line clip tabs (frame weld-on)"
 HOSE_F = "Brake hose front (Goodridge -3)"
 HOSE_R = "Brake hose rear (Goodridge -3)"
 UNION_PART = "Brake union (-3AN bulkhead)"
@@ -90,92 +101,261 @@ def _mc_points(pd):
     return [(x, y, z) for y in pd["mc_ys"]]
 
 
-def design(D, g, info, pd):
-    """Every brake line part into the systems' Design D."""
-    import fs_controls as C
-    out = {}
+def corners(a, za, vias, b, zb, R=None, stub=None):
+    """A rigid route's corner points as the app bends them
+    (docs/assemblies/routing.md#rigid-routes): each end a port at its
+    frame's origin with its corner standing out along the frame's Z by the
+    stub plus the bend's tangent length (so the straight out of the frame
+    is the stub), the via points between. The generator's copy, for what
+    reads a line's path before the app has built it (the firewall's
+    holes, the clips' places); the app's route is the line."""
+    R = LINE["bend_r"] if R is None else R
+    stub = LINE["stub"] if stub is None else stub
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    za, zb = unit(za), unit(zb)
+    vias = [np.asarray(v, float) for v in vias]
+
+    def tan_at(u, v):
+        th = math.atan2(np.linalg.norm(np.cross(u, v)), float(u @ v))
+        return R * math.tan(th / 2.0) if th < math.pi - 1e-3 else 0.0
+    ta = tb = 0.0
+    for _ in range(12):
+        ca, cb = a + za * (stub + ta), b + zb * (stub + tb)
+        nxt = vias[0] if vias else cb
+        prv = vias[-1] if vias else ca
+        na, nb = tan_at(za, nxt - ca), tan_at(cb - prv, -zb)
+        if abs(na - ta) < 1e-9 and abs(nb - tb) < 1e-9:
+            break
+        ta, tb = na, nb
+    return [a, a + za * (stub + ta)] + vias + [b + zb * (stub + tb), b]
+
+
+def straight_point(pts, k, x=None, axis=0, frac=None):
+    """The point of the straight pts[k] -> pts[k + 1] at coordinate `x`
+    on `axis` (or at fraction `frac`), and its direction; refused when it
+    lies on the bend at either end (a clip sits on a straight)."""
+    p, q = np.asarray(pts[k], float), np.asarray(pts[k + 1], float)
+    t = frac if frac is not None else (x - p[axis]) / (q[axis] - p[axis])
+    L = float(np.linalg.norm(q - p))
+    c = (q - p) / L
+    R = LINE["bend_r"]
+
+    def tl(i):
+        if i <= 0 or i >= len(pts) - 1:
+            return 0.0
+        u = np.asarray(pts[i], float) - np.asarray(pts[i - 1], float)
+        v = np.asarray(pts[i + 1], float) - np.asarray(pts[i], float)
+        th = math.atan2(np.linalg.norm(np.cross(u, v)), float(u @ v))
+        return R * math.tan(th / 2.0)
+    s_ = t * L
+    if not (tl(k) + 6.5 <= s_ <= L - tl(k + 1) - 6.5):
+        raise SystemExit(f"a clip at {np.round(p + c * s_, 1)} is on a bend "
+                         f"(straight {k}: {s_:.0f} of {L:.0f} mm, its "
+                         f"bends take {tl(k):.0f} and {tl(k + 1):.0f})")
+    return p + c * s_, c
+
+
+def line_plan(pd, UF, UR, tee, g):
+    """Each line's ends (part, frame name, origin, Z out of the port), its
+    via points on the frame and its clips (a point on a straight and what
+    it is fixed to). The bends are the tube's own minimum, 14.25 mm (3 x
+    its diameter), so every straight between two bends is at least the
+    two bends' tangent lengths and each port keeps its stub: the lines
+    leave the manifold's side ports out to ~21 mm before they turn.
+    Clips at most LINE['max_unsupported_mm'] apart along the line:
+    P-clips on the pedal box's tray, on tabs welded to the frame's tubes
+    along the footwell and the side impact structure, and on the
+    firewall's TS face."""
+    import fs_systems as SY
     mx0, mx1, my0, my1 = MANIFOLD
     tz = pd["tray"]["z"][1]
     (x1, y1, z1), (x2, y2, z2) = _mc_points(pd)
-    src_line = FS.bought("Cunifer (via Automec)", "3/16 in copper-nickel "
-                         "brake pipe by the metre, flared -3AN ends", None,
-                         None, "kg/m with fluid ESTIMATED", verified=False)
-    routes = {
-        # into the manifold's front face, one port a circuit
-        "front circuit in": [(x1, y1, z1), (x1, y1, 158.0),
-                             (x1, 133.0, 158.0), (x1, 133.0, tz + 14.0),
-                             (mx0, 133.0, tz + 14.0)],
-        "rear circuit in": [(x2, y2, z2), (x2, y2, 148.0),
-                            (x2 + 8.0, y2, 148.0), (x2 + 8.0, 152.0, 148.0),
-                            (x2 + 8.0, 152.0, tz + 24.0),
-                            (mx0, 152.0, tz + 24.0)],
+    MC1 = ({"ext": ["Cockpit (car)", MC_PART]}, MC_FRAME)
+    MC2 = ({"ext": ["Cockpit (car)", MC_PART + " 2"]}, MC_FRAME)
+    up = (0.0, 0.0, 1.0)
+    off = LINE["stub"] + LINE["bend_r"]           # a right angle's corner
+    zc = z1 + off                                  # out of the MC's top
+    man = MANIFOLD_PART
+    ports = {"front in": ((mx0, 133.0, tz + 14.0), (-1.0, 0, 0)),
+             "rear in": ((mx0, 152.0, tz + 24.0), (-1.0, 0, 0)),
+             "front left": ((mx0 + 10.0, my1, tz + 8.0), (0, 1.0, 0)),
+             "front right": ((mx0 + 5.0, my0, tz + 8.0), (0, -1.0, 0)),
+             "rear out": ((mx1 - 10.0, my1, tz + 22.0), (0, 1.0, 0))}
+
+    def mp(k):
+        return ((man, "line " + k), ports[k][0], ports[k][1])
+
+    def un(U, tag):
+        return ((UNION_PART, "line " + tag), tuple(U["line_end"]),
+                tuple(-U["dir"]))
+
+    def sis(nm, x, dy=-22.0, dz=0.0):
+        """A point beside member nm's axis at x (inboard by dy)."""
+        m = SY.member(g, nm)
+        p = SY.y_on(m, x)
+        return (float(p[0]), float(p[1]) + dy, float(p[2]) + dz)
+    yl = my1 + off                                 # the tray runs, left
+    plan = {
+        # over the cylinders, ahead of the second one's outlet and down
+        # into the manifold's front face
+        "front circuit in": {
+            "a": (MC1, (x1, y1, z1), up), "b": mp("front in"),
+            "vias": [(x1 - 30.0, y1, zc), (x1 - 30.0, ports["front in"][0][1],
+                                           zc)]},
+        "rear circuit in": {
+            "a": (MC2, (x2, y2, z2), up), "b": mp("rear in"),
+            "vias": [(x2, ports["rear in"][0][1], zc)]},
+        # out of the manifold's left face, along the tray, up to the
+        # union behind the footwell's first post
+        "front left": {
+            "a": mp("front left"), "b": un(UF["L"], "front L"),
+            "vias": [(-150.0, yl, tz + 8.0)],
+            "clips": [(1, -430.0, 0, ("plate", "tray", -1.0))]},
+        # out of its right face, forward round the accelerator's stop and
+        # the APPS bracket, across under the first cylinder's nose, along
+        # the tray's right side
+        "front right": {
+            "a": mp("front right"), "b": un(UF["R"], "front R"),
+            "vias": [(-545.0, my0 - off, tz + 8.0), (-545.0, -150.0, tz + 8.0),
+                     (-150.0, -150.0, tz + 8.0)],
+            "clips": [(2, -40.0, 1, ("plate", "tray")),
+                      (3, -400.0, 0, ("plate", "tray"))]},
+        # the rear circuit, along the frame's tubes so that it is clipped
+        # to them: up the footwell's first left diagonal, along the upper
+        # side rails (the bulkhead's support, then the side impact
+        # structure's upper tube) inboard of them and over the TS
+        # conduit, down through the main hoop's plane under its cross
+        # tube and through the firewall into the tee's top
+        "rear trunk": {
+            "a": mp("rear out"), "b": ((TEE_PART, "in"), tee["in"],
+                                       (0, 0, 1.0)),
+            "vias": [(-160.0, 190.0, 290.0),
+                     sis("Bulkhead support upper L", -60.0, -24.0),
+                     sis("Bulkhead support upper L", 140.0, -24.0),
+                     sis("SIS upper L", 190.0, -24.0, -4.0),
+                     sis("SIS upper L", 1040.0, -24.0, -4.0),
+                     (1110.0, tee["in"][1] + 12.0, 352.0)],
+            "clips": [(1, -330.0, 0, ("member", "Footwell diagonal 1 L",
+                                      -1.0)),
+                      (1, -200.0, 0, ("member", "Footwell diagonal 1 L",
+                                      -1.0)),
+                      (3, 40.0, 0, ("member", "Bulkhead support upper L")),
+                      # (its ear up: below, the TS conduit runs under the
+                      # rail from x 300 to 640; the others' ears down, the
+                      # cockpit surround's flange above)
+                      (5, 330.0, 0, ("member", "SIS upper L")),
+                      (5, 690.0, 0, ("member", "SIS upper L", -1.0)),
+                      (5, 990.0, 0, ("member", "SIS upper L", -1.0))]},
+        "rear left": {
+            "a": ((TEE_PART, "left"), tee["left"], (1.0, 0, 0)),
+            "b": un(UR["L"], "rear L"), "vias": []},
+        # across the firewall's TS face to the right union, clipped to it
+        "rear right": {
+            "a": ((TEE_PART, "right"), tee["right"], (0, -1.0, 0)),
+            "b": un(UR["R"], "rear R"),
+            # (down to z 272 off the tee: at its height the run met the
+            # LV harness's run down the firewall)
+            "vias": [(tee["right"][0], 150.0, 272.0),
+                     (tee["right"][0], -230.0, 272.0)],
+            "clips": [(2, 0.0, 1, ("plate", "firewall"))]},
     }
-    # the front circuit tees in the manifold: left out of its left face,
-    # right out of its right face, under the pedals on the tray
+    for nm, ln in plan.items():
+        (ra, pa, za), (rb, pb, zb) = ln["a"], ln["b"]
+        ln["corners"] = corners(pa, za, ln["vias"], pb, zb)
+        ln["clip_at"] = [straight_point(ln["corners"], k, x=x, axis=ax)
+                         + (mount,) for k, x, ax, mount in
+                         ln.get("clips", [])]
+        # the supports (the ports and the clips) no further apart along
+        # the line than it may run unsupported
+        P_ = [np.asarray(q, float) for q in ln["corners"]]
+        arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(
+            np.diff(P_, axis=0), axis=1))])
+        at = [0.0, float(arc[-1])]
+        for P, c, _ in ln["clip_at"]:
+            best = min((float(np.linalg.norm(p_ + np.clip((P - p_) @ (q_ - p_)
+                                                          / ((q_ - p_) @ (q_ - p_)), 0, 1) * (q_ - p_) - P)),
+                        float(arc[i] + np.linalg.norm(P - p_)))
+                       for i, (p_, q_) in enumerate(zip(P_, P_[1:])))
+            at.append(best[1])
+        at.sort()
+        ln["spans_mm"] = [round(b_ - a_, 0) for a_, b_ in zip(at, at[1:])]
+        if max(ln["spans_mm"]) > LINE["max_unsupported_mm"]:
+            raise SystemExit(f"brake line {nm}: unsupported spans "
+                             f"{ln['spans_mm']} (at most "
+                             f"{LINE['max_unsupported_mm']:.0f})")
+    return plan
+
+
+def design(D, g, info, pd):
+    """Every brake line into the systems' Design D: the lines are the
+    assembly's rigid routes (docs/assemblies/routing.md), built by the app
+    from the ports' frames and their via points, clipped to the frame."""
+    import fs_controls as C
+    out = {}
     UF = front_unions(D, g)
     UR = rear_unions(D, g)
-    yl = 150.0
-    routes["front left"] = [(mx0 + 10.0, my1, tz + 8.0),
-                            (mx0 + 10.0, my1 + 6.0, tz + 8.0),
-                            (-140.0, my1 + 6.0, tz + 8.0)] + UF["L"]["line"]
-    # (the right one forward under the first cylinder's nose, round the
-    # accelerator's stop and its APPS bracket on the tray)
-    routes["front right"] = [(mx0 + 5.0, my0, tz + 8.0),
-                             (mx0 + 5.0, my0 - 8.0, tz + 8.0),
-                             (-545.0, my0 - 8.0, tz + 8.0),
-                             (-545.0, -yl, tz + 8.0),
-                             (-140.0, -yl, tz + 8.0)] + UF["R"]["line"]
-    # the rear circuit: up the footwell's left side, along the cockpit's
-    # side under the phase cable, through the firewall to the tee
     tee = rear_tee(D, g)
-    routes["rear trunk"] = [(mx1 - 10.0, my1, tz + 22.0),
-                            (mx1 - 10.0, my1 + 6.0, tz + 22.0),
-                            (-215.0, 166.0, tz + 22.0),
-                            (-190.0, 175.0, 280.0), (150.0, 175.0, 285.0),
-                            (230.0, 185.0, 287.0), (265.0, 232.0, 290.0),
-                            (650.0, 233.0, 290.0), (740.0, 236.0, 285.0),
-                            (760.0, 240.0, 240.0),
-                            (1100.0, tee["in"][1] + 10.0, tee["in"][2]),
-                            (tee["in"][0], tee["in"][1] + 10.0,
-                             tee["in"][2]), tee["in"]]
-    zt = tee["in"][2]
-    routes["rear left"] = [tee["left"], (tee["left"][0] + 12.0,
-                                         tee["left"][1], zt)] \
-        + UR["L"]["line"]
-    routes["rear right"] = [tee["right"], (tee["right"][0], -242.0, zt),
-                            (tee["right"][0] + 30.0, -250.0, zt)] \
-        + UR["R"]["line"]
+    plan = line_plan(pd, UF, UR, tee, g)
+    # each port's frame: where a line's flare nut seats, Z out of it
+    seen = set()
+    for nm, ln in plan.items():
+        for (ref, fname), o, z in (ln["a"], ln["b"]):
+            if isinstance(ref, dict) or (ref, fname) in seen:
+                continue          # the cylinder's outlet: stage_controls'
+            seen.add((ref, fname))
+            D.frame(ref, fname, o, z, LINE["port_bore"])
+    import fs_systems as SY
+    src_clip = FS.bought(
+        "Automec", "3/16 in brake pipe P-clip, rubber lined, M5 ear (the "
+        "set on the car)", None, None, "4.5 g each ESTIMATED (a 12 mm "
+        "band, 1.2 mm aluminium)", verified=False)
     lengths = {}
-    for nm, pts in routes.items():
-        r = D.route(f"brake line {nm}", "pipe", pts, LINE["od"],
-                    wall=LINE["wall"], part=LINE_PART, mirror=False,
-                    source=src_line, material="copper", kg_m=LINE["kg_m"],
-                    bend_r=LINE["bend_r"])
-        lengths[nm] = r["length_mm"]
-    out["lines_mm"] = lengths
-    # what holds them: each line's flare nut in its port (a clamp), the
-    # cylinders' outlets, the manifold's ports, the unions, the tee
-    mc_ext = ["Cockpit (car)", C.MC_PART]
-    D.joint("clamp", (LINE_PART, (x1, y1, z1), None, None, None),
-            ({"ext": mc_ext}, (x1, y1, z1), "cylinder",
-             C.MC["body_d_mm"] / 2.0, None),
-            "the front circuit's line in its cylinder's top outlet")
-    D.joint("clamp", (LINE_PART, (x2, y2, z2), None, None, None),
-            ({"ext": ["Cockpit (car)", C.MC_PART + " 2"]}, (x2, y2, z2),
-             "cylinder", C.MC["body_d_mm"] / 2.0, None),
-            "the rear circuit's line in its cylinder's top outlet")
-    D.joint("clamp", (LINE_PART, (mx0, 133.0, tz + 14.0), None, None,
-                      None),
-            ("BSE manifold block", (mx0, 133.0, tz + 14.0), "plane", None,
-             (-1, 0, 0)), "the lines' flare nuts in the manifold's ports")
-    for s, tag in ((1.0, "L"), (-1.0, "R")):
-        for U in (UF[tag], UR[tag]):
-            D.joint("clamp", (LINE_PART, U["line"][-1], None, None, None),
-                    (UNION_PART, U["line"][-1], "plane", None, None),
-                    f"the line's flare nut on its union ({tag})")
-    D.joint("clamp", (LINE_PART, tee["in"], None, None, None),
-            (TEE_PART, tee["in"], "plane", None, None),
-            "the rear trunk's flare nut in the tee")
+    clips = []
+    for nm, ln in plan.items():
+        nodes = [{"stop": ln["a"][0], "name": "from"}]
+        stops = []
+        for k, (P, c, mount) in enumerate(ln["clip_at"]):
+            cname = f"clip {nm} {k + 1}"
+            line_clip(D, g, P, c, mount, cname, src_clip, pd)
+            D.frame(CLIP_PART, cname, P, c, LINE["od"] + 1.2)
+            stops.append((P, cname))
+            clips.append({"line": nm, "at": [round(float(v), 1) for v in P],
+                          "on": mount[1]})
+        # the clips in order along the line, among the via points
+        seq = [(np.asarray(v, float), {"via": tuple(map(float, v))})
+               for v in ln["vias"]]
+        pts = ln["corners"]
+        arc = [0.0]
+        for p_, q_ in zip(pts, pts[1:]):
+            arc.append(arc[-1] + float(np.linalg.norm(np.subtract(q_, p_))))
+
+        def along(P):
+            best = None
+            for i, (p_, q_) in enumerate(zip(pts, pts[1:])):
+                p_, q_ = np.asarray(p_, float), np.asarray(q_, float)
+                t = float(np.clip((P - p_) @ (q_ - p_) / ((q_ - p_) @
+                                                          (q_ - p_)), 0, 1))
+                dd = float(np.linalg.norm(p_ + t * (q_ - p_) - P))
+                if best is None or dd < best[0]:
+                    best = (dd, arc[i] + t * (arc[i + 1] - arc[i]))
+            return best[1]
+        mids = [(along(P), {"stop": (CLIP_PART, cn), "name": cn})
+                for P, cn in stops] + [(along(v), n_) for v, n_ in seq]
+        mids.sort(key=lambda m: m[0])
+        nodes += [n_ for _, n_ in mids] + [{"stop": ln["b"][0],
+                                             "name": "to"}]
+        D.app_route(f"Brake line {nm}", "rigid", LINE_TYPE, nodes,
+                    ln["corners"], LINE["od"],
+                    max_unsupported_mm=LINE["max_unsupported_mm"],
+                    source=FS.bought("Automec", "3/16 in (4.75 mm) 90/10 "
+                                     "copper-nickel brake pipe by the metre, "
+                                     "flared -3AN ends, bent to the route's "
+                                     "bend table", None, None, verified=False))
+        lengths[nm] = round(SY.route_length(ln["corners"]), 1)
+    out["lines_polyline_mm"] = lengths
+    out["clips"] = clips
+    # (the lines' ends are the routes' stops; the flare nuts' clamps the
+    # bodies once carried are what the route's ports say)
     # the flex hoses, union to caliper (front left mirrored as the right)
     cal = calipers()
     out["hoses"] = {}
@@ -185,28 +365,82 @@ def design(D, g, info, pd):
                         U["L"]["via"])
         pts = hose_points(U["L"]["out"], U["L"]["dir"], c["inlet"],
                           c["normal"], U["L"]["via"])
-        D.route(f"brake hose {axle} L", "hose", pts, HOSE["od"],
-                part=part, mirror=True, source=FS.bought(
-                    "Goodridge", f"600 series -3 PTFE braided hose "
-                    f"assembly, {ck['length_mm']:.0f} mm, -3AN female to "
-                    "a 10 mm banjo", None, None, "kg/m ESTIMATED",
-                    verified=False), material="rubber", kg_m=HOSE["kg_m"],
-                bend_r=8.0)
-        D.joint("clamp", (part, tuple(U["L"]["out"]), None, None, None),
-                (UNION_PART, tuple(U["L"]["out"]), None, None, None),
-                f"the {axle} hose on its union", mirror=True)
-        D.joint("clamp", (part, tuple(c["inlet"]), None, None, None),
-                ({"ext": [f"susp_{axle}", f"caliper_{axle[0].upper()}L"],
-                  "ext_r": [f"susp_{axle}",
-                            f"caliper_{axle[0].upper()}R"]},
-                 tuple(c["inlet"]), "plane", None, tuple(c["normal"])),
-                f"the {axle} hose's banjo bolted to its caliper",
-                mirror=True)
+        # the hose is the car's route (docs/assemblies/routing.md): from
+        # the union's frame over the wishbone and through the rim's
+        # channel (its points there on the caliper: they move with the
+        # upright) to the banjo's frame on the caliper, cut to the length
+        # hose_check sizes it to over the travel and the lock
+        cal_ext = {"ext": [f"susp_{axle}", f"caliper_{axle[0].upper()}L"],
+                   "ext_r": [f"susp_{axle}", f"caliper_{axle[0].upper()}R"]}
+        for tag in ("L", "R"):
+            D.frame(UNION_PART, f"hose {axle} {tag}", U[tag]["out"],
+                    U[tag]["dir"], HOSE["od"] + 0.4)
+        D.ext_frame(cal_ext["ext"], cal_ext["ext_r"], "brake inlet",
+                    c["inlet"], c["normal"], HOSE["od"] + 0.4)
+        v = U["L"]["via"]
+        nodes = [{"stop": (UNION_PART, f"hose {axle} L"),
+                  "r": (UNION_PART, f"hose {axle} R"), "name": "union"},
+                 {"via": v[0]}] + [{"via": q, "on": cal_ext}
+                                   for q in v[1:]] + [
+                 {"stop": (cal_ext, "brake inlet"), "name": "banjo"}]
+        D.app_route(f"Brake hose {axle}", "hose", HOSE_TYPE, nodes, pts,
+                    HOSE["od"], mirror=True, source=FS.bought(
+                        "Goodridge", f"600 series -3 PTFE braided hose "
+                        f"assembly, {ck['length_mm']:.0f} mm, -3AN female "
+                        "to a 10 mm banjo", None, None, verified=False),
+                    # its static run taut: a fixed length's extra goes where
+                    # the run bends least, which in the rim's channel is into
+                    # the rim; the cut length is hose_check's, over travel
+                    # and lock, until the app checks a route over a motion
+                    # (docs/plans/routing.md R4)
+                    slack_pct=0.0)
         out["hoses"][axle] = ck
         # the bodywork opens round the front hose (the footwell's side)
         if axle == "front":
             D._brake_passes = ck["poses_pts"]
     return out
+
+
+SPACER_PART = "Spacer 10 (brake line clips)"
+CLIP_G = 4.5
+
+
+def line_clip(D, g, P, c, mount, name, src, pd):
+    """A P-clip round a brake line at P (along c): on a weld-on tab on a
+    frame tube (mount ('member', name)), or screwed through the pedal
+    box's tray or the firewall (mount ('plate', 'tray' | 'firewall'))."""
+    import fs_systems as SY
+    import fs_controls as C
+    kind, what = mount[:2]
+    side = mount[2] if len(mount) > 2 else 1.0
+    P, c = np.asarray(P, float), unit(c)
+    if kind == "member":
+        m = SY.member(g, what)
+        Q, ax = SY.closest_on(m, P)
+        n = SY.perp(P - Q, ax)
+        SY.clip(D, g, what, P, LINE["od"], n, c, side=side,
+                name=f"{name} tab",
+                part_tab=CLIP_TABS, clip_part=CLIP_PART, clip_source=src,
+                per_unit_g=CLIP_G, spacer_part=SPACER_PART)
+        return
+    if what == "tray":
+        tz = pd["tray"]["z"]
+        wall_pt, n = (P[0], P[1], tz[1]), np.array([0.0, 0.0, 1.0])
+        thick = tz[1] - tz[0]
+        ext = {"ext": ["Cockpit (car)", "Pedal box"]}
+        why = f"{name}: the P-clip to the pedal box's tray"
+    else:
+        fw = C.firewall(g.lay)
+        x0 = fw["x"] + C.FW_INSULATOR + C.FW_AL
+        wall_pt, n = (x0, P[1], P[2]), np.array([1.0, 0.0, 0.0])
+        thick = C.FW_INSULATOR + C.FW_AL
+        ext = {"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"]}
+        why = f"{name}: the P-clip through the firewall"
+    r = SY.plate_clip(D, P, LINE["od"], c, wall_pt, n, ext, name, CLIP_PART,
+                      src, CLIP_G, SPACER_PART, side=side)
+    D.bolt(r["head"], -n, r["grip"] + thick, why=why)
+    if what == "firewall":
+        D._fw_clips = getattr(D, "_fw_clips", []) + [tuple(r["hole"])]
 
 
 def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
@@ -252,26 +486,23 @@ def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
 
 
 def front_unions(D, g):
-    """A union behind each footwell's first post, pointing rearward: the
-    hose leaves it toward the caliper, out through the footwell's side."""
+    """A union through a tab on each footwell's first post, pointing
+    outboard: the line arrives from inside the footwell, the hose leaves
+    straight out of the frame's side toward its wheel (pointing rearward,
+    as it once did, the hose turned 90 degrees in 20 mm off it)."""
     out = {}
     for s, tag in ((1.0, "L"), (-1.0, "R")):
-        # low on the post: above, its diagonal to the second post comes
-        # down across the hose's way out (z 242 at x -60, 189 at -38)
+        # (its hole behind the post: ahead, the upper wishbone's front
+        # pick-up tab is there)
         u = _union(D, g, f"front {tag}", f"Footwell post 1 {tag}",
-                   (-100.0, s * 220.0, 170.0), (1.0, 0, 0), (0, -s, 0))
-        # out through the footwell's side under its diagonal, forward of
-        # and under the upper wishbone's front leg, inboard of the motor's
-        # end and round the upright's front inside the rim
-        # (inside the rim: the channel 118 mm off the axis, 10 deg under
-        # forward, between the upright (r 109) and the rim (past 127), by the
-        # dev loop's radial scans)
-        u["via"] = [(-50.0, s * 265.0, 185.0), (-80.0, s * 420.0, 220.0),
+                   (-100.0, s * 220.0, 170.0), (0, s, 0), (1.0, 0, 0))
+        # over the upper wishbone's front leg, then inside the rim (the
+        # channel 118 mm off the axis, 10 deg under forward, between the
+        # upright (r 109) and the rim (past 127): its two points ride on
+        # the caliper) to the banjo
+        u["via"] = [(-100.0, s * 420.0, 215.0),
                     (-116.2, s * 521.6, 176.7), (-116.2, s * 551.6, 176.7),
                     (-116.2, s * 598.0, 176.7), (-116.0, s * 611.0, 192.0)]
-        e = u["line_end"]
-        u["line"] = [(-140.0, s * 165.0, 150.0),
-                     (e[0] - 20.0, e[1], e[2]), tuple(e)]
         out[tag] = u
     return out
 
@@ -280,11 +511,9 @@ def rear_unions(D, g):
     out = {}
     for s, tag in ((1.0, "L"), (-1.0, "R")):
         u = _union(D, g, f"rear {tag}", f"Rear bay post 1 {tag}",
-                   (1334.0, s * 280.7, 240.0), (1.0, 0, 0), (0, -s, 0),
+                   (1334.0, s * 280.7, 240.0), (0, s, 0), (-1.0, 0, 0),
                    hole_b=20.0)
-        e = u["line_end"]
-        u["line"] = [(e[0] - 30.0, e[1], e[2]), tuple(e)]
-        u["via"] = [(1372.0, s * 285.0, 250.0), (1420.0, s * 420.0, 205.0),
+        u["via"] = [(1420.0, s * 420.0, 205.0),
                     (1423.8, s * 501.6, 176.7), (1423.8, s * 531.6, 176.7),
                     (1423.8, s * 578.0, 176.7), (1424.0, s * 591.0, 192.0)]
         out[tag] = u
@@ -297,7 +526,10 @@ def rear_tee(D, g):
     import fs_controls as C
     fw = C.firewall(g.lay)
     x0 = fw["x"] + C.FW_INSULATOR + C.FW_AL       # the TS face
-    yc, zc = 250.0, 235.0             # over the TS bay's lid's edge
+    # over the TS bay's lid, high enough that the rear trunk comes through
+    # the main hoop's plane (over its low V, under its cross tube) and the
+    # firewall at a shallow angle and turns down into the tee's top
+    yc, zc = 250.0, 300.0
     D.part(TEE_PART, "aluminum_6061_t6", FS.bought(
         "Goodridge", "-3AN tee with a mounting hole", None, None,
         "envelope ESTIMATED 16 x 20 x 20", verified=False))
@@ -313,7 +545,10 @@ def rear_tee(D, g):
              (x0, yc, zc), "plane", None, (1, 0, 0)),
             "the tee screwed to the firewall")
     D._fw_screw = (fw["x"], yc, zc)
-    return {"in": (x0 + 8.0, yc + 10.0, zc), "left": (x0 + 16.0, yc, zc),
+    # (its inlet on top: the trunk comes down into it from over the
+    # firewall's hole, where a side inlet's stub and bend put the line
+    # against the main hoop's leg)
+    return {"in": (x0 + 8.0, yc, zc + 10.0), "left": (x0 + 16.0, yc, zc),
             "screw": (fw["x"], yc, zc),
             "right": (x0 + 8.0, yc - 10.0, zc)}
 
@@ -379,8 +614,10 @@ def hose_check(axle, union_out, union_dir, cal, via):
     span_min = min(r["span_mm"] for r in rows)
     # its length is its static path's (through the waypoints), at least
     # SLACK x the longest span
-    length = max(_len(hose_points(union_out, union_dir, cal["inlet"],
-                                  cal["normal"], via)),
+    # (the static path's polyline is shorter than the smooth run the app
+    # builds through the same points: 5 % over it, so the route reaches)
+    length = max(1.05 * _len(hose_points(union_out, union_dir, cal["inlet"],
+                                         cal["normal"], via)),
                  SLACK * span_max + 30.0)
     length = math.ceil(length / 5.0) * 5.0
     free = length - 30.0

@@ -552,6 +552,15 @@ def build_pedals(d, pd, L):
         f_ = SS.build_body(d, b_)
         if b_.get("look"):
             d.call("set_appearance", feature_id=f_, **b_["look"])
+    # the -3AN top outlet's frame, where the brake line's route starts
+    # (fs_brakes; docs/assemblies/routing.md#route-points): on the body's
+    # top, Z up out of the port, its bore the 3/16 in pipe's seat
+    import fs_brakes as FB
+    add(d, {"type": "Frame", "name": FB.MC_FRAME, "kind": "explicit",
+            "origin": [float(x0 + C.MC["plug_mm"] + C.MC_OUTLET_BEHIND_FRONT),
+                       float(yc), float(bar[1] + r)],
+            "z_axis": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0],
+            "route": {"bore_mm": FB.LINE["port_bore"]}})
     part(d, C.RES_PART)
     cyl_z(d, "reservoir", xr, yc, rd / 2, zs1, zs1 + rh)
     part(d, C.RES_HOSE_PART)

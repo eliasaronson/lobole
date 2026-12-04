@@ -134,6 +134,11 @@ class Design:
         # it before each system): `Systems (car)` holds one sub-assembly
         # per system (GROUPS)
         self.group = None
+        # each hose barb's frame by its root (fitting), the frames on parts
+        # outside the systems (a caliper's inlet), the project's route types
+        self._barbs = {}
+        self.ext_frames = []
+        self.route_types = []
 
     def part(self, name, material, source, mirror=False, mass_g=None,
              sheet=None, drawing=False, print_process=None, group=None,
@@ -177,6 +182,51 @@ class Design:
                      axis=[float(v) for v in mir(axis)], why=why + " (R)")
             self.fasteners.append(m)
         return f
+
+    def frame(self, part, name, o, z, bore_mm, stub_mm=None):
+        """A Frame on a part where a route passes (a port, a clip's bore):
+        its origin o, its Z out of the port (docs/assemblies/routing.md#
+        route-points), its route block's bore."""
+        z = unit(z)
+        x = perp((1.0, 0.0, 0.0) if abs(z[0]) < 0.9 else (0.0, 1.0, 0.0), z)
+        f = {"name": name, "o": [float(v) for v in o],
+             "z": [float(v) for v in z], "x": [float(v) for v in x],
+             "bore_mm": float(bore_mm)}
+        if stub_mm is not None:
+            f["stub_mm"] = float(stub_mm)
+        self.parts[part].setdefault("frames", []).append(f)
+        return f
+
+    def ext_frame(self, ext, ext_r, name, o, z, bore_mm, stub_mm=None):
+        """A route's frame on a part outside the systems (its occurrence
+        path from the car, and the right hand's): o and z in the car's
+        frame, the right hand's their mirror image. stage_systems adds it
+        to the part in that part's own coordinates."""
+        self.ext_frames.append({"ext": ext, "ext_r": ext_r, "name": name,
+                                "o": [float(v) for v in o],
+                                "z": [float(v) for v in unit(z)],
+                                "bore_mm": float(bore_mm),
+                                "stub_mm": stub_mm})
+
+    def route_type(self, **t):
+        """A project route type (add_route_type), once."""
+        if all(x["name"] != t["name"] for x in self.route_types):
+            self.route_types.append(t)
+
+    def app_route(self, name, kind, rtype, nodes, pts, od, source,
+                  max_unsupported_mm=None, mirror=False, **length):
+        """A route of the car's assembly (the app's: add_route), its nodes
+        {'stop': (part | {'ext': path}, frame), 'name'?} or {'via': point
+        on the frame}; `pts` the generator's copy of its corners, for what
+        reads a run's path before the app builds it (firewall_crossings).
+        Its part is the route's own: no body here."""
+        r = {"name": name, "kind": kind, "type": rtype, "nodes": nodes,
+             "points": [list(map(float, p)) for p in pts], "od": float(od),
+             "mirror": mirror, "app": True, "source": source,
+             "max_unsupported_mm": max_unsupported_mm, "length": length,
+             "length_mm": round(route_length(pts), 1), "kg_m": None}
+        self.routes.append(r)
+        return r
 
     def route(self, name, kind, pts, od, wall=0.0, part=None, mirror=True,
               source=None, material="rubber", kg_m=None, bend_r=None,
@@ -994,7 +1044,20 @@ def fitting(D, part, name, p, d, size, joint_to=None, why=None, look=None,
                                 look=look or SH.ALU, spigot=spigot)
     for b in bodies:
         D.body(part, b)
+    # the hose's route starts here
+    # (docs/assemblies/routing.md#route-points): at the root, Z out along
+    # the barb, straight over the barb and 5 mm past its tip before it may
+    # bend; its bore the clamp's band closed on the hose
+    fname = f"barb {name}"
+    D.frame(part, fname, root, d, h["od"] + 0.5,
+            stub_mm=round(float(np.linalg.norm(np.subtract(tip, root))) +
+                          5.0, 3))
+    D._barbs[_barb_key(root)] = (part, fname)
     return root, tip
+
+
+def _barb_key(p):
+    return tuple(round(float(v), 3) for v in p)
 
 
 def clamp(D, root, tip, size, d, up=None, part=None):
@@ -1018,7 +1081,8 @@ def clamp(D, root, tip, size, d, up=None, part=None):
 
 
 def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
-         bend_r=None, part=None, look=None, lead=None, clamp_up=None):
+         bend_r=None, part=None, look=None, lead=None, clamp_up=None,
+         stub_a=None):
     """A hose from barb a (root, tip, out direction) through `via` to
     barb b: drawn on each barb from its root past its tip, clamped there,
     and clamp-jointed to what each barb is on (joint_a / joint_b: the
@@ -1044,23 +1108,55 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
         if float(u_ @ w_) < math.cos(math.radians(4.0)):
             keep.append(pts[i])
     pts = keep + [pts[-1]]
-    pn = part or hose_part(size)
-    D.route(name, "hose", pts, HOSE[size]["od"],
-            wall=(HOSE[size]["od"] - HOSE[size]["id"]) / 2.0, part=pn,
-            source=hose_source(size), kg_m=HOSE[size]["kg_m"],
-            bend_r=bend_r or max(1.5 * HOSE[size]["od"], 16.0), look=look)
+    # the hose itself is the car's route (docs/assemblies/routing.md): from
+    # barb a's frame through the via points to barb b's, its shape the
+    # app's flexible solve; `pts` above is the generator's polyline of it,
+    # for what reads a run before the app builds it (the clips' places,
+    # the firewall's holes, the checks over travel)
+    t = coolant_type(D, size)
+    if stub_a is not None:      # a longer straight off barb a
+        pa, fa = D._barbs[_barb_key(ra)]
+        for f in D.parts[pa]["frames"]:
+            if f["name"] == fa:
+                f["stub_mm"] = float(stub_a)
+    nodes = [{"stop": D._barbs[_barb_key(ra)], "name": "from"}] + \
+        [{"via": tuple(map(float, v))} for v in via] + \
+        [{"stop": D._barbs[_barb_key(rb)], "name": "to"}]
+    D.app_route(name, "hose", t, nodes, pts, HOSE[size]["od"],
+                source=hose_source(size), mirror=True, slack_pct=0.0)
     for (r_, t_, d_), jt in (((ra, ta, da), joint_a), ((rb, tb, db),
                                                        joint_b)):
         clamp(D, r_, t_, size, d_, up=clamp_up)
-        if jt:
-            other, q = jt
-            # the hose's end face (its normal back along the barb) on the
-            # barb's root face (the hex's or the weld bead's, along it)
-            D.joint("clamp", (pn, tuple(r_), "plane", None, tuple(-d_)),
-                    (other, tuple(q), "plane", None, tuple(d_)),
-                    f"{name}: clamped on {other if isinstance(other, str) else other['ext'][-1]}'s barb",
-                    mirror=True)
     return pts
+
+
+# the coolant hoses' route types: Samco SHL silicone, the generator's
+# sizes (HOSE: a 3.5 mm wall on the 3/8 in, 3 on the 1/4 in, where the
+# app's built-in Samco entries carry the class's 4 mm), each one's
+# minimum bend the Samco sheet's inside radius plus half the outside
+# diameter (docs/assemblies/routing.md#route-types); kg/m with coolant
+SAMCO_INSIDE_R = {"3/4": 63.5, "1/2": 35.0, "3/8": 25.0}
+
+
+def coolant_type(D, size):
+    h = HOSE[size]
+    name = "fs_silicone_" + size.replace("/", "_") + "in"
+    t = {"name": name, "kind": "hose", "od_mm": h["od"],
+         "wall_mm": round((h["od"] - h["id"]) / 2.0, 3),
+         "kg_per_m": h["kg_m"], "material": "rubber", "colour": "#2a4f9e"}
+    if size in SAMCO_INSIDE_R:
+        t["min_bend_radius_mm"] = SAMCO_INSIDE_R[size] + h["od"] / 2.0
+        t["source"] = (f"Samco Sport SHL silicone, {h['id']} mm bore: the "
+                       f"sheet's {SAMCO_INSIDE_R[size]} mm inside radius "
+                       "plus half the outside diameter; the wall and the "
+                       "kg/m (with coolant) the generator's ESTIMATE")
+    else:
+        t["min_bend_ratio"] = 2.5
+        t["source"] = ("Samco Sport SHL silicone, 6.35 mm bore: not on the "
+                       "bend sheet the app's library reads; 2.5 x the "
+                       "diameter ESTIMATED")
+    D.route_type(**t)
+    return name
 
 
 def corner_frame(axle):
@@ -1416,11 +1512,15 @@ def frame_of(g, mname, near, n, span=(-12.0, 12.0)):
 CLIP_T = 1.2
 
 
-def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None):
+def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
+         clip_part=None, clip_source=None, per_unit_g=None,
+         spacer_part=None):
     """A P-clip (aluminium, lined) round a cable or hose of diameter d whose
     centre is P running along cdir, its ear bolted (M5) on a weld-on tab on
     member mname whose face normal is n, standing on a spacer when the cable
-    is further off the tab than the clip reaches."""
+    is further off the tab than the clip reaches. clip_part / clip_source /
+    per_unit_g / spacer_part: another set's parts (the brake lines')
+    instead of the harness's HellermannTyton clips."""
     P, n, c = np.asarray(P, float), unit(n), unit(cdir)
     bd = side * unit(np.cross(n, c))
     off = max(d / 2 + CLIP_T + 9.0,
@@ -1439,9 +1539,9 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None):
         D.part(TB, "steel", made("sheet", "3 mm steel, welded on"),
                sheet={"material": "steel", "gauge": "3mm"})
     tab(D, g, TB, mname, hole, n, [hb], hole_a=(ha,), name=name)
-    CP = f"P-clip {d:.0f} mm"
+    CP = clip_part or f"P-clip {d:.0f} mm"
     if CP not in D.parts:
-        D.part(CP, "aluminum_6061_t6", bought(
+        D.part(CP, "aluminum_6061_t6", clip_source or bought(
             "HellermannTyton", f"ALU series P-clip for {d:.0f} mm "
             "(ALU13C 211-15130 is the 17.5 mm one), the set on the car",
             None, "https://www.hellermanntyton.co.uk/products/alu13c/"
@@ -1449,7 +1549,7 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None):
             "(ALU13C); one part holds the set (each clip is placed at its "
             "own pose), so its mass is n x 8.4 g by override",
             verified=d < 18))
-        D.parts[CP]["per_unit_g"] = 8.4 if d < 18 else 12.0
+        D.parts[CP]["per_unit_g"] = per_unit_g or (8.4 if d < 18 else 12.0)
     D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * (
         1 + sum(1 for b in D.parts[CP]["bodies"] if b["name"].startswith(
             "loop")))
@@ -1467,7 +1567,7 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None):
                      [(0.0, 0.0, HOLE["M5"])]))
     grip = CLIP_T + gap + TAB_T
     if gap > 0.3:
-        SP = "Spacer 10 (harness clips)"
+        SP = spacer_part or "Spacer 10 (harness clips)"
         if SP not in D.parts:
             D.part(SP, "aluminum_6061_t6", made("turned", "6061 bar, "
                    "drilled 5.5, cut to length; drawing"), drawing=True)
@@ -2624,6 +2724,9 @@ def clips(D, g):
                          name=f"clip tab {rn} x {x:.0f} {mm[-1]}")
                 rows.append({"route": rn, "member": mm,
                              "at": [round(float(v), 1) for v in PP]})
+            if rn.startswith("hose"):
+                # (its loop is the set's part: both hands' frames on it)
+                route_clip(D, rn, f"P-clip {d:.0f} mm", P, cdir, d)
     D._clips = rows
 
 
@@ -2648,7 +2751,23 @@ def firewall_crossings(D, x_fw=1174.0):
     return out
 
 
-def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None):
+def route_clip(D, rname, part, P, c, d, part_r=None):
+    """A clip's frame on its part (each hand's) and its stop on the route
+    `rname` (an app route: its run passes through the clip's bore, along
+    its axis; docs/assemblies/routing.md#route-points)."""
+    r = [x for x in D.routes if x["name"] == rname and x.get("app")]
+    if not r:
+        return
+    P, c = np.asarray(P, float), unit(c)
+    fname = f"clip {rname} {len(r[0].setdefault('clips', [])) + 1}"
+    D.frame(part, fname, P, c, d + 1.2)
+    D.frame(part_r or part, fname + " (R)", mir(P), mir(c), d + 1.2)
+    r[0]["clips"].append({"at": [float(v) for v in P],
+                          "L": (part, fname),
+                          "R": (part_r or part, fname + " (R)")})
+
+
+def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None, route=None):
     """A P-clip round a hose (centre P, diameter d, along c) whose ear lies
     on a part's wall (a point on it, its outward normal n), an M5 and a
     nut through the ear and the wall: the hose's centre must be d/2 + 0.6
@@ -2691,6 +2810,8 @@ def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None):
     D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * sum(
         1 for b in D.parts[CP]["bodies"] if b["name"].startswith("loop"))
     wall_hole = hole
+    if route:
+        route_clip(D, route, CP, P, c, d)
     D.bolt(hole + n * CLIP_T, -n, CLIP_T + 2.0, both=True,
            why=f"P-clip on {part}")
     D.joint("clamp", (CP, tuple(foot - n * CLIP_T / 2), "plane", None,
@@ -2698,6 +2819,53 @@ def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None):
                               tuple(n)), f"{name}: the clip screwed to "
             f"{part}", mirror=True)
     return wall_hole
+
+
+def plate_clip(D, P, d, c, wall_pt, n, plate_ref, name, clip_part, source,
+               per_unit_g, spacer_part, side=1.0):
+    """A P-clip round a line (centre P, diameter d, along c) whose ear is
+    screwed (M5, washer and nut behind) to a plate: a point on its face
+    and the face's outward normal n; a spacer under the ear when the line
+    stands further off the face than the clip reaches. `plate_ref` names the
+    plate's part for the joint (a systems part, or {'ext': path}). One
+    hand (not mirrored). Returns the hole's centre on the face."""
+    P, c, n = np.asarray(P, float), unit(c), unit(n)
+    off = float((P - np.asarray(wall_pt, float)) @ n)
+    need = d / 2 + 0.6 + CLIP_T
+    gap = off - need
+    if gap < -0.01:
+        raise SystemExit(f"{name}: the line is {off:.1f} off the face, its "
+                         f"clip takes {need:.1f}")
+    bd = side * unit(np.cross(n, c))
+    if clip_part not in D.parts:
+        D.part(clip_part, "aluminum_6061_t6", source)
+        D.parts[clip_part]["per_unit_g"] = per_unit_g
+    foot = P - n * (d / 2 + 0.6)          # the loop's foot
+    hb_ = d / 2 + 0.6 + CLIP_T + 7.0
+    D.body(clip_part, cyl(f"loop {len(D.parts[clip_part]['bodies'])}",
+                          P - c * 6.5, P + c * 6.5, d / 2 + 0.6 + CLIP_T,
+                          d / 2 + 0.6))
+    # (the ear extrudes along u x v, off the wall: with the ear to the
+    # other side, u turns round with v)
+    D.body(clip_part, plate(f"ear {len(D.parts[clip_part]['bodies'])}",
+                            foot - n * CLIP_T, side * c, bd,
+                            rect(-6.5, 6.5, 0.0, d / 2 + 14.0), CLIP_T,
+                            [(0.0, hb_, HOLE["M5"])]))
+    D.parts[clip_part]["mass_g"] = per_unit_g * sum(
+        1 for b in D.parts[clip_part]["bodies"]
+        if b["name"].startswith("loop"))
+    hole = foot - n * CLIP_T + bd * hb_
+    wall_hole = hole - n * gap
+    if gap > 0.3:
+        if spacer_part not in D.parts:
+            D.part(spacer_part, "aluminum_6061_t6", made(
+                "turned", "6061 bar, drilled 5.5, cut to length; drawing"),
+                drawing=True)
+        D.body(spacer_part, cyl(f"spacer {len(D.parts[spacer_part]['bodies'])}",
+                                hole, wall_hole, 5.0,
+                                HOLE["M5"] / 2))
+    return {"hole": wall_hole, "head": hole + n * CLIP_T,
+            "grip": CLIP_T + gap, "foot": foot}
 
 
 def _approach(f, d):
@@ -2824,8 +2992,10 @@ def plumbing(D, g):
     H34, H12, H38, H14 = "3/4", "1/2", "3/8", "1/4"
     J = {}
     # radiator -> pump -> the enclosure's upper union
+    # (straight out of the radiator past the fan shroud's edge first: the
+    # radiator end's stub 45 mm, then one S into the pump)
     hose(D, "hose radiator to pump", H34, c["rad_out"], (1, 0, 0),
-         c["pump_in"], (-1, 0, 0), [], lead=(48.0, 8.0),
+         c["pump_in"], (-1, 0, 0), [], lead=(48.0, 8.0), stub_a=45.0,
          clamp_up=(0, -1, 0),
          joint_a=(R, c["rad_out"][0]),
          joint_b=(P, c["pump_in"][0]))
@@ -2836,7 +3006,7 @@ def plumbing(D, g):
          joint_a=(P, po[0]), joint_b=(BU, un[ZU[1]][0]))
     # the lower union -> the tee
     hose(D, "hose inverter to tee", H34, un[ZU[0]], (0, 1, 0), t_in,
-         (-1, 0, 0), [(XU, 330.0, ZU[0])],
+         (-1, 0, 0), [(XU + 7.0, 290.0, ZU[0])],
          joint_a=(BU, un[ZU[0]][0]),
          joint_b=(TE, t_in[0]))
     # the tee -> each motor (supply into the end cap's front port; the
@@ -2848,10 +3018,13 @@ def plumbing(D, g):
     ys = 454.05                     # along the shroud's outboard wall
     # (ahead of the sidepod the hoses keep to y <= 395 from x 60 to 200:
     # the front tire's inner face reaches y 419 there at full lock)
+    # (the two front hoses rise past each other at x 280-350 and part at
+    # the motor's ports: the supply low, the return high, so that their
+    # smooth runs do not touch)
     fs_via = [(t_f[1][0], 400.0, 100.0), (700.0, ys, 160.0),
-              (400.0, ys, 200.0), (330.0, 410.0, 212.0),
+              (400.0, ys, 200.0), (350.0, 414.0, 195.0),
               (280.0, 395.0, 120.0), (190.0, 393.0, 120.0),
-              (120.0, 392.0, 213.0), (60.0, 392.0, 213.0)]
+              (120.0, 392.0, 200.0), (60.0, 392.0, 200.0)]
     hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
          dm["front"], fs_via, joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]))
     rs_via = [(950.0, 340.0, 105.0),
@@ -2859,18 +3032,19 @@ def plumbing(D, g):
               (1214.0, 330.0, 81.0), (1250.0, 330.0, 81.0),
               (1300.0, 325.0, 115.0),
               (1425.0, 320.0, 150.0),
-              (1460.0, 380.0, 180.0), (1500.0, 390.0, 225.0)]
+              (1465.0, 395.0, 165.0)]   # under the pushrod, one smooth
+    #                                        turn up to the end cap's port
     hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
          dm["rear"], rs_via, joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]))
     # each motor -> the return Y
-    fr_via = [(60.0, 392.0, 240.0),
-              (130.0, 392.0, 240.0), (190.0, 395.0, 155.0),
-              (280.0, 400.0, 155.0), (330.0, 410.0, 240.0),
+    fr_via = [(60.0, 392.0, 258.0),
+              (130.0, 392.0, 250.0), (190.0, 395.0, 160.0),
+              (280.0, 400.0, 160.0), (320.0, 408.0, 250.0),
               (400.0, ys, 240.0), (560.0, ys, 240.0),
               (590.0, ys, 240.0)]
     hose(D, "hose from the front motor", H38, pf_r, dm["front"], y_f,
          (0, 0, -1), fr_via, joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]))
-    rr_via = [(1545.0, 385.0, 265.0), (1470.0, 375.0, 230.0),
+    rr_via = [(1525.0, 385.0, 262.0), (1470.0, 375.0, 230.0),
               (1430.0, 360.0, 170.0), (1312.0, 351.0, 81.0),
               (1267.0, 352.0, 81.0),
               (1200.0, 356.0, 96.0),
@@ -2882,7 +3056,7 @@ def plumbing(D, g):
     # the Y -> the radiator's top tank
     ri = c["rad_in"]
     hose(D, "hose return to radiator", H12, y_out, (-1, 0, 0), ri,
-         (1, 0, 0), [],
+         (1, 0, 0), [tuple(np.asarray(ri[1], float) + (38.0, 3.0, -3.0))],
          joint_a=(YR, y_out[0]), joint_b=(R, ri[0]))
     # the header tank -> the radiator's outlet tank; its overflow -> the
     # catch can
@@ -2907,7 +3081,8 @@ def plumbing(D, g):
         r = [rr for rr in D.routes if rr["name"] == rn][0]
         Pc, cd = on_route(r["points"], x)
         h = wall_clip(D, Pc, HOSE_BR, cd, (x, so["y"], Pc[2]), (0, 1, 0),
-                      "Radiator fan shroud", f"{rn} at x {x:.0f}")
+                      "Radiator fan shroud", f"{rn} at x {x:.0f}",
+                      route=rn)
         so["holes"].append((h[0], h[2]))
         D._hose_anchor[rn] = (Pc, cd)
     D.body("Radiator fan shroud", plate(
@@ -2915,13 +3090,16 @@ def plumbing(D, g):
         rect(0, so["x"][1] - so["x"][0], 0, so["z"][1] - so["z"][0]), 2.0,
         [(x - so["x"][0], z - so["z"][0], HOLE["M5"])
          for x, z in so["holes"]]))
-    # the set of clamps, held on the hoses they close
+    # the set of clamps, held on a hose they close (the hose is the car's
+    # route: its part, placed in the car itself)
     cc = (np.asarray(pf_s[0]) + np.asarray(pf_s[1])) / 2.0
     q = cc + SH.any_perp(dm["front"]) * (HOSE[H38]["od"] / 2.0 + 0.02)
     D.joint("clamp", ("Hose clamps (worm drive)", tuple(q), "cylinder",
                       HOSE[H38]["od"] / 2.0 + 0.05, None),
-            (hose_part(H38), tuple(q), "cylinder", HOSE[H38]["od"] / 2.0,
-             None), "the clamps tight on their hoses", mirror=True)
+            ({"ext": ["hose to the front motor"],
+              "ext_r": ["hose to the front motor (R)"]}, tuple(q),
+             "cylinder", HOSE[H38]["od"] / 2.0, None),
+            "the clamps tight on their hoses", mirror=True)
     # the sidepod's rear cap is crossed by the rear hoses: a port in it
     D._sidepod_rear_port = {"y": (328.0, 380.0), "z": (86.0, 212.0),
                             "r": 12.0}
@@ -3065,6 +3243,8 @@ def design(g=None):
     if getattr(D, "_fw_screw", None):
         x, y, z = D._fw_screw
         D._firewall.append((x, y, z, HOLE["M5"], "brake tee screw"))
+    for x, y, z in getattr(D, "_fw_clips", []):
+        D._firewall.append((x, y, z, HOLE["M5"], "brake line clip screw"))
     out = {"parts": D.parts, "fasteners": D.fasteners, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,
             "sidepod_rear_port": getattr(D, "_sidepod_rear_port", None),
@@ -3073,7 +3253,8 @@ def design(g=None):
             "brake_passes": getattr(D, "_brake_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None),
             "motor_ports": D._motor_ports,
-            "hose_anchor": D._hose_anchor}
+            "hose_anchor": D._hose_anchor,
+            "route_types": D.route_types, "ext_frames": D.ext_frames}
     info["cooling_hoses"] = coolant_hose_checks(out)
     return out
 

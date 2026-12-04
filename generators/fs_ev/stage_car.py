@@ -194,6 +194,11 @@ def build(d, rec):
         import fs_car_mount as CM
         out["mounting"] = CM.mount_car(d)
         d.call("set_active_part", part="Car")
+    # (the routes before the joints: a joint may hold a part to a hose)
+    with rec.step("systems: the routes (brake lines, hoses)"):
+        out["systems"]["routes"] = SS.make_routes(
+            d, D_sys, built, "Car", [top["Systems (car)"]])
+        d.call("set_active_part", part="Car")
     with rec.step("systems: the accelerator's pivot"):
         out["systems"]["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
         SS._FACES.clear()
@@ -550,6 +555,9 @@ DESIGNED = [
     (("ISO 7380 M5", "Bodywork (car)/Body panels/Floor closeout"), "a floor screw "
      "through the sheet (the clearance hole is not cut)"),
     (("ISO 7380 M5", "ISO 4032 M5"), "a body panel's screw in its weld nut"),
+    (("P-clip", "hose "), "a coolant hose through its P-clip: the clip's "
+     "rubber liner (the 0.6 mm between its band and the hose, not "
+     "modelled) takes the hose's curve across the clip's width"),
 ]
 
 

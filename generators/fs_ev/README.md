@@ -1178,8 +1178,22 @@ the real part gives the same solid.
   lower rails; from there each is checked over +-30 mm of travel and the
   rack to either lock (`coolant_hose_checks`, fs_brakes' method; the tire
   at lock reaches y 419 ahead of the sidepod, so the hoses keep inboard
-  of 395 there): `systems.json` `cooling_hoses`, all four passing
+  of 395 there): `systems.json` `cooling_hoses`
   ([the plumbing](#cooling-two-circuits-a-radiator-in-each-sidepod)).
+- **Every coolant hose is the car's hose route** (docs/assemblies/routing.md):
+  `hose()` keeps its barbs and clamps, gives each barb a Frame (at its
+  root, Z out along it, its stub the barb plus 5 mm, its bore the clamp's
+  band), and declares the hose from barb to barb through its via points
+  (the shroud's and the rear rail's P-clips are stops on it); the app
+  solves the smooth run and writes it as a part in the `Routes` folder,
+  both hands. The types are the project's (`fs_silicone_*`, the
+  generator's sizes with the Samco sheet's inside radii). `T 7.2` reads
+  `route_report`: as built, every hose but the header's bends tighter
+  than its type allows (the 3/4 in ones 15-33 mm against 77, the 3/8 in
+  motor hoses 9-17 against 33): short runs between barbs that face each
+  other off-line, which on a real car are moulded hoses or elbows, and
+  via points the generator set as polyline corners. The rule reads FAIL
+  until those are moulded types or the barbs move.
 - **Units on the LV plate** (`unit_bodies`): the VCU200's anodised case,
   ribbed lid and two sealed connectors (the harness's trunks now leave
   from them), the SD-25 DC-DC's case and terminal block, the fuse block
@@ -1274,34 +1288,59 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   T 3.20.1) into the BSE manifold (its pressure sensor), so the BSE reads
   each circuit. The front circuit tees in the manifold; the rear one in a
   -3AN tee screwed to the firewall's TS face.
-- **Hard lines**: 3/16 in Cunifer (copper-nickel: flares cleanly, does not
-  corrode, approved for brake pipe), 0.089 kg/m with fluid. The front pair
-  run on the pedal tray to the footwell's first posts (the right one forward
-  under the first cylinder's nose, round the accelerator's stop and APPS
-  bracket); the rear trunk climbs the footwell's left side, runs along the
-  cockpit's side under the phase cable's conduit (and outside the seat's
-  side wall), through a grommeted hole in the firewall to the tee. One
-  part, one purchase by the metre (`Brake line (Cunifer, 4.76 mm)`).
-- **Unions**: a -3AN bulkhead union through a 3 mm tab welded behind each
-  footwell's first post (low on it: above, its diagonal crosses the hose's
-  way out) and behind each rear bay's first post.
-- **Flex hoses**: Goodridge -3 PTFE braided, union to caliper. The ISR's
-  port is on the inboard half's leading end (its inboard face sits on the
-  upright's lug: no room for a fitting; its outer face is 5.8 mm under the
-  rim, T 2.6.4), and the hose runs forward round the upright 118 mm off
-  the axis (the upright reaches 109, the rim is past 127: the dev loop's
-  radial scans), inboard of the motor's end, under the upper wishbone's
-  front leg, and out through the footwell's side (the bodywork opens round
-  its every pose: `snapshots/bodywork_systems.json` `passes`).
-- **Over travel and lock** (`fs_brakes.hose_check`, the generator's: the
-  inlet moved with the upright by `fs_hardpoints.solve_pose`, +-30 mm and
-  the rack to either lock): the hose is 1.08 x its longest span between
-  its two 15 mm straight ends (never taut) and an arc of its free length on
-  the shortest bends no tighter than Goodridge's 51 mm. Front 525 mm long,
-  span 383-455 mm, tightest arc R 205 mm; rear 420 mm, 335-348 mm, R 207.
-  Not checked: the modelled hose swept through those poses against the
-  corner's parts (the clash sweep sees it at static only: the plan's
-  item 9).
+- **Hard lines are the car's rigid routes** (docs/assemblies/routing.md):
+  each from its port's Frame (the cylinder's `brake outlet`, the
+  manifold's `line ...` frames, the union's and the tee's) through via
+  points on the frame, bent by the app on the tube's own minimum radius,
+  the library's `brake_tube_4_75_cunifer` (3/16 in Cunifer, 4.75 x 0.7,
+  14.25 mm = 3 x OD; the generator bent them on a 6 mm former, less where
+  its retry loop shrank it). Each line is its own part in the `Routes`
+  folder, bought by the metre, its cut length and bend table the route's
+  (`list_routes`); `fs_brakes.corners` is the generator's copy of the
+  corners, for the firewall's holes and the clips' places. At 14.25 mm a
+  right angle needs 14.25 of straight on each side and each port keeps
+  its 7.1 mm stub, so the lines leave the manifold's side ports ~21 mm
+  before they turn, and the rear trunk no longer runs free across the
+  cockpit: it climbs the footwell's first diagonal, runs inboard of the
+  upper side rails (the bulkhead's support, then the side impact
+  structure's upper tube) over the TS conduit, comes through the main
+  hoop's plane between its low V and its cross tube and the firewall at a
+  shallow angle, and turns down into the tee's top (the tee 65 mm higher
+  on the firewall's TS face, its inlet on top).
+- **Clips**: rubber-lined 3/16 in P-clips (`Brake line clips (P-clip 3/16
+  in)`, one part for the set; each a Frame the route passes through, a
+  `clip_off_straight` check), at most 450 mm apart along each line (the
+  route's `max_unsupported_mm`, `clip_spacing`; the usual 12-18 in of
+  brake-pipe practice, an ESTIMATE): on 3 mm tabs welded to tubes that run
+  WITH the line (a P-clip's ear stands square to its line, so a tube
+  crossing it has nowhere for the tab's hole), with a turned spacer where
+  the line stands off the tab, through the pedal box's tray, and through
+  the firewall for the right rear line.
+- **Unions**: a -3AN bulkhead union through a 3 mm tab on the outboard
+  side of each footwell's first post and each rear bay's first post,
+  pointing outboard: the line comes in from inside the frame, the hose
+  leaves straight out toward its wheel.
+- **Flex hoses are the car's hose routes**: Goodridge -3 PTFE braided
+  (the library's `brake_hose_3_ptfe`, 2 in minimum radius), from the
+  union's `hose ...` frame over the upper wishbone's front leg (a via on
+  the frame) and through the rim's channel (two vias on the caliper: the
+  upright reaches 109 mm off the axis, the rim is past 127) to the
+  banjo's frame on the caliper (`brake inlet`, added by the car stage in
+  the caliper's own coordinates), cut to the length `hose_check` sizes it
+  to. The ISR's port is on the inboard half's leading end (its inboard
+  face sits on the upright's lug; its outer face is 5.8 mm under the rim,
+  T 2.6.4). **The route's bend_radius check fails at the caliper**: the
+  hose has ~25 mm of radial room between the upright and the rim to turn
+  from the channel into the banjo, and bends to about 22 mm there (the
+  2 in it needs takes 50). That is the real shape's finding the old arc
+  estimate hid; it wants the port moved (the caliper's upper end, or a
+  hard line on the upright to a shorter hose), not a different route.
+- **Over travel and lock** (`fs_brakes.hose_check`, the generator's until
+  the app checks a route over a motion: the inlet moved with the upright
+  by `fs_hardpoints.solve_pose`, +-30 mm and the rack to either lock): the
+  hose is 1.08 x its longest span between its two 15 mm straight ends
+  (never taut). `T 6.1.8 hoses` reads both: the app's `route_report` and
+  this.
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
   reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
   their own part now (`Master cylinders` was two cylinders and two
