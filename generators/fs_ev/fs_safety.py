@@ -417,12 +417,20 @@ def harness(D, g):
         # flat on the fitting's inboard face from the slot, then turning
         p_a = hl + d0 * (SH_FIT_SLOT[0] + 1.0)
         p_a[1] = y_fit
-        p_b = p_a + d0 * 60.0
-        p_c = p_b + (H["shoulder_top"] - p_b) * 0.4
+        p_b = p_a + d0 * 40.0
         put(_strap(f"shoulder strap {tag} (on the fitting)", p_a, p_b, SH_W,
                    e0, up=(0.0, -1.0, 0.0)))
-        tw = unit(e0 + np.array([0.0, 1.0, 0.0]))
-        put(_strap(f"shoulder strap {tag} (turning)", p_b, p_c, SH_W, tw))
+        # the turn as short flat lengths, each 15 deg on from the last
+        # (three plates read as loose slivers over the seat's back)
+        n_tw = 6
+        p_c = p_b + (H["shoulder_top"] - p_b) * 0.6
+        for k in range(n_tw):
+            q0 = p_b + (p_c - p_b) * k / n_tw
+            q1 = p_b + (p_c - p_b) * (k + 1) / n_tw
+            ang = math.radians(90.0 * (k + 0.5) / n_tw)
+            tw = math.cos(ang) * e0 + math.sin(ang) * np.array([0, 1.0, 0])
+            put(_strap(f"shoulder strap {tag} (turning {k + 1})", q0, q1,
+                       SH_W, tw, up=(0.0, -1.0, 1.0)))
         put(_strap(f"shoulder strap {tag} (to the shoulder)", p_c,
                    H["shoulder_top"], SH_W, (0, 1.0, 0)))
         D.body(HARNESS, _strap(f"shoulder strap {tag} (over the chest)",

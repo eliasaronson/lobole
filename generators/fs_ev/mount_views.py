@@ -31,6 +31,9 @@ EYE = {"lca_f": (260.0, 200.0, -120.0), "lca_r": (260.0, 200.0, 120.0),
        "uca_f": (260.0, 220.0, -150.0), "uca_r": (260.0, 220.0, 150.0),
        "tri": (260.0, 200.0, 150.0), "dmf": (220.0, 280.0, 120.0),
        "rka": (160.0, 300.0, -150.0), "arbc": (200.0, 260.0, -150.0)}
+# where the frame stands between that eye and the tab: from inboard
+EYE_AT = {("front", "lca_r"): (-70.0, 90.0, -90.0),
+          ("rear", "lca_f"): (-90.0, 110.0, 90.0)}
 
 
 def views(d):
@@ -45,7 +48,7 @@ def views(d):
             if j["a"] != "tab" or key not in EYE:
                 continue
             c = [float(v) for v in j["c"]]
-            o, up, dx = EYE[key]
+            o, up, dx = EYE_AT.get((axle, key), EYE[key])
             sy = 1.0 if s == "L" else -1.0
             eye = (c[0] + dx, c[1] + sy * o, c[2] + up)
             out[f"{axle[0].upper()}{s}_{key}"] = (eye, tuple(c))
