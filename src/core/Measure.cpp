@@ -3336,23 +3336,63 @@ std::optional<DistanceResult> DistanceBetween(const Target& a, const Target& b,
     // compounds instead was 26 s on two lofted propellers, and it is what
     // `measure` between two whole occurrences actually calls (the sweep's
     // path is ContactBetween, which was already going through it).
+    //
+    // Closest boxes first: a pair whose boxes are farther apart than the
+    // best distance found cannot hold the minimum. A 27-body steering column
+    // measured against a frame tube asked every one of its bodies, 185-380 mm
+    // off, after the bearing 0.05 mm from it: 7.6 s a measure. The answer is
+    // the nested walk's -- the smallest distance, and among equal ones the
+    // first pair in body order -- so the order asked changes nothing.
     const std::vector<Body> ba = TargetBodies(a), bb = TargetBodies(b);
     DistanceResult out;
     double best = std::numeric_limits<double>::infinity();
-    for (const Body& x : ba)
-      for (const Body& y : bb) {
-        const TopoDS_Shape sx = x.shape.GetShape(), sy = y.shape.GetShape();
-        if (sx.IsNull() || sy.IsNull())
-          continue;
-        gp_Pnt pa, pb;
-        const double d = ExactDistance(x.shape, sx, glm::dmat4(1.0), y.shape,
-                                       sy, glm::dmat4(1.0), &pa, &pb);
-        if (d < best) {
-          best = d;
-          out.pointA = glm::dvec3(pa.X(), pa.Y(), pa.Z());
-          out.pointB = glm::dvec3(pb.X(), pb.Y(), pb.Z());
-        }
+    size_t bestAt = std::numeric_limits<size_t>::max();
+    struct Pair {
+      double floor; // the boxes' gap: no point of one is nearer the other
+      size_t i, j;
+    };
+    std::vector<Pair> pairs;
+    {
+      // The conservative box holds the shape and its tolerances, so the
+      // boxes' gap never exceeds the pair's distance.
+      const auto boxOf = [](const Body& body) {
+        Bnd_Box box;
+        if (!body.shape.GetShape().IsNull())
+          BRepBndLib::Add(body.shape.GetShape(), box, false);
+        return box;
+      };
+      std::vector<Bnd_Box> boxA, boxB;
+      for (const Body& x : ba)
+        boxA.push_back(boxOf(x));
+      for (const Body& y : bb)
+        boxB.push_back(boxOf(y));
+      for (size_t i = 0; i < ba.size(); ++i)
+        for (size_t j = 0; j < bb.size(); ++j)
+          if (!boxA[i].IsVoid() && !boxB[j].IsVoid())
+            pairs.push_back({boxA[i].Distance(boxB[j]), i, j});
+      std::stable_sort(
+          pairs.begin(), pairs.end(),
+          [](const Pair& p, const Pair& q) { return p.floor < q.floor; });
+    }
+    for (const Pair& pair : pairs) {
+      // Strictly past the best, with room for the extrema's rounding: a pair
+      // that could tie is still asked, since a tie goes to the earlier pair.
+      if (pair.floor > best + 1e-6 * (1.0 + best))
+        break;
+      const Body& x = ba[pair.i];
+      const Body& y = bb[pair.j];
+      gp_Pnt pa, pb;
+      const double d =
+          ExactDistance(x.shape, x.shape.GetShape(), glm::dmat4(1.0), y.shape,
+                        y.shape.GetShape(), glm::dmat4(1.0), &pa, &pb);
+      const size_t at = pair.i * bb.size() + pair.j;
+      if (std::isfinite(d) && (d < best || (d == best && at < bestAt))) {
+        best = d;
+        bestAt = at;
+        out.pointA = glm::dvec3(pa.X(), pa.Y(), pa.Z());
+        out.pointB = glm::dvec3(pb.X(), pb.Y(), pb.Z());
       }
+    }
     if (std::isfinite(best)) {
       out.distance = best;
       return out;

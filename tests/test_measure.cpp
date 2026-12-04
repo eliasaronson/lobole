@@ -723,6 +723,53 @@ TEST_CASE("Whole bodies are measurable, and a clash reports as one",
   CHECK_FALSE(Measure::OverlapBetween(face, b).has_value());
 }
 
+// A whole occurrence's distance walks its bodies closest box first and stops
+// where a box is past the best distance found; the answer must still be the
+// nested walk's: the smallest distance, a tie to the earlier body pair.
+TEST_CASE("A many-body distance answers as the walk over every body pair",
+          "[measure]") {
+  Document near;
+  near.AddFeature(std::make_unique<BoxFeature>("A", glm::dvec3(0), 2, 2, 2));
+  Document many;
+  // Far ones first in body order, then two at the same 3 mm either side of
+  // A: a tie, which goes to the earlier one.
+  many.AddFeature(
+      std::make_unique<BoxFeature>("far 1", glm::dvec3(200, 0, 0), 4, 4, 4));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("far 2", glm::dvec3(0, 150, 0), 4, 4, 4));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("left", glm::dvec3(-5, 0, 0), 2, 2, 2));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("right", glm::dvec3(5, 0, 0), 2, 2, 2));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("far 3", glm::dvec3(0, 0, -90), 4, 4, 4));
+  REQUIRE(many.GetBodies().size() == 5);
+  const glm::dmat4 I(1.0);
+  const Measure::Target a{&near.GetBodies(), I,
+                          ElementRef{near.GetFeature(0)->GetId(), ""}};
+  const Measure::Target whole{&many.GetBodies(), I, ElementRef{0, ""}};
+  const auto got =
+      Measure::DistanceBetween(a, whole, Measure::DistanceKind::Minimum);
+  REQUIRE(got.has_value());
+
+  // The walk it replaced: every body, in order, the first strict minimum.
+  std::optional<Measure::DistanceResult> want;
+  for (const Body& b : many.GetBodies()) {
+    const Measure::Target one{&many.GetBodies(), I,
+                              ElementRef{b.createdBy, ""}};
+    const auto d =
+        Measure::DistanceBetween(a, one, Measure::DistanceKind::Minimum);
+    REQUIRE(d.has_value());
+    if (!want || d->distance < want->distance)
+      want = d;
+  }
+  CHECK(got->distance == want->distance);
+  CHECK(got->pointA == want->pointA);
+  CHECK(got->pointB == want->pointB);
+  CHECK_THAT(got->distance, WithinAbs(3.0, 1e-9));
+  CHECK(got->pointB.x < 0.0); // "left", the earlier of the two at 3 mm
+}
+
 TEST_CASE("Two overlapping bodies report the overlap, not distance 0",
           "[measure]") {
   // The extrema solver says "0" about any two interpenetrating solids, which
