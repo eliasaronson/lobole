@@ -63,11 +63,14 @@ snapshotted by assembly undo like everything else there. It holds:
     ([Branching](#branching-one-route-is-one-tree)).
 - **`segments`**: pairs of node ids. When there are none, the route is the
   chain of nodes in order, which is the common case: a hose or a brake line.
-- **The section**:
+- **The section**: a **route type** from the library
+  ([Route types](#route-types-a-library-like-materials)), or a custom
+  section stated in full:
   - `od` and `wall` (mm, expressions like a mate's `offset`); a cable's
     `od` is computed from its wires once it has some.
   - `material`.
-  - `min_bend_radius`: mm, or a multiple of the diameter.
+  - `min_bend_radius`: mm, or a multiple of the diameter. A custom section
+    without one is refused, whatever its kind; nothing assumes a radius.
   - `former_radius`: rigid only, the bender's former.
 - **`length`**: `slack_pct` (the run is that much longer than its taut
   shape) or `fixed_mm` (a cut length that does not change when the ends
@@ -81,6 +84,30 @@ snapshotted by assembly undo like everything else there. It holds:
 `kind` is refused when it is not one of the three, naming the three. A
 `rigid` route with a breakout, a hose with no wall, and a segment list that
 is not a tree are all refused at the call, naming what is wrong.
+
+### Route types: a library like materials
+
+Every commercial router takes a run's section from a catalogue entry
+chosen before routing, not from numbers typed on each route: Creo's spool
+(diameter, minimum bend radius, mass per length; no cable routes without
+one), SolidWorks' cable and wire library, NX's and CATIA's stock. We do
+the same, beside the material library (`src/cad/CADMaterials.h`):
+
+- A **route type** is a named entry: `kind`, `od_mm`, `wall_mm` (hose and
+  rigid), `min_bend_radius_mm` or `min_bend_ratio`, `kg_per_m`, `material`,
+  `colour`, and for rigid `former_radius_mm`. A wire type (R3) adds its
+  gauge and insulation. A sleeve type (R3) carries the ratio a bundle's bend
+  radius takes: a bundle bends no tighter than the larger of its wires' own
+  minimum and the sleeve's ratio × the bundle diameter.
+- The built-in entries are the common ones with a datasheet behind each
+  (brake hose, AN-6/8/10 hose, silicone coolant hose sizes, 3/16" and
+  4.75 mm brake tube, FLRY/TXL wire gauges, a split loom sleeve). A project
+  adds its own in `project.json`, as it does materials; a project entry must
+  state a bend radius or ratio and is refused without.
+- A route names a type (`type:'brake_hose_3mm'`), or states a custom section
+  in full. A type name not in the library is refused, naming the near ones.
+- `list_route_types {kind?, fits_bore_mm?}` lists them; `fits_bore_mm` is
+  what the GUI's drag uses.
 
 ### Route points live on parts as Frames
 
@@ -355,11 +382,13 @@ refused before the handler runs, and every unit is in the name
 
 | method | params | flags |
 |---|---|---|
-| `add_route` | `kind:'hose'\|'cable'\|'rigid', nodes:object[], segments?:int[2][], name?, od_mm?, wall_mm?, od_mm_expr?, min_bend_radius_mm?, min_bend_ratio?, former_radius_mm?, slack_pct?, fixed_length_mm?, material?, max_unsupported_mm?` | |
+| `add_route` | `kind:'hose'\|'cable'\|'rigid', nodes:object[], segments?:int[2][], name?, type?, od_mm?, wall_mm?, od_mm_expr?, min_bend_radius_mm?, min_bend_ratio?, former_radius_mm?, slack_pct?, fixed_length_mm?, material?, max_unsupported_mm?` | |
 | `set_route` | `route, ...` the same fields; `nodes`/`segments` replace whole | |
 | `insert_route_node` | `route, node, after?` (a clip dropped on a run: placed by arc length when `after` is absent) | |
 | `remove_route` | `route` | |
 | `list_routes` | — | |
+| `list_route_types` | `kind?, fits_bore_mm?` | |
+| `add_route_type` | a project entry: `name, kind, od_mm, wall_mm?, min_bend_radius_mm \| min_bend_ratio, kg_per_m?, material?, colour?, former_radius_mm?` | |
 | `set_route_wires` | `route, wires:object[]` | |
 | `route_report` | `route?, study?` | Deferrable (with `study`) |
 | `export_route_cut_list` | `route, path` | NotInBatch |
@@ -401,10 +430,12 @@ part of the mate tool users could not use.
   - Press on one and drag: a taut preview run follows the cursor out of
     that port.
   - Release on another port's glyph: a hose is created between them.
-  - The defaults derive from the ports: OD = the first port's `bore_mm`,
-    slack 5 %. A port with no bore refuses visibly ("this frame has no
-    route bore: set one on the frame"), which is what the `defaults/*`
-    suite requires.
+  - The defaults derive from the ports: the type is the library entry of
+    that kind whose OD fits the first port's `bore_mm` (the last one used
+    when several do), slack 5 %. A port with no bore refuses visibly ("this
+    frame has no route bore: set one on the frame"), and so does a bore no
+    type fits ("no hose type fits a 9.5 mm bore: add one"), which is what
+    the `defaults/*` suite requires. The panel swaps the type afterwards.
   - Releasing anywhere else drops a via point on the body under the
     cursor, and the drag continues from it.
 - **A clip joins a run by being dropped on it.** Dragging a clip
@@ -484,6 +515,8 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
 1. **R1: route points, the route object, rigid routes.**
    - What lands:
      - `Frame`'s route block;
+     - the route type library (built-in rigid and hose entries, project
+       entries, `list_route_types`, `add_route_type`);
      - `Route` in `AssemblyDocument`, and its serialization;
      - `route::Solve` with the rigid kind on the bent-path builder;
      - the route part, its stamp, its occurrence and the refusals;
@@ -566,10 +599,3 @@ docs meets them, not only a reader of this plan.
   every placement, which is right while every stop lies inside it. A route
   reaching outside belongs to the parent and is refused in the child,
   naming the parent.
-
-## Open questions
-
-- **Where a cable's minimum bend radius comes from** when the route does not
-  state one: refuse it, as a hose is, or take it from a catalogue entry for
-  the cable (the way the commercial tools do), which also decides what the
-  GUI's drag-to-create picks.
