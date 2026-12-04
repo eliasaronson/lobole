@@ -389,3 +389,35 @@ TEST_CASE("A route round-trips through the assembly file", "[route]") {
                            line.solved->lengthMm,
                        1e-9));
 }
+
+TEST_CASE("A rigid line with no stub turns straight out of its frame",
+          "[route]") {
+  // A port at the origin along +X with no stub, a via at (10, 100): bent on
+  // a 10 mm former the line turns at once, a quarter circle and 90 mm up.
+  // (The stub's corner started on the origin, read as no turn, and the line
+  // left the port diagonally.)
+  Route r;
+  r.kind = RouteKind::Rigid;
+  route::Section s;
+  s.odMm = 4.75;
+  s.wallMm = 0.7;
+  s.minBendRadiusMm = s.formerRadiusMm = 10.0;
+  route::Resolution res;
+  route::ResolvedNode port;
+  port.id = 1;
+  port.stop = true;
+  port.z = {1, 0, 0};
+  port.stubMm = 0.0;
+  route::ResolvedNode end;
+  end.id = 2;
+  end.at = {10, 100, 0};
+  res.nodes = {port, end};
+  std::string why;
+  const auto solved = route::Build(r, s, res, &why);
+  INFO(why);
+  REQUIRE(solved);
+  REQUIRE(solved->bends.size() == 1);
+  CHECK_THAT(solved->bends[0].angleDeg, WithinAbs(90.0, 1e-6));
+  CHECK_THAT(solved->bends[0].straightBeforeMm, WithinAbs(0.0, 1e-6));
+  CHECK_THAT(solved->lengthMm, WithinAbs(90.0 + M_PI / 2.0 * 10.0, 1e-6));
+}

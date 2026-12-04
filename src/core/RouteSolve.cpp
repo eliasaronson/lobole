@@ -279,7 +279,7 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
       vias.push_back(nodes[i].at);
   double ta = 0.0, tb = 0.0;
   std::vector<glm::dvec3> pts;
-  const auto assemble = [&] {
+  const auto assemble = [&](bool final) {
     pts.clear();
     pts.push_back(a.o);
     if (a.stop)
@@ -288,11 +288,27 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     if (b.stop)
       pts.push_back(b.o + b.z * (b.stub + tb));
     pts.push_back(b.o);
+    // a stub corner on its origin (stub 0 and no turn) is no corner
+    if (final)
+      pts.erase(std::unique(pts.begin(), pts.end(),
+                            [](const glm::dvec3& p, const glm::dvec3& q) {
+                              return glm::length(p - q) < 1e-9;
+                            }),
+                pts.end());
   };
+  // The tangent length of the bend at corner i. At an end's stub corner the
+  // run comes out of the frame along its Z (into the far one along -Z):
+  // that, not the difference of two points, is the turn's incoming (or
+  // outgoing) direction -- with a stub of 0 the corner starts ON the origin,
+  // and a zero-length difference read as no bend lost the first leg.
   const auto tangentAt = [&](size_t i) {
     if (i == 0 || i + 1 >= pts.size())
       return 0.0;
-    const glm::dvec3 u = pts[i] - pts[i - 1], v = pts[i + 1] - pts[i];
+    glm::dvec3 u = pts[i] - pts[i - 1], v = pts[i + 1] - pts[i];
+    if (a.stop && i == 1)
+      u = a.z;
+    if (b.stop && i + 2 == pts.size())
+      v = -b.z;
     if (glm::length(u) < 1e-9 || glm::length(v) < 1e-9)
       return 0.0;
     const double turn =
@@ -300,7 +316,7 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     return turn < M_PI - 1e-3 ? R * std::tan(turn / 2.0) : 0.0;
   };
   for (int pass = 0; pass < 12; pass++) {
-    assemble();
+    assemble(false);
     const double na = a.stop ? tangentAt(1) : 0.0;
     const double nb = b.stop ? tangentAt(pts.size() - 2) : 0.0;
     const bool done = std::abs(na - ta) < 1e-9 && std::abs(nb - tb) < 1e-9;
@@ -309,7 +325,7 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     if (done)
       break;
   }
-  assemble();
+  assemble(true);
   std::string bendWhy;
   const auto plan = bentpath::Build(pts, R, &bendWhy);
   if (!plan) {
