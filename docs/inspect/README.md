@@ -1466,6 +1466,10 @@ tessellations further apart than both deflections and the contact fuzz) is
 answered on the frame, with no job: no boolean would run on it, and the job
 spent its time tessellating its deep copies again and waiting a frame for
 the answer (`MeshesProveApart`, `src/remote/RemoteInspection.cpp`). The
+proof asks only whether any triangle pair comes within reach
+(`collide::WithinTolerance`) and stops at the first, so a pair that is not
+apart -- most of what a caller who screens with mesh mode first still asks
+exactly -- costs little more than before. The
 answer is the same exact one -- the distance pass refines the face pairs the
 cached meshes name. Measured on the suspension's first 14 occurrences, 91
 named pairs (78 clear, 13 touching): 26.2 s and 78 CPU-s before, 10.9 s and
