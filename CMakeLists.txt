@@ -448,6 +448,7 @@ set(core_sources
     src/core/Document.cpp
     src/core/Units.cpp
     src/core/Occurrence.cpp
+    src/core/BentPath.cpp
     src/core/CamProfileMath.cpp
     src/core/features/CamProfileFeature.cpp
     src/core/ContactFollower.cpp

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/BentPath.h"
 #include "core/Feature.h" // Feature + CADShape (via CADKernel.h)
 
 #include <glm/glm.hpp>
@@ -109,13 +110,7 @@ public:
 
   // BentPath: one bend record per corner, filled by Execute — the schedule a
   // shop bends from, and what a check reads. Transient, like the polyline.
-  struct Bend {
-    glm::dvec3 corner{0.0};
-    double angleDeg = 0.0;       // how far the tube turns at this corner
-    double radius = 0.0;         // the former's radius (the centreline's)
-    double straightBefore = 0.0; // free length before it, mm
-    double rollDeg = 0.0;        // rotation about the tube from the last bend
-  };
+  using Bend = bentpath::Bend;
   [[nodiscard]] const std::vector<Bend>& Bends() const { return m_bends; }
   [[nodiscard]] double Length() const { return m_length; }
 
