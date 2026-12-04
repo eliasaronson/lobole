@@ -13,6 +13,9 @@ Two topic pages carry the detail:
   freewheel, click, worm, intermittent (a carry, a Geneva), contact (a
   follower solved from its cam's shape), and over several mates linear_n,
   epicyclic and planet; and the follower check.
+- [routing.md](routing.md) — routes: hard lines (and, to come, hoses and
+  cables) run between parts, following them, written as parts of their
+  own; the route-type library.
 
 ## Projects and documents
 
@@ -36,6 +39,7 @@ an error):
 | exploded views | named display offsets |
 | motion studies | one mate DOF driven over a range, clash-checked |
 | joints | what holds two occurrences where no fastener does: a weld, a bond, a clamp ([below](#joints-and-attachment)) |
+| routes | hard lines (hoses and cables to come) run between parts, each writing a part of its own ([routing.md](routing.md)) |
 | configurations | occurrence/mate/relation suppression and held mate DOFs ([../configurations/README.md](../configurations/README.md)) |
 | FEM studies | studies on the assembly ([../simulation/README.md](../simulation/README.md)) |
 
@@ -47,7 +51,7 @@ references another document. So an assembly regenerates by a placement pass
 On disk it shares the one `designer-document` format and `kVersion` with parts
 (discriminated by `kind: "assembly"`), one file per item under
 `occurrences/`, `mates/`, `exploded/`, `relations/`, `motion/`,
-`joints/` and `studies/`, so disjoint edits merge without conflict. Field-level detail
+`joints/`, `routes/` and `studies/`, so disjoint edits merge without conflict. Field-level detail
 is in [../versioning/format.md](../versioning/format.md).
 
 ## Occurrences

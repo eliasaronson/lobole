@@ -63,6 +63,8 @@ snapshotted by assembly undo like everything else there. It holds:
     ([Branching](#branching-one-route-is-one-tree)).
 - **`segments`**: pairs of node ids. When there are none, the route is the
   chain of nodes in order, which is the common case: a hose or a brake line.
+  R1 saves no `segments` (every route is a chain); R3 adds the key with
+  the tree.
 - **The section**: a **route type** from the library
   ([Route types](#route-types-a-library-like-materials)), or a custom
   section stated in full:
@@ -101,7 +103,11 @@ the same, beside the material library (`src/cad/CADMaterials.h`):
   minimum and the sleeve's ratio × the bundle diameter.
 - The built-in entries are the common ones with a datasheet behind each
   (brake hose, AN-6/8/10 hose, silicone coolant hose sizes, 3/16" and
-  4.75 mm brake tube, FLRY/TXL wire gauges, a split loom sleeve). A project
+  4.75 mm brake tube, FLRY/TXL wire gauges, a split loom sleeve). Each
+  says whether its numbers were read off that sheet (`verified`). R1
+  carries the brake tube, the brake hose and four Samco silicone sizes
+  (docs/assemblies/routing.md#route-types); the AN-6/8/10 hoses wait for a
+  datasheet that was not found, and the wire and sleeve entries for R3. A project
   adds its own in `project.json`, as it does materials; a project entry must
   state a bend radius or ratio and is refused without.
 - A route names a type (`type:'brake_hose_3mm'`), or states a custom section
@@ -159,7 +165,9 @@ a tangent wherever the node has one.
   - A free end (a branch leaving a breakout) is chosen by the solve below.
 
 - **`rigid`: line-arc-line.** The corners are the stubs' ends and the via
-  points. The path is built by the bent-path builder that tube members
+  points. A stub's corner stands out by the stub PLUS the bend's tangent
+  length, so the straight out of the frame is the stub itself; a via point
+  at an end is the end. The path is built by the bent-path builder that tube members
   already use (`BendPathWire`, `src/core/features/CurveFeature.cpp`), on
   `former_radius`. So a hard line has a bend table (angle, former, straight
   before, roll) for free, and it is refused by the same checks:
@@ -255,11 +263,13 @@ feature that writes geometry into it is listed as not built for that reason
 `add_fastener` does (`src/ui/FastenerActions.cpp` `AddFastener`).
 
 1. **The part.** At `add_route` the app creates a part slot named after the
-   route, in a `Routes` folder (beside `kStandardPartsFolder`,
-   `src/ui/AssemblyActions.h`). It places one occurrence of it, `fixed`, at
+   route, in a `Routes` folder (`ui::kRoutesFolder`,
+   `src/ui/RouteActions.h`). It places one occurrence of it, `fixed`, at
    identity in the assembly's frame, and the route records the slot as
    `partId`. Each segment is a `Curve3D` plus a `Pipe` body:
-   - a rigid segment: kind `bent_path`;
+   - a rigid route: one `bent_path` through all its corners, end to end
+     (its via points are corners, not segment ends, and a hard line has no
+     breakout), so one body;
    - a flexible one: a new kind, **`hermite`**, which stores the span's
      points and scaled tangents and builds the exact piecewise-cubic
      B-spline (`src/core/features/CurveFeature.{h,cpp}`).
@@ -278,6 +288,9 @@ feature that writes geometry into it is listed as not built for that reason
    - The route part's version is excluded from the stamps that
      `AssemblyPartsStale` compares (`src/ui/AssemblyActions.cpp`). The
      route's own write therefore does not start another solve.
+   - A write that would put exactly what the part holds writes nothing, so
+     a project opened and solved reads clean; an undo makes a missing
+     route part again and deletes an orphaned one.
    - `assembly::SolveCount()` asserts one solve per edit.
 
 ### Where the solve runs
@@ -382,7 +395,7 @@ refused before the handler runs, and every unit is in the name
 
 | method | params | flags |
 |---|---|---|
-| `add_route` | `kind:'hose'\|'cable'\|'rigid', nodes:object[], segments?:int[2][], name?, type?, od_mm?, wall_mm?, od_mm_expr?, min_bend_radius_mm?, min_bend_ratio?, former_radius_mm?, slack_pct?, fixed_length_mm?, material?, max_unsupported_mm?` | |
+| `add_route` | `kind:'hose'\|'cable'\|'rigid', nodes:object[], segments?:int[2][], name?, type?, od_mm?, wall_mm?, od_mm_expr?, min_bend_radius_mm?, min_bend_ratio?, former_radius_mm?, slack_pct?, fixed_length_mm?, material?, max_unsupported_mm?` (R1 takes the rigid subset: no `segments`, `slack_pct`, `fixed_length_mm`, `max_unsupported_mm` or `_expr` keys; they arrive with the step that reads them) | |
 | `set_route` | `route, ...` the same fields; `nodes`/`segments` replace whole | |
 | `insert_route_node` | `route, node, after?` (a clip dropped on a run: placed by arc length when `after` is absent) | |
 | `remove_route` | `route` | |
@@ -408,12 +421,14 @@ refused before the handler runs, and every unit is in the name
 - **Answers.** Every route mutation answers the route
   (`RouteJson`: nodes with world positions, segments with `length_mm`,
   `diameter_mm`, `min_radius_mm`, the checks), plus `errored_routes`.
-  - `get_state`'s assembly summary gains `routes` (count) and
-    `errored_routes`.
+  - `get_state` has no assembly summary (it describes a part), so
+    `errored_routes` rides on `solve_assembly` and, beside `errored_mates`,
+    on every answer that carries that.
   - `describe` carries the rows.
 - **SDK** (`python/lobole/sdk.py`):
   - `Asm.route(kind, *nodes, **section)`, where a node is
-    `occ.frame("barb")` or `occ.at(x, y, z)`.
+    `occ.stop("barb")` or `occ.at(x, y, z)` (`occ.frame` already READS a
+    frame where it stands).
   - `Route.wires([...])`, `Route.report(study=...)`.
   - `Part.frame(..., route_bore_mm=..)`.
 - **MCP**: no new tool. `help('add_route')` serves the row and
@@ -512,7 +527,8 @@ docs/versioning/format.md's *Pending changes*.
 Each step lands on its own, with its docs folded into a new
 routing page in docs/assemblies (linked from its README), and its tests tagged `[route]`.
 
-1. **R1: route points, the route object, rigid routes.**
+1. **R1: route points, the route object, rigid routes.** Landed; what it
+   built is docs/assemblies/routing.md, which carries the Known limits.
    - What lands:
      - `Frame`'s route block;
      - the route type library (built-in rigid and hose entries, project
