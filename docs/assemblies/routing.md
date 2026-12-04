@@ -249,9 +249,12 @@ What a solve costs:
 ## Errors
 
 A route whose node does not resolve (an occurrence gone, a frame deleted,
-an occurrence the active configuration suppresses or hides) or whose line
-cannot be bent is errored, naming the node or the points, and its part
-keeps the last good run.
+an occurrence the active configuration suppresses or hides), whose line
+cannot be bent, or whose flexible run bends tighter than its own radius
+(no tube can be swept along a run that folds through itself: a bend under
+the type's minimum but over the tube's own radius is a `bend_radius`
+finding, this is not) is errored, naming the node or the place, and its
+part keeps the last good run.
 
 - Every answer that carries `errored_mates` carries `errored_routes`
   [{id, name, error}] beside it when the assembly has routes; the route

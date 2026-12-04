@@ -195,6 +195,16 @@ TEST_CASE("A hose bent too tight takes the roundest shape and says so",
   CHECK(tight->checks.front().where.has_value());
 }
 
+TEST_CASE("A run bent tighter than its own radius does not build", "[route]") {
+  // Antiparallel ports 6 mm apart: a U of ~3 mm radius, under the 4 mm
+  // tube's own radius -- no tube can be swept along it.
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {0, 0, 0}, {1, 0, 0}, 0.0), Port(2, {0, 6, 0}, {1, 0, 0}, 0.0)};
+  std::string why;
+  CHECK_FALSE(Solve(Hose(), HoseSection(10.0), nodes, &why));
+  CHECK(why.find("fold through itself") != std::string::npos);
+}
+
 TEST_CASE("Slack goes where it bends the run least, not into a fold",
           "[route]") {
   // Two nearly coaxial ports and a via off their line: shared in proportion
@@ -225,8 +235,9 @@ TEST_CASE("Slack goes where it bends the run least, not into a fold",
   CHECK(v->checks.front().status == "pass");
   const std::vector<route::ResolvedNode> straight = {
       Port(1, {0, 0, 0}, {1, 0, 0}), Port(3, {400, 1.5, 0}, {-1, 0, 0})};
-  const auto f = Solve(slack, HoseSection(20.0), straight);
-  REQUIRE(f);
-  CHECK(f->checks.front().status == "fail");
-  CHECK_THAT(f->checks.front().note, ContainsSubstring("via point off"));
+  // (folded tighter than its own radius, no tube can follow it: it does
+  // not build, and the error says where to put a via)
+  std::string why;
+  CHECK_FALSE(Solve(slack, HoseSection(20.0), straight, &why));
+  CHECK_THAT(why, ContainsSubstring("via point off"));
 }

@@ -637,6 +637,24 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   solved->lengthMm = s + stubB;
   solved->nodeS[n - 1] = solved->lengthMm;
   solved->minRadiusMm = std::isinf(minR) ? 0.0 : minR;
+  // A run bent tighter than its own radius folds through itself: no tube
+  // can be swept along it (the Pipe refuses it), so it does not build --
+  // an error, where a bend under the type's minimum is a finding. The 5 %
+  // is the swept arcs' own tolerance against the sampled curvature.
+  if (!std::isinf(minR) && minR < 1.05 * section.odMm / 2.0) {
+    if (why)
+      *why = "the run bends on a " + Fmt(minR) + " mm radius at (" +
+             Fmt(minAt.x) + ", " + Fmt(minAt.y) + ", " + Fmt(minAt.z) +
+             "), tighter than its own " + Fmt(section.odMm / 2.0) +
+             " mm radius: the tube would fold through itself -- " +
+             (solved->lengthMode == "taut"
+                  ? std::string("move a node so the run turns more gently "
+                                "there")
+                  : std::string("its length cannot be placed without a "
+                                "fold: add a via point off the line, or "
+                                "cut it shorter"));
+    return nullptr;
+  }
 
   {
     Check c;
