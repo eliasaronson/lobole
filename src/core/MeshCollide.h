@@ -239,6 +239,14 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
              double below = std::numeric_limits<double>::infinity(),
              Mesh::TriSeed* seed = nullptr);
 
+// Whether any triangle pair of the two cached meshes comes within both
+// deflections plus `margin`: false PROVES the surfaces further apart than
+// `margin`. Stops at the first pair it finds, so a close pair answers at
+// once (MeshesProveApart's question, asked of every named interference).
+// True when either shape has no triangles: nothing is proven.
+bool WithinTolerance(const CADShape& a, const glm::dmat4& xfA,
+                     const CADShape& b, const glm::dmat4& xfB, double margin);
+
 // Convenience: build (or reuse) meshes for two shapes and test them.
 // Cached by CADShape::PlacementId — geometry AND placement, because a rigid
 // Transformed() shares the underlying shape — so a sweep over N occurrences

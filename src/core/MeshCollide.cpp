@@ -931,6 +931,16 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
   return out;
 }
 
+bool WithinTolerance(const CADShape& a, const glm::dmat4& xfA,
+                     const CADShape& b, const glm::dmat4& xfB, double margin) {
+  const auto ma = CachedMesh(a);
+  const auto mb = CachedMesh(b);
+  if (!ma || !mb || ma->Empty() || mb->Empty())
+    return true;
+  const double cutoff = ma->Deflection() + mb->Deflection() + margin;
+  return ma->AnyWithin(xfA, *mb, xfB, cutoff).has_value();
+}
+
 void Warm(const CADShape& shape) { (void)CachedMesh(shape); }
 
 void Forget(const CADShape& shape) {

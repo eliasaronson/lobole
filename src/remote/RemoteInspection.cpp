@@ -2746,9 +2746,10 @@ bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
     for (const Body& y : b) {
       if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
         continue;
-      const collide::Gap g =
-          collide::Distance(x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0));
-      if (!g.known || g.distance - g.tolerance <= margin)
+      // Stops at the first triangle pair within reach: a pair that is not
+      // apart (most named pairs a caller still asks exactly) costs little.
+      if (collide::WithinTolerance(x.shape, glm::dmat4(1.0), y.shape,
+                                   glm::dmat4(1.0), margin))
         return false;
     }
   return true;
