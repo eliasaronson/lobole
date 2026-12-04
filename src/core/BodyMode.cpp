@@ -653,10 +653,25 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
     std::vector<std::pair<CADShape, ElementMap>> cuts(bodies.size());
     std::string retried; // the fuzzy retries this cut needed, if any
     bool removed = false; // a body kept the cut: it took material
+    // A body the tool's box does not reach keeps what it was, as one the
+    // boolean found untouched does below, without the boolean, its check and
+    // the classification after it: a 5 mm hole drilled in one of thirty
+    // liners cut all thirty, 0.8 s a hole. The conservative boxes hold each
+    // shape and its tolerances, so a tool that reaches a body, even to touch
+    // it, overlaps its box.
+    glm::dvec3 toolMin, toolMax;
+    shape.GetBoundingBox(toolMin, toolMax);
     for (size_t i = 0; i < bodies.size(); i++) {
       Body& body = bodies[i];
       if (body.reference || body.IsMesh())
         continue;
+      {
+        glm::dvec3 bmin, bmax;
+        body.shape.GetBoundingBox(bmin, bmax);
+        const glm::dvec3 pad(10.0 * Precision::Confusion());
+        if (!BoxesOverlap(toolMin - pad, toolMax + pad, bmin, bmax))
+          continue;
+      }
       CheckedBoolean cut =
           CheckedBooleanNamed(name, BooleanOp::Subtract, body.name, body.shape,
                               body.elementMap, shape, shapeMap, ownerId);

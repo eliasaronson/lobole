@@ -523,6 +523,38 @@ TEST_CASE("The fuzzy tolerance reads an operand's tight size",
   CHECK_THAT(FuzzyTolerance(block, block), WithinRel(1e-5 * diag, 1e-6));
 }
 
+// A cut asks only the bodies its box reaches: one far from the tool keeps
+// its shape and its names exactly (the same TShape), as one the boolean
+// found untouched always did.
+TEST_CASE("A cut leaves a body out of its reach exactly as it was",
+          "[boolean][body-mode]") {
+  std::vector<Body> bodies;
+  bodies.push_back(
+      {"Near",
+       CADShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 20, 5).Shape()), "",
+       1});
+  bodies.push_back(
+      {"Far",
+       CADShape(BRepPrimAPI_MakeBox(gp_Pnt(100, 0, 0), 20, 20, 5).Shape()), "",
+       2});
+  bodies[1].elementMap.names[0] = "far-face";
+  const TopoDS_Shape farBefore = bodies[1].shape.GetShape();
+  const double nearBefore = bodies[0].shape.Volume();
+  const CADShape tool(BRepPrimAPI_MakeCylinder(
+                          gp_Ax2(gp_Pnt(10, 10, -1), gp_Dir(0, 0, 1)), 2.5, 7.0)
+                          .Shape());
+  std::string warning, error;
+  REQUIRE(ApplyBodyMode(bodies, tool, ElementMap{}, ExtrudeMode::Cut, "Hole",
+                        "", 9, &warning, &error));
+  CHECK(error.empty());
+  CHECK(warning.empty());
+  REQUIRE(bodies.size() == 2);
+  CHECK(bodies[1].shape.GetShape().IsEqual(farBefore));
+  CHECK(bodies[1].elementMap.names.at(0) == "far-face");
+  CHECK_THAT(bodies[0].shape.Volume(),
+             WithinRel(nearBefore - M_PI * 2.5 * 2.5 * 5.0, 1e-9));
+}
+
 // docs/modeling/kernel-cases.md: a cylinder of radius 10 along X dipping
 // 0.001 mm into the top of a 60 x 40 x 20 block leaves a groove of 0.0113
 // mm3, 2.4e-7 of the block. The cut was judged by volume alone, under a 1e-6
