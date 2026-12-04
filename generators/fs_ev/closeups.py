@@ -66,8 +66,11 @@ VIEWS = {
                        ()),
     "rear_wing_flaps": ((2400.0, -900.0, 1200.0), (1800.0, 0.0, 850.0),
                         ()),
-    "damper": ((-150.0, -650.0, 750.0), (150.0, -250.0, 520.0),
-               ("Bodywork (car)",)),
+    # the front right damper, eye to eye (fs_suspension: frame eye at
+    # x 89, rocker eye at x -60, both z 299, |y| 254-340), from outboard
+    # and above the wheel
+    "damper": ((-200.0, -720.0, 620.0), (15.0, -297.0, 300.0),
+               ("Bodywork (car)", "Aero (car)")),
     "pedals": ((-150.0, 450.0, 600.0), (-380.0, 0.0, 200.0),
                ("Bodywork (car)",)),
     "tsac_plugs": ((1700.0, -700.0, 900.0), (1450.0, 0.0, 300.0),
