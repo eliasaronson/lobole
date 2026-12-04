@@ -214,9 +214,10 @@ the merge reuses that pass (docs/ui/testing.md#what-a-merge-runs).
 - **`--asan` is the fourth, and it runs NOWHERE else.** The sanitizers CI job
   is `workflow_dispatch` only: a cold compile plus ~98 min on runner hardware
   against ~6 here, and the weekly cron it replaced sat red for three weeks
-  unread. So run `tools/ci-local.sh --asan` when it earns its minutes —
-  before a release, after touching ownership or threading, when chasing a
-  crash — not on a cadence. The one thing it cannot see is what only Ubuntu's
+  unread. So run `tools/ci-local.sh --asan` only for release work and when
+  chasing a specific bug (a crash, a heap corruption, a leak) — not on a
+  cadence and not as a pre-merge check; in a fresh worktree its cold
+  compile alone takes over half an hour. The one thing it cannot see is what only Ubuntu's
   apt OpenCASCADE shows (nix's OCCT does not leak the STEP controller the way
   it does); dispatch the CI job by hand for that.
 - **A format change never picks its number: write `vNEXT`.** Raise
