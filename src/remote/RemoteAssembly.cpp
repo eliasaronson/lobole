@@ -35,6 +35,7 @@
 #include "ui/FlexibleActions.h"
 #include "ui/JointTool.h"
 #include "ui/RetainingRingActions.h"
+#include "ui/RouteActions.h"
 #include "ui/SphericalActions.h"
 #include <map>
 #include <set>
@@ -571,9 +572,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "such placement per path: {occurrence, name, configuration_id, "
      "placed_by_mates, placed_by_transform, mates[]{path, id, name, status, "
      "error?, residual_mm?, rotation_deg?, offset?}} or its `error` when it "
-     "could not move.",
+     "could not move. `errored_routes` [{id, name, error}] when the "
+     "assembly has routes: those this solve left errored "
+     "(docs/assemblies/routing.md#errors).",
      "", remote::NoFlags,
-     "errored_mates:int, mates:{id:int, name:string, status:string, "
+     "errored_mates:int, errored_routes?:object[], mates:{id:int, "
+     "name:string, status:string, "
      "error?:string, residual_mm?:number}[], occurrences:int, "
      "placed:int, placed_by_mates:int, placed_by_transform:int, "
      "dof?:int, loop_mates?:int, loops_closed?:bool, "
@@ -3210,6 +3214,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           OccurrenceCandidates(*state.assembly));
     const uint64_t gone = p.contains("id") ? p.at("id").get<uint64_t>()
                                            : p.at("occurrence").get<uint64_t>();
+    // A route's part goes with its route (docs/assemblies/routing.md).
+    for (const Route& r : state.assembly->GetRoutes())
+      if (r.occurrenceId == gone)
+        throw std::runtime_error(
+            "occurrence " + std::to_string(gone) + " is route '" + r.name +
+            "''s part: remove_route {route: " + std::to_string(r.id) +
+            "} removes the route and its part");
     if (!state.assembly->RemoveOccurrence(gone)) {
       state.assemblyHistory.undo
           .pop_back(); // nothing changed; drop the snapshot
@@ -3322,6 +3333,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "no occurrence with id " + std::to_string(occId) +
           ". Occurrences: " + OccurrenceCandidates(*state.assembly));
+    // A route's part stands fixed at the origin: its run is in the
+    // assembly's frame, placed by the parts it passes.
+    if (m == "set_occurrence_transform" || m == "set_occurrence_fixed")
+      for (const Route& r : state.assembly->GetRoutes())
+        if (r.occurrenceId == occId)
+          throw std::runtime_error(
+              "'" + occ->name + "' is route '" + r.name +
+              "''s part, placed by its stops and via points: move what it "
+              "runs between, or set_route");
     // The two a flexible placement is made of go through the SAME actions as
     // the occurrence panel's checkbox and picker (ui/FlexibleActions.h), each
     // its own undo step and solve.
@@ -3504,6 +3524,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // can only ever fail to solve (which is what it used to do, reporting
       // "the part document is not loaded" — a missing-file message for a
       // file that is not missing).
+      // A route's part is placed by its stops, as a loop's closing mate is
+      // an output (docs/assemblies/routing.md#the-route-part).
+      if (o != nullptr && ui::IsRoutePart(state, o->partId))
+        throw std::runtime_error(
+            "'" + o->name + "' is " +
+            ui::RouteOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
+            "'s part: a run is placed by the parts it passes, so it takes "
+            "no mate. Mate those parts, or move a stop with set_route");
       if (!c.value("origin", false) && c.contains("face") && o != nullptr) {
         // v57: a face anchor on a sub-assembly is fine WITH a path naming the
         // part inside it whose face is meant — "bolt this bracket to the

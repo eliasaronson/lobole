@@ -1,0 +1,4 @@
+{"features": 4, "bodies": 1, "volumes": [24.0],
+ "route_owner": {"assembly": 3, "route": 2},
+ "frame_routes": {"Port": {"bore_mm": 6.0, "stub_mm": 8.0, "internal_mm": 12.5},
+                  "Clip": {"bore_mm": 5.0}}}

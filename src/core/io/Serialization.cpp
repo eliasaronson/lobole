@@ -429,6 +429,9 @@ json DocumentEnvelope(const Document& doc) {
   // (docs/assemblies/README.md#part-sources).
   if (doc.PartSource().IsSet())
     j["source"] = partsource::ToJson(doc.PartSource());
+  if (doc.RouteOwnerOf().IsSet()) // vNEXT
+    j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
+                  {"route", doc.RouteOwnerOf().route}};
   return j;
 }
 
@@ -1187,6 +1190,7 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "print_settings",
     "hand_names",
     "source",
+    "route",
     "features",
     "studies",
     "configurations"};
@@ -1282,6 +1286,12 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   }
   if (j.contains("source")) // v249
     doc.SetPartSource(partsource::FromJson(j.at("source")));
+  if (j.contains("route")) { // vNEXT: the route this part is the output of
+    const json& rj = j.at("route");
+    readctx::RefuseUnknownKeys(rj, {"assembly", "route"}, "route owner");
+    doc.SetRouteOwner(
+        {rj.at("assembly").get<uint64_t>(), rj.at("route").get<uint64_t>()});
+  }
 }
 
 // Every asset an image or a Derived snapshot names must be in the store:
@@ -1576,6 +1586,29 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
+    // Routes (vNEXT) as joints: file-per-route under routes/.
+    const fs::path routeDir = dir / "routes";
+    if (!asmDoc.GetRoutes().empty()) {
+      index["routes"] = json::array();
+      fs::create_directories(routeDir);
+    }
+    std::set<std::string> wantedRoute;
+    for (const Route& rt : asmDoc.GetRoutes()) {
+      const std::string file =
+          std::to_string(IdForFile(rt.id, "route", rt.name)) + "-" +
+          LabelSlug(rt.name) + ".json";
+      if (!WriteTextAtomic(routeDir / file, RouteToJson(rt).dump(2) + "\n",
+                           error))
+        return false;
+      index["routes"].push_back(rt.id);
+      wantedRoute.insert(file);
+    }
+    for (const auto& entry : fs::directory_iterator(routeDir, ec)) {
+      if (entry.path().extension() == ".json" &&
+          !wantedRoute.contains(entry.path().filename().string()))
+        fs::remove(entry.path(), ec);
+    }
+
     // Motion studies (v87) mirror relations: file-per-study under motion/.
     const fs::path motionDir = dir / "motion";
     if (!asmDoc.GetMotionStudies().empty()) {
@@ -1653,14 +1686,12 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
 // carries its collections inline). `exploded_views` is a key some v55-v57
 // files carry, always empty, that no build ever read.
 constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
-    "format",         "version",
-    "kind",           "units",
-    "occurrences",    "mates",
-    "exploded",       "relations",
-    "motion",         "studies",
-    "assertions",     "joints",
-    "configurations", "active_configuration",
-    "sequence",       "exploded_views"};
+    "format",   "version",        "kind",
+    "units",    "occurrences",    "mates",
+    "exploded", "relations",      "motion",
+    "studies",  "assertions",     "joints",
+    "routes",   "configurations", "active_configuration",
+    "sequence", "exploded_views"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1746,6 +1777,11 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       Joint jt = JointFromJson(j);
       maxId = std::max(maxId, jt.id);
       asmDoc->GetJoints().push_back(std::move(jt));
+    });
+    convertAll("routes", "routes", "route", [&](const json& j) { // vNEXT
+      Route rt = RouteFromJson(j);
+      maxId = std::max(maxId, rt.id);
+      asmDoc->GetRoutes().push_back(std::move(rt));
     });
     // Motion studies (v87); a result (v153) beside its study, read current
     // or stale by the app, which can resolve the parts its input hash reads
@@ -2084,6 +2120,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Joint& jt : asmDoc.GetJoints())
         j["joints"].push_back(JointToJson(jt));
     }
+    if (!asmDoc.GetRoutes().empty()) { // absent when none (vNEXT)
+      j["routes"] = json::array();
+      for (const Route& rt : asmDoc.GetRoutes())
+        j["routes"].push_back(RouteToJson(rt));
+    }
     if (!asmDoc.GetSequence().Empty()) // v187
       j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
     if (asmDoc.ActiveConfiguration() != 0) // v31
@@ -2175,6 +2216,11 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             Joint jt = JointFromJson(x);
             maxId = std::max(maxId, jt.id);
             asmDoc->GetJoints().push_back(std::move(jt));
+          });
+          each("routes", [&](const json& x) { // vNEXT
+            Route rt = RouteFromJson(x);
+            maxId = std::max(maxId, rt.id);
+            asmDoc->GetRoutes().push_back(std::move(rt));
           });
           asmDoc->EnsureNextIdAtLeast(maxId + 1);
           each("configurations", [&](const json& x) { // v31

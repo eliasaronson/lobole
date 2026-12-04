@@ -6,6 +6,7 @@
 #include "core/Configuration.h"
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
+#include "core/Route.h"
 #include "core/Units.h"
 #include "core/fem/FemStudy.h"
 #include "core/sketch/ExternalPrint.h"
@@ -388,6 +389,66 @@ struct Joint {
   Connector a;
   Connector b;
   std::optional<WeldSpec> weld; // a weld only
+};
+
+// A ROUTE (docs/assemblies/routing.md): a hose, a cable or a hard line run
+// between parts. Like a mate it is an object of the assembly, reached through
+// occurrences; it is solved after the mates, so it follows them, and it
+// WRITES an ordinary part (`partId`, placed once at `occurrenceId`, fixed at
+// identity) whose bodies are the run -- what the BOM, mass, clash, drawings
+// and exports read with no change.
+//
+// A node is a STOP -- a Frame of a part (`at.anchor.frameId`), the run
+// passing through its origin along its Z: a port at an end, a clip in the
+// middle -- or a VIA point, `pointMm` in the part coordinates of
+// `at.occurrenceId` (through `at.innerPath`), with no direction.
+enum class RouteNodeKind { Stop, Via };
+struct RouteNode {
+  uint64_t id = 0;  // stable within the route
+  std::string name; // optional
+  RouteNodeKind kind = RouteNodeKind::Stop;
+  Connector at;            // a stop's frame; a via's occurrence and path
+  glm::dvec3 pointMm{0.0}; // a via's point, part coordinates
+};
+
+// A section stated in full, when a route names no library type.
+struct RouteSectionSpec {
+  double odMm = 0.0;
+  double wallMm = 0.0;
+  std::optional<double> minBendRadiusMm;
+  std::optional<double> minBendRatio;
+  std::optional<double> formerRadiusMm;
+  std::optional<double> kgPerM;
+  std::string material;
+  bool operator==(const RouteSectionSpec&) const = default;
+};
+
+struct Route {
+  uint64_t id = 0;  // stable, shares the assembly's id counter
+  std::string name; // display label; the route part is named after it
+  RouteKind kind = RouteKind::Rigid;
+  std::vector<RouteNode> nodes; // in order along the run
+  std::string type;             // a route type; "" = `section` in full
+  RouteSectionSpec section;
+  uint64_t partId = 0;       // the part slot it writes
+  uint64_t occurrenceId = 0; // that part's placement here
+
+  // Transient (never saved; the way a mate's error is). `error`: why it does
+  // not build at this pose -- its part keeps the last good run. `solved`:
+  // the last solve. `solvedKey`: the hash of what that solve read (its
+  // content and every node's resolved frame); unchanged, nothing is solved
+  // or written. `writtenStamp`: its part's save stamp after the last write.
+  std::string error;
+  std::shared_ptr<const route::Solved> solved;
+  uint64_t solvedKey = 0;
+  uint64_t writtenStamp = 0;
+
+  const RouteNode* FindNode(uint64_t nodeId) const {
+    for (const RouteNode& n : nodes)
+      if (n.id == nodeId)
+        return &n;
+    return nullptr;
+  }
 };
 
 // A weld or a braze makes the two one piece (a weldment): what the BOM and an
@@ -928,6 +989,14 @@ public:
   bool RemoveJoint(uint64_t id);
   const Joint* FindJointById(uint64_t id) const;
 
+  // Routes (docs/assemblies/routing.md): the same id space and discipline.
+  const std::vector<Route>& GetRoutes() const { return m_routes; }
+  std::vector<Route>& GetRoutes() { return m_routes; }
+  uint64_t AddRoute(Route route);
+  bool RemoveRoute(uint64_t id);
+  Route* FindRouteById(uint64_t id);
+  const Route* FindRouteById(uint64_t id) const;
+
   const std::vector<MotionStudy>& GetMotionStudies() const {
     return m_motionStudies;
   }
@@ -1048,6 +1117,7 @@ private:
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
   std::vector<Joint> m_joints;
+  std::vector<Route> m_routes;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies
   std::shared_ptr<MotionResultCache> m_motionResults; // see MotionResult

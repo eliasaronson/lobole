@@ -165,6 +165,9 @@ void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
   state.projectParameters = state.document->TakeParameters();
   state.projectTables = state.document->TakeTables();
   state.projectTemplates = state.document->TakeTemplates();
+  // A lone part has no assembly and so no routes: its project carries no
+  // route types (a project that does saves in the container form).
+  state.projectRouteTypes.clear();
   state.projectVarHistory = {};
   // The requirements a lone part carries are the project's
   // (docs/requirements/README.md#saved-form); validated when it was read.

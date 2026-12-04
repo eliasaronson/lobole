@@ -7,6 +7,7 @@
 #include "core/Feature.h"
 
 #include <glm/glm.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,19 @@
 //   Offset      another Frame (or the part origin when parentId is 0) moved
 //               by a translation and an XYZ rotation, both expression-driven.
 enum class FrameKind { Explicit, FromElement, Offset };
+
+// What a route wants to know about a frame it passes through
+// (docs/assemblies/routing.md#route-points): the hole the run goes through
+// (a clip's bore, a gland's seal, a barb's outside for a hose), the straight
+// it keeps out of the frame before it may bend (unset: 1.5 x the run's
+// diameter), and the length inside a connector a wire's cut adds.
+// Each number takes an expression of the part's variables.
+struct FrameRoute {
+  ExprValue boreMm;
+  std::optional<ExprValue> stubMm;
+  std::optional<ExprValue> internalMm;
+  bool operator==(const FrameRoute&) const = default;
+};
 
 // A named datum frame as a history feature
 // (docs/assemblies/solver.md#connector-frames). It is the thing a mate
@@ -62,6 +76,13 @@ public:
       visit({rotationExpr[i], rotationDeg[i], ExprQuantity::Angle,
              "rotation_deg/" + k});
     }
+    if (route) {
+      visit({route->boreMm, ExprQuantity::Length, "route/bore_mm"});
+      if (route->stubMm)
+        visit({*route->stubMm, ExprQuantity::Length, "route/stub_mm"});
+      if (route->internalMm)
+        visit({*route->internalMm, ExprQuantity::Length, "route/internal_mm"});
+    }
   }
 
   // The resolved frame, part space: columns X, Y, Z, origin (frame::Build).
@@ -94,6 +115,11 @@ public:
   std::string offsetExpr[3];
   double rotationDeg[3] = {0.0, 0.0, 0.0};
   std::string rotationExpr[3];
+
+  // The route block (v-pending; docs/assemblies/routing.md#route-points):
+  // any Frame can be a route's stop, and one with this block has its fit
+  // checked. Every kind takes one.
+  std::optional<FrameRoute> route;
 
 private:
   glm::dmat4 m_frame{1.0};

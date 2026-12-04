@@ -1146,6 +1146,8 @@ struct ProjectVarSnapshot {
   // ...and the template library (docs/modeling/templates.md#the-library):
   // saving, importing or deleting a template is the same kind of edit.
   std::vector<tmpl::Template> templates;
+  // ...and the project's route types (docs/assemblies/routing.md#route-types).
+  std::vector<route::RouteType> routeTypes;
   uint64_t stamp = 0;
   // When set, applying this entry first rewrites `docRefFrom` -> `docRefTo` in
   // every part's feature/parameter expressions (a project-var rename's ref
@@ -1547,6 +1549,9 @@ struct AppState {
   // A Template instance carries its own definition, so nothing regenerates
   // from this.
   std::vector<tmpl::Template> projectTemplates;
+  // The project's own route types, after the built-in ones
+  // (docs/assemblies/routing.md#route-types); saved in project.json.
+  std::vector<route::RouteType> projectRouteTypes;
   SymbolTable projectSymbols;
   ProjectVarHistory projectVarHistory; // cross-tab undo for project-var edits
 

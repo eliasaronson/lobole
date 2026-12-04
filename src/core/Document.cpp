@@ -314,6 +314,7 @@ Document::Document(const Document& other, bool reuseGeometry)
   // (docs/ui/long-operations.md#heavy-features).
   m_buildsOffFrame = false;
   m_generator = other.m_generator;
+  m_routeOwner = other.m_routeOwner;
   m_sheetMetal = other.m_sheetMetal; // every flange's thickness comes from it
   m_tube = other.m_tube;             // what check_frame and the cut list read
   m_exprProblems = other.m_exprProblems;

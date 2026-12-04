@@ -1441,6 +1441,31 @@ def main():
             for sid in (ct, mod, ih):
                 d.call("remove_study", id=sid)
 
+            # Routes (docs/assemblies/routing.md): a route that cannot be
+            # built where its parts stand is refused before its part's tab,
+            # its occurrence or its undo step exists.
+            rocc = occ["id"]
+            vias = [{"via": {"occurrence": rocc, "point_mm": pt}}
+                    for pt in ([0, 0, 0], [30, 0, 0], [30, 0.5, 0])]
+            line = {"od_mm": 4.75, "wall_mm": 0.7, "min_bend_radius_mm": 10.0}
+            check("a hard line too tight for its former", "add_route",
+                  dict(line, kind="rigid", nodes=vias), needle="former",
+                  tab="Asm")
+            check("a hose before its solve", "add_route",
+                  {"kind": "hose", "nodes": vias[:2],
+                   "type": "brake_hose_3_ptfe"}, needle="R2", tab="Asm")
+            check("a stop on no frame", "add_route",
+                  {"kind": "rigid", "type": "brake_tube_4_75_cunifer",
+                   "nodes": [{"stop": {"occurrence": rocc, "frame": "Nope"}},
+                             vias[1]]}, needle="no Frame", tab="Asm")
+            check("a section without its minimum bend", "add_route",
+                  {"kind": "rigid", "nodes": vias[:2], "od_mm": 4.75,
+                   "wall_mm": 0.7}, needle="min_bend", tab="Asm")
+            check("a type that is not in the library", "add_route",
+                  {"kind": "rigid", "nodes": vias[:2],
+                   "type": "brake_tube_cunifer"},
+                  needle="brake_tube_4_75_cunifer", tab="Asm")
+
             if problems:
                 print("refused_calls_smoke: FAILED")
                 for p in problems:

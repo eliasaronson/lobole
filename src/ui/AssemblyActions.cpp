@@ -6,6 +6,7 @@
 #include "ui/BodyAppearance.h"
 #include "ui/DerivedActions.h" // AuditPartRead
 #include "ui/MotionActions.h"
+#include "ui/RouteActions.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -113,6 +114,16 @@ void DropAssemblySnapshot(AppState& state) {
 }
 
 namespace {
+// The part slots `asmDoc`'s routes write.
+std::set<uint64_t> RoutePartsOf(const AssemblyDocument& asmDoc) {
+  std::set<uint64_t> out;
+  for (const Route& r : asmDoc.GetRoutes())
+    out.insert(r.partId);
+  return out;
+}
+} // namespace
+
+namespace {
 // A snapshot keeps the version and save stamp it was taken at, which later
 // edits may have passed and a save may have recorded: restored as it is, an
 // undo can land on the saved stamp and read clean. So a restore moves both
@@ -126,8 +137,17 @@ void RestoreAssembly(AppState& state, AssemblyDocument restored) {
   // A snapshot's bound values are those of its day: one a variable has
   // moved since is applied again, and only then does the restored pose
   // re-solve (docs/assemblies/README.md#numbers-that-are-expressions).
-  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols))
+  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols)) {
     (void)SolveActiveAssemblyReport(state);
+  } else {
+    // A route's part follows the restored routes: made again for one the
+    // step brought back, rewritten for one whose run differs, deleted for
+    // one it took away (docs/assemblies/routing.md#undo).
+    const uint64_t slot = state.parts[static_cast<size_t>(state.activePart)].id;
+    (void)SyncRoutes(state, *state.assembly, slot);
+  }
+  SweepRouteOrphans(state, *state.assembly,
+                    state.parts[static_cast<size_t>(state.activePart)].id);
 }
 } // namespace
 
@@ -302,6 +322,11 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   const assembly::SolveReport rep = assembly::Solve(
       *state.assembly, resolve, AssemblyResolverFor(state), driven, diagnose);
   state.assembly->BumpVersion(); // solved transforms changed → renderer resync
+  // Routes after the mates, so they follow them
+  // (docs/assemblies/routing.md#where-the-solve-runs). No routes: one test.
+  if (!state.assembly->GetRoutes().empty())
+    (void)SyncRoutes(state, *state.assembly,
+                     state.parts[static_cast<size_t>(state.activePart)].id);
   // Stamp the referenced parts' versions (A4): AssemblyPartsStale compares
   // against these, so a later part edit re-solves on tab activation. Stamped
   // at solve (not render sync) so propagation also works headless.
@@ -313,9 +338,11 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   // plus each nested assembly's own version (moving an occurrence inside a
   // sub changes no part at all, and must still restale the top).
   state.solvedPartVersions.clear();
+  const std::set<uint64_t> routeParts = RoutePartsOf(*state.assembly);
   for (const auto& [slotId, version] : assembly::SubtreeVersions(
            *state.assembly, PartResolverFor(state), AssemblyResolverFor(state)))
-    state.solvedPartVersions[slotId] = version;
+    if (!routeParts.contains(slotId))
+      state.solvedPartVersions[slotId] = version;
   return rep;
 }
 
@@ -333,9 +360,15 @@ int SolveActiveAssemblyDriven(AppState& state, uint64_t mateId, MateDof dof,
 bool AssemblyPartsStale(AppState& state) {
   if (!state.assembly)
     return false;
+  // A route part is the routes' output, rewritten by the solve itself: its
+  // version never asks for another solve
+  // (docs/assemblies/routing.md#the-route-part).
+  const std::set<uint64_t> routeParts = RoutePartsOf(*state.assembly);
   for (const auto& [slotId, version] :
        assembly::SubtreeVersions(*state.assembly, PartResolverFor(state),
                                  AssemblyResolverFor(state))) {
+    if (routeParts.contains(slotId))
+      continue;
     const auto it = state.solvedPartVersions.find(slotId);
     if (it == state.solvedPartVersions.end() || it->second != version)
       return true; // never stamped, or something below regenerated since

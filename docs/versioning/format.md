@@ -399,6 +399,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly may carry `routes` (a directory `routes/`, one file each, its ids in the index's `routes`; inline `routes` in the single-file form), each {`type`: "Route", `id`, `name`, `kind`: `hose` \| `cable` \| `rigid`, `route_type` \| `section` {`od_mm`, `wall_mm`?, `min_bend_radius_mm` \| `min_bend_ratio`, `former_radius_mm`?, `kg_per_m`?, `material`?}, `nodes` [{`id`, `name`?, `stop`: a mate connector on a Frame \| `via` {`occurrence`, `inner_path`?, `point_mm`}}], `part_id`, `occurrence`}; a Frame may carry `route` {`bore_mm`, `stub_mm`?, `internal_mm`?}; a part may carry `route` {`assembly`, `route`}, the route it is the output of; `project.json` may carry `route_types` ([routing](../assemblies/routing.md#saved-form)). An unknown kind or key, a stop that is not a Frame, a section stating both minimum bends or neither, a route type without its minimum bend or under a built-in name, and a bore not above 0 are refused; an older build refuses the keys. Goldens `vNEXT-route` (assembly), `vNEXT-route-port-frame` |
 
 ## Paths in a project
 

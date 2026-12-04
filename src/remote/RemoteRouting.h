@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "remote/RemoteHelpers.h"
+#include "remote/RpcParams.h"
+#include <nlohmann/json.hpp>
+
+#include <optional>
+#include <span>
+#include <string>
+
+class Document;
+namespace ui {
+struct AppState;
+}
+
+// Route RPCs (docs/assemblies/routing.md): routes on the active assembly and
+// the route-type library. Returns the result json when `method` is one of
+// them, std::nullopt otherwise.
+namespace remote {
+
+std::optional<nlohmann::json> HandleRoutingRpc(ui::AppState& state,
+                                               const std::string& method,
+                                               const RpcParams& params);
+
+std::span<const MethodDoc> RoutingMethodDocs();
+
+// `errored_routes` [{id, name, error}] of the active assembly, or null when
+// it has no routes: what every answer carrying `errored_mates` carries
+// beside it (docs/assemblies/routing.md#errors).
+nlohmann::json ErroredRoutesJson(const ui::AppState& state);
+
+// The refusal of an edit that changed a route's part, or "" when `doc` is
+// not one or was not changed (`stampBefore` its save stamp before the call):
+// a route part's content is its route's to write.
+std::string RoutePartEditRefusal(const ui::AppState& state, const Document* doc,
+                                 uint64_t stampBefore);
+
+// Adds to `out.regen` the routes a part edit broke: a stop whose frame is
+// gone from `part`, in every assembly, as `regen.assemblies[].failed` rows
+// owned by the route (docs/assemblies/routing.md#errors).
+void AttachBrokenRoutes(ui::AppState& state, const Document& part,
+                        nlohmann::json& out);
+
+} // namespace remote

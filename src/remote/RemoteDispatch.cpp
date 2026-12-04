@@ -55,6 +55,7 @@
 #include "remote/RemotePrint.h"
 #include "remote/RemoteProject.h"
 #include "remote/RemoteRequirements.h"
+#include "remote/RemoteRouting.h"
 #include "remote/RemoteSheetMetal.h"
 #include "remote/RemoteSimulation.h"
 #include "remote/RemoteSources.h"
@@ -839,6 +840,7 @@ std::span<const std::span<const remote::MethodDoc>> AllMethodTables() {
       remote::TemplateMethodDocs(),
       remote::AssemblyMethodDocs(),
       remote::MotionMethodDocs(),
+      remote::RoutingMethodDocs(),
       remote::InspectionMethodDocs(),
       remote::CatalogMethodDocs(),
       remote::CamMethodDocs(),
@@ -1649,7 +1651,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         Request subRequest;
         subRequest.method = sub;
         subRequest.params = subParams;
+        const Document* subDoc = state.document.get();
+        const uint64_t subStamp = subDoc ? subDoc->SaveStamp() : 0;
         json r = HandleSemantic(subRequest, state, subHandled, subP);
+        // A route's part is its route's to write, inside a batch too.
+        if (state.document.get() == subDoc)
+          if (const std::string why =
+                  remote::RoutePartEditRefusal(state, subDoc, subStamp);
+              !why.empty())
+            throw std::runtime_error(why);
         if (!subHandled)
           throw std::runtime_error(
               "'" + sub +
@@ -1847,6 +1857,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         // DOFs -- gears, rack and pinion, a screw -- are not supported.
         {"mate_types", ContractVocabulary("mate_types")->values},
         {"relation_kinds", ContractVocabulary("relation_kinds")->values},
+        {"route_kinds", ContractVocabulary("route_kinds")->values},
         {"constraint_value_units",
          [] {
            json u = json::object();
@@ -2862,6 +2873,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     return *r;
   if (auto r = remote::HandleMotionRpc(state, m, p))
     return *r;
+  if (auto r = remote::HandleRoutingRpc(state, m, p))
+    return *r;
   if (auto r = remote::HandleAssemblyRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleProjectRpc(state, m, p))
@@ -3416,6 +3429,10 @@ const remote::contract::Vocabulary* ContractVocabulary(std::string_view name) {
                            "a rack and pinion, a screw -- the thing to add is "
                            "a RELATION, not a mate: see add_relation"};
         v["relation_kinds"] = {DocumentIO::RelationKindNames(), ""};
+        v["route_kinds"] = {{route::KindName(RouteKind::Hose),
+                             route::KindName(RouteKind::Cable),
+                             route::KindName(RouteKind::Rigid)},
+                            ""};
         v["material_slugs"] = {CADMaterials::MaterialLibrary::AllSlugs(), ""};
         std::vector<std::string> views;
         for (const conv::NamedView& view : conv::kNamedViews)

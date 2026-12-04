@@ -1,0 +1,17 @@
+{
+  "format": "designer-document",
+  "version": 260,
+  "route": {"assembly": 3, "route": 2},
+  "features": [
+    {"type": "Box", "name": "Box 1", "position": [0, 0, 0],
+     "width": 2, "height": 3, "depth": 4},
+    {"type": "Frame", "id": 2, "name": "Port", "kind": "explicit",
+     "origin": [2, 1.5, 2], "z_axis": [1, 0, 0], "x_axis": [0, 0, 1],
+     "route": {"bore_mm": 6.0, "stub_mm": 8.0, "internal_mm": 12.5}},
+    {"type": "Frame", "id": 3, "name": "Clip", "kind": "explicit",
+     "origin": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0],
+     "route": {"bore_mm": 5.0}},
+    {"type": "Frame", "id": 4, "name": "Plain", "kind": "explicit",
+     "origin": [0, 0, 0], "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+  ]
+}

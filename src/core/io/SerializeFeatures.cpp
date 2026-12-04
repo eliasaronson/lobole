@@ -1782,6 +1782,15 @@ json FeatureToJson(const Feature& feature) {
       break;
     }
     }
+    if (fr->route) { // vNEXT: what a route passing through it reads
+      json rb = json::object();
+      WriteExpr(rb, "bore_mm", fr->route->boreMm);
+      if (fr->route->stubMm)
+        WriteExpr(rb, "stub_mm", *fr->route->stubMm);
+      if (fr->route->internalMm)
+        WriteExpr(rb, "internal_mm", *fr->route->internalMm);
+      j["route"] = std::move(rb);
+    }
   } else if (auto* cv = dynamic_cast<const CurveFeature*>(&feature)) { // v42
     j["kind"] = Curve3DKindToString(cv->kind);
     switch (cv->kind) {
@@ -2723,11 +2732,16 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "circle (centre of the pattern, X toward the first hole); flip? "
      "negates Z. offset: parent_id (a Frame; 0 = the part origin), offset "
      "[x,y,z] (+offset_expr), rotation_deg [rx,ry,rz] (+rotation_expr), "
-     "applied as parent · T · Rx · Ry · Rz",
+     "applied as parent · T · Rx · Ry · Rz. route? {bore_mm, stub_mm?, "
+     "internal_mm?}, each with its _expr: what a route passing through it "
+     "reads -- the hole the "
+     "run goes through, the straight it keeps before it may bend, the "
+     "length inside a connector (docs/assemblies/routing.md#route-points)",
      "kind:'explicit'|'from_element'|'offset', origin?:number[], "
      "origin_expr?:string[], z_axis?:number[], x_axis?:number[], "
      "elements?:object[], parent_id?:int>=0, offset?:number[], "
-     "offset_expr?:string[], rotation_deg?:number[], flip?:bool"},
+     "offset_expr?:string[], rotation_deg?:number[], flip?:bool, "
+     "route?:object"},
     {"Curve3D", 42,
      "kind: fit_spline|control_poly|bent_path|helix; points [[x,y,z]...], "
      "degree?, closed?; bent_path: points are the CORNERS in order and "
@@ -3109,7 +3123,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"Frame",
              {"kind", "origin", "origin_expr", "z_axis", "x_axis", "elements",
               "flip", "parent_id", "offset", "offset_expr", "rotation_deg",
-              "rotation_expr"}},
+              "rotation_expr", "route"}},
             {"Curve3D",
              {"kind", "points", "points_expr", "degree", "degree_expr",
               "closed", "radius", "radius_expr", "origin", "origin_expr",
@@ -4163,6 +4177,34 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       triple("rotation_deg", fr->rotationDeg, /*required=*/false);
       exprTriple("rotation_expr", fr->rotationExpr);
       break;
+    }
+    if (j.contains("route")) { // vNEXT
+      const json& rb = j.at("route");
+      if (!rb.is_object())
+        throw std::runtime_error(std::string("Frame '") + name +
+                                 "': route is {bore_mm, stub_mm?, "
+                                 "internal_mm?}");
+      readctx::RefuseUnknownKeys(rb,
+                                 {"bore_mm", "bore_mm_expr", "stub_mm",
+                                  "stub_mm_expr", "internal_mm",
+                                  "internal_mm_expr"},
+                                 "Frame route");
+      FrameRoute r;
+      (void)rb.at("bore_mm"); // required: the hole the run goes through
+      ReadExpr(rb, "bore_mm", r.boreMm);
+      if (rb.contains("stub_mm"))
+        ReadExpr(rb, "stub_mm", r.stubMm.emplace());
+      if (rb.contains("internal_mm"))
+        ReadExpr(rb, "internal_mm", r.internalMm.emplace());
+      if (!(std::isfinite(r.boreMm.value) && r.boreMm.value > 0.0) ||
+          (r.stubMm && !(std::isfinite(*r.stubMm) && *r.stubMm >= 0.0)) ||
+          (r.internalMm &&
+           !(std::isfinite(*r.internalMm) && *r.internalMm >= 0.0)))
+        throw std::runtime_error(
+            std::string("Frame '") + name +
+            "': route's bore_mm is above 0, and stub_mm and internal_mm "
+            "are not below 0");
+      fr->route = r;
     }
     out = std::move(fr);
   } else if (type == "Curve3D") { // v42

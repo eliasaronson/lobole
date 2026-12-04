@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// The route solve (docs/assemblies/routing.md#where-the-solve-runs): pure. It
+// reads the occurrences' placements after the mates have solved, resolves
+// every node of a route to the assembly's frame, and builds the centreline
+// and its checks. It writes nothing; the app writes the route's part
+// (ui/RouteActions.h) when the key below changed.
+
+#include "core/AssemblySolve.h"
+#include "core/Occurrence.h"
+#include "core/Route.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace route {
+
+// The section `r` is built with: its library type, or its custom section
+// stated in full. nullopt with `why` naming what is missing.
+std::optional<Section> ResolveSection(const Route& r,
+                                      const std::vector<RouteType>& project,
+                                      std::string* why);
+
+// A node as resolved: where it is, the frame's axis for a stop, and the
+// frame's route block when it has one.
+struct ResolvedNode {
+  uint64_t id = 0;
+  std::string label; // "'Barb' (node 1)"
+  bool stop = false;
+  glm::dvec3 at{0.0};
+  glm::dvec3 z{0.0, 0.0, 1.0};
+  std::optional<double> boreMm, stubMm;
+};
+
+struct Resolution {
+  std::vector<ResolvedNode> nodes;
+  std::string error; // a node that does not resolve, named
+  // What a solve of this route reads: its content, its section and every
+  // node's resolved frame. Equal keys solve to equal runs.
+  uint64_t key = 0;
+};
+
+Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
+                   const Section& section, const assembly::PartResolver& parts,
+                   const assembly::AssemblyResolver& assemblies);
+
+// The run through resolved nodes, with its checks: nullptr with `why` when
+// it cannot be built (a rigid line whose straights are too short for its
+// bends, one that doubles back). A check that fails is not an error: a line
+// bent tighter than its tube allows is a design finding, and it is built.
+std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
+                                    const Resolution& nodes, std::string* why);
+
+// Why `r` cannot be added or set as it stands, before anything resolves:
+// too few nodes, a node of no kind it takes, a hose or cable (whose solve
+// arrives in R2), a section neither typed nor stated. "" when it can.
+std::string ShapeRefusal(const Route& r);
+
+// How many times Build has run in this process: what a test counts to show
+// that an unchanged route does no work.
+uint64_t BuildCount();
+
+} // namespace route

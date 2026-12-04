@@ -1239,6 +1239,133 @@ Joint JointFromJson(const json& j) {
   return joint;
 }
 
+// A route (vNEXT, docs/assemblies/routing.md#saved-form): its kind, its
+// nodes (a stop is a mate connector on a Frame, a via an occurrence and a
+// point), its library type or its section in full, and the part it writes.
+json RouteToJson(const Route& r) {
+  json j;
+  j["type"] = "Route";
+  j["id"] = r.id;
+  j["name"] = r.name;
+  j["kind"] = route::KindName(r.kind);
+  if (!r.type.empty()) {
+    j["route_type"] = r.type;
+  } else {
+    const RouteSectionSpec& c = r.section;
+    json sec{{"od_mm", c.odMm}};
+    if (r.kind != RouteKind::Cable)
+      sec["wall_mm"] = c.wallMm;
+    if (c.minBendRadiusMm)
+      sec["min_bend_radius_mm"] = *c.minBendRadiusMm;
+    if (c.minBendRatio)
+      sec["min_bend_ratio"] = *c.minBendRatio;
+    if (c.formerRadiusMm)
+      sec["former_radius_mm"] = *c.formerRadiusMm;
+    if (c.kgPerM)
+      sec["kg_per_m"] = *c.kgPerM;
+    if (!c.material.empty())
+      sec["material"] = c.material;
+    j["section"] = std::move(sec);
+  }
+  json nodes = json::array();
+  for (const RouteNode& n : r.nodes) {
+    json nj{{"id", n.id}};
+    if (!n.name.empty())
+      nj["name"] = n.name;
+    if (n.kind == RouteNodeKind::Stop) {
+      nj["stop"] = ConnectorToJson(n.at);
+    } else {
+      json via{{"occurrence", n.at.occurrenceId},
+               {"point_mm", Vec3ToJson(n.pointMm)}};
+      if (!n.at.innerPath.empty())
+        via["inner_path"] = n.at.innerPath;
+      nj["via"] = std::move(via);
+    }
+    nodes.push_back(std::move(nj));
+  }
+  j["nodes"] = std::move(nodes);
+  j["part_id"] = r.partId;
+  j["occurrence"] = r.occurrenceId;
+  return j;
+}
+
+Route RouteFromJson(const json& j) {
+  readctx::RequireTag(j, "Route", "route");
+  readctx::RefuseUnknownKeys(j,
+                             {"type", "id", "name", "kind", "route_type",
+                              "section", "nodes", "part_id", "occurrence"},
+                             "route");
+  Route r;
+  r.id = j.at("id").get<uint64_t>();
+  r.name = j.value("name", std::string{});
+  const std::string what = "route " + std::to_string(r.id);
+  const std::string kind = j.at("kind").get<std::string>();
+  const auto k = route::KindFromName(kind);
+  if (!k)
+    throw std::runtime_error(what + ": kind '" + kind + "' is not one of " +
+                             route::KindNames());
+  r.kind = *k;
+  if (j.contains("route_type") == j.contains("section"))
+    throw std::runtime_error(what + ": a route names a `route_type` or "
+                                    "states its `section`, one of the two");
+  if (j.contains("route_type"))
+    r.type = j.at("route_type").get<std::string>();
+  if (j.contains("section")) {
+    const json& sec = j.at("section");
+    readctx::RefuseUnknownKeys(sec,
+                               {"od_mm", "wall_mm", "min_bend_radius_mm",
+                                "min_bend_ratio", "former_radius_mm",
+                                "kg_per_m", "material"},
+                               "route section");
+    RouteSectionSpec& c = r.section;
+    c.odMm = sec.at("od_mm").get<double>();
+    c.wallMm = sec.value("wall_mm", 0.0);
+    if (sec.contains("min_bend_radius_mm"))
+      c.minBendRadiusMm = sec.at("min_bend_radius_mm").get<double>();
+    if (sec.contains("min_bend_ratio"))
+      c.minBendRatio = sec.at("min_bend_ratio").get<double>();
+    if (sec.contains("former_radius_mm"))
+      c.formerRadiusMm = sec.at("former_radius_mm").get<double>();
+    if (sec.contains("kg_per_m"))
+      c.kgPerM = sec.at("kg_per_m").get<double>();
+    c.material = sec.value("material", std::string{});
+    if (c.minBendRadiusMm.has_value() == c.minBendRatio.has_value())
+      throw std::runtime_error(what + ": its section states ONE of "
+                                      "`min_bend_radius_mm` or "
+                                      "`min_bend_ratio`");
+  }
+  for (const json& nj : j.at("nodes")) {
+    readctx::RefuseUnknownKeys(nj, {"id", "name", "stop", "via"}, "route node");
+    RouteNode n;
+    n.id = nj.at("id").get<uint64_t>();
+    n.name = nj.value("name", std::string{});
+    if (nj.contains("stop") == nj.contains("via"))
+      throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                               ": a node is a `stop` or a `via`");
+    if (nj.contains("stop")) {
+      n.kind = RouteNodeKind::Stop;
+      n.at = ConnectorFromJson(nj.at("stop"));
+      if (n.at.anchor.frameId == 0)
+        throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                 ": a stop is a Frame of a part (anchor "
+                                 "{frame}), not a face or an origin");
+    } else {
+      const json& v = nj.at("via");
+      readctx::RefuseUnknownKeys(v, {"occurrence", "inner_path", "point_mm"},
+                                 "route via");
+      n.kind = RouteNodeKind::Via;
+      n.at.occurrenceId = v.at("occurrence").get<uint64_t>();
+      if (v.contains("inner_path"))
+        n.at.innerPath = v.at("inner_path").get<std::vector<uint64_t>>();
+      n.pointMm = Vec3FromJson(v.at("point_mm"));
+    }
+    r.nodes.push_back(std::move(n));
+  }
+  r.partId = j.at("part_id").get<uint64_t>();
+  r.occurrenceId = j.at("occurrence").get<uint64_t>();
+  return r;
+}
+
 json MotionStudyToJson(const MotionStudy& s) {
   json j;
   j["type"] = "MotionStudy";

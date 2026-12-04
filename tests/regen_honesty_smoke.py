@@ -481,6 +481,47 @@ def main():
                "which is not picked" in said[0]["warning"],
                f"the round's own answer warns of its run-on: {r['regen']}")
 
+        # --- a part edit that breaks a route's stop ------------------------
+        # Deleting the Frame a hard line leaves from errors the route, and
+        # the delete's own answer says so: a route is an output of the
+        # assembly, and the edit is on another tab
+        # (docs/assemblies/routing.md#errors).
+        d.call("new_project")
+        box(d, (0, 0, 0), (20, 20, 20), "Fitting")
+        port = d.call("add_feature", feature={
+            "type": "Frame", "name": "Port", "kind": "explicit",
+            "origin": [20, 10, 10], "z_axis": [1, 0, 0],
+            "x_axis": [0, 0, 1], "route": {"bore_mm": 6.0}})["id"]
+        tabs = d.call("list_parts")
+        fitting = next(t["name"] for t in tabs["parts"]
+                       if t["index"] == tabs["active"])
+        d.call("add_assembly", name="Lines")
+        occ = d.call("add_occurrence", part=fitting, fixed=True)["id"]
+        line = d.call("add_route", kind="rigid", name="Feed",
+                      type="brake_tube_4_75_cunifer", nodes=[
+                          {"stop": {"occurrence": occ, "frame": "Port"},
+                           "name": "Port"},
+                          {"via": {"occurrence": occ,
+                                   "point_mm": [80, 10, 10]}},
+                          {"via": {"occurrence": occ,
+                                   "point_mm": [80, 60, 10]}}])
+        expect(line["errored_routes"] == [] and "error" not in line,
+               f"the line builds: {line}")
+        d.call("set_active_part", part=fitting)
+        gone = d.call("delete_feature", feature_id=port)
+        reg = gone.get("regen", {})
+        rows = [f for a in reg.get("assemblies", [])
+                if a.get("assembly") == "Lines" for f in a["failed"]]
+        expect(reg.get("ok") is False and rows and
+               rows[0]["owner"] == "route 'Feed'" and
+               "'Port' (node 1)" in rows[0]["error"],
+               f"the delete names the route it broke: {reg}")
+        # ...and the route itself is errored when its assembly solves.
+        d.call("set_active_part", part="Lines")
+        solved = d.call("solve_assembly")
+        expect([r["id"] for r in solved.get("errored_routes", [])] ==
+               [line["id"]], f"solve_assembly names it: {solved}")
+
         print("regen_honesty_smoke: OK")
     finally:
         app.terminate()

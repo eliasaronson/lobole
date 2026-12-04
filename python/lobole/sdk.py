@@ -2497,7 +2497,7 @@ class Part(_Tab):
     @_renamed(rotate=("rotate_deg", "the same degrees per axis"))
     def frame(self, name, of=None, origin=None, z=(0, 0, 1), x=(1, 0, 0),
               parent=None, offset=(0, 0, 0), rotate_deg=(0, 0, 0),
-              flip=False) -> Frame:
+              flip=False, route_bore_mm=None, route_stub_mm=None) -> Frame:
         """A named datum frame (v86). `of=` one element, or several circular
         ones for a bolt circle; `parent=` another frame; otherwise explicit.
 
@@ -2527,6 +2527,16 @@ class Part(_Tab):
             f = {"type": "Frame", "name": name, "kind": "explicit",
                  "z_axis": list(V(z)), "x_axis": list(V(x))}
             _dim3(f, "origin", origin or (0, 0, 0))
+        if route_bore_mm is not None:
+            # What a route passing through it reads: the hole the run goes
+            # through, and the straight it keeps before it may bend
+            # (docs/assemblies/routing.md#route-points).
+            f["route"] = {"bore_mm": float(route_bore_mm)}
+            if route_stub_mm is not None:
+                f["route"]["stub_mm"] = float(route_stub_mm)
+        elif route_stub_mm is not None:
+            raise SdkError("frame: route_stub_mm goes with route_bore_mm, "
+                           "the bore the run passes through")
         fid = self._add(f)["id"]
         return Frame.from_query(self, self.app.frame(frame=fid), id=fid,
                                 name=name)
@@ -2883,6 +2893,24 @@ class Occurrence:
         inner_id = occurrence.id if hasattr(occurrence, "id") else occurrence
         label = name or getattr(occurrence, "name", None) or str(inner_id)
         return InnerOccurrence(self, inner_id, label)
+
+    def stop(self, frame, name=None) -> dict[str, Any]:
+        """A route node: this occurrence's Frame `frame` (name or id), the
+        run passing through its origin along its Z -- a port at an end of
+        the run, a clip in the middle (docs/assemblies/routing.md)."""
+        node = {"stop": {"occurrence": self.id, "frame": frame}}
+        if name:
+            node["name"] = name
+        return node
+
+    def at(self, x, y, z, name=None) -> dict[str, Any]:
+        """A route node: a via point at (x, y, z) in this occurrence's PART
+        coordinates, riding with it -- a hard line's corner."""
+        node = {"via": {"occurrence": self.id,
+                        "point_mm": [float(x), float(y), float(z)]}}
+        if name:
+            node["name"] = name
+        return node
 
     def mate(self, mate) -> InnerMate:
         """A mate INSIDE this flexible sub-assembly placement, named
@@ -3379,6 +3407,23 @@ class Asm(_Tab):
         self.activate()
         ref = _mate_ref("driver", driver)
         return self.app.add_motion_study(**ref, **kw)
+
+    def route(self, kind, *nodes, name=None, type=None,
+              **section) -> dict[str, Any]:
+        """A run between parts (docs/assemblies/routing.md): `kind` rigid
+        (hose and cable wait for the flexible solve), `nodes` in order --
+        `occ.stop("barb")`, `occ.at(x, y, z)` -- and its section: `type=`
+        a library entry (`app.list_route_types()`), or stated in full as
+        `od_mm`, `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
+        `former_radius_mm`, `kg_per_m`, `material`. Returns the route:
+        `length_mm` is its cut length, `checks` its bend, fit and clips."""
+        self.activate()
+        kw = dict(section, kind=kind, nodes=list(nodes))
+        if name:
+            kw["name"] = name
+        if type:
+            kw["type"] = type
+        return self.app.add_route(**kw)
 
     def solve(self) -> SolveAssemblyResult:
         """Run the mate solver. Always answers errored_mates, placed,

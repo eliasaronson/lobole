@@ -449,6 +449,8 @@ set(core_sources
     src/core/Units.cpp
     src/core/Occurrence.cpp
     src/core/BentPath.cpp
+    src/core/Route.cpp
+    src/core/RouteSolve.cpp
     src/core/CamProfileMath.cpp
     src/core/features/CamProfileFeature.cpp
     src/core/ContactFollower.cpp
@@ -1138,6 +1140,7 @@ set(app_sources
     src/ui/SphericalActions.cpp
     src/ui/RetainingRingActions.cpp
     src/ui/FastenerActions.cpp
+    src/ui/RouteActions.cpp
     src/ui/MotionActions.cpp
     src/ui/MotionVideo.cpp
     src/ui/SequencePlayback.cpp
@@ -1182,6 +1185,7 @@ set(app_sources
     src/remote/RemoteConfigurations.cpp
     src/remote/RemoteSheetMetal.cpp
     src/remote/RemoteTube.cpp
+    src/remote/RemoteRouting.cpp
     src/remote/RemoteSources.cpp
     src/remote/RemotePrint.cpp
     src/remote/RemoteRequirements.cpp

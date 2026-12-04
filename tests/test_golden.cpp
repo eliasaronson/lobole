@@ -21,6 +21,7 @@
 #include "core/drawing/DrawingDocument.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/TemplateFeature.h"
@@ -949,6 +950,28 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
   // (docs/assemblies/README.md#part-sources); absent when unsourced.
   if (expect.contains("source"))
     CHECK(partsource::ToJson(doc.PartSource()) == expect.at("source"));
+  // vNEXT: the route a part is the output of, and each Frame's route block
+  // (docs/assemblies/routing.md#saved-form).
+  if (expect.contains("route_owner")) {
+    CHECK(doc.RouteOwnerOf().assembly ==
+          expect.at("route_owner").at("assembly").get<uint64_t>());
+    CHECK(doc.RouteOwnerOf().route ==
+          expect.at("route_owner").at("route").get<uint64_t>());
+  }
+  if (expect.contains("frame_routes")) {
+    nlohmann::json got = nlohmann::json::object();
+    for (size_t i = 0; i < doc.FeatureCount(); i++)
+      if (const auto* fr = dynamic_cast<const FrameFeature*>(doc.GetFeature(i));
+          fr != nullptr && fr->route) {
+        nlohmann::json b{{"bore_mm", fr->route->boreMm.value}};
+        if (fr->route->stubMm)
+          b["stub_mm"] = fr->route->stubMm->value;
+        if (fr->route->internalMm)
+          b["internal_mm"] = fr->route->internalMm->value;
+        got[fr->GetName()] = b;
+      }
+    CHECK(got == expect.at("frame_routes"));
+  }
   // v160: the project's requirements a lone part carries, read back as
   // the requirements they are (docs/requirements/README.md#saved-form).
   {

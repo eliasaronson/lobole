@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// Routes in the app (docs/assemblies/routing.md): adding, changing and
+// removing one, and keeping the part each writes in step with the assembly.
+// The solve itself is core/RouteSolve.h; this is where its output becomes a
+// part document (`the route part`).
+
+#include "core/Occurrence.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class Document;
+
+namespace ui {
+
+struct AppState;
+
+// The folder route parts are filed in, beside kStandardPartsFolder.
+inline constexpr const char* kRoutesFolder = "Routes";
+
+// What SyncRoutes did, for the answer of the call that caused it.
+struct RouteSyncReport {
+  int errored = 0; // routes left in error
+  int written = 0; // route parts rewritten
+};
+
+// Every route of `asmDoc` (the assembly in slot `asmSlotId`) resolved
+// where its occurrences now stand. A route whose key moved is solved and its
+// part rewritten; one whose key did not costs a hash. A route that does not
+// build is errored, naming why, and its part keeps the last good run. A route
+// part that is missing (an undo brought its route back) is made again.
+// Called after every solve of the active assembly and after an undo or redo
+// of it. An assembly with no routes costs one empty test.
+RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
+                           uint64_t asmSlotId);
+// Deletes the route parts of assembly `asmSlotId` whose route it no longer
+// has: what an undo of add_route or a redo of remove_route leaves.
+void SweepRouteOrphans(AppState& state, const AssemblyDocument& asmDoc,
+                       uint64_t asmSlotId);
+
+// The section and the solve of `r` against the active assembly as it stands,
+// on a copy: "" when it builds, else why not. What add_route and set_route
+// refuse on, before anything changes.
+std::string RouteBuildRefusal(AppState& state, const Route& r);
+
+// Adds `r` to the active assembly: one undo step, its part made in the
+// Routes folder and placed fixed at the assembly's origin, then solved.
+// Refused (0, `error` filled) when it does not build here.
+uint64_t AddRoute(AppState& state, Route r, std::string* error);
+// Replaces route `id`'s definition (its part and occurrence are kept).
+bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error);
+// Removes route `id`, its occurrence and its part.
+bool RemoveRoute(AppState& state, uint64_t id, std::string* error);
+
+// The route a part is the output of, as "route 'Line' (id 7) in assembly
+// 'Car'", or "" when it is a part of its own.
+std::string RouteOwnerLabel(const AppState& state, const Document& part);
+// Whether the slot `partId` holds a route part.
+bool IsRoutePart(AppState& state, uint64_t partId);
+
+// The routes of every assembly whose stops name a frame of `part` that no
+// longer resolves there: {assembly name, route, error} for the answer of the
+// part edit that broke them (docs/assemblies/routing.md#errors).
+struct BrokenRoute {
+  std::string assembly;
+  uint64_t route = 0;
+  std::string name;
+  std::string error;
+};
+std::vector<BrokenRoute> RoutesBrokenBy(AppState& state, const Document& part);
+
+} // namespace ui

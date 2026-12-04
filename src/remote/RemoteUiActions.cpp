@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/InspectionContracts.h"
+#include "remote/RemoteRouting.h"
 #include "remote/RemoteServer.h"
 
 #include "remote/InstanceRegistry.h"
@@ -1416,6 +1417,36 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                                "cannot be rolled back.";
           RespondError(request.client, request.id, message);
           continue;
+        }
+        // A route's part is its route's to write
+        // (docs/assemblies/routing.md#the-route-part): an edit that changed
+        // one is taken back whole and refused, naming the route.
+        if (state.document.get() == docBefore) {
+          if (const std::string why = remote::RoutePartEditRefusal(
+                  state, docBefore, saveStampBefore);
+              !why.empty()) {
+            RespondError(request.client, request.id,
+                         why + (marks ? rolledBack()
+                                      : std::string(" The call had already "
+                                                    "run and reaches outside "
+                                                    "the document, so it "
+                                                    "could not be rolled "
+                                                    "back.")));
+            continue;
+          }
+        }
+        // Beside every errored_mates, the routes the same solve left
+        // errored; and a part edit that broke a route's stop says so in its
+        // own regen (docs/assemblies/routing.md#errors).
+        if (result.is_object()) {
+          if (result.contains("errored_mates") &&
+              !result.contains("errored_routes"))
+            if (json er = remote::ErroredRoutesJson(state); !er.is_null())
+              result["errored_routes"] = std::move(er);
+          if (result.contains("regen") && state.document &&
+              state.document.get() == docBefore &&
+              state.document->SaveStamp() != saveStampBefore)
+            remote::AttachBrokenRoutes(state, *state.document, result);
         }
         const std::optional<EditMarks> marksTaken = marks;
         marks.reset();

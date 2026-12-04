@@ -357,6 +357,37 @@ const Joint* AssemblyDocument::FindJointById(uint64_t id) const {
   return nullptr;
 }
 
+uint64_t AssemblyDocument::AddRoute(Route route) {
+  route.id = m_nextId++;
+  m_routes.push_back(std::move(route));
+  m_version++;
+  return m_routes.back().id;
+}
+
+bool AssemblyDocument::RemoveRoute(uint64_t id) {
+  const auto it = std::find_if(m_routes.begin(), m_routes.end(),
+                               [id](const Route& r) { return r.id == id; });
+  if (it == m_routes.end())
+    return false;
+  m_routes.erase(it);
+  m_version++;
+  return true;
+}
+
+Route* AssemblyDocument::FindRouteById(uint64_t id) {
+  for (Route& r : m_routes)
+    if (r.id == id)
+      return &r;
+  return nullptr;
+}
+
+const Route* AssemblyDocument::FindRouteById(uint64_t id) const {
+  for (const Route& r : m_routes)
+    if (r.id == id)
+      return &r;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddMotionStudy(MotionStudy study) {
   study.id = m_nextId++;
   m_motionStudies.push_back(std::move(study));

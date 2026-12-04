@@ -6,6 +6,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h" // RequestDrawingUpdate
 #include "ui/RendererSync.h"
+#include "ui/RouteActions.h"
 
 #include "core/Units.h"
 #include "ui/AppActionsInternal.h" // SharedBody / PartRenderCacheStore
@@ -143,6 +144,9 @@ void SyncProjectScope(AppState& state) {
       (void)assembly::Solve(*a, PartResolverFor(state),
                             AssemblyResolverFor(state));
       a->BumpVersion();
+      // Its routes follow the placements the variable moved.
+      if (!a->GetRoutes().empty())
+        (void)SyncRoutes(state, *a, state.parts[i].id);
     }
   }
   // Every job and drawing reads them too (docs/cam/README.md and
@@ -489,6 +493,7 @@ void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
   state.projectParameters = s.params;
   state.projectTables = s.tables;
   state.projectTemplates = s.templates;
+  state.projectRouteTypes = s.routeTypes;
   SyncProjectScope(state);
 }
 // Pushes a project-var undo entry capturing the PRE-edit table (restored on
@@ -500,6 +505,7 @@ void PushProjectVarUndo(AppState& state, std::vector<Parameter> preEdit,
   s.params = std::move(preEdit);
   s.tables = state.projectTables;
   s.templates = state.projectTemplates;
+  s.routeTypes = state.projectRouteTypes;
   s.stamp = NextActionStamp();
   s.docRefFrom = std::move(undoRefFrom);
   s.docRefTo = std::move(undoRefTo);
@@ -704,6 +710,7 @@ bool UndoProjectVars(AppState& state) {
   redoEntry.params = state.projectParameters;
   redoEntry.tables = state.projectTables;
   redoEntry.templates = state.projectTemplates;
+  redoEntry.routeTypes = state.projectRouteTypes;
   redoEntry.stamp = entry.stamp;
   redoEntry.docRefFrom = entry.docRefTo;
   redoEntry.docRefTo = entry.docRefFrom;
@@ -722,6 +729,7 @@ bool RedoProjectVars(AppState& state) {
   undoEntry.params = state.projectParameters;
   undoEntry.tables = state.projectTables;
   undoEntry.templates = state.projectTemplates;
+  undoEntry.routeTypes = state.projectRouteTypes;
   undoEntry.stamp = entry.stamp;
   undoEntry.docRefFrom = entry.docRefTo;
   undoEntry.docRefTo = entry.docRefFrom;

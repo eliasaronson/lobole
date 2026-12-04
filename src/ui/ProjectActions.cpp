@@ -518,7 +518,7 @@ static bool WriteProject(AppState& state, const std::string& path,
   if (state.parts.size() == 1 && state.parts[0].kind == DocKind::Part &&
       state.document->GetParameters().empty() && state.tabFolders.empty() &&
       state.sections.empty() && state.parts[0].folder.empty() &&
-      LoneRequirementsFit(state)) {
+      state.projectRouteTypes.empty() && LoneRequirementsFit(state)) {
     // Fold the project scope into the doc for the write (they reload as project
     // scope), then restore the (empty) local table.
     std::vector<Parameter> localBackup = state.document->TakeParameters();
@@ -575,6 +575,10 @@ static bool WriteProject(AppState& state, const std::string& path,
     // The template library: additive, like the tables.
     if (!state.projectTemplates.empty())
       index["templates"] = tmpl::LibraryToJson(state.projectTemplates);
+    // The project's route types (docs/assemblies/routing.md#route-types):
+    // additive, like the templates.
+    if (!state.projectRouteTypes.empty())
+      index["route_types"] = route::TypesToJson(state.projectRouteTypes);
     // Phase V: project-scope variables live in the project envelope, beside
     // active/documents. Per-part index.json `parameters` are that part's LOCAL
     // scope (usually empty now that set_variable defaults to project).
@@ -832,9 +836,9 @@ void RefuseDocumentIds(const nlohmann::json& docs) {
 void CheckProjectIndex(const nlohmann::json& index) {
   readctx::RefuseUnknownKeys(index,
                              {"format", "version", "active", "catalogs",
-                              "tables", "templates", "parameters", "folders",
-                              "sections", "documents", "parts",
-                              "requirements_next_id"},
+                              "tables", "templates", "route_types",
+                              "parameters", "folders", "sections", "documents",
+                              "parts", "requirements_next_id"},
                              "project");
   if (index.contains("format") &&
       index.at("format") != nlohmann::json("designer-project"))
@@ -930,6 +934,7 @@ void CheckProjectIndex(const nlohmann::json& index) {
   (void)catalog::Deserialize(index.value("catalogs", nlohmann::json::array()));
   (void)lookuptable::ListFromJson(index.value("tables", nlohmann::json()));
   (void)tmpl::LibraryFromJson(index.value("templates", nlohmann::json()));
+  (void)route::TypesFromJson(index.value("route_types", nlohmann::json()));
 }
 
 } // namespace
@@ -1214,6 +1219,8 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     // project that silently lost a template could not update one.
     auto loadedTemplates =
         tmpl::LibraryFromJson(index.value("templates", nlohmann::json()));
+    auto loadedRouteTypes =
+        route::TypesFromJson(index.value("route_types", nlohmann::json()));
 
     // This branch never goes through ReplaceDocument, so it releases the
     // per-part render cache itself — same id-reuse hazard — and the drawing
@@ -1282,6 +1289,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     state.projectParameters.clear();
     state.projectTables = std::move(loadedTables);
     state.projectTemplates = std::move(loadedTemplates);
+    state.projectRouteTypes = std::move(loadedRouteTypes);
     state.projectVarHistory = {};
     state.requirements = std::move(loadedRequirements);
     state.nextRequirementId = index.value("requirements_next_id", uint64_t{1});

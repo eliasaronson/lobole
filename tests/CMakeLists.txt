@@ -26,6 +26,7 @@ add_executable(designer_tests
     ${SANITIZER_DEFAULTS_SRC}
     test_assembly_flatten.cpp
     test_attachment.cpp
+    test_route.cpp
     test_step_export.cpp
     test_face_appearance.cpp
     test_cam_workholding.cpp

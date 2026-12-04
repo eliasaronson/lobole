@@ -226,6 +226,22 @@ public:
     MarkEdited();
   }
 
+  // The ROUTE this part is the output of
+  // (docs/assemblies/routing.md#the-route-part): the assembly's slot id and the
+  // route's id there, both 0 for a part of one's own. Its content is the
+  // route's to write; an edit of it is refused naming the route.
+  struct RouteOwner {
+    uint64_t assembly = 0;
+    uint64_t route = 0;
+    bool IsSet() const { return route != 0; }
+    bool operator==(const RouteOwner&) const = default;
+  };
+  const RouteOwner& RouteOwnerOf() const { return m_routeOwner; }
+  void SetRouteOwner(RouteOwner owner) {
+    m_routeOwner = owner;
+    MarkEdited();
+  }
+
   const catalog::Json& GetCatalogs() const { return m_catalogs; }
   // Save scaffolding, like SetParametersRaw below: the project's catalogs go
   // in for a write and come straight back out, so neither stamps.
@@ -915,6 +931,7 @@ private:
       m_assets; // v49 image pixels
   std::vector<Body> m_bodies;
   catalog::Json m_generator = nullptr;
+  RouteOwner m_routeOwner; // saved; see RouteOwnerOf()
   catalog::Json m_catalogs = catalog::Json::array();
   std::vector<lookuptable::Table> m_tables;
   nlohmann::json m_requirements = nlohmann::json::array();

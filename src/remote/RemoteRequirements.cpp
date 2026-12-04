@@ -9,6 +9,7 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
+#include "remote/RemoteRouting.h"
 #include "remote/RemoteSources.h"
 #include "ui/JointTool.h"   // PrepareActiveAttachment (an attached requirement)
 #include "ui/PartSources.h" // SourcesStamp (a sourced requirement's key)
@@ -1186,6 +1187,8 @@ json Call(ui::AppState& state, const std::string& method,
   if (auto r = HandleInspectionRpc(state, doc, method, p))
     return *r;
   if (auto r = HandleMotionRpc(state, method, p))
+    return *r;
+  if (auto r = HandleRoutingRpc(state, method, p))
     return *r;
   if (auto r = HandleAssemblyRpc(state, method, p))
     return *r;
