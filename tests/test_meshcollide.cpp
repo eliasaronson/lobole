@@ -459,3 +459,30 @@ TEST_CASE("A seeded, bounded distance is the walk's own", "[collide]") {
                WithinAbs(plain.distance, 1e-12));
   }
 }
+
+// A point against one mesh: its distance (pruned at a bound) and whether it
+// is inside, down the tree -- what the cavity check asks of a skin's
+// tessellation before it classifies a point exactly
+// (docs/inspect/README.md#the-cavity-check-asks-the-mesh-first).
+TEST_CASE("A point's distance to a mesh and whether it is inside",
+          "[collide]") {
+  const CADShape s = CADKernel::Instance().CreateSphere(glm::dvec3(0.0), 10.0);
+  const auto m = collide::Mesh::Build(s, 0.01);
+  REQUIRE(m);
+  const double tol = m->Deflection();
+  for (int k = 0; k < 200; ++k) {
+    // Points on a spiral from the centre out past the surface.
+    const double r = 0.1 * k, t = 0.7 * k, u = 0.37 * k;
+    const glm::dvec3 p(r * std::cos(t) * std::cos(u),
+                       r * std::sin(t) * std::cos(u), r * std::sin(u));
+    if (std::abs(r - 10.0) < 4.0 * tol)
+      continue; // within the tessellation's reach of the surface
+    INFO("r " << r);
+    CHECK(m->Contains(p) == (r < 10.0));
+    // A triangle's middle sags past the chord deflection a little.
+    CHECK_THAT(m->DistanceTo(p), WithinAbs(std::abs(r - 10.0), 4.0 * tol));
+    // Bounded: nothing under a bound below the distance.
+    if (0.5 * std::abs(r - 10.0) > 4.0 * tol)
+      CHECK(std::isinf(m->DistanceTo(p, 0.5 * std::abs(r - 10.0) - 4.0 * tol)));
+  }
+}

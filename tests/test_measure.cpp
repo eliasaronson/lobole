@@ -144,6 +144,12 @@ TEST_CASE("A cavity that reaches outside the body is invalid", "[measure]") {
   REQUIRE(BRepCheck_Analyzer(escaping.GetShape()).IsValid()); // the gap
   CHECK(Measure::InvalidReasons(escaping).find(
             "a cavity reaches outside the body") != std::string::npos);
+  // Points far from the skin are answered by its mesh
+  // (docs/inspect/README.md#the-cavity-check-asks-the-mesh-first): a small
+  // cavity deep inside is sealed, one wholly outside the skin escapes.
+  CHECK(Measure::InvalidReasons(withCavity(gp_Pnt(4, 4, 4), 2.0)).empty());
+  CHECK(Measure::InvalidReasons(withCavity(gp_Pnt(20, 20, 20), 3.0))
+            .find("a cavity reaches outside the body") != std::string::npos);
 }
 
 TEST_CASE("Measure a box's face areas and edge lengths", "[measure]") {

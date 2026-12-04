@@ -2100,12 +2100,42 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
       inside.Perform(p, std::max(tol, Precision::Confusion()));
       return inside.State() == TopAbs_OUT;
     };
+    // Each point is first asked of the skin's tessellation, made once, at a
+    // tenth of the body's deflection (a laid-up wing's 0.9 mm skin is
+    // thinner than the body's): a point further from it than twice its
+    // deflection (four times: a triangle's middle can sag past the stated
+    // chord deflection) is on the same side of the skin as of its triangles,
+    // which a ray parity answers. Only a point nearer than that -- a cavity
+    // coming up to the skin, which is where one poking through the wall is
+    // -- is classified exactly. Every point classified exactly against a
+    // hollow wing's B-spline skin was 14 s of a 15 s check.
+    std::shared_ptr<const collide::Mesh> skinMesh;
+    bool skinMeshed = false;
+    const auto outside = [&](const gp_Pnt& p, double tol) {
+      if (!skinMeshed) {
+        skinMeshed = true;
+        Bnd_Box box;
+        BRepBndLib::Add(outer, box);
+        if (!box.IsVoid()) {
+          const double diag = std::sqrt(box.SquareExtent());
+          skinMesh =
+              collide::Mesh::Build(CADShape(TopoDS_Shape(outer)), 5e-5 * diag);
+        }
+      }
+      if (skinMesh && !skinMesh->Empty()) {
+        const glm::dvec3 q(p.X(), p.Y(), p.Z());
+        const double margin = 4.0 * skinMesh->Deflection() + tol;
+        if (skinMesh->DistanceTo(q, margin) > margin)
+          return !skinMesh->Contains(q);
+      }
+      return out(p, tol);
+    };
     for (TopExp_Explorer sh(solid, TopAbs_SHELL); sh.More(); sh.Next()) {
       if (sh.Current().IsSame(outer))
         continue;
       for (TopExp_Explorer v(sh.Current(), TopAbs_VERTEX); v.More(); v.Next()) {
         const TopoDS_Vertex& vx = TopoDS::Vertex(v.Current());
-        if (out(BRep_Tool::Pnt(vx), BRep_Tool::Tolerance(vx)))
+        if (outside(BRep_Tool::Pnt(vx), BRep_Tool::Tolerance(vx)))
           return true;
       }
       for (TopExp_Explorer e(sh.Current(), TopAbs_EDGE); e.More(); e.Next()) {
@@ -2113,8 +2143,8 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
         if (BRep_Tool::Degenerated(edge))
           continue;
         const BRepAdaptor_Curve c(edge);
-        if (out(c.Value(0.5 * (c.FirstParameter() + c.LastParameter())),
-                BRep_Tool::Tolerance(edge)))
+        if (outside(c.Value(0.5 * (c.FirstParameter() + c.LastParameter())),
+                    BRep_Tool::Tolerance(edge)))
           return true;
       }
     }

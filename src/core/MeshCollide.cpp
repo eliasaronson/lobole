@@ -670,6 +670,43 @@ Mesh::Near Mesh::Nearest(const glm::dmat4& xfA, const Mesh& other,
   return out;
 }
 
+double Mesh::DistanceTo(const glm::dvec3& point, double below) const {
+  if (m_tris.empty() || m_nodes.empty() || !(below > 0.0))
+    return std::numeric_limits<double>::infinity();
+  double best2 = std::isfinite(below) ? below * below : 1e300;
+  const double start2 = best2;
+  // Nearer child first, pruned at the best so far, as Walk does.
+  std::vector<uint32_t> stack{0};
+  const auto boxD2 = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
+    const glm::dvec3 d = glm::max(glm::max(lo - point, point - hi), 0.0);
+    return glm::dot(d, d);
+  };
+  while (!stack.empty()) {
+    const Node& n = m_nodes[stack.back()];
+    stack.pop_back();
+    if (boxD2(n.lo, n.hi) >= best2)
+      continue;
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& t = m_tris[m_order[n.start + i]];
+        if (boxD2(t.lo, t.hi) >= best2)
+          continue;
+        const glm::dvec3 q = ClosestOnTriangle(point, t.a, t.b, t.c);
+        best2 = std::min(best2, glm::dot(q - point, q - point));
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    const bool leftFirst = boxD2(l.lo, l.hi) <= boxD2(r.lo, r.hi);
+    stack.push_back(leftFirst ? n.right : n.left);
+    stack.push_back(leftFirst ? n.left : n.right);
+  }
+  if (best2 >= start2)
+    return std::numeric_limits<double>::infinity();
+  return std::sqrt(best2);
+}
+
 bool Mesh::Contains(const glm::dvec3& point) const {
   if (m_tris.empty())
     return false;
@@ -686,24 +723,54 @@ bool Mesh::Contains(const glm::dvec3& point) const {
   int inside = 0;
   for (const glm::dvec3& dir : dirs) {
     int crossings = 0;
-    for (const Tri& t : m_tris) {
-      // Möller–Trumbore, front and back faces alike.
-      const glm::dvec3 e1 = t.b - t.a, e2 = t.c - t.a;
-      const glm::dvec3 p = glm::cross(dir, e2);
-      const double det = glm::dot(e1, p);
-      if (std::abs(det) < 1e-12)
+    // Down the tree: only the boxes the ray passes through (a slab test),
+    // so a point costs the triangles along its ray, not every triangle.
+    const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+    const auto hits = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
+      double t0 = 0.0, t1 = 1e300;
+      for (int k = 0; k < 3; ++k) {
+        double a = (lo[k] - point[k]) * inv[k];
+        double b = (hi[k] - point[k]) * inv[k];
+        if (a > b)
+          std::swap(a, b);
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+        if (t0 > t1)
+          return false;
+      }
+      return true;
+    };
+    std::vector<uint32_t> stack{0};
+    while (!stack.empty()) {
+      const Node& n = m_nodes[stack.back()];
+      stack.pop_back();
+      if (!hits(n.lo, n.hi))
         continue;
-      const double inv = 1.0 / det;
-      const glm::dvec3 tv = point - t.a;
-      const double u = glm::dot(tv, p) * inv;
-      if (u < 0.0 || u > 1.0)
+      if (n.count == 0) {
+        stack.push_back(n.left);
+        stack.push_back(n.right);
         continue;
-      const glm::dvec3 q = glm::cross(tv, e1);
-      const double v = glm::dot(dir, q) * inv;
-      if (v < 0.0 || u + v > 1.0)
-        continue;
-      if (glm::dot(e2, q) * inv > 1e-9)
-        crossings++;
+      }
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& t = m_tris[m_order[n.start + i]];
+        // Möller–Trumbore, front and back faces alike.
+        const glm::dvec3 e1 = t.b - t.a, e2 = t.c - t.a;
+        const glm::dvec3 p = glm::cross(dir, e2);
+        const double det = glm::dot(e1, p);
+        if (std::abs(det) < 1e-12)
+          continue;
+        const double invDet = 1.0 / det;
+        const glm::dvec3 tv = point - t.a;
+        const double u = glm::dot(tv, p) * invDet;
+        if (u < 0.0 || u > 1.0)
+          continue;
+        const glm::dvec3 q = glm::cross(tv, e1);
+        const double v = glm::dot(dir, q) * invDet;
+        if (v < 0.0 || u + v > 1.0)
+          continue;
+        if (glm::dot(e2, q) * invDet > 1e-9)
+          crossings++;
+      }
     }
     if (crossings % 2 == 1)
       inside++;

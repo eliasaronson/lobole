@@ -1059,8 +1059,17 @@ still names why. A solid with a cavity also has every vertex and edge
 midpoint of each inner shell classified against its outer skin ("a cavity
 reaches outside the body"): `BRepCheck_Analyzer` tests one sample point per
 shell, chosen by face order, so its verdict on a void that pokes through the
-wall followed an order the offset builder takes from shape addresses. A
-solid with an edge only one face uses (`free_edges`) is open, which
+wall followed an order the offset builder takes from shape addresses.
+Each point is asked of the skin's tessellation first, made once at 5e-5 of
+the skin's diagonal (a fortieth of the body's own: a laid-up wing's 0.9 mm
+skin is thinner than that): a point further from its triangles than four times
+their deflection lies on the same side of the skin as of them, which a ray parity
+down the mesh's tree answers (`collide::Mesh::DistanceTo`, `Contains`); only
+a point nearer the skin -- a cavity coming up to it, which is where one
+poking through the wall is -- is classified exactly. Classifying every point
+exactly against the hollow front wing's B-spline skin was 14 s of its 15 s
+check ([below](#the-cavity-check-asks-the-mesh-first)).
+A solid with an edge only one face uses (`free_edges`) is open, which
 `BRepCheck_Analyzer` passes, and is not valid; the count is the one
 `check_print`'s shells and the mesh export's watertightness read
 (`Measure::AnalyzeWatertight`). Only an edge's forward and reversed uses
@@ -1105,6 +1114,22 @@ or the axis faces nowhere and is not counted. A spline face's least radius is sa
 true one between the samples. The requirement kind `min_radius`
 ([requirements](../requirements/README.md#edge-radius)) bounds it.
 
+
+### The cavity check asks the mesh first
+
+Every Boolean runs `Measure::CheckGeometry` on its result
+([a boolean is checked before it is kept](../modeling/README.md#a-boolean-is-checked-before-it-is-kept)),
+and on a hollow laid-up wing the cavity walk above was nearly all of it:
+the front wing's three cavities against its B-spline skin took 14 s of a
+15 s check, ~16 s a fuse and ~200 s of the wing's build, because
+`BRepClass3d_SolidClassifier` rebuilds its maps and intersects its ray with
+every B-spline edge near it for each point. Screened by the skin's mesh, the
+same check takes 1.45 s, the rear wing's 9.3 s 0.7 s,
+with the same verdicts. A cavity's surfaces cannot simply be proven apart
+from the skin's and one point classified: the wing's aft web comes within
+0.06 mm of the skin, so the per-point screen is what holds.
+`[collide]` `A point's distance to a mesh and whether it is inside`; the
+cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`

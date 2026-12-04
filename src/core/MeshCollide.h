@@ -147,6 +147,13 @@ public:
                                                   const glm::dmat4& xfB,
                                                   double cutoff) const;
 
+  // How far `point` (in this mesh's local frame) is from the nearest
+  // triangle; only a distance under `below` is looked for (infinity when
+  // none is).
+  [[nodiscard]] double
+  DistanceTo(const glm::dvec3& point,
+             double below = std::numeric_limits<double>::infinity()) const;
+
   // Is `point` (in this mesh's local frame) inside the closed surface? A ray
   // parity count, so a body wholly inside another still counts as a clash
   // even though no triangle of theirs crosses.
