@@ -1179,6 +1179,11 @@ struct StudySiblings {
   // held, so a loaded one without a support of its own is not refused
   // here (the tied solve names a motion they leave free).
   std::vector<std::string> heldThroughTie;
+  // Each shell region's tie, by name: the shell's body first, then the
+  // solids it ties. A study that solves one of them solves all of them --
+  // a tied solid is planned because it is tied, not only when a load or
+  // support of its own names it.
+  std::vector<std::vector<std::string>> tieGroups;
 };
 
 // (Document is forward-declared at global scope by FemStudy.h.)

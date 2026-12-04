@@ -319,13 +319,18 @@ StudySiblings SiblingsOf(const SimContext& ctx) {
       continue;
     sib.heldThroughTie.insert(sib.heldThroughTie.end(), r.tie.begin(),
                               r.tie.end());
+    std::vector<std::string> group;
     if (!r.body.empty())
-      sib.heldThroughTie.push_back(r.body);
+      group.push_back(r.body);
     else if (ctx.part != nullptr && !r.faces.empty()) {
       ResolvedFace rf;
       if (ResolveFace(*ctx.part, r.faces.front(), "shell face", rf, nullptr))
-        sib.heldThroughTie.push_back(ctx.part->GetBodies()[rf.bodyIndex].name);
+        group.push_back(ctx.part->GetBodies()[rf.bodyIndex].name);
     }
+    sib.heldThroughTie.insert(sib.heldThroughTie.end(), group.begin(),
+                              group.end());
+    group.insert(group.end(), r.tie.begin(), r.tie.end());
+    sib.tieGroups.push_back(std::move(group));
   }
   return sib;
 }

@@ -1861,6 +1861,40 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
     for (size_t b = 0; b < bodies.size(); ++b)
       if (!bodies[b].reference)
         perBody[static_cast<int>(b)].settings.maxSize = study.meshSize;
+  // A shell and the solids tied to it are solved as one system
+  // (docs/simulation/README.md#a-shell-tied-to-a-solid): one of them
+  // solved is all of them solved, so a bracket tied to a loaded panel is
+  // planned with it although nothing of its own names it.
+  if (siblings != nullptr && !siblings->tieGroups.empty()) {
+    const auto indexOf = [&](const std::string& name) {
+      int found = -1;
+      for (size_t b = 0; b < bodies.size(); ++b)
+        if (!bodies[b].reference && bodies[b].name == name) {
+          if (found >= 0)
+            return -1; // two bodies of the name: the shell plan refuses it
+          found = static_cast<int>(b);
+        }
+      return found;
+    };
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const std::vector<std::string>& group : siblings->tieGroups) {
+        std::vector<int> members;
+        bool solved = false;
+        for (const std::string& name : group)
+          if (const int b = indexOf(name); b >= 0) {
+            members.push_back(b);
+            solved = solved || perBody.count(b) > 0;
+          }
+        if (solved)
+          for (const int b : members)
+            if (!perBody.count(b)) {
+              perBody[b].settings.maxSize = study.meshSize;
+              grew = true;
+            }
+      }
+    }
+  }
   if (perBody.empty())
     return fail(study.freeFree ? "a free-free study has no body to solve: "
                                  "the part has no solid"
@@ -2762,9 +2796,17 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
         heldNodes.push_back(hn);
       }
     }
+    // A solid tied to a shell is held through the tie
+    // (docs/simulation/README.md#a-shell-tied-to-a-solid): the tied solve
+    // names a motion the pair leaves free.
+    bool tiedToShell = false;
+    for (const StudyBodyPlan& o : plan.bodies)
+      if (o.shell && std::find(o.shell->tied.begin(), o.shell->tied.end(),
+                               bp.bodyIndex) != o.shell->tied.end())
+        tiedToShell = true;
     if (fixedSet.empty() && pins.empty() && bp.contacts.empty() &&
         heldNodes.empty() && plan.type != AnalysisType::Thermal &&
-        !plan.freeFree)
+        !plan.freeFree && !tiedToShell)
       return fail("body '" + bp.bodyName + "': fixed face meshed to no nodes");
 
     // Each contact: the body's facets against its partner's, a rigid

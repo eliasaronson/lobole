@@ -4796,7 +4796,9 @@ bodies of a part are not bonded otherwise) solved with the shell in one
 static or modal system (`fem::SolveTiedShell`, `src/core/fem/FemShellStudy.cpp`) --
 a panel bonded to a machined bracket, a skin on a solid root. Each tied
 body is planned and meshed as any solid (tet10, its own supports and face
-loads) and joins the shell's model (`shell::Model::solid`: its nodes three
+loads), and is planned because it is tied: a study that solves the shell
+solves every solid it ties, and one that solves a tied solid its shell, though
+no load or support of its own names them (`StudySiblings::tieGroups`) and joins the shell's model (`shell::Model::solid`: its nodes three
 DOF each, their rotations not numbered; tet10 elements; gravity
 consistent over each straight tet). Every node of its surface within a
 fiftieth of the shell's thickest wall of the shell body's B-Rep (where the
@@ -4824,8 +4826,11 @@ the part, tied by two shells, in a bonded group or beside a contact, a pin
 or contact on it, a held support in a frame of its own, and a tie that
 touches nothing ("none of its surface touches"). A shell tied to a solid,
 or a solid tied to a shell, needs no support of its own as long as one of
-them is held (`StudySiblings::heldThroughTie`); the solve names a motion
-they leave free.
+them is held (`StudySiblings::heldThroughTie`), at planning and at meshing
+alike; the solve names a motion they leave free. Measured (`[shells]`, `A
+solid tied to a shell is solved because it is tied`): a held shell plate and
+a solid bracket tied to its far end, loaded on the plate and then on the
+bracket alone, the plate's support carrying all of it.
 
 The factor is the shell's direct one over both; a tet10 block fills in
 faster than a shell, so the memory refusal ([the solve](#the-solve)) comes

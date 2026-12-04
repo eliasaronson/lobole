@@ -6,6 +6,7 @@
 // symmetry cut and the geometry check, each through the simulation's one
 // planner and its real run.
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -603,4 +604,97 @@ TEST_CASE("An assembly's lone part takes its suppression, and one beside a "
   CHECK_THAT(
       fem::SimGeometryRefusal(ctx, g, [&](uint64_t) { return &plate.doc; }),
       ContainsSubstring("part simulation's"));
+}
+
+namespace {
+
+// A face of body `body` whose outward normal is `n`.
+ElementRef BodyFace(const Document& doc, size_t body, const glm::dvec3& n) {
+  const Body& b = doc.GetBodies().at(body);
+  for (const auto& [index, name] : b.elementMap.names)
+    if (const auto info = Measure::DescribeFaceAt(b, index))
+      if (info->kind == "plane" && glm::dot(info->normal, n) > 0.999)
+        return ElementRef{b.createdBy, name};
+  return {};
+}
+
+} // namespace
+
+// A solid tied to a shell is planned because it is tied, and held through
+// the tie (docs/simulation/README.md#a-shell-tied-to-a-solid): a 100 x 20 x
+// 2 steel plate solved as a shell, held at its x = 0 rim, with a 20 x 20 x
+// 10 steel bracket standing on its far end, tied to it. Nothing but the
+// tie names the bracket in the first study; in the second its own top
+// carries the load, with no support of its own.
+TEST_CASE("A solid tied to a shell is solved because it is tied",
+          "[fem][simdoc][shells]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: nothing here meshes");
+#endif
+  Document doc;
+  auto plate = std::make_unique<BoxFeature>("Plate", glm::dvec3(0, 0, 0), 100.0,
+                                            20.0, 2.0);
+  plate->SetMaterial("steel");
+  doc.AddFeature(std::move(plate));
+  auto bracket = std::make_unique<BoxFeature>("Bracket", glm::dvec3(80, 0, 2),
+                                              20.0, 20.0, 10.0);
+  bracket->SetMaterial("steel");
+  doc.AddFeature(std::move(bracket));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 2);
+  const std::string plateName = doc.GetBodies()[0].name;
+  const std::string bracketName = doc.GetBodies()[1].name;
+
+  fem::SimGeometry g;
+  fem::ShellRegion r;
+  r.body = plateName;
+  r.thickness = ExprValue(2.0);
+  r.tie = {bracketName};
+  g.shells = {r};
+
+  const auto study = [&](bool onBracket) {
+    fem::Study s;
+    s.name = onBracket ? "Bracket loaded" : "Plate loaded";
+    s.converge = fem::ConvergeMode::Never;
+    fem::Load fixed;
+    fixed.id = 101;
+    fixed.type = fem::LoadType::Fixed;
+    fixed.face = BodyFace(doc, 0, {-1, 0, 0});
+    s.loads.push_back(fixed);
+    fem::Load force;
+    force.id = 102;
+    force.type = fem::LoadType::Force;
+    force.face =
+        onBracket ? BodyFace(doc, 1, {0, 0, 1}) : BodyFace(doc, 0, {1, 0, 0});
+    force.magnitude = 20.0;
+    force.direction = glm::dvec3(0, 0, -1);
+    s.loads.push_back(force);
+    return s;
+  };
+  for (const bool onBracket : {false, true}) {
+    INFO((onBracket ? "the bracket loaded" : "the plate loaded"));
+    fem::SimDocument sim = PartSim(4.0);
+    sim.SetGeometry(g);
+    const uint64_t id = AddStudy(sim, study(onBracket));
+    fem::SimContext ctx = Context(doc);
+    ctx.sim = &sim;
+    fem::StudyPlan plan;
+    std::string err;
+    const bool planned = fem::PlanSimStudy(ctx, id, plan, &err);
+    INFO(err);
+    REQUIRE(planned);
+    REQUIRE(plan.bodies.size() == 2);
+    fem::StudyRuntime rt;
+    const bool ran = fem::RunSimStudy(sim, Context(doc), id, rt, &err);
+    INFO(err);
+    REQUIRE(ran);
+    // The plate's support carries the whole load, the bracket's included.
+    CHECK(Reaction(rt, 101) == Catch::Approx(20.0).epsilon(0.01));
+    bool bracketSolved = false;
+    for (const fem::StudyBodyResult& b : rt.bodies)
+      if (b.bodyName == bracketName)
+        bracketSolved = !b.mesh.tets.empty();
+    CHECK(bracketSolved);
+    CHECK(rt.maxDisplacement > 0.0);
+  }
 }
