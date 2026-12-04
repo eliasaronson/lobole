@@ -68,6 +68,7 @@
 #include "ui/ToleranceActions.h"
 #include "ui/ViewActions.h"
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
@@ -5593,7 +5594,43 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       else
         for (const auto& [idx, name] : bodies[bi].elementMap.edgeNames)
           names[idx] = name;
+      // An on_point query keeps only elements within max_distance of the
+      // point, and an element's box is never farther from it than the
+      // element: a body or an element whose box is past it is passed over
+      // before it is described (an area integral and a classification
+      // each). A tab's face found on an 82-body frame described every face
+      // of every member, 50 ms a call.
+      std::vector<TopoDS_Shape> elems; // by index, when on_point
+      if (onPoint) {
+        const TopoDS_Shape& shape = bodies[bi].shape.GetShape();
+        if (shape.IsNull())
+          continue; // described as no element at all
+        const gp_Pnt at(onPoint->x, onPoint->y, onPoint->z);
+        const Bnd_Box point(at, at);
+        Bnd_Box whole; // the exact geometry's: no point of the body is nearer
+        BRepBndLib::Add(shape, whole, false);
+        if (whole.IsVoid() || whole.Distance(point) > maxDistance)
+          continue;
+        if (wantFaces) {
+          for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+            elems.push_back(ex.Current());
+        } else {
+          TopTools_IndexedMapOfShape edges; // EdgeAt's order
+          TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+          for (int k = 1; k <= edges.Extent(); ++k)
+            elems.push_back(edges(k));
+        }
+      }
       for (int idx = 0; idx < kElementCap; idx++) {
+        if (onPoint) {
+          if (static_cast<size_t>(idx) >= elems.size())
+            break;
+          Bnd_Box box;
+          BRepBndLib::Add(elems[static_cast<size_t>(idx)], box);
+          const gp_Pnt at(onPoint->x, onPoint->y, onPoint->z);
+          if (box.IsVoid() || box.Distance(Bnd_Box(at, at)) > maxDistance)
+            continue;
+        }
         std::string kind;
         double area = 0.0, length = 0.0, radius = 0.0;
         bool hasRadius = false, hasAxis = false;

@@ -113,6 +113,7 @@ def main():
         # A point on the hole's wall, half way down: the bore face alone.
         r = d.call("query_geometry", on_point=[9, 10, 5], expected_count=1)
         expect(r["ok"] and r["matches"][0]["kind"] == "cylinder", r)
+        bore = r
         # A point off every element matches none (here 0.01 above the top
         # rim, outside the default 1e-3 mm), and max_distance widens it.
         off = [at[0], at[1], 10.01]
@@ -160,6 +161,15 @@ def main():
         r = d.call("query_geometry", geometry_type="torus", radius=4,
                    axis=[0, 0, 1], expected_count=1)
         expect(r["ok"], f"one torus face, minor radius 4: {r}")
+        # on_point over two bodies: a body (and an element) whose box is
+        # past max_distance is passed over unasked, and the answer is the
+        # same -- the bore on body 0 as before, the donut's face on body 1.
+        r = d.call("query_geometry", on_point=[9, 10, 5], expected_count=1)
+        expect(r == bore, f"on_point the same with a second body: {r}")
+        r = d.call("query_geometry", on_point=[0, 24, 40], expected_count=1)
+        expect(r["ok"] and r["matches"][0]["body"] == 1
+               and r["matches"][0]["kind"] == "torus",
+               f"on_point on the second body: {r}")
 
         # max_results caps the listing, never the count.
         r = d.call("query_geometry", geometry_type="cylinder", radius=3,
