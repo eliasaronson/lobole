@@ -1239,7 +1239,7 @@ Joint JointFromJson(const json& j) {
   return joint;
 }
 
-// A route (vNEXT, docs/assemblies/routing.md#saved-form): its kind, its
+// A route (v260, docs/assemblies/routing.md#saved-form): its kind, its
 // nodes (a stop is a mate connector on a Frame, a via an occurrence and a
 // point), its library type or its section in full, and the part it writes.
 json RouteToJson(const Route& r) {

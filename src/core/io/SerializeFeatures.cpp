@@ -1782,7 +1782,7 @@ json FeatureToJson(const Feature& feature) {
       break;
     }
     }
-    if (fr->route) { // vNEXT: what a route passing through it reads
+    if (fr->route) { // v260: what a route passing through it reads
       json rb = json::object();
       WriteExpr(rb, "bore_mm", fr->route->boreMm);
       if (fr->route->stubMm)
@@ -4178,7 +4178,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       exprTriple("rotation_expr", fr->rotationExpr);
       break;
     }
-    if (j.contains("route")) { // vNEXT
+    if (j.contains("route")) { // v260
       const json& rb = j.at("route");
       if (!rb.is_object())
         throw std::runtime_error(std::string("Frame '") + name +

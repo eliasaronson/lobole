@@ -950,7 +950,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
   // (docs/assemblies/README.md#part-sources); absent when unsourced.
   if (expect.contains("source"))
     CHECK(partsource::ToJson(doc.PartSource()) == expect.at("source"));
-  // vNEXT: the route a part is the output of, and each Frame's route block
+  // v260: the route a part is the output of, and each Frame's route block
   // (docs/assemblies/routing.md#saved-form).
   if (expect.contains("route_owner")) {
     CHECK(doc.RouteOwnerOf().assembly ==

@@ -429,7 +429,7 @@ json DocumentEnvelope(const Document& doc) {
   // (docs/assemblies/README.md#part-sources).
   if (doc.PartSource().IsSet())
     j["source"] = partsource::ToJson(doc.PartSource());
-  if (doc.RouteOwnerOf().IsSet()) // vNEXT
+  if (doc.RouteOwnerOf().IsSet()) // v260
     j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
                   {"route", doc.RouteOwnerOf().route}};
   return j;
@@ -1286,7 +1286,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   }
   if (j.contains("source")) // v249
     doc.SetPartSource(partsource::FromJson(j.at("source")));
-  if (j.contains("route")) { // vNEXT: the route this part is the output of
+  if (j.contains("route")) { // v260: the route this part is the output of
     const json& rj = j.at("route");
     readctx::RefuseUnknownKeys(rj, {"assembly", "route"}, "route owner");
     doc.SetRouteOwner(
@@ -1586,7 +1586,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
-    // Routes (vNEXT) as joints: file-per-route under routes/.
+    // Routes (v260) as joints: file-per-route under routes/.
     const fs::path routeDir = dir / "routes";
     if (!asmDoc.GetRoutes().empty()) {
       index["routes"] = json::array();
@@ -1778,7 +1778,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, jt.id);
       asmDoc->GetJoints().push_back(std::move(jt));
     });
-    convertAll("routes", "routes", "route", [&](const json& j) { // vNEXT
+    convertAll("routes", "routes", "route", [&](const json& j) { // v260
       Route rt = RouteFromJson(j);
       maxId = std::max(maxId, rt.id);
       asmDoc->GetRoutes().push_back(std::move(rt));
@@ -2120,7 +2120,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Joint& jt : asmDoc.GetJoints())
         j["joints"].push_back(JointToJson(jt));
     }
-    if (!asmDoc.GetRoutes().empty()) { // absent when none (vNEXT)
+    if (!asmDoc.GetRoutes().empty()) { // absent when none (v260)
       j["routes"] = json::array();
       for (const Route& rt : asmDoc.GetRoutes())
         j["routes"].push_back(RouteToJson(rt));
@@ -2217,7 +2217,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, jt.id);
             asmDoc->GetJoints().push_back(std::move(jt));
           });
-          each("routes", [&](const json& x) { // vNEXT
+          each("routes", [&](const json& x) { // v260
             Route rt = RouteFromJson(x);
             maxId = std::max(maxId, rt.id);
             asmDoc->GetRoutes().push_back(std::move(rt));

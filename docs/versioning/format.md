@@ -390,6 +390,7 @@ here; the golden corpus and git history cover them.
 | 257 | Weld forms `v`, `bevel`, `plug` and `spot` (ISO 2553's single-V and single-bevel butts, plug and spot; [a weld's size](../assemblies/README.md#a-welds-size)); an older build refuses the form. Golden `v257-weld-forms` |
 | 258 | A layup ply's `core` (a sandwich's core: the section's shear is its G d^2 / c; [sandwich cores](../simulation/README.md#sandwich-cores)); an older build refuses the key. Golden `v258-sandwich-core` |
 | 259 | A layup material's `tau_l_mpa` and `tau_w_mpa` (or `tau_mpa`) and `e3_gpa`, a sandwich core's shear strengths and flatwise modulus ([a core's strength](../simulation/README.md#a-cores-strength)); a shell result's laminate keeps its core ply (`core`) and, per case, the core's shear and the faces' wrinkling (`sandwich`); an older build refuses the keys. Golden `v259-sandwich-core-strength` |
+| 260 | An assembly may carry `routes` (a directory `routes/`, one file each, its ids in the index's `routes`; inline `routes` in the single-file form), each {`type`: "Route", `id`, `name`, `kind`: `hose` \| `cable` \| `rigid`, `route_type` \| `section` {`od_mm`, `wall_mm`?, `min_bend_radius_mm` \| `min_bend_ratio`, `former_radius_mm`?, `kg_per_m`?, `material`?}, `nodes` [{`id`, `name`?, `stop`: a mate connector on a Frame \| `via` {`occurrence`, `inner_path`?, `point_mm`}}], `part_id`, `occurrence`}; a Frame may carry `route` {`bore_mm`, `stub_mm`?, `internal_mm`?}; a part may carry `route` {`assembly`, `route`}, the route it is the output of; `project.json` may carry `route_types` ([routing](../assemblies/routing.md#saved-form)). An unknown kind or key, a stop that is not a Frame, a section stating both minimum bends or neither, a route type without its minimum bend or under a built-in name, and a bore not above 0 are refused; an older build refuses the keys. Goldens `v260-route` (assembly), `v260-route-port-frame` |
 
 ## Pending changes
 
@@ -399,7 +400,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | An assembly may carry `routes` (a directory `routes/`, one file each, its ids in the index's `routes`; inline `routes` in the single-file form), each {`type`: "Route", `id`, `name`, `kind`: `hose` \| `cable` \| `rigid`, `route_type` \| `section` {`od_mm`, `wall_mm`?, `min_bend_radius_mm` \| `min_bend_ratio`, `former_radius_mm`?, `kg_per_m`?, `material`?}, `nodes` [{`id`, `name`?, `stop`: a mate connector on a Frame \| `via` {`occurrence`, `inner_path`?, `point_mm`}}], `part_id`, `occurrence`}; a Frame may carry `route` {`bore_mm`, `stub_mm`?, `internal_mm`?}; a part may carry `route` {`assembly`, `route`}, the route it is the output of; `project.json` may carry `route_types` ([routing](../assemblies/routing.md#saved-form)). An unknown kind or key, a stop that is not a Frame, a section stating both minimum bends or neither, a route type without its minimum bend or under a built-in name, and a bore not above 0 are refused; an older build refuses the keys. Goldens `vNEXT-route` (assembly), `vNEXT-route-port-frame` |
 
 ## Paths in a project
 

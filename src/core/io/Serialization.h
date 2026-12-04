@@ -215,7 +215,7 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // and two face connectors. An unknown kind, and a side that is not a face,
 // are refused naming what is accepted.
 nlohmann::json JointToJson(const Joint& joint);
-// A route (vNEXT, docs/assemblies/routing.md#saved-form): kind, nodes (a
+// A route (v260, docs/assemblies/routing.md#saved-form): kind, nodes (a
 // stop a Frame connector, a via an occurrence and a point), its library type
 // or its section in full, and the part it writes. An unknown kind, a stop
 // that is not a Frame and a section stating both or neither minimum bend are

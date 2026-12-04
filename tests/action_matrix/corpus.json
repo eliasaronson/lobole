@@ -1197,9 +1197,9 @@
       "source": "tests/golden/v249-part-source.json"
     },
     {
-      "design": "golden/vNEXT-route-port-frame",
+      "design": "golden/v260-route-port-frame",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-route-port-frame.json"
+      "source": "tests/golden/v260-route-port-frame.json"
     },
     {
       "design": "golden/v238-snap-hook",

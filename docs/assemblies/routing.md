@@ -254,6 +254,6 @@ itself; follows a moved occurrence; an unchanged one does no work and one
 solve is one solve; a lost stop names its node; its part takes no mate and
 no edit; undo and redo of add and remove; a clip on a straight; refusals
 that change nothing; the saved form. The golden
-`tests/golden/assembly/vNEXT-route.json` and
-`tests/golden/vNEXT-route-port-frame.json`; `refused_calls_smoke` and
+`tests/golden/assembly/v260-route.json` and
+`tests/golden/v260-route-port-frame.json`; `refused_calls_smoke` and
 `regen_honesty_smoke` each carry a route case.
