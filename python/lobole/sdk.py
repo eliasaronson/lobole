@@ -3560,6 +3560,9 @@ VERDICT_CONTRACTS = {
             "press_fits": "overlaps the size bands allow, relieved and so "
                           "not clashes (docs/tolerances/README.md"
                           "#press-fits); a fit past its band is in `pairs`",
+            "leaf_clashes": "the clashes of `pairs` again, each resolved to "
+                            "the two leaves that clash: the verdict is "
+                            "`clash`, and every leaf clash is in a pair",
         },
         "optional": {"truncated", "truncation", "pairs_unchecked"},
     },
