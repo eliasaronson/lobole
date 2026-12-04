@@ -327,6 +327,7 @@ def tab_bodies_on_tubes(d, axle, asm, J):
               np.array(b["bbox_max"]))
              for b in d.call("get_state")["bodies"]]
     out = {}
+    islands = []
     for j in J.values():
         pn = j.get("tab_part")
         if not pn:
@@ -344,9 +345,19 @@ def tab_bodies_on_tubes(d, axle, asm, J):
                         if np.all(tlo <= hi + 30) and np.all(lo <= thi + 30)),
                        default=1e9)
             out[f"{pn}/{b['name']}"] = round(float(best), 3)
+            # one solid: a cut that left an island of plate between two
+            # tubes at a node (a loose fleck) is refused as well
+            d.call("set_active_part", part=pn)
+            r = d.call("split_for_printing", part=pn, body=b["name"],
+                       dry_run=True, bed_mm=[2000.0, 2000.0, 2000.0])
+            d.call("set_active_part", part=asm)
+            n = sum(x.get("solids", 1) for x in r.get("pieces", []))
+            if n != 1:
+                islands.append(f"{pn}/{b['name']}: {n} solids")
     off = {k: v for k, v in out.items() if v > 0.05}
-    if off:
-        raise SystemExit(f"{axle}: tab bodies off their tubes: {off}")
+    if off or islands:
+        raise SystemExit(f"{axle}: tab bodies off their tubes: {off}; "
+                         f"in pieces: {islands}")
     return out
 
 

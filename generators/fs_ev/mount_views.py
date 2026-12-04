@@ -55,6 +55,63 @@ def views(d):
     return out
 
 
+def sheet(d, prefix):
+    """Each left tab alone (its axle's assembly in the car, everything
+    else hidden), from along its bolt both ways: the ears' outlines on one
+    sheet, to look for a hook, a bite or a fleck."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    sys.path.insert(0, HERE)
+    import fs_suspension as FS
+    tiles = []
+    d.call("set_active_part", part="Car")
+    top = {o["name"]: o["id"] for o in
+           d.call("list_occurrences")["occurrences"]}
+    for axle in ("front", "rear"):
+        J = FS.resolve_joints(d, axle, FS.corner_geometry(axle))
+        d.call("set_active_part", part="Car")
+        for nm, oid in top.items():
+            d.call("set_occurrence_visible", id=oid,
+                   visible=nm == f"susp_{axle}")
+        d.call("set_active_part", part=f"susp_{axle}")
+        occ = d.call("list_occurrences")["occurrences"]
+        for (key, s), j in sorted(J.items()):
+            if j["a"] != "tab" or s != "L":
+                continue
+            pn = f"tab_{key}_{axle[0].upper()}L"
+            d.call("set_active_part", part=f"susp_{axle}")
+            for o in occ:
+                d.call("set_occurrence_visible", id=o["id"],
+                       visible=o["name"] == pn)
+            c, ax = np.asarray(j["c"]), np.asarray(j["axis"])
+            for k, dv in enumerate((ax, -ax)):
+                d.call("set_active_part", part="Car")
+                d.call("set_camera", eye=[float(v) for v in c + dv * 150],
+                       target=[float(v) for v in c],
+                       up=[0, 0, 1.0] if abs(ax[2]) < 0.9 else [1.0, 0, 0])
+                p = os.path.join(OUT, f"{prefix}_ear_{pn}_{k}.png")
+                d.request("render_still", {"path": p, "width": 500,
+                                           "height": 400, "fit": False,
+                                           "mode": "quick"}, timeout=300)
+                tiles.append((f"{pn} {'+-'[k]}", p))
+        d.call("set_active_part", part=f"susp_{axle}")
+        for o in occ:
+            d.call("set_occurrence_visible", id=o["id"], visible=True)
+    d.call("set_active_part", part="Car")
+    for oid in top.values():
+        d.call("set_occurrence_visible", id=oid, visible=True)
+    W, Hh, n = 500, 400, 4
+    out = Image.new("RGB", (W * n, Hh * ((len(tiles) + n - 1) // n)))
+    for i, (lab, p) in enumerate(tiles):
+        im = Image.open(p).convert("RGB")
+        ImageDraw.Draw(im).text((8, 8), lab, fill=(255, 255, 0))
+        out.paste(im, ((i % n) * W, (i // n) * Hh))
+        os.remove(p)
+    path = os.path.join(OUT, f"{prefix}_ears_sheet.png")
+    out.save(path)
+    print(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
@@ -62,6 +119,10 @@ def main():
     ap.add_argument("--prefix", default="mounts")
     ap.add_argument("--only", default="")
     ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--sheet", action="store_true",
+                    help="instead: every left tab alone, from along its "
+                         "bolt both ways, on one contact sheet "
+                         "(<prefix>_ears_sheet.png): every ear's outline")
     ap.add_argument("--asm", default="Car",
                     help="the assembly to look at (susp_front in the "
                          "suspension's own project)")
@@ -70,6 +131,8 @@ def main():
     d = Client(a.port, timeout=900)
     if not a.no_open:
         d.request("open_project", {"path": a.project}, timeout=900)
+    if a.sheet:
+        return sheet(d, a.prefix)
     d.call("set_active_part", part=a.asm)
     occ = {o["name"]: o["id"] for o in
            d.call("list_occurrences")["occurrences"]}

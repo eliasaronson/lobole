@@ -169,7 +169,7 @@ class Builder:
                           "tool_id": tool, "op": op}, name)["id"]
 
     def ear(self, name, c, axis, s0, t, r_eye, hole_d, toward, reach,
-            sgn=None):
+            sgn=None, end_half=None):
         """One ear of a clevis or tab: a plate square to `axis`, from s0
         (its face nearer the joint's centre plane, signed along axis) out
         by t; an eye of radius r_eye round c with the bolt's hole, and a
@@ -183,7 +183,10 @@ class Builder:
         # long, so the outline holds the bolt's hole whatever the tube
         r = r_eye
         reach = max(reach, r_eye)
-        P1, P2, P3, P4 = (0.0, r), (reach, r), (reach, -r), (0.0, -r)
+        # the neck tapers to `end_half` at its end: an end wider than the
+        # tube it is coped to left a horn of plate either side of it
+        rh = r if end_half is None else min(r, end_half)
+        P1, P2, P3, P4 = (0.0, r), (reach, rh), (reach, -rh), (0.0, -r)
         v = np.cross(n, w)
         # the arc's middle on the far side from the neck
         ents = [_line(P1, P2), _line(P2, P3), _line(P3, P4),
@@ -315,6 +318,56 @@ R_EYE = {"M6": 8.5, "M8": 10.0, "M12": 12.5}
 BOSS_D = {"M6": 9.0, "M8": 12.0, "M12": 14.4}
 
 
+def near_cut(B, name, e, c, ax, tube, keep, r_eye, half_s=40.0):
+    """Cut a tube that is NOT the tab's own out of tab body `e`, with its
+    shadow: the tube's footprint over the tab's thickness and everything
+    beyond it seen from the bolt, so no hook or point of plate is left
+    standing behind a tube that clips a corner (a plain cylinder cut left
+    one). Falls back to the plain cylinder where the shadow would reach the
+    eye or cross the neck toward the tab's own tube (`keep`, a direction
+    from the bolt)."""
+    a, b, od = tube
+    # 3 mm clear of a tube the tab is not welded to: at a node the
+    # tubes' crevice otherwise kept an island of plate between them
+    od = od + 6.0
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    u = any_perp(ax)
+    v = np.cross(ax, u)
+    du = H.unit(b - a)
+    p1 = any_perp(du)
+    p2 = np.cross(du, p1)
+    pts = []
+    n = max(2, int(np.linalg.norm(b - a) / 2.0))
+    for t in np.linspace(0.0, 1.0, n):
+        o = a + (b - a) * t
+        for k in range(24):
+            ph = 2 * math.pi * k / 24
+            q = o + od / 2 * (math.cos(ph) * p1 + math.sin(ph) * p2) - c
+            if abs(float(q @ ax)) <= half_s:
+                pts.append(np.array([float(q @ u), float(q @ v)]))
+    ok = bool(pts)
+    if ok:
+        P = np.array(pts)
+        r = np.linalg.norm(P, axis=1)
+        kd = np.array([float(keep @ u), float(keep @ v)])
+        kd /= max(np.linalg.norm(kd), 1e-9)
+        ang = np.degrees(np.arccos(np.clip(P @ kd / np.maximum(r, 1e-9),
+                                           -1, 1)))
+        # the neck's half-width seen from the bolt, at the footprint
+        ok = r.min() > r_eye + 2.0 and ang.min() > math.degrees(
+            math.atan2(r_eye + 2.0, max(r.min(), 1.0)))
+    if not ok:
+        t_ = B.rod(f"{name}", a, b, od)
+        return B.boolean(f"{name} cut", e, t_, "subtract")
+    far = [q + q / np.linalg.norm(q) * 80.0 for q in pts]
+    hull = _hull2([tuple(q) for q in pts + far])
+    ents = [_line(hull[i], hull[(i + 1) % len(hull)])
+            for i in range(len(hull))]
+    t_ = B.extrude(f"{name} shadow", c - ax * half_s, ax, u, ents,
+                   2 * half_s)
+    return B.boolean(f"{name} cut", e, t_, "subtract")
+
+
 def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
            path=None, avoid=None):
     """The two ears of a clevis (or a frame tab) round joint `jt`, the
@@ -344,9 +397,11 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
     for sg in (1.0, -1.0):
         if tube is not None:
             toward, reach = targets[sg] or reached[0]
+        rr, eh = (reach, None) if tube is None else \
+            _neck_end(reach - 1.0, tube[2] / 2)
         e = B.ear(f"{name} ear {'+' if sg > 0 else '-'}", c, ax,
                   sg * gap / 2, ear_t, R_EYE[size], row["d_mm"], toward,
-                  reach)
+                  rr, end_half=eh)
         half_ball = row["B_mm"] / 2
         if gap / 2 - half_ball > 0.05:
             bo = B.cyl(f"{name} boss {'+' if sg > 0 else '-'}",
@@ -375,9 +430,11 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
         if tube is not None:
             t_ = B.member_cut(f"{name} tube {tag}", tube, path)
             e = B.boolean(f"{name} cut 0 {tag}", e, t_, "subtract")
-        for i, (a, b, od) in enumerate(tubes, start=1):
-            t_ = B.rod(f"{name} tube {i} {tag}", a, b, od)
-            e = B.boolean(f"{name} cut {i} {tag}", e, t_, "subtract")
+        for i, tb in enumerate(tubes, start=1):
+            e = near_cut(B, f"{name} tube {i} {tag}", e, c, ax, tb,
+                         H.unit(np.asarray(reached[0][0] if tube is not None
+                                           else toward, float)),
+                         R_EYE[size], gap / 2 + ear_t + 2.0)
         out.append(e)
     return out
 
@@ -387,9 +444,9 @@ BOX_NEAR_T = 10.0     # a box bracket's near ear: the bolt is tapped into it
 
 def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
     """The rocker's pivot mount, on the tube's side of the rocker only: a
-    block from 1 mm beside the rocker's plate out to the tube's axis (the
-    eye round the pin and a neck to the tube), hollowed to a box beyond
-    its 12 mm face, the spacer boss to the bearings' inner rings, every
+    block from 1 mm beside the rocker's plate out to the tube (the eye
+    round the pin and a neck tapering to its cope, `_neck_end`), hollowed
+    to a box beyond its 12 mm face and closed short of the tube, the spacer boss to the bearings' inner rings, every
     tube near it cut out of it. The pin is tapped into the face."""
     c, ax = jt["c"], jt["axis"]
     sg = 1.0 if a_q >= 0 else -1.0
@@ -399,50 +456,123 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
     if reach < 1.0:
         w, reach = any_perp(ax), 0.0
     depth = max(abs(a_q) - face, 0.0) + tube[2] + 1.0
+    rr, eh = _neck_end(reach, tube[2] / 2)
     e = B.ear(f"{name} block", c, ax, sg * face, depth, 14.5, row["d_mm"],
-              w, reach + 1.0, sgn=sg)
+              w, rr, sgn=sg, end_half=eh)
     inner_d = depth - 12.0
     if inner_d > 2.0:
         hol = B.ear(f"{name} box", c, ax, sg * (face + 12.0), inner_d,
-                    14.5 - HW.TAB_T, 0.0, w, reach + 1.0 + tube[2], sgn=sg)
+                    14.5 - HW.TAB_T, 0.0, w, rr - 3.0, sgn=sg,
+                    end_half=_inner_end(14.5, eh, 14.5 - HW.TAB_T, rr,
+                                        rr - 3.0))
         e = B.boolean(f"{name} hollow", e, hol, "subtract")
     bo = B.cyl(f"{name} spacer", c + ax * sg * row["B_mm"],
                c + ax * sg * (face + 0.5), 14.4, bore=row["d_mm"])
     e = B.boolean(f"{name} +spacer", e, bo, "union")
-    for i, (a, b, od) in enumerate([tube] + list(tubes)):
-        ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
-        t_ = B.rod(f"{name} tube {i}", a - ext, b + ext, od)
-        e = B.boolean(f"{name} cut {i}", e, t_, "subtract")
+    a, b, od = tube
+    ext = H.unit(b - a) * 80.0
+    t_ = B.rod(f"{name} tube 0", a - ext, b + ext, od)
+    e = B.boolean(f"{name} cut 0", e, t_, "subtract")
+    for i, tb in enumerate(tubes, start=1):
+        e = near_cut(B, f"{name} tube {i}", e, c, ax, tb, w, 14.5,
+                     face + depth + 2.0)
     if jb is not None:
         # the drop link's joint beside the plates (its bosses, its bolt's
         # head or nut) turns with the rocker past the mount's face: its
         # room over +-25 deg of the rocker is cut out of the mount
-        for ang in range(-25, 26, 5):
-            pb = H.rot_axis(jb["c"], c, ax, math.radians(ang))
-            pb = pb - ((pb - c) @ ax) * ax
-            t_ = B.cyl(f"{name} drop link room {ang:+d}",
-                       pb + ax * sg * (face - 1.0), pb + ax * sg * (face + 9.0),
-                       24.0)
-            e = B.boolean(f"{name} room {ang:+d}", e, t_, "subtract")
+        # (one cut, the convex hull of the joint's 12 mm circle over the
+        # swing: a cylinder every 5 deg left a scalloped edge with points)
+        u = any_perp(ax)
+        v = np.cross(ax, u)
+        pts = []
+        for ang in np.arange(-25.0, 25.01, 1.0):
+            pb = H.rot_axis(jb["c"], c, ax, math.radians(float(ang)))
+            q = pb - c
+            for k in range(24):
+                ph = 2 * math.pi * k / 24
+                pts.append((float(q @ u) + 12.0 * math.cos(ph),
+                            float(q @ v) + 12.0 * math.sin(ph)))
+        hull = _hull2(pts)
+        ents = [_line(hull[i], hull[(i + 1) % len(hull)])
+                for i in range(len(hull))]
+        o = c + ax * sg * (face - 1.0) if sg > 0 else c - ax * (face + 9.0)
+        t_ = B.extrude(f"{name} drop link room", o, ax, u, ents, 10.0)
+        e = B.boolean(f"{name} room", e, t_, "subtract")
     return e
 
 
 LEG_OF = {"lca_f": "lbj", "lca_r": "lbj", "uca_f": "ubj", "uca_r": "ubj"}
-LEG_SWEEP_DEG = tuple(float(a) for a in range(-8, 9, 2))  # LCA: +-5.3 deg
+
+
+def _hull2(pts):
+    """The convex hull of 2D points (Andrew's monotone chain), CCW."""
+    P = sorted(set((round(float(x), 3), round(float(y), 3)) for x, y in pts))
+    if len(P) < 3:
+        return P
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in P:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(P):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return lo[:-1] + hi[:-1]
 
 
 def leg_notches(B, key, j, jb, bodies):
     """The wishbone's leg where it passes the tab's ears, cut out of them
     with 2 mm all round over the leg's swing (a static leg grazed the ears
-    of the wide tabs the oblique legs need)."""
+    of the wide tabs the oblique legs need). One cut per side of the
+    clevis: the convex hull, in the ear's plane, of the leg's surface
+    inside that side's slab over the whole +-8 deg, so each ear gets one
+    clean notch (a cylinder cut every few degrees left an M-shaped bite
+    with hooked points between the cuts)."""
     c, ax = j["c"], j["axis"]
-    for i, e in enumerate(bodies):
-        for ang in LEG_SWEEP_DEG:
-            bj = H.rot_axis(jb["c"], c, ax, math.radians(ang))
+    gap = j["gap_mm"]
+    rho = WISHBONE_TUBE[0] / 2.0 + 2.0
+    u = any_perp(ax)
+    v = np.cross(ax, u)
+    ring = [(math.cos(2 * math.pi * k / 32), math.sin(2 * math.pi * k / 32))
+            for k in range(32)]
+    for sg in (1.0, -1.0):
+        s_lo, s_hi = gap / 2.0 - 0.5, gap / 2.0 + BOX_NEAR_T + 2.0
+        pts = []
+        for ang in np.arange(-8.0, 8.01, 1.0):
+            bj = H.rot_axis(jb["c"], c, ax, math.radians(float(ang)))
             dv = H.unit(bj - c)
-            t_ = B.rod(f"{key} leg room {i} {ang:+.0f}", c + dv * 11.0,
-                       c + dv * 140.0, WISHBONE_TUBE[0] + 4.0)
-            e = B.boolean(f"{key} notch {i} {ang:+.0f}", e, t_, "subtract")
+            p1 = any_perp(dv)
+            p2 = np.cross(dv, p1)
+            for t in np.arange(11.0, 140.01, 1.0):
+                o = c + dv * t
+                for cx, cy in ring:
+                    q = o + rho * (cx * p1 + cy * p2)
+                    sq = float((q - c) @ ax) * sg
+                    if s_lo <= sq <= s_hi:
+                        pts.append((float((q - c) @ u), float((q - c) @ v)))
+        hull = _hull2(pts)
+        if len(hull) < 3:
+            continue
+        tag = "+" if sg > 0 else "-"
+        o = c + ax * sg * s_lo if sg > 0 else c - ax * s_hi
+        ents = [_line(hull[i], hull[(i + 1) % len(hull)])
+                for i in range(len(hull))]
+        cut = B.extrude(f"{key} leg room {tag}", o, ax, u, ents, s_hi - s_lo)
+        for i, e in enumerate(bodies):
+            # (a body the cut misses is left as it was: a failed boolean
+            # of disjoint solids is refused, so only those it meets)
+            try:
+                tool = cut if i == len(bodies) - 1 else B.extrude(
+                    f"{key} leg room {tag} {i}", o, ax, u, ents,
+                    s_hi - s_lo)
+                bodies[i] = B.boolean(f"{key} notch {tag} {i}", e, tool,
+                                      "subtract")
+            except SystemExit:
+                raise
 
 
 def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
@@ -461,13 +591,12 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
         w, reach = any_perp(ax), 0.0
     s_far = -sg * (gap / 2 + HW.TAB_T)
     depth = gap / 2 + HW.TAB_T + abs(a_q)
+    rr, eh = _neck_end(reach, tube[2] / 2)
     e = B.ear(f"{name} bracket", c, ax, s_far, depth, R_EYE[size] + 2.0,
-              row["d_mm"], w, reach + 1.0, sgn=sg)
-    # hollow beyond the near ear: a box of 4 mm walls to the tube, open at
-    # the tube's end (a solid block was ~0.3 kg a tab)
-    # (a tube narrower than the box's inside would pass through its open
-    # end touching nothing: the box then ends short of it, the block's
-    # solid end saddled on the tube)
+              row["d_mm"], w, rr, sgn=sg, end_half=eh)
+    # hollow beyond the near ear: a box of 4 mm walls, closed 3 mm short
+    # of its end on the tube (a solid block was ~0.3 kg a tab; a box open
+    # into the cope left islands of plate where its walls met the tube)
     r_in = R_EYE[size] + 2.0 - HW.TAB_T
     r_t = tube[2] / 2
     depth_in = abs(a_q) + (r_t if r_t >= r_in else -r_t - 2.0) \
@@ -475,8 +604,8 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     if depth_in > 2.0:
         inner = B.ear(f"{name} bracket box", c, ax,
                       sg * (gap / 2 + BOX_NEAR_T), depth_in, r_in, 0.0, w,
-                      reach + 1.0 + (tube[2] if r_t >= r_in else 0.0),
-                      sgn=sg)
+                      rr - 3.0, sgn=sg, end_half=_inner_end(
+                          R_EYE[size] + 2.0, eh, r_in, rr, rr - 3.0))
         e = B.boolean(f"{name} bracket hollow", e, inner, "subtract")
     r_slot = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
     slot = B.cyl(f"{name} gap", c - ax * gap / 2, c + ax * gap / 2,
@@ -490,14 +619,42 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
                        BOSS_D[size], bore=row["d_mm"])
             e = B.boolean(f"{name} +boss {'+' if s2 > 0 else '-'}", e, bo,
                           "union")
-    for i, (a, b, od) in enumerate([tube] + list(tubes)):
-        ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
-        t_ = B.rod(f"{name} tube {i}", a - ext, b + ext, od)
-        e = B.boolean(f"{name} cut {i}", e, t_, "subtract")
+    a, b, od = tube
+    ext = H.unit(b - a) * 80.0
+    t_ = B.rod(f"{name} tube 0", a - ext, b + ext, od)
+    e = B.boolean(f"{name} cut 0", e, t_, "subtract")
+    for i, tb in enumerate(tubes, start=1):
+        e = near_cut(B, f"{name} tube {i}", e, c, ax, tb, w,
+                     R_EYE[size] + 2.0, gap / 2 + HW.TAB_T + abs(a_q) + 2.0)
     return e
 
 
 LEG_CLEAR_MM = 2.0 + 12.5 + 8.0   # the leg room's 2 mm, an M12 eye, a leg
+
+
+def _neck_end(dist_axis, r_t):
+    """(reach, end half-width) of a neck coped to a tube whose axis lies
+    `dist_axis` from the bolt: the end 0.6 of the tube's radius wide and
+    only as deep into the tube as its chord there, so the cope takes the
+    whole end corner to corner. An end run past the tube's axis met the
+    node's other tubes and left hooks and loose flecks of plate; one wider
+    than the tube left horns either side of it."""
+    eh = 0.6 * r_t
+    delta = r_t - math.sqrt(r_t * r_t - eh * eh)
+    return dist_axis - r_t + delta + 0.5, eh
+
+
+def _inner_end(r_out, eh_out, r_in, l_out, l_in):
+    """The end half-width of a box's hollow whose wall keeps TAB_T inside
+    an outline tapering from r_out to eh_out over l_out, the hollow
+    running l_in from r_in (both tapers linear from the eye)."""
+    if eh_out >= r_out:
+        return None
+    # the outline's half-width where the hollow ends, less the wall
+    at = r_out - (r_out - eh_out) * min(l_in, l_out) / max(l_out, 1.0)
+    want = at - HW.TAB_T
+    eh = r_in - (r_in - want) * l_in / max(l_in, 1.0)
+    return max(eh, 1.0)
 
 
 def _to_tube(c, ax, s_mid, tube, path=None, avoid=None):
@@ -604,8 +761,11 @@ def resolve_joints(d, axle, g):
             dl = H.unit(out[(bj, s)]["c"] - j["c"])
             cos = abs(float(dl @ j["axis"]))
             sin = math.sqrt(max(1e-9, 1.0 - cos * cos))
-            rho = R_EYE[bolt_size(j["row"])] + 1.0
-            a = rho * cos / sin + (WISHBONE_TUBE[0] / 2) / sin
+            # (to the eye's edge plus the leg room's 2 mm and 1 mm more,
+            # the leg with its room: a leg crossing an ear's plane at
+            # the eye left the eye bitten, a hook of plate beside it)
+            rho = R_EYE[bolt_size(j["row"])] + 4.0
+            a = rho * cos / sin + (WISHBONE_TUBE[0] / 2 + 2.0) / sin
             j["gap_mm"] = max(j["gap_mm"], 2.0 * (a + 1.0))
         # the rocker's tab clear of the drop link's oblique bosses and the
         # heads on them
