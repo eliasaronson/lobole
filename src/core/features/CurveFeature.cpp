@@ -17,7 +17,6 @@
 #include <GC_MakeArcOfCircle.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
-#include <Geom_BezierCurve.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <Standard_Failure.hxx>
 #include <TColStd_Array1OfInteger.hxx>
@@ -37,7 +36,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -139,8 +140,127 @@ TopoDS_Wire BendPathWire(const std::vector<glm::dvec3>& raw, double radius,
   return wire.Wire();
 }
 
+// A circular arc from P leaving along unit T to Q (a straight when Q lies
+// ahead along T): its centre and radius, for the fit's error.
+struct Arc {
+  bool line = false;
+  glm::dvec3 p{0.0}, t{0.0}, q{0.0}, centre{0.0}, normal{0.0};
+  double radius = 0.0;
+};
+
+Arc ArcFrom(const glm::dvec3& p, const glm::dvec3& t, const glm::dvec3& q) {
+  Arc a;
+  a.p = p;
+  a.t = t;
+  a.q = q;
+  const glm::dvec3 c = q - p;
+  glm::dvec3 n = c - glm::dot(c, t) * t;
+  if (glm::length(n) < 1e-9 * std::max(glm::length(c), 1e-9)) {
+    a.line = true;
+    return a;
+  }
+  n = glm::normalize(n);
+  a.radius = glm::dot(c, c) / (2.0 * glm::dot(c, n));
+  a.centre = p + a.radius * n;
+  a.normal = glm::normalize(glm::cross(t, n));
+  return a;
+}
+
+double ArcDistance(const Arc& a, const glm::dvec3& x) {
+  if (a.line) {
+    const glm::dvec3 d = a.q - a.p;
+    const double l2 = glm::dot(d, d);
+    const double u =
+        l2 > 0 ? std::clamp(glm::dot(x - a.p, d) / l2, 0.0, 1.0) : 0.0;
+    return glm::length(x - (a.p + u * d));
+  }
+  const double h = glm::dot(x - a.centre, a.normal);
+  const double r = glm::length(x - a.centre - h * a.normal) - a.radius;
+  return std::sqrt(h * h + r * r);
+}
+
+// The biarc of equal tangent lengths from (p0, t0) to (p1, t1): two arcs
+// meeting with one tangent. Empty when the ends admit none (the far end
+// behind the near one's tangent).
+std::optional<std::pair<Arc, Arc>> Biarc(const glm::dvec3& p0,
+                                         const glm::dvec3& t0,
+                                         const glm::dvec3& p1,
+                                         const glm::dvec3& t1) {
+  const glm::dvec3 v = p1 - p0, t = t0 + t1;
+  const double vt = glm::dot(v, t), k = 4.0 - glm::dot(t, t);
+  double alpha = 0.0;
+  if (k > 1e-9)
+    alpha = (-vt + std::sqrt(vt * vt + k * glm::dot(v, v))) / k;
+  else if (vt > 1e-12)
+    alpha = glm::dot(v, v) / (2.0 * vt);
+  if (!(alpha > 0.0) || !std::isfinite(alpha))
+    return std::nullopt;
+  const glm::dvec3 q0 = p0 + alpha * t0, q1 = p1 - alpha * t1;
+  const glm::dvec3 j = 0.5 * (q0 + q1);
+  const glm::dvec3 dj = q1 - q0;
+  if (glm::length(dj) < 1e-12)
+    return std::nullopt;
+  const glm::dvec3 tj = glm::normalize(dj);
+  return std::make_pair(ArcFrom(p0, t0, j), ArcFrom(j, tj, p1));
+}
+
+TopoDS_Edge ArcEdge(const Arc& a) {
+  if (a.line)
+    return BRepBuilderAPI_MakeEdge(ToPnt(a.p), ToPnt(a.q)).Edge();
+  const Handle(Geom_TrimmedCurve) c =
+      GC_MakeArcOfCircle(ToPnt(a.p), gp_Vec(a.t.x, a.t.y, a.t.z), ToPnt(a.q))
+          .Value();
+  return BRepBuilderAPI_MakeEdge(c).Edge();
+}
+
+// How far a biarc stands off the span it stands for: the Hermite span is
+// swept as arcs (tori and cylinders, as fast to sweep, mesh and weigh as a
+// bent tube) within this of its exact curve. A cubic Bezier swept exactly
+// made an approximated high-degree surface that cost seconds per hose in
+// everything downstream.
+constexpr double kHermiteArcTolMm = 0.1;
+
+// The span from t = ta to tb as biarcs within the tolerance, halving where
+// one is not.
+void FitBiarcs(const route::hermite::Span& sp, double ta, double tb, int depth,
+               std::vector<Arc>& out) {
+  const auto dir = [&](double t) {
+    const glm::dvec3 d = sp.D1(t);
+    const double l = glm::length(d);
+    return l > 1e-12 ? d / l
+                     : glm::normalize(sp.At(std::min(t + 1e-6, 1.0)) -
+                                      sp.At(std::max(t - 1e-6, 0.0)));
+  };
+  const glm::dvec3 p0 = sp.At(ta), p1 = sp.At(tb);
+  const auto bi = Biarc(p0, dir(ta), p1, dir(tb));
+  bool ok = bi.has_value();
+  if (ok)
+    for (int k = 1; k < 8 && ok; k++) {
+      const glm::dvec3 x = sp.At(ta + (tb - ta) * k / 8.0);
+      ok = std::min(ArcDistance(bi->first, x), ArcDistance(bi->second, x)) <=
+           kHermiteArcTolMm;
+    }
+  if (ok || depth >= 10) {
+    if (bi) {
+      out.push_back(bi->first);
+      out.push_back(bi->second);
+    } else {
+      Arc l;
+      l.line = true;
+      l.p = p0;
+      l.q = p1;
+      out.push_back(l);
+    }
+    return;
+  }
+  const double tm = 0.5 * (ta + tb);
+  FitBiarcs(sp, ta, tm, depth + 1, out);
+  FitBiarcs(sp, tm, tb, depth + 1, out);
+}
+
 // A flexible run's centreline as a wire: per piece a straight edge (both
-// tangents zero) or the exact cubic Bezier of its Hermite span.
+// tangents zero) or its Hermite span as biarcs within kHermiteArcTolMm.
+// `length` is the spans' own (the cut length), not the arcs'.
 TopoDS_Wire HermiteWire(const std::vector<glm::dvec3>& pts,
                         const std::vector<glm::dvec3>& tan, double& length,
                         std::string* why) {
@@ -168,15 +288,13 @@ TopoDS_Wire HermiteWire(const std::vector<glm::dvec3>& pts,
       length += glm::length(b - a);
       continue;
     }
-    TColgp_Array1OfPnt poles(1, 4);
-    poles.SetValue(1, ToPnt(a));
-    poles.SetValue(2, ToPnt(a + ma / 3.0));
-    poles.SetValue(3, ToPnt(b - mb / 3.0));
-    poles.SetValue(4, ToPnt(b));
-    wire.Add(BRepBuilderAPI_MakeEdge(
-                 Handle(Geom_BezierCurve)(new Geom_BezierCurve(poles)))
-                 .Edge());
-    length += route::hermite::Length({a, b, ma, mb});
+    const route::hermite::Span sp{a, b, ma, mb};
+    std::vector<Arc> arcs;
+    FitBiarcs(sp, 0.0, 1.0, 0, arcs);
+    for (const Arc& arc : arcs)
+      if (glm::length(arc.q - arc.p) > 1e-9)
+        wire.Add(ArcEdge(arc));
+    length += route::hermite::Length(sp);
   }
   if (!wire.IsDone()) {
     if (why)

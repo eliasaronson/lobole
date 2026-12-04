@@ -2768,8 +2768,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "choice). The helix then winds right-handed (or left) from there; "
      "hermite (vNEXT, what a hose or cable route writes): points and "
      "`tangents`, two per piece (its start's and its end's, scaled, mm), "
-     "each piece the exact cubic Bezier of that Hermite span, a straight "
-     "when both are zero",
+     "each piece that Hermite span, built as arcs within 0.1 mm of it, a "
+     "straight when both are zero",
      "kind:'fit_spline'|'control_poly'|'bent_path'|'hermite'|'helix', "
      "points?:any[], points_expr?:any[], degree?:int, "
      "degree_expr?:string, closed?:bool, radius?:number, "

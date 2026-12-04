@@ -25,9 +25,11 @@ enum class Curve3DKind {
   BentPath,
   // A flexible run's centreline (docs/assemblies/routing.md#flexible-routes):
   // pieces from points[i] to points[i+1], each the cubic Hermite span with
-  // the scaled end tangents tangents[2i] and tangents[2i+1], built as an
-  // exact cubic Bezier edge; a piece whose two tangents are zero is a
-  // straight. What a hose or cable route writes.
+  // the scaled end tangents tangents[2i] and tangents[2i+1], built as
+  // biarcs within 0.1 mm of it (arcs sweep, mesh and weigh as fast as a
+  // bent tube; the exact cubic swept as a high-degree surface cost seconds a
+  // hose); a piece whose two tangents are zero is a straight. What a hose or
+  // cable route writes; its Length() is the spans' own.
   Hermite,
 };
 

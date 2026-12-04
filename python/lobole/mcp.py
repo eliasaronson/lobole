@@ -283,8 +283,8 @@ typed `contract`: every field, its type and its enum values.
   radius and an angle a bender can be given (tube_schedule)
   hermite (what a hose or cable route writes): "points": [[x,y,z], ...] and
   "tangents": [[x,y,z], ...], two per piece (its start's and its end's,
-  scaled, mm), each piece the exact cubic Bezier of that span, a straight
-  where both are zero
+  scaled, mm), each piece that Hermite span built as arcs within 0.1 mm,
+  a straight where both are zero
   helix: "origin": [x,y,z], "axis": [x,y,z], "radius": num, "pitch": num,
   "turns": num (each with "_expr" twins), "left_handed"?: bool,
   "start_deg"?: num (+"_expr") — where it starts round the axis, right-handed
