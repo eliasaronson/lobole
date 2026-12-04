@@ -244,8 +244,10 @@ skips a dangling reference rather than failing.
   configurations a placement uses (0 = its active one), so two placements of
   one assembly can differ -- as two placements of one part can
   ([above](#configurations-per-placement)).
-- A top-level occurrence is one node for contact and interference, one
-  explode step, one drawing reference.
+- A top-level occurrence is one node for contact, one explode step, one
+  drawing reference. The interference sweep pairs every level of the tree
+  and names the leaf pairs under a flagged sub-assembly pair
+  ([clashes](../inspect/README.md#clashes-contact-and-floating-parts)).
 - A mate may anchor on a face, a frame or the origin of something *inside* a
   placed sub-assembly: the connector's `inner_path` names the occurrence chain
   down to it. On a rigid placement the mate positions the top-level

@@ -178,7 +178,10 @@ part weighed the overlap twice. A body that only shares a bounding box with it
 stays separate, and so does one that already touched the target before the add:
 two overlapping bodies were made separate on purpose (a cavity drawn inside a
 shell, to be subtracted from it), and growing one does not merge them. `add` never fuses into a reference (ghost) body, and `cut`
-passes through one. A cut warns when it
+passes through one. A cut runs its boolean only on the bodies its
+conservative box reaches; one out of reach keeps its shape and its names, as
+one the boolean found untouched does (a 5 mm hole in one of thirty liners
+cut all thirty: 0.8 s a hole, now 0.02 s). A cut warns when it
 removes no material, and when it consumes EVERY body: a part left with
 nothing is a tool the wrong way round or a boolean the kernel could not do,
 and without the warning the first sign is "no bodies" from `mass_properties`
@@ -2313,6 +2316,11 @@ kept:
   the tool's it kept whole, must also pass `BRepCheck_Analyzer` on its own: a
   cut through a thin wall that left a self-intersecting wire passed every
   other test ("left body 'Base' with an INVALID face at …").
+
+The faces are judged on every core, each worker with its own classifier and
+context; the first wrong face in the result's face order is the one
+reported, and a face the kernel fails on ends the check where the serial
+walk ended it.
 
 The refusal is the feature's error, so it reaches the `regen` block of the
 call that made it. It names the feature, the operation, the body, both

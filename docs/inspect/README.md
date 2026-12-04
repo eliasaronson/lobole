@@ -77,6 +77,23 @@ boolean, [below](#query-booleans-are-non-destructive)); the meshes are built
 before the workers start, and a sweep warms every one first
 (`collide::Warm`).
 
+Between two whole occurrences (`Measure::DistanceBetween`) that runs body
+pair by body pair, closest conservative box first, and stops at the first
+pair whose boxes are farther apart than the best distance found: a box gap
+is never more than the pair's distance, so no pair past it can hold the
+minimum. The answer is the walk over every pair's: the smallest distance,
+and among equal ones the first pair in body order, whatever order they were
+asked in. A 27-body steering column measured against a frame tube asked
+every body, 185-380 mm off, after the bearing 0.05 mm from it (7.6 s); the
+car's mounting round's 536 measures went from 580 to 411 CPU seconds, every
+answer the same.
+
+Where nothing prunes, nothing does: two parallel walls of a battery box, a
+hundred faces each and 116 mm apart, put 750 face pairs at the same
+distance, and every one is asked (3-4 s on every core). Equal distances are
+real ties, and the first pair in the list among them is the answer, so a
+pair that could tie is never skipped.
+
 ### Crossing tessellations are not contact
 
 Meshes that touch or cross say nothing about the solids. A chord of a
@@ -389,7 +406,12 @@ integrated alone or with the other. A location that scales is integrated
 where it is, uncached.
 
 It integrates each face alone, about the centre of the shape's box, and sums
-the faces in explorer order, so a shape gives the same bits every time. A
+the faces in explorer order, so a shape gives the same bits every time. The
+suspect faces' second estimates run on every core (each reads only its own
+face's geometry); the sum is still taken in explorer order, so the bits are
+the serial run's. A body is integrated whole after every boolean that made
+it (the refusal below and every mutating reply's digest read its volume),
+and a fused wing's suspect faces were most of that. A
 face first gets the fixed rule's figure (`BRepGProp_Vinert` and
 `BRepGProp_Sinert` on that face). That rule runs one Gauss rule along each
 edge's p-curve and one across u from the face's lower u bound, which is
@@ -579,6 +601,24 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
   share, which holds the overlap somewhere. Motion studies use the same names
   ([assemblies](../assemblies/README.md#motion-studies)).
 - An exact named pair waits off the frame ([threads](#threads)).
+- **A flagged unit pair names its leaves.** When the sweep finds a clash
+  between two units and one of them is a sub-assembly, it checks every leaf
+  pair under them whose boxes meet, the same way and on the same workers,
+  and lists the ones that clash under the entry as `leaf_pairs`, with
+  `leaf_pairs_checked`. Every entry and leaf pair carries `a_ref` / `b_ref`,
+  what a named `{a, b}` call takes (a top-level occurrence's id, or the id
+  chain `"2/17"`), and the response's `leaf_clashes` is every clashing leaf
+  pair of the sweep in one list. `leaves: false` skips it. A caller that
+  resolved the flagged pairs itself made one named call per leaf pair: the
+  car's 3731 took 9-16 s of round trips, the sweep's own 2800 about a
+  second on warm meshes.
+- **`confirm: 'exact'`** (with `mode: mesh`) then checks every
+  `leaf_clashes` entry exactly on the sweep's workers, the meshes built
+  first on one thread and every query boolean non-destructive, and puts the
+  named exact pair's answer under its `exact`; `confirm` says how many it
+  checked, their `states` and its time, and `unchecked` when it passed
+  `deadline_s`, which it gets afresh. The car's 985 leaf clashes: 112 s as
+  named exact calls, 22 s here, the same states and volumes.
 
 `contact_report` is the connectivity gate: `connected` (one component = one
 structure; anything in its own component is floating), `components`, per-pair
@@ -1167,7 +1207,10 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
   to a face's centroid or an edge's midpoint; `on_point` `[x, y, z]` (mm)
   to the element ITSELF (`Measure::DistanceToElementAt`, a box test then
   `BRepExtrema_DistShapeShape` against a vertex), within `max_distance`,
-  1e-3 mm by default. A full circle's midpoint depends on where the kernel
+  1e-3 mm by default. The box test runs first, per body and per element, so
+  a body or element whose box is past `max_distance` is never described
+  (an area integral and a classification each): a tab's face found on an
+  82-body frame described every member's every face, 50 ms a call. A full circle's midpoint depends on where the kernel
   put its seam; any point on the circle finds it, so `on_point` with
   `expected_count: 1` picks an element from a fact of the drawing, which is
   how the [reference parts](../modeling/reference-parts.md) pick every edge
