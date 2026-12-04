@@ -32,12 +32,18 @@ struct RouteSyncReport {
 // Every route of `asmDoc` (the assembly in slot `asmSlotId`) resolved
 // where its occurrences now stand. A route whose key moved is solved and its
 // part rewritten; one whose key did not costs a hash. A route that does not
-// build is errored, naming why, and its part keeps the last good run. A route
-// part that is missing (an undo brought its route back) is made again.
-// Called after every solve of the active assembly and after an undo or redo
-// of it. An assembly with no routes costs one empty test.
+// build is errored, naming why, and its part keeps the last good run. It
+// never makes or deletes a tab (a batch could not take that back): a route
+// whose part is missing is errored. Called after every solve of the active
+// assembly and after an undo or redo of it. An assembly with no routes costs
+// one empty test.
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId);
+// After an undo or redo of the assembly: makes again the part of a route
+// the step brought back, and deletes (SweepRouteOrphans) the part of one it
+// took away. The solve that follows writes the runs.
+void RestoreRouteParts(AppState& state, AssemblyDocument& asmDoc,
+                       uint64_t asmSlotId);
 // Deletes the route parts of assembly `asmSlotId` whose route it no longer
 // has: what an undo of add_route or a redo of remove_route leaves.
 void SweepRouteOrphans(AppState& state, const AssemblyDocument& asmDoc,

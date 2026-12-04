@@ -3,6 +3,7 @@
 
 #include "core/RouteSolve.h"
 
+#include "core/Angles.h"
 #include "core/BentPath.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
@@ -395,9 +396,8 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
       c.note = "clip " + n.label + ": the line has no straight to sit on";
     } else {
       const glm::dvec3 dir = glm::normalize(on->b - on->a);
-      const double angDeg =
-          std::acos(std::clamp(std::abs(glm::dot(dir, n.z)), 0.0, 1.0)) *
-          180.0 / M_PI;
+      const double angDeg = angles::ToDegrees(
+          std::acos(std::clamp(std::abs(glm::dot(dir, n.z)), 0.0, 1.0)));
       c.value = best;
       if (best > posTol) {
         c.status = "fail";

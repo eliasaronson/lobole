@@ -211,6 +211,10 @@ typed `contract`: every field, its type and its enum values.
             "flip"?: true negates Z (a face's normal points out of the part)
   offset: "parent_id": <a Frame; 0 = the part origin>, "offset": [x,y,z]
             (+"offset_expr"), "rotation_deg": [rx,ry,rz] (+"rotation_expr")
+  any kind: "route"?: {{"bore_mm": n, "stub_mm"?: n, "internal_mm"?: n}}
+            (each +"_expr") — what a route passing through it reads: the
+            hole the run goes through, the straight it keeps before it may
+            bend, the length inside a connector (help('add_route'))
   Mate to one with add_mate a/b = {{"occurrence": <id|name>,
   "frame": <Frame id or name>}}; then moving the geometry the frame was
   built from moves the mate with it. "frame" may name a DatumPlane or

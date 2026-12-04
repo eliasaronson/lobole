@@ -46,12 +46,12 @@ static constexpr MethodDoc RoutingMethods[] = {
      "resolve). Returns the route: nodes where they are, length_mm (the "
      "cut length), bends, and its checks (bend_radius, fit, "
      "clip_off_straight; a check that fails is a finding, not an error), "
-     "with errored_routes.",
+     "with errored_routes. Not in a batch: it makes a tab.",
      "kind:@route_kinds, nodes:object[], name?:string, "
      "type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string",
-     NoFlags,
+     NotInBatch,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
      "occurrence:int, configuration:string, diameter_mm:number, "
      "wall_mm:number, min_bend_radius_mm:number, length_mm?:number, "
@@ -77,8 +77,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "errored_routes:object[]"},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
-     "placement. One undo step brings all three back.",
-     "route:int|string", NoFlags, "removed:int"},
+     "placement. One undo step brings all three back. Not in a batch: it "
+     "deletes a tab.",
+     "route:int|string", NotInBatch, "removed:int"},
     {"list_routes",
      "The active assembly's routes, each as add_route answers it: kind, "
      "section (type or stated), nodes with where they stand (at_mm, a "
@@ -120,7 +121,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "min_bend_ratio?:number>0, kg_per_m?:number>0, material?:string, "
      "colour?:string, former_radius_mm?:number>0, source?:string, "
      "replace?:bool",
-     NoFlags, "name:string, types:int"},
+     NotInBatch, "name:string, types:int"},
 };
 
 std::span<const MethodDoc> RoutingMethodDocs() { return RoutingMethods; }
@@ -236,6 +237,7 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
     if (!b.contains("frame"))
       throw std::runtime_error(what + ": a stop names a `frame` (id or name) "
                                       "of the part");
+    // Its frames by name, as add_mate resolves them: the live part
     const Document* part = ui::PartDocById(state, leaf->partId);
     if (part == nullptr)
       throw std::runtime_error(what + ": the part of '" + leaf->name +

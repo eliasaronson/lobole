@@ -137,17 +137,15 @@ void RestoreAssembly(AppState& state, AssemblyDocument restored) {
   // A snapshot's bound values are those of its day: one a variable has
   // moved since is applied again, and only then does the restored pose
   // re-solve (docs/assemblies/README.md#numbers-that-are-expressions).
-  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols)) {
+  // A route's part follows the restored routes: made again for one the
+  // step brought back, deleted for one it took away, and rewritten where
+  // its run differs (docs/assemblies/routing.md#undo).
+  const uint64_t slot = state.parts[static_cast<size_t>(state.activePart)].id;
+  RestoreRouteParts(state, *state.assembly, slot);
+  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols))
     (void)SolveActiveAssemblyReport(state);
-  } else {
-    // A route's part follows the restored routes: made again for one the
-    // step brought back, rewritten for one whose run differs, deleted for
-    // one it took away (docs/assemblies/routing.md#undo).
-    const uint64_t slot = state.parts[static_cast<size_t>(state.activePart)].id;
+  else
     (void)SyncRoutes(state, *state.assembly, slot);
-  }
-  SweepRouteOrphans(state, *state.assembly,
-                    state.parts[static_cast<size_t>(state.activePart)].id);
 }
 } // namespace
 

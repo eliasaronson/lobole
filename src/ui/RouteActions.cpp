@@ -139,6 +139,29 @@ void SweepRouteOrphans(AppState& state, const AssemblyDocument& asmDoc,
   }
 }
 
+void RestoreRouteParts(AppState& state, AssemblyDocument& asmDoc,
+                       uint64_t asmSlotId) {
+  for (Route& r : asmDoc.GetRoutes()) {
+    // the live part: whether the route's own document is there at all
+    const Document* part = PartDocById(state, r.partId);
+    if (part != nullptr && part->RouteOwnerOf().route == r.id &&
+        part->RouteOwnerOf().assembly == asmSlotId)
+      continue;
+    r.partId = MakeRoutePart(state, r.name, asmSlotId, r.id);
+    r.solvedKey = 0; // written again by the solve that follows
+    if (Occurrence* occ = asmDoc.FindById(r.occurrenceId)) {
+      occ->partId = r.partId;
+    } else {
+      Occurrence o;
+      o.name = r.name;
+      o.partId = r.partId;
+      o.fixed = true;
+      r.occurrenceId = asmDoc.AddOccurrence(o);
+    }
+  }
+  SweepRouteOrphans(state, asmDoc, asmSlotId);
+}
+
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId) {
   RouteSyncReport report;
@@ -162,25 +185,17 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       report.errored++;
       continue;
     }
-    // Its part, made again when an undo brought the route back without it.
+    // The route writes the document itself, which no configuration copies:
+    // the live part
     Document* part = PartDocById(state, r.partId);
-    bool fresh = false;
     if (part == nullptr || part->RouteOwnerOf().route != r.id ||
         part->RouteOwnerOf().assembly != asmSlotId) {
-      r.partId = MakeRoutePart(state, r.name, asmSlotId, r.id);
-      part = PartDocById(state, r.partId);
-      fresh = true;
-      if (Occurrence* occ = asmDoc.FindById(r.occurrenceId)) {
-        occ->partId = r.partId;
-      } else {
-        Occurrence o;
-        o.name = r.name;
-        o.partId = r.partId;
-        o.fixed = true;
-        r.occurrenceId = asmDoc.AddOccurrence(o);
-      }
+      r.error = "its part (slot " + std::to_string(r.partId) +
+                ") is gone: remove the route and add it again";
+      report.errored++;
+      continue;
     }
-    if (!fresh && r.solved && res.key == r.solvedKey &&
+    if (r.solved && res.key == r.solvedKey &&
         part->SaveStamp() == r.writtenStamp) {
       r.error.clear(); // nothing it reads moved: no solve, no write
       continue;

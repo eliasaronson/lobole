@@ -3529,6 +3529,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       if (o != nullptr && ui::IsRoutePart(state, o->partId))
         throw std::runtime_error(
             "'" + o->name + "' is " +
+            // the live part: its owner stamp is every configuration's
             ui::RouteOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
             "'s part: a run is placed by the parts it passes, so it takes "
             "no mate. Mate those parts, or move a stop with set_route");

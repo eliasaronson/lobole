@@ -191,9 +191,13 @@ keeps the last good run.
 ## Undo
 
 `add_route`, `set_route` and `remove_route` are each one assembly undo
-step. The route part follows the routes restored: an undo that brings a
-route back makes its part again, one that takes it away deletes its part,
-and a run that differs is rewritten. A project route type is undone with
+step. The route part follows the routes restored (`ui::RestoreRouteParts`):
+an undo that brings a route back makes its part again, one that takes it
+away deletes its part, and a run that differs is rewritten. Only these make
+or delete a route's tab -- a solve never does -- so `add_route` and
+`remove_route` are refused inside a batch, whose rollback could not take a
+tab back; a route whose part is missing outside an undo is errored, saying
+so. A project route type is undone with
 the project's variables.
 
 ## Saved form
