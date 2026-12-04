@@ -1692,7 +1692,7 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
             (!pa[i].grips.empty() && !pb[j].grips.empty());
         if (wantDistance && !designed) {
           const collide::Gap gap =
-              collide::Nearest(*pa[i].source, xfA, *pb[j].source, xfB, 2.0);
+              collide::Distance(*pa[i].source, xfA, *pb[j].source, xfB);
           bool apart = gap.known && gap.distance - gap.tolerance > kContactFuzz;
           // Meshes that do not cross but are within their deflections of
           // each other: a nut's thread 0.17 mm clear of its pillar's, meshed

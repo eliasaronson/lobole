@@ -424,7 +424,8 @@ void Mesh::Descend(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
 void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
                 const glm::dmat4& bToA, double limit2, double& best2,
                 std::map<std::pair<uint32_t, uint32_t>, double>* pairs,
-                std::pair<uint32_t, uint32_t>* at) const {
+                std::pair<uint32_t, uint32_t>* at,
+                std::pair<uint32_t, uint32_t>* tris) const {
   // Minimising, a touch is the answer: nothing beats 0, and a box pair at 0
   // is not "further than the best", so without this every overlapping box
   // of two seated parts was walked to its triangles.
@@ -442,22 +443,42 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
     return;
   const bool aLeaf = a.count > 0, bLeaf = b.count > 0;
   if (aLeaf && bLeaf) {
+    // B's triangles placed in A's frame once per leaf pair, each with its
+    // box: a box pair no nearer than the cut-off skips the triangle test,
+    // which was most of a clearance check over a motion study's samples.
+    struct Placed {
+      glm::dvec3 v[3];
+      glm::dvec3 lo, hi;
+      uint32_t face, index;
+    };
+    thread_local std::vector<Placed> placed;
+    placed.resize(b.count);
+    for (uint32_t j = 0; j < b.count; j++) {
+      const Tri& tb = other.m_tris[other.m_order[b.start + j]];
+      Placed& q = placed[j];
+      q.v[0] = glm::dvec3(bToA * glm::dvec4(tb.a, 1.0));
+      q.v[1] = glm::dvec3(bToA * glm::dvec4(tb.b, 1.0));
+      q.v[2] = glm::dvec3(bToA * glm::dvec4(tb.c, 1.0));
+      q.lo = glm::min(q.v[0], glm::min(q.v[1], q.v[2]));
+      q.hi = glm::max(q.v[0], glm::max(q.v[1], q.v[2]));
+      q.face = tb.face;
+      q.index = other.m_order[b.start + j];
+    }
     for (uint32_t i = 0; i < a.count; i++) {
       const Tri& ta = m_tris[m_order[a.start + i]];
       const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
       if (BoxDistance2(ta.lo, ta.hi, bLo, bHi) > (pairs ? limit2 : best2))
         continue;
       for (uint32_t j = 0; j < b.count; j++) {
-        const Tri& tb = other.m_tris[other.m_order[b.start + j]];
-        const glm::dvec3 B[3] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
-        const double d2 = TriangleDistance2(A, B);
+        const Placed& q = placed[j];
+        if (BoxDistance2(ta.lo, ta.hi, q.lo, q.hi) > (pairs ? limit2 : best2))
+          continue;
+        const double d2 = TriangleDistance2(A, q.v);
         if (pairs != nullptr) {
           if (d2 <= limit2) {
             // The NEAREST triangle pair per face pair: that is the bound the
             // caller prunes with.
-            const std::pair<uint32_t, uint32_t> key{ta.face, tb.face};
+            const std::pair<uint32_t, uint32_t> key{ta.face, q.face};
             const auto it = pairs->find(key);
             if (it == pairs->end() || d2 < it->second)
               (*pairs)[key] = d2;
@@ -465,7 +486,9 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
         } else if (d2 < best2) {
           best2 = d2;
           if (at != nullptr)
-            *at = {ta.face, tb.face};
+            *at = {ta.face, q.face};
+          if (tris != nullptr)
+            *tris = {m_order[a.start + i], q.index};
           if (best2 <= 0.0)
             return; // touching or crossing; nothing can beat it
         }
@@ -483,25 +506,63 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
     const bool leftFirst = BoxDistance2(l.lo, l.hi, bLo, bHi) <=
                            BoxDistance2(r.lo, r.hi, bLo, bHi);
     Walk(leftFirst ? a.left : a.right, other, nodeB, bToA, limit2, best2, pairs,
-         at);
+         at, tris);
     Walk(leftFirst ? a.right : a.left, other, nodeB, bToA, limit2, best2, pairs,
-         at);
+         at, tris);
   } else {
-    Walk(nodeA, other, b.left, bToA, limit2, best2, pairs, at);
-    Walk(nodeA, other, b.right, bToA, limit2, best2, pairs, at);
+    const Node& l = other.m_nodes[b.left];
+    const Node& r = other.m_nodes[b.right];
+    glm::dvec3 lLo, lHi, rLo, rHi;
+    TransformBox(bToA, l.lo, l.hi, lLo, lHi);
+    TransformBox(bToA, r.lo, r.hi, rLo, rHi);
+    const bool leftFirst = BoxDistance2(a.lo, a.hi, lLo, lHi) <=
+                           BoxDistance2(a.lo, a.hi, rLo, rHi);
+    Walk(nodeA, other, leftFirst ? b.left : b.right, bToA, limit2, best2, pairs,
+         at, tris);
+    Walk(nodeA, other, leftFirst ? b.right : b.left, bToA, limit2, best2, pairs,
+         at, tris);
   }
 }
 
 Mesh::FacePair Mesh::Closest(const glm::dmat4& xfA, const Mesh& other,
-                             const glm::dmat4& xfB) const {
+                             const glm::dmat4& xfB, double below,
+                             TriSeed* seed) const {
   FacePair out;
   out.distance = std::numeric_limits<double>::infinity();
   if (m_tris.empty() || other.m_tris.empty())
     return out;
   const glm::dmat4 bToA = glm::inverse(xfA) * xfB;
-  double best2 = 1e300;
-  std::pair<uint32_t, uint32_t> at{0, 0};
-  Walk(0, other, 0, bToA, 0.0, best2, nullptr, &at);
+  const double start2 = std::isfinite(below) ? below * below : 1e300;
+  double best2 = start2;
+  std::pair<uint32_t, uint32_t> at{0, 0}, tris{0, 0};
+  // A seed -- the triangle pair that was nearest at a pose close to this
+  // one -- is a distance this pose attains: the walk then only has to look
+  // for something nearer, and prunes nearly everything at once.
+  bool seeded = false;
+  if (seed != nullptr && seed->valid && seed->a < m_tris.size() &&
+      seed->b < other.m_tris.size()) {
+    const Tri& ta = m_tris[seed->a];
+    const Tri& tb = other.m_tris[seed->b];
+    const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
+    const glm::dvec3 B[3] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
+                             glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
+                             glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
+    const double d2 = TriangleDistance2(A, B);
+    if (d2 < best2) {
+      best2 = d2;
+      at = {ta.face, tb.face};
+      tris = {seed->a, seed->b};
+      seeded = true;
+    }
+  }
+  Walk(0, other, 0, bToA, 0.0, best2, nullptr, &at, &tris);
+  if (!seeded && best2 >= start2 && std::isfinite(below))
+    return out; // nothing nearer than `below`
+  if (seed != nullptr) {
+    seed->valid = true;
+    seed->a = tris.first;
+    seed->b = tris.second;
+  }
   out.a = at.first;
   out.b = at.second;
   out.distance = std::sqrt(std::max(0.0, best2));
@@ -786,6 +847,20 @@ Gap Nearest(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
   out.known = true;
   out.distance = nearest.distance;
   out.pairs = nearest.pairs;
+  return out;
+}
+
+Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
+             const glm::dmat4& xfB, double below, Mesh::TriSeed* seed) {
+  Gap out;
+  const auto ma = CachedMesh(a);
+  const auto mb = CachedMesh(b);
+  if (!ma || !mb || ma->Empty() || mb->Empty())
+    return out;
+  out.deflection = std::max(ma->Deflection(), mb->Deflection());
+  out.tolerance = ma->Deflection() + mb->Deflection();
+  out.known = true;
+  out.distance = ma->Closest(xfA, *mb, xfB, below, seed).distance;
   return out;
 }
 

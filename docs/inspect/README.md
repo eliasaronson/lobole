@@ -1433,6 +1433,39 @@ face/face intersections and the rest in the distance pass. Two changes:
   with `expect_revision` answer on the frame as before. `contact_smoke`
   watches one run (`LOBOLE_TEST_INTERFERENCE_MS` holds it, tests only).
 
+### A pair the meshes prove apart
+
+A pair whose cached meshes prove every body pair apart (each pair's
+tessellations further apart than both deflections and the contact fuzz) is
+answered on the frame, with no job: no boolean would run on it, and the job
+spent its time tessellating its deep copies again and waiting a frame for
+the answer (`MeshesProveApart`, `src/remote/RemoteInspection.cpp`). The
+answer is the same exact one -- the distance pass refines the face pairs the
+cached meshes name. Measured on the suspension's first 14 occurrences, 91
+named pairs (78 clear, 13 touching): 26.2 s and 78 CPU-s before, 10.9 s and
+38 CPU-s after.
+
+### Clearance over a motion study
+
+A clearance requirement in mesh mode reads the smallest gap over every
+sample of its motion study, and each sample used to walk both meshes' trees
+from scratch and collect the face pairs near the answer, which nobody read.
+Now each body pair asks for the distance alone (`collide::Distance`), pruned
+from the start at the smallest gap found so far (a sample with nothing
+nearer answers no number), and seeded with the triangle pair that was
+nearest at the previous sample (`collide::Mesh::TriSeed`): that pair's
+distance is one this sample attains, so the walk only looks for something
+nearer, and prunes nearly everything at once. The tree walk itself places
+the other side's leaf triangles once and skips a triangle pair whose boxes
+are no nearer than the bound before the triangle test. Same values, to the
+bit; `[collide]` `A seeded, bounded distance is the walk's own`. Measured:
+five of the suspension's wheel clearances 115 CPU-s before, 8 after; its
+whole `check_requirements` with `recompute` (289 requirements) 970 s before
+on a loaded machine (817 s in the car's round), 137 s after, every value the
+same. A mesh-mode gap is now the smallest of every body pair's distance less
+that pair's own deflections (it was the nearest pair's less its own), the
+bound that is safe to gate on when two pairs are meshed differently.
+
 ## Positions are double
 
 The model is double ([../conventions.md](../conventions.md#the-model-is-double)):

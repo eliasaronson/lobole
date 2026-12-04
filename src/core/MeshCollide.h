@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -119,8 +120,20 @@ public:
   // the one face pair it was found on; and every face pair whose triangles
   // come within a fixed `cutoff`, nearest first. Collecting at a slack of
   // two deflections of a metre-long tube was most of a car's check.
-  [[nodiscard]] FacePair Closest(const glm::dmat4& xfA, const Mesh& other,
-                                 const glm::dmat4& xfB) const;
+  // `below`: only a distance under it is looked for -- the walk prunes at
+  // it from the start, and answers infinity when nothing is nearer.
+  // `seed`: the triangle pair found nearest last time (a nearby pose of the
+  // same two meshes), tried first as a distance this pose attains, and
+  // updated to this pose's nearest -- a motion study's samples each start
+  // from the last one's answer.
+  struct TriSeed {
+    bool valid = false;
+    uint32_t a = 0, b = 0; // triangle indices, this mesh's and other's
+  };
+  [[nodiscard]] FacePair
+  Closest(const glm::dmat4& xfA, const Mesh& other, const glm::dmat4& xfB,
+          double below = std::numeric_limits<double>::infinity(),
+          TriSeed* seed = nullptr) const;
   [[nodiscard]] std::vector<FacePair> PairsWithin(const glm::dmat4& xfA,
                                                   const Mesh& other,
                                                   const glm::dmat4& xfB,
@@ -173,7 +186,8 @@ private:
   void Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
             const glm::dmat4& bToA, double limit2, double& best2,
             std::map<std::pair<uint32_t, uint32_t>, double>* pairs,
-            std::pair<uint32_t, uint32_t>* at = nullptr) const;
+            std::pair<uint32_t, uint32_t>* at = nullptr,
+            std::pair<uint32_t, uint32_t>* tris = nullptr) const;
 
   std::vector<Tri> m_tris;
   std::vector<uint32_t> m_order;
@@ -208,6 +222,15 @@ struct Gap {
 // much nearer or further than the surface it stands for.
 Gap Nearest(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
             const glm::dmat4& xfB, double slackDeflections);
+
+// The distance alone, through the same cache: no face pairs collected, and
+// only a distance under `below` looked for (infinity when none is) -- what
+// a clearance over a motion study's samples asks, each sample pruned at
+// the smallest gap found so far.
+Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
+             const glm::dmat4& xfB,
+             double below = std::numeric_limits<double>::infinity(),
+             Mesh::TriSeed* seed = nullptr);
 
 // Convenience: build (or reuse) meshes for two shapes and test them.
 // Cached by CADShape::PlacementId — geometry AND placement, because a rigid

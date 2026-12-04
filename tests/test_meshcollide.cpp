@@ -12,6 +12,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <chrono>
+#include <cmath>
+#include <limits>
 
 using Catch::Matchers::WithinAbs;
 
@@ -418,4 +420,42 @@ TEST_CASE("A small block seated on a big one touches; sunk into it, it "
   CHECK(collide::Overlap(big, glm::dmat4(1.0), small, At(0, 7, 10)).touching);
   CHECK(collide::Overlap(big, glm::dmat4(1.0), small, At(0, 7, 10 - 2 * d))
             .intersects);
+}
+
+// The distance alone, pruned at a bound and seeded with the last pose's
+// nearest triangles (a clearance over a motion study's samples,
+// docs/inspect/README.md#clearance-over-a-motion-study): the same distance
+// as the unpruned walk at every pose, infinity where nothing is under the
+// bound.
+TEST_CASE("A seeded, bounded distance is the walk's own", "[collide]") {
+  collide::ClearCache();
+  const CADShape a = CADKernel::Instance().CreateSphere(glm::dvec3(0.0), 10.0);
+  const CADShape b = Box({-30, -5, -5}, {-15, 5, 5});
+  collide::Mesh::TriSeed seed;
+  double smallest = std::numeric_limits<double>::infinity();
+  for (int k = 0; k <= 40; ++k) {
+    // B swings round A on a circle of 25 mm, rising and falling.
+    const double t = 0.15 * k;
+    glm::dmat4 xb = glm::rotate(glm::dmat4(1.0), t, glm::dvec3(0, 0, 1));
+    xb = glm::translate(glm::dmat4(1.0), glm::dvec3(0, 0, 3.0 * std::sin(t))) *
+         xb;
+    const collide::Gap plain = collide::Distance(a, glm::dmat4(1.0), b, xb);
+    const collide::Gap seeded =
+        collide::Distance(a, glm::dmat4(1.0), b, xb,
+                          std::numeric_limits<double>::infinity(), &seed);
+    REQUIRE(plain.known);
+    CHECK_THAT(seeded.distance, WithinAbs(plain.distance, 1e-12));
+    // Bounded at the smallest so far: the distance when under it, else
+    // nothing.
+    const collide::Gap bounded =
+        collide::Distance(a, glm::dmat4(1.0), b, xb, smallest);
+    if (plain.distance < smallest)
+      CHECK_THAT(bounded.distance, WithinAbs(plain.distance, 1e-12));
+    else
+      CHECK(std::isinf(bounded.distance));
+    smallest = std::min(smallest, plain.distance);
+    // And the face-pair walk agrees.
+    CHECK_THAT(collide::Nearest(a, glm::dmat4(1.0), b, xb, 2.0).distance,
+               WithinAbs(plain.distance, 1e-12));
+  }
 }

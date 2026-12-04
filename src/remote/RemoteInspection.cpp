@@ -2692,6 +2692,8 @@ Body ContactBody(const Body& b, const CADShape& placed, bool copy) {
 struct OffFrameInterference {
   std::function<json()> compute;
   std::string label;
+  // Answered on the frame (MeshesProveApart): no job is started.
+  std::optional<json> answered;
 };
 thread_local OffFrameInterference* g_offFrame = nullptr;
 
@@ -2731,10 +2733,39 @@ json ExactPairAnswer(const std::vector<Body>& a, const std::vector<Body>& b,
 
 // The handler's exact named pair: computed here, or -- parked -- packed for a
 // worker on deep copies, the request answered when it lands.
+// Do the sides' cached meshes prove every body pair apart -- each pair's
+// tessellations further apart than both deflections and the contact fuzz?
+// Then no boolean runs (ContactBetween skips it on the same proof), and the
+// exact answer is the distance pass on the meshes already cached, which the
+// worker would have to build again on its copies.
+bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
+                      double touchTol) {
+  constexpr double kFuzz = 1.0e-3; // Measure.cpp's kContactFuzz
+  const double margin = std::max(kFuzz, touchTol);
+  for (const Body& x : a)
+    for (const Body& y : b) {
+      if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
+        continue;
+      const collide::Gap g =
+          collide::Distance(x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0));
+      if (!g.known || g.distance - g.tolerance <= margin)
+        return false;
+    }
+  return true;
+}
+
 json ExactPair(const std::vector<Body>& a, const std::vector<Body>& b,
                double touchTol, json base, const std::string& label) {
+  // Proven apart by the meshes, answered here: a job on deep copies costs
+  // their tessellation and a frame's round trip, 0.15 s a pair, for a
+  // boolean nobody runs (docs/inspect/README.md#a-pair-the-meshes-prove-apart).
   if (g_offFrame == nullptr)
     return ExactPairAnswer(a, b, touchTol, std::move(base), false);
+  if (MeshesProveApart(a, b, touchTol)) {
+    g_offFrame->answered =
+        ExactPairAnswer(a, b, touchTol, std::move(base), false);
+    return json::object(); // the parked request answers instead
+  }
   std::vector<Body> ca, cb;
   for (const Body& x : a)
     ca.push_back(ContactBody(x, x.shape, true));
@@ -3221,6 +3252,12 @@ std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
     g_offFrame = nullptr;
     // A key no handler read is refused by the server, before anything is
     // started: a refused call starts no job.
+    if (slot.answered && p.UnknownKeys().empty()) {
+      auto run = std::make_shared<InterferenceWait::Run>();
+      run->answer = std::move(*slot.answered);
+      run->done.store(true, std::memory_order_release);
+      return std::make_unique<InterferenceWait>(std::move(run));
+    }
     if (!slot.compute || !p.UnknownKeys().empty())
       return nullptr;
     auto run = std::make_shared<InterferenceWait::Run>();

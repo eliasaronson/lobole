@@ -149,9 +149,16 @@ def main():
         cancel_interference(d, app.port)
 
         box(d, (25, 0, 0), (10, 10, 10), "C")
+        t0 = time.monotonic()
         r = d.call("interference", a=1, b=2)
+        took = time.monotonic() - t0
         expect(r["state"] == "clear", f"apart boxes: {r}")
         expect(abs(r["distance"] - 5.0) < 1e-6, f"apart distance: {r}")
+        # A pair the meshes prove apart is answered on the frame, with no
+        # job (docs/inspect/README.md#a-pair-the-meshes-prove-apart): a job
+        # here is held 1.5 s before it computes, so an answer sooner never
+        # went through one.
+        expect(took < 1.5, f"an apart pair started a job ({took:.2f} s)")
 
         # Round 7: BODY-level connectivity on a part tab — the class the
         # occurrence sweep cannot see (a bracket floating inside one part).

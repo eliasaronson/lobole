@@ -1847,30 +1847,44 @@ Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
 // Exact mode on a pair that OVERLAPS answers -infinity and the overlap's
 // volume in `overlap`: how deep it goes is not measured, and a number in mm
 // there would be read as a depth (it was -1.0 for every clash).
-std::optional<double> Gap(const std::vector<Body>& A, const glm::dmat4& xa,
-                          const std::vector<Body>& B, const glm::dmat4& xb,
-                          bool mesh, double* overlap = nullptr) {
+std::optional<double>
+Gap(const std::vector<Body>& A, const glm::dmat4& xa,
+    const std::vector<Body>& B, const glm::dmat4& xb, bool mesh,
+    double* overlap = nullptr,
+    double below = std::numeric_limits<double>::infinity(),
+    std::vector<collide::Mesh::TriSeed>* seeds = nullptr) {
   if (mesh) {
     // Two deflections can point opposite ways, so the SUM is what
     // |mesh - exact| is bounded by. Subtracting it is what makes a mesh
-    // answer safe to gate on.
-    double best = std::numeric_limits<double>::infinity(), tol = 0.0;
+    // answer safe to gate on. Only a gap under `below` (the smallest a
+    // caller has already) is looked for: each body pair's walk prunes at
+    // it, which over a motion study's samples is most of the work saved;
+    // a pair with nothing under it answers infinity, as no answer.
+    double best = std::numeric_limits<double>::infinity();
     bool known = false;
+    if (seeds != nullptr)
+      seeds->resize(A.size() * B.size());
+    size_t k = 0;
     for (const Body& ba : A)
       for (const Body& bb : B) {
-        const collide::Gap g =
-            collide::Nearest(ba.shape, xa, bb.shape, xb, 2.0);
-        if (!g.known)
+        collide::Mesh::TriSeed* seed = seeds ? &(*seeds)[k] : nullptr;
+        ++k;
+        // The pair's tolerance first (a walk that prunes at once), so the
+        // bound is in the walk's own units: d - tol < best <=> d < best + tol.
+        const collide::Gap t =
+            collide::Distance(ba.shape, xa, bb.shape, xb, 0.0);
+        if (!t.known)
           continue;
         known = true;
-        if (g.distance < best) {
-          best = g.distance;
-          tol = g.tolerance;
-        }
+        const double limit = std::min(best, below) + t.tolerance;
+        const collide::Gap g =
+            collide::Distance(ba.shape, xa, bb.shape, xb, limit, seed);
+        if (g.distance - g.tolerance < best)
+          best = g.distance - g.tolerance;
       }
     if (!known)
       return std::nullopt;
-    return best - tol;
+    return best;
   }
   const std::optional<Measure::SetContact> c =
       Measure::ContactBetween(A, xa, B, xb, true);
@@ -1911,7 +1925,7 @@ double MeshFloor(const std::vector<Body>& A, const glm::dmat4& xa,
     for (const Body& bb : B) {
       if (ba.shape.GetShape().IsNull() || bb.shape.GetShape().IsNull())
         continue; // the exact measure skips it too
-      const collide::Gap g = collide::Nearest(ba.shape, xa, bb.shape, xb, 2.0);
+      const collide::Gap g = collide::Distance(ba.shape, xa, bb.shape, xb);
       if (!g.known)
         return -std::numeric_limits<double>::infinity();
       floor = std::min(floor, g.distance - g.tolerance);
@@ -1958,11 +1972,16 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
   const size_t n = in.poses.size();
   double worst = std::numeric_limits<double>::infinity();
   size_t worstAt = 0, measured = 0, exact = 0;
+  // Each body pair's nearest triangles at the last sample: the next
+  // sample's first guess (collide::Mesh::TriSeed).
+  std::vector<collide::Mesh::TriSeed> seeds;
   double clashVolume = 0.0; // exact mode: the first clash found, by volume
   const auto take = [&](size_t i) {
     const ClearanceInputs::Pose& p = in.poses[i];
     double overlap = 0.0;
-    const auto g = Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap);
+    const auto g =
+        Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap,
+            in.mesh ? worst : std::numeric_limits<double>::infinity(), &seeds);
     if (!g)
       return;
     measured++;
