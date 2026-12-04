@@ -140,11 +140,26 @@ EYE_Y = 233.0              # the lap eye bolts: outboard of the seat's side
 BOSS = (22.0, 22.0, 25.0)  # x, y, z: the eye bolts' welded bosses
 EYE = {"shank_d": 11.11, "ring_od": 32.0, "ring_id": 16.0, "ring_t": 10.0,
        "shoulder": 4.0}    # 7/16-20 UNF eye bolt
-HOOK = (20.0, 8.0, 18.0)   # the snap hook's envelope (x, y, z)
+# The snap hook (Schroth's forged hook with its spring gate, the strap
+# sewn round its bar): drawn in its own plane, `a` across (along the eye's
+# axis), `h` along the pull from the eye's centre. Its bottom bar passes
+# through the eye (6 mm thick, its top edges on the eye's bore), its
+# opening round the eye's ring, the strap's slot and the bar the strap
+# loops round at the top, as wide as the lap belt.
+HOOK_T = 6.0                            # the forging's thickness
+HOOK_BAR = (1.5, None)                  # the bottom bar's h span (top: on
+#                                         the eye's bore, harness_geometry)
+HOOK_OPEN = (6.5, 19.5)                 # the opening's half-width, its top
+HOOK_SIDE = 11.5                        # the hook's half-width at the eye
+HOOK_SLOT = (26.0, 30.5)                # the strap's slot (h)
+HOOK_TOP = 36.0                         # the top bar's outer edge (h)
 SH_TAB_T = 5.0             # the shoulder tabs, 4130 (T 4.5.5: >= 1.6 steel)
 SH_HOLE_UP = 25.0          # the shoulder strap's bolt over the bar's axis
 SH_HOLE_FWD = 8.0          # and ahead of it
-SH_FIT_T = 4.0             # the strap's bolt-in fitting
+SH_FIT_T = 4.0             # the strap's bolt-in fitting (Schroth's, steel)
+SH_FIT_SLOT = (25.5, 30.5, 36.0)   # its slot (from the bolt, along the
+#                                    strap) and its end: the bar the strap
+#                                    loops round
 
 
 def unit(v):
@@ -169,9 +184,6 @@ def harness_geometry(g):
               z_sc + sc["od"] / 2.0 + FS.WELD_GAP + BOSS[2])
     eye_c = np.array([x_sc, EYE_Y, boss_z[1] + EYE["shoulder"]
                       + EYE["ring_od"] / 2.0])
-    hook_z = (eye_c[2] + EYE["ring_od"] / 2.0,
-              eye_c[2] + EYE["ring_od"] / 2.0 + HOOK[2])
-    hook_top = np.array([x_sc, EYE_Y, hook_z[1]])
     bar = FS.member(g, "Shoulder harness bar")
     xb, zb = bar["points"][0][0], bar["points"][0][2]
     rb = bar["od"] / 2.0
@@ -184,15 +196,39 @@ def harness_geometry(g):
     b_bot = side - a * BUCKLE[0] / 2.0 + np.array([0.0, 20.0, 0.0])
     b_top = side + a * BUCKLE[0] / 2.0 + np.array([0.0, 25.0, 0.0])
     chest = hip + a * 320.0 + n * (r + 1.5) + np.array([0.0, 60.0, 0.0])
+    # the eye bolt is turned in its boss until the eye's ring stands in
+    # the vertical plane of the lap belt (as one is set up: the hook then
+    # pivots on the ring in side view, T 5.4.3, and lies in the belt's
+    # line); the hook hangs on it along the belt's pull
+    pull = unit(lap_end - eye_c)
+    e_ax = unit(np.cross([pull[0], pull[1], 0.0], [0.0, 0.0, 1.0]))
+    nh = unit(np.cross(e_ax, pull))          # the hook's thickness
+    # the bottom bar's top edges on the eye's bore (its 6 mm across the
+    # bar's thickness), 0.02 off: a hook bearing on its eye
+    bar_top = math.sqrt((EYE["ring_id"] / 2.0) ** 2
+                        - (HOOK_T / 2.0) ** 2) - 0.02
+    hook_top = eye_c + pull * (HOOK_TOP + STRAP_T)   # the strap leaves here
+    hook_z = (float(min(eye_c[2] + pull[2] * HOOK_BAR[0]
+                        - abs(nh[2]) * HOOK_T / 2,
+                        eye_c[2] - EYE["ring_od"] / 2.0)),
+              float(eye_c[2] + pull[2] * (HOOK_TOP + STRAP_T)
+                    + abs(e_ax[2]) * LAP_W / 2 + abs(nh[2]) * HOOK_T))
+    # the crotch strap leaves the hook's bar down to the pan, inside the
+    # seat's side, and runs on it to the groin
+    pan_z = p["seat_bottom_z"] + 0.1
+    pan_in = np.array([x_sc - 40.0, EYE_Y - 40.0, pan_z])
     deg = math.degrees
-    lap_dir = lap_end - hook_top
+    lap_dir = lap_end - eye_c
     return {"hip": hip, "shoulder": sh, "a": a, "n": n, "buckle": bc,
             "boss_z": boss_z, "eye": eye_c, "hook_z": hook_z,
-            "hook_top": hook_top, "bar": (xb, zb, rb), "hole": hole,
+            "hook_top": hook_top, "pull": pull, "eye_axis": e_ax,
+            "hook_n": nh, "hook_bar_top": bar_top, "pan_in": pan_in,
+            "bar": (xb, zb, rb), "hole": hole,
             "shoulder_top": s_top, "lap_end": lap_end, "groin": groin,
             "buckle_bottom": b_bot, "buckle_top": b_top, "chest": chest,
             "angles": {
-                # T 5.4.5 (reclined): the lap belt in side view
+                # T 5.4.5 (reclined): the lap belt in side view, from
+                # the eye it pivots on
                 "lap_deg": round(deg(math.atan2(
                     lap_dir[2], -lap_dir[0])), 1),
                 # T 5.5.5: shoulder to the mounting point, + above
@@ -217,6 +253,27 @@ def _strap(name, p0, p1, w, wdir, up=None):
     o = p0 - v * w / 2.0
     return FS.plate(name, o, u, v, FS.rect(0.0, float(np.linalg.norm(
         p1 - p0)), 0.0, w), STRAP_T)
+
+
+def _mirror_body(b):
+    """A plate or cylinder body (fs_systems' dicts) mirrored in y: a plate's
+    origin, u and n reflected and its outline's v negated (u x v must stay
+    the extrusion's direction), a cylinder's ends reflected."""
+    M = np.array([1.0, -1.0, 1.0])
+    b = dict(b, name=b["name"])
+    if b["k"] == "plate":
+        b["o"] = [float(v) for v in np.asarray(b["o"]) * M]
+        b["u"] = [float(v) for v in np.asarray(b["u"]) * M]
+        b["n"] = [float(v) for v in np.asarray(b["n"]) * M]
+        b["poly"] = [(a, -c) for a, c in b["poly"]]
+        b["holes"] = [(a, -c, dd) for a, c, dd in b["holes"]]
+        b["loops"] = [[(a, -c) for a, c in lp] for lp in b["loops"]]
+    elif b["k"] == "cyl":
+        b["a"] = [float(v) for v in np.asarray(b["a"]) * M]
+        b["b"] = [float(v) for v in np.asarray(b["b"]) * M]
+    else:
+        raise ValueError(f"cannot mirror a {b['k']} body")
+    return b
 
 
 def _arc_poly(c, R, a0, a1, step=10.0):
@@ -250,47 +307,124 @@ def harness(D, g):
                              FS.rect(-BUCKLE[0] / 2, BUCKLE[0] / 2,
                                      -BUCKLE[1] / 2, BUCKLE[1] / 2),
                              BUCKLE[2]))
-    hx = H["hook_top"][0]
+    import fs_shapes as SH
+    ec, pull, e_ax, nh = H["eye"], H["pull"], H["eye_axis"], H["hook_n"]
+    hx = ec[0]
     for s, tag in ((1.0, "L"), (-1.0, "R")):
         m = np.array([1.0, s, 1.0])
-        # the snap hook on the eye
-        # (a forged hook: its side profile rounded, 8 mm thick)
-        import fs_shapes as SH
-        z0h, z1h = H["hook_z"]
-        D.body(HARNESS, SH.rplate(
-            f"snap hook {tag}", (hx - HOOK[0] / 2, s * EYE_Y + HOOK[1] / 2,
-                                 z0h), (1, 0, 0), (0, 0, 1),
-            FS.rect(0, HOOK[0], 0, z1h - z0h), HOOK[1],
-            [6.0, 6.0, 4.0, 4.0], look=SH.STEEL))
-        ht = H["hook_top"] * m
-        lap0 = ht + unit(H["lap_end"] * m - ht) * 25.0
-        D.body(HARNESS, FS.cyl(f"lap belt adjuster {tag}", ht, lap0, 6.0))
-        D.body(HARNESS, _strap(f"lap belt {tag}", lap0, H["lap_end"] * m,
-                               LAP_W, a))
-        D.body(HARNESS, _strap(f"crotch strap {tag} (under the thigh)", ht,
-                               H["groin"] * m, AS_W, (0, 0, 1.0), up=(0, 0,
-                                                                        1)))
-        D.body(HARNESS, _strap(f"crotch strap {tag} (up to the camlock)",
-                               H["groin"] * m, H["buckle_bottom"] * m,
-                               AS_W, (0, 1.0, 0)))
-        # the shoulder strap: its fitting on the tab's inboard face, then
-        # forward over the shoulder and down the chest
+
+        def put(b):
+            D.body(HARNESS, b if s > 0 else _mirror_body(b))
+        # the snap hook on the eye: drawn across (e_ax) and along the pull
+        # in its plane, HOOK_T thick about it
+        bt = H["hook_bar_top"]
+        hw = LAP_W / 2.0 + 4.0
+        outer = [(-HOOK_SIDE, HOOK_BAR[0]), (HOOK_SIDE, HOOK_BAR[0]),
+                 (HOOK_SIDE, HOOK_OPEN[1] - 1.5), (hw, HOOK_SLOT[0] - 2.0),
+                 (hw, HOOK_TOP), (-hw, HOOK_TOP), (-hw, HOOK_SLOT[0] - 2.0),
+                 (-HOOK_SIDE, HOOK_OPEN[1] - 1.5)]
+        opening = [(-HOOK_OPEN[0], bt), (HOOK_OPEN[0], bt),
+                   (HOOK_OPEN[0], HOOK_OPEN[1]),
+                   (-HOOK_OPEN[0], HOOK_OPEN[1])]
+        slot_ = [(-LAP_W / 2 - 0.5, HOOK_SLOT[0]),
+                 (LAP_W / 2 + 0.5, HOOK_SLOT[0]),
+                 (LAP_W / 2 + 0.5, HOOK_SLOT[1]),
+                 (-LAP_W / 2 - 0.5, HOOK_SLOT[1])]
+        # (plate: o + a u + b v, extruded along u x v = -nh; o half the
+        # thickness to +nh so it is centred on the eye)
+        put(SH.rplate(f"snap hook {tag}", ec - nh * HOOK_T / 2.0, e_ax,
+                      pull, outer, HOOK_T,
+                      [2.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0, 3.0],
+                      holes=[(0.0, 0.0, 0.0, opening),
+                             (0.0, 0.0, 0.0, slot_)], look=SH.STEEL))
+        # the lap belt sewn round the top bar: a loop through the slot and
+        # round the bar, then the belt along its pull, across the eye's
+        # axis (the hook's plane is the belt's)
+        ring = []
+        for k, (ha, hb) in enumerate(((HOOK_SLOT[1], HOOK_TOP),)):
+            ring = [(ha - STRAP_T, -HOOK_T / 2 - STRAP_T),
+                    (hb + STRAP_T, -HOOK_T / 2 - STRAP_T),
+                    (hb + STRAP_T, HOOK_T / 2 + STRAP_T),
+                    (ha - STRAP_T, HOOK_T / 2 + STRAP_T)]
+            inner = [(ha, -HOOK_T / 2), (hb, -HOOK_T / 2),
+                     (hb, HOOK_T / 2), (ha, HOOK_T / 2)]
+        put(FS.plate(f"lap belt loop {tag}", ec - e_ax * LAP_W / 2.0, pull,
+                     nh, ring, LAP_W, [(0.0, 0.0, 0.0, inner)]))
+        lap0 = H["hook_top"]
+        lap_end = H["lap_end"] * np.array([1.0, 1.0, 1.0])
+        put(_strap(f"lap belt {tag}", lap0, lap_end, LAP_W, e_ax))
+        # the adjuster on the belt, 30 mm up from the hook
+        adj = lap0 + pull * 30.0
+        put(FS.plate(f"lap belt adjuster {tag}",
+                     adj - e_ax * (LAP_W / 2 + 3.0) + nh * (STRAP_T / 2),
+                     pull, e_ax, FS.rect(0.0, 28.0, 0.0, LAP_W + 6.0), 4.0))
+        # the crotch strap sewn in the same loop: from the bar's end down
+        # inside the seat's side to its pan, along the pan (the driver
+        # sits on it, T 5.6.1's second setup) to the groin, up to the
+        # camlock
+        pin, groin = H["pan_in"], H["groin"]
+        put(_strap(f"crotch strap {tag} (to the pan)", lap0, pin, AS_W,
+                   np.cross(pin - lap0, [0.0, 0.0, 1.0]), up=(0, 0, 1.0)))
+        put(_strap(f"crotch strap {tag} (under the thigh)", pin, groin,
+                   AS_W, np.cross([0.0, 0.0, 1.0], groin - pin),
+                   up=(0, 0, 1.0)))
+        # (its width level: a width square to the strap only, tilted by
+        # its rake, put a corner into the pan)
+        put(_strap(f"crotch strap {tag} (up to the camlock)", groin,
+                   H["buckle_bottom"], AS_W,
+                   np.cross([0.0, 0.0, 1.0], H["buckle_bottom"] - groin),
+                   up=(0, 0, 1.0)))
+        # the shoulder strap: Schroth's bolt-in end fitting on the tab's
+        # inboard face, the strap looped through its slot round its end
+        # bar, flat on the fitting (edge-on, the M12 horizontal), turning
+        # through 90 deg to lie flat over the shoulder, down the chest
         hole = H["hole"] * m
-        d0 = unit(H["shoulder_top"] - H["hole"])
         y_fit = 100.0 - SH_TAB_T / 2.0 - SH_FIT_T       # left, inboard
-        fit_y = (y_fit, y_fit + SH_FIT_T) if s > 0 else \
-            (-y_fit - SH_FIT_T, -y_fit)
-        f0 = H["hole"] + d0 * 30.0                     # the fitting's nose
-        D.body(HARNESS, FS.plate(
-            f"shoulder fitting {tag}", (0.0, fit_y[1], 0.0), (1, 0, 0),
-            (0, 0, 1), [(H["hole"][0] + 14.0, H["hole"][2] - 9.0),
-                        (H["hole"][0] + 14.0, H["hole"][2] + 14.0),
-                        (f0[0], f0[2] + 14.0), (f0[0], f0[2] - 14.0)],
-            SH_FIT_T, [(H["hole"][0], H["hole"][2], FS.HOLE["M12"])]))
-        p1 = np.array([f0[0], s * (y_fit + SH_FIT_T / 2.0), f0[2]])
-        D.body(HARNESS, _strap(f"shoulder strap {tag} (to the shoulder)",
-                               p1, H["shoulder_top"] * m, SH_W,
-                               (0, 1.0, 0)))
+        hl = H["hole"]
+        d0 = unit(H["shoulder_top"] - hl)               # in xz (y = 100)
+        e0 = unit(np.cross([0.0, 1.0, 0.0], d0))        # in xz, across
+        u2 = lambda v: (float(v[0]), float(v[2]))       # noqa: E731
+        sw = SH_W / 2.0 + 5.0
+        P = lambda dd, ee: hl + d0 * dd + e0 * ee       # noqa: E731
+        # (its tail short of the bar under it: 8 mm under the bolt, the
+        # outline running out to the slot's width ahead of the bolt)
+        fit = [u2(P(-10.0, -8.0)), u2(P(-10.0, 14.0)),
+               u2(P(SH_FIT_SLOT[0] - 6.0, sw)), u2(P(SH_FIT_SLOT[2], sw)),
+               u2(P(SH_FIT_SLOT[2], -sw)),
+               u2(P(SH_FIT_SLOT[0] - 6.0, -sw)), u2(P(8.0, -8.0))]
+        slot_f = [u2(P(SH_FIT_SLOT[0], -SH_W / 2 - 1.0)),
+                  u2(P(SH_FIT_SLOT[1], -SH_W / 2 - 1.0)),
+                  u2(P(SH_FIT_SLOT[1], SH_W / 2 + 1.0)),
+                  u2(P(SH_FIT_SLOT[0], SH_W / 2 + 1.0))]
+        put(FS.plate(f"shoulder fitting {tag}",
+                     (0.0, y_fit + SH_FIT_T, 0.0), (1, 0, 0), (0, 0, 1),
+                     fit, SH_FIT_T,
+                     [(hl[0], hl[2], FS.HOLE["M12"]),
+                      (0.0, 0.0, 0.0, slot_f)]))
+        # the loop round the fitting's end bar (through the slot)
+        ha, hb = SH_FIT_SLOT[1], SH_FIT_SLOT[2]
+        loop = [(ha - STRAP_T, y_fit - STRAP_T),
+                (hb + STRAP_T, y_fit - STRAP_T),
+                (hb + STRAP_T, y_fit + SH_FIT_T + STRAP_T),
+                (ha - STRAP_T, y_fit + SH_FIT_T + STRAP_T)]
+        barq = [(ha, y_fit), (hb, y_fit), (hb, y_fit + SH_FIT_T),
+                (ha, y_fit + SH_FIT_T)]
+        # (u = d0, v = y; extruded along d0 x y, across the strap)
+        nrm = unit(np.cross(d0, [0.0, 1.0, 0.0]))
+        o_l = hl * np.array([1.0, 0.0, 1.0]) - nrm * SH_W / 2.0
+        put(FS.plate(f"shoulder strap {tag} (loop)", o_l, d0,
+                     (0.0, 1.0, 0.0), loop, SH_W, [(0.0, 0.0, 0.0, barq)]))
+        # flat on the fitting's inboard face from the slot, then turning
+        p_a = hl + d0 * (SH_FIT_SLOT[0] + 1.0)
+        p_a[1] = y_fit
+        p_b = p_a + d0 * 60.0
+        p_c = p_b + (H["shoulder_top"] - p_b) * 0.4
+        put(_strap(f"shoulder strap {tag} (on the fitting)", p_a, p_b, SH_W,
+                   e0, up=(0.0, -1.0, 0.0)))
+        tw = unit(e0 + np.array([0.0, 1.0, 0.0]))
+        put(_strap(f"shoulder strap {tag} (turning)", p_b, p_c, SH_W, tw))
+        put(_strap(f"shoulder strap {tag} (to the shoulder)", p_c,
+                   H["shoulder_top"], SH_W, (0, 1.0, 0)))
         D.body(HARNESS, _strap(f"shoulder strap {tag} (over the chest)",
                                H["shoulder_top"] * m, H["chest"] * m, SH_W,
                                (0, 1.0, 0)))
@@ -335,13 +469,12 @@ def harness(D, g):
         "Schroth Racing", "eye bolt 7/16-20 UNF, its jam nut (the "
         "harness's bolt-in hardware)", None, None, "envelope ESTIMATED",
         verified=False), mirror=True)
-    ec = H["eye"]
     D.body(EB, FS.cyl("shank", (hx, EYE_Y, z0 + 2.0), (hx, EYE_Y, z1),
                       EYE["shank_d"] / 2.0))
     D.body(EB, FS.cyl("collar", (hx, EYE_Y, z1), (hx, EYE_Y, z1 +
                                                   EYE["shoulder"]), 9.0))
-    D.body(EB, FS.cyl("eye", (hx, EYE_Y - EYE["ring_t"] / 2, ec[2]),
-                      (hx, EYE_Y + EYE["ring_t"] / 2, ec[2]),
+    D.body(EB, FS.cyl("eye", ec - e_ax * EYE["ring_t"] / 2,
+                      ec + e_ax * EYE["ring_t"] / 2,
                       EYE["ring_od"] / 2.0, EYE["ring_id"] / 2.0))
     D.joint("clamp", (EB, (hx, EYE_Y, (z0 + z1) / 2), "cylinder",
                       EYE["shank_d"] / 2, None),
@@ -354,11 +487,11 @@ def harness(D, g):
             ({"ext": ["Frame (car)", "Frame"]}, q, "cylinder",
              FS.member(g, "Seat cross")["od"] / 2.0, None),
             "the boss welded on the seat cross", mirror=True)
-    D.joint("clip", (HARNESS, (hx, EYE_Y, H["hook_z"][0]), "plane", None,
-                     (0, 0, -1.0)),
-            (EB, (hx, EYE_Y, H["hook_z"][0]), "cylinder",
-             EYE["ring_od"] / 2, None),
-            "the snap hooks on the eye bolt (T 5.4.3: pivots in side view)",
+    # the hook's bottom bar on the eye's bore (its top face's edges)
+    q = ec + pull * H["hook_bar_top"]
+    D.joint("clip", (HARNESS, tuple(q), "plane", None, tuple(pull)),
+            (EB, tuple(q), "cylinder", EYE["ring_id"] / 2, None),
+            "the snap hook on the eye bolt (T 5.4.3: pivots in side view)",
             mirror=True)
     # the driver held: the camlock on the trunk (in `Car with driver`)
     D.joints_driver.append({
@@ -374,20 +507,23 @@ def harness(D, g):
 
 def seat_cuts(g):
     """Where the harness passes the seat (T 5.3.3, T 5.4.2): a notch at
-    each rear corner of the pan for the lap anchor and its belts, and a
-    slot in the back for each shoulder strap. Boxes (x, y, z) per side."""
+    each rear corner of the pan for the lap anchor, its hook and the
+    belts' loop on it (the hook lies in the belt's line, so its 83 mm bar
+    stands across the side: the notch is as long), and a slot in the back
+    for each shoulder strap, edge-on there off its fitting. Boxes (x, y,
+    z) per side."""
     H = harness_geometry(g)
-    hx = H["hook_top"][0]
+    hx = H["eye"][0]
     out = []
     for s in (1.0, -1.0):
-        ys = sorted((s * 212.0, s * 260.0))
-        out.append(("harness notch", (hx - 30.0, hx + 25.0), tuple(ys),
+        ys = sorted((s * 205.0, s * 260.0))
+        out.append(("harness notch", (hx - 50.0, hx + 35.0), tuple(ys),
                     (50.0, H["hook_z"][1] + 10.0)))
         ys = sorted((s * 65.0, s * 130.0))
-        out.append(("shoulder strap slot", (H["hole"][0] - 60.0,
+        out.append(("shoulder strap slot", (H["hole"][0] - 110.0,
                                             H["hole"][0] + 12.0),
-                    tuple(ys), (H["hole"][2] - 25.0,
-                                H["hole"][2] + 60.0)))
+                    tuple(ys), (H["hole"][2] - 40.0,
+                                H["hole"][2] + 70.0)))
     return out
 
 

@@ -525,8 +525,11 @@ DESIGNED = [
      "(telescopic)"),
     (("Pedal box", "Master cylinder"), "the master cylinders bolted through "
      "the pedal box's front plate (envelopes)"),
-    (("Driver", ""), "the driver body sits on the seat, holds the wheel and "
-     "rests on the pedals: a stand-in mass, not a fit check"),
+    # (the driver's own occurrence, by its whole name: "Driver" as a
+    # substring also matched `Driver safety, IA and jacking` and its
+    # `Driver harness`, and passed the harness through the seat)
+    (("=Driver", ""), "the driver body sits on the seat, holds the wheel "
+     "and rests on the pedals: a stand-in mass, not a fit check"),
     (("TSAC box", "TSAC mounts"), "the brackets bolted to the container's "
      "walls"),
     # the body panels' screws: the clearance holes in the panels are not
@@ -549,9 +552,15 @@ DESIGNED = [
 
 
 def designed(a, b):
+    """Why a pair overlaps by design, or None. A key matches as a
+    substring of the path; "=Name" matches a whole occurrence name in it."""
+    def hit(key, path):
+        if key.startswith("="):
+            return key[1:] in path.split("/")
+        return key in path
     for (x, y), why in DESIGNED:
         for p, q in ((a, b), (b, a)):
-            if x in p and y in q:
+            if hit(x, p) and hit(y, q):
                 return why
     return None
 
