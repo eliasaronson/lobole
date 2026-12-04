@@ -194,6 +194,34 @@ class Builder:
         del v
         return self.extrude(name, o, n, w, ents, t)
 
+    def slab(self, name, o, axis, depth, w, u0, u1, half):
+        """A block from o along axis by depth: in its plane u along w from
+        u0 to u1, v across +-half (a web across a clevis's gap)."""
+        axis = H.unit(np.asarray(axis, float))
+        w = HW.perp(w, axis)
+        ents = [_line((u0, half), (u1, half)), _line((u1, half), (u1, -half)),
+                _line((u1, -half), (u0, -half)),
+                _line((u0, -half), (u0, half))]
+        return self.extrude(name, o, axis, w, ents, depth)
+
+    def member_cut(self, name, tube, path=None):
+        """The frame member a tab is welded to, as a cutting tool: its own
+        polyline at its bend radius when known (the tube as the frame
+        bends it), else its straight segment run on 80 mm each way."""
+        a, b, od = tube
+        if path is None or len(path[0]) < 2:
+            ext = H.unit(b - a) * 80.0
+            return self.rod(name, a - ext, b + ext, od)
+        pts = [np.asarray(p, float) for p in path[0]]
+        pts[0] = pts[0] - H.unit(pts[1] - pts[0]) * 20.0
+        pts[-1] = pts[-1] + H.unit(pts[-1] - pts[-2]) * 20.0
+        p = self._add({"type": "Curve3D", "name": name + " CL",
+                       "kind": "bent_path", "radius": float(path[1]),
+                       "points": [L(x) for x in pts]}, name + " path")
+        return self._add({"type": "Pipe", "name": name,
+                          "path_id": p["id"], "outer_diameter": float(od),
+                          "wall_thickness": 0.0}, name)["id"]
+
     def short(self, a, b, cut):
         """b moved `cut` mm toward a: a rod that stops at a housing."""
         a, b = np.asarray(a, float), np.asarray(b, float)
@@ -287,20 +315,35 @@ R_EYE = {"M6": 8.5, "M8": 10.0, "M12": 12.5}
 BOSS_D = {"M6": 9.0, "M8": 12.0, "M12": 14.4}
 
 
-def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=()):
+def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
+           path=None, avoid=None):
     """The two ears of a clevis (or a frame tab) round joint `jt`, the
     bosses its ball bears on, and -- for a tab -- cut to the tube it is
-    welded to (`tube` = (a, b, od): each ear's neck runs to where that
-    tube's axis crosses the ear's plane, and every tube near it is cut out
-    of it, so the ear ends ON the tube's surface)."""
+    welded to (`tube` = (a, b, od), `path` = (the member's points, its bend
+    radius)): each ear's neck runs to where that tube's axis crosses the
+    ear's plane (`_to_tube`), and the tube and every tube near it are cut
+    out of it, so the ear ends ON the tube's surface, coped to it.
+
+    An ear whose plane misses the tube (the tube lies along the bolt, past
+    one ear but short of the other) cannot reach it in its own plane: the
+    two ears are then joined by a web across the gap on the tube's side, a
+    4 mm plate saddled on the tube, and the far ear is welded to the web
+    (a U-bracket of plate, as a shop bends or welds one)."""
     c, ax = jt["c"], jt["axis"]
     size = bolt_size(row)
     gap = jt["gap_mm"]
     ids = []
+    targets = {}
+    if tube is not None:
+        for sg in (1.0, -1.0):
+            targets[sg] = _to_tube(c, ax, sg * (gap / 2 + ear_t / 2), tube,
+                                   path, avoid)
+        if all(t is None for t in targets.values()):
+            raise SystemExit(f"{name}: neither ear's plane meets its tube")
+        reached = [t for t in targets.values() if t is not None]
     for sg in (1.0, -1.0):
         if tube is not None:
-            toward, reach = _to_tube(c, ax, sg * (gap / 2 + ear_t / 2),
-                                     tube)
+            toward, reach = targets[sg] or reached[0]
         e = B.ear(f"{name} ear {'+' if sg > 0 else '-'}", c, ax,
                   sg * gap / 2, ear_t, R_EYE[size], row["d_mm"], toward,
                   reach)
@@ -311,15 +354,32 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=()):
                        BOSS_D[size], bore=row["d_mm"])
             e = B.boolean(f"{name} ear+boss {'+' if sg > 0 else '-'}", e, bo,
                           "union")
-        for i, (a, b, od) in enumerate(([tube] if tube is not None else [])
-                                       + list(tubes)):
-            ext = H.unit(b - a) * (80.0 if i == 0 else 0.0)
-            t_ = B.rod(f"{name} tube {i} {'+' if sg > 0 else '-'}", a - ext,
-                       b + ext, od)
-            e = B.boolean(f"{name} cut {i} {'+' if sg > 0 else '-'}", e,
-                          t_, "subtract")
         ids.append(e)
-    return ids
+    if tube is not None and len(reached) == 1:
+        w, rch = reached[0]
+        r_t = tube[2] / 2
+        r_house = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2
+        u0 = max(r_house + 3.0, rch - 1.0 - r_t - HW.TAB_T)
+        if u0 > rch - 3.0:
+            raise SystemExit(f"{name}: the tube is {rch - 1:.1f} mm from the "
+                             f"bolt, inside the housing's swing; no web fits")
+        web = B.slab(f"{name} web", c - ax * (gap / 2 + ear_t), ax,
+                     gap + 2 * ear_t, w, u0, rch, R_EYE[size])
+        e = B.boolean(f"{name} ear + web", ids[0], web, "union")
+        e = B.boolean(f"{name} ears + web", e, ids[1], "union")
+        ids = [e]
+        jt["tab_web"] = True
+    out = []
+    for k, e in enumerate(ids):
+        tag = f"{k}" if len(ids) > 1 else "w"
+        if tube is not None:
+            t_ = B.member_cut(f"{name} tube {tag}", tube, path)
+            e = B.boolean(f"{name} cut 0 {tag}", e, t_, "subtract")
+        for i, (a, b, od) in enumerate(tubes, start=1):
+            t_ = B.rod(f"{name} tube {i} {tag}", a, b, od)
+            e = B.boolean(f"{name} cut {i} {tag}", e, t_, "subtract")
+        out.append(e)
+    return out
 
 
 BOX_NEAR_T = 10.0     # a box bracket's near ear: the bolt is tapped into it
@@ -368,7 +428,7 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
 
 
 LEG_OF = {"lca_f": "lbj", "lca_r": "lbj", "uca_f": "ubj", "uca_r": "ubj"}
-LEG_SWEEP_DEG = (-8.0, 0.0, 8.0)   # the LCA's travel is +-5.3 deg
+LEG_SWEEP_DEG = tuple(float(a) for a in range(-8, 9, 2))  # LCA: +-5.3 deg
 
 
 def leg_notches(B, key, j, jb, bodies):
@@ -437,13 +497,63 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     return e
 
 
-def _to_tube(c, ax, s_mid, tube):
+LEG_CLEAR_MM = 2.0 + 12.5 + 8.0   # the leg room's 2 mm, an M12 eye, a leg
+
+
+def _to_tube(c, ax, s_mid, tube, path=None, avoid=None):
     """(direction, reach) in an ear's plane (offset s_mid along ax from c)
-    to where the tube's axis crosses that plane (its nearest point when it
-    runs nearly along the plane): the ear's neck ends past the axis and the
-    tube is then cut out of it."""
+    to where the tube's axis meets that plane: the ear's neck ends past the
+    axis and the tube is then cut out of it.
+
+    With the member's `path` ((points, bend radius): the frame's own
+    polyline), the point is the nearest to the bolt, in the plane, of the
+    points of the tube's axis whose offset from the ear's mid-plane is
+    under 0.8 of the tube's radius -- where the plate's middle passes
+    through the tube, so the cut leaves the ear's end on its surface.
+    None when no such point lies within 150 mm: the ear's plane misses
+    the tube. `avoid`: in-plane directions a wishbone's leg leaves along
+    (it swings +-8 deg about the bolt): a point whose neck would cross the
+    leg's room is passed over for the nearest one clear of it, so the leg
+    does not sever the ear from its tube (it did, at the front LCA's rear
+    pivot, leaving hooks of plate on the eye). (Without a path, the old rule on the straight segment: its
+    crossing with the plane, or its nearest point when it runs nearly
+    along the plane -- which put an ear beside an oblique tube, not on it.)"""
     a, b, od = tube
     o = c + ax * s_mid
+    if path is not None:
+        pts = np.asarray(path[0], float)
+        samp = []
+        for i in range(len(pts) - 1):
+            n = max(2, int(np.linalg.norm(pts[i + 1] - pts[i])) + 1)
+            samp.append(pts[i] + (pts[i + 1] - pts[i])
+                        * np.linspace(0.0, 1.0, n)[:, None])
+        samp = np.concatenate(samp)
+        f = (samp - o) @ ax
+        rad = (samp - c) - np.outer((samp - c) @ ax, ax)
+        rn = np.linalg.norm(rad, axis=1)
+        ok = (np.abs(f) <= 0.8 * od / 2) & (rn < 150.0)
+        if not ok.any():
+            return None
+        if avoid:
+            clear = np.ones(len(samp), bool)
+            for dv in avoid:
+                dv = H.unit(dv - (dv @ ax) * ax)
+                cosang = np.clip((rad @ dv) / np.maximum(rn, 1e-9), -1, 1)
+                ang = np.degrees(np.arccos(cosang))
+                need = 8.0 + np.degrees(np.arcsin(
+                    np.clip(LEG_CLEAR_MM / np.maximum(rn, 1e-9), 0, 1)))
+                clear &= ang >= need
+            if (ok & clear).any():
+                ok = ok & clear
+        k = int(np.argmin(np.where(ok, rn, np.inf)))
+        w = rad[k]
+        if np.linalg.norm(w) >= 2.0:
+            return w, float(np.linalg.norm(w)) + 1.0
+        q = _seg_near(c, a, b)[1]
+        w = (q - c) - ((q - c) @ ax) * ax
+        if np.linalg.norm(w) < 1e-6:
+            w = any_perp(ax)
+        return w, 2.0
     dvec = b - a
     den = float(dvec @ ax)
     if abs(den) > 0.35 * np.linalg.norm(dvec):
@@ -508,13 +618,16 @@ def resolve_joints(d, axle, g):
     return out
 
 
-def _damper_eye_reach(jd, du, axis, tube):
+def _damper_eye_reach(jd, du, axis, tube, path=None):
     """How far along the damper (from its frame eye toward the body) the
     eye's tab reaches: each ear's neck runs to the tube in its own plane."""
     worst = -1e9
     for sg in (1.0, -1.0):
-        w, reach = _to_tube(jd["c"], axis, sg * (jd["gap_mm"] / 2
-                                                 + HW.TAB_T / 2), tube)
+        t = _to_tube(jd["c"], axis, sg * (jd["gap_mm"] / 2
+                                          + HW.TAB_T / 2), tube, path)
+        if t is None:
+            return 1e9
+        w, reach = t
         wn = H.unit(w)
         cs = float(wn @ du)
         sn = math.sqrt(max(0.0, 1.0 - cs * cs))
@@ -530,15 +643,16 @@ def _twist_damper_eye(jd, jk):
     du = H.unit(jk["c"] - jd["c"])
     m, q, a, b = nearest_tube(jd["c"])
     tube = (a, b, m["od"])
+    path = (m["points"], m["former"])
     row = jd["row"]
     start = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
     ax0 = jd["axis"]
-    best = (_damper_eye_reach(jd, du, ax0, tube), 0)
+    best = (_damper_eye_reach(jd, du, ax0, tube, path), 0)
     if best[0] <= start - 2.0:
         return
     for deg in sorted(range(-90, 91, 5), key=abs):
         axis = H.unit(H.rodrigues(du * math.radians(deg)) @ ax0)
-        r_ = _damper_eye_reach(jd, du, axis, tube)
+        r_ = _damper_eye_reach(jd, du, axis, tube, path)
         if r_ <= start - 2.0:
             best = (r_, deg)
             break
@@ -632,7 +746,10 @@ def build_parts(B, axle, g, J):
                 j["tube_gap"] = abs(a_q) - m["od"] / 2   # c to the tube
             else:
                 bodies = clevis(B, key, j, prow, HW.TAB_T, q - j["c"], reach,
-                                tube=(a, b, m["od"]), tubes=near)
+                                tube=(a, b, m["od"]), tubes=near,
+                                path=(m["points"], m["former"]),
+                                avoid=([J[(LEG_OF[key], s)]["c"] - j["c"]]
+                                       if key in LEG_OF else None))
                 j["tab_shape"] = "two ears"
             if key in LEG_OF:
                 leg_notches(B, key, j, J[(LEG_OF[key], s)], bodies)
@@ -1189,7 +1306,8 @@ def place_hardware(d, axle, occ, J):
             else:
                 head = c + axis * (j["gap_mm"] / 2 + ear)
                 out = axis
-                length = HW.bolt_length(j["gap_mm"] + 2 * ear, size)
+                length, n_wash, _ = HW.bolt_stack(j["gap_mm"] + 2 * ear,
+                                                  size)
                 nut = c - axis * (j["gap_mm"] / 2 + ear)
         elif j.get("single"):
             # the pin: a 12.9 socket-head screw, its head on the far
@@ -1217,14 +1335,14 @@ def place_hardware(d, axle, occ, J):
         elif j.get("bolt_half"):
             out = axis
             head = c + axis * j["bolt_half"]
-            length = HW.bolt_length(2 * j["bolt_half"], size)
+            length, n_wash, _ = HW.bolt_stack(2 * j["bolt_half"], size)
             nut = c - axis * j["bolt_half"]
         else:
             ear = HW.ROCKER_PLATE_T if j["a"] == "rocker" else (
                 5.0 if j["a"] == "rack" else HW.TAB_T)
             out = axis
             head = c + axis * (j["gap_mm"] / 2 + ear)
-            length = HW.bolt_length(j["gap_mm"] + 2 * ear, size)
+            length, n_wash, _ = HW.bolt_stack(j["gap_mm"] + 2 * ear, size)
             nut = c - axis * (j["gap_mm"] / 2 + ear)
         b = d.call("add_fastener", standard=std,
                    size=size, length=length, position=L(head),
@@ -1234,6 +1352,18 @@ def place_hardware(d, axle, occ, J):
         fasten(f"{tag} bolt", A, b["occurrence"])
         rec["bolt"] = (b["occurrence"], b.get("part"))
         if nut is not None:
+            # the washers under the nut (bolt_stack: 1-3 threads past it)
+            for k in range(n_wash):
+                wa = d.call("add_fastener", standard="iso7089", size=size,
+                            position=L(nut), orientation=HW.quat_z(out))
+                if wa.get("error"):
+                    raise SystemExit(f"{tag} washer: {wa}")
+                fasten(f"{tag} washer {k + 1}", A, wa["occurrence"])
+                nut = nut - out * HW.WASHER_T[size]
+            rec["washers"] = n_wash
+            rec["thread_past_nut_mm"] = round(
+                length - float(np.linalg.norm(head - nut)) - HW.NUT_M[size],
+                2)
             nu = d.call("add_fastener", standard="iso4032", size=size,
                         position=L(nut), orientation=HW.quat_z(out))
             fasten(f"{tag} nut", A, nu["occurrence"])

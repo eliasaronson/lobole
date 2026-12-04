@@ -119,9 +119,16 @@ def mount_frame_tabs(d, T, fr):
     for path in sorted(T.leaves):
         top = path.split("/")[0]
         leaf = path.split("/")[-1]
-        if (top == "Frame (car)" and leaf.startswith("Tab ")) or (
-                top.startswith("susp_") and leaf.startswith("tab_")):
+        if top == "Frame (car)" and leaf.startswith("Tab "):
             weld_to_frame(d, T, fr, path, rows=rows)
+        elif top.startswith("susp_") and leaf.startswith("tab_"):
+            # a weld per body (each ear, or a bracket): a tab welded by one
+            # ear while its other stood 9 mm off the tube passed as welded
+            d.call("set_active_part", part=T[path]["part"])
+            for b in d.call("get_state")["bodies"]:
+                weld_to_frame(d, T, fr, path, side_body={
+                    "feature_id": b["created_by"], "name": b["name"]},
+                    rows=rows, name=f"{leaf} ({b['name']})")
     path = "Bodywork (car)/Body panels/Bodywork tabs"
     if path in T.leaves:
         # a tab is a plate under its panel and, where its tube sits deeper,

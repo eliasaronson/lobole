@@ -92,6 +92,26 @@ def mir(p, side):
     return p if side == "L" else p * np.array([1, -1, 1.0])
 
 
+WASHER_T = {"M6": 1.6, "M8": 1.6, "M12": 2.5}   # ISO 7089 h
+
+
+def bolt_stack(grip, size):
+    """A bolt through `grip` mm with its nut: (length, washers under the
+    nut, the thread standing past the nut). The table's lengths step 5 mm,
+    so the stack is chosen for 1-3 threads past the nut (a nut needs its
+    full engagement and the end its chamfer; more is a bolt that reads as
+    too long): one ISO 7089 washer under the nut where it fits, two (or
+    none) where one does not."""
+    P, m, h = PITCH[size], NUT_M[size], WASHER_T[size]
+    for nw in (1, 2, 0, 3):
+        for L in ISO4017_L:
+            pro = L - grip - nw * h - m
+            if P - 1e-6 <= pro <= 3 * P + 1e-6:
+                return L, nw, pro
+    L = bolt_length(grip, size)
+    return L, 1, L - grip - h - m
+
+
 def bolt_length(grip, size, nut=True):
     need = grip + (NUT_M[size] + 2 * PITCH[size] if nut else 0.0)
     for L in ISO4017_L:

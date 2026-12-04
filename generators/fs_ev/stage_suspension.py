@@ -315,6 +315,40 @@ def sizing(axle, J):
                       ears=HW.tab_bearing_check(ld["force_n"], d, t))
     return out
 
+def tab_bodies_on_tubes(d, axle, asm, J):
+    """Each body of each frame tab (an ear, a bracket, a web-joined pair)
+    against the frame's tubes in `chassis_<axle>`: its gap to the nearest.
+    A tab part touching its tube by one ear while the other stood 9 mm
+    beside it passed the per-part contact requirement; this is per body,
+    and the stage refuses a body off its tube."""
+    d.call("set_active_part", part=f"chassis_{axle}")
+    tubes = [(b["created_by"], np.array(b["bbox_min"]),
+              np.array(b["bbox_max"]))
+             for b in d.call("get_state")["bodies"]]
+    out = {}
+    for j in J.values():
+        pn = j.get("tab_part")
+        if not pn:
+            continue
+        d.call("set_active_part", part=pn)
+        bodies = d.call("get_state")["bodies"]
+        d.call("set_active_part", part=asm)
+        for b in bodies:
+            lo, hi = np.array(b["bbox_min"]), np.array(b["bbox_max"])
+            best = min((d.call("measure",
+                               a={"feature_id": b["created_by"], "part": pn},
+                               b={"feature_id": f,
+                                  "part": f"chassis_{axle}"})["distance"]
+                        for f, tlo, thi in tubes
+                        if np.all(tlo <= hi + 30) and np.all(lo <= thi + 30)),
+                       default=1e9)
+            out[f"{pn}/{b['name']}"] = round(float(best), 3)
+    off = {k: v for k, v in out.items() if v > 0.05}
+    if off:
+        raise SystemExit(f"{axle}: tab bodies off their tubes: {off}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
@@ -363,6 +397,12 @@ def main():
                "sizing": sizing(axle, J),
                "tabs": {j["tab_part"]: {"tube": j["tube"], "shape": j.get("tab_shape")}
                         for j in J.values() if j.get("tab_part")}}
+        rec["joints_thread_past_nut_mm"] = {
+            k: v["thread_past_nut_mm"] for k, v in hw["joints"].items()
+            if "thread_past_nut_mm" in v}
+        t = time.time()
+        rec["tab_bodies_on_tubes"] = tab_bodies_on_tubes(d, axle, name, J)
+        tm.step(f"{axle}: every tab body on a tube", t)
         if sol.get("errored_mates"):
             print("errored mates:", sol["errored_mates"])
         # configurations
