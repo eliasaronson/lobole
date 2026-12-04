@@ -1978,7 +1978,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "tau_w_max_mpa, shear_index | null, shear_index_at_mm, wrinkling: "
      "{index, ply, at_mm} | null} for a sandwich "
      "(docs/simulation/README.md#a-cores-strength), governing: {kind: ply | "
-     "core_shear | face_wrinkling, ply, index, factor_of_safety, ...}}] "
+     "core_shear | face_wrinkling, ply, criterion, at_mm, index, "
+     "factor_of_safety, ...}}] "
      "(docs/simulation/README.md#laminates), "
      "and `junction_nodes`. A solid wall meshed one tet10 through and long "
      "against its wall and curvature puts `coarse_walls` [{body, face, "
@@ -5334,6 +5335,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     std::size_t nodes = 0, elements = 0;
     double minFoS = 0.0;
     bool haveFoS = false;
+    json minFoSAt;     // where the least factor of safety is read
+    json lamGoverning; // the laminates' worst failure index, and where
     fem::FieldPeak principal, across, strain, acrossStrain;
     std::string principalBody, acrossBody, strainBody, acrossStrainBody;
     bool missingStress = false, anyInterlayer = false, haveIlFoS = false;
@@ -5515,15 +5518,38 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       }
       AcrossAway bodyAcross;
       // Factor of safety against yield, when the body's material defines one.
+      // Where it is read: the body's von Mises peak
+      // (docs/simulation/README.md#where-a-factor-of-safety-is-read).
       if (b.results.maxVonMises > 0) {
         if (const double fos = FactorOfSafety(b.results, mp.yieldMPa);
             fos > 0) {
+          const glm::dvec3& at = b.results.maxVmAt;
           bj["factor_of_safety"] = fos;
-          if (!haveFoS || fos < minFoS)
+          bj["factor_of_safety_at_mm"] = {at.x, at.y, at.z};
+          if (!haveFoS || fos < minFoS) {
             minFoS = fos;
+            minFoSAt = {{"at_mm", {at.x, at.y, at.z}},
+                        {"body", b.bodyName},
+                        {"criterion", "von_mises"}};
+          }
           haveFoS = true;
         }
       }
+      // The laminates' governing failure, the worst over the study's
+      // bodies, with its body: what fails first and where.
+      if (const auto sh = bj.find("shell"); sh != bj.end() && sh->is_object())
+        if (const auto ls = sh->find("laminates");
+            ls != sh->end() && ls->is_array())
+          for (const json& l : *ls)
+            if (const auto g = l.find("governing");
+                g != l.end() && g->is_object() && g->contains("index") &&
+                (lamGoverning.is_null() ||
+                 g->at("index").get<double>() >
+                     lamGoverning.at("index").get<double>())) {
+              lamGoverning = *g;
+              lamGoverning["body"] = b.bodyName;
+              lamGoverning["faces"] = l.value("faces", json::array());
+            }
       // The largest tensile principal stress and the largest tension across
       // the layers, over every case, on the nodes the result keeps.
       for (size_t k = 0; k < std::max<size_t>(1, b.cases.size()); ++k) {
@@ -5649,8 +5675,12 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           {"body", rt->maxDispBody}}},
         {"bodies", perBody},
         {"stale", host.Stale(id)}};
-    if (haveFoS)
+    if (haveFoS) {
       result["factor_of_safety"] = minFoS;
+      result["factor_of_safety_at"] = minFoSAt;
+    }
+    if (!lamGoverning.is_null())
+      result["laminate_governing"] = lamGoverning;
     if (rt->caseNames.empty())
       balanceInto(result, -1);
     if (plasticPeak)

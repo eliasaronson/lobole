@@ -472,6 +472,19 @@ the peak grows with the mesh (11.5, then 12.3 MPa) and is flagged on a
 bore's rim; pinned, it is the lever's bending at the second bore and holds
 still (11.3, then 11.4 MPa, against M c / I = 10.5).
 
+### Where a factor of safety is read
+
+A factor of safety names its place, so a support's artefact can be told from
+a real hot spot without probing for the maximum. Each static body's
+`factor_of_safety` comes with `factor_of_safety_at_mm` (its von Mises peak),
+and the top level's with `factor_of_safety_at` {at_mm, body, criterion}. A
+laminate's `governing` (shell `laminates[i]`, [laminates](#laminates)) says
+its `criterion` (`tsai_wu` or `max_stress` for a ply, `core_shear`,
+`face_wrinkling`) and `at_mm`, the element where that index peaks, and the
+top level carries the study's worst of them as `laminate_governing` {body,
+faces, kind, ply, criterion, index, factor_of_safety, at_mm}. A peak on a
+support's edge is still flagged as [below](#a-peak-on-a-supports-edge).
+
 ### Loads on part of a face
 
 A drum turning on a stretch of an arbor, a rod's small end on the middle of

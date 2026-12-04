@@ -620,6 +620,13 @@ def main():
             # CLOSE it is to F/A is test_fem.cpp's assertion, not this one.
             expect(sigma > 0, f"a positive von Mises came back: {sigma}")
             expect("factor_of_safety" in res, "steel yield gives a FoS")
+            at = res["factor_of_safety_at"]
+            expect(at["at_mm"] == res["max_von_mises_mpa"]["at"] and
+                   at["body"] == res["max_von_mises_mpa"]["body"] and
+                   at["criterion"] == "von_mises",
+                   f"the FoS is read where von Mises peaks: {at}")
+            expect(res["bodies"][0]["factor_of_safety_at_mm"] == at["at_mm"],
+                   f"and its body says so: {res['bodies'][0]}")
             conv = res["convergence"]
             expect(conv["status"] == "not converged"
                    and conv["stopped"] == "time"

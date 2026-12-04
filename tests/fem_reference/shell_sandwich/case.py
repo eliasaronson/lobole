@@ -72,6 +72,17 @@ def run(d, solver):
     r = c.solve(d, sid)
     res = d.call("study_results", id=sid)
     lam = res["bodies"][0]["shell"]["laminates"][0]
+    # What fails first names its criterion and place
+    # (docs/simulation/README.md#where-a-factor-of-safety-is-read): the
+    # core's own peak, and the study's top level carries it with its body.
+    gov = lam["governing"]
+    where = {"core_shear": lam["core"].get("shear_index_at_mm"),
+             "face_wrinkling": lam["core"]["wrinkling"].get("at_mm")}
+    assert gov["kind"] in where and gov["criterion"] == gov["kind"], gov
+    assert gov["at_mm"] == where[gov["kind"]], (gov, lam["core"])
+    top = res["laminate_governing"]
+    assert top["body"] == res["bodies"][0]["body"] and \
+        top["index"] == gov["index"] and top["at_mm"] == gov["at_mm"], top
     return {"core_shear_index": lam["core"]["shear_index"],
             "wrinkling_index": lam["core"]["wrinkling"]["index"],
             "_nodes": r.get("nodes"), "_core": lam["core"]}

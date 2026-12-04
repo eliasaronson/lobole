@@ -254,21 +254,35 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
             const double fi = std::max(q.tsaiWu, q.maxStress);
             if (fi > worst) {
               worst = fi;
+              // Which criterion reads the index, and where it peaks: a
+              // peak on a support's edge is the support's, one mid-panel
+              // the panel's.
+              const bool tw = q.tsaiWu >= q.maxStress;
+              const glm::dvec3& at = tw ? q.tsaiWuAt : q.maxStressAt;
               gov = {{"kind", "ply"},
                      {"ply", i + 1},
                      {"tsai_wu", q.tsaiWu},
                      {"max_stress", q.maxStress},
-                     {"mode", q.mode}};
+                     {"mode", q.mode},
+                     {"criterion", tw ? "tsai_wu" : "max_stress"},
+                     {"at_mm", {at.x, at.y, at.z}}};
             }
           }
         if (sw != nullptr && sw->shearRead && sw->shearIndex > worst) {
           worst = sw->shearIndex;
-          gov = {{"kind", "core_shear"}, {"ply", sw->corePly + 1}};
+          gov = {{"kind", "core_shear"},
+                 {"ply", sw->corePly + 1},
+                 {"criterion", "core_shear"},
+                 {"at_mm", {sw->shearAt.x, sw->shearAt.y, sw->shearAt.z}}};
         }
         if (sw != nullptr && sw->wrinklingRead && sw->wrinklingElement >= 0 &&
             sw->wrinkling > worst) {
           worst = sw->wrinkling;
-          gov = {{"kind", "face_wrinkling"}, {"ply", sw->wrinklingPly + 1}};
+          gov = {{"kind", "face_wrinkling"},
+                 {"ply", sw->wrinklingPly + 1},
+                 {"criterion", "face_wrinkling"},
+                 {"at_mm",
+                  {sw->wrinklingAt.x, sw->wrinklingAt.y, sw->wrinklingAt.z}}};
         }
         if (worst >= 0.0) {
           gov["index"] = worst;
