@@ -359,7 +359,8 @@ the chess blanks.
   the same placement is the same point set whichever `CADShape` holds it, so
   a framing done again -- the tab revisited, the stock derived from a fresh
   framing, the machine's box, a region pick -- reads the box the first one
-  paid for. Only located shapes are stored; each entry holds its TShape, so an
+  paid for. Unlocated shapes are stored too (a regeneration's cache hit hands
+  back a copy that never saw the box); each entry holds its TShape, so an
   address is never reused under it, and the ring is bounded (1024), as the
   volume cache's is. Opening a project forgets them.
 - **The first visit's cost is paid off the frame.** Opening a project starts

@@ -2406,9 +2406,12 @@ stock and machine boxes a job tab draws every frame are memoized in
 `CamTool.cpp` on the job's geometry and the setup less its operations.
 
 A copy at any other angle (a rotary index of 30 degrees) is a new object each
-time a job tab frames it, so the TIGHT box of a LOCATED shape is also
-remembered beside the object, keyed on its TShape and its location's
-transformation: the same TShape at the same placement is the same point set,
+time a job tab frames it, so the TIGHT box is also remembered beside the
+object, keyed on its TShape and its location's transformation (an unlocated
+shape's too: a regeneration that hits its cache hands back the cache's copy
+of each body, which never saw the box the live copy paid for, so a batch of
+`set_material` and `set_appearance` on a part of seven swept pipes measured
+every body's box again for every call, 4.3 s a batch, and now none): the same TShape at the same placement is the same point set,
 so a framing done again reads the box the first one paid for, and returning to
 such a job costs what a quarter-turned one does
 (docs/cam/gui.md#job-tab-frame-cost). `CADShape::RememberTightBox` puts a box

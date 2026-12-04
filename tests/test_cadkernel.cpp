@@ -1920,7 +1920,37 @@ TEST_CASE("tight boxes warmed on every core are the ones one thread finds",
     CHECK(glm::length(lo - expected[i].first) < 1e-9);
     CHECK(glm::length(hi - expected[i].second) < 1e-9);
   }
-  // The located ones are remembered by identity too, as GetBoundingBox
-  // remembers them: two placements, the repeated 17 degrees one entry.
-  CHECK(CADShape::SharedTightBoxCount() == 2);
+  // Every one is remembered by identity too, as GetBoundingBox remembers
+  // them: the 24 unlocated and two placements, the repeated 17 degrees one
+  // entry.
+  CHECK(CADShape::SharedTightBoxCount() == 26);
+}
+
+// A regeneration that hits its cache hands back the cache's copy of each
+// body: a CADShape that never saw the box the live copy paid for. The box is
+// remembered by the TShape, so the copy reads it
+// (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape): a
+// batch of set_material and set_appearance on seven swept pipes measured
+// every body's box again for every call, 4.3 s a batch.
+TEST_CASE("a copy made before the box was paid for reads it",
+          "[kernel][bbox]") {
+  CADShape::ForgetSharedTightBoxes();
+  const CADShape live = CADKernel::Instance().CreateCone(
+      glm::dvec3(1, 2, 3), glm::dvec3(0, 1, 1), 6.0, 2.0, 15.0);
+  const CADShape cached = live; // the regen cache's copy, taken first
+  glm::dvec3 lo, hi;
+  live.GetBoundingBox(lo, hi, /*tight=*/true);
+  REQUIRE_FALSE(cached.HasTightBox());
+  const CADShape handedBack = cached; // the next cache hit
+  glm::dvec3 lo2, hi2;
+  const auto t0 = std::clock();
+  handedBack.GetBoundingBox(lo2, hi2, /*tight=*/true);
+  CHECK(lo2 == lo);
+  CHECK(hi2 == hi);
+  CHECK(CADShape::SharedTightBoxCount() == 1);
+  INFO("the second ask: " << double(std::clock() - t0) / CLOCKS_PER_SEC
+                          << " s of CPU");
+  NOT_A_COST_CHECK("the second ask's CPU is reported; what proves it was "
+                   "not measured again is the shared memo's count");
+  CADShape::ForgetSharedTightBoxes();
 }

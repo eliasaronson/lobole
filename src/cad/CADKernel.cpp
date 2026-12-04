@@ -309,10 +309,15 @@ cad::Integral Measured(const TopoDS_Shape& shape, bool area) {
 // location -- so a job indexed at an angle no quarter turn reaches paid its
 // exact boxes again on every return: 210 ms on the frame-time test's shaft,
 // most of a second on the chess blanks (docs/cam/gui.md#job-tab-frame-cost).
-// Only LOCATED shapes are stored: an unlocated one's box is on the object,
-// and is usually a regeneration's intermediate nobody asks about twice. The
-// handle keeps the TShape alive, as the volume cache's does, so an address
-// is never recycled under an entry; the ring bounds what it holds.
+// Unlocated shapes too: a regeneration that hits its cache hands back the
+// cache's copy of each body, a CADShape that never saw the box the live copy
+// paid for, so every edit of a batch measured every body's box again (a
+// systems part's seven brake-line pipes, 4.3 s a batch of set_material and
+// set_appearance;
+// docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape). The handle
+// keeps the TShape alive, as the volume cache's does, so an address is never
+// recycled under an entry; the ring bounds what it holds, and
+// ForgetUnheldShapes lets go of what nobody else holds.
 struct LocatedBoxCache {
   struct Key {
     const TopoDS_TShape* tshape = nullptr;
@@ -714,7 +719,7 @@ void CADShape::GetBoundingBox(glm::dvec3& min, glm::dvec3& max,
   m_boxMin[slot] = min;
   m_boxMax[slot] = max;
   m_boxValid[slot] = true;
-  if (tight && !m_shape.Location().IsIdentity())
+  if (tight)
     TheLocatedBoxCache().Store(m_shape, min, max);
 }
 
@@ -783,8 +788,7 @@ void CADShape::WarmTightBoxes(const std::vector<const CADShape*>& shapes) {
     it.shape->m_boxMin[1] = it.lo;
     it.shape->m_boxMax[1] = it.hi;
     it.shape->m_boxValid[1] = true;
-    if (!it.shape->m_shape.Location().IsIdentity())
-      TheLocatedBoxCache().Store(it.shape->m_shape, it.lo, it.hi);
+    TheLocatedBoxCache().Store(it.shape->m_shape, it.lo, it.hi);
   }
 }
 
