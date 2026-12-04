@@ -961,7 +961,10 @@ def build_parts(B, axle, g, J):
                 room = B.cyl(f"leg {j['key']} bolt room",
                              j["c"] - j["axis"] * (j["gap_mm"] / 2 + 1.0),
                              j["c"] + j["axis"] * (j["gap_mm"] / 2 + 1.0),
-                             j["row"]["d_mm"] + 2.0)
+                             BOSS_D[bolt_size(j["row"])] + 2.0)
+                # (coped 1 mm clear of the tab's bosses, the spacers on
+                # the bolt: the bolt's own room put the leg's root into
+                # them once the ears stood wider)
                 B.boolean(f"leg {j['key']} coped", leg, room, "subtract")
                 leg_blade(B, f"leg {j['key']} end", jb, j["c"], od)
             if wb == "lca":
