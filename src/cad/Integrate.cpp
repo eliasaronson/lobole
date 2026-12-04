@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "cad/Integrate.h"
+#include "core/Parallel.h"
 
 #include <Adaptor3d_Curve.hxx>
 #include <Adaptor3d_Surface.hxx>
@@ -583,12 +584,14 @@ Integral Integrate(const TopoDS_Shape& shape, const IntegrateOptions& options) {
     out.scale.inertia.fill(out.scale.volume * reach * reach);
   }
 
-  // A second estimate on every suspect face.
-  for (size_t i = 0; i < faces.size(); i++) {
+  // A second estimate on every suspect face, each on its own: the faces
+  // run on every core (the sum below stays in explorer order, so the bits
+  // are the serial run's). A face's evaluations only READ its geometry.
+  // The wing of a car stage fused 16 times and integrated its result each
+  // time, a second each on one core
+  // (docs/inspect/README.md#the-face-by-face-integrator).
+  const auto estimate = [&](size_t i) {
     FaceReport& r = faces[i];
-    if (!r.suspect)
-      continue;
-    out.suspectFaces++;
     const double t0 = ThreadSeconds();
     SecondEstimate second(shapes[i], about);
     if (!second.Ok()) {
@@ -596,8 +599,7 @@ Integral Integrate(const TopoDS_Shape& shape, const IntegrateOptions& options) {
       // of the face's figure is known.
       r.uncertainty = Gap(r.fixed, FaceFigure{});
       r.converged = false;
-      out.unconverged.push_back(r.index);
-      continue;
+      return;
     }
     // Each group (the volume's figures, the area) stops at the level where
     // it converged, so it does not depend on whether the other was asked.
@@ -644,8 +646,6 @@ Integral Integrate(const TopoDS_Shape& shape, const IntegrateOptions& options) {
     r.second.area = wantA ? curA.area : 0.0;
     r.halvings = level;
     r.converged = converged;
-    if (!converged)
-      out.unconverged.push_back(r.index);
 
     if (wantV) {
       const FaceFigure gap = Gap(r.fixed, curV);
@@ -670,6 +670,20 @@ Integral Integrate(const TopoDS_Shape& shape, const IntegrateOptions& options) {
         r.uncertainty.area = changeA.area;
       }
     }
+  };
+  std::vector<size_t> suspect;
+  for (size_t i = 0; i < faces.size(); i++)
+    if (faces[i].suspect)
+      suspect.push_back(i);
+  if (suspect.size() > 1)
+    parallel::For(suspect.size(), [&](size_t k) { estimate(suspect[k]); });
+  else
+    for (size_t i : suspect)
+      estimate(i);
+  for (size_t i : suspect) {
+    out.suspectFaces++;
+    if (!faces[i].converged)
+      out.unconverged.push_back(faces[i].index);
   }
 
   // Summed in explorer order.

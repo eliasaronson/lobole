@@ -5,6 +5,7 @@
 
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
+#include "core/Parallel.h"
 
 #include <BOPTools_AlgoTools3D.hxx>
 #include <BRepBndLib.hxx>
@@ -296,16 +297,30 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
     const double ptol = std::max(1e-6 * diag, 10.0 * Precision::Confusion());
     Bnd_Box reach = toolBox;
     reach.Enlarge(ptol);
-    Where inTool(tool.GetShape(), ptol);
-    Handle(IntTools_Context) ctx = new IntTools_Context();
-
     TopTools_IndexedMapOfShape fromTarget, fromTool;
     TopExp::MapShapes(target.GetShape(), TopAbs_FACE, fromTarget);
     TopExp::MapShapes(tool.GetShape(), TopAbs_FACE, fromTool);
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(result.GetShape(), TopAbs_FACE, faces);
-    for (int i = 1; i <= faces.Extent(); i++) {
-      const TopoDS_Face face = TopoDS::Face(faces(i));
+
+    // Each face judged on its own, on every core; the first wrong one in
+    // the result's face order is the one reported, as the serial walk did,
+    // and a face the kernel failed on stops the check where it stopped
+    // that walk. The shapes are only read. A fused wing's 400 faces, each
+    // classified against the tool, were a fifth of its regeneration.
+    enum class Verdict { Fine, Invalid, Outside, Inside };
+    struct Judged {
+      Verdict verdict = Verdict::Fine;
+      bool at = false; // `p` is known (an invalid face's interior point)
+      bool kept = false;
+      bool threw = false; // the kernel failed on it
+      gp_Pnt p;
+    };
+    std::vector<Judged> judged(static_cast<size_t>(faces.Extent()));
+    const auto judge = [&](size_t k, Where& inTool,
+                           const Handle(IntTools_Context) & ctx) {
+      const TopoDS_Face face = TopoDS::Face(faces(static_cast<int>(k) + 1));
+      Judged& j = judged[k];
       // A face the boolean MADE, or took whole from the tool, must be a
       // valid one. The volume and the places below were all right on a cut
       // through a thin shelled wall that left a self-intersecting wire,
@@ -314,43 +329,69 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
       // BRepCheck about a whole part of hundreds of faces per boolean is not
       // cheap.
       if (!fromTarget.Contains(face) && !BRepCheck_Analyzer(face).IsValid()) {
-        gp_Pnt c;
         gp_Pnt2d cuv;
-        const bool at =
-            BOPTools_AlgoTools3D::PointInFace(face, c, cuv, ctx) == 0;
+        j.at = BOPTools_AlgoTools3D::PointInFace(face, j.p, cuv, ctx) == 0;
+        j.verdict = Verdict::Invalid;
+        return;
+      }
+      if (fromTool.Contains(face))
+        return; // the tool's own face, on the tool by definition
+      j.kept = fromTarget.Contains(face);
+      if (j.kept && (op == BooleanOp::Intersect || !AnyVertexIn(face, reach)))
+        return;
+      gp_Pnt2d uv;
+      if (BOPTools_AlgoTools3D::PointInFace(face, j.p, uv, ctx) != 0)
+        return; // no interior point to judge it by
+      const TopAbs_State where = inTool.Of(j.p);
+      if (op == BooleanOp::Intersect && where == TopAbs_OUT)
+        j.verdict = Verdict::Outside;
+      else if (op != BooleanOp::Intersect && where == TopAbs_IN)
+        j.verdict = Verdict::Inside;
+    };
+    // Interleaved strands, each with its own classifier and context (both
+    // keep per-query state): strand s judges faces s, s + n, s + 2n...
+    const size_t count = judged.size();
+    const size_t strands =
+        std::max<size_t>(1, std::min(parallel::Workers(), count / 8));
+    parallel::For(strands, [&](size_t strand) {
+      Where inTool(tool.GetShape(), ptol);
+      Handle(IntTools_Context) ctx = new IntTools_Context();
+      for (size_t k = strand; k < count; k += strands) {
+        try {
+          judge(k, inTool, ctx);
+        } catch (...) {
+          // Where the serial walk gave up (a worker must not throw).
+          judged[k].threw = true;
+        }
+      }
+    });
+
+    for (const Judged& j : judged) {
+      if (j.threw)
+        throw Standard_Failure("a face of the result could not be judged");
+      if (j.verdict == Verdict::Fine)
+        continue;
+      if (j.verdict == Verdict::Invalid)
         return head + "left body '" + body + "' with an INVALID face" +
-               (at ? " at " + At(c) : std::string()) +
+               (j.at ? " at " + At(j.p) : std::string()) +
                " (BRepCheck rejects it)" + volumes +
                ". A tool that grazes a thin wall, or meets a face along a "
                "seam, is the usual cause: move it clear of the wall's "
                "other side, or through it";
-      }
-      if (fromTool.Contains(face))
-        continue; // the tool's own face, on the tool by definition
-      const bool kept = fromTarget.Contains(face);
-      if (kept && (op == BooleanOp::Intersect || !AnyVertexIn(face, reach)))
-        continue;
-      gp_Pnt p;
-      gp_Pnt2d uv;
-      if (BOPTools_AlgoTools3D::PointInFace(face, p, uv, ctx) != 0)
-        continue; // no interior point to judge it by
-      const TopAbs_State where = inTool.Of(p);
-      std::string why;
-      if (op == BooleanOp::Intersect && where == TopAbs_OUT)
-        why = "a face at " + At(p) +
-              " lies OUTSIDE the tool it was intersected with";
-      else if (op != BooleanOp::Intersect && where == TopAbs_IN)
-        why = std::string(kept ? "a face of the body" : "a face") + " at " +
-              At(p) + " lies INSIDE the tool, where the " + OpNoun(op) +
-              " should have " +
-              (op == BooleanOp::Subtract ? "removed it" : "absorbed it");
-      if (!why.empty())
-        return head + "made body '" + body +
-               "' WRONG though it passes BRepCheck: " + why + volumes +
-               ". A tool that shares a surface with the body (a slot whose "
-               "round end is a bore's own cylinder) is the usual cause: "
-               "stop the tool at the face where the surfaces meet, or make "
-               "it clearly larger or smaller than what it coincides with";
+      const std::string why =
+          j.verdict == Verdict::Outside
+              ? "a face at " + At(j.p) +
+                    " lies OUTSIDE the tool it was intersected with"
+              : std::string(j.kept ? "a face of the body" : "a face") + " at " +
+                    At(j.p) + " lies INSIDE the tool, where the " + OpNoun(op) +
+                    " should have " +
+                    (op == BooleanOp::Subtract ? "removed it" : "absorbed it");
+      return head + "made body '" + body +
+             "' WRONG though it passes BRepCheck: " + why + volumes +
+             ". A tool that shares a surface with the body (a slot whose "
+             "round end is a bore's own cylinder) is the usual cause: "
+             "stop the tool at the face where the surfaces meet, or make "
+             "it clearly larger or smaller than what it coincides with";
     }
   } catch (const Standard_Failure& e) {
     LOG_WARN("BooleanRefusal '{}': could not check the result: {}", feature,
