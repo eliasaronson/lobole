@@ -539,8 +539,15 @@ def leg_notches(B, key, j, jb, bodies):
     v = np.cross(ax, u)
     ring = [(math.cos(2 * math.pi * k / 32), math.sin(2 * math.pi * k / 32))
             for k in range(32)]
-    for sg in (1.0, -1.0):
-        s_lo, s_hi = gap / 2.0 - 0.5, gap / 2.0 + BOX_NEAR_T + 2.0
+    r_slot = (j["row"]["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 1.0
+    for sg in (1.0, -1.0, 0.0):
+        # each ear's slab, and the gap between them, where a box bracket
+        # or a web has its base (outside the housing's slot only: the
+        # bosses on the bolt stay whole)
+        if sg:
+            s_lo, s_hi = gap / 2.0 - 0.5, gap / 2.0 + BOX_NEAR_T + 2.0
+        else:
+            s_lo, s_hi = -gap / 2.0 - 0.5, gap / 2.0 + 0.5
         pts = []
         for ang in np.arange(-8.0, 8.01, 1.0):
             bj = H.rot_axis(jb["c"], c, ax, math.radians(float(ang)))
@@ -551,14 +558,16 @@ def leg_notches(B, key, j, jb, bodies):
                 o = c + dv * t
                 for cx, cy in ring:
                     q = o + rho * (cx * p1 + cy * p2)
-                    sq = float((q - c) @ ax) * sg
+                    sq = float((q - c) @ ax) * (sg or 1.0)
                     if s_lo <= sq <= s_hi:
-                        pts.append((float((q - c) @ u), float((q - c) @ v)))
+                        uq, vq = float((q - c) @ u), float((q - c) @ v)
+                        if sg or math.hypot(uq, vq) > r_slot:
+                            pts.append((uq, vq))
         hull = _hull2(pts)
         if len(hull) < 3:
             continue
-        tag = "+" if sg > 0 else "-"
-        o = c + ax * sg * s_lo if sg > 0 else c - ax * s_hi
+        tag = "+" if sg > 0 else ("-" if sg < 0 else "0")
+        o = c + ax * s_lo if sg >= 0 else c - ax * s_hi
         ents = [_line(hull[i], hull[(i + 1) % len(hull)])
                 for i in range(len(hull))]
         cut = B.extrude(f"{key} leg room {tag}", o, ax, u, ents, s_hi - s_lo)
