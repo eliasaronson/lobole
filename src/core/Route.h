@@ -132,6 +132,32 @@ struct Solved {
   std::vector<Bend> bends;
   std::vector<Check> checks;
   Section section;
+  // "bent" (rigid), "taut", "slack" or "fixed" (hose and cable).
+  std::string lengthMode;
+  // One per pair of consecutive nodes, in order: its length along the
+  // centreline (a stop's stub straight counted in its end's segment), its
+  // tightest radius (0 = straight) and where.
+  struct Segment {
+    uint64_t from = 0, to = 0;
+    double lengthMm = 0.0;
+    double tautMm = 0.0; // flexible: the span's taut length, stubs included
+    double minRadiusMm = 0.0;
+    std::optional<glm::dvec3> tightestAt;
+  };
+  std::vector<Segment> segments;
+  // Hose and cable: the centreline as a Curve3D `hermite` holds it.
+  std::vector<glm::dvec3> hermitePoints, hermiteTangents;
+  // The centreline sampled, with the arc length at each sample, and each
+  // node's arc length along it (in `nodes` order): what clip_spacing and
+  // insert_route_node read.
+  std::vector<glm::dvec3> samples;
+  std::vector<double> sampleS;
+  std::vector<double> nodeS;
 };
+
+// The arc length along `s`'s centreline nearest `p`, and how far `p` is
+// from it.
+double NearestArcLength(const Solved& s, const glm::dvec3& p,
+                        double* distance = nullptr);
 
 } // namespace route

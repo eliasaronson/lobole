@@ -3408,14 +3408,19 @@ class Asm(_Tab):
         ref = _mate_ref("driver", driver)
         return self.app.add_motion_study(**ref, **kw)
 
-    def route(self, kind, *nodes, name=None, type=None,
-              **section) -> dict[str, Any]:
+    def route(self, kind, *nodes, name=None, type=None, slack_pct=None,
+              fixed_length_mm=None, max_unsupported_mm=None,
+              **section) -> "Route":
         """A run between parts (docs/assemblies/routing.md): `kind` rigid
-        (hose and cable wait for the flexible solve), `nodes` in order --
-        `occ.stop("barb")`, `occ.at(x, y, z)` -- and its section: `type=`
-        a library entry (`app.list_route_types()`), or stated in full as
-        `od_mm`, `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
-        `former_radius_mm`, `kg_per_m`, `material`. Returns the route:
+        (a hard line, bent line-arc-line), hose or cable (the smooth run
+        that bends least), `nodes` in order -- `occ.stop("barb")`,
+        `occ.at(x, y, z)` -- and its section: `type=` a library entry
+        (`app.list_route_types()`), or stated in full as `od_mm`,
+        `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
+        `former_radius_mm`, `kg_per_m`, `material`. A hose or cable is
+        `slack_pct` longer than taut or cut to `fixed_length_mm` (neither:
+        taut); `max_unsupported_mm` adds the clip_spacing check. Returns the
+        route (a dict, as add_route answers, with `insert` and `report`):
         `length_mm` is its cut length, `checks` its bend, fit and clips."""
         self.activate()
         kw = dict(section, kind=kind, nodes=list(nodes))
@@ -3423,7 +3428,12 @@ class Asm(_Tab):
             kw["name"] = name
         if type:
             kw["type"] = type
-        return self.app.add_route(**kw)
+        for k, v in (("slack_pct", slack_pct),
+                     ("fixed_length_mm", fixed_length_mm),
+                     ("max_unsupported_mm", max_unsupported_mm)):
+            if v is not None:
+                kw[k] = float(v)
+        return Route(self, self.app.add_route(**kw))
 
     def solve(self) -> SolveAssemblyResult:
         """Run the mate solver. Always answers errored_mates, placed,
@@ -3971,3 +3981,33 @@ class CatalogRecord:
         return self.catalog.app.catalog_requirements(
             **self.catalog._ref, designation=self.designation,
             measurements=measurements_mm)
+
+
+class Route(dict):
+    """A route as add_route answers it (a dict), with what is done to it
+    next (docs/assemblies/routing.md)."""
+
+    def __init__(self, asm, answer):
+        super().__init__(answer)
+        self._asm = asm
+
+    def _refresh(self, answer):
+        self.clear()
+        self.update(answer)
+        return self
+
+    def insert(self, node, after=None) -> "Route":
+        """Insert `node` (`occ.stop(...)` or `occ.at(...)`): after the node
+        whose id is `after`, or where it falls along the run (a clip
+        dropped on a hose). The answer's `node` is its id."""
+        self._asm.activate()
+        kw = {"route": self["id"], "node": node}
+        if after is not None:
+            kw["after"] = int(after)
+        return self._refresh(self._asm.app.insert_route_node(**kw))
+
+    def report(self) -> dict[str, Any]:
+        """Its checks where its parts stand now (route_report): `pass`,
+        `checks`, `segments`, `length_mm`."""
+        self._asm.activate()
+        return self._asm.app.route_report(route=self["id"])["routes"][0]

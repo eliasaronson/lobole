@@ -335,11 +335,11 @@ TEST_CASE("A route that cannot build is refused, changing nothing", "[route]") {
   big.section.formerRadiusMm = 400.0;
   CHECK(ui::AddRoute(r.state, big, &why) == 0);
   CHECK_THAT(why, ContainsSubstring("former"));
-  // A hose waits for R2.
-  Route hose = Line(r);
-  hose.kind = RouteKind::Hose;
-  CHECK(ui::AddRoute(r.state, hose, &why) == 0);
-  CHECK_THAT(why, ContainsSubstring("R2"));
+  // A rigid line takes no length mode: its bends make its length.
+  Route slack = Line(r);
+  slack.slackPct = 5.0;
+  CHECK(ui::AddRoute(r.state, slack, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("slack_pct"));
   // No minimum bend stated: nothing assumes one.
   Route bare = Line(r);
   bare.section.minBendRadiusMm.reset();
@@ -388,6 +388,132 @@ TEST_CASE("A route round-trips through the assembly file", "[route]") {
              WithinAbs(*route::FindType({}, typed.type)->kgPerM *
                            line.solved->lengthMm,
                        1e-9));
+}
+
+namespace {
+
+// An 8 x 2 hose, 30 mm minimum radius, Outlet -> Inlet.
+Route HoseRoute(const Rig& r) {
+  Route h;
+  h.name = "Hose";
+  h.kind = RouteKind::Hose;
+  h.section.odMm = 5.0;
+  h.section.wallMm = 1.0;
+  h.section.minBendRadiusMm = 30.0;
+  h.nodes = {Stop(1, r.occA, 1, "Outlet"), Stop(2, r.occB, 1, "Inlet")};
+  return h;
+}
+
+} // namespace
+
+TEST_CASE("A hose route writes a hermite run and does no work unchanged",
+          "[route]") {
+  Rig r;
+  MakeRig(r);
+  Route h = HoseRoute(r);
+  h.slackPct = 5.0;
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const Route& hose = *r.state.assembly->FindRouteById(id);
+  REQUIRE(hose.solved);
+  CHECK(hose.solved->lengthMode == "slack");
+  Document* part = ui::PartDocById(r.state, hose.partId);
+  REQUIRE(part->FeatureCount() == 2);
+  const auto* cv = dynamic_cast<const CurveFeature*>(part->GetFeature(0));
+  REQUIRE(cv != nullptr);
+  CHECK(cv->kind == Curve3DKind::Hermite);
+  CHECK(cv->GetError().empty());
+  CHECK(part->GetBodies().size() == 1);
+  CHECK_THAT(cv->Length(), WithinAbs(hose.solved->lengthMm, 1e-6));
+  CHECK_FALSE(ui::AssemblyPartsStale(r.state));
+
+  const uint64_t builds = route::BuildCount();
+  const uint64_t stamp = part->SaveStamp();
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds);
+  CHECK(part->SaveStamp() == stamp);
+
+  // A curve and its file agree.
+  const json j = DocumentIO::RouteToJson(hose);
+  CHECK(j.at("slack_pct") == 5.0);
+  CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(j)) == j);
+}
+
+TEST_CASE("A hose cut too short does not reach, and is refused", "[route]") {
+  Rig r;
+  MakeRig(r);
+  Route h = HoseRoute(r);
+  h.fixedLengthMm = 200.0; // the ports are 316 mm apart
+  std::string why;
+  CHECK(ui::AddRoute(r.state, h, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("does_not_reach"));
+  CHECK(r.state.assembly->GetRoutes().empty());
+  // Long enough: it builds, and moving its end away errors it.
+  h.fixedLengthMm = 420.0;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  CHECK_THAT(r.state.assembly->FindRouteById(id)->solved->lengthMm,
+             WithinAbs(420.0, 0.01));
+  r.state.assembly->FindById(r.occB)->position = {600, 100, 0};
+  ui::SolveActiveAssembly(r.state);
+  CHECK_THAT(r.state.assembly->FindRouteById(id)->error,
+             ContainsSubstring("does_not_reach"));
+}
+
+TEST_CASE("A node inserted into a hose lands where it falls along it, and "
+          "clips are spaced",
+          "[route]") {
+  Rig r;
+  MakeRig(r);
+  Route h = HoseRoute(r);
+  h.maxUnsupportedMm = 100.0;
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const auto spacingOf = [](const Route& rt) -> const route::Check* {
+    for (const route::Check& c : rt.solved->checks)
+      if (c.name == "clip_spacing")
+        return &c;
+    return nullptr;
+  };
+  const route::Check* spacing = spacingOf(*r.state.assembly->FindRouteById(id));
+  REQUIRE(spacing != nullptr);
+  CHECK(spacing->status == "fail");
+  CHECK(spacing->value > 300.0);
+  // A clip midway, its bore along the run: dropped on it, it goes between
+  // the ends, and splits the unsupported run.
+  ui::SetActivePart(r.state, 0);
+  ui::AddPart(r.state, "Clip");
+  AddPort(*r.state.document, "Bore", {0, 0, 0}, {3, 1, 0}, 6.0);
+  const uint64_t clipPart = r.state.parts.back().id;
+  ui::SetActivePart(r.state, r.asmSlot);
+  Occurrence c;
+  c.name = "Clip";
+  c.partId = clipPart;
+  c.fixed = true;
+  c.position = {150, 50, 0};
+  const uint64_t clip = r.state.assembly->AddOccurrence(c);
+  ui::SolveActiveAssembly(r.state);
+  RouteNode n = Stop(0, clip, 1, "Clip");
+  const uint64_t nid = ui::InsertRouteNode(r.state, id, n, std::nullopt, &why);
+  INFO(why);
+  REQUIRE(nid == 3);
+  const Route& hose = *r.state.assembly->FindRouteById(id);
+  REQUIRE(hose.nodes.size() == 3);
+  CHECK(hose.nodes[1].id == 3);
+  CHECK(hose.solved->nodes[1].clip);
+  CHECK(hose.solved->segments.size() == 2);
+  spacing = spacingOf(hose);
+  REQUIRE(spacing != nullptr);
+  CHECK(spacing->value < 200.0);
+  // After a named node; the last is refused.
+  CHECK(ui::InsertRouteNode(r.state, id, Via(0, r.occA, {50, 0, 0}), 2u,
+                            &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("last"));
 }
 
 TEST_CASE("A rigid line with no stub turns straight out of its frame",

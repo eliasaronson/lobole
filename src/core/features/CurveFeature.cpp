@@ -5,6 +5,7 @@
 #include "core/BentPath.h"
 #include "core/HelicalSweep.h"
 #include "core/ModelSpace.h"
+#include "core/RouteHermite.h"
 
 #include "common/Logger.h"
 #include "core/Angles.h"
@@ -16,6 +17,7 @@
 #include <GC_MakeArcOfCircle.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
+#include <Geom_BezierCurve.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <Standard_Failure.hxx>
 #include <TColStd_Array1OfInteger.hxx>
@@ -137,6 +139,53 @@ TopoDS_Wire BendPathWire(const std::vector<glm::dvec3>& raw, double radius,
   return wire.Wire();
 }
 
+// A flexible run's centreline as a wire: per piece a straight edge (both
+// tangents zero) or the exact cubic Bezier of its Hermite span.
+TopoDS_Wire HermiteWire(const std::vector<glm::dvec3>& pts,
+                        const std::vector<glm::dvec3>& tan, double& length,
+                        std::string* why) {
+  length = 0.0;
+  if (pts.size() < 2 || tan.size() != 2 * (pts.size() - 1)) {
+    if (why)
+      *why = "a hermite curve has at least 2 points and two tangents per "
+             "piece (" +
+             std::to_string(pts.size() < 2 ? 2 : 2 * (pts.size() - 1)) +
+             "), got " + std::to_string(tan.size());
+    return TopoDS_Wire();
+  }
+  BRepBuilderAPI_MakeWire wire;
+  for (size_t i = 0; i + 1 < pts.size(); i++) {
+    const glm::dvec3 a = pts[i], b = pts[i + 1];
+    const glm::dvec3 ma = tan[2 * i], mb = tan[2 * i + 1];
+    if (glm::length(b - a) < 1e-9) {
+      if (why)
+        *why = "hermite points " + std::to_string(i) + " and " +
+               std::to_string(i + 1) + " coincide";
+      return TopoDS_Wire();
+    }
+    if (glm::length(ma) < 1e-12 && glm::length(mb) < 1e-12) {
+      wire.Add(BRepBuilderAPI_MakeEdge(ToPnt(a), ToPnt(b)).Edge());
+      length += glm::length(b - a);
+      continue;
+    }
+    TColgp_Array1OfPnt poles(1, 4);
+    poles.SetValue(1, ToPnt(a));
+    poles.SetValue(2, ToPnt(a + ma / 3.0));
+    poles.SetValue(3, ToPnt(b - mb / 3.0));
+    poles.SetValue(4, ToPnt(b));
+    wire.Add(BRepBuilderAPI_MakeEdge(
+                 Handle(Geom_BezierCurve)(new Geom_BezierCurve(poles)))
+                 .Edge());
+    length += route::hermite::Length({a, b, ma, mb});
+  }
+  if (!wire.IsDone()) {
+    if (why)
+      *why = "the hermite curve's pieces do not join up";
+    return TopoDS_Wire();
+  }
+  return wire.Wire();
+}
+
 } // namespace
 
 CurveFeature::CurveFeature(const std::string& name, Curve3DKind kind)
@@ -175,6 +224,13 @@ glm::dvec3 HelixReference(const glm::dvec3& axis) {
 }
 
 std::string CurveFeature::WhyIncomplete() const {
+  if (kind == Curve3DKind::Hermite) {
+    double length = 0.0;
+    std::string why;
+    if (HermiteWire(points, tangents, length, &why).IsNull())
+      return why.empty() ? "the hermite curve could not be built" : why;
+    return {};
+  }
   if (kind != Curve3DKind::BentPath)
     return {};
   std::vector<Bend> bends;
@@ -200,6 +256,7 @@ bool CurveFeature::Execute(RegenContext& ctx) {
     return InModelSpace(v.x) && InModelSpace(v.y) && InModelSpace(v.z);
   };
   if (!std::all_of(points.begin(), points.end(), inSpace) ||
+      !std::all_of(tangents.begin(), tangents.end(), inSpace) ||
       !inSpace(axisOrigin) || !inSpace(axisDir) || !InModelSpace(radius) ||
       !InModelSpace(pitch) || !InModelSpace(pitch * turns) ||
       !(std::abs(turns) <= 1e4)) {
@@ -250,6 +307,20 @@ bool CurveFeature::Execute(RegenContext& ctx) {
       m_edgeShape = CADShape(wire);
       if (!TessellateWire(wire, m_polyline)) {
         SetError("the bent path could not be tessellated");
+        return false;
+      }
+      return true;
+    }
+    case Curve3DKind::Hermite: {
+      std::string why;
+      const TopoDS_Wire wire = HermiteWire(points, tangents, m_length, &why);
+      if (wire.IsNull()) {
+        SetError(why);
+        return false;
+      }
+      m_edgeShape = CADShape(wire);
+      if (!TessellateWire(wire, m_polyline)) {
+        SetError("the hermite curve could not be tessellated");
         return false;
       }
       return true;

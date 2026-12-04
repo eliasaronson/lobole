@@ -28,7 +28,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "Route a run between parts of the active assembly "
      "(docs/assemblies/routing.md): a hard line (`kind: rigid`, bent "
      "line-arc-line on its former), a hose or a cable (`hose`/`cable`: "
-     "refused until the flexible solve arrives). `nodes` in order along "
+     "the smooth run that bends least between its nodes, one cubic Hermite "
+     "span between each two). `nodes` in order along "
      "the run, each {stop: {occurrence: id|name, frame: id|name, "
      "inner_path?}} -- a Frame of that part, the run passing through its "
      "origin along its Z: a port at an end, a clip in the middle (checked "
@@ -44,37 +45,77 @@ static constexpr MethodDoc RoutingMethods[] = {
      "Refused, changing nothing, when it cannot be built where the parts "
      "stand now (a straight too short for its bends, a stop that does not "
      "resolve). Returns the route: nodes where they are, length_mm (the "
-     "cut length), bends, and its checks (bend_radius, fit, "
-     "clip_off_straight; a check that fails is a finding, not an error), "
-     "with errored_routes. Not in a batch: it makes a tab.",
+     "cut length), length_mode, segments {from, to, length_mm, "
+     "min_radius_mm}, bends (rigid), and its checks (bend_radius, fit, "
+     "clip_off_straight (rigid), clip_spacing, does_not_reach; a check "
+     "that fails is a finding, not an error), with errored_routes. Not in a "
+     "batch: it makes a tab.",
      "kind:@route_kinds, nodes:object[], name?:string, "
      "type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
-     "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string",
+     "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
+     "slack_pct?:number>=0, fixed_length_mm?:number>0, "
+     "max_unsupported_mm?:number>0",
      NotInBatch,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
      "occurrence:int, configuration:string, diameter_mm:number, "
      "wall_mm:number, min_bend_radius_mm:number, length_mm?:number, "
      "former_radius_mm?:number, min_radius_mm?:number, bends?:object[], "
      "checks?:object[], type?:string, section?:object, error?:string, "
+     "length_mode?:string, segments?:object[], slack_pct?:number, "
+     "fixed_length_mm?:number, max_unsupported_mm?:number, "
      "errored_routes:object[]"},
     {"set_route",
      "Change route `route` (id or name): any of add_route's fields. "
      "`nodes` replaces the whole list; `type`, or any section number, "
      "replaces the whole section (a section stated in full, as add_route "
      "takes it). Refused, changing nothing, when the route would not "
-     "build. Returns the route, as add_route does.",
+     "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
+     "(slack_pct 0: taut). Returns the route, as add_route does.",
      "route:int|string, kind?:@route_kinds, nodes?:object[], "
      "name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
-     "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string",
+     "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
+     "slack_pct?:number>=0, fixed_length_mm?:number>0, "
+     "max_unsupported_mm?:number>0",
      NoFlags,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
      "occurrence:int, configuration:string, diameter_mm:number, "
      "wall_mm:number, min_bend_radius_mm:number, length_mm?:number, "
      "former_radius_mm?:number, min_radius_mm?:number, bends?:object[], "
      "checks?:object[], type?:string, section?:object, error?:string, "
+     "length_mode?:string, segments?:object[], slack_pct?:number, "
+     "fixed_length_mm?:number, max_unsupported_mm?:number, "
      "errored_routes:object[]"},
+    {"insert_route_node",
+     "Insert a node into route `route` (id or name): `node` in add_route's "
+     "node form ({stop: ...} or {via: ...}, name?), after the node whose id "
+     "is `after`, or -- without it -- where it falls along the solved run "
+     "(the nearest point of the centreline, by arc length; the ends stay "
+     "the ends): a clip dropped on a hose. Refused, changing nothing, when "
+     "the route would not build. Returns the route with `node`, the new "
+     "node's id.",
+     "route:int|string, node:object, after?:int", NoFlags,
+     "id:int, name:string, kind:string, nodes:object[], node:int, "
+     "part_id:int, occurrence:int, configuration:string, "
+     "diameter_mm:number, wall_mm:number, min_bend_radius_mm:number, "
+     "length_mm?:number, checks?:object[], segments?:object[], "
+     "length_mode?:string, error?:string, errored_routes:object[]"},
+    {"route_report",
+     "The checks of the active assembly's routes, or of `route` (id or "
+     "name), where their parts stand now: per route `pass` (every check "
+     "passes or is unchecked, and it builds), its checks {name, status "
+     "pass|fail|unchecked, value, limit, node?, at_mm?, note} -- "
+     "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
+     "max_unsupported_mm), does_not_reach (with fixed_length_mm) -- its "
+     "length_mm, length_mode and segments {from, to, length_mm, taut_mm, "
+     "min_radius_mm, tightest_at_mm?}, `configuration`, `error`. Over a "
+     "motion study (`study`) arrives with R4 (docs/plans/routing.md).",
+     "route?:int|string", Deferrable,
+     "routes:{id:int, name:string, kind:string, pass:bool, "
+     "checks:object[], length_mm?:number, length_mode?:string, "
+     "segments?:object[], configuration:string, error?:string}[], "
+     "pass:bool, errored_routes:object[]"},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
@@ -170,7 +211,8 @@ const Occurrence* OccurrenceArg(const AssemblyDocument& a, const json& v,
 // One node of add_route's / set_route's `nodes`.
 RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
                     const json& j, uint64_t id) {
-  const std::string what = "nodes[" + std::to_string(id - 1) + "]";
+  const std::string what =
+      id == 0 ? std::string("node") : "nodes[" + std::to_string(id - 1) + "]";
   if (!j.is_object() || j.contains("stop") == j.contains("via"))
     throw std::runtime_error(what +
                              " is {stop: {occurrence, frame, inner_path?}} or "
@@ -300,6 +342,19 @@ std::vector<RouteNode> NodesArg(ui::AppState& state, const AssemblyDocument& a,
 void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
   if (p.contains("name"))
     r.name = p.at("name").get<std::string>();
+  if (p.contains("slack_pct") && p.contains("fixed_length_mm"))
+    throw std::runtime_error("a run is `slack_pct` longer than taut OR cut "
+                             "to `fixed_length_mm`, not both");
+  if (p.contains("slack_pct")) {
+    r.slackPct = p.at("slack_pct").get<double>();
+    r.fixedLengthMm.reset();
+  }
+  if (p.contains("fixed_length_mm")) {
+    r.fixedLengthMm = p.at("fixed_length_mm").get<double>();
+    r.slackPct.reset();
+  }
+  if (p.contains("max_unsupported_mm"))
+    r.maxUnsupportedMm = p.at("max_unsupported_mm").get<double>();
   bool sectionGiven = p.contains("type");
   for (const char* k : kSectionKeys)
     sectionGiven = p.contains(k) || sectionGiven;
@@ -431,11 +486,32 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     nodes.push_back(std::move(nj));
   }
   j["nodes"] = std::move(nodes);
+  if (r.slackPct)
+    j["slack_pct"] = *r.slackPct;
+  if (r.fixedLengthMm)
+    j["fixed_length_mm"] = *r.fixedLengthMm;
+  if (r.maxUnsupportedMm)
+    j["max_unsupported_mm"] = *r.maxUnsupportedMm;
   if (r.solved) {
     const route::Solved& s = *r.solved;
     j["length_mm"] = s.lengthMm;
-    j["former_radius_mm"] = s.formerRadiusMm;
+    j["length_mode"] = s.lengthMode;
+    if (r.kind == RouteKind::Rigid)
+      j["former_radius_mm"] = s.formerRadiusMm;
     j["min_radius_mm"] = s.minRadiusMm;
+    json segs = json::array();
+    for (const route::Solved::Segment& g : s.segments) {
+      json sj{{"from", g.from},
+              {"to", g.to},
+              {"length_mm", g.lengthMm},
+              {"min_radius_mm", g.minRadiusMm}};
+      if (r.kind != RouteKind::Rigid)
+        sj["taut_mm"] = g.tautMm;
+      if (g.tightestAt)
+        sj["tightest_at_mm"] = Vec(*g.tightestAt);
+      segs.push_back(std::move(sj));
+    }
+    j["segments"] = std::move(segs);
     json bends = json::array();
     for (const route::Solved::Bend& b : s.bends)
       bends.push_back({{"angle_deg", b.angleDeg},
@@ -643,6 +719,59 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     json out =
         RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
     out["errored_routes"] = ErroredRoutesJson(state);
+    return out;
+  }
+  if (m == "insert_route_node") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    const Route& r = RouteArg(a, p.at("route"));
+    const uint64_t id = r.id;
+    RouteNode node = ParseNode(state, a, p.at("node"), 0);
+    std::optional<uint64_t> after;
+    if (p.contains("after"))
+      after = p.at("after").get<uint64_t>();
+    std::string why;
+    const uint64_t nid =
+        ui::InsertRouteNode(state, id, std::move(node), after, &why);
+    if (nid == 0)
+      throw std::runtime_error("insert_route_node: " + why);
+    json out =
+        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
+    out["node"] = nid;
+    out["errored_routes"] = ErroredRoutesJson(state);
+    return out;
+  }
+  if (m == "route_report") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    std::vector<const Route*> which;
+    if (p.contains("route"))
+      which.push_back(&RouteArg(a, p.at("route")));
+    else
+      for (const Route& r : a.GetRoutes())
+        which.push_back(&r);
+    json rows = json::array();
+    bool all = true;
+    for (const Route* r : which) {
+      json full = RouteJson(state, a, *r);
+      bool pass = r->error.empty() && r->solved != nullptr;
+      if (r->solved)
+        for (const route::Check& c : r->solved->checks)
+          pass = pass && c.status != "fail";
+      json row{{"id", r->id},
+               {"name", r->name},
+               {"kind", full["kind"]},
+               {"pass", pass},
+               {"configuration", full["configuration"]},
+               {"checks", full.value("checks", json::array())}};
+      for (const char* k : {"length_mm", "length_mode", "segments", "error"})
+        if (full.contains(k))
+          row[k] = full[k];
+      all = all && pass;
+      rows.push_back(std::move(row));
+    }
+    json out{{"routes", rows}, {"pass", all}};
+    out["errored_routes"] = ErroredRoutesJson(state);
+    if (out["errored_routes"].is_null())
+      out["errored_routes"] = json::array();
     return out;
   }
   if (m == "remove_route") {

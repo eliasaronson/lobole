@@ -1049,6 +1049,8 @@ Curve3DKind Curve3DKindFromString(const std::string& s) {
     return Curve3DKind::ControlPoly;
   if (s == "bent_path")
     return Curve3DKind::BentPath;
+  if (s == "hermite")
+    return Curve3DKind::Hermite; // vNEXT
   throw std::runtime_error("Unknown curve3d kind: " + s);
 }
 
@@ -1809,6 +1811,16 @@ json FeatureToJson(const Feature& feature) {
       }
       if (cv->closed)
         j["closed"] = true;
+      break;
+    }
+    case Curve3DKind::Hermite: { // vNEXT: a flexible route's centreline
+      json pts = json::array(), tans = json::array();
+      for (const glm::dvec3& p : cv->points)
+        pts.push_back(Vec3ToJson(p));
+      for (const glm::dvec3& t : cv->tangents)
+        tans.push_back(Vec3ToJson(t));
+      j["points"] = std::move(pts);
+      j["tangents"] = std::move(tans);
       break;
     }
     case Curve3DKind::Helix:
@@ -2743,7 +2755,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "offset_expr?:string[], rotation_deg?:number[], flip?:bool, "
      "route?:object"},
     {"Curve3D", 42,
-     "kind: fit_spline|control_poly|bent_path|helix; points [[x,y,z]...], "
+     "kind: fit_spline|control_poly|bent_path|hermite|helix; points "
+     "[[x,y,z]...], "
      "degree?, closed?; bent_path: points are the CORNERS in order and "
      "radius (+_expr) is REQUIRED — the former the tube is bent round, to "
      "its centreline, built line-arc-line; helix: origin, axis, radius "
@@ -2751,15 +2764,19 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "(+_expr): where it starts round the axis, degrees right-handed about "
      "`axis` from the reference direction — +X for a +Z axis, -X for -Z, +Z "
      "for +X or +Y, -Z for -X or -Y (in general OpenCASCADE's gp_Ax3 "
-     "choice). The helix then winds right-handed (or left) from there",
-     "kind:'fit_spline'|'control_poly'|'bent_path'|'helix', "
+     "choice). The helix then winds right-handed (or left) from there; "
+     "hermite (vNEXT, what a hose or cable route writes): points and "
+     "`tangents`, two per piece (its start's and its end's, scaled, mm), "
+     "each piece the exact cubic Bezier of that Hermite span, a straight "
+     "when both are zero",
+     "kind:'fit_spline'|'control_poly'|'bent_path'|'hermite'|'helix', "
      "points?:any[], points_expr?:any[], degree?:int, "
      "degree_expr?:string, closed?:bool, radius?:number, "
      "radius_expr?:string, origin?:number[], origin_expr?:string[], "
      "axis?:number[], "
      "pitch?:number, pitch_expr?:string, turns?:number, "
      "turns_expr?:string, left_handed?:bool, start_deg?:number, "
-     "start_deg_expr?:string"},
+     "start_deg_expr?:string, tangents?:any[]"},
     {"Boolean", 1,
      "target_id, tool_id (body created_by ids), op: "
      "union|subtract|intersect",
@@ -3128,7 +3145,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
              {"kind", "points", "points_expr", "degree", "degree_expr",
               "closed", "radius", "radius_expr", "origin", "origin_expr",
               "axis", "pitch", "pitch_expr", "turns", "turns_expr",
-              "left_handed", "start_deg", "start_deg_expr"}},
+              "left_handed", "start_deg", "start_deg_expr", "tangents"}},
             {"Boolean", {"target_id", "tool_id", "op"}},
             {"Cradle",
              {"target_id", "tool_id", "clearance_mm", "clearance_mm_expr",
@@ -3639,7 +3656,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     sk->planeRef =
         j.value("plane_ref", uint64_t{0}); // absent (pre-v12) = baked
     sk->planeRefSketch = j.value("plane_ref_sketch", uint64_t{0}); // v193
-    if (j.contains("face_ref")) {          // v16: attached body face
+    if (j.contains("face_ref")) { // v16: attached body face
       const json& fr = j.at("face_ref");
       refKeys(fr, "face_ref");
       sk->faceRef = ElementRef{fr.value("feature_id", uint64_t{0}),
@@ -4226,9 +4243,16 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         foreign.push_back("degree_expr");
       }
       if (cv->kind == Curve3DKind::FitSpline ||
-          cv->kind == Curve3DKind::ControlPoly) {
+          cv->kind == Curve3DKind::ControlPoly ||
+          cv->kind == Curve3DKind::Hermite) {
         foreign.push_back("radius");
         foreign.push_back("radius_expr");
+      }
+      if (cv->kind == Curve3DKind::Hermite) {
+        foreign.push_back("points_expr");
+        foreign.push_back("closed");
+      } else {
+        foreign.push_back("tangents");
       }
       for (const char* key : foreign)
         if (j.contains(key))
@@ -4251,6 +4275,22 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         cv->radius.expr = ReadExprText(j, "radius");
       }
       break;
+    case Curve3DKind::Hermite: {
+      for (const auto& pj : j.value("points", json::array()))
+        cv->points.push_back(Vec3FromJson(pj));
+      for (const auto& tj : j.value("tangents", json::array()))
+        cv->tangents.push_back(Vec3FromJson(tj));
+      if (cv->points.size() < 2 ||
+          cv->tangents.size() != 2 * (cv->points.size() - 1))
+        throw std::runtime_error(
+            "Curve3D '" + name +
+            "' of kind hermite: at least 2 `points` and two `tangents` per "
+            "piece (its start's and its end's), " +
+            std::to_string(
+                cv->points.size() < 2 ? 2 : 2 * (cv->points.size() - 1)) +
+            " here; got " + std::to_string(cv->tangents.size()));
+      break;
+    }
     case Curve3DKind::Helix:
       cv->axisOrigin = Vec3FromJson(j.at("origin"));
       cv->axisOriginExpr = ReadVec3Exprs(j, "origin");
@@ -4990,7 +5030,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   if (j.contains("mass_override"))         // absent (pre-v240) = the material's
     out->SetMassOverride(
         MassOverrideFromJson(j.at("mass_override"), "mass_override"));
-  if (j.contains("appearance")) {          // absent (pre-v54) = pure material
+  if (j.contains("appearance")) { // absent (pre-v54) = pure material
     readctx::RefuseUnknownKeys(
         j.at("appearance"), {"color", "roughness", "metallic"}, "appearance");
     out->SetAppearance(AppearanceFromJson(j.at("appearance")));

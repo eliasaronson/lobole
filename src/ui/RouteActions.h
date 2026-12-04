@@ -11,6 +11,7 @@
 #include "core/Occurrence.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,13 @@ std::string RouteBuildRefusal(AppState& state, const Route& r);
 uint64_t AddRoute(AppState& state, Route r, std::string* error);
 // Replaces route `id`'s definition (its part and occurrence are kept).
 bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error);
+// Inserts `node` into route `id`: after the node `after` (its id) when
+// given, else where it falls along the solved centreline (by arc length,
+// between the ends: an end stays an end). The node takes the next free id.
+// Refused, changing nothing, as SetRoute is. Returns the new node's id, 0
+// with `error`.
+uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
+                         std::optional<uint64_t> after, std::string* error);
 // Removes route `id`, its occurrence and its part.
 bool RemoveRoute(AppState& state, uint64_t id, std::string* error);
 

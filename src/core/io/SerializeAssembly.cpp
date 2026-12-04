@@ -1284,6 +1284,13 @@ json RouteToJson(const Route& r) {
     nodes.push_back(std::move(nj));
   }
   j["nodes"] = std::move(nodes);
+  // vNEXT: a flexible run's length, and the clip spacing it is held to
+  if (r.slackPct)
+    j["slack_pct"] = *r.slackPct;
+  if (r.fixedLengthMm)
+    j["fixed_length_mm"] = *r.fixedLengthMm;
+  if (r.maxUnsupportedMm)
+    j["max_unsupported_mm"] = *r.maxUnsupportedMm;
   j["part_id"] = r.partId;
   j["occurrence"] = r.occurrenceId;
   return j;
@@ -1293,7 +1300,9 @@ Route RouteFromJson(const json& j) {
   readctx::RequireTag(j, "Route", "route");
   readctx::RefuseUnknownKeys(j,
                              {"type", "id", "name", "kind", "route_type",
-                              "section", "nodes", "part_id", "occurrence"},
+                              "section", "nodes", "part_id", "occurrence",
+                              "slack_pct", "fixed_length_mm",
+                              "max_unsupported_mm"},
                              "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
@@ -1361,6 +1370,24 @@ Route RouteFromJson(const json& j) {
     }
     r.nodes.push_back(std::move(n));
   }
+  if (j.contains("slack_pct"))
+    r.slackPct = j.at("slack_pct").get<double>();
+  if (j.contains("fixed_length_mm"))
+    r.fixedLengthMm = j.at("fixed_length_mm").get<double>();
+  if (j.contains("max_unsupported_mm"))
+    r.maxUnsupportedMm = j.at("max_unsupported_mm").get<double>();
+  if (r.kind == RouteKind::Rigid && (r.slackPct || r.fixedLengthMm))
+    throw std::runtime_error(what + ": a rigid line takes no `slack_pct` or "
+                                    "`fixed_length_mm`");
+  if (r.slackPct && r.fixedLengthMm)
+    throw std::runtime_error(what + ": `slack_pct` or `fixed_length_mm`, "
+                                    "not both");
+  if ((r.slackPct && !(*r.slackPct >= 0.0)) ||
+      (r.fixedLengthMm && !(*r.fixedLengthMm > 0.0)) ||
+      (r.maxUnsupportedMm && !(*r.maxUnsupportedMm > 0.0)))
+    throw std::runtime_error(what + ": `slack_pct` is not below 0, and "
+                                    "`fixed_length_mm` and "
+                                    "`max_unsupported_mm` are above 0");
   r.partId = j.at("part_id").get<uint64_t>();
   r.occurrenceId = j.at("occurrence").get<uint64_t>();
   return r;

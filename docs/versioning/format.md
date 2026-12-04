@@ -400,6 +400,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A route may carry `slack_pct` (not below 0) or `fixed_length_mm` (above 0) -- a hose's or cable's, not both, none on a rigid line -- and `max_unsupported_mm` (above 0); a Curve3D may be of kind `hermite`, with `points` and `tangents`, two per piece ([routing](../assemblies/routing.md#flexible-routes)). A tangent count that is not two per piece, a length mode on a rigid line or both at once are refused; an older build refuses the kind and the keys. Goldens `vNEXT-hermite-curve`, `vNEXT-route-hose` (assembly) |
 
 ## Paths in a project
 

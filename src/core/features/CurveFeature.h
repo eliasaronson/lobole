@@ -23,6 +23,12 @@ enum class Curve3DKind {
   // is neither, has no radius anything can read back, and bows between the
   // points on the straights (docs/tube/README.md#members-and-their-paths).
   BentPath,
+  // A flexible run's centreline (docs/assemblies/routing.md#flexible-routes):
+  // pieces from points[i] to points[i+1], each the cubic Hermite span with
+  // the scaled end tangents tangents[2i] and tangents[2i+1], built as an
+  // exact cubic Bezier edge; a piece whose two tangents are zero is a
+  // straight. What a hose or cable route writes.
+  Hermite,
 };
 
 // Where a helix on `axis` starts when its start_deg is 0: the direction
@@ -55,6 +61,8 @@ enum class Curve3DKind {
     return "control_poly";
   case Curve3DKind::BentPath:
     return "bent_path";
+  case Curve3DKind::Hermite:
+    return "hermite";
   }
   return "fit_spline";
 }
@@ -107,6 +115,8 @@ public:
   std::vector<Vec3Exprs> pointsExpr;
   ExprInt degree{3};   // ControlPoly effective degree (clamped to points-1)
   bool closed = false; // FitSpline periodic (ControlPoly ignores in v1)
+  // Hermite: two per piece, its start and end tangent, scaled (mm).
+  std::vector<glm::dvec3> tangents;
 
   // BentPath: one bend record per corner, filled by Execute — the schedule a
   // shop bends from, and what a check reads. Transient, like the polyline.

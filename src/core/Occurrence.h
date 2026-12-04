@@ -430,6 +430,15 @@ struct Route {
   std::vector<RouteNode> nodes; // in order along the run
   std::string type;             // a route type; "" = `section` in full
   RouteSectionSpec section;
+  // How long a hose or cable is (docs/assemblies/routing.md#flexible-routes):
+  // `slackPct` longer than its taut shape, or a cut length `fixedLengthMm`
+  // that does not change when its ends move; neither = taut. A rigid line's
+  // length is its bends', so it takes neither.
+  std::optional<double> slackPct;
+  std::optional<double> fixedLengthMm;
+  // The longest run between two stops a clip_spacing check allows; unset,
+  // the check is not made.
+  std::optional<double> maxUnsupportedMm;
   uint64_t partId = 0;       // the part slot it writes
   uint64_t occurrenceId = 0; // that part's placement here
 

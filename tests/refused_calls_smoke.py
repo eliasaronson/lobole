@@ -1451,9 +1451,13 @@ def main():
             check("a hard line too tight for its former", "add_route",
                   dict(line, kind="rigid", nodes=vias), needle="former",
                   tab="Asm")
-            check("a hose before its solve", "add_route",
+            check("a hose cut shorter than it reaches", "add_route",
                   {"kind": "hose", "nodes": vias[:2],
-                   "type": "brake_hose_3_ptfe"}, needle="R2", tab="Asm")
+                   "type": "brake_hose_3_ptfe", "fixed_length_mm": 10.0},
+                  needle="does_not_reach", tab="Asm")
+            check("slack on a hard line", "add_route",
+                  dict(line, kind="rigid", nodes=vias[:2], slack_pct=5.0),
+                  needle="slack_pct", tab="Asm")
             check("a stop on no frame", "add_route",
                   {"kind": "rigid", "type": "brake_tube_4_75_cunifer",
                    "nodes": [{"stop": {"occurrence": rocc, "frame": "Nope"}},
@@ -1465,6 +1469,17 @@ def main():
                   {"kind": "rigid", "nodes": vias[:2],
                    "type": "brake_tube_cunifer"},
                   needle="brake_tube_4_75_cunifer", tab="Asm")
+            d.call("set_active_part", part="Asm")
+            rt = d.call("add_route", kind="hose", nodes=vias[:2],
+                        type="brake_hose_3_ptfe")["id"]
+            check("a node after a route's last", "insert_route_node",
+                  {"route": rt, "node": vias[2], "after": 2},
+                  needle="last", tab="Asm")
+            check("a node after one the route has not", "insert_route_node",
+                  {"route": rt, "node": vias[2], "after": 9},
+                  needle="no node 9", tab="Asm")
+            d.call("set_active_part", part="Asm")
+            d.call("remove_route", route=rt)
 
             if problems:
                 print("refused_calls_smoke: FAILED")

@@ -7,12 +7,14 @@
 #include "core/BentPath.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
+#include "core/RouteHermite.h"
 #include "core/features/FrameFeature.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace route {
 
@@ -120,10 +122,20 @@ std::optional<Section> ResolveSection(const Route& r,
 }
 
 std::string ShapeRefusal(const Route& r) {
-  if (r.kind != RouteKind::Rigid)
-    return std::string("a ") + KindName(r.kind) +
-           " route is solved as a smooth curve, and the flexible solve "
-           "arrives in R2 (docs/plans/routing.md); a rigid line routes now";
+  if (r.kind == RouteKind::Rigid && (r.slackPct || r.fixedLengthMm))
+    return "a rigid line is as long as its bends make it: `slack_pct` and "
+           "`fixed_length_mm` are a hose's or a cable's";
+  if (r.slackPct && r.fixedLengthMm)
+    return "a run is `slack_pct` longer than taut OR cut to "
+           "`fixed_length_mm`, not both";
+  if (r.slackPct && !(std::isfinite(*r.slackPct) && *r.slackPct >= 0.0))
+    return "`slack_pct` is 0 or more";
+  if (r.fixedLengthMm &&
+      !(std::isfinite(*r.fixedLengthMm) && *r.fixedLengthMm > 0.0))
+    return "`fixed_length_mm` is above 0";
+  if (r.maxUnsupportedMm &&
+      !(std::isfinite(*r.maxUnsupportedMm) && *r.maxUnsupportedMm > 0.0))
+    return "`max_unsupported_mm` is above 0";
   if (r.nodes.size() < 2)
     return "a route runs between at least two nodes: a stop {stop: "
            "{occurrence, frame}} or a via point {via: {occurrence, "
@@ -161,6 +173,9 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
   h.Str(section.material);
   h.Str(section.colour);
   h.Str(r.name);
+  h.F64(r.slackPct.value_or(-1.0));
+  h.F64(r.fixedLengthMm.value_or(-1.0));
+  h.F64(r.maxUnsupportedMm.value_or(-1.0));
   for (const RouteNode& n : r.nodes) {
     ResolvedNode rn;
     rn.id = n.id;
@@ -229,6 +244,302 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
   return out;
 }
 
+namespace {
+
+// The circle's centre through three points (an arc piece's a, mid, b).
+glm::dvec3 Circumcentre(const glm::dvec3& a, const glm::dvec3& b,
+                        const glm::dvec3& c) {
+  const glm::dvec3 ab = b - a, ac = c - a, n = glm::cross(ab, ac);
+  const double n2 = glm::dot(n, n);
+  if (n2 < 1e-24)
+    return 0.5 * (a + c);
+  return a + (glm::dot(ac, ac) * glm::cross(n, ab) +
+              glm::dot(ab, ab) * glm::cross(ac, n)) /
+                 (2.0 * n2);
+}
+
+void AddSample(Solved& s, const glm::dvec3& p) {
+  if (!s.samples.empty() && glm::length(p - s.samples.back()) < 1e-12)
+    return;
+  s.sampleS.push_back(
+      s.samples.empty() ? 0.0
+                        : s.sampleS.back() + glm::length(p - s.samples.back()));
+  s.samples.push_back(p);
+}
+
+// The checks every kind makes: each stop's fit, and -- when the route
+// declares a longest unsupported run -- the spacing of its stops along the
+// centreline (Solved::nodeS).
+void FitAndSpacing(const Route& r, const Section& section,
+                   const std::vector<ResolvedNode>& nodes, Solved& solved) {
+  for (const ResolvedNode& n : nodes) {
+    if (!n.stop)
+      continue;
+    Check c;
+    c.name = "fit";
+    c.node = n.id;
+    c.where = n.at;
+    c.value = section.odMm;
+    if (!n.boreMm) {
+      c.status = "unchecked";
+      c.note = "stop " + n.label +
+               "'s frame has no route bore (a Frame's "
+               "`route: {bore_mm}`), so its fit is unchecked";
+    } else {
+      c.limit = *n.boreMm;
+      c.status = section.odMm <= *n.boreMm + 1e-9 ? "pass" : "fail";
+      c.note = "the run's " + Fmt(section.odMm) + " mm through stop " +
+               n.label + "'s " + Fmt(*n.boreMm) + " mm bore";
+    }
+    solved.checks.push_back(c);
+  }
+  if (!r.maxUnsupportedMm)
+    return;
+  // Between consecutive stops (ports and clips): a via point holds nothing.
+  Check c;
+  c.name = "clip_spacing";
+  c.limit = *r.maxUnsupportedMm;
+  double longest = -1.0;
+  size_t from = 0, to = 0, prev = SIZE_MAX;
+  for (size_t i = 0; i < nodes.size(); i++) {
+    if (!nodes[i].stop)
+      continue;
+    if (prev != SIZE_MAX) {
+      const double run = solved.nodeS[i] - solved.nodeS[prev];
+      if (run > longest) {
+        longest = run;
+        from = prev;
+        to = i;
+      }
+    }
+    prev = i;
+  }
+  if (longest < 0.0) {
+    c.status = "unchecked";
+    c.note = "the run has fewer than two stops: nothing holds it to measure "
+             "between";
+  } else {
+    c.value = longest;
+    c.node = nodes[to].id;
+    c.where = nodes[from].at + 0.5 * (nodes[to].at - nodes[from].at);
+    const double mid = 0.5 * (solved.nodeS[from] + solved.nodeS[to]);
+    for (size_t k = 0; k + 1 < solved.samples.size(); k++)
+      if (solved.sampleS[k + 1] >= mid) {
+        c.where = solved.samples[k];
+        break;
+      }
+    c.status = longest <= *r.maxUnsupportedMm + 1e-9 ? "pass" : "fail";
+    c.note = "the longest run between stops is " + Fmt(longest) + " mm, from " +
+             nodes[from].label + " to " + nodes[to].label +
+             "; a clip at least every " + Fmt(*r.maxUnsupportedMm) + " mm" +
+             (c.status == "pass" ? std::string()
+                                 : std::string(": add a clip between them"));
+  }
+  solved.checks.push_back(c);
+}
+
+// A hose or a cable: one cubic Hermite span per pair of consecutive nodes
+// (docs/assemblies/routing.md#flexible-routes).
+std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
+                                      const std::vector<ResolvedNode>& nodes,
+                                      std::shared_ptr<Solved> solved,
+                                      std::string* why) {
+  const size_t n = nodes.size();
+  const double defaultStub = 1.5 * section.odMm;
+  // Each node's span end: an end stop's stub end, else the node itself.
+  std::vector<glm::dvec3> P(n), T(n);
+  double stubA = 0.0, stubB = 0.0;
+  for (size_t i = 0; i < n; i++) {
+    P[i] = nodes[i].at;
+    if (nodes[i].stop && (i == 0 || i + 1 == n)) {
+      const double st = nodes[i].stubMm.value_or(defaultStub);
+      P[i] = nodes[i].at + nodes[i].z * st;
+      (i == 0 ? stubA : stubB) = st;
+    }
+  }
+  const auto dir = [](const glm::dvec3& v, const glm::dvec3& fallback) {
+    const double l = glm::length(v);
+    return l > 1e-9 ? v / l : fallback;
+  };
+  for (size_t i = 0; i < n; i++) {
+    const glm::dvec3 prev = P[i > 0 ? i - 1 : i],
+                     next = P[i + 1 < n ? i + 1 : i];
+    const glm::dvec3 chord = dir(next - prev, glm::dvec3(1, 0, 0));
+    if (nodes[i].stop && i == 0)
+      T[i] = nodes[i].z; // leaves the port along its +Z
+    else if (nodes[i].stop && i + 1 == n)
+      T[i] = -nodes[i].z;   // arrives along its -Z
+    else if (nodes[i].stop) // a clip: its axis, the sense that turns least
+      T[i] =
+          glm::dot(nodes[i].z, next - prev) >= 0.0 ? nodes[i].z : -nodes[i].z;
+    else // a via point: Catmull-Rom; at an end, toward its neighbour
+      T[i] = chord;
+  }
+  for (size_t i = 0; i + 1 < n; i++)
+    if (glm::length(P[i + 1] - P[i]) < 1e-6) {
+      if (why)
+        *why = "nodes " + nodes[i].label + " and " + nodes[i + 1].label +
+               " meet at one point (a stop's stub end counts): the run has "
+               "nothing to span between them";
+      return nullptr;
+    }
+
+  std::vector<hermite::Ends> ends(n - 1);
+  std::vector<hermite::Span> spans(n - 1);
+  std::vector<double> taut(n - 1);
+  double tautSum = 0.0;
+  for (size_t i = 0; i + 1 < n; i++) {
+    ends[i] = {P[i], T[i], P[i + 1], T[i + 1]};
+    spans[i] = hermite::Taut(ends[i]);
+    taut[i] = hermite::Length(spans[i]);
+    tautSum += taut[i];
+  }
+  const double stubs = stubA + stubB;
+  const double tautTotal = tautSum + stubs;
+  double spanTotal = tautSum;
+  if (r.fixedLengthMm) {
+    solved->lengthMode = "fixed";
+    if (*r.fixedLengthMm < tautTotal - 1e-6) {
+      if (why)
+        *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
+               " mm is " + Fmt(tautTotal - *r.fixedLengthMm) +
+               " mm short of the " + Fmt(tautTotal) +
+               " mm the run takes taut where its parts stand now: cut it "
+               "longer, or move its ends closer";
+      return nullptr;
+    }
+    spanTotal = *r.fixedLengthMm - stubs;
+  } else if (r.slackPct && *r.slackPct > 0.0) {
+    solved->lengthMode = "slack";
+    spanTotal = tautTotal * (1.0 + *r.slackPct / 100.0) - stubs;
+  } else {
+    solved->lengthMode = "taut";
+  }
+  const double Rmin = section.minBendRadiusMm;
+  for (size_t i = 0; i + 1 < n; i++) {
+    const double target = taut[i] * spanTotal / std::max(tautSum, 1e-9);
+    if (target > taut[i] + 1e-6) {
+      const auto at = hermite::AtLength(ends[i], target, Rmin, &spans[i]);
+      if (!at.met) {
+        if (why)
+          *why = "the span from " + nodes[i].label + " to " +
+                 nodes[i + 1].label + " cannot be made " + Fmt(target) +
+                 " mm long";
+        return nullptr;
+      }
+      spans[i] = at.span;
+    } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
+      // taut and too tight: the roundest of its length
+      spans[i] = hermite::AtLength(ends[i], taut[i], Rmin, &spans[i]).span;
+    }
+  }
+
+  // The centreline: the first stub, the spans, the last stub.
+  auto& hp = solved->hermitePoints;
+  auto& ht = solved->hermiteTangents;
+  if (stubA > 1e-9) {
+    hp.push_back(nodes.front().at);
+    ht.push_back(glm::dvec3(0.0));
+    ht.push_back(glm::dvec3(0.0));
+    AddSample(*solved, nodes.front().at);
+  }
+  double minR = std::numeric_limits<double>::infinity();
+  glm::dvec3 minAt = P.front();
+  double s = stubA;
+  solved->nodeS.assign(n, 0.0);
+  for (size_t i = 0; i + 1 < n; i++) {
+    solved->nodeS[i] = i == 0 ? 0.0 : s;
+    hp.push_back(spans[i].p0);
+    ht.push_back(spans[i].m0);
+    ht.push_back(spans[i].m1);
+    for (int k = 0; k <= 48; k++)
+      AddSample(*solved, spans[i].At(k / 48.0));
+    const double L = hermite::Length(spans[i]);
+    glm::dvec3 where{0.0};
+    const double rad = hermite::MinRadius(spans[i], &where);
+    Solved::Segment seg;
+    seg.from = nodes[i].id;
+    seg.to = nodes[i + 1].id;
+    seg.lengthMm = L + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
+    seg.tautMm = taut[i] + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
+    seg.minRadiusMm = std::isinf(rad) ? 0.0 : rad;
+    if (!std::isinf(rad))
+      seg.tightestAt = where;
+    solved->segments.push_back(seg);
+    if (rad < minR) {
+      minR = rad;
+      minAt = where;
+    }
+    s += L;
+  }
+  hp.push_back(P.back());
+  if (stubB > 1e-9) {
+    ht.push_back(glm::dvec3(0.0));
+    ht.push_back(glm::dvec3(0.0));
+    hp.push_back(nodes.back().at);
+  }
+  AddSample(*solved, nodes.back().at);
+  solved->lengthMm = s + stubB;
+  solved->nodeS[n - 1] = solved->lengthMm;
+  solved->minRadiusMm = std::isinf(minR) ? 0.0 : minR;
+
+  {
+    Check c;
+    c.name = "bend_radius";
+    c.limit = Rmin;
+    if (std::isinf(minR)) {
+      c.status = "pass";
+      c.note = "a straight run: no bend";
+    } else {
+      c.value = minR;
+      c.where = minAt;
+      c.status = minR + 1e-6 >= Rmin ? "pass" : "fail";
+      c.note = "its tightest bend is " + Fmt(minR) + " mm; the " +
+               KindName(r.kind) + " bends no tighter than " + Fmt(Rmin) +
+               " mm" +
+               (c.status == "pass"
+                    ? std::string()
+                    : std::string(": at that length no shape between its "
+                                  "ends bends gently enough -- move a node "
+                                  "or change its length"));
+    }
+    solved->checks.push_back(c);
+  }
+  if (r.fixedLengthMm) {
+    Check c;
+    c.name = "does_not_reach";
+    c.status = "pass";
+    c.value = *r.fixedLengthMm;
+    c.limit = tautTotal;
+    c.note = "its " + Fmt(*r.fixedLengthMm) + " mm reaches: taut it would be " +
+             Fmt(tautTotal) + " mm here";
+    solved->checks.push_back(c);
+  }
+  FitAndSpacing(r, section, nodes, *solved);
+  return solved;
+}
+
+} // namespace
+
+double NearestArcLength(const Solved& s, const glm::dvec3& p,
+                        double* distance) {
+  double best = std::numeric_limits<double>::infinity(), at = 0.0;
+  for (size_t k = 0; k + 1 < s.samples.size(); k++) {
+    const glm::dvec3 a = s.samples[k], b = s.samples[k + 1], d = b - a;
+    const double l2 = glm::dot(d, d);
+    const double t =
+        l2 > 0.0 ? std::clamp(glm::dot(p - a, d) / l2, 0.0, 1.0) : 0.0;
+    const double dist = glm::length(p - (a + d * t));
+    if (dist < best) {
+      best = dist;
+      at = s.sampleS[k] + t * (s.sampleS[k + 1] - s.sampleS[k]);
+    }
+  }
+  if (distance)
+    *distance = s.samples.size() == 1 ? glm::length(p - s.samples[0]) : best;
+  return at;
+}
+
 std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
                                     const Resolution& res, std::string* why) {
   g_builds++;
@@ -249,6 +560,9 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     sn.clip = nodes[i].stop && i > 0 && i + 1 < nodes.size();
     solved->nodes.push_back(sn);
   }
+  if (r.kind != RouteKind::Rigid)
+    return BuildFlexible(r, section, nodes, solved, why);
+  solved->lengthMode = "bent";
 
   // RIGID: line-arc-line on the former. The corners are the ends, the stubs'
   // ends and the via points; a clip does not drive the path, it is checked
@@ -362,27 +676,45 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     }
     solved->checks.push_back(c);
   }
-  // fit: each stop's bore against the run's diameter.
-  for (const ResolvedNode& n : nodes) {
-    if (!n.stop)
+  // The centreline sampled (an arc every few degrees), each node's arc
+  // length along it, and the segments between consecutive nodes.
+  for (const bentpath::Piece& pc : plan->pieces) {
+    if (!pc.arc) {
+      AddSample(*solved, pc.a);
+      AddSample(*solved, pc.b);
       continue;
-    Check c;
-    c.name = "fit";
-    c.node = n.id;
-    c.where = n.at;
-    c.value = section.odMm;
-    if (!n.boreMm) {
-      c.status = "unchecked";
-      c.note = "stop " + n.label +
-               "'s frame has no route bore (a Frame's "
-               "`route: {bore_mm}`), so its fit is unchecked";
-    } else {
-      c.limit = *n.boreMm;
-      c.status = section.odMm <= *n.boreMm + 1e-9 ? "pass" : "fail";
-      c.note = "the run's " + Fmt(section.odMm) + " mm through stop " +
-               n.label + "'s " + Fmt(*n.boreMm) + " mm bore";
     }
-    solved->checks.push_back(c);
+    const glm::dvec3 c = Circumcentre(pc.a, pc.mid, pc.b);
+    const glm::dvec3 u = pc.a - c, w = pc.b - c;
+    const double ang =
+        std::atan2(glm::length(glm::cross(u, w)), glm::dot(u, w));
+    const glm::dvec3 axis = glm::normalize(glm::cross(u, w));
+    const int steps = std::max(2, static_cast<int>(std::ceil(ang / 0.05)));
+    for (int k = 0; k <= steps; k++) {
+      const double t = ang * k / steps;
+      AddSample(*solved,
+                c + u * std::cos(t) + glm::cross(axis, u) * std::sin(t));
+    }
+  }
+  solved->nodeS.resize(nodes.size());
+  for (size_t i = 0; i < nodes.size(); i++)
+    solved->nodeS[i] = i == 0 ? 0.0
+                       : i + 1 == nodes.size()
+                           ? plan->length
+                           : NearestArcLength(*solved, nodes[i].at);
+  for (size_t i = 0; i + 1 < nodes.size(); i++) {
+    Solved::Segment seg;
+    seg.from = nodes[i].id;
+    seg.to = nodes[i + 1].id;
+    seg.lengthMm = solved->nodeS[i + 1] - solved->nodeS[i];
+    for (const bentpath::Bend& bd : plan->bends) {
+      const double sb = NearestArcLength(*solved, bd.corner);
+      if (sb >= solved->nodeS[i] - 1e-9 && sb <= solved->nodeS[i + 1] + 1e-9) {
+        seg.minRadiusMm = R;
+        seg.tightestAt = bd.corner;
+      }
+    }
+    solved->segments.push_back(seg);
   }
   // clip_off_straight: a clip on a hard line sits on a straight, its axis
   // along it.
@@ -432,6 +764,7 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     }
     solved->checks.push_back(c);
   }
+  FitAndSpacing(r, section, nodes, *solved);
   return solved;
 }
 

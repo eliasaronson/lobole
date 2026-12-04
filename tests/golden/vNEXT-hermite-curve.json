@@ -1,0 +1,15 @@
+{
+  "format": "designer-document",
+  "version": 261,
+  "route": {"assembly": 3, "route": 2},
+  "features": [
+    {"type": "Curve3D", "id": 1, "name": "Hose path", "kind": "hermite",
+     "points": [[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [120.0, 80.0, 0.0],
+                [120.0, 110.0, 0.0]],
+     "tangents": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+                  [150.0, 0.0, 0.0], [0.0, 150.0, 0.0],
+                  [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]},
+    {"type": "Pipe", "id": 2, "name": "Hose", "path_id": 1,
+     "outer_diameter": 8.0, "wall_thickness": 2.0}
+  ]
+}

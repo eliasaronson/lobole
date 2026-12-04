@@ -50,14 +50,15 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
 
 // The run through resolved nodes, with its checks: nullptr with `why` when
 // it cannot be built (a rigid line whose straights are too short for its
-// bends, one that doubles back). A check that fails is not an error: a line
+// bends, one that doubles back; a hose whose fixed length is shorter than
+// the run taut: does_not_reach). A check that fails is not an error: a line
 // bent tighter than its tube allows is a design finding, and it is built.
 std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
                                     const Resolution& nodes, std::string* why);
 
 // Why `r` cannot be added or set as it stands, before anything resolves:
-// too few nodes, a node of no kind it takes, a hose or cable (whose solve
-// arrives in R2), a section neither typed nor stated. "" when it can.
+// too few nodes, a section neither typed nor stated, a length mode a rigid
+// line has no use for, slack and a fixed length both. "" when it can.
 std::string ShapeRefusal(const Route& r);
 
 // How many times Build has run in this process: what a test counts to show

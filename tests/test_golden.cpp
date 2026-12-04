@@ -1070,6 +1070,21 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     CHECK_THAT(curve->Length(),
                WithinRel(want.at("length_mm").get<double>(), 1e-9));
   }
+  // vNEXT: a flexible route's centreline. Its tangents are the shape: lost,
+  // the curve refuses to build (two per piece), and read as a spline's the
+  // same points come back as another curve. The golden states its length.
+  if (expect.contains("hermite")) {
+    const CurveFeature* curve = nullptr;
+    for (const auto& f : doc.GetFeatures())
+      if (const auto* c = dynamic_cast<const CurveFeature*>(f.get()))
+        if (c->kind == Curve3DKind::Hermite)
+          curve = c;
+    REQUIRE(curve != nullptr);
+    const nlohmann::json& want = expect.at("hermite");
+    CHECK(curve->tangents.size() == want.at("tangents").get<size_t>());
+    CHECK_THAT(curve->Length(),
+               WithinRel(want.at("length_mm").get<double>(), 1e-9));
+  }
   // v118: the stock a part is BENT from. The derived fields are the point:
   // a minimum straight and a tail length are 2 x OD and 1.5 x OD, so a golden
   // that states them in millimetres catches a literal creeping back in, and
