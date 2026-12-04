@@ -1820,6 +1820,7 @@ json FeatureToJson(const Feature& feature) {
       for (const glm::dvec3& t : cv->tangents)
         tans.push_back(Vec3ToJson(t));
       j["points"] = std::move(pts);
+      WritePointExprs(j, "points", cv->pointsExpr);
       j["tangents"] = std::move(tans);
       break;
     }
@@ -4249,7 +4250,6 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         foreign.push_back("radius_expr");
       }
       if (cv->kind == Curve3DKind::Hermite) {
-        foreign.push_back("points_expr");
         foreign.push_back("closed");
       } else {
         foreign.push_back("tangents");
@@ -4278,6 +4278,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     case Curve3DKind::Hermite: {
       for (const auto& pj : j.value("points", json::array()))
         cv->points.push_back(Vec3FromJson(pj));
+      cv->pointsExpr = ReadPointExprs(j, "points", cv->points.size());
       for (const auto& tj : j.value("tangents", json::array()))
         cv->tangents.push_back(Vec3FromJson(tj));
       if (cv->points.size() < 2 ||

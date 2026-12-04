@@ -109,8 +109,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
      "max_unsupported_mm), does_not_reach (with fixed_length_mm) -- its "
      "length_mm, length_mode and segments {from, to, length_mm, taut_mm, "
-     "min_radius_mm, tightest_at_mm?}, `configuration`, `error`. Over a "
-     "motion study (`study`) arrives with R4 (docs/plans/routing.md).",
+     "min_radius_mm, tightest_at_mm?}, `configuration`, `error` "
+     "(docs/assemblies/routing.md#checks). Not yet over a motion study.",
      "route?:int|string", Deferrable,
      "routes:{id:int, name:string, kind:string, pass:bool, "
      "checks:object[], length_mm?:number, length_mode?:string, "

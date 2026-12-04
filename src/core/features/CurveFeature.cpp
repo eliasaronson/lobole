@@ -203,7 +203,7 @@ void CurveFeature::VisitExprs(const ExprVisitor& visit) {
                    "origin");
     return;
   }
-  // FitSpline, ControlPoly, BentPath: their points.
+  // FitSpline, ControlPoly, BentPath, Hermite: their points.
   pointsExpr.resize(points.size());
   for (size_t i = 0; i < points.size(); i++)
     VisitVec3Exprs(visit, points[i], pointsExpr[i], ExprQuantity::Length,

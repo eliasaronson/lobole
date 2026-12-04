@@ -446,6 +446,9 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
      "slot)"},
     {"Cylinder/direction/*", "a direction, not a dimension"},
     {"Curve3D/axis/*", "a helix's axis, a direction"},
+    {"Curve3D/tangents/*/*",
+     "a hermite curve's end tangents: the shape a route's solve chose, "
+     "written by the route"},
     {"Frame/z_axis/*", "a direction"},
     {"SnapHook/toward/*", "the way the nose points, a direction"},
     {"SnapHook/at_mm/*",

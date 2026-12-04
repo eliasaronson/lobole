@@ -273,7 +273,7 @@ typed `contract`: every field, its type and its enum values.
   "mode": "new_body"|"add"|"cut"}} — each sketch's outer profile is a
   section, in order; put the sketches on datum planes at different heights.
 - Curve3D (a 3D curve for sweep/pipe/loft paths): {{"type": "Curve3D",
-  "name": str, "kind": "fit_spline"|"control_poly"|"bent_path"|"helix",
+  "name": str, "kind": "fit_spline"|"control_poly"|"bent_path"|"hermite"|"helix",
   ...}}
   fit_spline/control_poly: "points": [[x,y,z], ...], "degree"?: int,
   "closed"?: bool
@@ -281,6 +281,10 @@ typed `contract`: every field, its type and its enum values.
   CORNERS, in order — and "radius": num (+"radius_expr"), the former it is
   bent round, to the centreline. Built line-arc-line, so the bend has a
   radius and an angle a bender can be given (tube_schedule)
+  hermite (what a hose or cable route writes): "points": [[x,y,z], ...] and
+  "tangents": [[x,y,z], ...], two per piece (its start's and its end's,
+  scaled, mm), each piece the exact cubic Bezier of that span, a straight
+  where both are zero
   helix: "origin": [x,y,z], "axis": [x,y,z], "radius": num, "pitch": num,
   "turns": num (each with "_expr" twins), "left_handed"?: bool,
   "start_deg"?: num (+"_expr") — where it starts round the axis, right-handed
