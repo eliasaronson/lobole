@@ -1070,7 +1070,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     CHECK_THAT(curve->Length(),
                WithinRel(want.at("length_mm").get<double>(), 1e-9));
   }
-  // vNEXT: a flexible route's centreline. Its tangents are the shape: lost,
+  // v261: a flexible route's centreline. Its tangents are the shape: lost,
   // the curve refuses to build (two per piece), and read as a spline's the
   // same points come back as another curve. The golden states its length.
   if (expect.contains("hermite")) {

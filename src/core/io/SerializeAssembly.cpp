@@ -1284,7 +1284,7 @@ json RouteToJson(const Route& r) {
     nodes.push_back(std::move(nj));
   }
   j["nodes"] = std::move(nodes);
-  // vNEXT: a flexible run's length, and the clip spacing it is held to
+  // v261: a flexible run's length, and the clip spacing it is held to
   if (r.slackPct)
     j["slack_pct"] = *r.slackPct;
   if (r.fixedLengthMm)

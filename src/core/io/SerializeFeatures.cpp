@@ -1050,7 +1050,7 @@ Curve3DKind Curve3DKindFromString(const std::string& s) {
   if (s == "bent_path")
     return Curve3DKind::BentPath;
   if (s == "hermite")
-    return Curve3DKind::Hermite; // vNEXT
+    return Curve3DKind::Hermite; // v261
   throw std::runtime_error("Unknown curve3d kind: " + s);
 }
 
@@ -1813,7 +1813,7 @@ json FeatureToJson(const Feature& feature) {
         j["closed"] = true;
       break;
     }
-    case Curve3DKind::Hermite: { // vNEXT: a flexible route's centreline
+    case Curve3DKind::Hermite: { // v261: a flexible route's centreline
       json pts = json::array(), tans = json::array();
       for (const glm::dvec3& p : cv->points)
         pts.push_back(Vec3ToJson(p));
@@ -2766,7 +2766,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "`axis` from the reference direction — +X for a +Z axis, -X for -Z, +Z "
      "for +X or +Y, -Z for -X or -Y (in general OpenCASCADE's gp_Ax3 "
      "choice). The helix then winds right-handed (or left) from there; "
-     "hermite (vNEXT, what a hose or cable route writes): points and "
+     "hermite (v261, what a hose or cable route writes): points and "
      "`tangents`, two per piece (its start's and its end's, scaled, mm), "
      "each piece that Hermite span, built as arcs within 0.1 mm of it, a "
      "straight when both are zero",

@@ -1202,9 +1202,9 @@
       "source": "tests/golden/v260-route-port-frame.json"
     },
     {
-      "design": "golden/vNEXT-hermite-curve",
+      "design": "golden/v261-hermite-curve",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-hermite-curve.json"
+      "source": "tests/golden/v261-hermite-curve.json"
     },
     {
       "design": "golden/v238-snap-hook",
