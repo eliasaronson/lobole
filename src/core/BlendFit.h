@@ -220,6 +220,18 @@ struct Memo {
 std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
                      const std::string& cause);
 
+// Where nothing builds on several edges, which of them stop it: each
+// edge built alone at `size` (`buildsAlone(k)` for `names[k]`, at most
+// `mostTried` of them, until `stop`), as a clause to append to Sentence --
+// "; alone at 0.002 mm, edge 'E' does not build either: leave it out", or
+// "; each edge builds alone at 0.002 mm, so it is the edges together that
+// do not". Empty when there is one edge or the search was stopped before
+// it found anything.
+std::string StoppingEdges(const std::vector<std::string>& names, double size,
+                          const std::function<bool(size_t)>& buildsAlone,
+                          const std::function<bool()>& stop,
+                          size_t mostTried = 64);
+
 // The FitHint for the answer: param "radius" for both operations (the
 // feature's field), basis "built".
 FitHint HintOf(const Answer& a);

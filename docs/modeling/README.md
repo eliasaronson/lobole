@@ -1755,7 +1755,12 @@ is past a bound that refuses.
   (the search was stopped)";
 - nothing built: "… does not fit: no radius builds on these edges, down to
   <the least size tried> mm (<what the build at the asked size said>);
-  fewer edges in one fillet usually builds".
+  fewer edges in one fillet usually builds", and, with several edges, which
+  of them stop it: each built alone at the least size tried, "alone at
+  0.002 mm, edge 'E' does not build either: leave it out", or "each edge
+  builds alone ..., so it is the edges together that do not"
+  (`fit::StoppingEdges`; `[fit]`, `A blend nothing builds on names the
+  edges that stop it`).
 
 The answer is also a `FitHint` on the feature (`Feature::GetFitHint`, set
 and cleared with the error): `regen.failed[].fits`, the refusal's

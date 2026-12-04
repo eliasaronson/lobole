@@ -734,3 +734,39 @@ TEST_CASE("A builder that fails at scattered sizes is said so, with a size "
     CHECK(s.find("the largest radius that fits is") != std::string::npos);
   }
 }
+
+// Where nothing builds on several edges the sentence names the ones that
+// stop it, each built alone at the least size tried: a hull's thirty
+// facets with one trailing-edge line among them said "no radius builds on
+// these edges" and named none.
+TEST_CASE("A blend nothing builds on names the edges that stop it",
+          "[fillet][fit]") {
+  const std::vector<std::string> names = {"A", "B", "TE", "D"};
+  const auto never = [] { return false; };
+  SECTION("one edge does not build alone") {
+    const std::string s = fit::StoppingEdges(
+        names, 0.002, [&](size_t k) { return names[k] != "TE"; }, never);
+    CHECK(s == "; alone at 0.002 mm, edge 'TE' does not build either: leave "
+               "it out");
+  }
+  SECTION("every edge builds alone") {
+    const std::string s =
+        fit::StoppingEdges(names, 0.002, [](size_t) { return true; }, never);
+    CHECK(s == "; each edge builds alone at 0.002 mm, so it is the edges "
+               "together that do not");
+  }
+  SECTION("past the most tried, the count tried is said") {
+    const std::string s = fit::StoppingEdges(
+        names, 0.5, [&](size_t k) { return k != 0; }, never, 2);
+    CHECK(s == "; alone at 0.5 mm, edge 'A' does not build either: leave it "
+               "out (of the first 2 tried)");
+  }
+  SECTION("one edge, or stopped before anything, says nothing") {
+    CHECK(fit::StoppingEdges(
+              {"A"}, 0.1, [](size_t) { return false; }, never)
+              .empty());
+    CHECK(fit::StoppingEdges(
+              names, 0.1, [](size_t) { return true; }, [] { return true; })
+              .empty());
+  }
+}

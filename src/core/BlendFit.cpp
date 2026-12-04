@@ -1124,6 +1124,41 @@ std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
   return s + "; fewer edges in one " + what + " usually builds";
 }
 
+std::string StoppingEdges(const std::vector<std::string>& names, double size,
+                          const std::function<bool(size_t)>& buildsAlone,
+                          const std::function<bool()>& stop, size_t mostTried) {
+  if (names.size() < 2)
+    return {};
+  std::vector<std::string> stopping;
+  size_t tried = 0;
+  for (size_t k = 0; k < names.size() && tried < mostTried; ++k) {
+    if (stop())
+      break;
+    ++tried;
+    if (!buildsAlone(k))
+      stopping.push_back("'" + names[k] + "'");
+  }
+  const std::string at = Mm(size) + " mm";
+  if (stopping.empty())
+    return tried == names.size()
+               ? "; each edge builds alone at " + at +
+                     ", so it is the edges together that do not"
+               : std::string();
+  constexpr size_t kNamed = 8;
+  std::string list;
+  for (size_t k = 0; k < stopping.size() && k < kNamed; ++k)
+    list += (k ? ", " : "") + stopping[k];
+  if (stopping.size() > kNamed)
+    list += " and " + std::to_string(stopping.size() - kNamed) + " more";
+  const bool one = stopping.size() == 1;
+  return "; alone at " + at + ", " + (one ? "edge " : "edges ") + list +
+         (one ? " does" : " do") + " not build either: leave " +
+         (one ? "it" : "them") + " out" +
+         (tried < names.size()
+              ? " (of the first " + std::to_string(tried) + " tried)"
+              : std::string());
+}
+
 FitHint HintOf(const Answer& a) {
   FitHint h;
   h.param = "radius";

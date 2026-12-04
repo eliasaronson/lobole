@@ -499,11 +499,25 @@ bool FilletFeature::Execute(RegenContext& ctx) {
                           : std::nullopt);
     fitMemo = fit::Memo{body->shape, indices, static_cast<int>(op), *answer};
   }
+  // Nothing builds on several edges: which of them stop it, each blended
+  // alone at the least size tried -- "these edges" names none, and one
+  // edge of thirty is what to leave out.
+  std::string culprits;
+  if (!answer->fits && !answer->alsoBuilds && !answer->stopped &&
+      answer->fails < asked)
+    culprits = fit::StoppingEdges(
+        names, answer->fails,
+        [&](size_t k) {
+          const CADShape alone = topo::EdgeBlendUnnamed(
+              body->shape, {indices[k]}, op, answer->fails, /*merge=*/true);
+          return alone.IsValid() && Measure::InvalidReasons(alone).empty();
+        },
+        [] { return heavy::Cancelled(); });
   if (past)
-    SetError(fit::BoundSentence(op, *answer, *past, failure.places),
+    SetError(fit::BoundSentence(op, *answer, *past, failure.places) + culprits,
              fit::BoundHint(*answer));
   else
-    SetError(fit::Sentence(op, *answer, failure.places, cause),
+    SetError(fit::Sentence(op, *answer, failure.places, cause) + culprits,
              fit::HintOf(*answer));
   LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());
   return false;
