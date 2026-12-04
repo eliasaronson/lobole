@@ -549,20 +549,27 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
      on segment lengths and branch names, and the wire table.
    - It waits for a real loom to be built.
 
+## Known limits
+
+These are written into the routing page when R1 lands, so a reader of the
+docs meets them, not only a reader of this plan.
+
+- **One geometry, the active configuration's.** A route part holds the
+  active configuration's run, so a BOM of another configuration reads the
+  active one's lengths. `route_report` and the BOM say which configuration
+  a length was taken in. Per-configuration route geometry (a part
+  configuration per assembly configuration) waits for a model that needs it.
+- **No sag.** The Hermite shape has no gravity, so the clearance below a long
+  slack hose is optimistic. The clearance check says so in its own row
+  ("without sag") rather than reading as a plain pass.
+- **A route inside a placed-many sub-assembly** writes one part shared by
+  every placement, which is right while every stop lies inside it. A route
+  reaching outside belongs to the parent and is refused in the child,
+  naming the parent.
+
 ## Open questions
 
-- **Configurations.** A route part has one geometry, the active
-  configuration's. A BOM taken of another configuration reads the active
-  one's lengths. Per-configuration route geometry (a part configuration per
-  assembly configuration) is possible, but nothing needs it yet.
-- **The cable default ratio.** 6 × bundle diameter is a common figure for a
-  fixed loom. A cable that flexes in service wants 10 or more. Is one
-  default right, or should a cable route without a ratio be refused, as a
-  hose is?
-- **Gravity.** The Hermite shape has none. A long slack hose sags in
-  reality, and its clearance below is then optimistic. Is that acceptable
-  until a real hose proves it wrong?
-- **A route inside a sub-assembly** that is placed several times writes one
-  part, shared by every placement. Correct when its stops are all inside
-  the sub-assembly. A route reaching outside belongs to the parent and is
-  refused in the child.
+- **Where a cable's minimum bend radius comes from** when the route does not
+  state one: refuse it, as a hose is, or take it from a catalogue entry for
+  the cable (the way the commercial tools do), which also decides what the
+  GUI's drag-to-create picks.
