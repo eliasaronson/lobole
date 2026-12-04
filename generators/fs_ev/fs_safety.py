@@ -363,8 +363,19 @@ def harness(D, g):
         # sits on it, T 5.6.1's second setup) to the groin, up to the
         # camlock
         pin, groin = H["pan_in"], H["groin"]
-        put(_strap(f"crotch strap {tag} (to the pan)", lap0, pin, AS_W,
-                   np.cross(pin - lap0, [0.0, 0.0, 1.0]), up=(0, 0, 1.0)))
+        # (sewn to the lap belt's underside 20 mm up from the loop, so it
+        # leaves the belt along a seam: started in the loop, its edge cut
+        # through the loop and the belt as a fin)
+        # Its width lies along the eye's axis, as the belt's does (a width
+        # square to its own line stood out of the belt as a fin), so its
+        # line is made square to that axis: the seam 15 mm off the
+        # belt's middle, the foot on the pan 10.5 mm the other way
+        c0 = lap0 + pull * 20.0 - nh * STRAP_T
+        k = float((pin - c0) @ e_ax)
+        c0 = c0 + e_ax * k * 15.0 / 25.5
+        pin = pin - e_ax * float((pin - c0) @ e_ax)
+        put(_strap(f"crotch strap {tag} (to the pan)", c0, pin, AS_W,
+                   e_ax, up=(0, 0, 1.0)))
         put(_strap(f"crotch strap {tag} (under the thigh)", pin, groin,
                    AS_W, np.cross([0.0, 0.0, 1.0], groin - pin),
                    up=(0, 0, 1.0)))
