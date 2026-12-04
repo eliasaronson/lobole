@@ -178,55 +178,15 @@ a tangent wherever the node has one.
   A clip on a rigid line does not drive the path: it is checked to sit on a
   straight, with its axis along it (`clip_off_straight`).
 
-- **`hose`/`cable`: one cubic Hermite span per segment.**
-  - The end positions and tangent directions are fixed. The two tangent
-    magnitudes `(ma, mb)` are the only unknowns.
-  - The span is the member of that two-parameter family that bends least:
-    it minimises `∫κ² ds` (bending energy, the elastica's measure) subject
-    to its length.
-  - **Taut** (`slack_pct` = 0) is the unconstrained minimum.
-  - **Slack or fixed length** is the minimum on the curve
-    `L(ma, mb) = target`. That is a one-dimensional search along the
-    constraint, bracketed and solved by golden section, each step
-    integrating κ² and L by 32-point Gauss quadrature.
-  - With a slack percentage, the whole route's taut length times
-    `1 + slack` is shared between segments in proportion to their taut
-    lengths.
-  - When the energy minimum bends tighter than `min_bend_radius`, the
-    search takes the point on the same constraint whose smallest radius is
-    largest. When even that is too tight, the route is BUILT and its
-    `bend_radius` check fails with the place and the radius. It is not an
-    error: a hose that is too short is a design finding, not a broken
-    feature. This is how all four commercial systems treat a minimum
-    radius: they check it and report it.
-  - A **fixed length shorter than the run can reach** (the taut length at
-    this pose) is reported as `does_not_reach` with the shortfall. At the
-    route's own build pose that is an error. At a motion pose it is a
-    check row.
-
-  Why this family and not a rod model:
-  - It is closed-form to evaluate, so it costs microseconds per segment.
-  - It is exact at the ends.
-  - It converts to an exact B-spline, a cubic Bezier per span, which OCC
-    sweeps.
-  - It answers every check, and it is the shape a vendor's geometric mode
-    draws.
-  - A Cosserat or elastica-with-gravity solve (CATIA FLEX, IPS) would be a
-    different solver behind the same interface, if a real hose ever proves
-    the Hermite shape wrong.
-
-- **Tests that pin the algorithm** (`tests/test_route_path.cpp`, `[route]`):
-  - Two coaxial facing ports give a straight line, with κ = 0 and length =
-    distance.
-  - Two antiparallel ports a distance d apart make a U whose smallest
-    radius is within 5 % of d/2.
-  - Mirror-symmetric inputs give a mirror-symmetric curve.
-  - Slack 0 equals taut.
-  - `fixed_mm` is met to 0.01 mm.
-  - Moving one end 1 mm moves the curve continuously (no branch jump in the
-    search).
-  - The rigid cases are `test_curve3d.cpp`'s bent-path cases, driven
-    through a route.
+- **`hose`/`cable`: one cubic Hermite span per segment.** Landed in R2:
+  docs/assemblies/routing.md#flexible-routes is what it does (taut is the
+  minimum of the scale-free L x integral(kappa^2 ds), since the plain
+  integral has no minimum with the length free; a cubic's U then bends
+  to about 0.9 d/2 at its tip, not within 5 % of d/2 as this plan first
+  said; and at a given length a span keeps its taut ratio of magnitudes,
+  since the least-energy member of a length is not unique). What R3 adds: a breakout's
+  further segments leave it with a free tangent, chosen by the same
+  energy minimum over its direction.
 
 ### Branching: one route is one tree
 
@@ -403,7 +363,7 @@ refused before the handler runs, and every unit is in the name
 | `list_route_types` | `kind?, fits_bore_mm?` | |
 | `add_route_type` | a project entry: `name, kind, od_mm, wall_mm?, min_bend_radius_mm \| min_bend_ratio, kg_per_m?, material?, colour?, former_radius_mm?` | |
 | `set_route_wires` | `route, wires:object[]` | |
-| `route_report` | `route?, study?` | Deferrable (with `study`) |
+| `route_report` | `route?, study?` (R2 landed it without `study`; R4 adds it) | Deferrable |
 | `export_route_cut_list` | `route, path` | NotInBatch |
 
 - **Node forms.**
@@ -549,16 +509,14 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
        route in the delete's own answer.
      - fs_ev's seven brake lines rebuilt as rigid routes on via points on
        the frame, with their cut lengths within 1 mm of today's.
-2. **R2: flexible routes.**
-   - What lands: the Hermite solve, `slack_pct` and `fixed_length_mm`, the
-     `hermite` curve kind, `insert_route_node`, and the `does_not_reach`
-     and `clip_spacing` checks.
-   - Verified by:
-     - `test_route_path.cpp` (the cases above).
-     - fs_ev's brake hoses and coolant hoses as routes from their barbs'
-       frames (the `hose()` primitive keeps its barbs and clamps but no
-       longer computes points). The `T 6.1.8`/`T 7.2` rules read
-       `route_report`.
+2. **R2: flexible routes.** Landed; docs/assemblies/routing.md is what it
+   built (the Hermite solve, slack and fixed length, the `hermite` curve,
+   `insert_route_node`, `route_report` without a study, and the
+   `does_not_reach` and `clip_spacing` checks). Still to verify it on:
+   fs_ev's brake hoses and coolant hoses as routes from their barbs'
+   frames (the `hose()` primitive keeps its barbs and clamps but no
+   longer computes points), the `T 6.1.8`/`T 7.2` rules reading
+   `route_report`.
 3. **R3: wires, bundles, BOM.**
    - What lands: `set_route_wires`, the tree topology with breakouts, the
      bundle diameter per segment, the wire cut lengths, the mass override,

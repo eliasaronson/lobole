@@ -7,11 +7,11 @@ the mates, so it follows them. Its output is an ordinary solid in an
 ordinary part, so the BOM, mass, clash, drawings, renders and exports read
 it with no change.
 
-What is built today is the **rigid** kind: a brake line, a fuel line, a
-bent tube, bent line-arc-line on its former. A `hose` or `cable` route is
-refused, naming the flexible solve it waits for; the route-type library
-already carries hose entries. What comes next, and why, is
-[../plans/routing.md](../plans/routing.md).
+Three kinds are built: **rigid** (a brake line, a fuel line, a bent tube,
+bent line-arc-line on its former), and **hose** and **cable**, the smooth
+run that bends least between its nodes, taut, with slack or at a fixed cut
+length. What comes next (wires and bundles, checks over a motion, the GUI),
+and why, is [../plans/routing.md](../plans/routing.md).
 
 ## The route
 
@@ -19,25 +19,31 @@ already carries hose entries. What comes next, and why, is
 and `Mate`, in the same id space, and assembly undo snapshots it with
 everything else. It holds:
 
-- `kind`: `rigid` (built), `hose` or `cable` (refused for now). Anything
-  else is refused naming the three.
+- `kind`: `rigid`, `hose` or `cable`. Anything else is refused naming the
+  three.
 - `nodes`, in order along the run. Each has an id within the route and an
   optional name, and is one of:
   - a **stop**: a `Connector` whose anchor is a `Frame` of a part
     (`{occurrence, frame, inner_path?}`), the same struct a mate uses, so
     it reaches into sub-assemblies. The run passes through the frame's
     origin along its Z. At an end it is a **port**: the run leaves along
-    +Z. In the middle it is a **clip**.
+    +Z. In the middle it is a **clip**: a hard line is checked to sit on a
+    straight through it; a hose or cable passes through it along its Z, in
+    the sense that turns least.
   - a **via point**: `{occurrence, point_mm, inner_path?}`, a point in that
     part's coordinates with no direction, riding with the occurrence. On a
     placement of the opposite hand the point is reflected with the part
     ([mirrored occurrences](README.md#mirrored-occurrences)). A hard line's
-    corners are via points.
+    corners are via points; a hose passes through one smoothly.
 - its section: `type`, a [library entry](#route-types), or a section stated
   in full (`od_mm`, `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
   `former_radius_mm?`, `kg_per_m?`, `material?`). Not both, not neither, and
   a stated section without its minimum bend is refused: nothing assumes how
   tight a run may bend.
+- a hose's or cable's length: `slack_pct` (that much longer than taut) or
+  `fixed_length_mm` (a cut length that stays when its ends move); neither
+  is taut. A rigid line takes neither: its bends make its length.
+- `max_unsupported_mm`, optional: the [clip_spacing](#checks) check's limit.
 - `partId` and `occurrenceId`: the [part it writes](#the-route-part) and its
   placement.
 - transient, never saved: `error`, the last solve, its key and the save
@@ -112,7 +118,51 @@ straights are too short for its bends, or that doubles back, does not
 build, and says which points and by how much.
 
 The centreline's length is the cut length (`length_mm`), with the bend
-table (angle, straight before, roll) a bender is programmed with.
+table (angle, straight before, roll) a bender is programmed with. A stub
+of 0 turns straight out of the frame: the bend at a stub's corner takes
+the frame's Z as its incoming direction.
+
+## Flexible routes
+
+A hose or a cable (`src/core/RouteHermite.h`) is one cubic Hermite span
+per pair of consecutive nodes. A port contributes its stub straight, and
+its span starts at the stub's end along the frame's +Z (arriving at the far
+port along its -Z); a via point takes the Catmull-Rom direction of its
+neighbours (next minus previous), so the run passes through it smoothly; a
+clip takes its Z. The span's end positions and directions are fixed; the
+two tangent magnitudes are the unknowns, and the run takes the member of
+that family that bends least:
+
+- **Taut** is the minimum of the scale-free bending energy L x
+  integral(kappa^2 ds). Plain integral(kappa^2 ds) has no minimum with the
+  length free (a wider loop always bends less); times the length it is at
+  least the square of the total turning, equal on a circular arc. Two
+  facing coaxial ports give the straight; two antiparallel ports d apart a
+  U whose tightest radius is about 0.9 x d/2 at its tip (a cubic is no
+  half circle; it is rounder towards its ends).
+- **With slack or a fixed length**, the route's taut length (stubs
+  included) times 1 + slack, or the fixed length, is shared between the
+  spans in proportion to their taut lengths, and each span keeps its taut
+  shape's ratio of magnitudes, scaled (regula falsi, 32-point Gauss
+  quadrature) to its length. The least integral(kappa^2 ds) of a given
+  length, which the first design took, is not unique: two mirror shapes,
+  each with one end looped wider, tie, and the search jumped between them
+  as an end moved.
+- **Too tight.** When that shape bends tighter than the minimum radius,
+  the span takes the shape of the same length whose tightest radius is
+  largest; when even that is too tight the run is built and its
+  `bend_radius` check fails, with the place and the radius.
+- **Too short.** A fixed length shorter than the run taut where its parts
+  stand is `does_not_reach`: `add_route` refuses it, naming the shortfall,
+  and a route left so by a move is errored with it.
+
+A span's taut solve costs about 0.4 ms (a coarse grid over the two
+magnitudes, then nested golden sections; measured 2026-12 on this
+machine), the length that follows a few tens of microseconds, and neither
+needs the kernel; an unchanged route does not solve at all. The part holds a Curve3D of kind
+`hermite`: its points and, per piece, the start and end tangents, each
+piece built as the exact cubic Bezier of its span (a straight where both
+are zero), swept by a Pipe (a cable's with no wall, solid).
 
 ## Checks
 
@@ -122,9 +172,16 @@ design finding, not an error: the line is built.
 
 | check | what |
 |---|---|
-| `bend_radius` | the former against the section's minimum bend radius; a straight run passes |
+| `bend_radius` | rigid: the former against the section's minimum bend radius; hose and cable: the tightest radius of the curve, sampled, and where; a straight run passes |
 | `fit` | each stop's `bore_mm` against the run's diameter: larger than the bore fails; `unchecked` without a route block |
-| `clip_off_straight` | a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
+| `clip_off_straight` | rigid: a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
+| `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point holds nothing) |
+| `does_not_reach` | with `fixed_length_mm`: the cut length against the run taut here (failing it at the route's own pose is an error, not a row) |
+
+`route_report {route?}` answers them per route with an overall `pass`,
+the segments ({from, to, length_mm, taut_mm, min_radius_mm}) and the
+length mode; a requirement kind and the checks over a motion study arrive
+with R4.
 
 ## The route part
 
@@ -204,8 +261,8 @@ the project's variables.
 
 An assembly writes `routes/`, one file per route, its ids in the index's
 `routes` (inline `routes` in the single-file form), each
-`{type: "Route", id, name, kind, route_type | section, nodes, part_id,
-occurrence}`, a node `{id, name?, stop: <mate connector> | via:
+`{type: "Route", id, name, kind, route_type | section, nodes,
+slack_pct? | fixed_length_mm?, max_unsupported_mm?, part_id, occurrence}`, a node `{id, name?, stop: <mate connector> | via:
 {occurrence, inner_path?, point_mm}}`. A Frame writes its `route` block; a
 route's part writes `route: {assembly, route}`; `project.json` writes
 `route_types`. Each is refused on load when malformed: an unknown kind, a
@@ -214,14 +271,20 @@ an unknown key ([../versioning/format.md](../versioning/format.md)).
 
 ## RPCs
 
-`add_route`, `set_route`, `remove_route`, `list_routes`, `list_route_types`
-and `add_route_type` (`src/remote/RemoteRouting.cpp`); `describe` and
-`help('add_route')` carry their rows. Every route answer is the route as
-`list_routes` gives it: nodes with where they stand (`at_mm`, a stop's
-`z`), `length_mm`, `bends`, `min_radius_mm`, `checks`, the `configuration`
-the run was taken in, and `error` when it does not build. The SDK reaches
-them as `Asm.route(kind, *nodes, **section)`, a node `occ.stop("barb")` or
-`occ.at(x, y, z)`, and a port as `Part.frame(..., route_bore_mm=...)`.
+`add_route`, `set_route`, `insert_route_node`, `remove_route`,
+`list_routes`, `route_report`, `list_route_types` and `add_route_type`
+(`src/remote/RemoteRouting.cpp`); `describe` and `help('add_route')` carry
+their rows. Every route answer is the route as `list_routes` gives it:
+nodes with where they stand (`at_mm`, a stop's `z`), `length_mm`,
+`length_mode` (`bent`, `taut`, `slack`, `fixed`), `segments`, `bends`
+(rigid), `min_radius_mm`, `checks`, the `configuration` the run was taken
+in, and `error` when it does not build. `insert_route_node {route, node,
+after?}` puts a node after the one named, or where it falls along the run
+(the nearest point of the centreline; the ends stay the ends). The SDK
+reaches them as `Asm.route(kind, *nodes, slack_pct=, fixed_length_mm=,
+max_unsupported_mm=, **section)`, a node `occ.stop("barb")` or
+`occ.at(x, y, z)`, a port as `Part.frame(..., route_bore_mm=...)`; the
+route it answers has `.insert(node, after=None)` and `.report()`.
 
 ## Known limits
 
@@ -231,9 +294,12 @@ them as `Asm.route(kind, *nodes, **section)`, a node `occ.stop("barb")` or
   length was taken in. Per-configuration route geometry (a part
   configuration per assembly configuration) waits for a model that needs
   it.
-- **No sag.** The flexible shape (R2) has no gravity, so the clearance
-  below a long slack hose will be optimistic; its clearance check is to
-  say so in its own row ("without sag") rather than read as a plain pass.
+- **No sag.** The flexible shape has no gravity, so the clearance below a
+  long slack hose will be optimistic; its clearance check (R4) is to say
+  so in its own row ("without sag") rather than read as a plain pass.
+- **A span is planar-ish.** A cubic between two coaxial facing ports stays
+  on their axis, so slack there has nowhere to go but back along it: give
+  such a run a via point off the axis.
 - **A route inside a placed-many sub-assembly** writes one part shared by
   every placement, which is right while every stop lies inside it. A route
   reaching outside belongs to the parent.
@@ -242,18 +308,25 @@ them as `Asm.route(kind, *nodes, **section)`, a node `occ.stop("barb")` or
 
 ## Not built
 
-The flexible solve (hoses and cables, slack and fixed length), wires,
-bundles and the BOM's length column, the checks over a motion, the GUI and
-the flattened harness drawing: [../plans/routing.md](../plans/routing.md),
-R2 to R6.
+Wires, bundles, branching and the BOM's length column, the checks over a
+motion (and `route_report {study}`), the requirement kinds, the GUI and the
+flattened harness drawing: [../plans/routing.md](../plans/routing.md), R3
+to R6.
 
 ## Tests
 
+`tests/test_route_path.cpp` (`[route]`): facing ports give a straight,
+antiparallel ones a U of about half their distance, symmetric ends a symmetric
+run, no slack the taut run, a fixed length met to 0.01 mm, a moved end a
+small move, a too-tight hose built and failing, a rigid stub of 0.
 `tests/test_route.cpp` (`[route]`): a route builds its part and checks
-itself; follows a moved occurrence; an unchanged one does no work and one
+itself; a hose writes its hermite run and does no work unchanged, does not
+reach when cut short, takes an inserted clip where it falls and checks its
+spacing; follows a moved occurrence; an unchanged one does no work and one
 solve is one solve; a lost stop names its node; its part takes no mate and
 no edit; undo and redo of add and remove; a clip on a straight; refusals
 that change nothing; the saved form. The golden
 `tests/golden/assembly/v260-route.json` and
-`tests/golden/v260-route-port-frame.json`; `refused_calls_smoke` and
+`tests/golden/v260-route-port-frame.json`, `tests/golden/vNEXT-hermite-curve.json`
+and `tests/golden/assembly/vNEXT-route-hose.json`; `refused_calls_smoke` and
 `regen_honesty_smoke` each carry a route case.
