@@ -1073,6 +1073,14 @@ def main():
         "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
     with rec.step("save"):
         rec.r["tab_folders"] = FF.file_tabs(d)
+        # the rules' zones (zone_requirements' bodies): this project's own
+        zs = [n for n in rec.r["tab_folders"]["unfiled"]
+              if n.startswith("Zone ")]
+        if zs:
+            d.call("create_folder", folder="Rule zones")
+            d.call("move_to_folder", part=zs, folder="Rule zones")
+            rec.r["tab_folders"]["unfiled"] = [
+                n for n in rec.r["tab_folders"]["unfiled"] if n not in zs]
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))
 
