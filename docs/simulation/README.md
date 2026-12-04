@@ -4532,6 +4532,13 @@ The study's own, on faces, each reaching the shell where the face is:
 - a load on part of a face (`region`), what of that is in the region (read
   where the faces were picked).
 
+A load that reaches none of the shell is refused, and the refusal says which
+face it was tested against, which of the rules above it was tested by, and
+how far the nearest shell node (in its region) has its mid-surface from that
+face against the wall there -- a fixed patch on a bolt boss a wall proud of
+the skin reads differently from one on the wrong part (`[shells]`, `A shell
+support that reaches nothing says how far it missed`).
+
 `fixed` holds all six DOF, `held` its world x, y, z translations (no
 frame, no prescribed motion), and `roller` on a flat face square to a world
 axis is a symmetry plane: the motion along the axis and the turns about the

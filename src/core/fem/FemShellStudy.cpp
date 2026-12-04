@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <format>
 #include <functional>
 #include <map>
 #include <numeric>
@@ -1032,6 +1033,67 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     return r;
   };
 
+  // Why a load reached nothing: the face it was tested against, how it was
+  // tested, and how far the nearest shell node (in its region) lies from
+  // it -- a fixed patch on a bolt boss one wall short of the skin reads
+  // differently from one on the far side of the part.
+  const auto reachMiss = [&](int face, const Load& load) -> std::string {
+    const std::string named = load.face.name.empty()
+                                  ? "face " + std::to_string(face)
+                                  : "face '" + load.face.name + "'";
+    const std::string how = faceT.count(face)
+                                ? " (a picked face: its own elements)"
+                                : " (not a picked face: the shell nodes within "
+                                  "half the wall of it, or on its rim)";
+    // Candidates by their distance to points spread over the face's
+    // parameter range, then measured exactly.
+    std::vector<glm::dvec3> samples;
+    {
+      const BRepAdaptor_Surface a(all[face]);
+      const double u0 = a.FirstUParameter(), u1 = a.LastUParameter();
+      const double v0 = a.FirstVParameter(), v1 = a.LastVParameter();
+      constexpr int kN = 16;
+      for (int iu = 0; iu <= kN; ++iu)
+        for (int iv = 0; iv <= kN; ++iv) {
+          const gp_Pnt q =
+              a.Value(u0 + (u1 - u0) * iu / kN, v0 + (v1 - v0) * iv / kN);
+          samples.push_back({q.X(), q.Y(), q.Z()});
+        }
+    }
+    std::vector<std::pair<double, size_t>> nearest;
+    size_t inRegion = 0;
+    for (size_t i = 0; i < nn; ++i) {
+      if (!load.region.IsWhole() && !load.region.Contains(surf->nodes[i]))
+        continue;
+      ++inRegion;
+      double d2 = 1e300;
+      for (const glm::dvec3& q : samples) {
+        const glm::dvec3 d = m.nodes[i] - q;
+        d2 = std::min(d2, glm::dot(d, d));
+      }
+      nearest.push_back({d2, i});
+    }
+    std::string s = "; tested against " + named + how;
+    if (inRegion == 0)
+      return s + ", and no shell node lies inside the region at all";
+    std::sort(nearest.begin(), nearest.end());
+    double best = 1e300, wallAt = 0.0;
+    for (size_t k = 0; k < nearest.size() && k < 64; ++k) {
+      const double d = Distance(m.nodes[nearest[k].second], all[face]);
+      if (d < best) {
+        best = d;
+        wallAt = wall[nearest[k].second];
+      }
+    }
+    if (best >= 1e299)
+      return s;
+    return s + ": the nearest shell node" +
+           (load.region.IsWhole() ? "" : " inside the region") +
+           " has its mid-surface " + std::format("{:.3g}", best) +
+           " mm from it, where the wall is " + std::format("{:.3g}", wallAt) +
+           " mm";
+  };
+
   job->cases.resize(std::max<size_t>(1, plan.caseNames.size()));
   for (size_t k = 0; k < plan.caseNames.size(); ++k)
     job->cases[k].name = plan.caseNames[k];
@@ -1053,7 +1115,8 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
                                "neither a picked face, the wall's other side "
                                "under one, nor a rim of it"
                              : "'s region holds none of the shell under its "
-                               "face"));
+                               "face") +
+                        reachMiss(face, load));
     if (load.type == LoadType::Fixed || load.type == LoadType::Held ||
         load.type == LoadType::Roller) {
       ShellJob::Support s{load.id, load.type, r.nodes};

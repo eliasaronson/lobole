@@ -698,3 +698,79 @@ TEST_CASE("A solid tied to a shell is solved because it is tied",
     CHECK(rt.maxDisplacement > 0.0);
   }
 }
+
+// A shell support that reaches none of the shell says which face it was
+// tested against and how far the nearest shell node lies from it: a plate
+// solved as a shell from its top face, held on the top of a boss standing
+// 8 mm proud of it (a pylon's bolt boss, one wall short of the skin).
+TEST_CASE("A shell support that reaches nothing says how far it missed",
+          "[fem][simdoc][shells]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: nothing here meshes");
+#endif
+  Document doc;
+  auto pad =
+      std::make_unique<SketchFeature>("Plate", SketchPlane(PlaneType::XY));
+  pad->AddRectangle({0, 0}, {100, 40});
+  doc.AddFeature(std::move(pad));
+  auto plate = std::make_unique<ExtrudeFeature>(
+      "Pad", doc.GetFeature(0)->GetId(), 2.0, ExtrudeMode::NewBody);
+  plate->SetMaterial("steel");
+  doc.AddFeature(std::move(plate));
+  auto boss = std::make_unique<SketchFeature>(
+      "Boss", SketchPlane(glm::dvec3(0, 0, 2), glm::dvec3(0, 0, 1),
+                          glm::dvec3(1, 0, 0)));
+  boss->AddEntity(sketch::Circle{{20.0f, 20.0f}, 6.0f});
+  doc.AddFeature(std::move(boss));
+  doc.AddFeature(std::make_unique<ExtrudeFeature>(
+      "Boss", doc.GetFeature(2)->GetId(), 8.0, ExtrudeMode::Add));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 1);
+  const Body& body = doc.GetBodies()[0];
+  // The plate's top (z = 2, the largest +z face) and the boss's top (z = 10).
+  ElementRef top, bossTop;
+  double topArea = 0.0;
+  for (const auto& [index, name] : body.elementMap.names)
+    if (const auto info = Measure::DescribeFaceAt(body, index))
+      if (info->kind == "plane" && info->normal.z > 0.999) {
+        if (std::abs(info->centroid.z - 10.0) < 1e-6)
+          bossTop = {body.createdBy, name};
+        else if (info->area > topArea) {
+          topArea = info->area;
+          top = {body.createdBy, name};
+        }
+      }
+  REQUIRE_FALSE(top.name.empty());
+  REQUIRE_FALSE(bossTop.name.empty());
+  fem::SimGeometry g;
+  fem::ShellRegion r;
+  r.faces = {top};
+  r.thickness = ExprValue(2.0);
+  g.shells = {r};
+  fem::Study s;
+  s.name = "Held on the boss";
+  s.converge = fem::ConvergeMode::Never;
+  fem::Load fixed;
+  fixed.id = 101;
+  fixed.type = fem::LoadType::Fixed;
+  fixed.face = bossTop;
+  s.loads.push_back(fixed);
+  fem::Load force;
+  force.id = 102;
+  force.type = fem::LoadType::Force;
+  force.face = BodyFace(doc, 0, {1, 0, 0});
+  force.magnitude = 10.0;
+  force.direction = glm::dvec3(0, 0, -1);
+  s.loads.push_back(force);
+  fem::SimDocument sim = PartSim(4.0);
+  sim.SetGeometry(g);
+  const uint64_t id = AddStudy(sim, s);
+  fem::StudyRuntime rt;
+  std::string err;
+  CHECK_FALSE(fem::RunSimStudy(sim, Context(doc), id, rt, &err));
+  INFO(err);
+  CHECK_THAT(err, ContainsSubstring("reaches none of the shell"));
+  CHECK_THAT(err, ContainsSubstring("tested against face '" + bossTop.name));
+  // The plate's mid-surface (z = 1) is 9 mm below the boss's top.
+  CHECK_THAT(err, ContainsSubstring("has its mid-surface 9 mm from it"));
+}
