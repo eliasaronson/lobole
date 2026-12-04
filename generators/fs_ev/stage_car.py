@@ -576,73 +576,38 @@ def designed(a, b):
 
 
 def clash(d, rec, rows):
-    """The whole car at static, mesh-screened (cheap), then the exact
-    boolean only for the pairs the screen flags. A flagged pair of two
-    placed sub-assemblies is resolved to its leaves: every leaf pair whose
-    world boxes overlap gets the exact named check."""
+    """The whole car at static: the mesh sweep resolves every flagged unit
+    pair to the leaf pairs that clash (`leaf_clashes`) and confirms each
+    exactly on its own workers (`confirm: 'exact'`: the named pair's answer
+    under `exact`, docs/inspect/README.md), so this is one call. Each
+    confirmed overlap is classed: touching, designed (DESIGNED) or TO
+    RESOLVE. `rows` (the leaves) is unused now: the app resolves them."""
     d.call("set_active_part", part="Car")
     t = time.time()
-    r = d.request("interference", {"mode": "mesh", "deadline_s": 500,
-                                   "max_pairs": 20000}, timeout=900)
+    r = d.request("interference", {"mode": "mesh", "confirm": "exact",
+                                   "deadline_s": 500, "max_pairs": 20000},
+                  timeout=1800)
     sweep_s = time.time() - t
-    cl = r.get("clashes") or []
-    keep = {k: r.get(k) for k in r if k not in ("clashes", "pairs")}
-    flagged = [(c.get("a"), c.get("b")) for c in cl]
-    # leaves by their name path; a name can repeat (every ISO 4017 M8x35
-    # is called that), so each leaf is checked by its id chain
-    named = [("/".join(lf["path"] + (lf["occurrence"],)), lf) for lf in rows
-             if "box" in lf and "ids" in lf]
-    todo = []
-    seen = set()
-    for a, b in flagged:
-        la = [(k, lf) for k, lf in named if k == a or k.startswith(a + "/")]
-        lb = [(k, lf) for k, lf in named if k == b or k.startswith(b + "/")]
-        for x, lx in la:
-            for y, ly in lb:
-                A, B = lx["box"], ly["box"]
-                if not (np.all(A[0] <= B[1] + 0.01) and
-                        np.all(B[0] <= A[1] + 0.01)):
-                    continue
-                # (a top-level leaf goes by its name: a bare id is not a
-                # path the check takes)
-                ia = "/".join(str(i) for i in lx["ids"]) \
-                    if len(lx["ids"]) > 1 else x
-                ib = "/".join(str(i) for i in ly["ids"]) \
-                    if len(ly["ids"]) > 1 else y
-                if (ia, ib) in seen or ia == ib:
-                    continue
-                seen.add((ia, ib))
-                todo.append((x, y, ia, ib))
+    keep = {k: r.get(k) for k in r
+            if k not in ("clashes", "pairs", "leaf_clashes")}
+    flagged = [(c.get("a"), c.get("b")) for c in r.get("clashes") or []]
+    leaf = r.get("leaf_clashes") or []
     exact = []
-    t = time.time()
-    # each leaf pair is screened on its meshes first (~2 ms, the meshes at
-    # 0.18 mm deflection): a pair they read `clear` needs no boolean. The
-    # exact check (~0.15 s a pair, a job on copies of both sides) runs on
-    # the rest. Two thirds of the pairs are clear: the exact calls were
-    # 774 of the sweep's 786 s. On a 150-pair sample the mesh read clear
-    # no pair the exact check did not.
-    mesh_clear = 0
-    t_mesh = 0.0
-    for a, b, ia, ib in todo:
-        t1 = time.time()
-        try:
-            m = d.request("interference", {"a": ia, "b": ib,
-                                           "mode": "mesh"}, timeout=600)
-        except Exception:   # noqa: BLE001 - the exact check decides
-            m = {}
-        t_mesh += time.time() - t1
-        if m.get("state") == "clear":
-            mesh_clear += 1
+    for lc in leaf:
+        a, b = lc.get("a"), lc.get("b")
+        e = lc.get("exact")
+        if e is None:
+            exact.append({"a": a, "b": b, "error": "not confirmed (past "
+                          "the deadline)"})
             continue
-        try:
-            e = d.request("interference", {"a": ia, "b": ib}, timeout=600)
-        except Exception as ex:   # noqa: BLE001 - a receipt row
-            exact.append({"a": a, "b": b, "error": str(ex)})
+        if e.get("error"):
+            exact.append({"a": a, "b": b, "error": e["error"]})
             continue
         if e.get("state") == "clear":
             continue
         why = designed(a, b)
-        exact.append({"a": a, "b": b, "ids": [ia, ib],
+        exact.append({"a": a, "b": b, "ids": [lc.get("a_ref"),
+                                               lc.get("b_ref")],
                       "state": e.get("state"),
                       "volume_mm3": round(e.get("volume_mm3") or 0.0, 1),
                       "centroid_mm": [round(v, 1) for v in
@@ -650,21 +615,20 @@ def clash(d, rec, rows):
                       "class": ("touching" if e.get("state") == "touching"
                                 else "designed" if why else "TO RESOLVE"),
                       "why": why})
-    open_ = [x for x in exact if x.get("class") == "TO RESOLVE"]
-    rec.r["clash"] = {"mode": "mesh sweep over every level of the tree, then "
-                      "the exact boolean for each flagged pair, resolved to "
-                      "leaf pairs with overlapping boxes",
-                      "why": "the mesh screen settles a clear pair by its "
-                      "exact distance without a boolean; only a pair whose "
-                      "triangles cross needs one, so the exact check runs on "
-                      "those alone",
+    open_ = [x for x in exact if x.get("class") == "TO RESOLVE"
+             or x.get("error")]
+    rec.r["clash"] = {"mode": "mesh sweep over every level of the tree, "
+                      "each flagged pair resolved to its clashing leaves "
+                      "and confirmed exactly by the sweep itself "
+                      "(confirm: exact)",
+                      "why": "one call: the leaf pairs and their exact "
+                      "booleans run on the sweep's workers, where one named "
+                      "call per pair paid a round trip and a cold mesh each",
                       "sweep": keep, "sweep_s": round(sweep_s, 1),
                       "flagged_units": [list(x) for x in flagged],
-                      "leaf_pairs_checked": len(todo),
-                      "leaf_pairs_mesh_clear": mesh_clear,
-                      "leaf_pairs_exact": len(todo) - mesh_clear,
-                      "mesh_screen_s": round(t_mesh, 1),
-                      "exact": exact, "exact_s": round(time.time() - t, 1),
+                      "leaf_clashes": len(leaf),
+                      "confirm": r.get("confirm"),
+                      "exact": exact,
                       "to_resolve": len(open_),
                       "designed": sum(1 for x in exact
                                       if x.get("class") == "designed"),
