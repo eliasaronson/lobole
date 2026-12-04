@@ -1953,10 +1953,18 @@ static constexpr MethodDoc SimulationMethods[] = {
      "study bonds its participants "
      "(docs/simulation/README.md#assembly-studies). A body carries "
      "max_displacement_mm: {value, at}, max_von_mises_mpa: {value, at} and "
-     "factor_of_safety for a static study, `frequencies_hz` for a modal one, "
+     "factor_of_safety with factor_of_safety_at_mm for a static study (the "
+     "top level: factor_of_safety_at {at_mm, body, criterion}, and, with "
+     "laminates, laminate_governing {body, faces, kind, ply, criterion, "
+     "index, factor_of_safety, at_mm}: "
+     "docs/simulation/README.md#where-a-factor-of-safety-is-read), "
+     "`frequencies_hz` for a modal one, "
      "and the optimization summary for a topology one (a modal body also "
-     "`modes`: each {frequency_hz, rigid, effective_mass_kg [x, y, z]}, "
-     "with `mass_kg`, `effective_mass_fraction` and, free-free, "
+     "`modes`: each {frequency_hz, rigid, effective_mass_kg [x, y, z], "
+     "mass_fraction [x, y, z] (that mass over the body's `mass_kg`: a mode "
+     "carrying 0.4 % of the body sideways is a local one, not its sway)}, "
+     "with `mass_kg`, `effective_mass_fraction` (the modes' sum) and, "
+     "free-free, "
      "`rigid_modes`, and at the top `free`: "
      "docs/simulation/README.md#free-free-modes); the static "
      "maxima are "
@@ -4958,16 +4966,24 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         // frequency, whether it is a rigid-body mode of a free study, and
         // its effective mass along x, y, z, with the body's mass they are
         // shares of.
+        // Each mode's effective mass is also given as its share of the
+        // body's mass (`mass_fraction`), so a local mode carrying grams of a
+        // six-kilogram wing does not read as the wing's sway
+        // (docs/simulation/README.md#free-free-modes).
         json modes = json::array();
         glm::dvec3 sum(0.0);
         int rigid = 0;
+        const double massKg = b.results.modalMassKg;
         for (const auto& mode : b.results.modes) {
           const glm::dvec3& me = mode.effectiveMassKg;
           sum += me;
           rigid += mode.rigid ? 1 : 0;
-          modes.push_back({{"frequency_hz", mode.frequencyHz},
-                           {"rigid", mode.rigid},
-                           {"effective_mass_kg", {me.x, me.y, me.z}}});
+          json mj{{"frequency_hz", mode.frequencyHz},
+                  {"rigid", mode.rigid},
+                  {"effective_mass_kg", {me.x, me.y, me.z}}};
+          if (massKg > 0)
+            mj["mass_fraction"] = {me.x / massKg, me.y / massKg, me.z / massKg};
+          modes.push_back(std::move(mj));
         }
         bj["modes"] = std::move(modes);
         if (b.results.modalMassKg > 0) {

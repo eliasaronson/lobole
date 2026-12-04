@@ -161,6 +161,14 @@ def run(binary, tmp):
                body["modes"])
         expect(all(abs(x - 1.0) < 1e-5 for x in body["effective_mass_fraction"]),
                f"the rigid modes hold the whole mass: {body}")
+        # Each mode's share of the body's mass, beside its kilograms; the
+        # shares sum to effective_mass_fraction.
+        for m in body["modes"]:
+            expect(all(abs(f - kg / body["mass_kg"]) < 1e-12 for f, kg in
+                       zip(m["mass_fraction"], m["effective_mass_kg"])), m)
+        for k in range(3):
+            expect(abs(sum(m["mass_fraction"][k] for m in body["modes"]) -
+                       body["effective_mass_fraction"][k]) < 1e-9, body)
 
         d.call("save_project", path=path)
         sims = os.listdir(os.path.join(path, "simulations"))
