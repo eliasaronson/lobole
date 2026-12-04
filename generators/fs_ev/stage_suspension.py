@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 from _lib import connect, fresh_project  # noqa: E402
 import fs_hardpoints as H  # noqa: E402
+import fs_folders as FF  # noqa: E402
 import fs_suspension as FS  # noqa: E402
 
 ROOT = Path(HERE).resolve().parent.parent
@@ -585,6 +586,7 @@ def main():
         for r in chk.get("requirements", [])]
     receipt["requirements_summary"] = chk.get("summary")
     t = time.time()
+    receipt["tab_folders"] = FF.file_tabs(d)
     d.call("save_project", path=str(OUT / "suspension.lob"))
     tm.step("save", t)
     receipt["total_s"] = round(time.time() - tm.t0, 1)

@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S                  # noqa: E402
+import fs_folders as FF  # noqa: E402
 import fs_systems as SY              # noqa: E402
 import fs_shapes as SH               # noqa: E402
 import fs_systems_calc as SC         # noqa: E402
@@ -1071,6 +1072,7 @@ def main():
                   ck["over_the_hoop"]["ahead_of_the_front_axle_mm"]},
         "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
     with rec.step("save"):
+        rec.r["tab_folders"] = FF.file_tabs(d)
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))
 

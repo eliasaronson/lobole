@@ -329,6 +329,8 @@ def main():
         rec["upright_rear"] = U.run(d, g, clock, rec.get("upright_rear"),
                                     axle="rear")
     t0 = time.time()
+    import fs_folders as FF
+    rec["tab_folders"] = FF.file_tabs(d)
     d.call("save_project", path=str(proj))
     clock("save", t0)
     if "corner" in steps:

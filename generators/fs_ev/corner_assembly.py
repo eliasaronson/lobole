@@ -175,6 +175,8 @@ def run(d, g_gear, clock, axles=("front", "rear")):
         t0 = time.time()
         out[axle]["fastening"] = CMT.mount_axle(d, axle)
         clock(f"corner {axle}: fastened (corner_mounting)", t0)
+    import fs_folders as FF
+    out["tab_folders"] = FF.file_tabs(d)
     d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
     return out
 

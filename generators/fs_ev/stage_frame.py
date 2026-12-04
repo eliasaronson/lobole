@@ -39,6 +39,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S            # noqa: E402
+import fs_folders as FF  # noqa: E402
 import fs_rules as R           # noqa: E402
 import fs_templates as T       # noqa: E402
 import fs_frame as F           # noqa: E402
@@ -856,6 +857,7 @@ def main():
         "not_checked": [r["id"] for r in rules
                         if r["result"] == "not checked"]}
     if args.save:
+        rec.r["tab_folders"] = FF.file_tabs(d)
         d.call("save_project", path=args.save)
     rec.write(os.path.join(OUT, "frame.json"))
 

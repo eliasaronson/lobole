@@ -35,6 +35,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S              # noqa: E402
+import fs_folders as FF  # noqa: E402
 import fs_car as K               # noqa: E402
 import fs_car_mass as KM          # noqa: E402
 from lobole.client import Client  # noqa: E402
@@ -207,6 +208,7 @@ def build(d, rec):
         out["systems"]["driver_joints"] = jd
         d.call("set_active_part", part="Car")
     with rec.step("save"):
+        out["tab_folders"] = FF.file_tabs(d)
         K.ok(d.call("save_project", path=PROJECT), "save")
 
 
