@@ -205,8 +205,9 @@ the part it rides on so the suspension's studies carry it.
   on a tube are welded; an aluminium or CFRP part is bolted to steel tabs
   welded beside the tube (no frame tube is drilled): `fs_mount.tube_tab`
   lays a 4 mm plate beside a horizontal tube, its face flush with the
-  part's, its edge 0.05 mm off the tube where the tube comes nearest the
-  plate (the weld's root gap).
+  part's, coped to the tube (its inner edge a face on the tube's
+  surface: a straight edge 0.05 mm off it along one line read as a
+  plate floating beside the tube).
 - **Corners** (`corner_mounting.mount_axle`, run by the corner stage in its own
   project, `corner_on_suspension.lob`, which the car starts from): the wheel's shells to our centre with
   Keizer's 12 holes (12 x ISO 4762 M6x20 + nuts); the centre to the hub on
@@ -1329,8 +1330,8 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
   through the eye along the belt's pull (its bottom bar in the eye's bore,
   its top edges on it: the clip joint), the lap belt and the crotch strap
   sewn round its top bar through its slot, as wide as the belt. The
-  crotch strap runs from the hook down inside the seat's side to the pan
-  and on it to the groin (it was a plate on edge from the hook that
+  crotch strap is sewn to the belt's underside 20 mm up and runs down
+  inside the seat's side to the pan and on it to the groin (it was a plate on edge from the hook that
   dipped through the pan, 3230 mm^3 in the seat that the clash sweep's
   driver exemption passed: "Driver" matched the harness's names). 19.5 kN a side together (T 4.5.4) is the frame's case at the lap
   node (`fs_frame_beam`). The seat is notched at each rear corner for the
@@ -2022,22 +2023,31 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 - **The tabs**: one part each, welded to the tube `fs_frame` routes the
   pickup to (16-40 mm off its surface): each ear's neck runs to the
   nearest point of the member's own polyline (bends and all) where the
-  ear's middle plane passes through the tube, and the member, at its
-  bend radius, is cut out of it, so every ear ends ON the tube, coped to
-  it. An ear whose plane misses the tube (it lies along the bolt, past
+  ear's middle plane passes through the tube; the neck tapers to 0.6 of
+  the tube's radius and ends only as deep into the tube as the chord
+  there (`_neck_end`), so the member, cut out at its bend radius, takes
+  the whole end corner to corner: every ear ends ON the tube in a clean
+  saddle (an end wider than the tube left horns beside it, one run to
+  the tube's axis met a node's other tubes in hooks and loose flecks).
+  A tube the tab is not welded to is cleared by 3 mm. An ear whose plane misses the tube (it lies along the bolt, past
   one ear but short of the other: the front LCA's rear pivot on the
   front hoop, the rear LCA's front pivot on the floor cross) is joined
   to the other by a web across the gap, saddled on the tube: a U-bracket
   (`tab_web` in the receipt). A neck is turned off the wishbone leg's
   room (+-8 deg), which severed the front LCA's rear ear and left hooks
-  of plate on its eye. Each tab BODY is measured against the frame's
+  of plate on its eye; the leg's room is one convex cut per side over
+  the whole swing (a cylinder every few degrees left an M-shaped bite),
+  and the gap is wide enough that the leg crosses an ear's plane only
+  past its eye. Each tab BODY is measured against the frame's
   tubes near the axle (the `chassis_*` part, the frame's own members
   from `fs_frame.design()`) and the stage refuses one off it
-  (`tab_bodies_on_tubes`; a per-part contact requirement passed a tab
+  (`tab_bodies_on_tubes`, which also refuses a body in more than one
+  solid; a per-part contact requirement passed a tab
   touching by one ear while the other stood 9 mm off, 16 mm at the rear
   LCA, 4 mm at the front damper). The car hides `chassis_*`; the tabs
   then touch the real frame. `mount_views.py` renders each tab
-  (`scratch/fs_ev/mounts_<prefix>_<corner>_<joint>.png`).
+  (`scratch/fs_ev/<prefix>_<corner>_<joint>.png`), and with `--sheet`
+  every left tab alone from along its bolt both ways on one sheet.
 - **The threads' hands are not checked.** A rod end's shank in a tapped
   insert should engage a thread of its hand and clash with the other; over
   RPC no rod end's thread is ever relieved (`friction-suspension.md` 13),
