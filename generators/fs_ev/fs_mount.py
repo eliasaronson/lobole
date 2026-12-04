@@ -251,7 +251,12 @@ def tube_tab(d, part, name, a, b, r, at, lat, z_face, t, up, along=30.0,
     ua = np.array([u[0], u[1], 0.0])
     ua /= np.linalg.norm(ua)
     p0 = c + lat * e
-    corners = [p0 - ua * along / 2, p0 + ua * along / 2,
+    # the plate from the tube's axis out, the tube then cut out of it: its
+    # inner edge is coped to the tube (a face on the tube's surface, the
+    # weld's), not a straight edge 0.05 mm off it along one line, which
+    # read as a plate floating beside the tube
+    pc = c + lat * 0.0
+    corners = [pc - ua * along / 2, pc + ua * along / 2,
                p0 + ua * along / 2 + lat * out, p0 - ua * along / 2 + lat * out]
     d.call("set_active_part", part=part)
     sk = ok(d.call("add_feature", feature={
@@ -263,8 +268,23 @@ def tube_tab(d, part, name, a, b, r, at, lat, z_face, t, up, along=30.0,
                       "b": [float(corners[(i + 1) % 4][0]),
                             float(corners[(i + 1) % 4][1])]}
                      for i in range(4)]}), name)
-    ok(d.call("add_feature", feature={
+    plate = ok(d.call("add_feature", feature={
         "type": "Extrude", "name": name, "sketch_id": sk["id"],
-        "distance": float(t), "mode": "new_body"}), name)
+        "distance": float(t), "mode": "new_body"}), name)["id"]
+    q0 = c - u * (along + 20.0)
+    csk = ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": name + " cope", "plane": {
+            "origin": [float(v) for v in q0],
+            "normal": [float(v) for v in u],
+            "uAxis": [float(v) for v in lat]},
+        "entities": [{"type": "circle", "center": [0.0, 0.0],
+                      "radius": float(r)}]}), name + " cope")
+    tool = ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": name + " cope", "sketch_id": csk["id"],
+        "distance": float(2 * along + 40.0), "mode": "new_body"}),
+        name + " cope")["id"]
+    ok(d.call("add_feature", feature={
+        "type": "Boolean", "name": name + " coped", "target_id": plate,
+        "tool_id": tool, "op": "subtract"}), name + " coped")
     bolt = p0 + lat * out / 2.0
     return (float(bolt[0]), float(bolt[1])), (z0, z1)
