@@ -1331,10 +1331,14 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   face sits on the upright's lug; its outer face is 5.8 mm under the rim,
   T 2.6.4). **The route's bend_radius check fails at the caliper**: the
   hose has ~25 mm of radial room between the upright and the rim to turn
-  from the channel into the banjo, and bends to about 22 mm there (the
-  2 in it needs takes 50). That is the real shape's finding the old arc
-  estimate hid; it wants the port moved (the caliper's upper end, or a
-  hard line on the upright to a shorter hose), not a different route.
+  from the channel into the banjo, and bends to 11.3 mm there, front and
+  rear (the 2 in it needs takes 50; a 45 degree banjo cleared the bend in
+  the dev loop, but its run then crossed the upright and the rim). That
+  is the real shape's finding the old arc estimate (R 205) hid; it wants
+  the port moved (the caliper's upper end, or a hard line on the upright
+  to a shorter hose), not a different route. The run is built taut (front
+  428 mm, rear 395): a fixed length's extra would be pushed into the
+  rim's channel walls.
 - **Over travel and lock** (`fs_brakes.hose_check`, the generator's until
   the app checks a route over a motion: the inlet moved with the upright
   by `fs_hardpoints.solve_pose`, +-30 mm and the rack to either lock): the
