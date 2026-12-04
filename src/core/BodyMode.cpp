@@ -351,8 +351,10 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
     // Interleaved strands, each with its own classifier and context (both
     // keep per-query state): strand s judges faces s, s + n, s + 2n...
     const size_t count = judged.size();
+    // A strand builds its own classifier on the tool, so a strand earns its
+    // keep only over many faces: a part's small features stay on one.
     const size_t strands =
-        std::max<size_t>(1, std::min(parallel::Workers(), count / 8));
+        count < 64 ? 1 : std::min(parallel::Workers(), count / 32);
     parallel::For(strands, [&](size_t strand) {
       Where inTool(tool.GetShape(), ptol);
       Handle(IntTools_Context) ctx = new IntTools_Context();

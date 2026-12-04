@@ -3355,10 +3355,17 @@ std::optional<DistanceResult> DistanceBetween(const Target& a, const Target& b,
     {
       // The conservative box holds the shape and its tolerances, so the
       // boxes' gap never exceeds the pair's distance.
-      const auto boxOf = [](const Body& body) {
+      // One pair needs no order. A meshed body's box comes off its
+      // triangulation, widened by the deflection: still the shape's.
+      const bool many = ba.size() * bb.size() > 1;
+      const auto boxOf = [many](const Body& body) {
         Bnd_Box box;
-        if (!body.shape.GetShape().IsNull())
-          BRepBndLib::Add(body.shape.GetShape(), box, false);
+        if (!body.shape.GetShape().IsNull()) {
+          if (many)
+            BRepBndLib::Add(body.shape.GetShape(), box);
+          else
+            box.Set(gp_Pnt(0, 0, 0)); // not void; its gap is never read
+        }
         return box;
       };
       std::vector<Bnd_Box> boxA, boxB;

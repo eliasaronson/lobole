@@ -675,7 +675,7 @@ Integral Integrate(const TopoDS_Shape& shape, const IntegrateOptions& options) {
   for (size_t i = 0; i < faces.size(); i++)
     if (faces[i].suspect)
       suspect.push_back(i);
-  if (suspect.size() > 1)
+  if (suspect.size() >= 4) // fewer: a thread costs more than it spares
     parallel::For(suspect.size(), [&](size_t k) { estimate(suspect[k]); });
   else
     for (size_t i : suspect)
