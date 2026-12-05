@@ -82,6 +82,21 @@ call for every touching leaf pair (786 s, now screened on the meshes).
 What remains in the car stage is the app's: the boolean fuses and their
 geometry checks of the wings, the mounting's mates, the exact pairs.
 
+Without studies (2026-12-05): suspension 204 -> 74 s,
+its `check_requirements` 124 -> 28 s (the check measures its clearances and
+contacts on workers side by side,
+[checking is a job](../../docs/requirements/README.md#checking-is-a-job));
+car 467 -> 400-427 s, its mounting 125 -> 71-87 s (the longer with another
+agent building beside it): a bolt hole in a wing re-bounds
+only the faces it made
+([bounding boxes](../../docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape)),
+and `fs_mount.touching` asks the meshes (`measure` mode mesh) whether two
+sheets, or a part and a nearby tube, can touch before it asks the exact
+distance, which between two far parallel walls ties over every face pair.
+What the mounting still spends: ~23 s of exact measures (the steering column
+and the damper springs ~1 s each), 14 s of bolt-hole cuts, 11 s of drawing
+views (the rear wing's 4 s), the BOM 5 s.
+
 ## Modules
 
 | module | what |
