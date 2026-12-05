@@ -607,6 +607,10 @@ def make_routes(d, D, built, top, systems_path):
                     node = {"via": {"occurrence": ids[0],
                                     "inner_path": ids[1:],
                                     "point_mm": [float(v) for v in pl]}}
+                    if n.get("radius_mm"):
+                        # a soft via (docs/assemblies/routing.md
+                        # #soft-via-points)
+                        node["via"]["radius_mm"] = float(n["radius_mm"])
                     if n.get("name"):
                         node["name"] = n["name"]
                     seq.append((_along(pts, q), k, node))
@@ -1069,183 +1073,294 @@ def route_rule(rr, rid, summary, prefixes, generator, generator_pass):
     return out
 
 
-MOTION_PART = "Hose check markers"
-MOTION_MARGIN = 1.02     # a hose's cut length over its taut run, at worst
-TIRE_CLEAR_MM = 10.0     # a hose off the tire's inner sidewall, at worst
+MOTION_MARGIN = 1.02     # a hose's cut length over its shortest run, at worst
+TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
+MOTION_SAMPLES = 9       # each study's samples over the travel
+MARKERS = "Motion check markers"
+# A motor lead flexing with the suspension: no AMK sheet gives its bend, so
+# VDE 0298-3's fixed-installation rule for a 10-25 mm cable (5 x D) is the
+# floor it is held to (ESTIMATED: a lead that flexes wants more).
+PHASE_BEND_RATIO = 5.0
 
 
-def _hermite_points(feat, n=12):
-    """A route part's Curve3D `hermite` (its points and each piece's start
-    and end tangents) sampled along each piece."""
-    P = np.asarray(feat["points"], float)
-    T_ = np.asarray(feat["tangents"], float)
-    out = [P[0]]
-    for i in range(len(P) - 1):
-        a, b, ta, tb = P[i], P[i + 1], T_[2 * i], T_[2 * i + 1]
-        for t in np.linspace(0.0, 1.0, n)[1:]:
-            out.append((2 * t**3 - 3 * t**2 + 1) * a + (t**3 - 2 * t**2 + t)
-                       * ta + (-2 * t**3 + 3 * t**2) * b + (t**3 - t**2) * tb)
-    return np.asarray(out)
+def _node_spec(n):
+    """A list_routes node as add_route / set_route take it."""
+    if n["kind"] == "stop":
+        st = {"occurrence": n["occurrence"], "frame": n["frame"]}
+    else:
+        st = {"occurrence": n["occurrence"], "point_mm": n["point_mm"]}
+        if n.get("radius_mm"):
+            st["radius_mm"] = n["radius_mm"]
+    if n.get("inner_path"):
+        st["inner_path"] = n["inner_path"]
+    out = {n["kind"]: st}
+    if n.get("name"):
+        out["name"] = n["name"]
+    return out
 
 
-def uca_pose(H, g, f):
-    """The upper wishbone at a pose: its rotation about its pivots' axis
-    (UIF to UIR) that takes its ball joint where the upright's pose puts
-    it. Returns (R, f) as fs_hardpoints.pose_points does."""
-    a, b = np.asarray(g["UIF"], float), np.asarray(g["UIR"], float)
-    k = SY.unit(b - a)
-    u0 = np.asarray(g["UBJ"], float) - a
-    u1 = f(np.asarray(g["UBJ"], float)) - a
-    u0 = u0 - (u0 @ k) * k
-    u1 = u1 - (u1 @ k) * k
-    ang = math.atan2(float(np.cross(u0, u1) @ k), float(u0 @ u1))
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-    R = np.eye(3) + math.sin(ang) * K + (1 - math.cos(ang)) * (K @ K)
-    return R, (lambda q: R @ (np.asarray(q, float) - a) + a)
+def _frame_on(d, top, path, name, o, z, bore, stub):
+    """A Frame `name` on the part `path` places (from `top`), at world `o`
+    with Z along world `z` (the part's own coordinates: ext_pose), with a
+    route block; replaces one of that name."""
+    ids, pn = resolve_path(d, top, path)
+    R, p0 = ext_pose(d, top, path)
+    ol = R.T @ (np.asarray(o, float) - p0)
+    zl = SY.unit(R.T @ np.asarray(z, float))
+    d.call("set_active_part", part=pn)
+    for x in d.call("get_state")["features"]:
+        if x.get("type") == "Frame" and x.get("name") == name:
+            d.call("delete_feature", feature_id=x["id"])
+    xl = SY.perp((1.0, 0, 0) if abs(zl[0]) < 0.9 else (0, 1.0, 0), zl)
+    add(d, {"type": "Frame", "name": name, "kind": "explicit",
+            "origin": [float(v) for v in ol],
+            "z_axis": [float(v) for v in zl],
+            "x_axis": [float(v) for v in xl],
+            "route": {"bore_mm": float(bore), "stub_mm": float(stub)}},
+        f"{pn} frame {name}")
+    return ids
 
 
-def hose_motion(d, D):
-    """Each hose that moves with an upright (fs_systems.motion_hoses), over
-    the suspension's travel (+-30 mm) by the rack to either lock (front),
-    with the app's own hose solve: at each pose (fs_hardpoints.solve_pose
-    moves the hose's end on the upright) a route of the hose's type from
-    its last fixed point to that end, cut to the hose's length there -- a
-    brake hose's cut length, a coolant hose's length from its last clip as
-    built -- answers its run's tightest bend and the run taut (it must
-    reach, with MOTION_MARGIN), and its run, sampled, its least distance
-    to the tire's inner sidewall at that pose. The marker frames and the
-    routes are removed after (docs/plans/routing.md R4 will do this in the
-    app, over a motion study)."""
-    import fs_hardpoints as H
-    import corner_wheel as CW
+def routes_over_motion(d, D):
+    """Each run that moves with an upright -- the brake hoses, the motors'
+    coolant tails and the phase cables -- over the corner's travel (the
+    suspension's heave study, T 2.5.1's +-30 mm) by the rack to either lock
+    and straight ahead (front), with the app's route_report over a motion
+    study (docs/assemblies/routing.md#over-a-motion): the suspension placed
+    flexible in the car, a study per rack position driving the lower
+    wishbone, each run checked at every sample at its cut length.
+
+    The hub's parts the runs end on (the coolant fittings, the brake hose
+    ends) sit in the systems at static, not on the upright, so each run's
+    moving end is re-anchored first on a Frame of the upright where its
+    fitting is, the run unchanged at static (said in the row). The phase
+    cables are the generator's bodies, not routes: each is checked as a
+    temporary cable route from where it leaves the chassis (its last clip,
+    the conduit's end) to its gland on the motor's end cap, cut to the
+    generator's length between."""
     hp = json.load(open(os.path.join(HERE, "fs_hardpoints.json")))
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
+    M = np.diag([1.0, -1.0, 1.0])
+    t0 = time.time()
     d.call("set_active_part", part="Car")
     lr = {r["name"]: r for r in d.call("list_routes")["routes"]}
-    d.call("add_part", name=MOTION_PART)
-    d.call("set_active_part", part="Car")
-    mo = d.call("add_occurrence", part=MOTION_PART)["id"]
-    types = {t["name"]: t for t in d.call("list_route_types")["types"]}
-    out = {}
-    temp = []
+    out = {"runs": {}, "studies": {}}
+    runs = {}        # route name -> (axle, kind, side, row info)
+    # --- the moving ends on the uprights ---------------------------------
     for sp in D["motion_hoses"]:
-        r = lr.get(sp["route"])
         ax = sp["axle"]
-        if r is None and not sp.get("length_mm"):
-            out[sp["route"]] = {"pass": False, "error": "the route is not "
-                                "in the car (errored when it was added)"}
-            continue
-        if sp.get("length_mm"):
-            L = float(sp["length_mm"])
-        else:
-            # its cut length is its run as built (a tail taut through the
-            # points it is laid along at static)
-            L = float(r["length_mm"])
-        g = H.corner(ax, H.load()["solution"][ax])
-        wc = np.asarray(g["WC"], float)
-        ax_ = SY.unit(g["axis"])
-        e1 = np.array([1.0, 0.0, 0.0])
-        e2 = np.cross(ax_, e1)
-        ring = np.array([wc - ax_ * CW.TIRE_HALF_W + rr_ * (
-            math.cos(a) * e1 + math.sin(a) * e2)
-            for rr_ in (140.0, 175.0, CW.TIRE_R)
-            for a in np.linspace(0, 2 * math.pi, 73)[:-1]])
-        fo = np.asarray(sp["fixed"]["o"], float)
-        fz = SY.unit(sp["fixed"]["z"])
-        if not sp["toward_end"]:
-            fz = -fz
-        bore = sp["od"] + 1.0
-        d.call("set_active_part", part=MOTION_PART)
-
-        def frame(nm, o, z, stub):
-            z = SY.unit(z)
-            xl = SY.perp((1.0, 0, 0) if abs(z[0]) < 0.9 else (0, 1.0, 0), z)
-            return add(d, {"type": "Frame", "name": nm, "kind": "explicit",
-                           "origin": [float(v) for v in o],
-                           "z_axis": [float(v) for v in z],
-                           "x_axis": [float(v) for v in xl],
-                           "route": {"bore_mm": float(bore),
-                                     "stub_mm": float(stub)}})
-        on_f = sp["fixed"].get("on", "chassis")
-        on_e = sp["end"].get("on", "upright")
-        poses = []
-        for travel in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
-            for rack in ((-lock, 0.0, lock) if ax == "front" else (0.0,)):
-                x = H.solve_pose(g, travel, rack)
-                R, f = H.pose_points(g, x)
-                movers = {"chassis": (np.eye(3), lambda q: q),
-                          "upright": (R, f),
-                          "uca": uca_pose(H, g, f)}
-                Rf, ff = movers[on_f]
-                Re, fe = movers[on_e]
-                fid0 = frame(f"{sp['route']} fixed {travel:+.0f} "
-                             f"{rack:+.1f}", ff(fo), Rf @ fz,
-                             sp["fixed"].get("stub", 0.01))
-                eo = fe(np.asarray(sp["end"]["o"], float))
-                ez = Re @ np.asarray(sp["end"]["z"], float)
-                fid = frame(f"{sp['route']} {travel:+.0f} {rack:+.1f}", eo,
-                            ez, sp["end"]["stub"])
-                tp = np.array([f(q) for q in ring])
-                poses.append((travel, rack, fid, tp, fid0))
-        d.call("set_active_part", part="Car")
-        name = f"check {sp['route']}"
-        rows = []
-        ty = types.get(sp["type"], {})
-        lim = ty.get("min_bend_radius_mm") or (
-            ty["min_bend_ratio"] * ty["od_mm"] if ty.get("min_bend_ratio")
-            else None)
-        for travel, rack, fid, tp, f_fixed in poses:
-            nodes = [{"stop": {"occurrence": mo, "frame": f_fixed}},
-                     {"stop": {"occurrence": mo, "frame": fid}}]
-            row = {"travel_mm": travel, "rack_mm": round(rack, 1)}
+        for right in (False, True):
+            rn = sp["route"] + (" (R)" if right else "")
+            r = lr.get(rn)
+            if r is None:
+                out["runs"][rn] = {"pass": False, "error": "the route is not "
+                                   "in the car (errored when it was added)"}
+                continue
+            o = np.asarray(sp["end"]["o"], float)
+            z = np.asarray(sp["end"]["z"], float)
+            if right:
+                o, z = M @ o, M @ z
+            k = min(range(len(r["nodes"])), key=lambda i: np.linalg.norm(
+                np.asarray(r["nodes"][i].get("at_mm", [1e9] * 3)) - o))
+            end = r["nodes"][k]
+            moved = float(np.linalg.norm(np.asarray(end["at_mm"]) - o))
+            # the run's end frame as it is: where it is and its Z
+            zo = np.asarray(end.get("z", z), float)
+            up = [f"susp_{ax}", f"upright_{ax[0].upper()}{'R' if right else 'L'}"]
+            ids = _frame_on(d, "Car", up, f"route end {rn}", end["at_mm"],
+                            zo, sp["od"] + 1.0, sp["end"]["stub"])
+            nodes = [_node_spec(n) for n in r["nodes"]]
+            nodes[k] = {"stop": {"occurrence": ids[0],
+                                 "inner_path": ids[1:],
+                                 "frame": f"route end {rn}"},
+                        "name": end.get("name") or "end"}
+            if sp["kind"] == "coolant":
+                # a tail's via points are where it lies at static, not what
+                # holds it: from its clip to the fitting it is free, so over
+                # the motion it runs from one to the other at its cut length
+                # (a via holds its place at every pose:
+                # docs/assemblies/routing.md#known-limits)
+                nodes = [x for x in nodes if "stop" in x]
+            d.call("set_active_part", part="Car")
+            args = {"route": rn, "nodes": nodes,
+                    "clearance_mm": TIRE_CLEAR_MM}
+            # its cut length: the brake hose's, or a tail's run as built
+            if not r.get("fixed_length_mm"):
+                args["fixed_length_mm"] = round(r["length_mm"], 3)
             try:
-                args = {"kind": "hose", "type": sp["type"], "nodes": nodes,
-                        "slack_pct": 0.0}
-                if name in temp:
-                    taut = d.request("set_route", args | {"route": name})
-                else:
-                    taut = d.request("add_route", args | {"name": name})
-                if name not in temp:
-                    temp.append(name)
-                row["taut_mm"] = round(taut["length_mm"], 1)
-                a = d.request("set_route", {"route": name,
-                                            "fixed_length_mm": L})
-                bend = [c for c in a["checks"] if c["name"] ==
-                        "bend_radius"][0]
-                row["min_radius_mm"] = round(bend["value"], 1)
-                d.call("set_active_part", part=a["part_id"])
-                cv = [f_ for f_ in d.call("get_state")["features"]
-                      if f_.get("type") == "Curve3D"][0]
-                d.call("set_active_part", part="Car")
-                pts = _hermite_points(cv)
-                dmin = float(np.min(np.linalg.norm(
-                    pts[:, None, :] - tp[None, :, :], axis=2)))
-                row["tire_clear_mm"] = round(dmin - sp["od"] / 2.0, 1)
+                a = d.request("set_route", args)
             except Exception as e:      # noqa: BLE001 - the row says
-                d.call("set_active_part", part="Car")
-                row["error"] = str(e)[:300]
-            rows.append(row)
-        okr = [x for x in rows if "error" not in x]
-        worst_r = min((x["min_radius_mm"] for x in okr), default=None)
-        worst_t = max((x["taut_mm"] for x in okr), default=None)
-        worst_c = min((x["tire_clear_mm"] for x in okr), default=None)
-        passed = (len(okr) == len(rows) and lim is not None and
-                  worst_r >= lim and L >= MOTION_MARGIN * worst_t and
-                  worst_c >= TIRE_CLEAR_MM)
-        out[sp["route"]] = {
-            "length_mm": round(L, 1), "min_radius_mm": worst_r,
-            "bend_limit_mm": lim, "taut_max_mm": worst_t,
-            "margin": round(L / worst_t, 3) if worst_t else None,
-            "tire_clear_mm": worst_c, "pass": bool(passed),
-            "from": "the hose's last fixed point: " + (
-                "the frame's union" if sp["kind"] == "brake"
-                else "its clip nearest the upright"),
-            "poses": rows}
+                out["runs"][rn] = {"axle": ax, "kind": sp["kind"],
+                                   "pass": False, "error": str(e)[:400]}
+                continue
+            runs[rn] = {"axle": ax, "kind": sp["kind"], "type": sp["type"],
+                        "length_mm": a.get("fixed_length_mm"),
+                        "static_length_before_mm": round(r["length_mm"], 2),
+                        "static_length_after_mm": round(a["length_mm"], 2),
+                        "end_found_mm": round(moved, 2)}
+    # --- the phase cables, as temporary routes ---------------------------
+    d.call("add_part", name=MARKERS)
+    d.call("set_active_part", part="Car")
+    mo = d.call("add_occurrence", part=MARKERS, fixed=True)["id"]
+    temp = []
+    R_ = {r["name"]: r for r in D["routes"]}
+    od = SC.CABLE["hv_phase"]["od_mm"]
+    for ax in ("front", "rear"):
+        pts = np.asarray(R_[f"phase cable {ax} L"]["points"], float)
+        if ax == "rear":
+            # its last clip on the rear lower rail (fs_systems.clips)
+            q, _ = SY.on_route(pts, 1262.0)
+            i0 = int(np.argmax(pts[:, 0] > 1262.0))
+        else:
+            # out of the conduit's end along the footwell (fs_systems)
+            q = np.array([65.0, 205.0, 186.5])
+            i0 = int(np.argmax(pts[:, 0] < 65.0))
+        tail = np.vstack([q, pts[i0:]])
+        L = float(np.sum(np.linalg.norm(np.diff(tail, axis=0), axis=1)))
+        G, dg = D["motor_ports"][ax]["gland"]
+        dg = SY.unit(dg)
+        for right in (False, True):
+            rn = f"phase cable {ax}{' (R)' if right else ''} (check)"
+            Mx = M if right else np.eye(3)
+            qa = Mx @ q
+            za = SY.unit(Mx @ (tail[1] - tail[0]))
+            d.call("set_active_part", part=MARKERS)
+            f0 = add(d, {"type": "Frame", "name": rn + " clip",
+                         "kind": "explicit",
+                         "origin": [float(v) for v in qa],
+                         "z_axis": [float(v) for v in za],
+                         "x_axis": [float(v) for v in SY.perp(
+                             (0, 0, 1.0) if abs(za[2]) < 0.9 else (1.0, 0, 0),
+                             za)],
+                         "route": {"bore_mm": od + 1.0, "stub_mm": 0.01}},
+                     rn)
+            ge = Mx @ (np.asarray(G, float) + dg * 22.0)
+            cap = [f"susp_{ax}",
+                   f"motor end cap {ax[0].upper()}{'R' if right else 'L'}"]
+            # the run arrives along the frame's -Z: into the gland, -dg
+            ids = _frame_on(d, "Car", cap, f"route end {rn}", ge,
+                            Mx @ dg, od + 1.0, 0.01)
+            d.call("set_active_part", part="Car")
+            nodes = [{"stop": {"occurrence": mo, "frame": rn + " clip"},
+                      "name": "chassis"},
+                     {"stop": {"occurrence": ids[0], "inner_path": ids[1:],
+                               "frame": f"route end {rn}"}, "name": "gland"}]
+            try:
+                d.request("add_route", {
+                    "kind": "cable", "name": rn, "nodes": nodes,
+                    "od_mm": od, "min_bend_ratio": PHASE_BEND_RATIO,
+                    "fixed_length_mm": round(L, 2),
+                    "clearance_mm": TIRE_CLEAR_MM}, timeout=300)
+                temp.append(rn)
+                runs[rn] = {"axle": ax, "kind": "phase", "length_mm":
+                            round(L, 2), "from": "its " + (
+                                "last clip" if ax == "rear"
+                                else "conduit's end") + " to its gland"}
+            except Exception as e:      # noqa: BLE001 - the row says
+                out["runs"][rn] = {"pass": False, "error": str(e)[:400]}
+    # --- the studies: the suspension flexible, the rack held -------------
+    worst = {}
+    for ax in ("front", "rear"):
+        sub = f"susp_{ax}"
+        d.call("set_active_part", part=sub)
+        mates = {m["name"]: m["id"] for m in d.call("list_mates")["mates"]}
+        rel = {x["name"]: x["id"] for x in
+               d.call("list_relations")["relations"]}
+        heave = [s for s in d.call("list_motion_studies")["studies"]
+                 if s["name"] == f"{ax} heave"][0]
+        held = []
+        if ax == "front":
+            for rack in (-lock, 0.0, lock):
+                c = d.call("add_configuration",
+                           name=f"route check rack {rack:+.1f}")["id"]
+                d.call("set_configuration", id=c, mate_overrides=[
+                    {"mate": mates["rack"], "offset": rack}],
+                    suppressed_relations=[rel["roll"]])
+                held.append((rack, c))
+        else:
+            held.append((0.0, heave["configuration"]))
+        d.call("set_active_part", part="Car")
+        occ = {o["name"]: o["id"] for o in
+               d.call("list_occurrences")["occurrences"]}
+        d.request("set_occurrence_flexible", {"id": occ[sub],
+                                              "flexible": True})
+        wheels = [f"{sub}/wheel_{ax[0].upper()}{s}" for s in "LR"]
+        mine = [rn for rn, x in runs.items() if x["axle"] == ax]
+        for rack, c in held:
+            d.request("set_occurrence_configuration",
+                      {"id": occ[sub], "configuration": c})
+            st = d.call("add_motion_study",
+                        name=f"routes {ax} rack {rack:+.1f}",
+                        driver=mates["lca_L"], driver_path=[occ[sub]],
+                        dof="rotation", samples=MOTION_SAMPLES,
+                        check_clash=False,
+                        **{"from": heave["from"], "to": heave["to"]})
+            t = time.time()
+            rs = d.request("run_motion_study", {"study": st["id"]},
+                           timeout=1800)
+            out["studies"][st["name"]] = {
+                "id": st["id"], "samples": len(rs.get("samples", [])),
+                "run_s": round(time.time() - t, 1),
+                "lca_deg": [heave["from"], heave["to"]], "rack_mm": rack}
+            for rn in mine:
+                t = time.time()
+                rep = d.request("route_report", {
+                    "route": rn, "study": st["id"],
+                    "clearance_to": wheels}, timeout=600)["routes"][0]
+                out["studies"][st["name"]].setdefault("report_s", {})[rn] = \
+                    round(time.time() - t, 2)
+                worst.setdefault(rn, []).append((rack, rep))
+        # back to static, rigid as built
+        d.request("set_occurrence_configuration",
+                  {"id": occ[sub], "configuration": 0})
+        d.request("set_occurrence_flexible", {"id": occ[sub],
+                                              "flexible": False})
+    # --- the rows: each run's worst over every study ---------------------
+    for rn, info in runs.items():
+        reps = worst.get(rn, [])
+        rows, poses = {}, []
+        err = [r_.get("error") for _, r_ in reps if r_.get("error")]
+        for rack, rep in reps:
+            for c in rep.get("checks", []):
+                cur = rows.get(c["name"])
+                bad = c["status"] == "fail"
+                if cur is None or (bad and cur["status"] != "fail") or (
+                        c["name"] in ("bend_radius", "clearance")
+                        and (cur["status"] == "fail") == bad
+                        and c["value"] < cur["value"]) or (
+                        c["name"] == "does_not_reach"
+                        and c["limit"] > cur["limit"]):
+                    rows[c["name"]] = dict(c, rack_mm=round(rack, 1))
+            for p_ in rep.get("poses", []):
+                poses.append({k: (round(v, 2) if isinstance(v, float) else v)
+                              for k, v in p_.items()} | {"rack_mm":
+                                                          round(rack, 1)})
+        bend = rows.get("bend_radius")
+        reach = [p_["reach_mm"] for p_ in poses if p_.get("reach_mm")]
+        taut = [p_["taut_mm"] for p_ in poses if p_.get("taut_mm")]
+        clear = rows.get("clearance")
+        L = info.get("length_mm")
+        reach_max = max(reach) if reach else None
+        fails = [c["name"] + ": " + c["note"] for c in rows.values()
+                 if c["status"] == "fail"]
+        passed = (not err and bool(reps) and not fails and reach_max is not None
+                  and L >= MOTION_MARGIN * reach_max)
+        out["runs"][rn] = info | {
+            "min_radius_mm": round(bend["value"], 1) if bend else None,
+            "bend_limit_mm": round(bend["limit"], 1) if bend else None,
+            "reach_max_mm": round(reach_max, 1) if reach_max else None,
+            "taut_max_mm": round(max(taut), 1) if taut else None,
+            "margin": round(L / reach_max, 3) if reach_max else None,
+            "tire_clear_mm": round(clear["value"], 1) if clear else None,
+            "failing": fails, "error": err[:2] or None,
+            "pass": bool(passed), "poses": poses}
+    # the temporary cables and their markers go; the re-anchored routes stay
     d.call("set_active_part", part="Car")
     for nm in temp:
         d.request("remove_route", {"route": nm})
     d.call("remove_occurrence", id=mo)
-    d.call("delete_part", part=MOTION_PART)
+    d.call("delete_part", part=MARKERS)
+    out["s"] = round(time.time() - t0, 1)
     return out
 
 
@@ -1297,13 +1412,14 @@ def round4_rules(D, g, rr=None, motion=None):
                    "routes as built (each bend no tighter than the hose's "
                    "2 in, each end in its fitting, cut long enough to "
                    "reach) and, over the travel and the lock, the app's "
-                   "hose solve at each pose (hose_motion: the end on the "
-                   "end cap moved by fs_hardpoints.solve_pose, the cut "
-                   "length fixed): no bend under 2 in, reaching with 2 % "
-                   "to spare, 10 mm off the tire",
-                   ("Brake hose",), {a: {k: x[k] for k in (
-                       "length_mm", "min_radius_mm", "taut_max_mm",
-                       "margin", "tire_clear_mm", "pass")}
+                   "route_report over a motion study (routes_over_motion: "
+                   "the suspension flexible in the car, the hose's end on "
+                   "the upright, its cut length held): no bend under 2 in, "
+                   "reaching with 2 % to spare over the shortest run "
+                   "keeping that radius, 10 mm off the wheel",
+                   ("Brake hose",), {a: {k: x.get(k) for k in (
+                       "length_mm", "min_radius_mm", "reach_max_mm",
+                       "taut_max_mm", "margin", "tire_clear_mm", "pass")}
                        for a, x in hoses.items()},
                    bool(hoses) and all(x["pass"] for x in hoses.values())),
         route_rule(rr, "T 6.1 lines (design)", "the hard brake lines as "
@@ -1422,30 +1538,53 @@ def main():
                            "name", "status", "value", "limit")}
                            for c in r["checks"]]}
                        for r in rr["routes"]]}
-    with rec.step("hoses over the travel and the lock (app hose solve)"):
-        motion = hose_motion(d, D)
+    with rec.step("runs over the travel and the lock (route_report study)"):
+        rom = routes_over_motion(d, D)
+        motion = rom["runs"]
+        rec.r["routes_over_motion"] = {k: v for k, v in rom.items()
+                                       if k != "runs"}
     rec.r["round4"] = round4_rules(D, g, rr, motion)
     rec.r["extra_rules"] = rec.r["round4"]["rules"]
     # the coolant hoses: the app's routes as built, and the motors' over
-    # travel and lock (hose_motion: the app's hose solve at each pose, the
-    # generator's loop until the app checks a route over a motion)
+    # travel and lock (routes_over_motion: route_report over a motion study)
     ch = {k: v for k, v in (motion or {}).items()
-          if not k.startswith("Brake hose")}
+          if not k.startswith(("Brake hose", "phase cable"))}
     rec.r["cooling_hoses"] = ch
     rec.r["extra_rules"].append(route_rule(
         rr, "T 7.2 (hoses, design)", "the coolant hoses as the app's "
         "routes (each bend no tighter than its type's radius: Samco's "
         "straight hose, or a moulded hose's no tighter than Viper's "
         "moulded elbows; each end on its barb), and each motor's two over "
-        "+-30 mm of travel and the rack to either lock with the app's hose "
-        "solve from the last clip (hose_motion): no bend under the "
-        "radius, reaching with 2 % to spare, 10 mm off the tire's inner "
-        "sidewall", ("hose ", "header "),
+        "+-30 mm of travel and the rack to either lock with the app's "
+        "route_report over a motion study, from the last clip, the end on "
+        "the upright (routes_over_motion): no bend under the radius, "
+        "reaching with 2 % to spare over the shortest run keeping it, "
+        "10 mm off the wheel", ("hose ", "header "),
         {k: {kk: v.get(kk) for kk in (
-            "length_mm", "min_radius_mm", "taut_max_mm", "margin",
-            "tire_clear_mm", "pass")}
+            "length_mm", "min_radius_mm", "reach_max_mm", "taut_max_mm",
+            "margin", "tire_clear_mm", "failing", "pass")}
          for k, v in ch.items()},
         bool(ch) and all(v.get("pass") for v in ch.values())))
+    # the phase cables over the same motion (the systems in motion:
+    # docs/plans/formula-student-ev.md item 9)
+    pc = {k: v for k, v in (motion or {}).items()
+          if k.startswith("phase cable")}
+    rec.r["phase_cables_over_motion"] = pc
+    rec.r["extra_rules"].append({
+        "id": "phase cables over the motion (design)",
+        "summary": "each motor's phase cable from where it leaves the "
+        "chassis to its gland, cut to the generator's length, over +-30 mm "
+        "of travel and the rack to either lock (route_report over a motion "
+        "study): reaching with 2 % to spare, no bend under 5 x its "
+        "diameter (ESTIMATED), 10 mm off the wheel",
+        "result": "pass" if pc and all(v.get("pass") for v in pc.values())
+        else "FAIL",
+        "value": {k: {kk: v.get(kk) for kk in (
+            "length_mm", "min_radius_mm", "bend_limit_mm", "reach_max_mm",
+            "margin", "tire_clear_mm", "failing", "error", "pass")}
+            for k, v in pc.items()},
+        "how": "temporary cable routes on the generator's phase cable "
+        "bodies' ends, free between them (stage_systems.routes_over_motion)"})
     # the dash packaged (fs_cockpit): the sightline over the hoop, the
     # screen over the wheel, the cockpit shutdown button beside it
     ck = D["info"]["dash"]["cockpit"]

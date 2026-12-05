@@ -49,6 +49,36 @@ MAX_UNSUPPORTED = 400.0
 INTERNAL = {"Deutsch DT": 15.0, "AEM VCU": 18.0, "fuse block": 25.0,
             "AiM": 12.0, "lamp": 30.0, "isolator": 40.0, "sensor": 10.0}
 # (ESTIMATED: a connector's depth to its contacts, not off a drawing)
+# the sleeve's bend, times the bundle (dr25_tw_sleeve's min_bend_ratio)
+SLEEVE_BEND_RATIO = 6.0
+# a polyline corner is a SOFT via (docs/assemblies/routing.md
+# #soft-via-points): the run passes within this of it, where it bends
+# least. Its radius is how far a bend on the bundle's own radius stands
+# off the corner it rounds, R (1 / cos(a / 2) - 1) for a turn a, half as
+# much again, and at most SOFT_MAX (the run stays near the frame it is
+# clipped along) or twice the shorter leg. (Capped at 45 % of the shorter
+# leg, so that no two balls met, the corners near the connectors -- where
+# the legs are short and the turns sharp -- moved a millimetre or two:
+# the app moves a soft via only where the run bends less, so balls that
+# overlap do no harm.)
+SOFT_MAX = 80.0
+SOFT_K = 1.5
+SOFT_LEG = 2.0
+# and no nearer a frame tube than this, every point of the ball (a soft via
+# at the TSAC branch's corner moved into the side panel's tube: the route
+# knows nothing of what is around it, docs/assemblies/routing.md
+# #known-limits)
+SOFT_TUBE_GAP = 3.0
+# the runs whose points are where the run must pass, not corners: the
+# firewall's grommet line
+HARD_RUNS = (1,)
+# and single points held: (run, point index along its polyline). The TSAC
+# run's corner over the accumulator: soft, the run bent no tighter than
+# its 54 mm (64 at 42 mm off the point) but swung into the side panel's
+# tube by 3 mm (route_report's clearance against the frame: 42 mm soft
+# -3.2, 20 -2.5, 10 -0.5, hard +1.3), so it stays where it was drawn and
+# that branch bends on 39 mm
+HARD_POINTS = {(9, 2)}
 
 ROUTE = "LV harness"
 
@@ -250,9 +280,25 @@ def loom(D, g, info):
         # the points in order along it: (s, kind, payload)
         seq = []
         s0 = 0.0
+        rb = SLEEVE_BEND_RATIO * bundle_mm(run_types[k])
         for i, (p, q) in enumerate(zip(poly, poly[1:])):
             if 0 < i:
-                seq.append((s0, "via", poly[i]))
+                a_in, a_out = poly[i] - poly[i - 1], poly[i + 1] - poly[i]
+                li, lo = float(np.linalg.norm(a_in)), float(np.linalg.norm(a_out))
+                turn = math.acos(max(-1.0, min(1.0, float(
+                    a_in @ a_out) / max(li * lo, 1e-9))))
+                stand = rb * (1.0 / max(math.cos(turn / 2.0), 0.2) - 1.0)
+                rad = min(SOFT_K * stand, SOFT_MAX, SOFT_LEG * min(li, lo))
+                # the room to the nearest frame tube's surface, less the
+                # bundle's radius and a gap
+                room = min(float(np.linalg.norm(
+                    poly[i] - SY.closest_on(m, poly[i])[0])) - m["od"] / 2.0
+                    for m in g.members)
+                rad = min(rad, room - bundle_mm(run_types[k]) / 2.0
+                          - SOFT_TUBE_GAP)
+                if k in HARD_RUNS or (k, i) in HARD_POINTS or rad < 1.0:
+                    rad = 0.0
+                seq.append((s0, "via", (poly[i], round(rad, 1))))
             s0 += float(np.linalg.norm(q - p))
         # the clip's size: a millimetre over the bundle, so the run may
         # curve a little through its 13 mm loop
@@ -301,7 +347,11 @@ def loom(D, g, info):
         for i, (s, kind, x) in enumerate(seq):
             nm = f"{a} to {b} {i + 1}"
             if kind == "via":
-                node_list.append({"via": [float(v) for v in x], "name": nm})
+                p, rad = x
+                node = {"via": [float(v) for v in p], "name": nm}
+                if rad > 0.0:
+                    node["radius_mm"] = rad
+                node_list.append(node)
             else:
                 node_list.append({"stop": x, "name": nm})
             segments.append([prev, nm])

@@ -121,7 +121,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_cockpit.py` | the dash's layout under the front hoop's line and its checks: the sightline, the screen over the wheel, the cockpit shutdown button beside it ([dash](#dash-and-driver-controls)) |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
-| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.hose_motion`) |
+| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
@@ -966,26 +966,29 @@ down, under the upper wishbone; the return's straight up through its
 triangle), because inboard of the cap the pushrod, the rocker and the
 damper leave no room to turn a hose on 33 mm.
 
-**Over travel and lock** (`stage_systems.hose_motion`, `systems.json`
-`cooling_hoses`): each motor hose is two routes at its last clip on the
-car, the run to the tee or the Y and the tail from the clip to the cap's
-fitting, each taut through the points it is laid along (`TAIL_VIAS`):
-two routes because the app places a route's extra length over all its
-spans, blind to which one moves. The tail's cut length is its run as
-built. At each pose of +-30 mm by the rack to either lock a route from
-the clip to the fitting moved with the upright, at that length, must
-reach (2 % over the run taut there), bend no tighter than 33 mm and keep
-10 mm off the tire's inner sidewall. The rear tails pass (the supply
-367 mm against 355 taut at most, the return 532 against 493; their
-tightest bends over the motion 46 and 70 mm). **The front tails do not reach at full
-lock**: the motor's ports face inboard 118 mm from the kingpin and swing
-+-50 mm, and the app's taut run there is 708 and 671 mm against tails of
-560 and 525. Laid long enough (745 and 705 mm) they bend no tighter than
-36 mm over the motion, but no run of that length found from the shroud's
-clips misses the radiator, the tie rod, the phase cables and the
-sidepod; and the taut run is the cubic that bends least, not the
-shortest that keeps the radius (scratch/fs_ev/friction-routing.md), so
-the length it asks for is an upper bound. `T 7.2` fails on these two
+**Over travel and lock** (`stage_systems.routes_over_motion`,
+`systems.json` `cooling_hoses`): each motor hose is two routes at its last
+clip on the car, the run to the tee or the Y and the tail from the clip to
+the cap's fitting, each taut through the points it is laid along
+(`TAIL_VIAS`): two routes because the app places a route's extra length
+over all its spans, blind to which one moves. The tail's cut length is its
+run as built. The app checks it over a motion study
+(docs/assemblies/routing.md#over-a-motion): the suspension placed flexible
+in the car, a study per rack position (either lock and straight ahead)
+driving the lower wishbone over T 2.5.1's +-30 mm, nine samples each; the
+tail's end re-anchored on a Frame of the upright where its fitting is (the
+fittings sit in the systems at static, not on the upright), free from its
+clip to the fitting (its via points are where it lies at static, not what
+holds it) at its cut length. It must reach with 2 % to spare over the
+shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
+tighter than 33 mm and keep 10 mm off the wheel. The rear tails pass (the
+supply 367 mm against a reach of 340 at most, its tightest bend 61 mm; the
+return 532 against 390, 70 mm), as they did by the generator's own loop.
+**The front tails do not reach**: from the shroud's clip to the fitting
+the shortest run keeping 33 mm is 596-617 mm over the motion (606 at
+static, where the tail is laid through its points instead) against tails
+of 560 and 525, short at every sample; the least-bending run there is up
+to 707 mm, which the old check held them to. `T 7.2` fails on these two
 until the front hoses are clipped where the steering moves them less
 (docs/plans/formula-student-ev.md).
 
@@ -1106,7 +1109,22 @@ DR-25-TW sleeve; the app sizes each branch as the bundle of the wires
 through it, holds it to the sleeve's 6 x bend, weighs its copper and
 sleeve, and cuts each wire to its path plus the length inside its
 connectors (`car.json` `systems.routes`, the route's `wires`;
-`scratch/fs_ev/lv_loom.json` and `lv_loom_cut_list.csv`). As built
+`scratch/fs_ev/lv_loom.json` and `lv_loom_cut_list.csv`). Its polyline's
+corners are SOFT via points (docs/assemblies/routing.md#soft-via-points,
+`fs_loom.SOFT_*`): the loom passes within a ball of each, sized from how
+far a bend on the bundle's own radius stands off the corner, kept 3 mm off
+the frame's tubes, where it bends least. Pinned, 11 of its 12 branches
+bent tighter than their bundle's 6 x; soft, 10 still do, but the
+tightest bend rose on seven (VCU A 12 to 25 mm, VCU B 15 to 26, the APPS
+21 to 29, the display 16 to 26, the master switches 10 to 26, the TSAL 21
+to 29, the switch junction's leg 45 to 77, now passing): what is left is
+where the loom meets a connector or a junction with no room to turn --
+the VCU's plugs face the firewall 53 mm away (a 41 mm bend needs 82), the
+plate's junction sends the forward trunk off at 70 degrees within 31 mm
+(10 mm), the brake light's plug is entered from above beside the last
+corner (7 mm), the firewall's grommet line and the TSAC's corner (held:
+softened, the TSAC leg swung into the side panel's tube) -- the next
+loom round's, by moving those points. As built
 (2026-12-05): 27 wires, 35.0 m of them cut 0.72-2.07 m, on 5.13 m of loom
 in 12 branches 5.3-12.4 mm across; 475 g (310 g of wire by the spools, the
 rest the sleeve), where the hand-drawn trunks and branches weighed an
@@ -1130,7 +1148,17 @@ the firewall along the rear bay's lower rails, out between its posts.
 P-clips (HellermannTyton ALU series) on weld-on tabs and spacers hold the
 conduit to the SIS uppers and the rear runs to the lower rails. EV 4.4.3: the length of each phase cable outboard of the frame
 against the straight line from where it leaves (`systems.json`
-`ev_4_4_3`).
+`ev_4_4_3`). Over the travel and the lock
+(`stage_systems.routes_over_motion`, `systems.json`
+`phase_cables_over_motion`): each phase cable from where it leaves the
+chassis (the rear's last clip, the front conduit's end) to its gland is a
+temporary cable route of the generator's length between, free between
+them, held to 5 x its 13 mm (ESTIMATED: no AMK sheet gives the lead's
+bend). The rear ones pass (484 mm against a reach of 369 at most, the
+tightest bend 73 mm); **the front ones do not**: drawn with 26 mm bends,
+their 251 mm between the conduit and the gland is 15 mm short of the
+266 mm the shortest run keeping 65 mm needs, at static already (the row
+`phase cables over the motion (design)` fails).
 
 ### What is checked, and where
 
@@ -1252,8 +1280,9 @@ the real part gives the same solid.
   leaves through an M20 gland in the cap. The front hoses run clipped to
   the shroud's outboard wall, the rear ones to tabs on the rear bay's
   first diagonals; from there each tail is checked over +-30 mm of travel
-  and the rack to either lock with the app's hose solve
-  (`stage_systems.hose_motion`): `systems.json` `cooling_hoses`
+  and the rack to either lock with the app's route_report over a motion
+  study (`stage_systems.routes_over_motion`): `systems.json`
+  `cooling_hoses`
   ([the plumbing](#cooling-two-circuits-a-radiator-in-each-sidepod)).
 - **Every coolant hose is the car's hose route** (docs/assemblies/routing.md):
   `hose()` keeps its barbs and clamps, gives each barb a Frame (at its
@@ -1419,14 +1448,16 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   frame union's `hose ...` frame to a Goodridge 45 deg female hose end on
   the cap union's inboard cone, cut to `fs_brakes.HOSE_LEN` (fixed: a
   made-up assembly; front 485 mm, rear 320).
-- **Over travel and lock** (`stage_systems.hose_motion`, until the app
-  checks a route over a motion study, docs/plans/routing.md R4): at each
-  pose of +-30 mm by the rack to either lock (front) a route of the
-  hose's type from the frame's union to its end moved with the upright
-  (fs_hardpoints.solve_pose), taut and then at the cut length: it must
-  reach with 2 % to spare, bend no tighter than 2 in and keep 10 mm off
-  the tire. `T 6.1.8 hoses` reads both that and the app's
-  `route_report` of the hose as built.
+- **Over travel and lock** (`stage_systems.routes_over_motion`, the
+  app's route_report over a motion study,
+  docs/assemblies/routing.md#over-a-motion): the suspension flexible in the
+  car, a study per rack position over +-30 mm of travel, each hose's end
+  re-anchored on the upright where its hose end is, at its cut length: it
+  must reach with 2 % to spare over the shortest run keeping 2 in, bend no
+  tighter than 2 in and keep 10 mm off the wheel. Front 485 mm against a
+  reach of 446 at most, tightest bend 68 mm; rear 320 against 293, 65 mm.
+  `T 6.1.8 hoses` reads both that and the app's `route_report` of the hose
+  as built.
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
   reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
   their own part now (`Master cylinders` was two cylinders and two

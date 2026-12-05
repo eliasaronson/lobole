@@ -3147,8 +3147,9 @@ def plumbing(D, g):
 # on the end cap: the points it is laid through at static (from the clip
 # toward the fitting), taut through them, so that its cut length (its run
 # as built) reaches the fitting at every pose of the travel and the lock
-# with 2 % to spare and keeps its 33 mm radius (stage_systems.hose_motion
-# checks it; the points found by a search with the app's solve)
+# with 2 % to spare and keeps its 33 mm radius (stage_systems.
+# routes_over_motion checks it, with the app's route_report over a motion
+# study; the points found by a search with the app's solve)
 TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
                                          (230.0, 395.0, 205.0)],
              "hose from the front motor": [(400.0, 454.05, 247.0),
