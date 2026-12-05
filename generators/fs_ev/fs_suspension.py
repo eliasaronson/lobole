@@ -197,15 +197,39 @@ class Builder:
         del v
         return self.extrude(name, o, n, w, ents, t)
 
-    def slab(self, name, o, axis, depth, w, u0, u1, half):
+    def slab(self, name, o, axis, depth, w, u0, u1, half, half1=None):
         """A block from o along axis by depth: in its plane u along w from
-        u0 to u1, v across +-half (a web across a clevis's gap)."""
+        u0 to u1, v across +-half at u0 and +-half1 at u1 (a web across a
+        clevis's gap, tapering as the ears' necks do)."""
         axis = H.unit(np.asarray(axis, float))
         w = HW.perp(w, axis)
-        ents = [_line((u0, half), (u1, half)), _line((u1, half), (u1, -half)),
-                _line((u1, -half), (u0, -half)),
+        h1 = half if half1 is None else half1
+        ents = [_line((u0, half), (u1, h1)), _line((u1, h1), (u1, -h1)),
+                _line((u1, -h1), (u0, -half)),
                 _line((u0, -half), (u0, half))]
         return self.extrude(name, o, axis, w, ents, depth)
+
+    def keep_off(self, name, hollow, tube, wall):
+        """`hollow` (a cutting tool) less the tube grown by `wall`: a
+        hollow cut with it leaves at least `wall` of plate round the tube's
+        cope (a box hollowed into the cope opened a sliver of a window
+        into it). A tool the tube misses is returned as it was."""
+        a, b, od = tube
+        ext = H.unit(b - a) * 80.0
+        k = self.rod(name, a - ext, b + ext, od + 2.0 * wall)
+        try:
+            return self.boolean(name + " off", hollow, k, "subtract")
+        except SystemExit:
+            self.d.call("delete_feature", feature_id=k)
+            return hollow
+
+    def blind_bore(self, name, body, c, axis, s0, s1, d):
+        """A hole of diameter d along axis through c from s0 to s1 (signed
+        along it), cut from body."""
+        axis = H.unit(np.asarray(axis, float))
+        c = np.asarray(c, float)
+        t = self.cyl(name, c + axis * s0, c + axis * s1, d)
+        return self.boolean(name + " cut", body, t, "subtract")
 
     def member_cut(self, name, tube, path=None):
         """The frame member a tab is welded to, as a cutting tool: its own
@@ -418,8 +442,20 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
         if u0 > rch - 3.0:
             raise SystemExit(f"{name}: the tube is {rch - 1:.1f} mm from the "
                              f"bolt, inside the housing's swing; no web fits")
+        # (its outline the ears' own: the eye's half-width tapering to the
+        # neck's end at the tube; a web of the eye's width all the way left
+        # steps and slivers of plate where the tube was cut out of it)
+        rr_w, eh_w = _neck_end(rch - 1.0, r_t)
+        if rr_w < u0 + 3.0:
+            rr_w = rch
+        r_e = R_EYE[size]
+
+        def half_at(u):
+            return r_e + (min(eh_w, r_e) - r_e) * min(u, rr_w) / max(rr_w,
+                                                                     1.0)
         web = B.slab(f"{name} web", c - ax * (gap / 2 + ear_t), ax,
-                     gap + 2 * ear_t, w, u0, rch, R_EYE[size])
+                     gap + 2 * ear_t, w, u0, rr_w, half_at(u0),
+                     half_at(rr_w))
         e = B.boolean(f"{name} ear + web", ids[0], web, "union")
         e = B.boolean(f"{name} ears + web", e, ids[1], "union")
         ids = [e]
@@ -457,14 +493,19 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
         w, reach = any_perp(ax), 0.0
     depth = max(abs(a_q) - face, 0.0) + tube[2] + 1.0
     rr, eh = _neck_end(reach, tube[2] / 2)
-    e = B.ear(f"{name} block", c, ax, sg * face, depth, 14.5, row["d_mm"],
+    e = B.ear(f"{name} block", c, ax, sg * face, depth, 14.5, 0.0,
               w, rr, sgn=sg, end_half=eh)
+    # the pin's tapped hole through the 12 mm face only (drilled through
+    # the block it ran out by the tube's cope)
+    e = B.blind_bore(f"{name} pin hole", e, c, ax * sg, face - 1.0,
+                     face + 14.0, row["d_mm"])
     inner_d = depth - 12.0
     if inner_d > 2.0:
         hol = B.ear(f"{name} box", c, ax, sg * (face + 12.0), inner_d,
                     14.5 - HW.TAB_T, 0.0, w, rr - 3.0, sgn=sg,
                     end_half=_inner_end(14.5, eh, 14.5 - HW.TAB_T, rr,
                                         rr - 3.0))
+        hol = B.keep_off(f"{name} box keep", hol, tube, HW.TAB_T)
         e = B.boolean(f"{name} hollow", e, hol, "subtract")
     bo = B.cyl(f"{name} spacer", c + ax * sg * row["B_mm"],
                c + ax * sg * (face + 0.5), 14.4, bore=row["d_mm"])
@@ -544,10 +585,13 @@ def leg_notches(B, key, j, jb, bodies):
         # each ear's slab, and the gap between them, where a box bracket
         # or a web has its base (outside the housing's slot only: the
         # bosses on the bolt stay whole)
+        # (the cuts meet at the ears' inner faces: each overlapping the
+        # next by 0.5 mm left 0.5 mm steps of plate where their hulls
+        # differ -- slivers of 0.1 mm2 at the web's joints)
         if sg:
-            s_lo, s_hi = gap / 2.0 - 0.5, gap / 2.0 + BOX_NEAR_T + 2.0
+            s_lo, s_hi = gap / 2.0, gap / 2.0 + BOX_NEAR_T + 2.0
         else:
-            s_lo, s_hi = -gap / 2.0 - 0.5, gap / 2.0 + 0.5
+            s_lo, s_hi = -gap / 2.0, gap / 2.0
         pts = []
         for ang in np.arange(-8.0, 8.01, 1.0):
             bj = H.rot_axis(jb["c"], c, ax, math.radians(float(ang)))
@@ -602,7 +646,32 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     depth = gap / 2 + HW.TAB_T + abs(a_q)
     rr, eh = _neck_end(reach, tube[2] / 2)
     e = B.ear(f"{name} bracket", c, ax, s_far, depth, R_EYE[size] + 2.0,
-              row["d_mm"], w, rr, sgn=sg, end_half=eh)
+              0.0, w, rr, sgn=sg, end_half=eh)
+    # the bolt's hole through the far ear, the gap and the tapped near ear
+    # only: drilled on through the block it came out 0.7 mm from the
+    # tube's cope where the tube passes the bolt's line (the rear upper
+    # wishbone's front pickup)
+    # and only as deep as keeps 1.5 mm of steel between its thread and the
+    # tube's cope (the rear upper wishbone's front pickup: its bolt's line
+    # passes 6.7 mm off the rear bay's post, and the hole drilled to the
+    # near ear's end broke into the cope)
+    ta, tb_ = np.asarray(tube[0], float), np.asarray(tube[1], float)
+    tdir = H.unit(tb_ - ta)
+
+    def off_tube(sv):
+        p = c + ax * sg * sv
+        w_ = (p - ta) - ((p - ta) @ tdir) * tdir
+        return float(np.linalg.norm(w_)) - tube[2] / 2 - row["d_mm"] / 2
+    s_end = gap / 2 + BOX_NEAR_T
+    while s_end > gap / 2 and off_tube(s_end) < 1.5:
+        s_end -= 0.5
+    # (the thread runs through the near boss as well, from the ball's
+    # face: 21 mm of M12 at the rear upper wishbone's front pickup)
+    jt["tapped_mm"] = round(s_end - gap / 2, 1)
+    jt["thread_engagement_mm"] = round(s_end - row["B_mm"] / 2, 1)
+    jt["tapped_edge_mm"] = round(off_tube(s_end), 1)
+    e = B.blind_bore(f"{name} bolt hole", e, c, ax * sg, -(gap / 2 +
+                     HW.TAB_T + 1.0), s_end, row["d_mm"])
     # hollow beyond the near ear: a box of 4 mm walls, closed 3 mm short
     # of its end on the tube (a solid block was ~0.3 kg a tab; a box open
     # into the cope left islands of plate where its walls met the tube)
@@ -615,6 +684,7 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
                       sg * (gap / 2 + BOX_NEAR_T), depth_in, r_in, 0.0, w,
                       rr - 3.0, sgn=sg, end_half=_inner_end(
                           R_EYE[size] + 2.0, eh, r_in, rr, rr - 3.0))
+        inner = B.keep_off(f"{name} box keep", inner, tube, HW.TAB_T)
         e = B.boolean(f"{name} bracket hollow", e, inner, "subtract")
     r_slot = (row["D_mm"] + 2 * HW.HOUSING_WALL) / 2 + 2.0
     slot = B.cyl(f"{name} gap", c - ax * gap / 2, c + ax * gap / 2,
@@ -1492,8 +1562,9 @@ def place_hardware(d, axle, occ, J):
             nut = None
             std = "iso4762"
         elif j.get("tapped_toward"):
-            # in from the far ear, tapped into the box's 10 mm near ear
-            # (a nut inside the box sat in the tube)
+            # in from the far ear, tapped into the near boss and ear, its
+            # end 1.5 mm short of the tube's cope (a nut inside the box sat
+            # in the tube)
             out = -axis * j["tapped_toward"]
             head = c + out * (j["gap_mm"] / 2 + HW.TAB_T)
             length = HW.bolt_length(j["gap_mm"] / 2 + HW.TAB_T
@@ -1501,7 +1572,9 @@ def place_hardware(d, axle, occ, J):
                                     size, nut=False)
             # its end inside the near ear and short of the tube
             reach_ = min(HW.TAB_T + j["gap_mm"] + BOX_NEAR_T - 1.0,
-                         HW.TAB_T + j["gap_mm"] / 2 + j["tube_gap"] - 2.0)
+                         HW.TAB_T + j["gap_mm"] / 2 + j["tube_gap"] - 2.0,
+                         HW.TAB_T + j["gap_mm"] + j.get(
+                             "tapped_mm", BOX_NEAR_T) - 0.5)
             length = max(L_ for L_ in HW.ISO4017_L if L_ <= reach_)
             nut = None
         elif j.get("bolt_half"):
