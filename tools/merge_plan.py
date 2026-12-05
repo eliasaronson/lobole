@@ -17,10 +17,10 @@
       being the difference between the stamped tree and TREE) or `no`
 
 CHANGED is a file of repo-relative paths, one a line. M is `fast` (a plain
-merge: tools/test-fast.sh), `full` (the headless suite and the GUI suite,
-and the heavy suites whose ground the merge touches) or `release` (every
-suite, whatever changed). --no-skip runs the mode's every suite, whatever
-changed.
+merge: tools/test-fast.sh, and the area suites whose ground the merge
+touches), `full` (the headless suite and the GUI suite, and the heavy
+suites whose ground the merge touches) or `release` (every suite, whatever
+changed). --no-skip runs the mode's every suite, whatever changed.
 
 The map is CONSERVATIVE: a path it does not know is `code`, and code runs
 everything the mode runs. It narrows only where the skipped tests cannot
@@ -60,6 +60,29 @@ ground (and always by `release`):
                    (tests/fem_reference/**), tools/fem_reference.py, the
                    simulation RPC (src/remote/RemoteSimulation*) and the
                    page it writes; only its own ground, as reader_fuzz_all
+
+The area suites: the few tests of half a minute or more that would set the
+fast lane's floor carry a label `heavy_<area>` where they are written (a
+Catch2 tag, `LABELS` in tests/CMakeLists.txt). tools/test-fast.sh leaves
+them out; the whole headless suite (`-LE gui`) runs them, so `--full` and
+`--release` need nothing more when it runs whole. Otherwise -- a plain
+merge, or a headless suite narrowed to a subset -- an area's label runs
+when a path is in its ground, and only then: code elsewhere (a routing RPC)
+does not run it, and the next whole headless suite does
+(docs/ui/testing.md#the-area-suites). A ground is its listed paths plus
+the area's own tests: a test file under tests/ that carries the tag, a
+smoke script registered with the label.
+
+  heavy_fem        the FEM code (src/core/fem/**: the studies, the mesher,
+                   CalculiX's deck), src/femgpu/**, the material library,
+                   the mesher's integrator (src/cad/Integrate*), the child
+                   process ccx runs in, the simulation RPC, the kernel and
+                   Netgen (shell.nix, nix/**), the tests' helpers and the
+                   client they drive the app through (not rpc.py: its
+                   simulation rows are the simulation RPC's)
+  heavy_photo      lobole.photo (python/lobole/photo/**, the package's
+                   __init__) and OpenCV's and numpy's version (shell.nix,
+                   nix/**); it never drives the app, so no code reaches it
 """
 
 import fnmatch
@@ -99,6 +122,19 @@ FEM_REFERENCE_GROUND = ["src/core/fem/*", "src/femgpu/*", "src/cad/CADMaterials*
                         "tools/fem_reference.py",
                         "src/remote/RemoteSimulation*",
                         "docs/simulation/reference-cases.md"]
+# The area suites (see the docstring): label -> the paths that can change
+# their verdict, beside the area's own test sources (area_sources).
+AREAS = {
+    "heavy_fem": ["src/core/fem/*", "src/femgpu/*", "src/cad/CADMaterials*",
+                  "src/cad/Integrate*", "src/common/ChildProcess*",
+                  "src/remote/RemoteSimulation*", "shell.nix", "nix/*",
+                  "tests/study_fixtures.h", "tests/topo_testmesh.h",
+                  "tests/smoke_app.py", "tests/smoke_shapes.py",
+                  "python/lobole/client.py", "python/lobole/contracts.py",
+                  "python/lobole/errors.py"],
+    "heavy_photo": ["python/lobole/photo/*", "python/lobole/__init__.py",
+                    "shell.nix", "nix/*"],
+}
 GENERATORS_NOT = ["src/app/guitests/*"]
 GENERATORS_ALSO = ["python/lobole/*", "generators/*", "tests/generator_runs.py",
                    "tools/generator_tests.py"]
@@ -106,6 +142,52 @@ GENERATORS_ALSO = ["python/lobole/*", "generators/*", "tests/generator_runs.py",
 
 def match(path, patterns):
     return any(fnmatch.fnmatch(path, p) for p in patterns)
+
+
+_AREA_SOURCES = {}
+
+
+def area_sources(label):
+    """The test sources under tests/ that hold a test labelled LABEL: a
+    Catch2 file naming the tag `[LABEL]`, a script whose ctest entry
+    tests/CMakeLists.txt gives the label. Read from this checkout, so a
+    test labelled where it is written is in its area's ground without a
+    list here."""
+    if label in _AREA_SOURCES:
+        return _AREA_SOURCES[label]
+    tests_dir = os.path.join(ROOT, "tests")
+    found = set()
+    for f in sorted(os.listdir(tests_dir)):
+        if f.endswith(".cpp"):
+            try:
+                with open(os.path.join(tests_dir, f), errors="replace") as fh:
+                    if "[%s]" % label in fh.read():
+                        found.add("tests/" + f)
+            except OSError:
+                pass
+    try:
+        with open(os.path.join(tests_dir, "CMakeLists.txt")) as fh:
+            cmake = fh.read()
+    except OSError:
+        cmake = ""
+    scripts = {}
+    for m in re.finditer(r"add_test\(NAME (\S+)(.*?)\)\n", cmake, re.S):
+        sm = re.search(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/(\w+\.py)", m.group(2))
+        if sm:
+            scripts[m.group(1)] = "tests/" + sm.group(1)
+    for m in re.finditer(r"set_tests_properties\((\S+) PROPERTIES(.*?)\)",
+                         cmake, re.S):
+        if re.search(r"LABELS\s+\"?[^\n]*\b%s\b" % re.escape(label),
+                     m.group(2)) and m.group(1) in scripts:
+            found.add(scripts[m.group(1)])
+    _AREA_SOURCES[label] = sorted(found)
+    return _AREA_SOURCES[label]
+
+
+def area_hits(label, changed):
+    """The changed paths in LABEL's ground."""
+    own = set(area_sources(label))
+    return [p for p in changed if p in own or match(p, AREAS[label])]
 
 
 def kind(path):
@@ -200,6 +282,23 @@ def classify(mode, no_skip, changed):
             v, r = heavy(name, ground, exclude)
         out[name] = v
         why.append("%-15s %-3s %s" % (name, v, r))
+
+    for label in AREAS:
+        if mode != "fast" and out["headless"] == "all":
+            v, r = "no", "the whole headless suite runs it"
+        elif no_skip:
+            v, r = "yes", "--no-skip"
+        elif not changed:
+            v, r = "yes", "no changed paths to judge by"
+        else:
+            hit = area_hits(label, changed)
+            if hit:
+                v, r = "yes", "touches its ground: " + " ".join(hit[:3]) + (
+                    " ..." if len(hit) > 3 else "")
+            else:
+                v, r = "no", "nothing in its area changed"
+        out[label] = v
+        why.append("%-15s %-3s %s" % (label, v, r))
     if out["headless"] == "subset":
         why.append("headless        subset: only what the changed paths "
                    "can reach (tools/merge_plan.py select)")
@@ -352,6 +451,13 @@ def select(build, changed, out_path):
             return None, why + ["%s: code; run all" % p]
     # The conventions always: they scan the tree for what a change forgot.
     names.update(t["name"] for t in tests if "convention" in t["labels"])
+    # An area's tests are its own suite's, run when its ground is touched
+    # (classify); a changed test file of theirs is in that ground.
+    area = {t["name"] for t in tests if any(lb in AREAS for lb in t["labels"])}
+    if names & area:
+        why.append("%d test(s) of an area suite left to it (%s)" % (
+            len(names & area), ", ".join(sorted(AREAS))))
+        names -= area
     with open(out_path, "w") as f:
         for n in sorted(names):
             f.write(n + "\n")
@@ -359,10 +465,13 @@ def select(build, changed, out_path):
 
 
 # The stamp keys (tools/suite_stamp.py) that stand for each suite a merge
-# runs, best first. The fast lane is the headless suite less `slow`, so a
-# pass of the whole headless suite covers it too.
+# runs, best first. The fast lane is the headless suite less `slow` and the
+# area labels, so a pass of the headless suite less `slow` alone (the fast
+# lane before the areas left it) or of the whole headless suite covers it
+# too, and covers each area as well.
+FAST_LANE = ["-LE", "gui|slow|heavy_"]
 STAMP_KEYS = {
-    "headless": {"fast": [["-LE", "gui|slow"], ["-LE", "gui"]],
+    "headless": {"fast": [FAST_LANE, ["-LE", "gui|slow"], ["-LE", "gui"]],
                  "full": [["-LE", "gui"]], "release": [["-LE", "gui"]]},
     "gui": [["gui-suite"]],
     "generators": [["-C", "generators", "-L", "generators"]],
@@ -370,6 +479,8 @@ STAMP_KEYS = {
     "reader_fuzz_all": [["-C", "reader_fuzz", "-L", "reader_fuzz_all"]],
     "fem_reference": [["-C", "fem_reference", "-L", "fem_reference"]],
 }
+for _label in AREAS:
+    STAMP_KEYS[_label] = [["-L", _label], ["-LE", "gui|slow"], ["-LE", "gui"]]
 
 
 def git(*args):
@@ -397,7 +508,7 @@ def reuse(mode, stamps, build, tree, delta_path):
     out, why = {}, []
     diffs = {}
     for suite in ("headless", "gui", "generators", "action_matrix",
-                  "reader_fuzz_all", "fem_reference"):
+                  "reader_fuzz_all", "fem_reference") + tuple(AREAS):
         keys = STAMP_KEYS[suite]
         if isinstance(keys, dict):
             keys = keys[mode]
@@ -444,6 +555,20 @@ def reuse(mode, stamps, build, tree, delta_path):
             why.append("reuse %s no   %s; --release reuses only a pass on "
                        "the same files (the tree after the pick differs in %s)"
                        % (label, what, shown))
+            continue
+        if suite in AREAS:
+            # By its ground alone: whether the plan for these paths would
+            # run it depends on how the headless suite runs, which is not
+            # the question here.
+            hit = area_hits(suite, delta)
+            if hit:
+                out[suite] = "no"
+                why.append("reuse %s no   %s; the tree after the pick differs "
+                           "in its area (%s)" % (label, what, " ".join(hit[:3])))
+            else:
+                out[suite] = "yes"
+                why.append("reuse %s yes  %s; nothing in its area differs (%s)"
+                           % (label, what, shown))
             continue
         plan, _ = classify("full", False, delta)
         if suite == "headless":

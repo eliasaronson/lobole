@@ -11,6 +11,12 @@ headless suite to the subset they reach and reuse the rest; code anywhere
 runs the headless and GUI suites whole, and the heavy suites whose ground it
 is; another toolchain, a tree the repository lacks, or --release with any
 difference reuses nothing.
+
+And `classify` for the area suites (heavy_fem, heavy_photo;
+docs/ui/testing.md#the-area-suites): a plain merge runs an area's label
+only when a path is in its ground -- its code or its own tests -- never for
+code elsewhere or for docs; --full and --release leave it to the whole
+headless suite, and run it by its ground when the suite is a subset.
 """
 import os
 import subprocess
@@ -19,6 +25,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import merge_plan  # noqa: E402
 import suite_stamp  # noqa: E402
 
 FAILS = []
@@ -88,10 +95,55 @@ def expect(name, got, want, paths=None, want_paths=None, log=""):
 
 
 ALL = ("headless", "gui", "generators", "action_matrix", "reader_fuzz_all",
-       "fem_reference")
+       "fem_reference", "heavy_fem", "heavy_photo")
+
+
+def classify_cases():
+    def case(name, mode, changed, want, no_skip=False):
+        got, why = merge_plan.classify(mode, no_skip, changed)
+        expect(name, got, want, log="\n".join(why))
+
+    case("an unrelated code change does not run an area", "fast",
+         ["src/remote/RemoteRoute.cpp", "src/core/Feature.cpp"],
+         {"headless": "all", "heavy_fem": "no", "heavy_photo": "no"})
+    case("the FEM's code runs heavy_fem", "fast",
+         ["src/core/fem/FemSolver.cpp"],
+         {"headless": "all", "heavy_fem": "yes", "heavy_photo": "no"})
+    case("the simulation RPC runs heavy_fem", "fast",
+         ["src/remote/RemoteSimulation.cpp"], {"heavy_fem": "yes"})
+    case("docs alone run no area", "fast",
+         ["docs/simulation/README.md", "docs/interchange/photos.md"],
+         {"headless": "subset", "heavy_fem": "no", "heavy_photo": "no"})
+    case("an area's own Catch2 file runs it", "fast",
+         ["tests/test_fem_calculix.cpp"],
+         {"headless": "subset", "heavy_fem": "yes", "heavy_photo": "no"})
+    case("an area's own smoke script runs it", "fast",
+         ["tests/nonlinear_smoke.py"], {"heavy_fem": "yes"})
+    case("another test file runs no area", "fast",
+         ["tests/test_sketch.cpp"],
+         {"headless": "subset", "heavy_fem": "no", "heavy_photo": "no"})
+    case("lobole.photo runs heavy_photo, not heavy_fem", "fast",
+         ["python/lobole/photo/hull.py"],
+         {"heavy_fem": "no", "heavy_photo": "yes"})
+    case("the kernel runs both", "fast", ["shell.nix"],
+         {"heavy_fem": "yes", "heavy_photo": "yes"})
+    case("--full: the whole headless suite runs them", "full",
+         ["src/core/fem/FemSolver.cpp"],
+         {"headless": "all", "heavy_fem": "no", "heavy_photo": "no"})
+    case("--full with a headless subset: by the ground", "full",
+         ["tests/test_fem_calculix.cpp"],
+         {"headless": "subset", "heavy_fem": "yes", "heavy_photo": "no"})
+    case("--release: the whole headless suite runs them", "release",
+         ["guide/a.md"], {"headless": "all", "heavy_fem": "no",
+                         "heavy_photo": "no"})
+    case("--no-skip runs every area", "fast", ["guide/a.md"],
+         {"heavy_fem": "yes", "heavy_photo": "yes"}, no_skip=True)
+    case("no changed paths runs every area", "fast", [],
+         {"heavy_fem": "yes", "heavy_photo": "yes"})
 
 
 def main():
+    classify_cases()
     with tempfile.TemporaryDirectory() as tmp:
         repo = os.path.join(tmp, "repo")
         os.makedirs(repo)
@@ -104,7 +156,8 @@ def main():
         s = commit(repo, base)
         wt = build_dir(os.path.join(tmp, "wt-build"), repo)
         main = build_dir(os.path.join(tmp, "main-build"), repo)
-        for key in (["-LE", "gui|slow"], ["gui-suite"],
+        for key in (merge_plan.FAST_LANE, ["-L", "heavy_fem"],
+                    ["-L", "heavy_photo"], ["gui-suite"],
                     ["-C", "generators", "-L", "generators"],
                     ["-C", "action_matrix", "-L", "action_matrix"],
                     ["-C", "reader_fuzz", "-L", "reader_fuzz_all"],
@@ -132,7 +185,8 @@ def main():
         expect("python since: the python tests, and the generators run",
                got, {"headless": "subset", "gui": "yes",
                      "generators": "no", "action_matrix": "no",
-                     "reader_fuzz_all": "yes", "fem_reference": "yes"},
+                     "reader_fuzz_all": "yes", "fem_reference": "yes",
+                     "heavy_fem": "yes", "heavy_photo": "yes"},
                log=log)
 
         t = commit(repo, {"src/core/Feature.cpp": "2"})
@@ -140,14 +194,30 @@ def main():
         expect("code since: headless and GUI whole; heavy by their ground",
                got, {"headless": "no", "gui": "no", "generators": "no",
                      "action_matrix": "no", "reader_fuzz_all": "yes",
-                     "fem_reference": "yes"}, log=log)
+                     "fem_reference": "yes", "heavy_fem": "yes",
+                     "heavy_photo": "yes"}, log=log)
 
         t = commit(repo, {"src/core/io/Serialize.cpp": "2"})
         got, _, log = reuse(repo, "fast", wt, main, t)
         expect("the readers since: the reader fuzz runs", got,
-               {"reader_fuzz_all": "no", "fem_reference": "yes"}, log=log)
+               {"reader_fuzz_all": "no", "fem_reference": "yes",
+                "heavy_fem": "yes"}, log=log)
+
+        t = commit(repo, {"src/core/fem/FemSolver.cpp": "2"})
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("the FEM since: heavy_fem runs, heavy_photo is reused", got,
+               {"fem_reference": "no", "heavy_fem": "no",
+                "heavy_photo": "yes"}, log=log)
+
+        t = commit(repo, {"python/lobole/photo/hull.py": "2"})
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("lobole.photo since: heavy_photo runs", got,
+               {"heavy_photo": "no"}, log=log)
 
         # Undone on main: the bytes the suite saw are back.
+        for gone_path in ("src/core/fem/FemSolver.cpp",
+                          "python/lobole/photo/hull.py"):
+            run(["git", "rm", "-q", gone_path], repo)
         t = commit(repo, base)
         got, _, log = reuse(repo, "fast", wt, main, t)
         expect("a tree with the stamped tree's files reuses everything", got,
@@ -179,7 +249,22 @@ def main():
         stamp(wt3, s, "-LE", "gui")
         got, _, log = reuse(repo, "fast", wt3, main, s)
         expect("the whole headless suite stands for the fast lane", got,
-               {"headless": "yes"}, log=log)
+               {"headless": "yes", "heavy_fem": "yes", "heavy_photo": "yes"},
+               log=log)
+        # The fast lane before the areas left it held them.
+        wt4 = build_dir(os.path.join(tmp, "wt4-build"), repo)
+        stamp(wt4, s, "-LE", "gui|slow")
+        got, _, log = reuse(repo, "fast", wt4, main, s)
+        expect("the lane less `slow` alone stands for the lane and areas",
+               got, {"headless": "yes", "heavy_fem": "yes",
+                     "heavy_photo": "yes"}, log=log)
+        # A fast-lane pass holds no area.
+        wt5 = build_dir(os.path.join(tmp, "wt5-build"), repo)
+        stamp(wt5, s, *merge_plan.FAST_LANE)
+        got, _, log = reuse(repo, "fast", wt5, main, s)
+        expect("the fast lane does not stand for an area", got,
+               {"headless": "yes", "heavy_fem": "no", "heavy_photo": "no"},
+               log=log)
         got, _, log = reuse(repo, "full", wt, main, s)
         expect("the fast lane does not stand for the headless suite", got,
                {"headless": "no", "gui": "yes"}, log=log)

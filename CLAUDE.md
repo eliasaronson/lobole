@@ -133,8 +133,10 @@ SERIALLY in one process, about three times slower. The binary is for ONE case,
 by name, while you iterate on it.
 
 `[slow]` is the one tag with a rule attached, and `test-fast.sh` is exactly
-`-LE 'gui|slow'`. Tag a new heavy test `[slow]` where you write it — a by-name
-list kept elsewhere drifts.
+`-LE 'gui|slow|heavy_'`. Tag a new heavy test `[slow]` where you write it — a by-name
+list kept elsewhere drifts. `heavy_fem`/`heavy_photo` are the few half-minute
+tests a merge runs only when the branch touches their area
+(docs/ui/testing.md#the-area-suites).
 
 While iterating, run the area's tags (`tools/ctest -L <tag>`); before
 reporting a branch, run `tools/test-fast.sh` once on it rebased onto main —

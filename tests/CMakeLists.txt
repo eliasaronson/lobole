@@ -897,8 +897,11 @@ set_tests_properties(photo_sheet_gate PROPERTIES TIMEOUT 120
                      SKIP_RETURN_CODE 77)
 add_test(NAME photo_carve_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/photo_carve_smoke.py)
+# Forty seconds of carving: `heavy_photo` keeps it out of the fast lane and
+# runs it in a merge whose branch touches lobole.photo
+# (docs/ui/testing.md#the-area-suites).
 set_tests_properties(photo_carve_smoke PROPERTIES TIMEOUT 300
-                     SKIP_RETURN_CODE 77)
+                     SKIP_RETURN_CODE 77 LABELS heavy_photo)
 
 # Declared clearances (peer-survey-plan W3, v100): the five standings a boolean
 # cannot carry — never / holds / violated / stale / unverifiable — plus the
@@ -1774,8 +1777,11 @@ set_tests_properties(sim_loads_results_smoke PROPERTIES TIMEOUT 240
 add_test(NAME nonlinear_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/nonlinear_smoke.py
                  $<TARGET_FILE:designer>)
+# Fifty seconds of CalculiX: `heavy_fem` keeps it out of the fast lane and
+# runs it in a merge whose branch touches the FEM
+# (docs/ui/testing.md#the-area-suites).
 set_tests_properties(nonlinear_smoke PROPERTIES TIMEOUT 300
-                     SKIP_RETURN_CODE 77)
+                     SKIP_RETURN_CODE 77 LABELS heavy_fem)
 
 # Async topology optimization over JSON-RPC (TO2): start a run, poll
 # study_status to completion, cancel a second run.

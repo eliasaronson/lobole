@@ -328,9 +328,10 @@ code, and code runs everything the mode runs.
 | tests, `tools/**`, `python/lobole/**`, and docs | the cases a changed test file declares (from Catch2's own listing), a smoke script's entries, every python test for a helper or `python/lobole`, the tests that name a changed tool, the GUI suite for the GUI runner's files, and the conventions |
 | anything else | everything the mode runs |
 
-The modes: plain (`tools/test-fast.sh`), `--full` (the headless suite and
-the GUI suite), `--release` (every suite, whatever changed), and `--no-skip`
-to run a mode's every suite unnarrowed. The heavy suites run on `--full`
+The modes: plain (`tools/test-fast.sh`, and the [area
+suites](#the-area-suites) the branch reaches), `--full` (the headless suite
+and the GUI suite), `--release` (every suite, whatever changed), and
+`--no-skip` to run a mode's every suite unnarrowed. The heavy suites run on `--full`
 only when the branch reaches what they cover, and always on `--release`:
 
 | suite | its ground |
@@ -350,7 +351,7 @@ no tracked file modified and nothing untracked under the source
 directories, the toolchain (every store path the build was configured
 against and the suites' environment holds, the build type and options), and
 which tests ran (the ctest arguments; `-LE gui` stands for the fast lane
-too, not the reverse). The merge builds, then reads the worktree's stamps
+and the area suites too, not the reverse). The merge builds, then reads the worktree's stamps
 against main's tree after the pick (`tools/merge_plan.py reuse`) and says,
 suite by suite, what it reused and why:
 
@@ -378,11 +379,50 @@ the tests that check a numbering (the format gates, the goldens and
 
 Code is not narrowed further. A change under `src/` is linked into every
 test, so no map of paths to labels says which of them can observe it; a
-merge whose window holds code runs the whole lane, as it did. The reuse
+merge whose window holds code runs the whole lane, as it did. The area
+suites below are the one exception, and a chosen one. The reuse
 pays when the worktree's last run is on main's current code: the agent
 rebases onto main and runs `tools/test-fast.sh` before reporting, and main
 moves only in docs, tools or tests before the landing. That saves the fast
 lane (minutes of every free core) for a test subset of seconds.
+
+## The area suites
+
+A few tests take half a minute or more each, and in a lane that is
+otherwise done in under a minute they set its floor: `nonlinear_smoke`,
+the two CalculiX cases that solve a bimetal strip and a lug on a pin
+(`tests/test_fem_calculix.cpp`), and `photo_carve_smoke`. They carry a
+label `heavy_<area>` where they are written, as `[slow]` is: the Catch2
+tag `[heavy_fem]`, `LABELS heavy_photo` in `tests/CMakeLists.txt`.
+`tools/test-fast.sh` leaves them out (`-LE 'gui|slow|heavy_'`), and
+`tools/ctest -L heavy_fem` runs one area.
+
+They still run: in the whole headless suite (`tools/ctest -LE gui`, so in
+CI and in a `--full` or `--release` merge that runs it whole), and in any
+other merge -- a plain one, or a headless suite narrowed to a subset --
+when the branch touches the area's ground (`tools/merge_plan.py`, `AREAS`):
+
+| label | its ground |
+|---|---|
+| `heavy_fem` | `src/core/fem/**` (the studies, the mesher, CalculiX's deck), `src/femgpu/**`, the material library, the mesher's integrator, the child process ccx runs in, the simulation RPC, the kernel and Netgen (`shell.nix`, `nix/**`), the tests' helpers and the python client they drive the app through |
+| `heavy_photo` | `lobole.photo` and the package's `__init__`, the kernel (OpenCV and numpy come from `shell.nix`); it never drives the app |
+
+and in each, the area's own tests: a file under `tests/` naming the tag, a
+script registered with the label, read from the tree, so a test labelled
+where it is written joins its area's ground with no list to edit. A
+headless subset leaves the area's tests to the area's own run. Docs do not
+reach them; code elsewhere does not either. That is the trade: a change to,
+say, the routing RPCs that breaks the bimetal through the assembly solver
+is caught by the next whole headless suite, not by its own plain merge --
+against about 145 s off every plain merge and every inner loop. The area's
+stamp (`-L heavy_fem`) is reused as the other suites' are, and a pass of
+`-LE gui`, or of `-LE 'gui|slow'` from before the areas left the lane,
+covers it too.
+
+Add a test to an area only when it is in the same class -- half a minute
+or more, and only its area's code can change its verdict. A new area is a
+row in `AREAS` and a label; `test-fast.sh`'s `heavy_` pattern already
+leaves it out.
 
 ## Recording a scene
 

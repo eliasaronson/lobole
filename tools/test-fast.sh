@@ -23,6 +23,12 @@
 # The `slow` tests are real gates on real numerics and real toolpaths — they belong in
 # tools/ci-local.sh and in CI, and not in the loop you run after every edit.
 #
+# It skips the `heavy_<area>` labels too (`heavy_fem`, `heavy_photo`): a
+# few tests of half a minute or more that set the lane's floor, labelled the
+# same way. They run in the whole headless suite, and a merge runs an area's
+# label when the branch touches that area (tools/merge_plan.py,
+# docs/ui/testing.md#the-area-suites); `tools/ctest -L heavy_fem` runs one.
+#
 # ALWAYS run the full suite before committing (tools/ci-local.sh --nix, or
 # tools/ctest -LE gui): "fast" here means fewer tests, not weaker ones.
 set -euo pipefail
@@ -31,4 +37,4 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Parallel by memory, not cores: each app-driving test is its own process
 # (tools/build-jobs).
 jobs="$("$root/tools/build-jobs" 700)"
-exec "$root/tools/ctest" -LE 'gui|slow' -j"$jobs" --output-on-failure "$@"
+exec "$root/tools/ctest" -LE 'gui|slow|heavy_' -j"$jobs" --output-on-failure "$@"

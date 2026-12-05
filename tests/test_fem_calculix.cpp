@@ -11,6 +11,10 @@
 // The cases that run ccx are tagged [calculix] and SKIP, naming why, where
 // no ccx is found. The refusals run a fake ccx (a shell script) and need
 // none.
+//
+// The two that take half a minute each carry [heavy_fem]: out of the fast
+// lane, run in a merge whose branch touches the FEM and in the whole
+// headless suite (docs/ui/testing.md#the-area-suites).
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -672,7 +676,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a column clamped at its "
 
 TEST_CASE("CalculiX and the in-house solver agree on a lug on a pin held from "
           "turning, a lever on two free pins",
-          "[fem][calculix][run]") {
+          "[fem][calculix][run][heavy_fem]") {
   REQUIRE_CCX(ccx);
   Document doc;
   auto plate =
@@ -3181,7 +3185,7 @@ TEST_CASE("a steel bar clamped along its axis, heated past yield and cooled, "
 // one mesh the study made.
 TEST_CASE("a steel and brass strip bonded in an assembly curls as "
           "Timoshenko's bimetal, in-house and on CalculiX",
-          "[fem][calculix][thermal]") {
+          "[fem][calculix][thermal][heavy_fem]") {
   REQUIRE_CCX(ccx);
   const double L = 40.0, b = 5.0, t = 0.5;
   auto lower = std::make_unique<Document>();

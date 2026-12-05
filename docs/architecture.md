@@ -207,8 +207,11 @@ The numbers were measured on this 22-core, 30 GB machine.
 - **Wait on a pid or a marker.** `tools/wait-for.sh` waits with a deadline
   under the tool's 600 s cap. A `pgrep -f` loop matches its own command line
   and never ends, and `pkill -f` kills the shell that ran it.
-- **The fast loop skips `slow`.** `tools/test-fast.sh` runs in about 65 s.
-  The suite's floor was `watch_smoke` (73 s) until it was tagged.
+- **The fast loop skips `slow` and the area suites.** The lane's floor is
+  its longest test: `watch_smoke` (73 s) until it was tagged, then the
+  nonlinear FEM smoke, two CalculiX cases and the photo carve (35-50 s
+  each) until they became area suites
+  ([testing](ui/testing.md#the-area-suites)).
 - **A dear result is kept and keyed by its inputs.** A generator stage that
   runs a long study saves the project that holds its result and reuses it
   while the inputs are the same (the pan/tilt yoke's topology study, kept
@@ -869,8 +872,11 @@ not abort:
   adding to it); `tests/test_conventions.cpp` holds the source-scanning rules
   listed in [conventions.md](conventions.md#rules-the-source-is-scanned-for).
 - Heavy tests carry the `[slow]` tag; `tools/test-fast.sh` is
-  `tools/ctest -LE 'gui|slow'`. A tag is the ctest label, so a test's cost class
-  lives on the test rather than in a list in `tools/`.
+  `tools/ctest -LE 'gui|slow|heavy_'`. A tag is the ctest label, so a test's cost class
+  lives on the test rather than in a list in `tools/`. The `heavy_<area>`
+  labels (`heavy_fem`, `heavy_photo`) are the few long tests a merge runs
+  only when the branch touches their area
+  ([testing](ui/testing.md#the-area-suites)).
 - Every test that needs a display carries the `gui` label, which is what the
   headless run excludes. `gui_smoke` runs the same cases as
   `tools/gui-tests-xvfb.sh`, serially; the python ones also carry `pygui`, so

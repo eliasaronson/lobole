@@ -3843,6 +3843,11 @@ the simulation's mesh.
 
 ## Tests
 
+The three longest -- `tests/nonlinear_smoke.py` and the CalculiX cases for
+the bimetal strip and the lug on a pin -- carry `heavy_fem`: the fast lane
+leaves them out, and a merge runs them when it touches the FEM
+([the area suites](../ui/testing.md#the-area-suites)).
+
 - `tests/test_study_inputs.cpp` (`[studyjobs]`): the input hash moves on
   each input class and on nothing else; a saved topology result, and a
   result of each kind, reopens in its simulation with its hash, current

@@ -4,7 +4,10 @@
 
 # Land a worktree branch on main: cherry-pick, build, test, remove the worktree.
 #
-#   tools/merge-branch.sh BRANCH            # test-fast after the build
+#   tools/merge-branch.sh BRANCH            # test-fast after the build, and
+#                                           # the area suites (heavy_fem,
+#                                           # heavy_photo) whose ground the
+#                                           # branch touches
 #   tools/merge-branch.sh BRANCH --full     # the headless suite and the GUI
 #                                           # suite, and the heavy suites
 #                                           # whose ground the branch touches
@@ -82,10 +85,13 @@ plan_args=(--mode "$mode")
 plan="$(python3 "$root/tools/merge_plan.py" classify "${plan_args[@]}" "$changed_file")"
 echo "$plan" | grep '^merge-plan:' || true
 plan_get() { echo "$plan" | sed -n "s/^$1=//p"; }
+# The area suites the plan names (tools/merge_plan.py AREAS): labels a few
+# long tests carry, which the fast lane leaves out.
+areas="$(echo "$plan" | sed -n 's/^\(heavy_[a-z0-9_]*\)=.*/\1/p')"
 if [ "$dry" = 1 ]; then
   echo "merge-branch: --dry-run: $(wc -l < "$changed_file") path(s) in" \
        "$(echo "${pending:-}" | sed '/^$/d' | wc -l) commit(s); would run:"
-  for k in build headless gui generators action_matrix reader_fuzz_all fem_reference; do
+  for k in build headless $areas gui generators action_matrix reader_fuzz_all fem_reference; do
     printf '  %-16s %s\n' "$k" "$(plan_get "$k")"
   done
   # Main's tree after the pick, predicted by a three-way merge of the
@@ -296,6 +302,27 @@ if [ "$headless" = all ]; then
     ran+=("headless suite")
   fi
 fi
+# The area suites (docs/ui/testing.md#the-area-suites): in the whole
+# headless suite of --full and --release already; otherwise run when the
+# plan says the branch reaches the area, or when the plan counted on a whole
+# headless suite that a stamp narrowed -- then the area's own stamp decides.
+for area in $areas; do
+  if [ "$mode" != fast ] && [ "$headless" = all ]; then
+    continue # ran in the headless suite above
+  fi
+  if [ "$(plan_get "$area")" = yes ] ||
+     { [ "$mode" != fast ] && [ "$(plan_get headless)" = all ]; }; then
+    if stamped "$area"; then
+      continue
+    fi
+    "$root/tools/ctest" -L "$area" -j"$("$root/tools/build-jobs" 700)" \
+      --output-on-failure 2>&1 | tee -a "$suite_log" |
+      grep -E 'tests passed|\(Failed\)|\(Timeout\)'
+    ran+=("$area")
+  else
+    skipped+=("$area: $(echo "$plan" | sed -n "s/^merge-plan: $area *no *//p")")
+  fi
+done
 if [ "$(plan_get generators)" = yes ] && stamped generators; then
   :
 elif [ "$(plan_get generators)" = yes ]; then

@@ -195,6 +195,9 @@ ends the script with the refusal on stderr.
   printed 1.2 % and 0.4 % large reads the same with its check lengths
   given; a Letter sheet is known by its tags; a lamp's shadow is warned
   about; the refusals above. No real photograph is in the repository.
+  Forty seconds, so it is labelled `heavy_photo`: out of the fast lane, run
+  by a merge that touches `lobole.photo`
+  ([the area suites](../ui/testing.md#the-area-suites)).
 - `tests/photo_sheet_gate.py`: each paper's PDF read back from its own
   drawing operators, and through `pdftoppm` where that is installed: the
   page's size, every tag corner within a third of a pixel at 300 dpi, the
