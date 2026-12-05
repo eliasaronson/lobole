@@ -97,6 +97,20 @@ CAP_PART = "Motor end cap"
 # lead leaves through an M20 x 1.5 gland behind the centre (180 deg, r 24).
 PORT_R = 42.0
 PORT_ANG = (70.0, 110.0)
+# The brake line's bulkhead (fs_brakes): the caliper sits deep in the rim,
+# its inlet ~25 mm under the rim, where a flexible hose cannot turn on its
+# 2 in radius. So a hard line runs from the caliper through the channel
+# between the upright and the rim and inboard along the sleeve to a -3AN
+# bulkhead union in an ear of this cap, and the flex hose starts there,
+# outside the wheel. The ear: in the cap's plate, out of its rim at
+# EAR_ANG (deg from the corner's x, the car's -x: forward and a little
+# down, where the line leaves the channel) to past the union's hole at
+# EAR_R; EAR_T thick (the plate's 4 and 2 more on its inboard face).
+EAR_ANG = -17.5
+EAR_R = 85.0
+EAR_W = 22.0
+EAR_T = 6.0
+EAR_HOLE = 9.8                  # -3AN bulkhead: 3/8-24 UNF
 PORT_BOSS = (8.0, 8.0)          # its radius, its height off the cap's face
 PORT_TAP = 8.8                  # G 1/8 tapping
 GLAND = {"r": 24.0, "ang": 180.0, "hole": 20.5}
@@ -216,6 +230,40 @@ def build_cap(d):
     M.drill(d, CAP_PART, axial_holes([gland_pt()], u_f - 0.5,
                                      L["motor"][0] + 0.5, GLAND["hole"]),
             "lead gland (M20 x 1.5)")
+    # the brake bulkhead's ear: a lobe of the plate from inside its rim
+    # out past the union's hole, its end round, fused to the plate
+    d.call("set_active_part", part=CAP_PART)
+    a = math.radians(EAR_ANG)
+    ex, ey = math.cos(a), math.sin(a)
+    nx, ny = -ey, ex
+    r0, r1, hw = SLEEVE_OUT - 6.0, EAR_R, EAR_W / 2.0
+    p = [(r0 * ex + hw * nx, r0 * ey + hw * ny),
+         (r1 * ex + hw * nx, r1 * ey + hw * ny),
+         (r1 * ex - hw * nx, r1 * ey - hw * ny),
+         (r0 * ex - hw * nx, r0 * ey - hw * ny)]
+    def ln(q0, q1):
+        return {"type": "line", "a": [float(v) for v in q0],
+                "b": [float(v) for v in q1]}
+    ents = [ln(p[0], p[1]),
+            {"type": "arc", "center": [r1 * ex, r1 * ey], "radius": hw,
+             "start_angle_deg": EAR_ANG - 90.0,
+             "end_angle_deg": EAR_ANG + 90.0},
+            ln(p[2], p[3]), ln(p[3], p[0])]
+    u_e = SLEEVE_END - EAR_T
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": "brake bulkhead ear", "plane": {
+            "origin": [0.0, 0.0, float(u_e)], "normal": [0.0, 0.0, 1.0],
+            "uAxis": [1.0, 0.0, 0.0]}, "entities": ents}), "ear")
+    ef = M.ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": "brake bulkhead ear",
+        "sketch_id": sk["id"], "distance": float(EAR_T),
+        "mode": "new_body"}), "ear")["id"]
+    M.ok(d.call("add_feature", feature={
+        "type": "Boolean", "name": "brake bulkhead ear on the plate",
+        "target_id": plate, "tool_id": ef, "op": "union"}), "ear")
+    M.drill(d, CAP_PART, axial_holes([ear_pt()], u_e - 0.5,
+                                     SLEEVE_END + 0.5, EAR_HOLE),
+            "brake bulkhead hole (3/8-24)")
     d.call("set_active_part", part=CAP_PART)
     for b in range(len(d.call("get_state")["bodies"])):
         d.call("set_material", body=b, material="aluminum_7075_t6")
@@ -230,6 +278,12 @@ def port_pts():
 def gland_pt():
     a = math.radians(GLAND["ang"])
     return (GLAND["r"] * math.cos(a), GLAND["r"] * math.sin(a))
+
+
+def ear_pt():
+    """The brake bulkhead's hole in the cap's frame (x, y)."""
+    a = math.radians(EAR_ANG)
+    return (EAR_R * math.cos(a), EAR_R * math.sin(a))
 
 
 def fasteners_local():

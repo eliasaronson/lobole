@@ -5,14 +5,25 @@
 `design`): two circuits (T 6.1.2), each from its master cylinder's top
 outlet into the BSE manifold (fs_systems: a sensor on each circuit),
 hard lines out of it along the footwell and the cockpit's side to a
-bulkhead union on a welded tab at each corner, and a braided flex hose
-from the union to the caliper. The front circuit tees in the manifold,
-the rear one in a tee on the firewall's TS face.
+bulkhead union on a welded tab at each corner, a braided flex hose from
+that union to a second bulkhead union in an ear of the motor's end cap,
+and a short hard line on the corner from there into the caliper. The
+front circuit tees in the manifold, the rear one in a tee on the
+firewall's TS face.
 
-The flex hoses move with the uprights: `hose_check` runs each over the
-suspension's travel and the steering's lock (fs_hardpoints' kinematics,
-the generator's), for its length (never taut) and its bend (an arc of its
-length on the ends' distance; Goodridge's minimum radius).
+Why the hard line on the corner: the caliper sits deep inside the bought
+rim (fs_corner.brake_layout), its inlet ~25 mm under the rim's barrel,
+where a -3 hose cannot turn on its 2 in minimum radius (the route's bend
+was 11 mm). The line, bent on its own 3 x OD, runs from the inlet through
+the channel between the upright and the rim and inboard along the sleeve
+to the ear (corner_mounting.EAR_*), and the hose starts there, outside
+the wheel, on a 45 deg hose end -- the hard-line-to-a-bulkhead-on-the-
+upright that FS cars with the caliper buried in a 10 in rim use.
+
+The flex hoses move with the uprights: stage_systems checks each over the
+suspension's travel and the steering's lock with the app's own hose solve
+(the end on the cap moved by fs_hardpoints.solve_pose, the cut length
+fixed), for its bend (Goodridge's minimum radius) and its reach.
 Coordinates are the car's (x rearward, y left, z up; mm).
 """
 import math
@@ -39,9 +50,24 @@ HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
 HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
+HOSE_LEN = {"front": 485.0, "rear": 320.0}
+#   each flex hose's cut length (fixed: a made-up hose assembly), chosen
+#   with stage_systems' check over the travel and the lock (the app's hose
+#   solve at each pose): long enough to reach at every pose, short enough
+#   to keep its 2 in radius where the ends come closest
+HOSE_END = {"nut_l": 16.0, "nut_af": 11.0, "bend_r": 9.0, "tail": 16.0,
+            "socket_r": 5.5, "stub": 4.0}
+#   Goodridge 600 series -3 45 deg female swivel hose end on the
+#   bulkhead's male cone: the nut, the bent stem, the crimped socket
+#   (the hose's own straight starts where the socket ends); sizes from
+#   photographs, ESTIMATED
+HOSE_END_TURN = {"front": (-1.0, 0.0, 0.0), "rear": (-0.3, 0.0, -0.5)}
+#   which way (square to the spin axis) each 45 deg end turns the hose:
+#   toward its frame union (forward at the front, forward and down at
+#   the rear)
 UNION = {"r": 4.5, "flange_r": 8.0, "flange_t": 3.0, "in": 12.0,
          "out": 15.0}          # -3AN bulkhead union through a 9 mm hole
-MANIFOLD = (-505.0, -465.0, 125.0, 160.0)    # fs_systems.accelerator's
+MANIFOLD = (-505.0, -465.0, 115.0, 150.0)    # fs_systems.accelerator's
 MC_PART = "Master cylinder"            # fs_controls.MC_PART
 MC_FRAME = "brake outlet"              # its -3AN top outlet's frame
 MANIFOLD_PART = "BSE manifold block"
@@ -50,6 +76,8 @@ CLIP_TABS = "Brake line clip tabs (frame weld-on)"
 HOSE_F = "Brake hose front (Goodridge -3)"
 HOSE_R = "Brake hose rear (Goodridge -3)"
 UNION_PART = "Brake union (-3AN bulkhead)"
+UP_UNION_PART = "Brake union (-3AN bulkhead, end cap)"
+HOSE_END_PART = "Brake hose end (-3AN 45 deg)"
 TEE_PART = "Brake tee (-3AN)"
 SLACK = 1.08                  # a hose's length over its longest span
 
@@ -177,10 +205,15 @@ def line_plan(pd, UF, UR, tee, g):
     zc = z1 + off                                  # out of the MC's top
     man = MANIFOLD_PART
     ports = {"front in": ((mx0, 133.0, tz + 14.0), (-1.0, 0, 0)),
-             "rear in": ((mx0, 152.0, tz + 24.0), (-1.0, 0, 0)),
-             "front left": ((mx0 + 10.0, my1, tz + 8.0), (0, 1.0, 0)),
+             "rear in": ((mx0, 142.0, tz + 24.0), (-1.0, 0, 0)),
+             # (high on the left face: the line turns straight up out of
+             # it, inside the footwell's first diagonal, and over it to
+             # the union; the block 10 mm further inboard for that)
+             "front left": ((mx0 + 10.0, my1, tz + 22.0), (0, 1.0, 0)),
              "front right": ((mx0 + 5.0, my0, tz + 8.0), (0, -1.0, 0)),
-             "rear out": ((mx1 - 10.0, my1, tz + 22.0), (0, 1.0, 0))}
+             # (out of the rear face, inside: out of the left face the
+             # trunk climbed across the front left line's union)
+             "rear out": ((mx1, my0 + 25.0, tz + 22.0), (1.0, 0, 0))}
 
     def mp(k):
         return ((man, "line " + k), ports[k][0], ports[k][1])
@@ -205,21 +238,19 @@ def line_plan(pd, UF, UR, tee, g):
         "rear circuit in": {
             "a": (MC2, (x2, y2, z2), up), "b": mp("rear in"),
             "vias": [(x2, ports["rear in"][0][1], zc)]},
-        # out of the manifold's left face, along the tray, up to the
-        # union behind the footwell's first post
+        # out of the manifold's left face and forward-out to the union on
+        # the footwell's first diagonal
         "front left": {
             "a": mp("front left"), "b": un(UF["L"], "front L"),
-            "vias": [(-150.0, yl, tz + 8.0)],
-            "clips": [(1, -430.0, 0, ("plate", "tray", -1.0))]},
+            "vias": [(mx0 + 10.0, my1 + off, tz + 75.0)]},
         # out of its right face, forward round the accelerator's stop and
-        # the APPS bracket, across under the first cylinder's nose, along
-        # the tray's right side
+        # the APPS bracket, across under the first cylinder's nose to the
+        # right union
         "front right": {
             "a": mp("front right"), "b": un(UF["R"], "front R"),
-            "vias": [(-545.0, my0 - off, tz + 8.0), (-545.0, -150.0, tz + 8.0),
-                     (-150.0, -150.0, tz + 8.0)],
-            "clips": [(2, -40.0, 1, ("plate", "tray")),
-                      (3, -400.0, 0, ("plate", "tray"))]},
+            "vias": [(-545.0, my0 - off, tz + 8.0),
+                     (-545.0, -150.0, tz + 8.0)],
+            "clips": [(2, -40.0, 1, ("plate", "tray"))]},
         # the rear circuit, along the frame's tubes so that it is clipped
         # to them: up the footwell's first left diagonal, along the upper
         # side rails (the bulkhead's support, then the side impact
@@ -246,9 +277,13 @@ def line_plan(pd, UF, UR, tee, g):
                       (5, 330.0, 0, ("member", "SIS upper L")),
                       (5, 690.0, 0, ("member", "SIS upper L", -1.0)),
                       (5, 990.0, 0, ("member", "SIS upper L", -1.0))]},
+        # back out of the tee, round and down the gap between the
+        # firewall and the HV DC cables to the union under them
         "rear left": {
             "a": ((TEE_PART, "left"), tee["left"], (1.0, 0, 0)),
-            "b": un(UR["L"], "rear L"), "vias": []},
+            "b": un(UR["L"], "rear L"),
+            "vias": [(1215.0, 262.0, 265.0), (1183.0, 265.0, 225.0),
+                     (1183.0, 265.0, 125.0)]},
         # across the firewall's TS face to the right union, clipped to it
         "rear right": {
             "a": ((TEE_PART, "right"), tee["right"], (0, -1.0, 0)),
@@ -356,48 +391,72 @@ def design(D, g, info, pd):
     out["clips"] = clips
     # (the lines' ends are the routes' stops; the flare nuts' clamps the
     # bodies once carried are what the route's ports say)
-    # the flex hoses, union to caliper (front left mirrored as the right)
+    # on each corner: the union in the end cap's ear, the hard line from
+    # the caliper to it, the flex hose from the frame's union to it (front
+    # left mirrored as the right)
     cal = calipers()
     out["hoses"] = {}
-    for axle, U, part in (("front", UF, HOSE_F), ("rear", UR, HOSE_R)):
+    out["upright_lines"] = {}
+    passes = []
+    for axle, U in (("front", UF), ("rear", UR)):
         c = cal[axle]
-        ck = hose_check(axle, U["L"]["out"], U["L"]["dir"], c,
-                        U["L"]["via"])
-        pts = hose_points(U["L"]["out"], U["L"]["dir"], c["inlet"],
-                          c["normal"], U["L"]["via"])
-        # the hose is the car's route (docs/assemblies/routing.md): from
-        # the union's frame over the wishbone and through the rim's
-        # channel (its points there on the caliper: they move with the
-        # upright) to the banjo's frame on the caliper, cut to the length
-        # hose_check sizes it to over the travel and the lock
+        bk = upright_bulkhead(D, axle)
+        vias, geo = upright_line_vias(axle, bk, c)
         cal_ext = {"ext": [f"susp_{axle}", f"caliper_{axle[0].upper()}L"],
                    "ext_r": [f"susp_{axle}", f"caliper_{axle[0].upper()}R"]}
+        D.ext_frame(cal_ext["ext"], cal_ext["ext_r"], "brake inlet",
+                    c["inlet"], c["normal"], LINE["port_bore"])
+        D.frame(UP_UNION_PART, f"line {axle}", bk["line_end"],
+                bk["line_dir"], LINE["port_bore"])
+        pts = corners(c["inlet"], c["normal"], vias, bk["line_end"],
+                      bk["line_dir"])
+        # the line rides on the corner: its corners are points of the
+        # caliper (they move with it), its ends the caliper's port and the
+        # union's cone
+        nodes = [{"stop": (cal_ext, "brake inlet"), "name": "caliper"}] + \
+            [{"via": tuple(map(float, v)), "on": cal_ext} for v in vias] + \
+            [{"stop": (UP_UNION_PART, f"line {axle}"), "name": "union"}]
+        D.app_route(f"Brake line {axle} upright", "rigid", LINE_TYPE, nodes,
+                    pts, LINE["od"], mirror=True,
+                    max_unsupported_mm=LINE["max_unsupported_mm"],
+                    source=FS.bought("Automec", "3/16 in (4.75 mm) 90/10 "
+                                     "copper-nickel brake pipe, flared both "
+                                     "ends, bent to the route's bend table",
+                                     None, None, verified=False))
+        out["upright_lines"][axle] = geo | {
+            "polyline_mm": round(_len(pts), 1)}
+        # the flex hose: the frame union's outer cone to the 45 deg end's
+        # socket, cut to HOSE_LEN (fixed: it is a made-up assembly)
         for tag in ("L", "R"):
             D.frame(UNION_PART, f"hose {axle} {tag}", U[tag]["out"],
                     U[tag]["dir"], HOSE["od"] + 0.4)
-        D.ext_frame(cal_ext["ext"], cal_ext["ext_r"], "brake inlet",
-                    c["inlet"], c["normal"], HOSE["od"] + 0.4)
-        v = U["L"]["via"]
+        D.frame(HOSE_END_PART, f"hose {axle}", bk["hose_end"],
+                bk["hose_dir"], HOSE["od"] + 0.4, stub_mm=HOSE_END["stub"])
+        L = HOSE_LEN[axle]
         nodes = [{"stop": (UNION_PART, f"hose {axle} L"),
                   "r": (UNION_PART, f"hose {axle} R"), "name": "union"},
-                 {"via": v[0]}] + [{"via": q, "on": cal_ext}
-                                   for q in v[1:]] + [
-                 {"stop": (cal_ext, "brake inlet"), "name": "banjo"}]
-        D.app_route(f"Brake hose {axle}", "hose", HOSE_TYPE, nodes, pts,
+                 {"stop": (HOSE_END_PART, f"hose {axle}"),
+                  "name": "hose end"}]
+        hp = [tuple(U["L"]["out"]), tuple(bk["hose_end"])]
+        D.app_route(f"Brake hose {axle}", "hose", HOSE_TYPE, nodes, hp,
                     HOSE["od"], mirror=True, source=FS.bought(
                         "Goodridge", f"600 series -3 PTFE braided hose "
-                        f"assembly, {ck['length_mm']:.0f} mm, -3AN female "
-                        "to a 10 mm banjo", None, None, verified=False),
-                    # its static run taut: a fixed length's extra goes where
-                    # the run bends least, which in the rim's channel is into
-                    # the rim; the cut length is hose_check's, over travel
-                    # and lock, until the app checks a route over a motion
-                    # (docs/plans/routing.md R4)
-                    slack_pct=0.0)
-        out["hoses"][axle] = ck
-        # the bodywork opens round the front hose (the footwell's side)
+                        f"assembly, {L:.0f} mm, -3AN female straight to "
+                        "-3AN female 45 deg", None, None, verified=False),
+                    fixed_length_mm=L)
+        poses = hose_poses(axle, U["L"]["out"], U["L"]["dir"],
+                           bk["hose_end"], bk["hose_dir"], L)
+        out["hoses"][axle] = {
+            "length_mm": L, "union": [round(float(v), 1)
+                                      for v in U["L"]["out"]],
+            "union_dir": [round(float(v), 3) for v in U["L"]["dir"]],
+            "end": [round(float(v), 1) for v in bk["hose_end"]],
+            "end_dir": [round(float(v), 3) for v in bk["hose_dir"]],
+            "axle": axle}
         if axle == "front":
-            D._brake_passes = ck["poses_pts"]
+            # the bodywork opens round the front hose (the footwell's side)
+            passes = poses
+    D._brake_passes = passes
     return out
 
 
@@ -486,37 +545,192 @@ def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
 
 
 def front_unions(D, g):
-    """A union through a tab on each footwell's first post, pointing
-    outboard: the line arrives from inside the footwell, the hose leaves
-    straight out of the frame's side toward its wheel (pointing rearward,
-    as it once did, the hose turned 90 degrees in 20 mm off it)."""
+    """A union through a tab on each footwell's first diagonal, 30 % of
+    the way up from the bulkhead, pointing out of the frame toward the
+    hose's other end on the motor's end cap. Placed where the hose's
+    length changes least over the travel and the steering's lock: on the
+    footwell's first post (as it was) the end cap's swing to either lock
+    made the hose 170 to 330 mm taut, so no one cut length kept its 2 in
+    radius at every pose; from here it is 380 to 440 (stage_systems'
+    check over the motion)."""
     out = {}
     for s, tag in ((1.0, "L"), (-1.0, "R")):
-        # (its hole behind the post: ahead, the upper wishbone's front
-        # pick-up tab is there)
-        u = _union(D, g, f"front {tag}", f"Footwell post 1 {tag}",
-                   (-100.0, s * 220.0, 170.0), (0, s, 0), (1.0, 0, 0))
-        # over the upper wishbone's front leg, then inside the rim (the
-        # channel 118 mm off the axis, 10 deg under forward, between the
-        # upright (r 109) and the rim (past 127): its two points ride on
-        # the caliper) to the banjo
-        u["via"] = [(-100.0, s * 420.0, 215.0),
-                    (-116.2, s * 521.6, 176.7), (-116.2, s * 551.6, 176.7),
-                    (-116.2, s * 598.0, 176.7), (-116.0, s * 611.0, 192.0)]
-        out[tag] = u
+        # (the tab's hole on the tube's lower, inboard side: the union and
+        # its tab inside the footwell's side panel, only the hose through
+        # it; on the upper side they stood through the panel)
+        near = (-428.3, s * 196.4, 141.1)
+        n = (0.23, s * 0.84, -0.49)
+        out[tag] = _union(D, g, f"front {tag}", f"Footwell diagonal 1 {tag}",
+                          near, n, (0, 0, -1.0))
     return out
 
 
 def rear_unions(D, g):
+    """The rear unions on the rear bay's first diagonal, low, pointing
+    out and back toward the end cap (the same search as the front's: the
+    taut hose there varies by 5 mm over the travel)."""
     out = {}
     for s, tag in ((1.0, "L"), (-1.0, "R")):
-        u = _union(D, g, f"rear {tag}", f"Rear bay post 1 {tag}",
-                   (1334.0, s * 280.7, 240.0), (0, s, 0), (-1.0, 0, 0),
-                   hole_b=20.0)
-        u["via"] = [(1420.0, s * 420.0, 205.0),
-                    (1423.8, s * 501.6, 176.7), (1423.8, s * 531.6, 176.7),
-                    (1423.8, s * 578.0, 176.7), (1424.0, s * 591.0, 192.0)]
-        out[tag] = u
+        # (the tab's hole on the diagonal's inboard and rear side, the
+        # union's line side facing in and up: on its outboard side the
+        # line's first bend sat in the main hoop's leg)
+        near = (1180.2, s * 297.2, 100.5)
+        n = (0.45, s * 0.8, -0.4)
+        out[tag] = _union(D, g, f"rear {tag}", f"Rear bay diagonal 1 {tag}",
+                          near, n, (0, 0, -1.0), hole_b=22.0)
+    return out
+
+
+def upright_bulkhead(D, axle):
+    """The -3AN bulkhead union in the end cap's ear (left corner; the
+    right mirrored), its jam nut on the ear's inboard face, and the hose's
+    45 deg end on its inboard cone. Returns the line's end (the union's
+    outboard cone, Z outboard), the hose's end (the hose end's socket, Z
+    along the hose) and the corner's frame."""
+    import corner_mounting as CM
+    import fs_shapes as SH
+    g, wc, lx, ly, lz = FS.corner_frame(axle)
+    ex, ey = CM.ear_pt()
+    c = wc + lx * ex + ly * ey
+    u_in = CM.SLEEVE_END - CM.EAR_T          # the ear's inboard face
+    u_out = CM.SLEEVE_END                     # its outboard face
+    a = c + lz * (u_out + UNION["in"])        # the line's cone
+    m = c + lz * (u_in - UNION["flange_t"] - UNION["out"])  # the hose's
+    if UP_UNION_PART not in D.parts:
+        D.part(UP_UNION_PART, "steel", FS.bought(
+            "Goodridge", "-3AN bulkhead union with its jam nut "
+            "(3/8-24 UNF), through the end cap's ear", None, None,
+            "envelope ESTIMATED", verified=False), mirror=True)
+        D.part(HOSE_END_PART, "steel", FS.bought(
+            "Goodridge", "600 series -3 45 deg female swivel hose end "
+            "(on the hose assembly)", None, None, "envelope ESTIMATED",
+            verified=False), mirror=True)
+    r = UNION["r"]
+    L = float(np.linalg.norm(a - m))
+    D.body(UP_UNION_PART, SH.rev(f"union {axle}", m, lz,
+                                 [(1.0, 0.0), (r - 1.2, 0.0), (r, 2.0),
+                                  (r, L - 2.0), (r - 1.2, L), (1.0, L)],
+                                 look=SH.ANOD_BLUE))
+    # its body's hex on the ear's outboard face, the jam nut on the inboard
+    for nm, u0 in (("hex", u_out), ("jam nut", u_in - UNION["flange_t"])):
+        o = c + lz * u0
+        D.body(UP_UNION_PART, {
+            "k": "plate", "name": f"union {nm} {axle}",
+            "o": [float(v) for v in o], "u": [float(v) for v in lx],
+            "n": [float(v) for v in lz], "poly": SH.hexagon(
+                2 * UNION["flange_r"] * 0.87), "t": UNION["flange_t"],
+            "holes": [(0.0, 0.0, 2 * r)], "loops": [], "look": SH.ANOD_BLUE})
+    cap = {"ext": [f"susp_{axle}", f"motor end cap {axle[0].upper()}L"],
+           "ext_r": [f"susp_{axle}", f"motor end cap {axle[0].upper()}R"]}
+    q = c + lz * u_in + ly * 7.0
+    D.joint("clamp", (UP_UNION_PART, tuple(q), "plane", None, tuple(lz)),
+            (cap, tuple(q), "plane", None, tuple(-lz)),
+            f"the {axle} upright union's jam nut on the end cap's ear",
+            mirror=True)
+    # the 45 deg hose end: its swivel nut over the union's cone, the stem
+    # turning 45 deg toward the frame's union, the crimped socket
+    HE = HOSE_END
+    t = np.asarray(HOSE_END_TURN[axle], float)
+    t = unit(t - (t @ lz) * lz)
+    e45 = unit(-lz + t)
+    n0 = m + lz * (HE["nut_l"] / 2.0)
+    D.body(HOSE_END_PART, SH.rev(f"nut {axle}", n0, -lz,
+                                 [(r, 0.0), (HE["nut_af"] / 2.0, 0.0),
+                                  (HE["nut_af"] / 2.0, HE["nut_l"], 1.0),
+                                  (r, HE["nut_l"])], look=SH.ANOD_BLUE))
+    k = m - lz * (HE["nut_l"] / 2.0 + HE["bend_r"] * math.tan(
+        math.radians(22.5)))                   # the stem's corner
+    end = k + e45 * (HE["bend_r"] * math.tan(math.radians(22.5)) +
+                     HE["tail"])
+    D.body(HOSE_END_PART, {"k": "pipe", "name": f"stem {axle}",
+                           "pts": [[float(v) for v in
+                                    m - lz * (HE["nut_l"] / 2.0 - 1.0)],
+                                   [float(v) for v in k],
+                                   [float(v) for v in end - e45 * 8.0]],
+                           "od": 6.0, "wall": 1.5, "rb": HE["bend_r"],
+                           "look": SH.STEEL})
+    D.body(HOSE_END_PART, SH.rev(f"socket {axle}", end - e45 * 12.0, e45,
+                                 [(1.6, 0.0), (HE["socket_r"], 0.0),
+                                  (HE["socket_r"], 12.0, 0.8), (1.6, 12.0)],
+                                 look=SH.STEEL))
+    D.joint("clamp", (HOSE_END_PART, tuple(m + any_x(lz) * r), "cylinder",
+                      r, None),
+            (UP_UNION_PART, tuple(m + any_x(lz) * r), "cylinder", r, None),
+            f"the {axle} hose's swivel nut on the upright union's cone",
+            mirror=True)
+    return {"line_end": a, "line_dir": lz, "hose_end": end, "hose_dir": e45,
+            "c": c, "frame": (wc, lx, ly, lz), "g": g}
+
+
+def any_x(w):
+    w = unit(w)
+    h = np.array([1.0, 0.0, 0.0]) if abs(w[0]) < 0.9 else \
+        np.array([0.0, 1.0, 0.0])
+    return unit(h - (h @ w) * w)
+
+
+def upright_line_vias(axle, bk, cal):
+    """The hard line on the corner: from the caliper's inlet straight out
+    of it (along the end face, down and forward) to where it meets the
+    channel's radius at the ear's angle, inboard along the channel, and
+    down to the ear's radius before the union (each in the car's frame at
+    static; they ride on the caliper). Corners for the app's bent line."""
+    import corner_mounting as CM
+    wc, lx, ly, lz = bk["frame"]
+    P, z = np.asarray(cal["inlet"], float), unit(cal["normal"])
+    ang = math.radians(CM.EAR_ANG)
+    w = math.cos(ang) * lx + math.sin(ang) * ly   # the ear's radial
+    nrm = unit(np.cross(lz, w))                   # its plane's normal
+    s = float((wc - P) @ nrm) / float(z @ nrm)    # inlet line meets it
+    C = P + z * s
+    r_ch = float((C - wc) @ w)
+    if not 108.0 < r_ch < 117.5:
+        raise SystemExit(f"brake line {axle}: the channel's radius "
+                         f"{r_ch:.1f} (the upright's 109 to the rim less "
+                         f"5 mm)")
+    u1 = -60.0          # past the upright's body (u -45 inboard of it)
+    u2 = -105.0         # out of the rim (its inner bead seat at u -98)
+    J1 = wc + w * r_ch + lz * u1
+    J2 = wc + w * CM.EAR_R + lz * u2
+    return [C, J1, J2], {"channel_r_mm": round(r_ch, 1),
+                         "inlet_to_channel_mm": round(s, 1)}
+
+
+def hose_poses(axle, a, za, b, zb, length, n=24):
+    """Polylines of the flex hose at each pose of the travel by the lock
+    (for the bodywork's openings): the end on the cap moved with the
+    upright (fs_hardpoints.solve_pose), the run a cubic between the ends
+    with equal tangents sized to the cut length. The app's own run (its
+    least-bending cubic) is what the check reads; this is the opening's
+    shape only."""
+    import fs_hardpoints as H
+    import json
+    g = H.corner(axle, H.load()["solution"][axle])
+    hp = json.load(open(os.path.join(HERE, "fs_hardpoints.json")))
+    lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] \
+        if axle == "front" else 0.0
+    a, za = np.asarray(a, float), unit(za)
+    out = []
+    for travel in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
+        for rack in ((-lock, 0.0, lock) if lock else (0.0,)):
+            x = H.solve_pose(g, travel, rack)
+            R, f = H.pose_points(g, x)
+            p1, d1 = f(np.asarray(b, float)), unit(R @ np.asarray(zb, float))
+            p0 = a + za * 10.0
+            p1b = p1 + d1 * 4.0
+            best = None
+            for k in np.linspace(0.2, 3.0, 57):
+                T = k * float(np.linalg.norm(p1b - p0))
+                ts = np.linspace(0.0, 1.0, n)
+                pts = [((2 * t**3 - 3 * t**2 + 1) * p0 +
+                        (t**3 - 2 * t**2 + t) * T * za +
+                        (-2 * t**3 + 3 * t**2) * p1b +
+                        (t**3 - t**2) * T * (-d1)) for t in ts]
+                ln = _len(np.vstack([[a], pts, [p1]]))
+                if best is None or abs(ln - length) < best[0]:
+                    best = (abs(ln - length), pts)
+            out.append([tuple(map(float, q)) for q in
+                        [a] + list(best[1]) + [p1]])
     return out
 
 
@@ -553,16 +767,6 @@ def rear_tee(D, g):
             "right": (x0 + 8.0, yc - 10.0, zc)}
 
 
-def hose_points(p0, d0, p1, d1, via):
-    """A hose's centreline: straight out of each end 15 mm, through its
-    waypoints (over the wishbone and the motor, outside the frame)."""
-    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
-    a = p0 + np.asarray(d0, float) * 15.0
-    b = p1 + np.asarray(d1, float) * 15.0
-    return [tuple(p0), tuple(a)] + [tuple(map(float, v)) for v in via] + \
-        [tuple(b), tuple(p1)]
-
-
 def _len(pts):
     pts = np.asarray(pts, float)
     return float(np.sum(np.linalg.norm(pts[1:] - pts[:-1], axis=1)))
@@ -580,60 +784,3 @@ def _arc_radius(chord, length):
         else:
             lo = mid
     return (lo + hi) / 2.0
-
-
-def hose_check(axle, union_out, union_dir, cal, via):
-    """The hose over the corner's travel (+-30 mm) and, at the front, the
-    rack to either lock: the inlet moved with the upright (fs_hardpoints'
-    solve_pose: rotation about the wheel centre and its travel), the span
-    between the two 15 mm straight ends at each pose; the length is
-    SLACK x the longest span (never taut) and the bend at the shortest is
-    the arc of that length on it, against the hose's minimum radius."""
-    import fs_hardpoints as H
-    import json
-    g = cal["g"]
-    hp = json.load(open(os.path.join(HERE, "fs_hardpoints.json")))
-    lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] \
-        if axle == "front" else 0.0
-    racks = (-lock, 0.0, lock) if lock else (0.0,)
-    a = np.asarray(union_out, float) + np.asarray(union_dir, float) * 15.0
-    rows = []
-    poses_pts = []
-    for travel in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
-        for rack in racks:
-            x = H.solve_pose(g, travel, rack)
-            R, f = H.pose_points(g, x)
-            p = f(cal["inlet"])
-            nrm = R @ cal["normal"]
-            b = p + nrm * 15.0
-            rows.append({"travel_mm": travel, "rack_mm": rack,
-                         "span_mm": round(float(np.linalg.norm(b - a)), 1),
-                         "inlet": [round(float(v), 1) for v in p],
-                         "_b": b, "_p": p, "_n": nrm})
-    span_max = max(r["span_mm"] for r in rows)
-    span_min = min(r["span_mm"] for r in rows)
-    # its length is its static path's (through the waypoints), at least
-    # SLACK x the longest span
-    # (the static path's polyline is shorter than the smooth run the app
-    # builds through the same points: 5 % over it, so the route reaches)
-    length = max(1.05 * _len(hose_points(union_out, union_dir, cal["inlet"],
-                                         cal["normal"], via)),
-                 SLACK * span_max + 30.0)
-    length = math.ceil(length / 5.0) * 5.0
-    free = length - 30.0
-    r_min = _arc_radius(span_min, free)
-    for r in rows:
-        poses_pts.append([tuple(map(float, q)) for q in hose_points(
-            union_out, union_dir, r["_p"], r["_n"], via)])
-        for k in ("_b", "_p", "_n"):
-            r.pop(k)
-    return {"length_mm": length, "span_min_mm": span_min,
-            "span_max_mm": span_max,
-            "taut_margin": round(free / span_max, 3),
-            "bend_r_at_shortest_mm": round(r_min, 1),
-            "bend_r_min_mm": HOSE["bend_r_min"],
-            "pass": r_min >= HOSE["bend_r_min"] and free >= span_max,
-            "poses": rows, "poses_pts": poses_pts,
-            "how": "the generator's kinematics (fs_hardpoints.solve_pose) "
-            "move the caliper's inlet; the hose between its two 15 mm "
-            "straight ends is an arc of its free length on their distance"}

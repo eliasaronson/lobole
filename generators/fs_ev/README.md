@@ -121,7 +121,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_cockpit.py` | the dash's layout under the front hoop's line and its checks: the sightline, the screen over the wheel, the cockpit shutdown button beside it ([dash](#dash-and-driver-controls)) |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
-| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses to the calipers and their check over the suspension's travel and the steering's lock (`hose_check`); fs_systems data |
+| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.hose_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
@@ -937,22 +937,57 @@ through two G 1/8 ports in bosses on the end cap's inboard face
 (`corner_mounting.PORT_*`: r 42, 70 and 110 deg, either side of the top),
 each with a 3/8 in tail; supply into the front port, return from the rear.
 The header tank's outlet feeds the radiator's outlet tank (1/4 in), its
-overflow the catch can's side inlet. The front pair run outboard of the
-radiator clipped to the shroud's outboard wall (P-clips through it), out
-through the sidepod's inlet and, ahead of it, inboard of y 395 (the front
-tire's inner sidewall reaches y 419 at full lock) to the cap; the rear
-pair clipped to flat tabs on the rear lower rails, out of the sidepod's
-rear port.
+overflow (a tail out of the neck's rear) the catch can's side inlet.
 
-**Over travel and lock** (`coolant_hose_checks`, `systems.json`
-`cooling_hoses`): from each hose's clip to its fitting, the fitting
-moved with the upright (fs_hardpoints.solve_pose, +-30 mm and the rack to
-either lock): the hose's length there at least 1.08 x the longest span,
-its bend at the shortest no tighter than 40 mm (3/8 in silicone), 10 mm
-clear of the tire's inner sidewall: all four pass (the front supply
-657 mm, 1.12 x its longest span of 561, the rear return 431 mm, 1.24 x
-335; the tightest arc R 167; the front hoses 18-23 mm off the tire at
-full lock, the rear ones 112-115).
+**Moulded where a straight hose has no room.** A 3/4 in Samco straight
+hose bends no tighter than 77 mm; the runs between parts fixed to the car
+(radiator to pump, pump to the enclosure's upper union, its lower union
+to the tee) are 140-330 mm with an S or a U in them, so they are moulded
+silicone hoses made to the route's shape (`moulded_type`: Viper
+Performance's bespoke moulded hose, its bends no tighter than their
+moulded 90 deg elbows' centreline radius, 18 mm for the 19 mm bore, off
+their CLR table). The pump sits 30 mm further back and 15 lower than it
+did (its axis z 95, the can 8 mm over the undertray), so the radiator's
+low outlet reaches it in one gentle S (53 mm). The return Y stands level
+with the radiator's inlet tail and in line with it: the 1/2 in return is
+straight.
+
+**The motors' hoses** are straight Samco 3/8 in (33 mm). The front pair
+run outboard of the radiator through two P-clips each on the shroud's
+outboard wall (holding them straight along it: one clip let the run
+swing into the radiator), out through the sidepod's inlet and between
+the tie rod and the upper wishbone's rear leg to the cap; the supply
+low, the return high, so they do not cross at the ports. The rear pair
+are clipped to the rear bay's first diagonal, each clip's hose along the
+tube (a P-clip's ear stands square to its hose: a hose across the tube
+put the ear's screw in it), out of the sidepod's rear port; at the rear
+motor the fittings are 90 deg elbows (the supply's turned forward and
+down, under the upper wishbone; the return's straight up through its
+triangle), because inboard of the cap the pushrod, the rocker and the
+damper leave no room to turn a hose on 33 mm.
+
+**Over travel and lock** (`stage_systems.hose_motion`, `systems.json`
+`cooling_hoses`): each motor hose is two routes at its last clip on the
+car, the run to the tee or the Y and the tail from the clip to the cap's
+fitting, each taut through the points it is laid along (`TAIL_VIAS`):
+two routes because the app places a route's extra length over all its
+spans, blind to which one moves. The tail's cut length is its run as
+built. At each pose of +-30 mm by the rack to either lock a route from
+the clip to the fitting moved with the upright, at that length, must
+reach (2 % over the run taut there), bend no tighter than 33 mm and keep
+10 mm off the tire's inner sidewall. The rear tails pass (the supply
+367 mm against 355 taut at most, the return 532 against 493; their
+tightest bends over the motion 46 and 70 mm). **The front tails do not reach at full
+lock**: the motor's ports face inboard 118 mm from the kingpin and swing
++-50 mm, and the app's taut run there is 708 and 671 mm against tails of
+560 and 525. Laid long enough (745 and 705 mm) they bend no tighter than
+36 mm over the motion, but no run of that length found from the shroud's
+clips misses the radiator, the tie rod, the phase cables and the
+sidepod; and the taut run is the cubic that bends least, not the
+shortest that keeps the radius (scratch/fs_ev/friction-routing.md), so
+the length it asks for is an upper bound. `T 7.2` fails on these two
+until the front hoses are clipped where the steering moves them less
+(docs/plans/formula-student-ev.md).
 
 ### The LV system
 
@@ -1189,11 +1224,10 @@ the real part gives the same solid.
   filler neck and its 0.9 bar cap, outlet and overflow tails) and the
   OBP catch can (hollow, its lid, inlet and breather). The motor's lead
   leaves through an M20 gland in the cap. The front hoses run clipped to
-  the shroud's outboard wall, the rear ones to flat tabs on the rear
-  lower rails; from there each is checked over +-30 mm of travel and the
-  rack to either lock (`coolant_hose_checks`, fs_brakes' method; the tire
-  at lock reaches y 419 ahead of the sidepod, so the hoses keep inboard
-  of 395 there): `systems.json` `cooling_hoses`
+  the shroud's outboard wall, the rear ones to tabs on the rear bay's
+  first diagonals; from there each tail is checked over +-30 mm of travel
+  and the rack to either lock with the app's hose solve
+  (`stage_systems.hose_motion`): `systems.json` `cooling_hoses`
   ([the plumbing](#cooling-two-circuits-a-radiator-in-each-sidepod)).
 - **Every coolant hose is the car's hose route** (docs/assemblies/routing.md):
   `hose()` keeps its barbs and clamps, gives each barb a Frame (at its
@@ -1315,8 +1349,10 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   corners, for the firewall's holes and the clips' places. At 14.25 mm a
   right angle needs 14.25 of straight on each side and each port keeps
   its 7.1 mm stub, so the lines leave the manifold's side ports ~21 mm
-  before they turn, and the rear trunk no longer runs free across the
-  cockpit: it climbs the footwell's first diagonal, runs inboard of the
+  before they turn (the front left one straight up out of the left face
+  and over the footwell's first diagonal to its union), and the rear
+  trunk no longer runs free across the cockpit: out of the manifold's
+  rear face it climbs along the footwell's first diagonal, runs inboard of the
   upper side rails (the bulkhead's support, then the side impact
   structure's upper tube) over the TS conduit, comes through the main
   hoop's plane between its low V and its cross tube and the firewall at a
@@ -1331,35 +1367,40 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   crossing it has nowhere for the tab's hole), with a turned spacer where
   the line stands off the tab, through the pedal box's tray, and through
   the firewall for the right rear line.
-- **Unions**: a -3AN bulkhead union through a 3 mm tab on the outboard
-  side of each footwell's first post and each rear bay's first post,
-  pointing outboard: the line comes in from inside the frame, the hose
-  leaves straight out toward its wheel.
+- **Unions**: a -3AN bulkhead union through a 3 mm tab on each
+  footwell's first diagonal (30 % of the way up from the bulkhead; the
+  tab on the tube's lower side, so that only the hose goes through the
+  side panel) and on each rear bay's first diagonal (low, the tab on its
+  inboard side: outboard, the line's first bend sat in the main hoop's
+  leg), pointing out of the frame toward its corner. Placed by a search with the app's hose solve over the
+  motion: on the footwell's first post (where it was) the end cap's swing
+  to either lock made the front hose 170 to 330 mm taut over the poses,
+  and no one cut length kept its 2 in radius at all of them.
+- **On the corner: a hard line into the caliper.** The ISR's port is on
+  the inboard half's leading end, ~25 mm under the rim's barrel; a -3
+  hose turning there bent to 11.3 mm (its minimum is 50.8). So a 3/16 in
+  Cunifer line (`Brake line <axle> upright`, a rigid route bent on 14.25
+  mm) leaves the port along the end face, turns into the channel between
+  the upright and the rim (r ~114: 5.4 mm off the rim, T 2.6.4; ~2.6 off
+  the upright), runs inboard along it, steps down to r 85 out of the rim
+  and into a -3AN bulkhead union in an ear of the motor's end cap
+  (`corner_mounting.EAR_*`, -17.5 deg, the cap's plate carried out to
+  r 96 and 6 mm thick there). Its corners are points of the caliper, so
+  it rides with the corner. That is how FS cars with the caliper buried
+  in a 10 in rim feed it.
 - **Flex hoses are the car's hose routes**: Goodridge -3 PTFE braided
   (the library's `brake_hose_3_ptfe`, 2 in minimum radius), from the
-  union's `hose ...` frame over the upper wishbone's front leg (a via on
-  the frame) and through the rim's channel (two vias on the caliper: the
-  upright reaches 109 mm off the axis, the rim is past 127) to the
-  banjo's frame on the caliper (`brake inlet`, added by the car stage in
-  the caliper's own coordinates), cut to the length `hose_check` sizes it
-  to. The ISR's port is on the inboard half's leading end (its inboard
-  face sits on the upright's lug; its outer face is 5.8 mm under the rim,
-  T 2.6.4). **The route's bend_radius check fails at the caliper**: the
-  hose has ~25 mm of radial room between the upright and the rim to turn
-  from the channel into the banjo, and bends to 11.3 mm there, front and
-  rear (the 2 in it needs takes 50; a 45 degree banjo cleared the bend in
-  the dev loop, but its run then crossed the upright and the rim). That
-  is the real shape's finding the old arc estimate (R 205) hid; it wants
-  the port moved (the caliper's upper end, or a hard line on the upright
-  to a shorter hose), not a different route. The run is built taut (front
-  428 mm, rear 395): a fixed length's extra would be pushed into the
-  rim's channel walls.
-- **Over travel and lock** (`fs_brakes.hose_check`, the generator's until
-  the app checks a route over a motion: the inlet moved with the upright
-  by `fs_hardpoints.solve_pose`, +-30 mm and the rack to either lock): the
-  hose is 1.08 x its longest span between its two 15 mm straight ends
-  (never taut). `T 6.1.8 hoses` reads both: the app's `route_report` and
-  this.
+  frame union's `hose ...` frame to a Goodridge 45 deg female hose end on
+  the cap union's inboard cone, cut to `fs_brakes.HOSE_LEN` (fixed: a
+  made-up assembly; front 485 mm, rear 320).
+- **Over travel and lock** (`stage_systems.hose_motion`, until the app
+  checks a route over a motion study, docs/plans/routing.md R4): at each
+  pose of +-30 mm by the rack to either lock (front) a route of the
+  hose's type from the frame's union to its end moved with the upright
+  (fs_hardpoints.solve_pose), taut and then at the cut length: it must
+  reach with 2 % to spare, bend no tighter than 2 in and keep 10 mm off
+  the tire. `T 6.1.8 hoses` reads both that and the app's
+  `route_report` of the hose as built.
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
   reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
   their own part now (`Master cylinders` was two cylinders and two
@@ -2013,6 +2054,19 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | ARB drop link | SAKAC 6 M at the rocker (its bolt square to the link, through bosses proud of both plates), SALKAC 6 M at the arm | the rocker; a clevis on the ARB's arm | inserts |
 | ARB journal | 61802 | a plate housing on its tab | the bar's turned end |
 
+- **The tabs' details** (the round after the routing round): a box
+  bracket's or the rocker mount's hollow stops a tab's thickness (4 mm)
+  off the tube it is coped to (`Builder.keep_off`: it opened a sliver of
+  a window into the cope on the rear rocker's and the rear upper
+  wishbone's front tabs); a box bracket's bolt hole is drilled only
+  through the far ear, the gap and the tapped near boss and ear, stopping
+  1.5 mm from the cope (`thread_engagement_mm` ~21 mm of M12 at the rear
+  upper wishbone's front pickup, whose bolt's line passes 6.7 mm off the
+  rear bay's post: drilled through, the hole came out 0.7 mm from it);
+  the rocker mount's pin hole is through its 12 mm face only; a clevis's
+  web tapers with the ears' necks, and the leg notches meet at the ears'
+  inner faces instead of overlapping by 0.5 mm (which left 0.1 mm2
+  slivers at the front lower wishbone's rear tab).
 - **The damper stands beside the rocker.** With both of the bell-crank's
   arms square to their links the pushrod and the damper lie in one plane
   and cross 60-80 mm below the rocker, whatever the pushrod point, the

@@ -88,6 +88,13 @@ VIEWS = {
                          ("Bodywork (car)", "Aero (car)")),
     "brake_rear_hose": ((1950.0, 120.0, 850.0), (1400.0, 430.0, 200.0),
                         ("Bodywork (car)", "Aero (car)")),
+    # the hard line on the corner: out of the caliper, through the channel
+    # between the upright and the rim, to the union in the end cap's ear
+    "brake_front_upright": ((-430.0, 170.0, 330.0), (-90.0, 500.0, 180.0),
+                            ("Bodywork (car)", "Aero (car)")),
+    "brake_rear_upright": ((1250.0, 250.0, 120.0), (1450.0, 480.0, 180.0),
+                           ("Bodywork (car)", "Aero (car)",
+                            "Cockpit (car)")),
 }
 
 

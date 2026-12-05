@@ -1082,11 +1082,14 @@ def clamp(D, root, tip, size, d, up=None, part=None):
 
 def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
          bend_r=None, part=None, look=None, lead=None, clamp_up=None,
-         stub_a=None):
+         stub_a=None, rtype=None, clips_at=()):
     """A hose from barb a (root, tip, out direction) through `via` to
     barb b: drawn on each barb from its root past its tip, clamped there,
     and clamp-jointed to what each barb is on (joint_a / joint_b: the
-    part, and its face's point)."""
+    part, and its face's point). `rtype`: its route type (the size's
+    straight Samco hose by default); `clips_at`: the points where a clip
+    will hold it (in order with `via`, as (index into via, point)): on
+    the polyline only, the clip's stop is route_clip's."""
     (ra, ta), (rb, tb) = a, b
     da, db = unit(da), unit(db)
     # straight off each barb for a bend's length before it turns (else the
@@ -1096,7 +1099,7 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
         if lead is not None else (br_, br_)
     pts = [tuple(ra), tuple(np.asarray(ta) + da * 5.0),
            tuple(np.asarray(ta) + da * (5.0 + la))] + \
-        [tuple(map(float, v)) for v in via] + \
+        [tuple(map(float, v)) for v in _with_clips(via, clips_at)] + \
         [tuple(np.asarray(tb) + db * (5.0 + lb)),
          tuple(np.asarray(tb) + db * 5.0), tuple(rb)]
     # a point on the straight between its neighbours is no bend (the
@@ -1113,7 +1116,7 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
     # app's flexible solve; `pts` above is the generator's polyline of it,
     # for what reads a run before the app builds it (the clips' places,
     # the firewall's holes, the checks over travel)
-    t = coolant_type(D, size)
+    t = rtype or coolant_type(D, size)
     if stub_a is not None:      # a longer straight off barb a
         pa, fa = D._barbs[_barb_key(ra)]
         for f in D.parts[pa]["frames"]:
@@ -1128,6 +1131,45 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
                                                        joint_b)):
         clamp(D, r_, t_, size, d_, up=clamp_up)
     return pts
+
+
+def _with_clips(via, clips_at):
+    """`via` with each clip's point put in at its index."""
+    out = [tuple(map(float, v)) for v in via]
+    order = sorted(((k, i, P) for i, (k, P) in enumerate(clips_at)),
+                   key=lambda c: (-c[0], -c[1]))
+    for k, _, P in order:
+        out.insert(k, tuple(map(float, P)))
+    return out
+
+
+def moulded_type(D, size):
+    """A moulded silicone hose of `size`: made to the route's shape on a
+    mandrel, so its bends are the moulder's, no tighter than Viper
+    Performance's moulded 90 deg elbows' centreline radius for the bore
+    (their CLR table: 19 mm bore 18 mm). For the short runs between two
+    parts fixed to the car (radiator, pump, enclosure, tee), where a
+    straight hose's 77 mm radius has no room: a moulded hose does not
+    move once fitted, so its shape is the one it was made to."""
+    h = HOSE[size]
+    clr = VIPER_CLR[size]
+    name = "fs_moulded_silicone_" + size.replace("/", "_") + "in"
+    D.route_type(name=name, kind="hose", od_mm=h["od"],
+                 wall_mm=round((h["od"] - h["id"]) / 2.0, 3),
+                 kg_per_m=h["kg_m"], material="rubber", colour="#2a4f9e",
+                 min_bend_radius_mm=clr,
+                 source=f"Viper Performance moulded silicone hose, "
+                 f"{h['id']} mm bore, made to shape: the centreline radius "
+                 f"no tighter than their moulded 90 deg elbows' ({clr} mm, "
+                 "their CLR table, viperperformance.co.uk E90 elbows); the "
+                 "wall and the kg/m (with coolant) the generator's "
+                 "ESTIMATE; the CLR read off the sheet")
+    return name
+
+
+# Viper Performance's moulded elbows' centreline radius by bore (their CLR
+# table, read off the E90 product page: 19 mm bore 18, 13 mm 16)
+VIPER_CLR = {"3/4": 18.0, "1/2": 16.0}
 
 
 # the coolant hoses' route types: Samco SHL silicone, the generator's
@@ -1357,7 +1399,10 @@ def cooling(D, g):
     TP = "Pump tabs (frame weld-on)"
     D.part(TP, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
-    tb = tab(D, g, TP, "SIS diagonal rear L", (665.0, 270.0, 105.0),
+    # (30 mm further back and its axis 15 lower than the first layout: the
+    # hose from the radiator's low outlet had 80 mm to rise 39 into the
+    # pump's inlet, an 15 mm bend; now 110 mm to rise 24)
+    tb = tab(D, g, TP, "SIS diagonal rear L", (705.0, 270.0, 100.0),
              (0, 1, 0), [-26.0], hole_a=(-14.0, 14.0), name="pump tab")
     yf = float(tb["o"][1])
     hz = [float(h[2]) for h in tb["holes"]]
@@ -1368,8 +1413,9 @@ def cooling(D, g):
            "rubber liner; drawing"), drawing=True, mirror=True)
     FT_T = 6.0
     zf0, zf1 = min(hz) - 10.0, max(hz) + 10.0
-    za = 110.0                        # its axis low: the outlet tank's
-    #                                   line passes under the fan (z 136)
+    za = 95.0                         # its axis low: the outlet tank's
+    #                                   line passes under the fan (z 136),
+    #                                   the can 8 mm over the undertray
     zf1 = max(za + 10.0, max(hz) + 10.0)   # past its holes and up to
     #                                         the band at the can's side
     D.body(PB, SH.rplate("foot", (min(hx) - 12.0, yf, zf0), (0, 0, 1),
@@ -1444,9 +1490,12 @@ def cooling(D, g):
                       look=SH.ANOD_BLACK))
     D._cool["header_out"] = fitting(D, HT, "outlet tail", (tcx, ty, tz0),
                                     (0, 0, -1), "1/4", spigot=True)
+    # (its overflow tail out of the neck's rear: the line runs straight
+    # back and down to the catch can in one S; out of its outboard side
+    # it turned 90 deg in 30 mm)
     D._cool["header_vent"] = fitting(D, HT, "overflow tail",
-                                     (tcx, ty + rn_o - 0.5, tz1 + 8.0),
-                                     (0, 1, 0), "1/4", spigot=True)
+                                     (tcx + rn_o - 0.5, ty, tz1 + 8.0),
+                                     (1, 0, 0), "1/4", spigot=True)
     D._header = (tcx, ty, tz0)
     D._header_top = tz1 + nh
     for h in tb["holes"]:
@@ -1463,7 +1512,10 @@ def cooling(D, g):
         "its lid with the inlet and the breather, the bracket; mass not "
         "found (350 g ESTIMATED)", verified=False), mirror=True,
         mass_g=350.0)
-    tb = tab(D, g, TP, "Main hoop", (1153.0, 300.0, 300.0), (0, 1, 0),
+    # (40 mm higher than the first layout: the rear motor's return comes
+    # down to its clip on the rear bay's diagonal under it)
+    CZ = 40.0
+    tb = tab(D, g, TP, "Main hoop", (1153.0, 300.0, 300.0 + CZ), (0, 1, 0),
              [25.0], hole_a=(-15.0, 15.0), name="catch can tab",
              b_hint=(1, 0, 0))
     yf = float(tb["o"][1])
@@ -1475,22 +1527,22 @@ def cooling(D, g):
                          4.0, holes=[(z - min(hz) + 15.0, x - 1170.0,
                                       HOLE["M5"]) for x, z in zip(hx, hz)]))
     cy = yf + 3.0 + 45.0
-    D.body(CC, SH.rev("can", (1230.0, cy, 255.0), (0, 0, 1),
+    D.body(CC, SH.rev("can", (1230.0, cy, 255.0 + CZ), (0, 0, 1),
                       [(0.0, 0.0), (45.0, 0.0, 4.0), (45.0, 86.0),
                        (43.5, 86.0), (43.5, 1.5, 3.0), (0.0, 1.5)],
                       look=SH.ALU))
-    D.body(CC, SH.rev("lid", (1230.0, cy, 341.0), (0, 0, 1),
+    D.body(CC, SH.rev("lid", (1230.0, cy, 341.0 + CZ), (0, 0, 1),
                       [(0.0, 0.0), (46.5, 0.0), (46.5, 6.0, 1.5),
                        (0.0, 6.0)], look=SH.ANOD_BLACK))
-    D._cool["can_in"] = fitting(D, CC, "inlet", (1185.0, cy, 268.0),
+    D._cool["can_in"] = fitting(D, CC, "inlet", (1185.0, cy, 268.0 + CZ),
                                 (-1, 0, 0), "1/4", spigot=True)
-    for b_ in SH.barb("breather", (1230.0, cy, 347.0), (0, 0, 1), 6.35,
+    for b_ in SH.barb("breather", (1230.0, cy, 347.0 + CZ), (0, 0, 1), 6.35,
                       look=SH.ALU, spigot=True)[0]:
         D.body(CC, b_)
     for h in tb["holes"]:
         D.bolt((h[0], yf + 3.0, h[2]), (0, -1, 0), 3.0 + tb["t"],
                both=True, why="catch can bracket to its tab")
-    D._cool["can"] = (1185.0, cy, 268.0)
+    D._cool["can"] = (1185.0, cy, 268.0 + CZ)
 
 
 # ---------------------------------------------------------------------------
@@ -2395,7 +2447,7 @@ def accelerator(D, g, pd):
     MB = "BSE manifold block"
     D.part(MB, "aluminum_6061_t6", made("machined", "6061, ported for "
            "-3AN and M10x1; drawing"), drawing=True)
-    mx0, mx1, my0, my1 = -505.0, -465.0, 125.0, 160.0
+    mx0, mx1, my0, my1 = -505.0, -465.0, 115.0, 150.0   # fs_brakes.MANIFOLD
     mz1 = tz + 30.0
     D.body(MB, plate("block", (mx0, my0, tz), (1, 0, 0), (0, 1, 0),
                      rect(0, mx1 - mx0, 0, my1 - my0), 30.0,
@@ -2694,20 +2746,24 @@ def clips(D, g):
     rows = []
     # (route, member, at x, mirrored, diameter, the tab's normal (None:
     # from the tube toward the cable), the ear's side): the rear coolant
-    # hoses dip onto tabs laid flat on the rear lower rail, their ears to
-    # either side so the two clips stay clear of each other's hose
+    # hoses each on a tab on the rear bay's first diagonal, at the points
+    # plumbing() routed them through (D._hose_clips)
     for rn, mname, xs, mirror, d, nz, side in (
             ("TS conduit front L", "SIS upper L", (600.0, 520.0), True,
              20.0, None, 1.0),
             ("phase cable rear L", "Rear lower rail L", (1262.0,), True,
              13.0, None, 1.0),
-            ("hose to the rear motor", "Rear lower rail L", (1232.0,), True,
-             16.5, (0.0, 0.0, 1.0), -1.0),
-            ("hose from the rear motor", "Rear lower rail L", (1285.0,),
-             True, 16.5, (0.0, 0.0, 1.0), 1.0)):
+            ("hose to the rear motor", "Rear bay diagonal 1 L", (1210.0,),
+             True, 16.5, None, 1.0),
+            ("hose from the rear motor", "Rear bay diagonal 1 L", (1240.0,),
+             True, 16.5, None, -1.0)):
         r = R[rn]
         for x in xs:
-            P, cdir = on_route(r["points"], x)
+            if rn in getattr(D, "_hose_clips", {}):
+                _, P, cdir = D._hose_clips[rn][0]
+                P, cdir = np.asarray(P, float), unit(cdir)
+            else:
+                P, cdir = on_route(r["points"], x)
             m = member(g, mname)
             Q, ax = closest_on(m, P)
             n = perp(P - Q, ax) if nz is None else np.asarray(nz, float)
@@ -2957,7 +3013,9 @@ def plumbing(D, g):
         "Goodridge", "2 x 3/8 in to 1/2 in barbed Y (6061, anodised)", 35.0,
         None, "a 24 mm body with its three tails; ESTIMATED",
         verified=False), mirror=True, mass_g=35.0)
-    yr = np.array([605.0, 454.05, 300.0])
+    # (level with the radiator's inlet tail and in line with it: the
+    # return is one straight hose)
+    yr = np.array([605.0, 430.0, 339.0])
     D.body(YR, SH.rev("body", yr - np.array([15.0, 0, 0]), (1, 0, 0),
                       [(0.0, 0.0), (12.0, 0.0, 2.0), (12.0, 30.0, 2.0),
                        (0.0, 30.0)], look=SH.ANOD_BLUE))
@@ -2968,18 +3026,48 @@ def plumbing(D, g):
     y_f = fitting(D, YR, "from the front", yr - np.array([0, 0, 12.0]),
                   (0, 0, -1), "3/8", look=SH.ANOD_BLUE, spigot=True)
     # --- the motors' fittings in their end caps (corner_mounting) ----------
+    # (the front motor's straight; the rear motor's 90 deg elbows: out of
+    # the cap inboard the rear corner's pushrod, rocker and damper leave
+    # no room to turn a hose on its 33 mm radius, so the supply's elbow
+    # turns it forward and down under the upper wishbone, the return's
+    # straight up through the wishbone's triangle)
     D.part(MF, "aluminum_6061_t6", bought(
-        "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised), four a "
-        "side", 4 * 15.0, None, "15 g each ESTIMATED", verified=False),
+        "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised): "
+        "straight at the front motor, 90 deg at the rear, four a side",
+        4 * 15.0, None, "15 g each ESTIMATED", verified=False),
         mirror=True,
         mass_g=4 * 15.0)
+    ELBOW = {"stem": 10.0, "r": 7.0, "od": 12.0}
+    ELBOW_TO = {("rear", "front"): (-1.0, 0.0, -1.0),
+                ("rear", "rear"): (0.0, 0.0, 1.0)}
     mp = {ax: motor_ports(ax) for ax in ("front", "rear")}
     mfit = {}
+    tails = {}
     for ax in ("front", "rear"):
         for k in ("front", "rear"):
             p, d_ = mp[ax][k]
-            mfit[(ax, k)] = fitting(D, MF, f"{ax} motor {k} port", p, d_,
-                                    "3/8", look=SH.ANOD_BLUE)
+            p, d_ = np.asarray(p, float), unit(d_)
+            if (ax, k) in ELBOW_TO:
+                e = np.asarray(ELBOW_TO[(ax, k)], float)
+                e = unit(e - (e @ d_) * d_)
+                cnr = p + d_ * (ELBOW["stem"] + ELBOW["r"])
+                root = cnr + e * (ELBOW["r"] + 3.0)
+                D.body(MF, SH.rev(f"{ax} motor {k} elbow hex", p, d_,
+                                  [(0.0, 0.0), (7.0, 0.0), (7.0, 6.0),
+                                   (0.0, 6.0)], look=SH.ANOD_BLUE))
+                D.body(MF, {"k": "pipe", "name": f"{ax} motor {k} elbow",
+                            "pts": [[float(v) for v in p + d_ * 5.0],
+                                    [float(v) for v in cnr],
+                                    [float(v) for v in root]],
+                            "od": ELBOW["od"], "wall": 2.5, "rb": ELBOW["r"],
+                            "look": SH.ANOD_BLUE})
+                mfit[(ax, k)] = fitting(D, MF, f"{ax} motor {k} port", root,
+                                        e, "3/8", look=SH.ANOD_BLUE)
+                tails[(ax, k)] = (np.asarray(mfit[(ax, k)][0], float), e)
+            else:
+                mfit[(ax, k)] = fitting(D, MF, f"{ax} motor {k} port", p,
+                                        d_, "3/8", look=SH.ANOD_BLUE)
+                tails[(ax, k)] = (np.asarray(mfit[(ax, k)][0], float), d_)
             cap = {"ext": [f"susp_{ax}", f"motor end cap {ax[0].upper()}L"],
                    "ext_r": [f"susp_{ax}",
                              f"motor end cap {ax[0].upper()}R"]}
@@ -2988,25 +3076,32 @@ def plumbing(D, g):
                     f"the {ax} motor's {k} coolant fitting in its end cap",
                     mirror=True)
     D._motor_ports = mp
-    dm = {ax: mp[ax]["front"][1] for ax in mp}
+    D._motor_tails = tails
+    dm = {key: v[1] for key, v in tails.items()}
     H34, H12, H38, H14 = "3/4", "1/2", "3/8", "1/4"
     J = {}
+    # the short runs between parts fixed to the car are moulded hoses
+    # (moulded_type): a straight 3/4 in hose bends no tighter than 77 mm,
+    # and none of these has the room
+    M34 = moulded_type(D, H34)
     # radiator -> pump -> the enclosure's upper union
     # (straight out of the radiator past the fan shroud's edge first: the
     # radiator end's stub 45 mm, then one S into the pump)
     hose(D, "hose radiator to pump", H34, c["rad_out"], (1, 0, 0),
          c["pump_in"], (-1, 0, 0), [], lead=(48.0, 8.0), stub_a=45.0,
-         clamp_up=(0, -1, 0),
+         clamp_up=(0, -1, 0), rtype=M34,
          joint_a=(R, c["rad_out"][0]),
          joint_b=(P, c["pump_in"][0]))
     po = c["pump_out"]
+    # (up out of the pump, back, and down under the SIS rear diagonal
+    # into the enclosure's upper union)
     hose(D, "hose pump to inverter", H34, po, (0, 0, 1), un[ZU[1]],
-         (0, 1, 0), [(760.0, po[1][1], po[1][2] + 40.0),
-                     (777.0, 312.0, 128.0)],
+         (0, 1, 0), [(705.0, 326.7, 200.0), (790.0, 312.0, 135.0)],
+         rtype=M34,
          joint_a=(P, po[0]), joint_b=(BU, un[ZU[1]][0]))
     # the lower union -> the tee
     hose(D, "hose inverter to tee", H34, un[ZU[0]], (0, 1, 0), t_in,
-         (-1, 0, 0), [(XU + 7.0, 290.0, ZU[0])],
+         (-1, 0, 0), [(XU + 7.0, 290.0, ZU[0])], rtype=M34,
          joint_a=(BU, un[ZU[0]][0]),
          joint_b=(TE, t_in[0]))
     # the tee -> each motor (supply into the end cap's front port; the
@@ -3016,48 +3111,55 @@ def plumbing(D, g):
     pr_s = mfit[("rear", "front")]
     pr_r = mfit[("rear", "rear")]
     ys = 454.05                     # along the shroud's outboard wall
-    # (ahead of the sidepod the hoses keep to y <= 395 from x 60 to 200:
-    # the front tire's inner face reaches y 419 there at full lock)
-    # (the two front hoses rise past each other at x 280-350 and part at
-    # the motor's ports: the supply low, the return high, so that their
-    # smooth runs do not touch)
-    fs_via = [(t_f[1][0], 400.0, 100.0), (700.0, ys, 160.0),
-              (400.0, ys, 200.0), (350.0, 414.0, 195.0),
-              (280.0, 395.0, 120.0), (190.0, 393.0, 120.0),
-              (120.0, 392.0, 200.0), (60.0, 392.0, 200.0)]
+    m_ = member(g, "Rear bay diagonal 1 L")
+    DIAG = tuple(float(v) for v in unit(np.subtract(m_["points"][-1],
+                                                    m_["points"][0])))
+    # Each motor's hoses: few points, each a place the hose must pass
+    # (a point on a straight between two of them is no bend), and two
+    # P-clips on the fan shroud's outboard wall at the front, one on the
+    # rear bay's first diagonal at the rear: the last fixed points, from
+    # which the hose follows the upright (stage_systems' check over the
+    # travel and the lock). Ahead of the sidepod the front hoses keep
+    # between the tie rod and the upper wishbone's rear leg; the supply
+    # low, the return high, so they do not cross at the motor's ports.
+    # (the second clip 15 mm clear of the shroud's rear plate: at 505 its
+    # screw's nut sat in the plate)
+    SC = {"hose to the front motor": [(1, (495.0, ys, 190.0), (-1, 0, 0)),
+                                      (1, (470.0, ys, 190.0), (-1, 0, 0))],
+          "hose from the front motor": [(1, (470.0, ys, 245.0), (1, 0, 0)),
+                                        (1, (495.0, ys, 245.0), (1, 0, 0))],
+          # (the rear ones along the diagonal they are clipped to: a
+          # clip's ear stands out square to its hose, so a hose across the
+          # tube put the ear's screw in it)
+          "hose to the rear motor": [(1, (1210.0, 325.0, 150.0), DIAG)],
+          "hose from the rear motor": [(2, (1240.0, 328.0, 210.0),
+                                        tuple(-v for v in DIAG))]}
+    D._hose_clips = SC
+
+    def ca(rn):
+        return [(k, P) for k, P, _ in SC[rn]]
     hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
-         dm["front"], fs_via, joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]))
-    rs_via = [(950.0, 340.0, 105.0),
-              (1100.0, 342.0, 115.0), (1160.0, 338.0, 110.0),
-              (1214.0, 330.0, 81.0), (1250.0, 330.0, 81.0),
-              (1300.0, 325.0, 115.0),
-              (1425.0, 320.0, 150.0),
-              (1465.0, 395.0, 165.0)]   # under the pushrod, one smooth
-    #                                        turn up to the end cap's port
+         dm[("front", "front")], [(800.0, 435.0, 125.0), (230.0, 395.0, 205.0)],
+         joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]),
+         clips_at=ca("hose to the front motor"))
     hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
-         dm["rear"], rs_via, joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]))
+         dm[("rear", "front")], [(1120.0, 340.0, 110.0)],
+         joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]),
+         clips_at=ca("hose to the rear motor"))
     # each motor -> the return Y
-    fr_via = [(60.0, 392.0, 258.0),
-              (130.0, 392.0, 250.0), (190.0, 395.0, 160.0),
-              (280.0, 400.0, 160.0), (320.0, 408.0, 250.0),
-              (400.0, ys, 240.0), (560.0, ys, 240.0),
-              (590.0, ys, 240.0)]
-    hose(D, "hose from the front motor", H38, pf_r, dm["front"], y_f,
-         (0, 0, -1), fr_via, joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]))
-    rr_via = [(1525.0, 385.0, 262.0), (1470.0, 375.0, 230.0),
-              (1430.0, 360.0, 170.0), (1312.0, 351.0, 81.0),
-              (1267.0, 352.0, 81.0),
-              (1200.0, 356.0, 96.0),
-              (1137.0, 362.0, 100.0),
-              (1100.0, 362.0, 110.0), (800.0, 420.0, 200.0),
-              (680.0, ys, 300.0)]
-    hose(D, "hose from the rear motor", H38, pr_r, dm["rear"], y_r,
-         (1, 0, 0), rr_via, joint_a=(MF, pr_r[0]), joint_b=(YR, y_r[0]))
-    # the Y -> the radiator's top tank
+    hose(D, "hose from the front motor", H38, pf_r, dm[("front", "rear")],
+         y_f, (0, 0, -1), [(220.0, 395.0, 262.0)],
+         joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]),
+         clips_at=ca("hose from the front motor"))
+    hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
+         y_r, (1, 0, 0), [(1500.0, 410.0, 315.0), (1380.0, 395.0, 280.0),
+                          (1100.0, 350.0, 200.0)],
+         joint_a=(MF, pr_r[0]), joint_b=(YR, y_r[0]),
+         clips_at=ca("hose from the rear motor"))
+    # the Y -> the radiator's top tank: in line, straight
     ri = c["rad_in"]
     hose(D, "hose return to radiator", H12, y_out, (-1, 0, 0), ri,
-         (1, 0, 0), [tuple(np.asarray(ri[1], float) + (38.0, 3.0, -3.0))],
-         joint_a=(YR, y_out[0]), joint_b=(R, ri[0]))
+         (1, 0, 0), [], joint_a=(YR, y_out[0]), joint_b=(R, ri[0]))
     # the header tank -> the radiator's outlet tank; its overflow -> the
     # catch can
     ho, hv = c["header_out"], c["header_vent"]
@@ -3066,24 +3168,24 @@ def plumbing(D, g):
          [(700.0, 430.0, 140.0), (560.0, 438.0, 100.0)],
          joint_a=("Header tank (0.2 L)", ho[0]), joint_b=(R, rh[0]))
     cin = c["can_in"]
-    hose(D, "header overflow to catch can", H14, hv, (0, 1, 0), cin,
-         (-1, 0, 0), [(hv[1][0] + 60.0, hv[1][1] + 15.0, 300.0),
-                     (1110.0, 362.0, 172.0), (1150.0, cin[1][1], 200.0)],
-         lead=8.0,
+    hose(D, "header overflow to catch can", H14, hv, (1, 0, 0), cin,
+         (-1, 0, 0), [], lead=8.0,
          joint_a=("Header tank (0.2 L)", hv[0]),
          joint_b=("Coolant catch can (OBP 0.5 L)", cin[0]))
-    # the front hoses clipped to the shroud's outboard wall (the hose
-    # checks' fixed ends), the shroud's wall built with their holes
+    # the front hoses clipped to the shroud's outboard wall, the shroud's
+    # wall built with their holes; the rear ones' clips are clips()'
     so = D._shroud_out
     D._hose_anchor = {}
-    for rn, x in (("hose to the front motor", 476.0),
-                  ("hose from the front motor", 490.0)):
-        r = [rr for rr in D.routes if rr["name"] == rn][0]
-        Pc, cd = on_route(r["points"], x)
-        h = wall_clip(D, Pc, HOSE_BR, cd, (x, so["y"], Pc[2]), (0, 1, 0),
-                      "Radiator fan shroud", f"{rn} at x {x:.0f}",
-                      route=rn)
-        so["holes"].append((h[0], h[2]))
+    for rn in ("hose to the front motor", "hose from the front motor"):
+        for _, Pc, cd in SC[rn]:
+            Pc = np.asarray(Pc, float)
+            h = wall_clip(D, Pc, HOSE_BR, cd, (Pc[0], so["y"], Pc[2]),
+                          (0, 1, 0), "Radiator fan shroud",
+                          f"{rn} at x {Pc[0]:.0f}", route=rn)
+            so["holes"].append((h[0], h[2]))
+        # the clip nearer the motor: the hose's last fixed point
+        Pc, cd = min(((np.asarray(P, float), unit(c_)) for _, P, c_ in
+                      SC[rn]), key=lambda q: q[0][0])
         D._hose_anchor[rn] = (Pc, cd)
     D.body("Radiator fan shroud", plate(
         "side out", (so["x"][0], so["y"], so["z"][0]), (1, 0, 0), (0, 0, 1),
@@ -3093,110 +3195,156 @@ def plumbing(D, g):
     # the set of clamps, held on a hose they close (the hose is the car's
     # route: its part, placed in the car itself)
     cc = (np.asarray(pf_s[0]) + np.asarray(pf_s[1])) / 2.0
-    q = cc + SH.any_perp(dm["front"]) * (HOSE[H38]["od"] / 2.0 + 0.02)
+    q = cc + SH.any_perp(dm[("front", "front")]) * (HOSE[H38]["od"] / 2.0
+                                                    + 0.02)
     D.joint("clamp", ("Hose clamps (worm drive)", tuple(q), "cylinder",
                       HOSE[H38]["od"] / 2.0 + 0.05, None),
-            ({"ext": ["hose to the front motor"],
-              "ext_r": ["hose to the front motor (R)"]}, tuple(q),
+            ({"ext": ["hose to the front motor (tail)"],
+              "ext_r": ["hose to the front motor (tail) (R)"]}, tuple(q),
              "cylinder", HOSE[H38]["od"] / 2.0, None),
             "the clamps tight on their hoses", mirror=True)
     # the sidepod's rear cap is crossed by the rear hoses: a port in it
-    D._sidepod_rear_port = {"y": (328.0, 380.0), "z": (86.0, 212.0),
+    # (up to z 330: the header's overflow crosses it on its way down to
+    # the catch can)
+    D._sidepod_rear_port = {"y": (328.0, 380.0), "z": (86.0, 330.0),
                             "r": 12.0}
 
 
-def coolant_hose_checks(D):
-    """Each motor's two hoses over the suspension's travel and the
-    steering's lock (fs_brakes.hose_check's method: the port moved with
-    the upright by fs_hardpoints.solve_pose), from the hose's last fixed
-    point (the shroud's clip at the front, the rear rail's at the rear)
-    to its fitting: the hose's length there against the longest span
-    (never taut) and its bend at the shortest (an arc of that length)
-    against silicone's minimum radius."""
-    import json as _j
-    import fs_brakes as FB
-    import fs_hardpoints as H
-    BEND_MIN = 40.0           # 3/8 in silicone, 4 mm wall: ~2.5 x OD
-    hp = _j.load(open(os.path.join(HERE, "fs_hardpoints.json")))
-    out = {}
+# each motor hose's tail, from its last clip on the car to its fitting
+# on the end cap: the points it is laid through at static (from the clip
+# toward the fitting), taut through them, so that its cut length (its run
+# as built) reaches the fitting at every pose of the travel and the lock
+# with 2 % to spare and keeps its 33 mm radius (stage_systems.hose_motion
+# checks it; the points found by a search with the app's solve)
+TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
+                                         (230.0, 395.0, 205.0)],
+             "hose from the front motor": [(400.0, 454.05, 247.0),
+                                           (220.0, 395.0, 262.0)],
+             "hose to the rear motor": [(1300.0, 400.0, 205.0)],
+             "hose from the rear motor": [(1300.0, 390.0, 300.0),
+                                          (1360.0, 400.0, 360.0),
+                                          (1470.0, 410.0, 380.0),
+                                          (1552.0, 408.0, 365.0)]}
+
+
+def split_motor_hoses(D):
+    """Each motor hose as two routes at its last clip on the car (its
+    anchor): the run from the tee or to the Y and the tail from the clip
+    to the end cap's fitting (it follows the upright), each taut through
+    its points (TAIL_VIAS the tail's). The clip's loop holds both: a frame
+    each side of it, Z into each route's own hose. (Two routes because the
+    app places a route's extra length over all its spans, blind to which
+    one moves: friction-routing.md.)"""
+    for rn, tv in TAIL_VIAS.items():
+        r = [x for x in D.routes if x["name"] == rn][0]
+        A, adir = D._hose_anchor[rn]
+        A = np.asarray(A, float)
+        cl = min(r["clips"], key=lambda c: np.linalg.norm(
+            np.subtract(c["at"], A)))
+        r["clips"].remove(cl)
+        part = cl["L"][0]
+        to_motor = rn.startswith("hose to")
+        pts = [np.asarray(q, float) for q in r["points"]]
+        # the polyline's segment the anchor lies on
+        best = None
+        for i, (a, b) in enumerate(zip(pts, pts[1:])):
+            t = float(np.clip((A - a) @ (b - a) / max((b - a) @ (b - a),
+                                                       1e-9), 0, 1))
+            dd = float(np.linalg.norm(a + t * (b - a) - A))
+            if best is None or dd < best[0]:
+                best = (dd, i)
+        i0 = best[1]
+        before, after = pts[:i0 + 1] + [A], [A] + pts[i0 + 1:]
+        motor_side, other_side = (after, before) if to_motor else \
+            (before, after)
+        seq = motor_side if to_motor else motor_side[::-1]
+        nxt = next(q for q in seq if np.linalg.norm(q - A) > 1.0)
+        d_m = unit(nxt - A)
+        d_m = unit(adir) if float(unit(adir) @ d_m) > 0 else -unit(adir)
+        # (the anchor once in the polyline: drop its copies)
+        before = [q for q in before[:-1] if np.linalg.norm(q - A) > 1e-6] \
+            + [A]
+        after = [A] + [q for q in after[1:] if np.linalg.norm(q - A) > 1e-6]
+        for tag, z in (("tail", d_m), ("run", -d_m)):
+            D.frame(part, f"{rn} {tag}", A, z, HOSE_BR + 1.2, stub_mm=0.01)
+            D.frame(part, f"{rn} {tag} (R)", mir(A), mir(z), HOSE_BR + 1.2,
+                    stub_mm=0.01)
+        vias = [n for n in r["nodes"] if "via" in n]
+
+        def along(q):
+            q = np.asarray(q, float)
+            bb = None
+            for i, (a, b) in enumerate(zip(pts, pts[1:])):
+                t = float(np.clip((q - a) @ (b - a) / max((b - a) @ (b - a),
+                                                           1e-9), 0, 1))
+                dd = float(np.linalg.norm(a + t * (b - a) - q))
+                if bb is None or dd < bb[0]:
+                    bb = (dd, i + t)
+            return bb[1]
+        k_a = i0 + 0.5
+        run_vias = [n for n in vias if (along(n["via"]) < k_a) == to_motor]
+        stop_run = {"stop": (part, f"{rn} run"),
+                    "r": (part, f"{rn} run (R)"), "name": "last clip"}
+        stop_tail = {"stop": (part, f"{rn} tail"),
+                     "r": (part, f"{rn} tail (R)"), "name": "last clip"}
+        motor_stop = r["nodes"][-1] if to_motor else r["nodes"][0]
+        tvn = [{"via": tuple(map(float, v))} for v in tv]
+        if to_motor:
+            r["nodes"] = [r["nodes"][0]] + run_vias + [stop_run]
+            r["points"] = [list(map(float, q)) for q in before]
+            tail_nodes = [stop_tail] + tvn + [motor_stop]
+            tail_pts = [A] + [np.asarray(v, float) for v in tv] + [after[-1]]
+        else:
+            r["nodes"] = [stop_run] + run_vias + [r["nodes"][-1]]
+            r["points"] = [list(map(float, q)) for q in after]
+            tail_nodes = [motor_stop] + tvn[::-1] + [stop_tail]
+            tail_pts = [before[0]] + [np.asarray(v, float)
+                                      for v in tv[::-1]] + [A]
+        # the run's other clips stay on the run
+        r["clips"] = [c for c in r["clips"]
+                      if (along(c["at"]) < k_a) == to_motor]
+        D.app_route(f"{rn} (tail)", "hose", r["type"], tail_nodes,
+                    tail_pts, r["od"], source=r["source"], mirror=True,
+                    slack_pct=0.0)
+        D._motor_tail_routes = getattr(D, "_motor_tail_routes", {})
+        D._motor_tail_routes[rn] = (f"{rn} (tail)", None, A, d_m)
+
+
+def motion_hoses(D):
+    """The hoses that move with an upright, for stage_systems' check over
+    the travel and the lock (the app's hose solve at each pose): each its
+    route, its axle, its last fixed point on the car (a clip's or the
+    frame union's centre and the direction the hose leaves it toward the
+    upright), and its end on the upright (the barb's or the hose end's
+    frame at static: o, z out of the port, stub)."""
+    out = []
     for rn, ax, k in (("hose to the front motor", "front", "front"),
                       ("hose from the front motor", "front", "rear"),
                       ("hose to the rear motor", "rear", "front"),
                       ("hose from the rear motor", "rear", "rear")):
-        r = [rr for rr in D["routes"] if rr["name"] == rn][0]
-        pts = np.asarray(r["points"], float)
-        port, dport = D["motor_ports"][ax][k]
-        g = D["motor_ports"][ax]["g"]
-        A, adir = D["hose_anchor"][rn]
-        # the length from the anchor to the fitting along the hose: the
-        # anchor's segment found, the rest summed toward the fitting
-        A = np.asarray(A, float)
-        best = None
-        for i in range(len(pts) - 1):
-            a_, b_ = pts[i], pts[i + 1]
-            t_ = float(np.clip((A - a_) @ (b_ - a_) / max(
-                (b_ - a_) @ (b_ - a_), 1e-9), 0.0, 1.0))
-            dd = float(np.linalg.norm(a_ + t_ * (b_ - a_) - A))
-            if best is None or dd < best[0]:
-                best = (dd, i)
-        i0 = best[1]
-        if rn.startswith("hose from"):
-            seg = np.vstack([pts[:i0 + 1], [A]])
-        else:
-            seg = np.vstack([[A], pts[i0 + 1:]])
-        L = float(np.sum(np.linalg.norm(seg[1:] - seg[:-1], axis=1)))
-        lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] \
-            if ax == "front" else 0.0
-        rows = []
-        # the tire's inner sidewall (its face at the section width, r 140
-        # to the OD) at each pose against the hose's fixed run (all but
-        # its last 150 mm, which follows the upright)
-        import corner_wheel as CW
-        wc = np.asarray(g["WC"], float)
-        ax_ = unit(g["axis"])
-        e1 = np.array([1.0, 0.0, 0.0])
-        e2 = np.cross(ax_, e1)
-        ring = [wc - ax_ * CW.TIRE_HALF_W + rr * (math.cos(a) * e1 +
-                                                  math.sin(a) * e2)
-                for rr in (140.0, 175.0, CW.TIRE_R)
-                for a in np.linspace(0, 2 * math.pi, 73)[:-1]]
-        tail = 150.0
-        fixed = []
-        sg = seg if not rn.startswith("hose from") else seg[::-1]
-        # sg runs from the anchor to the fitting
-        dist = np.concatenate([[0.0], np.cumsum(np.linalg.norm(
-            sg[1:] - sg[:-1], axis=1))])
-        for i in range(len(sg) - 1):
-            for t_ in np.linspace(0, 1, 8):
-                dd = dist[i] + t_ * (dist[i + 1] - dist[i])
-                if dd <= dist[-1] - tail:
-                    fixed.append(sg[i] + t_ * (sg[i + 1] - sg[i]))
-        fixed = np.asarray(fixed)
-        clear = []
-        for travel in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
-            for rack in ((-lock, 0.0, lock) if lock else (0.0,)):
-                x = H.solve_pose(g, travel, rack)
-                Rm, f = H.pose_points(g, x)
-                tp = np.array([f(q) for q in ring])
-                dmin = min(float(np.min(np.linalg.norm(tp - q, axis=1)))
-                           for q in fixed)
-                clear.append(dmin - HOSE["3/8"]["od"] / 2.0)
-                q = f(port) + (Rm @ dport) * 30.0     # past the barb
-                rows.append({"travel_mm": travel, "rack_mm": rack,
-                             "span_mm": round(float(np.linalg.norm(
-                                 q - A)), 1)})
-        smax = max(rr_["span_mm"] for rr_ in rows)
-        smin = min(rr_["span_mm"] for rr_ in rows)
-        free = L - 30.0
-        rmin = FB._arc_radius(smin, free)
-        out[rn] = {"length_mm": round(L, 1), "span_min_mm": smin,
-                   "span_max_mm": smax, "taut_margin": round(free / smax, 3),
-                   "bend_r_at_shortest_mm": round(rmin, 1),
-                   "bend_r_min_mm": BEND_MIN,
-                   "tire_clear_mm": round(min(clear), 1),
-                   "pass": free >= FB.SLACK * smax and rmin >= BEND_MIN
-                   and min(clear) >= 10.0,
-                   "poses": rows}
+        tname, L, A, adir = D["motor_tail_routes"][rn]
+        root, e = D["motor_tails"][(ax, k)]
+        r = [x for x in D["routes"] if x["name"] == rn][0]
+        stub = next(f.get("stub_mm") for p_ in D["parts"].values()
+                    for f in p_.get("frames", [])
+                    if np.linalg.norm(np.subtract(f["o"], root)) < 1e-3)
+        out.append({"route": tname, "axle": ax, "type": r["type"],
+                    "od": r["od"], "kind": "coolant",
+                    "fixed": {"o": [float(v) for v in A],
+                              "z": [float(v) for v in adir]},
+                    "toward_end": True,
+                    "end": {"o": [float(v) for v in root],
+                            "z": [float(v) for v in e],
+                            "stub": stub}})
+    for axle, h in D["info"]["brakes"]["hoses"].items():
+        import fs_brakes
+        out.append({"route": f"Brake hose {axle}", "axle": axle,
+                    "type": fs_brakes.HOSE_TYPE, "od": fs_brakes.HOSE["od"],
+                    "kind": "brake", "length_mm": h["length_mm"],
+                    "fixed": {"o": h["union"], "z": h["union_dir"]},
+                    "toward_end": True,
+                    "end": {"o": h["end"], "z": h["end_dir"],
+                            "stub": fs_brakes.HOSE_END["stub"]}})
     return out
 
 
@@ -3227,6 +3375,8 @@ def design(g=None):
     info["accelerator"] = accelerator(D, g, pd)
     D.group = "Harness"
     harness(D, g, info)
+    D.group = "Cooling"
+    split_motor_hoses(D)
     D.group = "TS bay and inverters"
     front_plate(D, g)
     enclosure_walls(D)
@@ -3253,9 +3403,11 @@ def design(g=None):
             "brake_passes": getattr(D, "_brake_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None),
             "motor_ports": D._motor_ports,
+            "motor_tails": D._motor_tails,
             "hose_anchor": D._hose_anchor,
+            "motor_tail_routes": D._motor_tail_routes,
             "route_types": D.route_types, "ext_frames": D.ext_frames}
-    info["cooling_hoses"] = coolant_hose_checks(out)
+    out["motion_hoses"] = motion_hoses(out)
     return out
 
 
@@ -3292,7 +3444,7 @@ def write_bodywork_snapshot(D):
             passes.append({"name": r["name"], "points": pts,
                            "r": r["od"] / 2.0, "mirror": False})
     # the front brake hoses through the footwell's sides, at every pose
-    # of fs_brakes.hose_check (the suspension's travel by the rack's lock)
+    # of fs_brakes.hose_poses (the suspension's travel by the rack's lock)
     import fs_brakes
     for k, pts in enumerate(D.get("brake_passes", [])):
         passes.append({"name": f"brake hose front L (pose {k + 1})",
