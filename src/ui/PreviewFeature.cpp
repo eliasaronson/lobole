@@ -6,6 +6,7 @@
 #include "ui/AlignTool.h"
 #include "ui/FitTool.h"
 #include "ui/FloatingWindow.h"
+#include "ui/RouteTool.h"
 #include "ui/ScanCompareTool.h"
 #include "ui/SectionToSketch.h"
 #include "ui/SelectionPipeline.h"
@@ -695,6 +696,8 @@ void DrawToolWindow(AppState& state) {
     else if (state.jointTool.open)
       DrawJointToolWindow(
           state); // docs/assemblies/README.md#joints-and-attachment
+    else if (RouteToolOpen(state))
+      DrawRouteToolWindow(state); // docs/assemblies/routing.md#in-the-gui
     else if (state.assembly &&
              (state.asmEditOccurrence != 0 || state.asmEditRelation != 0 ||
               state.asmNewRelation))

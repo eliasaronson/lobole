@@ -26,6 +26,7 @@
 #include "ui/PanelLayout.h" // LeftLabel / WrapRow (readable at dock width)
 #include "ui/PanelTitles.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame (mate session window)
+#include "ui/RoutePanel.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
 #include "ui/TextFit.h"
@@ -1807,6 +1808,7 @@ void DrawOccurrencePanel(AppState& state) {
 
   DrawMatesSection(state);
   DrawJointsSection(state);
+  DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
   DrawRelationsSection(state);
 
   ImGui::End();

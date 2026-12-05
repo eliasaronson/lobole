@@ -553,7 +553,7 @@ feature appeared.
 
 Every creation tool is also opened with nothing selected by the `defaults/*`
 gate. Assembly mates, drawing dimensions, simulation and CAM have their own
-click-through suites (`assembly/*`, `drawing/*`, `sim/*`, `cam/*`), which reach
+click-through suites (`assembly/*`, `routes/*`, `drawing/*`, `sim/*`, `cam/*`), which reach
 tools through the tool window rather than every toolbar id.
 
 Not driven by a click: **Import** (File > Import, Ctrl+I), because its first

@@ -8,6 +8,7 @@
 #include "ui/CamPanel.h"    // RefreshCamToolpaths
 #include "ui/CamPlayback.h" // BeginCamPlayback
 #include "ui/CamTool.h"     // StartCamVerb, the job verbs
+#include "ui/RouteTool.h"
 #include "ui/SimRunActions.h"
 
 #include "common/Logger.h"
@@ -768,6 +769,16 @@ const std::vector<Command>& Table() {
     add(
         "assembly.joint", [](AppState& s) { return s.assembly != nullptr; },
         [](AppState& s) { OpenJointTool(s); });
+    // docs/assemblies/routing.md#in-the-gui: a toggle, as the viewport
+    // modes are -- the ports show while it is on.
+    add(
+        "assembly.route", [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) {
+          if (RouteToolOpen(s))
+            CloseRouteTool(s);
+          else
+            OpenRouteTool(s);
+        });
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // Each replaces the other rather than stacking: they both place the

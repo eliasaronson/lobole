@@ -1,0 +1,461 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "ui/RoutePanel.h"
+
+#include "core/Route.h"
+#include "core/RouteSolve.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h" // PartDocById
+#include "ui/RouteActions.h"
+#include "ui/RouteTool.h"
+#include "ui/TextFit.h"     // TextDisabledWrapped
+#include "ui/ViewActions.h" // FitCameraToWorldBox
+#include "ui/Widgets.h"
+
+#include "IconsFontAwesome6.h"
+#include "imgui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <format>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ui {
+
+namespace {
+
+const ImVec4 kBad(0.95f, 0.45f, 0.40f, 1.0f);
+const ImVec4 kGood(0.45f, 0.80f, 0.45f, 1.0f);
+
+std::string KindWord(RouteKind k) {
+  return k == RouteKind::Rigid ? "hard line" : route::KindName(k);
+}
+
+std::string NodeLabel(AppState& state, const Route& r, const RouteNode& n) {
+  if (!n.name.empty())
+    return n.name;
+  const Occurrence* o = state.assembly->FindById(n.at.occurrenceId);
+  const std::string on = o ? o->name : std::string("(gone)");
+  if (n.kind == RouteNodeKind::Via)
+    return "via on " + on;
+  (void)r;
+  // The frame's own name, read off a part placed directly (a stop inside a
+  // sub-assembly keeps its id).
+  if (o != nullptr && n.at.innerPath.empty() &&
+      o->refKind == OccurrenceRef::Part)
+    if (const Document* part = PartDocById(state, o->partId))
+      if (const Feature* f = part->FindFeatureById(n.at.anchor.frameId))
+        return on + ": " + f->GetName();
+  return on + ": frame " + std::to_string(n.at.anchor.frameId);
+}
+
+// Applies `r` to route `id` (one undo step) or keeps why it was refused.
+void Apply(AppState& state, uint64_t id, Route r) {
+  RouteSession& s = RouteSessionOf(state);
+  std::string why;
+  if (SetRoute(state, id, std::move(r), &why))
+    s.panelMessage.clear();
+  else
+    s.panelMessage = "Not changed: " + why;
+}
+
+// A number committed with Enter (or by leaving the field): one edit, not
+// one per keystroke.
+bool NumberEdit(const char* label, double& v, const char* fmt) {
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  ImGui::InputDouble(label, &v, 0.0, 0.0, fmt);
+  return ImGui::IsItemDeactivatedAfterEdit();
+}
+
+bool TextEdit(const char* label, std::string& v, float width,
+              const char* hint) {
+  char buf[256];
+  std::snprintf(buf, sizeof buf, "%s", v.c_str());
+  ImGui::SetNextItemWidth(width);
+  ImGui::InputTextWithHint(label, hint, buf, sizeof buf);
+  if (ImGui::IsItemDeactivatedAfterEdit()) {
+    v = buf;
+    return true;
+  }
+  return false;
+}
+
+// The panel keeps the number being typed, since the route it shows is the
+// document's, not a buffer: keyed by the field's id.
+double& Edited(const std::string& id, double current) {
+  static std::map<std::string, double> buffers;
+  auto [it, fresh] = buffers.try_emplace(id, current);
+  if (!ImGui::IsAnyItemActive() || fresh)
+    it->second = current;
+  return it->second;
+}
+
+void DrawTypeCombo(AppState& state, const Route& r) {
+  if (!r.wires.empty()) {
+    ImGui::TextDisabled("Section: its wires in %s", r.sleeve.c_str());
+    return;
+  }
+  const std::string id = std::to_string(r.id);
+  const std::string shown =
+      r.type.empty() ? std::format("stated, {:.1f} mm", r.section.odMm)
+                     : r.type;
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  const bool open =
+      ImGui::BeginCombo(("###route_type_" + id).c_str(), shown.c_str());
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The run's type, from the library");
+  if (!open)
+    return;
+  for (const std::vector<route::RouteType>* list :
+       {&route::BuiltInTypes(),
+        static_cast<const std::vector<route::RouteType>*>(
+            &state.projectRouteTypes)})
+    for (const route::RouteType& t : *list) {
+      if (t.role != route::TypeRole::Run || t.kind != r.kind)
+        continue;
+      const std::string item = std::format(
+          "{} ({:.2f} mm)###route_type_item_{}", t.name, t.odMm, t.name);
+      if (ImGui::Selectable(item.c_str(), t.name == r.type) &&
+          t.name != r.type) {
+        Route next = r;
+        next.type = t.name;
+        next.section = RouteSectionSpec{};
+        ImGui::EndCombo();
+        Apply(state, r.id, std::move(next));
+        return; // `r` is the route just replaced: stop walking it
+      }
+    }
+  ImGui::EndCombo();
+}
+
+void DrawLength(AppState& state, const Route& r) {
+  const std::string id = std::to_string(r.id);
+  if (r.kind != RouteKind::Rigid) {
+    const int mode = r.fixedLengthMm ? 2 : (r.slackPct ? 1 : 0);
+    const char* modes[] = {"Taut", "Slack", "Cut length"};
+    ImGui::SetNextItemWidth(100.0f);
+    int chosen = mode;
+    if (ImGui::Combo(("###route_length_mode_" + id).c_str(), &chosen, modes,
+                     3) &&
+        chosen != mode) {
+      Route next = r;
+      next.slackPct.reset();
+      next.fixedLengthMm.reset();
+      // A cut length starts at the length it has now; slack at 5 %.
+      if (chosen == 1)
+        next.slackPct = kNewRouteSlackPct;
+      else if (chosen == 2 && r.solved)
+        next.fixedLengthMm = std::round(r.solved->lengthMm);
+      Apply(state, r.id, std::move(next));
+      return;
+    }
+    if (mode == 1) {
+      ImGui::SameLine();
+      double& v = Edited("slack" + id, *r.slackPct);
+      if (NumberEdit(("###route_slack_" + id).c_str(), v, "%.1f %%")) {
+        Route next = r;
+        next.slackPct = v;
+        Apply(state, r.id, std::move(next));
+      }
+    } else if (mode == 2) {
+      ImGui::SameLine();
+      double& v = Edited("fixed" + id, *r.fixedLengthMm);
+      if (NumberEdit(("###route_fixed_" + id).c_str(), v, "%.1f mm")) {
+        Route next = r;
+        next.fixedLengthMm = v;
+        Apply(state, r.id, std::move(next));
+      }
+    }
+  }
+  if (const auto& s = r.solved) {
+    ImGui::Text("%s %.1f mm",
+                r.kind == RouteKind::Rigid ? "Cut length" : "Length",
+                s->lengthMm);
+    if (s->tautMm > 0.0)
+      TextDisabledWrapped(
+          std::format("taut {:.1f}, reach {:.1f}", s->tautMm, s->reachMm));
+    if (s->minRadiusMm > 0.0)
+      TextDisabledWrapped(std::format("tightest bend {:.1f} mm (min {:.1f})",
+                                      s->minRadiusMm,
+                                      s->section.minBendRadiusMm));
+  }
+}
+
+void DrawChecks(AppState& state, const Route& r) {
+  if (!r.solved || r.solved->checks.empty())
+    return;
+  RouteSession& s = RouteSessionOf(state);
+  ImGui::SeparatorText("Checks");
+  int k = 0;
+  for (const route::Check& c : r.solved->checks) {
+    const ImVec4 col = c.status == "pass" ? kGood
+                       : c.status == "fail"
+                           ? kBad
+                           : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    const std::string row =
+        std::format("{} {}: {:.1f} / {:.1f}###route_check_{}_{}", c.status,
+                    c.name, c.value, c.limit, r.id, k++);
+    const bool clicked = ImGui::Selectable(row.c_str(), false);
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered() && !c.note.empty())
+      ImGui::SetTooltip("%s%s", c.note.c_str(),
+                        c.where ? "\nClick to frame where." : "");
+    if (clicked && c.where) {
+      s.marked = *c.where;
+      const double half =
+          std::max(10.0 * std::max(r.solved->section.odMm, 1.0), 20.0);
+      FitCameraToWorldBox(state, glm::vec3(*c.where - half),
+                          glm::vec3(*c.where + half));
+    }
+  }
+}
+
+void DrawNodes(AppState& state, const Route& r) {
+  ImGui::SeparatorText("Nodes");
+  for (const RouteNode& n : r.nodes) {
+    const std::string nid = std::to_string(r.id) + "_" + std::to_string(n.id);
+    ImGui::TextWrapped(
+        "%s", (std::string(n.kind == RouteNodeKind::Stop ? ICON_FA_CIRCLE_DOT
+                                                         : ICON_FA_CIRCLE) +
+               " " + NodeLabel(state, r, n))
+                  .c_str());
+    if (n.kind == RouteNodeKind::Via && r.kind != RouteKind::Rigid) {
+      bool soft = n.radiusMm > 0.0;
+      if (ImGui::Checkbox(("Soft###route_soft_" + nid).c_str(), &soft)) {
+        Route next = r;
+        for (RouteNode& m : next.nodes)
+          if (m.id == n.id)
+            // A ball the run's own size several times over: a place it
+            // passes near, not a pin.
+            m.radiusMm =
+                soft ? std::round(3.0 * std::max(r.solved
+                                                     ? r.solved->section.odMm
+                                                     : 1.0,
+                                                 1.0))
+                     : 0.0;
+        Apply(state, r.id, std::move(next));
+        return; // `r` is the route just replaced
+      }
+      if (soft) {
+        ImGui::SameLine();
+        double& v = Edited("radius" + nid, n.radiusMm);
+        if (NumberEdit(("###route_radius_" + nid).c_str(), v, "%.1f mm")) {
+          Route next = r;
+          for (RouteNode& m : next.nodes)
+            if (m.id == n.id)
+              m.radiusMm = v;
+          Apply(state, r.id, std::move(next));
+          return;
+        }
+      }
+    }
+  }
+}
+
+void DrawWires(AppState& state, const Route& r) {
+  if (r.wires.empty())
+    return;
+  ImGui::SeparatorText("Wires");
+  // The ends of the tree, which is where a wire may run between.
+  std::vector<uint64_t> ends;
+  {
+    std::string why;
+    if (const auto tree = route::MakeTree(r, &why))
+      for (size_t i = 0; i < r.nodes.size(); i++)
+        if (tree->Degree(i) == 1)
+          ends.push_back(r.nodes[i].id);
+  }
+  const std::string rid = std::to_string(r.id);
+  // A panel is too narrow for six columns side by side: each wire is two
+  // columns over three rows -- name and type, from and to, colour and part
+  // number -- so every cell stays on screen and addressable.
+  if (!ImGui::BeginTable(("###route_wires_" + rid).c_str(), 2,
+                         ImGuiTableFlags_BordersOuter |
+                             ImGuiTableFlags_BordersInnerH |
+                             ImGuiTableFlags_SizingStretchSame))
+    return;
+  for (size_t i = 0; i < r.wires.size(); i++) {
+    const RouteWire& w = r.wires[i];
+    const std::string wid = rid + "_" + std::to_string(i);
+    std::optional<RouteWire> changed;
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    std::string name = w.name;
+    if (TextEdit(("###wire_name_" + wid).c_str(), name, -FLT_MIN, "wire")) {
+      changed = w;
+      changed->name = name;
+    }
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo(("###wire_type_" + wid).c_str(),
+                          w.type.empty() ? "stated" : w.type.c_str())) {
+      for (const std::vector<route::RouteType>* list :
+           {&route::BuiltInTypes(),
+            static_cast<const std::vector<route::RouteType>*>(
+                &state.projectRouteTypes)})
+        for (const route::RouteType& t : *list)
+          if (t.role == route::TypeRole::Wire &&
+              ImGui::Selectable((t.name + "###wt_" + t.name).c_str(),
+                                t.name == w.type) &&
+              t.name != w.type) {
+            changed = w;
+            changed->type = t.name;
+            changed->odMm = 0.0;
+            changed->kgPerM.reset();
+            changed->gaugeMm2.reset();
+          }
+      ImGui::EndCombo();
+    }
+    ImGui::TableNextRow();
+    for (int end = 0; end < 2; end++) {
+      ImGui::TableNextColumn();
+      const uint64_t cur = end == 0 ? w.from : w.to;
+      const RouteNode* cn = r.FindNode(cur);
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      const std::string cid =
+          (end == 0 ? "###wire_from_" : "###wire_to_") + wid;
+      const std::string shown =
+          (end == 0 ? "from " : "to ") +
+          (cn ? NodeLabel(state, r, *cn) : std::string("?"));
+      if (ImGui::BeginCombo(cid.c_str(), shown.c_str())) {
+        for (const uint64_t e : ends) {
+          const RouteNode* en = r.FindNode(e);
+          const std::string item =
+              NodeLabel(state, r, *en) + "###end_" + std::to_string(e);
+          if (ImGui::Selectable(item.c_str(), e == cur) && e != cur) {
+            changed = w;
+            (end == 0 ? changed->from : changed->to) = e;
+          }
+        }
+        ImGui::EndCombo();
+      }
+    }
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    std::string colour = w.colour;
+    if (TextEdit(("###wire_colour_" + wid).c_str(), colour, -FLT_MIN,
+                 "colour")) {
+      changed = w;
+      changed->colour = colour;
+    }
+    ImGui::TableNextColumn();
+    std::string pn = w.partNumber;
+    if (TextEdit(("###wire_pn_" + wid).c_str(), pn, -FLT_MIN, "part no.")) {
+      changed = w;
+      changed->partNumber = pn;
+    }
+    if (changed) {
+      Route next = r;
+      next.wires[i] = *changed;
+      ImGui::EndTable();
+      Apply(state, r.id, std::move(next));
+      return; // the route it walked has been replaced
+    }
+  }
+  ImGui::EndTable();
+}
+
+void DrawDetails(AppState& state, const Route& r) {
+  RouteSession& s = RouteSessionOf(state);
+  ImGui::Indent();
+  if (!r.error.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+    ImGui::TextWrapped("Does not build: %s", r.error.c_str());
+    ImGui::PopStyleColor();
+  }
+  DrawTypeCombo(state, r);
+  // Each part below may replace the route (an edit applied): the rest of
+  // the frame reads it again by id.
+  const uint64_t id = r.id;
+  const auto again = [&]() -> const Route* {
+    return state.assembly->FindRouteById(id);
+  };
+  if (const Route* cur = again())
+    DrawLength(state, *cur);
+  if (const Route* cur = again())
+    DrawChecks(state, *cur);
+  if (const Route* cur = again())
+    DrawNodes(state, *cur);
+  if (const Route* cur = again())
+    DrawWires(state, *cur);
+  if (!s.panelMessage.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+    ImGui::TextWrapped("%s", s.panelMessage.c_str());
+    ImGui::PopStyleColor();
+  }
+  ImGui::Unindent();
+}
+
+} // namespace
+
+void DrawRoutesSection(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  const std::vector<Route>& routes = asmDoc.GetRoutes();
+  int errored = 0;
+  for (const Route& r : routes)
+    errored += r.error.empty() ? 0 : 1;
+  if (!SectionHeader(errored > 0 ? "Routes (some do not build)###route_section"
+                                 : "Routes###route_section",
+                     static_cast<int>(routes.size()), true))
+    return;
+  if (routes.empty()) {
+    TextDisabledWrapped("None. A hose, cable or hard line: Route on the "
+                        "toolbar, then drag from one port to another.");
+    return;
+  }
+  RouteSession& s = RouteSessionOf(state);
+  uint64_t doomed = 0;
+  std::vector<uint64_t> ids;
+  for (const Route& r : routes)
+    ids.push_back(r.id);
+  for (const uint64_t id : ids) {
+    const Route* r = asmDoc.FindRouteById(id);
+    if (r == nullptr)
+      continue;
+    const std::string rid = std::to_string(r->id);
+    ListRowSpec row;
+    const bool failed = !r->error.empty();
+    row.glyph = failed ? ICON_FA_TRIANGLE_EXCLAMATION : ICON_FA_ROUTE;
+    if (failed) {
+      row.glyphColor = kBad;
+      row.labelColor = kBad;
+    }
+    row.label = r->name + "###route_row_" + rid;
+    row.selected = s.selectedRoute == r->id;
+    row.tail = KindWord(r->kind) +
+               (r->solved ? std::format(" {:.0f} mm", r->solved->lengthMm)
+                          : std::string());
+    row.tooltip = r->name + ": " + KindWord(r->kind) +
+                  (r->type.empty() ? std::string() : ", " + r->type) +
+                  (failed ? "\nDoes not build: " + r->error : std::string()) +
+                  "\nClick for its checks, nodes and wires";
+    row.menuId = "###route_ctx_" + rid;
+    row.menu = [&doomed, rid = r->id]() {
+      if (ImGui::MenuItem("Remove###route_remove"))
+        doomed = rid;
+    };
+    const ListRowResult res = ListRow(row);
+    if (res.clicked) {
+      s.selectedRoute = s.selectedRoute == r->id ? 0 : r->id;
+      s.marked.reset();
+      s.panelMessage.clear();
+    }
+    if (s.selectedRoute == r->id)
+      DrawDetails(state, *r);
+  }
+  if (doomed != 0) {
+    std::string why;
+    if (!RemoveRoute(state, doomed, &why))
+      s.panelMessage = "Not removed: " + why;
+    if (s.selectedRoute == doomed)
+      s.selectedRoute = 0;
+  }
+}
+
+} // namespace ui

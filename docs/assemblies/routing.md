@@ -14,8 +14,9 @@ length. A hose or cable may [branch](#branching), and a cable may carry
 [wires](#wires-and-bundles): a loom, sized, bent and weighed by its wires,
 each wire cut to its path. A route's checks run where its parts stand or
 [over a motion study](#over-a-motion), with its
-[clearance](#clearance) to what is around it. What comes next (the GUI,
-the flattened harness drawing), and why, is
+[clearance](#clearance) to what is around it. A run is made, clipped,
+moved and edited [in the GUI](#in-the-gui) by dragging. What comes next
+(the flattened harness drawing), and why, is
 [../plans/routing.md](../plans/routing.md).
 
 ## The route
@@ -522,6 +523,70 @@ route_internal_mm=...)`; `segments=`, `wires=`, `sleeve=`, `fill=` make a
 loom; the route it answers has `.insert(node, after=None)`,
 `.wires(wires, sleeve=)`, `.cut_list(path)` and `.report()`.
 
+## In the GUI
+
+Direct manipulation, not a pick sequence (`src/ui/RouteTool.cpp`, the
+panel `src/ui/RoutePanel.cpp`).
+
+- **The Route command** (`###tb_route`, `assembly.route`, `R` on an
+  assembly tab) is a toggle with a tool window. While it is on, every
+  Frame of every part placed (into placed sub-assemblies too, route parts
+  left out) shows a **port glyph**: an arrow at its origin along its Z,
+  orange with a route bore, grey without (any Frame can be a stop). The
+  window chooses the kind (hose, cable, hard line) and says what the last
+  gesture did or why it was refused.
+- **Port to port.** Press on a port and drag: a preview run follows the
+  cursor out of it along its Z, and arrives at a port under the cursor
+  against that port's Z. Release on another port: the run is made
+  (`ui::MakeRouteBetween`, `add_route`, one undo step).
+  - Its defaults come from the bore ([defaults and
+    refusals](../ui/tool-sessions.md#defaults-and-refusals)): the type is
+    the library entry of the kind whose outside diameter passes the bore
+    of the port the drag started at (else the one it ended on) -- the one
+    last used when it does, else the largest, the closest fit
+    (`ui::RouteTypeForBore`); a hose or cable gets 5 % slack. With no bore
+    on either ("'Pump: drain' has no route bore, nor has ..."), or no entry
+    passing it ("no hose type fits a 4.0 mm bore: add one"), nothing is
+    made and the window says so. A run that does not build is refused as
+    `add_route` refuses it. The panel swaps the type afterwards.
+  - Releasing on a part instead drops a **via point** there (the point
+    under the cursor, in that part's coordinates) and the run goes on
+    following the cursor with the button up; the next click on a port
+    lands it, on a part drops another via. A click on a port without
+    moving also starts a run that follows the cursor. Releasing over
+    nothing, Escape or a right click drops it.
+- **A clip joins a run by being dropped on it.** When a gizmo drag of an
+  occurrence that moved is let go (`HandleGizmoInput`'s release), each of
+  its Frames lying within a run's diameter of a built run's centreline,
+  and not already one of its stops, is inserted into the nearest such run
+  as a stop where it falls (`ui::DropClipsOnRoutes`, `insert_route_node`).
+  The insert folds into the drag's own undo step, so one Ctrl+Z takes the
+  move and the clip back.
+- **Live re-route.** While the gizmo drags (an occurrence, a mate's value)
+  or a via handle is dragged, every route whose input key moved is
+  re-solved on a worker thread, latest wins, and drawn as a line over the
+  model (`ui::UpdateLiveRoutes`); a route whose key did not move costs its
+  resolve and a hash. Nothing is swept during the drag: the solve after a
+  mate-drag frame leaves the routes as they are (`ui::RoutesHeldForDrag`),
+  and the release's solve writes the parts once.
+- **Via handles.** While the command is on, or a route is selected in the
+  panel, each via point is a small ring facing the camera
+  (`HandleOwner::Route`, [viewport handles](../ui/viewport-handles.md)).
+  Dragged, it moves over the surface of the part it is on, or on the plane
+  facing the camera off it; the route is re-solved live and set once on
+  release (`set_route`, one step, refused naming why). A soft via's ball is
+  drawn as a faint ring of its radius.
+- **The panel** ([panels](../ui/panels.md#assembly-tab-the-model-panel)):
+  a Routes section beside Joints. A route that does not build is red with
+  its reason, and the section header says some do not; the Route window
+  lists them too. A route's details hold its type, its length mode (taut,
+  slack, a cut length, which starts at the length it has), its length, taut
+  and reach, its checks coloured by verdict (a click frames the worst
+  place and marks it), its nodes (a via made **Soft** at three times the
+  run's diameter, its radius editable) and a loom's wire table (each cell
+  editable). Every edit is one `set_route`: one undo step, refused with
+  the reason and nothing changed.
+
 ## Known limits
 
 - **Length is placed without knowing what is around the run.** Under
@@ -567,11 +632,22 @@ loom; the route it answers has `.insert(node, after=None)`,
 
 ## Not built
 
-The GUI (with its wire table) and the flattened harness drawing:
-[../plans/routing.md](../plans/routing.md), R5 and R6.
+The flattened harness drawing: [../plans/routing.md](../plans/routing.md),
+R6. In the GUI: a node's place in a run is not reordered by dragging (set
+`nodes` with `set_route`), a via is not removed from the panel, a branching
+loom is not drawn out port by port (`segments` through the RPC), and a hose
+dropped onto a frame that is not a clip is not told apart from one that is.
 
 ## Tests
 
+The GUI (`src/app/guitests/GuiTestsRoutes.cpp`):
+`routes/drag_port_to_port_makes_a_hose` (a drag makes one hose, one undo
+step, and a drag released on a part goes on from a via),
+`defaults/route` (the type from the bore, the refusals without one),
+`routes/dropping_a_clip_on_a_hose_inserts_it`,
+`routes/dragging_a_clip_reroutes_live` (the live line passes the clip mid-drag
+and the part is untouched until release), `routes/a_via_handle_moves_the_via`,
+`routes/panel_edits_are_undone` and `routes/wire_table_cells_edit_and_undo`.
 `tests/test_route_path.cpp` (`[route]`): facing ports give a straight,
 antiparallel ones a U of about half their distance, symmetric ends a symmetric
 run, no slack the taut run, a fixed length met to 0.01 mm, a moved end a

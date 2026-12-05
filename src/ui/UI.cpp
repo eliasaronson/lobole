@@ -7,6 +7,7 @@
 #include "ui/DrawingPanel.h"
 #include "ui/OccurrencePanel.h"
 #include "ui/Overlays.h"
+#include "ui/RouteTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/StudyPanel.h"
 
@@ -1105,6 +1106,10 @@ void DrawUI(AppState& state) {
     // decorations go to the same on-top channel the handles land in.
     state.viewportHandles.clear();
     PublishGizmoHandles(state);
+    // Ports and via handles (docs/assemblies/routing.md#in-the-gui), and the
+    // routes re-solved live while something is dragged.
+    UpdateLiveRoutes(state);
+    PublishRouteHandles(state);
     std::vector<PrimVertex> handleDecor;
     BuildPreviewHandleOverlay(state, handleDecor);
     // Markers that are not handles keep the no-depth 1 px line channel.
@@ -1195,6 +1200,7 @@ void DrawUI(AppState& state) {
     // The handles: thick, on top, and drawn from the same records the hit
     // test uses. After AppendSimulationBCGlyphs above, which publishes the
     // force arrows.
+    AppendRouteOverlay(state, measurePrims); // a run being drawn, live runs
     DrawViewportHandles(state, measurePrims);
     measurePrims.insert(measurePrims.end(), handleDecor.begin(),
                         handleDecor.end());

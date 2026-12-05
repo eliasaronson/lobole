@@ -34,6 +34,7 @@ enum class HandleOwner : uint8_t {
   Section = 2, // the active section's offset
   Gizmo = 3,   // an occurrence / mate DOF / explode offset axis
   Load = 4,    // a simulation force arrow (drags its magnitude)
+  Route = 5,   // a route's port glyph or via point (ui/RouteTool.h)
 };
 
 // A handle id: the owner plus whatever that owner needs to tell its own

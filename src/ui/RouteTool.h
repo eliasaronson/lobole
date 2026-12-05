@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+// Routes in the viewport (docs/assemblies/routing.md#in-the-gui): the Route
+// command, its port glyphs and the port-to-port drag that makes a run, the
+// via handles, a clip dropped onto a run, and the live re-route while an
+// occurrence or a via is dragged. The route edits themselves are
+// ui/RouteActions.h; the panel section is ui/RoutePanel.h.
+//
+// Direct manipulation, not a pick sequence: press on a port and release on
+// another, and the run is made with defaults derived from the port's bore.
+
+#include "core/Occurrence.h"
+#include "core/Route.h"
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct PrimVertex;
+struct Ray;
+
+namespace ui {
+
+struct AppState;
+
+// A Frame of a part placed in the active assembly, where it stands: what a
+// route may stop on. Any Frame can be; one with a route block knows its
+// bore.
+struct RoutePort {
+  Connector at;      // {occurrence, inner path, frame}
+  std::string label; // "Pump: outlet"
+  glm::dvec3 origin{0.0};
+  glm::dvec3 z{0.0, 0.0, 1.0};
+  std::optional<double> boreMm; // the frame's route block's bore
+};
+
+// The Frames of every part placed in the active assembly (into placed
+// sub-assemblies too), where they stand now. Route parts have none.
+std::vector<RoutePort> ActiveRoutePorts(AppState& state);
+
+// The library type a new run of `kind` takes from a port of bore `boreMm`
+// (docs/ui/tool-sessions.md#defaults-and-refusals): the entries of that kind
+// whose outside diameter passes the bore; of those, `lastUsed` when it is
+// one, else the largest -- the closest fit. nullopt with `why` when no entry
+// fits ("no hose type fits a 6.0 mm bore: add one (add_route_type)").
+std::optional<std::string>
+RouteTypeForBore(const std::vector<route::RouteType>& project, RouteKind kind,
+                 double boreMm, const std::string& lastUsed, std::string* why);
+
+// The slack a new hose or cable is made with: 5 % longer than taut.
+inline constexpr double kNewRouteSlackPct = 5.0;
+
+// What the port-to-port drag makes: a run of the session's kind from `from`
+// through `vias` to `to`, its type from the bore of `from` (else of `to`),
+// slack 5 % on a hose or cable. Refused (0, `why` filled, nothing changed)
+// when neither frame has a bore, when no type fits it, or when the run does
+// not build -- the same refusal add_route gives. One undo step.
+uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
+                          const std::vector<RouteNode>& vias,
+                          const RoutePort& to, std::string* why);
+
+// The session: open while the Route command is on.
+struct RouteSession {
+  bool open = false;
+  RouteKind kind = RouteKind::Hose;
+  // The type last made with, per kind: the default when it fits again.
+  std::map<RouteKind, std::string> lastType;
+  // What the last gesture did or why it was refused, shown in the tool
+  // window until the next one.
+  std::string message;
+  bool refused = false;
+
+  // The port-to-port drag. `held` while the button is down; after a via is
+  // dropped, or after a click on a port without moving, the run follows
+  // the cursor with the button up, and the next click lands it.
+  struct PortDrag {
+    bool active = false;
+    bool held = false;
+    RoutePort from;
+    std::vector<RouteNode> vias;
+    std::vector<glm::dvec3> viaWorld; // where each via stands
+    glm::dvec3 cursor{0.0};
+    int hoverPort = -1; // a port under the cursor, into `ports`
+    bool moved = false;
+  } drag;
+
+  // A via handle being dragged: the route as it would be with the via where
+  // the cursor puts it, committed (one set_route) on release.
+  struct ViaDrag {
+    bool active = false;
+    uint64_t route = 0;
+    uint64_t node = 0;
+    glm::dvec3 world{0.0};       // where the via stands now
+    glm::dvec3 planeNormal{0.0}; // the camera's, when no surface is hit
+    Route working;
+  } via;
+
+  // The ports as last listed, and what they were listed for.
+  std::vector<RoutePort> ports;
+  uint64_t portsKey = 0;
+
+  // The route the panel shows the details of.
+  uint64_t selectedRoute = 0;
+  // What the last panel edit was refused for, shown under the route.
+  std::string panelMessage;
+  // A check row clicked: its worst place, marked in the viewport.
+  std::optional<glm::dvec3> marked;
+
+  // Live re-route (docs/assemblies/routing.md#in-the-gui): while something
+  // is dragged, each route whose input key moved is re-solved on a worker,
+  // latest wins, and drawn as an overlay line; the sweep comes at release.
+  struct LiveJob;
+  struct Live {
+    uint64_t shownKey = 0; // the key `lines` were solved at
+    std::vector<std::vector<glm::dvec3>> lines; // per branch
+    std::string error;
+    std::shared_ptr<LiveJob> job;
+  };
+  std::map<uint64_t, Live> live;
+  // How many live solves finished, for a test to wait on.
+  uint64_t liveSolves = 0;
+};
+
+// The session, made on first use.
+RouteSession& RouteSessionOf(AppState& state);
+// Whether the Route command is on (false with no session yet).
+[[nodiscard]] bool RouteToolOpen(const AppState& state);
+void OpenRouteTool(AppState& state);
+void CloseRouteTool(AppState& state);
+// Back to nothing: what a test resets between cases.
+void ResetRouteSession(AppState& state);
+
+// Publishes the port glyphs (the Route command on) and the via handles (the
+// command on, or a route selected in the panel) into
+// AppState::viewportHandles (HandleOwner::Route).
+void PublishRouteHandles(AppState& state);
+// The viewport input of the Route command and the via handles: true when it
+// took the mouse this frame. Called before the gizmo on an assembly tab.
+bool HandleRouteInput(AppState& state, bool overViewport);
+// Whether a route drag (a port drag or a via drag) is running.
+[[nodiscard]] bool RouteDragActive(const AppState& state);
+
+// Every frame: while an occurrence or a via is dragged, re-solves the
+// routes whose input moved (off the frame) and takes in what finished;
+// otherwise lets the live lines go.
+void UpdateLiveRoutes(AppState& state);
+// Whether the solve after a mate drag should leave the routes as they are:
+// true while the gizmo drags, so a drag never sweeps
+// (docs/assemblies/routing.md#performance).
+[[nodiscard]] bool RoutesHeldForDrag(const AppState& state);
+
+// The drag preview, the live lines, soft vias' balls and the marked check,
+// on top of the model.
+void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out);
+
+// After occurrence `occId` was dragged and released: each Frame of it that
+// now lies on a run (within the run's diameter of its centreline) and is
+// not already one of its stops joins that run as a clip, where it falls
+// (insert_route_node). Folded into the drag's undo step. Returns how many
+// it inserted; `why` gets a refusal.
+int DropClipsOnRoutes(AppState& state, uint64_t occId, std::string* why);
+
+// The Route command's tool window.
+void DrawRouteToolWindow(AppState& state);
+
+} // namespace ui

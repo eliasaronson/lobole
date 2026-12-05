@@ -7,6 +7,7 @@
 #include "ui/DerivedActions.h" // AuditPartRead
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
+#include "ui/RouteTool.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -322,7 +323,9 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   state.assembly->BumpVersion(); // solved transforms changed → renderer resync
   // Routes after the mates, so they follow them
   // (docs/assemblies/routing.md#where-the-solve-runs). No routes: one test.
-  if (!state.assembly->GetRoutes().empty())
+  // While the gizmo drags a mate, the routes are re-solved live as lines
+  // (UpdateLiveRoutes) and swept once at release: a drag never sweeps.
+  if (!state.assembly->GetRoutes().empty() && !RoutesHeldForDrag(state))
     (void)SyncRoutes(state, *state.assembly,
                      state.parts[static_cast<size_t>(state.activePart)].id);
   // Stamp the referenced parts' versions (A4): AssemblyPartsStale compares

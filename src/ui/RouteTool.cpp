@@ -1,0 +1,893 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "ui/RouteTool.h"
+
+#include "cad/FaceSelector.h"
+#include "core/AssemblySolve.h"
+#include "core/InputHash.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+#include "render/Camera.h"
+#include "render/SketchRenderer.h" // PrimVertex
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DragMath.h"       // GizmoScale
+#include "ui/PreviewFeature.h" // BeginToolWindowFrame
+#include "ui/RouteActions.h"
+#include "ui/SelectionPipeline.h" // SelectedOccurrenceId
+#include "ui/SketchOverlay.h"     // AppendPrimLine, AppendPrimDot
+#include "ui/ViewportHandle.h"
+#include "ui/ViewportHandleDraw.h" // AppendHandleRing
+
+#include "imgui.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <format>
+#include <thread>
+
+namespace ui {
+
+// One live solve on a worker: the route, its section and its nodes as they
+// stood when it was started, and what it built.
+struct RouteSession::LiveJob {
+  uint64_t key = 0;
+  Route route;
+  route::Section section;
+  route::Resolution res;
+  std::vector<std::vector<glm::dvec3>> lines;
+  std::string error;
+  std::atomic<bool> done{false};
+};
+
+namespace {
+
+// A handle's sub-id: a port (its index into the listed ports) or a via
+// (its route and node).
+constexpr uint64_t kPortTag = 1ull << 52;
+constexpr uint64_t kViaTag = 2ull << 52;
+constexpr uint64_t kTagMask = 0xFull << 52;
+uint64_t PortHandleId(size_t i) {
+  return HandleId(HandleOwner::Route, kPortTag | i);
+}
+uint64_t ViaHandleId(uint64_t route, uint64_t node) {
+  return HandleId(HandleOwner::Route,
+                  kViaTag | ((route & 0xFFFFFFFFull) << 16) | (node & 0xFFFF));
+}
+
+const glm::vec3 kPortColour(0.98f, 0.62f, 0.18f);     // a port with a bore
+const glm::vec3 kBarePortColour(0.55f, 0.55f, 0.58f); // a frame without one
+const glm::vec3 kViaColour(0.35f, 0.85f, 0.95f);
+const glm::vec4 kPreviewColour(0.98f, 0.62f, 0.18f, 1.0f);
+const glm::vec4 kLiveColour(0.35f, 0.85f, 0.95f, 1.0f);
+const glm::vec4 kSelectedColour(1.0f, 0.86f, 0.30f, 0.9f);
+const glm::vec4 kErrorColour(0.95f, 0.35f, 0.30f, 1.0f);
+
+Ray MouseRay(const AppState& state) {
+  const ImGuiIO& io = ImGui::GetIO();
+  return state.faceSelector->ScreenToWorldRay(
+      io.MousePos.x - state.viewportPos.x, io.MousePos.y - state.viewportPos.y,
+      static_cast<int>(state.viewportSize.x),
+      static_cast<int>(state.viewportSize.y), *state.camera);
+}
+
+float Grab(const AppState& state) { return 0.14f * GizmoScale(state); }
+
+// What the port list was made for: the assembly's version and every
+// document's, so an edit to a part that moves a frame lists them again.
+uint64_t PortsKey(AppState& state) {
+  inputhash::Hasher h;
+  h.U64(state.assembly ? state.assembly->Version() : 0);
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    h.U64(state.parts[i].id);
+    if (const Document* d = state.parts[i].doc.get())
+      h.U64(d->Version());
+    if (const AssemblyDocument* a = state.parts[i].assembly.get())
+      h.U64(a->Version());
+  }
+  return h.Digest();
+}
+
+const std::vector<RoutePort>& Ports(AppState& state) {
+  RouteSession& s = RouteSessionOf(state);
+  const uint64_t key = PortsKey(state);
+  if (key != s.portsKey) {
+    s.ports = ActiveRoutePorts(state);
+    s.portsKey = key;
+  }
+  return s.ports;
+}
+
+// The port under `ray`, or -1.
+int PortUnder(AppState& state, const Ray& ray) {
+  const std::vector<RoutePort>& ports = Ports(state);
+  const float L = 0.5f * GizmoScale(state);
+  std::vector<ViewportHandle> hs;
+  hs.reserve(ports.size());
+  for (const RoutePort& p : ports) {
+    ViewportHandle h;
+    h.origin = glm::vec3(p.origin);
+    h.dir = glm::vec3(p.z);
+    h.length = L;
+    hs.push_back(h);
+  }
+  return HitTestHandles(hs, ray, Grab(state));
+}
+
+// A body under `ray` that a via point can be put on: its occurrence (and
+// path into it), the point in that part's coordinates and in the world.
+// Route parts are left out: a run is placed by what it passes, not by
+// another run.
+struct BodyHit {
+  Connector at;
+  glm::dvec3 local{0.0}, world{0.0};
+};
+std::optional<BodyHit> BodyUnder(AppState& state, const Ray& ray) {
+  if (!state.faceSelector || !state.assembly)
+    return std::nullopt;
+  const RayHit hit = state.faceSelector->PickFace(ray);
+  if (!hit.hit)
+    return std::nullopt;
+  const DocumentRenderMesh* rm = nullptr;
+  for (const DocumentRenderMesh& m : state.gpu.documentMeshes)
+    if (m.meshId == hit.meshId)
+      rm = &m;
+  if (rm == nullptr || rm->occurrenceId == 0)
+    return std::nullopt;
+  const Occurrence* occ = state.assembly->FindById(rm->occurrenceId);
+  if (occ == nullptr || IsRoutePart(state, occ->partId))
+    return std::nullopt;
+  std::string path = std::to_string(occ->id);
+  for (const uint64_t id : rm->innerPath)
+    path += "/" + std::to_string(id);
+  const auto ph =
+      assembly::ResolvePath(*state.assembly, path, PartResolverFor(state),
+                            AssemblyResolverFor(state));
+  if (!ph)
+    return std::nullopt;
+  BodyHit out;
+  out.at.occurrenceId = occ->id;
+  out.at.innerPath = rm->innerPath;
+  out.world = glm::dvec3(hit.point);
+  glm::dvec3 p = glm::dvec3(glm::inverse(ph->world) * glm::dvec4(out.world, 1));
+  // A mirrored leaf's coordinates are reflected about its XZ plane, as
+  // route::Resolve reads them.
+  if (ph->mirrored)
+    p.y = -p.y;
+  out.local = p;
+  return out;
+}
+
+// Where the cursor is on the plane facing the camera through `through`.
+std::optional<glm::dvec3> OnViewPlane(const AppState& state, const Ray& ray,
+                                      const glm::dvec3& through) {
+  const glm::dvec3 n = glm::dvec3(state.camera->GetForward());
+  const glm::dvec3 o(ray.origin), d(ray.direction);
+  const double along = glm::dot(d, n);
+  if (std::abs(along) < 1e-9)
+    return std::nullopt;
+  const double t = glm::dot(through - o, n) / along;
+  if (t <= 0.0)
+    return std::nullopt;
+  return o + d * t;
+}
+
+std::string KindLabel(RouteKind k) {
+  switch (k) {
+  case RouteKind::Hose:
+    return "hose";
+  case RouteKind::Cable:
+    return "cable";
+  case RouteKind::Rigid:
+    return "hard line";
+  }
+  return "run";
+}
+
+// A cubic Hermite from `a` leaving along `ta` to `b` arriving along `tb`,
+// sampled: the preview's shape, the run's own family.
+void AppendHermite(const glm::dvec3& a, const glm::dvec3& ta,
+                   const glm::dvec3& b, const glm::dvec3& tb,
+                   std::vector<glm::dvec3>& out) {
+  const double L = glm::length(b - a);
+  const glm::dvec3 m0 = ta * L, m1 = tb * L;
+  constexpr int kN = 24;
+  for (int i = out.empty() ? 0 : 1; i <= kN; i++) {
+    const double t = static_cast<double>(i) / kN, t2 = t * t, t3 = t2 * t;
+    out.push_back((2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * m0 +
+                  (-2 * t3 + 3 * t2) * b + (t3 - t2) * m1);
+  }
+}
+
+void AppendPolyline(const std::vector<glm::dvec3>& pts, float halfPx,
+                    const glm::vec4& colour, std::vector<PrimVertex>& out) {
+  for (size_t i = 1; i < pts.size(); i++)
+    AppendPrimLine(glm::vec3(pts[i - 1]), glm::vec3(pts[i]), halfPx, colour,
+                   out);
+}
+
+std::vector<std::vector<glm::dvec3>> Lines(const route::Solved& s) {
+  std::vector<std::vector<glm::dvec3>> out;
+  for (const route::Solved::Branch& b : s.branches)
+    if (b.samples.size() >= 2)
+      out.push_back(b.samples);
+  if (out.empty() && s.samples.size() >= 2)
+    out.push_back(s.samples);
+  return out;
+}
+
+void Refuse(RouteSession& s, std::string why) {
+  s.message = std::move(why);
+  s.refused = true;
+}
+
+void EndPortDrag(RouteSession& s) { s.drag = RouteSession::PortDrag{}; }
+
+// The port drag landed on a port, a body or nothing.
+void LandPortDrag(AppState& state, const Ray& ray) {
+  RouteSession& s = RouteSessionOf(state);
+  RouteSession::PortDrag& d = s.drag;
+  d.held = false;
+  const std::vector<RoutePort>& ports = Ports(state);
+  const int at = PortUnder(state, ray);
+  if (at >= 0) {
+    const RoutePort& to = ports[static_cast<size_t>(at)];
+    const bool same = to.at.occurrenceId == d.from.at.occurrenceId &&
+                      to.at.innerPath == d.from.at.innerPath &&
+                      to.at.anchor.frameId == d.from.at.anchor.frameId;
+    if (same) {
+      if (d.vias.empty() && !d.moved)
+        return; // a click on the port: the run follows the cursor from it
+      Refuse(s, "A run cannot end on the port it starts from: release on "
+                "another port.");
+      return;
+    }
+    std::string why;
+    const RoutePort from = d.from;
+    const std::vector<RouteNode> vias = d.vias;
+    EndPortDrag(s);
+    if (const uint64_t id = MakeRouteBetween(state, from, vias, to, &why)) {
+      const Route* r = state.assembly->FindRouteById(id);
+      s.message = std::format("Made '{}': a {} from {} to {}.",
+                              r ? r->name : std::string("the route"),
+                              KindLabel(s.kind), from.label, to.label);
+      s.refused = false;
+      s.selectedRoute = id;
+    } else {
+      Refuse(s, "No run made: " + why);
+    }
+    return;
+  }
+  if (const auto body = BodyUnder(state, ray)) {
+    RouteNode via;
+    via.kind = RouteNodeKind::Via;
+    via.at = body->at;
+    via.pointMm = body->local;
+    d.vias.push_back(via);
+    d.viaWorld.push_back(body->world);
+    s.message = std::format("A via point on '{}'. Release on a port to "
+                            "finish, or on a part for another; Esc cancels.",
+                            [&] {
+                              const Occurrence* o = state.assembly->FindById(
+                                  body->at.occurrenceId);
+                              return o ? o->name : std::string("the part");
+                            }());
+    s.refused = false;
+    return;
+  }
+  EndPortDrag(s);
+  Refuse(s, "Released over nothing: no run made. Release on a port to make "
+            "the run, or on a part to pass a via point there.");
+}
+
+// The working copy of a route with its via moved to `world`.
+bool MoveVia(AppState& state, RouteSession::ViaDrag& v,
+             const glm::dvec3& world) {
+  for (RouteNode& n : v.working.nodes) {
+    if (n.id != v.node)
+      continue;
+    std::string path = std::to_string(n.at.occurrenceId);
+    for (const uint64_t id : n.at.innerPath)
+      path += "/" + std::to_string(id);
+    const auto ph =
+        assembly::ResolvePath(*state.assembly, path, PartResolverFor(state),
+                              AssemblyResolverFor(state));
+    if (!ph)
+      return false;
+    glm::dvec3 p = glm::dvec3(glm::inverse(ph->world) * glm::dvec4(world, 1));
+    if (ph->mirrored)
+      p.y = -p.y;
+    n.pointMm = p;
+    v.world = world;
+    return true;
+  }
+  return false;
+}
+
+// Where via `node` of `r` stands, from its last solve (where the run passed,
+// for a soft one: `at` is that; its own point is what the handle moves).
+std::optional<glm::dvec3> ViaPoint(AppState& state, const Route& r,
+                                   const RouteNode& n) {
+  std::string path = std::to_string(n.at.occurrenceId);
+  for (const uint64_t id : n.at.innerPath)
+    path += "/" + std::to_string(id);
+  const auto ph =
+      assembly::ResolvePath(*state.assembly, path, PartResolverFor(state),
+                            AssemblyResolverFor(state));
+  if (!ph)
+    return std::nullopt;
+  glm::dvec3 p = n.pointMm;
+  if (ph->mirrored)
+    p.y = -p.y;
+  (void)r;
+  return glm::dvec3(ph->world * glm::dvec4(p, 1.0));
+}
+
+bool ShowsVias(const RouteSession& s, const Route& r) {
+  return s.open || s.selectedRoute == r.id;
+}
+
+} // namespace
+
+std::vector<RoutePort> ActiveRoutePorts(AppState& state) {
+  std::vector<RoutePort> out;
+  if (!state.assembly)
+    return out;
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    if (inst.part == nullptr || !inst.visible ||
+        inst.part->RouteOwnerOf().IsSet())
+      continue;
+    const Occurrence* root = state.assembly->FindById(inst.rootOccurrenceId);
+    if (root == nullptr || state.assembly->OccurrenceSuppressed(root->id))
+      continue;
+    for (const auto& f : inst.part->GetFeatures()) {
+      const auto* fr = dynamic_cast<const FrameFeature*>(f.get());
+      if (fr == nullptr || !fr->GetError().empty() || fr->IsSuppressed())
+        continue;
+      RoutePort p;
+      p.at.occurrenceId = inst.rootOccurrenceId;
+      p.at.innerPath = inst.innerIds;
+      p.at.anchor.frameId = fr->GetId();
+      // The pose the route solve reads (route::Resolve): the top-level
+      // placement times the frame within it.
+      const auto local = assembly::ConnectorLocalFrame(
+          p.at, *state.assembly, parts, nullptr, assemblies);
+      if (!local)
+        continue;
+      const glm::dmat4 world = root->Rigid() * *local;
+      p.origin = glm::dvec3(world[3]);
+      p.z = glm::normalize(glm::dvec3(world[2]));
+      if (fr->route)
+        p.boreMm = fr->route->boreMm.value;
+      p.label =
+          (inst.path.empty() ? root->name : inst.path) + ": " + fr->GetName();
+      out.push_back(std::move(p));
+    }
+  }
+  return out;
+}
+
+std::optional<std::string>
+RouteTypeForBore(const std::vector<route::RouteType>& project, RouteKind kind,
+                 double boreMm, const std::string& lastUsed, std::string* why) {
+  const route::RouteType* best = nullptr;
+  const route::RouteType* last = nullptr;
+  for (const std::vector<route::RouteType>* list :
+       {&route::BuiltInTypes(), &project})
+    for (const route::RouteType& t : *list) {
+      if (t.role != route::TypeRole::Run || t.kind != kind ||
+          t.odMm > boreMm + 1e-9)
+        continue;
+      if (t.name == lastUsed)
+        last = &t;
+      if (best == nullptr || t.odMm > best->odMm)
+        best = &t;
+    }
+  if (last != nullptr)
+    return last->name;
+  if (best != nullptr)
+    return best->name;
+  if (why)
+    *why = std::format("no {} type fits a {:.1f} mm bore: add one "
+                       "(add_route_type), or set the frame's bore",
+                       route::KindName(kind), boreMm);
+  return std::nullopt;
+}
+
+uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
+                          const std::vector<RouteNode>& vias,
+                          const RoutePort& to, std::string* why) {
+  const auto fail = [&](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return uint64_t{0};
+  };
+  if (!state.assembly)
+    return fail("the active document is not an assembly");
+  RouteSession& s = RouteSessionOf(state);
+  const RoutePort* bored = from.boreMm ? &from : (to.boreMm ? &to : nullptr);
+  if (bored == nullptr)
+    return fail("'" + from.label + "' has no route bore, nor has '" + to.label +
+                "': set one on the frame (its Route bore), and the run's "
+                "size is taken from it");
+  std::string w;
+  const auto type = RouteTypeForBore(state.projectRouteTypes, s.kind,
+                                     *bored->boreMm, s.lastType[s.kind], &w);
+  if (!type)
+    return fail("'" + bored->label + "': " + w);
+  Route r;
+  r.kind = s.kind;
+  r.type = *type;
+  if (r.kind != RouteKind::Rigid)
+    r.slackPct = kNewRouteSlackPct;
+  uint64_t next = 1;
+  RouteNode a;
+  a.id = next++;
+  a.kind = RouteNodeKind::Stop;
+  a.at = from.at;
+  r.nodes.push_back(a);
+  for (RouteNode v : vias) {
+    v.id = next++;
+    r.nodes.push_back(v);
+  }
+  RouteNode b;
+  b.id = next++;
+  b.kind = RouteNodeKind::Stop;
+  b.at = to.at;
+  r.nodes.push_back(b);
+  const uint64_t id = AddRoute(state, std::move(r), &w);
+  if (id == 0)
+    return fail(w);
+  s.lastType[s.kind] = *type;
+  return id;
+}
+
+RouteSession& RouteSessionOf(AppState& state) {
+  if (!state.routeSession)
+    state.routeSession = std::make_shared<RouteSession>();
+  return *state.routeSession;
+}
+
+bool RouteToolOpen(const AppState& state) {
+  return state.routeSession && state.routeSession->open;
+}
+
+void OpenRouteTool(AppState& state) {
+  RouteSession& s = RouteSessionOf(state);
+  s.open = true;
+  s.message.clear();
+  s.refused = false;
+  EndPortDrag(s);
+  s.portsKey = 0; // listed again: a frame may have been added meanwhile
+}
+
+void CloseRouteTool(AppState& state) {
+  if (!state.routeSession)
+    return;
+  RouteSession& s = *state.routeSession;
+  s.open = false;
+  EndPortDrag(s);
+  s.message.clear();
+}
+
+void ResetRouteSession(AppState& state) { state.routeSession.reset(); }
+
+bool RouteDragActive(const AppState& state) {
+  return state.routeSession &&
+         (state.routeSession->drag.active || state.routeSession->via.active);
+}
+
+bool RoutesHeldForDrag(const AppState& state) { return state.gizmoDrag.active; }
+
+void PublishRouteHandles(AppState& state) {
+  if (!state.assembly || !state.routeSession || state.gizmoDrag.active)
+    return;
+  RouteSession& s = *state.routeSession;
+  const float scale = GizmoScale(state);
+  if (s.open) {
+    const std::vector<RoutePort>& ports = Ports(state);
+    for (size_t i = 0; i < ports.size(); i++) {
+      ViewportHandle h;
+      h.id = PortHandleId(i);
+      h.kind = HandleKind::Linear;
+      h.origin = glm::vec3(ports[i].origin);
+      h.dir = glm::vec3(ports[i].z);
+      h.length = 0.5f * scale;
+      h.color = ports[i].boreMm ? kPortColour : kBarePortColour;
+      if (s.drag.active && s.drag.hoverPort == static_cast<int>(i))
+        h.color = glm::min(h.color * 1.6f, glm::vec3(1.0f));
+      state.viewportHandles.push_back(h);
+    }
+  }
+  if (s.drag.active)
+    return;
+  const glm::vec3 facing =
+      state.camera ? state.camera->GetForward() : glm::vec3(0.0f, 0.0f, 1.0f);
+  for (const Route& r : state.assembly->GetRoutes()) {
+    if (!ShowsVias(s, r))
+      continue;
+    for (const RouteNode& n : r.nodes) {
+      if (n.kind != RouteNodeKind::Via)
+        continue;
+      std::optional<glm::dvec3> at;
+      if (s.via.active && s.via.route == r.id && s.via.node == n.id)
+        at = s.via.world;
+      else
+        at = ViaPoint(state, r, n);
+      if (!at)
+        continue;
+      ViewportHandle h;
+      h.id = ViaHandleId(r.id, n.id);
+      h.kind = HandleKind::Rotate; // a small ring facing the camera
+      h.origin = glm::vec3(*at);
+      h.dir = facing;
+      h.length = 0.06f * scale;
+      h.color = kViaColour;
+      state.viewportHandles.push_back(h);
+    }
+  }
+}
+
+bool HandleRouteInput(AppState& state, bool overViewport) {
+  if (!state.assembly || !state.routeSession || !state.faceSelector ||
+      !state.camera)
+    return false;
+  RouteSession& s = *state.routeSession;
+  const bool clicked =
+      overViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+  const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+  const Ray ray = MouseRay(state);
+
+  // A via handle being dragged: it moves on the surface of the part it is
+  // on (else on the plane facing the camera), and is set on release.
+  if (s.via.active) {
+    if (down && !released) {
+      std::optional<glm::dvec3> p;
+      if (const auto body = BodyUnder(state, ray);
+          body && body->at.occurrenceId ==
+                      s.via.working.FindNode(s.via.node)->at.occurrenceId)
+        p = body->world;
+      else
+        p = OnViewPlane(state, ray, s.via.world);
+      if (p)
+        (void)MoveVia(state, s.via, *p);
+      return true;
+    }
+    Route working = std::move(s.via.working);
+    const uint64_t id = s.via.route;
+    s.via = RouteSession::ViaDrag{};
+    std::string why;
+    if (SetRoute(state, id, std::move(working), &why)) {
+      s.message = "Via point moved.";
+      s.refused = false;
+    } else {
+      Refuse(s, "The via point stays where it was: " + why);
+    }
+    return true;
+  }
+
+  if (s.drag.active) {
+    RouteSession::PortDrag& d = s.drag;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      EndPortDrag(s);
+      s.message = "Cancelled: no run made.";
+      s.refused = false;
+      return true;
+    }
+    d.hoverPort = PortUnder(state, ray);
+    const glm::dvec3 anchor =
+        d.viaWorld.empty() ? d.from.origin : d.viaWorld.back();
+    if (d.hoverPort >= 0)
+      d.cursor = Ports(state)[static_cast<size_t>(d.hoverPort)].origin;
+    else if (const auto body = BodyUnder(state, ray))
+      d.cursor = body->world;
+    else if (const auto p = OnViewPlane(state, ray, anchor))
+      d.cursor = *p;
+    if (glm::length(d.cursor - d.from.origin) > 1e-9 && d.hoverPort < 0)
+      d.moved = true;
+    if (clicked)
+      d.held = true;
+    if (d.held && (released || !down))
+      LandPortDrag(state, ray);
+    return true;
+  }
+
+  if (!clicked || OwnerOf(state.hoveredHandle) != HandleOwner::Route)
+    return false;
+  const uint64_t sub = SubOf(state.hoveredHandle);
+  if ((sub & kTagMask) == kPortTag && s.open) {
+    const size_t i = static_cast<size_t>(sub & ~kTagMask);
+    const std::vector<RoutePort>& ports = Ports(state);
+    if (i >= ports.size())
+      return false;
+    EndPortDrag(s);
+    s.drag.active = true;
+    s.drag.held = true;
+    s.drag.from = ports[i];
+    s.drag.cursor = ports[i].origin;
+    s.message = "Release on another port to make the run, or on a part to "
+                "pass a via point there.";
+    s.refused = false;
+    return true;
+  }
+  if ((sub & kTagMask) == kViaTag) {
+    const uint64_t routeLow = (sub >> 16) & 0xFFFFFFFFull;
+    const uint64_t node = sub & 0xFFFF;
+    for (const Route& r : state.assembly->GetRoutes()) {
+      if ((r.id & 0xFFFFFFFFull) != routeLow)
+        continue;
+      const RouteNode* n = r.FindNode(node);
+      if (n == nullptr || n->kind != RouteNodeKind::Via)
+        return false;
+      const auto at = ViaPoint(state, r, *n);
+      if (!at)
+        return false;
+      s.via.active = true;
+      s.via.route = r.id;
+      s.via.node = node;
+      s.via.world = *at;
+      s.via.planeNormal = glm::dvec3(state.camera->GetForward());
+      s.via.working = r;
+      s.via.working.solved = nullptr;
+      s.via.working.error.clear();
+      s.selectedRoute = r.id;
+      return true;
+    }
+  }
+  return false;
+}
+
+void UpdateLiveRoutes(AppState& state) {
+  if (!state.routeSession)
+    return;
+  RouteSession& s = *state.routeSession;
+  const bool dragging =
+      state.assembly != nullptr && (state.gizmoDrag.active || s.via.active);
+  if (!dragging) {
+    // A worker still running holds its own job; letting go here costs it
+    // nothing but its answer.
+    s.live.clear();
+    return;
+  }
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  for (const Route& stored : state.assembly->GetRoutes()) {
+    const Route& r =
+        s.via.active && s.via.route == stored.id ? s.via.working : stored;
+    RouteSession::Live& L = s.live[stored.id];
+    if (L.job && L.job->done.load(std::memory_order_acquire)) {
+      L.lines = std::move(L.job->lines);
+      L.error = std::move(L.job->error);
+      L.shownKey = L.job->key;
+      L.job.reset();
+      s.liveSolves++;
+    }
+    std::string why;
+    const auto section =
+        route::ResolveSection(r, state.projectRouteTypes, &why);
+    if (!section)
+      continue;
+    route::Resolution res =
+        route::Resolve(*state.assembly, r, *section, parts, assemblies);
+    if (!res.error.empty()) {
+      L.lines.clear();
+      L.error = res.error;
+      L.shownKey = res.key;
+      continue;
+    }
+    if (res.key == L.shownKey || (L.job && L.job->key == res.key))
+      continue;
+    if (L.shownKey == 0 && stored.solved && res.key == stored.solvedKey) {
+      L.shownKey = res.key; // nothing it reads has moved: nothing to draw
+      continue;
+    }
+    if (L.job)
+      continue; // latest wins: the next frame starts one at the newest key
+    auto job = std::make_shared<RouteSession::LiveJob>();
+    job->key = res.key;
+    job->route = r;
+    job->route.solved = nullptr;
+    job->section = *section;
+    job->res = std::move(res);
+    L.job = job;
+    std::thread([job] {
+      std::string w;
+      if (const auto built =
+              route::Build(job->route, job->section, job->res, &w))
+        job->lines = Lines(*built);
+      else
+        job->error = w;
+      job->done.store(true, std::memory_order_release);
+    }).detach();
+  }
+}
+
+void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
+  if (!state.assembly || !state.routeSession)
+    return;
+  RouteSession& s = *state.routeSession;
+  // The run being dragged out of a port: the family the run is built in,
+  // leaving the port along its Z and arriving at a port against its Z.
+  if (s.drag.active) {
+    std::vector<glm::dvec3> pts;
+    glm::dvec3 a = s.drag.from.origin, ta = s.drag.from.z;
+    for (const glm::dvec3& v : s.drag.viaWorld) {
+      const glm::dvec3 dir =
+          glm::length(v - a) > 1e-9 ? glm::normalize(v - a) : ta;
+      AppendHermite(a, ta, v, dir, pts);
+      a = v;
+      ta = dir;
+    }
+    glm::dvec3 tb = glm::length(s.drag.cursor - a) > 1e-9
+                        ? glm::normalize(s.drag.cursor - a)
+                        : ta;
+    if (s.drag.hoverPort >= 0)
+      tb = -Ports(state)[static_cast<size_t>(s.drag.hoverPort)].z;
+    AppendHermite(a, ta, s.drag.cursor, tb, pts);
+    AppendPolyline(pts, 2.0f, kPreviewColour, out);
+    for (const glm::dvec3& v : s.drag.viaWorld)
+      AppendPrimDot(glm::vec3(v), 4.0f, kLiveColour, out);
+  }
+  // The runs as they will be when the drag is let go.
+  for (const auto& [id, L] : s.live) {
+    const Route* r = state.assembly->FindRouteById(id);
+    if (r == nullptr || (r->solved && L.shownKey == r->solvedKey))
+      continue;
+    for (const auto& line : L.lines)
+      AppendPolyline(line, 2.0f, kLiveColour, out);
+  }
+  // The route the panel shows, and the balls of its soft vias.
+  const glm::vec3 facing =
+      state.camera ? state.camera->GetForward() : glm::vec3(0.0f, 0.0f, 1.0f);
+  for (const Route& r : state.assembly->GetRoutes()) {
+    const bool selected = r.id == s.selectedRoute;
+    if (selected && r.solved && s.live.empty())
+      for (const auto& line : Lines(*r.solved))
+        AppendPolyline(line, 1.0f,
+                       r.error.empty() ? kSelectedColour : kErrorColour, out);
+    if (!ShowsVias(s, r))
+      continue;
+    for (const RouteNode& n : r.nodes)
+      if (n.kind == RouteNodeKind::Via && n.radiusMm > 0.0)
+        if (const auto at = ViaPoint(state, r, n))
+          AppendHandleRing(glm::vec3(*at), facing,
+                           static_cast<float>(n.radiusMm),
+                           glm::vec4(kViaColour, 0.45f), out);
+  }
+  if (s.marked)
+    AppendPrimDot(glm::vec3(*s.marked), 6.0f, kErrorColour, out);
+}
+
+int DropClipsOnRoutes(AppState& state, uint64_t occId, std::string* why) {
+  if (!state.assembly || state.assembly->GetRoutes().empty())
+    return 0;
+  // Listed fresh: the drag just moved the frames.
+  const std::vector<RoutePort> ports = ActiveRoutePorts(state);
+  int inserted = 0;
+  for (const RoutePort& p : ports) {
+    if (p.at.occurrenceId != occId)
+      continue;
+    // The run it lies on, nearest first.
+    uint64_t best = 0;
+    double bestD = 1e300;
+    for (const Route& r : state.assembly->GetRoutes()) {
+      if (!r.solved || !r.error.empty())
+        continue;
+      bool already = false;
+      for (const RouteNode& n : r.nodes)
+        already = already || (n.kind == RouteNodeKind::Stop &&
+                              n.at.occurrenceId == p.at.occurrenceId &&
+                              n.at.innerPath == p.at.innerPath &&
+                              n.at.anchor.frameId == p.at.anchor.frameId);
+      if (already)
+        continue;
+      double d = 0.0;
+      (void)route::NearestArcLength(*r.solved, p.origin, &d);
+      const double reach = std::max(r.solved->section.odMm, 1e-6);
+      if (d <= reach && d < bestD) {
+        bestD = d;
+        best = r.id;
+      }
+    }
+    if (best == 0)
+      continue;
+    RouteNode clip;
+    clip.kind = RouteNodeKind::Stop;
+    clip.at = p.at;
+    std::string w;
+    if (InsertRouteNode(state, best, clip, std::nullopt, &w) != 0) {
+      // Folded into the drag's step: one undo takes the move and the clip.
+      DropAssemblySnapshot(state);
+      inserted++;
+      RouteSession& s = RouteSessionOf(state);
+      const Route* r = state.assembly->FindRouteById(best);
+      s.message = std::format("'{}' clipped into '{}'.", p.label,
+                              r ? r->name : std::string("the route"));
+      s.refused = false;
+    } else {
+      RouteSession& s = RouteSessionOf(state);
+      Refuse(s, "'" + p.label + "' lies on a run but was not clipped in: " + w);
+      if (why)
+        *why = w;
+    }
+  }
+  return inserted;
+}
+
+void DrawRouteToolWindow(AppState& state) {
+  BeginToolWindowFrame(state, "Route");
+  RouteSession& s = RouteSessionOf(state);
+  if (state.assembly == nullptr) {
+    ImGui::TextWrapped("A route runs between parts of an ASSEMBLY. Switch to "
+                       "an assembly tab.");
+    if (ImGui::Button("Close###route_done_notab"))
+      CloseRouteTool(state);
+    ImGui::End();
+    return;
+  }
+  ImGui::TextDisabled("Kind");
+  const struct {
+    RouteKind kind;
+    const char* label;
+  } kinds[] = {{RouteKind::Hose, "Hose###route_kind_hose"},
+               {RouteKind::Cable, "Cable###route_kind_cable"},
+               {RouteKind::Rigid, "Hard line###route_kind_rigid"}};
+  for (size_t i = 0; i < std::size(kinds); i++) {
+    if (i > 0)
+      ImGui::SameLine();
+    ImGui::BeginDisabled(s.kind == kinds[i].kind);
+    if (ImGui::Button(kinds[i].label))
+      s.kind = kinds[i].kind;
+    ImGui::EndDisabled();
+  }
+  const std::vector<RoutePort>& ports = Ports(state);
+  size_t bored = 0;
+  for (const RoutePort& p : ports)
+    bored += p.boreMm ? 1 : 0;
+  if (ports.empty())
+    ImGui::TextWrapped("No part here has a Frame to route from. Add a Frame "
+                       "where the run leaves a part (Z along the run), with "
+                       "a route bore.");
+  else
+    ImGui::TextWrapped(
+        "Drag from a port to another port. Release on a part on the way to "
+        "pass a via point there. %zu frame%s, %zu with a route bore "
+        "(orange).",
+        ports.size(), ports.size() == 1 ? "" : "s", bored);
+  if (!s.message.empty()) {
+    ImGui::Spacing();
+    if (s.refused)
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+    ImGui::TextWrapped("%s", s.message.c_str());
+    if (s.refused)
+      ImGui::PopStyleColor();
+  }
+  // Routes that do not build, here as well as in the panel: a run the
+  // gesture just moved out of reach says so where the gesture was made.
+  int errored = 0;
+  for (const Route& r : state.assembly->GetRoutes())
+    errored += r.error.empty() ? 0 : 1;
+  if (errored > 0) {
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+    ImGui::TextWrapped("%d route%s do%s not build:", errored,
+                       errored == 1 ? "" : "s", errored == 1 ? "es" : "");
+    for (const Route& r : state.assembly->GetRoutes())
+      if (!r.error.empty())
+        ImGui::BulletText("%s: %s", r.name.c_str(), r.error.c_str());
+    ImGui::PopStyleColor();
+  }
+  ImGui::Separator();
+  if (ImGui::Button("Done###route_done"))
+    CloseRouteTool(state);
+  ImGui::End();
+}
+
+} // namespace ui

@@ -119,6 +119,22 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
 - **Mates** — a glyph per type, then the mate's name or "A – B" (the two
   occurrences it joins), the type as a dim tail; red with the reason in the
   tooltip when it failed to solve. The mate list uses `clickClears`.
+- **Joints**.
+- **Routes** (`src/ui/RoutePanel.cpp`, `###route_section`; its header says
+  "some do not build" when one does not) — a row per route
+  (`###route_row_<id>`): the kind and length as its tail, red with a
+  warning glyph and the reason in the tooltip when it does not build.
+  Right-click: Remove. A click opens the route under its row: its type
+  (`###route_type_<id>`, the library's entries of its kind), its length
+  mode (`###route_length_mode_<id>`: taut, slack `###route_slack_<id>`, or
+  a cut length `###route_fixed_<id>`) with the length, taut and reach, its
+  checks coloured by verdict (a click frames the worst place and marks it),
+  its nodes (a via's **Soft** `###route_soft_<id>_<node>` and its radius
+  `###route_radius_<id>_<node>`), and a loom's wire table (name, from, to,
+  type, colour, part number, each cell `###wire_<field>_<id>_<row>`). Each
+  edit is one `set_route`, so one undo step; a refused one says why under
+  the route and changes nothing
+  ([routing in the GUI](../assemblies/routing.md#in-the-gui)).
 - **Relations**.
 
 Editors float. A double-click (or Edit) opens an occurrence's or a relation's

@@ -1,6 +1,6 @@
 # Viewport handles and direct manipulation
 
-Arrows and arcs you drag in the viewport. Four owners publish them, one hit
+Arrows and arcs you drag in the viewport. Five owners publish them, one hit
 test says which one is under the cursor, and one drawer draws them all.
 
 | owner | what it drags | grab payload | on release |
@@ -9,6 +9,7 @@ test says which one is under the cursor, and one drawer draws them all.
 | section (same module) | the active section's offset — view state, no document | `handleDrag` | nothing |
 | gizmo (`src/ui/GizmoInput.cpp`) | an occurrence's transform, a mate DOF, an exploded-view offset, a CAM job part's placement | `AppState::gizmoDrag` | one snapshot per drag, then solve |
 | simulation force load (`StudyPanel.cpp`, `HandleLoadDragInput`) | the load's magnitude | `SimulationState::loadDrag` | one `SimUndoGuard` step on the simulation, from a snapshot taken at grab |
+| routes (`src/ui/RouteTool.cpp`, `HandleRouteInput`) | a port glyph (an arrow along a Frame's Z, while the Route command is on): a new run dragged out of it; a via point (a small ring facing the camera, while the command is on or its route is selected in the panel): the via, over the part it is on | `RouteSession::drag`, `RouteSession::via` | a port dropped on a port makes the run (`add_route`, one step); a via is set once (`set_route`, one step) |
 
 ## The shared layer
 

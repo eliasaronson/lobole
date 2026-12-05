@@ -7,6 +7,7 @@
 #include "ui/DrawingPanel.h"
 #include "ui/FitTool.h"
 #include "ui/ListSelection.h"
+#include "ui/RouteTool.h"
 #include "ui/ScanCompareTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/StudyPanel.h"
@@ -367,8 +368,8 @@ void HandleViewportInput(AppState& state) {
   if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !ImGui::GetIO().WantTextInput &&
       !state.slotPick.Active() && !state.mateTool.active &&
       !state.fastenerTool.open && !state.bearingTool.open &&
-      !state.jointTool.open && !state.sketchEdit.IsEditing() &&
-      state.editFeatureId == 0) {
+      !state.jointTool.open && !RouteToolOpen(state) &&
+      !state.sketchEdit.IsEditing() && state.editFeatureId == 0) {
     DeleteSelection(state);
   }
 
@@ -384,6 +385,12 @@ void HandleViewportInput(AppState& state) {
     }
 
     UpdateHandleHover(state, overViewport);
+
+    // The Route command's ports and the via handles
+    // (docs/assemblies/routing.md#in-the-gui): before the gizmo, so a port
+    // at a part's origin is the port, and a drag in progress keeps the mouse.
+    if (HandleRouteInput(state, overViewport))
+      return;
 
     // The drag gizmo gets first shot: a live drag continues even off-viewport,
     // and a click on a handle starts one (consuming the click so it doesn't

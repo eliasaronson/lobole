@@ -321,38 +321,12 @@ refused before the handler runs, and every unit is in the name
 
 ## GUI
 
-Direct manipulation, not a pick sequence: two-click pick sequences were the
-part of the mate tool users could not use.
-
-- **Drag from a port to a port.** With the Route command active
-  (`###tb_route`, `src/ui/Commands.cpp`, `src/ui/Toolbar.cpp`), every Frame
-  with a route block shows a small glyph at its origin, pointing along Z.
-  - Press on one and drag: a taut preview run follows the cursor out of
-    that port.
-  - Release on another port's glyph: a hose is created between them.
-  - The defaults derive from the ports: the type is the library entry of
-    that kind whose OD fits the first port's `bore_mm` (the last one used
-    when several do), slack 5 %. A port with no bore refuses visibly ("this
-    frame has no route bore: set one on the frame"), and so does a bore no
-    type fits ("no hose type fits a 9.5 mm bore: add one"), which is what
-    the `defaults/*` suite requires. The panel swaps the type afterwards.
-  - Releasing anywhere else drops a via point on the body under the
-    cursor, and the drag continues from it.
-- **A clip joins a run by being dropped on it.** Dragging a clip
-  occurrence with the gizmo so that its frame comes within the run's
-  diameter of the curve inserts it as a stop at that arc length
-  (`insert_route_node`).
-- **Moving re-routes, live.** While any occurrence is dragged (`PushOccurrenceLive`, `src/ui/GizmoInput.cpp`),
-  the routes that touch it re-solve their centrelines every frame (µs) and
-  draw them as an overlay line. The sweep and part rewrite happen at
-  release, as the gizmo already solves mates at release.
-  - A via point is a handle (`HandleOwner::Route`,
-    `src/ui/ViewportHandle.h`) and moves on the surface it lies on.
-- **The panel.** A Routes section in `src/ui/OccurrencePanel.cpp`, beside
-  Joints, shows:
-  - kind, section, length mode;
-  - the checks with their status (click one to frame its worst place);
-  - the wire table (editable cells, R3).
+Landed (R5): docs/assemblies/routing.md#in-the-gui is what it built. Two
+places where the code made this plan wrong: any Frame can be a stop, so
+every Frame shows a port glyph (grey without a route bore, and a drag that
+finds a bore on neither end is refused); and the panel section is its own
+file, `src/ui/RoutePanel.cpp`, drawn beside Joints by
+`src/ui/OccurrencePanel.cpp`.
 
 ## Format
 
@@ -427,18 +401,8 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
    built, and fs_ev's brake hoses, motor hoses and phase cables are checked
    over the corner's travel and lock by it
    (`stage_systems.routes_over_motion`, generators/fs_ev/README.md).
-4. **R5: GUI.**
-   - What lands: the Route command, port glyphs, the port-to-port drag,
-     clip drop, live re-route during a gizmo drag, via handles, and the
-     panel section.
-   - Verified by GUI tests:
-     - `routes/drag_port_to_port_makes_a_hose`;
-     - `routes/dropping_a_clip_on_a_hose_inserts_it`;
-     - `routes/dragging_a_clip_reroutes_live`;
-     - the `defaults/route` case (the defaults from the bore, the visible
-       refusal without one).
-   - `render_pixel_smoke.py` passes, since the overlay touches
-     `RendererSync.cpp`.
+4. **R5: GUI**: landed; docs/assemblies/routing.md (#in-the-gui) is
+   what it built, with its GUI tests (`routes/*`, `defaults/route`).
 5. **R6: the flattened harness drawing.**
    - What lands: a drawing view that lays the tree out at true length from
      a picked root (segments straight, breakout angles fanned), with labels

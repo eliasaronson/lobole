@@ -369,6 +369,10 @@ const Binding kDefaults[] = {
     // docs/assemblies/README.md#joints-and-attachment
     {"assembly.joint", Context::Assembly,
      "Joint (weld, bond, clamp: pick two faces that touch)", "Mates", ""},
+    // docs/assemblies/routing.md#in-the-gui: drag from a port to a port.
+    {"assembly.route", Context::Assembly,
+     "Route (a hose, cable or hard line: drag from port to port)", "Routes",
+     "R"},
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // "X" for the explode, "M" for motion; both open the floating tool window,

@@ -239,6 +239,8 @@ void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
   // floats over the viewport of a document it knows nothing about.
   state.explodeToolOpen = false;
   state.motionToolOpen = false;
+  // The Route command, its drag and the panel's route (ui/RouteTool.h).
+  state.routeSession.reset();
   // Force a resync even if the version counters happen to collide
   state.gpu.syncedDocumentVersion = UINT64_MAX;
 }

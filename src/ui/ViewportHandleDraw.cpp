@@ -4,6 +4,7 @@
 #include "ui/ViewportHandleDraw.h"
 
 #include "ui/RayMath.h"       // PerpTo
+#include "ui/RouteTool.h"     // RouteSession
 #include "ui/SketchOverlay.h" // AppendPrimLine
 #include "ui/ViewportHandle.h"
 
@@ -22,6 +23,11 @@ uint64_t ActiveHandleId(const AppState& state) {
                ? HandleId(HandleOwner::Section, state.handleDrag.sectionId)
                : HandleId(HandleOwner::Feature,
                           static_cast<uint64_t>(state.handleDrag.param));
+  if (state.routeSession && state.routeSession->via.active)
+    return HandleId(
+        HandleOwner::Route,
+        (2ull << 52) | ((state.routeSession->via.route & 0xFFFFFFFFull) << 16) |
+            (state.routeSession->via.node & 0xFFFF));
   if (state.simulation.loadDrag.active)
     return HandleId(HandleOwner::Load, state.simulation.loadDrag.loadId);
   return 0;

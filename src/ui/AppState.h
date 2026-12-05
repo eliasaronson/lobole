@@ -84,6 +84,7 @@ struct GLFWwindow;
 namespace ui {
 
 struct OpenJob;   // ui/OpenJob.h
+struct RouteSession; // ui/RouteTool.h
 class DiskPoller; // ui/DiskPoller.h
 
 // Per-part tessellation + GPU asset cache; see AppState::partRenderCache.
@@ -2475,6 +2476,13 @@ struct AppState {
     std::string found;
     bool alike = false;
   } jointTool;
+
+  // The Route command, the via handles, the routes panel's selection and the
+  // live re-route while something is dragged (ui/RouteTool.h,
+  // docs/assemblies/routing.md#in-the-gui). Behind a pointer so the session
+  // can change without rebuilding everything that includes this header;
+  // made on first use (RouteSessionOf).
+  std::shared_ptr<RouteSession> routeSession;
 
   // The last "Check attachment" answer (docs/assemblies/README.md
   // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating

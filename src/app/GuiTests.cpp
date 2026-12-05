@@ -33,6 +33,7 @@ void RegisterGuiTests(ImGuiTestEngine* engine, ui::AppState* state) {
   RegisterViewportGuiTests(engine);
   RegisterAssemblyGuiTests(engine);
   RegisterFlexibleGuiTests(engine);
+  RegisterRouteGuiTests(engine);
   RegisterDrawingGuiTests(engine);
   RegisterCamGuiTests(engine);
   RegisterSimulationGuiTests(engine);

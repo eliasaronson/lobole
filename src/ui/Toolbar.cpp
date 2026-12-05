@@ -4,6 +4,7 @@
 #include "ui/Toolbar.h"
 #include "ui/AssemblyActions.h"
 #include "ui/JobActions.h" // ActiveCamSetup
+#include "ui/RouteTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/SimulationView.h" // SimStoredBytesOf
 #include "ui/StudyHost.h"
@@ -1317,6 +1318,12 @@ void DrawAssemblyToolbar(AppState& state) {
   CommandButton(state, "###tb_joint", "assembly.joint",
                 "Joint (a weld, bond or clamp between two faces that touch)",
                 state.jointTool.open);
+  // A hose, cable or hard line between two ports
+  // (docs/assemblies/routing.md#in-the-gui).
+  CommandButton(state, "###tb_route", "assembly.route",
+                "Route (drag from a port to another: a hose, cable or hard "
+                "line, sized from the port's bore)",
+                RouteToolOpen(state));
   Divider();
   // The two viewport modes. They open the floating tool window rather than a
   // panel section, so they belong on the bar with the other tools that do

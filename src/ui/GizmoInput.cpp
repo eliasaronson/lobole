@@ -62,6 +62,7 @@
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/PreviewFeature.h"
+#include "ui/RouteTool.h"
 #include "ui/SketchInteraction.h" // SketchUVToScreen
 #include <nlohmann/json.hpp>
 
@@ -1024,10 +1025,19 @@ bool HandleGizmoInput(AppState& state, const Ray& screenRay, bool clicked,
     if (released || !down || !occ || (g.mateId && !mate)) {
       g.active = false;
       if (state.assembly) {
-        if (g.explodeView)
+        if (g.explodeView) {
           state.assembly->BumpVersion(); // view edit: resync, nothing to solve
-        else
+        } else {
           SolveActiveAssembly(state); // one undo step + resync
+          // A clip let go on a run joins it, in the same undo step
+          // (docs/assemblies/routing.md#in-the-gui). Not when the part did
+          // not move: a click on the gizmo is not a drop.
+          const bool moved = g.mateId != 0 || occ == nullptr ||
+                             occ->position != g.startPos ||
+                             occ->orientation != g.startRot;
+          if (occ != nullptr && moved)
+            (void)DropClipsOnRoutes(state, occ->id, nullptr);
+        }
       }
       return true;
     }

@@ -190,6 +190,14 @@ origin that misses the body. Examples in the code:
   direction, with no floor. With no source body there is nothing to repeat:
   the spacing stays 0 and the preview names the missing source
   (`defaults/pattern_without_a_source_body`).
+- A run dragged from port to port with the Route command takes its type
+  from the bore of the port it starts at (else of the one it lands on):
+  the library entry of the session's kind whose outside diameter passes
+  that bore -- the one last used when it does, else the largest, the
+  closest fit -- and slack 5 % on a hose or cable. Neither port with a
+  bore, or no entry passing it, is refused in the Route window naming
+  which and why, and nothing is made (`defaults/route`;
+  [routing in the GUI](../assemblies/routing.md#in-the-gui)).
 - Picking a cylindrical face into the Thread tool sizes it: the ISO metric
   coarse size whose major diameter (a boss) or tap drill (a hole) is
   nearest the face's diameter (`defaults/thread_takes_the_faces_size`).

@@ -1053,6 +1053,7 @@ set(app_sources
     src/app/guitests/GuiTestsDemo.cpp
     src/app/guitests/GuiTestsAssembly.cpp
     src/app/guitests/GuiTestsFlexible.cpp
+    src/app/guitests/GuiTestsRoutes.cpp
     src/app/guitests/GuiTestsDrawing.cpp
     src/app/guitests/GuiTestsCam.cpp
     src/app/guitests/GuiTestsSimulation.cpp
@@ -1143,6 +1144,8 @@ set(app_sources
     src/ui/RetainingRingActions.cpp
     src/ui/FastenerActions.cpp
     src/ui/RouteActions.cpp
+    src/ui/RoutePanel.cpp
+    src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/MotionVideo.cpp
     src/ui/SequencePlayback.cpp
@@ -1259,6 +1262,7 @@ if(NOT ENABLE_TEST_ENGINE)
        src/app/guitests/GuiTestsDemo.cpp
        src/app/guitests/GuiTestsAssembly.cpp
        src/app/guitests/GuiTestsFlexible.cpp
+       src/app/guitests/GuiTestsRoutes.cpp
        src/app/guitests/GuiTestsDrawing.cpp
        src/app/guitests/GuiTestsCam.cpp
        src/app/guitests/GuiTestsSimulation.cpp

@@ -24,6 +24,7 @@
 #include "ui/JobActions.h"
 #include "ui/OpenJob.h"
 #include "ui/ProjectActions.h"
+#include "ui/RouteTool.h"
 #include "ui/SelectionPipeline.h" // SelectFeature (the fixtures)
 #include "ui/SequencePlayback.h"
 #include "ui/TemplateActions.h"
@@ -215,6 +216,7 @@ void ResetAppForTest() {
   // Their ghosts go with them on the next frame's sync.
   s_App->bearingTool = {};
   s_App->jointTool = {};
+  ui::ResetRouteSession(*s_App); // the Route command, its drag, its panel
   s_App->fastenerTool = {};
   s_App->dimTool = {};
   s_App->drawingNoteTool = {};
