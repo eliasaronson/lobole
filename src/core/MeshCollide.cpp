@@ -3,13 +3,17 @@
 
 #include "core/MeshCollide.h"
 
+#include "core/Parallel.h"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <unordered_map>
 
+#include <TopExp_Explorer.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_TShape.hxx>
 
@@ -425,6 +429,68 @@ void Mesh::Descend(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
   }
 }
 
+namespace {
+
+std::atomic<uint64_t> g_triangleTests{0};
+std::atomic<bool> g_planeBound{true};
+
+// A triangle's plane, for PastPlane: its normal (not unit), the normal's
+// length, and whether the triangle is fat enough for the normal to be
+// trusted (the sine of its corner at least 1e-3; a sliver's cross product
+// loses its direction to cancellation, and a sliver is measured in full).
+struct TriPlane {
+  glm::dvec3 n{0.0};
+  double len = 0.0;
+  bool ok = false;
+};
+TriPlane PlaneOf(const glm::dvec3* T) {
+  const glm::dvec3 e0 = T[1] - T[0], e1 = T[2] - T[0];
+  TriPlane p;
+  p.n = glm::cross(e0, e1);
+  const double len2 = glm::dot(p.n, p.n);
+  p.ok = len2 > 0.0 && len2 >= 1e-6 * glm::dot(e0, e0) * glm::dot(e1, e1);
+  if (p.ok)
+    p.len = std::sqrt(len2);
+  return p;
+}
+
+// Whether triangle Q lies wholly beyond the plane of the triangle at P0, by
+// more than sqrt(cut2): then no point of Q is within sqrt(cut2) of that
+// triangle, and their distance need not be measured to know it cannot be.
+//
+// The distance to a triangle is at least the distance to its plane. `slack`
+// (a length) covers the rounding of the three dot products and of the
+// distance the full test would have computed, both a few 1e-13 of the
+// coordinates' size, so a pair passed over is one the full test could not
+// have put within the cut-off either: the answers are the same to the bit.
+bool PastPlane(const TriPlane& plane, const glm::dvec3& P0, const glm::dvec3* Q,
+               double cut2, double slack) {
+  if (!plane.ok)
+    return false;
+  const double s0 = glm::dot(plane.n, Q[0] - P0);
+  const double s1 = glm::dot(plane.n, Q[1] - P0);
+  const double s2 = glm::dot(plane.n, Q[2] - P0);
+  double nearest;
+  if (s0 > 0.0 && s1 > 0.0 && s2 > 0.0)
+    nearest = std::min(s0, std::min(s1, s2));
+  else if (s0 < 0.0 && s1 < 0.0 && s2 < 0.0)
+    nearest = -std::max(s0, std::max(s1, s2));
+  else
+    return false;
+  const double clear = nearest - slack * plane.len;
+  return clear > 0.0 &&
+         clear * clear > cut2 * (plane.len * plane.len) * (1.0 + 1e-9);
+}
+
+} // namespace
+
+namespace testing {
+uint64_t TriangleTests() {
+  return g_triangleTests.load(std::memory_order_relaxed);
+}
+void PlaneBound(bool on) { g_planeBound.store(on, std::memory_order_relaxed); }
+} // namespace testing
+
 void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
                 const glm::dmat4& bToA, double limit2, double& best2,
                 std::map<std::pair<uint32_t, uint32_t>, double>* pairs,
@@ -454,9 +520,28 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
       glm::dvec3 v[3];
       glm::dvec3 lo, hi;
       uint32_t face, index;
+      TriPlane plane;
     };
     thread_local std::vector<Placed> placed;
     placed.resize(b.count);
+    // A TRIANGLE BEYOND THE OTHER'S PLANE. The boxes say little where the
+    // triangles are long and lie askew: a tube's side is strips its whole
+    // length, each strip's box is the tube's, and a tab 160 mm from a
+    // diagonal tube had every one of its triangles measured against every
+    // strip, 100 ms a measure. A triangle wholly beyond the other's plane
+    // by more than the cut-off cannot be within it (PastPlane), which a
+    // few dot products tell
+    // (docs/inspect/README.md#a-triangle-beyond-the-others-plane).
+    const bool planes = g_planeBound.load(std::memory_order_relaxed);
+    double slack = 0.0;
+    if (planes) {
+      double size = 0.0; // the coordinates' size, for the rounding's slack
+      for (int k = 0; k < 3; k++)
+        size = std::max({size, std::abs(a.lo[k]), std::abs(a.hi[k]),
+                         std::abs(bLo[k]), std::abs(bHi[k])});
+      slack = 4e-12 * (size + 1.0);
+    }
+    uint64_t tested = 0;
     for (uint32_t j = 0; j < b.count; j++) {
       const Tri& tb = other.m_tris[other.m_order[b.start + j]];
       Placed& q = placed[j];
@@ -467,16 +552,24 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
       q.hi = glm::max(q.v[0], glm::max(q.v[1], q.v[2]));
       q.face = tb.face;
       q.index = other.m_order[b.start + j];
+      if (planes)
+        q.plane = PlaneOf(q.v);
     }
     for (uint32_t i = 0; i < a.count; i++) {
       const Tri& ta = m_tris[m_order[a.start + i]];
       const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
       if (BoxDistance2(ta.lo, ta.hi, bLo, bHi) > (pairs ? limit2 : best2))
         continue;
+      const TriPlane planeA = planes ? PlaneOf(A) : TriPlane{};
       for (uint32_t j = 0; j < b.count; j++) {
         const Placed& q = placed[j];
-        if (BoxDistance2(ta.lo, ta.hi, q.lo, q.hi) > (pairs ? limit2 : best2))
+        const double cut2 = pairs ? limit2 : best2;
+        if (BoxDistance2(ta.lo, ta.hi, q.lo, q.hi) > cut2)
           continue;
+        if (planes && (PastPlane(planeA, A[0], q.v, cut2, slack) ||
+                       PastPlane(q.plane, q.v[0], A, cut2, slack)))
+          continue;
+        tested++;
         const double d2 = TriangleDistance2(A, q.v);
         if (pairs != nullptr) {
           if (d2 <= limit2) {
@@ -493,11 +586,14 @@ void Mesh::Walk(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
             *at = {ta.face, q.face};
           if (tris != nullptr)
             *tris = {m_order[a.start + i], q.index};
-          if (best2 <= 0.0)
+          if (best2 <= 0.0) {
+            g_triangleTests.fetch_add(tested, std::memory_order_relaxed);
             return; // touching or crossing; nothing can beat it
+          }
         }
       }
     }
+    g_triangleTests.fetch_add(tested, std::memory_order_relaxed);
     return;
   }
   // Descend the one that is not a leaf, NEARER CHILD FIRST: a tight bound
@@ -946,6 +1042,108 @@ bool WithinTolerance(const CADShape& a, const glm::dmat4& xfA,
 }
 
 void Warm(const CADShape& shape) { (void)CachedMesh(shape); }
+
+void WarmAll(const std::vector<const CADShape*>& shapes,
+             const std::function<bool()>& stop) {
+  // Locked from the first lookup to the last store: a CachedMesh on another
+  // thread waits, as it waits for one build, and cannot start a mesher on a
+  // shape a worker here is meshing.
+  std::lock_guard<std::mutex> lock(g_mutex);
+  struct Item {
+    const CADShape* shape = nullptr;
+    uint64_t key = 0;
+    std::shared_ptr<const Mesh> built;
+    bool failed = false;
+    bool skipped = false; // `stop` answered first
+  };
+  std::vector<Item> items;
+  {
+    std::unordered_map<uint64_t, bool> seen;
+    for (const CADShape* s : shapes) {
+      if (s == nullptr || !s->IsValid())
+        continue;
+      const uint64_t key = s->PlacementId();
+      if (key == 0 || g_cache.contains(key) || !seen.emplace(key, true).second)
+        continue;
+      items.push_back({s, key, nullptr, false, false});
+    }
+  }
+  if (items.empty())
+    return;
+  if (g_cache.size() + items.size() >= g_pruneAt)
+    PruneUnheld();
+  if (items.size() == 1) {
+    if (!stop || !stop())
+      g_cache[items[0].key] =
+          Entry{items[0].shape->GetShape(), Mesh::Build(*items[0].shape)};
+    return;
+  }
+
+  // Which shapes share topology: a mesher writes a triangulation onto each
+  // face's TShape and a polygon onto each edge's, so two shapes holding one
+  // of either belong to one worker. Union-find over the shapes, joined
+  // through every face and edge TShape they hold (and the root's, which is
+  // all two placements of one part need).
+  std::vector<size_t> parent(items.size());
+  for (size_t i = 0; i < parent.size(); i++)
+    parent[i] = i;
+  const auto find = [&](size_t i) {
+    while (parent[i] != i)
+      i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  {
+    std::unordered_map<const void*, size_t> holder;
+    const auto join = [&](const TopoDS_Shape& sub, size_t i) {
+      const auto [it, fresh] = holder.emplace(sub.TShape().get(), i);
+      if (fresh)
+        return false;
+      const size_t a = find(it->second), b = find(i);
+      if (a != b)
+        parent[std::max(a, b)] = std::min(a, b);
+      return true;
+    };
+    for (size_t i = 0; i < items.size(); i++) {
+      const TopoDS_Shape& s = items[i].shape->GetShape();
+      if (join(s, i))
+        continue; // the same TShape as an earlier one: everything shared
+      for (const TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE})
+        for (TopExp_Explorer ex(s, kind); ex.More(); ex.Next())
+          join(ex.Current(), i);
+    }
+  }
+  // The groups, each in the order its shapes were given.
+  std::vector<std::vector<size_t>> groups;
+  {
+    std::unordered_map<size_t, size_t> groupOf;
+    for (size_t i = 0; i < items.size(); i++) {
+      const auto [it, fresh] = groupOf.emplace(find(i), groups.size());
+      if (fresh)
+        groups.emplace_back();
+      groups[it->second].push_back(i);
+    }
+  }
+  parallel::For(groups.size(), [&](size_t g) {
+    for (const size_t i : groups[g]) {
+      if (stop && stop()) {
+        items[i].skipped = true;
+        continue;
+      }
+      try {
+        items[i].built = Mesh::Build(*items[i].shape);
+      } catch (...) {
+        items[i].failed = true; // built below, where it may throw
+      }
+    }
+  });
+  for (Item& it : items) {
+    if (it.skipped)
+      continue;
+    if (it.failed)
+      it.built = Mesh::Build(*it.shape);
+    g_cache[it.key] = Entry{it.shape->GetShape(), it.built};
+  }
+}
 
 void Forget(const CADShape& shape) {
   const uint64_t key = shape.PlacementId();

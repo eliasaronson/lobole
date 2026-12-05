@@ -2895,10 +2895,15 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
   // one writes a triangulation onto the shape, and the workers' extrema read
   // those shapes (core/Parallel.h). ExactDistance asks for them in both
   // modes.
-  for (const ContactEnt& e : ents)
-    for (const Body& b : e.bodies)
-      if (b.shape.IsValid())
-        collide::Warm(b.shape);
+  // (Side by side where they share no topology: collide::WarmAll.)
+  {
+    std::vector<const CADShape*> shapes;
+    for (const ContactEnt& e : ents)
+      for (const Body& b : e.bodies)
+        if (b.shape.IsValid())
+          shapes.push_back(&b.shape);
+    collide::WarmAll(shapes);
+  }
 
   std::vector<size_t> parent(ents.size());
   for (size_t i = 0; i < parent.size(); ++i)
@@ -5292,8 +5297,38 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
         // not in `pairs`, and listed apart so a clean sweep still says what
         // it took to be deliberate (docs/tolerances/README.md#press-fits).
         json pressFits = json::array();
+        double meshing = 0.0; // seconds of the deadline the meshes took
+        if (mode == "mesh") {
+          // The meshes of every unit the plan pairs, before the workers:
+          // each was built by the first worker to ask, under the cache's
+          // lock, so the workers queued behind one mesher at a time -- 31
+          // CPU s of meshing in 13 s of wall on the Formula Student car,
+          // two or three cores busy, for under a second of triangle tests
+          // (docs/inspect/README.md#a-sweep-meshes-its-bodies-side-by-side).
+          std::vector<const CADShape*> shapes;
+          std::vector<char> planned(keep.size(), 0);
+          for (const auto& [ki, kj] : plan.exact)
+            planned[ki] = planned[kj] = 1;
+          for (size_t k = 0; k < keep.size(); ++k)
+            if (planned[k])
+              for (const Body& b : occs[keep[k]].bodies)
+                if (b.shape.IsValid())
+                  shapes.push_back(&b.shape);
+          // On the sweep's clock: past the deadline no mesh is started,
+          // and the pairs get what is left of it.
+          const auto t0 = std::chrono::steady_clock::now();
+          const auto since = [t0] {
+            return std::chrono::duration<double>(
+                       std::chrono::steady_clock::now() - t0)
+                .count();
+          };
+          collide::WarmAll(
+              shapes, [&] { return deadline > 0.0 && since() > deadline; });
+          meshing = since();
+        }
         RunSweep(
-            plan, deadline,
+            plan,
+            deadline > 0.0 ? std::max(deadline - meshing, 1e-9) : deadline,
             [&](size_t ki, size_t kj) {
               const Target& ta = occs[keep[ki]];
               const Target& tb = occs[keep[kj]];
@@ -5403,6 +5438,7 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
               pairs.push_back(std::move(hit));
             },
             nullptr, nullptr, /*booleans=*/mode != "mesh");
+        plan.elapsed += meshing; // elapsed_s is the sweep's, meshes and all
         // Under BOTH names, and the duplication is the point. This sweep
         // only ever pushes clashing pairs, so its `pairs` holds what
         // contact_report calls `clashes` — while contact_report's own
@@ -5419,11 +5455,15 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           // Every mesh the pass reads is built here, on one thread: a mesh
           // written onto a shape a worker's boolean reads is the race
           // core/Parallel.h describes (RunContactSweep does the same).
-          for (const auto& [x, y] : leafUnits)
-            for (const size_t u : {x, y})
-              for (const Body& b : occs[u].bodies)
-                if (b.shape.IsValid())
-                  collide::Warm(b.shape);
+          {
+            std::vector<const CADShape*> shapes;
+            for (const auto& [x, y] : leafUnits)
+              for (const size_t u : {x, y})
+                for (const Body& b : occs[u].bodies)
+                  if (b.shape.IsValid())
+                    shapes.push_back(&b.shape);
+            collide::WarmAll(shapes);
+          }
           SweepPlan exact;
           for (size_t k = 0; k < leafUnits.size(); ++k) {
             exact.exact.emplace_back(k, k);

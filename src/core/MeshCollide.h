@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -259,6 +260,20 @@ Result Overlap(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
 // triangulation onto the shape's TShape, and a worker running extrema or a
 // boolean on that shape must not meet a mesher (core/Parallel.h).
 void Warm(const CADShape& shape);
+// Warm for many shapes at once, on every core: the meshes Warm would build
+// one after another, in the cache when it returns. Shapes that share
+// topology (two placements of one part, bodies holding a common face or
+// edge) are meshed by ONE worker, in the order given, so no two meshers
+// ever write to one TShape and each shape meets the triangulation its
+// predecessors left exactly as a one-thread pass leaves it. The cache is
+// locked throughout, as it is across one build. Call it where Warm is
+// called: before the workers that read the shapes start
+// (docs/inspect/README.md#a-sweep-meshes-its-bodies-side-by-side).
+// `stop`, when given, is asked before each shape, on the workers: once it
+// answers true no further mesh is started, and the shapes left are meshed by
+// whoever asks for them, as before (a sweep past its deadline asks no more).
+void WarmAll(const std::vector<const CADShape*>& shapes,
+             const std::function<bool()>& stop = {});
 // The shared cache's mesh of `shape` (built now when it has none), for a
 // caller that asks it about points (DistanceTo, Contains): a route's
 // clearance (core/RouteMotion.h). Single-threaded, as Warm.
@@ -269,6 +284,17 @@ std::shared_ptr<const Mesh> Cached(const CADShape& shape);
 // address, and a copy freed with its entry still cached would hand that
 // mesh to whatever shape is allocated there next.
 void Forget(const CADShape& shape);
+
+// The walk's own work, for its tests
+// (docs/inspect/README.md#a-triangle-beyond-the-others-plane).
+namespace testing {
+// How many triangle pairs the distance walks have measured in this process.
+uint64_t TriangleTests();
+// false: every triangle pair whose boxes are within the cut-off is
+// measured, as before a plane passed over the ones beyond it. No answer may
+// depend on it.
+void PlaneBound(bool on);
+} // namespace testing
 
 // The shared cache's current size, and a way to drop it (a document closing,
 // or a test that wants a cold measurement).

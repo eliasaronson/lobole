@@ -1155,6 +1155,65 @@ and is for questions asked over and over.
   and read as intersecting however far apart they are — and a pin whose end
   cap is flush with the face it passes through is coplanar.
 
+#### A triangle beyond the other's plane
+
+The distance walk descends two box trees, nearer child first, and skips a
+pair of boxes no nearer than the best distance in hand. Boxes say little
+where the triangles are long and lie askew. A tube's side is strips its
+whole length, so each strip's box is the tube's own, and a diagonal tube's
+box holds most of what stands near it: a tab 160 mm from a frame tube had
+every one of its triangles measured against every strip, 100 ms for a
+`measure {mode: mesh}`.
+
+So before a triangle pair is measured, each triangle is asked where the
+other lies about its plane (`PastPlane`, `MeshCollide.cpp`): one wholly
+beyond it, by more than the cut-off, has no point within the cut-off of the
+triangle, since a triangle is no nearer than its plane. It costs three dot
+products a side. The margin is a length, 4e-12 of the coordinates' size:
+more than the rounding of those products and of the distance the full
+measure would have computed, so a pair passed over is one the full measure
+could not have put within the cut-off, and every answer of the walk (the
+distance, the faces that hold it, the face pairs within a slack and their
+distances) is the same to the bit. A sliver (the sine of its corner under
+1e-3) has no trustworthy normal and is measured in full.
+
+It is every caller's walk: `measure {mode: mesh}`, the exact distance's
+candidate face pairs, the proof that a pair needs no boolean, a clearance
+over a motion study. `test_meshcollide.cpp` "A triangle beyond the other's
+plane is passed over" holds six pairs to the answers of the full measure
+(`collide::testing::PlaneBound(false)`) and counts the triangle pairs
+measured (`TriangleTests`): 3160 of 4544 for the tab beside the tube, 30534
+of 143712 for a tube through a ball. It is a share, not an order of
+magnitude: a strip on the tube's flank has a plane that passes through the
+tab, and its distance is within millimetres of the best, which no cheap
+bound tells apart. That measure is 64 ms where it was 106; what would take
+the rest is a tighter volume than a box round each node (see
+[what it does not do yet](#what-it-does-not-do-yet)).
+
+#### A sweep meshes its bodies side by side
+
+The cache builds a mesh under its lock, so that two workers who both miss on
+one body never run two meshers on it (the triangulation is written into the
+shared TShape). A mesh sweep's workers each asked for their pair's meshes as
+they came to them, and so queued behind one mesher at a time: the Formula
+Student car's sweep spent 13 s of wall on 31 CPU s of meshing, two or three
+cores busy, for under a second of triangle tests.
+
+`collide::WarmAll` builds the meshes a caller is about to ask for on every
+core, before its workers start. Shapes that share topology are meshed by one
+worker in the order given: two placements of one part (the same TShape), and
+any two bodies holding a common face or edge, found by a union over every
+face's and edge's TShape. So no two meshers write to one TShape, and each
+shape meets the triangulation its predecessors left exactly as a one-thread
+pass leaves it; the cache stays locked throughout, as it is across one
+build. The mesh sweep warms the bodies of every unit its plan pairs, on its
+own clock (past `deadline_s` no further mesh is started, the pairs get what
+is left of it, and `elapsed_s` counts both); `confirm: 'exact'` and
+`contact_report` warm theirs the same way, where they warmed them one after
+another. `test_meshcollide.cpp` "Meshes warmed side by side are the ones warmed
+one by one" compares every triangle, placements of one part and bodies with
+a shared face among them.
+
 #### Touching is not a clash
 
 Two faces seated on each other are coplanar triangles that overlap in their
@@ -1730,6 +1789,15 @@ GUI suite, and the measure parity phase in `remote_smoke`.
 
 ## What it does not do yet
 
+- Bound a mesh's tree nodes by anything tighter than an axis-aligned box.
+  A long body lying askew (a frame's diagonal tube) has a box that holds
+  most of what stands near it, and its side is strips of its whole length,
+  so the distance walk prunes little there: a `measure {mode: mesh}` of a
+  tab against a tube 160 mm off is 64 ms
+  ([a triangle beyond the other's plane](#a-triangle-beyond-the-others-plane)).
+  A caller that only wants to know whether two things are within a
+  distance has no way to say so to `measure`; `collide::Distance` takes
+  the cut-off (`below`) and prunes at it from the start.
 - Check a face with no boundary (natural restriction): it keeps the fixed
   rule's figure even on a B-spline surface.
 - Check a face's own area as `list_elements`, `measure`, a section, a

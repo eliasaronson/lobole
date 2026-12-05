@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 using Catch::Matchers::WithinAbs;
@@ -485,4 +486,190 @@ TEST_CASE("A point's distance to a mesh and whether it is inside",
     if (0.5 * std::abs(r - 10.0) > 4.0 * tol)
       CHECK(std::isinf(m->DistanceTo(p, 0.5 * std::abs(r - 10.0) - 4.0 * tol)));
   }
+}
+
+TEST_CASE("Meshes warmed side by side are the ones warmed one by one",
+          "[collide]") {
+  // collide::WarmAll
+  // (docs/inspect/README.md#a-sweep-meshes-its-bodies-side-by-side): a sweep's
+  // bodies meshed on every core before its workers start. A mesher writes its
+  // triangulation into the TShape, so shapes that share topology are meshed by
+  // one worker in the order given, and every mesh must be the one a one-thread
+  // pass builds: two placements of one part (the second re-meshes or reuses
+  // what the first left, by its own deflection), a body and a compound holding
+  // it, and bodies that share nothing.
+  auto& k = CADKernel::Instance();
+  const auto build = [&] {
+    std::vector<CADShape> shapes;
+    const CADShape part =
+        k.CreateCylinder(glm::dvec3(0.0), glm::dvec3(0, 0, 1), 6.0, 120.0);
+    // Its box, and so its deflection, changes with the turn.
+    for (const double deg : {0.0, 45.0, 90.0, 20.0})
+      shapes.push_back(part.Transformed(glm::rotate(
+          At(40.0 * deg, 0.0, 0.0), glm::radians(deg), glm::dvec3(0, 1, 0))));
+    const CADShape ball = k.CreateSphere(glm::dvec3(0, 300, 0), 25.0);
+    const CADShape rod = k.CreateCylinder(glm::dvec3(0, 300, 0),
+                                          glm::dvec3(1, 0, 0), 3.0, 400.0);
+    shapes.push_back(CADShape::CompoundOf({ball, rod})); // shares both
+    shapes.push_back(ball);
+    shapes.push_back(rod);
+    for (int i = 0; i < 12; i++)
+      shapes.push_back(k.CreateSphere(glm::dvec3(60.0 * i, -200, 0), 5.0 + i));
+    return shapes;
+  };
+  struct Read {
+    size_t triangles;
+    double deflection;
+    glm::dvec3 lo, hi;
+    double toFirst; // the mesh distance to the first shape's mesh
+    bool operator==(const Read&) const = default;
+  };
+  const auto read = [](const std::vector<CADShape>& shapes) {
+    std::vector<Read> out;
+    const auto first = collide::Cached(shapes[0]);
+    for (const CADShape& s : shapes) {
+      const auto m = collide::Cached(s);
+      out.push_back(
+          {m->TriangleCount(), m->Deflection(), m->Min(), m->Max(),
+           m->Closest(glm::dmat4(1.0), *first, glm::dmat4(1.0),
+                      std::numeric_limits<double>::infinity(), nullptr)
+               .distance});
+    }
+    return out;
+  };
+  // One by one, in order: what a sweep's warm did.
+  collide::ClearCache();
+  const std::vector<CADShape> serial = build();
+  for (const CADShape& s : serial)
+    collide::Warm(s);
+  const std::vector<Read> expected = read(serial);
+  // Side by side, on every core and on three threads.
+  for (const char* threads : {static_cast<const char*>(nullptr), "3"}) {
+    collide::ClearCache();
+    const std::vector<CADShape> shapes = build();
+    std::vector<const CADShape*> ptrs;
+    for (const CADShape& s : shapes)
+      ptrs.push_back(&s);
+    if (threads != nullptr)
+      setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+    collide::WarmAll(ptrs);
+    unsetenv("LOBOLE_SWEEP_THREADS");
+    const std::vector<Read> got = read(shapes);
+    REQUIRE(got.size() == expected.size());
+    for (size_t i = 0; i < got.size(); i++) {
+      INFO("shape " << i << ": " << got[i].triangles << " triangles, "
+                    << expected[i].triangles << " one by one");
+      CHECK(got[i] == expected[i]);
+    }
+  }
+  // A stop asked before each shape: nothing after it is meshed here, and
+  // what was left is built by whoever asks, the same mesh.
+  collide::ClearCache();
+  const std::vector<CADShape> stopped = build();
+  std::vector<const CADShape*> ptrs;
+  for (const CADShape& s : stopped)
+    ptrs.push_back(&s);
+  collide::WarmAll(ptrs, [] { return true; });
+  CHECK(collide::CacheSize() == 0);
+  collide::ClearCache();
+}
+
+TEST_CASE("A triangle beyond the other's plane is passed over, and every "
+          "distance is the one measuring all of them gives",
+          "[collide]") {
+  // docs/inspect/README.md#a-triangle-beyond-the-others-plane. A tube's
+  // side is strips its whole length, so every strip's box is the tube's and
+  // the boxes pass over nothing: a tab beside a diagonal tube had each of
+  // its triangles measured against each strip. One wholly beyond the
+  // other's plane by more than the best distance in hand cannot beat it,
+  // which a few dot products tell -- and the walk's answers (the distance,
+  // which faces hold it, every face pair within a cut-off and its distance)
+  // must be the ones the full measure gives, to the bit.
+  auto& k = CADKernel::Instance();
+  const CADShape tube = k.CreateCylinder(
+      glm::dvec3(0.0), glm::normalize(glm::dvec3(1, 1, 0.5)), 12.7, 600.0);
+  const CADShape tab = Box({150, -60, 20}, {180, -20, 24});
+  const CADShape bore =
+      k.CreateBox(glm::dvec3(-30, -30, 0), glm::dvec3(30, 30, 20))
+          .Difference(k.CreateCylinder(glm::dvec3(0, 0, -1),
+                                       glm::dvec3(0, 0, 1), 20.0, 22.0));
+  const CADShape shaft =
+      k.CreateCylinder(glm::dvec3(0.1, 0, 0), glm::dvec3(0, 0, 1), 19.5, 20.0);
+  const CADShape ball = k.CreateSphere(glm::dvec3(0, 0, 80), 30.0);
+  struct Case {
+    const char* name;
+    const CADShape* a;
+    const CADShape* b;
+    glm::dmat4 xfB;
+  };
+  const glm::dmat4 I(1.0);
+  const glm::dmat4 turned = glm::rotate(At(3.0, -2.0, 1.0), glm::radians(37.0),
+                                        glm::normalize(glm::dvec3(1, 2, 3)));
+  uint64_t tabWith = 0, tabWithout = 0, ballWith = 0, ballWithout = 0;
+  for (const Case& c :
+       {Case{"tab beside a diagonal tube", &tab, &tube, I},
+        Case{"the same, the tube turned", &tab, &tube, turned},
+        Case{"shaft in its bore", &bore, &shaft, I},
+        Case{"ball over the bore", &bore, &ball, I},
+        Case{"tube through the ball", &ball, &tube, At(0, 0, 60)},
+        Case{"two tubes crossing apart", &tube, &tube,
+             glm::rotate(At(0, 0, 90), glm::radians(80.0),
+                         glm::dvec3(0, 0, 1))}}) {
+    INFO(c.name);
+    const auto ma = collide::Cached(*c.a);
+    const auto mb = collide::Cached(*c.b);
+    REQUIRE((ma && mb && !ma->Empty() && !mb->Empty()));
+    struct Read {
+      collide::Mesh::FacePair closest;
+      collide::Mesh::Near near;
+      std::vector<collide::Mesh::FacePair> within;
+      uint64_t tests;
+    };
+    const auto read = [&](bool planes) {
+      collide::testing::PlaneBound(planes);
+      const uint64_t before = collide::testing::TriangleTests();
+      Read r;
+      r.closest = ma->Closest(I, *mb, c.xfB);
+      r.near = ma->Nearest(I, *mb, c.xfB, 2.0 * ma->Deflection());
+      r.within = ma->PairsWithin(I, *mb, c.xfB, 5.0);
+      r.tests = collide::testing::TriangleTests() - before;
+      collide::testing::PlaneBound(true);
+      return r;
+    };
+    const Read full = read(false);
+    const Read got = read(true);
+    const auto same = [](const collide::Mesh::FacePair& x,
+                         const collide::Mesh::FacePair& y) {
+      return x.a == y.a && x.b == y.b && x.distance == y.distance;
+    };
+    CHECK(same(got.closest, full.closest));
+    CHECK(got.near.distance == full.near.distance);
+    REQUIRE(got.near.pairs.size() == full.near.pairs.size());
+    for (size_t i = 0; i < got.near.pairs.size(); i++)
+      CHECK(same(got.near.pairs[i], full.near.pairs[i]));
+    REQUIRE(got.within.size() == full.within.size());
+    for (size_t i = 0; i < got.within.size(); i++)
+      CHECK(same(got.within[i], full.within[i]));
+    INFO(got.tests << " triangle pairs measured, " << full.tests
+                   << " without the planes");
+    CHECK(got.tests <= full.tests);
+    if (c.a == &tab && c.xfB == I) {
+      tabWith = got.tests;
+      tabWithout = full.tests;
+    }
+    if (c.a == &ball && c.b == &tube) {
+      ballWith = got.tests;
+      ballWithout = full.tests;
+    }
+  }
+  // The cost, as work. The strips on the tube's far side are beyond the
+  // tab's reach by their own planes; the ones on its flanks are not (their
+  // planes pass through the tab), so this is a share and not an order of
+  // magnitude: measured 3160 of 4544 pairs for the tab, 30534 of 143712 for
+  // the tube through the ball.
+  INFO("tab beside the tube: " << tabWith << " against " << tabWithout
+                               << "; tube through the ball: " << ballWith
+                               << " against " << ballWithout);
+  CHECK(tabWith * 5 < tabWithout * 4);
+  CHECK(ballWith * 2 < ballWithout);
 }
