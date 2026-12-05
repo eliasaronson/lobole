@@ -90,6 +90,23 @@ def contact(d, a, b):
     return r["distance"], np.array(r["point_a"]), np.array(r["point_b"])
 
 
+def touching(d, a, b):
+    """`contact` for a caller that only joins what touches: (distance,
+    point on a, point on b) when a and b may be within JOINT_TOUCH_MM, None
+    when their meshes prove them further apart. The exact distance between
+    two far sheets is the slow question (two parallel perforated walls
+    116 mm apart: every face pair ties, 1-3 s), and asking it of every
+    pair of a box's walls cost the car's mounting 20 s for joints it then
+    did not make. The meshes' floor (distance less both deflections) is
+    never above the exact distance, so nothing that touches is passed
+    over. Both sides whole (an occurrence or a body)."""
+    r = ok(d.call("measure", a=a, b=b, mode="mesh"),
+           f"measure (mesh) {a} {b}")
+    if r["distance"] - r["tolerance_mm"] > JOINT_TOUCH_MM:
+        return None
+    return contact(d, a, b)
+
+
 def face_at(d, lf, w, toward=None, tol=0.05):
     """The face of leaf `lf` through world point `w`; where several meet
     there (an edge), the one whose outward normal points most along

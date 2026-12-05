@@ -184,7 +184,10 @@ def weld_touching_pairs(d, T, paths, kind, prefix, rows):
     n = 0
     for i, a in enumerate(paths):
         for b in paths[i + 1:]:
-            dist, pa, pb = M.contact(d, {"occurrence": a}, {"occurrence": b})
+            near = M.touching(d, {"occurrence": a}, {"occurrence": b})
+            if near is None:
+                continue
+            dist, pa, pb = near
             if dist <= M.JOINT_TOUCH_MM:
                 M.joint(d, kind, f"{prefix}: {a.split('/')[-1]} to "
                         f"{b.split('/')[-1]}", T[a], pa, T[b], pb)
@@ -354,8 +357,10 @@ def mount_accumulator(d, T, fr):
         else:
             n = 0
             for s in sheets:
-                dist, pa, pb = M.contact(d, {"occurrence": k},
-                                         {"occurrence": s})
+                near = M.touching(d, {"occurrence": k}, {"occurrence": s})
+                if near is None:
+                    continue
+                dist, pa, pb = near
                 if dist <= M.JOINT_TOUCH_MM:
                     M.joint(d, "weld", f"{leaf} on {s.split('/')[-1]}",
                             T[k], pa, T[s], pb)
