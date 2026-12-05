@@ -134,6 +134,12 @@ public:
   // bounding a detached copy whose answer belongs to another shape.
   void ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const;
   [[nodiscard]] static size_t SharedTightBoxCount();
+  // A curved face's own tight box is remembered too, by its TShape and
+  // location: a boolean's result keeps the faces it did not cut, so a hole
+  // in a part of a few hundred curved faces bounds only the faces the hole
+  // made (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape).
+  // ForgetSharedTightBoxes drops both memos.
+  [[nodiscard]] static size_t SharedFaceBoxCount();
   static void ForgetSharedTightBoxes();
   // Fills the tight-box memo of every shape here that has none yet, the
   // surfaces bounded on parallel::For workers: a caller about to read
@@ -647,6 +653,7 @@ public:
     min = max = glm::dvec3(0);
   }
   static size_t SharedTightBoxCount() { return 0; }
+  static size_t SharedFaceBoxCount() { return 0; }
   static void ForgetSharedTightBoxes() {}
   static void WarmTightBoxes(const std::vector<const CADShape*>&) {}
   using HeldCounts = std::unordered_map<const void*, size_t>;

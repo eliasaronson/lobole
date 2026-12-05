@@ -2465,6 +2465,20 @@ axes, `[measure][mass]`). Neither is mesh-derived: a box from the
 tessellation is inflated by the deflection, so a part's size would change the
 first time anything drew it.
 
+A curved face's own box (the `AddOptimal` branch) is remembered too, by the
+face's TShape and location (`FaceBoxCache`, a ring of 16384 holding each
+face's handle; `ForgetSharedTightBoxes` and `ForgetUnheldShapes` empty it
+as they do the located-box memo). A boolean keeps every face it does not
+cut, so the new body after a hole holds its argument's own face TShapes and
+only the faces the hole made are bounded again: `AddOptimal` samples each
+B-spline and torus surface with a particle swarm, and a mounting hole in the
+rear wing (a few hundred such faces) spent three quarters of its cut
+re-bounding faces it never touched. The memo keeps the `Bnd_Box`
+`AddOptimal` made and adds it as computed, so a box is the same bits from
+the memo as from a cold ask (`ExactBoxUnmemoized`, which reads and writes
+no memo); `test_cadkernel`'s "a cut bounds only the curved faces it made"
+holds both.
+
 Per-frame callers (preview handles, the section tool's anchor and hit test,
 `ui::VisibleSceneBounds`) ask for the same bounds several times a frame;
 without the memo each call walks the whole B-Rep. Filling a slot writes to the

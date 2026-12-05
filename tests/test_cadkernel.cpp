@@ -11,6 +11,7 @@
 #include "cad/MeshExport.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
 #include <TopExp_Explorer.hxx>
@@ -533,6 +534,46 @@ TEST_CASE("a shape framed again reads the exact box another framing paid for",
   CHECK(tLo == cLo);
   CHECK(tHi == cHi);
   CADShape::ForgetSharedTightBoxes();
+}
+
+TEST_CASE("a cut bounds only the curved faces it made, to the same bits",
+          "[kernel][bbox]") {
+  // A boolean keeps the faces it does not cut, TShape and all, so the
+  // curved faces' own boxes are remembered by identity: a hole in a part
+  // of a few hundred B-spline and torus faces used to bound every one of
+  // them again
+  // (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape).
+  CADShape::ForgetSharedTightBoxes();
+  const CADShape torus(
+      BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(60, 0, 0), gp_Dir(0.3, 0, 1)), 20.0,
+                            5.0)
+          .Shape());
+  const CADShape block =
+      CADKernel::Instance().CreateBox(glm::dvec3(0), glm::dvec3(10, 10, 10));
+  const CADShape part = block.Union(torus);
+  REQUIRE(part.IsValid());
+  glm::dvec3 lo(0.0), hi(0.0);
+  part.GetBoundingBox(lo, hi, /*tight=*/true);
+  const size_t faces = CADShape::SharedFaceBoxCount();
+  CHECK(faces == 1); // the torus; the block's planes are bounded by edges
+
+  // A hole through the block: the torus face is the argument's own, read
+  // from the memo, and the hole's cylinder is bounded by its edges.
+  const CADShape drilled = part.Difference(CADKernel::Instance().CreateCylinder(
+      glm::dvec3(5, 5, -1), glm::dvec3(0, 0, 1), 2.0, 12.0));
+  REQUIRE(drilled.IsValid());
+  glm::dvec3 dLo(0.0), dHi(0.0);
+  drilled.GetBoundingBox(dLo, dHi, /*tight=*/true);
+  CHECK(CADShape::SharedFaceBoxCount() == faces);
+
+  // The same bits as a cold ask, which reads no memo.
+  glm::dvec3 cLo(0.0), cHi(0.0);
+  drilled.ExactBoxUnmemoized(cLo, cHi);
+  CHECK(dLo == cLo);
+  CHECK(dHi == cHi);
+  CHECK(CADShape::SharedFaceBoxCount() == faces); // unmemoized: nothing kept
+  CADShape::ForgetSharedTightBoxes();
+  CHECK(CADShape::SharedFaceBoxCount() == 0);
 }
 
 TEST_CASE("GenerateMesh honours a stated deflection", "[kernel][mesh]") {

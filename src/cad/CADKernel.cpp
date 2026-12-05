@@ -51,9 +51,11 @@
 #include <ElSLib.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom2d_Curve.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <GeomLProp_SLProps.hxx>
+#include <Geom_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Interface_Static.hxx>
 #include <Message_ProgressIndicator.hxx>
@@ -391,6 +393,133 @@ LocatedBoxCache& TheLocatedBoxCache() {
   return cache;
 }
 
+// One curved face's tight box (AddTightFace's AddOptimal branch), by what
+// the box is computed from: the face's surface and placement and the curves
+// that bound it (each edge's p-curve on the face, its 3D curve, their
+// ranges and placements). A boolean keeps every face it does not cut -- on
+// a topological copy of its arguments (ElementHistory's), which shares the
+// surfaces and curves -- so the body after a hole holds faces of new
+// TShapes over the same geometry, and a mounting hole drilled in a lofted
+// wing of a few hundred B-spline and torus faces re-bounded every one of
+// them (AddOptimal samples each surface with a particle swarm) for the few
+// faces the hole touched: three quarters of the cut's time
+// (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape). A
+// face the hole trims has new edges, so another key. The box kept is the
+// Bnd_Box AddOptimal made, added as it was, so a body's box is the same
+// bits from the memo as from a cold ask. Each entry holds its face, so no
+// handle it keys on is freed and its address recycled while it lives; the
+// ring bounds the memo, and ForgetUnheldShapes lets go of faces nobody else
+// holds.
+struct FaceBoxCache {
+  struct Key {
+    const void* surface = nullptr;
+    std::array<double, 12> trsf{};
+    bool natural = false;
+    // Per edge, in the face's order: its orientation, p-curve, 3D curve,
+    // their ranges, and the edge's placement.
+    struct Edge {
+      int orientation = 0;
+      const void* pcurve = nullptr;
+      const void* curve = nullptr;
+      double p0 = 0.0, p1 = 0.0, c0 = 0.0, c1 = 0.0;
+      std::array<double, 12> trsf{};
+      bool operator==(const Edge&) const = default;
+    };
+    std::vector<Edge> edges;
+    bool operator==(const Key&) const = default;
+  };
+  struct KeyHash {
+    size_t operator()(const Key& k) const {
+      size_t h = std::hash<const void*>{}(k.surface);
+      const auto mix = [&h](size_t v) { h = (h ^ v) * 1099511628211ull; };
+      for (const double v : k.trsf)
+        mix(std::hash<double>{}(v));
+      for (const Key::Edge& e : k.edges) {
+        mix(std::hash<const void*>{}(e.pcurve));
+        mix(std::hash<double>{}(e.p0));
+        mix(std::hash<double>{}(e.p1));
+      }
+      return h;
+    }
+  };
+  struct Entry {
+    TopoDS_Face keepAlive; // holds every handle the key names
+    Bnd_Box box;
+  };
+  static constexpr size_t kCapacity = 16384;
+  std::mutex mutex;
+  std::unordered_map<Key, Entry, KeyHash> entries;
+  std::deque<Key> order;
+
+  static std::array<double, 12> TrsfOf(const TopLoc_Location& loc) {
+    std::array<double, 12> out{};
+    const gp_Trsf t = loc.Transformation();
+    for (int r = 1; r <= 3; r++)
+      for (int c = 1; c <= 4; c++)
+        out[(r - 1) * 4 + (c - 1)] = t.Value(r, c);
+    return out;
+  }
+  // nullopt when the face has no surface: not memoized.
+  static std::optional<Key> KeyOf(const TopoDS_Face& face) {
+    TopLoc_Location loc;
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, loc);
+    if (surface.IsNull())
+      return std::nullopt;
+    Key k;
+    k.surface = surface.get();
+    k.trsf = TrsfOf(loc);
+    k.natural = BRep_Tool::NaturalRestriction(face);
+    for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge& edge = TopoDS::Edge(ex.Current());
+      Key::Edge e;
+      e.orientation = static_cast<int>(edge.Orientation());
+      const Handle(Geom2d_Curve) pc =
+          BRep_Tool::CurveOnSurface(edge, face, e.p0, e.p1);
+      e.pcurve = pc.get();
+      TopLoc_Location eloc;
+      const Handle(Geom_Curve) c = BRep_Tool::Curve(edge, eloc, e.c0, e.c1);
+      e.curve = c.get();
+      e.trsf = TrsfOf(eloc);
+      k.edges.push_back(e);
+    }
+    return k;
+  }
+
+  bool Find(const Key& k, Bnd_Box& box) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = entries.find(k);
+    if (it == entries.end())
+      return false;
+    box = it->second.box;
+    return true;
+  }
+  void Store(const Key& k, const TopoDS_Face& face, const Bnd_Box& box) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (entries.find(k) == entries.end()) {
+      order.push_back(k);
+      while (order.size() > kCapacity) {
+        entries.erase(order.front());
+        order.pop_front();
+      }
+    }
+    entries[k] = {face, box};
+  }
+  size_t Size() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return entries.size();
+  }
+  void Clear() {
+    std::lock_guard<std::mutex> lock(mutex);
+    entries.clear();
+    order.clear();
+  }
+};
+
+FaceBoxCache& TheFaceBoxCache() {
+  static FaceBoxCache cache;
+  return cache;
+}
+
 } // namespace
 
 void CADShape::RememberTightBox(const CADShape& shape, const glm::dvec3& min,
@@ -407,7 +536,12 @@ bool CADShape::HasTightBox() const { return m_boxValid[1]; }
 
 size_t CADShape::SharedTightBoxCount() { return TheLocatedBoxCache().Size(); }
 
-void CADShape::ForgetSharedTightBoxes() { TheLocatedBoxCache().Clear(); }
+void CADShape::ForgetSharedTightBoxes() {
+  TheLocatedBoxCache().Clear();
+  TheFaceBoxCache().Clear();
+}
+
+size_t CADShape::SharedFaceBoxCount() { return TheFaceBoxCache().Size(); }
 
 CADShape::HeldCounts CADShape::MemoHeldShapes() {
   HeldCounts n;
@@ -417,24 +551,33 @@ CADShape::HeldCounts CADShape::MemoHeldShapes() {
     for (const auto& [key, entry] : v.entries)
       n[key]++;
   }
-  LocatedBoxCache& b = TheLocatedBoxCache();
-  std::lock_guard<std::mutex> lock(b.mutex);
-  for (const auto& [key, entry] : b.entries)
-    n[key.tshape]++;
+  {
+    LocatedBoxCache& b = TheLocatedBoxCache();
+    std::lock_guard<std::mutex> lock(b.mutex);
+    for (const auto& [key, entry] : b.entries)
+      n[key.tshape]++;
+  }
+  FaceBoxCache& f = TheFaceBoxCache();
+  std::lock_guard<std::mutex> lock(f.mutex);
+  for (const auto& [key, entry] : f.entries)
+    n[entry.keepAlive.TShape().get()]++;
   return n;
 }
 
 size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   VolumeCache& v = TheVolumeCache();
   LocatedBoxCache& b = TheLocatedBoxCache();
-  std::scoped_lock lock(v.mutex, b.mutex);
-  // How many handles the two memos hold on each TShape: an entry goes when
-  // those, and what `alsoHeld` counts, are all the handles there are.
+  FaceBoxCache& f = TheFaceBoxCache();
+  std::scoped_lock lock(v.mutex, b.mutex, f.mutex);
+  // How many handles the three memos hold on each TShape: an entry goes
+  // when those, and what `alsoHeld` counts, are all the handles there are.
   std::unordered_map<const TopoDS_TShape*, size_t> ours;
   for (const auto& [key, entry] : v.entries)
     ours[key]++;
   for (const auto& [key, entry] : b.entries)
     ours[key.tshape]++;
+  for (const auto& [key, entry] : f.entries)
+    ours[entry.keepAlive.TShape().get()]++;
   std::unordered_set<const TopoDS_TShape*> gone;
   for (const auto& [t, n] : ours) {
     const Standard_Transient* h = t;
@@ -452,6 +595,14 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
                 [&](const auto& e) { return gone.contains(e.first.tshape); });
   std::erase_if(b.order,
                 [&](const auto& k) { return gone.contains(k.tshape); });
+  std::erase_if(f.order, [&](const auto& k) {
+    const auto it = f.entries.find(k);
+    return it != f.entries.end() &&
+           gone.contains(it->second.keepAlive.TShape().get());
+  });
+  std::erase_if(f.entries, [&](const auto& e) {
+    return gone.contains(e.second.keepAlive.TShape().get());
+  });
   return gone.size();
 }
 
@@ -540,7 +691,7 @@ namespace {
 // an axis, kept when they are on the face. Every other surface (torus,
 // B-spline, revolution, offset) is bounded by AddOptimal as before.
 void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
-                  TopTools_IndexedMapOfShape& edges) {
+                  TopTools_IndexedMapOfShape& edges, bool memo) {
   BRepAdaptor_Surface surf(face, /*restriction=*/Standard_False);
   const GeomAbs_SurfaceType type = surf.GetType();
   bool bounded = false;
@@ -568,6 +719,12 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
     // bounded as plain `Add` bounds it (the basis surface's box grown by
     // the offset): looser, never smaller than the face.
     Bnd_Box own;
+    const std::optional<FaceBoxCache::Key> key =
+        memo ? FaceBoxCache::KeyOf(face) : std::nullopt;
+    if (key && TheFaceBoxCache().Find(*key, own)) {
+      box.Add(own);
+      return;
+    }
     try {
       BRepBndLib::AddOptimal(face, own, /*useTriangulation=*/Standard_False,
                              /*useShapeTolerance=*/Standard_False);
@@ -575,6 +732,8 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
       own.SetVoid();
       BRepBndLib::Add(face, own, /*useTriangulation=*/Standard_False);
     }
+    if (key)
+      TheFaceBoxCache().Store(*key, face, own);
     box.Add(own);
     return;
   }
@@ -609,10 +768,11 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
     }
 }
 
-void AddTight(const TopoDS_Shape& shape, Bnd_Box& box) {
+// `memo`: read and write the curved faces' memo (FaceBoxCache).
+void AddTight(const TopoDS_Shape& shape, Bnd_Box& box, bool memo) {
   TopTools_IndexedMapOfShape edges;
   for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next())
-    AddTightFace(TopoDS::Face(f.Current()), box, edges);
+    AddTightFace(TopoDS::Face(f.Current()), box, edges, memo);
   for (int i = 1; i <= edges.Extent(); ++i)
     BRepBndLib::AddOptimal(edges(i), box, /*useTriangulation=*/Standard_False,
                            /*useShapeTolerance=*/Standard_False);
@@ -634,7 +794,7 @@ void CADShape::ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const {
   if (m_shape.IsNull())
     return;
   Bnd_Box box;
-  AddTight(m_shape, box);
+  AddTight(m_shape, box, /*memo=*/false);
   if (box.IsVoid())
     return;
   double xmin, ymin, zmin, xmax, ymax, zmax;
@@ -701,7 +861,7 @@ void CADShape::GetBoundingBox(glm::dvec3& min, glm::dvec3& max,
     //
     // Face by face (AddTight): AddOptimal bounds a trimmed elementary face
     // by its UV rectangle, more of the sphere than a cut left.
-    AddTight(m_shape, box);
+    AddTight(m_shape, box, /*memo=*/true);
   } else {
     BRepBndLib::Add(m_shape, box, /*useTriangulation=*/Standard_False);
   }
@@ -765,7 +925,7 @@ void CADShape::WarmTightBoxes(const std::vector<const CADShape*>& shapes) {
       Item& it = items[i];
       Bnd_Box box;
       try {
-        AddTight(it.shape->m_shape, box);
+        AddTight(it.shape->m_shape, box, /*memo=*/true);
       } catch (const Standard_Failure&) {
         continue; // left to GetBoundingBox below, on this thread
       }
