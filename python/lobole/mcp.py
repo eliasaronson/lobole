@@ -1673,13 +1673,17 @@ _reference("fit_primitive", "Fit a plane, cylinder, cone or sphere to a "
           "measures against that part WITHOUT switching the active tab — "
           "works from an assembly tab too. A ref may also be {datum: <DatumPlane "
           "or DatumAxis id|name>} (a scan's fitted datums), against another "
-          "datum (angle_deg, distance) or a bare {point_mm}. Verify "
+          "datum (angle_deg, distance) or a bare {point_mm}. With mode "
+          "'mesh', `within_mm` asks only whether two whole shapes may come "
+          "within it (`within`, no distance), much sooner. Verify "
           "dimensions with this instead of trusting your inputs.")
 def measure(a: dict, b: dict | None = None, kind: str | None = None,
             distance_kind: str | None = None, mode: str | None = None,
+            within_mm: float | None = None,
             part: str | int | None = None) -> dict:
     return _call("measure", a=a, **_given(
-        b=b, kind=kind, distance_kind=distance_kind, mode=mode, part=part))
+        b=b, kind=kind, distance_kind=distance_kind, mode=mode,
+        within_mm=within_mm, part=part))
 
 
 @mcp.tool(description="Stable element names (topological naming) for each "
