@@ -31,6 +31,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -63,6 +64,7 @@
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Datum3D.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -1404,8 +1406,8 @@ static TopoDS_Shape RelievePressFits(TopoDS_Shape overlap,
 // deflections`. A pair's true distance is at least its triangles' less the
 // two meshes' deflections summed, so once an exact answer is in hand, a pair
 // whose floor is past it cannot beat it and is skipped. The rest are
-// independent single face-pair extrema, so they run on every core
-// (parallel::For).
+// independent single face-pair extrema, so they run on up to kRefineWorkers
+// cores (parallel::For).
 //
 // Meshing teeth are the case this is for: many nearly parallel flanks, all
 // within a deflection of each other, which no tessellation separates. Two
@@ -1415,14 +1417,23 @@ static TopoDS_Shape RelievePressFits(TopoDS_Shape overlap,
 // planet and about 4 s for a planet in the coarser-meshed ring.
 //
 // Extrema WRITE nothing onto the shapes (unlike a boolean,
-// docs/inspect/README.md#query-booleans-are-non-destructive): each worker
-// reads its two faces' geometry and owns its BRepExtrema object, as
-// OpenCASCADE's own BRepExtrema_DistShapeShape::SetMultiThread does over the
-// same sub-shapes. What a worker must not meet is a MESHER writing a
-// triangulation onto a face it reads; the mesh is built (under its cache's
-// lock, by Nearest) before the workers start, a finer one below is built on a
-// copy, and a sweep that calls this from its own workers warms every mesh
-// first (collide::Warm).
+// docs/inspect/README.md#query-booleans-are-non-destructive). What a worker
+// must not meet is a MESHER writing a triangulation onto a face it reads; the
+// mesh is built (under its cache's lock, by Nearest) before the workers
+// start, a finer one below is built on a copy, and a sweep that calls this
+// from its own workers warms every mesh first (collide::Warm).
+//
+// But READING shared topology is not free either: every step down a face
+// (an edge, its vertices, a p-curve) multiplies TopLoc_Locations, and each
+// product takes a reference on the location it was made from. One face's
+// location, and the datums inside its edges, are the SAME objects in every
+// worker, so 22 workers spent their time passing those reference counts'
+// cache lines between cores: 674 planar pairs took 20 CPU s on 22 threads
+// against 1.2 on one, in the same 1 s of wall. Each pair is therefore asked
+// of private copies (PrivateFace), and the loop runs on at most
+// kRefineWorkers threads, past which what is still shared inside
+// OpenCASCADE (its common allocator's count) bought no more wall time and
+// only burned CPU (docs/inspect/README.md#exact-refinement-on-private-copies).
 //
 // THE CAP is a cost estimate, not a correctness limit: refining N pairs costs
 // N extrema spread over the cores, asking OpenCASCADE about the whole shapes
@@ -1432,6 +1443,31 @@ static TopoDS_Shape RelievePressFits(TopoDS_Shape overlap,
 // (LOBOLE_SWEEP_THREADS=1) refines exactly the pairs an all-thread run does
 // and answers bit for bit the same (sweep_parallel_smoke).
 constexpr size_t kMaxRefinedPairs = 4096;
+
+// The refinement's thread cap. Measured on 22 hardware threads (6 P-cores):
+// 674 planar pairs and 63 lofted ones were both fastest at 8 (0.32 s and
+// 0.20 s against 1.0 s on one), and 12 or 22 took as long again for 1.5 to
+// 3 times the CPU. It bounds the threads only; which pairs are refined, and
+// so the answer, does not depend on it.
+constexpr size_t kRefineWorkers = 8;
+
+// A copy of `face` that a worker owns outright: its own TShapes, geometry
+// and triangulation (BRepBuilderAPI_Copy, mesh included, so BRepExtrema
+// bounds it from the same triangles and answers to the bit what it did on
+// the shared face), and its own location -- a copy keeps the location's
+// handle, which is the shared object that cost the most. An identity is
+// dropped (the same points); any other placement is the same
+// transformation in a datum of its own.
+TopoDS_Shape PrivateFace(const TopoDS_Shape& face) {
+  TopoDS_Shape placed = face;
+  if (!face.Location().IsIdentity()) {
+    const gp_Trsf trsf = face.Location().Transformation();
+    placed.Location(trsf.Form() == gp_Identity
+                        ? TopLoc_Location()
+                        : TopLoc_Location(new TopLoc_Datum3D(trsf)));
+  }
+  return BRepBuilderAPI_Copy(placed, Standard_True, Standard_True).Shape();
+}
 
 // A list longer than this is asked again of meshes cut kRemeshFactor times
 // finer, built on copies (collide::Mesh::Build with a stated deflection, so
@@ -1543,7 +1579,8 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
       return;
     Hit& h = hits[k];
     try {
-      h.d = extrema(fa[pair.a], fb[pair.b], &h.pa, &h.pb);
+      h.d = extrema(PrivateFace(fa[pair.a]), PrivateFace(fb[pair.b]), &h.pa,
+                    &h.pb);
     } catch (const Standard_Failure&) {
       h.failed = true; // a worker must not throw; the whole shapes are asked
       return;
@@ -1557,7 +1594,7 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
       ;
   };
   if (!crossing) {
-    parallel::For(pairs.size(), refine);
+    parallel::For(pairs.size(), refine, kRefineWorkers);
   } else {
     // Meshes that cross, and a pair found whose SURFACES cross: the answer
     // is 0 to the kernel's confusion and no pair can change it. Without
@@ -1572,7 +1609,7 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
       if (best.load(std::memory_order_relaxed) <= Precision::Confusion())
         break;
       const size_t count = std::min(kBlock, pairs.size() - from);
-      parallel::For(count, [&](size_t k) { refine(from + k); });
+      parallel::For(count, [&](size_t k) { refine(from + k); }, kRefineWorkers);
     }
   }
   // The minimum, and among equal minima the first in the (sorted) list.

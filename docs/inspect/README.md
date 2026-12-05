@@ -68,7 +68,8 @@ what it is. The cached meshes name every face pair whose triangles lie within
 two deflections of the nearest; a pair whose triangles are further from the
 best exact answer found than the two deflections together cannot beat it and
 is skipped; the rest are single face-pair extrema (`Extrema_ExtFlag_MIN`),
-run on every core. A list longer than 128 pairs is asked again of meshes ten
+run on up to eight threads, each on copies of its own
+([below](#exact-refinement-on-private-copies)). A list longer than 128 pairs is asked again of meshes ten
 times finer, built on copies so the document's triangulation is untouched.
 Only a list past 4096 pairs goes to BRepExtrema as two whole shapes. The cap
 is fixed, not derived from the thread count, so a one-thread run gives the
@@ -93,6 +94,44 @@ hundred faces each and 116 mm apart, put 750 face pairs at the same
 distance, and every one is asked (3-4 s on every core). Equal distances are
 real ties, and the first pair in the list among them is the answer, so a
 pair that could tie is never skipped.
+
+### Exact refinement on private copies
+
+Reading shared topology costs more than it looks. Every step down a face (an
+edge, its vertices, a p-curve) multiplies `TopLoc_Location`s, and each product
+takes a reference on the location it came from. A face's location and the
+datums inside its edges are the same objects in every worker, so workers that
+refine pairs of the same faces pass those reference counts' cache lines
+between cores. A 96-sided shaft in its bore (674 planar pairs) took 20 CPU s
+on 22 threads against 1.2 on one, in the same second of wall time; the whole
+test case 73 CPU s against 6.8.
+
+So each worker asks BRepExtrema about copies it owns: `PrivateFace` copies
+the face's TShapes, geometry and triangulation (`BRepBuilderAPI_Copy` with the
+mesh, so BRepExtrema bounds it from the same triangles and answers to the bit
+what it did on the shared face), and gives it a location of its own (none for
+an identity, otherwise the same transformation in a new datum). What stays
+shared inside OpenCASCADE, its common allocator's count among it, still grows
+with the threads, so the loop runs on at most `kRefineWorkers` (8) threads.
+Measured on 22 hardware threads, both a planar case and a lofted one (63
+pairs) were fastest at 8, and 12 or 22 took as long for 1.5 to 3 times the
+CPU:
+
+| threads | 674 planar pairs, before | after | 63 lofted pairs, after |
+|---|---|---|---|
+| 1 | 1.2 s wall, 1.2 CPU s | 1.0 s, 1.0 | 1.0 s, 1.0 |
+| 4 | 1.0 s, 4.0 | 0.43 s, 1.6 | 0.31 s, 1.2 |
+| 8 | -- | 0.32 s, 2.5 | 0.20 s, 1.5 |
+| 22 | 1.0 s, 20 | as at 8 | as at 8 |
+
+The cap bounds the threads only; which pairs are refined, and so the answer,
+does not depend on it. `test_measure.cpp` "Refining many face pairs on every
+core costs about what one core does" holds the CPU of an every-thread call
+under six times a one-thread call's (about 2.4 measured, 1.5-2 on a loaded
+machine; 15 with shared faces, 7 with private copies and no cap). The
+car's mounting round, whose exact measures all come through here, went from
+145 to 130-133 CPU s with every answer the same; its wall time (72-75 s) did
+not move.
 
 ### Crossing tessellations are not contact
 

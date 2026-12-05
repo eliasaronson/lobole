@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "CostCheck.h"
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
@@ -45,6 +46,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <limits>
 #include <vector>
 
@@ -946,6 +948,46 @@ TEST_CASE("A touching pair whose meshes cross reads the same every time",
   REQUIRE(serial.has_value());
   CHECK(serial->distance == first->distance);
   CHECK(serial->pointA == first->pointA);
+}
+
+TEST_CASE("Refining many face pairs on every core costs about what one core "
+          "does",
+          "[measure]") {
+  // A cost check (docs/ui/testing.md#tests-that-time-things): the CPU the
+  // parallel refinement spends against the same call on one thread, in one
+  // run. Every worker used to read the SAME faces, and the reference counts
+  // of their locations bounced between cores: 674 planar pairs cost 20 CPU s
+  // on 22 threads against 1.2 on one, for no less wall time
+  // (docs/inspect/README.md#exact-refinement-on-private-copies). On private
+  // copies and at most kRefineWorkers threads it is about 2.5 times.
+  const TopoDS_Shape bore =
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeBox(gp_Pnt(-30, -30, 0), 60, 60, 20).Shape(),
+          Prism(96, 20.0, 20.0))
+          .Shape();
+  const TopoDS_Shape shaft = Prism(96, 19.5, 20.0);
+  std::vector<Body> a{BodyOf(bore, 1)}, b{BodyOf(shaft, 2)};
+  const glm::dmat4 I(1.0);
+  Measure::Target ta{&a, I, ElementRef{1, ""}};
+  Measure::Target tb{&b, I, ElementRef{2, ""}};
+  const auto cpu = [&](const char* threads) {
+    if (threads != nullptr)
+      setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+    const std::clock_t t0 = std::clock();
+    const auto d =
+        Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+    const double s = double(std::clock() - t0) / CLOCKS_PER_SEC;
+    unsetenv("LOBOLE_SWEEP_THREADS");
+    REQUIRE(d.has_value());
+    return std::pair{s, *d};
+  };
+  cpu(nullptr); // the meshes, built once and cached
+  const auto [one, serial] = cpu("1");
+  const auto [all, parallel] = cpu(nullptr);
+  INFO("one thread " << one << " CPU s, every thread " << all);
+  CHECK(parallel.distance == serial.distance);
+  CHECK(parallel.pointA == serial.pointA);
+  CHECK_COST(all < 6.0 * one);
 }
 
 TEST_CASE("A shaft whose mesh crosses its bore's is measured, not called "
