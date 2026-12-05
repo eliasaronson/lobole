@@ -318,8 +318,11 @@ route it answers has `.insert(node, after=None)` and `.report()`.
   slack or a fixed length the extra goes to the spans and via directions
   that keep the route's tightest radius largest; nothing steers it away
   from a neighbour, so a hose run in a narrow channel can be pushed into
-  its walls (the car's brake hoses inside the rim are built taut for this
-  reason, their cut length checked by the generator over travel until R4).
+  its walls. Nor can a route say which span takes it: the car's coolant
+  hoses to the hub motors are split into two routes at their last clip so
+  the moving tail alone carries a cut length; and slack given to a span
+  between two coaxial clips folds it back on its own axis, which that
+  span's `min_radius_mm` reports as 0, a straight.
 - **One geometry, the active configuration's.** A route part holds the
   active configuration's run, so a BOM of another configuration reads the
   active one's lengths. Each route answer says which configuration its

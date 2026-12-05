@@ -15,11 +15,12 @@ costs:
   the hose stays where it was. design-realism.md asks for a hose "routed from
   the port's own face, so it follows the port when the part moves". Today
   only a generator re-run can do that.
-- **The checks are re-implemented per run, in Python.** `fs_brakes.hose_check`
-  and `fs_systems.coolant_hose_checks` each pose the corner by hand
-  (`H.solve_pose`), measure the span between the ends, and fit an arc to get
-  a bend radius. Neither check sees the hose's real shape. The phase cables
-  and the LV loom are not checked over travel and lock at all
+- **The checks over a motion are the generator's.** fs_ev's
+  `stage_systems.hose_motion` poses each corner by hand (`H.solve_pose`),
+  puts a marker Frame at each pose of the hose's moving end and solves a
+  temporary route there at the hose's cut length: the app's shape, but a
+  loop per generator, and no clearance to anything but the tire. The phase
+  cables and the LV loom are not checked over travel and lock at all
   (docs/plans/formula-student-ev.md item 9).
 - **Nothing reads a length off a run.** The BOM has no length column. A
   cable's diameter does not depend on the wires inside it. A hose's cut
@@ -344,9 +345,10 @@ declares them like `clearance` (`src/remote/RemoteRequirements.cpp`):
   would be a fixed solid while their clips move. Their clearance is this
   check's.
 
-This replaces `fs_brakes.hose_check` and `coolant_hose_checks`. Each posed
-the corner itself and fitted an arc to a chord. This check measures the
-shape that is built, at the poses the study holds.
+This replaces fs_ev's `stage_systems.hose_motion`, which poses the
+corner itself and solves a temporary route per pose. This check measures
+the shape that is built, at the poses the study holds, against every
+occurrence.
 
 ## RPC, SDK, MCP
 
@@ -511,9 +513,9 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
      - A test on a slider-crank whose hose must reach at both ends of
        stroke and fails at a shorter fixed length.
      - fs_ev's phase cables, motor hoses and brake hoses run over the
-       corner's travel × lock study. This replaces `fs_brakes.hose_check`
-       and `coolant_hose_checks`, and closes the systems-in-motion item of
-       docs/plans/formula-student-ev.md.
+       corner's travel × lock study. This replaces
+       `stage_systems.hose_motion`, and closes the systems-in-motion item
+       of docs/plans/formula-student-ev.md.
 4. **R5: GUI.**
    - What lands: the Route command, port glyphs, the port-to-port drag,
      clip drop, live re-route during a gizmo drag, via handles, and the
