@@ -1888,6 +1888,7 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
     tried again. Returns (feature id or None, edges left out)."""
     import re
     dropped = []
+    misfit = []
     eds = list(eds)
     for _ in range(tries):
         if not eds:
@@ -1909,7 +1910,7 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
             if "does not fit" in msg and len(eds) > 1:
                 bad = _fillet_misfits(d, name, eds, radius, owner)
                 if bad:
-                    dropped += [e["name"] for e in bad]
+                    misfit += bad
                     eds = [e for e in eds if e not in bad]
                     continue
             m = re.search(r"near \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", msg)
@@ -1925,6 +1926,23 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
             else []
         if r.get("error") or failed:
             raise SystemExit(f"{name}: {failed or r}")
+        # the edges the radius did not fit: rounded on their own with the
+        # largest radius that fits them (an edge left sharp read 0 mm)
+        for e in misfit:
+            rr = radius
+            for _ in range(3):
+                try:
+                    d.call("add_feature", feature={
+                        "type": "Fillet", "name": name + " (short edge)",
+                        "radius": float(rr), "edges": [_ref(e, owner)]})
+                    break
+                except Exception as ex:  # noqa: BLE001 - its radius said
+                    m = re.search(r"largest radius that fits is "
+                                  r"([\d.]+) mm", str(ex))
+                    if not m or float(m.group(1)) < 0.3:
+                        dropped.append(e["name"])
+                        break
+                    rr = 0.95 * float(m.group(1))
         return r["id"], dropped
     return None, dropped
 
