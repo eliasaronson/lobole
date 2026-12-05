@@ -472,7 +472,8 @@ length without being turned by hand (`Measure::OwnAxesBoxOf`,
   rule -- so a mesh body and the B-Rep it was made from agree.
 - **The sizes** are measured along them exactly: a B-Rep's tight box in
   that frame (the [located-box memo](../modeling/README.md#bounding-boxes-are-memoized-on-the-shape)
-  keeps it, so a repeat call does not pay again), a mesh's vertices. The
+  keeps it, so a repeat call does not pay again; the first call bounds the
+  bodies, and each body's curved faces, on every core), a mesh's vertices. The
   box is the body's own for any body with three distinct moments; it is
   not promised to be the smallest box that fits.
 - **Equal moments** leave axes that are not the body's. When two agree

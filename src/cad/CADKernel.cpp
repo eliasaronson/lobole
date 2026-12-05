@@ -690,8 +690,12 @@ namespace {
 // a sphere the only interior extremes are the six points centre +- r along
 // an axis, kept when they are on the face. Every other surface (torus,
 // B-spline, revolution, offset) is bounded by AddOptimal as before.
+//
+// A curved face the memo does not hold is not bounded here: it goes to
+// `pending`, and AddTight bounds those side by side (BoundCurvedFace).
 void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
-                  TopTools_IndexedMapOfShape& edges, bool memo) {
+                  TopTools_IndexedMapOfShape& edges, bool memo,
+                  std::vector<TopoDS_Face>& pending) {
   BRepAdaptor_Surface surf(face, /*restriction=*/Standard_False);
   const GeomAbs_SurfaceType type = surf.GetType();
   bool bounded = false;
@@ -725,16 +729,7 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
       box.Add(own);
       return;
     }
-    try {
-      BRepBndLib::AddOptimal(face, own, /*useTriangulation=*/Standard_False,
-                             /*useShapeTolerance=*/Standard_False);
-    } catch (const Standard_Failure&) {
-      own.SetVoid();
-      BRepBndLib::Add(face, own, /*useTriangulation=*/Standard_False);
-    }
-    if (key)
-      TheFaceBoxCache().Store(*key, face, own);
-    box.Add(own);
+    pending.push_back(face);
     return;
   }
   if (type != GeomAbs_Sphere)
@@ -768,11 +763,51 @@ void AddTightFace(const TopoDS_Face& face, Bnd_Box& box,
     }
 }
 
+// One curved face's own box (AddTightFace's "another surface").
+Bnd_Box BoundCurvedFace(const TopoDS_Face& face) {
+  Bnd_Box own;
+  try {
+    BRepBndLib::AddOptimal(face, own, /*useTriangulation=*/Standard_False,
+                           /*useShapeTolerance=*/Standard_False);
+  } catch (const Standard_Failure&) {
+    own.SetVoid();
+    BRepBndLib::Add(face, own, /*useTriangulation=*/Standard_False);
+  }
+  return own;
+}
+
 // `memo`: read and write the curved faces' memo (FaceBoxCache).
+//
+// The curved faces the memo does not hold are bounded on parallel::For
+// workers, each its own box, and the boxes joined afterwards: a box's union
+// is a minimum and a maximum per coordinate, so the order they are joined in
+// changes no bit of it. AddOptimal searches each face's surface for its
+// extremes (a swarm over a torus or a B-spline), and a body turned into a
+// frame nothing has asked about -- mass_properties' own-axes box of every
+// part -- pays for all its faces: 20 s of the Formula Student car's 30 s of
+// mass_properties, one face after another on the calling thread
+// (docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape). The
+// workers read the faces' geometry and write nothing to the shape, as
+// WarmTightBoxes' and the integrator's do; the memo is written here.
 void AddTight(const TopoDS_Shape& shape, Bnd_Box& box, bool memo) {
   TopTools_IndexedMapOfShape edges;
+  std::vector<TopoDS_Face> pending;
   for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next())
-    AddTightFace(TopoDS::Face(f.Current()), box, edges, memo);
+    AddTightFace(TopoDS::Face(f.Current()), box, edges, memo, pending);
+  if (!pending.empty()) {
+    std::vector<Bnd_Box> own(pending.size());
+    if (pending.size() == 1)
+      own[0] = BoundCurvedFace(pending[0]);
+    else
+      parallel::For(pending.size(),
+                    [&](size_t i) { own[i] = BoundCurvedFace(pending[i]); });
+    for (size_t i = 0; i < pending.size(); i++) {
+      if (memo)
+        if (const auto key = FaceBoxCache::KeyOf(pending[i]))
+          TheFaceBoxCache().Store(*key, pending[i], own[i]);
+      box.Add(own[i]);
+    }
+  }
   for (int i = 1; i <= edges.Extent(); ++i)
     BRepBndLib::AddOptimal(edges(i), box, /*useTriangulation=*/Standard_False,
                            /*useShapeTolerance=*/Standard_False);

@@ -1967,6 +1967,52 @@ TEST_CASE("tight boxes warmed on every core are the ones one thread finds",
   CHECK(CADShape::SharedTightBoxCount() == 26);
 }
 
+TEST_CASE("a body's curved faces bounded side by side give the one-thread "
+          "box",
+          "[kernel][bbox]") {
+  // docs/modeling/README.md#bounding-boxes-are-memoized-on-the-shape: the
+  // curved faces a cold tight box has to search (a torus here, as a bent
+  // tube's elbows or a spring's coils are) are bounded on parallel::For
+  // workers and their boxes joined. A union is a minimum and a maximum per
+  // coordinate, so the box must be the one-thread one to the bit, for the
+  // body as built and turned into a frame nothing has asked about
+  // (mass_properties' own-axes box).
+  TopoDS_Compound rings;
+  BRep_Builder builder;
+  builder.MakeCompound(rings);
+  for (int i = 0; i < 9; i++)
+    builder.Add(rings, BRepPrimAPI_MakeTorus(
+                           gp_Ax2(gp_Pnt(3.0 * i, -2.0 * i, 1.5 * i),
+                                  gp_Dir(1.0, 0.3 * i, 0.1 * i - 0.4)),
+                           10.0 + 2.0 * i, 1.0 + 0.3 * i)
+                           .Shape());
+  const CADShape body{TopoDS_Shape(rings)};
+  const CADShape turned = body.Transformed(glm::rotate(
+      glm::dmat4(1.0), glm::radians(33.0), glm::dvec3(1.0, 1.0, 0.2)));
+  const auto box = [](const CADShape& s, const char* threads) {
+    CADShape::ForgetSharedTightBoxes(); // the faces' memo and the located one
+    if (threads != nullptr)
+      setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+    const CADShape fresh = s.DetachedUnlocated().LocatedLike(s);
+    glm::dvec3 lo, hi;
+    fresh.GetBoundingBox(lo, hi, /*tight=*/true);
+    unsetenv("LOBOLE_SWEEP_THREADS");
+    return std::pair{lo, hi};
+  };
+  for (const CADShape* s : {&body, &turned}) {
+    const auto one = box(*s, "1");
+    const auto all = box(*s, nullptr);
+    const auto four = box(*s, "4");
+    CHECK(all.first == one.first);
+    CHECK(all.second == one.second);
+    CHECK(four.first == one.first);
+    CHECK(four.second == one.second);
+    // ...and it is a box of the body: every torus reaches past its centre.
+    CHECK(one.second.x - one.first.x > 20.0);
+  }
+  CADShape::ForgetSharedTightBoxes();
+}
+
 // A regeneration that hits its cache hands back the cache's copy of each
 // body: a CADShape that never saw the box the live copy paid for. The box is
 // remembered by the TShape, so the copy reads it

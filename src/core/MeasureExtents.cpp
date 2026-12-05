@@ -504,6 +504,33 @@ std::optional<OwnAxesBox> OwnAxesBoxOf(const std::vector<BoxPiece>& pieces) {
   for (int r = 0; r < 3; r++)
     for (int c = 0; c < 3; c++)
       toBox[c][r] = axes[r][c];
+  //
+  // The B-Rep pieces turned into the frame first, and their boxes warmed
+  // together: bounded one after another on this thread, a part of forty
+  // cells or a car of three thousand bodies waited for each in turn
+  // (CADShape::WarmTightBoxes bounds them on every core, the same boxes).
+  const auto turned = [&](const BoxPiece& p) {
+    const glm::dmat4 xf = glm::dmat4(toBox) * p.world;
+    const glm::dquat qn = glm::normalize(glm::quat_cast(glm::dmat3(xf)));
+    gp_Trsf t;
+    t.SetRotation(gp_Quaternion(qn.x, qn.y, qn.z, qn.w));
+    t.SetTranslationPart(gp_Vec(xf[3][0], xf[3][1], xf[3][2]));
+    return CADShape(p.body->shape.GetShape().Moved(TopLoc_Location(t)));
+  };
+  std::vector<CADShape> breps;
+  breps.reserve(pieces.size());
+  for (const BoxPiece& p : pieces)
+    if (p.body != nullptr && !p.body->IsMesh() &&
+        !p.body->shape.GetShape().IsNull())
+      breps.push_back(turned(p));
+  {
+    std::vector<const CADShape*> cold;
+    cold.reserve(breps.size());
+    for (const CADShape& s : breps)
+      cold.push_back(&s);
+    CADShape::WarmTightBoxes(cold);
+  }
+  size_t nextBrep = 0;
   glm::dvec3 lo(std::numeric_limits<double>::max()), hi(-lo);
   bool any = false;
   for (const BoxPiece& p : pieces) {
@@ -521,13 +548,8 @@ std::optional<OwnAxesBox> OwnAxesBoxOf(const std::vector<BoxPiece>& pieces) {
     }
     if (p.body->shape.GetShape().IsNull())
       continue;
-    const glm::dquat qn = glm::normalize(glm::quat_cast(glm::dmat3(xf)));
-    gp_Trsf t;
-    t.SetRotation(gp_Quaternion(qn.x, qn.y, qn.z, qn.w));
-    t.SetTranslationPart(gp_Vec(xf[3][0], xf[3][1], xf[3][2]));
     glm::dvec3 bl, bh;
-    CADShape(p.body->shape.GetShape().Moved(TopLoc_Location(t)))
-        .GetBoundingBox(bl, bh, /*tight=*/true);
+    breps[nextBrep++].GetBoundingBox(bl, bh, /*tight=*/true);
     lo = glm::min(lo, bl);
     hi = glm::max(hi, bh);
     any = true;

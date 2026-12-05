@@ -2437,6 +2437,20 @@ the geometry, never the triangulation, so no worker writes to a shape.
 ([opening a big assembly](../assemblies/README.md#opening-a-big-assembly));
 `tests/test_cadkernel.cpp` holds the warmed boxes to the one-thread ones.
 
+**A body's curved faces are bounded side by side.** `AddOptimal` searches a
+torus, a B-spline or a surface of revolution for its extremes, which is most
+of a cold tight box's time, and a body turned into a frame nothing has asked
+about pays it for every such face: `mass_properties`' own-axes box
+([the oriented box](../inspect/README.md#the-oriented-box)) turns each part
+into its principal axes, and that was 20 s of the Formula Student car's 30 s
+of `mass_properties` after an open, one face after another on the calling
+thread. The faces the memo does not hold are bounded on `parallel::For`
+workers, each into a box of its own, and the boxes joined afterwards; a
+union is a minimum and a maximum per coordinate, so the order changes no bit
+of it. The own-axes box warms its pieces together (`WarmTightBoxes`) before
+it reads them. `test_cadkernel.cpp` holds the box of a body of many tori to
+the one-thread one, turned and not.
+
 `mass_properties` reads its boxes from the same memos: each body's tight box,
 and the total's grown from them (an assembly's occurrences through the
 located-box cache), so a repeat call on an unchanged part costs a millisecond
