@@ -73,6 +73,20 @@ VIEWS = {
                ("Bodywork (car)", "Aero (car)")),
     "pedals": ((-150.0, 450.0, 600.0), (-380.0, 0.0, 200.0),
                ("Bodywork (car)",)),
+    # the pedal box from above (its tray's pockets, the bracket's braces,
+    # what the systems bolt to the tray) and from the front left
+    "pedal_tray_top": ((-380.0, 0.0, 950.0), (-465.0, 0.0, 70.0),
+                       ("Bodywork (car)", "Aero (car)")),
+    "pedal_box": ((-700.0, 420.0, 420.0), (-450.0, 30.0, 120.0),
+                  ("Bodywork (car)", "Aero (car)")),
+    # the suspension's frame tabs and pickups (front left, rear left)
+    "pickups_front": ((350.0, 700.0, 700.0), (0.0, 250.0, 200.0),
+                      ("Bodywork (car)", "Aero (car)")),
+    "pickups_rear": ((1150.0, 750.0, 700.0), (1520.0, 270.0, 200.0),
+                     ("Bodywork (car)", "Aero (car)")),
+    # the rear wing's pylons and flap brackets
+    "rear_pylons": ((1350.0, -900.0, 900.0), (1640.0, 0.0, 560.0),
+                    ("Bodywork (car)",)),
     "tsac_plugs": ((1700.0, -700.0, 900.0), (1450.0, 0.0, 300.0),
                    ("Bodywork (car)",)),
     # the brake lines and hoses (the routing round): the cylinders and

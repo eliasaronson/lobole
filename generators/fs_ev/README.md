@@ -291,7 +291,7 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-03, the realism round)
+## The car as measured (2026-12-05, the mass round 2)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
 because the app's assembly total weighs envelopes as solids (326.3 kg
@@ -313,16 +313,16 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 243.5 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 244.2 kg | <= 205 | miss |
-| mass with driver | 318.5 kg | | |
-| CoG with driver (x from the front axle, z up) | 806.9, 1.7, 254.9 mm | z <= 270 | pass |
-| CoG without driver | 890.3, 2.2, 223.5 mm | | |
-| front / rear, with driver | 47.6 / 52.4 % | 45-49 % front | pass |
-| tilt (T 2.9.3), static rigid criterion | h 255 < 344 mm; tips at 66.8 deg | 60 deg | pass |
-| lowest non-tire point, static with driver | 36.0 mm (the undertray's underside) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 152 / 128 / 38 kg m^2 | | |
-| with driver (app) | 168 / 147 / 41 kg m^2 | | |
+| mass without driver, modelled parts | 242.4 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled | 243.0 kg | <= 205 | miss |
+| mass with driver | 317.4 kg | | |
+| CoG with driver (x from the front axle, z up) | 809.8, 1.9, 256.0 mm | z <= 270 | pass |
+| CoG without driver | 894.5, 2.6, 224.8 mm | | |
+| front / rear, with driver | 47.4 / 52.6 % | 45-49 % front | pass |
+| tilt (T 2.9.3), static rigid criterion | h 256 < 344 mm; tips at 66.7 deg | 60 deg | pass |
+| lowest non-tire point, static with driver | 35.4 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 151 / 127 / 38 kg m^2 | | |
+| with driver (app) | 168 / 146 / 41 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.51 kg | <= 30 | miss |
 
@@ -357,11 +357,11 @@ structure +1.04, its split -1.12). CoG with the driver 0.5 mm lower.
 | system | corrected kg | app kg (as modelled) | of it bought | CoG z mm |
 |---|---|---|---|---|
 | frame (84 members; the accumulator's, the cockpit's, the undertray's tabs, the wings' mounts, the firewall's stand-offs, the nose's brackets) | 40.7 | 40.7 | 0 | 310 |
-| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 17.1 | 17.1 | 6.9 | 225 |
+| suspension (wishbones, links, rockers, dampers, ARBs, rack, its tabs and bought joints, and the corners' fasteners) | 17.0 | 17.0 | 6.9 | 225 |
 | corners x4 (wheel, tire, upright, motor and its end cap, planetary, hub, bearings, disc, caliper) | 62.2 | 62.2 | 40.5 | 199 |
 | accumulator (cells, container, bay items, mounts and their fasteners: [The accumulator](#mass)) | 50.1 | 48.4 | 40.0 | 157 |
 | controls and cockpit (with the rack's mount and their bolts, the brake's bought parts; the accelerator is the systems') | 10.5 | 20.1 | 1.5 | 302 |
-| aero (two wings, the rear's stays, their bolts) | 8.8 | 8.8 | 0.2 | 480 |
+| aero (two wings, the rear's stays, their bolts) | 8.7 | 8.7 | 0.2 | 480 |
 | bodywork (undertray, sidepods, nose, ten panels, the floor closeout, tabs and their screws) | 9.0 | 29.6 | 0.3 | 156 |
 | systems: inverters (two AMK 2WD units, the enclosure and the TS bay's layers) | 16.2 | 16.2 | 12.8 | 125 |
 | systems: cooling (radiators, fans, shrouds, pumps, tanks, hollow hoses with water, fittings, clamps) | 12.0 | 12.0 | 10.5 | 195 |
@@ -454,12 +454,9 @@ car). CoG with the driver 255.9 -> 255.7 mm.
   the 1.5 design target; 3.2 mm would put ~1.64 times the stress there
   (FoS ~1.1). **The uprights** at FoS 3.4-3.65: round 4's thinner arms
   failed the target of 2 (1.49-1.79).
-- **Not done, and worth doing next**: the suspension's 30 frame tabs
-  (3.8 kg, the box brackets and their spacer bosses; a redesign re-runs
-  the suspension and corner stages), the pedal tray's 1.06 kg (6 mm
-  plate with no study of its 2 kN load path to pocket it against), the
-  wing pylons and stays (no stress model of the plates). The steering's
-  housings are built now (the column 1.62 -> 1.38 kg).
+- **Not done then**: the suspension's frame tabs, the pedal tray and the
+  rear wing's pylons: the [mass round 2](#mass-round-2) studied them. The
+  steering's housings are built now (the column 1.62 -> 1.38 kg).
 
 **The target.** 205 kg is not reachable without losing points. Of the
 241.7 kg, 146.6 are items the round kept for a reason: the frame at the
@@ -503,6 +500,40 @@ at x ~1650 and the pack's centre 80 mm further back put the CoG at x
 (47.6 % now), before the longer bay's own tube (~1 kg, -0.7 points). A
 pack that pays 2.5 points and breaks the balance is a wheelbase change,
 which re-runs every stage from the hardpoints up: not this round's.
+
+### Mass round 2
+
+The three levers the first round left (the plan's item 12), each with its
+study run once. `car.json` before and after, every stage re-run:
+
+| what | before | after | kg | its check |
+|---|---|---|---|---|
+| rear wing's flap brackets 6 -> 3 mm (laid up) | 5.234 (the wing) | 5.102 | -0.13 | the laminate shell study: the lateral case 0.62 mm, FoS 17.9, 44.2 Hz; T 8.3 as before |
+| upper wishbones' legs 5/8 -> 1/2 x 0.035 in (`fs_suspension.UCA_TUBE`) | | | -0.15 (the suspension row) | Euler 13 kN at 300 mm against their 0.5-1.4 kN; the suspension stage's clearances |
+| **the car, modelled** | **242.64** | **242.35** | **-0.29** | |
+
+CoG with the driver 256.2 -> 256.0 mm high, x 810.2 -> 809.8; front 47.39 -> 47.42 % (45-49). At `mass_price`'s 0.70
+points a kg the round is worth 0.2 points. What it found is worth more:
+
+- **The pedal box fails T 6.1.10 as built** (FoS 0.67 on the plain plate
+  at 2 kN; it had no study until now) and its braced fix (FoS 2.0) is also 0.34 kg lighter;
+  it waits for the front right brake line to leave the tray's front edge
+  ([Cockpit and controls](#cockpit-and-controls-on-the-new-frame)).
+- **The frame tabs are not thinned.** A static study of each tab as the
+  tab alone (fixed on its tube, its joint's worst force on its bores, 3 mm
+  ears) read 470-1200 MPa where the pivot's axial share (1.2 kN of the
+  front lower wishbone's 4.8 kN in braking) bends an ear out of its plane,
+  and two of seven front tabs moved freely (a support found on one ear
+  only). What carries that share is the clamped stack (ears, spacers and
+  the bearing's inner ring under a ~40 kN bolt preload), which the tab
+  alone does not model; until a study does (the plan's item 12), the ears
+  stay 4 mm and their check stays the bearing's by hand.
+- **The rear wing's pylons stay 8 mm.** At 4 mm (with a bead on the
+  forward edge for T 2.4.1's R 3, which a 4 mm plate cannot take) a
+  pylon holds by hand (Euler 3.6 kN between the stays' pins against 1.0
+  kN, `fs_wing_brace.pylon_hand_check`, now in the lateral case's row),
+  but the shell study refused the wing: a skin face the thinner pylon's
+  top merged with read a 17.4 mm wall.
 
 ### Rules
 
@@ -638,7 +669,8 @@ docs/simulation/README.md#shell-studies, #laminates):
 
 - **The wings**: the elements' skins a 0.9 mm four-ply twill (0/45/45/0,
   the 0 along the span), the endplates 2.5 mm (ten plies), the pylons
-  8 mm (32), the flap brackets 6 mm (24), the trailing-edge rounds at the
+  8 mm (32), the flap brackets 6 mm (24) at the front and 3 mm (12) at
+  the rear (the mass round 2), the trailing-edge rounds at the
   wall measured under them (they lie over the filled trailing edge, which
   the model ties across and does not stiffen). The rear wing's model
   (`Rear wing (shell model)`) carries its crossed stays as steel strips
@@ -713,6 +745,32 @@ builds and checks them (`controls.json`), the car builds the same.
   laid across the lower rails' tops under it: the footwell has no cross
   tube at x 85 (the floor cross is at -100, the front hoop's base at 161).
   0.58 kg; on the housing and on the rails by app contact requirements.
+- **The pedal box under T 6.1.10** (the mass round 2): "the brake pedal and
+  its mounting" carry 2 kN. Only the pedal had a study; the box as built
+  (tray, MC bracket, the pivot's clevises) reads **FoS 0.67** on the plain
+  plate (415 MPa where the bracket stands on the tray; 0.44 at the raw
+  peak), 20 mm at the bracket's top (`stage_controls.pedal_box_study`, 6061-T6; the
+  extra rule "T 6.1.10 (pedal box)" FAILs): the push sits 146 mm over the
+  tray and its 290 N m goes through a 6 mm plate to four bolts on the
+  rails, 160-190 mm beside the box. The pedal at 4.2:1 puts 8.4 kN on the
+  cylinders and 6.4 kN back on the pivot. **The fix is designed and
+  studied, not built** (`fs_controls.PEDAL_BOX_BRACED`, off): the brake
+  pedal's clevises run forward and are welded to the bracket's rear face
+  (the cylinders' push and the pivot's reaction close through them), a
+  16 x 1.5 6061 tube from each of the bracket's top corners runs down to
+  a pad on the tray's front edge over a bolt into a tab on the bulkhead's
+  bottom tube (the push goes into the bulkhead, near its corner nodes),
+  the tray is 4 mm (its top where the 6 mm plate's was) with three
+  pockets where nothing stands and the study reads it lightly loaded,
+  fillet welds modelled. Judged on the plain plate (a 4 mm grid over the
+  tray 1 t clear of the welds and bolts, and the bracket's own readings:
+  the raw peak is a brace foot's weld wedge, singular) at **138 MPa, FoS
+  2.0**; the braces by hand (1.3 / 1.9 kN, FoS 4.0 on welded 6061's 110,
+  their fillet welds 3.7, Euler 29 x); 1.548 -> 1.206 kg. What it waits
+  for: the front right brake line runs along the tray's front edge 8 mm
+  over it (`fs_brakes`, another agent's route), across both braces' feet
+  and the front bolts' heads, and the left foot sits where the line leaves
+  the BSE manifold; the car's clash sweep found both.
 - **Seat**: at 50 deg its back reached the firewall at z 581 (two clashes,
   9000 / 3000 mm^3). It is trimmed where its outer face comes 5 mm short
   of the firewall: its top at z 570, 23 mm under Percy's shoulder top (the
@@ -2239,9 +2297,70 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | motion ratio | 0.850 | 0.850 | 0.85 +- 0.02 |
 | travel, jounce | 60 / +30 mm | 60 / +30 mm | >= 50 / >= 25 (T 2.5.1) |
 
-Misses, each the receipt's: the roll centre's lateral migration (37 / 50 mm per degree
-against 15) and its heave slope (-1.2 / -1.4 against +-0.6), the cost of
-the frame's narrow pickup envelope, unchanged from the first round.
+### The roll centres
+
+| roll centre | front | rear | target |
+|---|---|---|---|
+| height at ride height | 36.2 mm | 52.4 mm | 35 / 50 +- 4 |
+| lateral migration, per degree of roll | -33.8 mm | -50.3 mm | +- 15 |
+| height's slope in heave (over the road) | -1.19 | -1.43 | -1 +- 0.08 / 0.12 |
+
+**The two migration targets were one, and contradicted each other.** In
+roll one wheel rises and the other falls by h = half-track x tan 1 deg
+(10.7 mm at the front); each wheel's line to its instant centre turns as
+it would in heave, so the two lines meet off the centreline by
+
+    lat = (1 + heave slope) x h x half-track / RC height
+
+(`fs_hardpoints.kin_metrics` reproduces it to 0.1 mm on both axles). The
+first round's heave target, 0 +- 0.6 (the RC holding its height over the
+road), is the condition for the largest migration: at a 35 mm RC it is 185
+mm per degree. Both rows could pass only with a RC over ~170 mm, which is
+why four rows failed for five rounds with a note that blamed the frame. The
+heave target is now the body's (-1: the RC moves with the body, so it does
+not run across in roll), its tolerance the migration's through the line
+above (`fs_hardpoints._heave_tol`: 0.08 front, 0.12 rear). The four rows
+still fail: the car's geometry is the first round's.
+
+**Front: found, checked in the suspension, not built.** Holding the RC in
+the body takes a short upper arm against a long lower one; the lower
+pivots cannot come inboard (the feet; y 185), so the upper ones go out.
+Stage A now bounds each pivot by what a tab on the side panel reaches
+(`reach_violation`: the panel's tube + 38 mm, from the panel lines in the
+frame snapshot, which `--frame-snapshot` writes since this round: without
+them the search falls back to the envelope; past the posts' zone, the
+member closing the panel), lets
+each pivot axis yaw in plan (`PLAN_SLOPE_MAX`) and starts from the stored
+solution. With the upper pivots at uca_dx -40 / 155 (the rear one on a tab
+on the front hoop's leg at y 295), the search and then the app's motion
+studies read migration -10.6 mm per degree, heave slope -1.06, RC 35.1,
+camber gain -0.048, KPI 7.1, scrub 29.9, caster 5.0, trail 18.2, anti-dive
+19.4, bump steer 0.004, Ackermann 50 %: 287 of the suspension stage's 289
+requirements passed, the two left the rear's (the upper legs on 1/2 in
+tube: the rear leg, swept back to the hoop, passed the rim in droop at 2.0
+mm on 5/8 in, 3.6 on 1/2). The frame followed (two footwell posts,
+`fs_frame.settle_posts` adding one for the triangulation alone, torsion
+3398 N m per degree for 3264) and so did the rocker (`stage_c`). **The
+whole car did not**: its clash sweep read 39 pairs to resolve, the
+damper's frame eye and the upper rear pivot's tab on the front hoop
+through each other, the pushrod through the damper's shaft, the upper
+front pivot's and the rocker's tabs through the front side panels, the
+frame's moved posts through the phase cables' run and the brake lines'
+clips (`fs_brakes` hangs them on "Footwell diagonal 1" at fixed points),
+and one front side panel's openings that its 3.2 mm round no longer fits
+(T 2.4.1). Each is a packaging round of its own across the rocker group,
+the body panels and the routing (another agent's), so the car keeps the
+first round's front, and the search's front solution
+(`fs_hardpoints_front_rc.json`) is the plan's item 13 with what it moves.
+
+**Rear: out inside the rear bay.** The rear lower pivots are held out by
+the accumulator (y 235); with them there the upper pivots must be at y
+~340 for the slope, and the rear bay's panel narrows to 240 at the rear
+plane, so a tab reaches 297 at the rear pivot. The best stage A finds
+inside that, the axis yawed, is -38 mm per degree (heave -1.33). Passing
+needs the rear plane widened to y >= ~290 (REAR_HALF 240): +0.8 kg of
+tube by `fs_frame`'s own count (0.55 points at `mass_price`), and the rear
+impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
 
 ## What the app cannot do, and what the generator does instead
 
@@ -2305,6 +2424,7 @@ the frame's narrow pickup envelope, unchanged from the first round.
   ([The accumulator](#cooling)). The endurance map is flat between 35 and
   45 kW once the derate governs (204.7-205.7 points): 35 kW keeps its
   margin.
-- **Roll-centre migration** 34-50 mm per degree against a 15 mm target,
-  the cost of keeping the pickups inside the frame's narrow pickup envelope
-  (suspension stage, `rc_migration_trade`).
+- **The roll centres' migration** (-33.8 / -50.3 mm per degree against
+  15): the front's solution is found (-10.6) and costs a packaging round
+  across the rocker group, the body panels and the routing; the rear's
+  needs the rear plane widened ([The roll centres](#the-roll-centres)).

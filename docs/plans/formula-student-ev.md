@@ -34,11 +34,19 @@ reviews asked for that is not built yet.
   within 75 mm of the main hoop's top, every position tried leaves 30-50 %
   of the azimuths hidden by the hoop, its V and its braces
   (`systems.json` `tsal_visibility`).
-- **The car is 241.7 kg against the spec's 205**, which this layout cannot
-  reach without losing points (README "Mass round"): a kg is worth 0.7
-  points, and the frame, the pack and the bought drive are 147 kg of it.
-  The levers left: the suspension's frame tabs (3.8 kg), the pedal tray
-  and the rear wing's pylons.
+- **The car is 242.4 kg (243.0 with the allowance) against the spec's 205**, which this layout cannot
+  reach without losing points (README "Mass round", "Mass round 2"): a kg
+  is worth 0.7 points, and the frame, the pack and the bought drive are
+  147 kg of it. Of the levers the first round left, the rear wing's
+  brackets are taken; the pedal box turned out to fail T 6.1.10 as built
+  (FoS 0.67), and its braced fix (FoS 2.0, 0.34 kg lighter) waits for the
+  front right brake line to leave the tray's front edge; the frame tabs
+  wait for a study of a tab's clamped stack.
+- **The roll centres run across the car** (-33.8 / -50.3 mm per degree
+  of roll against 15): the front's solution is found (-10.6, every other
+  front target held) but moves the rocker group, the body panels' openings
+  and the routing; the rear needs the rear plane widened (README "The
+  roll centres").
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -72,14 +80,25 @@ fixed by its owner.
     the rule's reading allows, re-checked by the rays.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
-12. **Mass, what is left**: the suspension's 30 frame tabs redesigned
-    (the box brackets and their spacer bosses: `fs_suspension`, re-running
-    the suspension and corner stages); the pedal tray pocketed against a
-    study of its 2 kN load path; the rear wing's 8 mm pylons and its flap
-    brackets thinned against the laminate shell study (the pylons' FoS is
-    13 in the lateral case). Pack D was weighed against C on the
-    accumulator's row model and does not fit this layout (README "Pack D
-    against C"): it waits for a wheelbase change.
+12. **Mass, what is left**: the frame tabs checked and lightened (an
+    assembly study of a tab with its bolt, spacers and the bearing's inner
+    ring bonded, each tab under its joint's worst force,
+    `susp_hardware.joint_loads`, before the ears go from 4 to 3 mm and the
+    box brackets and the ARB's plate housings are hollowed); the braced
+    pedal box built (`fs_controls.PEDAL_BOX_BRACED`) once the front right
+    brake line runs clear of the tray's front edge (with the routing's
+    owner); the rear wing's pylons thinner once the shell study takes a
+    4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
+13. **The roll centres**: the front's search (`fs_hardpoints_front_rc.json`,
+    README "The roll centres") built with its packaging: the damper's
+    frame eye and the upper rear pivot's tab apart on the front hoop, the
+    pushrod clear of the damper's shaft, the side panels' openings round
+    the new tabs (and their rounds), the phase cables and the brake
+    lines' clips off the moved footwell posts. The rear's: the rear plane
+    widened to y >= ~290 (`fs_frame.REAR_HALF`, +0.8 kg of tube) with the
+    rear impact structure's M re-laid (T 3.15.5), the rear upper pivots
+    out to y ~340; with pack D (README "Pack D against C") one rear-bay
+    redesign.
 
 ## Verification
 
