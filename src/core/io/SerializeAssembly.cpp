@@ -1280,7 +1280,7 @@ json RouteToJson(const Route& r) {
                {"point_mm", Vec3ToJson(n.pointMm)}};
       if (!n.at.innerPath.empty())
         via["inner_path"] = n.at.innerPath;
-      // vNEXT: a soft via (docs/assemblies/routing.md#soft-via-points)
+      // v263: a soft via (docs/assemblies/routing.md#soft-via-points)
       if (n.radiusMm > 0.0)
         via["radius_mm"] = n.radiusMm;
       nj["via"] = std::move(via);
@@ -1295,7 +1295,7 @@ json RouteToJson(const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
-  // vNEXT: the clearance it keeps (docs/assemblies/routing.md#clearance)
+  // v263: the clearance it keeps (docs/assemblies/routing.md#clearance)
   if (r.clearanceMm)
     j["clearance_mm"] = *r.clearanceMm;
   // v262: a tree's segments, and a loom's wires, sleeve and fill

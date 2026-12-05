@@ -367,7 +367,7 @@ json TypeToJson(const RouteType& t) {
     j["colour"] = t.colour;
   if (!t.source.empty())
     j["source"] = t.source;
-  // vNEXT: a project's entry read off its datasheet says so
+  // v263: a project's entry read off its datasheet says so
   if (t.verified)
     j["verified"] = true;
   return j;

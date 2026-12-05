@@ -597,7 +597,7 @@ that change nothing; the saved form. The golden
 `tests/golden/v260-route-port-frame.json`, `tests/golden/v261-hermite-curve.json`
 and `tests/golden/assembly/v261-route-hose.json`,
 `tests/golden/assembly/v262-route-wires.json` (a branching loom with
-wires), and `tests/golden/assembly/vNEXT-route-soft-via.json` (a soft via
+wires), and `tests/golden/assembly/v263-route-soft-via.json` (a soft via
 and a clearance); a soft via, a clearance and a verified type saved and
 read back, and `requirements_smoke`'s `route` requirement; `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
 case. The loom (`[route]`): three branches whose wires are cut to their
