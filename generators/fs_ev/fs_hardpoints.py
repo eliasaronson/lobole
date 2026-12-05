@@ -99,12 +99,21 @@ TARGETS = {
         "camber_gain_deg_per_mm": (-0.048, 0.004),
         # Low roll centres, rising rearward (the rear carries 53 %).
         "rc_height_mm": (35.0, 4.0),
-        "rc_heave_mm_per_mm": (0.0, 0.6),     # RC moves as little as can be
-        # lateral migration in roll. MISSED inside the frame's envelope
-        # (34 front / 38 rear): stage A with the RC height and camber gain
-        # loosened buys 19 / 25 only at RC 63 / 83 mm, and 14 / 19 at RC
-        # 89 / 113 -- a jacking roll centre for a migration number. Kept
-        # on RC height; the trade is in suspension.json rc_migration_trade.
+        # The RC's lateral migration in roll, and its height's slope in
+        # heave (above the road), are one number to first order: rolling
+        # puts one wheel up and the other down by h = half-track x tan 1
+        # deg, each wheel's line to its instant centre turns as it would in
+        # heave, and the lines meet off the centreline by
+        #     lat = (1 + heave slope) x h x half-track / RC height
+        # (kin_metrics reproduces it to 0.1 mm). So a RC that holds its
+        # height over the road in heave (slope 0) runs across the car by
+        # h x half-track / RC height, 185 mm per degree at 35 mm; one that
+        # moves with the body (slope -1) does not move across at all. The
+        # first round's heave target (0 +- 0.6) and this one could not
+        # both pass at any RC under ~170 mm. The heave target is now the
+        # body's (-1), its tolerance the migration's, through the line
+        # above (HEAVE_TOL).
+        "rc_heave_mm_per_mm": (-1.0, None),
         "rc_lat_mm_per_deg": (0.0, 15.0),
         # KPI and scrub trade against each other inside a 10" rim with the
         # motor on the axis and the disc outboard of the ball joints.
@@ -120,7 +129,7 @@ TARGETS = {
     "rear": {
         "camber_gain_deg_per_mm": (-0.050, 0.004),
         "rc_height_mm": (50.0, 4.0),
-        "rc_heave_mm_per_mm": (0.0, 0.6),
+        "rc_heave_mm_per_mm": (-1.0, None),   # HEAVE_TOL, as at the front
         "rc_lat_mm_per_deg": (0.0, 15.0),
         "kpi_deg": (5.0, 1.5),
         "scrub_mm": (35.0, 10.0),
@@ -131,6 +140,22 @@ TARGETS = {
         "motion_ratio": (0.85, 0.02),
     },
 }
+
+
+
+def _heave_tol(axle):
+    """The RC heave slope's tolerance that is the lateral migration's:
+    lat = (1 + slope) x h x half-track / RC height, h = half-track x tan 1
+    deg (TARGETS' note), solved for the slope at the migration's limit."""
+    T = TARGETS[axle]
+    half = (S.TRACK_F_MM if axle == "front" else S.TRACK_R_MM) / 2
+    h = half * math.tan(math.radians(1.0))
+    return T["rc_lat_mm_per_deg"][1] * T["rc_height_mm"][0] / (h * half)
+
+
+for _ax in TARGETS:
+    TARGETS[_ax]["rc_heave_mm_per_mm"] = (-1.0, round(_heave_tol(_ax), 3))
+
 
 # --- fixed layout choices (not searched) -------------------------------
 # The pushrod's mount on the LCA, mm inboard of the LBJ. 135, not 95: the
@@ -146,7 +171,19 @@ AXLE = {
               # +-30 mm travel the rim and tire sweep inboard over the legs;
               # a 300-340 base put the rear legs 2-3 mm INTO the rim there
               # (stage_suspension's clearance requirements found it). 220-
-              # 250 leaves >= 3.5 mm.
+              # 250 leaves >= 3.5 mm. The upper pivots 60 mm behind the
+              # lower's front: the footwell's panel widens rearward (185 at
+              # the bulkhead, 244 at the front hoop), and the roll centre
+              # stays put in roll only with the upper pivots ~280 out (TARGETS'
+              # note): at -100 the front pivot's tab could not reach there
+              # (lateral migration -17 to -31 mm/deg), and the rear pivot,
+              # past the posts' zone, hangs on the front hoop's leg (6 mm
+              # ahead of it it reaches 295 out). A 195 mm base carries the
+              # upper wishbone's 2 kN braking load at 9 MPa in its bolts.
+              # (Further forward its tab no longer reaches the hoop at
+              # that y; at 130, on a post, the pushrod ran through the
+              # leg. The leg passes the rim in droop on a 1/2 in tube:
+              # fs_suspension.UCA_TUBE.)
               "uca_dx": (-100.0, 120.0), "lca_dx": (-110.0, 140.0),
               # tie rod outer at lower-wishbone level, behind the axle.
               # 85, not 70: the bought rim's shells put the brake 29 mm
@@ -228,10 +265,16 @@ def build_corner(axle, p):
     WC = P - WHEEL_R * d_down
     g = {"axis": a, "WC": WC, "P": P}
     yU, zU, yL, zL, sU, sL, dyU, dyL, dxU, dxL = p[:10]
-    for name, y, z, s, dx in (("U", yU, zU, sU, L["uca_dx"]),
-                              ("L", yL, zL, sL, L["lca_dx"])):
-        g[name + "IF"] = np.array([x0 + dx[0], y, z + s * dx[0]])
-        g[name + "IR"] = np.array([x0 + dx[1], y, z + s * dx[1]])
+    # the pivot axes' plan-view slopes (dy per dx): an axis yawed to follow
+    # a side panel that tapers (the frame is wider at the front hoop than
+    # at the bulkhead) reaches further out at one end
+    tU, tL = (list(p[10:12]) + [0.0, 0.0])[:2]
+    for name, y, z, s, t, dx in (("U", yU, zU, sU, tU, L["uca_dx"]),
+                                 ("L", yL, zL, sL, tL, L["lca_dx"])):
+        g[name + "IF"] = np.array([x0 + dx[0], y + t * dx[0],
+                                   z + s * dx[0]])
+        g[name + "IR"] = np.array([x0 + dx[1], y + t * dx[1],
+                                   z + s * dx[1]])
     g["UBJ"] = np.array([WC[0] + dxU, WC[1] - dyU, WC[2] + BJ_H])
     g["LBJ"] = np.array([WC[0] + dxL, WC[1] - dyL, WC[2] - BJ_H])
     return g
@@ -650,9 +693,89 @@ def _a_bounds(axle):
     # The rear UCA's rear pivot (x 1660) is behind the side panel, on the
     # rear plane's uprights (y 240): fs_frame's own tab check (40 mm reach)
     # takes it at y <= 280, not the envelope's 300.
-    yu1 = min(y1, UCA_Y_MAX.get(axle, y1))
-    return (np.array([y0, 200, y0, 80, -0.35, -0.35, 30, 35, -25, -25.]),
-            np.array([yu1, 340, y1, 140, 0.35, 0.35, 75, 75, 25, 25.]))
+    # With the frame's side panels in the snapshot, a pivot's outward
+    # bound is the panel's own reach (reach_violation, per pivot, the axis
+    # free to yaw in plan), not the envelope's one number: the footwell's
+    # panel runs 185 -> 244 and a tab reaches STANDOFF_MM[1] past its
+    # tube wherever the pivot is.
+    if FRAME_PANELS:
+        y1 = yu1 = 360.0
+    else:
+        yu1 = min(y1, UCA_Y_MAX.get(axle, y1))
+    return (np.array([y0, 200, y0, 80, -0.35, -0.35, 30, 35, -25, -25.,
+                      -PLAN_SLOPE_MAX, -PLAN_SLOPE_MAX]),
+            np.array([yu1, 340, y1, 140, 0.35, 0.35, 75, 75, 25, 25.,
+                      PLAN_SLOPE_MAX, PLAN_SLOPE_MAX]))
+
+
+# a pivot axis's plan-view slope (dy/dx): 0.25 is 14 deg of yaw, inside a
+# GE..E bearing's tilt with the leg's swing and inside the tab's ears
+PLAN_SLOPE_MAX = 0.25
+
+
+def panel_y(axle, x, z):
+    """The frame's side panel's centre plane, y at (x, z), from the
+    snapshot's panel lines (fs_frame's g.panels: its lower and upper rail)."""
+    pn = FRAME_PANELS["footwell" if axle == "front" else "rear"]
+
+    def at(a, b):
+        t = (x - a[0]) / (b[0] - a[0])
+        return a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
+    yl, zl = at(*pn["low"])
+    yu, zu = at(*pn["up"])
+    t = min(1.0, max(0.0, (z - zl) / max(zu - zl, 1e-9)))
+    return yl + t * (yu - yl)
+
+
+POST_END_GAP = 60.0   # fs_frame.route_pickups: a post stands this far
+#                       inside the panel's ends at least
+
+
+def _panel_end_reach(axle, p):
+    """mm from p to the surface of the member that closes the side panel
+    at the end nearer p (the front hoop's leg, the bulkhead's side, the
+    main hoop's, the rear plane's upright): a pivot past the posts' zone
+    hangs on it."""
+    pn = FRAME_PANELS["footwell" if axle == "front" else "rear"]
+    (l0, l1), (u0, u1) = pn["low"], pn["up"]
+    a, b = (np.asarray(l1, float), np.asarray(u1, float)) \
+        if p[0] > (l0[0] + l1[0]) / 2 else \
+        (np.asarray(l0, float), np.asarray(u0, float))
+    mid = (a + b) / 2
+    od = 2 * PANEL_TUBE_R
+    best = 1e9
+    for m in FRAME_MEMBERS:
+        pts = np.asarray(m["points"], float)
+        dm = min(_seg_dist(mid, pts[i], pts[i + 1])
+                 for i in range(len(pts) - 1))
+        if dm < best:
+            best, od = dm, m["od"]
+    return _seg_dist(np.asarray(p, float), a, b) - od / 2
+
+
+def reach_violation(axle, g):
+    """mm the wishbones' frame pivots stand past what a tab reaches
+    (STANDOFF_MM[1] past a tube's surface): on the side panel between its
+    ends (a post goes where the pivot needs one), or past the posts' zone
+    on the member closing the panel; or inboard of the envelope's inner
+    bound (the feet, the accumulator); summed."""
+    if not FRAME_PANELS:
+        return 0.0
+    y_in = ENVELOPE[axle]["y"][0]
+    pn = FRAME_PANELS["footwell" if axle == "front" else "rear"]
+    x_lo, x_hi = pn["low"][0][0] + POST_END_GAP, \
+        pn["low"][1][0] - POST_END_GAP
+    v = 0.0
+    for k in ("UIF", "UIR", "LIF", "LIR"):
+        x, y, z = (float(c) for c in g[k])
+        if x_lo < x < x_hi:
+            v += max(0.0, y - (panel_y(axle, x, z) + PANEL_TUBE_R
+                               + STANDOFF_MM[1]))
+        elif y > panel_y(axle, x, z):
+            v += max(0.0, _panel_end_reach(axle, (x, y, z))
+                     - STANDOFF_MM[1])
+        v += max(0.0, y_in - y)
+    return v
 
 
 
@@ -690,8 +813,10 @@ def envelope_violation(axle, pts):
 # points and stage_frame.py confirms.
 STANDOFF_MM = (15.0, 38.0)
 _FRAME_JSON = os.path.join(HERE, "fs_hardpoints_frame.json")
-FRAME_MEMBERS = json.load(open(_FRAME_JSON))["members"] \
-    if os.path.exists(_FRAME_JSON) else []
+_FRAME = json.load(open(_FRAME_JSON)) if os.path.exists(_FRAME_JSON) else {}
+FRAME_MEMBERS = _FRAME.get("members", [])
+FRAME_PANELS = _FRAME.get("panels", {})
+PANEL_TUBE_R = _FRAME.get("panel_tube_r", 12.7)
 
 
 def _seg_dist(p, a, b):
@@ -969,11 +1094,23 @@ def stage_a(axle, starts=10, seed=7):
         zs = [g[k][2] for k in ("LIF", "LIR", "UIF", "UIR")]
         r.append(max(0.0, PIVOT_Z_MIN - min(zs)) / 1.0)
         r.append(max(0.0, max(zs) - PIVOT_Z_MAX) / 1.0)
+        r.append(reach_violation(axle, g) / 0.5)
         return np.array(r)
     rng = np.random.default_rng(seed)
     best = None
-    for k in range(starts):
-        p0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(len(lo)))
+    # the stored solution first (the design as it stands: a re-search
+    # starts from it), then the box's middle and random starts; the LM is
+    # local, and the front's search at uca_dx -40 / 130 found -20 mm per
+    # degree from the middle and -11 from the previous design
+    starts0 = []
+    if os.path.exists(JSON):
+        prev = np.asarray(load()["solution"][axle]["A"], float)
+        if len(prev) < len(lo):
+            prev = np.concatenate([prev, np.zeros(len(lo) - len(prev))])
+        starts0.append(np.clip(prev, lo, hi))
+    for k in range(len(starts0) + starts):
+        p0 = starts0[k] if k < len(starts0) else lo + (hi - lo) * (
+            0.5 if k == len(starts0) else rng.random(len(lo)))
         try:
             p, c = lm(fun, p0, lo, hi)
         except (RuntimeError, np.linalg.LinAlgError):
@@ -1416,6 +1553,9 @@ def frame_snapshot():
     import fs_frame as F
     with contextlib.redirect_stdout(io.StringIO()):
         g = F.design()
+    panels = {k: {"low": [[float(c) for c in p] for p in v["low"]],
+                  "up": [[float(c) for c in p] for p in v["up"]]}
+              for k, v in g.panels.items()}
     mem = [{"name": m["name"], "od": m["od"],
             "points": [[float(c) for c in p] for p in m["points"]]}
            for m in g.members + getattr(g, "_pending", [])]
@@ -1428,7 +1568,8 @@ def frame_snapshot():
                            "keeps its pickups' stand-off (welded) and its "
                            "moving parts' clearance (all) against; "
                            "--frame-snapshot refreshes",
-                   "members": mem}, fh, indent=0)
+                   "members": mem, "panels": panels,
+                   "panel_tube_r": F.R_TUBE}, fh, indent=0)
     return g
 
 

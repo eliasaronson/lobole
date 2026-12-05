@@ -546,8 +546,8 @@
      "achieved": 36.246199136863844
     },
     "rc_heave_mm_per_mm": {
-     "target": 0.0,
-     "tol": 0.6,
+     "target": -1.0,
+     "tol": 0.08,
      "achieved": -1.185753529862965
     },
     "rc_lat_mm_per_deg": {
@@ -753,8 +753,8 @@
      "achieved": 52.40638667458216
     },
     "rc_heave_mm_per_mm": {
-     "target": 0.0,
-     "tol": 0.6,
+     "target": -1.0,
+     "tol": 0.121,
      "achieved": -1.426980993907803
     },
     "rc_lat_mm_per_deg": {

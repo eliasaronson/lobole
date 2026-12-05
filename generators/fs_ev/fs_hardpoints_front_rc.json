@@ -1,0 +1,56 @@
+{
+ "_doc": "The front roll centre's solution found in the mass round 2 (README 'The roll centres'), not built: fs_hardpoints.py's AXLE['front']['uca_dx'] = (-40, 155) with this solution (copy it into fs_hardpoints.json's solution.front and run fs_hardpoints.py --export, then --frame-snapshot) gives migration -10.6 mm/deg, heave -1.06, RC 35.1 with every other front target held; the car's clash sweep then read 39 pairs to resolve (the plan's item 13).",
+ "uca_dx": [
+  -40.0,
+  155.0
+ ],
+ "solution": {
+  "A": [
+   279.5161663005528,
+   234.5768678327682,
+   185.3723426329159,
+   94.18131392426346,
+   0.35,
+   0.15103584803304887,
+   62.66992848902701,
+   39.64213375136428,
+   7.338769949800795,
+   -8.914440653008432,
+   0.10204880717179365,
+   0.003394291994209069
+  ],
+  "B": [
+   180.07,
+   133.9,
+   26.72,
+   -35.0
+  ],
+  "C": {
+   "rkp": [
+    7.0,
+    267.0,
+    324.0
+   ],
+   "yaw": -10.0,
+   "arb": "opposite",
+   "doff": -20.0,
+   "r2": 82.76755628718736
+  },
+  "slides": {
+   "UIF": -48.0,
+   "LIR": 4.0
+  }
+ },
+ "achieved_app": {
+  "rc_height_mm": 35.08,
+  "rc_heave_mm_per_mm": -1.056,
+  "rc_lat_mm_per_deg": -10.55,
+  "camber_gain_deg_per_mm": -0.0479,
+  "kpi_deg": 7.13,
+  "scrub_mm": 29.9,
+  "caster_deg": 5.05,
+  "trail_mm": 18.2,
+  "anti_pct": 19.4,
+  "ackermann_pct": 50.0
+ }
+}

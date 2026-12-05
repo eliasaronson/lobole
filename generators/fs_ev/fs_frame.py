@@ -43,6 +43,10 @@ KERF = 2.0
 MATERIAL = "steel_4130_normalized"   # T 3.2.2: an alloyed steel (T 3.4.3
 #                               tests in the SES); the rule studies state the
 #                               rules' welded values (fs_frame_beam.WELDED)
+# the rocker's pivot mount is a boxed block (fs_suspension.rocker_mount,
+# its pin tapped into a 12 mm face, the box closed on the tube), not a
+# sheet tab: it reaches further
+REACH = {"rocker_pivot": 45.0}
 TAB_REACH = 40.0              # a pickup on a tab: its bolt no further than
 #                               this from the tube's surface (a double-shear
 #                               clevis tab of 4 mm plate; FS tabs run 25-45)
@@ -774,6 +778,40 @@ def settle_posts(g):
                     f"{g.post_for[(pn, i)][1]}":
                     round(posts[pn][i] - home[pn][i], 1)
                     for pn, i in movable}
+    # A panel whose zig-zag still crosses a link (a post moved off for
+    # its pickup leaves the bay behind it one long diagonal, down onto
+    # the links that leave the hoop's foot: the front tie rod and the
+    # lower wishbone's rear leg once the upper rear pivot hung on the front
+    # hoop) gets one post more, for its triangulation alone, where it lets
+    # every link pass.
+    # Each candidate is tried with the pickups' posts re-settled a little
+    # (+-12 mm: the new bay's diagonals move what their tabs reach); the
+    # least violation wins, then the widest spacing (two posts 43 mm apart
+    # put the diagonal between them through the upper pivot's tab).
+    g.extra_posts = {}
+    if best > 0.5:
+        settled = {k: list(v) for k, v in posts.items()}
+        found = (best - 0.5, 0.0, None)
+        for pn in settled:
+            (lo_a, lo_b), _ = _panel_lines(g, pn)
+            for x in range(int(lo_a[0] + 60.0), int(lo_b[0] - 60.0), 10):
+                if any(abs(x - o) < 40.0 for o in settled[pn]):
+                    continue
+                for dk in (0, -4, 4, -8, 8, -12, 12):
+                    cand = {kk: list(vv) for kk, vv in settled.items()}
+                    cand[pn] = [o + dk if (pn, i) in g.post_for else o
+                                for i, o in enumerate(cand[pn])]
+                    cand[pn] = sorted(cand[pn] + [float(x)])
+                    v = trial(cand)
+                    gap = min(abs(x - o) for o in cand[pn] if o != x)
+                    if (round(v, 1), -gap) < (round(found[0], 1),
+                                               -found[1]):
+                        found = (v, gap, cand)
+                        g.extra_posts = {pn: float(x)}
+                    if v < 0.05:
+                        break
+        if found[2] is not None:
+            best, posts = found[0], found[2]
     g.fit_violation_mm = round(best, 1)
     g.posts = {k: sorted(v) for k, v in posts.items()}
     g.members = base
@@ -955,8 +993,10 @@ def finish_panels(g):
                 role, kind = "structural", "accumulator rear mount " \
                     "(EV 5.5.8)"
             g.pair(f"{tag} post {i + 1}", [low[i + 1], up[i + 1]], role, kind)
+        flip = getattr(g, "panel_phase", {}).get(panel, 0)
         for i in range(len(xs) - 1):
-            a, b = (low[i], up[i + 1]) if i % 2 == 0 else (up[i], low[i + 1])
+            a, b = (low[i], up[i + 1]) if (i + flip) % 2 == 0 else \
+                (up[i], low[i + 1])
             g.pair(f"{tag} diagonal {i + 1}", [a, b], pn["role"],
                    pn["kind"] + " diagonal")
         # floor: a cross member where a LOWER wishbone's pivot is (its
@@ -964,9 +1004,23 @@ def finish_panels(g):
         # bonded floor panel, and diagonals only where FLOOR_DIAGONALS says
         # the torsional stiffness needs them (the beam study leaves the
         # panel out, so it is conservative there)
-        keep = [x for x in g.posts[panel] if any(
-            "lca" in nm and abs(q[0] - x) < 60.0
-            for c in g.pickups.values() for nm, q in c.items())]
+        # (each lower pivot's nearest post: a post put in for the panel's
+        # triangulation beside one needs no second cross under it; a pivot
+        # with no post within 60 mm gets its cross at its own station, a
+        # T on the lower rails: the front lower wishbone's front pivot on
+        # the rail once the upper pivots' post moved back)
+        keep = []
+        lo_x = (lo_a[0] + 60.0, lo_b[0] - 60.0)
+        corner = "front" if panel == "footwell" else "rear"
+        for nm, q in g.pickups.get(corner, {}).items():
+            if "lca" not in nm or not lo_x[0] < q[0] < lo_x[1]:
+                continue
+            x = min(g.posts[panel], key=lambda p_: abs(q[0] - p_)) \
+                if g.posts[panel] else None
+            if x is None or abs(q[0] - x) >= 60.0:
+                x = float(q[0])
+            if x not in keep:
+                keep.append(x)
         if mount is not None and g.posts[panel][mount] not in keep:
             keep.append(g.posts[panel][mount])
         keep.sort()
@@ -1016,7 +1070,8 @@ def finish_panels(g):
             row = {"corner": corner, "pickup": name, "point": q,
                    "member": m["name"] if m else None,
                    "from_surface_mm": round(d, 1)}
-            (g.tabs if d <= TAB_REACH else g.conflicts).append(row)
+            (g.tabs if d <= REACH.get(name, TAB_REACH) else
+             g.conflicts).append(row)
 
 
 # ---------------------------------------------------------------------------
