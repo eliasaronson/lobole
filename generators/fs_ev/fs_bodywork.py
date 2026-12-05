@@ -1162,7 +1162,7 @@ def openings(pl, outline, obstacles, gap=OPEN_GAP):
                 or _outline_dist(v, outline) < OPEN_MERGE]
         h["breaks_outline"] = bool(near)
         if near:
-            ext = []
+            ext, deep = [], []
             for v in near:
                 best = None
                 for i in range(len(outline)):
@@ -1180,7 +1180,18 @@ def openings(pl, outline, obstacles, gap=OPEN_GAP):
                 if _inside2(tuple(foot + nrm * 1.0), outline):
                     nrm = -nrm
                 ext.append(tuple(foot + nrm * 15.0))
-            h["poly"] = _hull2(h["poly"] + ext)
+                # (one closer than two rounds moved OPEN_MERGE deep: kept
+                # where it was, 1.8 mm inside the edge, it left a 1.8 mm side
+                # inside the panel, which neither the notch's corner round
+                # nor the 3.2 mm one fits, and the panel's rounds were
+                # halved over for half an hour)
+                if _inside2(tuple(v), outline) and \
+                        float(np.linalg.norm(np.asarray(v) - foot)) \
+                        < 2 * PANEL_R:
+                    deep.append((tuple(v), tuple(foot - nrm * OPEN_MERGE)))
+            moved = [v for v, _ in deep]
+            h["poly"] = _hull2([v for v in h["poly"] if v not in moved]
+                               + [q for _, q in deep] + ext)
         h["area_mm2"] = round(poly_area(h["poly"]), 0)
     return holes
 
@@ -1864,9 +1875,23 @@ def panel_set(g):
     return out, fl
 
 
-def _fillet_misfits(d, name, eds, radius, owner):
+MISFIT_TRIALS = 48    # a panel's halving search for the edges its round
+#                       does not fit, at most this many trial fillets (each
+#                       a regeneration, ~3 s): past it, the edges not yet
+#                       cleared count as misfits and are rounded alone with
+#                       the largest radius that fits each (the front side
+#                       panel's openings round the moved pickups took 430
+#                       trials and half an hour)
+
+
+def _fillet_misfits(d, name, eds, radius, owner, budget=None):
     """The edges of `eds` a fillet of `radius` does not fit, found by
-    halving: a half that takes it is undone and cleared."""
+    halving: a half that takes it is undone and cleared. `budget` ([n]):
+    trials left; at 0 the rest are returned as misfits untried."""
+    if budget is not None:
+        if budget[0] <= 0:
+            return list(eds)
+        budget[0] -= 1
     try:
         r = d.call("add_feature", feature={
             "type": "Fillet", "name": name + " (trial)",
@@ -1878,8 +1903,8 @@ def _fillet_misfits(d, name, eds, radius, owner):
         if len(eds) == 1:
             return list(eds)
     h = len(eds) // 2
-    return _fillet_misfits(d, name, eds[:h], radius, owner) + \
-        _fillet_misfits(d, name, eds[h:], radius, owner)
+    return _fillet_misfits(d, name, eds[:h], radius, owner, budget) + \
+        _fillet_misfits(d, name, eds[h:], radius, owner, budget)
 
 
 def _fillet_retry(d, name, eds, radius, owner, tries=16):
@@ -1890,6 +1915,7 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
     dropped = []
     misfit = []
     eds = list(eds)
+    budget = [MISFIT_TRIALS]
     for _ in range(tries):
         if not eds:
             return None, dropped
@@ -1908,7 +1934,7 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
             # opening's short edge: the edges that will not take it found by
             # halving the set, each trial undone, and left out)
             if "does not fit" in msg and len(eds) > 1:
-                bad = _fillet_misfits(d, name, eds, radius, owner)
+                bad = _fillet_misfits(d, name, eds, radius, owner, budget)
                 if bad:
                     misfit += bad
                     eds = [e for e in eds if e not in bad]
