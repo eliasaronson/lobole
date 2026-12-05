@@ -68,6 +68,19 @@ bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error);
 // with `error`.
 uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
                          std::optional<uint64_t> after, std::string* error);
+// Removes node `node` from route `id`. A chain closes over it; in a tree a
+// node in a run's middle (it has two segments) has them joined into one.
+// Refused, changing nothing: a run of two nodes (it needs its ends), a
+// tree's end or breakout (set_route its `segments`), a node a wire ends at,
+// and whatever SetRoute refuses (a via left as an end).
+bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,
+                     std::string* error);
+// Moves node `node` of a chain to where node `onto` stands: `onto` and what
+// lay between make room, so a node dragged down a list lands after the one
+// it is dropped on and one dragged up before it. Refused for a tree (its
+// order is its `segments`) and as SetRoute refuses.
+bool MoveRouteNode(AppState& state, uint64_t id, uint64_t node, uint64_t onto,
+                   std::string* error);
 // Removes route `id`, its occurrence and its part.
 bool RemoveRoute(AppState& state, uint64_t id, std::string* error);
 

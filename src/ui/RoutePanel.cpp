@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <map>
 #include <optional>
@@ -221,15 +222,67 @@ void DrawChecks(AppState& state, const Route& r) {
   }
 }
 
+// What a node row dragged onto another carries.
+struct NodeDrag {
+  uint64_t route = 0, node = 0;
+};
+
 void DrawNodes(AppState& state, const Route& r) {
   ImGui::SeparatorText("Nodes");
+  RouteSession& s = RouteSessionOf(state);
+  // A chain's order is its nodes', and a row dragged onto another moves it
+  // there; a tree's is its segments', which a list cannot show.
+  const bool chain = r.segments.empty();
+  const float removeW = ImGui::GetFrameHeight();
+  uint64_t doomed = 0;
+  NodeDrag moved, onto;
   for (const RouteNode& n : r.nodes) {
     const std::string nid = std::to_string(r.id) + "_" + std::to_string(n.id);
-    ImGui::TextWrapped(
-        "%s", (std::string(n.kind == RouteNodeKind::Stop ? ICON_FA_CIRCLE_DOT
-                                                         : ICON_FA_CIRCLE) +
-               " " + NodeLabel(state, r, n))
-                  .c_str());
+    const std::string label = NodeLabel(state, r, n);
+    const bool removable = r.nodes.size() > 2;
+    const float rowW =
+        ImGui::GetContentRegionAvail().x -
+        (removable ? removeW + ImGui::GetStyle().ItemSpacing.x : 0.0f);
+    ImGui::Selectable(
+        (std::string(n.kind == RouteNodeKind::Stop ? ICON_FA_CIRCLE_DOT
+                                                   : ICON_FA_CIRCLE) +
+         " " + label + "###route_node_" + nid)
+            .c_str(),
+        false, ImGuiSelectableFlags_AllowOverlap, ImVec2(rowW, 0.0f));
+    if (chain) {
+      if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover)) {
+        const NodeDrag drag{r.id, n.id};
+        ImGui::SetDragDropPayload("route_node", &drag, sizeof drag);
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::EndDragDropSource();
+      }
+      if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* pl =
+                ImGui::AcceptDragDropPayload("route_node")) {
+          NodeDrag from;
+          std::memcpy(&from, pl->Data, sizeof from);
+          if (from.route == r.id && from.node != n.id) {
+            moved = from;
+            onto = NodeDrag{r.id, n.id};
+          }
+        }
+        ImGui::EndDragDropTarget();
+      }
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort) &&
+        ImGui::GetDragDropPayload() == nullptr)
+      ImGui::SetTooltip("%s%s", label.c_str(),
+                        chain ? "\nDrag onto another node to move it there"
+                              : "");
+    if (removable) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton(
+              (std::string(ICON_FA_XMARK) + "###route_node_remove_" + nid)
+                  .c_str()))
+        doomed = n.id;
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Remove this node from the run");
+    }
     if (n.kind == RouteNodeKind::Via && r.kind != RouteKind::Rigid) {
       bool soft = n.radiusMm > 0.0;
       if (ImGui::Checkbox(("Soft###route_soft_" + nid).c_str(), &soft)) {
@@ -261,6 +314,19 @@ void DrawNodes(AppState& state, const Route& r) {
         }
       }
     }
+  }
+  // Applied after the rows are drawn: each replaces the route walked above.
+  std::string why;
+  if (doomed != 0) {
+    if (RemoveRouteNode(state, r.id, doomed, &why))
+      s.panelMessage.clear();
+    else
+      s.panelMessage = "Not removed: " + why;
+  } else if (moved.node != 0) {
+    if (MoveRouteNode(state, moved.route, moved.node, onto.node, &why))
+      s.panelMessage.clear();
+    else
+      s.panelMessage = "Not moved: " + why;
   }
 }
 

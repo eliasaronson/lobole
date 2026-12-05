@@ -28,6 +28,7 @@ add_executable(designer_tests
     test_attachment.cpp
     test_route.cpp
     test_route_path.cpp
+    test_route_live.cpp
     test_route_motion.cpp
     test_step_export.cpp
     test_face_appearance.cpp

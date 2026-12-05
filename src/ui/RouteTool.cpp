@@ -12,9 +12,10 @@
 #include "render/SketchRenderer.h" // PrimVertex
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
-#include "ui/DragMath.h"       // GizmoScale
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame
+#include "ui/RayMath.h"        // PerpTo
 #include "ui/RouteActions.h"
+#include "ui/RouteLive.h"
 #include "ui/SelectionPipeline.h" // SelectedOccurrenceId
 #include "ui/SketchInteraction.h" // WorldToScreen
 #include "ui/SketchOverlay.h"     // AppendPrimLine, AppendPrimDot
@@ -24,25 +25,11 @@
 #include "imgui.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <format>
-#include <thread>
 
 namespace ui {
-
-// One live solve on a worker: the route, its section and its nodes as they
-// stood when it was started, and what it built.
-struct RouteSession::LiveJob {
-  uint64_t key = 0;
-  Route route;
-  route::Section section;
-  route::Resolution res;
-  std::vector<std::vector<glm::dvec3>> lines;
-  std::string error;
-  std::atomic<bool> done{false};
-};
 
 namespace {
 
@@ -75,7 +62,34 @@ Ray MouseRay(const AppState& state) {
       static_cast<int>(state.viewportSize.y), *state.camera);
 }
 
-float Grab(const AppState& state) { return 0.14f * GizmoScale(state); }
+// The sizes of a port's glyph in PIXELS, from the font the interface is set
+// in (so they follow its scale): a glyph is as big on a car as on a clip,
+// and as big far from the camera's pivot as at it.
+struct GlyphPx {
+  float dot;    // the radius of a bored port's dot
+  float ring;   // the radius of the ring on a port a drag may land on
+  float arrow;  // the length of the arrow of a port being aimed at
+  float grab;   // how near the cursor grabs that arrow
+  float reveal; // how near the cursor a port turns into its arrow
+};
+GlyphPx Glyph() {
+  const float em = ImGui::GetFontSize();
+  // `reveal` is past `arrow + grab`: a port that can be grabbed is already
+  // drawn as the arrow that is grabbed.
+  return {0.28f * em, 0.7f * em, 2.4f * em, 0.5f * em, 4.5f * em};
+}
+
+// How much of the model one pixel covers at `p`; nullopt behind the camera.
+std::optional<float> WorldPerPixel(const AppState& state, const glm::dvec3& p) {
+  if (!state.camera || state.viewportSize.y <= 0.0f)
+    return std::nullopt;
+  const glm::mat4& proj = state.camera->GetProjectionMatrix();
+  const glm::vec4 clip =
+      proj * state.camera->GetViewMatrix() * glm::vec4(glm::vec3(p), 1.0f);
+  if (clip.w <= 1e-6f)
+    return std::nullopt;
+  return 2.0f * clip.w / (std::abs(proj[1][1]) * state.viewportSize.y);
+}
 
 // What the port list was made for: the assembly's version and every
 // document's, so an edit to a part that moves a frame lists them again.
@@ -102,20 +116,91 @@ const std::vector<RoutePort>& Ports(AppState& state) {
   return s.ports;
 }
 
-// The port under `ray`, or -1.
+bool SamePort(const RoutePort& a, const RoutePort& b) {
+  return a.at.occurrenceId == b.at.occurrenceId &&
+         a.at.innerPath == b.at.innerPath &&
+         a.at.anchor.frameId == b.at.anchor.frameId;
+}
+
+// Port `i` as the arrow it is when aimed at: what is published, drawn and
+// hit. nullopt behind the camera.
+std::optional<ViewportHandle> PortArrow(const AppState& state,
+                                        const RoutePort& p, size_t i) {
+  const auto perPx = WorldPerPixel(state, p.origin);
+  if (!perPx)
+    return std::nullopt;
+  const GlyphPx px = Glyph();
+  ViewportHandle h;
+  h.id = PortHandleId(i);
+  h.kind = HandleKind::Linear;
+  h.origin = glm::vec3(p.origin);
+  h.dir = glm::vec3(p.z);
+  h.length = px.arrow * *perPx;
+  h.grab = px.grab * *perPx;
+  h.color = p.boreMm ? kPortColour : kBarePortColour;
+  return h;
+}
+
+// The port under `ray`, or -1: each as its arrow. A port near enough to be
+// hit is near enough to be drawn as one (Glyph).
 int PortUnder(AppState& state, const Ray& ray) {
   const std::vector<RoutePort>& ports = Ports(state);
-  const float L = 0.5f * GizmoScale(state);
   std::vector<ViewportHandle> hs;
+  std::vector<int> which;
   hs.reserve(ports.size());
-  for (const RoutePort& p : ports) {
-    ViewportHandle h;
-    h.origin = glm::vec3(p.origin);
-    h.dir = glm::vec3(p.z);
-    h.length = L;
-    hs.push_back(h);
+  which.reserve(ports.size());
+  for (size_t i = 0; i < ports.size(); i++)
+    if (const auto h = PortArrow(state, ports[i], i)) {
+      hs.push_back(*h);
+      which.push_back(static_cast<int>(i));
+    }
+  const int hit = HitTestHandles(hs, ray, 0.0f);
+  return hit < 0 ? -1 : which[static_cast<size_t>(hit)];
+}
+
+// The outside diameter of the run a drag out of `from` would be made as:
+// its kind's type for that bore. nullopt when the port has no bore or no
+// type passes it.
+std::optional<double> RunOdFrom(const AppState& state, const RouteSession& s,
+                                const RoutePort& from) {
+  if (!from.boreMm)
+    return std::nullopt;
+  const auto last = s.lastType.find(s.kind);
+  const auto type = RouteTypeForBore(
+      state.projectRouteTypes, s.kind, *from.boreMm,
+      last == s.lastType.end() ? std::string() : last->second, nullptr);
+  if (!type)
+    return std::nullopt;
+  const route::RouteType* t = route::FindType(state.projectRouteTypes, *type);
+  return t ? std::optional<double>(t->odMm) : std::nullopt;
+}
+
+// Whether the run being dragged out would fit port `p`: its bore passes the
+// run's diameter (`runOd`, of a drag from a bored port), or -- dragged from
+// a frame without a bore, when `p` sizes the run -- a type passes its bore.
+bool DragFits(const AppState& state, const RouteSession& s,
+              const std::optional<double>& runOd, const RoutePort& p) {
+  if (!p.boreMm)
+    return false;
+  if (s.drag.from.boreMm)
+    return runOd && *runOd <= *p.boreMm + 1e-9;
+  return RunOdFrom(state, s, p).has_value();
+}
+
+// A ring of `radius` facing the camera, thinner than a handle's: a mark on
+// a port, not something to grab.
+void AppendThinRing(const glm::vec3& centre, const glm::vec3& normal,
+                    float radius, const glm::vec4& colour,
+                    std::vector<PrimVertex>& out) {
+  const glm::vec3 b1 = PerpTo(normal), b2 = glm::cross(normal, b1);
+  constexpr int kSegments = 20;
+  glm::vec3 prev = centre + b1 * radius;
+  for (int k = 1; k <= kSegments; k++) {
+    const float a = static_cast<float>(k) / kSegments * 6.2831853f;
+    const glm::vec3 q = centre + (std::cos(a) * b1 + std::sin(a) * b2) * radius;
+    AppendPrimLine(prev, q, 1.0f, colour, out);
+    prev = q;
   }
-  return HitTestHandles(hs, ray, Grab(state));
 }
 
 // A body under `ray` that a via point can be put on: its occurrence (and
@@ -236,10 +321,7 @@ void LandPortDrag(AppState& state, const Ray& ray) {
   const int at = PortUnder(state, ray);
   if (at >= 0) {
     const RoutePort& to = ports[static_cast<size_t>(at)];
-    const bool same = to.at.occurrenceId == d.from.at.occurrenceId &&
-                      to.at.innerPath == d.from.at.innerPath &&
-                      to.at.anchor.frameId == d.from.at.anchor.frameId;
-    if (same) {
+    if (SamePort(to, d.from)) {
       if (d.vias.empty() && !d.moved)
         return; // a click on the port: the run follows the cursor from it
       Refuse(s, "A run cannot end on the port it starts from: release on "
@@ -333,15 +415,24 @@ bool ShowsVias(const RouteSession& s, const Route& r) {
   return s.selectedRoute == r.id || (s.via.active && s.via.route == r.id);
 }
 
-// A Frame with no route bore is a stop the run cannot be sized from, and a
-// car has a hundred of them (mate frames): its glyph shows only near the
-// cursor, where it is being aimed at.
-bool NearCursor(AppState& state, const glm::dvec3& p) {
+// Whether `p` is within `radiusPx` of the cursor on screen: a port being
+// aimed at.
+bool NearCursor(AppState& state, const glm::dvec3& p, float radiusPx) {
   const ImVec2 m = ImGui::GetIO().MousePos;
   const glm::vec2 at = WorldToScreen(state, glm::vec3(p));
   const float dx = at.x - m.x, dy = at.y - m.y;
-  const float r = 90.0f * ImGui::GetIO().FontGlobalScale;
-  return dx * dx + dy * dy < r * r;
+  return dx * dx + dy * dy < radiusPx * radiusPx;
+}
+
+RouteSession::LiveOwner LiveOwnerNow(const AppState& state) {
+  RouteSession::LiveOwner o;
+  o.project = state.projectGeneration;
+  if (state.activePart >= 0 &&
+      static_cast<size_t>(state.activePart) < state.parts.size())
+    o.slot = state.parts[static_cast<size_t>(state.activePart)].id;
+  o.undo = state.assemblyHistory.undo.size();
+  o.redo = state.assemblyHistory.redo.size();
+  return o;
 }
 
 } // namespace
@@ -491,6 +582,16 @@ void CloseRouteTool(AppState& state) {
 
 void ResetRouteSession(AppState& state) { state.routeSession.reset(); }
 
+void DetachRouteSession(AppState& state) {
+  if (!state.routeSession)
+    return;
+  auto fresh = std::make_shared<RouteSession>();
+  fresh->open = state.routeSession->open;
+  fresh->kind = state.routeSession->kind;
+  fresh->lastType = state.routeSession->lastType;
+  state.routeSession = std::move(fresh); // the old one's workers are joined
+}
+
 bool RouteDragActive(const AppState& state) {
   return state.routeSession &&
          (state.routeSession->drag.active || state.routeSession->via.active);
@@ -498,27 +599,52 @@ bool RouteDragActive(const AppState& state) {
 
 bool RoutesHeldForDrag(const AppState& state) { return state.gizmoDrag.active; }
 
+float RoutePortArrowLength(const AppState& state, const RoutePort& port) {
+  const auto h = PortArrow(state, port, 0);
+  return h ? h->length : 0.0f;
+}
+
 void PublishRouteHandles(AppState& state) {
-  if (!state.assembly || !state.routeSession || state.gizmoDrag.active)
+  if (!state.routeSession)
     return;
   RouteSession& s = *state.routeSession;
-  const float scale = GizmoScale(state);
+  s.glyphs.clear();
+  if (!state.assembly || state.gizmoDrag.active)
+    return;
+  const GlyphPx px = Glyph();
   if (s.open) {
     const std::vector<RoutePort>& ports = Ports(state);
+    const std::optional<double> runOd =
+        s.drag.active ? RunOdFrom(state, s, s.drag.from) : std::nullopt;
+    s.glyphs.assign(ports.size(), PortGlyph::Hidden);
+    int named = -1; // the port the cursor is on: it says which it is
     for (size_t i = 0; i < ports.size(); i++) {
-      if (!ports[i].boreMm && !NearCursor(state, ports[i].origin) &&
-          !(s.drag.active && s.drag.hoverPort == static_cast<int>(i)))
-        continue;
-      ViewportHandle h;
-      h.id = PortHandleId(i);
-      h.kind = HandleKind::Linear;
-      h.origin = glm::vec3(ports[i].origin);
-      h.dir = glm::vec3(ports[i].z);
-      h.length = 0.5f * scale;
-      h.color = ports[i].boreMm ? kPortColour : kBarePortColour;
-      if (s.drag.active && s.drag.hoverPort == static_cast<int>(i))
-        h.color = glm::min(h.color * 1.6f, glm::vec3(1.0f));
-      state.viewportHandles.push_back(h);
+      const RoutePort& p = ports[i];
+      auto h = PortArrow(state, p, i);
+      if (!h)
+        continue; // behind the camera
+      const bool landing =
+          s.drag.active && s.drag.hoverPort == static_cast<int>(i);
+      const bool from = s.drag.active && SamePort(p, s.drag.from);
+      if (landing || from || NearCursor(state, p.origin, px.reveal)) {
+        s.glyphs[i] = PortGlyph::Arrow;
+        if (landing || from)
+          h->color = glm::min(h->color * 1.6f, glm::vec3(1.0f));
+        if (landing || (!s.drag.active && state.hoveredHandle == h->id))
+          named = static_cast<int>(i);
+        state.viewportHandles.push_back(*h);
+      } else if (p.boreMm) {
+        s.glyphs[i] = s.drag.active && DragFits(state, s, runOd, p)
+                          ? PortGlyph::Target
+                          : PortGlyph::Dot;
+      }
+    }
+    if (named >= 0) {
+      const RoutePort& p = ports[static_cast<size_t>(named)];
+      if (p.boreMm)
+        ImGui::SetTooltip("%s\nbore %.1f mm", p.label.c_str(), *p.boreMm);
+      else
+        ImGui::SetTooltip("%s\nno route bore", p.label.c_str());
     }
   }
   if (s.drag.active)
@@ -538,12 +664,17 @@ void PublishRouteHandles(AppState& state) {
         at = ViaPoint(state, r, n);
       if (!at)
         continue;
+      const auto perPx = WorldPerPixel(state, *at);
+      if (!perPx)
+        continue;
       ViewportHandle h;
       h.id = ViaHandleId(r.id, n.id);
       h.kind = HandleKind::Rotate; // a small ring facing the camera
       h.origin = glm::vec3(*at);
       h.dir = facing;
-      h.length = 0.06f * scale;
+      // In pixels where it stands, as a port is; grabbed anywhere inside it.
+      h.length = 0.6f * px.ring * *perPx;
+      h.grab = 0.9f * px.ring * *perPx;
       h.color = kViaColour;
       state.viewportHandles.push_back(h);
     }
@@ -564,11 +695,19 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
   // A via handle being dragged: it moves on the surface of the part it is
   // on (else on the plane facing the camera), and is set on release.
   if (s.via.active) {
+    const RouteNode* dragged = s.via.working.FindNode(s.via.node);
+    if (dragged == nullptr || state.assembly->Version() != s.via.asmVersion) {
+      // An undo or an RPC changed the assembly under the drag: the copy
+      // being dragged is of a route that is no longer the document's.
+      s.via = RouteSession::ViaDrag{};
+      Refuse(s, "The via point stays where it was: the assembly changed "
+                "while it was being dragged.");
+      return true;
+    }
     if (down && !released) {
       std::optional<glm::dvec3> p;
       if (const auto body = BodyUnder(state, ray);
-          body && body->at.occurrenceId ==
-                      s.via.working.FindNode(s.via.node)->at.occurrenceId)
+          body && body->at.occurrenceId == dragged->at.occurrenceId)
         p = body->world;
       else
         p = OnViewPlane(state, ray, s.via.world);
@@ -591,6 +730,13 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
 
   if (s.drag.active) {
     RouteSession::PortDrag& d = s.drag;
+    if (state.assembly->Version() != d.asmVersion) {
+      // The ports and the via points were read off the assembly as it was.
+      EndPortDrag(s);
+      Refuse(s, "No run made: the assembly changed while the run was being "
+                "drawn. Drag from the port again.");
+      return true;
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
         ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
       EndPortDrag(s);
@@ -629,8 +775,22 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
     s.drag.held = true;
     s.drag.from = ports[i];
     s.drag.cursor = ports[i].origin;
-    s.message = "Release on another port to make the run, or on a part to "
-                "pass a via point there.";
+    s.drag.asmVersion = state.assembly->Version();
+    // What the run will be, from this port's bore, and so what is ringed.
+    const auto last = s.lastType.find(s.kind);
+    const auto type =
+        ports[i].boreMm
+            ? RouteTypeForBore(
+                  state.projectRouteTypes, s.kind, *ports[i].boreMm,
+                  last == s.lastType.end() ? std::string() : last->second,
+                  nullptr)
+            : std::nullopt;
+    s.message = (type ? "A " + *type +
+                            ": release on another port to make the run (the "
+                            "ringed ones take it in their bore)"
+                      : std::string("Release on another port to make the "
+                                    "run")) +
+                ", or on a part to pass a via point there.";
     s.refused = false;
     return true;
   }
@@ -651,6 +811,7 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
       s.via.node = node;
       s.via.world = *at;
       s.via.planeNormal = glm::dvec3(state.camera->GetForward());
+      s.via.asmVersion = state.assembly->Version();
       s.via.working = r;
       s.via.working.solved = nullptr;
       s.via.working.error.clear();
@@ -667,25 +828,33 @@ void UpdateLiveRoutes(AppState& state) {
   RouteSession& s = *state.routeSession;
   const bool dragging =
       state.assembly != nullptr && (state.gizmoDrag.active || s.via.active);
-  if (!dragging) {
-    // A worker still running holds its own job; letting go here costs it
-    // nothing but its answer.
+  const RouteSession::LiveOwner owner =
+      dragging ? LiveOwnerNow(state) : RouteSession::LiveOwner{};
+  if (!dragging || owner != s.liveOwner) {
+    // The drag is over, or the document under it is another (a tab, a
+    // project, an undo): what was solved and what is being solved was for
+    // the one before. A solve running now finishes and is dropped.
     s.live.clear();
-    return;
+    if (s.solver)
+      s.solver->Clear();
+    s.liveOwner = owner;
+    if (!dragging)
+      return;
   }
+  if (s.solver)
+    for (RouteLiveSolver::Result& done : s.solver->Take()) {
+      RouteSession::Live& L = s.live[done.route];
+      L.lines = std::move(done.lines);
+      L.error = std::move(done.error);
+      L.shownKey = done.key;
+      s.liveSolves++;
+    }
   const assembly::PartResolver parts = PartResolverFor(state);
   const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
   for (const Route& stored : state.assembly->GetRoutes()) {
     const Route& r =
         s.via.active && s.via.route == stored.id ? s.via.working : stored;
     RouteSession::Live& L = s.live[stored.id];
-    if (L.job && L.job->done.load(std::memory_order_acquire)) {
-      L.lines = std::move(L.job->lines);
-      L.error = std::move(L.job->error);
-      L.shownKey = L.job->key;
-      L.job.reset();
-      s.liveSolves++;
-    }
     std::string why;
     const auto section =
         route::ResolveSection(r, state.projectRouteTypes, &why);
@@ -699,30 +868,17 @@ void UpdateLiveRoutes(AppState& state) {
       L.shownKey = res.key;
       continue;
     }
-    if (res.key == L.shownKey || (L.job && L.job->key == res.key))
+    if (res.key == L.shownKey ||
+        (s.solver && s.solver->InFlight(stored.id) == res.key))
       continue;
     if (L.shownKey == 0 && stored.solved && res.key == stored.solvedKey) {
       L.shownKey = res.key; // nothing it reads has moved: nothing to draw
       continue;
     }
-    if (L.job)
-      continue; // latest wins: the next frame starts one at the newest key
-    auto job = std::make_shared<RouteSession::LiveJob>();
-    job->key = res.key;
-    job->route = r;
-    job->route.solved = nullptr;
-    job->section = *section;
-    job->res = std::move(res);
-    L.job = job;
-    std::thread([job] {
-      std::string w;
-      if (const auto built =
-              route::Build(job->route, job->section, job->res, &w))
-        job->lines = Lines(*built);
-      else
-        job->error = w;
-      job->done.store(true, std::memory_order_release);
-    }).detach();
+    // Latest wins: this replaces a solve of the route still waiting.
+    if (!s.solver)
+      s.solver = std::make_shared<RouteLiveSolver>();
+    s.solver->Submit(stored.id, r, *section, std::move(res));
   }
 }
 
@@ -730,6 +886,31 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
   if (!state.assembly || !state.routeSession)
     return;
   RouteSession& s = *state.routeSession;
+  const glm::vec3 facing =
+      state.camera ? state.camera->GetForward() : glm::vec3(0.0f, 0.0f, 1.0f);
+  // The ports that are not being aimed at (PublishRouteHandles sorted them
+  // this frame): a dot each, ringed where the run being dragged would fit.
+  if (s.open && s.glyphs.size() == s.ports.size()) {
+    const GlyphPx px = Glyph();
+    for (size_t i = 0; i < s.ports.size(); i++) {
+      const PortGlyph g = s.glyphs[i];
+      if (g != PortGlyph::Dot && g != PortGlyph::Target)
+        continue;
+      const glm::vec3 at(s.ports[i].origin);
+      if (g == PortGlyph::Dot) {
+        // Fainter while a run is dragged that would not fit it.
+        AppendPrimDot(at, px.dot,
+                      glm::vec4(kPortColour, s.drag.active ? 0.45f : 0.9f),
+                      out);
+        continue;
+      }
+      const glm::vec4 bright(glm::min(kPortColour * 1.3f, glm::vec3(1.0f)),
+                             1.0f);
+      AppendPrimDot(at, px.dot, bright, out);
+      if (const auto perPx = WorldPerPixel(state, s.ports[i].origin))
+        AppendThinRing(at, facing, px.ring * *perPx, bright, out);
+    }
+  }
   // The run being dragged out of a port: the family the run is built in,
   // leaving the port along its Z and arriving at a port against its Z.
   if (s.drag.active) {
@@ -761,8 +942,6 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
       AppendPolyline(line, 2.0f, kLiveColour, out);
   }
   // The route the panel shows, and the balls of its soft vias.
-  const glm::vec3 facing =
-      state.camera ? state.camera->GetForward() : glm::vec3(0.0f, 0.0f, 1.0f);
   for (const Route& r : state.assembly->GetRoutes()) {
     const bool selected = r.id == s.selectedRoute;
     if (selected && r.solved && s.live.empty())
@@ -875,8 +1054,8 @@ void DrawRouteToolWindow(AppState& state) {
   else
     ImGui::TextWrapped(
         "Drag from a port to another port. Release on a part on the way to "
-        "pass a via point there. %zu frame%s, %zu with a route bore "
-        "(orange).",
+        "pass a via point there. %zu frame%s, %zu with a route bore (an "
+        "orange dot; its arrow near the cursor).",
         ports.size(), ports.size() == 1 ? "" : "s", bored);
   if (!s.message.empty()) {
     ImGui::Spacing();

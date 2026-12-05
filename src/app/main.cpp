@@ -65,6 +65,7 @@
 #include "ui/PrintProfileActions.h"
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
+#include "ui/RouteTool.h" // ResetRouteSession
 #include "ui/SelectionPipeline.h"
 #include "ui/SettingsWindow.h"
 #include "ui/SimulationActions.h"
@@ -3156,6 +3157,9 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
 #endif
 
   // Cleanup
+  // The Route command's workers end here, joined, while everything they
+  // could touch is alive -- not in g_App's static destruction, after it.
+  ui::ResetRouteSession(g_App);
   g_App.document.reset();
   g_App.commands.reset();
   g_Camera.reset();

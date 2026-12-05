@@ -9,7 +9,7 @@ test says which one is under the cursor, and one drawer draws them all.
 | section (same module) | the active section's offset — view state, no document | `handleDrag` | nothing |
 | gizmo (`src/ui/GizmoInput.cpp`) | an occurrence's transform, a mate DOF, an exploded-view offset, a CAM job part's placement | `AppState::gizmoDrag` | one snapshot per drag, then solve |
 | simulation force load (`StudyPanel.cpp`, `HandleLoadDragInput`) | the load's magnitude | `SimulationState::loadDrag` | one `SimUndoGuard` step on the simulation, from a snapshot taken at grab |
-| routes (`src/ui/RouteTool.cpp`, `HandleRouteInput`) | a port glyph (an arrow along a Frame's Z, while the Route command is on; a Frame without a route bore only near the cursor): a new run dragged out of it; a via point of the route selected in the panel (a small ring facing the camera): the via, over the part it is on | `RouteSession::drag`, `RouteSession::via` | a port dropped on a port makes the run (`add_route`, one step); a via is set once (`set_route`, one step) |
+| routes (`src/ui/RouteTool.cpp`, `HandleRouteInput`) | a port's arrow (along a Frame's Z, while the Route command is on and the cursor is near it; elsewhere a bored port is a dot, which is not a handle): a new run dragged out of it; a via point of the route selected in the panel (a small ring facing the camera): the via, over the part it is on | `RouteSession::drag`, `RouteSession::via` | a port dropped on a port makes the run (`add_route`, one step); a via is set once (`set_route`, one step) |
 
 ## The shared layer
 
@@ -25,7 +25,10 @@ already computes their geometry (`PublishGizmoHandles`,
   that list: a linear handle at its closest ray-axis point clamped to the
   shaft, an arc at its radius in its own plane. It uses the same geometry and
   grab radius as the owners' click tests, so a highlight cannot promise a
-  grab the click would miss.
+  grab the click would miss. The radius is the gizmo's, a share of the
+  camera's distance to its pivot, unless the handle states its own
+  (`ViewportHandle::grab`): a route's port is drawn in pixels at its own
+  depth, anywhere on a car, and is grabbed by those pixels' worth.
 - **Drawing.** `DrawViewportHandles` (`src/ui/ViewportHandleDraw.h`) walks
   `viewportHandles` once, after every owner has published, applies
   `HandleTint` against `hoveredHandle` and `ActiveHandleId(state)` (hovered

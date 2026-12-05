@@ -129,7 +129,10 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
   mode (`###route_length_mode_<id>`: taut, slack `###route_slack_<id>`, or
   a cut length `###route_fixed_<id>`) with the length, taut and reach, its
   checks coloured by verdict (a click frames the worst place and marks it),
-  its nodes (a via's **Soft** `###route_soft_<id>_<node>` and its radius
+  its nodes (a row each, `###route_node_<id>_<node>`: dragged onto another
+  to move it there in a chain, removed by its x
+  `###route_node_remove_<id>_<node>`; a via's **Soft**
+  `###route_soft_<id>_<node>` and its radius
   `###route_radius_<id>_<node>`), and a loom's wire table (name, from, to,
   type, colour, part number, each cell `###wire_<field>_<id>_<row>`). Each
   edit is one `set_route`, so one undo step; a refused one says why under

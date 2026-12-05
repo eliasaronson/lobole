@@ -61,12 +61,18 @@ struct ViewportHandle {
   glm::vec3 dir{0.0f, 0.0f, 1.0f}; // arrow direction, or arc plane normal
   float length = 1.0f;             // arrow length, or arc radius
   glm::vec3 color{1.0f};
+  // How near the cursor's ray must pass to grab it, in world units; 0 = the
+  // hit test's own (the gizmo's, sized at the camera's pivot). A handle far
+  // from the pivot that is drawn in its own pixels (a route's port) states
+  // its own, or its grab would be the pivot's pixels and not what is drawn.
+  float grab = 0.0f;
 };
 
-// The nearest handle under `ray` within `grab` world units, or -1. Identical
-// to the two hit tests it replaces: a linear handle is measured at its
-// closest ray-axis point (clamped to the shaft, so the ray does not "hit" an
-// arrow a metre behind its tip), an arc at its radius in its own plane.
+// The nearest handle under `ray` within `grab` world units, or -1: a linear
+// handle is measured at its closest ray-axis point (clamped to the shaft, so
+// the ray does not "hit" an arrow a metre behind its tip), an arc at its
+// radius in its own plane. A handle that states its own `grab` is held to
+// that, and nearest is then as a share of each one's reach.
 inline int HitTestHandles(std::span<const ViewportHandle> handles,
                           const Ray& ray, float grab);
 
@@ -93,28 +99,27 @@ namespace ui {
 inline int HitTestHandles(std::span<const ViewportHandle> handles,
                           const Ray& ray, float grab) {
   int best = -1;
-  float bestDist = grab;
+  float bestShare = 1.0f; // of its grab radius
   for (size_t i = 0; i < handles.size(); i++) {
     const ViewportHandle& h = handles[i];
+    const float reach = h.grab > 0.0f ? h.grab : grab;
+    if (!(reach > 0.0f))
+      continue;
+    float d = reach;
     if (h.kind == HandleKind::Linear) {
       const float t =
           std::clamp(RayAxisParam(ray.origin, ray.direction, h.origin, h.dir),
                      0.15f * h.length, h.length);
-      const float d =
-          PointRayDist(h.origin + h.dir * t, ray.origin, ray.direction);
-      if (d < bestDist) {
-        bestDist = d;
-        best = static_cast<int>(i);
-      }
+      d = PointRayDist(h.origin + h.dir * t, ray.origin, ray.direction);
     } else {
       glm::vec3 hit;
-      if (RayPlane(ray.origin, ray.direction, h.origin, h.dir, hit)) {
-        const float d = std::abs(glm::length(hit - h.origin) - h.length);
-        if (d < bestDist) {
-          bestDist = d;
-          best = static_cast<int>(i);
-        }
-      }
+      if (!RayPlane(ray.origin, ray.direction, h.origin, h.dir, hit))
+        continue;
+      d = std::abs(glm::length(hit - h.origin) - h.length);
+    }
+    if (d / reach < bestShare) {
+      bestShare = d / reach;
+      best = static_cast<int>(i);
     }
   }
   return best;

@@ -6,15 +6,19 @@
 #include "core/features/FrameFeature.h"
 #include "render/Camera.h"
 #include "ui/AssemblyActions.h"
+#include "ui/Commands.h" // RunCommand
 #include "ui/DocumentSlots.h"
-#include "ui/DragMath.h" // GizmoScale
 #include "ui/RouteActions.h"
+#include "ui/RouteLive.h"
 #include "ui/RouteTool.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/ViewportHandle.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <string>
+#include <thread>
 
 // Routes in the GUI (docs/assemblies/routing.md#in-the-gui): a run made by
 // dragging from one port to another, a clip dropped onto a run, the run
@@ -120,16 +124,29 @@ ui::RoutePort PortOf(uint64_t occ, uint64_t frame) {
 }
 
 // Where the glyph of the port {occ, frame} is grabbed: along its arrow,
-// which is what is drawn and what the hit test measures. A port without a
-// bore is drawn only near the cursor, so this is read off the port.
+// which is what is drawn and what the hit test measures once the cursor is
+// near. Read off the port, since a port is a dot (or nothing) until then.
 std::optional<glm::vec3> PortGrab(uint64_t occ, uint64_t frame) {
   const ui::RoutePort port = PortOf(occ, frame);
   if (port.at.occurrenceId == 0)
     return std::nullopt;
-  return glm::vec3(port.origin + port.z * (0.3 * ui::GizmoScale(*s_App)));
+  return glm::vec3(port.origin +
+                   port.z * (0.6 * ui::RoutePortArrowLength(*s_App, port)));
 }
 
-// Whether the port's glyph is published (drawn and grabbable) now.
+// How the port is drawn now (docs/assemblies/routing.md#in-the-gui).
+ui::PortGlyph GlyphOf(uint64_t occ, uint64_t frame) {
+  const ui::RouteSession& s = *s_App->routeSession;
+  if (s.glyphs.size() != s.ports.size())
+    return ui::PortGlyph::Hidden;
+  for (size_t i = 0; i < s.ports.size(); i++)
+    if (s.ports[i].at.occurrenceId == occ &&
+        s.ports[i].at.anchor.frameId == frame)
+      return s.glyphs[i];
+  return ui::PortGlyph::Hidden;
+}
+
+// Whether the port's arrow is published (drawn as a handle and grabbable).
 bool PortShown(uint64_t occ, uint64_t frame) {
   const ui::RoutePort port = PortOf(occ, frame);
   for (const ui::ViewportHandle& h : s_App->viewportHandles)
@@ -138,6 +155,43 @@ bool PortShown(uint64_t occ, uint64_t frame) {
         glm::length(h.origin - glm::vec3(port.origin)) < 1e-3f)
       return true;
   return false;
+}
+
+// How long the port's arrow is on screen, in pixels.
+float ArrowPixels(uint64_t occ, uint64_t frame) {
+  const ui::RoutePort port = PortOf(occ, frame);
+  const ImVec2 a = WorldToWindow(glm::vec3(port.origin));
+  const ImVec2 b = WorldToWindow(glm::vec3(
+      port.origin + port.z * double(ui::RoutePortArrowLength(*s_App, port))));
+  return std::hypot(b.x - a.x, b.y - a.y);
+}
+
+// Holds every live solve on its worker until it is opened or the solver
+// stops (ui::RouteLiveSolver::SetBeforeSolve): how a test keeps a solve in
+// flight across the thing it does.
+struct SolveGate {
+  std::atomic<int> entered{0};
+  std::atomic<bool> open{false};
+  std::atomic<int> stopped{0};
+  void Reset() {
+    entered = 0;
+    open = false;
+    stopped = 0;
+  }
+};
+SolveGate g_gate;
+
+void GateLiveSolves() {
+  g_gate.Reset();
+  ui::RouteSession& s = ui::RouteSessionOf(*s_App);
+  s.solver = std::make_shared<ui::RouteLiveSolver>();
+  s.solver->SetBeforeSolve([](std::stop_token stop) {
+    g_gate.entered.fetch_add(1);
+    while (!g_gate.open.load() && !stop.stop_requested())
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (stop.stop_requested())
+      g_gate.stopped.fetch_add(1);
+  });
 }
 
 // Presses on one port's glyph and lets go on another's, moving in steps as
@@ -225,12 +279,14 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ToolbarClick(ctx, "###tb_route");
     ctx->Yield(2);
     IM_CHECK(ui::RouteToolOpen(*s_App));
-    // A port with a bore shows wherever the cursor is; one without shows
-    // only near it.
-    IM_CHECK(PortShown(r.pumpOcc, r.outlet));
+    // A port with a bore is a dot wherever the cursor is; one without shows
+    // only near it, as its arrow.
+    IM_CHECK(GlyphOf(r.pumpOcc, r.outlet) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.drain) == ui::PortGlyph::Hidden);
     IM_CHECK(!PortShown(r.pumpOcc, r.drain));
     ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.pumpOcc, r.drain)));
     ctx->Yield(2);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.drain) == ui::PortGlyph::Arrow);
     IM_CHECK(PortShown(r.pumpOcc, r.drain));
     const size_t undo0 = UndoDepth();
     IM_CHECK(DragPortToPort(ctx, r.pumpOcc, r.outlet, r.radOcc, r.inlet));
@@ -427,7 +483,8 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     const auto clipNow = [&] { return PortOf(r.clipOcc, r.clipFrame).origin; };
     IM_CHECK(WaitFor(ctx, "the live re-route", [&] {
       const auto it = s_App->routeSession->live.find(hose);
-      return it != s_App->routeSession->live.end() && !it->second.job &&
+      return it != s_App->routeSession->live.end() &&
+             s_App->routeSession->solver->InFlight(hose) == 0 &&
              !it->second.lines.empty() &&
              DistanceToLine(it->second.lines[0], clipNow()) < 0.5;
     }));
@@ -443,6 +500,19 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ui::PartDocById(*s_App, h->partId)->Version() != partVersion);
     IM_CHECK(DistanceToLine(h->solved->samples, clipNow()) < 0.5);
     IM_CHECK(s_App->routeSession->live.empty());
+
+    // A run being drawn out of a port does not follow to another tab
+    // either: the command stays on, the drag is the other document's.
+    ui::OpenRouteTool(*s_App);
+    ctx->Yield(2);
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.pumpOcc, r.outlet)));
+    ctx->Yield(2);
+    ctx->MouseClick(ImGuiMouseButton_Left); // it follows the cursor
+    ctx->Yield(2);
+    IM_CHECK(ui::RouteDragActive(*s_App));
+    ui::SetActivePart(*s_App, 0);
+    IM_CHECK(!ui::RouteDragActive(*s_App));
+    IM_CHECK(ui::RouteToolOpen(*s_App));
   };
 
   // A via handle drags the via; the route is set once, on release.
@@ -580,5 +650,317 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     GuiShot(ctx, "routes_wire_table");
     Undo(ctx);
     IM_CHECK(s_App->assembly->FindRouteById(id)->wires[0].colour.empty());
+  };
+
+  // The glyphs read on a car as on a clip (docs/assemblies/routing.md
+  // #in-the-gui): a bored port is a dot until the cursor aims at it, its
+  // arrow is a fixed number of pixels wherever the camera stands, and a run
+  // being dragged out rings the ports it would fit.
+  t = IM_REGISTER_TEST(engine, "routes", "ports_are_dots_until_aimed_at");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {150.0, 160.0, 20.0});
+    ToolbarClick(ctx, "###tb_route");
+    ctx->Yield(2);
+    // The cursor away from every port.
+    const glm::vec3 away(170.0f, -70.0f, 20.0f);
+    ctx->MouseMoveToPos(WorldToWindow(away));
+    ctx->Yield(2);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.outlet) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.sensor) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.radOcc, r.inlet) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.clipOcc, r.clipFrame) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.drain) == ui::PortGlyph::Hidden);
+    // A dot is not a handle: nothing of the Route command's is published.
+    for (const ui::ViewportHandle& h : s_App->viewportHandles)
+      IM_CHECK(ui::OwnerOf(h.id) != ui::HandleOwner::Route);
+    GuiShot(ctx, "routes_ports_as_dots");
+
+    // Aimed at, the inlet is its arrow; the outlet across the rig stays a
+    // dot.
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.radOcc, r.inlet)));
+    ctx->Yield(2);
+    IM_CHECK(GlyphOf(r.radOcc, r.inlet) == ui::PortGlyph::Arrow);
+    IM_CHECK(PortShown(r.radOcc, r.inlet));
+    IM_CHECK(GlyphOf(r.pumpOcc, r.outlet) == ui::PortGlyph::Dot);
+    GuiShot(ctx, "routes_port_aimed_at");
+
+    // The arrow is the same pixels from three times as far: its size is
+    // the view's, not the model's. (Both ports lie across the view, so
+    // nothing is foreshortened.)
+    const float closeUp = ArrowPixels(r.radOcc, r.inlet);
+    IM_CHECK(std::abs(closeUp - 2.4f * ImGui::GetFontSize()) < 1.5f);
+    const glm::vec3 mid(170.0f, 60.0f, 20.0f);
+    s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 2100.0f));
+    ctx->Yield(2);
+    IM_CHECK(std::abs(ArrowPixels(r.radOcc, r.inlet) - closeUp) < 1.0f);
+    IM_CHECK(std::abs(ArrowPixels(r.pumpOcc, r.outlet) - closeUp) < 1.0f);
+    // ...and it is still grabbed there: the cursor on it finds it.
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.radOcc, r.inlet)));
+    ctx->Yield(2);
+    IM_CHECK(ui::OwnerOf(s_App->hoveredHandle) == ui::HandleOwner::Route);
+    s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 700.0f));
+    ctx->Yield(2);
+
+    // A run dragged out of the 20 mm inlet is the 9.5 mm hose: the outlet
+    // (30 mm) and the clip (20 mm) would take it and are ringed; the 4 mm
+    // sensor would not, and stays a dot.
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.radOcc, r.inlet)));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(away));
+    ctx->Yield(2);
+    IM_CHECK(ui::RouteDragActive(*s_App));
+    IM_CHECK(GlyphOf(r.pumpOcc, r.outlet) == ui::PortGlyph::Target);
+    IM_CHECK(GlyphOf(r.clipOcc, r.clipFrame) == ui::PortGlyph::Target);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.sensor) == ui::PortGlyph::Dot);
+    IM_CHECK(GlyphOf(r.radOcc, r.inlet) == ui::PortGlyph::Arrow); // its start
+    GuiShot(ctx, "routes_drag_targets");
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.pumpOcc, r.outlet)));
+    ctx->Yield(2);
+    IM_CHECK(GlyphOf(r.pumpOcc, r.outlet) == ui::PortGlyph::Arrow);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetRoutes().size(), size_t{1});
+    IM_CHECK_EQ(s_App->assembly->GetRoutes()[0].type,
+                std::string("silicone_hose_9_5mm"));
+  };
+
+  // The panel's node list: a via is removed from its row and a node is
+  // moved by dragging its row onto another -- each one undo step, and a
+  // move that leaves no run is refused where it was asked, changing nothing.
+  t = IM_REGISTER_TEST(engine, "routes", "panel_removes_and_moves_nodes");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});
+    // Two via points a hose passes gently in either order.
+    RouteNode via;
+    via.kind = RouteNodeKind::Via;
+    via.at.occurrenceId = r.pumpOcc;
+    via.pointMm = glm::dvec3(150.0, -40.0, 20.0);
+    RouteNode second = via;
+    second.pointMm = glm::dvec3(150.0, 100.0, 20.0);
+    const uint64_t hose = AddHose(r, {via, second}); // nodes 1 2 3 4
+    IM_CHECK_NE(hose, uint64_t{0});
+    ctx->Yield(2);
+    const std::string id = std::to_string(hose);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    const auto order = [&] {
+      std::vector<uint64_t> ids;
+      for (const RouteNode& n : s_App->assembly->FindRouteById(hose)->nodes)
+        ids.push_back(n.id);
+      return ids;
+    };
+    const auto row = [&](uint64_t node) {
+      return "//###Model/**/###route_node_" + id + "_" + std::to_string(node);
+    };
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 2, 3, 4}));
+
+    // The second via dragged onto the first takes its place: one step.
+    size_t undo0 = UndoDepth();
+    ctx->ItemDragAndDrop(row(3).c_str(), row(2).c_str());
+    ctx->Yield(3);
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 3, 2, 4}));
+    IM_CHECK(s_App->assembly->FindRouteById(hose)->error.empty());
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(170.0f, -70.0f, 20.0f)));
+    ctx->Yield(3);
+    GuiShot(ctx, "routes_panel_nodes");
+    Undo(ctx);
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 2, 3, 4}));
+
+    // The first via dragged onto the last stop leaves a run that does not
+    // build: said under the route, and nothing changed.
+    undo0 = UndoDepth();
+    ctx->ItemDragAndDrop(row(2).c_str(), row(4).c_str());
+    ctx->Yield(3);
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 2, 3, 4}));
+    IM_CHECK_EQ(UndoDepth(), undo0);
+    ctx->LogInfo("panel: %s", s_App->routeSession->panelMessage.c_str());
+    IM_CHECK(s_App->routeSession->panelMessage.find("Not moved") !=
+             std::string::npos);
+
+    // The via removed from its row: one step, and Ctrl+Z brings it back.
+    ctx->ItemClick(("//###Model/**/###route_node_remove_" + id + "_2").c_str());
+    ctx->Yield(3);
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 3, 4}));
+    IM_CHECK(s_App->routeSession->panelMessage.empty());
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    Undo(ctx);
+    IM_CHECK(order() == (std::vector<uint64_t>{1, 2, 3, 4}));
+    IM_CHECK(s_App->assembly->FindRouteById(hose)->nodes[1].kind ==
+             RouteNodeKind::Via);
+  };
+
+  // A live solve still on its worker when the tab is switched
+  // (docs/assemblies/routing.md#in-the-gui): the session goes, and its
+  // worker with it -- stopped and joined, not left running into a document
+  // that is not its own.
+  t = IM_REGISTER_TEST(engine, "routes", "a_tab_switch_mid_solve_ends_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {160.0, 60.0, 20.0});
+    RouteNode clipStop;
+    clipStop.kind = RouteNodeKind::Stop;
+    clipStop.at.occurrenceId = r.clipOcc;
+    clipStop.at.anchor.frameId = r.clipFrame;
+    const uint64_t hose = AddHose(r, {clipStop});
+    IM_CHECK_NE(hose, uint64_t{0});
+    const int assemblyTab = s_App->activePart;
+    ui::SelectOccurrence(*s_App, r.clipOcc);
+    ctx->Yield(3);
+    GateLiveSolves();
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 4; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(0.0f, 40.0f * i / 4.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    IM_CHECK(WaitFor(ctx, "a live solve on its worker",
+                     [] { return g_gate.entered.load() >= 1; }));
+    IM_CHECK(s_App->routeSession->solver->Busy() >= 1);
+    IM_CHECK(ui::RouteLiveSolver::WorkersAlive() >= 1);
+
+    // Another tab, as set_active_part does it while the mouse is down.
+    ui::SetActivePart(*s_App, 0);
+    IM_CHECK(s_App->routeSession->solver == nullptr);
+    IM_CHECK(s_App->routeSession->live.empty());
+    IM_CHECK_EQ(ui::RouteLiveSolver::WorkersAlive(), 0);
+    IM_CHECK(g_gate.stopped.load() >= 1); // let go by the stop, not the gate
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+
+    // Back on the assembly the hose is whole, and nothing is drawn live.
+    ui::SetActivePart(*s_App, static_cast<size_t>(assemblyTab));
+    ctx->Yield(3);
+    const Route* h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_SILENT(h != nullptr);
+    IM_CHECK(h->error.empty());
+    IM_CHECK(h->solved != nullptr);
+    IM_CHECK(s_App->routeSession->live.empty());
+
+    // A run being drawn out of a port does not follow to another tab
+    // either: the command stays on, the drag is the other document's.
+    ui::OpenRouteTool(*s_App);
+    ctx->Yield(2);
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.pumpOcc, r.outlet)));
+    ctx->Yield(2);
+    ctx->MouseClick(ImGuiMouseButton_Left); // it follows the cursor
+    ctx->Yield(2);
+    IM_CHECK(ui::RouteDragActive(*s_App));
+    ui::SetActivePart(*s_App, 0);
+    IM_CHECK(!ui::RouteDragActive(*s_App));
+    IM_CHECK(ui::RouteToolOpen(*s_App));
+  };
+
+  // The same with the project replaced under the drag (File > New, or
+  // new_project from a script).
+  t = IM_REGISTER_TEST(engine, "routes", "a_new_project_mid_solve_ends_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {160.0, 60.0, 20.0});
+    RouteNode clipStop;
+    clipStop.kind = RouteNodeKind::Stop;
+    clipStop.at.occurrenceId = r.clipOcc;
+    clipStop.at.anchor.frameId = r.clipFrame;
+    IM_CHECK_NE(AddHose(r, {clipStop}), uint64_t{0});
+    ui::SelectOccurrence(*s_App, r.clipOcc);
+    ctx->Yield(3);
+    GateLiveSolves();
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 4; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(0.0f, 40.0f * i / 4.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(WaitFor(ctx, "a live solve on its worker",
+                     [] { return g_gate.entered.load() >= 1; }));
+    IM_CHECK(ui::RunCommand(*s_App, "file.new"));
+    IM_CHECK(s_App->routeSession == nullptr);
+    IM_CHECK_EQ(ui::RouteLiveSolver::WorkersAlive(), 0);
+    IM_CHECK(g_gate.stopped.load() >= 1);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(5);
+    IM_CHECK(s_App->assembly == nullptr);
+    IM_CHECK_EQ(s_App->parts.size(), size_t{1});
+  };
+
+  // An undo landing under a via drag (Ctrl+Z, or `undo` from a script):
+  // the drag holds a copy of the route as it was, so it is dropped rather
+  // than set over what the undo restored, and the solve in flight for that
+  // copy is never drawn.
+  t = IM_REGISTER_TEST(engine, "routes", "an_undo_under_a_via_drag_drops_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});
+    RouteNode via;
+    via.kind = RouteNodeKind::Via;
+    via.at.occurrenceId = r.pumpOcc;
+    via.pointMm = glm::dvec3(150.0, -60.0, 20.0);
+    const uint64_t hose = AddHose(r, {via});
+    IM_CHECK_NE(hose, uint64_t{0});
+    // An edit for the undo to take back: the 12.7 mm hose.
+    {
+      Route next = *s_App->assembly->FindRouteById(hose);
+      next.type = "silicone_hose_12_7mm";
+      std::string why;
+      IM_CHECK(ui::SetRoute(*s_App, hose, next, &why));
+    }
+    s_App->routeSession = nullptr;
+    ui::RouteSessionOf(*s_App).selectedRoute = hose;
+    GateLiveSolves();
+    ctx->Yield(3);
+    const ui::ViewportHandle* vh = nullptr;
+    for (const ui::ViewportHandle& h : s_App->viewportHandles)
+      if (ui::OwnerOf(h.id) == ui::HandleOwner::Route &&
+          h.kind == ui::HandleKind::Rotate)
+        vh = &h;
+    IM_CHECK_SILENT(vh != nullptr);
+    const glm::vec3 at = vh->origin;
+    ctx->MouseMoveToPos(WorldToWindow(at));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 4; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(at + glm::vec3(0.0f, -30.0f * i / 4.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(ui::RouteDragActive(*s_App));
+    IM_CHECK(WaitFor(ctx, "a live solve of the dragged copy",
+                     [] { return g_gate.entered.load() >= 1; }));
+    const uint64_t solves0 = s_App->routeSession->liveSolves;
+
+    IM_CHECK(ui::UndoAssembly(*s_App));
+    const size_t undo0 = UndoDepth();
+    ctx->Yield(2);
+    IM_CHECK(!ui::RouteDragActive(*s_App));
+    IM_CHECK(s_App->routeSession->refused);
+    IM_CHECK(s_App->routeSession->message.find("assembly changed") !=
+             std::string::npos);
+    // The solve it was in is let finish, and its run is for a route that
+    // is no longer the document's: dropped.
+    g_gate.open = true;
+    IM_CHECK(WaitFor(ctx, "the worker to finish",
+                     [] { return s_App->routeSession->solver->Busy() == 0; }));
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->routeSession->liveSolves, solves0);
+    IM_CHECK(s_App->routeSession->live.empty());
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    const Route* h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_EQ(h->type, std::string("silicone_hose_9_5mm")); // the undo's
+    IM_CHECK(std::abs(h->nodes[1].pointMm.y + 60.0) < 1e-9);
+    IM_CHECK_EQ(UndoDepth(), undo0); // and the drag made no step
   };
 }

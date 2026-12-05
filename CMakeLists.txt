@@ -1145,6 +1145,7 @@ set(app_sources
     src/ui/FastenerActions.cpp
     src/ui/RouteActions.cpp
     src/ui/RoutePanel.cpp
+    src/ui/RouteLive.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/MotionVideo.cpp

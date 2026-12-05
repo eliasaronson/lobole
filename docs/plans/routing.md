@@ -323,7 +323,7 @@ refused before the handler runs, and every unit is in the name
 
 Landed (R5): docs/assemblies/routing.md#in-the-gui is what it built. Two
 places where the code made this plan wrong: any Frame can be a stop, so
-every Frame shows a port glyph (grey without a route bore, and a drag that
+every Frame is a port (its arrow grey without a route bore, and a drag that
 finds a bore on neither end is refused); and the panel section is its own
 file, `src/ui/RoutePanel.cpp`, drawn beside Joints by
 `src/ui/OccurrencePanel.cpp`.

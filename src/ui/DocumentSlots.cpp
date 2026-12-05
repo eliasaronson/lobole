@@ -75,6 +75,7 @@
 #include "ui/FeatureEditor.h" // PickSlot (thread face slot)
 #include "ui/Placement.h"
 #include "ui/PreviewFeature.h"
+#include "ui/RouteTool.h"         // DetachRouteSession
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (Hole select-first)
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // SketchUVToScreen
@@ -384,6 +385,10 @@ void ResetActiveTabUiState(AppState& state) {
   // geometry that was never measured. Simulation was reset here from the
   // start and measure was simply missed.
   state.measure = MeasureState{};
+  // The Route command stays on across tabs, but its drag, its ports, the
+  // route its panel shows and its live solves were the other tab's
+  // (ui/RouteTool.h).
+  DetachRouteSession(state);
   // A job tab's panel is the CAM panel, and it shares the left node with
   // Variables, History and the rest: without this the tab that was in front
   // on the part stays in front here, and the job's list is behind it.

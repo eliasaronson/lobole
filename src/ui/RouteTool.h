@@ -30,6 +30,7 @@ struct Ray;
 namespace ui {
 
 struct AppState;
+class RouteLiveSolver; // ui/RouteLive.h
 
 // A Frame of a part placed in the active assembly, where it stands: what a
 // route may stop on. Any Frame can be; one with a route block knows its
@@ -54,6 +55,17 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state);
 std::optional<std::string>
 RouteTypeForBore(const std::vector<route::RouteType>& project, RouteKind kind,
                  double boreMm, const std::string& lastUsed, std::string* why);
+
+// How a port is drawn (docs/assemblies/routing.md#in-the-gui). A car has a
+// hundred ports with a bore, so a port is a DOT until it is aimed at: within
+// a few glyph lengths of the cursor it is an ARROW along its Z, which is the
+// form that is grabbed. While a run is dragged out, a port it would fit is a
+// TARGET (the dot, ringed). A frame without a bore is hidden until it is
+// aimed at. Every size is pixels at the port's own depth, from the font.
+enum class PortGlyph : uint8_t { Hidden, Dot, Target, Arrow };
+// The length of a port's arrow where it stands, in the model's units: a
+// fixed number of pixels at the port's depth. 0 behind the camera.
+float RoutePortArrowLength(const AppState& state, const RoutePort& port);
 
 // The slack a new hose or cable is made with: 5 % longer than taut.
 inline constexpr double kNewRouteSlackPct = 5.0;
@@ -90,6 +102,10 @@ struct RouteSession {
     glm::dvec3 cursor{0.0};
     int hoverPort = -1; // a port under the cursor, into `ports`
     bool moved = false;
+    // The assembly's version when the drag began: an edit from elsewhere
+    // (an undo, an RPC) drops the drag rather than land it on ports listed
+    // for the document as it was.
+    uint64_t asmVersion = 0;
   } drag;
 
   // A via handle being dragged: the route as it would be with the via where
@@ -101,11 +117,18 @@ struct RouteSession {
     glm::dvec3 world{0.0};       // where the via stands now
     glm::dvec3 planeNormal{0.0}; // the camera's, when no surface is hit
     Route working;
+    // The assembly's version when the drag began. `working` is a copy of
+    // the route as it was then: set after an undo or an RPC changed the
+    // assembly under it, it would put that old route back over the change.
+    uint64_t asmVersion = 0;
   } via;
 
   // The ports as last listed, and what they were listed for.
   std::vector<RoutePort> ports;
   uint64_t portsKey = 0;
+  // How each was drawn in the last frame (`ports` order): what is published
+  // as a handle (Arrow) and what the overlay draws (Dot, Target).
+  std::vector<PortGlyph> glyphs;
 
   // The route the panel shows the details of.
   uint64_t selectedRoute = 0;
@@ -117,14 +140,25 @@ struct RouteSession {
   // Live re-route (docs/assemblies/routing.md#in-the-gui): while something
   // is dragged, each route whose input key moved is re-solved on a worker,
   // latest wins, and drawn as an overlay line; the sweep comes at release.
-  struct LiveJob;
   struct Live {
     uint64_t shownKey = 0; // the key `lines` were solved at
     std::vector<std::vector<glm::dvec3>> lines; // per branch
     std::string error;
-    std::shared_ptr<LiveJob> job;
   };
   std::map<uint64_t, Live> live;
+  // The document the live lines and the solves in flight are OF: the
+  // project, the tab and the undo and redo depths, each by identity. A
+  // change of any (another tab, another project, an undo under the drag)
+  // drops them all, so a run solved for one document is never drawn over
+  // another.
+  struct LiveOwner {
+    uint64_t project = 0, slot = 0;
+    size_t undo = 0, redo = 0;
+    bool operator==(const LiveOwner&) const = default;
+  } liveOwner;
+  // The workers, made at the first solve asked. They end with the session:
+  // its destructor joins them.
+  std::shared_ptr<RouteLiveSolver> solver;
   // How many live solves finished, for a test to wait on.
   uint64_t liveSolves = 0;
 };
@@ -135,8 +169,15 @@ RouteSession& RouteSessionOf(AppState& state);
 [[nodiscard]] bool RouteToolOpen(const AppState& state);
 void OpenRouteTool(AppState& state);
 void CloseRouteTool(AppState& state);
-// Back to nothing: what a test resets between cases.
+// Back to nothing: what a test resets between cases, and what the app does
+// before it tears down (the session's workers are joined here).
 void ResetRouteSession(AppState& state);
+// Another tab is in front: everything of the session that was about the
+// document on screen goes -- a drag, the ports listed, the route selected,
+// the live runs and their workers (joined) -- and what is the user's stays
+// (the command on, the kind, the type last made with). Without it a run
+// being drawn out of one assembly's port could be landed on another's.
+void DetachRouteSession(AppState& state);
 
 // Publishes the port glyphs (the Route command on) and the via handles (the
 // command on, or a route selected in the panel) into

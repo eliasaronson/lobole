@@ -531,12 +531,23 @@ panel `src/ui/RoutePanel.cpp`).
 - **The Route command** (`###tb_route`, `assembly.route`, `R` on an
   assembly tab) is a toggle with a tool window. While it is on, every
   Frame of every part placed (into placed sub-assemblies too, route parts
-  left out) shows a **port glyph**: an arrow at its origin along its Z,
-  orange with a route bore; one without (any Frame can be a stop) is grey
-  and shows only within about 90 px of the cursor -- a car has a hundred
-  mate frames, and a run is sized from a bore. The
-  window chooses the kind (hose, cable, hard line) and says what the last
-  gesture did or why it was refused.
+  left out) is a **port**. The window chooses the kind (hose, cable, hard
+  line) and says what the last gesture did or why it was refused.
+- **Port glyphs** (`ui::PortGlyph`) are sized in pixels at the port's own
+  depth, from the font: the same on a five-frame rig and on a car with 136
+  bored ports, and the same far from the camera's pivot as at it. A port
+  with a route bore is an orange **dot**. Within a few glyph lengths of the
+  cursor it becomes its **arrow**, at its origin along its Z -- the form
+  that is a viewport handle, so what can be grabbed is what is drawn, and
+  its grab radius is its own pixels (`ViewportHandle::grab`). A Frame
+  without a bore (any Frame can be a stop) has no dot and shows its arrow,
+  grey, only there: a car has a hundred mate frames, and a run is sized
+  from a bore. The port under the cursor names itself and its bore in a
+  tooltip. While a run is dragged out, the port it started at keeps its
+  arrow, every bored port the run would fit is **ringed** (its bore passes
+  the outside diameter of the type the run would be made with; dragged
+  from a frame without a bore, a port some type passes), and the others
+  dim: a run still lands on one of those, and fails its `fit` check there.
 - **Port to port.** Press on a port and drag: a preview run follows the
   cursor out of it along its Z, and arrives at a port under the cursor
   against that port's Z. Release on another port: the run is made
@@ -566,13 +577,37 @@ panel `src/ui/RoutePanel.cpp`).
   move and the clip back.
 - **Live re-route.** While the gizmo drags (an occurrence, a mate's value)
   or a via handle is dragged, every route whose input key moved is
-  re-solved on a worker thread, latest wins, and drawn as a line over the
+  re-solved off the frame, latest wins, and drawn as a line over the
   model (`ui::UpdateLiveRoutes`); a route whose key did not move costs its
   resolve and a hash. Nothing is swept during the drag: the solve after a
   mate-drag frame leaves the routes as they are (`ui::RoutesHeldForDrag`),
   and the release's solve writes the parts once.
+  - **The workers end with the session** (`ui::RouteLiveSolver`,
+    `src/ui/RouteLive.cpp`). A solve is pure and is handed copies, so the
+    only question is how long its thread lives: the solver owns up to four
+    joinable workers, started at the first solve asked, and its destructor
+    stops and joins them -- at most the solve each is in, milliseconds. The
+    session owns the solver and goes on a tab switch, a replaced project
+    (`ReplaceDocument`) and at exit before anything is torn down
+    (`main`), so no worker runs into a document that is not its own or
+    into static destruction. Per route the newest solve asked replaces one
+    still waiting, and one running is let finish first, so a route's
+    answers arrive in the order asked.
+  - **A run is drawn only over the document it was solved for.** What is
+    shown and what is in flight belong to an owner -- the project
+    generation, the tab's slot and the undo and redo depths
+    (`RouteSession::LiveOwner`); when any moves, the lines go, what waits
+    is dropped and what is running is dropped when it finishes
+    (`RouteLiveSolver::Clear`). Within one owner a result names the key it
+    was solved at, and equal keys solve to equal runs.
+  - **A drag does not outlive the assembly it began on.** A via drag holds
+    a copy of its route and a port drag the ports as listed; if the
+    assembly's version moves under either (an undo, an RPC from a script),
+    the drag is dropped and the window says so, rather than set the old
+    copy over the change.
 - **Via handles.** The vias of the route selected in the panel (a run
-  just made is selected) are each a small ring facing the camera
+  just made is selected) are each a small ring facing the camera, in
+  pixels as a port is
   (`HandleOwner::Route`, [viewport handles](../ui/viewport-handles.md)).
   Dragged, it moves over the surface of the part it is on, or on the plane
   facing the camera off it; the route is re-solved live and set once on
@@ -586,8 +621,15 @@ panel `src/ui/RoutePanel.cpp`).
   and reach, its checks coloured by verdict (a click frames the worst
   place and marks it), its nodes (a via made **Soft** at three times the
   run's diameter, its radius editable) and a loom's wire table (each cell
-  editable). Every edit is one `set_route`: one undo step, refused with
-  the reason and nothing changed.
+  editable). A node is **removed** from its row's x (`ui::RemoveRouteNode`:
+  a chain closes over it, a tree joins the two segments that met there; an
+  end or breakout of a tree, a node a wire ends at and a run of two nodes
+  are refused), and a chain's node is **moved** by dragging its row onto
+  another (`ui::MoveRouteNode`: it lands where that one stood; a tree's
+  order is its segments', so its rows do not drag). Every edit is one
+  `set_route`: one undo step, refused with the reason under the route and
+  nothing changed -- a node moved to where the run no longer builds is
+  one such.
 
 ## Known limits
 
@@ -635,10 +677,10 @@ panel `src/ui/RoutePanel.cpp`).
 ## Not built
 
 The flattened harness drawing: [../plans/routing.md](../plans/routing.md),
-R6. In the GUI: a node's place in a run is not reordered by dragging (set
-`nodes` with `set_route`), a via is not removed from the panel, a branching
-loom is not drawn out port by port (`segments` through the RPC), and a hose
-dropped onto a frame that is not a clip is not told apart from one that is.
+R6. In the GUI: a branching loom is not drawn out port by port
+(`segments` through the RPC), and a hose dropped onto a frame that is not
+a clip is not told apart from one that is. Removing or moving a node has no
+RPC of its own (`set_route` with the `nodes`).
 
 ## Tests
 
@@ -649,7 +691,21 @@ step, and a drag released on a part goes on from a via),
 `routes/dropping_a_clip_on_a_hose_inserts_it`,
 `routes/dragging_a_clip_reroutes_live` (the live line passes the clip mid-drag
 and the part is untouched until release), `routes/a_via_handle_moves_the_via`,
-`routes/panel_edits_are_undone` and `routes/wire_table_cells_edit_and_undo`.
+`routes/panel_edits_are_undone` and `routes/wire_table_cells_edit_and_undo`;
+`routes/ports_are_dots_until_aimed_at` (a dot until the cursor is near, the
+arrow the same pixels from three times as far and still grabbed there, the
+ports a dragged run fits ringed), `routes/panel_removes_and_moves_nodes`
+(each one step, a via moved to the end refused), and three that hold a live
+solve on its worker across the thing they do:
+`routes/a_tab_switch_mid_solve_ends_it` and
+`routes/a_new_project_mid_solve_ends_it` (the worker stopped and joined,
+none alive after) and `routes/an_undo_under_a_via_drag_drops_it` (the drag
+dropped, the undo kept, the solve in flight never drawn).
+`tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
+gives, a run that does not build its reason; destroyed with a solve in
+flight it joins its worker; clearing drops the one in flight and the one
+waiting; the newest solve asked of a route wins; forty routes share at
+most four workers.
 `tests/test_route_path.cpp` (`[route]`): facing ports give a straight,
 antiparallel ones a U of about half their distance, symmetric ends a symmetric
 run, no slack the taut run, a fixed length met to 0.01 mm, a moved end a

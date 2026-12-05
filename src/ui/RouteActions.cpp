@@ -473,6 +473,88 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
   return next;
 }
 
+bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,
+                     std::string* error) {
+  const auto fail = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    return false;
+  };
+  const Route* old =
+      state.assembly ? state.assembly->FindRouteById(id) : nullptr;
+  if (old == nullptr)
+    return fail("no route " + std::to_string(id) + " here (list_routes)");
+  Route r = *old;
+  const auto it =
+      std::find_if(r.nodes.begin(), r.nodes.end(),
+                   [&](const RouteNode& n) { return n.id == node; });
+  if (it == r.nodes.end())
+    return fail("route '" + r.name + "' has no node " + std::to_string(node));
+  if (r.nodes.size() <= 2)
+    return fail("route '" + r.name +
+                "' runs between its two nodes: remove the route instead");
+  for (const RouteWire& w : r.wires)
+    if (w.from == node || w.to == node)
+      return fail("wire '" + w.name + "' ends at node " + std::to_string(node) +
+                  ": give it another end first");
+  if (!r.segments.empty()) {
+    // A tree: only a node two segments meet at leaves one run behind.
+    std::vector<size_t> at;
+    for (size_t k = 0; k < r.segments.size(); k++)
+      if (r.segments[k].first == node || r.segments[k].second == node)
+        at.push_back(k);
+    if (at.size() != 2)
+      return fail("node " + std::to_string(node) + " of route '" + r.name +
+                  "' is " + (at.size() < 2 ? "an end" : "a breakout") +
+                  " of its tree: set_route its `nodes` and `segments`");
+    const auto other = [&](size_t k) {
+      return r.segments[k].first == node ? r.segments[k].second
+                                         : r.segments[k].first;
+    };
+    r.segments[at[0]] = {other(at[0]), other(at[1])};
+    r.segments.erase(r.segments.begin() + static_cast<std::ptrdiff_t>(at[1]));
+  }
+  r.nodes.erase(it);
+  return SetRoute(state, id, std::move(r), error);
+}
+
+bool MoveRouteNode(AppState& state, uint64_t id, uint64_t node, uint64_t onto,
+                   std::string* error) {
+  const auto fail = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    return false;
+  };
+  const Route* old =
+      state.assembly ? state.assembly->FindRouteById(id) : nullptr;
+  if (old == nullptr)
+    return fail("no route " + std::to_string(id) + " here (list_routes)");
+  Route r = *old;
+  if (!r.segments.empty())
+    return fail("route '" + r.name +
+                "' is a tree (it has `segments`): its order is its "
+                "segments' (set_route)");
+  const auto index = [&](uint64_t n) {
+    return std::find_if(r.nodes.begin(), r.nodes.end(),
+                        [&](const RouteNode& m) { return m.id == n; }) -
+           r.nodes.begin();
+  };
+  const std::ptrdiff_t from = index(node), to = index(onto);
+  const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(r.nodes.size());
+  if (from == count || to == count)
+    return fail("route '" + r.name + "' has no node " +
+                std::to_string(from == count ? node : onto));
+  if (from == to)
+    return fail("node " + std::to_string(node) + " is already there");
+  if (from < to)
+    std::rotate(r.nodes.begin() + from, r.nodes.begin() + from + 1,
+                r.nodes.begin() + to + 1);
+  else
+    std::rotate(r.nodes.begin() + to, r.nodes.begin() + from,
+                r.nodes.begin() + from + 1);
+  return SetRoute(state, id, std::move(r), error);
+}
+
 bool RemoveRoute(AppState& state, uint64_t id, std::string* error) {
   const Route* r = state.assembly ? state.assembly->FindRouteById(id) : nullptr;
   if (r == nullptr) {
