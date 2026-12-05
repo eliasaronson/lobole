@@ -3250,12 +3250,19 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // to measure: asking for its extent by way of `partId` returns nothing,
     // which is worse than refusing — the caller reads a missing key as "no
     // geometry" rather than "not implemented for this kind".
+    //
+    // Only when `bounds` asks (below): the listing bounded every leaf of
+    // every sub-assembly on every call and read the boxes only then. The
+    // Formula Student car's stage lists its occurrences 428 times, for the
+    // ids and the names, and spent 17 s bounding 1500 leaves each time
+    // (docs/assemblies/README.md#listing-occurrences).
+    const bool wantBounds = p.value("bounds", false);
     std::map<uint64_t, std::pair<glm::dvec3, glm::dvec3>> boundsByRoot;
     for (const assembly::FlatInstance& inst : ui::FlattenActiveAssembly(state))
       if (inst.visible) {
         leavesByRoot[inst.rootOccurrenceId].push_back(inst.path);
         glm::dvec3 lmn(0.0), lmx(0.0);
-        if (inst.part != nullptr &&
+        if (wantBounds && inst.part != nullptr &&
             Measure::WorldBounds(inst.part->GetBodies(), inst.world, lmn,
                                  lmx)) {
           const auto it = boundsByRoot.find(inst.rootOccurrenceId);
@@ -3275,7 +3282,6 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // lever spanned z 8..40 when the real part came near neither end, and
     // two diagnoses were made from it. Opt-in because it is a bbox per
     // occurrence and a 197-body import is a listing people do casually.
-    const bool wantBounds = p.value("bounds", false);
     json arr = json::array();
     for (const Occurrence& o : state.assembly->GetOccurrences()) {
       json oj = DocumentIO::OccurrenceToJson(o);

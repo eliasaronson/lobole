@@ -1739,6 +1739,19 @@ step.
   Ctrl is held — the absolute mate angle for a mate, the turn for a free
   occurrence or a ball mate; translation does not snap.
 
+## Listing occurrences
+
+`list_occurrences` answers the active assembly's own occurrences, each
+sub-assembly with the paths of its `leaves`. `bounds: true` adds each one's
+world box (`bbox_min`, `bbox_max`): a part's from its bodies where it sits,
+a sub-assembly's the union of its leaves', since a sub-assembly has no part
+document to measure. The leaves are bounded only then. The listing bounded
+every leaf of every sub-assembly on every call and read the boxes only when
+asked: a generator lists an assembly for its ids and names many times over,
+and the Formula Student car's stage spent 17 s of its 428 listings bounding
+1500 leaves each time. `open_big_assembly_smoke` holds a plain listing of
+600 placements to a fraction of a bounded one's CPU.
+
 ## RPCs
 
 In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
