@@ -1348,6 +1348,13 @@ joins each pair; several alike (a bar across two rails) are refused
 naming them, and two parts apart are refused with the gap. The answer
 carries the `faces` found. `ui::PlanJointWhereTouching` is the one rule:
 the RPC and the Joint tool's **Where they touch** mode both read it.
+Body pair by body pair, each pair's meshes give the face pairs to ask
+exactly; once one exact distance is in hand, a body pair whose meshes are
+further than it by both deflections has no face pair to ask, and its walk
+stops at the top of the trees. A tab welded to the car's frame, 82 tube
+bodies, walked every tube to its nearest point and collected every face
+pair of the far ones: 2-4 s an `add_joint`, the car's five such welds 13.6
+s, now 2.4 s with the same answers.
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that

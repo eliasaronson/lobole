@@ -2047,9 +2047,22 @@ Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
     for (const auto& y : rb) {
       if (!x->mesh || !y->mesh || x->mesh->Empty() || y->mesh->Empty())
         continue;
-      const collide::Mesh::FacePair seed =
-          x->mesh->Closest(a.world, *y->mesh, b.world);
       const double tol = x->mesh->Deflection() + y->mesh->Deflection();
+      // Once an exact distance is in hand, a body pair whose meshes are
+      // further than it by more than both deflections has no face pair the
+      // loop below would ask (each is passed over at `p.distance - tol >
+      // nearest`), so its walk looks only under that, and a pair with
+      // nothing there is done: a frame of 82 tubes against a tab walked
+      // every tube to its nearest point and collected every face pair of
+      // the far ones (docs/assemblies/README.md#joints-and-attachment).
+      // (A hair past the bound, so no rounding can drop a pair it keeps.)
+      const double below = std::isfinite(nearest)
+                               ? (nearest + tol) * (1.0 + 1e-9) + 1e-12
+                               : std::numeric_limits<double>::infinity();
+      const collide::Mesh::FacePair seed =
+          x->mesh->Closest(a.world, *y->mesh, b.world, below);
+      if (!std::isfinite(seed.distance))
+        continue;
       // Apart: how far, exactly, from the faces that can be nearest.
       const double cutoff = seed.distance - tol > kJointTouchMm
                                 ? seed.distance + tol

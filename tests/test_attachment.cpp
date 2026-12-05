@@ -12,6 +12,7 @@
 #include "core/Attachment.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/MeshCollide.h"
 #include "core/Occurrence.h"
 #include "core/features/FastenerFeature.h"
 #include "core/features/HoleFeature.h"
@@ -523,6 +524,63 @@ TEST_CASE("Two parts are joined where they touch", "[assembly][attachment]") {
   REQUIRE(two.pairs.size() == 2);
   CHECK(two.pairs[0].a.featureId != two.pairs[1].a.featureId);
   CHECK_THAT(two.pairs[0].contactMm2, WithinAbs(two.pairs[1].contactMm2, 5.0));
+}
+
+// A weldment of many bodies against a tab on one of them: once an exact
+// distance is in hand, a body pair whose meshes are further than it by both
+// deflections is passed over at the top of its walk. A frame of 82 tubes
+// against a tab walked every tube to its nearest point and collected every
+// face pair of the far ones (2-4 s an add_joint in the car's weld step).
+TEST_CASE("A tab on one body of many is joined without walking the far ones",
+          "[assembly][attachment]") {
+  World w;
+  const uint64_t tab = w.Box({10, 10, 10});
+  const auto frame = [](int n) {
+    auto doc = std::make_unique<Document>();
+    for (int k = 0; k < n; k++)
+      doc->AddFeature(std::make_unique<BoxFeature>("Tube " + std::to_string(k),
+                                                   glm::dvec3(60.0 * k, 0, 0),
+                                                   20.0, 20.0, 20.0));
+    doc->Regenerate();
+    return doc;
+  };
+  w.parts[2] = frame(1);
+  w.parts[3] = frame(24);
+  REQUIRE(w.parts[3]->GetBodies().size() == 24);
+  AssemblyDocument a;
+  Place(a, "One", 2, {0, 0, 0}, true);
+  Place(a, "Many", 3, {0, 200, 0}, true);
+  Place(a, "TabOne", tab, {5, 5, 20});
+  Place(a, "TabMany", tab, {5, 205, 20});
+  const std::vector<assembly::FlatInstance> flat = w.Flat(a);
+  const auto leaf = [&](const std::string& path) {
+    for (const assembly::FlatInstance& f : flat)
+      if (f.path == path)
+        return f;
+    FAIL("no leaf " << path);
+    return assembly::FlatInstance{};
+  };
+  // Meshes built first, so the counts below are the walks alone.
+  (void)attach::TouchingFaces(leaf("One"), leaf("TabOne"));
+  (void)attach::TouchingFaces(leaf("Many"), leaf("TabMany"));
+  uint64_t before = collide::testing::TriangleTests();
+  const attach::Touching one =
+      attach::TouchingFaces(leaf("One"), leaf("TabOne"));
+  const uint64_t oneTests = collide::testing::TriangleTests() - before;
+  before = collide::testing::TriangleTests();
+  const attach::Touching many =
+      attach::TouchingFaces(leaf("Many"), leaf("TabMany"));
+  const uint64_t manyTests = collide::testing::TriangleTests() - before;
+  // The same face pair, the same contact.
+  REQUIRE(one.pairs.size() == 1);
+  REQUIRE(many.pairs.size() == 1);
+  CHECK(Same(many.pairs[0].a, Facing(*w.parts[3], {0, 0, 1})));
+  CHECK(Same(many.pairs[0].b, Facing(*w.parts[tab], {0, 0, -1})));
+  CHECK(many.pairs[0].gapMm == one.pairs[0].gapMm);
+  CHECK(many.pairs[0].contactMm2 == one.pairs[0].contactMm2);
+  // And about the work of one: 23 far tubes cost no more than the near one.
+  INFO(manyTests << " triangle pairs measured against " << oneTests);
+  CHECK(manyTests <= 2 * oneTests + 64);
 }
 
 namespace {
