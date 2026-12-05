@@ -29,7 +29,9 @@ for as long as PATH exists, so two worktrees built minutes apart are not both
 told 8801. Asked again for the same PATH, it answers the same port. A
 worktree claim whose PATH is gone (a merged worktree is deleted) is stale and removed. Run
 from inside a claimed worktree without `--claim`, it answers that worktree's
-port, so "which port is mine" has one answer.
+port, so "which port is mine" has one answer -- unless `--range` is given:
+asking for a range is asking for ANOTHER port (a second instance beside the
+worktree's own), and the claim is skipped like any other.
 
 8799 is excluded whatever they all say. It is the human's dev-watch: the windowed
 build under review, whose open document an agent must never mutate (CLAUDE.md).
@@ -165,8 +167,10 @@ def bindable(port):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--range", nargs=2, type=int, metavar=("LO", "HI"),
-                    default=[8800, 8899],
-                    help="inclusive port range to search (default 8800 8899)")
+                    default=None,
+                    help="inclusive port range to search (default 8800 "
+                         "8899); given, a claimed worktree's own port is "
+                         "not the answer: a second port is")
     ap.add_argument("--claim", metavar="PATH",
                     help="record the port for the worktree at PATH, so no "
                          "later pick hands it out while PATH exists")
@@ -178,11 +182,15 @@ def main():
             print(f"--claim: {args.claim} is not a directory", file=sys.stderr)
             return 2
         mine = claim_for(claims, args.claim)
-    else:
+    elif args.range is None:
         mine = claim_for(claims, os.getcwd())
+    else:
+        mine = None
     if mine is not None:
         print(mine)
         return 0
+    if args.range is None:
+        args.range = [8800, 8899]
 
     claimed = (announced_ports() | set(claims) | set(instance_claims())
                | {DEV_WATCH_PORT})

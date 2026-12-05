@@ -20,6 +20,7 @@ its pid, and the picker reads the claims:
 The claims directory is this test's own (LOBOLE_PORT_CLAIMS_DIR), for the
 app and the picker alike, so nothing here touches another run's.
 """
+import json
 import os
 import socket
 import subprocess
@@ -99,6 +100,32 @@ def main():
                "the dead pid's claim was not removed")
     expect(not os.path.exists(claim),
            f"the claim outlived the instance: {claim}")
+
+    # Inside a claimed worktree the plain form answers its port; asked for
+    # a range, it answers another (a second instance beside the
+    # worktree's own).
+    home = os.path.join(tmp, "home")
+    tree = os.path.join(tmp, "tree")
+    os.makedirs(tree)
+    wc = os.path.join(home, ".local", "state", "lobole", "port-claims")
+    os.makedirs(wc)
+    mine = free_port()
+    with open(os.path.join(wc, f"{mine}.json"), "w") as f:
+        json.dump({"port": mine, "path": os.path.realpath(tree)}, f)
+    henv = dict(env, HOME=home)
+    plain = subprocess.run([sys.executable, PICKER], env=henv, cwd=tree,
+                           capture_output=True, text=True)
+    expect(plain.stdout.strip() == str(mine),
+           f"the worktree's own port is {mine}, the picker said "
+           f"{plain.stdout.strip()!r}")
+    lo = min(mine + 1, 65000)
+    ranged = subprocess.run([sys.executable, PICKER, "--range", str(mine),
+                             str(lo + 50)], env=henv, cwd=tree,
+                            capture_output=True, text=True)
+    got = ranged.stdout.strip()
+    expect(got and got != str(mine),
+           f"--range from inside the worktree answered its own claimed "
+           f"port {mine} ({got!r})")
     print("port_claims_smoke: ok")
     return 0
 
