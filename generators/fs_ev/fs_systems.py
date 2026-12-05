@@ -2487,7 +2487,11 @@ def accelerator(D, g, pd):
                                       (8.0, 22.0, 1.0), (6.5, 24.0),
                                       (6.5, 37.0, 1.0), (0.0, 37.0)],
                           look=SH.STEEL))
-    return {"apps_bracket_y": yb}
+    # where the LV loom plugs in (fs_loom): APPS 1's connector, BSE 1's
+    return {"apps_bracket_y": yb,
+            "apps_connector": [float(s1[0]), yb - 3.0 - 14.0,
+                               float(s1[1]) + 13.5 + 16.0],
+            "bse_connector": [mx0 + 10.0, my0 + 17.5, mz1 + 8.0 + 37.0]}
 
 
 # ---------------------------------------------------------------------------
@@ -2651,81 +2655,9 @@ def harness(D, g, info):
                           "flexible conduit, 16 mm)", None, None,
                           "OD 20.5 ESTIMATED; 0.25 kg/m ESTIMATED",
                           verified=False), material="steel", kg_m=0.25)
-    # --- LV trunk: LV plate -> forward along the right side -> dash, pedals
-    lv = C["lv_trunk"]
-    zt = D._lid_top + 30.0
-    # from the VCU's second connector, over the VCU and forward
-    pts = [(1121.5, -46.7, 241.8), (1142.0, -46.7, 241.8),
-           (1150.0, -70.0, 275.0), (1120.0, -110.0, 300.0),
-           (1000.0, -215.0, 292.0),
-           (900.0, -238.0, 300.0), (760.0, -268.0, 300.0),
-           (640.0, -268.0, 300.0), (560.0, -240.0, 302.0),
-           (300.0, -240.0, 306.0), (272.0, -200.0, 316.0),
-           (240.0, -160.0, 360.0), (205.0, -150.0, 380.0)]
-    # (the harness is one part: its rear trunk's clamp in the VCU holds it)
-    D.route("LV trunk front", "lv", pts, lv["od_mm"],
-            part="LV harness", mirror=False,
-            source=bought("TE Connectivity (Raychem)", "DR-25 sleeve over "
-                          "FLRY-B 0.5-1.5 mm2 cores (the team's harness)",
-                          None, None, "OD and kg/m ESTIMATED"),
-            material="copper", kg_m=lv["kg_m"])
-    br = C["lv_branch"]
-    ce = info["dash"]["display"]["connector_end"]
-    # (the junction inboard of the switch panel on the hoop's right leg)
-    cn = info["dash"]["display"]["normal"]
-    # on its axis, 30 mm out; the harness stops 1 mm short of the plug's
-    # end (it is the plug's cable, drawn up to it)
-    ca = (ce[0] - 30.0 * cn[0], 0.0, ce[2] - 30.0 * cn[2])
-    ce = (ce[0] - 1.0 * cn[0], ce[1], ce[2] - 1.0 * cn[2])
-    for nm, p2 in (("LV to the display", [(205.0, -150.0, 380.0),
-                                          (175.0, -90.0, 440.0),
-                                          (ca[0], -20.0, ca[2]), ca,
-                                          (ce[0], 0.0, ce[2])]),
-                   ("LV to the pedals", [(205.0, -150.0, 380.0),
-                                         (150.0, -150.0, 400.0),
-                                         (-300.0, -195.0, 420.0),
-                                         (-420.0, -158.0, 300.0),
-                                         (-424.0, -158.0, 130.0),
-                                         (-424.0, -158.0, 96.0),
-                                         (-424.0, -142.0, 96.0)])):
-        D.route(nm, "lv", p2, br["od_mm"], part="LV harness", mirror=False,
-                material="copper", kg_m=br["kg_m"])
-    # LV rear: LV plate -> through the firewall -> master switches,
-    # TSAC LV connector, TSAL, side buttons, brake light
-    # from the VCU's first connector (unit_bodies: its sealed plug on the
-    # case's +x end)
-    pts = [(1121.5, -143.3, 241.8), (1142.0, -143.3, 241.8),
-           (1160.0, -165.0, 275.0), (1195.0, -215.0, 300.0),
-           (1240.0, -265.0, 330.0), (1250.0, -265.0, 410.0),
-           (1288.0, -238.0, 460.0), (1288.0, -246.0, 475.0)]
-    D.joint("clamp", ("LV harness", pts[0], "plane", None, None),
-            ("VCU (AEM VCU200)", pts[0], "plane", None, (1, 0, 0)),
-            "the LV rear trunk in the VCU's connectors")
-    D.route("LV rear trunk", "lv", pts, lv["od_mm"], part="LV harness",
-            mirror=False, material="copper", kg_m=lv["kg_m"])
-    import fs_accumulator as A
-    lvc = (A.XW0 + 30.0, A.YO + 20.0, A.Z_FLOOR + 125.0)   # its face
-    for nm, p2 in (("LV to the TSAC", [(1195.0, -215.0, 300.0),
-                                       (1215.0, 0.0, 292.0),
-                                       (lvc[0], 238.0, 285.0),
-                                       (lvc[0], 240.0, lvc[2] + 30.0),
-                                       (lvc[0], lvc[1] + 12.0, lvc[2]),
-                                       lvc]),
-                   ("LV to the TSAL", [(1250.0, -265.0, 410.0),
-                                       (1200.0, -200.0, 600.0),
-                                       (1180.0, -150.0, 1000.0),
-                                       (1180.0, 0.0, 1020.0),
-                                       (1188.0, 60.0, 1050.0),
-                                       (1196.0, 80.0, 1062.0),
-                                       (1196.0, 80.0, 1072.0)]),
-                   ("LV to the brake light", [(1195.0, -215.0, 300.0),
-                                              (1300.0, -230.0, 300.0),
-                                              (1600.0, -190.0, 300.0),
-                                              (1690.0, -35.0, 289.0),
-                                              (1755.0, -35.0, 289.0),
-                                              (1755.0, -35.0, 284.0)])):
-        D.route(nm, "lv", p2, br["od_mm"], part="LV harness", mirror=False,
-                material="copper", kg_m=br["kg_m"])
+    # --- the LV loom: one route, a tree with its wire list (fs_loom) ------
+    import fs_loom
+    fs_loom.loom(D, g, info)
     clips(D, g)
     return {}
 
@@ -2791,19 +2723,20 @@ def firewall_crossings(D, x_fw=1174.0):
     6 mm over its diameter (T 4.8.5), both hands for a mirrored route."""
     out = []
     for r in D.routes:
-        pts = np.asarray(r["points"], float)
-        for a, b in zip(pts, pts[1:]):
-            if (a[0] - x_fw) * (b[0] - x_fw) < 0:
-                t = (x_fw - a[0]) / (b[0] - a[0])
-                q = a + t * (b - a)
-                for s in ((1.0, -1.0) if r["mirror"] else (1.0,)):
-                    if abs(q[1]) < 290.0:     # inside the firewall's sides
-                        # a route crossing at an angle cuts an ellipse:
-                        # the hole takes its long axis
-                        c_ = abs(float(unit(b - a)[0]))
-                        out.append((x_fw, float(q[1] * s), float(q[2]),
-                                    round(r["od"] / max(c_, 0.3) + 16.0,
-                                          1), r["name"]))
+        for pts in r.get("polylines") or [r["points"]]:  # a tree's runs
+            pts = np.asarray(pts, float)
+            for a, b in zip(pts, pts[1:]):
+                if (a[0] - x_fw) * (b[0] - x_fw) < 0:
+                    t = (x_fw - a[0]) / (b[0] - a[0])
+                    q = a + t * (b - a)
+                    for s in ((1.0, -1.0) if r["mirror"] else (1.0,)):
+                        if abs(q[1]) < 290.0:     # inside the firewall's sides
+                            # a route crossing at an angle cuts an ellipse:
+                            # the hole takes its long axis
+                            c_ = abs(float(unit(b - a)[0]))
+                            out.append((x_fw, float(q[1] * s), float(q[2]),
+                                        round(r["od"] / max(c_, 0.3) + 16.0,
+                                              1), r["name"]))
     return out
 
 
@@ -3439,10 +3372,7 @@ def write_bodywork_snapshot(D):
             pts = [p for p in r["points"] if p[0] < 140.0]
             passes.append({"name": r["name"], "points": pts,
                            "r": r["od"] / 2.0, "mirror": True})
-        if r["name"] == "LV rear trunk":     # through the TS cover
-            pts = [p for p in r["points"] if 300.0 <= p[2] <= 480.0]
-            passes.append({"name": r["name"], "points": pts,
-                           "r": r["od"] / 2.0, "mirror": False})
+        passes += r.get("body_passes", [])     # the LV loom's (fs_loom)
     # the front brake hoses through the footwell's sides, at every pose
     # of fs_brakes.hose_poses (the suspension's travel by the rack's lock)
     import fs_brakes

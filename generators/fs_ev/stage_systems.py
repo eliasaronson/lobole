@@ -197,8 +197,9 @@ def build_part(d, p, log=print):
     # the frames routes pass through (Design.frame): a port, a clip's bore
     for f in p.get("frames", []):
         rb = {"bore_mm": f["bore_mm"]}
-        if f.get("stub_mm") is not None:
-            rb["stub_mm"] = f["stub_mm"]
+        for k_ in ("stub_mm", "internal_mm"):
+            if f.get(k_) is not None:
+                rb[k_] = f[k_]
         add(d, {"type": "Frame", "name": f["name"], "kind": "explicit",
                 "origin": f["o"], "z_axis": f["z"], "x_axis": f["x"],
                 "route": rb}, f"{p['name']} frame {f['name']}")
@@ -568,8 +569,9 @@ def make_routes(d, D, built, top, systems_path):
             xl = SY.perp((1.0, 0, 0) if abs(zl[0]) < 0.9 else (0, 1.0, 0),
                          zl)
             rb = {"bore_mm": f["bore_mm"]}
-            if f.get("stub_mm") is not None:
-                rb["stub_mm"] = f["stub_mm"]
+            for k_ in ("stub_mm", "internal_mm"):
+                if f.get(k_) is not None:
+                    rb[k_] = f[k_]
             add(d, {"type": "Frame", "name": f["name"], "kind": "explicit",
                     "origin": [float(v) for v in ol],
                     "z_axis": [float(v) for v in zl],
@@ -605,6 +607,8 @@ def make_routes(d, D, built, top, systems_path):
                     node = {"via": {"occurrence": ids[0],
                                     "inner_path": ids[1:],
                                     "point_mm": [float(v) for v in pl]}}
+                    if n.get("name"):
+                        node["name"] = n["name"]
                     seq.append((_along(pts, q), k, node))
                     continue
                 ref, frame = n["r"] if (right and n.get("r")) else n["stop"]
@@ -626,19 +630,25 @@ def make_routes(d, D, built, top, systems_path):
                 seq.append((_along(pts, c["at"]), 1e6, {
                     "stop": {"occurrence": ids[0], "inner_path": ids[1:],
                              "frame": frame}, "name": frame}))
-            # the stops between the ends that were declared in order keep
-            # their neighbours' place
-            last = 0.0
-            for i, (at, k, node) in enumerate(seq):
-                if at is None:
-                    seq[i] = (last + 1e-6, k, node)
-                last = seq[i][0]
-            seq.sort(key=lambda x: (x[0], x[1]))
+            if r.get("segments"):
+                # a tree (fs_loom): the nodes as declared, its segments
+                seq.sort(key=lambda x: x[1])
+            else:
+                # the stops between the ends that were declared in order
+                # keep their neighbours' place
+                last = 0.0
+                for i, (at, k, node) in enumerate(seq):
+                    if at is None:
+                        seq[i] = (last + 1e-6, k, node)
+                    last = seq[i][0]
+                seq.sort(key=lambda x: (x[0], x[1]))
             nodes = [x[2] for x in seq]
             name = r["name"] + (" (R)" if right else "")
             d.call("set_active_part", part=top)
-            args = {"kind": r["kind"], "name": name, "type": r["type"],
-                    "nodes": nodes}
+            args = {"kind": r["kind"], "name": name, "nodes": nodes}
+            for k_ in ("type", "segments", "wires", "sleeve", "fill"):
+                if r.get(k_) is not None:
+                    args[k_] = r[k_]
             if r.get("max_unsupported_mm"):
                 args["max_unsupported_mm"] = r["max_unsupported_mm"]
             args.update(r.get("length") or {})

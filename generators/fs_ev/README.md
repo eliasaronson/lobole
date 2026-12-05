@@ -1090,8 +1090,35 @@ A rain light is not an FS rule (it is FSAE's); none is fitted.
 
 Swept paths at their real sections (`fs_systems_calc.CABLE`), the masses
 by the metre: the HV DC pair (Coroplast 9-2611 16 mm2, 10.2 mm), four
-phase cables (AMK's motor lead, 13 mm, ESTIMATED), the LV trunks (14 mm)
-and branches (7 mm), the hoses. The front phase cables leave the TS bay
+phase cables (AMK's motor lead, 13 mm, ESTIMATED), the hoses.
+
+**The LV loom** (`fs_loom.py`) is ONE route of the car, a tree
+(docs/assemblies/routing.md#branching): from the LV plate (the VCU's two
+connectors and the fuse block) through a junction over the plate, forward
+along the right of the cockpit to a junction behind the dash (the AiM's
+plug; down the footwell to the APPS), and
+back through the firewall to a junction that sends it to the TSAC's LV
+connector, aft to the brake light and up the hoop to the master switches
+and the TSAL. Its wire list is the car's circuits, a gauge per circuit
+(FLRY-B: 0.35 mm2 sensors, 0.5 CAN and status, 0.75 the shutdown circuit
+and the lamps, 2.5 the LV master switch's run and the TSAC's 24 V), in a
+DR-25-TW sleeve; the app sizes each branch as the bundle of the wires
+through it, holds it to the sleeve's 6 x bend, weighs its copper and
+sleeve, and cuts each wire to its path plus the length inside its
+connectors (`car.json` `systems.routes`, the route's `wires`;
+`scratch/fs_ev/lv_loom.json` and `lv_loom_cut_list.csv`). As built
+(2026-12-05): 27 wires, 35.0 m of them cut 0.72-2.07 m, on 5.13 m of loom
+in 12 branches 5.3-12.4 mm across; 475 g (310 g of wire by the spools, the
+rest the sleeve), where the hand-drawn trunks and branches weighed an
+estimated 0.68 kg. P-clips on
+weld-on tabs hold it where a tube runs along it within ~60 mm, held to 400
+mm at most by the app's `clip_spacing` -- which it FAILS: the front trunk
+runs under the SIS upper, which carries the TS conduit (LV kept off TS
+wiring), and the rear runs cross tubes a tab cannot take; a bracket of its
+own is the next step. What it does not model: the plate's own jumpers,
+the BOTS and the inertia switch in the shutdown circuit, the cockpit
+switch panel's wires, the brake pressure sensors' leads (their branch
+across the pedal box met the master cylinders). The front phase cables leave the TS bay
 through glands in its front plate into a **Flexicon FPAS16 conduit**
 (PVC-covered steel flexible conduit: the metal toward the cable, the
 insulator toward the driver, the two layers T 4.8.7 asks between the
@@ -1101,8 +1128,7 @@ opening the bodywork cuts) between the tie rod and the pushrod to the
 motor. The rear phase cables run from the enclosure's rear wall through
 the firewall along the rear bay's lower rails, out between its posts.
 P-clips (HellermannTyton ALU series) on weld-on tabs and spacers hold the
-conduit and the LV trunk to the SIS uppers and the rear runs to the lower
-rails. EV 4.4.3: the length of each phase cable outboard of the frame
+conduit to the SIS uppers and the rear runs to the lower rails. EV 4.4.3: the length of each phase cable outboard of the frame
 against the straight line from where it leaves (`systems.json`
 `ev_4_4_3`).
 
