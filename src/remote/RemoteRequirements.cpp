@@ -1938,6 +1938,17 @@ double MeshFloor(const std::vector<Body>& A, const glm::dmat4& xa,
   return floor;
 }
 
+// How many requirement measures are running on workers now (Pending), so
+// a measure that splits its poses over threads takes its share of the
+// machine rather than all of it: alone (the last of a check), every
+// thread; beside twenty others, one.
+std::atomic<int> g_measuring{0};
+
+size_t PosesCap() {
+  const size_t running = static_cast<size_t>(std::max(1, g_measuring.load()));
+  return std::max<size_t>(1, parallel::MachineWorkers() / running);
+}
+
 // One clearance's inputs, owned: both sides' bodies, and each pose to
 // measure them at (the sides' moves from where they stand now). On a
 // worker's behalf the bodies are deep copies, whose collision meshes are
@@ -2006,21 +2017,86 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
     stopped();
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
+  // The poses after the first are asked on the threads the other measures
+  // of this check leave (PosesCap). The first is asked here alone: it builds
+  // the copies' meshes (each written into its copy, which two threads must
+  // not do at once) and finds the first bound.
   if (in.mesh) {
-    for (size_t i = 0; i < n; i++) {
+    if (n > 0) {
       stopped();
-      take(i);
-      fraction.store(static_cast<double>(i + 1) / static_cast<double>(n));
+      take(0);
+      fraction.store(1.0 / static_cast<double>(n));
+    }
+    if (n > 1) {
+      // Each pose looks only for a gap under the smallest found so far (a
+      // hair past it, so a pose that ties it is still found), from the
+      // first pose's nearest triangles. A pose's answer under its bound is
+      // its gap; one at or past it is no nearer than the smallest. So the
+      // smallest, and the first pose that holds it, are the ones asking
+      // the poses in order gives (requirements_smoke compares them).
+      const std::vector<collide::Mesh::TriSeed> first = seeds;
+      std::vector<std::optional<double>> got(n);
+      std::atomic<double> best{worst};
+      std::atomic<size_t> asked{1};
+      parallel::For(
+          n - 1,
+          [&](size_t k) {
+            if (cancel.load())
+              return;
+            const size_t i = k + 1;
+            const ClearanceInputs::Pose& p = in.poses[i];
+            std::vector<collide::Mesh::TriSeed> own = first;
+            const double b = best.load(std::memory_order_relaxed);
+            const double below =
+                std::isfinite(b) ? b + std::abs(b) * 1e-9 + 1e-12 : b;
+            got[i] = Gap(in.A, p.xa, in.B, p.xb, true, nullptr, below, &own);
+            if (got[i]) {
+              double seen = best.load(std::memory_order_relaxed);
+              while (*got[i] < seen &&
+                     !best.compare_exchange_weak(seen, *got[i],
+                                                 std::memory_order_relaxed))
+                ;
+            }
+            fraction.store(static_cast<double>(asked.fetch_add(1) + 1) /
+                           static_cast<double>(n));
+          },
+          PosesCap());
+      stopped();
+      for (size_t i = 1; i < n; i++) {
+        if (!got[i])
+          continue;
+        measured++;
+        if (*got[i] < worst) {
+          worst = *got[i];
+          worstAt = i;
+        }
+      }
     }
   } else {
+    // What each pose's meshes prove, every pose on its own (the first
+    // alone, as above): the same floors in the same order as one at a
+    // time.
+    std::vector<double> floors(n, 0.0);
+    if (n > 0) {
+      stopped();
+      floors[0] = MeshFloor(in.A, in.poses[0].xa, in.B, in.poses[0].xb);
+    }
+    if (n > 1)
+      parallel::For(
+          n - 1,
+          [&](size_t k) {
+            if (cancel.load())
+              return;
+            const ClearanceInputs::Pose& p = in.poses[k + 1];
+            floors[k + 1] = MeshFloor(in.A, p.xa, in.B, p.xb);
+          },
+          PosesCap());
+    stopped();
+    fraction.store(0.2);
     std::vector<std::pair<double, size_t>> order;
     order.reserve(n);
-    for (size_t i = 0; i < n; i++) {
-      stopped();
-      const ClearanceInputs::Pose& p = in.poses[i];
-      order.emplace_back(MeshFloor(in.A, p.xa, in.B, p.xb), i);
-      fraction.store(0.2 * static_cast<double>(i + 1) / static_cast<double>(n));
-    }
+    for (size_t i = 0; i < n; i++)
+      order.emplace_back(floors[i], i);
     std::stable_sort(
         order.begin(), order.end(),
         [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -3239,6 +3315,10 @@ struct Pending {
   void Start() {
     thread = std::thread([this] {
       ArmOccSignalHandlers();
+      g_measuring.fetch_add(1);
+      struct Done {
+        ~Done() { g_measuring.fetch_sub(1); }
+      } measuring;
       try {
         work(taken, cancel, fraction);
       } catch (const Standard_Failure& e) {
