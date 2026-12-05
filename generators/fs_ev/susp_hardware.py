@@ -63,7 +63,9 @@ ROD_M8 = ("SAKAC 8 M", "SALKAC 8 M")
 ROD_M6 = ("SAKAC 6 M", "SALKAC 6 M")
 ROCKER_BEARING = "6001"
 ARB_BEARING = "61802"
-TAB_T = 4.0            # 4130 plate, each ear of a frame tab
+TAB_T = 4.0            # 4130 plate, each ear of a frame tab (README "Mass
+#                        round 2": not thinned until a tab's study models
+#                        its clamped stack)
 CLEVIS_T = 4.0         # each ear of a clevis welded to a moving part
 ROCKER_PLATE_T = 5.0   # 7075 plate, each side of the rocker
 ROCKER_GAP = 16.0      # between the plates: the hub's two 6001s (2 x 8)
@@ -240,10 +242,10 @@ def joint_loads(axle):
         for k, (p, f, mom) in zip(keys, FB.corner_loads(axle, lc["F"])):
             n = float(np.linalg.norm(f))
             if n > worst.get(k, (0.0, ""))[0]:
-                worst[k] = (n, case)
+                worst[k] = (n, case, [round(float(x), 1) for x in f])
     worst["tro"] = worst["tri"]
     worst["rkd"] = worst["dmf"]
-    return {k: {"force_n": round(v[0], 1), "case": v[1]}
+    return {k: {"force_n": round(v[0], 1), "case": v[1], "vector_n": v[2]}
             for k, v in worst.items()}
 
 

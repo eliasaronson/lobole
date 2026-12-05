@@ -48,6 +48,12 @@ from _lib import arc_through  # noqa: E402
 # machines round them.
 # Tubes: 4130 chromoly, the FS norm for wishbones and pushrods.
 WISHBONE_TUBE = (15.88, 0.89)     # 5/8" x 0.035" (tube stock tables)
+UCA_TUBE = (12.7, 0.89)           # 1/2" x 0.035", the upper wishbones'
+#                                   legs (they carry 0.5-1.4 kN; Euler at
+#                                   300 mm 13 kN): at 5/8 the front upper
+#                                   rear leg, swept back to its pivot on the
+#                                   front hoop, came within 2 mm of the rim
+#                                   in droop (the stage's 3 mm clearance)
 PUSHROD_TUBE = (15.88, 1.24)      # 5/8" x 0.049": the pushrod buckles first
 TIE_ROD_TUBE = (12.7, 1.24)       # 1/2" x 0.049"
 DROP_LINK_TUBE = (10.0, 1.5)      # the M6 drop link: a 10 x 1.5 tube
@@ -720,7 +726,11 @@ def _neck_end(dist_axis, r_t):
     than the tube left horns either side of it."""
     eh = 0.6 * r_t
     delta = r_t - math.sqrt(r_t * r_t - eh * eh)
-    return dist_axis - r_t + delta + 0.5, eh
+    # (1 mm past the chord: at 0.5 an ear whose plane cuts a tube at an
+    # angle -- the upper rear pivot's on the front hoop, its axis yawed and
+    # sloped -- ended 0.3 mm short of it; the end's corners stay inside
+    # the tube for every size here)
+    return dist_axis - r_t + delta + 1.0, eh
 
 
 def _inner_end(r_out, eh_out, r_in, l_out, l_in):
@@ -1034,7 +1044,8 @@ def build_parts(B, axle, g, J):
                 # stood into the upright's ears)
                 a = j["c"] + H.unit(jb["c"] - j["c"]) * (od / 2 - 1.5)
                 b = jb["c"] + H.unit(j["c"] - jb["c"]) * (od / 2 + BLADE_L)
-                leg = B.rod(f"leg {j['key']}", a, b, *WISHBONE_TUBE)
+                tube = UCA_TUBE if wb == "uca" else WISHBONE_TUBE
+                leg = B.rod(f"leg {j['key']}", a, b, *tube)
                 # coped where it meets the housing: a leg near the pivot's
                 # line stood past the housing's end into the bolt
                 room = B.cyl(f"leg {j['key']} bolt room",
@@ -1045,7 +1056,8 @@ def build_parts(B, axle, g, J):
                 # the bolt: the bolt's own room put the leg's root into
                 # them once the ears stood wider)
                 B.boolean(f"leg {j['key']} coped", leg, room, "subtract")
-                leg_blade(B, f"leg {j['key']} end", jb, j["c"], od)
+                leg_blade(B, f"leg {j['key']} end", jb, j["c"], od,
+                          tube[0])
             if wb == "lca":
                 # the pushrod's clevis, welded across the legs
                 B.frame("prl", m("PRL"), [0, 0, 1])
@@ -1197,7 +1209,7 @@ def build_parts(B, axle, g, J):
 BLADE_L = 14.0   # the outboard end of a leg, flattened to the housing's C
 
 
-def leg_blade(B, name, jb, pivot, od):
+def leg_blade(B, name, jb, pivot, od, leg_od=WISHBONE_TUBE[0]):
     """A leg's outboard end flattened to a blade as thick as the housing
     (the bearing's C) from the round tube to the housing's outside: the
     15.88 tube stood into the upright's clevis ears either side of a 7 mm
@@ -1206,7 +1218,7 @@ def leg_blade(B, name, jb, pivot, od):
     C = jb["row"]["C_mm"]
     w = HW.perp(pivot - c, kp)
     r0, r1 = od / 2 - 1.5, od / 2 + BLADE_L + 1.0
-    h = WISHBONE_TUBE[0] / 2
+    h = leg_od / 2
     ents = [_line((r0, h), (r1, h)), _line((r1, h), (r1, -h)),
             _line((r1, -h), (r0, -h)), _line((r0, -h), (r0, h))]
     return B.extrude(name, c - kp * C / 2, kp, w, ents, C)
