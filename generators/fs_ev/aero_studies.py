@@ -108,6 +108,9 @@ def wing_regions(d, fused):
                 keep += [f for f in fs if abs(f["centroid"][1] - y) < 0.2]
         return keep
     plates, pylons = one_plane(plates, True), one_plane(pylons, False)
+    # the wing's own pylon and bracket thicknesses (the rear's thinner)
+    w = A.rear_wing() if any(fn.get(f["name"].split("/")[0], "").startswith(
+        "Rear wing") for f in pylons) else A.front_wing()
     brackets = one_plane(brackets, False)
     ref = lambda f: {"feature_id": fused["created_by"],     # noqa: E731
                      "element": f["name"]}
@@ -117,11 +120,11 @@ def wing_regions(d, fused):
         {"faces": [ref(f) for f in plates],
          "layup": L.monolithic(A.PLATE, [1, 0, 0])},
         {"faces": [ref(f) for f in pylons],
-         "layup": L.monolithic(A.PYLON, [1, 0, 0])},
+         "layup": L.monolithic(w["pylon_t"], [1, 0, 0])},
     ]
     if brackets:
         regions.append({"faces": [ref(f) for f in brackets],
-                        "layup": L.monolithic(A.STAY, [1, 0, 0])})
+                        "layup": L.monolithic(w["stay_t"], [1, 0, 0])})
     if braces:
         regions.append({"faces": [ref(f) for f in braces],
                         "layup": L.isotropic(BRACE_STRIP[1], [0, 1, 0],
@@ -433,6 +436,10 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
             "cached": got.get("cached", False)}
     if braced:
         lrow["stays"] = WB.stay_hand_check(lat["force_n"])
+        import stage_aero as SA
+        dn = [r["downforce_n"] for r in SA.hand_estimate({wn: dw})["rows"]
+              if r["speed_m_s"] == 25.0][0]
+        lrow["pylons"] = WB.pylon_hand_check(wing_kg, dn)
     lrow["pass"] = (lrow["max_displacement_mm"] is not None and
                     lrow["max_displacement_mm"] <= WB.DEFL_MAX_MM and
                     (lrow["fos"] or 0) >= WB.FOS_MIN and

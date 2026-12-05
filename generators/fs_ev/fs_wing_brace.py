@@ -205,10 +205,10 @@ def design():
             for dz in (-CLEVIS["bolt_dz"], CLEVIS["bolt_dz"]):
                 h = np.array([pin[0], yb, pin[2] + dz])
                 out["bolts"].append((h, np.array([0.0, n_in, 0.0]), "M6",
-                                     bt + A.PYLON, "iso4762", None))
+                                     bt + A.rear_wing()["pylon_t"], "iso4762", None))
                 out["holes"].append((np.array([pin[0], face, pin[2] + dz]),
                                      np.array([0.0, -n_in, 0.0]), 6.6,
-                                     -1.0, A.PYLON + 1.0))
+                                     -1.0, A.rear_wing()["pylon_t"] + 1.0))
             out["bolts"].append((pin + np.array([-half - et, 0.0, 0.0]),
                                  np.array([-1.0, 0.0, 0.0]), "M6",
                                  2 * (half + et), "iso4762", None))
@@ -269,3 +269,45 @@ def stay_hand_check(force_n):
             "F / sin of its angle to the vertical; Euler pinned-pinned; "
             "4130's 460 MPa; an M6 rod end's ~10 kN static rating (the "
             "class: an ESTIMATE, SKF's own row not read)"}
+
+
+def pylon_hand_check(wing_kg, downforce_25_n, v_top=33.0):
+    """A rear pylon in compression by hand (the shell study is linear: it
+    does not buckle): each pylon carries half of twice the hand estimate's
+    downforce at the car's top speed (the estimate is good to a factor of
+    two either way) plus the wing's mass at 2.5 g, as a column about its
+    weak axis between the stays' pins (the stays and the main element
+    brace the pair against sway), Euler pinned-pinned. E: the 0/45 twill
+    laminate's in-plane modulus, half its plies at the twill's 56 GPa and
+    half at 45 deg (~15 GPa): ~35 GPa, an ESTIMATE."""
+    w = A.rear_wing()
+    t = w["pylon_t"]
+    dw = A.design()["Rear wing"]
+    poly = np.asarray(dw["pylon"], float)
+    # the pylon's least chord between the pins: its outline's x-span at
+    # each height, front edge to rear edge
+    zs = np.linspace(Z_LO, Z_UP, 11)
+    chord = []
+    for z in zs:
+        xs = []
+        for i in range(len(poly)):
+            (x0, z0), (x1, z1) = poly[i], poly[(i + 1) % len(poly)]
+            if (z0 - z) * (z1 - z) <= 0 and z0 != z1:
+                xs.append(x0 + (x1 - x0) * (z - z0) / (z1 - z0))
+        if len(xs) >= 2:
+            chord.append(max(xs) - min(xs))
+    b = float(min(chord))
+    L = Z_UP - Z_LO
+    E = 35000.0
+    I_ = b * t ** 3 / 12.0
+    Pcr = math.pi ** 2 * E * I_ / L ** 2
+    down = downforce_25_n * (v_top / 25.0) ** 2
+    P = (2.0 * down + 2.5 * 9.81 * wing_kg) / 2.0
+    return {"pylon_mm": t, "least_chord_mm": round(b, 1),
+            "span_between_pins_mm": L, "load_n": round(P, 1),
+            "buckling_n": round(Pcr, 0), "buckling_factor": round(Pcr / P, 1),
+            "compression_mpa": round(P / (b * t), 2),
+            "how": "half of 2 x the hand downforce at %.0f m/s plus the "
+            "wing at 2.5 g on each pylon; Euler pinned-pinned over the "
+            "stays' pins about the plate's weak axis, E ~35 GPa (the 0/45 "
+            "twill: an ESTIMATE)" % v_top}

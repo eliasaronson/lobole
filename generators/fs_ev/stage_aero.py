@@ -558,7 +558,11 @@ def main():
         rec.r["construction"] = {
             "skin_mm": A.SKIN, "te_thickness_mm": A.TE_THICK,
             "plate_mm": A.PLATE, "plate_round_mm": A.PLATE_ROUND,
-            "pylon_mm": A.PYLON, "pylon_round_mm": A.PYLON_ROUND,
+            "pylon_mm": {"front": A.PYLON,
+                         "rear": A.rear_wing()["pylon_t"]},
+            "pylon_round_mm": {"front": A.PYLON_ROUND,
+                               "rear": A.rear_wing()["pylon_round"]},
+            "flap_bracket_mm": {"front": A.STAY, "rear": A.REAR_STAY},
             "bead_d_mm": A.BEAD_D,
             "note": "each element: one sketch spline (a least-squares "
             "cubic through the S1223 file, fs_aero.fit_open) and a TE "

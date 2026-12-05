@@ -271,8 +271,21 @@ FREE_CAP = 3.0      # a free element end's closing wall (thicker than
 #                     the skin so its 1.2 mm round stays clear of the
 #                     hollow)
 PYLON_ROUND = 3.5   # their edges: R >= 3 mm (forward-facing, T 2.4.1)
-PYLON = 8.0         # pylons, CFRP plate (they carry the wing; the app has
-#                     no laminate: smeared like the skins)
+PYLON = 8.0         # the wings' pylons, CFRP plate (32 plies): the front
+#                     wing's carry it unbraced sideways (its lateral mode
+#                     35.5 Hz at 8 mm, against 25; a sway mode goes as
+#                     t^1.5)
+REAR_PYLON = 4.0    # the rear wing's pylons thinned (16 plies) with a bead
+#                     on the forward edge (T 2.4.1's R 3 does not fit a
+#                     4 mm plate): TRIED in the mass round 2, not built.
+#                     Braced across by the crossed stays a pylon holds
+#                     (Euler 3.6 kN between the stays' pins against 1.0
+#                     kN, fs_wing_brace.pylon_hand_check), but the shell
+#                     study refused the wing: a skin face the thinner
+#                     pylon's top merged with read a 17.4 mm wall.
+REAR_STAY = 3.0     # the rear wing's flap brackets (12 plies; 6 until the
+#                     mass round 2): each element's ends bonded through
+#                     them, the elements' loads in the plate's plane
 N_POLES = 30        # the section spline (fit_open: 0.3-0.7 mm from the
 #                     coordinate file at these chords, and a smooth LE)
 MARGIN = 5.0        # every T 8.2 limit is met with this to spare (build
@@ -333,6 +346,8 @@ def front_wing():
         # (fs_bodywork) to a tab on each lower rail's outer side, behind
         # the AIP (T 3.20.2); one M6 each, the fuse T 3.19.4 asks for
         "pylon_y": (232.0, 232.0 + PYLON),
+        "pylon_t": PYLON, "pylon_round": PYLON_ROUND, "pylon_bead": False,
+        "stay_t": STAY,
         "pylon_fix": (-440.0, 55.0),
     }
 
@@ -375,7 +390,11 @@ def rear_wing():
         # At |y| 170 the main hoop brace (hoop top to the rear plane's
         # corner) ran through the pylon's front edge: at 130 it passes
         # outboard of it, 24 mm clear
+        # (the pylons stay 8 mm: at REAR_PYLON the shell study refused the
+        # wing, README "Mass round 2")
         "pylon_y": (130.0, 130.0 + PYLON),
+        "pylon_t": PYLON, "pylon_round": PYLON_ROUND,
+        "pylon_bead": False, "stay_t": REAR_STAY,
         "pylon_foot_z": 352.5,     # 0.2 over the rear top cross's top
         "pylon_fix": [(1592.0, 352.5), (1690.0, 352.5)],
     }
@@ -535,6 +554,13 @@ def _mid_z(sec, x):
         raise SystemExit(f"{sec['element']['name']}: x {x} is off the "
                          f"section")
     return (min(zs) + max(zs)) / 2.0
+
+
+def _lower_z(sec, x):
+    """The element's underside at x: the lowest outline point within 4 mm
+    of x (the outline is sampled densely along the chord)."""
+    zs = [z for xx, z in sec["outline"] if abs(xx - x) <= 4.0]
+    return min(zs) if zs else _mid_z(sec, x)
 
 
 def pylon_outline(wing, secs):
@@ -745,11 +771,12 @@ def build_bracket(d, name, dw, y_face, side, fem=False):
                      {"type": "line",
                       "a": [float(poles[-1][0]), float(poles[-1][1])],
                       "b": [float(poles[0][0]), float(poles[0][1])]}]
-    y0 = y_face + STAY if side > 0 else y_face
+    t_ = dw["wing"]["stay_t"]
+    y0 = y_face + t_ if side > 0 else y_face
     sk = _add(d, {"type": "Sketch", "name": name + " outline",
                   "plane": T._plane_xz(y0), "entities": ents}, name)
     ex = _add(d, {"type": "Extrude", "name": name, "sketch_id": sk,
-                  "distance": float(STAY), "mode": "new_body",
+                  "distance": float(t_), "mode": "new_body",
                   "end_mode": "blind"}, name)
     if fem:
         return ex
@@ -836,8 +863,46 @@ def build_wing(d, dw, log=print, fem=False):
         y0, y1 = w["pylon_y"]
         yface = side * y1             # the outer face; toward the centre
         ids["pylons"].append(build_plate(d, f"{w['name']} pylon {tag}",
-                                         dw["pylon"], yface, PYLON, -side,
-                                         PYLON_ROUND, fem))
+                                         dw["pylon"], yface, w["pylon_t"],
+                                         -side, w["pylon_round"], fem))
+        if w["pylon_bead"] and not fem:
+            # the forward edge (the outline's last point to its first:
+            # from the main element's underside down to the foot), its
+            # lower end a bead's radius over the foot (the rear top
+            # cross is under it), its upper end in the element's skin
+            (xa, za0), (xf, zf0) = dw["pylon"][-1], dw["pylon"][0]
+
+            # (its axis 1.5 mm inside the edge: the bead then meets the
+            # plate's faces 4 mm in, past the edge's rounds, which on the
+            # edge line itself left the fuse an invalid solid)
+            ex, ez = xa - xf, za0 - zf0
+            el = math.hypot(ex, ez)
+            nx, nz = ez / el, -ex / el
+            if nx < 0:
+                nx, nz = -nx, -nz
+
+            def x_at(z):
+                return xf + (xa - xf) * (z - zf0) / (za0 - zf0) + 1.5 * nx
+            # (its top end 1 mm under the main element's skin: a sphere
+            # through the 0.9 mm skin into the hollow made the fuse an
+            # unorientable solid; the 4 mm of edge left over is under the
+            # wing, its 1.2 mm rounds)
+            zt = _lower_z(secs[w["elements"][0]["name"]], xa) \
+                - BEAD_D / 2.0 - 1.0
+            zb = zf0 + BEAD_D / 2.0 + 0.2
+            ymp = yface - side * w["pylon_t"] / 2.0
+            pb = build_bead(d, f"{w['name']} pylon bead {tag}",
+                            (x_at(zb), ymp, zb + 1.5 * nz),
+                            (x_at(zt), ymp, zt + 1.5 * nz))
+            # one body first (its pipe and its two ends), then onto the
+            # pylon: an end alone fused into the plate lost material
+            bead = pb[0]
+            for k_, end in enumerate(pb[1:]):
+                bead = _add(d, {"type": "Boolean", "name": f"{w['name']} "
+                                f"pylon bead {tag} end {k_ + 1} on",
+                                "target_id": bead, "tool_id": end,
+                                "op": "union"}, f"{w['name']}: pylon bead")
+            ids.setdefault("pylon_beads", []).append(bead)
         if fem:
             # the FEM model's bracket: a plain plate fused through the
             # solid elements
@@ -853,7 +918,10 @@ def build_wing(d, dw, log=print, fem=False):
         # the stays stay separate bodies (bonded in the real part): fused,
         # a plate across the hollow elements' solid trailing parts leaves
         # the kernel's union invalid (friction file)
-        order = elems[1:] + ids["plates"] + ids["beads"] + ids["pylons"]
+        # (a pylon's bead after its pylon: alone it touched the wing only
+        # inside the main element's skin, and that union lost material)
+        order = elems[1:] + ids["plates"] + ids["beads"] + ids["pylons"] \
+            + ids.get("pylon_beads", [])
     for tool in order:
         # the fused body is the Boolean's from then on
         target = _add(d, {"type": "Boolean", "name": f"fuse {tool}",
