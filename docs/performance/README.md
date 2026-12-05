@@ -311,7 +311,10 @@ a driver script that reads `LOBOLE_PORT`, then runs `tools/profile.sh --app
 the offscreen renderer and `--gui` the windowed app, hidden, under an Xvfb
 of its own (perf inside it, so the X server stays out of the profile) --
 the only one with a frame loop, so the only one that shows what a frame
-waits on. For a startup workload `run --profile` prints the
+waits on. `--stack N` sets how many bytes of stack perf copies per sample
+(8192 unless told): OpenCASCADE's extrema and booleans under a worker pool
+run deeper, their callers read `[unknown]`, and a third of a clash sweep's
+samples lost the RPC that asked until it was profiled at 32768. For a startup workload `run --profile` prints the
 `tools/profile.sh -- …` command for an instance instead. The profiled instance, like the harness's, has a private
 config and state directory and `--autosave 0`.
 

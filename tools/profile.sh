@@ -33,6 +33,12 @@
 # Options:
 #   --freq N     sampling frequency, Hz (default 999 — coprime with common
 #                timer rates, so a periodic workload is not sampled in lockstep)
+#   --stack N    bytes of stack copied per sample for the dwarf unwinder
+#                (default 8192, perf's own). A stack deeper than that is cut
+#                and its callers read `[unknown]`: OpenCASCADE's extrema and
+#                booleans under a worker pool run past it, and a third of a
+#                clash sweep's samples lost the RPC that asked. 32768 keeps
+#                them, for a perf.data four times the size (lower --freq).
 #   --out DIR    where perf.data and the report go (default build/profile)
 #   --keep       do not delete a previous run's data first
 #   --gui        with --app: the WINDOWED app (--hidden) under Xvfb, so the
@@ -49,6 +55,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FREQ=999
+STACK=8192
 OUT="$ROOT/build/profile"
 KEEP=0
 MODE=""
@@ -60,6 +67,7 @@ while [ $# -gt 0 ]; do
     --test) MODE=test; ARG="${2:?--test needs a Catch2 filter}"; shift 2 ;;
     --app)  MODE=app;  ARG="${2:?--app needs a python script}";  shift 2 ;;
     --freq) FREQ="${2:?}"; shift 2 ;;
+    --stack) STACK="${2:?}"; shift 2 ;;
     --out)  OUT="${2:?}";  shift 2 ;;
     --keep) KEEP=1; shift ;;
     --gui) INSTANCE=gui; shift ;;
@@ -109,7 +117,7 @@ mkdir -p "$OUT"
 # processes it starts (below).
 PERF="$(nix-shell -p perf --run 'command -v perf')"
 [ -x "$PERF" ] || { echo "profile: could not fetch perf" >&2; exit 1; }
-PERF_RECORD=("$PERF" record -e cpu-clock -F "$FREQ" --call-graph dwarf
+PERF_RECORD=("$PERF" record -e cpu-clock -F "$FREQ" --call-graph "dwarf,$STACK"
              --user-callchains -o "$OUT/perf.data")
 
 case "$MODE" in
