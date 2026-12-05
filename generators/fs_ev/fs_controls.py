@@ -214,7 +214,56 @@ def body_materials(d, part):
 
 
 # --- pedals ----------------------------------------------------------------
-TRAY_T = 6.0                 # pedal tray, 6061-T6 plate on the lower rails
+# The pedal box as braced to the bulkhead (README "Mass round 2"): studied
+# at FoS 2.0 under T 6.1.10 and 0.34 kg lighter than the box as built,
+# which reads FoS 0.28; NOT built yet: the front right brake line runs
+# along the tray's front edge 8 mm over it (fs_brakes' route), across both
+# braces' feet and the front bolts' heads, and the left brace's foot sits
+# where the line leaves the BSE manifold. True builds the braced box.
+PEDAL_BOX_BRACED = False
+TRAY_T = 4.0 if PEDAL_BOX_BRACED else 6.0   # pedal tray, 6061-T6 plate on
+#                              its tabs inboard of the lower rails
+TRAY_TOP = 6.0               # its top this far over the rails' tops (the
+#                              6 mm plate's): the pivot, the pedals and
+#                              what the systems bolt to it stay put
+# T 6.1.10's 2 kN on the pad, 146 mm over the tray, tips the pedal box
+# forward with 290 N m, and the tray's four bolts (on the rails, 160-190 mm
+# beside the box) took it through a plate: the tray study read FoS 0.28 on
+# the 6 mm tray as built until the mass round 2 (23 mm at the bracket's
+# top). The bracket's top is now braced to the bulkhead's bottom tube: a
+# 6061-T6 tube from each of its top corners down to the tray's front edge,
+# welded there over a bolt into a tab on the bulkhead tube, near its
+# corner nodes. The forward push then goes down the braces, not through
+# the tray, and the tray can be 4 mm.
+MC_BRACE = {"od": 16.0, "wall": 1.5}     # 6061-T6 tube
+MC_BRACE_TOP_Z = 180.0       # where the braces meet the bracket: lower than
+#                              its top, so they lean further forward (46
+#                              deg off level, not 58): more of their force
+#                              holds the push, less lifts the box
+MC_BRACKET_T = 6.0           # the MC bracket (6061-T6; 6 until the mass
+#                              round 2): it spans between the braces and
+#                              the clevises under the cylinders' 8.4 kN
+# the braces' feet and the tray's front bolts: straight ahead of the
+# braces' tops (each brace in a plane along the car: none of its force goes
+# sideways), on the bulkhead's bottom tube; the bulkhead diagonal rises off
+# it at y -145, 150 mm over it at y -9
+# (mc_brace_ys, below the pedal's constants)
+FRONT_BOLT_IN = 9.6          # the front bolts behind the tray's front edge
+#                              (1.6 d of an M6 to the edge)
+BRACE_FOOT_IN = 13.0         # the brace's axis meets the pad's middle this
+#                              far behind the tray's front edge: its
+#                              plugged end's tilted face then stays inside
+#                              the pad and the tray (at 9.6 it reached the
+#                              bulkhead tube's rear face)
+BRACE_PLUG = 12.0            # the brace's foot: a solid 6061 plug this long
+BRACE_PAD = (32.0, 40.0, 5.0)   # each brace's foot: a 6061 pad welded on
+#                                 the tray over its front bolt (x, y, z;
+#                                 the bolt through both): the brace's
+#                                 1.5 kN into a 5 mm plate at a tube's end
+#                                 read 270 MPa there without it
+MC_GUSSET_T = 6.0            # (unused unless MC_GUSSET_L: the bracket's
+MC_GUSSET_L = 0.0            # gussets ahead of it, tried before the braces)
+MC_GUSSET_H = 70.0
 TRAY_HALF = 190.0            # on the rails (y 186-199 there)
 TRAY_FRONT_HALF = 160.0      # its first 40 mm: inside the diagonals that
 #                              leave the bulkhead's bottom corners
@@ -303,9 +352,9 @@ def pedals(L):
     aip_x = L["x_bulkhead"] - r                  # the AIP: on the bulkhead
     #                                              tubes' front face
     bulk_rear = L["x_bulkhead"] + r              # T 3.20.1: rearward of it
-    tray_z = L["lowest_inside"]                  # on the lower rails' tops
+    tray_top = L["lowest_inside"] + TRAY_TOP     # over the lower rails' tops
     tray = {"x": (bulk_rear + 2.0, S.PEDAL_FACE_X + 20.0),
-            "z": (tray_z, tray_z + TRAY_T)}
+            "z": (tray_top - TRAY_T, tray_top)}
     # in plan: narrow at the front, where the footwell's first diagonals
     # rise off the bulkhead's bottom corners (they cross the rails' tops
     # there), full width on the rails behind
@@ -360,10 +409,87 @@ def pedals(L):
             "pedal_n_1_5g": pick["pedal_n_at_1_5g"],
             "line_bar_at_2kn": round(p2k * 10.0, 1),
             "mc_front_x": mc_front, "mc_flange_x": flange,
-            "mc_bracket_x": (flange - 6.0, flange),
+            "mc_bracket_x": (flange - MC_BRACKET_T, flange),
+            # the bracket's gussets, ahead of it: at its two edges and
+            # between the cylinders (y0, y1 each), clear of the cylinders'
+            # bodies and the reservoirs' hoses
+            "mc_gussets": [(yy - MC_GUSSET_T / 2.0, yy + MC_GUSSET_T / 2.0)
+                           for yy in (BRAKE_Y - MC_SPACING / 2.0 - 30.0
+                                      + MC_GUSSET_T / 2.0, BRAKE_Y,
+                                      BRAKE_Y + MC_SPACING / 2.0 + 30.0
+                                      - MC_GUSSET_T / 2.0)]
+            if MC_GUSSET_L > 0 else [],
+            # the bracket's braces: from its top corners (inside by the
+            # tube's radius, run into the plate from its middle) to the
+            # tray's front edge over each front bolt
+            # (each tube through the bracket, its end 7 mm behind the
+            # rear face and welded both sides: an inclined end inside the
+            # plate left slivers the mesher refused)
+            "mc_braces": [] if not PEDAL_BOX_BRACED else [
+                ((flange + 7.0, yb, MC_BRACE_TOP_Z),
+                           (tray["x"][0] + BRACE_FOOT_IN, yf,
+                            tray["z"][1] + BRACE_PAD[2] / 2.0))
+                          for yb, yf in zip(mc_brace_ys(), mc_brace_ys())],
+            "tray_front_bolts": [(tray["x"][0] + FRONT_BOLT_IN, yf)
+                                 for yf in mc_brace_ys()]
+            if PEDAL_BOX_BRACED else [],
+            "tray_pockets": tray_pockets(tray, flange, piv)
+            if PEDAL_BOX_BRACED else [],
             "mc_ys": (BRAKE_Y - MC_SPACING / 2.0, BRAKE_Y + MC_SPACING / 2.0),
             "noncrush_gap_mm": mc_front - aip_x,
             "corner_brake": brake}
+
+
+POCKET_MARGIN = 10.0   # a pocket's edge from anything standing on the tray
+POCKET_R = 6.0         # its corners (a 12 mm cutter)
+HEEL_BAND = 25.0       # the tray's rear edge left whole: the heels
+FRONT_BAND = 40.0      # and its front: the brake lines' clip, the braces'
+#                        feet and the front bolts
+
+
+def tray_pockets(tray, flange, piv):
+    """The tray's lightening pockets, through, where its study reads it
+    lightly loaded and nothing stands on it (x0, x1, y0, y1 each): behind
+    the MC bracket on either side of the brake pedal's clevises, and ahead
+    of the bracket between its edges. Clear of the clevises (theirs and
+    the throttle's) and the bracket's welds by POCKET_MARGIN, of the
+    systems' parts (fs_systems.accelerator: the APPS bracket right of the
+    throttle, the stop ahead of it, the BSE manifold left of the box), of
+    the bolts, and of the bands front and rear."""
+    m, w = POCKET_MARGIN, 5.0                  # stage_controls.WELD_LEG
+    x0, x1 = tray["x"]
+    behind = (flange + w + m, x1 - HEEL_BAND)
+    clev = PEDAL_W / 2 + 2.0 + 3.0 + 3.0       # a clevis's outer face
+    edge = MC_SPACING / 2.0 + 30.0             # the bracket's half width
+    return [
+        # behind the bracket, left of the brake clevises, to the left
+        # rail's bolts' margin
+        (behind[0], behind[1], BRAKE_Y + clev + w + m, TRAY_HALF - 30.0),
+        # behind it, between the throttle's clevises and the brake's
+        (behind[0], behind[1], THROTTLE_Y + clev + w + m,
+         BRAKE_Y - clev - w - m),
+        # ahead of it, between its edges
+        (x0 + FRONT_BAND, flange - MC_BRACKET_T - w - m,
+         BRAKE_Y - edge + m, BRAKE_Y + edge - m)]
+
+
+def mc_brace_ys():
+    """The braces' y: inside the MC bracket's edges by the tube's radius."""
+    return (BRAKE_Y - MC_SPACING / 2.0 - 30.0 + MC_BRACE["od"] / 2.0,
+            BRAKE_Y + MC_SPACING / 2.0 + 30.0 - MC_BRACE["od"] / 2.0)
+
+
+def clevis_x(pd, which):
+    """A pivot clevis's x span: 15 mm either side of the pivot; the brake
+    pedal's run forward to the MC bracket's rear face and are welded to
+    it, so the cylinders' push on the bracket and the pivot's reaction on
+    the clevises (8.4 and 6.4 kN in T 6.1.10's case, 30 mm apart in
+    height) close through the plates and not through the tray (the tray
+    study read 1300 MPa with the clevises standing free of the bracket)."""
+    px = pd["pivot"][0]
+    if which == "brake" and PEDAL_BOX_BRACED:
+        return (pd["mc_bracket_x"][1], px + 15.0)
+    return (px - 15.0, px + 15.0)
 
 
 def pedal_outline(pv, face, bar=None):

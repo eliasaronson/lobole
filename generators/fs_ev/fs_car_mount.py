@@ -489,6 +489,21 @@ def mount_cockpit(d, T, fr):
                                                    55.0),
                             (0.0, -s, 0.0), z_top, +1)
             pedal_bolts.append(xy)
+    # and two on the bulkhead's bottom tube under the tray's front edge,
+    # each under an MC bracket brace's foot (fs_controls.MC_BRACE): the
+    # brace's push goes into the bulkhead there, not through the tray; the
+    # tab reaches back so its bolt is the tray's FRONT_BOLT_IN from its edge
+    front_bolts = []
+    bb = member(g, "Bulkhead bottom")
+    r_bb = bb["od"] / 2.0
+    for k, (xf, yf) in enumerate(pd["tray_front_bolts"]):
+        dz = abs((z_top - 4.0) - bb["points"][0][2])
+        e = math.sqrt(max(r_bb * r_bb - dz * dz, 0.0)) + M.WELD_GAP
+        out = 2.0 * (xf - bb["points"][0][0] - e)
+        xy, _ = add_tab(d, g, tabs, f"pedal box front tab {k}",
+                        "Bulkhead bottom", (bb["points"][0][0], yf, 55.0),
+                        (1.0, 0.0, 0.0), z_top, +1, out=out)
+        front_bolts.append(xy)
     # the rack's strip: a tab inboard of each rail under its ends
     xr = rm["centre_xz"][0]
     zr = rm["strip"]["z"][0]
@@ -521,6 +536,10 @@ def mount_cockpit(d, T, fr):
     for x, y in pedal_bolts:
         M.bolt(d, (x, y, z_top + C.TRAY_T), (0, 0, 1.0), "M6",
                C.TRAY_T + 4.0)
+    pad = C.BRACE_PAD[2]                # the front ones through the pads
+    for x, y in front_bolts:
+        M.bolt(d, (x, y, z_top + C.TRAY_T + pad), (0, 0, 1.0), "M6",
+               C.TRAY_T + pad + 4.0)
     for x, y in rack_bolts:
         M.bolt(d, (x, y, zr + C.RACK_STRIP_T), (0, 0, 1.0), "M6",
                C.RACK_STRIP_T + 4.0)
@@ -530,7 +549,10 @@ def mount_cockpit(d, T, fr):
                length=M.screw_length(S_SEAT_T() + 4.0, "M6"))
     M.drill(d, "Pedal box", [((x, y, z_top), (0, 0, 1.0),
                               M.clearance_d("M6"), -1.0, C.TRAY_T + 1.0)
-                             for x, y in pedal_bolts], "tray bolt hole")
+                             for x, y in pedal_bolts]
+            + [((x, y, z_top), (0, 0, 1.0), M.clearance_d("M6"), -1.0,
+                C.TRAY_T + pad + 1.0) for x, y in front_bolts],
+            "tray bolt hole")
     M.drill(d, "Rack mount", [((x, y, zr), (0, 0, 1.0), M.clearance_d("M6"),
                                -1.0, C.RACK_STRIP_T + 1.0)
                               for x, y in rack_bolts], "strip bolt hole")

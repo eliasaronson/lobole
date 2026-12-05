@@ -407,6 +407,115 @@ def build_steering(d, st):
             "mode": "new_body", "end_mode": "blind"})
 
 
+def tray_pockets_cut(d, pd, prefix=""):
+    """The tray's lightening pockets (fs_controls.tray_pockets), through,
+    their corners rounded POCKET_R."""
+    import fs_shapes as SH_
+    tr = pd["tray"]
+    ents = []
+    if not pd["tray_pockets"]:
+        return None
+    for x0, x1, y0, y1 in pd["tray_pockets"]:
+        ents += SH_.rounded_entities([(x0, y0), (x1, y0), (x1, y1),
+                                      (x0, y1)], [C.POCKET_R] * 4)
+    sk = add(d, {"type": "Sketch", "name": f"{prefix}Tray pockets",
+                 "plane": T._plane_xy(tr["z"][0] - 1.0), "entities": ents})
+    return add(d, {"type": "Extrude", "name": f"{prefix}Tray pockets cut",
+                   "sketch_id": sk, "distance": float(tr["z"][1]
+                                                      - tr["z"][0]) + 2.0,
+                   "mode": "cut", "end_mode": "blind"})
+
+
+def mc_braces(d, pd, prefix=""):
+    """The MC bracket's braces (fs_controls.MC_BRACE): a tube from each of
+    the bracket's top corners to a pad on the tray's front edge (over its
+    front bolt), its top end through the bracket, its foot a solid plug
+    ending in the pad's middle (a hollow end there left the pad's face
+    across the tube's bore)."""
+    ids = []
+    tr = pd["tray"]
+    px, py, pz = C.BRACE_PAD
+    for i, (xf, yf) in enumerate(pd["tray_front_bolts"]):
+        ids.append(box(d, f"{prefix}MC brace {i} pad", {
+            "x": (tr["x"][0], tr["x"][0] + px), "y": (yf - py / 2.0,
+                                                       yf + py / 2.0),
+            "z": (tr["z"][1], tr["z"][1] + pz)}))
+    for i, (a, b) in enumerate(pd["mc_braces"]):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        u = (b - a) / np.linalg.norm(b - a)
+        r = C.MC_BRACE["od"] / 2.0
+        for nm, p0, p1, wall in (
+                ("", a, b - u * (C.BRACE_PLUG - 2.0), C.MC_BRACE["wall"]),
+                (" plug", b - u * C.BRACE_PLUG, b, 0.0)):
+            c = add(d, {"type": "Curve3D", "name": f"{prefix}MC brace {i}"
+                        f"{nm} line", "kind": "bent_path", "radius": 10.0,
+                        "points": [list(map(float, p0)),
+                                   list(map(float, p1))]})
+            ids.append(add(d, {"type": "Pipe", "name": f"{prefix}MC brace "
+                               f"{i}{nm}", "path_id": c,
+                               "outer_diameter": C.MC_BRACE["od"],
+                               "wall_thickness": wall, "mode": "new_body"}))
+    return ids
+
+
+WELD_LEG = 5.0       # the pedal box's fillet welds (and the study's: a
+#                      sharp re-entrant corner is a singularity a finer
+#                      mesh only raises)
+
+
+def box_welds(d, pd, prefix=""):
+    """Fillet welds where the MC bracket and the brake pedal's clevises
+    stand on the tray: a right-triangle bead of WELD_LEG along each foot,
+    both faces."""
+    tz = pd["tray"]["z"][1]
+    bx = pd["mc_bracket_x"]
+    w = WELD_LEG
+    ids = []
+    y0, y1 = pd["mc_ys"][0] - 30.0, pd["mc_ys"][1] + 30.0
+    for k, (xf, sg) in enumerate(((bx[0], -1.0), (bx[1], 1.0))):
+        pts = [(xf, tz), (xf + sg * w, tz), (xf, tz + w)]
+        sk = add(d, {"type": "Sketch", "name": f"{prefix}bracket weld {k}",
+                     "plane": T._plane_xz(y1), "entities": T._poly(pts)})
+        ids.append(add(d, {"type": "Extrude", "name": f"{prefix}bracket "
+                           f"weld {k} bead", "sketch_id": sk,
+                           "distance": float(y1 - y0), "mode": "new_body",
+                           "end_mode": "blind"}))
+    cx = C.clevis_x(pd, "brake")
+    for sg in (-1, 1):
+        yy = C.BRAKE_Y + sg * (C.PEDAL_W / 2 + 2.0 + 3.0)
+        for k, (yf, s2) in enumerate(((yy - 3.0, -1.0), (yy + 3.0, 1.0))):
+            pts = [(yf, tz), (yf + s2 * w, tz), (yf, tz + w)]
+            sk = add(d, {"type": "Sketch", "name": f"{prefix}clevis weld "
+                         f"{sg:+d} {k}", "plane": {
+                             "origin": [float(cx[0]), 0.0, 0.0],
+                             "normal": [1.0, 0.0, 0.0],
+                             "uAxis": [0.0, 1.0, 0.0]},
+                         "entities": T._poly(pts)})
+            ids.append(add(d, {"type": "Extrude", "name": f"{prefix}clevis "
+                               f"weld {sg:+d} {k} bead", "sketch_id": sk,
+                               "distance": float(cx[1] - cx[0]),
+                               "mode": "new_body", "end_mode": "blind"}))
+    return ids
+
+
+def mc_gussets(d, pd, prefix=""):
+    """The MC bracket's gussets: right triangles in side view, welded to
+    the bracket's front face and the tray's top (fs_controls)."""
+    bx, tz = pd["mc_bracket_x"], pd["tray"]["z"][1]
+    ids = []
+    for i, (y0, y1) in enumerate(pd["mc_gussets"]):
+        pts = [(bx[0], tz), (bx[0], tz + C.MC_GUSSET_H),
+               (bx[0] - C.MC_GUSSET_L, tz)]
+        sk = add(d, {"type": "Sketch", "name": f"{prefix}MC gusset {i} "
+                     "outline", "plane": T._plane_xz(y1),
+                     "entities": T._poly(pts)})
+        ids.append(add(d, {"type": "Extrude", "name": f"{prefix}MC gusset "
+                           f"{i}", "sketch_id": sk,
+                           "distance": float(y1 - y0), "mode": "new_body",
+                           "end_mode": "blind"}))
+    return ids
+
+
 def build_pedals(d, pd, L):
     """The pedal box in two parts: 'Brake pedal' (the FEM's body: arm and
     pad, fused, with its pivot and bar bores) and 'Pedal box' (tray, MC
@@ -439,6 +548,7 @@ def build_pedals(d, pd, L):
     add(d, {"type": "Extrude", "name": "Tray", "sketch_id": sk,
             "distance": float(tr["z"][1] - tr["z"][0]), "mode": "new_body",
             "end_mode": "blind"})
+    tray_pockets_cut(d, pd)
     # the holes the systems' parts bolt through (the APPS bracket, the
     # accelerator's stop, the BSE manifold: fs_systems' snapshot)
     import fs_snapshots
@@ -455,12 +565,16 @@ def build_pedals(d, pd, L):
     box(d, "MC bracket", {"x": bx, "y": (pd["mc_ys"][0] - 30.0,
                                         pd["mc_ys"][1] + 30.0),
                           "z": (tr["z"][1], 245.0)})
+    mc_gussets(d, pd)
+    mc_braces(d, pd)
+    if C.PEDAL_BOX_BRACED:
+        box_welds(d, pd)
     # pivot clevises and shaft (both pedals on one shaft)
     for nm, yc in (("brake", C.BRAKE_Y), ("throttle", C.THROTTLE_Y)):
         for s in (-1, 1):
             yy = yc + s * (C.PEDAL_W / 2 + 2.0 + 3.0)
             box(d, f"Pivot clevis {nm} {'+' if s > 0 else '-'}",
-                {"x": (piv[0] - 15.0, piv[0] + 15.0),
+                {"x": C.clevis_x(pd, nm),
                  "y": (yy - 3.0, yy + 3.0),
                  "z": (tr["z"][1], piv[1] + 12.0)})
     cyl_y(d, "Pivot shaft", piv[0], piv[1], C.PIVOT_BORE / 2 - 0.5,
@@ -479,9 +593,21 @@ def build_pedals(d, pd, L):
                                       (bx[0] - rd - 6.0, ym[1] + 24.0)])
                  + [T._circle((xr, yc), C.RES_HOSE_OD / 2 + 1.5)
                     for yc in ym]})
-    add(d, {"type": "Extrude", "name": "Reservoir shelf", "sketch_id": sk,
-            "distance": float(zs1 - zs0), "mode": "new_body",
-            "end_mode": "blind"})
+    shelf = add(d, {"type": "Extrude", "name": "Reservoir shelf",
+                    "sketch_id": sk, "distance": float(zs1 - zs0),
+                    "mode": "new_body", "end_mode": "blind"})
+    # notched round the bracket's braces where they pass under its edges
+    for i, (a, b) in enumerate(pd["mc_braces"]):
+        c = add(d, {"type": "Curve3D", "name": f"Shelf notch {i} line",
+                    "kind": "bent_path", "radius": 10.0,
+                    "points": [list(map(float, a)), list(map(float, b))]})
+        tool = add(d, {"type": "Pipe", "name": f"Shelf notch {i}",
+                       "path_id": c,
+                       "outer_diameter": C.MC_BRACE["od"] + 3.0,
+                       "wall_thickness": 0.0, "mode": "new_body"})
+        shelf = add(d, {"type": "Boolean", "name": f"Shelf notched {i}",
+                        "target_id": shelf, "tool_id": tool,
+                        "op": "subtract"})
     # the accelerator pedal, its APPS, return springs and stop are the
     # systems round's parts (fs_systems.accelerator), on this pivot shaft
 
@@ -891,6 +1017,296 @@ def bore_face(faces, centre_xz, r):
                )["name"]
 
 
+TRAY_MESH = 2.5      # the 4 mm tray: quadratic tets, ~2 through it
+PEDAL_BOX_FOS = 1.5  # on 6061-T6's yield at T 6.1.10's abuse load: a
+#                      bracket that yields there leaves the pedal short of
+#                      its stroke (the pedal itself is held to 1.0, the
+#                      rule's "without failure")
+
+
+def pedal_loads(pd):
+    """T 6.1.10's 2 kN on the pad, resolved on the brake pedal (x, z):
+    the cylinders' pushrods at the bar react along their axes (horizontal),
+    the pivot the rest. Returns (force on the MC bracket from the two
+    cylinders, force on the pivot's clevises), each (fx, fz) in N."""
+    (px, pz), (fx_, fz_), (bx_, bz) = pd["pivot"], pd["face"], pd["bar"]
+    F = (C.BRAKE_PEDAL_N * pd["foot_dir"][0],
+         C.BRAKE_PEDAL_N * pd["foot_dir"][1])
+    # moment of the push about the pivot, balanced by the bar's horizontal
+    # reaction at (bz - pz)
+    m = (fx_ - px) * F[1] - (fz_ - pz) * F[0]
+    r_bar = -m / -(bz - pz)          # the bar's reaction on the pedal, +x
+    on_pedal_from_pivot = (-(F[0] + r_bar), -F[1])
+    return (-r_bar, 0.0), (-on_pedal_from_pivot[0], -on_pedal_from_pivot[1])
+
+
+def box_probes(pd):
+    """Places of the pedal box read beside the peak's corner (each in
+    plain plate, away from a weld's corner): the bracket over its foot
+    and at the cylinders' height, the tray beside the box and toward the
+    rails' bolts, behind the clevises."""
+    bx, tz = pd["mc_bracket_x"], pd["tray"]["z"][1]
+    yl, yr = C.BRAKE_Y + C.MC_SPACING / 2 + 30.0, \
+        C.BRAKE_Y - C.MC_SPACING / 2 - 30.0
+    xm = sum(bx) / 2.0
+    return {"bracket above its foot, left": (xm, yl - 10.0, tz + 15.0),
+            "bracket above its foot, right": (xm, yr + 10.0, tz + 15.0),
+            "bracket at the cylinders": (xm, C.BRAKE_Y, pd["bar"][1]),
+            "tray left of the box": (bx[0], yl + 25.0, tz - 1.0),
+            "tray right of the box": (bx[0], yr - 25.0, tz - 1.0),
+            "tray behind the clevises": (pd["pivot"][0] + 25.0, C.BRAKE_Y,
+                                         tz - 1.0)}
+
+
+WELDED_6061_YIELD = 110.0   # MPa, 6061-T6 as welded, in the HAZ (the
+#                             Aluminum Design Manual's welded yield, 4043
+#                             filler): the braces' welds are judged on it
+
+
+def tray_scan(d, sid, pd, g, step=4.0):
+    """The tray's plain plate: its von Mises on a `step` grid 0.3 mm inside
+    its top and bottom faces, leaving out what lies within 1 t (the tray's
+    thickness) of a weld's toe or a support's edge (singular corners: the
+    bracket's, the clevises' and the brace pads' footprints grown by their
+    weld leg, each bolt's 9 mm patch): the largest, and where."""
+    tr = pd["tray"]
+    t = tr["z"][1] - tr["z"][0]
+    bx = pd["mc_bracket_x"]
+    w = WELD_LEG
+    rects = [(bx[0] - w, bx[1] + w, pd["mc_ys"][0] - 30.0 - w,
+              pd["mc_ys"][1] + 30.0 + w)]
+    cx = C.clevis_x(pd, "brake")
+    for sg in (-1, 1):
+        yy = C.BRAKE_Y + sg * (C.PEDAL_W / 2 + 2.0 + 3.0)
+        rects.append((cx[0] - w, cx[1], yy - 3.0 - w, yy + 3.0 + w))
+    px, py, _ = C.BRACE_PAD
+    for xf, yf in pd["tray_front_bolts"]:
+        rects.append((tr["x"][0], tr["x"][0] + px, yf - py / 2, yf + py / 2))
+    holes = tray_bolts(g, pd) + pd["tray_front_bolts"]
+
+    def near(x, y):
+        for x0, x1, y0, y1 in rects:
+            if x0 - t <= x <= x1 + t and y0 - t <= y <= y1 + t:
+                return True
+        return any(math.hypot(x - hx, y - hy) <= 9.0 + t for hx, hy in holes)
+    best = (0.0, None)
+    n = 0
+    for z in (tr["z"][1] - 0.3, tr["z"][0] + 0.3):
+        for x in np.arange(tr["x"][0] + 2.0, tr["x"][1] - 1.0, step):
+            for y in np.arange(-188.0, 189.0, step):
+                if near(x, y):
+                    continue
+                v = d.call("sample_study", id=sid, at_mm=[float(x),
+                                                          float(y), z])
+                if v["distance_mm"] > 0.4:
+                    continue
+                n += 1
+                if v["von_mises_mpa"] > best[0]:
+                    best = (v["von_mises_mpa"], [round(float(x), 1),
+                                                 round(float(y), 1), z])
+    return {"max_mpa": round(best[0], 1), "at_mm": best[1], "points": n,
+            "step_mm": step, "clear_of_welds_mm": t}
+
+
+def brace_hand_check(pd, res):
+    """Each brace by hand: its axial force from the front bolt's reaction
+    under its foot (the study's supports: the tray's front bolts are the
+    last two), the tube's stress and Euler's load (pinned, 6061-T6), and
+    the fillet weld round its end (a 1.5 mm throat on the tube's elliptic
+    perimeter) on the welded HAZ's yield."""
+    if not pd["mc_braces"]:
+        return []
+    reac = res["bodies"][0]["reactions"][-2:]
+    od, w = C.MC_BRACE["od"], C.MC_BRACE["wall"]
+    A_ = math.pi / 4 * (od ** 2 - (od - 2 * w) ** 2)
+    I_ = math.pi / 64 * (od ** 4 - (od - 2 * w) ** 4)
+    out = []
+    for (a, b), rr in zip(pd["mc_braces"], reac):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        L = float(np.linalg.norm(a - b))
+        u = (a - b) / L
+        f = np.asarray(rr["force_n"], float)
+        F = float(np.linalg.norm(f))          # the bolt carries the brace
+        sin_ = math.sqrt(max(1.0 - u[2] ** 2, 1e-6))   # its angle to level
+        weld_len = math.pi * od / max(abs(u[2]), 0.3)
+        tau = F / (weld_len * 1.5)
+        Pcr = math.pi ** 2 * C.AL6061["young_gpa"] * 1000.0 * I_ / L ** 2
+        out.append({"length_mm": round(L, 1), "force_n": round(F, 0),
+                    "tube_mpa": round(F / A_, 1),
+                    "tube_fos_welded": round(WELDED_6061_YIELD / (F / A_),
+                                             2),
+                    "euler_n": round(Pcr, 0),
+                    "euler_factor": round(Pcr / F, 1),
+                    "weld_tau_mpa": round(tau, 1),
+                    "weld_fos": round(0.577 * WELDED_6061_YIELD / tau, 2),
+                    "angle_to_level_deg": round(math.degrees(
+                        math.asin(min(abs(u[2]), 1.0))), 1)})
+    return out
+
+
+def structural_reads(d, sid, at, t):
+    """The structural stress near a peak on a re-entrant weld corner (the
+    accumulator stage's reading, stage_accumulator.structural_reads): from
+    the peak along each axis direction that stays in material, the reading
+    at 1 t (t the thinnest wall welded there); a direction along the
+    singular edge itself (still 0.8 of the peak at 1 t) is dropped with its
+    opposite; the largest of the rest."""
+    peak = d.call("sample_study", id=sid, at_mm=list(at))["von_mises_mpa"]
+    dirs = {}
+    for ax in range(3):
+        for sg in (-1.0, 1.0):
+            p = list(at)
+            p[ax] += sg * t
+            v = d.call("sample_study", id=sid, at_mm=p)
+            if v["distance_mm"] > 0.75:
+                continue
+            dirs["xyz"[ax] + ("+" if sg > 0 else "-")] = round(
+                v["von_mises_mpa"], 1)
+    along = [k for k, v in dirs.items() if v >= 0.8 * peak]
+    drop = set()
+    for k in along:
+        drop |= {k, k[0] + ("-" if k[1] == "+" else "+")}
+    rest = {k: v for k, v in dirs.items() if k not in drop}
+    return {"at_mm": [round(v, 2) for v in at], "t_mm": t,
+            "peak_sampled_mpa": round(peak, 1), "directions": dirs,
+            "dropped_along_the_edge": sorted(drop),
+            "structural_stress_1t_mpa": max(rest.values()) if rest else None}
+
+
+def tray_bolts(g, pd):
+    """The tray's four M6 (fs_car_mount.mount_cockpit's): on tabs inboard
+    of the lower rails at x0 + 75 and x1 - 25, each bolt in its tab's
+    middle (fs_mount.tube_tab: 22 mm out from the tube's side)."""
+    x0, x1 = pd["tray"]["x"]
+    out = []
+    for side, sg in (("L", 1.0), ("R", -1.0)):
+        m = [mm for mm in g.members if mm["name"] == f"Lower rail {side}"][0]
+        a, b = m["points"][0], m["points"][-1]
+        r = m["od"] / 2.0
+        for x in (x0 + 75.0, x1 - 25.0):
+            t = (x - a[0]) / (b[0] - a[0])
+            y, zc = a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
+            dz = pd["tray"]["z"][0] - 4.0 - zc
+            e = math.sqrt(max(r * r - dz * dz, 0.0)) + 0.25
+            out.append((x, y - sg * (e + 11.0)))
+    return out
+
+
+def pedal_box_study(d, pd, g, cache, recompute):
+    """T 6.1.10's 2 kN through the pedal box: the tray (4 mm), the MC
+    bracket with its gussets and the brake pedal's pivot clevises as ONE
+    body (welded, 6061-T6 re-aged), the cylinders' 8.4 kN on the bracket's
+    rear face round each flange, the pivot's reaction on the clevises'
+    bores, the tray held at its four bolts (each tab's face under it)."""
+    name = "Pedal box (study model)"
+    part(d, name)
+    tr = pd["tray"]
+    sk = add(d, {"type": "Sketch", "name": "study tray outline",
+                 "plane": T._plane_xy(tr["z"][0]),
+                 "entities": T._poly(tr["plan"])})
+    body = add(d, {"type": "Extrude", "name": "study tray", "sketch_id": sk,
+                   "distance": float(tr["z"][1] - tr["z"][0]),
+                   "mode": "new_body", "end_mode": "blind"})
+    tray_pockets_cut(d, pd, prefix="study ")
+    bx = pd["mc_bracket_x"]
+    tools = [box(d, "study MC bracket", {
+        "x": bx, "y": (pd["mc_ys"][0] - 30.0, pd["mc_ys"][1] + 30.0),
+        "z": (tr["z"][1], 245.0)})]
+    tools += mc_gussets(d, pd, prefix="study ")
+    tools += mc_braces(d, pd, prefix="study ")
+    tools += box_welds(d, pd, prefix="study ")
+    piv = pd["pivot"]
+    for sg in (-1, 1):
+        yy = C.BRAKE_Y + sg * (C.PEDAL_W / 2 + 2.0 + 3.0)
+        tools.append(box(d, f"study clevis {sg:+d}", {
+            "x": C.clevis_x(pd, "brake"), "y": (yy - 3.0, yy + 3.0),
+            "z": (tr["z"][1] - 0.5, piv[1] + 12.0)}))
+    for i, t_ in enumerate(tools):
+        body = add(d, {"type": "Boolean", "name": f"study fuse {i}",
+                       "target_id": body, "tool_id": t_, "op": "union"})
+    # the bores: the pivot's 12.5 through the clevises, each cylinder's
+    # body through the bracket
+    half = C.PEDAL_W / 2 + 2.0 + 3.0 + 3.0
+    cuts = [cyl_y(d, "study pivot bore", piv[0], piv[1], 6.25,
+                  C.BRAKE_Y - half - 1.0, C.BRAKE_Y + half + 1.0)]
+    zb = pd["bar"][1]
+    for k, yc in enumerate(pd["mc_ys"]):
+        sk = add(d, {"type": "Sketch", "name": f"study MC bore {k}",
+                     "plane": {"origin": [float(bx[0] - 1.0), 0.0, 0.0],
+                               "normal": [1.0, 0.0, 0.0],
+                               "uAxis": [0.0, 1.0, 0.0]},
+                     "entities": [T._circle((yc, zb),
+                                            (C.MC["body_d_mm"] + 1.0) / 2)]})
+        cuts.append(add(d, {"type": "Extrude", "name": f"study MC bore "
+                            f"{k} cut", "sketch_id": sk,
+                            "distance": float(bx[1] - bx[0] + 2.0),
+                            "mode": "new_body", "end_mode": "blind"}))
+    for i, c_ in enumerate(cuts):
+        body = add(d, {"type": "Boolean", "name": f"study cut {i}",
+                       "target_id": body, "tool_id": c_, "op": "subtract"})
+    fc = faces_of(d)
+    f_mc, f_piv = pedal_loads(pd)
+    rear = plane_face(fc, [1.0, 0.0, 0.0], [bx[1], C.BRAKE_Y, zb + 40.0])
+    loads = [{"type": "force", "face": rear,
+              "magnitude": round(abs(f_mc[0]) / 2.0, 1),
+              "direction": [-1.0, 0.0, 0.0],
+              "region": {"center_mm": [bx[1], yc, zb], "radius_mm": 30.0}}
+             for yc in pd["mc_ys"]]
+    bores = [f for f in fc if f.get("kind") == "cylinder"
+             and f.get("radius") is not None and abs(f["radius"] - 6.25)
+             < 0.05]
+    if len(bores) != 2:
+        raise SystemExit(f"pedal box study: {len(bores)} pivot bores")
+    mag = math.hypot(*f_piv)
+    for f in bores:
+        loads.append({"type": "force", "face": f["name"],
+                      "magnitude": round(mag / 2.0, 1),
+                      "direction": [f_piv[0] / mag, 0.0, f_piv[1] / mag]})
+    under = plane_face(fc, [0.0, 0.0, -1.0], [tr["x"][0] + 90.0, 0.0,
+                                              tr["z"][0]])
+    sups = [{"type": "fixed", "face": under,
+             "region": {"center_mm": [x, y, tr["z"][0]], "radius_mm": 9.0}}
+            for x, y in tray_bolts(g, pd) + pd["tray_front_bolts"]]
+    row = run_static(d, "T 6.1.10 pedal box 2 kN (tray, MC bracket, "
+                     "clevises)", name, TRAY_MESH, C.AL6061, sups, loads,
+                     cache, recompute, [pd["tray"], pd["mc_gussets"],
+                                        pd["mc_braces"], C.MC_BRACE,
+                                        pd["tray_pockets"],
+                                        C.MC_GUSSET_L, C.MC_GUSSET_H,
+                                        pd["mc_bracket_x"], pd["pivot"]])
+    if row.get("max_von_mises_mpa") and not row.get("cached"):
+        sid = d.call("list_studies")["studies"][-1]["id"]
+        res = d.call("study_results", study=sid)
+        edge = (res["bodies"][0].get("peak_at_support_edge") or {})
+        at = edge.get("away_at") or res["factor_of_safety_at"]["at_mm"]
+        sr = structural_reads(d, sid, at, C.MC_BRACE["wall"])
+        sr["probes"] = {k: round(d.call("sample_study", id=sid,
+                                        at_mm=list(map(float, p_)))[
+            "von_mises_mpa"], 1) for k, p_ in box_probes(pd).items()}
+        row["structural"] = sr
+        # the welded joints by hand (the model's welds are sharp wedges,
+        # singular: their FEM peak grows with the mesh), the plates on
+        # their plain readings
+        row["braces"] = brace_hand_check(pd, res)
+        row["tray_scan"] = tray_scan(d, sid, pd, g)
+        s_gov = max(list(sr["probes"].values())
+                    + [row["tray_scan"]["max_mpa"]])
+        row["structural_stress_mpa"] = round(s_gov, 1)
+        row["factor_of_safety_structural"] = round(
+            C.AL6061["yield_mpa"] / s_gov, 2)
+        # (run_static's row is its cache entry: saved with these)
+        with open(CACHE, "w") as fh:
+            json.dump(cache, fh, indent=1, default=_jsonable)
+    row.update(rule="T 6.1.10", mc_force_n=round(abs(f_mc[0]), 0),
+               pivot_force_n=round(mag, 0),
+               supports="the tray's underside round its six M6 (its "
+               "tabs' faces) fixed", load="the cylinders' reaction on the "
+               "bracket's rear face round each flange (R 30), the pivot's "
+               "on the clevises' bores, from the pedal's equilibrium "
+               "under 2 kN along the driver's push")
+    return row
+
+
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
@@ -1272,6 +1688,8 @@ def main():
                 supports="the stand-offs' faces on the main hoop's V legs "
                 "fixed", load="890 N rearward at the pad's top (the worst "
                 "'any point': the most lever over the stand-offs)"))
+            studies.append(pedal_box_study(d, pd, g, cache,
+                                           args.recompute))
             rec.r["studies"] = studies
         sp = rec.r["studies"][0]
         extra.append({"id": "T 6.1.10", "summary": "brake pedal and its "
@@ -1286,6 +1704,35 @@ def main():
                                 sp["max_displacement_mm"],
                                 "solver": sp["solver"]},
                       "how": "app static study (7075-T6)"})
+        sb = rec.r["studies"][2]
+        extra.append({"id": "T 6.1.10 (pedal box)", "summary": "the tray, "
+                      "the MC bracket and the pivot's clevises carry the "
+                      "2 kN case's 8.4 kN at FoS >= %.1f (not in fs_rules)"
+                      % PEDAL_BOX_FOS,
+                      "result": FSS.UNCHECKED if sb.get("state") ==
+                      FSS.UNCHECKED else "pass" if sb.get(
+                          "factor_of_safety_structural")
+                      and sb["factor_of_safety_structural"] >= PEDAL_BOX_FOS
+                      and all(b["tube_fos_welded"] >= PEDAL_BOX_FOS and
+                              b["weld_fos"] >= PEDAL_BOX_FOS and
+                              b["euler_factor"] >= 3.0
+                              for b in sb.get("braces") or [])
+                      else "FAIL",
+                      "value": {k: sb.get(k) for k in (
+                          "structural_stress_mpa",
+                          "factor_of_safety_structural",
+                          "max_von_mises_mpa", "factor_of_safety",
+                          "max_displacement_mm", "mc_force_n",
+                          "pivot_force_n", "solver")},
+                      "how": "app static study (6061-T6) of the welded "
+                      "box as one body, judged on its plates' plain "
+                      "readings: the tray on a 4 mm grid 1 t clear of the "
+                      "welds and the bolts (tray_scan), the bracket on the "
+                      "load path (box_probes; the peak is "
+                      "a brace foot's weld wedge, singular: reported, with "
+                      "its 1 t readings); the braces and their welds by "
+                      "hand on the welded HAZ (brace_hand_check)",
+                      "braces": sb.get("braces")})
         sh = rec.r["studies"][1]
         r573 = R.report("T 5.7.3", sh["factor_of_safety"] is not None
                               and sh["factor_of_safety"] >= 1.0,
