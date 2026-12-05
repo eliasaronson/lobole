@@ -10,6 +10,8 @@
 #include "render/MeshRenderer.h"
 #include "ui/AppState.h"
 
+#include <optional>
+
 // Assembly editing: occurrences, mates, the drag gizmo,
 // exploded views, the BOM, and STEP/CAD import.
 //
@@ -126,10 +128,29 @@ struct BomRow {
   [[nodiscard]] double madeMassG() const {
     return printed ? unitPrintedMassG : unitMassG;
   }
+  // A route's part (docs/assemblies/routing.md#the-bom): its centreline's
+  // length, the cut length of a hose or a hard line (a loom's: its
+  // branches' together), in the configuration it was solved in.
+  std::optional<double> lengthMm;
+};
+
+// A loom's wire as bought: every wire of one type (or gauge), colour and
+// part number in the BOM's routes, their cut lengths summed over every
+// placement -- the spool usage (docs/assemblies/routing.md#the-bom).
+struct BomWireSpool {
+  std::string type; // the wire type, "" for a wire stated in full
+  std::optional<double> gaugeMm2;
+  double odMm = 0.0;
+  std::string colour, partNumber;
+  int wires = 0;         // cut pieces
+  double lengthMm = 0.0; // their lengths together
+  double massG = 0.0;    // their copper and insulation
+  std::vector<std::string> routes;
 };
 
 struct BomTable {
   std::vector<BomRow> rows;
+  std::vector<BomWireSpool> wires; // empty without a loom
   bool massKnown = true;   // false when any row's mass is unknown
   double totalMassG = 0.0; // valid when massKnown
   // The whole as made: each printed row's printed mass, each other row's

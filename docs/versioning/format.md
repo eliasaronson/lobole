@@ -401,6 +401,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A route may carry `segments` [[node id, node id], ...] (a hose's or cable's tree, none on a rigid line), and a cable `wires` [{`name`, `from`, `to`, `wire_type`? \| `od_mm` + `kg_per_m`, `gauge_mm2`?, `colour`?, `part_number`?}], `sleeve` and `fill`, when it writes no `route_type` or `section`; `project.json`'s `route_types` may hold kinds `wire` (with `gauge_mm2`) and `sleeve` ([routing](../assemblies/routing.md#wires-and-bundles)). A segment list that is not a tree, a breakout that is a stop, a wire not from end to end, a loom without its sleeve, an unknown key are refused; an older build refuses the keys. Golden `vNEXT-route-wires` (assembly) |
 
 ## Paths in a project
 

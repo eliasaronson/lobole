@@ -35,9 +35,19 @@ std::optional<RouteKind> KindFromName(const std::string& name);
 // a run's section from, chosen before routing rather than typed on each route.
 // Built in with a datasheet behind each, or the project's own (project.json
 // `route_types`).
+//
+// Besides the runs (a hose, a cable, a rigid line) the library holds what a
+// loom is made of (docs/assemblies/routing.md#wires-and-bundles): a WIRE
+// (`od_mm` insulated, `gauge_mm2`, `kg_per_m`; a bend of its own optional,
+// since the bundle's governs) and a SLEEVE (`wall_mm`, `min_bend_ratio` of
+// the bundle it covers, and `kg_per_m` at the size `od_mm` it was weighed
+// at: a thin wall's mass goes with its circumference).
+enum class TypeRole { Run, Wire, Sleeve };
+
 struct RouteType {
   std::string name;
-  RouteKind kind = RouteKind::Hose;
+  TypeRole role = TypeRole::Run;
+  RouteKind kind = RouteKind::Hose; // a run's; a wire or sleeve: Cable
   double odMm = 0.0;
   double wallMm = 0.0; // hose and rigid; a cable is solid
   // How tight it may bend, to the centreline: one or the other.
@@ -47,6 +57,7 @@ struct RouteType {
   std::optional<double> formerRadiusMm; // rigid: the bender's die
   std::string material;                 // a material slug; "" = none
   std::string colour;                   // "#rrggbb"; "" = the material's
+  std::optional<double> gaugeMm2;       // a wire's copper section
   std::string source;                   // the datasheet, in words
   // The numbers were read off the datasheet `source` names; false for one
   // that carries a value nobody has checked against it, which the listing
@@ -58,6 +69,13 @@ struct RouteType {
 
 // The built-in entries.
 const std::vector<RouteType>& BuiltInTypes();
+
+// A library entry's kind as written: a run's kind, or "wire" / "sleeve".
+std::string TypeKindName(const RouteType& t);
+// "hose, cable, rigid, wire, sleeve".
+std::string TypeKindNames();
+// Sets `t`'s role and kind from its written kind; false for an unknown one.
+bool SetTypeKind(RouteType& t, const std::string& name);
 
 // Why `t` cannot be a library entry, "" when it can: a name, a kind, a
 // positive diameter, a wall under the radius (none on a cable), a bend radius
@@ -81,8 +99,21 @@ RouteType TypeFromJson(const nlohmann::json& j);
 nlohmann::json TypesToJson(const std::vector<RouteType>& types);
 std::vector<RouteType> TypesFromJson(const nlohmann::json& j);
 
+// A loom's wire as resolved: its own numbers, or its library type's.
+struct ResolvedWire {
+  std::string name;
+  uint64_t from = 0, to = 0;
+  std::string type;
+  double odMm = 0.0;
+  std::optional<double> gaugeMm2;
+  double kgPerM = 0.0;
+  double minBendRadiusMm = 0.0; // its own, 0 = none stated
+  std::string colour, partNumber;
+};
+
 // The section a route is built with, resolved: from its type, or the
-// custom section it states in full.
+// custom section it states in full -- or, for a loom, from its wires and
+// its sleeve (then `odMm` is the trunk's: every wire's bundle).
 struct Section {
   std::string type; // the library entry, "" for a custom section
   double odMm = 0.0;
@@ -93,6 +124,19 @@ struct Section {
   std::optional<double> kgPerM;
   std::string material;
   std::string colour;
+  // A loom (docs/assemblies/routing.md#wires-and-bundles).
+  std::vector<ResolvedWire> wires;
+  double fill = 0.75;
+  std::string sleeve;
+  double sleeveWallMm = 0.0, sleeveBendRatio = 0.0;
+  double sleeveKgPerM = 0.0, sleeveOdMm = 0.0;
+  bool Loom() const { return !wires.empty(); }
+  // The bundle of `wireIdx`'s wires: sqrt(sum od^2 / fill) plus the
+  // sleeve's two walls.
+  double BundleMm(const std::vector<size_t>& wireIdx) const;
+  // How tight that bundle bends: the sleeve's ratio of its diameter, or
+  // the stiffest wire's own minimum, whichever is larger.
+  double BundleBendMm(const std::vector<size_t>& wireIdx) const;
 };
 
 // One check of a solved route (docs/assemblies/routing.md#checks): `status`
@@ -139,6 +183,8 @@ struct Solved {
   // tightest radius (0 = straight) and where.
   struct Segment {
     uint64_t from = 0, to = 0;
+    double diameterMm = 0.0; // the run's (a loom's bundle) along it
+    size_t branch = 0;       // the branch it is part of
     double lengthMm = 0.0;
     double tautMm = 0.0; // flexible: the span's taut length, stubs included
     double minRadiusMm = 0.0;
@@ -153,11 +199,39 @@ struct Solved {
   std::vector<glm::dvec3> samples;
   std::vector<double> sampleS;
   std::vector<double> nodeS;
+  // The tree in branches (docs/assemblies/routing.md#branching): each a
+  // chain between two nodes that are not a run's middle (an end or a
+  // breakout), with one diameter -- a wire ends only at an end, so the
+  // same wires run its whole length. A chain route is one branch, and its
+  // part one Pipe per branch. A rigid line is one branch with no hermite.
+  struct Branch {
+    std::vector<uint64_t> nodes;
+    std::vector<glm::dvec3> hermitePoints, hermiteTangents;
+    std::vector<glm::dvec3> samples;
+    std::vector<double> sampleS, nodeS;
+    double lengthMm = 0.0;
+    double diameterMm = 0.0;
+    double minBendRadiusMm = 0.0;
+    double minRadiusMm = 0.0;    // 0 = straight
+    std::optional<double> massG; // the wires' and sleeve's, a loom's
+    std::vector<size_t> wires;   // indices into section.wires
+  };
+  std::vector<Branch> branches;
+  // Each wire's run: the nodes along its unique path through the tree and
+  // its cut length (that path's segments, plus each end's internal_mm).
+  struct WireRun {
+    std::vector<uint64_t> path;
+    double cutLengthMm = 0.0;
+  };
+  std::vector<WireRun> wireRuns; // in section.wires order
 };
 
 // The arc length along `s`'s centreline nearest `p`, and how far `p` is
 // from it.
 double NearestArcLength(const Solved& s, const glm::dvec3& p,
+                        double* distance = nullptr);
+// The same along one branch's centreline.
+double NearestArcLength(const Solved::Branch& b, const glm::dvec3& p,
                         double* distance = nullptr);
 
 } // namespace route

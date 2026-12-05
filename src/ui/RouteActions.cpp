@@ -76,63 +76,105 @@ std::optional<glm::vec3> LinearColour(const std::string& hex) {
   return glm::vec3(lin(r), lin(g), lin(b));
 }
 
-// Writes the solved run into its part: one Curve3D (the bent path through
-// the corners of a rigid line, the hermite centreline of a hose or cable, in
-// the assembly's frame, which is the part's: its occurrence
-// stands fixed at the origin) and one Pipe of the section. Nothing is
-// written when the part already holds exactly that -- a project opened and
-// solved again reads clean. Returns whether it wrote.
-bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
-  const std::string pathName = r.name + " path";
-  const bool flexible = r.kind != RouteKind::Rigid;
+// What one Curve3D + Pipe pair of a route part holds.
+struct PipeSpec {
+  std::string pathName, pipeName;
+  Curve3DKind kind = Curve3DKind::Hermite;
+  std::vector<glm::dvec3> points, tangents;
+  double radius = 0.0;
+  double od = 0.0, wall = 0.0;
   MassOverride mass;
-  if (s.section.kgPerM)
-    mass.massG = *s.section.kgPerM * s.lengthMm; // kg/m * mm = g
+};
+
+// The label of a node for a branch's body name: its name, else "node N".
+std::string NodeName(const Route& r, uint64_t id) {
+  const RouteNode* n = r.FindNode(id);
+  return n != nullptr && !n->name.empty() ? n->name
+                                          : "node " + std::to_string(id);
+}
+
+// Writes the solved run into its part: per branch one Curve3D (the bent
+// path through the corners of a rigid line, the hermite centreline of a
+// hose or cable, in the assembly's frame, which is the part's: its
+// occurrence stands fixed at the origin) and one Pipe of the branch's
+// section -- a chain is one branch, so one pair named after the route; a
+// loom's branches are named after the node each runs to, each its bundle
+// and weighing its wires and sleeve. Nothing is written when the part
+// already holds exactly that -- a project opened and solved again reads
+// clean. Returns whether it wrote.
+bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
+  const bool flexible = r.kind != RouteKind::Rigid;
+  std::vector<PipeSpec> specs;
+  for (size_t k = 0; k < s.branches.size(); k++) {
+    const route::Solved::Branch& b = s.branches[k];
+    PipeSpec p;
+    p.pipeName = s.branches.size() == 1
+                     ? r.name
+                     : r.name + " to " + NodeName(r, b.nodes.back());
+    p.pathName = p.pipeName + " path";
+    if (flexible) {
+      p.kind = Curve3DKind::Hermite;
+      p.points = b.hermitePoints;
+      p.tangents = b.hermiteTangents;
+    } else {
+      p.kind = Curve3DKind::BentPath;
+      p.points = s.corners;
+      p.radius = s.formerRadiusMm;
+    }
+    p.od = b.diameterMm;
+    p.wall = s.section.Loom() ? 0.0 : s.section.wallMm;
+    if (b.massG)
+      p.mass.massG = *b.massG;
+    else if (s.section.kgPerM)
+      p.mass.massG = *s.section.kgPerM * b.lengthMm; // kg/m * mm = g
+    specs.push_back(std::move(p));
+  }
   Appearance look;
   if (const auto c = LinearColour(s.section.colour))
     look.color = *c;
-  if (part.FeatureCount() == 2) {
-    const auto* cv = dynamic_cast<const CurveFeature*>(part.GetFeature(0));
-    const auto* pipe = dynamic_cast<const PipeFeature*>(part.GetFeature(1));
-    const bool samePath =
-        cv != nullptr && (flexible ? cv->kind == Curve3DKind::Hermite &&
-                                         cv->points == s.hermitePoints &&
-                                         cv->tangents == s.hermiteTangents
-                                   : cv->kind == Curve3DKind::BentPath &&
-                                         cv->points == s.corners &&
-                                         cv->radius.value == s.formerRadiusMm);
-    if (samePath && pipe != nullptr && cv->GetName() == pathName &&
-        pipe->GetName() == r.name && pipe->pathId == cv->GetId() &&
-        pipe->outerDiameter.value == s.section.odMm &&
-        pipe->wallThickness.value == s.section.wallMm &&
-        pipe->GetMaterial() == s.section.material &&
-        pipe->GetMassOverride() == mass &&
-        pipe->GetAppearance().color == look.color)
+  if (part.FeatureCount() == 2 * specs.size()) {
+    bool same = true;
+    for (size_t k = 0; k < specs.size() && same; k++) {
+      const PipeSpec& p = specs[k];
+      const auto* cv =
+          dynamic_cast<const CurveFeature*>(part.GetFeature(2 * k));
+      const auto* pipe =
+          dynamic_cast<const PipeFeature*>(part.GetFeature(2 * k + 1));
+      same = cv != nullptr && pipe != nullptr && cv->kind == p.kind &&
+             cv->points == p.points &&
+             (p.kind == Curve3DKind::Hermite ? cv->tangents == p.tangents
+                                             : cv->radius.value == p.radius) &&
+             cv->GetName() == p.pathName && pipe->GetName() == p.pipeName &&
+             pipe->pathId == cv->GetId() && pipe->outerDiameter.value == p.od &&
+             pipe->wallThickness.value == p.wall &&
+             pipe->GetMaterial() == s.section.material &&
+             pipe->GetMassOverride() == p.mass &&
+             pipe->GetAppearance().color == look.color;
+    }
+    if (same)
       return false;
   }
   Document::BulkEdit bulk(part);
   while (part.FeatureCount() > 0)
     (void)part.RemoveFeature(part.FeatureCount() - 1);
-  auto cv = std::make_unique<CurveFeature>(
-      pathName, flexible ? Curve3DKind::Hermite : Curve3DKind::BentPath);
-  if (flexible) {
-    cv->points = s.hermitePoints;
-    cv->tangents = s.hermiteTangents;
-  } else {
-    cv->points = s.corners;
-    cv->radius = s.formerRadiusMm;
+  for (PipeSpec& p : specs) {
+    auto cv = std::make_unique<CurveFeature>(p.pathName, p.kind);
+    cv->points = p.points;
+    if (p.kind == Curve3DKind::Hermite)
+      cv->tangents = p.tangents;
+    else
+      cv->radius = p.radius;
+    part.AddFeature(std::move(cv));
+    const uint64_t pathId = part.GetFeature(part.FeatureCount() - 1)->GetId();
+    auto pipe = std::make_unique<PipeFeature>(p.pipeName, pathId, p.od, p.wall);
+    if (!s.section.material.empty())
+      pipe->SetMaterial(s.section.material);
+    if (p.mass.Any())
+      pipe->SetMassOverride(p.mass);
+    if (look.color)
+      pipe->SetAppearance(look);
+    part.AddFeature(std::move(pipe));
   }
-  part.AddFeature(std::move(cv));
-  const uint64_t pathId = part.GetFeature(0)->GetId();
-  auto pipe = std::make_unique<PipeFeature>(r.name, pathId, s.section.odMm,
-                                            s.section.wallMm);
-  if (!s.section.material.empty())
-    pipe->SetMaterial(s.section.material);
-  if (mass.Any())
-    pipe->SetMassOverride(mass);
-  if (look.color)
-    pipe->SetAppearance(look);
-  part.AddFeature(std::move(pipe));
   return true;
 }
 
@@ -326,6 +368,68 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
     next = std::max(next, n.id + 1);
   node.id = next;
   size_t at = 0; // insert before this index
+  if (!r.segments.empty()) {
+    // A tree: the node goes where it falls, on the nearest branch, between
+    // the two nodes of that branch it lies between; its segment is split.
+    if (after)
+      return fail("route '" + r.name +
+                  "' is a tree (it has `segments`): a node goes where it "
+                  "falls along it, so give no `after` (or set_route its "
+                  "nodes and segments)");
+    if (!old->solved)
+      return fail("route '" + r.name +
+                  "' has no solved run to place the "
+                  "node along" +
+                  (old->error.empty() ? std::string() : ": " + old->error));
+    std::string why;
+    const auto section =
+        route::ResolveSection(r, state.projectRouteTypes, &why);
+    if (!section)
+      return fail(why);
+    Route probe = r;
+    probe.nodes = {node};
+    probe.segments.clear();
+    probe.wires.clear();
+    const route::Resolution res =
+        route::Resolve(*state.assembly, probe, *section, PartResolverFor(state),
+                       AssemblyResolverFor(state));
+    if (!res.error.empty())
+      return fail(res.error);
+    const glm::dvec3 p = res.nodes[0].at;
+    double best = 1e300;
+    uint64_t a = 0, b = 0;
+    for (const route::Solved::Branch& br : old->solved->branches) {
+      double d = 0.0;
+      const double sAt = route::NearestArcLength(br, p, &d);
+      if (d >= best || br.nodes.size() < 2)
+        continue;
+      best = d;
+      size_t i = 0;
+      while (i + 2 < br.nodes.size() && br.nodeS[i + 1] <= sAt)
+        i++;
+      a = br.nodes[i];
+      b = br.nodes[i + 1];
+    }
+    bool split = false;
+    for (size_t k = 0; k < r.segments.size() && !split; k++) {
+      auto& [x, y] = r.segments[k];
+      if ((x == a && y == b) || (x == b && y == a)) {
+        const uint64_t other = y;
+        y = node.id;
+        r.segments.insert(r.segments.begin() + static_cast<std::ptrdiff_t>(k) +
+                              1,
+                          {node.id, other});
+        split = true;
+      }
+    }
+    if (!split)
+      return fail("route '" + r.name + "': no segment between nodes " +
+                  std::to_string(a) + " and " + std::to_string(b));
+    r.nodes.push_back(node);
+    if (!SetRoute(state, id, std::move(r), error))
+      return 0;
+    return next;
+  }
   if (after) {
     const auto it =
         std::find_if(r.nodes.begin(), r.nodes.end(),
@@ -400,6 +504,21 @@ std::string RouteOwnerLabel(const AppState& state, const Document& part) {
     return label + " in assembly '" + state.parts[i].name + "'";
   }
   return label;
+}
+
+const Route* RouteOfPart(const AppState& state, const Document& part) {
+  const Document::RouteOwner& o = part.RouteOwnerOf();
+  if (!o.IsSet())
+    return nullptr;
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    if (state.parts[i].id != o.assembly)
+      continue;
+    const AssemblyDocument* a = static_cast<int>(i) == state.activePart
+                                    ? state.assembly.get()
+                                    : state.parts[i].assembly.get();
+    return a != nullptr ? a->FindRouteById(o.route) : nullptr;
+  }
+  return nullptr;
 }
 
 bool IsRoutePart(AppState& state, uint64_t partId) {

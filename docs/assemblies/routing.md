@@ -10,8 +10,11 @@ it with no change.
 Three kinds are built: **rigid** (a brake line, a fuel line, a bent tube,
 bent line-arc-line on its former), and **hose** and **cable**, the smooth
 run that bends least between its nodes, taut, with slack or at a fixed cut
-length. What comes next (wires and bundles, checks over a motion, the GUI),
-and why, is [../plans/routing.md](../plans/routing.md).
+length. A hose or cable may [branch](#branching), and a cable may carry
+[wires](#wires-and-bundles): a loom, sized, bent and weighed by its wires,
+each wire cut to its path. What comes next (checks over a motion, the GUI,
+the flattened harness drawing), and why, is
+[../plans/routing.md](../plans/routing.md).
 
 ## The route
 
@@ -21,8 +24,8 @@ everything else. It holds:
 
 - `kind`: `rigid`, `hose` or `cable`. Anything else is refused naming the
   three.
-- `nodes`, in order along the run. Each has an id within the route and an
-  optional name, and is one of:
+- `nodes`, in order along the run (or, with `segments`, in any order).
+  Each has an id within the route and an optional name, and is one of:
   - a **stop**: a `Connector` whose anchor is a `Frame` of a part
     (`{occurrence, frame, inner_path?}`), the same struct a mate uses, so
     it reaches into sub-assemblies. The run passes through the frame's
@@ -44,6 +47,9 @@ everything else. It holds:
   `fixed_length_mm` (a cut length that stays when its ends move); neither
   is taut. A rigid line takes neither: its bends make its length.
 - `max_unsupported_mm`, optional: the [clip_spacing](#checks) check's limit.
+- `segments`, optional: pairs of node ids, the route's [tree](#branching).
+  None: the nodes in order are a chain.
+- a cable's `wires`, `sleeve` and `fill` ([wires](#wires-and-bundles)).
 - `partId` and `occurrenceId`: the [part it writes](#the-route-part) and its
   placement.
 - transient, never saved: `error`, the last solve, its key and the save
@@ -62,7 +68,7 @@ route: { bore_mm, stub_mm?, internal_mm? }
 |---|---|
 | `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal; at a hose's end on a barb, the bore of the clamp's band it is clamped in (the hose's outside passes inside it) |
 | `stub_mm` | the straight the run keeps out of the frame before it may bend. Unset: 1.5 x the run's diameter |
-| `internal_mm` | the length inside a connector, added to a wire's cut length (wires arrive with R3) |
+| `internal_mm` | the length inside a connector, added to the cut length of each wire ending there |
 
 A Frame without the block can still be a stop: its fit is reported
 `unchecked`, not passed. A DatumPlane or DatumAxis cannot: the run needs a
@@ -78,6 +84,14 @@ An entry has `kind`, `od_mm`, `wall_mm` (none on a cable),
 diameter), `kg_per_m?`, `former_radius_mm?` (rigid only), `material?`,
 `colour?` and `source`, the datasheet in words.
 
+Besides the runs it holds what a loom is made of: a **wire** (`kind:
+wire`: `od_mm` insulated, `gauge_mm2`, `kg_per_m`, a bend of its own
+optional, since the bundle's governs) and a **sleeve** (`kind: sleeve`:
+`wall_mm`, `min_bend_ratio` of the bundle it covers, and `kg_per_m` at the
+size `od_mm` it was weighed at: a thin wall's mass follows its
+circumference). A run's `type` naming a wire or a sleeve is refused, and so
+is a wire's naming anything but a wire.
+
 The built-in entries, each with its source; `verified` says whether its
 numbers were read off that sheet:
 
@@ -86,6 +100,8 @@ numbers were read off that sheet:
 | `brake_tube_4_75_cunifer` | rigid | 4.75 x 0.7 | 14.25 (3 x OD), former the same | ISO 4038 brake pipe; the copper-nickel data sheet's 3 x diameter rule (quoted, not read: `verified: false`); kg/m the section's at 8.9 g/cm3 |
 | `brake_hose_3_ptfe` | hose | 7.2 x 2.0 | 50.8 (2 in) | Goodridge 600 series -3; bore and mass the size's nominal values (`verified: false`) |
 | `silicone_hose_9_5mm`, `_12_7mm`, `_19mm`, `_25mm` | hose | bore + 8 x 4 | the sheet's inside radius + OD/2 | Samco Sport's minimum inside bend radius sheet, SHL standard hose (`verified: true`); the 4 mm wall is the class's |
+| `flry_b_0_35`, `_0_5`, `_0_75`, `_1_0`, `_1_5`, `_2_5`, `_4_0` | wire | 1.4, 1.6, 1.9, 2.1, 2.4, 3.0, 3.7 | none (the sheet states none) | Caledonian Cables' FLRY-B table (ISO 6722 class B): overall diameter and approximate kg/km, 5-42 (`verified: true`) |
+| `dr25_tw_sleeve` | sleeve | wall 1.09 (weighed at 15) | 6 x the bundle | TE (Raychem) DR-25-TW-1-1/4-0 datasheet's recovered wall; its kg/m at an estimated 1.3 g/cm3 and the 6 x bundle bend are not off a TE sheet (`verified: false`) |
 
 A project adds its own with `add_route_type`; they are saved in
 `project.json` under `route_types`, undone like a variable, and a project
@@ -181,6 +197,78 @@ sweep into tori and cylinders, as fast to mesh, weigh and clash as a bent
 tube: the exact cubic swept into an approximated high-degree surface that
 cost about 2 s a hose downstream. The cut length is the spans' own.
 
+## Branching
+
+A hose or a cable with `segments` is a TREE: each pair a segment between
+two nodes, every node reached, no loop (refused naming the segment that
+closes one, or the node left out). A **breakout** is a node with three or
+more segments; it is a via point (a stop is refused there: it passes the
+run along its Z). Its first two segments, in the order `segments` lists
+them, are its **trunk**: the run passes through it along the Catmull-Rom
+direction of those two neighbours, as through any via. Every further
+segment leaves it in the direction of the circular arc through the
+breakout and its next node that meets that node's direction: L x
+integral(kappa^2 ds) is at least the square of the turning, equal on a
+circular arc, so that is the way that bends it least. (A search over the
+direction scoring the taut cubic found cusped loops whose sampled energy
+read low: a 100 mm leg swung 300 mm out.)
+
+The tree is solved in **branches**: chains between two nodes that are not
+a run's middle (an end or a breakout), walked from the first node that is
+an end. Each branch is the flexible run above with its ends' directions
+given (a port's Z, a breakout's trunk or chosen direction), its slack its
+own share (`slack_pct` of its taut length; a tree has no one cut length,
+so `fixed_length_mm` is refused on one). The route part holds a Curve3D
+and a Pipe per branch, named `<route> to <node>` (a chain is one branch,
+named as before), so a loom is thick at its trunk and thin at its
+branches. `clip_spacing` on a tree is the longest path between two stops
+with no stop between them, through breakouts; its place is between the
+two. `insert_route_node` on a tree puts the node where it falls on the
+nearest branch and splits that segment; `after` is a chain's.
+
+## Wires and bundles
+
+A cable's `wires` (`set_route_wires`, or on `add_route`): {`name` (its
+circuit, unique), `from`, `to` (ends of the tree: a wire runs connector to
+connector, not from a clip or a breakout), `type` (a wire type) or `od_mm`
+and `kg_per_m` stated (with `gauge_mm2?`), `colour?`, `part_number?` (a
+type's name when it has a type and none is given)}, with `sleeve` (a
+sleeve type: required, since how tight a bundle bends is the sleeve's
+ratio of it and nothing assumes one) and `fill` (0.75). A loom's section
+is its wires': it takes no `type` or stated section beside them.
+
+- **Each wire's path** is the unique one through the tree between its
+  ends, and its **cut length** that path's segments plus each end frame's
+  `internal_mm`. The slack is already in the geometry.
+- **A branch's bundle** is sqrt(sum od^2 / fill) plus the sleeve's two
+  walls, over the wires through it -- the same ones its whole length,
+  since a wire ends only at an end. A branch no wire runs through is
+  refused.
+- **Its bend**: no tighter than the sleeve's ratio of that diameter or the
+  stiffest wire's own minimum, whichever is larger; the `bend_radius`
+  check holds each branch to its own.
+- **Its mass**: its Pipe weighs, by mass override, each wire's kg/m and the
+  sleeve's (scaled from the size it was weighed at by the bundle's
+  diameter) times the branch's length -- what the copper weighs, not a
+  rod of PVC. Its material is the sleeve's.
+
+Every route answer carries `wires` (each with `cut_length_mm` and its
+`path`), `branches` ({nodes, length_mm, diameter_mm, min_bend_radius_mm,
+min_radius_mm, mass_g, wires}) and `mass_g`; `export_route_cut_list
+{route, path}` writes the cut list
+(`wire,from,to,type,gauge_mm2,od_mm,colour,part_number,cut_length_mm`).
+
+## The BOM
+
+A route part's BOM row carries `length_mm`: its run's length (a hose's or
+hard line's cut length, a loom's branches together), in the configuration
+it was solved in; `export_bom` writes it as the last column. A project with
+looms answers `wires` beside the rows: per wire type, gauge, colour and
+part number, the pieces, their cut lengths summed over every placement
+(the spool usage) and their mass, with the routes they are in. The loom's
+own row stays one part: what is bought is the made-up loom, and the spools
+are what it is made of.
+
 ## Checks
 
 Each solve answers these, each a row {name, status `pass` | `fail` |
@@ -189,15 +277,15 @@ design finding, not an error: the line is built.
 
 | check | what |
 |---|---|
-| `bend_radius` | rigid: the former against the section's minimum bend radius; hose and cable: the tightest radius of the curve, sampled, and where; a straight run passes |
-| `fit` | each stop's `bore_mm` against the run's diameter: larger than the bore fails; `unchecked` without a route block |
+| `bend_radius` | rigid: the former against the section's minimum bend radius; hose and cable: the tightest radius of the curve, sampled, and where; a straight run passes. On a tree one row per branch, `node` its far end |
+| `fit` | each stop's `bore_mm` against the run's diameter there (a loom's: its branch's bundle): larger than the bore fails; `unchecked` without a route block |
 | `clip_off_straight` | rigid: a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
-| `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point holds nothing) |
+| `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point, a breakout too, holds nothing) |
 | `does_not_reach` | with `fixed_length_mm`: the cut length against the run taut here (failing it at the route's own pose is an error, not a row) |
 
 `route_report {route?}` answers them per route with an overall `pass`,
-the segments ({from, to, length_mm, taut_mm, min_radius_mm}) and the
-length mode; a requirement kind and the checks over a motion study arrive
+the segments ({from, to, length_mm, taut_mm, min_radius_mm, diameter_mm,
+branch}), the length mode and a loom's wires and branches; a requirement kind and the checks over a motion study arrive
 with R4.
 
 ## The route part
@@ -207,12 +295,13 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
 
 - `add_route` makes a part slot named after the route in the `Routes`
   folder (`ui::kRoutesFolder`), without switching tabs, and places one
-  occurrence of it, fixed, at the assembly's origin. The part holds one
-  `Curve3D` (`bent_path` through the corners, in the assembly's frame) and
-  one `Pipe` of the section, with its material, its colour and, when the
-  type has a `kg_per_m`, a mass override of kg/m x the cut length. It is
-  complete on its own: it opens, exports, draws and weighs without the
-  assembly.
+  occurrence of it, fixed, at the assembly's origin. The part holds a
+  `Curve3D` (`bent_path` through the corners, or `hermite`, in the
+  assembly's frame) and a `Pipe` of the section per [branch](#branching)
+  -- one for a chain -- with its material, its colour and, when the type
+  has a `kg_per_m` (or the loom's wires do), a mass override of kg/m x the
+  length. It is complete on its own: it opens, exports, draws and weighs
+  without the assembly.
 - The part carries `route: {assembly, route}` (`Document::RouteOwnerOf`).
   Its content is the route's output:
   - an RPC that changes it is rolled back and refused, naming the route to
@@ -249,8 +338,9 @@ What a solve costs:
   is the route's content, its section and every node's resolved frame; it
   is unchanged, and the part was left at the stamp the route recorded, so
   nothing is built or written.
-- **A route whose key changed** pays its build (microseconds: no kernel)
-  and its part's regeneration of one Curve3D and one Pipe.
+- **A route whose key changed** pays its build (microseconds a span, no
+  kernel) and its part's regeneration of a Curve3D and a Pipe per
+  branch.
 
 ## Errors
 
@@ -288,8 +378,13 @@ the project's variables.
 An assembly writes `routes/`, one file per route, its ids in the index's
 `routes` (inline `routes` in the single-file form), each
 `{type: "Route", id, name, kind, route_type | section, nodes,
-slack_pct? | fixed_length_mm?, max_unsupported_mm?, part_id, occurrence}`, a node `{id, name?, stop: <mate connector> | via:
-{occurrence, inner_path?, point_mm}}`. A Frame writes its `route` block; a
+slack_pct? | fixed_length_mm?, max_unsupported_mm?, segments?, wires?,
+sleeve?, fill?, part_id, occurrence}` (a loom writes neither
+`route_type` nor `section`), a node `{id, name?, stop: <mate connector> |
+via: {occurrence, inner_path?, point_mm}}`, a wire `{name, from, to,
+wire_type? | od_mm + kg_per_m, gauge_mm2?, colour?, part_number?}`. A
+segment list that is not a tree, or a wire not from end to end, is refused
+on load as at the call. A Frame writes its `route` block; a
 route's part writes `route: {assembly, route}`; `project.json` writes
 `route_types`. Each is refused on load when malformed: an unknown kind, a
 stop that is not a Frame, a section stating both minimum bends or neither,
@@ -298,8 +393,10 @@ an unknown key ([../versioning/format.md](../versioning/format.md)).
 ## RPCs
 
 `add_route`, `set_route`, `insert_route_node`, `remove_route`,
-`list_routes`, `route_report`, `list_route_types` and `add_route_type`
-(`src/remote/RemoteRouting.cpp`); `describe` and `help('add_route')` carry
+`list_routes`, `route_report`, `list_route_types`, `add_route_type`,
+`set_route_wires` and `export_route_cut_list`
+(`src/remote/RemoteRouting.cpp`); `bom` carries the lengths and the
+spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:
 nodes with where they stand (`at_mm`, a stop's `z`), `length_mm`,
 `length_mode` (`bent`, `taut`, `slack`, `fixed`), `segments`, `bends`
@@ -309,8 +406,10 @@ after?}` puts a node after the one named, or where it falls along the run
 (the nearest point of the centreline; the ends stay the ends). The SDK
 reaches them as `Asm.route(kind, *nodes, slack_pct=, fixed_length_mm=,
 max_unsupported_mm=, **section)`, a node `occ.stop("barb")` or
-`occ.at(x, y, z)`, a port as `Part.frame(..., route_bore_mm=...)`; the
-route it answers has `.insert(node, after=None)` and `.report()`.
+`occ.at(x, y, z)`, a port as `Part.frame(..., route_bore_mm=...,
+route_internal_mm=...)`; `segments=`, `wires=`, `sleeve=`, `fill=` make a
+loom; the route it answers has `.insert(node, after=None)`,
+`.wires(wires, sleeve=)`, `.cut_list(path)` and `.report()`.
 
 ## Known limits
 
@@ -340,13 +439,20 @@ route it answers has `.insert(node, after=None)` and `.report()`.
   reaching outside belongs to the parent.
 - A route part edited in the GUI's feature panel is not refused there (the
   RPCs refuse it); the route's next write puts its run back.
+- **A loom's branches meet at a breakout as separate bodies**, each its
+  own bundle: no transition is modelled, and a branch leaving its trunk
+  starts inside it.
+- **A sleeve is one size for the whole loom**: its wall is the size's the
+  type names, at every branch; a loom sleeved in two sizes is two sleeve
+  types the route cannot yet mix.
+- **A wire ends at an end of the tree**: a splice, or a wire ending at a
+  clip, is a short branch to a node of its own.
 
 ## Not built
 
-Wires, bundles, branching and the BOM's length column, the checks over a
-motion (and `route_report {study}`), the requirement kinds, the GUI and the
-flattened harness drawing: [../plans/routing.md](../plans/routing.md), R3
-to R6.
+The checks over a motion (and `route_report {study}`), the requirement
+kinds, the GUI (with its wire table) and the flattened harness drawing:
+[../plans/routing.md](../plans/routing.md), R4 to R6.
 
 ## Tests
 
@@ -363,5 +469,11 @@ no edit; undo and redo of add and remove; a clip on a straight; refusals
 that change nothing; the saved form. The golden
 `tests/golden/assembly/v260-route.json` and
 `tests/golden/v260-route-port-frame.json`, `tests/golden/v261-hermite-curve.json`
-and `tests/golden/assembly/v261-route-hose.json`; `refused_calls_smoke` and
-`regen_honesty_smoke` each carry a route case.
+and `tests/golden/assembly/v261-route-hose.json`, and
+`tests/golden/assembly/vNEXT-route-wires.json` (a branching loom with
+wires); `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
+case. The loom (`[route]`): three branches whose wires are cut to their
+hand sums, a bundle per segment, the mass of each branch, the BOM's length
+and spools, the cut list; a loop, a route in pieces, a wire to a breakout,
+a loom without a sleeve, a breakout that is a stop refused; a node
+inserted into a tree splitting its segment.

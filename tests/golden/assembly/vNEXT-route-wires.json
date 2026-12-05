@@ -1,0 +1,180 @@
+{
+  "format": "designer-document",
+  "version": 262,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Fitting",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 3,
+      "name": "Loom",
+      "part_id": 4,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "routes": [
+    {
+      "type": "Route",
+      "id": 2,
+      "name": "Loom",
+      "kind": "cable",
+      "nodes": [
+        {
+          "id": 1,
+          "name": "ECU",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 1
+            }
+          }
+        },
+        {
+          "id": 2,
+          "name": "Breakout",
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              200.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": 3,
+          "name": "Pedals",
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              500.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": 4,
+          "name": "Dash",
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              200.0,
+              200.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": 5,
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              100.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "slack_pct": 3.0,
+      "max_unsupported_mm": 250.0,
+      "segments": [
+        [
+          1,
+          5
+        ],
+        [
+          5,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ],
+      "wires": [
+        {
+          "name": "SDC 1",
+          "from": 1,
+          "to": 3,
+          "wire_type": "flry_b_0_75",
+          "colour": "orange"
+        },
+        {
+          "name": "CAN_H",
+          "from": 1,
+          "to": 4,
+          "wire_type": "flry_b_0_5",
+          "colour": "yellow"
+        },
+        {
+          "name": "CAN_L",
+          "from": 1,
+          "to": 4,
+          "wire_type": "flry_b_0_5",
+          "colour": "green"
+        },
+        {
+          "name": "Sensor",
+          "from": 3,
+          "to": 4,
+          "od_mm": 1.4,
+          "gauge_mm2": 0.35,
+          "kg_per_m": 0.005,
+          "colour": "white/blue",
+          "part_number": "FLRY-B 0.35 ws/bl"
+        }
+      ],
+      "sleeve": "dr25_tw_sleeve",
+      "fill": 0.8,
+      "part_id": 4,
+      "occurrence": 3
+    }
+  ]
+}

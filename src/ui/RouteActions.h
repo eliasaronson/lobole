@@ -74,6 +74,9 @@ bool RemoveRoute(AppState& state, uint64_t id, std::string* error);
 // The route a part is the output of, as "route 'Line' (id 7) in assembly
 // 'Car'", or "" when it is a part of its own.
 std::string RouteOwnerLabel(const AppState& state, const Document& part);
+// The route `part` is the output of, null for a part of its own (or one
+// whose assembly or route is gone): what the BOM reads a length from.
+const Route* RouteOfPart(const AppState& state, const Document& part);
 // Whether the slot `partId` holds a route part.
 bool IsRoutePart(AppState& state, uint64_t partId);
 

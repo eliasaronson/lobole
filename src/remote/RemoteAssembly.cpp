@@ -700,7 +700,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "piece weld and braze joints make of several parts, as {parts: "
      "[paths]} (docs/assemblies/README.md#joints-and-attachment). An "
      "occurrence placed out of the BOM (set_occurrence_in_bom) is not in "
-     "it, nor in its total (docs/assemblies/README.md#not-in-the-bom).",
+     "it, nor in its total (docs/assemblies/README.md#not-in-the-bom). A "
+     "route's part carries `length_mm`, its run's length (a hose's or hard "
+     "line's cut length; a loom's branches together), and a project with "
+     "looms answers `wires` [{type, gauge_mm2, od_mm, colour, part_number, "
+     "wires, length_mm, mass_g, routes}]: each wire type, colour and part "
+     "number's cut lengths summed, the spool usage "
+     "(docs/assemblies/routing.md#the-bom).",
      ""},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
@@ -5576,6 +5582,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         row["url"] = r.url;
       if (r.catalogueMassG)
         row["catalogue_mass_g"] = *r.catalogueMassG;
+      if (r.lengthMm)
+        row["length_mm"] = *r.lengthMm;
       rows.push_back(row);
     }
     std::map<std::string, size_t> counted = {
@@ -5592,6 +5600,20 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
            bom.madeMassKnown ? json(bom.totalMadeMassG) : json(nullptr)}}}};
     if (!bom.warnings.empty())
       out["warnings"] = bom.warnings; // V2: WHY a mass went null
+    // A loom's wires as bought: the spool usage per type, colour, number.
+    if (!bom.wires.empty()) {
+      json wires = json::array();
+      for (const ui::BomWireSpool& w : bom.wires) {
+        json wj{{"type", w.type},     {"od_mm", w.odMm},
+                {"colour", w.colour}, {"part_number", w.partNumber},
+                {"wires", w.wires},   {"length_mm", w.lengthMm},
+                {"mass_g", w.massG},  {"routes", w.routes}};
+        if (w.gaugeMm2)
+          wj["gauge_mm2"] = *w.gaugeMm2;
+        wires.push_back(std::move(wj));
+      }
+      out["wires"] = std::move(wires);
+    }
     // The pieces welds and brazes make one of
     // (docs/assemblies/README.md#joints-and-attachment): the parts are still
     // rows above, each bought or made; a weldment is what leaves the welder.

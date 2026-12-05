@@ -8,6 +8,7 @@
 #include "core/InputHash.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/RouteSolve.h"
 
 #include <nlohmann/json.hpp>
 
@@ -1250,7 +1251,7 @@ json RouteToJson(const Route& r) {
   j["kind"] = route::KindName(r.kind);
   if (!r.type.empty()) {
     j["route_type"] = r.type;
-  } else {
+  } else if (r.wires.empty()) { // a loom's section is its wires'
     const RouteSectionSpec& c = r.section;
     json sec{{"od_mm", c.odMm}};
     if (r.kind != RouteKind::Cable)
@@ -1291,6 +1292,37 @@ json RouteToJson(const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
+  // vNEXT: a tree's segments, and a loom's wires, sleeve and fill
+  if (!r.segments.empty()) {
+    json segs = json::array();
+    for (const auto& [a, b] : r.segments)
+      segs.push_back(json::array({a, b}));
+    j["segments"] = std::move(segs);
+  }
+  if (!r.wires.empty()) {
+    json wires = json::array();
+    for (const RouteWire& w : r.wires) {
+      json wj{{"name", w.name}, {"from", w.from}, {"to", w.to}};
+      if (!w.type.empty())
+        wj["wire_type"] = w.type;
+      if (w.odMm > 0.0)
+        wj["od_mm"] = w.odMm;
+      if (w.gaugeMm2)
+        wj["gauge_mm2"] = *w.gaugeMm2;
+      if (w.kgPerM)
+        wj["kg_per_m"] = *w.kgPerM;
+      if (!w.colour.empty())
+        wj["colour"] = w.colour;
+      if (!w.partNumber.empty())
+        wj["part_number"] = w.partNumber;
+      wires.push_back(std::move(wj));
+    }
+    j["wires"] = std::move(wires);
+  }
+  if (!r.sleeve.empty())
+    j["sleeve"] = r.sleeve;
+  if (r.fill)
+    j["fill"] = *r.fill;
   j["part_id"] = r.partId;
   j["occurrence"] = r.occurrenceId;
   return j;
@@ -1298,12 +1330,12 @@ json RouteToJson(const Route& r) {
 
 Route RouteFromJson(const json& j) {
   readctx::RequireTag(j, "Route", "route");
-  readctx::RefuseUnknownKeys(j,
-                             {"type", "id", "name", "kind", "route_type",
-                              "section", "nodes", "part_id", "occurrence",
-                              "slack_pct", "fixed_length_mm",
-                              "max_unsupported_mm"},
-                             "route");
+  readctx::RefuseUnknownKeys(
+      j,
+      {"type", "id", "name", "kind", "route_type", "section", "nodes",
+       "part_id", "occurrence", "slack_pct", "fixed_length_mm",
+       "max_unsupported_mm", "segments", "wires", "sleeve", "fill"},
+      "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
   r.name = j.value("name", std::string{});
@@ -1314,9 +1346,14 @@ Route RouteFromJson(const json& j) {
     throw std::runtime_error(what + ": kind '" + kind + "' is not one of " +
                              route::KindNames());
   r.kind = *k;
-  if (j.contains("route_type") == j.contains("section"))
+  if (j.contains("wires")) {
+    if (j.contains("route_type") || j.contains("section"))
+      throw std::runtime_error(what + ": a loom's section is its wires': it "
+                                      "writes no `route_type` or `section`");
+  } else if (j.contains("route_type") == j.contains("section")) {
     throw std::runtime_error(what + ": a route names a `route_type` or "
                                     "states its `section`, one of the two");
+  }
   if (j.contains("route_type"))
     r.type = j.at("route_type").get<std::string>();
   if (j.contains("section")) {
@@ -1376,6 +1413,41 @@ Route RouteFromJson(const json& j) {
     r.fixedLengthMm = j.at("fixed_length_mm").get<double>();
   if (j.contains("max_unsupported_mm"))
     r.maxUnsupportedMm = j.at("max_unsupported_mm").get<double>();
+  if (j.contains("segments")) {
+    for (const json& sj : j.at("segments")) {
+      if (!sj.is_array() || sj.size() != 2)
+        throw std::runtime_error(what + ": a segment is [node id, node id]");
+      r.segments.push_back({sj[0].get<uint64_t>(), sj[1].get<uint64_t>()});
+    }
+    if (r.segments.empty())
+      throw std::runtime_error(what + ": `segments` is written only when "
+                                      "the route has some");
+  }
+  if (j.contains("wires")) {
+    for (const json& wj : j.at("wires")) {
+      readctx::RefuseUnknownKeys(wj,
+                                 {"name", "from", "to", "wire_type", "od_mm",
+                                  "gauge_mm2", "kg_per_m", "colour",
+                                  "part_number"},
+                                 "route wire");
+      RouteWire w;
+      w.name = wj.at("name").get<std::string>();
+      w.from = wj.at("from").get<uint64_t>();
+      w.to = wj.at("to").get<uint64_t>();
+      w.type = wj.value("wire_type", std::string{});
+      w.odMm = wj.value("od_mm", 0.0);
+      if (wj.contains("gauge_mm2"))
+        w.gaugeMm2 = wj.at("gauge_mm2").get<double>();
+      if (wj.contains("kg_per_m"))
+        w.kgPerM = wj.at("kg_per_m").get<double>();
+      w.colour = wj.value("colour", std::string{});
+      w.partNumber = wj.value("part_number", std::string{});
+      r.wires.push_back(std::move(w));
+    }
+  }
+  r.sleeve = j.value("sleeve", std::string{});
+  if (j.contains("fill"))
+    r.fill = j.at("fill").get<double>();
   if (r.kind == RouteKind::Rigid && (r.slackPct || r.fixedLengthMm))
     throw std::runtime_error(what + ": a rigid line takes no `slack_pct` or "
                                     "`fixed_length_mm`");
@@ -1390,6 +1462,10 @@ Route RouteFromJson(const json& j) {
                                     "`max_unsupported_mm` are above 0");
   r.partId = j.at("part_id").get<uint64_t>();
   r.occurrenceId = j.at("occurrence").get<uint64_t>();
+  // its tree and its wires: what no solve could build from is refused here
+  if (!r.segments.empty() || !r.wires.empty())
+    if (std::string why = route::ShapeRefusal(r); !why.empty())
+      throw std::runtime_error(what + ": " + why);
   return r;
 }
 

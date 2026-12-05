@@ -2497,7 +2497,8 @@ class Part(_Tab):
     @_renamed(rotate=("rotate_deg", "the same degrees per axis"))
     def frame(self, name, of=None, origin=None, z=(0, 0, 1), x=(1, 0, 0),
               parent=None, offset=(0, 0, 0), rotate_deg=(0, 0, 0),
-              flip=False, route_bore_mm=None, route_stub_mm=None) -> Frame:
+              flip=False, route_bore_mm=None, route_stub_mm=None,
+              route_internal_mm=None) -> Frame:
         """A named datum frame (v86). `of=` one element, or several circular
         ones for a bolt circle; `parent=` another frame; otherwise explicit.
 
@@ -2534,9 +2535,13 @@ class Part(_Tab):
             f["route"] = {"bore_mm": float(route_bore_mm)}
             if route_stub_mm is not None:
                 f["route"]["stub_mm"] = float(route_stub_mm)
-        elif route_stub_mm is not None:
-            raise SdkError("frame: route_stub_mm goes with route_bore_mm, "
-                           "the bore the run passes through")
+            if route_internal_mm is not None:
+                # inside the connector: added to each wire's cut length
+                f["route"]["internal_mm"] = float(route_internal_mm)
+        elif route_stub_mm is not None or route_internal_mm is not None:
+            raise SdkError("frame: route_stub_mm and route_internal_mm go "
+                           "with route_bore_mm, the bore the run passes "
+                           "through")
         fid = self._add(f)["id"]
         return Frame.from_query(self, self.app.frame(frame=fid), id=fid,
                                 name=name)
@@ -3409,8 +3414,8 @@ class Asm(_Tab):
         return self.app.add_motion_study(**ref, **kw)
 
     def route(self, kind, *nodes, name=None, type=None, slack_pct=None,
-              fixed_length_mm=None, max_unsupported_mm=None,
-              **section) -> "Route":
+              fixed_length_mm=None, max_unsupported_mm=None, segments=None,
+              wires=None, sleeve=None, fill=None, **section) -> "Route":
         """A run between parts (docs/assemblies/routing.md): `kind` rigid
         (a hard line, bent line-arc-line), hose or cable (the smooth run
         that bends least), `nodes` in order -- `occ.stop("barb")`,
@@ -3419,11 +3424,24 @@ class Asm(_Tab):
         `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
         `former_radius_mm`, `kg_per_m`, `material`. A hose or cable is
         `slack_pct` longer than taut or cut to `fixed_length_mm` (neither:
-        taut); `max_unsupported_mm` adds the clip_spacing check. Returns the
-        route (a dict, as add_route answers, with `insert` and `report`):
-        `length_mm` is its cut length, `checks` its bend, fit and clips."""
+        taut); `max_unsupported_mm` adds the clip_spacing check.
+        `segments=[(a, b), ...]` (node ids from 1, or names) makes a hose
+        or cable a tree; a cable's `wires=[{name, from, to, type}, ...]`
+        with `sleeve=` (and `fill=`) makes it a loom sized by its wires
+        (docs/assemblies/routing.md#wires-and-bundles). Returns the
+        route (a dict, as add_route answers, with `insert`, `wires` and
+        `report`): `length_mm` is its cut length, `checks` its bend, fit
+        and clips."""
         self.activate()
         kw = dict(section, kind=kind, nodes=list(nodes))
+        if segments is not None:
+            kw["segments"] = [list(s) for s in segments]
+        if wires is not None:
+            kw["wires"] = list(wires)
+        if sleeve is not None:
+            kw["sleeve"] = sleeve
+        if fill is not None:
+            kw["fill"] = float(fill)
         if name:
             kw["name"] = name
         if type:
@@ -4005,6 +4023,25 @@ class Route(dict):
         if after is not None:
             kw["after"] = int(after)
         return self._refresh(self._asm.app.insert_route_node(**kw))
+
+    def wires(self, wires, sleeve=None, fill=None) -> "Route":
+        """Set its wires (set_route_wires): `wires` [{name, from, to,
+        type | od_mm + kg_per_m, colour?, part_number?}], from end node to
+        end node; `sleeve` a sleeve type. The answer's `wires` carry each
+        one's `cut_length_mm`."""
+        self._asm.activate()
+        kw = {"route": self["id"], "wires": list(wires)}
+        if sleeve is not None:
+            kw["sleeve"] = sleeve
+        if fill is not None:
+            kw["fill"] = float(fill)
+        return self._refresh(self._asm.app.set_route_wires(**kw))
+
+    def cut_list(self, path) -> dict[str, Any]:
+        """Write its wire cut list as CSV (export_route_cut_list)."""
+        self._asm.activate()
+        return self._asm.app.export_route_cut_list(route=self["id"],
+                                                   path=str(path))
 
     def report(self) -> dict[str, Any]:
         """Its checks where its parts stand now (route_report): `pass`,

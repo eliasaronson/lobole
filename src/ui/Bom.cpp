@@ -12,6 +12,7 @@
 #include "ui/PartSources.h"     // FillRowSource (the source columns)
 #include "ui/PrintJobActions.h" // PrintedMassOf (a printed row's mass)
 #include "ui/ProjectActions.h"
+#include "ui/RouteActions.h" // RouteOfPart (a route row's length)
 #include "ui/SelectionPipeline.h"
 #include "ui/ViewActions.h"
 
@@ -306,6 +307,12 @@ BomTable ComputeBomOf(AppState& state,
               part->FindConfiguration(inst.configurationId))
         fresh.configuration = cfg->name;
     StandardOf(part, fresh.standard, fresh.designation);
+    // A route's part: its run's length (its route stamp is on
+    // the live part; a configuration's copy may not carry it)
+    if (const Document* live = PartDocById(state, inst.partId))
+      if (const Route* rt = RouteOfPart(state, *live);
+          rt != nullptr && rt->solved)
+        fresh.lengthMm = rt->solved->lengthMm;
     if (!part) {
       fresh.partName = "(missing part)"; // dangling reference — mass unknown
       table.warnings.push_back("'" + inst.path +
@@ -468,6 +475,37 @@ BomTable ComputeBomOf(AppState& state,
     table.totalMassG = 0.0;
   if (!table.madeMassKnown)
     table.totalMadeMassG = 0.0;
+  // The spools: each loom's wires, by type, colour and part number.
+  for (const BomRow& row : table.rows) {
+    // the live part: it carries the route stamp
+    const Document* live = PartDocById(state, row.partId);
+    const Route* rt = live != nullptr ? RouteOfPart(state, *live) : nullptr;
+    if (rt == nullptr || !rt->solved)
+      continue;
+    const route::Solved& s = *rt->solved;
+    for (size_t w = 0; w < s.section.wires.size() && w < s.wireRuns.size();
+         w++) {
+      const route::ResolvedWire& wire = s.section.wires[w];
+      BomWireSpool* spool = nullptr;
+      for (BomWireSpool& x : table.wires)
+        if (x.type == wire.type && x.gaugeMm2 == wire.gaugeMm2 &&
+            x.odMm == wire.odMm && x.colour == wire.colour &&
+            x.partNumber == wire.partNumber)
+          spool = &x;
+      if (spool == nullptr) {
+        table.wires.push_back({wire.type, wire.gaugeMm2, wire.odMm, wire.colour,
+                               wire.partNumber});
+        spool = &table.wires.back();
+      }
+      const double L = s.wireRuns[w].cutLengthMm * row.quantity;
+      spool->wires += row.quantity;
+      spool->lengthMm += L;
+      spool->massG += wire.kgPerM * L;
+      if (std::find(spool->routes.begin(), spool->routes.end(), rt->name) ==
+          spool->routes.end())
+        spool->routes.push_back(rt->name);
+    }
+  }
   return table;
 }
 
@@ -736,10 +774,11 @@ std::string BomToCsv(const BomTable& bom) {
   // `source` (bought | made | unsourced), `vendor`, `part_number`,
   // `process` and `output` say where it comes from and what makes it
   // (docs/assemblies/README.md#part-sources).
-  std::string csv = "part,configuration,hand,quantity,standard,designation,"
-                    "source,vendor,part_number,process,output,"
-                    "material,unit_volume_mm3,unit_mass_g,total_mass_g,"
-                    "printed_unit_mass_g,printed_total_mass_g,plates\n";
+  std::string csv =
+      "part,configuration,hand,quantity,standard,designation,"
+      "source,vendor,part_number,process,output,"
+      "material,unit_volume_mm3,unit_mass_g,total_mass_g,"
+      "printed_unit_mass_g,printed_total_mass_g,plates,length_mm\n";
   char buf[64];
   auto num = [&buf](double v) {
     snprintf(buf, sizeof buf, "%.6g", v);
@@ -765,7 +804,10 @@ std::string BomToCsv(const BomTable& bom) {
     std::string plates;
     for (const auto& [name, n] : r.plates)
       plates += (plates.empty() ? "" : "; ") + name + " x" + std::to_string(n);
-    csv += "," + field(plates) + "\n";
+    csv += "," + field(plates) + ",";
+    if (r.lengthMm)
+      csv += num(*r.lengthMm);
+    csv += "\n";
   }
   // The printed total is the whole as made: printed rows printed, the
   // rest solid; blank when any row's is unknown.
@@ -775,7 +817,7 @@ std::string BomToCsv(const BomTable& bom) {
   csv += ",,";
   if (bom.madeMassKnown)
     csv += num(bom.totalMadeMassG);
-  csv += ",\n";
+  csv += ",,\n";
   return csv;
 }
 

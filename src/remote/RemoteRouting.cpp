@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 
 using nlohmann::json;
 
@@ -48,14 +49,25 @@ static constexpr MethodDoc RoutingMethods[] = {
      "cut length), length_mode, segments {from, to, length_mm, "
      "min_radius_mm}, bends (rigid), and its checks (bend_radius, fit, "
      "clip_off_straight (rigid), clip_spacing, does_not_reach; a check "
-     "that fails is a finding, not an error), with errored_routes. Not in a "
-     "batch: it makes a tab.",
+     "that fails is a finding, not an error), with errored_routes. "
+     "`segments` [[a, b], ...] (node ids, 1 = the first of `nodes`, or "
+     "names) makes a hose or cable a TREE: a breakout is a via point with "
+     "three or more segments, its first two its trunk "
+     "(docs/assemblies/routing.md#branching); without, the nodes in order "
+     "are a chain. A cable may carry `wires` [{name, from, to, type? (a "
+     "wire type) | od_mm + kg_per_m (+ gauge_mm2?), colour?, "
+     "part_number?}] from end to end (from/to: end nodes, id or name), "
+     "with `sleeve` (a sleeve type) and `fill?` (0.75): then its section is "
+     "their bundle and no type or od_mm is given "
+     "(docs/assemblies/routing.md#wires-and-bundles). Not in a batch: it "
+     "makes a tab.",
      "kind:@route_kinds, nodes:object[], name?:string, "
      "type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
-     "max_unsupported_mm?:number>0",
+     "max_unsupported_mm?:number>0, segments?:any[], wires?:object[], "
+     "sleeve?:string, fill?:number>0",
      NotInBatch,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
      "occurrence:int, configuration:string, diameter_mm:number, "
@@ -64,20 +76,24 @@ static constexpr MethodDoc RoutingMethods[] = {
      "checks?:object[], type?:string, section?:object, error?:string, "
      "length_mode?:string, segments?:object[], slack_pct?:number, "
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
-     "errored_routes:object[]"},
+     "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
+     "mass_g?:number, errored_routes:object[]"},
     {"set_route",
      "Change route `route` (id or name): any of add_route's fields. "
      "`nodes` replaces the whole list; `type`, or any section number, "
      "replaces the whole section (a section stated in full, as add_route "
      "takes it). Refused, changing nothing, when the route would not "
      "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
-     "(slack_pct 0: taut). Returns the route, as add_route does.",
+     "(slack_pct 0: taut). `nodes` without `segments` makes it a chain "
+     "again; `segments` replaces the tree; `wires`, `sleeve`, `fill` as "
+     "set_route_wires. Returns the route, as add_route does.",
      "route:int|string, kind?:@route_kinds, nodes?:object[], "
      "name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
-     "max_unsupported_mm?:number>0",
+     "max_unsupported_mm?:number>0, segments?:any[], wires?:object[], "
+     "sleeve?:string, fill?:number>0",
      NoFlags,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
      "occurrence:int, configuration:string, diameter_mm:number, "
@@ -86,13 +102,45 @@ static constexpr MethodDoc RoutingMethods[] = {
      "checks?:object[], type?:string, section?:object, error?:string, "
      "length_mode?:string, segments?:object[], slack_pct?:number, "
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
+     "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
+     "mass_g?:number, errored_routes:object[]"},
+    {"set_route_wires",
+     "Set the wires of cable route `route` (id or name): `wires` "
+     "[{name, from, to, type? | od_mm + kg_per_m (+ gauge_mm2?), colour?, "
+     "part_number?}] replaces the list, each from end node to end node (id "
+     "or name) along the unique path between them through the route's "
+     "tree; `sleeve` (a sleeve type) and `fill` (0.75) the bundle's "
+     "(docs/assemblies/routing.md#wires-and-bundles). A loom's section is "
+     "then its wires': each branch's diameter is sqrt(sum od^2 / fill) plus "
+     "the sleeve's two walls, it bends no tighter than the sleeve's ratio "
+     "of that (or its stiffest wire's own minimum), and its body weighs its "
+     "wires' and sleeve's kg/m times its length -- so a type or stated "
+     "section the route had is dropped. To take them away, set_route "
+     "{wires: [], type | od_mm...}. Refused, changing "
+     "nothing, when the route would not build. Returns the route with "
+     "`wires` (each with its cut_length_mm: its path's segments plus each "
+     "end frame's internal_mm, and its `path`).",
+     "route:int|string, wires:object[], sleeve?:string, fill?:number>0",
+     NoFlags,
+     "id:int, name:string, kind:string, nodes:object[], wires:object[], "
+     "branches?:object[], segments?:object[], length_mm?:number, "
+     "mass_g?:number, checks?:object[], error?:string, "
      "errored_routes:object[]"},
+    {"export_route_cut_list",
+     "Write route `route`'s wire cut list to a CSV `path`: one row per wire "
+     "(wire,from,to,type,gauge_mm2,od_mm,colour,part_number,cut_length_mm), "
+     "the cut length its path through the tree plus each end frame's "
+     "internal_mm, as route_report gives it -- the cut list beside the BOM, "
+     "as export_cut_list is a tube frame's.",
+     "route:int|string, path:string", NotInBatch, "path:string, rows:int"},
     {"insert_route_node",
      "Insert a node into route `route` (id or name): `node` in add_route's "
      "node form ({stop: ...} or {via: ...}, name?), after the node whose id "
      "is `after`, or -- without it -- where it falls along the solved run "
      "(the nearest point of the centreline, by arc length; the ends stay "
-     "the ends): a clip dropped on a hose. Refused, changing nothing, when "
+     "the ends): a clip dropped on a hose. On a tree the node goes where it "
+     "falls on the nearest branch, its segment split, and `after` is "
+     "refused. Refused, changing nothing, when "
      "the route would not build. Returns the route with `node`, the new "
      "node's id.",
      "route:int|string, node:object, after?:int", NoFlags,
@@ -109,12 +157,16 @@ static constexpr MethodDoc RoutingMethods[] = {
      "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
      "max_unsupported_mm), does_not_reach (with fixed_length_mm) -- its "
      "length_mm, length_mode and segments {from, to, length_mm, taut_mm, "
-     "min_radius_mm, tightest_at_mm?}, `configuration`, `error` "
-     "(docs/assemblies/routing.md#checks). Not yet over a motion study.",
+     "min_radius_mm, tightest_at_mm?, diameter_mm, branch}, `configuration`, "
+     "`error` (docs/assemblies/routing.md#checks); a tree's bend_radius is "
+     "one row per branch (`node` its far end), and a loom answers its "
+     "`wires` with their cut lengths and its `branches`. Not yet over a "
+     "motion study.",
      "route?:int|string", Deferrable,
      "routes:{id:int, name:string, kind:string, pass:bool, "
      "checks:object[], length_mm?:number, length_mode?:string, "
-     "segments?:object[], configuration:string, error?:string}[], "
+     "segments?:object[], configuration:string, error?:string, "
+     "wires?:object[], branches?:object[], mass_g?:number}[], "
      "pass:bool, errored_routes:object[]"},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
@@ -141,23 +193,31 @@ static constexpr MethodDoc RoutingMethods[] = {
      "The route-type library (docs/assemblies/routing.md#route-types): the "
      "built-in entries, each with the datasheet it came from (`source`, "
      "and `verified`: whether its numbers were read off that sheet), then "
-     "the project's own (add_route_type). `kind` narrows to hose, cable or "
-     "rigid; `fits_bore_mm` to the entries whose outside diameter passes a "
-     "bore of that size.",
-     "kind?:@route_kinds, fits_bore_mm?:number>0", Deferrable,
+     "the project's own (add_route_type). Besides the runs (hose, cable, "
+     "rigid) it holds a loom's wires (`wire`: od_mm insulated, gauge_mm2, "
+     "kg_per_m) and sleeves (`sleeve`: wall_mm, min_bend_ratio of the "
+     "bundle, kg_per_m at od_mm). `kind` narrows to one of those; "
+     "`fits_bore_mm` to the entries whose outside diameter passes a bore of "
+     "that size.",
+     "kind?:@route_type_kinds, fits_bore_mm?:number>0", Deferrable,
      "types:{name:string, kind:string, od_mm:number, wall_mm?:number, "
      "min_bend_radius_mm?:number, min_bend_ratio?:number, "
      "kg_per_m?:number, former_radius_mm?:number, material?:string, "
-     "colour?:string, source?:string, built_in:bool, verified:bool}[]"},
+     "colour?:string, source?:string, gauge_mm2?:number, built_in:bool, "
+     "verified:bool}[]"},
     {"add_route_type",
      "Add a route type to the project's library (saved in project.json, "
      "undone like a variable): name, kind, od_mm, wall_mm (hose and "
      "rigid; none on a cable), min_bend_radius_mm (to the centreline) OR "
      "min_bend_ratio (times the diameter) -- one, nothing assumes it -- "
      "kg_per_m?, material?, colour? (#rrggbb), former_radius_mm? (rigid "
-     "only), source? (the datasheet, in words). A built-in name or one the "
+     "only), source? (the datasheet, in words). A `wire` takes od_mm "
+     "(insulated), gauge_mm2 and kg_per_m (its own bend optional: the "
+     "bundle's governs); a `sleeve` wall_mm, min_bend_ratio (of the bundle "
+     "it covers) and kg_per_m at its od_mm. A built-in name or one the "
      "project has is refused; `replace: true` replaces the project's own.",
-     "name:string, kind:@route_kinds, od_mm:number>0, "
+     "name:string, kind:@route_type_kinds, od_mm:number>0, "
+     "gauge_mm2?:number>0, "
      "wall_mm?:number>=0, min_bend_radius_mm?:number>0, "
      "min_bend_ratio?:number>0, kg_per_m?:number>0, material?:string, "
      "colour?:string, former_radius_mm?:number>0, source?:string, "
@@ -338,10 +398,119 @@ std::vector<RouteNode> NodesArg(ui::AppState& state, const AssemblyDocument& a,
   return out;
 }
 
+// A node of `r` named by its id or its name (segments, a wire's ends).
+uint64_t NodeRef(const Route& r, const json& v, const std::string& what) {
+  if (v.is_number_unsigned()) {
+    const uint64_t id = v.get<uint64_t>();
+    if (r.FindNode(id) == nullptr)
+      throw std::runtime_error(what + ": the route has no node " +
+                               std::to_string(id) +
+                               " (ids are 1, 2, ... in "
+                               "the order of `nodes`)");
+    return id;
+  }
+  if (v.is_string()) {
+    const RouteNode* hit = nullptr;
+    for (const RouteNode& n : r.nodes)
+      if (n.name == v.get<std::string>()) {
+        if (hit != nullptr)
+          throw std::runtime_error(what + ": two nodes are named " + v.dump() +
+                                   ": name it by its id");
+        hit = &n;
+      }
+    if (hit == nullptr) {
+      std::vector<std::string> names;
+      for (const RouteNode& n : r.nodes)
+        if (!n.name.empty())
+          names.push_back(n.name);
+      throw std::runtime_error(
+          what + ": no node named " + v.dump() + "; named: " +
+          (names.empty() ? std::string("none") : KnownList(names)));
+    }
+    return hit->id;
+  }
+  throw std::runtime_error(what + ": a node is its id or its name");
+}
+
+std::vector<std::pair<uint64_t, uint64_t>> SegmentsArg(const Route& r,
+                                                       const json& v) {
+  std::vector<std::pair<uint64_t, uint64_t>> out;
+  if (!v.is_array())
+    throw std::runtime_error("`segments` is a list of [node, node] pairs");
+  for (size_t i = 0; i < v.size(); i++) {
+    const std::string what = "segments[" + std::to_string(i) + "]";
+    if (!v[i].is_array() || v[i].size() != 2)
+      throw std::runtime_error(what + " is [node, node] (ids or names)");
+    out.push_back({NodeRef(r, v[i][0], what), NodeRef(r, v[i][1], what)});
+  }
+  return out;
+}
+
+std::vector<RouteWire> WiresArg(const Route& r, const json& v) {
+  std::vector<RouteWire> out;
+  if (!v.is_array())
+    throw std::runtime_error("`wires` is a list of {name, from, to, ...}");
+  const std::vector<std::string> keys = {"name",     "from",   "to",
+                                         "type",     "od_mm",  "gauge_mm2",
+                                         "kg_per_m", "colour", "part_number"};
+  for (size_t i = 0; i < v.size(); i++) {
+    const json& w = v[i];
+    const std::string what = "wires[" + std::to_string(i) + "]";
+    if (!w.is_object())
+      throw std::runtime_error(what + " is {name, from, to, type? | od_mm + "
+                                      "kg_per_m, gauge_mm2?, colour?, "
+                                      "part_number?}");
+    for (auto it = w.begin(); it != w.end(); ++it)
+      if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+        throw std::runtime_error(what + ": unknown key '" + it.key() +
+                                 "' (a wire takes " + KnownList(keys) + ")");
+    for (const char* k : {"name", "from", "to"})
+      if (!w.contains(k))
+        throw std::runtime_error(what + " needs `" + k + "`");
+    RouteWire x;
+    if (!w.at("name").is_string())
+      throw std::runtime_error(what + ": `name` is a string (its circuit)");
+    x.name = w.at("name").get<std::string>();
+    x.from = NodeRef(r, w.at("from"), what + " from");
+    x.to = NodeRef(r, w.at("to"), what + " to");
+    const auto num = [&](const char* k) -> std::optional<double> {
+      if (!w.contains(k))
+        return std::nullopt;
+      if (!w.at(k).is_number() || !(w.at(k).get<double>() > 0.0))
+        throw std::runtime_error(what + ": `" + std::string(k) +
+                                 "` is a number above 0");
+      return w.at(k).get<double>();
+    };
+    x.odMm = num("od_mm").value_or(0.0);
+    x.gaugeMm2 = num("gauge_mm2");
+    x.kgPerM = num("kg_per_m");
+    for (const auto& [k, dst] :
+         {std::pair<const char*, std::string*>{"type", &x.type},
+          {"colour", &x.colour},
+          {"part_number", &x.partNumber}})
+      if (w.contains(k)) {
+        if (!w.at(k).is_string())
+          throw std::runtime_error(what + ": `" + std::string(k) +
+                                   "` is a string");
+        *dst = w.at(k).get<std::string>();
+      }
+    out.push_back(std::move(x));
+  }
+  return out;
+}
+
 // The section and the name, which add_route and set_route read alike.
 void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
   if (p.contains("name"))
     r.name = p.at("name").get<std::string>();
+  if (p.contains("segments"))
+    r.segments = SegmentsArg(r, p.at("segments"));
+  if (p.contains("wires"))
+    r.wires = WiresArg(r, p.at("wires"));
+  if (p.contains("sleeve"))
+    r.sleeve = p.at("sleeve").get<std::string>();
+  if (p.contains("fill"))
+    r.fill = p.at("fill").get<double>();
   if (p.contains("slack_pct") && p.contains("fixed_length_mm"))
     throw std::runtime_error("a run is `slack_pct` longer than taut OR cut "
                              "to `fixed_length_mm`, not both");
@@ -358,6 +527,12 @@ void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
   bool sectionGiven = p.contains("type");
   for (const char* k : kSectionKeys)
     sectionGiven = p.contains(k) || sectionGiven;
+  if (!r.wires.empty() && !sectionGiven) {
+    // a loom: its section is its wires'
+    r.type.clear();
+    r.section = {};
+    return;
+  }
   if (!sectionGiven && !whole)
     return;
   r.type = p.value("type", std::string{});
@@ -492,6 +667,45 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
+  if (!r.sleeve.empty())
+    j["sleeve"] = r.sleeve;
+  if (r.fill)
+    j["fill"] = *r.fill;
+  if (!r.wires.empty()) {
+    json wires = json::array();
+    for (size_t i = 0; i < r.wires.size(); i++) {
+      const RouteWire& w = r.wires[i];
+      json wj{{"name", w.name}, {"from", w.from}, {"to", w.to}};
+      if (!w.type.empty())
+        wj["type"] = w.type;
+      if (!w.colour.empty())
+        wj["colour"] = w.colour;
+      // its numbers and its cut, as solved (a type's when it names one)
+      if (r.solved && i < r.solved->section.wires.size() &&
+          i < r.solved->wireRuns.size()) {
+        const route::ResolvedWire& rw = r.solved->section.wires[i];
+        wj["od_mm"] = rw.odMm;
+        if (rw.gaugeMm2)
+          wj["gauge_mm2"] = *rw.gaugeMm2;
+        wj["kg_per_m"] = rw.kgPerM;
+        if (!rw.partNumber.empty())
+          wj["part_number"] = rw.partNumber;
+        wj["cut_length_mm"] = r.solved->wireRuns[i].cutLengthMm;
+        wj["path"] = r.solved->wireRuns[i].path;
+      } else {
+        if (w.odMm > 0.0)
+          wj["od_mm"] = w.odMm;
+        if (w.gaugeMm2)
+          wj["gauge_mm2"] = *w.gaugeMm2;
+        if (w.kgPerM)
+          wj["kg_per_m"] = *w.kgPerM;
+        if (!w.partNumber.empty())
+          wj["part_number"] = w.partNumber;
+      }
+      wires.push_back(std::move(wj));
+    }
+    j["wires"] = std::move(wires);
+  }
   if (r.solved) {
     const route::Solved& s = *r.solved;
     j["length_mm"] = s.lengthMm;
@@ -509,9 +723,39 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
         sj["taut_mm"] = g.tautMm;
       if (g.tightestAt)
         sj["tightest_at_mm"] = Vec(*g.tightestAt);
+      sj["diameter_mm"] = g.diameterMm;
+      sj["branch"] = g.branch;
       segs.push_back(std::move(sj));
     }
     j["segments"] = std::move(segs);
+    // a tree's branches (a chain is one): each its diameter and bend
+    if (s.branches.size() > 1 || s.section.Loom()) {
+      json brs = json::array();
+      double mass = 0.0;
+      bool massKnown = true;
+      for (const route::Solved::Branch& b : s.branches) {
+        json bj{{"nodes", b.nodes},
+                {"length_mm", b.lengthMm},
+                {"diameter_mm", b.diameterMm},
+                {"min_bend_radius_mm", b.minBendRadiusMm},
+                {"min_radius_mm", b.minRadiusMm}};
+        if (b.massG) {
+          bj["mass_g"] = *b.massG;
+          mass += *b.massG;
+        } else {
+          massKnown = false;
+        }
+        json names = json::array();
+        for (const size_t w : b.wires)
+          names.push_back(s.section.wires[w].name);
+        if (!names.empty())
+          bj["wires"] = std::move(names);
+        brs.push_back(std::move(bj));
+      }
+      j["branches"] = std::move(brs);
+      if (massKnown)
+        j["mass_g"] = mass;
+    }
     json bends = json::array();
     for (const route::Solved::Bend& b : s.bends)
       bends.push_back({{"angle_deg", b.angleDeg},
@@ -597,11 +841,12 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
 std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
                                      const RpcParams& p) {
   if (m == "list_route_types") {
-    std::optional<RouteKind> kind;
+    std::optional<std::string> kind;
     if (p.contains("kind")) {
-      kind = route::KindFromName(p.at("kind").get<std::string>());
-      if (!kind)
-        throw std::runtime_error("kind is one of " + route::KindNames());
+      route::RouteType probe;
+      kind = p.at("kind").get<std::string>();
+      if (!route::SetTypeKind(probe, *kind))
+        throw std::runtime_error("kind is one of " + route::TypeKindNames());
     }
     std::optional<double> bore;
     if (p.contains("fits_bore_mm"))
@@ -612,7 +857,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
           const_cast<const std::vector<route::RouteType>*>(
               &state.projectRouteTypes)})
       for (const route::RouteType& t : *list) {
-        if (kind && t.kind != *kind)
+        if (kind && route::TypeKindName(t) != *kind)
           continue;
         if (bore && t.odMm > *bore + 1e-9)
           continue;
@@ -623,11 +868,11 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
   if (m == "add_route_type") {
     route::RouteType t;
     t.name = p.at("name").get<std::string>();
-    const auto kind = route::KindFromName(p.at("kind").get<std::string>());
-    if (!kind)
-      throw std::runtime_error("kind is one of " + route::KindNames());
-    t.kind = *kind;
+    if (!route::SetTypeKind(t, p.at("kind").get<std::string>()))
+      throw std::runtime_error("kind is one of " + route::TypeKindNames());
     t.odMm = p.at("od_mm").get<double>();
+    if (p.contains("gauge_mm2"))
+      t.gaugeMm2 = p.at("gauge_mm2").get<double>();
     t.wallMm = p.value("wall_mm", 0.0);
     if (p.contains("min_bend_radius_mm"))
       t.minBendRadiusMm = p.at("min_bend_radius_mm").get<double>();
@@ -668,7 +913,9 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     // A route on it is solved again with its new numbers.
     if (state.assembly)
       for (Route& r : state.assembly->GetRoutes())
-        if (r.type == t.name)
+        if (r.type == t.name || r.sleeve == t.name ||
+            std::any_of(r.wires.begin(), r.wires.end(),
+                        [&](const RouteWire& w) { return w.type == t.name; }))
           r.solvedKey = 0;
     if (state.assembly && !state.assembly->GetRoutes().empty())
       (void)ui::SyncRoutes(
@@ -710,8 +957,10 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     const uint64_t id = r.id;
     if (p.contains("kind"))
       r.kind = KindArg(p.at("kind"));
-    if (p.contains("nodes"))
+    if (p.contains("nodes")) {
       r.nodes = NodesArg(state, a, p.at("nodes"));
+      r.segments.clear(); // a chain again, unless `segments` says otherwise
+    }
     ReadRouteFields(p, r, false);
     std::string why;
     if (!ui::SetRoute(state, id, std::move(r), &why))
@@ -720,6 +969,79 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
         RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
     out["errored_routes"] = ErroredRoutesJson(state);
     return out;
+  }
+  if (m == "set_route_wires") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    Route r = RouteArg(a, p.at("route"));
+    const uint64_t id = r.id;
+    if (r.kind != RouteKind::Cable)
+      throw std::runtime_error(std::string("set_route_wires: route '") +
+                               r.name + "' is a " + route::KindName(r.kind) +
+                               ": only a cable carries wires");
+    r.wires = WiresArg(r, p.at("wires"));
+    if (r.wires.empty())
+      throw std::runtime_error(
+          "set_route_wires: give the wires; to take them away, set_route "
+          "{wires: [], type: ...} gives the cable a section of its own");
+    if (p.contains("sleeve"))
+      r.sleeve = p.at("sleeve").get<std::string>();
+    if (p.contains("fill"))
+      r.fill = p.at("fill").get<double>();
+    r.type.clear(); // a loom's section is its wires'
+    r.section = {};
+    std::string why;
+    if (!ui::SetRoute(state, id, std::move(r), &why))
+      throw std::runtime_error("set_route_wires: " + why);
+    json out =
+        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
+    out["errored_routes"] = ErroredRoutesJson(state);
+    return out;
+  }
+  if (m == "export_route_cut_list") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    const Route& r = RouteArg(a, p.at("route"));
+    const std::string path = p.at("path").get<std::string>();
+    if (r.wires.empty())
+      throw std::runtime_error("export_route_cut_list: route '" + r.name +
+                               "' has no wires (set_route_wires)");
+    if (!r.solved ||
+        r.solved->wireRuns.size() != r.solved->section.wires.size())
+      throw std::runtime_error(
+          "export_route_cut_list: route '" + r.name + "' has no solved run" +
+          (r.error.empty() ? std::string() : ": " + r.error));
+    const auto field = [](const std::string& x) {
+      if (x.find_first_of(",\"\n") == std::string::npos)
+        return x;
+      std::string q = "\"";
+      for (const char c : x)
+        q += c == '"' ? std::string("\"\"") : std::string(1, c);
+      return q + "\"";
+    };
+    const auto label = [&](uint64_t id) {
+      const RouteNode* n = r.FindNode(id);
+      return n != nullptr && !n->name.empty() ? n->name : std::to_string(id);
+    };
+    std::string csv = "wire,from,to,type,gauge_mm2,od_mm,colour,part_number,"
+                      "cut_length_mm\n";
+    const route::Solved& s = *r.solved;
+    for (size_t i = 0; i < s.section.wires.size(); i++) {
+      const route::ResolvedWire& w = s.section.wires[i];
+      csv += field(w.name) + "," + field(label(w.from)) + "," +
+             field(label(w.to)) + "," + field(w.type) + "," +
+             (w.gaugeMm2 ? Fmt(*w.gaugeMm2) : std::string()) + "," +
+             Fmt(w.odMm) + "," + field(w.colour) + "," + field(w.partNumber) +
+             "," + Fmt(s.wireRuns[i].cutLengthMm) + "\n";
+    }
+    std::ofstream file(path, std::ios::binary);
+    if (!file)
+      throw std::runtime_error("export_route_cut_list: cannot write '" + path +
+                               "'");
+    file << csv;
+    if (!file)
+      throw std::runtime_error("export_route_cut_list: failed while writing '" +
+                               path + "'");
+    return json{{"path", path},
+                {"rows", static_cast<int>(s.section.wires.size())}};
   }
   if (m == "insert_route_node") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -762,7 +1084,8 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
                {"pass", pass},
                {"configuration", full["configuration"]},
                {"checks", full.value("checks", json::array())}};
-      for (const char* k : {"length_mm", "length_mode", "segments", "error"})
+      for (const char* k : {"length_mm", "length_mode", "segments", "error",
+                            "wires", "branches", "mass_g"})
         if (full.contains(k))
           row[k] = full[k];
       all = all && pass;

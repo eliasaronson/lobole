@@ -62,6 +62,31 @@ RouteType Silicone(const char* name, double bore, double insideRadius) {
   return t;
 }
 
+// An FLRY-B wire (ISO 6722 class B thin wall, PVC, -40 to 105 C) of
+// `gauge` mm2: its outside diameter and its mass as Caledonian Cables'
+// FLRY-B table gives them. That table states no bend radius, so the wire
+// carries none: the bundle's (its sleeve's ratio) governs.
+RouteType Flry(const char* name, double gauge, double od, double kgPerKm) {
+  RouteType t;
+  t.name = name;
+  t.role = TypeRole::Wire;
+  t.kind = RouteKind::Cable;
+  t.odMm = od;
+  t.gaugeMm2 = gauge;
+  t.kgPerM = kgPerKm / 1000.0;
+  t.material = "copper";
+  char buf[320];
+  std::snprintf(buf, sizeof buf,
+                "Caledonian Cables, FLRY-B (ISO 6722 class B, LV112) table, "
+                "1x%.4g mm2: overall diameter %.4g mm, approx. weight %.4g "
+                "kg/km. The table states no bend radius.",
+                gauge, od, kgPerKm);
+  t.source = buf;
+  t.verified = true;
+  t.builtIn = true;
+  return t;
+}
+
 std::vector<RouteType> MakeBuiltIns() {
   std::vector<RouteType> out;
   {
@@ -110,6 +135,37 @@ std::vector<RouteType> MakeBuiltIns() {
   out.push_back(Silicone("silicone_hose_12_7mm", 12.7, 35.0));
   out.push_back(Silicone("silicone_hose_19mm", 19.0, 63.5));
   out.push_back(Silicone("silicone_hose_25mm", 25.0, 140.0));
+  out.push_back(Flry("flry_b_0_35", 0.35, 1.40, 5.0));
+  out.push_back(Flry("flry_b_0_5", 0.5, 1.60, 7.0));
+  out.push_back(Flry("flry_b_0_75", 0.75, 1.90, 9.0));
+  out.push_back(Flry("flry_b_1_0", 1.0, 2.10, 11.0));
+  out.push_back(Flry("flry_b_1_5", 1.5, 2.40, 16.0));
+  out.push_back(Flry("flry_b_2_5", 2.5, 3.00, 26.0));
+  out.push_back(Flry("flry_b_4_0", 4.0, 3.70, 42.0));
+  {
+    // Raychem DR-25 thin wall, the heat-shrink a motorsport loom is
+    // sleeved in.
+    RouteType t;
+    t.name = "dr25_tw_sleeve";
+    t.role = TypeRole::Sleeve;
+    t.kind = RouteKind::Cable;
+    t.odMm = 15.0;
+    t.wallMm = 1.09;
+    t.minBendRatio = 6.0;
+    // the wall's ring at about 1.3 g/cm3: pi (15 + 1.09) 1.09 1.3e-3
+    t.kgPerM = M_PI * (15.0 + 1.09) * 1.09 * 1.3e-3;
+    t.material = "rubber";
+    t.colour = "#151515";
+    t.source = "TE Connectivity (Raychem) DR-25-TW-1-1/4-0 datasheet: "
+               "recovers to 15 mm inside at a 1.09 mm nominal wall (used "
+               "here for every branch; smaller sizes have thinner walls). "
+               "kg/m is that ring at an ESTIMATED 1.3 g/cm3, scaled with "
+               "the bundle's circumference; the 6 x bundle diameter bend "
+               "is harness practice, not read off a TE sheet.";
+    t.verified = false;
+    t.builtIn = true;
+    out.push_back(t);
+  }
   return out;
 }
 
@@ -148,6 +204,46 @@ std::string TypeRefusal(const RouteType& t,
     return "a route type needs a `name`";
   if (!(std::isfinite(t.odMm) && t.odMm > 0.0))
     return "route type '" + t.name + "': `od_mm` must be a diameter above 0";
+  if (t.gaugeMm2 && t.role != TypeRole::Wire)
+    return "route type '" + t.name + "': only a wire has a `gauge_mm2`";
+  if (t.role == TypeRole::Wire) {
+    if (!Positive(t.gaugeMm2))
+      return "wire type '" + t.name + "' needs its `gauge_mm2`, above 0";
+    if (!Positive(t.kgPerM))
+      return "wire type '" + t.name +
+             "' needs its `kg_per_m`: a loom weighs what its wires do";
+    if (t.wallMm != 0.0 || t.formerRadiusMm)
+      return "wire type '" + t.name +
+             "': a wire takes no `wall_mm` or `former_radius_mm`";
+    if (t.minBendRadiusMm && t.minBendRatio)
+      return "wire type '" + t.name +
+             "' states its own bend as ONE of `min_bend_radius_mm` or "
+             "`min_bend_ratio`, or neither (the bundle's governs)";
+    if ((t.minBendRadiusMm && !Positive(t.minBendRadiusMm)) ||
+        (t.minBendRatio && !Positive(t.minBendRatio)))
+      return "wire type '" + t.name + "': its minimum bend must be above 0";
+  } else if (t.role == TypeRole::Sleeve) {
+    if (!(std::isfinite(t.wallMm) && t.wallMm > 0.0))
+      return "sleeve type '" + t.name + "' needs its `wall_mm`, above 0";
+    if (!Positive(t.minBendRatio) || t.minBendRadiusMm)
+      return "sleeve type '" + t.name +
+             "' states `min_bend_ratio`: how tight the bundle it covers "
+             "bends, times that bundle's diameter (a radius would not "
+             "follow the bundle's size)";
+    if (!Positive(t.kgPerM))
+      return "sleeve type '" + t.name +
+             "' needs its `kg_per_m` at the size `od_mm` it was weighed at";
+    if (t.formerRadiusMm)
+      return "sleeve type '" + t.name + "' takes no `former_radius_mm`";
+  }
+  if (t.role != TypeRole::Run) {
+    if (t.kgPerM && !Positive(t.kgPerM))
+      return "route type '" + t.name + "': `kg_per_m` must be above 0";
+    if (!t.material.empty() && materialKnown && !materialKnown(t.material))
+      return "route type '" + t.name + "': no material '" + t.material +
+             "' in the library";
+    return {};
+  }
   if (t.kind == RouteKind::Cable) {
     if (t.wallMm != 0.0)
       return "route type '" + t.name +
@@ -204,10 +300,55 @@ std::string NearTypeNames(const std::vector<RouteType>& project,
   return out;
 }
 
+std::string TypeKindName(const RouteType& t) {
+  switch (t.role) {
+  case TypeRole::Wire:
+    return "wire";
+  case TypeRole::Sleeve:
+    return "sleeve";
+  case TypeRole::Run:
+    break;
+  }
+  return KindName(t.kind);
+}
+
+std::string TypeKindNames() { return KindNames() + ", wire, sleeve"; }
+
+bool SetTypeKind(RouteType& t, const std::string& name) {
+  if (name == "wire" || name == "sleeve") {
+    t.role = name == "wire" ? TypeRole::Wire : TypeRole::Sleeve;
+    t.kind = RouteKind::Cable;
+    return true;
+  }
+  const auto k = KindFromName(name);
+  if (!k)
+    return false;
+  t.role = TypeRole::Run;
+  t.kind = *k;
+  return true;
+}
+
+double Section::BundleMm(const std::vector<size_t>& wireIdx) const {
+  double sum = 0.0;
+  for (const size_t i : wireIdx)
+    sum += wires[i].odMm * wires[i].odMm;
+  return std::sqrt(sum / fill) + 2.0 * sleeveWallMm;
+}
+
+double Section::BundleBendMm(const std::vector<size_t>& wireIdx) const {
+  double r = sleeveBendRatio * BundleMm(wireIdx);
+  for (const size_t i : wireIdx)
+    r = std::max(r, wires[i].minBendRadiusMm);
+  return r;
+}
+
 json TypeToJson(const RouteType& t) {
-  json j{{"name", t.name}, {"kind", KindName(t.kind)}, {"od_mm", t.odMm}};
-  if (t.kind != RouteKind::Cable)
+  json j{{"name", t.name}, {"kind", TypeKindName(t)}, {"od_mm", t.odMm}};
+  if (t.role == TypeRole::Sleeve ||
+      (t.role == TypeRole::Run && t.kind != RouteKind::Cable))
     j["wall_mm"] = t.wallMm;
+  if (t.gaugeMm2)
+    j["gauge_mm2"] = *t.gaugeMm2;
   if (t.minBendRadiusMm)
     j["min_bend_radius_mm"] = *t.minBendRadiusMm;
   if (t.minBendRatio)
@@ -233,16 +374,16 @@ RouteType TypeFromJson(const json& j) {
                              {"name", "kind", "od_mm", "wall_mm",
                               "min_bend_radius_mm", "min_bend_ratio",
                               "kg_per_m", "former_radius_mm", "material",
-                              "colour", "source"},
+                              "colour", "source", "gauge_mm2"},
                              "route type");
   RouteType t;
   t.name = j.at("name").get<std::string>();
   const std::string kind = j.at("kind").get<std::string>();
-  const auto k = KindFromName(kind);
-  if (!k)
+  if (!SetTypeKind(t, kind))
     throw std::runtime_error("route type '" + t.name + "': kind '" + kind +
-                             "' is not one of " + KindNames());
-  t.kind = *k;
+                             "' is not one of " + TypeKindNames());
+  if (j.contains("gauge_mm2"))
+    t.gaugeMm2 = j.at("gauge_mm2").get<double>();
   t.odMm = j.at("od_mm").get<double>();
   t.wallMm = j.value("wall_mm", 0.0);
   if (j.contains("min_bend_radius_mm"))

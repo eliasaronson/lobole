@@ -1858,6 +1858,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         {"mate_types", ContractVocabulary("mate_types")->values},
         {"relation_kinds", ContractVocabulary("relation_kinds")->values},
         {"route_kinds", ContractVocabulary("route_kinds")->values},
+        {"route_type_kinds", ContractVocabulary("route_type_kinds")->values},
         {"constraint_value_units",
          [] {
            json u = json::object();
@@ -3433,6 +3434,11 @@ const remote::contract::Vocabulary* ContractVocabulary(std::string_view name) {
                              route::KindName(RouteKind::Cable),
                              route::KindName(RouteKind::Rigid)},
                             ""};
+        v["route_type_kinds"] = {{route::KindName(RouteKind::Hose),
+                                  route::KindName(RouteKind::Cable),
+                                  route::KindName(RouteKind::Rigid), "wire",
+                                  "sleeve"},
+                                 ""};
         v["material_slugs"] = {CADMaterials::MaterialLibrary::AllSlugs(), ""};
         std::vector<std::string> views;
         for (const conv::NamedView& view : conv::kNamedViews)

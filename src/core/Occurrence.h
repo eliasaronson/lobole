@@ -423,6 +423,22 @@ struct RouteSectionSpec {
   bool operator==(const RouteSectionSpec&) const = default;
 };
 
+// One wire of a loom (docs/assemblies/routing.md#wires-and-bundles): a
+// circuit between two ENDS of the route's tree (`from`, `to`: node ids of
+// leaves). Its section is a library wire type (`type`), or stated: `odMm`
+// (insulated) and `kgPerM`, with `gaugeMm2` beside them.
+struct RouteWire {
+  std::string name; // the circuit, unique in the route
+  uint64_t from = 0, to = 0;
+  std::string type; // a wire type; "" = stated below
+  double odMm = 0.0;
+  std::optional<double> gaugeMm2;
+  std::optional<double> kgPerM;
+  std::string colour;     // free text, as a harness drawing writes it
+  std::string partNumber; // what to order it as
+  bool operator==(const RouteWire&) const = default;
+};
+
 struct Route {
   uint64_t id = 0;  // stable, shares the assembly's id counter
   std::string name; // display label; the route part is named after it
@@ -439,6 +455,15 @@ struct Route {
   // The longest run between two stops a clip_spacing check allows; unset,
   // the check is not made.
   std::optional<double> maxUnsupportedMm;
+  // The tree (docs/assemblies/routing.md#branching): pairs of node ids, one
+  // per segment. Empty: the chain of `nodes` in order.
+  std::vector<std::pair<uint64_t, uint64_t>> segments;
+  // A loom's wires, the sleeve over them (a library sleeve type) and the
+  // bundle's fill (unset: 0.75). A cable with wires takes its diameter, its
+  // bend and its mass from them, not from a type or a stated section.
+  std::vector<RouteWire> wires;
+  std::string sleeve;
+  std::optional<double> fill;
   uint64_t partId = 0;       // the part slot it writes
   uint64_t occurrenceId = 0; // that part's placement here
 

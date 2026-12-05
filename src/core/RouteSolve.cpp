@@ -80,12 +80,74 @@ std::optional<Section> ResolveSection(const Route& r,
     return std::nullopt;
   };
   Section s;
+  if (!r.wires.empty()) {
+    // A loom: its section is its wires' bundle in its sleeve.
+    s.fill = r.fill.value_or(0.75);
+    const RouteType* sl = FindType(project, r.sleeve);
+    if (sl == nullptr)
+      return fail("no sleeve type '" + r.sleeve +
+                  "' in the library; the nearest are: " +
+                  NearTypeNames(project, r.sleeve) + " (list_route_types)");
+    if (sl->role != TypeRole::Sleeve)
+      return fail("'" + sl->name + "' is a " + TypeKindName(*sl) +
+                  " type, and a loom's `sleeve` names a sleeve type");
+    s.sleeve = sl->name;
+    s.sleeveWallMm = sl->wallMm;
+    s.sleeveBendRatio = sl->minBendRatio.value_or(0.0);
+    s.sleeveKgPerM = sl->kgPerM.value_or(0.0);
+    s.sleeveOdMm = sl->odMm;
+    s.material = sl->material;
+    s.colour = sl->colour;
+    for (const RouteWire& w : r.wires) {
+      ResolvedWire rw;
+      rw.name = w.name;
+      rw.from = w.from;
+      rw.to = w.to;
+      rw.colour = w.colour;
+      rw.partNumber = w.partNumber;
+      if (!w.type.empty()) {
+        const RouteType* t = FindType(project, w.type);
+        if (t == nullptr)
+          return fail("wire '" + w.name + "': no wire type '" + w.type +
+                      "' in the library; the nearest are: " +
+                      NearTypeNames(project, w.type) + " (list_route_types)");
+        if (t->role != TypeRole::Wire)
+          return fail("wire '" + w.name + "': '" + t->name + "' is a " +
+                      TypeKindName(*t) + " type, not a wire type");
+        rw.type = t->name;
+        rw.odMm = t->odMm;
+        rw.gaugeMm2 = t->gaugeMm2;
+        rw.kgPerM = t->kgPerM.value_or(0.0);
+        rw.minBendRadiusMm = t->minBendRadiusMm
+                                 ? *t->minBendRadiusMm
+                                 : t->minBendRatio.value_or(0.0) * t->odMm;
+        if (rw.partNumber.empty())
+          rw.partNumber = t->name;
+      } else {
+        rw.odMm = w.odMm;
+        rw.gaugeMm2 = w.gaugeMm2;
+        rw.kgPerM = w.kgPerM.value_or(0.0);
+      }
+      s.wires.push_back(std::move(rw));
+    }
+    std::vector<size_t> all(s.wires.size());
+    for (size_t i = 0; i < all.size(); i++)
+      all[i] = i;
+    s.odMm = s.BundleMm(all);
+    s.minBendRadiusMm = s.BundleBendMm(all);
+    s.minBendRatio = s.sleeveBendRatio;
+    return s;
+  }
   if (!r.type.empty()) {
     const RouteType* t = FindType(project, r.type);
     if (t == nullptr)
       return fail("no route type '" + r.type +
                   "' in the library; the nearest are: " +
                   NearTypeNames(project, r.type) + " (list_route_types)");
+    if (t->role != TypeRole::Run)
+      return fail("'" + t->name + "' is a " + TypeKindName(*t) +
+                  " type: a run's `type` is a hose, cable or rigid one (a "
+                  "wire goes in a loom's `wires`, a sleeve in its `sleeve`)");
     if (t->kind != r.kind)
       return fail("route type '" + t->name + "' is a " + KindName(t->kind) +
                   ", and this route is a " + KindName(r.kind));
@@ -145,10 +207,83 @@ std::string ShapeRefusal(const Route& r) {
     for (size_t j = i + 1; j < r.nodes.size(); j++)
       if (r.nodes[i].id == r.nodes[j].id)
         return "two nodes share id " + std::to_string(r.nodes[i].id);
+  if (!r.segments.empty() && r.kind == RouteKind::Rigid)
+    return "a hard line has no breakout: its nodes in order are its run "
+           "(no `segments`)";
+  if (!r.wires.empty() && r.kind != RouteKind::Cable)
+    return std::string("only a cable carries wires; this route is a ") +
+           KindName(r.kind);
+  {
+    std::string why;
+    const auto tree = MakeTree(r, &why);
+    if (!tree)
+      return why;
+    for (size_t i = 0; i < r.nodes.size(); i++)
+      if (tree->Degree(i) >= 3) {
+        if (r.nodes[i].kind == RouteNodeKind::Stop)
+          return "node " + std::to_string(r.nodes[i].id) + " is a stop with " +
+                 std::to_string(tree->Degree(i)) +
+                 " segments: a stop passes the run along its Z, so a "
+                 "breakout is a via point (put a clip beside it)";
+        if (r.fixedLengthMm)
+          return "a route that branches has no one cut length: give it "
+                 "`slack_pct`, not `fixed_length_mm`";
+      }
+    if (!r.wires.empty()) {
+      if (!r.type.empty() || r.section.odMm > 0.0)
+        return "a loom's section is its wires' bundle in its sleeve: it "
+               "takes no `type` or stated section beside its `wires`";
+      if (r.sleeve.empty())
+        return "a loom states its `sleeve` (list_route_types kind "
+               "sleeve): how tight a bundle bends is the sleeve's ratio of "
+               "its diameter, and nothing assumes one";
+      if (r.fill &&
+          !(std::isfinite(*r.fill) && *r.fill > 0.0 && *r.fill <= 1.0))
+        return "`fill` is above 0 and at most 1";
+      for (size_t i = 0; i < r.wires.size(); i++) {
+        const RouteWire& w = r.wires[i];
+        const std::string what =
+            "wire '" + w.name + "' (wires[" + std::to_string(i) + "])";
+        if (w.name.empty())
+          return "wires[" + std::to_string(i) +
+                 "] needs a `name` (its circuit)";
+        for (size_t j = 0; j < i; j++)
+          if (r.wires[j].name == w.name)
+            return "two wires are named '" + w.name +
+                   "': a cut list names each once";
+        for (const uint64_t end : {w.from, w.to}) {
+          size_t at = SIZE_MAX;
+          for (size_t k = 0; k < r.nodes.size(); k++)
+            if (r.nodes[k].id == end)
+              at = k;
+          if (at == SIZE_MAX)
+            return what + ": the route has no node " + std::to_string(end);
+          if (tree->Degree(at) != 1)
+            return what + ": node " + std::to_string(end) +
+                   " is not an end of the route: a wire runs from end to "
+                   "end (a connector), not from a clip or a breakout";
+        }
+        if (w.from == w.to)
+          return what + " starts and ends at node " + std::to_string(w.from);
+        if (w.type.empty()) {
+          if (!(w.odMm > 0.0) || !(w.kgPerM && *w.kgPerM > 0.0))
+            return what + " names a wire `type`, or states its `od_mm` and "
+                          "`kg_per_m`: a loom is as thick and as heavy as "
+                          "its wires";
+        } else if (w.odMm > 0.0 || w.kgPerM || w.gaugeMm2) {
+          return what + ": its `type` gives its od_mm, gauge_mm2 and "
+                        "kg_per_m, so stating them beside it would "
+                        "contradict it";
+        }
+      }
+    } else if (!r.sleeve.empty() || r.fill) {
+      return "a `sleeve` and a `fill` are a loom's: give its `wires`";
+    }
+  }
   if (!r.type.empty() && r.section.odMm > 0.0)
     return "a route names a `type` OR states its section in full, not both: "
            "the type is the catalogue entry its numbers come from";
-  if (r.type.empty() && !(r.section.odMm > 0.0))
+  if (r.wires.empty() && r.type.empty() && !(r.section.odMm > 0.0))
     return "a route names a `type` from the library (list_route_types), or "
            "states its section in full (`od_mm`, `wall_mm`, "
            "`min_bend_radius_mm` or `min_bend_ratio`)";
@@ -177,6 +312,28 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
   h.F64(r.slackPct.value_or(-1.0));
   h.F64(r.fixedLengthMm.value_or(-1.0));
   h.F64(r.maxUnsupportedMm.value_or(-1.0));
+  h.U64(r.segments.size());
+  for (const auto& [a, b] : r.segments) {
+    h.U64(a);
+    h.U64(b);
+  }
+  h.F64(section.fill);
+  h.Str(section.sleeve);
+  for (const double v : {section.sleeveWallMm, section.sleeveBendRatio,
+                         section.sleeveKgPerM, section.sleeveOdMm})
+    h.F64(v);
+  h.U64(section.wires.size());
+  for (const ResolvedWire& w : section.wires) {
+    h.Str(w.name);
+    h.Str(w.type);
+    h.Str(w.colour);
+    h.Str(w.partNumber);
+    h.U64(w.from);
+    h.U64(w.to);
+    for (const double v :
+         {w.odMm, w.kgPerM, w.minBendRadiusMm, w.gaugeMm2.value_or(-1.0)})
+      h.F64(v);
+  }
   for (const RouteNode& n : r.nodes) {
     ResolvedNode rn;
     rn.id = n.id;
@@ -215,6 +372,8 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
           rn.boreMm = fr->route->boreMm.value;
           if (fr->route->stubMm)
             rn.stubMm = fr->route->stubMm->value;
+          if (fr->route->internalMm)
+            rn.internalMm = fr->route->internalMm->value;
         }
     } else {
       std::string path = std::to_string(occ->id);
@@ -239,6 +398,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
     HashVec(h, rn.z);
     h.F64(rn.boreMm.value_or(-1.0));
     h.F64(rn.stubMm.value_or(-1.0));
+    h.F64(rn.internalMm.value_or(-1.0));
     out.nodes.push_back(std::move(rn));
   }
   out.key = h.Digest();
@@ -268,19 +428,19 @@ void AddSample(Solved& s, const glm::dvec3& p) {
   s.samples.push_back(p);
 }
 
-// The checks every kind makes: each stop's fit, and -- when the route
-// declares a longest unsupported run -- the spacing of its stops along the
-// centreline (Solved::nodeS).
-void FitAndSpacing(const Route& r, const Section& section,
-                   const std::vector<ResolvedNode>& nodes, Solved& solved) {
-  for (const ResolvedNode& n : nodes) {
+// Each stop's fit: the run's diameter where it passes (`diam`, per node: a
+// loom's is its branch's bundle) against the frame's route bore.
+void Fit(const std::vector<ResolvedNode>& nodes,
+         const std::vector<double>& diam, Solved& solved) {
+  for (size_t i = 0; i < nodes.size(); i++) {
+    const ResolvedNode& n = nodes[i];
     if (!n.stop)
       continue;
     Check c;
     c.name = "fit";
     c.node = n.id;
     c.where = n.at;
-    c.value = section.odMm;
+    c.value = diam[i];
     if (!n.boreMm) {
       c.status = "unchecked";
       c.note = "stop " + n.label +
@@ -288,32 +448,92 @@ void FitAndSpacing(const Route& r, const Section& section,
                "`route: {bore_mm}`), so its fit is unchecked";
     } else {
       c.limit = *n.boreMm;
-      c.status = section.odMm <= *n.boreMm + 1e-9 ? "pass" : "fail";
-      c.note = "the run's " + Fmt(section.odMm) + " mm through stop " +
-               n.label + "'s " + Fmt(*n.boreMm) + " mm bore";
+      c.status = diam[i] <= *n.boreMm + 1e-9 ? "pass" : "fail";
+      c.note = "the run's " + Fmt(diam[i]) + " mm through stop " + n.label +
+               "'s " + Fmt(*n.boreMm) + " mm bore";
     }
     solved.checks.push_back(c);
   }
+}
+
+// clip_spacing, when the route declares a longest unsupported run: the
+// longest stretch between two stops (ports and clips; a via point holds
+// nothing) with no stop between them. Along a chain that is consecutive
+// stops by arc length (Solved::nodeS); through a tree, any two stops whose
+// path passes no other, the path's length the sum of its segments.
+void Spacing(const Route& r, const std::vector<ResolvedNode>& nodes,
+             const Tree* tree, Solved& solved) {
   if (!r.maxUnsupportedMm)
     return;
-  // Between consecutive stops (ports and clips): a via point holds nothing.
   Check c;
   c.name = "clip_spacing";
   c.limit = *r.maxUnsupportedMm;
   double longest = -1.0;
-  size_t from = 0, to = 0, prev = SIZE_MAX;
-  for (size_t i = 0; i < nodes.size(); i++) {
-    if (!nodes[i].stop)
-      continue;
-    if (prev != SIZE_MAX) {
-      const double run = solved.nodeS[i] - solved.nodeS[prev];
-      if (run > longest) {
-        longest = run;
-        from = prev;
-        to = i;
+  size_t from = 0, to = 0;
+  std::optional<glm::dvec3> mid;
+  if (tree == nullptr) {
+    size_t prev = SIZE_MAX;
+    for (size_t i = 0; i < nodes.size(); i++) {
+      if (!nodes[i].stop)
+        continue;
+      if (prev != SIZE_MAX) {
+        const double run = solved.nodeS[i] - solved.nodeS[prev];
+        if (run > longest) {
+          longest = run;
+          from = prev;
+          to = i;
+        }
+      }
+      prev = i;
+    }
+    if (longest >= 0.0) {
+      const double half = 0.5 * (solved.nodeS[from] + solved.nodeS[to]);
+      for (size_t k = 0; k + 1 < solved.samples.size(); k++)
+        if (solved.sampleS[k + 1] >= half) {
+          mid = solved.samples[k];
+          break;
+        }
+    }
+  } else {
+    // each edge's length: its segment's
+    std::vector<double> edgeLen(tree->edges.size(), 0.0);
+    for (size_t e = 0; e < tree->edges.size(); e++)
+      for (const Solved::Segment& g : solved.segments) {
+        const uint64_t a = nodes[tree->edges[e].first].id,
+                       b = nodes[tree->edges[e].second].id;
+        if ((g.from == a && g.to == b) || (g.from == b && g.to == a))
+          edgeLen[e] = g.lengthMm;
+      }
+    for (size_t s = 0; s < nodes.size(); s++) {
+      if (!nodes[s].stop)
+        continue;
+      // outward from stop s, not through another stop
+      std::vector<double> dist(nodes.size(), -1.0);
+      std::vector<size_t> stack{s};
+      dist[s] = 0.0;
+      while (!stack.empty()) {
+        const size_t u = stack.back();
+        stack.pop_back();
+        for (const size_t e : tree->touching[u]) {
+          const size_t v = tree->edges[e].first == u ? tree->edges[e].second
+                                                     : tree->edges[e].first;
+          if (dist[v] >= 0.0)
+            continue;
+          dist[v] = dist[u] + edgeLen[e];
+          if (nodes[v].stop) {
+            if (v > s && dist[v] > longest) {
+              longest = dist[v];
+              from = s;
+              to = v;
+            }
+            continue;
+          }
+          stack.push_back(v);
+        }
       }
     }
-    prev = i;
+    if (longest >= 0.0)
+      mid = 0.5 * (nodes[from].at + nodes[to].at);
   }
   if (longest < 0.0) {
     c.status = "unchecked";
@@ -322,13 +542,8 @@ void FitAndSpacing(const Route& r, const Section& section,
   } else {
     c.value = longest;
     c.node = nodes[to].id;
-    c.where = nodes[from].at + 0.5 * (nodes[to].at - nodes[from].at);
-    const double mid = 0.5 * (solved.nodeS[from] + solved.nodeS[to]);
-    for (size_t k = 0; k + 1 < solved.samples.size(); k++)
-      if (solved.sampleS[k + 1] >= mid) {
-        c.where = solved.samples[k];
-        break;
-      }
+    c.where =
+        mid ? *mid : nodes[from].at + 0.5 * (nodes[to].at - nodes[from].at);
     c.status = longest <= *r.maxUnsupportedMm + 1e-9 ? "pass" : "fail";
     c.note = "the longest run between stops is " + Fmt(longest) + " mm, from " +
              nodes[from].label + " to " + nodes[to].label +
@@ -377,14 +592,59 @@ double MinimiseScalar(const std::function<double(double)>& f, double lo,
   return f(x) <= fb ? x : lo + h * best;
 }
 
-// A hose or a cable: one cubic Hermite span per pair of consecutive nodes
-// (docs/assemblies/routing.md#flexible-routes).
-std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
-                                      const std::vector<ResolvedNode>& nodes,
-                                      std::shared_ptr<Solved> solved,
-                                      std::string* why) {
+// One branch of a hose or cable: a chain of nodes, one cubic Hermite span
+// per pair of consecutive ones (docs/assemblies/routing.md#flexible-routes).
+// An end that is a breakout takes the direction the tree gives it (`t0`
+// leaving the first node, `t1` arriving at the last), or -- `free0`,
+// `free1` -- the direction whose taut first (last) span bends least.
+struct ChainIn {
+  std::vector<ResolvedNode> nodes;
+  std::optional<glm::dvec3> t0, t1;
+  bool free0 = false, free1 = false;
+  double odMm = 0.0;
+  double rMin = 0.0;
+};
+struct ChainOut {
+  Solved::Branch branch;
+  std::vector<Solved::Segment> segs; // one per pair of consecutive nodes
+  double minR = std::numeric_limits<double>::infinity();
+  glm::dvec3 minAt{0.0};
+  double tautTotal = 0.0;
+  std::string lengthMode;
+};
+
+void AddSampleTo(Solved::Branch& b, const glm::dvec3& p) {
+  if (!b.samples.empty() && glm::length(p - b.samples.back()) < 1e-12)
+    return;
+  b.sampleS.push_back(
+      b.samples.empty() ? 0.0
+                        : b.sampleS.back() + glm::length(p - b.samples.back()));
+  b.samples.push_back(p);
+}
+
+// The free end direction of a span whose other end's is held: that of the
+// circular arc through both ends meeting the held direction -- the held
+// one reflected across the plane square to the chord. L x
+// integral(kappa^2 ds) is at least the square of the total turning, equal
+// on a circular arc, so no shape between those ends bends less. (A search
+// over the direction scoring the taut cubic found cusped loops whose
+// sampled energy read low: a leg 100 mm long swung out 300 mm.) `out`:
+// the direction leaving p0, the held one `other` arriving at p1; else the
+// direction arriving at p1, `other` leaving p0.
+glm::dvec3 FreeDirection(const glm::dvec3& p0, const glm::dvec3& p1,
+                         const glm::dvec3& other, bool out) {
+  (void)out; // the reflection is its own inverse: either end alike
+  const glm::dvec3 c = glm::normalize(p1 - p0);
+  const glm::dvec3 d = 2.0 * glm::dot(c, other) * c - other;
+  const double l = glm::length(d);
+  return l > 1e-9 ? d / l : c;
+}
+
+bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
+                std::string* why) {
+  const std::vector<ResolvedNode>& nodes = in.nodes;
   const size_t n = nodes.size();
-  const double defaultStub = 1.5 * section.odMm;
+  const double defaultStub = 1.5 * in.odMm;
   // Each node's span end: an end stop's stub end, else the node itself.
   std::vector<glm::dvec3> P(n), T(n);
   double stubA = 0.0, stubB = 0.0;
@@ -411,6 +671,10 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     else if (nodes[i].stop) // a clip: its axis, the sense that turns least
       T[i] =
           glm::dot(nodes[i].z, next - prev) >= 0.0 ? nodes[i].z : -nodes[i].z;
+    else if (i == 0 && in.t0) // a breakout's trunk
+      T[i] = *in.t0;
+    else if (i + 1 == n && in.t1)
+      T[i] = *in.t1;
     else // a via point: Catmull-Rom; at an end, toward its neighbour
       T[i] = chord;
   }
@@ -420,8 +684,14 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         *why = "nodes " + nodes[i].label + " and " + nodes[i + 1].label +
                " meet at one point (a stop's stub end counts): the run has "
                "nothing to span between them";
-      return nullptr;
+      return false;
     }
+  // A branch leaving a breakout off its trunk: the direction that bends
+  // least, its far end's held.
+  if (in.free0)
+    T[0] = FreeDirection(P[0], P[1], T[1], true);
+  if (in.free1)
+    T[n - 1] = FreeDirection(P[n - 2], P[n - 1], T[n - 2], false);
 
   std::vector<hermite::Ends> ends(n - 1);
   std::vector<hermite::Span> spans(n - 1);
@@ -435,9 +705,10 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   }
   const double stubs = stubA + stubB;
   const double tautTotal = tautSum + stubs;
+  out.tautTotal = tautTotal;
   double spanTotal = tautSum;
   if (r.fixedLengthMm) {
-    solved->lengthMode = "fixed";
+    out.lengthMode = "fixed";
     if (*r.fixedLengthMm < tautTotal - 1e-6) {
       if (why)
         *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
@@ -445,16 +716,16 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
                " mm short of the " + Fmt(tautTotal) +
                " mm the run takes taut where its parts stand now: cut it "
                "longer, or move its ends closer";
-      return nullptr;
+      return false;
     }
     spanTotal = *r.fixedLengthMm - stubs;
   } else if (r.slackPct && *r.slackPct > 0.0) {
-    solved->lengthMode = "slack";
+    out.lengthMode = "slack";
     spanTotal = tautTotal * (1.0 + *r.slackPct / 100.0) - stubs;
   } else {
-    solved->lengthMode = "taut";
+    out.lengthMode = "taut";
   }
-  const double Rmin = section.minBendRadiusMm;
+  const double Rmin = in.rMin;
   // The extra length goes where it bends the run least: in equal steps,
   // each to the span whose taking it leaves the route's tightest radius
   // largest. (Shared in proportion to taut length, a long near-straight
@@ -546,9 +817,9 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
       return at.met ? hermite::MinRadius(at.span) : 0.0;
     };
-    std::vector<double> r(n - 1);
+    std::vector<double> rr(n - 1);
     for (size_t i = 0; i + 1 < n; i++)
-      r[i] = radiusAt(i, target[i]);
+      rr[i] = radiusAt(i, target[i]);
     constexpr int kSteps = 24;
     const double step = extra / kSteps;
     for (int k = 0; k < kSteps; k++) {
@@ -559,7 +830,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         double m = rj;
         for (size_t i = 0; i + 1 < n; i++)
           if (i != j)
-            m = std::min(m, r[i]);
+            m = std::min(m, rr[i]);
         if (m > bestMin * (1.0 + 1e-9) ||
             (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)) {
           best = j;
@@ -569,7 +840,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         }
       }
       target[best] += step;
-      r[best] = bestR;
+      rr[best] = bestR;
     }
   }
   for (size_t i = 0; i + 1 < n; i++) {
@@ -580,7 +851,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
           *why = "the span from " + nodes[i].label + " to " +
                  nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
                  " mm long";
-        return nullptr;
+        return false;
       }
       spans[i] = at.span;
     } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
@@ -590,37 +861,43 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   }
 
   // The centreline: the first stub, the spans, the last stub.
-  auto& hp = solved->hermitePoints;
-  auto& ht = solved->hermiteTangents;
+  Solved::Branch& b = out.branch;
+  for (const ResolvedNode& nd : nodes)
+    b.nodes.push_back(nd.id);
+  b.diameterMm = in.odMm;
+  b.minBendRadiusMm = Rmin;
+  auto& hp = b.hermitePoints;
+  auto& ht = b.hermiteTangents;
   if (stubA > 1e-9) {
     hp.push_back(nodes.front().at);
     ht.push_back(glm::dvec3(0.0));
     ht.push_back(glm::dvec3(0.0));
-    AddSample(*solved, nodes.front().at);
+    AddSampleTo(b, nodes.front().at);
   }
   double minR = std::numeric_limits<double>::infinity();
   glm::dvec3 minAt = P.front();
   double s = stubA;
-  solved->nodeS.assign(n, 0.0);
+  b.nodeS.assign(n, 0.0);
   for (size_t i = 0; i + 1 < n; i++) {
-    solved->nodeS[i] = i == 0 ? 0.0 : s;
+    b.nodeS[i] = i == 0 ? 0.0 : s;
     hp.push_back(spans[i].p0);
     ht.push_back(spans[i].m0);
     ht.push_back(spans[i].m1);
     for (int k = 0; k <= 48; k++)
-      AddSample(*solved, spans[i].At(k / 48.0));
+      AddSampleTo(b, spans[i].At(k / 48.0));
     const double L = hermite::Length(spans[i]);
     glm::dvec3 where{0.0};
     const double rad = hermite::MinRadius(spans[i], &where);
     Solved::Segment seg;
     seg.from = nodes[i].id;
     seg.to = nodes[i + 1].id;
+    seg.diameterMm = in.odMm;
     seg.lengthMm = L + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
     seg.tautMm = taut[i] + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
     seg.minRadiusMm = std::isinf(rad) ? 0.0 : rad;
     if (!std::isinf(rad))
       seg.tightestAt = where;
-    solved->segments.push_back(seg);
+    out.segs.push_back(seg);
     if (rad < minR) {
       minR = rad;
       minAt = where;
@@ -633,66 +910,309 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     ht.push_back(glm::dvec3(0.0));
     hp.push_back(nodes.back().at);
   }
-  AddSample(*solved, nodes.back().at);
-  solved->lengthMm = s + stubB;
-  solved->nodeS[n - 1] = solved->lengthMm;
-  solved->minRadiusMm = std::isinf(minR) ? 0.0 : minR;
+  AddSampleTo(b, nodes.back().at);
+  b.lengthMm = s + stubB;
+  b.nodeS[n - 1] = b.lengthMm;
+  b.minRadiusMm = std::isinf(minR) ? 0.0 : minR;
+  out.minR = minR;
+  out.minAt = minAt;
   // A run bent tighter than its own radius folds through itself: no tube
   // can be swept along it (the Pipe refuses it), so it does not build --
   // an error, where a bend under the type's minimum is a finding. The 5 %
   // is the swept arcs' own tolerance against the sampled curvature.
-  if (!std::isinf(minR) && minR < 1.05 * section.odMm / 2.0) {
+  if (!std::isinf(minR) && minR < 1.05 * in.odMm / 2.0) {
     if (why)
       *why = "the run bends on a " + Fmt(minR) + " mm radius at (" +
              Fmt(minAt.x) + ", " + Fmt(minAt.y) + ", " + Fmt(minAt.z) +
-             "), tighter than its own " + Fmt(section.odMm / 2.0) +
+             "), tighter than its own " + Fmt(in.odMm / 2.0) +
              " mm radius: the tube would fold through itself -- " +
-             (solved->lengthMode == "taut"
+             (out.lengthMode == "taut"
                   ? std::string("move a node so the run turns more gently "
                                 "there")
                   : std::string("its length cannot be placed without a "
                                 "fold: add a via point off the line, or "
                                 "cut it shorter"));
+    return false;
+  }
+  return true;
+}
+
+// The bend_radius row of a branch (or of the whole run, a chain's).
+Check BendCheck(const Route& r, double minR, const glm::dvec3& minAt,
+                double Rmin, const std::string& lengthMode,
+                const std::string& where) {
+  Check c;
+  c.name = "bend_radius";
+  c.limit = Rmin;
+  if (std::isinf(minR)) {
+    c.status = "pass";
+    c.note = where + "a straight run: no bend";
+    return c;
+  }
+  c.value = minR;
+  c.where = minAt;
+  c.status = minR + 1e-6 >= Rmin ? "pass" : "fail";
+  c.note = where + "its tightest bend is " + Fmt(minR) + " mm; the " +
+           KindName(r.kind) + " bends no tighter than " + Fmt(Rmin) + " mm" +
+           (c.status == "pass" ? std::string()
+            : lengthMode == "taut"
+                ? std::string(": taut, no shape between its ends bends "
+                              "gently enough -- move a node")
+                : std::string(": its length cannot be placed without a "
+                              "fold (a span whose ends point along its "
+                              "chord lengthens only by folding back) -- "
+                              "add a via point off the line, or cut it "
+                              "shorter"));
+  return c;
+}
+
+// A hose or a cable: its tree in branches, each a chain solved on its own
+// (docs/assemblies/routing.md#branching). A breakout's trunk -- its first
+// two segments -- passes through it along the Catmull-Rom direction of its
+// two neighbours; every further branch leaves it in the direction that
+// bends it least. A loom's branch takes the bundle of the wires through it.
+std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
+                                      const std::vector<ResolvedNode>& nodes,
+                                      std::shared_ptr<Solved> solved,
+                                      std::string* why) {
+  std::vector<uint64_t> ids;
+  for (const ResolvedNode& nd : nodes)
+    ids.push_back(nd.id);
+  const auto tree = MakeTree(ids, r.segments, why);
+  if (!tree)
     return nullptr;
+  const size_t n = nodes.size();
+  const Tree& t = *tree;
+  const auto other = [&](size_t e, size_t u) {
+    return t.edges[e].first == u ? t.edges[e].second : t.edges[e].first;
+  };
+  // The branches: from the first node that is not a run's middle, each
+  // walked from a junction (an end or a breakout) to the next.
+  struct Br {
+    std::vector<size_t> idx, edges;
+  };
+  std::vector<Br> brs;
+  std::vector<size_t> edgeBranch(t.edges.size(), SIZE_MAX);
+  {
+    size_t root = 0;
+    while (root < n && t.Degree(root) == 2)
+      root++;
+    std::vector<size_t> queue{root};
+    for (size_t qi = 0; qi < queue.size(); qi++) {
+      const size_t j = queue[qi];
+      for (const size_t e0 : t.touching[j]) {
+        if (edgeBranch[e0] != SIZE_MAX)
+          continue;
+        Br b;
+        b.idx.push_back(j);
+        size_t cur = j, e = e0;
+        for (;;) {
+          const size_t next = other(e, cur);
+          b.idx.push_back(next);
+          b.edges.push_back(e);
+          edgeBranch[e] = brs.size();
+          if (t.Degree(next) != 2) {
+            queue.push_back(next);
+            break;
+          }
+          e = t.touching[next][0] == e ? t.touching[next][1]
+                                       : t.touching[next][0];
+          cur = next;
+        }
+        brs.push_back(std::move(b));
+      }
+    }
+  }
+  // Each wire's path: the unique one through the tree.
+  std::vector<std::vector<size_t>> wirePath(section.wires.size()),
+      wireEdges(section.wires.size());
+  std::vector<std::vector<size_t>> brWires(brs.size());
+  const auto indexOf = [&](uint64_t id) {
+    for (size_t i = 0; i < n; i++)
+      if (nodes[i].id == id)
+        return i;
+    return SIZE_MAX;
+  };
+  for (size_t w = 0; w < section.wires.size(); w++) {
+    const size_t a = indexOf(section.wires[w].from),
+                 z = indexOf(section.wires[w].to);
+    std::vector<size_t> parentEdge(n, SIZE_MAX);
+    std::vector<bool> seen(n, false);
+    std::vector<size_t> stack{a};
+    seen[a] = true;
+    while (!stack.empty()) {
+      const size_t u = stack.back();
+      stack.pop_back();
+      for (const size_t e : t.touching[u]) {
+        const size_t v = other(e, u);
+        if (seen[v])
+          continue;
+        seen[v] = true;
+        parentEdge[v] = e;
+        stack.push_back(v);
+      }
+    }
+    for (size_t v = z; v != a; v = other(parentEdge[v], v)) {
+      wirePath[w].push_back(v);
+      wireEdges[w].push_back(parentEdge[v]);
+    }
+    wirePath[w].push_back(a);
+    std::reverse(wirePath[w].begin(), wirePath[w].end());
+    for (const size_t e : wireEdges[w]) {
+      auto& list = brWires[edgeBranch[e]];
+      if (list.empty() || list.back() != w)
+        list.push_back(w);
+    }
+  }
+  // Each branch's diameter and how tight it may bend.
+  std::vector<double> brD(brs.size()), brR(brs.size());
+  for (size_t k = 0; k < brs.size(); k++) {
+    if (section.Loom()) {
+      if (brWires[k].empty()) {
+        if (why)
+          *why = "the branch from " + nodes[brs[k].idx.front()].label + " to " +
+                 nodes[brs[k].idx.back()].label +
+                 " carries no wire: every branch of a loom carries one (give "
+                 "a wire that ends there)";
+        return nullptr;
+      }
+      brD[k] = section.BundleMm(brWires[k]);
+      brR[k] = section.BundleBendMm(brWires[k]);
+    } else {
+      brD[k] = section.odMm;
+      brR[k] = section.minBendRadiusMm;
+    }
+  }
+  // A breakout's trunk direction: from its first segment's neighbour to its
+  // second's (a leaf stop's span starts at its stub's end).
+  const auto spanEnd = [&](size_t v, size_t e) {
+    if (nodes[v].stop && t.Degree(v) == 1)
+      return nodes[v].at +
+             nodes[v].z * nodes[v].stubMm.value_or(1.5 * brD[edgeBranch[e]]);
+    return nodes[v].at;
+  };
+  const auto trunk = [&](size_t b) {
+    const size_t e1 = t.touching[b][0], e2 = t.touching[b][1];
+    const glm::dvec3 d = spanEnd(other(e2, b), e2) - spanEnd(other(e1, b), e1);
+    const double l = glm::length(d);
+    return l > 1e-9 ? d / l : glm::dvec3(1, 0, 0);
+  };
+  // the direction leaving breakout b along edge e, when e is its trunk's
+  const auto outOf = [&](size_t b, size_t e) -> std::optional<glm::dvec3> {
+    if (t.Degree(b) < 3)
+      return std::nullopt;
+    if (e == t.touching[b][0])
+      return -trunk(b);
+    if (e == t.touching[b][1])
+      return trunk(b);
+    return std::nullopt;
+  };
+  std::vector<ChainOut> outs(brs.size());
+  std::vector<size_t> segOfEdge(t.edges.size());
+  for (size_t k = 0; k < brs.size(); k++) {
+    const Br& b = brs[k];
+    ChainIn in;
+    for (const size_t i : b.idx)
+      in.nodes.push_back(nodes[i]);
+    in.odMm = brD[k];
+    in.rMin = brR[k];
+    const size_t a = b.idx.front(), z = b.idx.back();
+    if (t.Degree(a) >= 3) {
+      in.t0 = outOf(a, b.edges.front());
+      in.free0 = !in.t0;
+    }
+    if (t.Degree(z) >= 3) {
+      if (const auto d = outOf(z, b.edges.back()))
+        in.t1 = -*d;
+      else
+        in.free1 = true;
+    }
+    if (!SolveChain(r, in, outs[k], why))
+      return nullptr;
+    for (size_t i = 0; i < b.edges.size(); i++)
+      segOfEdge[b.edges[i]] = solved->segments.size() + i;
+    for (Solved::Segment g : outs[k].segs) {
+      g.branch = k;
+      solved->segments.push_back(g);
+    }
+  }
+  solved->lengthMode = outs.front().lengthMode;
+  double minR = std::numeric_limits<double>::infinity();
+  glm::dvec3 minAt{0.0};
+  double total = 0.0;
+  for (size_t k = 0; k < brs.size(); k++) {
+    Solved::Branch br = outs[k].branch;
+    br.wires = brWires[k];
+    if (section.Loom()) {
+      double g = 0.0;
+      for (const size_t w : br.wires)
+        g += section.wires[w].kgPerM * br.lengthMm; // kg/m * mm = g
+      if (!section.sleeve.empty() && section.sleeveOdMm > 0.0)
+        g += section.sleeveKgPerM * (br.diameterMm / section.sleeveOdMm) *
+             br.lengthMm;
+      br.massG = g;
+    }
+    total += br.lengthMm;
+    if (outs[k].minR < minR) {
+      minR = outs[k].minR;
+      minAt = outs[k].minAt;
+    }
+    solved->branches.push_back(std::move(br));
+  }
+  solved->lengthMm = total;
+  solved->minRadiusMm = std::isinf(minR) ? 0.0 : minR;
+  if (brs.size() == 1) {
+    // a chain: its centreline is the run's (Solved::hermitePoints, nodeS)
+    const Solved::Branch& b = solved->branches.front();
+    solved->hermitePoints = b.hermitePoints;
+    solved->hermiteTangents = b.hermiteTangents;
+    solved->samples = b.samples;
+    solved->sampleS = b.sampleS;
+    if (r.segments.empty()) // in the nodes' order
+      solved->nodeS = b.nodeS;
+  }
+  // Each wire's cut length: its path's segments and both ends' connectors.
+  for (size_t w = 0; w < section.wires.size(); w++) {
+    Solved::WireRun run;
+    for (const size_t v : wirePath[w])
+      run.path.push_back(nodes[v].id);
+    for (const size_t e : wireEdges[w])
+      run.cutLengthMm += solved->segments[segOfEdge[e]].lengthMm;
+    run.cutLengthMm += nodes[wirePath[w].front()].internalMm.value_or(0.0) +
+                       nodes[wirePath[w].back()].internalMm.value_or(0.0);
+    solved->wireRuns.push_back(std::move(run));
   }
 
-  {
-    Check c;
-    c.name = "bend_radius";
-    c.limit = Rmin;
-    if (std::isinf(minR)) {
-      c.status = "pass";
-      c.note = "a straight run: no bend";
-    } else {
-      c.value = minR;
-      c.where = minAt;
-      c.status = minR + 1e-6 >= Rmin ? "pass" : "fail";
-      c.note = "its tightest bend is " + Fmt(minR) + " mm; the " +
-               KindName(r.kind) + " bends no tighter than " + Fmt(Rmin) +
-               " mm" +
-               (c.status == "pass" ? std::string()
-                : solved->lengthMode == "taut"
-                    ? std::string(": taut, no shape between its ends bends "
-                                  "gently enough -- move a node")
-                    : std::string(": its length cannot be placed without a "
-                                  "fold (a span whose ends point along its "
-                                  "chord lengthens only by folding back) -- "
-                                  "add a via point off the line, or cut it "
-                                  "shorter"));
+  if (brs.size() == 1) {
+    solved->checks.push_back(BendCheck(r, outs[0].minR, outs[0].minAt, brR[0],
+                                       solved->lengthMode, ""));
+  } else {
+    for (size_t k = 0; k < brs.size(); k++) {
+      Check c =
+          BendCheck(r, outs[k].minR, outs[k].minAt, brR[k], solved->lengthMode,
+                    "the branch from " + nodes[brs[k].idx.front()].label +
+                        " to " + nodes[brs[k].idx.back()].label + ": ");
+      c.node = nodes[brs[k].idx.back()].id;
+      solved->checks.push_back(c);
     }
-    solved->checks.push_back(c);
   }
   if (r.fixedLengthMm) {
     Check c;
     c.name = "does_not_reach";
     c.status = "pass";
     c.value = *r.fixedLengthMm;
-    c.limit = tautTotal;
+    c.limit = outs[0].tautTotal;
     c.note = "its " + Fmt(*r.fixedLengthMm) + " mm reaches: taut it would be " +
-             Fmt(tautTotal) + " mm here";
+             Fmt(outs[0].tautTotal) + " mm here";
     solved->checks.push_back(c);
   }
-  FitAndSpacing(r, section, nodes, *solved);
+  // the diameter at each node: its branch's (a breakout's, its trunk's)
+  std::vector<double> diam(n, section.odMm);
+  for (size_t k = brs.size(); k-- > 0;)
+    for (const size_t i : brs[k].idx)
+      diam[i] = brD[k];
+  Fit(nodes, diam, *solved);
+  Spacing(r, nodes, r.segments.empty() ? nullptr : &t, *solved);
   return solved;
 }
 
@@ -715,6 +1235,87 @@ double NearestArcLength(const Solved& s, const glm::dvec3& p,
   if (distance)
     *distance = s.samples.size() == 1 ? glm::length(p - s.samples[0]) : best;
   return at;
+}
+
+double NearestArcLength(const Solved::Branch& b, const glm::dvec3& p,
+                        double* distance) {
+  Solved s;
+  s.samples = b.samples;
+  s.sampleS = b.sampleS;
+  return NearestArcLength(s, p, distance);
+}
+
+std::optional<Tree> MakeTree(const Route& r, std::string* why) {
+  std::vector<uint64_t> ids;
+  for (const RouteNode& n : r.nodes)
+    ids.push_back(n.id);
+  return MakeTree(ids, r.segments, why);
+}
+
+std::optional<Tree>
+MakeTree(const std::vector<uint64_t>& ids,
+         const std::vector<std::pair<uint64_t, uint64_t>>& segments,
+         std::string* why) {
+  const auto fail = [&](const std::string& w) -> std::optional<Tree> {
+    if (why)
+      *why = w;
+    return std::nullopt;
+  };
+  Tree t;
+  const size_t n = ids.size();
+  t.touching.resize(n);
+  const auto indexOf = [&](uint64_t id) {
+    for (size_t i = 0; i < n; i++)
+      if (ids[i] == id)
+        return i;
+    return SIZE_MAX;
+  };
+  if (segments.empty()) {
+    for (size_t i = 0; i + 1 < n; i++)
+      t.edges.push_back({i, i + 1});
+  } else {
+    for (const auto& [a, b] : segments) {
+      const size_t ia = indexOf(a), ib = indexOf(b);
+      if (ia == SIZE_MAX || ib == SIZE_MAX)
+        return fail("segment [" + std::to_string(a) + ", " + std::to_string(b) +
+                    "] names node " + std::to_string(ia == SIZE_MAX ? a : b) +
+                    ", which the route does not have");
+      if (ia == ib)
+        return fail("segment [" + std::to_string(a) + ", " + std::to_string(b) +
+                    "] joins a node to itself");
+      t.edges.push_back({ia, ib});
+    }
+  }
+  // a union-find: an edge joining two nodes already joined closes a loop
+  std::vector<size_t> up(n);
+  for (size_t i = 0; i < n; i++)
+    up[i] = i;
+  const auto find = [&](size_t i) {
+    while (up[i] != i)
+      i = up[i] = up[up[i]];
+    return i;
+  };
+  for (size_t e = 0; e < t.edges.size(); e++) {
+    const auto [a, b] = t.edges[e];
+    const size_t ra = find(a), rb = find(b);
+    if (ra == rb)
+      return fail("segment [" + std::to_string(ids[a]) + ", " +
+                  std::to_string(ids[b]) +
+                  "] closes a loop: a route is a tree, so that each wire's "
+                  "path from end to end is the only one (split it, or make "
+                  "two routes)");
+    up[ra] = rb;
+    t.touching[a].push_back(e);
+    t.touching[b].push_back(e);
+  }
+  for (size_t i = 1; i < n; i++)
+    if (find(i) != find(0))
+      return fail("node " + std::to_string(ids[i]) +
+                  " is joined to no segment reaching node " +
+                  std::to_string(ids[0]) +
+                  ": a route is one piece (give its segment, or make it a "
+                  "route of its own)");
+  return t;
 }
 
 std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
@@ -884,6 +1485,7 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     seg.from = nodes[i].id;
     seg.to = nodes[i + 1].id;
     seg.lengthMm = solved->nodeS[i + 1] - solved->nodeS[i];
+    seg.diameterMm = section.odMm;
     for (const bentpath::Bend& bd : plan->bends) {
       const double sb = NearestArcLength(*solved, bd.corner);
       if (sb >= solved->nodeS[i] - 1e-9 && sb <= solved->nodeS[i + 1] + 1e-9) {
@@ -941,7 +1543,20 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     }
     solved->checks.push_back(c);
   }
-  FitAndSpacing(r, section, nodes, *solved);
+  Fit(nodes, std::vector<double>(nodes.size(), section.odMm), *solved);
+  Spacing(r, nodes, nullptr, *solved);
+  // one branch, end to end: what the part and the report read alike
+  Solved::Branch line;
+  for (const ResolvedNode& nd : nodes)
+    line.nodes.push_back(nd.id);
+  line.lengthMm = plan->length;
+  line.diameterMm = section.odMm;
+  line.minBendRadiusMm = section.minBendRadiusMm;
+  line.minRadiusMm = solved->minRadiusMm;
+  line.samples = solved->samples;
+  line.sampleS = solved->sampleS;
+  line.nodeS = solved->nodeS;
+  solved->branches.push_back(std::move(line));
   return solved;
 }
 

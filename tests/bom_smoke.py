@@ -107,7 +107,7 @@ def main():
                "source,vendor,part_number,process,output,material,"
                "unit_volume_mm3,"
                "unit_mass_g,total_mass_g,printed_unit_mass_g,"
-               "printed_total_mass_g,plates",
+               "printed_total_mass_g,plates,length_mm",
                f"csv header: {lines[0]}")
         expect(len(lines) == 4, f"2 rows + header + total: {lines}")
         expect(lines[-1].startswith("total,"), f"total row: {lines[-1]}")
@@ -170,7 +170,7 @@ def main():
         d.call("export_bom", path=csv_path)
         lines = open(csv_path).read().strip().splitlines()
         clip_line = [l for l in lines if l.startswith("clip,")][0]
-        expect(clip_line.endswith(",plate A x3"), f"clip CSV row: {clip_line}")
+        expect(clip_line.endswith(",plate A x3,"), f"clip CSV row: {clip_line}")
         expect(lines[-1].count(",") == lines[0].count(","),
                f"total row field count: {lines[-1]}")
 

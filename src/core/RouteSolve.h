@@ -33,7 +33,7 @@ struct ResolvedNode {
   bool stop = false;
   glm::dvec3 at{0.0};
   glm::dvec3 z{0.0, 0.0, 1.0};
-  std::optional<double> boreMm, stubMm;
+  std::optional<double> boreMm, stubMm, internalMm;
 };
 
 struct Resolution {
@@ -60,6 +60,23 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
 // too few nodes, a section neither typed nor stated, a length mode a rigid
 // line has no use for, slack and a fixed length both. "" when it can.
 std::string ShapeRefusal(const Route& r);
+
+// The tree a route's segments make -- or, with none, the chain of its nodes
+// in order -- as indices into `nodes`: each edge, and per node the edges
+// touching it in segment order (a breakout's first two are its trunk).
+// nullopt with `why` for a segment naming no node, a loop, a route in
+// pieces.
+struct Tree {
+  std::vector<std::pair<size_t, size_t>> edges;
+  std::vector<std::vector<size_t>> touching;
+  size_t Degree(size_t node) const { return touching[node].size(); }
+};
+std::optional<Tree> MakeTree(const Route& r, std::string* why);
+// The same over node ids in order (a resolution's).
+std::optional<Tree>
+MakeTree(const std::vector<uint64_t>& ids,
+         const std::vector<std::pair<uint64_t, uint64_t>>& segments,
+         std::string* why);
 
 // How many times Build has run in this process: what a test counts to show
 // that an unchanged route does no work.

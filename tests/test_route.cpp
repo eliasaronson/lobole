@@ -29,6 +29,8 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using Catch::Matchers::ContainsSubstring;
@@ -546,4 +548,282 @@ TEST_CASE("A rigid line with no stub turns straight out of its frame",
   CHECK_THAT(solved->bends[0].angleDeg, WithinAbs(90.0, 1e-6));
   CHECK_THAT(solved->bends[0].straightBeforeMm, WithinAbs(0.0, 1e-6));
   CHECK_THAT(solved->lengthMm, WithinAbs(90.0 + M_PI / 2.0 * 10.0, 1e-6));
+}
+
+// --- R3: trees, wires, bundles (docs/assemblies/routing.md#branching) ------
+
+namespace {
+
+// A loom on one plate: three connectors and a breakout. ECU at the origin
+// along +X (15 mm inside its connector), Pedals at (500, 0) facing back
+// along -X, Dash at (200, 200) facing -Y; the breakout a via at (200, 0).
+// The trunk ECU -> breakout -> Pedals is one straight line, and the branch
+// to the dash leaves the breakout square to it: every segment straight, so
+// each length is known by hand.
+struct LoomRig {
+  ui::AppState state;
+  uint64_t plate = 0;
+};
+
+void MakeLoomRig(LoomRig& r) {
+  r.state.document = std::make_unique<Document>();
+  r.state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(r.state);
+  r.state.parts.at(0).name = "Plate";
+  AddPort(*r.state.document, "ECU", {0, 0, 0}, {1, 0, 0}, 20.0);
+  static_cast<FrameFeature*>(r.state.document->GetFeature(0))
+      ->route->internalMm = ExprValue{15.0};
+  AddPort(*r.state.document, "Pedals", {500, 0, 0}, {-1, 0, 0}, 20.0);
+  AddPort(*r.state.document, "Dash", {200, 200, 0}, {0, -1, 0}, 20.0);
+  const uint64_t part = r.state.parts.at(0).id;
+  ui::AddAssembly(r.state, "Car");
+  Occurrence o;
+  o.name = "Plate";
+  o.partId = part;
+  o.fixed = true;
+  r.plate = r.state.assembly->AddOccurrence(o);
+  ui::SolveActiveAssembly(r.state);
+}
+
+RouteWire Wire(const std::string& name, uint64_t from, uint64_t to,
+               const std::string& type) {
+  RouteWire w;
+  w.name = name;
+  w.from = from;
+  w.to = to;
+  w.type = type;
+  return w;
+}
+
+Route Loom(const LoomRig& r) {
+  Route l;
+  l.name = "Loom";
+  l.kind = RouteKind::Cable;
+  l.nodes = {Stop(1, r.plate, 1, "ECU"), Stop(2, r.plate, 2, "Pedals"),
+             Stop(3, r.plate, 3, "Dash"), Via(4, r.plate, {200, 0, 0})};
+  l.nodes[3].name = "Breakout";
+  l.segments = {{1, 4}, {4, 2}, {4, 3}};
+  l.wires = {Wire("PWR", 1, 2, "flry_b_1_5"), Wire("CAN_H", 1, 3, "flry_b_0_5"),
+             Wire("CAN_L", 1, 3, "flry_b_0_5")};
+  RouteWire sig;
+  sig.name = "SIG";
+  sig.from = 2;
+  sig.to = 3;
+  sig.odMm = 1.2;
+  sig.kgPerM = 0.004;
+  sig.colour = "white";
+  l.wires.push_back(sig);
+  l.sleeve = "dr25_tw_sleeve";
+  return l;
+}
+
+const route::Solved::Segment* SegmentOf(const Route& r, uint64_t a,
+                                        uint64_t b) {
+  for (const route::Solved::Segment& g : r.solved->segments)
+    if ((g.from == a && g.to == b) || (g.from == b && g.to == a))
+      return &g;
+  return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("A loom's wires are cut to the sum of their path, and each branch "
+          "is its own bundle",
+          "[route]") {
+  LoomRig r;
+  MakeLoomRig(r);
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, Loom(r), &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const Route& loom = *r.state.assembly->FindRouteById(id);
+  REQUIRE(loom.solved);
+  CHECK(loom.error.empty());
+  // Three branches, each straight: ECU -> breakout 200 (its stub counted),
+  // breakout -> Pedals 300, breakout -> Dash 200.
+  REQUIRE(loom.solved->branches.size() == 3);
+  REQUIRE(loom.solved->segments.size() == 3);
+  CHECK_THAT(SegmentOf(loom, 1, 4)->lengthMm, WithinAbs(200.0, 0.05));
+  CHECK_THAT(SegmentOf(loom, 4, 2)->lengthMm, WithinAbs(300.0, 0.05));
+  CHECK_THAT(SegmentOf(loom, 4, 3)->lengthMm, WithinAbs(200.0, 0.05));
+  CHECK_THAT(loom.solved->lengthMm, WithinAbs(700.0, 0.1));
+  // The wires: each its path's segments, plus the ECU's 15 mm inside its
+  // connector at whichever end it is.
+  REQUIRE(loom.solved->wireRuns.size() == 4);
+  CHECK_THAT(loom.solved->wireRuns[0].cutLengthMm,
+             WithinAbs(200 + 300 + 15, 0.1)); // PWR: ECU -> Pedals
+  CHECK_THAT(loom.solved->wireRuns[1].cutLengthMm,
+             WithinAbs(200 + 200 + 15, 0.1)); // CAN_H: ECU -> Dash
+  CHECK_THAT(loom.solved->wireRuns[3].cutLengthMm,
+             WithinAbs(300 + 200, 0.1)); // SIG: Pedals -> Dash
+  CHECK(loom.solved->wireRuns[3].path == std::vector<uint64_t>{2, 4, 3});
+  // Each segment's bundle: sqrt(sum od^2 / 0.75) plus the sleeve's walls.
+  const double wall = 2.0 * 1.09;
+  const auto bundle = [&](std::initializer_list<double> ods) {
+    double s = 0.0;
+    for (const double d : ods)
+      s += d * d;
+    return std::sqrt(s / 0.75) + wall;
+  };
+  CHECK_THAT(SegmentOf(loom, 1, 4)->diameterMm,
+             WithinAbs(bundle({2.4, 1.6, 1.6}), 1e-9));
+  CHECK_THAT(SegmentOf(loom, 4, 2)->diameterMm,
+             WithinAbs(bundle({2.4, 1.2}), 1e-9));
+  CHECK_THAT(SegmentOf(loom, 4, 3)->diameterMm,
+             WithinAbs(bundle({1.6, 1.6, 1.2}), 1e-9));
+  // Its part: a Pipe per branch, each weighing its wires and sleeve.
+  Document* part = ui::PartDocById(r.state, loom.partId);
+  REQUIRE(part != nullptr);
+  REQUIRE(part->FeatureCount() == 6);
+  CHECK(part->GetBodies().size() == 3);
+  double grams = 0.0;
+  for (const route::Solved::Branch& b : loom.solved->branches) {
+    REQUIRE(b.massG);
+    grams += *b.massG;
+  }
+  const double L1 = SegmentOf(loom, 1, 4)->lengthMm;
+  const double D1 = SegmentOf(loom, 1, 4)->diameterMm;
+  const double sleeveKgM = M_PI * (15.0 + 1.09) * 1.09 * 1.3e-3;
+  CHECK_THAT(
+      *loom.solved->branches[0].massG,
+      WithinAbs((0.016 + 0.007 + 0.007) * L1 + sleeveKgM * D1 / 15.0 * L1,
+                1e-6));
+  CHECK(grams > 0.0);
+  const auto* pipe = dynamic_cast<const PipeFeature*>(part->GetFeature(1));
+  REQUIRE(pipe != nullptr);
+  CHECK_THAT(*pipe->GetMassOverride().massG,
+             WithinAbs(*loom.solved->branches[0].massG, 1e-9));
+  // The bundle bends no tighter than the sleeve's 6 x its diameter.
+  for (const route::Check& c : loom.solved->checks)
+    if (c.name == "bend_radius")
+      CHECK(c.status == "pass");
+  CHECK_FALSE(ui::AssemblyPartsStale(r.state));
+
+  // The BOM: the route's row carries its length, and the spools sum the
+  // wires by type: two 0.5 mm2 pieces of 415 mm.
+  const ui::BomTable bom = ui::ComputeBom(r.state);
+  bool rowSeen = false;
+  for (const ui::BomRow& row : bom.rows)
+    if (row.partId == loom.partId) {
+      rowSeen = true;
+      REQUIRE(row.lengthMm);
+      CHECK_THAT(*row.lengthMm, WithinAbs(loom.solved->lengthMm, 1e-9));
+    }
+  CHECK(rowSeen);
+  bool spoolSeen = false;
+  for (const ui::BomWireSpool& s : bom.wires)
+    if (s.type == "flry_b_0_5") {
+      spoolSeen = true;
+      CHECK(s.wires == 2);
+      CHECK_THAT(s.lengthMm, WithinAbs(2 * 415.0, 0.2));
+    }
+  CHECK(spoolSeen);
+
+  // Its saved form round-trips, segments and wires with it.
+  const json j = DocumentIO::RouteToJson(loom);
+  CHECK(j.at("segments").size() == 3);
+  CHECK(j.at("wires").size() == 4);
+  CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(j)) == j);
+
+  // A solve that moves nothing does no work.
+  const uint64_t builds = route::BuildCount();
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds);
+
+  // The cut list.
+  const std::string csvPath =
+      (std::filesystem::temp_directory_path() / "loom_cut_list_test.csv")
+          .string();
+  const json cut =
+      remote::HandleRoutingRpc(
+          r.state, "export_route_cut_list",
+          remote::RpcParams(json{{"route", id}, {"path", csvPath}}))
+          .value();
+  CHECK(cut.at("rows") == 4);
+  std::ifstream in(csvPath);
+  std::string header, first;
+  std::getline(in, header);
+  std::getline(in, first);
+  CHECK(header == "wire,from,to,type,gauge_mm2,od_mm,colour,part_number,"
+                  "cut_length_mm");
+  CHECK_THAT(first, ContainsSubstring("PWR,ECU,Pedals,flry_b_1_5,1.5,2.4"));
+  std::filesystem::remove(csvPath);
+}
+
+TEST_CASE("A loom that is not a tree, or whose wires do not run end to end, "
+          "is refused",
+          "[route]") {
+  LoomRig r;
+  MakeLoomRig(r);
+  std::string why;
+  // A loop: the dash joined to the pedals as well.
+  Route l = Loom(r);
+  l.segments.push_back({2, 3});
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("closes a loop"));
+  // In two pieces.
+  l = Loom(r);
+  l.segments.pop_back();
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("one piece"));
+  // A wire to the breakout.
+  l = Loom(r);
+  l.wires[0].to = 4;
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("not an end"));
+  // No sleeve: nothing says how tight the bundle bends.
+  l = Loom(r);
+  l.sleeve.clear();
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("sleeve"));
+  // A breakout that is a stop.
+  l = Loom(r);
+  l.segments = {{1, 3}, {3, 2}, {3, 4}};
+  l.wires = {Wire("PWR", 1, 2, "flry_b_1_5")};
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("breakout is a via point"));
+  // A wire type that is a sleeve.
+  l = Loom(r);
+  l.wires[0].type = "dr25_tw_sleeve";
+  CHECK(ui::AddRoute(r.state, l, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("not a wire type"));
+  CHECK(r.state.assembly->GetRoutes().empty());
+}
+
+TEST_CASE("A node inserted into a loom splits the segment it falls on",
+          "[route]") {
+  LoomRig r;
+  MakeLoomRig(r);
+  std::string why;
+  Route l = Loom(r);
+  l.maxUnsupportedMm = 250.0;
+  const uint64_t id = ui::AddRoute(r.state, l, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  // ECU to Pedals is 500 mm with nothing between them: too long.
+  const auto spacing = [&]() -> const route::Check* {
+    for (const route::Check& c :
+         r.state.assembly->FindRouteById(id)->solved->checks)
+      if (c.name == "clip_spacing")
+        return &c;
+    return nullptr;
+  };
+  REQUIRE(spacing() != nullptr);
+  CHECK(spacing()->status == "fail");
+  CHECK_THAT(spacing()->value, WithinAbs(500.0, 0.2));
+  // `after` is a chain's.
+  CHECK(ui::InsertRouteNode(r.state, id, Via(0, r.plate, {350, 0, 0}), 4u,
+                            &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("tree"));
+  // A via at 350 lands between the breakout and the pedals.
+  const uint64_t nid = ui::InsertRouteNode(
+      r.state, id, Via(0, r.plate, {350, 0, 0}), std::nullopt, &why);
+  INFO(why);
+  REQUIRE(nid == 5);
+  const Route& loom = *r.state.assembly->FindRouteById(id);
+  CHECK(loom.segments.size() == 4);
+  CHECK(SegmentOf(loom, 4, 5) != nullptr);
+  CHECK(SegmentOf(loom, 5, 2) != nullptr);
+  CHECK(loom.solved->wireRuns[0].path == std::vector<uint64_t>{1, 4, 5, 2});
+  CHECK_THAT(loom.solved->wireRuns[0].cutLengthMm, WithinAbs(515.0, 0.2));
 }

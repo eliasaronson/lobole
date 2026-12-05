@@ -64,8 +64,7 @@ snapshotted by assembly undo like everything else there. It holds:
     ([Branching](#branching-one-route-is-one-tree)).
 - **`segments`**: pairs of node ids. When there are none, the route is the
   chain of nodes in order, which is the common case: a hose or a brake line.
-  R1 saves no `segments` (every route is a chain); R3 adds the key with
-  the tree.
+  Landed with R3 (docs/assemblies/routing.md#branching).
 - **The section**: a **route type** from the library
   ([Route types](#route-types-a-library-like-materials)), or a custom
   section stated in full:
@@ -79,7 +78,7 @@ snapshotted by assembly undo like everything else there. It holds:
   shape) or `fixed_mm` (a cut length that does not change when the ends
   move). Fixed length is what makes a motion check mean anything: a hose
   is cut once, and only its shape changes from pose to pose.
-- **`wires`** (from R3; see [Wires](#wires-bundles-and-the-bom)).
+- **`wires`**: landed with R3 (docs/assemblies/routing.md#wires-and-bundles).
 - **`partId`**: the slot of the part it writes ([The solid](#the-solid)).
 - **Transient** (cleared and re-stamped on every solve, never saved, the
   way a mate's error is): `error`, and the solved curve per segment.
@@ -105,10 +104,11 @@ the same, beside the material library (`src/cad/CADMaterials.h`):
 - The built-in entries are the common ones with a datasheet behind each
   (brake hose, AN-6/8/10 hose, silicone coolant hose sizes, 3/16" and
   4.75 mm brake tube, FLRY/TXL wire gauges, a split loom sleeve). Each
-  says whether its numbers were read off that sheet (`verified`). R1
-  carries the brake tube, the brake hose and four Samco silicone sizes
+  says whether its numbers were read off that sheet (`verified`). The
+  library carries the brake tube, the brake hose, four Samco silicone
+  sizes, seven FLRY-B gauges and a DR-25 sleeve
   (docs/assemblies/routing.md#route-types); the AN-6/8/10 hoses wait for a
-  datasheet that was not found, and the wire and sleeve entries for R3. A project
+  datasheet that was not found, and TXL for a team that wires to SAE. A project
   adds its own in `project.json`, as it does materials; a project entry must
   state a bend radius or ratio and is refused without.
 - A route names a type (`type:'brake_hose_3mm'`), or states a custom section
@@ -187,36 +187,15 @@ a tangent wherever the node has one.
   said; at a given length a span keeps its taut ratio of magnitudes,
   since the least-energy member of a length is not unique; and the extra
   length is not shared in proportion to taut length but placed where it
-  bends the run least, a via point's direction turning to take it). What R3 adds: a breakout's
-  further segments leave it with a free tangent, chosen by the same
-  energy minimum over its direction.
+  bends the run least, a via point's direction turning to take it). A
+  breakout's further segments leave it with a free tangent (R3, landed:
+  docs/assemblies/routing.md#branching).
 
 ### Branching: one route is one tree
 
-A harness is one route whose segments form a tree. A single hose is the
-degenerate tree, a chain.
-
-- **A breakout** is a node with three or more segments. Its position is a
-  via point on an occurrence (the loom's tie-down on the frame), and its
-  trunk tangent is Catmull-Rom between its first two segments. Every
-  further segment leaves it with a free tangent chosen by the energy
-  minimum.
-- **Cycles are refused**, and so is a route split into disconnected
-  pieces.
-
-Why a tree and not one object per harness branch:
-
-- A wire's path from its `from` to its `to` must be unique, or its length
-  and every segment's bundle are not defined. A tree gives exactly that,
-  and a graph with a loop does not (Creo warns against closed networks for
-  this reason, and its flattening cannot lay one out).
-- The thing that is built, priced, labelled and laid on a nail-board is
-  the whole loom.
-- A tree is also what the flattened drawing walks (R6).
-
-Separate routes stay separate objects: a coolant hose and the cable beside
-it are two routes, and a tee in a coolant line is a fitting part with three
-ports and three routes.
+Landed with R3: docs/assemblies/routing.md#branching is what it does (a
+tree in branches, a breakout's trunk its first two segments, a free branch
+leaving in the direction that bends it least, one Pipe per branch).
 
 ### The solid
 
@@ -283,37 +262,13 @@ feature that writes geometry into it is listed as not built for that reason
 
 ### Wires, bundles and the BOM
 
-From R3 a route carries a wire list, a plain table:
-
-```
-wires: [{name, from, to, od_mm, gauge_mm2?, color?, kg_per_m?, part_number?}]
-```
-
-- `from` and `to` are end nodes. `od_mm` is the insulated diameter.
-- **Each wire's path** is the unique tree path between its ends. Its
-  **cut length** is the sum of that path's segment lengths, plus both ends'
-  `internal_mm`, plus nothing else. Slack is already in the geometry.
-- **A segment's bundle diameter** is `sqrt(Σ od²/fill)`, with `fill` 0.75
-  (a route field), and a sleeve's wall when one is declared.
-  - The cable's `od` per segment is that bundle diameter, so a loom is
-    thick at the trunk and thin at its branches.
-  - Its minimum bend radius defaults to `min_bend_ratio × bundle diameter`,
-    and `describe` and the report name the ratio. A hose's or rigid line's
-    minimum radius has no default: it is the bought hose's datasheet value,
-    and a route without one is refused.
-- **Mass.** Each segment body takes a `MassOverride{massG}`
-  (`src/core/Feature.h`) of Σ (wire kg/m × segment length). It then weighs
-  what the copper does, not what a solid rod of PVC would. A wire with no
-  `kg_per_m` leaves the body on its material and the report says so.
-- **BOM.** `BomRow` gains `lengthMm` (`src/ui/AssemblyActions.h`,
-  `src/ui/Bom.cpp`, `bom`/`export_bom`):
-  - a hose or rigid route's row carries its cut length;
-  - a harness adds one row per (gauge, colour, part number) with the total
-    length, which is the spool usage.
-
-  The per-wire cut list is `route_report`'s `wires` table and
-  `export_route_cut_list` (CSV: `wire,from,to,gauge_mm2,color,cut_length_mm`),
-  the way tube cut lists sit beside the BOM (`src/remote/RemoteTube.cpp`).
+Landed with R3: docs/assemblies/routing.md#wires-and-bundles and
+#the-bom. Where it differs from what was planned here: a wire's `kg_per_m`
+is required (a loom weighs its copper; a rod of the sleeve's material is
+known wrong), and so is a loom's `sleeve` (it states how tight the bundle
+bends); the colour is spelled `colour`, as the library's is; and the spools
+are a `wires` table beside the BOM's rows, not rows of it, since a BOM row
+is a placed part and the loom is one.
 
 ### Checks
 
@@ -458,7 +413,7 @@ docs/versioning/format.md's *Pending changes*.
     frame).
   - `tests/golden/vNEXT-hermite-curve.json` (R2).
   - `tests/golden/assembly/vNEXT-route-wires.json` (R3: a branching loom
-    with wires).
+    with wires; landed).
 
 ## Performance
 
@@ -495,17 +450,12 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
    flexible routes**: landed; docs/assemblies/routing.md is what they
    built, and fs_ev's brake lines, brake hoses and coolant hoses are
    routes (generators/fs_ev/README.md, the brake system).
-2. **R3: wires, bundles, BOM.**
-   - What lands: `set_route_wires`, the tree topology with breakouts, the
-     bundle diameter per segment, the wire cut lengths, the mass override,
-     `BomRow::lengthMm`, and `export_route_cut_list`.
-   - Verified by:
-     - A loom fixture in `test_route.cpp`: three branches, wires whose
-       lengths are the hand sums.
-     - A bundle diameter per segment.
-     - A cycle refused.
-     - fs_ev's LV trunk and its five branches as one route with a wire
-       list, replacing `harness_lengths`' arithmetic.
+2. **R3: wires, bundles, BOM**: landed; docs/assemblies/routing.md
+   (#branching, #wires-and-bundles, #the-bom) is what it built, and
+   fs_ev's LV loom is one route, a tree with its wire list
+   (generators/fs_ev/fs_loom.py). (`harness_lengths`, which this step was
+   to replace, measures the phase cables' length outside the frame for
+   EV 4.4.3, not the LV loom; it stays.)
 3. **R4: over a motion.**
    - What lands: `route_report {study}`, clearance per pose,
      `length_change`, and the requirement kinds.
