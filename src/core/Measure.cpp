@@ -1533,21 +1533,13 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
   // tessellation by up to its own deflection, in opposite directions at
   // worst.
   const double margin = tolerance;
-  parallel::For(pairs.size(), [&](size_t k) {
+  const auto refine = [&](size_t k) {
     const collide::Mesh::FacePair& pair = pairs[k];
     // This pair's TRUE distance is at least its triangles' less the two
     // deflections. STRICTLY past the best: a pair that could tie is still
     // asked, so which pairs hold the minimum does not depend on which worker
     // got there first, and neither do the points reported.
     if (pair.distance - margin > best.load(std::memory_order_relaxed))
-      return;
-    // Meshes that cross, and a pair already found whose SURFACES cross:
-    // the answer is 0 and no pair can change it. Without this, two solids
-    // that interpenetrate refined every pair in the slack (seconds a
-    // measurement for a gear pushed into its mate). Which crossing pair
-    // supplies the (degenerate) points then depends on the workers.
-    if (crossing &&
-        best.load(std::memory_order_relaxed) <= Precision::Confusion())
       return;
     Hit& h = hits[k];
     try {
@@ -1563,7 +1555,26 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
     while (h.d < seen &&
            !best.compare_exchange_weak(seen, h.d, std::memory_order_relaxed))
       ;
-  });
+  };
+  if (!crossing) {
+    parallel::For(pairs.size(), refine);
+  } else {
+    // Meshes that cross, and a pair found whose SURFACES cross: the answer
+    // is 0 to the kernel's confusion and no pair can change it. Without
+    // stopping there, two solids that interpenetrate refined every pair in
+    // the slack (seconds a measurement for a gear pushed into its mate). It
+    // stops between fixed blocks of the list, not as soon as any worker
+    // finds one: which pairs were refined, and so the distance and the
+    // points (a touching contact's 0 or 1.4e-14), was whichever got there
+    // first, and a contact read differently from one check to the next.
+    constexpr size_t kBlock = 32;
+    for (size_t from = 0; from < pairs.size(); from += kBlock) {
+      if (best.load(std::memory_order_relaxed) <= Precision::Confusion())
+        break;
+      const size_t count = std::min(kBlock, pairs.size() - from);
+      parallel::For(count, [&](size_t k) { refine(from + k); });
+    }
+  }
   // The minimum, and among equal minima the first in the (sorted) list.
   const Hit* winner = nullptr;
   for (const Hit& h : hits) {

@@ -908,6 +908,46 @@ TEST_CASE("Exact distance over many equally close faces matches the whole "
   }
 }
 
+TEST_CASE("A touching pair whose meshes cross reads the same every time",
+          "[measure]") {
+  // A shaft seated in its bore, faces on faces: the meshes cross and many
+  // face pairs are 0 to the kernel's confusion, each its own rounding of
+  // it. The refinement stopped as soon as any worker found one, so which
+  // were refined -- and the distance and points, 0 or 1e-14 -- were
+  // whichever got there first: a contact requirement read differently from
+  // one check to the next. It now stops between fixed blocks of the list.
+  const TopoDS_Shape bore =
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeBox(gp_Pnt(-30, -30, 0), 60, 60, 20).Shape(),
+          Prism(96, 20.0, 20.0))
+          .Shape();
+  const TopoDS_Shape shaft = Prism(96, 20.0, 20.0, 0.0, 0.0);
+  std::vector<Body> a{BodyOf(bore, 1)}, b{BodyOf(shaft, 2)};
+  const glm::dmat4 I(1.0);
+  Measure::Target ta{&a, I, ElementRef{1, ""}};
+  Measure::Target tb{&b, I, ElementRef{2, ""}};
+  const auto first =
+      Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+  REQUIRE(first.has_value());
+  CHECK(first->distance <= 1e-6);
+  for (int run = 0; run < 6; ++run) {
+    const auto again =
+        Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+    REQUIRE(again.has_value());
+    CHECK(again->distance == first->distance);
+    CHECK(again->pointA == first->pointA);
+    CHECK(again->pointB == first->pointB);
+  }
+  // One thread asks the same pairs.
+  setenv("LOBOLE_SWEEP_THREADS", "1", 1);
+  const auto serial =
+      Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+  unsetenv("LOBOLE_SWEEP_THREADS");
+  REQUIRE(serial.has_value());
+  CHECK(serial->distance == first->distance);
+  CHECK(serial->pointA == first->pointA);
+}
+
 TEST_CASE("A shaft whose mesh crosses its bore's is measured, not called "
           "touching",
           "[measure]") {
