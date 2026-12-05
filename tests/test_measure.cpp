@@ -20,6 +20,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -988,6 +989,171 @@ TEST_CASE("Refining many face pairs on every core costs about what one core "
   CHECK(parallel.distance == serial.distance);
   CHECK(parallel.pointA == serial.pointA);
   CHECK_COST(all < 6.0 * one);
+}
+
+TEST_CASE("Two bodies in contact stop refining at the first exact zero, and "
+          "answer what refining every pair does",
+          "[measure]") {
+  // docs/inspect/README.md#an-exact-zero-ends-the-refinement. A 96-sided
+  // post standing on another: the end faces coincide and every side face of
+  // one meets the other's along an edge, so the meshes cross and hundreds of
+  // face pairs sit within the slack, most of them at exactly 0. A block of
+  // 32 was refined to its end though its first pair had answered; a distance
+  // is never negative, so nothing after an exact zero can change the answer
+  // and only an earlier pair can tie for its points.
+  const TopoDS_Shape lower = Prism(96, 20.0, 20.0);
+  gp_Trsf up;
+  up.SetTranslation(gp_Vec(0, 0, 20.0));
+  const TopoDS_Shape upper = BRepBuilderAPI_Transform(lower, up, true).Shape();
+  // ...a plate lying on a block, flat on flat, and a tab lying on a tube,
+  // touching along a line: there the kernel answers 4e-16, not 0, nothing
+  // stops early, and the answer must still be the one refining all gives.
+  const TopoDS_Shape block = BRepPrimAPI_MakeBox(40, 40, 20).Shape();
+  const TopoDS_Shape plate =
+      BRepPrimAPI_MakeBox(gp_Pnt(5, -5, 20), 20, 30, 4).Shape();
+  const TopoDS_Shape tube =
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-40, 0, 0), gp_Dir(1, 0, 0)), 12.7,
+                               80.0)
+          .Shape();
+  const TopoDS_Shape tab =
+      BRepPrimAPI_MakeBox(gp_Pnt(-10, -15, 12.7), 20, 30, 4).Shape();
+  struct Case {
+    const char* name;
+    TopoDS_Shape a, b;
+    bool exactZero;
+  };
+  const glm::dmat4 I(1.0);
+  for (const Case& c : {Case{"stacked posts", lower, upper, true},
+                        Case{"plate on block", plate, block, true},
+                        Case{"tab on tube", tab, tube, false}}) {
+    INFO(c.name);
+    std::vector<Body> a{BodyOf(c.a, 1)}, b{BodyOf(c.b, 2)};
+    Measure::Target ta{&a, I, ElementRef{1, ""}};
+    Measure::Target tb{&b, I, ElementRef{2, ""}};
+    const auto ask = [&](bool stop, const char* threads) {
+      Measure::testing::Shortcuts(stop);
+      if (threads != nullptr)
+        setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+      const uint64_t before = Measure::testing::RefinedFacePairs();
+      const auto d =
+          Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+      const auto contact = Measure::ContactBetween(a, I, b, I);
+      const uint64_t asked = Measure::testing::RefinedFacePairs() - before;
+      unsetenv("LOBOLE_SWEEP_THREADS");
+      Measure::testing::Shortcuts(true);
+      REQUIRE(d.has_value());
+      REQUIRE(contact.has_value());
+      return std::tuple{*d, *contact, asked};
+    };
+    const auto [every, everyContact, everyAsked] = ask(false, "1");
+    const auto [one, oneContact, oneAsked] = ask(true, "1");
+    const auto [all, allContact, allAsked] = ask(true, nullptr);
+    INFO("refined " << everyAsked << " pairs to the end, " << oneAsked
+                    << " stopping at zero on one thread, " << allAsked
+                    << " on every thread");
+    // The premise: they touch, the flat contacts at exactly 0.
+    REQUIRE(every.distance <= 1e-12);
+    REQUIRE((every.distance == 0.0) == c.exactZero);
+    // The same answer to the bit, on one thread and on all of them.
+    for (const auto* d : {&one, &all}) {
+      CHECK(d->distance == every.distance);
+      CHECK(d->pointA == every.pointA);
+      CHECK(d->pointB == every.pointB);
+    }
+    CHECK(oneContact.distance == everyContact.distance);
+    CHECK(allContact.distance == everyContact.distance);
+    CHECK(oneContact.volume == everyContact.volume);
+    // The cost, as work: one thread asks no pair after the list's first
+    // zero, in each of the two calls.
+    if (c.exactZero)
+      CHECK(oneAsked < everyAsked);
+    else
+      CHECK(oneAsked == everyAsked);
+    CHECK(allAsked <= everyAsked);
+  }
+  // The posts' list is hundreds of pairs long and its first pairs answer 0.
+  {
+    std::vector<Body> a{BodyOf(lower, 1)}, b{BodyOf(upper, 2)};
+    Measure::Target ta{&a, I, ElementRef{1, ""}};
+    Measure::Target tb{&b, I, ElementRef{2, ""}};
+    setenv("LOBOLE_SWEEP_THREADS", "1", 1);
+    const uint64_t before = Measure::testing::RefinedFacePairs();
+    const auto d =
+        Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+    const uint64_t asked = Measure::testing::RefinedFacePairs() - before;
+    unsetenv("LOBOLE_SWEEP_THREADS");
+    REQUIRE(d.has_value());
+    CHECK(asked <= 4); // it was a block of 32
+  }
+}
+
+TEST_CASE("A body pair the meshes put past the best is not asked exactly, "
+          "and the answer is the one asking every pair gives",
+          "[measure]") {
+  // docs/inspect/README.md#the-meshes-floor-passes-over-a-body-pair. An
+  // angle bracket with twelve tubes in its hollow: every tube's box lies
+  // inside the bracket's, so the boxes pass over none, and each was measured
+  // exactly though only the nearest can hold the minimum -- the frame
+  // against a seat that touches one tube. Two tubes stand at the same
+  // 0.25 mm, late in body order and not in it: the tie goes to the earlier.
+  const TopoDS_Shape bracket =
+      BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(200, 200, 4).Shape(),
+                       BRepPrimAPI_MakeBox(4, 200, 200).Shape())
+          .Shape();
+  std::vector<Body> a{BodyOf(bracket, 1)}, b;
+  const auto tube = [](double x, double z) {
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, 20, z), gp_Dir(0, 1, 0)),
+                                    5.0, 160.0)
+        .Shape();
+  };
+  for (int i = 0; i < 12; i++) {
+    if (i == 9)
+      b.push_back(BodyOf(tube(30.0, 9.25), 100 + i)); // 0.25 over the foot
+    else if (i == 4)
+      b.push_back(BodyOf(tube(9.25, 60.0), 100 + i)); // 0.25 off the wall
+    else
+      b.push_back(BodyOf(tube(45.0 + 12.0 * i, 40.0 + 11.0 * i), 100 + i));
+  }
+  const glm::dmat4 I(1.0);
+  const Measure::Target ta{&a, I, ElementRef{0, ""}};
+  const Measure::Target tb{&b, I, ElementRef{0, ""}};
+  const auto ask = [&](bool shortcuts) {
+    Measure::testing::Shortcuts(shortcuts);
+    const uint64_t d0 = Measure::testing::ExactBodyPairs();
+    const auto d =
+        Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum);
+    const uint64_t d1 = Measure::testing::ExactBodyPairs();
+    const auto contact = Measure::ContactBetween(a, I, b, I);
+    const auto clearance = Measure::ClearanceBetween(a, I, b, I);
+    const uint64_t d2 = Measure::testing::ExactBodyPairs();
+    Measure::testing::Shortcuts(true);
+    REQUIRE(d.has_value());
+    REQUIRE(contact.has_value());
+    REQUIRE(clearance.has_value());
+    return std::tuple{*d, *contact, *clearance, d1 - d0, d2 - d1};
+  };
+  const auto [every, everyContact, everyClear, everyAsked, everyAsked2] =
+      ask(false);
+  const auto [got, gotContact, gotClear, asked, asked2] = ask(true);
+  INFO("measure asked " << asked << " body pairs exactly (" << everyAsked
+                        << " without the floor); the contact and the "
+                           "clearance "
+                        << asked2 << " (" << everyAsked2 << ")");
+  CHECK_THAT(every.distance, WithinAbs(0.25, 1e-9));
+  CHECK(got.distance == every.distance);
+  CHECK(got.pointA == every.pointA);
+  CHECK(got.pointB == every.pointB);
+  // The tie went to body 4, the tube off the wall: its point is at x 9.25-5.
+  CHECK_THAT(got.pointB.x, WithinAbs(4.25, 1e-6));
+  CHECK(gotContact.distance == everyContact.distance);
+  CHECK(gotContact.volume == everyContact.volume);
+  CHECK(gotClear.distance == everyClear.distance);
+  // The work: every pair before, the two that tie now (and for the contact
+  // and the clearance, at most the first asked and those two each).
+  CHECK(everyAsked == 12);
+  CHECK(asked == 2);
+  CHECK(everyAsked2 == 24);
+  CHECK(asked2 <= 6);
 }
 
 TEST_CASE("A shaft whose mesh crosses its bore's is measured, not called "

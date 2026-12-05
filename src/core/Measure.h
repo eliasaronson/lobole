@@ -521,6 +521,23 @@ struct SetMeasure {
 };
 std::optional<SetMeasure> DescribeTarget(const Target& t);
 
+// The exact distance's own work, for its tests
+// (docs/inspect/README.md#an-exact-zero-ends-the-refinement).
+namespace testing {
+// How many face pairs the exact refinement has asked BRepExtrema about, and
+// how many body pairs were asked for their exact distance at all, in this
+// process: the work itself, so a test holds it on any machine.
+uint64_t RefinedFacePairs();
+uint64_t ExactBodyPairs();
+// false: no shortcut is taken. Every pair of a list is refined, as before
+// an exact zero ended the search, and every body pair the boxes allow is
+// asked exactly, as before the meshes' floor passed over the ones that
+// cannot hold the minimum
+// (docs/inspect/README.md#the-meshes-floor-passes-over-a-body-pair). The
+// answers must not depend on it.
+void Shortcuts(bool on);
+} // namespace testing
+
 // Distance between any two measurables, elements or wholes.
 std::optional<DistanceResult> DistanceBetween(const Target& a, const Target& b,
                                               DistanceKind kind);

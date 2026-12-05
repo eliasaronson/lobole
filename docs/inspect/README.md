@@ -133,6 +133,67 @@ car's mounting round, whose exact measures all come through here, went from
 145 to 130-133 CPU s with every answer the same; its wall time (72-75 s) did
 not move.
 
+### An exact zero ends the refinement
+
+A distance is never negative. Once a face pair answers exactly 0, no other
+can be smaller, and the points reported are those of the first pair of the
+list at the minimum, so only a pair EARLIER in the list can still matter (by
+tying). The refinement keeps the smallest index that answered 0 and asks no
+pair after it. Which pairs are skipped depends on which worker got where;
+the answer does not, because every pair before the list's first zero is
+still asked: the distance and the points are what refining every pair
+gives, to the bit.
+
+Parts in contact are the case. Their meshes cross, the list holds every face
+pair within the slack, and the search for a pair whose surfaces meet runs in
+blocks of 32 so that the answer does not depend on the workers' order: a
+block was refined to its end though its first pair had answered 0. A bolt
+head on its washer, a tab on its tube, one sheet of a box on the next: the
+Formula Student car's clash sweep confirms 1028 leaf pairs exactly, 915 of
+them touching and 709 of those at exactly 0, and three quarters of the
+confirmation's CPU was BRepExtrema's edge-to-edge search (a global
+minimisation per edge pair) on pairs that could not change the answer. A
+contact the kernel reads as 4e-16 (a plane tangent to a cylinder) is not an
+exact zero, and its block is refined to the end as before.
+
+`test_measure.cpp` "Two bodies in contact stop refining at the first exact
+zero" holds three contacts to the answer refining every pair gives
+(`Measure::testing::Shortcuts(false)`), on one thread and on all,
+and counts the pairs asked (`RefinedFacePairs`): two stacked 96-sided posts
+ask at most 4 where they asked a block of 32.
+
+### The meshes' floor passes over a body pair
+
+Between two sets of bodies (a contact check's distance pass, a clearance, a
+`measure` between two whole occurrences) the body pairs are asked closest
+box first, and a pair whose boxes are farther apart than the best distance
+found is not asked. A box is a poor floor where it matters: a diagonal
+tube's box holds most of what stands near it, and a part beside a frame of
+150 tubes has dozens of tubes whose boxes meet its own. Each was measured
+exactly, and the exact distance of a pair that is merely NEAR is the
+expensive one: every face pair within reach of the meshes' gap, each a
+global search edge against edge.
+
+The meshes give a better floor: a pair's distance is at least its
+tessellations' less the two deflections. So among pairs whose boxes are as
+near, the pair whose meshes are nearest is asked first, and a pair whose
+floor is past the best distance in hand is passed over (`MeshFloor`,
+`Measure.cpp`). The minimum is the same whatever the order: a pair passed
+over is further than the best, and where `measure` gives a tie to the
+earlier body pair, a pair that could tie is still asked. A contact check
+reuses the mesh distance its overlap pass took (the one that proves a pair
+needs no boolean); a clearance and `measure` ask it only of a pair they were
+about to measure exactly, so no mesh is built that the exact distance would
+not have built.
+
+The Formula Student car's frame against its seat, touching at one tube, was
+22 s of the clash sweep's exact confirmation: every tube whose box met the
+seat's was measured after the touching one had answered 1e-13.
+`test_measure.cpp` "A body pair the meshes put past the best is not asked
+exactly" holds a bracket with twelve tubes in its hollow to the answers
+asking every pair gives (distance, points, the tie to the earlier body) and
+to two exact asks where there were twelve (`Measure::testing::ExactBodyPairs`).
+
 ### Crossing tessellations are not contact
 
 Meshes that touch or cross say nothing about the solids. A chord of a

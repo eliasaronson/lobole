@@ -1480,11 +1480,16 @@ TopoDS_Shape PrivateFace(const TopoDS_Shape& face) {
 constexpr size_t kRemeshAbove = 128;
 constexpr double kRemeshFactor = 10.0;
 
+std::atomic<uint64_t> g_refinedFacePairs{0};
+std::atomic<uint64_t> g_exactBodyPairs{0};
+std::atomic<bool> g_shortcuts{true}; // testing::Shortcuts
+
 double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
                      const glm::dmat4& xfA, const CADShape& shapeB,
                      const TopoDS_Shape& b, const glm::dmat4& xfB,
                      gp_Pnt* pointA = nullptr, gp_Pnt* pointB = nullptr) {
   constexpr double kInf = std::numeric_limits<double>::infinity();
+  g_exactBodyPairs.fetch_add(1, std::memory_order_relaxed);
   // MIN, not the default MINMAX: every BRepExtrema here wants the minimum,
   // and the maxima are work nobody reads.
   const auto extrema = [](const TopoDS_Shape& x, const TopoDS_Shape& y,
@@ -1564,6 +1569,23 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
   };
   std::vector<Hit> hits(pairs.size());
   std::atomic<double> best{kInf};
+  // AN EXACT ZERO ENDS IT. A distance is never negative, so once a pair
+  // answers exactly 0 no other can be smaller, and the answer's points are
+  // those of the FIRST pair of the list at the minimum: only a pair earlier
+  // in the list can still matter, by tying. `zeroAt` is the smallest index
+  // that answered 0, and a pair after it is not asked. Which pairs are
+  // skipped depends on which worker got where, the answer does not: every
+  // pair before the first zero of the list is still asked, so the minimum
+  // and its first holder are what refining every pair finds. Two parts in
+  // contact are the case (a weld tab on its tube, a bolt head on its
+  // washer): their meshes cross, the list holds every face pair within the
+  // slack, and a block of 32 was refined to the end though its first pair
+  // had answered 0 -- three quarters of the Formula Student car's clash
+  // confirmation, 915 touching pairs
+  // (docs/inspect/README.md#an-exact-zero-ends-the-refinement).
+  constexpr size_t kNoZero = std::numeric_limits<size_t>::max();
+  std::atomic<size_t> zeroAt{kNoZero};
+  const bool stopAtZero = g_shortcuts.load(std::memory_order_relaxed);
   // How far a pair's triangles can sit from its surfaces: the two meshes'
   // deflections SUMMED (collide::Gap::tolerance), each surface off its own
   // tessellation by up to its own deflection, in opposite directions at
@@ -1577,7 +1599,10 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
     // got there first, and neither do the points reported.
     if (pair.distance - margin > best.load(std::memory_order_relaxed))
       return;
+    if (stopAtZero && k > zeroAt.load(std::memory_order_relaxed))
+      return;
     Hit& h = hits[k];
+    g_refinedFacePairs.fetch_add(1, std::memory_order_relaxed);
     try {
       h.d = extrema(PrivateFace(fa[pair.a]), PrivateFace(fb[pair.b]), &h.pa,
                     &h.pb);
@@ -1592,6 +1617,12 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
     while (h.d < seen &&
            !best.compare_exchange_weak(seen, h.d, std::memory_order_relaxed))
       ;
+    if (h.d == 0.0) {
+      size_t first = zeroAt.load(std::memory_order_relaxed);
+      while (k < first &&
+             !zeroAt.compare_exchange_weak(first, k, std::memory_order_relaxed))
+        ;
+    }
   };
   if (!crossing) {
     parallel::For(pairs.size(), refine, kRefineWorkers);
@@ -1628,6 +1659,39 @@ double ExactDistance(const CADShape& shapeA, const TopoDS_Shape& a,
   }
   return winner->d;
 }
+
+namespace testing {
+uint64_t RefinedFacePairs() {
+  return g_refinedFacePairs.load(std::memory_order_relaxed);
+}
+uint64_t ExactBodyPairs() {
+  return g_exactBodyPairs.load(std::memory_order_relaxed);
+}
+void Shortcuts(bool on) { g_shortcuts.store(on, std::memory_order_relaxed); }
+} // namespace testing
+
+namespace {
+
+// THE MESHES' FLOOR under a body pair's exact distance: their tessellations'
+// distance less both deflections (each surface lies within its own
+// deflection of its triangles), and 0 where the meshes cross or one side has
+// none. A pair whose floor is past the best distance in hand cannot hold the
+// minimum, nor tie for it, and is not asked exactly. The exact distance of a
+// pair that is merely NEAR is the expensive one: a seat's lofted shell 30 mm
+// from a frame tube asks every face pair within reach of the meshes' gap,
+// each a global search edge against edge, and a part beside a frame of 150
+// tubes has dozens of them whose boxes overlap it. The frame against the
+// seat, touching at one tube, was 22 s of the Formula Student car's clash
+// confirmation: every tube whose box met the seat's was measured exactly
+// after the touching one had answered 1e-13
+// (docs/inspect/README.md#the-meshes-floor-passes-over-a-body-pair).
+double MeshFloor(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
+                 const glm::dmat4& xfB) {
+  const collide::Gap gap = collide::Distance(a, xfA, b, xfB);
+  return gap.known ? std::max(0.0, gap.distance - gap.tolerance) : 0.0;
+}
+
+} // namespace
 
 namespace {
 
@@ -1710,13 +1774,19 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
     struct Cand {
       double boxDist;
       size_t i, j;
+      // The meshes' floor under this pair's distance (MeshFloor), once
+      // something has asked the meshes: the overlap pass below, which asks
+      // them whether a pair needs its boolean, or the distance pass.
+      bool floored = false;
+      double floor = 0.0;
     };
     std::vector<Cand> cands;
     cands.reserve(pa.size() * pb.size());
     for (size_t i = 0; i < pa.size(); ++i)
       for (size_t j = 0; j < pb.size(); ++j) {
         const double d = pa[i].box.Distance(pb[j].box);
-        cands.push_back({d, i, j});
+        cands.push_back({d, i, j, false, 0.0});
+        const size_t cand = cands.size() - 1;
         if (d > 0.0 || !wantOverlap)
           continue;
         // Surfaces PROVEN apart need no boolean: their solids overlap only
@@ -1741,6 +1811,10 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
         if (wantDistance && !designed) {
           const collide::Gap gap =
               collide::Distance(*pa[i].source, xfA, *pb[j].source, xfB);
+          if (gap.known) { // kept for the distance pass
+            cands[cand].floored = true;
+            cands[cand].floor = std::max(0.0, gap.distance - gap.tolerance);
+          }
           bool apart = gap.known && gap.distance - gap.tolerance > kContactFuzz;
           // Meshes that do not cross but are within their deflections of
           // each other: a nut's thread 0.17 mm clear of its pillar's, meshed
@@ -1843,13 +1917,32 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
       out.distanceKnown = false;
       return out;
     }
-    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
-      return a.boxDist < b.boxDist;
-    });
+    //
+    // Among pairs whose boxes are as near, the one whose MESHES are nearest
+    // first, and a pair whose meshes' floor is past the best is passed over
+    // (MeshFloor). The minimum is the same whatever the order and whichever
+    // are passed over: one passed over is further than the best in hand.
+    // Only a pair this loop was going to ask exactly is asked for its floor
+    // here, so no mesh is built that the exact distance would not build.
+    const bool floors = g_shortcuts.load(std::memory_order_relaxed);
+    std::stable_sort(cands.begin(), cands.end(),
+                     [floors](const Cand& a, const Cand& b) {
+                       if (a.boxDist != b.boxDist || !floors)
+                         return a.boxDist < b.boxDist;
+                       return a.floor < b.floor; // 0 where nothing asked yet
+                     });
     double best = std::numeric_limits<double>::infinity();
-    for (const Cand& c : cands) {
+    for (Cand& c : cands) {
       if (c.boxDist >= best)
         break;
+      if (floors && std::isfinite(best)) {
+        if (!c.floored) {
+          c.floor = MeshFloor(*pa[c.i].source, xfA, *pb[c.j].source, xfB);
+          c.floored = true;
+        }
+        if (c.floor > best)
+          continue;
+      }
       best = std::min(best, ExactDistance(*pa[c.i].source, pa[c.i].shape, xfA,
                                           *pb[c.j].source, pb[c.j].shape, xfB));
     }
@@ -3398,6 +3491,9 @@ std::optional<DistanceResult> DistanceBetween(const Target& a, const Target& b,
     struct Pair {
       double floor; // the boxes' gap: no point of one is nearer the other
       size_t i, j;
+      // The meshes' floor (MeshFloor), once asked: never under the boxes'.
+      bool meshed = false;
+      double meshFloor = 0.0;
     };
     std::vector<Pair> pairs;
     {
@@ -3424,18 +3520,56 @@ std::optional<DistanceResult> DistanceBetween(const Target& a, const Target& b,
       for (size_t i = 0; i < ba.size(); ++i)
         for (size_t j = 0; j < bb.size(); ++j)
           if (!boxA[i].IsVoid() && !boxB[j].IsVoid())
-            pairs.push_back({boxA[i].Distance(boxB[j]), i, j});
+            pairs.push_back({boxA[i].Distance(boxB[j]), i, j, false, 0.0});
       std::stable_sort(
           pairs.begin(), pairs.end(),
           [](const Pair& p, const Pair& q) { return p.floor < q.floor; });
     }
-    for (const Pair& pair : pairs) {
+    // The pairs whose boxes meet are all asked whatever the best becomes (a
+    // gap of 0 is never past it), and a diagonal tube's box meets most of
+    // what stands near it. So those are asked for their meshes' floor first
+    // and taken nearest first: the pair that holds the minimum answers
+    // early, and the ones merely near are passed over below. Every one of
+    // them was meshed for its exact distance before, so no mesh is new.
+    const bool floors =
+        g_shortcuts.load(std::memory_order_relaxed) && pairs.size() > 1;
+    if (floors) {
+      size_t meeting = 0;
+      while (meeting < pairs.size() && pairs[meeting].floor <= 0.0)
+        meeting++;
+      if (meeting > 1) {
+        for (size_t k = 0; k < meeting; ++k) {
+          Pair& p = pairs[k];
+          p.meshFloor = MeshFloor(ba[p.i].shape, glm::dmat4(1.0), bb[p.j].shape,
+                                  glm::dmat4(1.0));
+          p.meshed = true;
+        }
+        std::stable_sort(pairs.begin(),
+                         pairs.begin() + static_cast<std::ptrdiff_t>(meeting),
+                         [](const Pair& p, const Pair& q) {
+                           return p.meshFloor < q.meshFloor;
+                         });
+      }
+    }
+    for (Pair& pair : pairs) {
       // Strictly past the best, with room for the extrema's rounding: a pair
       // that could tie is still asked, since a tie goes to the earlier pair.
-      if (pair.floor > best + 1e-6 * (1.0 + best))
+      const double reach = best + 1e-6 * (1.0 + best);
+      if (pair.floor > reach)
         break;
       const Body& x = ba[pair.i];
       const Body& y = bb[pair.j];
+      // ...and so with the meshes' floor (MeshFloor): a pair past the best
+      // by it is passed over, one that could tie is asked.
+      if (floors && std::isfinite(best)) {
+        if (!pair.meshed) {
+          pair.meshFloor =
+              MeshFloor(x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0));
+          pair.meshed = true;
+        }
+        if (pair.meshFloor > reach)
+          continue;
+      }
       gp_Pnt pa, pb;
       const double d =
           ExactDistance(x.shape, x.shape.GetShape(), glm::dmat4(1.0), y.shape,
