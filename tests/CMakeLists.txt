@@ -546,8 +546,10 @@ set_tests_properties(offscreen_smoke PROPERTIES LABELS slow TIMEOUT 300
 # allocations and main-thread CPU of the first capture (cost), open_project's
 # wall clock under host_load (responsiveness), on a generated assembly of
 # 240 torus parts in 600 placements
-# (docs/rendering/README.md#buffer-memory). Offscreen; skips (77) without a
-# Vulkan device.
+# (docs/rendering/README.md#buffer-memory), and the device allocations and
+# BLAS-build submits of a path-traced still of it
+# (docs/rendering/still-render.md#building-the-scene). Offscreen; skips (77)
+# without a Vulkan device.
 add_test(NAME open_big_assembly_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/open_big_assembly_smoke.py
                  $<TARGET_FILE:designer>)

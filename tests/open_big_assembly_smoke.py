@@ -17,6 +17,12 @@ instance and captured once.
   itself, so it is judged on any machine.
 - COST: the same capture's main-thread CPU time (user + system), which
   other work does not inflate.
+- COST: a path-traced still's scene, from the ray tracer's own log line:
+  its device allocations and the submits its BLAS builds took. A vertex, an
+  index, a BLAS and a scratch buffer of its own and one submit per body were
+  13 s of the car's 14 s still (docs/rendering/still-render.md#building-the-scene);
+  in arenas and batches both counts stay a handful whatever the bodies.
+  Skipped, saying so, where the device cannot trace rays.
 - RESPONSIVENESS: open_project's wall clock. Its time is the camera fit's
   tight bounding boxes, bounded on every core; judged by host_load, so a
   busy machine skips it rather than fails it.
@@ -160,6 +166,34 @@ def main():
         expect(capture_cpu < 2.0,
                f"the first capture took {capture_cpu:.2f} s of main-thread "
                f"CPU (budget 2.0)")
+        # Cost: the still's scene. One BLAS per placement, their storage and
+        # the bodies' data in a few blocks, built a batch to a submit.
+        still = d.request("render_still", {
+            "path": os.path.join(tmp, "still.png"), "width": 320,
+            "height": 200, "samples": 2, "fit": True})
+        if still.get("ok", True):
+            log = app.log()
+            built = re.findall(r"built (\d+) BLAS in (\d+) submit", log)
+            scene = re.findall(r"scene of (\d+) geometries built with (\d+) "
+                               r"device allocations", log)
+            expect(built and scene, "the still logged its scene build")
+            blas, submits = map(int, built[-1])
+            geometries, scene_allocs = map(int, scene[-1])
+            print(f"still: {blas} BLAS in {submits} submit(s), "
+                  f"{scene_allocs} device allocations")
+            expect(blas >= SUBS * PER_SUB * TOP_COPIES and geometries == blas,
+                   f"a BLAS per placement (and the ground): {blas}")
+            expect(submits <= 8,
+                   f"{blas} BLAS took {submits} submits; batched it is a "
+                   f"few (one per body was {blas})")
+            expect(scene_allocs <= 24,
+                   f"the still's scene made {scene_allocs} device "
+                   f"allocations; in arenas it is a few blocks and a scratch "
+                   f"buffer per batch (one per buffer was {4 * blas})")
+        else:
+            print(f"(no path tracer here, its scene not checked: "
+                  f"{still.get('error')})")
+
         # Responsiveness: the camera fit bounds every ring's torus; on every
         # core that is a fraction of the one-core time (measured 0.5 s
         # against 1.9 s on 22 threads).

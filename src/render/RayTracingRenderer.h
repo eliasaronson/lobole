@@ -33,23 +33,44 @@ enum RTGeometryFlags : uint32_t {
   RT_GEOM_PER_TRIANGLE_MATERIAL = 1u << 1,
 };
 
+// A geometry's data lives in the renderer's arenas (RTArena below): its
+// vertex, index and per-triangle-material ranges in a host-visible block, its
+// BLAS in a device-local one. It holds addresses, never a buffer of its own.
 struct RTGeometry {
-  VkBuffer vertexBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory vertexMemory = VK_NULL_HANDLE;
   VkDeviceAddress vertexAddress = 0;
-  VkBuffer indexBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory indexMemory = VK_NULL_HANDLE;
   VkDeviceAddress indexAddress = 0;
   uint32_t vertexCount = 0;
   uint32_t indexCount = 0;
   uint32_t materialIndex = 0;
   uint32_t flags = 0; // RTGeometryFlags, forwarded to the closest-hit shader
   // One material index per triangle (RT_GEOM_PER_TRIANGLE_MATERIAL only).
-  VkBuffer triMaterialBuffer = VK_NULL_HANDLE;
-  VkDeviceMemory triMaterialMemory = VK_NULL_HANDLE;
   VkDeviceAddress triMaterialAddress = 0;
-  // Per-geometry bottom-level AS (built in R4.2).
+  // Per-geometry bottom-level AS (built in R4.2). Its `buffer` is an arena
+  // block's and its `memory` null: ClearGeometry destroys the handle alone.
   RTAccelerationStructure blas;
+};
+
+// Bump-allocated blocks, each ONE VkBuffer on ONE allocation, carved into
+// ranges that are addressed (base address + offset), never bound. A scene of
+// 3095 bodies made four allocations and one queue drain per body -- its
+// vertex, index, BLAS and scratch buffers, and a submit to build each BLAS:
+// 13 s of a 14 s still (docs/rendering/still-render.md#building-the-scene).
+// Freed whole by ClearGeometry; nothing is released singly.
+struct RTArena {
+  struct Block {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+    void* mapped = nullptr; // host-visible blocks, mapped once
+    VkDeviceSize size = 0;
+    VkDeviceSize used = 0;
+  };
+  // Where a carved range is: its block, and its offset in that block.
+  struct Range {
+    size_t block = 0;
+    VkDeviceSize offset = 0;
+  };
+  std::vector<Block> blocks;
 };
 
 struct RTMaterial {
@@ -239,6 +260,15 @@ private:
                        VkPipelineStageFlags dstStage, VkAccessFlags srcAccess,
                        VkAccessFlags dstAccess);
 
+  // Arena helpers: carve `size` bytes at `alignment` from the arena's last
+  // block, or from a new one of at least kArenaBlock.
+  RTArena::Range Carve(RTArena& arena, VkDeviceSize size,
+                       VkDeviceSize alignment, VkBufferUsageFlags usage,
+                       VkMemoryPropertyFlags properties);
+  void DestroyArena(RTArena& arena);
+  // A geometry's data copied into the data arena; its device address.
+  VkDeviceAddress Upload(const void* data, VkDeviceSize size);
+
   // Acceleration structure helpers
   bool CreateBottomLevelAS();
   bool CreateTopLevelAS();
@@ -278,6 +308,14 @@ private:
   RTAccelerationStructure m_topLevelAS;
 
   // Geometry and materials
+  RTArena m_dataArena; // host-visible: vertices, indices, triangle materials
+  RTArena m_blasArena; // device-local: every BLAS's storage
+  // minAccelerationStructureScratchOffsetAlignment, for the BLAS builds that
+  // share one scratch buffer.
+  VkDeviceSize m_scratchAlignment = 256;
+  // vkutil::TotalDeviceAllocations() when the scene was last cleared: what
+  // building it cost is logged against this.
+  uint64_t m_allocationsAtClear = 0;
   std::vector<std::unique_ptr<RTGeometry>> m_geometries;
   std::vector<RTMaterial> m_materials;
   uint32_t m_nextGeometryId = 1;

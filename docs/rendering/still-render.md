@@ -120,6 +120,27 @@ image) → `ReadbackStill` (divide by N, the viewport's tone curve — `tone::To
 `RenderStillBlocking` (`RendererSync.cpp`) is the synchronous form the RPC
 uses.
 
+### Building the scene
+
+A scene is built whole for each still. The bodies' vertices, indices and
+per-triangle materials are copied into a host-visible arena (`RTArena`: 64 MB
+blocks, each one buffer on one allocation, a body's ranges addressed as the
+block's device address plus an offset), every BLAS's storage is a range of a
+second, device-local arena, and the BLAS builds go a batch to a submit, each
+on its own range of one scratch buffer (a batch ends at 64 MB of scratch or
+1024 builds). The count of device allocations and of submits therefore does
+not grow with the bodies.
+
+It did: each body had a vertex, an index, a BLAS and a scratch buffer on an
+allocation of its own, and one submit and queue drain for its build. The
+Formula Student car's 3095 bodies spent 13 s of each 14 s still there (5 s
+allocating, 8 s in 3095 submits), four stills a build; the same four now take
+17 s instead of 66 (1.3 s each for the plain ones, the first with the
+projection and the sectioned one with its caps the rest), pixel for pixel
+the same pictures. The ray tracer logs the scene's allocations and submits,
+and `open_big_assembly_smoke` holds a 600-placement still to a handful of
+each.
+
 **Descriptor set** (`raygen.rgen`, `closesthit.rchit`): 0 TLAS, 1 `rgba32f`
 accumulation image, 2 camera/light UBO, 3 `GeometryInfo[]` SSBO, 4
 `RTMaterial[]` SSBO, 5-7 the IBL irradiance / prefilter / BRDF maps (shared

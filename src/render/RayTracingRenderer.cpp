@@ -239,11 +239,18 @@ bool RayTracingRenderer::CheckRTProperties() {
   m_rtProperties.sType =
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
 
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+  m_rtProperties.pNext = &asProperties;
+
   VkPhysicalDeviceProperties2 deviceProperties2{};
   deviceProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
   deviceProperties2.pNext = &m_rtProperties;
 
   vkGetPhysicalDeviceProperties2(m_physicalDevice, &deviceProperties2);
+  m_rtProperties.pNext = nullptr; // asProperties goes out of scope
+  m_scratchAlignment = std::max<VkDeviceSize>(
+      asProperties.minAccelerationStructureScratchOffsetAlignment, 1);
 
   LOG_INFO("Ray Tracing Properties:");
   LOG_INFO(" - Shader group handle size: {}",
@@ -529,6 +536,70 @@ VkDeviceAddress RayTracingRenderer::GetBufferDeviceAddress(VkBuffer buffer) {
   return vkGetBufferDeviceAddress(m_device, &info);
 }
 
+namespace {
+// A block holds many bodies: the car's 3095 take three for their data and
+// two for their BLAS. A range larger than this gets a block of its own.
+constexpr VkDeviceSize kArenaBlock = 64ull << 20;
+
+VkDeviceSize AlignUp(VkDeviceSize v, VkDeviceSize a) {
+  return (v + a - 1) / a * a;
+}
+} // namespace
+
+RTArena::Range RayTracingRenderer::Carve(RTArena& arena, VkDeviceSize size,
+                                         VkDeviceSize alignment,
+                                         VkBufferUsageFlags usage,
+                                         VkMemoryPropertyFlags properties) {
+  if (!arena.blocks.empty()) {
+    RTArena::Block& last = arena.blocks.back();
+    const VkDeviceSize at = AlignUp(last.used, alignment);
+    if (at + size <= last.size) {
+      last.used = at + size;
+      return {arena.blocks.size() - 1, at};
+    }
+  }
+  RTArena::Block block;
+  block.size = std::max(kArenaBlock, size);
+  block.buffer = CreateBuffer(block.size, usage, properties, block.memory);
+  block.address = GetBufferDeviceAddress(block.buffer);
+  if (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+    vkMapMemory(m_device, block.memory, 0, block.size, 0, &block.mapped);
+  block.used = size;
+  arena.blocks.push_back(block);
+  return {arena.blocks.size() - 1, 0};
+}
+
+void RayTracingRenderer::DestroyArena(RTArena& arena) {
+  for (RTArena::Block& block : arena.blocks) {
+    // (Freeing mapped memory unmaps it.)
+    if (block.buffer != VK_NULL_HANDLE)
+      vkDestroyBuffer(m_device, block.buffer, nullptr);
+    if (block.memory != VK_NULL_HANDLE)
+      vkFreeMemory(m_device, block.memory, nullptr);
+  }
+  arena.blocks.clear();
+}
+
+VkDeviceAddress RayTracingRenderer::Upload(const void* data,
+                                           VkDeviceSize size) {
+  // Usable both as acceleration-structure build input and as storage the
+  // closest-hit shader reads by address. Host-visible is fine for an
+  // on-demand offline render (no per-frame churn). 16 bytes covers what a
+  // build asks of its inputs (the component size, 4) and what the shaders'
+  // buffer references declare (buffer_reference_align = 4).
+  const RTArena::Range at = Carve(
+      m_dataArena, std::max<VkDeviceSize>(size, 4), 16,
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+          VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  const RTArena::Block& block = m_dataArena.blocks[at.block];
+  memcpy(static_cast<char*>(block.mapped) + at.offset, data,
+         static_cast<size_t>(size));
+  return block.address + at.offset;
+}
+
 uint32_t RayTracingRenderer::AddGeometry(
     const std::vector<Vertex3D>& vertices, const std::vector<uint32_t>& indices,
     uint32_t materialIndex, uint32_t flags,
@@ -539,51 +610,19 @@ uint32_t RayTracingRenderer::AddGeometry(
   geometry->materialIndex = materialIndex;
   geometry->flags = flags;
 
-  // Vertex + index buffers usable both as acceleration-structure build input
-  // and as storage buffers the closest-hit shader reads by index. Host-visible
-  // is fine for an on-demand offline render (no per-frame churn).
-  const VkBufferUsageFlags usage =
-      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-  const VkMemoryPropertyFlags props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-
-  VkDeviceSize vSize = vertices.size() * sizeof(Vertex3D);
-  geometry->vertexBuffer =
-      CreateBuffer(vSize, usage, props, geometry->vertexMemory);
-  void* vmap = nullptr;
-  vkMapMemory(m_device, geometry->vertexMemory, 0, vSize, 0, &vmap);
-  memcpy(vmap, vertices.data(), static_cast<size_t>(vSize));
-  vkUnmapMemory(m_device, geometry->vertexMemory);
-  geometry->vertexAddress = GetBufferDeviceAddress(geometry->vertexBuffer);
-
-  VkDeviceSize iSize = indices.size() * sizeof(uint32_t);
-  geometry->indexBuffer =
-      CreateBuffer(iSize, usage, props, geometry->indexMemory);
-  void* imap = nullptr;
-  vkMapMemory(m_device, geometry->indexMemory, 0, iSize, 0, &imap);
-  memcpy(imap, indices.data(), static_cast<size_t>(iSize));
-  vkUnmapMemory(m_device, geometry->indexMemory);
-  geometry->indexAddress = GetBufferDeviceAddress(geometry->indexBuffer);
+  geometry->vertexAddress =
+      Upload(vertices.data(), vertices.size() * sizeof(Vertex3D));
+  geometry->indexAddress =
+      Upload(indices.data(), indices.size() * sizeof(uint32_t));
 
   // A material per triangle (faces with looks of their own, v164): one uint
   // each, read by closest-hit and section any-hit in place of materialIndex.
   // Only when it covers every triangle; anything else would read past it.
   if (triangleMaterials != nullptr && !triangleMaterials->empty() &&
       triangleMaterials->size() * 3 == indices.size()) {
-    const VkDeviceSize tSize = triangleMaterials->size() * sizeof(uint32_t);
-    geometry->triMaterialBuffer =
-        CreateBuffer(tSize,
-                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                     props, geometry->triMaterialMemory);
-    void* tmap = nullptr;
-    vkMapMemory(m_device, geometry->triMaterialMemory, 0, tSize, 0, &tmap);
-    memcpy(tmap, triangleMaterials->data(), static_cast<size_t>(tSize));
-    vkUnmapMemory(m_device, geometry->triMaterialMemory);
     geometry->triMaterialAddress =
-        GetBufferDeviceAddress(geometry->triMaterialBuffer);
+        Upload(triangleMaterials->data(),
+               triangleMaterials->size() * sizeof(uint32_t));
     geometry->flags |= RT_GEOM_PER_TRIANGLE_MATERIAL;
   }
 
@@ -610,22 +649,15 @@ void RayTracingRenderer::ClearGeometry() {
   vkDeviceWaitIdle(m_device);
   DestroyAccelerationStructure(m_topLevelAS);
   for (auto& g : m_geometries) {
+    // The BLAS's storage is a range of the arena, freed with it below.
+    g->blas.buffer = VK_NULL_HANDLE;
     DestroyAccelerationStructure(g->blas);
-    if (g->vertexBuffer)
-      vkDestroyBuffer(m_device, g->vertexBuffer, nullptr);
-    if (g->vertexMemory)
-      vkFreeMemory(m_device, g->vertexMemory, nullptr);
-    if (g->indexBuffer)
-      vkDestroyBuffer(m_device, g->indexBuffer, nullptr);
-    if (g->indexMemory)
-      vkFreeMemory(m_device, g->indexMemory, nullptr);
-    if (g->triMaterialBuffer)
-      vkDestroyBuffer(m_device, g->triMaterialBuffer, nullptr);
-    if (g->triMaterialMemory)
-      vkFreeMemory(m_device, g->triMaterialMemory, nullptr);
   }
+  DestroyArena(m_blasArena);
+  DestroyArena(m_dataArena);
   m_geometries.clear();
   m_nextGeometryId = 1;
+  m_allocationsAtClear = vkutil::TotalDeviceAllocations();
 }
 
 uint32_t RayTracingRenderer::AddMaterial(const RTMaterial& material) {
@@ -658,7 +690,12 @@ bool RayTracingRenderer::BuildAccelerationStructures() {
     return false;
   }
 
-  LOG_INFO("Ray Tracing: Acceleration structures built successfully");
+  // The count is the scene's whole cost in driver round trips, and what
+  // open_big_assembly_smoke holds: it grew with the bodies once.
+  LOG_INFO("Ray Tracing: scene of {} geometries built with {} device "
+           "allocations",
+           m_geometries.size(),
+           vkutil::TotalDeviceAllocations() - m_allocationsAtClear);
   return true;
 }
 
@@ -1325,11 +1362,19 @@ VkBuffer RayTracingRenderer::CreateBuffer(VkDeviceSize size,
 }
 
 bool RayTracingRenderer::CreateBottomLevelAS() {
-  // One BLAS per geometry (body). Built device-side from the vertex/index
-  // buffers uploaded in AddGeometry.
-  for (auto& geom : m_geometries) {
-    VkAccelerationStructureGeometryKHR asGeom{
-        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+  // One BLAS per geometry (body), built device-side from the vertex/index
+  // ranges uploaded in AddGeometry. Their storage is carved from the BLAS
+  // arena, and they are built many to a submit, each on its own range of one
+  // scratch buffer: a build per submit drained the queue once a body.
+  const size_t count = m_geometries.size();
+  std::vector<VkAccelerationStructureGeometryKHR> asGeoms(count);
+  std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds(count);
+  std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(count);
+  std::vector<VkDeviceSize> scratchSizes(count);
+  for (size_t i = 0; i < count; i++) {
+    RTGeometry& geom = *m_geometries[i];
+    VkAccelerationStructureGeometryKHR& asGeom = asGeoms[i];
+    asGeom = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     asGeom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
     // Any-hit may otherwise run twice for one intersection, and a shadow ray
     // crossing glass multiplies its transmittance there — twice would darken
@@ -1347,15 +1392,18 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
     tri.sType =
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; // position is the first vec3
-    tri.vertexData.deviceAddress = geom->vertexAddress;
+    tri.vertexData.deviceAddress = geom.vertexAddress;
     tri.vertexStride = sizeof(Vertex3D);
-    tri.maxVertex = geom->vertexCount - 1;
+    tri.maxVertex = geom.vertexCount - 1;
     tri.indexType = VK_INDEX_TYPE_UINT32;
-    tri.indexData.deviceAddress = geom->indexAddress;
+    tri.indexData.deviceAddress = geom.indexAddress;
 
-    uint32_t primCount = geom->indexCount / 3;
+    const uint32_t primCount = geom.indexCount / 3;
+    ranges[i] = {};
+    ranges[i].primitiveCount = primCount;
 
-    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{
+    VkAccelerationStructureBuildGeometryInfoKHR& buildInfo = builds[i];
+    buildInfo = {
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
@@ -1368,44 +1416,74 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
     m_rtFunctions.vkGetAccelerationStructureBuildSizesKHR(
         m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo,
         &primCount, &sizeInfo);
+    scratchSizes[i] = sizeInfo.buildScratchSize;
 
-    geom->blas.buffer =
-        CreateBuffer(sizeInfo.accelerationStructureSize,
-                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
-                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, geom->blas.memory);
-
+    // (An acceleration structure's offset in its buffer is a multiple of 256.)
+    const RTArena::Range at =
+        Carve(m_blasArena, sizeInfo.accelerationStructureSize, 256,
+              VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkAccelerationStructureCreateInfoKHR createInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-    createInfo.buffer = geom->blas.buffer;
+    createInfo.buffer = m_blasArena.blocks[at.block].buffer;
+    createInfo.offset = at.offset;
     createInfo.size = sizeInfo.accelerationStructureSize;
     createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    m_rtFunctions.vkCreateAccelerationStructureKHR(m_device, &createInfo,
-                                                   nullptr, &geom->blas.handle);
+    if (m_rtFunctions.vkCreateAccelerationStructureKHR(
+            m_device, &createInfo, nullptr, &geom.blas.handle) != VK_SUCCESS)
+      return false;
+    buildInfo.dstAccelerationStructure = geom.blas.handle;
+  }
 
+  // The builds, a batch to a submit. A batch ends at kBatchScratch of
+  // scratch (one build larger than that is a batch alone) or kBatchBuilds
+  // builds, so neither the scratch buffer nor one command buffer's run on
+  // the device grows with the scene.
+  constexpr VkDeviceSize kBatchScratch = 64ull << 20;
+  constexpr size_t kBatchBuilds = 1024;
+  size_t submits = 0;
+  for (size_t from = 0; from < count;) {
+    size_t to = from;
+    VkDeviceSize scratchSize = 0;
+    std::vector<VkDeviceSize> offsets;
+    while (to < count && to - from < kBatchBuilds) {
+      const VkDeviceSize at = AlignUp(scratchSize, m_scratchAlignment);
+      if (to > from && at + scratchSizes[to] > kBatchScratch)
+        break;
+      offsets.push_back(at);
+      scratchSize = at + scratchSizes[to];
+      to++;
+    }
     VkDeviceMemory scratchMem = VK_NULL_HANDLE;
-    VkBuffer scratch =
-        CreateBuffer(sizeInfo.buildScratchSize,
-                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratchMem);
-
-    buildInfo.dstAccelerationStructure = geom->blas.handle;
-    buildInfo.scratchData.deviceAddress = GetBufferDeviceAddress(scratch);
-
-    VkAccelerationStructureBuildRangeInfoKHR range{};
-    range.primitiveCount = primCount;
-    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
-
+    VkBuffer scratch = CreateBuffer(
+        std::max<VkDeviceSize>(scratchSize + m_scratchAlignment, 1),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratchMem);
+    // The buffer's own address need not be aligned as a scratch range's must.
+    const VkDeviceAddress base =
+        AlignUp(GetBufferDeviceAddress(scratch), m_scratchAlignment);
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> pRanges;
+    for (size_t i = from; i < to; i++) {
+      builds[i].scratchData.deviceAddress = base + offsets[i - from];
+      pRanges.push_back(&ranges[i]);
+    }
     VkCommandBuffer cb =
         vkutil::BeginSingleTimeCommands(m_device, m_commandPool);
-    m_rtFunctions.vkCmdBuildAccelerationStructuresKHR(cb, 1, &buildInfo,
-                                                      &pRange);
-    vkutil::EndSingleTimeCommands(m_device, m_commandPool, m_graphicsQueue, cb);
-
+    m_rtFunctions.vkCmdBuildAccelerationStructuresKHR(
+        cb, static_cast<uint32_t>(to - from), &builds[from], pRanges.data());
+    const VkResult built = vkutil::EndSingleTimeCommands(
+        m_device, m_commandPool, m_graphicsQueue, cb);
     vkDestroyBuffer(m_device, scratch, nullptr);
     vkFreeMemory(m_device, scratchMem, nullptr);
+    if (built != VK_SUCCESS)
+      return false;
+    submits++;
+    from = to;
+  }
 
+  for (auto& geom : m_geometries) {
     VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     addrInfo.accelerationStructure = geom->blas.handle;
@@ -1413,7 +1491,10 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
         m_rtFunctions.vkGetAccelerationStructureDeviceAddressKHR(m_device,
                                                                  &addrInfo);
   }
-  LOG_INFO("Ray Tracing: built {} BLAS", m_geometries.size());
+  LOG_INFO("Ray Tracing: built {} BLAS in {} submit(s), {} + {} arena "
+           "block(s)",
+           m_geometries.size(), submits, m_dataArena.blocks.size(),
+           m_blasArena.blocks.size());
   return true;
 }
 
