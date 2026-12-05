@@ -10,6 +10,7 @@
 #include "core/features/BooleanFeature.h"
 #include "core/io/Serialization.h"
 
+#include <cstdlib>
 #include <filesystem>
 
 using Catch::Matchers::WithinAbs;
@@ -161,4 +162,47 @@ TEST_CASE("A boolean with a missing operand reports why", "[boolean][error]") {
   CHECK_FALSE(doc.Regenerate());
   const std::string err = doc.GetFeature(2)->GetError();
   CHECK(err.find("operand body") != std::string::npos);
+}
+
+// A Boolean feature's two checks of its result -- well-formed (BRepCheck,
+// free edges, a cavity reaching outside) and not refused (volume, shells,
+// faces against the tool) -- run side by side (CheckedBooleanNamed). Each
+// only reads the result, so a hollow body fused on every thread and on one
+// is the same body, to the bit, with the same advice.
+TEST_CASE("A boolean checked side by side keeps what one thread keeps",
+          "[boolean]") {
+  const auto build = [] {
+    auto doc = std::make_unique<Document>();
+    doc->AddFeature(
+        std::make_unique<BoxFeature>("Shell", glm::vec3(0), 20.0, 20.0, 20.0));
+    const uint64_t shell = doc->GetFeature(0)->GetId();
+    doc->AddFeature(
+        std::make_unique<BoxFeature>("Void", glm::vec3(5), 10.0, 10.0, 10.0));
+    const uint64_t hole = doc->GetFeature(1)->GetId();
+    doc->AddFeature(std::make_unique<BooleanFeature>("Hollow", shell, hole,
+                                                     BooleanOp::Subtract));
+    const uint64_t hollow = doc->GetFeature(2)->GetId();
+    doc->AddFeature(std::make_unique<BoxFeature>("Boss", glm::vec3(17, 5, 5),
+                                                 10.0, 10.0, 10.0));
+    const uint64_t boss = doc->GetFeature(3)->GetId();
+    doc->AddFeature(std::make_unique<BooleanFeature>("Fuse", hollow, boss,
+                                                     BooleanOp::Union));
+    return doc;
+  };
+  setenv("LOBOLE_SWEEP_THREADS", "1", 1);
+  const auto serial = build();
+  unsetenv("LOBOLE_SWEEP_THREADS");
+  const auto side = build();
+  for (const auto* d : {serial.get(), side.get()}) {
+    REQUIRE(d->GetBodies().size() == 1);
+    INFO(d->GetFeature(4)->GetError());
+    REQUIRE(d->GetFeature(4)->GetError().empty());
+  }
+  const Body& a = serial->GetBodies()[0];
+  const Body& b = side->GetBodies()[0];
+  CHECK(a.shape.Volume() == b.shape.Volume());
+  CHECK_THAT(b.shape.Volume(), WithinRel(8000.0 - 1000.0 + 700.0, 1e-9));
+  CHECK(a.elementMap.names == b.elementMap.names);
+  CHECK(serial->GetFeature(4)->GetWarning() ==
+        side->GetFeature(4)->GetWarning());
 }
