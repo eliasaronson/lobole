@@ -1864,6 +1864,24 @@ def panel_set(g):
     return out, fl
 
 
+def _fillet_misfits(d, name, eds, radius, owner):
+    """The edges of `eds` a fillet of `radius` does not fit, found by
+    halving: a half that takes it is undone and cleared."""
+    try:
+        r = d.call("add_feature", feature={
+            "type": "Fillet", "name": name + " (trial)",
+            "radius": float(radius),
+            "edges": [_ref(e, owner) for e in eds]})
+        d.call("delete_feature", feature_id=r["id"])
+        return []
+    except Exception:  # noqa: BLE001 - refused: the doc is unchanged
+        if len(eds) == 1:
+            return list(eds)
+    h = len(eds) // 2
+    return _fillet_misfits(d, name, eds[:h], radius, owner) + \
+        _fillet_misfits(d, name, eds[h:], radius, owner)
+
+
 def _fillet_retry(d, name, eds, radius, owner, tries=16):
     """A fillet over these edges; an edge the kernel refuses (no blend,
     or the radius does not fit there) is left out, named, and the rest
@@ -1885,6 +1903,15 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
                 dropped.append(m.group(1))
                 eds = [e for e in eds if e["name"] != m.group(1)]
                 continue
+            # (a radius that does not fit, the edge unnamed -- a new
+            # opening's short edge: the edges that will not take it found by
+            # halving the set, each trial undone, and left out)
+            if "does not fit" in msg and len(eds) > 1:
+                bad = _fillet_misfits(d, name, eds, radius, owner)
+                if bad:
+                    dropped += [e["name"] for e in bad]
+                    eds = [e for e in eds if e not in bad]
+                    continue
             m = re.search(r"near \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", msg)
             if m:
                 p = np.array([float(v) for v in m.groups()])
