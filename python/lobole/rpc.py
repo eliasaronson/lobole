@@ -105,7 +105,7 @@ COLUMNS: dict[str, str] = {
     'list_sections': '',
     'list_variables': '',
     'mass_properties': 'part?:string|int, body?:int',
-    'measure': "a:object, b?:object, kind?:'distance'|'angle'|'both', distance_kind?:string, mode?:'exact'|'mesh', part?:string|int",
+    'measure': "a:object, b?:object, kind?:'distance'|'angle'|'both', distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, part?:string|int",
     'merge_abort': '',
     'merge_finish': '',
     'min_radius': 'part?:string|int, bodies?:any[], facing?:number[3], away_from?:object, within_deg?:number>0',
@@ -447,6 +447,7 @@ class MeasureParams(TypedDict):
     kind: NotRequired[Literal['distance', 'angle', 'both']]
     distance_kind: NotRequired[str]
     mode: NotRequired[Literal['exact', 'mesh']]
+    within_mm: NotRequired[float]
     part: NotRequired[str | int]
 
 class MinRadiusParams(TypedDict):

@@ -3,7 +3,9 @@
 
 #include "ui/CreateActions.h"
 #include <catch2/catch_test_macros.hpp>
+
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <optional>
 
 #include "cad/CADKernel.h"
 #include "core/Measure.h"
@@ -606,6 +608,7 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
   const glm::dmat4 turned = glm::rotate(At(3.0, -2.0, 1.0), glm::radians(37.0),
                                         glm::normalize(glm::dvec3(1, 2, 3)));
   uint64_t tabWith = 0, tabWithout = 0, ballWith = 0, ballWithout = 0;
+  uint64_t tabAnyWith = 0, tabAnyWithout = 0;
   for (const Case& c :
        {Case{"tab beside a diagonal tube", &tab, &tube, I},
         Case{"the same, the tube turned", &tab, &tube, turned},
@@ -623,7 +626,10 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
       collide::Mesh::FacePair closest;
       collide::Mesh::Near near;
       std::vector<collide::Mesh::FacePair> within;
-      uint64_t tests;
+      // AnyWithin (measure's within_mm) at cut-offs either side of the
+      // distance: the first pair within, or none, and the pairs it measured
+      std::vector<std::optional<collide::Mesh::FacePair>> any;
+      uint64_t tests, anyTests;
     };
     const auto read = [&](bool planes) {
       collide::testing::PlaneBound(planes);
@@ -633,6 +639,11 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
       r.near = ma->Nearest(I, *mb, c.xfB, 2.0 * ma->Deflection());
       r.within = ma->PairsWithin(I, *mb, c.xfB, 5.0);
       r.tests = collide::testing::TriangleTests() - before;
+      const double d = ma->Closest(I, *mb, c.xfB).distance;
+      for (const double cut :
+           {0.0, 0.5 * d, 0.999 * d, 1.001 * d, d + 0.1, 2.0 * d + 1.0})
+        r.any.push_back(ma->AnyWithin(I, *mb, c.xfB, cut));
+      r.anyTests = collide::testing::TriangleTests() - before - r.tests;
       collide::testing::PlaneBound(true);
       return r;
     };
@@ -650,12 +661,22 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
     REQUIRE(got.within.size() == full.within.size());
     for (size_t i = 0; i < got.within.size(); i++)
       CHECK(same(got.within[i], full.within[i]));
+    REQUIRE(got.any.size() == full.any.size());
+    for (size_t i = 0; i < got.any.size(); i++) {
+      REQUIRE(got.any[i].has_value() == full.any[i].has_value());
+      if (got.any[i])
+        CHECK(same(*got.any[i], *full.any[i]));
+    }
     INFO(got.tests << " triangle pairs measured, " << full.tests
-                   << " without the planes");
+                   << " without the planes; AnyWithin " << got.anyTests
+                   << " against " << full.anyTests);
     CHECK(got.tests <= full.tests);
+    CHECK(got.anyTests <= full.anyTests);
     if (c.a == &tab && c.xfB == I) {
       tabWith = got.tests;
       tabWithout = full.tests;
+      tabAnyWith = got.anyTests;
+      tabAnyWithout = full.anyTests;
     }
     if (c.a == &ball && c.b == &tube) {
       ballWith = got.tests;
@@ -672,4 +693,8 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
                                << " against " << ballWithout);
   CHECK(tabWith * 5 < tabWithout * 4);
   CHECK(ballWith * 2 < ballWithout);
+  // AnyWithin's leaves prune the same way, the first pair within unchanged.
+  INFO("AnyWithin, tab beside the tube: " << tabAnyWith << " against "
+                                          << tabAnyWithout);
+  CHECK(tabAnyWith * 5 < tabAnyWithout * 4);
 }

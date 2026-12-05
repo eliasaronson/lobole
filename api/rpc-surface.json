@@ -222,7 +222,7 @@
   "list_variables": [],
   "machine_part": ["configuration", "name", "part"],
   "mass_properties": ["body", "part"],
-  "measure": ["a", "b", "distance_kind", "kind", "mode", "part"],
+  "measure": ["a", "b", "distance_kind", "kind", "mode", "part", "within_mm"],
   "menu_click": ["path"],
   "menu_items": ["path"],
   "merge_abort": [],

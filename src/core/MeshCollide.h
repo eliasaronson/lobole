@@ -240,6 +240,21 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
              double below = std::numeric_limits<double>::infinity(),
              Mesh::TriSeed* seed = nullptr);
 
+// Whether two shapes may come within `margin`, off their cached meshes: some
+// triangle pair within `margin` plus both deflections (`within`), found by a
+// walk that stops at the first such pair and prunes every box further than
+// that, so it answers sooner than the distance it does not ask for. Not
+// within PROVES the surfaces further apart than `margin`. `known` is false
+// when either shape has no triangles.
+struct Reach {
+  bool known = false;
+  bool within = false;
+  double deflection = 0.0; // the coarser of the two meshes', mm
+  double tolerance = 0.0;  // the two deflections summed, as Gap's
+};
+Reach Within(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
+             const glm::dmat4& xfB, double margin);
+
 // Whether any triangle pair of the two cached meshes comes within both
 // deflections plus `margin`: false PROVES the surfaces further apart than
 // `margin`. Stops at the first pair it finds, so a close pair answers at

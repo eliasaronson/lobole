@@ -38,7 +38,7 @@ querying pairs that share a body otherwise corrupt the heap.
 
 ## Measure
 
-**RPC.** `measure {a, b?, kind?, distance_kind?, mode?, part?}`. Each side
+**RPC.** `measure {a, b?, kind?, distance_kind?, mode?, within_mm?, part?}`. Each side
 names one thing: `{feature_id, element}` for a face or edge,
 `{feature_id}` for a whole body, or `{occurrence: id|name|"Unit/Part"}` for a
 placed part; each side may carry its own `part` or `occurrence`, so one
@@ -61,6 +61,28 @@ measurement can span two parts or two occurrences.
   `tolerance_mm` it reports (the two meshes' deflections summed), for pairs
   where the exact extrema search is pathological (every face pair equally
   far, nothing prunes).
+- `within_mm` (with `mode: mesh`) asks only whether the two
+  [come within a distance](#within-a-distance).
+
+### Within a distance
+
+`measure {a, b, mode: mesh, within_mm}` answers `within` and
+`tolerance_mm`, and no `distance`. The walk over the two meshes' trees
+looks for any triangle pair within `within_mm` plus the two deflections,
+prunes every box further than that and stops at the first pair it finds
+(`collide::Within`; body pair by body pair, `Measure::MeshWithin`), where
+the minimum has to visit every pair that might still beat the best so far.
+`within: false` proves the exact surfaces further apart than `within_mm`;
+`true` says they may be within it, which is the question a caller that
+then asks the exact contact puts to every candidate pair: the car's joint
+finder (`fs_mount.touching`) asks it of 481 pairs, which the minimum
+answered in 4.4 s and `within_mm` in 2.2 s on the same saved car, the same
+193 pairs within and 288 not. Its leaves pass over a triangle pair by the
+pair's boxes and by [the planes](#a-triangle-beyond-the-others-plane), as
+the minimum's walk does.
+It is refused without `mode: mesh` (an exact distance has no early end),
+without `b`, against a datum, a point or a mesh body, and for a value that
+is not a number of 0 or more.
 
 **Exact distance between whole shapes** (`ExactDistance`,
 `src/core/Measure.cpp`) asks the meshes where the answer is and the B-Rep

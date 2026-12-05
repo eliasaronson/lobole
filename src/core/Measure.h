@@ -569,6 +569,14 @@ std::optional<SetContact> OverlapBetween(const Target& a, const Target& b,
 // reports. For when the exact one is pathological.
 collide::Gap MeshGap(const Target& a, const Target& b);
 
+// Whether two whole targets may come within `withinMm`, off their triangles
+// (collide::Within, body pair by body pair): the question MeshGap's caller
+// asks when all it wants is "may these touch?", answered without the
+// minimum. Stops at the first body pair within. When none is, `tolerance`
+// and `deflection` are the largest of the pairs', the bound the "no" holds
+// to.
+collide::Reach MeshWithin(const Target& a, const Target& b, double withinMm);
+
 // Total length of a set of edges, or total area of a set of faces — what a
 // third and fourth pick should add up to instead of being refused. Mixing
 // kinds is REFUSED (nullopt): the sum of an area and a length is not a

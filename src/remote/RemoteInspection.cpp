@@ -1620,6 +1620,11 @@ static constexpr MethodDoc InspectionMethods[] = {
      "exact "
      "one is pathological (two lofted propellers 151 mm apart take 55 s, "
      "because every face pair is equally far and nothing prunes). "
+     "With mode mesh, within_mm (mm, >= 0) asks only WHETHER the two may "
+     "come within it: `within` and `tolerance_mm`, no `distance` -- the walk "
+     "stops at the first triangle pair within within_mm + tolerance_mm and "
+     "prunes everything further, so a \"may these touch?\" costs a fraction "
+     "of the minimum; `within` false proves the surfaces further apart. "
      "A side may be {feature_id, point_mm: [x,y,z]}: a point snapped onto "
      "that body's surface (`snapped_a`/`snapped_b` give the point, "
      "`moved_mm`, and `inside` with `signed_mm`: negative when the point "
@@ -1632,7 +1637,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "distance off its triangles, exact to the mesh, `tolerance_mm` being "
      "a B-Rep side's tessellation only.",
      "a:object, b?:object, kind?:'distance'|'angle'|'both', "
-     "distance_kind?:string, mode?:'exact'|'mesh', part?:string|int"},
+     "distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, "
+     "part?:string|int"},
     {"frame",
      "The frame of a thing — origin, unit x/y/z, and a column-major 4x4 "
      "`matrix` — in PART space on a part tab, or in WORLD space with "
@@ -3595,7 +3601,7 @@ struct SequenceCheck {
     json posed;                     // a pose step's values, as answered
     std::vector<std::string> moved; // a pose step: what it moved
     std::vector<size_t> before;     // the placing steps before it
-    bool base = false;          // nothing placed before it
+    bool base = false;              // nothing placed before it
     glm::dvec3 point{0.0}, moves{0.0, 0.0, 1.0};
     bool eitherWay = false; // the path's line only: both ways tried
     std::string pathFrom;
@@ -8268,6 +8274,33 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     const auto namesDatum = [&](const char* k) {
       return p.contains(k) && p.at(k).is_object() && p.at(k).contains("datum");
     };
+    // `within_mm`: not the distance, only whether the two may come within
+    // it, off the triangles -- the walk stops at the first pair that does
+    // (docs/inspect/README.md#within-a-distance). Read and refused before
+    // anything is resolved.
+    std::optional<double> withinMm;
+    if (p.contains("within_mm")) {
+      const json& w = p.at("within_mm");
+      if (!w.is_number() || !std::isfinite(w.get<double>()) ||
+          w.get<double>() < 0.0)
+        throw std::runtime_error(
+            "measure: within_mm is a distance in mm, 0 or more (got " +
+            w.dump() + ")");
+      if (!p.contains("mode") || p.at("mode") != json("mesh"))
+        throw std::runtime_error(
+            "measure: within_mm is a mesh-mode question -- whether the "
+            "triangles of a and b come within it, the walk stopping at the "
+            "first pair that does; pass mode: mesh (an exact distance has "
+            "no such early end)");
+      if (!p.contains("b"))
+        throw std::runtime_error(
+            "measure: within_mm asks whether a and b come within it; pass b");
+      if (namesDatum("a") || namesDatum("b"))
+        throw std::runtime_error(
+            "measure: within_mm is asked of two whole shapes (a body or an "
+            "occurrence), not of a datum");
+      withinMm = w.get<double>();
+    }
     if (namesDatum("a") || namesDatum("b")) {
       const Document* dd = p.contains("part")
                                ? ResolvePartParam(state, p.at("part"))
@@ -8428,6 +8461,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       // points (docs/inspect/README.md#mesh-bodies).
       if (sideA->point || sideB->point || meshmeasure::HasMesh(ta) ||
           meshmeasure::HasMesh(tb)) {
+        if (withinMm)
+          throw std::runtime_error(
+              "measure: within_mm is asked of two whole B-Rep shapes; a "
+              "point or a mesh body measures its distance exactly to the "
+              "mesh (drop within_mm)");
         const std::string kind = p.value("kind", "distance");
         if (kind != "distance")
           throw std::runtime_error(
@@ -8523,6 +8561,24 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
           throw std::runtime_error(
               "measure: mesh mode answers the MINIMUM distance; " +
               std::string(Measure::ToString(dk)) + " is exact only");
+        if (withinMm) {
+          const collide::Reach reach = Measure::MeshWithin(ta, tb, *withinMm);
+          if (!reach.known)
+            throw std::runtime_error(
+                "measure: one of these has no triangles to measure — an "
+                "empty body, or one whose tessellation failed");
+          // No `distance`: the walk did not look for the minimum. `within`
+          // false PROVES the exact surfaces further apart than within_mm;
+          // true says the triangles come within within_mm + tolerance_mm,
+          // so they may.
+          out["within"] = reach.within;
+          out["within_mm"] = *withinMm;
+          out["distance_kind"] = Measure::ToString(dk);
+          out["mode"] = mode;
+          out["deflection_mm"] = reach.deflection;
+          out["tolerance_mm"] = reach.tolerance;
+          return out;
+        }
         const collide::Gap gap = Measure::MeshGap(ta, tb);
         if (!gap.known)
           throw std::runtime_error(

@@ -679,23 +679,66 @@ bool Mesh::Any(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
     return false;
   const bool aLeaf = a.count > 0, bLeaf = b.count > 0;
   if (aLeaf && bLeaf) {
+    // As Walk's leaves: B's triangles placed once per leaf pair, each with
+    // its box and plane, so a triangle pair whose boxes are further apart
+    // than the cut-off, or one wholly beyond the other's plane by more,
+    // skips the triangle test. Both are lower bounds on the pair's
+    // distance, so the first pair within is the one the plain loop found:
+    // a "may these touch?" asked of two far walls measured every strip
+    // against every strip (docs/inspect/README.md#within-a-distance).
+    struct Placed {
+      glm::dvec3 v[3];
+      glm::dvec3 lo, hi;
+      uint32_t face;
+      TriPlane plane;
+    };
+    thread_local std::vector<Placed> placed;
+    placed.resize(b.count);
+    const bool planes = g_planeBound.load(std::memory_order_relaxed);
+    double slack = 0.0;
+    if (planes) {
+      double size = 0.0; // the coordinates' size, for the rounding's slack
+      for (int k = 0; k < 3; k++)
+        size = std::max({size, std::abs(a.lo[k]), std::abs(a.hi[k]),
+                         std::abs(bLo[k]), std::abs(bHi[k])});
+      slack = 4e-12 * (size + 1.0);
+    }
+    for (uint32_t j = 0; j < b.count; j++) {
+      const Tri& tb = other.m_tris[other.m_order[b.start + j]];
+      Placed& q = placed[j];
+      q.v[0] = glm::dvec3(bToA * glm::dvec4(tb.a, 1.0));
+      q.v[1] = glm::dvec3(bToA * glm::dvec4(tb.b, 1.0));
+      q.v[2] = glm::dvec3(bToA * glm::dvec4(tb.c, 1.0));
+      q.lo = glm::min(q.v[0], glm::min(q.v[1], q.v[2]));
+      q.hi = glm::max(q.v[0], glm::max(q.v[1], q.v[2]));
+      q.face = tb.face;
+      if (planes)
+        q.plane = PlaneOf(q.v);
+    }
+    uint64_t tested = 0;
     for (uint32_t i = 0; i < a.count; i++) {
       const Tri& ta = m_tris[m_order[a.start + i]];
       if (BoxDistance2(ta.lo, ta.hi, bLo, bHi) > limit2)
         continue;
       const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
+      const TriPlane planeA = planes ? PlaneOf(A) : TriPlane{};
       for (uint32_t j = 0; j < b.count; j++) {
-        const Tri& tb = other.m_tris[other.m_order[b.start + j]];
-        const glm::dvec3 B[3] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
-        const double d2 = TriangleDistance2(A, B);
+        const Placed& q = placed[j];
+        if (BoxDistance2(ta.lo, ta.hi, q.lo, q.hi) > limit2)
+          continue;
+        if (planes && (PastPlane(planeA, A[0], q.v, limit2, slack) ||
+                       PastPlane(q.plane, q.v[0], A, limit2, slack)))
+          continue;
+        tested++;
+        const double d2 = TriangleDistance2(A, q.v);
         if (d2 <= limit2) {
-          out = {ta.face, tb.face, std::sqrt(std::max(0.0, d2))};
+          g_triangleTests.fetch_add(tested, std::memory_order_relaxed);
+          out = {ta.face, q.face, std::sqrt(std::max(0.0, d2))};
           return true;
         }
       }
     }
+    g_triangleTests.fetch_add(tested, std::memory_order_relaxed);
     return false;
   }
   const double aSize = glm::length(a.hi - a.lo);
@@ -1028,6 +1071,20 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
   out.tolerance = ma->Deflection() + mb->Deflection();
   out.known = true;
   out.distance = ma->Closest(xfA, *mb, xfB, below, seed).distance;
+  return out;
+}
+
+Reach Within(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
+             const glm::dmat4& xfB, double margin) {
+  Reach out;
+  const auto ma = CachedMesh(a);
+  const auto mb = CachedMesh(b);
+  if (!ma || !mb || ma->Empty() || mb->Empty())
+    return out;
+  out.known = true;
+  out.deflection = std::max(ma->Deflection(), mb->Deflection());
+  out.tolerance = ma->Deflection() + mb->Deflection();
+  out.within = ma->AnyWithin(xfA, *mb, xfB, out.tolerance + margin).has_value();
   return out;
 }
 

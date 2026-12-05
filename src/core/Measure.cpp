@@ -3711,6 +3711,28 @@ collide::Gap MeshGap(const Target& a, const Target& b) {
   return out;
 }
 
+collide::Reach MeshWithin(const Target& a, const Target& b, double withinMm) {
+  collide::Reach out;
+  if (!a.Whole() || !b.Whole())
+    return out;
+  const std::vector<Body> ba = TargetBodies(a), bb = TargetBodies(b);
+  for (const Body& x : ba)
+    for (const Body& y : bb) {
+      if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
+        continue;
+      const collide::Reach r = collide::Within(
+          x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0), withinMm);
+      if (!r.known)
+        continue;
+      if (r.within)
+        return r;
+      out.known = true;
+      out.deflection = std::max(out.deflection, r.deflection);
+      out.tolerance = std::max(out.tolerance, r.tolerance);
+    }
+  return out;
+}
+
 std::optional<double> Distance(const std::vector<Body>& bodies,
                                const ElementRef& a, const ElementRef& b) {
   const auto d = DistanceDetailed(bodies, a, b);

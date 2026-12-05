@@ -383,6 +383,32 @@ def main():
             except RuntimeError as e:
                 expect(want in str(e), f"the refusal explains: {e}")
 
+        # within_mm: only WHETHER they may come within it, the walk stopping
+        # at the first triangle pair that does -- a joint finder asking "may
+        # these touch?" of every pair does not need the minimum. 30 mm
+        # apart: within 31, not within 29, and a "no" is a proof.
+        pair = dict(a={"occurrence": first["id"]},
+                    b={"occurrence": second["id"]}, mode="mesh")
+        for w, want in ((31.0, True), (29.0, False),
+                        (30.0 - mesh["tolerance_mm"] - 1e-6, False)):
+            r = d.call("measure", within_mm=w, **pair)
+            expect(r["within"] is want and r["within_mm"] == w
+                   and "distance" not in r
+                   and r["tolerance_mm"] == mesh["tolerance_mm"],
+                   f"within {w}: {r}")
+            # the same verdict the minimum gives, to its tolerance
+            expect(want == (mesh["distance"] - mesh["tolerance_mm"] <= w),
+                   f"within {w} agrees with the distance: {r} {mesh}")
+        # Refused, never answered with something else.
+        for kw, want in ((dict(within_mm=-1.0), "0 or more"),
+                         (dict(within_mm="1"), "must be a number"),
+                         (dict(within_mm=1.0, mode="exact"), "mode: mesh")):
+            refused(d, "measure", want, **dict(pair, **kw))
+        refused(d, "measure", "mode: mesh", a={"occurrence": first["id"]},
+                b={"occurrence": second["id"]}, within_mm=1.0)
+        refused(d, "measure", "pass b", a={"occurrence": first["id"]},
+                mode="mesh", within_mm=1.0)
+
         # get_state's box, and the digest's, are the MEASURED box, not a
         # bound: a helical spring's swept face, bounded by its B-spline's
         # control points, read -24.8..15.3 across where it is +-12.6 (and a
