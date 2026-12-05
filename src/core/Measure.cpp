@@ -3504,13 +3504,22 @@ collide::Gap MeshGap(const Target& a, const Target& b) {
   if (ba.empty() || bb.empty())
     return out;
   // Body by body, keeping the nearest — a target can be a whole occurrence,
-  // and an occurrence can be several bodies.
+  // and an occurrence can be several bodies. The distance alone (no face
+  // pairs: nobody here reads them), and past the first pair only a nearer
+  // one is looked for: a pair with nothing under the best answers infinity,
+  // which is not nearer either, so the answer is the full walk's. Two
+  // parallel perforated walls 116 mm apart collected every face pair of
+  // their slots for nothing.
   for (const Body& x : ba)
     for (const Body& y : bb) {
       if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
         continue;
-      const collide::Gap gap = collide::Nearest(x.shape, glm::dmat4(1.0),
-                                                y.shape, glm::dmat4(1.0), 2.0);
+      // (A hair past the best, so no rounding of the squared bound can
+      // hide a pair nearer than it.)
+      const double below = out.known ? out.distance * (1.0 + 1e-9) + 1e-12
+                                     : std::numeric_limits<double>::infinity();
+      const collide::Gap gap = collide::Distance(
+          x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0), below);
       if (!gap.known)
         continue;
       if (!out.known || gap.distance < out.distance)
