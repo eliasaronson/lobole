@@ -132,6 +132,13 @@ const std::vector<KindSpec>& Specs() {
        {"document", "relation", "study", "quantity", "speed_rpm",
         "max_pressure_angle_deg"},
        {"document", "relation", "study", "quantity"}},
+      // A route's checks, where it stands or over a motion study
+      // (docs/requirements/README.md#route).
+      {"route",
+       false,
+       "assembly",
+       {"document", "route", "study", "checks", "clearance_to"},
+       {"document", "route"}},
       // A reading over a motion study's samples, and one number of its
       // curve (docs/requirements/README.md#motion-values).
       {"motion_value",
@@ -370,6 +377,29 @@ void ValidateValues(const std::string& kind, const json& m) {
       throw std::runtime_error(
           "study_probe quantity displacement_at needs `at`, the point "
           "[x, y, z] mm the face's motion is carried to");
+  } else if (kind == "route") {
+    if (!m.at("route").is_number_unsigned())
+      throw std::runtime_error("route's `route` is the route's id "
+                               "(list_routes)");
+    if (m.contains("study") && !m.at("study").is_number_unsigned())
+      throw std::runtime_error("route's `study` is a motion study's id");
+    if (m.contains("checks")) {
+      static const std::vector<std::string> known = {
+          "bend_radius",    "fit",       "clip_off_straight", "clip_spacing",
+          "does_not_reach", "clearance", "length_change",     "builds",
+          "moves"};
+      if (!m.at("checks").is_array() || m.at("checks").empty())
+        throw std::runtime_error("route's `checks` is a list of check names: " +
+                                 Join(known));
+      for (const json& c : m.at("checks"))
+        if (!c.is_string() || std::find(known.begin(), known.end(),
+                                        c.get<std::string>()) == known.end())
+          throw std::runtime_error("route check " + c.dump() +
+                                   " is not one of " + Join(known));
+    }
+    if (m.contains("clearance_to") && !m.at("clearance_to").is_array())
+      throw std::runtime_error("route's `clearance_to` is a list of "
+                               "occurrence paths");
   } else if (kind == "follower") {
     oneOf("quantity", {"liftoff_rpm", "drop_rpm", "pressure_angle_deg",
                        "deviation_mm", "deviation_deg", "gap_mm", "gap_deg"});

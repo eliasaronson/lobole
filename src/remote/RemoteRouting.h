@@ -32,6 +32,12 @@ std::span<const MethodDoc> RoutingMethodDocs();
 // beside it (docs/assemblies/routing.md#errors).
 nlohmann::json ErroredRoutesJson(const ui::AppState& state);
 
+// route_report's answer for `params` ({route?, study?, centreline?,
+// clearance_to?}), on the active assembly: what the `route` requirement
+// kind reads.
+nlohmann::json RouteReportJson(ui::AppState& state,
+                               const nlohmann::json& params);
+
 // The refusal of an edit that changed a route's part, or "" when `doc` is
 // not one or was not changed (`stampBefore` its save stamp before the call):
 // a route part's content is its route's to write.

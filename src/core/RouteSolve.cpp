@@ -199,10 +199,28 @@ std::string ShapeRefusal(const Route& r) {
   if (r.maxUnsupportedMm &&
       !(std::isfinite(*r.maxUnsupportedMm) && *r.maxUnsupportedMm > 0.0))
     return "`max_unsupported_mm` is above 0";
+  if (r.clearanceMm &&
+      !(std::isfinite(*r.clearanceMm) && *r.clearanceMm >= 0.0))
+    return "`clearance_mm` is 0 or more";
   if (r.nodes.size() < 2)
     return "a route runs between at least two nodes: a stop {stop: "
            "{occurrence, frame}} or a via point {via: {occurrence, "
            "point_mm}} at each end";
+  for (const RouteNode& n : r.nodes) {
+    if (n.radiusMm == 0.0)
+      continue;
+    const std::string what = "node " + std::to_string(n.id) +
+                             (n.name.empty() ? "" : " '" + n.name + "'");
+    if (!(std::isfinite(n.radiusMm) && n.radiusMm > 0.0))
+      return what + ": a soft via's `radius_mm` is above 0";
+    if (n.kind == RouteNodeKind::Stop)
+      return what + " is a stop: the run passes its frame's origin, so it "
+                    "takes no `radius_mm` (a via point does)";
+    if (r.kind == RouteKind::Rigid)
+      return what + ": a hard line bends at its via points, so they are "
+                    "where it bends, not soft (`radius_mm` is a hose's or "
+                    "a cable's)";
+  }
   for (size_t i = 0; i < r.nodes.size(); i++)
     for (size_t j = i + 1; j < r.nodes.size(); j++)
       if (r.nodes[i].id == r.nodes[j].id)
@@ -228,7 +246,16 @@ std::string ShapeRefusal(const Route& r) {
         if (r.fixedLengthMm)
           return "a route that branches has no one cut length: give it "
                  "`slack_pct`, not `fixed_length_mm`";
+        if (r.nodes[i].radiusMm > 0.0)
+          return "node " + std::to_string(r.nodes[i].id) +
+                 " is a breakout, where its branches meet: it is held, "
+                 "not soft (no `radius_mm`)";
       }
+    for (size_t i = 0; i < r.nodes.size(); i++)
+      if (r.nodes[i].radiusMm > 0.0 && tree->Degree(i) < 2)
+        return "node " + std::to_string(r.nodes[i].id) +
+               " is an end of the route: it is where the run ends, not a "
+               "place it passes near (no `radius_mm`)";
     if (!r.wires.empty()) {
       if (!r.type.empty() || r.section.odMm > 0.0)
         return "a loom's section is its wires' bundle in its sleeve: it "
@@ -312,6 +339,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
   h.F64(r.slackPct.value_or(-1.0));
   h.F64(r.fixedLengthMm.value_or(-1.0));
   h.F64(r.maxUnsupportedMm.value_or(-1.0));
+  h.F64(r.clearanceMm.value_or(-1.0));
   h.U64(r.segments.size());
   for (const auto& [a, b] : r.segments) {
     h.U64(a);
@@ -391,6 +419,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
       if (hit->mirrored)
         p.y = -p.y;
       rn.at = glm::dvec3(hit->world * glm::dvec4(p, 1.0));
+      rn.radiusMm = n.radiusMm;
     }
     h.U64(rn.id);
     h.U64(rn.stop ? 1 : 0);
@@ -399,6 +428,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
     h.F64(rn.boreMm.value_or(-1.0));
     h.F64(rn.stubMm.value_or(-1.0));
     h.F64(rn.internalMm.value_or(-1.0));
+    h.F64(rn.radiusMm);
     out.nodes.push_back(std::move(rn));
   }
   out.key = h.Digest();
@@ -609,8 +639,10 @@ struct ChainOut {
   std::vector<Solved::Segment> segs; // one per pair of consecutive nodes
   double minR = std::numeric_limits<double>::infinity();
   glm::dvec3 minAt{0.0};
-  double tautTotal = 0.0;
+  double tautTotal = 0.0, reachTotal = 0.0;
   std::string lengthMode;
+  // each soft via's id and where the run passes it
+  std::vector<std::pair<uint64_t, glm::dvec3>> moved;
 };
 
 void AddSampleTo(Solved::Branch& b, const glm::dvec3& p) {
@@ -640,6 +672,112 @@ glm::dvec3 FreeDirection(const glm::dvec3& p0, const glm::dvec3& p1,
   return l > 1e-9 ? d / l : c;
 }
 
+// Soft via points (docs/assemblies/routing.md#soft-via-points): each moves
+// inside its ball to where the run through it bends least. Scored as the
+// solve builds it: the taut span (hermite::Taut) between each pair of span
+// ends, each node's direction the one the solve gives it (a via's
+// Catmull-Rom, the others' held in `held`); a via's score is the tightest
+// radius of the spans its place shapes (the two it ends and their
+// neighbours, whose directions it turns), and it moves only to a place that
+// raises it -- a pattern search over its ball (the six axes and the
+// corner's inside, at its radius, a half and a quarter of it), in sweeps
+// over the vias. (A cheaper proxy -- each span a cubic with its chord's
+// tangents -- moved vias near a port to places the taut run bent tighter
+// through.)
+void RelaxSoftVias(std::vector<glm::dvec3>& P,
+                   const std::vector<std::optional<glm::dvec3>>& held,
+                   const std::vector<double>& radius,
+                   const std::vector<glm::dvec3>& centre) {
+  const size_t n = P.size();
+  const auto dirAt = [&](size_t i) {
+    if (held[i])
+      return *held[i];
+    const glm::dvec3 d = P[i + 1 < n ? i + 1 : i] - P[i > 0 ? i - 1 : i];
+    const double l = glm::length(d);
+    return l > 1e-9 ? d / l : glm::dvec3(1, 0, 0);
+  };
+  const auto spanRadius = [&](size_t i) {
+    if (glm::length(P[i + 1] - P[i]) < 1e-6)
+      return 0.0;
+    const hermite::Span sp =
+        hermite::Taut({P[i], dirAt(i), P[i + 1], dirAt(i + 1)});
+    const double r = hermite::MinRadius(sp);
+    return std::isinf(r) ? 1e12 : r;
+  };
+  const auto score = [&](size_t v) {
+    double m = std::numeric_limits<double>::infinity();
+    for (size_t i = v >= 2 ? v - 2 : 0; i <= v + 1 && i + 1 < n; i++)
+      m = std::min(m, spanRadius(i));
+    return m;
+  };
+  const auto project = [&](size_t v, glm::dvec3 x) {
+    const glm::dvec3 d = x - centre[v];
+    const double l = glm::length(d);
+    return l > radius[v] ? centre[v] + d * (radius[v] / l) : x;
+  };
+  for (int sweep = 0; sweep < 3; sweep++) {
+    bool moved = false;
+    for (size_t v = 1; v + 1 < n; v++) {
+      if (!(radius[v] > 0.0))
+        continue;
+      double best = score(v);
+      // the corner's inside: from the point toward its neighbours' middle
+      glm::dvec3 inside = 0.5 * (P[v - 1] + P[v + 1]) - P[v];
+      const double il = glm::length(inside);
+      inside = il > 1e-9 ? inside / il : glm::dvec3(0.0);
+      const glm::dvec3 dirs[] = {inside,    -inside,    {1, 0, 0}, {-1, 0, 0},
+                                 {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+      for (const double f : {1.0, 0.5, 0.25}) {
+        bool better = true;
+        for (int step = 0; better && step < 24; step++) {
+          better = false;
+          const glm::dvec3 from = P[v];
+          for (const glm::dvec3& d : dirs) {
+            if (glm::length(d) < 0.5)
+              continue;
+            const glm::dvec3 x = project(v, from + d * (f * radius[v]));
+            if (glm::length(x - from) < 1e-6)
+              continue;
+            P[v] = x;
+            const double sc = score(v);
+            if (sc > best * (1.0 + 1e-6)) {
+              best = sc;
+              better = true;
+              moved = true;
+              break;
+            }
+            P[v] = from;
+          }
+        }
+      }
+    }
+    if (!moved)
+      break;
+  }
+}
+
+// What a span is built as at a length (docs/assemblies/routing.md#reach):
+// the cubic of that length (AtLength: its taut shape's ratio, or the
+// roundest of that length when that bends under the minimum); and when even
+// that bends tighter than `rMin`, arc-straight-arc of that length on the
+// largest radius that makes it, when there is one. A span already round
+// enough keeps its cubic.
+hermite::Pieces ShapeAt(const hermite::Ends& e, const hermite::Span& taut,
+                        double length, double rMin, bool* met) {
+  const auto at = hermite::AtLength(e, length, rMin, &taut);
+  *met = at.met;
+  if (at.met && (rMin <= 0.0 || hermite::MinRadius(at.span) >= rMin))
+    return {at.span};
+  if (rMin > 0.0) {
+    const hermite::Csc c = hermite::ArcStraightArcOfLength(e, length, rMin);
+    if (c.ok) {
+      *met = true;
+      return c.pieces;
+    }
+  }
+  return {at.span};
+}
+
 bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                 std::string* why) {
   const std::vector<ResolvedNode>& nodes = in.nodes;
@@ -660,6 +798,39 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     const double l = glm::length(v);
     return l > 1e-9 ? v / l : fallback;
   };
+  // Soft vias first: where the run passes them decides every direction.
+  {
+    bool any = false;
+    std::vector<double> rad(n, 0.0);
+    std::vector<glm::dvec3> centre = P;
+    std::vector<std::optional<glm::dvec3>> held(n);
+    for (size_t i = 0; i < n; i++) {
+      if (!nodes[i].stop && i > 0 && i + 1 < n)
+        rad[i] = nodes[i].radiusMm;
+      any = any || rad[i] > 0.0;
+      if (nodes[i].stop && i == 0)
+        held[i] = nodes[i].z;
+      else if (nodes[i].stop && i + 1 == n)
+        held[i] = -nodes[i].z;
+      else if (i == 0 && in.t0)
+        held[i] = *in.t0;
+      else if (i + 1 == n && in.t1)
+        held[i] = *in.t1;
+    }
+    // a clip's sense is its axis's nearer one, read from the declared
+    // places, and held while the vias move
+    for (size_t i = 1; i + 1 < n; i++)
+      if (nodes[i].stop)
+        held[i] = glm::dot(nodes[i].z, P[i + 1] - P[i - 1]) >= 0.0
+                      ? nodes[i].z
+                      : -nodes[i].z;
+    if (any) {
+      RelaxSoftVias(P, held, rad, centre);
+      for (size_t i = 0; i < n; i++)
+        if (rad[i] > 0.0)
+          out.moved.push_back({nodes[i].id, P[i]});
+    }
+  }
   for (size_t i = 0; i < n; i++) {
     const glm::dvec3 prev = P[i > 0 ? i - 1 : i],
                      next = P[i + 1 < n ? i + 1 : i];
@@ -693,170 +864,211 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   if (in.free1)
     T[n - 1] = FreeDirection(P[n - 2], P[n - 1], T[n - 2], false);
 
+  const double Rmin = in.rMin;
   std::vector<hermite::Ends> ends(n - 1);
   std::vector<hermite::Span> spans(n - 1);
-  std::vector<double> taut(n - 1);
-  double tautSum = 0.0;
+  std::vector<double> taut(n - 1), reach(n - 1);
+  double tautSum = 0.0, reachSum = 0.0;
   for (size_t i = 0; i + 1 < n; i++) {
     ends[i] = {P[i], T[i], P[i + 1], T[i + 1]};
     spans[i] = hermite::Taut(ends[i]);
     taut[i] = hermite::Length(spans[i]);
     tautSum += taut[i];
   }
+  // The shortest each span can be and keep its radius: arc-straight-arc on
+  // it, or the taut cubic when that is shorter (or no such path is found).
+  const auto reachOf = [&](size_t i) {
+    const hermite::Csc c =
+        hermite::ArcStraightArc(ends[i], std::max(Rmin, 1e-3));
+    return c.ok ? std::min(c.lengthMm, taut[i]) : taut[i];
+  };
+  for (size_t i = 0; i + 1 < n; i++) {
+    reach[i] = reachOf(i);
+    reachSum += reach[i];
+  }
   const double stubs = stubA + stubB;
   const double tautTotal = tautSum + stubs;
+  const double reachTotal = reachSum + stubs;
   out.tautTotal = tautTotal;
+  out.reachTotal = reachTotal;
   double spanTotal = tautSum;
+  bool shorter = false; // a fixed length between the reach and taut
   if (r.fixedLengthMm) {
     out.lengthMode = "fixed";
-    if (*r.fixedLengthMm < tautTotal - 1e-6) {
+    if (*r.fixedLengthMm < reachTotal - 1e-6) {
       if (why)
         *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
-               " mm is " + Fmt(tautTotal - *r.fixedLengthMm) +
-               " mm short of the " + Fmt(tautTotal) +
-               " mm the run takes taut where its parts stand now: cut it "
-               "longer, or move its ends closer";
+               " mm is " + Fmt(reachTotal - *r.fixedLengthMm) +
+               " mm short of the " + Fmt(reachTotal) +
+               " mm the shortest run keeping its " + Fmt(Rmin) +
+               " mm radius takes where its parts stand now (arc, straight, "
+               "arc): cut it longer, or move its ends closer";
       return false;
     }
     spanTotal = *r.fixedLengthMm - stubs;
+    shorter = spanTotal < tautSum - 1e-6;
   } else if (r.slackPct && *r.slackPct > 0.0) {
     out.lengthMode = "slack";
     spanTotal = tautTotal * (1.0 + *r.slackPct / 100.0) - stubs;
   } else {
     out.lengthMode = "taut";
   }
-  const double Rmin = in.rMin;
-  // The extra length goes where it bends the run least: in equal steps,
-  // each to the span whose taking it leaves the route's tightest radius
-  // largest. (Shared in proportion to taut length, a long near-straight
-  // span took most of it, and a cubic whose ends point along its chord can
-  // only lengthen by folding back: a cusp.)
-  // A via point holds the run's position, not its direction. Taut, the
-  // run passes it along the Catmull-Rom direction; given length to place,
-  // each via's direction turns (up to ~70 degrees, two angles, by golden
-  // sections) to the one whose two spans, sharing their length, bend
-  // least tightly: a cubic whose ends are held along its chord could only
-  // take the length by folding.
-  if (spanTotal - tautSum > 1e-6) {
-    const std::vector<glm::dvec3> crT = T;
-    std::vector<double> share(n - 1);
-    for (size_t i = 0; i + 1 < n; i++)
-      share[i] = taut[i] * spanTotal / std::max(tautSum, 1e-9);
-    for (size_t v = 1; v + 1 < n; v++) {
-      if (nodes[v].stop)
-        continue;
-      const glm::dvec3 cr = T[v];
-      const glm::dvec3 e1 = glm::normalize(
-          glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
-                                              : glm::dvec3(1, 0, 0)));
-      const glm::dvec3 e2 = glm::cross(cr, e1);
-      const double both = share[v - 1] + share[v];
-      double ga = 0.0, gb = 0.0;
-      const auto score = [&](double a, double b) {
-        const glm::dvec3 d =
-            glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
-        const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
-        const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
-        // (scored cheaply: the length split by the chords, each span with
-        // equal magnitudes; the shapes are solved properly below)
-        const double c0 = glm::length(P[v] - P[v - 1]),
-                     c1 = glm::length(P[v + 1] - P[v]);
-        const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
-        const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
-        const auto a0 =
-            hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
-        const auto a1 =
-            hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
-        if (!a0.met || !a1.met)
-          return 1e12;
-        const double cap = 10.0 * both;
-        return -std::min({hermite::MinRadius(a0.span),
-                          hermite::MinRadius(a1.span), cap}) +
-               1e-6 * (a * a + b * b);
-      };
-      constexpr double kTurn = 1.2; // radians, each way
-      ga =
-          MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn, kTurn);
-      gb =
-          MinimiseScalar([&](double b) { return score(ga, b); }, -kTurn, kTurn);
-      ga =
-          MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn, kTurn);
-      if (score(ga, gb) < score(0.0, 0.0))
-        T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
-    }
-    // The spans a turned via touches, taut again; kept only while the run
-    // still has length to place (a turn that made it longer taut than its
-    // length is undone).
-    auto ends2 = ends;
-    auto spans2 = spans;
-    auto taut2 = taut;
-    double sum2 = 0.0;
+  // Each span's shape, in pieces: one cubic, or arc-straight-arc.
+  std::vector<hermite::Pieces> shape(n - 1);
+  for (size_t i = 0; i + 1 < n; i++)
+    shape[i] = {spans[i]};
+  if (shorter) {
+    // Shorter than taut: each span between its shortest and its taut, by
+    // the same fraction of the difference.
+    const double frac = tautSum - reachSum > 1e-9
+                            ? (spanTotal - reachSum) / (tautSum - reachSum)
+                            : 1.0;
     for (size_t i = 0; i + 1 < n; i++) {
-      if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
-        ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
-        spans2[i] = hermite::Taut(ends2[i]);
-        taut2[i] = hermite::Length(spans2[i]);
-      }
-      sum2 += taut2[i];
-    }
-    if (sum2 < spanTotal - 1e-6) {
-      ends = std::move(ends2);
-      spans = std::move(spans2);
-      taut = std::move(taut2);
-      tautSum = sum2;
-    } else {
-      T = crT;
-    }
-  }
-  std::vector<double> target = taut;
-  const double extra = spanTotal - tautSum;
-  if (extra > 1e-6) {
-    const auto radiusAt = [&](size_t i, double L) {
-      if (L <= taut[i] + 1e-9)
-        return hermite::MinRadius(spans[i]);
-      const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-      return at.met ? hermite::MinRadius(at.span) : 0.0;
-    };
-    std::vector<double> rr(n - 1);
-    for (size_t i = 0; i + 1 < n; i++)
-      rr[i] = radiusAt(i, target[i]);
-    constexpr int kSteps = 24;
-    const double step = extra / kSteps;
-    for (int k = 0; k < kSteps; k++) {
-      size_t best = 0;
-      double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
-      for (size_t j = 0; j + 1 < n; j++) {
-        const double rj = radiusAt(j, target[j] + step);
-        double m = rj;
-        for (size_t i = 0; i + 1 < n; i++)
-          if (i != j)
-            m = std::min(m, rr[i]);
-        if (m > bestMin * (1.0 + 1e-9) ||
-            (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)) {
-          best = j;
-          bestMin = m;
-          bestOwn = rj;
-          bestR = rj;
-        }
-      }
-      target[best] += step;
-      rr[best] = bestR;
-    }
-  }
-  for (size_t i = 0; i + 1 < n; i++) {
-    if (target[i] > taut[i] + 1e-6) {
-      const auto at = hermite::AtLength(ends[i], target[i], Rmin, &spans[i]);
-      if (!at.met) {
+      const double L = reach[i] + (taut[i] - reach[i]) * frac;
+      bool met = false;
+      shape[i] = ShapeAt(ends[i], spans[i], L, Rmin, &met);
+      if (!met) {
         if (why)
           *why = "the span from " + nodes[i].label + " to " +
-                 nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
-                 " mm long";
+                 nodes[i + 1].label + " cannot be made " + Fmt(L) + " mm long";
         return false;
       }
-      spans[i] = at.span;
-    } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
-      // taut and too tight: the roundest of its length
-      spans[i] = hermite::AtLength(ends[i], taut[i], Rmin, &spans[i]).span;
+    }
+  } else {
+    // The extra length goes where it bends the run least: in equal steps,
+    // each to the span whose taking it leaves the route's tightest radius
+    // largest. (Shared in proportion to taut length, a long near-straight
+    // span took most of it, and a cubic whose ends point along its chord
+    // can only lengthen by folding back: a cusp.)
+    // A via point holds the run's position, not its direction. Taut, the
+    // run passes it along the Catmull-Rom direction; given length to place,
+    // each via's direction turns (up to ~70 degrees, two angles, by golden
+    // sections) to the one whose two spans, sharing their length, bend
+    // least tightly: a cubic whose ends are held along its chord could only
+    // take the length by folding.
+    if (spanTotal - tautSum > 1e-6) {
+      const std::vector<glm::dvec3> crT = T;
+      std::vector<double> share(n - 1);
+      for (size_t i = 0; i + 1 < n; i++)
+        share[i] = taut[i] * spanTotal / std::max(tautSum, 1e-9);
+      for (size_t v = 1; v + 1 < n; v++) {
+        if (nodes[v].stop)
+          continue;
+        const glm::dvec3 cr = T[v];
+        const glm::dvec3 e1 = glm::normalize(
+            glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
+                                                : glm::dvec3(1, 0, 0)));
+        const glm::dvec3 e2 = glm::cross(cr, e1);
+        const double both = share[v - 1] + share[v];
+        double ga = 0.0, gb = 0.0;
+        const auto score = [&](double a, double b) {
+          const glm::dvec3 d =
+              glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
+          const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
+          const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
+          // (scored cheaply: the length split by the chords, each span with
+          // equal magnitudes; the shapes are solved properly below)
+          const double c0 = glm::length(P[v] - P[v - 1]),
+                       c1 = glm::length(P[v + 1] - P[v]);
+          const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
+          const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
+          const auto a0 =
+              hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
+          const auto a1 =
+              hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
+          if (!a0.met || !a1.met)
+            return 1e12;
+          const double cap = 10.0 * both;
+          return -std::min({hermite::MinRadius(a0.span),
+                            hermite::MinRadius(a1.span), cap}) +
+                 1e-6 * (a * a + b * b);
+        };
+        constexpr double kTurn = 1.2; // radians, each way
+        ga = MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn,
+                            kTurn);
+        gb = MinimiseScalar([&](double b) { return score(ga, b); }, -kTurn,
+                            kTurn);
+        ga = MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn,
+                            kTurn);
+        if (score(ga, gb) < score(0.0, 0.0))
+          T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
+      }
+      // The spans a turned via touches, taut again; kept only while the
+      // run still has length to place (a turn that made it longer taut
+      // than its length is undone).
+      auto ends2 = ends;
+      auto spans2 = spans;
+      auto taut2 = taut;
+      double sum2 = 0.0;
+      for (size_t i = 0; i + 1 < n; i++) {
+        if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
+          ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
+          spans2[i] = hermite::Taut(ends2[i]);
+          taut2[i] = hermite::Length(spans2[i]);
+        }
+        sum2 += taut2[i];
+      }
+      if (sum2 < spanTotal - 1e-6) {
+        ends = std::move(ends2);
+        spans = std::move(spans2);
+        taut = std::move(taut2);
+        tautSum = sum2;
+      } else {
+        T = crT;
+      }
+    }
+    std::vector<double> target = taut;
+    const double extra = spanTotal - tautSum;
+    if (extra > 1e-6) {
+      const auto radiusAt = [&](size_t i, double L) {
+        if (L <= taut[i] + 1e-9)
+          return hermite::MinRadius(spans[i]);
+        const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
+        return at.met ? hermite::MinRadius(at.span) : 0.0;
+      };
+      std::vector<double> rr(n - 1);
+      for (size_t i = 0; i + 1 < n; i++)
+        rr[i] = radiusAt(i, target[i]);
+      constexpr int kSteps = 24;
+      const double step = extra / kSteps;
+      for (int k = 0; k < kSteps; k++) {
+        size_t best = 0;
+        double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
+        for (size_t j = 0; j + 1 < n; j++) {
+          const double rj = radiusAt(j, target[j] + step);
+          double m = rj;
+          for (size_t i = 0; i + 1 < n; i++)
+            if (i != j)
+              m = std::min(m, rr[i]);
+          if (m > bestMin * (1.0 + 1e-9) ||
+              (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)) {
+            best = j;
+            bestMin = m;
+            bestOwn = rj;
+            bestR = rj;
+          }
+        }
+        target[best] += step;
+        rr[best] = bestR;
+      }
+    }
+    for (size_t i = 0; i + 1 < n; i++) {
+      shape[i] = {spans[i]}; // (a via turned above may have changed it)
+      if (target[i] > taut[i] + 1e-6) {
+        bool met = false;
+        shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, &met);
+        if (!met) {
+          if (why)
+            *why = "the span from " + nodes[i].label + " to " +
+                   nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
+                   " mm long";
+          return false;
+        }
+      } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
+        // taut and too tight: the roundest of its length
+        bool met = false;
+        shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, &met);
+      }
     }
   }
 
@@ -880,20 +1092,27 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   b.nodeS.assign(n, 0.0);
   for (size_t i = 0; i + 1 < n; i++) {
     b.nodeS[i] = i == 0 ? 0.0 : s;
-    hp.push_back(spans[i].p0);
-    ht.push_back(spans[i].m0);
-    ht.push_back(spans[i].m1);
-    for (int k = 0; k <= 48; k++)
-      AddSampleTo(b, spans[i].At(k / 48.0));
-    const double L = hermite::Length(spans[i]);
+    const int perPiece = std::max(
+        8, 48 / static_cast<int>(std::max<size_t>(shape[i].size(), 1)));
+    for (const hermite::Span& pc : shape[i]) {
+      hp.push_back(pc.p0);
+      ht.push_back(pc.m0);
+      ht.push_back(pc.m1);
+      for (int k = 0; k <= perPiece; k++)
+        AddSampleTo(b, pc.At(k / static_cast<double>(perPiece)));
+    }
+    const double L = hermite::Length(shape[i]);
     glm::dvec3 where{0.0};
-    const double rad = hermite::MinRadius(spans[i], &where);
+    const double rad = hermite::MinRadius(shape[i], &where);
     Solved::Segment seg;
     seg.from = nodes[i].id;
     seg.to = nodes[i + 1].id;
     seg.diameterMm = in.odMm;
-    seg.lengthMm = L + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
-    seg.tautMm = taut[i] + (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
+    const double stubsHere =
+        (i == 0 ? stubA : 0.0) + (i + 2 == n ? stubB : 0.0);
+    seg.lengthMm = L + stubsHere;
+    seg.tautMm = taut[i] + stubsHere;
+    seg.reachMm = reach[i] + stubsHere;
     seg.minRadiusMm = std::isinf(rad) ? 0.0 : rad;
     if (!std::isinf(rad))
       seg.tightestAt = where;
@@ -919,19 +1138,26 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   // A run bent tighter than its own radius folds through itself: no tube
   // can be swept along it (the Pipe refuses it), so it does not build --
   // an error, where a bend under the type's minimum is a finding. The 5 %
-  // is the swept arcs' own tolerance against the sampled curvature.
+  // is the swept arcs' own tolerance against the sampled curvature. A span
+  // that turns back on itself (MinRadius 0) is the same fold.
   if (!std::isinf(minR) && minR < 1.05 * in.odMm / 2.0) {
     if (why)
-      *why = "the run bends on a " + Fmt(minR) + " mm radius at (" +
+      *why = (minR <= 0.0
+                  ? "the run folds back on itself at ("
+                  : "the run bends on a " + Fmt(minR) + " mm radius at (") +
              Fmt(minAt.x) + ", " + Fmt(minAt.y) + ", " + Fmt(minAt.z) +
-             "), tighter than its own " + Fmt(in.odMm / 2.0) +
-             " mm radius: the tube would fold through itself -- " +
+             (minR <= 0.0 ? ")"
+                          : "), tighter than its own " + Fmt(in.odMm / 2.0) +
+                                " mm radius") +
+             ": the tube would fold through itself -- " +
              (out.lengthMode == "taut"
                   ? std::string("move a node so the run turns more gently "
                                 "there")
                   : std::string("its length cannot be placed without a "
-                                "fold: add a via point off the line, or "
-                                "cut it shorter"));
+                                "fold (a span whose ends point along its "
+                                "chord, as between two coaxial clips, "
+                                "lengthens only by folding back): add a via "
+                                "point off the line, or cut it shorter"));
     return false;
   }
   return true;
@@ -1129,6 +1355,13 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     }
     if (!SolveChain(r, in, outs[k], why))
       return nullptr;
+    for (const auto& [id, at] : outs[k].moved)
+      for (SolvedNode& sn : solved->nodes)
+        if (sn.id == id) {
+          sn.soft = true;
+          sn.offsetMm = glm::length(at - sn.at);
+          sn.at = at;
+        }
     for (size_t i = 0; i < b.edges.size(); i++)
       segOfEdge[b.edges[i]] = solved->segments.size() + i;
     for (Solved::Segment g : outs[k].segs) {
@@ -1164,6 +1397,8 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   if (brs.size() == 1) {
     // a chain: its centreline is the run's (Solved::hermitePoints, nodeS)
     const Solved::Branch& b = solved->branches.front();
+    solved->tautMm = outs[0].tautTotal;
+    solved->reachMm = outs[0].reachTotal;
     solved->hermitePoints = b.hermitePoints;
     solved->hermiteTangents = b.hermiteTangents;
     solved->samples = b.samples;
@@ -1201,9 +1436,12 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     c.name = "does_not_reach";
     c.status = "pass";
     c.value = *r.fixedLengthMm;
-    c.limit = outs[0].tautTotal;
-    c.note = "its " + Fmt(*r.fixedLengthMm) + " mm reaches: taut it would be " +
-             Fmt(outs[0].tautTotal) + " mm here";
+    c.limit = outs[0].reachTotal;
+    c.note = "its " + Fmt(*r.fixedLengthMm) +
+             " mm reaches: the shortest run keeping its " + Fmt(brR[0]) +
+             " mm radius is " + Fmt(outs[0].reachTotal) +
+             " mm here (arc, straight, arc), the one that bends least " +
+             Fmt(outs[0].tautTotal) + " mm";
     solved->checks.push_back(c);
   }
   // the diameter at each node: its branch's (a breakout's, its trunk's)

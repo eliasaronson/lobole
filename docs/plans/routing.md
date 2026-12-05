@@ -15,13 +15,6 @@ costs:
   the hose stays where it was. design-realism.md asks for a hose "routed from
   the port's own face, so it follows the port when the part moves". Today
   only a generator re-run can do that.
-- **The checks over a motion are the generator's.** fs_ev's
-  `stage_systems.hose_motion` poses each corner by hand (`H.solve_pose`),
-  puts a marker Frame at each pose of the hose's moving end and solves a
-  temporary route there at the hose's cut length: the app's shape, but a
-  loop per generator, and no clearance to anything but the tire. The phase
-  cables and the LV loom are not checked over travel and lock at all
-  (docs/plans/formula-student-ev.md item 9).
 - **Nothing reads a length off a run.** The BOM has no length column. A
   cable's diameter does not depend on the wires inside it. A hose's cut
   length is whatever the generator rounded up to.
@@ -272,38 +265,11 @@ is a placed part and the loom is one.
 
 ### Checks
 
-`route_report {route, study?}` answers each of these, per route and per
-segment. Each is a row with `pass`, the worst place (a world point and a
-node pair), and the number. Each is also a requirement kind, so a generator
-declares them like `clearance` (`src/remote/RemoteRequirements.cpp`):
-
-| check | what |
-|---|---|
-| `bend_radius` | smallest radius on the solved curve (sampled κ for a span; the former for rigid) vs `min_bend_radius` |
-| `fit` | each stop's `bore_mm` against the run's diameter there: larger than the bore fails; unchecked without a bore |
-| `clip_spacing` | longest unsupported length between stops along the curve vs `max_unsupported_mm`, when the route declares one |
-| `clearance` | nearest distance from the tube to every other body, except the stops' own occurrences within their stub |
-| `does_not_reach` | fixed length shorter than taut at a pose |
-| `length_change` | over a motion: the taut length's range against the route's length |
-
-**Over a motion** (R4): the check follows `follower::Check`
-(`src/core/FollowerCheck.h`).
-
-- It reads a study's stored samples (`motion::Sample::worlds`, `leaves`),
-  re-solves the centrelines at each sample at the route's fixed length (or
-  its static length under slack), and reports the extreme of each check
-  with the pose (t, driver value) where it occurs.
-- Clearance per pose uses `collide::Nearest` (`src/core/MeshCollide.h`)
-  between a tube mesh swept from the centreline polyline (built directly,
-  no OCC) and the other occurrences' meshes from the study's `MeshCache`.
-- The route parts are left out of the study's own clash sweep: there they
-  would be a fixed solid while their clips move. Their clearance is this
-  check's.
-
-This replaces fs_ev's `stage_systems.hose_motion`, which poses the
-corner itself and solves a temporary route per pose. This check measures
-the shape that is built, at the poses the study holds, against every
-occurrence.
+Landed with R4: docs/assemblies/routing.md#checks is what a route checks,
+#clearance its gap to what is around it, #over-a-motion its checks at
+every sample of a motion study (the `route` requirement kind beside
+them), #reach the shortest run a fixed length is judged against, and
+#soft-via-points the via a run passes near.
 
 ## RPC, SDK, MCP
 
@@ -322,7 +288,7 @@ refused before the handler runs, and every unit is in the name
 | `list_route_types` | `kind?, fits_bore_mm?` | |
 | `add_route_type` | a project entry: `name, kind, od_mm, wall_mm?, min_bend_radius_mm \| min_bend_ratio, kg_per_m?, material?, colour?, former_radius_mm?` | |
 | `set_route_wires` | `route, wires:object[]` | |
-| `route_report` | `route?, study?` (R2 landed it without `study`; R4 adds it) | Deferrable |
+| `route_report` | `route?, study?, centreline?, clearance_to?` (landed: docs/assemblies/routing.md#over-a-motion) | Deferrable |
 | `export_route_cut_list` | `route, path` | NotInBatch |
 
 - **Node forms.**
@@ -456,16 +422,11 @@ routing page in docs/assemblies (linked from its README), and its tests tagged `
    (generators/fs_ev/fs_loom.py). (`harness_lengths`, which this step was
    to replace, measures the phase cables' length outside the frame for
    EV 4.4.3, not the LV loom; it stays.)
-3. **R4: over a motion.**
-   - What lands: `route_report {study}`, clearance per pose,
-     `length_change`, and the requirement kinds.
-   - Verified by:
-     - A test on a slider-crank whose hose must reach at both ends of
-       stroke and fails at a shorter fixed length.
-     - fs_ev's phase cables, motor hoses and brake hoses run over the
-       corner's travel × lock study. This replaces
-       `stage_systems.hose_motion`, and closes the systems-in-motion item
-       of docs/plans/formula-student-ev.md.
+3. **R4: over a motion**: landed; docs/assemblies/routing.md
+   (#clearance, #over-a-motion, #reach, #soft-via-points) is what it
+   built, and fs_ev's brake hoses, motor hoses and phase cables are checked
+   over the corner's travel and lock by it
+   (`stage_systems.routes_over_motion`, generators/fs_ev/README.md).
 4. **R5: GUI.**
    - What lands: the Route command, port glyphs, the port-to-port drag,
      clip drop, live re-route during a gizmo drag, via handles, and the

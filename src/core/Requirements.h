@@ -71,6 +71,7 @@ inline constexpr const char* kMeasureKinds[] = {
     "motion_value",      // a reading over a motion study: at, slope, span
     "min_radius",        // a part's sharpest convex turn, mm (0: sharp)
     "contained_in",      // how far a lies outside the volume b, mm
+    "route",             // route_report: a route's checks (over a study)
 };
 inline constexpr const char* kBoundKinds[] = {"at_most", "at_least", "within",
                                               "pass"};

@@ -286,6 +286,10 @@ std::shared_ptr<const Mesh> CachedMesh(const CADShape& s) {
 
 } // namespace
 
+std::shared_ptr<const Mesh> Cached(const CADShape& shape) {
+  return CachedMesh(shape);
+}
+
 std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
                                         double deflectionMm) {
   auto mesh = std::shared_ptr<Mesh>(new Mesh());

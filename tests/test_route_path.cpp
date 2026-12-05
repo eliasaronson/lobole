@@ -15,6 +15,7 @@
 #include <cmath>
 
 using Catch::Matchers::ContainsSubstring;
+constexpr double kPiOver2 = 1.5707963267948966;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 namespace H = route::hermite;
@@ -147,13 +148,184 @@ TEST_CASE("No slack is the taut run, and a fixed length is met", "[route]") {
       sum += s.lengthMm;
     CHECK_THAT(sum, WithinAbs(L, 0.01));
   }
-  // Shorter than taut: does_not_reach, naming the shortfall.
+  // Shorter than the shortest run that keeps its radius: does_not_reach,
+  // naming the shortfall from that.
+  REQUIRE(a->reachMm > 0.0);
+  CHECK(a->reachMm <= a->tautMm + 1e-9);
   Route shorter = Hose();
-  shorter.fixedLengthMm = a->lengthMm - 20.0;
+  shorter.fixedLengthMm = a->reachMm - 20.0;
   std::string why;
   CHECK_FALSE(Solve(shorter, HoseSection(), nodes, &why));
   CHECK_THAT(why, ContainsSubstring("does_not_reach"));
   CHECK_THAT(why, ContainsSubstring("20 mm short"));
+}
+
+// The shortest run that keeps a radius
+// (docs/assemblies/routing.md#reach): a quarter turn between (0, 0) along X
+// and (100, 100) along Y on a 30 mm radius is an eighth turn, a straight of
+// 70 sqrt 2 at 45 degrees and an eighth turn.
+TEST_CASE("Arc-straight-arc is the shortest run that keeps its radius",
+          "[route]") {
+  const H::Ends e{{0, 0, 0}, {1, 0, 0}, {100, 100, 0}, {0, 1, 0}};
+  const H::Csc c = H::ArcStraightArc(e, 30.0);
+  REQUIRE(c.ok);
+  const double want = 30.0 * kPiOver2 + 70.0 * std::sqrt(2.0);
+  CHECK_THAT(c.lengthMm, WithinAbs(want, 1e-6));
+  // its pieces are the path: as long, and as round
+  CHECK_THAT(H::Length(c.pieces), WithinRel(want, 1e-4));
+  CHECK_THAT(H::MinRadius(c.pieces), WithinRel(30.0, 2e-3));
+  CHECK(glm::length(c.pieces.front().p0 - e.p0) < 1e-9);
+  CHECK(glm::length(c.pieces.back().p1 - e.p1) < 1e-9);
+  // on a larger radius it is longer, up to the one arc of 100
+  const H::Csc one = H::ArcStraightArc(e, 100.0);
+  REQUIRE(one.ok);
+  CHECK_THAT(one.lengthMm, WithinAbs(100.0 * kPiOver2, 1e-6));
+  // a length between: the largest radius that makes it
+  const H::Csc mid = H::ArcStraightArcOfLength(e, 150.0, 30.0);
+  REQUIRE(mid.ok);
+  CHECK(mid.radiusMm > 30.0);
+  CHECK(mid.radiusMm < 100.0);
+  CHECK_THAT(mid.lengthMm, WithinAbs(150.0, 1e-3));
+  CHECK(H::MinRadius(mid.pieces) >= 0.99 * mid.radiusMm);
+  // shorter than the shortest on its radius: none
+  CHECK_FALSE(H::ArcStraightArcOfLength(e, want - 1.0, 30.0).ok);
+}
+
+// friction-routing.md 9: the cubic that bends least between two ends 90
+// degrees apart is ~25 % longer than the shortest run keeping the radius,
+// and a cut length between the two was refused as not reaching.
+TEST_CASE("A cut length between the shortest and the least-bending run "
+          "reaches, keeping its radius",
+          "[route]") {
+  // ends 532 mm apart, a quarter turn between their directions
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {0, 0, 0}, {1, 0, 0}, 0.0),
+      Port(2, {400, 350, 0}, {0, -1, 0}, 0.0)};
+  const auto taut = Solve(Hose(), HoseSection(33.0), nodes);
+  REQUIRE(taut);
+  INFO("taut " << taut->tautMm << ", reach " << taut->reachMm);
+  CHECK(taut->reachMm < taut->tautMm - 20.0);
+  Route mid = Hose();
+  mid.fixedLengthMm = 0.5 * (taut->reachMm + taut->tautMm);
+  std::string why;
+  const auto m = Solve(mid, HoseSection(33.0), nodes, &why);
+  INFO(why);
+  REQUIRE(m);
+  CHECK_THAT(m->lengthMm, WithinAbs(*mid.fixedLengthMm, 0.01));
+  CHECK(m->checks.front().name == "bend_radius");
+  CHECK(m->checks.front().status == "pass");
+  bool reachRow = false;
+  for (const route::Check& c : m->checks)
+    if (c.name == "does_not_reach") {
+      reachRow = true;
+      CHECK(c.status == "pass");
+      CHECK_THAT(c.limit, WithinAbs(taut->reachMm, 1e-6));
+    }
+  CHECK(reachRow);
+}
+
+// friction-routing.md 1: slack between two coaxial clips folded the span
+// back on its own axis, and its radius read 0, a straight.
+TEST_CASE("A span that folds back reads as a fold, not as a straight",
+          "[route]") {
+  const H::Span fold{{0, 0, 0}, {35, 0, 0}, {204.6, 0, 0}, {204.6, 0, 0}};
+  glm::dvec3 at{0.0};
+  CHECK(H::MinRadius(fold, &at) == 0.0);
+  CHECK_THAT(at.y, WithinAbs(0.0, 1e-9)); // on the clips' axis, turning back
+  CHECK(at.x > 0.0);
+  CHECK(at.x < 35.0);
+  // A route through two coaxial clips gives its slack to the span that
+  // can bend, and the clips' span stays straight.
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {0, 0, 0}, {1, 0, 0}), Port(2, {100, 0, 0}, {1, 0, 0}),
+      Port(3, {135, 0, 0}, {1, 0, 0}), Port(4, {300, 120, 0}, {0, -1, 0})};
+  Route slack = Hose();
+  slack.slackPct = 4.0;
+  std::string why;
+  const auto s = Solve(slack, HoseSection(20.0), nodes, &why);
+  INFO(why);
+  REQUIRE(s);
+  REQUIRE(s->segments.size() == 3);
+  CHECK_THAT(s->segments[1].lengthMm, WithinAbs(35.0, 0.05));
+  // All coaxial, the only place for slack is a fold: it does not build.
+  const std::vector<route::ResolvedNode> line = {
+      Port(1, {0, 0, 0}, {1, 0, 0}), Port(2, {100, 0, 0}, {1, 0, 0}),
+      Port(3, {135, 0, 0}, {1, 0, 0}), Port(4, {300, 0, 0}, {-1, 0, 0})};
+  CHECK_FALSE(Solve(slack, HoseSection(20.0), line, &why));
+  CHECK_THAT(why, ContainsSubstring("folds back"));
+}
+
+// friction-routing.md (the loom): a polyline's corner pinned as a via kinks
+// a bundle that bends on 90 mm; a soft via lets it pass where it bends
+// least, within its radius.
+TEST_CASE("A soft via lets the run round a corner within its radius",
+          "[route]") {
+  const auto corner = [](double radius) {
+    route::ResolvedNode v = Point(2, {200, 0, 0});
+    v.radiusMm = radius;
+    return std::vector<route::ResolvedNode>{
+        Port(1, {0, 0, 0}, {1, 0, 0}, 0.0), v,
+        Port(3, {200, 200, 0}, {0, -1, 0}, 0.0)};
+  };
+  const auto hard = Solve(Hose(), HoseSection(90.0), corner(0.0));
+  REQUIRE(hard);
+  CHECK(hard->checks.front().status == "fail");
+  CHECK_FALSE(hard->nodes[1].soft);
+  const auto soft = Solve(Hose(), HoseSection(90.0), corner(60.0));
+  REQUIRE(soft);
+  INFO("hard " << hard->minRadiusMm << " mm, soft " << soft->minRadiusMm
+               << " mm, moved " << soft->nodes[1].offsetMm << " mm");
+  CHECK(soft->minRadiusMm > 1.4 * hard->minRadiusMm);
+  // A ball that reaches the quarter circle of 200 lets the run take it:
+  // its 90 mm bend passes.
+  const auto round = Solve(Hose(), HoseSection(90.0), corner(100.0));
+  REQUIRE(round);
+  CHECK(round->checks.front().status == "pass");
+  CHECK(soft->nodes[1].soft);
+  CHECK(soft->nodes[1].offsetMm > 5.0);
+  CHECK(soft->nodes[1].offsetMm <= 60.0 + 1e-9);
+  // it moved inside the corner, toward the run's inside
+  CHECK(soft->nodes[1].at.x < 200.0);
+  CHECK(soft->nodes[1].at.y > 0.0);
+  CHECK(soft->lengthMm < hard->lengthMm);
+}
+
+TEST_CASE("A soft via is a via's, in a hose's or cable's middle", "[route]") {
+  Route r = Hose();
+  r.section.odMm = 8.0;
+  r.section.wallMm = 2.0;
+  r.section.minBendRadiusMm = 20.0;
+  RouteNode a, v, b;
+  a.id = 1;
+  a.kind = RouteNodeKind::Stop;
+  v.id = 2;
+  v.kind = RouteNodeKind::Via;
+  v.radiusMm = 10.0;
+  b.id = 3;
+  b.kind = RouteNodeKind::Stop;
+  r.nodes = {a, v, b};
+  CHECK(route::ShapeRefusal(r).empty());
+  Route stop = r;
+  stop.nodes[0].radiusMm = 10.0;
+  CHECK_THAT(route::ShapeRefusal(stop), ContainsSubstring("is a stop"));
+  Route rigid = r;
+  rigid.kind = RouteKind::Rigid;
+  CHECK_THAT(route::ShapeRefusal(rigid), ContainsSubstring("hard line"));
+  Route end = r;
+  end.nodes[2].kind = RouteNodeKind::Via;
+  end.nodes[2].radiusMm = 5.0;
+  CHECK_THAT(route::ShapeRefusal(end), ContainsSubstring("an end"));
+  Route negative = r;
+  negative.nodes[1].radiusMm = -1.0;
+  CHECK_THAT(route::ShapeRefusal(negative), ContainsSubstring("above 0"));
+  // a breakout is held
+  Route tree = r;
+  RouteNode c;
+  c.id = 4;
+  c.kind = RouteNodeKind::Stop;
+  tree.nodes.push_back(c);
+  tree.segments = {{1, 2}, {2, 3}, {2, 4}};
+  CHECK_THAT(route::ShapeRefusal(tree), ContainsSubstring("breakout"));
 }
 
 TEST_CASE("Moving an end 1 mm moves the run a little", "[route]") {

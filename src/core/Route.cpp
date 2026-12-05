@@ -206,6 +206,10 @@ std::string TypeRefusal(const RouteType& t,
     return "route type '" + t.name + "': `od_mm` must be a diameter above 0";
   if (t.gaugeMm2 && t.role != TypeRole::Wire)
     return "route type '" + t.name + "': only a wire has a `gauge_mm2`";
+  if (t.verified && t.source.empty())
+    return "route type '" + t.name +
+           "': `verified` says its numbers were read off the datasheet its "
+           "`source` names, and it names none";
   if (t.role == TypeRole::Wire) {
     if (!Positive(t.gaugeMm2))
       return "wire type '" + t.name + "' needs its `gauge_mm2`, above 0";
@@ -363,6 +367,9 @@ json TypeToJson(const RouteType& t) {
     j["colour"] = t.colour;
   if (!t.source.empty())
     j["source"] = t.source;
+  // vNEXT: a project's entry read off its datasheet says so
+  if (t.verified)
+    j["verified"] = true;
   return j;
 }
 
@@ -374,7 +381,7 @@ RouteType TypeFromJson(const json& j) {
                              {"name", "kind", "od_mm", "wall_mm",
                               "min_bend_radius_mm", "min_bend_ratio",
                               "kg_per_m", "former_radius_mm", "material",
-                              "colour", "source", "gauge_mm2"},
+                              "colour", "source", "gauge_mm2", "verified"},
                              "route type");
   RouteType t;
   t.name = j.at("name").get<std::string>();
@@ -397,6 +404,8 @@ RouteType TypeFromJson(const json& j) {
   t.material = j.value("material", std::string{});
   t.colour = j.value("colour", std::string{});
   t.source = j.value("source", std::string{});
+  if (j.contains("verified"))
+    t.verified = j.at("verified").get<bool>();
   if (std::string why = TypeRefusal(t, nullptr); !why.empty())
     throw std::runtime_error(why);
   return t;

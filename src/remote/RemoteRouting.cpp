@@ -4,14 +4,18 @@
 #include "remote/RemoteRouting.h"
 
 #include "cad/CADMaterials.h"
+#include "core/Angles.h"
 #include "core/DatumFrame.h"
 #include "core/Document.h"
+#include "core/MotionStudy.h"
 #include "core/Route.h"
+#include "core/RouteMotion.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
 #include "ui/VariableActions.h"
 
@@ -36,7 +40,10 @@ static constexpr MethodDoc RoutingMethods[] = {
      "origin along its Z: a port at an end, a clip in the middle (checked "
      "to sit on a straight) -- or {via: {occurrence, point_mm: [x, y, z], "
      "inner_path?}}, a point in that part's coordinates riding with it (a "
-     "hard line's corner); either takes `name`. The section: `type`, a "
+     "hard line's corner; with `radius_mm` a SOFT via, the run passing "
+     "within that of the point where it bends least: "
+     "docs/assemblies/routing.md#soft-via-points); either takes `name`. "
+     "The section: `type`, a "
      "library entry (list_route_types), or stated in full: od_mm, wall_mm, "
      "min_bend_radius_mm or min_bend_ratio (one; nothing assumes it), "
      "former_radius_mm? (rigid; absent: the minimum), kg_per_m?, "
@@ -48,8 +55,12 @@ static constexpr MethodDoc RoutingMethods[] = {
      "resolve). Returns the route: nodes where they are, length_mm (the "
      "cut length), length_mode, segments {from, to, length_mm, "
      "min_radius_mm}, bends (rigid), and its checks (bend_radius, fit, "
-     "clip_off_straight (rigid), clip_spacing, does_not_reach; a check "
-     "that fails is a finding, not an error), with errored_routes. "
+     "clip_off_straight (rigid), clip_spacing, does_not_reach -- judged "
+     "against reach_mm, the shortest run keeping the minimum radius, "
+     "arc-straight-arc per span, beside taut_mm, the one that bends "
+     "least; a check that fails is a finding, not an error), with "
+     "errored_routes. `clearance_mm`: the gap the tube keeps to every "
+     "other body, which route_report measures. "
      "`segments` [[a, b], ...] (node ids, 1 = the first of `nodes`, or "
      "names) makes a hose or cable a TREE: a breakout is a via point with "
      "three or more segments, its first two its trunk "
@@ -66,7 +77,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
-     "max_unsupported_mm?:number>0, segments?:any[], wires?:object[], "
+     "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
+     "segments?:any[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NotInBatch,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
@@ -76,6 +88,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "checks?:object[], type?:string, section?:object, error?:string, "
      "length_mode?:string, segments?:object[], slack_pct?:number, "
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
+     "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
      "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
      "mass_g?:number, errored_routes:object[]"},
     {"set_route",
@@ -92,7 +105,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
-     "max_unsupported_mm?:number>0, segments?:any[], wires?:object[], "
+     "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
+     "segments?:any[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NoFlags,
      "id:int, name:string, kind:string, nodes:object[], part_id:int, "
@@ -102,6 +116,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "checks?:object[], type?:string, section?:object, error?:string, "
      "length_mode?:string, segments?:object[], slack_pct?:number, "
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
+     "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
      "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
      "mass_g?:number, errored_routes:object[]"},
     {"set_route_wires",
@@ -153,21 +168,42 @@ static constexpr MethodDoc RoutingMethods[] = {
      "The checks of the active assembly's routes, or of `route` (id or "
      "name), where their parts stand now: per route `pass` (every check "
      "passes or is unchecked, and it builds), its checks {name, status "
-     "pass|fail|unchecked, value, limit, node?, at_mm?, note} -- "
+     "pass|fail|unchecked, value, limit, node?, at_mm?, sample?, note} -- "
      "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
-     "max_unsupported_mm), does_not_reach (with fixed_length_mm) -- its "
-     "length_mm, length_mode and segments {from, to, length_mm, taut_mm, "
-     "min_radius_mm, tightest_at_mm?, diameter_mm, branch}, `configuration`, "
-     "`error` (docs/assemblies/routing.md#checks); a tree's bend_radius is "
-     "one row per branch (`node` its far end), and a loom answers its "
-     "`wires` with their cut lengths and its `branches`. Not yet over a "
-     "motion study.",
-     "route?:int|string", Deferrable,
+     "max_unsupported_mm), does_not_reach (with fixed_length_mm), "
+     "clearance (with clearance_mm: the tube's surface to every other "
+     "body's mesh, less its deflection, not within a stop's stub of it; "
+     "`nearest` names the closest bodies) -- its length_mm, length_mode, "
+     "taut_mm and reach_mm, and segments {from, to, length_mm, taut_mm, "
+     "reach_mm, min_radius_mm, tightest_at_mm?, diameter_mm, branch}, "
+     "`configuration`, `error` (docs/assemblies/routing.md#checks); a "
+     "tree's bend_radius is one row per branch, and a loom answers its "
+     "`wires` and `branches`. `clearance_to` [occurrence paths or ids] "
+     "narrows the bodies a clearance is measured against. `centreline: "
+     "true` adds each branch's sampled centreline {nodes, points_mm}. "
+     "`study` (a motion study id, its run stored and current) checks "
+     "them OVER THE MOTION instead (docs/assemblies/routing.md"
+     "#over-a-motion): at every sample the assembly is posed as the run "
+     "left it and each route built at the length it was cut to (`held`: "
+     "fixed, or as cut now; a tree takes its slack again), and each check "
+     "is its worst sample's {sample, t, driver_deg|driver_mm} -- with "
+     "does_not_reach (the cut length against the longest reach_mm), "
+     "length_change (reach_mm's range over the study), `builds` (a sample "
+     "where it does not build) and, on a rigid line, `moves` (its nodes "
+     "moving relative to each other); `poses` per sample {sample, t, "
+     "driver, built, length_mm, min_radius_mm, taut_mm, reach_mm, "
+     "clearance_mm?, nearest?, error?}, `moves` and `held_length_mm`.",
+     "route?:int|string, study?:int, centreline?:bool, "
+     "clearance_to?:any[]",
+     Deferrable,
      "routes:{id:int, name:string, kind:string, pass:bool, "
      "checks:object[], length_mm?:number, length_mode?:string, "
-     "segments?:object[], configuration:string, error?:string, "
-     "wires?:object[], branches?:object[], mass_g?:number}[], "
-     "pass:bool, errored_routes:object[]"},
+     "taut_mm?:number, reach_mm?:number, segments?:object[], "
+     "configuration:string, error?:string, wires?:object[], "
+     "branches?:object[], mass_g?:number, clearance_mm?:number, "
+     "nearest?:object[], centreline?:object[], study?:int, held?:string, "
+     "held_length_mm?:number, moves?:bool, poses?:object[]}[], "
+     "pass:bool, study?:object, errored_routes:object[]"},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
@@ -215,13 +251,15 @@ static constexpr MethodDoc RoutingMethods[] = {
      "(insulated), gauge_mm2 and kg_per_m (its own bend optional: the "
      "bundle's governs); a `sleeve` wall_mm, min_bend_ratio (of the bundle "
      "it covers) and kg_per_m at its od_mm. A built-in name or one the "
-     "project has is refused; `replace: true` replaces the project's own.",
+     "project has is refused; `replace: true` replaces the project's own. "
+     "`verified: true` says its numbers were read off the datasheet "
+     "`source` names (refused without a source).",
      "name:string, kind:@route_type_kinds, od_mm:number>0, "
      "gauge_mm2?:number>0, "
      "wall_mm?:number>=0, min_bend_radius_mm?:number>0, "
      "min_bend_ratio?:number>0, kg_per_m?:number>0, material?:string, "
      "colour?:string, former_radius_mm?:number>0, source?:string, "
-     "replace?:bool",
+     "verified?:bool, replace?:bool",
      NotInBatch, "name:string, types:int"},
 };
 
@@ -293,7 +331,8 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
   const json& b = stop ? j.at("stop") : j.at("via");
   const std::vector<std::string> keys =
       stop ? std::vector<std::string>{"occurrence", "frame", "inner_path"}
-           : std::vector<std::string>{"occurrence", "point_mm", "inner_path"};
+           : std::vector<std::string>{"occurrence", "point_mm", "inner_path",
+                                      "radius_mm"};
   if (!b.is_object())
     throw std::runtime_error(what + ": `" + (stop ? "stop" : "via") +
                              "` is an object");
@@ -369,6 +408,14 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
       throw std::runtime_error(what + ": a via names `point_mm` [x, y, z], "
                                       "in that part's coordinates");
     n.pointMm = {pt[0].get<double>(), pt[1].get<double>(), pt[2].get<double>()};
+    if (b.contains("radius_mm")) {
+      if (!b.at("radius_mm").is_number() ||
+          !(b.at("radius_mm").get<double>() > 0.0))
+        throw std::runtime_error(what + ": a soft via's `radius_mm` is a "
+                                        "number above 0 (how far from "
+                                        "point_mm the run may pass)");
+      n.radiusMm = b.at("radius_mm").get<double>();
+    }
   }
   return n;
 }
@@ -524,6 +571,8 @@ void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
   }
   if (p.contains("max_unsupported_mm"))
     r.maxUnsupportedMm = p.at("max_unsupported_mm").get<double>();
+  if (p.contains("clearance_mm"))
+    r.clearanceMm = p.at("clearance_mm").get<double>();
   bool sectionGiven = p.contains("type");
   for (const char* k : kSectionKeys)
     sectionGiven = p.contains(k) || sectionGiven;
@@ -599,6 +648,8 @@ json CheckJson(const route::Check& c) {
     j["node"] = c.node;
   if (c.where)
     j["at_mm"] = Vec(*c.where);
+  if (c.sample >= 0)
+    j["sample"] = c.sample;
   return j;
 }
 
@@ -649,6 +700,8 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
       nj["frame"] = n.at.anchor.frameId;
     else
       nj["point_mm"] = Vec(n.pointMm);
+    if (n.radiusMm > 0.0)
+      nj["radius_mm"] = n.radiusMm;
     if (r.solved)
       for (const route::SolvedNode& sn : r.solved->nodes)
         if (sn.id == n.id) {
@@ -657,6 +710,8 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
             nj["z"] = Vec(*sn.z);
           if (sn.clip)
             nj["clip"] = true;
+          if (sn.soft)
+            nj["offset_mm"] = sn.offsetMm;
         }
     nodes.push_back(std::move(nj));
   }
@@ -667,6 +722,8 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
+  if (r.clearanceMm)
+    j["clearance_mm"] = *r.clearanceMm;
   if (!r.sleeve.empty())
     j["sleeve"] = r.sleeve;
   if (r.fill)
@@ -710,6 +767,11 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     const route::Solved& s = *r.solved;
     j["length_mm"] = s.lengthMm;
     j["length_mode"] = s.lengthMode;
+    if (s.reachMm > 0.0) {
+      // a chain: the run taut, and the shortest keeping its radius
+      j["taut_mm"] = s.tautMm;
+      j["reach_mm"] = s.reachMm;
+    }
     if (r.kind == RouteKind::Rigid)
       j["former_radius_mm"] = s.formerRadiusMm;
     j["min_radius_mm"] = s.minRadiusMm;
@@ -719,8 +781,10 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
               {"to", g.to},
               {"length_mm", g.lengthMm},
               {"min_radius_mm", g.minRadiusMm}};
-      if (r.kind != RouteKind::Rigid)
+      if (r.kind != RouteKind::Rigid) {
         sj["taut_mm"] = g.tautMm;
+        sj["reach_mm"] = g.reachMm;
+      }
       if (g.tightestAt)
         sj["tightest_at_mm"] = Vec(*g.tightestAt);
       sj["diameter_mm"] = g.diameterMm;
@@ -838,6 +902,209 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
   out["regen"]["ok"] = false;
 }
 
+json RouteReportJson(ui::AppState& state, const json& params) {
+  const RpcParams p(params);
+  {
+    AssemblyDocument& a = ActiveAssembly(state);
+    std::vector<const Route*> which;
+    if (p.contains("route"))
+      which.push_back(&RouteArg(a, p.at("route")));
+    else
+      for (const Route& r : a.GetRoutes())
+        which.push_back(&r);
+    const bool centreline = p.value("centreline", false);
+    // the bodies a clearance is measured against: all, or under these
+    std::vector<std::vector<uint64_t>> to;
+    if (p.contains("clearance_to"))
+      for (const json& ref : p.at("clearance_to")) {
+        const std::string text =
+            ref.is_string() ? ref.get<std::string>() : ref.dump();
+        const auto hit =
+            assembly::ResolvePath(a, text, ui::PartResolverFor(state),
+                                  ui::AssemblyResolverFor(state));
+        if (!hit)
+          throw std::runtime_error("route_report: clearance_to " + ref.dump() +
+                                   ": " + hit.error());
+        std::vector<uint64_t> ids;
+        std::string part;
+        for (const char c : hit->path + "/") {
+          if (c == '/') {
+            if (!part.empty())
+              ids.push_back(std::stoull(part));
+            part.clear();
+          } else {
+            part += c;
+          }
+        }
+        to.push_back(std::move(ids));
+      }
+    // Over a motion study: its stored run, current and every sample solved.
+    const MotionStudy* study = nullptr;
+    const motion::Result* run = nullptr;
+    if (p.contains("study")) {
+      const uint64_t sid = p.at("study").get<uint64_t>();
+      study = a.FindMotionStudyById(sid);
+      if (study == nullptr)
+        throw std::runtime_error("route_report: no motion study " +
+                                 std::to_string(sid) +
+                                 " in this assembly (list_motion_studies)");
+      run = ui::MotionResultFor(state, sid);
+      if (run == nullptr || ui::MotionResultStale(state, sid))
+        throw std::runtime_error(
+            "route_report answers from a stored run, and study '" +
+            study->name + "' has " +
+            (run ? "a stale one (its inputs changed)" : "none") +
+            ": run_motion_study first");
+      size_t unsolved = 0;
+      for (const motion::Sample& smp : run->samples)
+        unsolved += smp.solved ? 0 : 1;
+      if (unsolved > 0)
+        throw std::runtime_error(
+            "route_report: " + std::to_string(unsolved) + " of " +
+            std::to_string(run->samples.size()) + " samples of study '" +
+            study->name + "' did not solve, so the routes there are unknown");
+    }
+    const bool turns = study && study->driverDof == MateDof::Rotation;
+    const auto driverKey = [&](json& j, double v) {
+      if (turns)
+        j["driver_deg"] = angles::ToDegrees(v);
+      else
+        j["driver_mm"] = v;
+    };
+    std::vector<route::RouteMotion> motions;
+    if (run != nullptr) {
+      route::MotionIn in;
+      in.asmDoc = &a;
+      in.parts = ui::PartResolverFor(state);
+      in.assemblies = ui::AssemblyResolverFor(state);
+      in.run = run;
+      in.projectTypes = state.projectRouteTypes;
+      in.routes = which;
+      in.clearanceTo = to;
+      motions = route::OverMotion(in);
+    }
+    std::optional<route::Neighbours> around;
+    json rows = json::array();
+    bool all = true;
+    for (size_t k = 0; k < which.size(); k++) {
+      const Route* r = which[k];
+      json full = RouteJson(state, a, *r);
+      json row{{"id", r->id},
+               {"name", r->name},
+               {"kind", full["kind"]},
+               {"configuration", full["configuration"]}};
+      for (const char* key :
+           {"length_mm", "length_mode", "taut_mm", "reach_mm", "segments",
+            "error", "wires", "branches", "mass_g", "clearance_mm"})
+        if (full.contains(key))
+          row[key] = full[key];
+      bool pass = r->error.empty() && r->solved != nullptr;
+      json checks = json::array();
+      if (run == nullptr) {
+        if (r->solved)
+          for (const route::Check& c : r->solved->checks) {
+            pass = pass && c.status != "fail";
+            checks.push_back(CheckJson(c));
+          }
+        // the clearance it declares, where its parts stand now
+        if (r->solved && r->clearanceMm) {
+          if (!around)
+            around.emplace(a, ui::PartResolverFor(state),
+                           ui::AssemblyResolverFor(state), to);
+          std::string why;
+          const auto sec =
+              route::ResolveSection(*r, state.projectRouteTypes, &why);
+          if (sec) {
+            const route::Resolution res =
+                route::Resolve(a, *r, *sec, ui::PartResolverFor(state),
+                               ui::AssemblyResolverFor(state));
+            std::vector<route::Neighbours::Gap> nearest;
+            const double horizon = *r->clearanceMm + route::kClearanceHorizonMm;
+            const route::Neighbours::Gap g =
+                around->Clearance(*r, *r->solved, res, horizon, &nearest);
+            const route::Check c =
+                route::ClearanceCheck(*r, g, *r->clearanceMm, horizon);
+            pass = pass && c.status != "fail";
+            checks.push_back(CheckJson(c));
+            json nj = json::array();
+            for (const route::Neighbours::Gap& x : nearest)
+              nj.push_back({{"body", x.body},
+                            {"gap_mm", x.gapMm},
+                            {"at_mm", Vec(x.at)},
+                            {"inside", x.inside}});
+            row["nearest"] = std::move(nj);
+          }
+        }
+      } else {
+        const route::RouteMotion& mo = motions[k];
+        row["study"] = study->id;
+        if (!mo.error.empty()) {
+          pass = false;
+          row["error"] = mo.error;
+        } else {
+          row["held"] = mo.held;
+          row["held_length_mm"] = mo.heldLengthMm;
+          row["moves"] = mo.moves;
+          for (const route::Check& c : mo.checks) {
+            pass = pass && c.status != "fail";
+            json cj = CheckJson(c);
+            if (c.sample >= 0 &&
+                static_cast<size_t>(c.sample) < run->samples.size()) {
+              cj["t"] = run->samples[c.sample].t;
+              driverKey(cj, run->samples[c.sample].value);
+            }
+            checks.push_back(std::move(cj));
+          }
+          json poses = json::array();
+          for (const route::PoseRow& pr : mo.poses) {
+            json pj{{"sample", pr.index}, {"t", pr.t}, {"built", pr.built}};
+            driverKey(pj, pr.driver);
+            if (!pr.error.empty())
+              pj["error"] = pr.error;
+            if (pr.built) {
+              pj["length_mm"] = pr.lengthMm;
+              pj["min_radius_mm"] = pr.minRadiusMm;
+            }
+            if (pr.reachMm > 0.0) {
+              pj["taut_mm"] = pr.tautMm;
+              pj["reach_mm"] = pr.reachMm;
+            }
+            if (pr.clearanceMm) {
+              pj["clearance_mm"] = *pr.clearanceMm;
+              pj["nearest"] = pr.nearest;
+            }
+            poses.push_back(std::move(pj));
+          }
+          row["poses"] = std::move(poses);
+        }
+      }
+      if (centreline && r->solved) {
+        json cl = json::array();
+        for (const route::Solved::Branch& b : r->solved->branches) {
+          json pts = json::array();
+          for (const glm::dvec3& q : b.samples)
+            pts.push_back(Vec(q));
+          cl.push_back({{"nodes", b.nodes}, {"points_mm", std::move(pts)}});
+        }
+        row["centreline"] = std::move(cl);
+      }
+      row["pass"] = pass;
+      row["checks"] = std::move(checks);
+      all = all && pass;
+      rows.push_back(std::move(row));
+    }
+    json out{{"routes", rows}, {"pass", all}};
+    if (study)
+      out["study"] = {{"id", study->id},
+                      {"name", study->name},
+                      {"samples", run->samples.size()}};
+    out["errored_routes"] = ErroredRoutesJson(state);
+    if (out["errored_routes"].is_null())
+      out["errored_routes"] = json::array();
+    return out;
+  }
+}
+
 std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
                                      const RpcParams& p) {
   if (m == "list_route_types") {
@@ -885,6 +1152,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     t.material = p.value("material", std::string{});
     t.colour = p.value("colour", std::string{});
     t.source = p.value("source", std::string{});
+    t.verified = p.value("verified", false);
     const bool replace = p.value("replace", false);
     if (!t.colour.empty() &&
         (t.colour.size() != 7 || t.colour[0] != '#' ||
@@ -1063,39 +1331,10 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     return out;
   }
   if (m == "route_report") {
-    AssemblyDocument& a = ActiveAssembly(state);
-    std::vector<const Route*> which;
-    if (p.contains("route"))
-      which.push_back(&RouteArg(a, p.at("route")));
-    else
-      for (const Route& r : a.GetRoutes())
-        which.push_back(&r);
-    json rows = json::array();
-    bool all = true;
-    for (const Route* r : which) {
-      json full = RouteJson(state, a, *r);
-      bool pass = r->error.empty() && r->solved != nullptr;
-      if (r->solved)
-        for (const route::Check& c : r->solved->checks)
-          pass = pass && c.status != "fail";
-      json row{{"id", r->id},
-               {"name", r->name},
-               {"kind", full["kind"]},
-               {"pass", pass},
-               {"configuration", full["configuration"]},
-               {"checks", full.value("checks", json::array())}};
-      for (const char* k : {"length_mm", "length_mode", "segments", "error",
-                            "wires", "branches", "mass_g"})
-        if (full.contains(k))
-          row[k] = full[k];
-      all = all && pass;
-      rows.push_back(std::move(row));
-    }
-    json out{{"routes", rows}, {"pass", all}};
-    out["errored_routes"] = ErroredRoutesJson(state);
-    if (out["errored_routes"].is_null())
-      out["errored_routes"] = json::array();
-    return out;
+    // rpc-params: route, study, centreline, clearance_to
+    for (const char* k : {"route", "study", "centreline", "clearance_to"})
+      (void)p.contains(k); // read by RouteReportJson, from the same params
+    return RouteReportJson(state, p.raw_view());
   }
   if (m == "remove_route") {
     AssemblyDocument& a = ActiveAssembly(state);

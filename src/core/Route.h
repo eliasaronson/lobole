@@ -150,6 +150,9 @@ struct Check {
   std::optional<glm::dvec3> where; // the worst place, assembly frame
   uint64_t node = 0;               // the node it is about, 0 = the run
   std::string note;                // the sentence
+  // Over a motion study (core/RouteMotion.h): the sample its worst place is
+  // at, -1 at the pose the parts stand in now.
+  int sample = -1;
 };
 
 // A node as the solve placed it, in the assembly's frame.
@@ -158,6 +161,9 @@ struct SolvedNode {
   glm::dvec3 at{0.0};
   std::optional<glm::dvec3> z; // a stop's axis
   bool clip = false;           // a stop mid-run: passed through, not an end
+  // A soft via: `at` is where the run passes, this far from its point.
+  double offsetMm = 0.0;
+  bool soft = false;
 };
 
 // What a route solved to: its centreline and its checks. Transient, on the
@@ -168,6 +174,12 @@ struct Solved {
   double formerRadiusMm = 0.0;     // rigid
   double lengthMm = 0.0;           // the centreline's: the cut length
   double minRadiusMm = 0.0;        // the tightest bend, 0 for a straight run
+  // Hose and cable, a chain: the run taut (the cubic that bends least, what
+  // slack is a share of) and the shortest that keeps its minimum radius
+  // (arc-straight-arc per span: what a fixed length must reach), stubs
+  // included. 0 on a rigid line and a tree.
+  double tautMm = 0.0;
+  double reachMm = 0.0;
   struct Bend {
     double angleDeg = 0.0;
     double straightBeforeMm = 0.0;
@@ -187,6 +199,7 @@ struct Solved {
     size_t branch = 0;       // the branch it is part of
     double lengthMm = 0.0;
     double tautMm = 0.0; // flexible: the span's taut length, stubs included
+    double reachMm = 0.0; // flexible: the shortest keeping its radius
     double minRadiusMm = 0.0;
     std::optional<glm::dvec3> tightestAt;
   };

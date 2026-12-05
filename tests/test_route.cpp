@@ -827,3 +827,75 @@ TEST_CASE("A node inserted into a loom splits the segment it falls on",
   CHECK(loom.solved->wireRuns[0].path == std::vector<uint64_t>{1, 4, 5, 2});
   CHECK_THAT(loom.solved->wireRuns[0].cutLengthMm, WithinAbs(515.0, 0.2));
 }
+
+TEST_CASE("A soft via, a clearance and a verified type are saved and read "
+          "back, and a refused one changes nothing",
+          "[route]") {
+  Rig r;
+  MakeRig(r);
+  Route h = HoseRoute(r);
+  RouteNode corner = Via(3, r.occA, {150, 150, 0});
+  corner.radiusMm = 40.0;
+  h.nodes = {h.nodes[0], corner, h.nodes[1]};
+  h.clearanceMm = 5.0;
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const Route& added = *r.state.assembly->FindRouteById(id);
+  REQUIRE(added.solved);
+  // the run passed the corner inside its ball, toward the straight line
+  const route::SolvedNode& sn = added.solved->nodes[1];
+  CHECK(sn.soft);
+  CHECK(sn.offsetMm > 1.0);
+  CHECK(sn.offsetMm <= 40.0 + 1e-9);
+  const json j = DocumentIO::RouteToJson(added);
+  CHECK(j["clearance_mm"] == 5.0);
+  CHECK(j["nodes"][1]["via"]["radius_mm"] == 40.0);
+  const Route back = DocumentIO::RouteFromJson(j);
+  CHECK(back.nodes[1].radiusMm == 40.0);
+  CHECK(back.clearanceMm == 5.0);
+  CHECK(DocumentIO::RouteToJson(back) == j);
+  json bad = j;
+  bad["nodes"][1]["via"]["radius_mm"] = 0.0;
+  CHECK_THROWS_WITH(DocumentIO::RouteFromJson(bad),
+                    ContainsSubstring("radius_mm"));
+
+  // route_report measures the clearance it declares, and names what is
+  // nearest; a soft via on a stop is refused, changing nothing.
+  const json rep = remote::RouteReportJson(r.state, {{"route", id}});
+  bool cleared = false;
+  for (const json& c : rep["routes"][0]["checks"])
+    cleared = cleared || c["name"] == "clearance";
+  CHECK(cleared);
+  const size_t routes = r.state.assembly->GetRoutes().size();
+  const size_t parts = r.state.parts.size();
+  json add = {{"kind", "hose"},
+              {"od_mm", 5.0},
+              {"wall_mm", 1.0},
+              {"min_bend_radius_mm", 30.0},
+              {"nodes",
+               {{{"stop", {{"occurrence", r.occA}, {"frame", "Outlet"}}}},
+                {{"stop", {{"occurrence", r.occB}, {"frame", "Inlet"}}}}}}};
+  add["nodes"][0]["stop"]["radius_mm"] = 5.0;
+  remote::RpcParams p{add};
+  CHECK_THROWS_WITH(remote::HandleRoutingRpc(r.state, "add_route", p),
+                    ContainsSubstring("radius_mm"));
+  CHECK(r.state.assembly->GetRoutes().size() == routes);
+  CHECK(r.state.parts.size() == parts);
+
+  // A project type read off its sheet says so; without a sheet it cannot.
+  route::RouteType t;
+  t.name = "moulded";
+  t.kind = RouteKind::Hose;
+  t.odMm = 17.5;
+  t.wallMm = 4.0;
+  t.minBendRadiusMm = 40.0;
+  t.verified = true;
+  CHECK_THAT(route::TypeRefusal(t, nullptr), ContainsSubstring("source"));
+  t.source = "the maker's CLR table";
+  CHECK(route::TypeRefusal(t, nullptr).empty());
+  const json tj = route::TypeToJson(t);
+  CHECK(tj["verified"] == true);
+  CHECK(route::TypeFromJson(tj).verified);
+}

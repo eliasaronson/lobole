@@ -29,6 +29,7 @@ slider-crank rig (an assembly with a motion study):
 
 Usage: requirements_smoke.py <path-to-designer-binary>
 """
+import json
 import os
 import sys
 import tempfile
@@ -727,6 +728,53 @@ def clash_clearance(d):
            f"a bound allowing overlap cannot be judged: {got['may overlap']}")
 
 
+def route_requirement(d):
+    """A `route` requirement is route_report's verdict for one route
+    (docs/requirements/README.md#route): its checks pass, a listed check it
+    does not make fails naming what it needs, and a clearance it declares
+    fails when a body stands in its way."""
+    d.call("new_project")
+    d.call("add_part", name="Ports")
+    d.call("set_active_part", name="Ports")
+    for name, o, z in (("a", [0, 0, 0], [1, 0, 0]),
+                       ("b", [300, 0, 0], [-1, 0, 0])):
+        d.call("add_feature", feature={
+            "type": "Frame", "name": name, "kind": "explicit", "origin": o,
+            "z_axis": z, "x_axis": [0, 0, 1], "route": {"bore_mm": 12.0}})
+    d.call("add_part", name="Wall")
+    d.call("set_active_part", name="Wall")
+    box(d, (100, 9, -20), (100, 20, 40), "Wall")
+    d.call("add_assembly", name="Run")
+    d.call("set_active_part", name="Run")
+    po = d.call("add_occurrence", part="Ports", fixed=True)["id"]
+    d.call("add_occurrence", part="Wall", fixed=True)
+    r = d.call("add_route", kind="hose", name="Hose", od_mm=10.0,
+               wall_mm=2.0, min_bend_radius_mm=30.0,
+               nodes=[{"stop": {"occurrence": po, "frame": "a"}},
+                      {"stop": {"occurrence": po, "frame": "b"}}])
+    asm = [p for p in d.call("list_parts")["parts"]
+           if p["type"] == "assembly"][0]["id"]
+    m = {"kind": "route", "document": asm, "route": r["id"]}
+    add(d, "hose checks", m, {"kind": "pass"})
+    add(d, "hose clearance", m | {"checks": ["clearance"]}, {"kind": "pass"})
+    refused(d, "add_requirement", "not one of", name="bad",
+            measure=m | {"checks": ["bendradius"]}, bound={"kind": "pass"})
+    got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
+    expect(got["hose checks"]["state"] == "pass", got["hose checks"])
+    c = got["hose clearance"]
+    expect(c["state"] == "fail" and "clearance_mm" in json.dumps(c),
+           f"a clearance the route does not declare is not a pass: {c}")
+    # declared: the wall's face 9 off the axis is 4 from the hose's surface
+    d.call("set_route", route=r["id"], clearance_mm=5.0)
+    got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
+    c = got["hose clearance"]
+    expect(c["state"] == "fail" and "Wall" in json.dumps(c),
+           f"the wall 4 mm off fails a 5 mm clearance, named: {c}")
+    d.call("set_route", route=r["id"], clearance_mm=3.0)
+    got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
+    expect(got["hose clearance"]["state"] == "pass", got["hose clearance"])
+
+
 def several_at_once(binary):
     """Clearances measure on workers side by side, and the main thread goes
     on to the requirements after them (a contact) meanwhile
@@ -926,6 +974,7 @@ def main():
         count_and_box(d)
         expression(d)
         clash_clearance(d)
+        route_requirement(d)
     print("requirements_smoke: ok")
     return 0
 

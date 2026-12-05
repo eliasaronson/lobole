@@ -1,0 +1,354 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Routes over a motion and against their neighbours
+// (docs/assemblies/routing.md#over-a-motion, #clearance): a hose on a
+// slider-crank's slider, cut once, re-solved at every sample of the
+// crank's half turn, must reach at both ends of the stroke; a tube's gap to
+// a body beside it.
+
+#include "core/AssemblySolve.h"
+#include "core/Document.h"
+#include "core/MotionStudy.h"
+#include "core/Occurrence.h"
+#include "core/RouteMotion.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <cmath>
+#include <memory>
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+// A Frame `name` at `o`, its Z along `z` (X square to it).
+void AddFrame(Document& d, const std::string& name, glm::dvec3 o,
+              glm::dvec3 z = {0, 0, 1}, double bore = 0.0) {
+  auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+  for (int i = 0; i < 3; i++)
+    f->origin[i] = o[i];
+  f->zAxis = glm::normalize(z);
+  f->xAxis = std::abs(z.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  if (bore > 0.0)
+    f->route = FrameRoute{ExprValue{bore}, std::nullopt, std::nullopt};
+  d.AddFeature(std::move(f));
+}
+
+uint64_t FrameId(const Document& d, size_t i) {
+  return d.GetFeature(static_cast<int>(i))->GetId();
+}
+
+// The slider-crank: ground (part 1, fixed), a crank of 40 (part 2) on a
+// revolute at the origin, a rod of 120 (part 3) and a slider (part 4) on a
+// slide along X. Built with the crank at 90 degrees, the slider at
+// sqrt(120^2 - 40^2) = 113.1; driving the crank 0..180 degrees takes it
+// from 160 to 80. A hose loops out of the plane from a port on the ground
+// at (120, 100) to a port 30 above the slider's origin, both pointing
+// along +Z: its ends are 70 apart across the stroke's middle and 81 at
+// either end of it.
+struct SliderCrank {
+  std::unique_ptr<Document> ground, crank, rod, slider;
+  AssemblyDocument asmDoc;
+  uint64_t gOcc = 0, cOcc = 0, rOcc = 0, sOcc = 0, crankMate = 0;
+  assembly::PartResolver Parts() {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      switch (id) {
+      case 1:
+        return ground.get();
+      case 2:
+        return crank.get();
+      case 3:
+        return rod.get();
+      case 4:
+        return slider.get();
+      }
+      return nullptr;
+    };
+  }
+};
+
+std::unique_ptr<SliderCrank> MakeSliderCrank() {
+  auto r = std::make_unique<SliderCrank>();
+  const double s0 = std::sqrt(120.0 * 120.0 - 40.0 * 40.0);
+  r->ground = std::make_unique<Document>();
+  AddFrame(*r->ground, "O", {0, 0, 0});
+  AddFrame(*r->ground, "rail", {0, 0, 0}, {1, 0, 0});
+  AddFrame(*r->ground, "port", {120, 100, 0}, {0, 0, 1}, 12.0);
+  r->ground->Regenerate();
+  r->crank = std::make_unique<Document>();
+  AddFrame(*r->crank, "O", {0, 0, 0});
+  AddFrame(*r->crank, "A", {40, 0, 0});
+  r->crank->Regenerate();
+  r->rod = std::make_unique<Document>();
+  AddFrame(*r->rod, "A", {0, 0, 0});
+  AddFrame(*r->rod, "B", {120, 0, 0});
+  r->rod->Regenerate();
+  r->slider = std::make_unique<Document>();
+  AddFrame(*r->slider, "B", {0, 0, 0});
+  AddFrame(*r->slider, "rail", {0, 0, 0}, {1, 0, 0});
+  AddFrame(*r->slider, "port", {0, 30, 0}, {0, 0, 1}, 12.0);
+  r->slider->Regenerate();
+
+  const auto occ = [&](const char* name, uint64_t part, glm::dvec3 at,
+                       double angle, bool fixed) {
+    Occurrence o;
+    o.name = name;
+    o.partId = part;
+    o.fixed = fixed;
+    o.position = at;
+    o.orientation = glm::angleAxis(angle, glm::dvec3(0, 0, 1));
+    return r->asmDoc.AddOccurrence(std::move(o));
+  };
+  const double rodAngle = std::atan2(-40.0, s0);
+  r->gOcc = occ("Ground", 1, {0, 0, 0}, 0.0, true);
+  r->cOcc = occ("Crank", 2, {0, 0, 0}, kPi / 2.0, false);
+  r->rOcc = occ("Rod", 3, {0, 40, 0}, rodAngle, false);
+  r->sOcc = occ("Slider", 4, {s0, 0, 0}, 0.0, false);
+  const auto join = [&](const char* name, MateType type, uint64_t a,
+                        const Document& pa, size_t fa, uint64_t b,
+                        const Document& pb, size_t fb, double rotation,
+                        double offset) {
+    Mate m;
+    m.name = name;
+    m.type = type;
+    m.a.occurrenceId = a;
+    m.a.anchor.frameId = FrameId(pa, fa);
+    m.b.occurrenceId = b;
+    m.b.anchor.frameId = FrameId(pb, fb);
+    m.flipped = false;
+    m.rotation = rotation;
+    m.offset = offset;
+    return r->asmDoc.AddMate(m);
+  };
+  r->crankMate = join("crank", MateType::Revolute, r->gOcc, *r->ground, 0,
+                      r->cOcc, *r->crank, 0, kPi / 2.0, 0.0);
+  join("pin", MateType::Revolute, r->cOcc, *r->crank, 1, r->rOcc, *r->rod, 0,
+       rodAngle - kPi / 2.0, 0.0);
+  join("wrist", MateType::Revolute, r->rOcc, *r->rod, 1, r->sOcc, *r->slider, 0,
+       -rodAngle, 0.0);
+  join("slide", MateType::Slider, r->gOcc, *r->ground, 1, r->sOcc, *r->slider,
+       1, 0.0, s0);
+  const assembly::SolveReport rep = assembly::Solve(r->asmDoc, r->Parts());
+  REQUIRE(rep.erroredMates == 0);
+  return r;
+}
+
+Route Hose(const SliderCrank& sc, std::optional<double> fixedMm) {
+  Route r;
+  r.id = 100;
+  r.name = "Hose";
+  r.kind = RouteKind::Hose;
+  r.section.odMm = 10.0;
+  r.section.wallMm = 2.0;
+  r.section.minBendRadiusMm = 30.0;
+  r.fixedLengthMm = fixedMm;
+  RouteNode a, b;
+  a.id = 1;
+  a.name = "Ground port";
+  a.kind = RouteNodeKind::Stop;
+  a.at.occurrenceId = sc.gOcc;
+  a.at.anchor.frameId = FrameId(*sc.ground, 2);
+  b.id = 2;
+  b.name = "Slider port";
+  b.kind = RouteNodeKind::Stop;
+  b.at.occurrenceId = sc.sOcc;
+  b.at.anchor.frameId = FrameId(*sc.slider, 2);
+  r.nodes = {a, b};
+  return r;
+}
+
+// Solves `r` where the parts stand, as a solve of the assembly would.
+void SolveHere(SliderCrank& sc, Route& r) {
+  std::string why;
+  const auto sec = route::ResolveSection(r, {}, &why);
+  REQUIRE(sec);
+  const route::Resolution res =
+      route::Resolve(sc.asmDoc, r, *sec, sc.Parts(), nullptr);
+  REQUIRE(res.error.empty());
+  r.solved = route::Build(r, *sec, res, &why);
+  INFO(why);
+  REQUIRE(r.solved);
+}
+
+const route::Check* Find(const route::RouteMotion& m, const std::string& name) {
+  for (const route::Check& c : m.checks)
+    if (c.name == name)
+      return &c;
+  return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("A hose on a slider-crank reaches at both ends of the stroke, and "
+          "a shorter cut does not",
+          "[route]") {
+  auto sc = MakeSliderCrank();
+  MotionStudy study;
+  study.name = "half turn";
+  study.driverMate = sc->crankMate;
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = kPi;
+  study.samples = 13;
+  study.checkClash = false;
+  const motion::Result run =
+      motion::Run(sc->asmDoc, sc->Parts(), nullptr, study);
+  REQUIRE(run.error.empty());
+  for (const motion::Sample& s : run.samples)
+    REQUIRE(s.solved);
+
+  // Taut where it stands now (mid-stroke), cut to that: over the study it
+  // is held at that length, and it does not reach at the ends of the
+  // stroke, where its ends stand furthest apart.
+  Route taut = Hose(*sc, std::nullopt);
+  SolveHere(*sc, taut);
+  route::MotionIn in;
+  in.asmDoc = &sc->asmDoc;
+  in.parts = sc->Parts();
+  in.run = &run;
+  in.routes = {&taut};
+  const auto asCut = route::OverMotion(in);
+  REQUIRE(asCut.size() == 1);
+  INFO(asCut[0].error);
+  REQUIRE(asCut[0].error.empty());
+  CHECK(asCut[0].moves);
+  CHECK(asCut[0].held == "as cut");
+  REQUIRE(asCut[0].poses.size() == 13);
+  // The slider at each end: the needed length largest there, the same at
+  // both (the port is half-way along the stroke).
+  const double ends =
+      std::max(asCut[0].poses.front().reachMm, asCut[0].poses.back().reachMm);
+  CHECK_THAT(asCut[0].poses.front().reachMm,
+             WithinAbs(asCut[0].poses.back().reachMm, 0.5));
+  for (const route::PoseRow& p : asCut[0].poses)
+    CHECK(p.reachMm <= ends + 1e-6);
+  const route::Check* reach = Find(asCut[0], "does_not_reach");
+  REQUIRE(reach != nullptr);
+  CHECK(reach->status == "fail");
+  CHECK((reach->sample == 0 || reach->sample == 12));
+  const route::Check* change = Find(asCut[0], "length_change");
+  REQUIRE(change != nullptr);
+  CHECK(change->value > 1.0);
+
+  // Cut long enough for both ends: it reaches at every sample, keeping its
+  // radius; 10 mm shorter, it fails at an end of the stroke.
+  Route ok = Hose(*sc, ends + 5.0);
+  SolveHere(*sc, ok);
+  in.routes = {&ok};
+  const auto good = route::OverMotion(in);
+  REQUIRE(good[0].error.empty());
+  CHECK(good[0].held == "fixed");
+  CHECK(Find(good[0], "does_not_reach")->status == "pass");
+  const route::Check* bend = Find(good[0], "bend_radius");
+  REQUIRE(bend != nullptr);
+  INFO(bend->note);
+  CHECK(bend->status == "pass");
+  CHECK(Find(good[0], "builds") == nullptr);
+  for (const route::PoseRow& p : good[0].poses)
+    CHECK_THAT(p.lengthMm, WithinAbs(ends + 5.0, 0.01));
+
+  Route shortCut = Hose(*sc, ends - 10.0);
+  SolveHere(*sc, shortCut); // it reaches where it stands now
+  in.routes = {&shortCut};
+  const auto bad = route::OverMotion(in);
+  REQUIRE(bad[0].error.empty());
+  const route::Check* miss = Find(bad[0], "does_not_reach");
+  REQUIRE(miss != nullptr);
+  CHECK(miss->status == "fail");
+  CHECK((miss->sample == 0 || miss->sample == 12));
+  CHECK_THAT(miss->note, ContainsSubstring("short there"));
+  // the end poses say why they do not build
+  CHECK_THAT(bad[0].poses.front().error, ContainsSubstring("does_not_reach"));
+}
+
+TEST_CASE("A route's clearance is its tube's gap to the bodies beside it",
+          "[route]") {
+  // Two coaxial ports 300 apart along X and a block 20 to 40 off the run:
+  // the 10 mm hose's surface is 15 from it.
+  auto ports = std::make_unique<Document>();
+  AddFrame(*ports, "a", {0, 0, 0}, {1, 0, 0});
+  AddFrame(*ports, "b", {300, 0, 0}, {-1, 0, 0});
+  ports->Regenerate();
+  auto block = std::make_unique<Document>();
+  block->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(100, 20, -10), 100.0, 20.0, 20.0));
+  block->Regenerate();
+  AssemblyDocument a;
+  Occurrence po;
+  po.name = "Ports";
+  po.partId = 1;
+  po.fixed = true;
+  const uint64_t pOcc = a.AddOccurrence(po);
+  Occurrence bo;
+  bo.name = "Block";
+  bo.partId = 2;
+  bo.fixed = true;
+  const uint64_t bOcc = a.AddOccurrence(bo);
+  const assembly::PartResolver parts = [&](uint64_t id,
+                                           uint64_t) -> const Document* {
+    return id == 1 ? ports.get() : id == 2 ? block.get() : nullptr;
+  };
+  Route r;
+  r.id = 9;
+  r.name = "Hose";
+  r.kind = RouteKind::Hose;
+  r.section.odMm = 10.0;
+  r.section.wallMm = 2.0;
+  r.section.minBendRadiusMm = 30.0;
+  r.clearanceMm = 10.0;
+  RouteNode n1, n2;
+  n1.id = 1;
+  n1.kind = RouteNodeKind::Stop;
+  n1.at.occurrenceId = pOcc;
+  n1.at.anchor.frameId = FrameId(*ports, 0);
+  n2 = n1;
+  n2.id = 2;
+  n2.at.anchor.frameId = FrameId(*ports, 1);
+  r.nodes = {n1, n2};
+  std::string why;
+  const auto sec = route::ResolveSection(r, {}, &why);
+  REQUIRE(sec);
+  const route::Resolution res = route::Resolve(a, r, *sec, parts, nullptr);
+  REQUIRE(res.error.empty());
+  const auto solved = route::Build(r, *sec, res, &why);
+  REQUIRE(solved);
+
+  const route::Neighbours near(a, parts, nullptr);
+  REQUIRE(near.Error().empty());
+  std::vector<route::Neighbours::Gap> nearest;
+  const auto g = near.Clearance(r, *solved, res, 60.0, &nearest);
+  REQUIRE(g.any);
+  CHECK_FALSE(g.inside);
+  CHECK(g.body == "Block");
+  // to the block's mesh, less its deflection: 15 at most, not far under
+  CHECK(g.gapMm <= 15.0 + 1e-6);
+  CHECK(g.gapMm > 14.0);
+  CHECK(route::ClearanceCheck(r, g, 10.0, 60.0).status == "pass");
+  CHECK(route::ClearanceCheck(r, g, 20.0, 70.0).status == "fail");
+  CHECK_THAT(route::ClearanceCheck(r, g, 10.0, 60.0).note,
+             ContainsSubstring("without sag"));
+  REQUIRE(nearest.size() == 1);
+
+  // Narrowed to the ports' own occurrence there is nothing to measure
+  // against: a stop's own part holds the run.
+  const route::Neighbours own(a, parts, nullptr, {{pOcc}});
+  CHECK_FALSE(own.Clearance(r, *solved, res, 60.0).any);
+
+  // The block moved over the run: the run passes through it.
+  a.FindById(bOcc)->position = {0, -30, 0};
+  const route::Neighbours through(a, parts, nullptr);
+  const auto in = through.Clearance(r, *solved, res, 60.0);
+  REQUIRE(in.any);
+  CHECK(in.inside);
+  CHECK(in.gapMm < 0.0);
+  CHECK(route::ClearanceCheck(r, in, 10.0, 60.0).status == "fail");
+}

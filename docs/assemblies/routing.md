@@ -12,7 +12,9 @@ bent line-arc-line on its former), and **hose** and **cable**, the smooth
 run that bends least between its nodes, taut, with slack or at a fixed cut
 length. A hose or cable may [branch](#branching), and a cable may carry
 [wires](#wires-and-bundles): a loom, sized, bent and weighed by its wires,
-each wire cut to its path. What comes next (checks over a motion, the GUI,
+each wire cut to its path. A route's checks run where its parts stand or
+[over a motion study](#over-a-motion), with its
+[clearance](#clearance) to what is around it. What comes next (the GUI,
 the flattened harness drawing), and why, is
 [../plans/routing.md](../plans/routing.md).
 
@@ -37,7 +39,9 @@ everything else. It holds:
     part's coordinates with no direction, riding with the occurrence. On a
     placement of the opposite hand the point is reflected with the part
     ([mirrored occurrences](README.md#mirrored-occurrences)). A hard line's
-    corners are via points; a hose passes through one smoothly.
+    corners are via points; a hose passes through one smoothly. With
+    `radius_mm` it is [soft](#soft-via-points): the run passes within that
+    of the point, where it bends least.
 - its section: `type`, a [library entry](#route-types), or a section stated
   in full (`od_mm`, `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
   `former_radius_mm?`, `kg_per_m?`, `material?`). Not both, not neither, and
@@ -47,6 +51,8 @@ everything else. It holds:
   `fixed_length_mm` (a cut length that stays when its ends move); neither
   is taut. A rigid line takes neither: its bends make its length.
 - `max_unsupported_mm`, optional: the [clip_spacing](#checks) check's limit.
+- `clearance_mm`, optional: the gap its tube keeps to every other body,
+  which `route_report` measures ([clearance](#clearance)).
 - `segments`, optional: pairs of node ids, the route's [tree](#branching).
   None: the nodes in order are a chain.
 - a cable's `wires`, `sleeve` and `fill` ([wires](#wires-and-bundles)).
@@ -103,7 +109,9 @@ numbers were read off that sheet:
 | `flry_b_0_35`, `_0_5`, `_0_75`, `_1_0`, `_1_5`, `_2_5`, `_4_0` | wire | 1.4, 1.6, 1.9, 2.1, 2.4, 3.0, 3.7 | none (the sheet states none) | Caledonian Cables' FLRY-B table (ISO 6722 class B): overall diameter and approximate kg/km, 5-42 (`verified: true`) |
 | `dr25_tw_sleeve` | sleeve | wall 1.09 (weighed at 15) | 6 x the bundle | TE (Raychem) DR-25-TW-1-1/4-0 datasheet's recovered wall; its kg/m at an estimated 1.3 g/cm3 and the 6 x bundle bend are not off a TE sheet (`verified: false`) |
 
-A project adds its own with `add_route_type`; they are saved in
+A project adds its own with `add_route_type`, with `verified: true` when
+its numbers were read off the datasheet its `source` names (refused
+without a source); they are saved in
 `project.json` under `route_types`, undone like a variable, and a project
 that has any is saved in the container form. A project entry is refused
 without its minimum bend, under a built-in name, or under a name it already
@@ -178,9 +186,62 @@ that family that bends least:
   the span takes the shape of the same length whose tightest radius is
   largest; when even that is too tight the run is built and its
   `bend_radius` check fails, with the place and the radius.
-- **Too short.** A fixed length shorter than the run taut where its parts
-  stand is `does_not_reach`: `add_route` refuses it, naming the shortfall,
-  and a route left so by a move is errored with it.
+- **Too short.** A fixed length is judged against the shortest run that
+  keeps the minimum radius ([reach](#reach)), not against the run taut:
+  shorter than that is `does_not_reach`, which `add_route` refuses, naming
+  the shortfall, and a route left so by a move is errored with it.
+- **A fold.** A span whose direction turns back on itself -- the slack a
+  span between two coaxial clips can only take by running past the second
+  and back -- has radius 0, not "straight" (`hermite::MinRadius` reads a
+  tangent that reverses between two samples as the cusp it is). So the
+  slack goes to a span that can bend; when none can, the run does not
+  build, naming where it folds.
+
+### Reach
+
+The run that bends least is not the shortest one that keeps the radius:
+between ends ~520 mm apart turning 90 degrees the cubic of least L x
+integral(kappa^2 ds) was 708 mm where an arc, a straight and an arc on
+the hose's 33 mm radius are ~560. Each span's **reach** is that
+arc-straight-arc (`hermite::ArcStraightArc`, the 3D CSC path: an arc of
+the minimum radius out of each end in the plane of its direction and the
+straight, found by iterating the straight's direction), or the taut cubic
+when that is shorter. A route answers both, `taut_mm` and `reach_mm`
+(stubs included; per segment too).
+
+- A fixed length at least the reach builds; between the reach and taut
+  each span takes its reach plus the same fraction of its difference to
+  taut.
+- A span at a length whose cubic bends tighter than the minimum is built
+  instead as arc-straight-arc of that length on the largest radius that
+  makes it (`ArcStraightArcOfLength`, its length growing with the radius),
+  when there is one: a Curve3D `hermite` piece per quarter turn of an arc
+  and one for the straight. A span already round enough keeps its cubic.
+- The reach is a CSC path, not proven the shortest of every kind (a path
+  of three arcs, or a helix, can be shorter between ends close together):
+  a cut length it calls short is short by that much at most.
+
+### Soft via points
+
+A via with `radius_mm` is a place the run passes near, not a point it is
+pinned through: a loom's polyline corners pinned as vias kinked a bundle
+that bends on 6 x its diameter. Before its branch is solved, each soft
+via moves inside its ball to where the run through it bends least, scored
+as the solve builds it: the taut span between each pair of span ends
+(each node's direction the one the solve gives it), a via's score the
+tightest radius of the spans its place shapes -- the two it ends and
+their neighbours, whose Catmull-Rom directions it turns. A pattern search
+(the six axes and the corner's inside, at the ball's radius, a half and a
+quarter of it, in up to three sweeps over the vias) moves a via only to a
+place that raises its score, so a ball, however large, never makes the
+run bend tighter than through its point. (A cheaper proxy, each span a
+cubic with its chord's tangents scored by L x integral(kappa^2 ds), moved
+vias near a port to places the taut run bent tighter through.) The run is
+then solved through the moved points as through hard vias; a loom's
+dozen soft vias cost it about a second. The node answers where the run
+passed (`at_mm`) and `offset_mm`, how far from its point. A stop, a
+breakout, a route's end and a hard line's corner take no `radius_mm`
+(each is where the run is held or bends).
 
 A span's taut solve costs about 0.4 ms (a coarse grid over the two
 magnitudes, then nested golden sections), the length that follows a few
@@ -281,12 +342,62 @@ design finding, not an error: the line is built.
 | `fit` | each stop's `bore_mm` against the run's diameter there (a loom's: its branch's bundle): larger than the bore fails; `unchecked` without a route block |
 | `clip_off_straight` | rigid: a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
 | `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point, a breakout too, holds nothing) |
-| `does_not_reach` | with `fixed_length_mm`: the cut length against the run taut here (failing it at the route's own pose is an error, not a row) |
+| `does_not_reach` | with `fixed_length_mm`: the cut length against the [reach](#reach) here (failing it at the route's own pose is an error, not a row) |
+| `clearance` | with `clearance_mm`, in `route_report`: the [clearance](#clearance) of its tube to the bodies around it |
 
 `route_report {route?}` answers them per route with an overall `pass`,
-the segments ({from, to, length_mm, taut_mm, min_radius_mm, diameter_mm,
-branch}), the length mode and a loom's wires and branches; a requirement kind and the checks over a motion study arrive
-with R4.
+the segments ({from, to, length_mm, taut_mm, reach_mm, min_radius_mm,
+diameter_mm, branch}), the length mode and a loom's wires and branches;
+`centreline: true` adds each branch's sampled centreline; `study` checks
+them [over a motion](#over-a-motion). The `route` requirement kind is
+route_report's verdict for one route
+([requirements](../requirements/README.md#route)).
+
+### Clearance
+
+A route's `clearance_mm` is held by `route_report` (not by every solve: it
+reads every body's mesh). `route::Neighbours` (`src/core/RouteMotion.h`)
+flattens the assembly, every visible non-reference body but the route
+parts', each with its world box; `clearance_to` [occurrence paths]
+narrows it to the leaves under those. The run is measured as its branches'
+centrelines at 2 mm at most, each point's distance to every body whose box
+is within reach (`collide::Mesh::DistanceTo` on the body's cached mesh,
+`Contains` for a point inside it), less the tube's radius and the mesh's
+deflection -- so a gap it passes is a gap the part has. A stop's own part
+is not measured, nor anything within a stop's stub (and a diameter) of it
+along the run: the fitting it ends in, the clip it passes. The row names
+the nearest body and where; `nearest` lists the five nearest. The shape
+has no gravity, so the row says it is measured without sag.
+
+### Over a motion
+
+`route_report {study}` reads a motion study's stored run (current, every
+sample solved, or refused) and checks each route at every sample
+(`route::OverMotion`):
+
+- the assembly is posed as the sample left it (`route::PosedAt`: each
+  top-level placement, and each moving occurrence inside a flexible
+  placement), so a stop on a part that moves -- inside a flexible
+  sub-assembly too -- moves with it;
+- the route is resolved there and built at the length it was cut to
+  (`held`): its fixed length, else the length it has now, since a hose is
+  cut once ("as cut"). A tree has no one cut length: its branches take
+  their slack again at each sample ("slack");
+- each check keeps its worst sample, `sample`, `t` and the driver
+  (`driver_deg` or `driver_mm`), and the rows a motion adds:
+  `does_not_reach` (the cut length against the largest reach over the
+  study), `length_change` (the reach's range over the study, with the
+  taut run's: what a cut length must cover), `builds` (a sample where the
+  run does not build -- it folds, or bends tighter than its own radius),
+  and on a rigid line `moves` (its nodes moving relative to each other,
+  which a hard line cannot follow). `fit` does not change with the pose;
+  `clearance` is measured at every sample against the posed bodies;
+- `poses` gives every sample: built, its length, its tightest radius,
+  taut and reach, its clearance and nearest body, or why it did not build.
+
+The route parts are left out of a motion study's own clash sweep: there
+they are fixed solids while their clips move, and their clearance over the
+motion is this check's.
 
 ## The route part
 
@@ -378,15 +489,15 @@ the project's variables.
 An assembly writes `routes/`, one file per route, its ids in the index's
 `routes` (inline `routes` in the single-file form), each
 `{type: "Route", id, name, kind, route_type | section, nodes,
-slack_pct? | fixed_length_mm?, max_unsupported_mm?, segments?, wires?,
-sleeve?, fill?, part_id, occurrence}` (a loom writes neither
-`route_type` nor `section`), a node `{id, name?, stop: <mate connector> |
-via: {occurrence, inner_path?, point_mm}}`, a wire `{name, from, to,
+slack_pct? | fixed_length_mm?, max_unsupported_mm?, clearance_mm?,
+segments?, wires?, sleeve?, fill?, part_id, occurrence}` (a loom writes
+neither `route_type` nor `section`), a node `{id, name?, stop: <mate
+connector> | via: {occurrence, inner_path?, point_mm, radius_mm?}}`, a wire `{name, from, to,
 wire_type? | od_mm + kg_per_m, gauge_mm2?, colour?, part_number?}`. A
 segment list that is not a tree, or a wire not from end to end, is refused
 on load as at the call. A Frame writes its `route` block; a
 route's part writes `route: {assembly, route}`; `project.json` writes
-`route_types`. Each is refused on load when malformed: an unknown kind, a
+`route_types` (an entry `verified: true` only when it is). Each is refused on load when malformed: an unknown kind, a
 stop that is not a Frame, a section stating both minimum bends or neither,
 an unknown key ([../versioning/format.md](../versioning/format.md)).
 
@@ -417,11 +528,17 @@ loom; the route it answers has `.insert(node, after=None)`,
   slack or a fixed length the extra goes to the spans and via directions
   that keep the route's tightest radius largest; nothing steers it away
   from a neighbour, so a hose run in a narrow channel can be pushed into
-  its walls. Nor can a route say which span takes it: the car's coolant
-  hoses to the hub motors are split into two routes at their last clip so
-  the moving tail alone carries a cut length; and slack given to a span
-  between two coaxial clips folds it back on its own axis, which that
-  span's `min_radius_mm` reports as 0, a straight.
+  its walls -- which the [clearance](#clearance) check now measures, but
+  does not prevent. Nor can a route say which span takes it: the car's
+  coolant hoses to the hub motors are split into two routes at their last
+  clip so the moving tail alone carries a cut length.
+- **Over a motion a via point holds its place** (a soft one relaxes again
+  at each pose, within its ball): a hard via between a clip and a moving
+  end is a place the run is held at every pose, which a real hose is not.
+  Make it soft, or end the route at the last clip.
+- **A study is posed in the active configuration**: its placements are the
+  run's, its suppressions the configuration active when the report is
+  asked.
 - **One geometry, the active configuration's.** A route part holds the
   active configuration's run, so a BOM of another configuration reads the
   active one's lengths. Each route answer says which configuration its
@@ -429,11 +546,11 @@ loom; the route it answers has `.insert(node, after=None)`,
   configuration per assembly configuration) waits for a model that needs
   it.
 - **No sag.** The flexible shape has no gravity, so the clearance below a
-  long slack hose will be optimistic; its clearance check (R4) is to say
-  so in its own row ("without sag") rather than read as a plain pass.
+  long slack hose is optimistic; its clearance row says so ("without
+  sag") rather than read as a plain pass.
 - **A span is planar-ish.** A cubic between two coaxial facing ports stays
-  on their axis, so slack there has nowhere to go but back along it: give
-  such a run a via point off the axis.
+  on their axis, so slack there has nowhere to go but back along it -- a
+  fold, which does not build: give such a run a via point off the axis.
 - **A route inside a placed-many sub-assembly** writes one part shared by
   every placement, which is right while every stop lies inside it. A route
   reaching outside belongs to the parent.
@@ -450,9 +567,8 @@ loom; the route it answers has `.insert(node, after=None)`,
 
 ## Not built
 
-The checks over a motion (and `route_report {study}`), the requirement
-kinds, the GUI (with its wire table) and the flattened harness drawing:
-[../plans/routing.md](../plans/routing.md), R4 to R6.
+The GUI (with its wire table) and the flattened harness drawing:
+[../plans/routing.md](../plans/routing.md), R5 and R6.
 
 ## Tests
 
@@ -460,6 +576,16 @@ kinds, the GUI (with its wire table) and the flattened harness drawing:
 antiparallel ones a U of about half their distance, symmetric ends a symmetric
 run, no slack the taut run, a fixed length met to 0.01 mm, a moved end a
 small move, a too-tight hose built and failing, a rigid stub of 0.
+`tests/test_route_path.cpp` also: arc-straight-arc on a quarter turn
+(its length, its pieces, the largest radius of a given length), a cut
+length between the reach and taut that builds keeping its radius, a fold
+read as a fold and the slack kept off two coaxial clips, a soft via
+rounding a corner within its ball, and where a soft via is refused.
+`tests/test_route_motion.cpp` (`[route]`): a hose on a slider-crank cut as
+built does not reach at the ends of the stroke, one cut long enough
+reaches at every sample keeping its radius, one 10 mm shorter fails at an
+end of the stroke; a tube's clearance to a block beside it, narrowed to a
+stop's own part, and through a block in its way.
 `tests/test_route.cpp` (`[route]`): a route builds its part and checks
 itself; a hose writes its hermite run and does no work unchanged, does not
 reach when cut short, takes an inserted clip where it falls and checks its
@@ -469,9 +595,11 @@ no edit; undo and redo of add and remove; a clip on a straight; refusals
 that change nothing; the saved form. The golden
 `tests/golden/assembly/v260-route.json` and
 `tests/golden/v260-route-port-frame.json`, `tests/golden/v261-hermite-curve.json`
-and `tests/golden/assembly/v261-route-hose.json`, and
+and `tests/golden/assembly/v261-route-hose.json`,
 `tests/golden/assembly/v262-route-wires.json` (a branching loom with
-wires); `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
+wires), and `tests/golden/assembly/vNEXT-route-soft-via.json` (a soft via
+and a clearance); a soft via, a clearance and a verified type saved and
+read back, and `requirements_smoke`'s `route` requirement; `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
 case. The loom (`[route]`): three branches whose wires are cut to their
 hand sums, a bundle per segment, the mass of each branch, the BOM's length
 and spools, the cut list; a loop, a route in pieces, a wire to a breakout,

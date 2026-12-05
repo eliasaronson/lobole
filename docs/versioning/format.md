@@ -402,6 +402,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A route's via node may carry `radius_mm` (a soft via, above 0: the run passes within it), and a route `clearance_mm` (the gap its tube keeps to every other body, measured by route_report); `project.json`'s `route_types` entries may say `verified: true` (with a `source`) ([routing](../assemblies/routing.md#soft-via-points)). A `radius_mm` of 0 or below, or a verified entry without a source, is refused; an older build refuses the keys. Golden `vNEXT-route-soft-via` (assembly) |
 
 ## Paths in a project
 

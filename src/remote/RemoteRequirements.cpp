@@ -7,6 +7,7 @@
 #include "cad/KernelThreads.h"
 #include "common/Logger.h"
 #include "core/PrintAllowance.h"
+#include "core/Route.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
@@ -917,6 +918,12 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
             state.parts[*slot].name + "'";
       return 0;
     }
+    if (kind == "route" &&
+        a->FindRouteById(m.at("route").get<uint64_t>()) == nullptr) {
+      why = "route " + m.at("route").dump() + " is gone from '" +
+            state.parts[*slot].name + "'";
+      return 0;
+    }
     const MotionStudy* study = nullptr;
     if (kind == "follower" &&
         a->FindRelationById(m.at("relation").get<uint64_t>()) == nullptr) {
@@ -933,7 +940,22 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       if (!study)
         return 0;
     }
-    if (study) {
+    if (kind == "route") {
+      // the route as saved and everything it runs past (any part may be a
+      // neighbour), the library its section reads, and the study it is
+      // checked over
+      h.U64(AssemblyKey(state, *a));
+      h.Json(DocumentIO::RouteToJson(
+          *a->FindRouteById(m.at("route").get<uint64_t>())));
+      h.Json(route::TypesToJson(state.projectRouteTypes));
+      if (m.contains("study")) {
+        study = needStudy("study");
+        if (!study)
+          return 0;
+        h.U64(motion::InputKey(*a, ui::PartResolverFor(state),
+                               ui::AssemblyResolverFor(state), *study));
+      }
+    } else if (study) {
       h.U64(motion::InputKey(*a, ui::PartResolverFor(state),
                              ui::AssemblyResolverFor(state), *study));
     } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
@@ -2961,6 +2983,68 @@ Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
+// A route's checks, where its parts stand or over a motion study
+// (docs/requirements/README.md#route): route_report's answer for it, every
+// check (or the listed ones) passing or unchecked.
+Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  json params{{"route", m.at("route")}};
+  if (m.contains("study")) {
+    const uint64_t sid = m.at("study").get<uint64_t>();
+    if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+      return t;
+    params["study"] = sid;
+  }
+  if (m.contains("clearance_to"))
+    params["clearance_to"] = m.at("clearance_to");
+  const json rep = RouteReportJson(state, params);
+  const json& row = rep.at("routes").at(0);
+  std::vector<std::string> want;
+  if (m.contains("checks"))
+    for (const json& c : m.at("checks"))
+      want.push_back(c.get<std::string>());
+  bool pass = !row.contains("error");
+  json findings = json::array(), checks = json::array();
+  std::set<std::string> seen;
+  for (const json& c : row.at("checks")) {
+    const std::string name = c.at("name").get<std::string>();
+    if (!want.empty() &&
+        std::find(want.begin(), want.end(), name) == want.end())
+      continue;
+    seen.insert(name);
+    checks.push_back(c);
+    if (c.at("status") == "fail") {
+      pass = false;
+      findings.push_back(name + ": " + c.at("note").get<std::string>());
+    }
+  }
+  for (const std::string& w : want)
+    if (!seen.count(w)) {
+      // a check the route does not make is not a pass
+      pass = false;
+      findings.push_back(
+          w + ": route '" + row.at("name").get<std::string>() +
+          "' makes no such check" +
+          (w == "clearance"      ? std::string(" (give it clearance_mm)")
+           : w == "clip_spacing" ? std::string(" (give it max_unsupported_mm)")
+           : w == "does_not_reach" || w == "length_change"
+               ? std::string(" (a hose's or cable's chain: "
+                             "fixed_length_mm, or a study)")
+               : std::string()));
+    }
+  if (row.contains("error"))
+    findings.push_back(row.at("error"));
+  t.pass = pass;
+  t.detail = {{"route", row.at("name")}, {"checks", checks}};
+  if (!findings.empty())
+    t.detail["findings"] = findings;
+  if (!pass && !findings.empty())
+    t.detail["reason"] = findings.at(0);
+  if (m.contains("study"))
+    t.detail["study"] = m.at("study");
+  return t;
+}
+
 Taken MeasureMotionClean(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   const uint64_t sid = m.at("study").get<uint64_t>();
@@ -3206,6 +3290,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")
     return MeasureFollower(state, m, ctx);
+  if (kind == "route")
+    return MeasureRoute(state, m, ctx);
   if (kind == "motion_value")
     return MeasureMotionValue(state, m, ctx);
   if (kind == "min_radius")
@@ -4449,7 +4535,8 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
         continue;
       }
     } else if (kind == "motion_clean" || kind == "follower" ||
-               kind == "motion_value") {
+               kind == "motion_value" ||
+               (kind == "route" && r.measure.contains("study"))) {
       why = "a motion study per point is minutes";
     } else if (kind == "cam_verify") {
       why = "a CAM job's verification per point is minutes";

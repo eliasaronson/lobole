@@ -23,6 +23,8 @@
 
 #include <glm/glm.hpp>
 
+#include <vector>
+
 namespace route::hermite {
 
 struct Span {
@@ -36,9 +38,18 @@ struct Span {
 // The span's length and integral(kappa^2 ds), by 32-point Gauss-Legendre.
 double Length(const Span& s);
 double Energy(const Span& s);
-// Its tightest radius, sampled (0 when it has a cusp; +inf when straight),
-// and where.
+// Its tightest radius, sampled (0 when it has a cusp or folds back on
+// itself; +inf when straight), and where. A span whose direction turns back
+// between two samples -- slack between two coaxial clips runs past the
+// second and back -- has no curvature a sample sees (it moves along one
+// line), and reads as the fold it is, not as a straight.
 double MinRadius(const Span& s, glm::dvec3* where = nullptr);
+
+// A run in pieces, each a cubic Hermite span, end to end: what a span
+// becomes when it is arc-straight-arc rather than one cubic.
+using Pieces = std::vector<Span>;
+double Length(const Pieces& p);
+double MinRadius(const Pieces& p, glm::dvec3* where = nullptr);
 
 // Unit tangent directions at its ends: the run leaves p0 along t0 and
 // arrives at p1 along t1.
@@ -59,5 +70,25 @@ struct AtLengthResult {
 // largest.
 AtLengthResult AtLength(const Ends& e, double lengthMm, double minRadiusMm,
                         const Span* taut = nullptr);
+
+// The shortest kind of run that keeps a radius
+// (docs/assemblies/routing.md#reach): an arc of radius `r` out of p0 turning
+// from t0 to the direction of a straight, the straight, and an arc of
+// radius `r` turning from it into t1 at p1 -- the 3D arc-straight-arc
+// (CSC) path, each arc in the plane of its end direction and the straight.
+// `ok` false when no such path is found (the ends too close for the
+// radius). Its pieces are cubic Hermite spans: a straight, and each arc as
+// one cubic per quarter turn (within 0.03 % of the circle).
+struct Csc {
+  bool ok = false;
+  double lengthMm = 0.0;
+  double radiusMm = 0.0;
+  Pieces pieces;
+};
+Csc ArcStraightArc(const Ends& e, double radiusMm);
+// The arc-straight-arc of length `lengthMm` on the largest radius, at least
+// `minRadiusMm`, that makes it (its length grows with its radius): `ok`
+// false when even `minRadiusMm` makes it longer, or no radius reaches it.
+Csc ArcStraightArcOfLength(const Ends& e, double lengthMm, double minRadiusMm);
 
 } // namespace route::hermite

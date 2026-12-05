@@ -34,6 +34,7 @@ struct ResolvedNode {
   glm::dvec3 at{0.0};
   glm::dvec3 z{0.0, 0.0, 1.0};
   std::optional<double> boreMm, stubMm, internalMm;
+  double radiusMm = 0.0; // a soft via's: the run passes within it
 };
 
 struct Resolution {

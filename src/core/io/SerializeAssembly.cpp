@@ -1280,6 +1280,9 @@ json RouteToJson(const Route& r) {
                {"point_mm", Vec3ToJson(n.pointMm)}};
       if (!n.at.innerPath.empty())
         via["inner_path"] = n.at.innerPath;
+      // vNEXT: a soft via (docs/assemblies/routing.md#soft-via-points)
+      if (n.radiusMm > 0.0)
+        via["radius_mm"] = n.radiusMm;
       nj["via"] = std::move(via);
     }
     nodes.push_back(std::move(nj));
@@ -1292,6 +1295,9 @@ json RouteToJson(const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
+  // vNEXT: the clearance it keeps (docs/assemblies/routing.md#clearance)
+  if (r.clearanceMm)
+    j["clearance_mm"] = *r.clearanceMm;
   // v262: a tree's segments, and a loom's wires, sleeve and fill
   if (!r.segments.empty()) {
     json segs = json::array();
@@ -1330,12 +1336,13 @@ json RouteToJson(const Route& r) {
 
 Route RouteFromJson(const json& j) {
   readctx::RequireTag(j, "Route", "route");
-  readctx::RefuseUnknownKeys(
-      j,
-      {"type", "id", "name", "kind", "route_type", "section", "nodes",
-       "part_id", "occurrence", "slack_pct", "fixed_length_mm",
-       "max_unsupported_mm", "segments", "wires", "sleeve", "fill"},
-      "route");
+  readctx::RefuseUnknownKeys(j,
+                             {"type", "id", "name", "kind", "route_type",
+                              "section", "nodes", "part_id", "occurrence",
+                              "slack_pct", "fixed_length_mm",
+                              "max_unsupported_mm", "segments", "wires",
+                              "sleeve", "fill", "clearance_mm"},
+                             "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
   r.name = j.value("name", std::string{});
@@ -1397,13 +1404,21 @@ Route RouteFromJson(const json& j) {
                                  "{frame}), not a face or an origin");
     } else {
       const json& v = nj.at("via");
-      readctx::RefuseUnknownKeys(v, {"occurrence", "inner_path", "point_mm"},
-                                 "route via");
+      readctx::RefuseUnknownKeys(
+          v, {"occurrence", "inner_path", "point_mm", "radius_mm"},
+          "route via");
       n.kind = RouteNodeKind::Via;
       n.at.occurrenceId = v.at("occurrence").get<uint64_t>();
       if (v.contains("inner_path"))
         n.at.innerPath = v.at("inner_path").get<std::vector<uint64_t>>();
       n.pointMm = Vec3FromJson(v.at("point_mm"));
+      if (v.contains("radius_mm")) {
+        n.radiusMm = v.at("radius_mm").get<double>();
+        if (!(std::isfinite(n.radiusMm) && n.radiusMm > 0.0))
+          throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                   ": a soft via's `radius_mm` is above 0 "
+                                   "(written only when it is soft)");
+      }
     }
     r.nodes.push_back(std::move(n));
   }
@@ -1413,6 +1428,8 @@ Route RouteFromJson(const json& j) {
     r.fixedLengthMm = j.at("fixed_length_mm").get<double>();
   if (j.contains("max_unsupported_mm"))
     r.maxUnsupportedMm = j.at("max_unsupported_mm").get<double>();
+  if (j.contains("clearance_mm"))
+    r.clearanceMm = j.at("clearance_mm").get<double>();
   if (j.contains("segments")) {
     for (const json& sj : j.at("segments")) {
       if (!sj.is_array() || sj.size() != 2)

@@ -409,6 +409,10 @@ struct RouteNode {
   RouteNodeKind kind = RouteNodeKind::Stop;
   Connector at;            // a stop's frame; a via's occurrence and path
   glm::dvec3 pointMm{0.0}; // a via's point, part coordinates
+  // A SOFT via (docs/assemblies/routing.md#soft-via-points): the run passes
+  // within this of `pointMm`, where it bends least, rather than through it.
+  // 0 = a via the run passes through.
+  double radiusMm = 0.0;
 };
 
 // A section stated in full, when a route names no library type.
@@ -455,6 +459,10 @@ struct Route {
   // The longest run between two stops a clip_spacing check allows; unset,
   // the check is not made.
   std::optional<double> maxUnsupportedMm;
+  // The least gap the run's tube keeps to every other body; unset, the
+  // clearance check is not made (route_report measures it,
+  // docs/assemblies/routing.md#clearance).
+  std::optional<double> clearanceMm;
   // The tree (docs/assemblies/routing.md#branching): pairs of node ids, one
   // per segment. Empty: the chain of `nodes` in order.
   std::vector<std::pair<uint64_t, uint64_t>> segments;

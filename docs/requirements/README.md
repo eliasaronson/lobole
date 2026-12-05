@@ -65,6 +65,7 @@ and the call a person would make agree by construction.
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` (top-level occurrences) ([inside a volume](#inside-a-volume)) |
+| `route` | assembly | `route_report` | verdict | `route` (its id), `study?` (over a motion study), `checks?` [names], `clearance_to?` [occurrence paths] ([route](#route)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
 | `expression` | none, or a part | the evaluator (`req::EvaluateIn`) | as `unit` says (default mm) | `expression`, `unit?`, `document?` (a part), `configuration?` (that part's; 0 = base) ([expression](#expression)) |
 
@@ -378,6 +379,21 @@ material reaches outside b, mm ([containment](../inspect/README.md#containment))
 solid and visible (a hidden occurrence places no matter). It is not taken
 over a motion study.
 
+### Route
+
+A `route` requirement is a route's checks as `route_report` answers them
+([checks](../assemblies/routing.md#checks)): where its parts stand, or with
+`study` over that motion study's run
+([over a motion](../assemblies/routing.md#over-a-motion), the study run
+first when its result is not current). It passes when every check -- or
+every one `checks` lists -- passes or is unchecked and the route builds; a
+listed check the route does not make (`clearance` on a route with no
+`clearance_mm`, `clip_spacing` with no `max_unsupported_mm`) fails, naming
+what it needs, since a check nothing made is not a pass. Its detail holds
+the checks and each failing one's note. `clearance_to` narrows the bodies
+a clearance is measured against, as route_report's does. A study makes it
+a motion measure: a sweep does not take it.
+
 ## Expression
 
 A relation between variables is a requirement: `od - bore >= 4`, "a wall of
@@ -478,6 +494,7 @@ exactly what the measure reads:
 |---|---|
 | `study_probe`, `study_result` | the study's (`fem::StudyInputKey`: the study with its expressions evaluated, the part's B-Rep, names and materials, and its simulation's geometry step: [the geometry step](../simulation/README.md#the-geometry-step)) |
 | `motion_clean`, `follower`, a clearance or a seal over a study | the motion study's (`motion::InputKey`) |
+| `route` | the assembly's content (any part may be its neighbour), and with `study` the motion study's too |
 | `clearance`, `contact`, `seal` | the two occurrences as saved and what each places |
 | the other assembly measures | the assembly's content through every sub-assembly and every placed part's bodies (`motion::AssemblyInputKey`), with each placed part's tolerances and print process |
 | `mass`, `volume` of a part | its bodies, tolerances and print process |

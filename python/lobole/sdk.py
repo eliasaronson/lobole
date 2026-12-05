@@ -2908,11 +2908,15 @@ class Occurrence:
             node["name"] = name
         return node
 
-    def at(self, x, y, z, name=None) -> dict[str, Any]:
+    def at(self, x, y, z, name=None, radius_mm=None) -> dict[str, Any]:
         """A route node: a via point at (x, y, z) in this occurrence's PART
-        coordinates, riding with it -- a hard line's corner."""
+        coordinates, riding with it -- a hard line's corner. `radius_mm`
+        makes it soft: a hose or cable passes within that of it, where it
+        bends least (docs/assemblies/routing.md#soft-via-points)."""
         node = {"via": {"occurrence": self.id,
                         "point_mm": [float(x), float(y), float(z)]}}
+        if radius_mm is not None:
+            node["via"]["radius_mm"] = float(radius_mm)
         if name:
             node["name"] = name
         return node
@@ -3415,7 +3419,8 @@ class Asm(_Tab):
 
     def route(self, kind, *nodes, name=None, type=None, slack_pct=None,
               fixed_length_mm=None, max_unsupported_mm=None, segments=None,
-              wires=None, sleeve=None, fill=None, **section) -> "Route":
+              wires=None, sleeve=None, fill=None, clearance_mm=None,
+              **section) -> "Route":
         """A run between parts (docs/assemblies/routing.md): `kind` rigid
         (a hard line, bent line-arc-line), hose or cable (the smooth run
         that bends least), `nodes` in order -- `occ.stop("barb")`,
@@ -3424,7 +3429,8 @@ class Asm(_Tab):
         `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
         `former_radius_mm`, `kg_per_m`, `material`. A hose or cable is
         `slack_pct` longer than taut or cut to `fixed_length_mm` (neither:
-        taut); `max_unsupported_mm` adds the clip_spacing check.
+        taut); `max_unsupported_mm` adds the clip_spacing check,
+        `clearance_mm` the clearance route_report measures.
         `segments=[(a, b), ...]` (node ids from 1, or names) makes a hose
         or cable a tree; a cable's `wires=[{name, from, to, type}, ...]`
         with `sleeve=` (and `fill=`) makes it a loom sized by its wires
@@ -3448,7 +3454,8 @@ class Asm(_Tab):
             kw["type"] = type
         for k, v in (("slack_pct", slack_pct),
                      ("fixed_length_mm", fixed_length_mm),
-                     ("max_unsupported_mm", max_unsupported_mm)):
+                     ("max_unsupported_mm", max_unsupported_mm),
+                     ("clearance_mm", clearance_mm)):
             if v is not None:
                 kw[k] = float(v)
         return Route(self, self.app.add_route(**kw))
@@ -4043,8 +4050,22 @@ class Route(dict):
         return self._asm.app.export_route_cut_list(route=self["id"],
                                                    path=str(path))
 
-    def report(self) -> dict[str, Any]:
+    def report(self, study=None, centreline=False,
+               clearance_to=None) -> dict[str, Any]:
         """Its checks where its parts stand now (route_report): `pass`,
-        `checks`, `segments`, `length_mm`."""
+        `checks`, `segments`, `length_mm`, `reach_mm`. `study=` (a motion
+        study, run and current) checks it at every sample instead, at its
+        cut length (docs/assemblies/routing.md#over-a-motion), with
+        `poses`; `centreline=True` adds its sampled centreline;
+        `clearance_to=` narrows the bodies its clearance is measured
+        against."""
         self._asm.activate()
-        return self._asm.app.route_report(route=self["id"])["routes"][0]
+        kw = {"route": self["id"]}
+        if study is not None:
+            kw["study"] = int(study["id"] if isinstance(study, dict)
+                              else study)
+        if centreline:
+            kw["centreline"] = True
+        if clearance_to is not None:
+            kw["clearance_to"] = list(clearance_to)
+        return self._asm.app.route_report(**kw)["routes"][0]

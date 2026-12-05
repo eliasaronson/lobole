@@ -259,6 +259,10 @@ Result Overlap(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
 // triangulation onto the shape's TShape, and a worker running extrema or a
 // boolean on that shape must not meet a mesher (core/Parallel.h).
 void Warm(const CADShape& shape);
+// The shared cache's mesh of `shape` (built now when it has none), for a
+// caller that asks it about points (DistanceTo, Contains): a route's
+// clearance (core/RouteMotion.h). Single-threaded, as Warm.
+std::shared_ptr<const Mesh> Cached(const CADShape& shape);
 
 // Drops `shape`'s cached mesh. For a caller that meshed its own short-lived
 // copies (an async contact_report's): the cache keys on the TShape's
