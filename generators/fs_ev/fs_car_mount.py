@@ -94,8 +94,14 @@ def weld_to_frame(d, T, fr, path, kind="weld", side_body=None, rows=None,
     done = []
     gaps = []
     d.call("set_active_part", part=T.asm)
+    apart = []  # proven apart by the meshes: measured only to report
     for fid, member in fr.near(lo, hi):
-        dist, pa, pb = M.contact(d, a, {"feature_id": fid, "part": "Frame"})
+        tube = {"feature_id": fid, "part": "Frame"}
+        near = M.touching(d, a, tube)
+        if near is None:
+            apart.append((member, tube))
+            continue
+        dist, pa, pb = near
         if dist <= M.JOINT_TOUCH_MM:
             nm = f"{name or path.split('/')[-1]} on {member}"
             M.joint(d, kind, nm, lf, pa, T[FRAME], pb)
@@ -103,6 +109,8 @@ def weld_to_frame(d, T, fr, path, kind="weld", side_body=None, rows=None,
         else:
             gaps.append((member, round(dist, 3)))
     if not done:
+        for member, tube in apart:
+            gaps.append((member, round(M.contact(d, a, tube)[0], 3)))
         PROBLEMS.append(f"{name or path}: touches no frame tube; nearest "
                         f"{sorted(gaps, key=lambda x: x[1])[:3]}")
     if rows is not None and done:
