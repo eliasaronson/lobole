@@ -104,14 +104,18 @@ the slack exactly in that case too, and a pair whose surfaces really cross
 answers 0 itself. It used to return 0 the moment the meshes crossed, with no
 closest points: a planet pushed toward its ring read as touching 0.04 mm
 before it did. When the meshes cross it does not re-mesh finer (seconds on
-a gear), and the first pair found whose surfaces cross ends the search, so
-two solids that really interpenetrate still answer in about a second;
-which crossing pair supplies the (degenerate) points then depends on the
-workers. A pair list past the 4096 cap answers 0 without refining: two
+a gear), and a pair found whose surfaces cross ends the search, so two
+solids that really interpenetrate still answer in about a second. It ends
+between fixed blocks of 32 pairs of the (sorted) list, every pair of a block
+refined: when it ended as soon as any worker found one, which pairs had been
+refined -- and so a touching pair's distance (0 or 1.4e-14) and points --
+was whichever got there first, and a contact requirement's detail moved
+from one check to the next. A pair list past the 4096 cap answers 0 without refining: two
 shapes that overlap that widely are the overlap pass's question, and
 BRepExtrema over two interpenetrating solids takes minutes.
 `test_measure.cpp` "A shaft whose mesh crosses its bore's is measured, not
-called touching".
+called touching" and "A touching pair whose meshes cross reads the same
+every time".
 
 Between two whole shapes `measure` also reports `overlap_volume_mm3` / `clash`.
 When the distance it has just measured is positive, the surfaces meet

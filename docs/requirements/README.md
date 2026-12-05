@@ -590,7 +590,13 @@ Nothing to measure answers at once either way.
   its worker finishes, whatever the order, and is the reading the
   one-at-a-time check gives: each worker measures its own copies, and
   nothing it measures depends on another's (`requirements_smoke`
-  compares the two). The suspension stage's 289 requirements (52
+  compares the two). A clearance over a motion study also splits its
+  poses after the first over the threads the check's other workers leave
+  (all of them for the last one running): each pose looks only for a gap
+  under the smallest found so far, and the smallest and the first pose
+  holding it are the ones asking the poses in order gives; in exact mode
+  the poses' mesh floors are taken that way, and the exact refinement
+  stays in floor order. The suspension stage's 289 requirements (52
   clearances over motion studies, 214 contacts) went from 124 s to under
   30 s.
 - The evidence a worker lands carries the input hash taken when its copies
