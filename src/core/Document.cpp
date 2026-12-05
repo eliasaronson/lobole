@@ -405,6 +405,100 @@ bool Document::MoveFeature(size_t from, size_t to) {
   return true;
 }
 
+namespace {
+// What feature `f` puts into its link of the regeneration chain: its JSON,
+// less what is cosmetic to the geometry, plus the document's inputs that it
+// alone reads. Equal for two objects exactly when the cache would take them
+// for one evaluation (given the same chain before them).
+nlohmann::json KeyOf(const Feature& f,
+                     const std::optional<printfit::Process>& print,
+                     const printset::PartSettings& printSettings) {
+  nlohmann::json fj = DocumentIO::FeatureToJson(f);
+  fj.erase("images");
+  fj.erase("next_image_id");
+  // Appearance and material are cosmetic to the GEOMETRY (both stamp
+  // passes reapply them after any cache hit): keep them out of the hash so
+  // a recolour never rebuilds. Material still reaches physics — the BOM and
+  // FEM read Body::material, which the stamp sets.
+  fj.erase("appearance");
+  fj.erase("face_appearance");
+  fj.erase("material");
+  fj.erase("mass_override"); // what the bodies weigh, never their shape
+  // An import is WHAT it imports, not where the file sits: a save adopts
+  // staged files into the project directory and rewrites the path, which
+  // must not read as a changed part (every Derived copy of an imported
+  // part went stale after the first save). A file that cannot be read
+  // keeps its path in the hash, so it still differs from one that can.
+  if (const auto* imp = dynamic_cast<const ImportFeature*>(&f))
+    if (const size_t content = imp->ContentHash(); content != 0) {
+      fj.erase("path");
+      fj["content_hash"] = content;
+    }
+  // A Fold's side given as a point (side_at_mm) is never written -- it is
+  // resolved to `side` on the first Execute -- but until then it is an
+  // input: without it two folds that differ only in the point share a key,
+  // and the second is served the first one's side.
+  if (const auto* fold = dynamic_cast<const FoldFeature*>(&f))
+    if (fold->sideAt)
+      fj["side_at_mm"] = {fold->sideAt->x, fold->sideAt->y};
+  // A clearance-fitted Hole on a printed part is modelled at the fit plus
+  // the process's allowance (HoleFeature::Execute), so the process is one
+  // of ITS inputs — and only its: a part with no such hole keeps its
+  // hashes whatever the process. The rows' CONTENT, not the names: a
+  // profile's gap edited from a coupon (v169) is the same name with a
+  // different number, and must rebuild what was modelled from the old one.
+  // A sketch standing on a face, a datum plane, another sketch or a frame
+  // works its plane out in Execute and writes it back: an OUTPUT, so it is
+  // not keyed on. Kept in, the key carried the plane of whichever history
+  // last executed the sketch, and a value set back missed from that sketch
+  // on (Execute refuses rather than fall back to it when the reference
+  // fails to resolve, so leaving it out cannot make two inputs one).
+  if (const auto* sk = dynamic_cast<const SketchFeature*>(&f)) {
+    if (sk->faceRef.IsSet() || sk->planeRef != 0)
+      fj.erase("plane");
+    // A section's drawing is an OUTPUT too: the cut of the bodies before
+    // it, refitted every regeneration
+    // (docs/sketching/README.md#a-section-into-a-sketch). Keyed on, an
+    // upstream edit set back missed, because the entities still held the
+    // edited cut.
+    std::set<uint32_t> drawn;
+    for (const sketch::ExternalGeom& e : sk->external)
+      if (e.kind == sketch::ExternalKind::Section)
+        drawn.insert(e.genIds.begin(), e.genIds.end());
+    if (!drawn.empty()) {
+      nlohmann::json kept = nlohmann::json::array();
+      for (const nlohmann::json& e :
+           fj.value("entities", nlohmann::json::array()))
+        if (!e.contains("id") || !e.at("id").is_number_unsigned() ||
+            drawn.count(e.at("id").get<uint32_t>()) == 0)
+          kept.push_back(e);
+      fj["entities"] = std::move(kept);
+      for (nlohmann::json& e : fj["external"])
+        if (e.value("kind", std::string()) == "section")
+          e.erase("gen_ids");
+    }
+  }
+  if (print && PrintDrivesGeometry(f))
+    fj["print"] = printfit::Fingerprint(*print);
+  // A snap hook also reads what the fingerprint leaves out, because no
+  // other geometry does: the line, the layer and the snap strains.
+  if (print && print->profile &&
+      dynamic_cast<const SnapHookFeature*>(&f) != nullptr)
+    fj["print_snap"] = {print->profile->lineWidthMm,
+                        print->profile->layerHeightMm,
+                        print->profile->snapStrainInLayerPct,
+                        print->profile->snapStrainAcrossLayersPct,
+                        print->profile->snapStrainSource};
+  // A teardrop's roof points up the print direction: an input of the
+  // printed holes alone.
+  if (PrintUpDrivesGeometry(f)) {
+    const glm::dvec3 up = PrintUp(printSettings);
+    fj["print_up"] = {up.x, up.y, up.z};
+  }
+  return fj;
+}
+} // namespace
+
 bool Document::ReplaceFeature(size_t index, std::unique_ptr<Feature> feature) {
   if (index >= m_features.size() || !feature) {
     return false;
@@ -417,6 +511,21 @@ bool Document::ReplaceFeature(size_t index, std::unique_ptr<Feature> feature) {
   // directory format and merge story rest on (F1/F3/F7).
   if (feature->GetId() == 0) {
     feature->SetId(m_features[index]->GetId());
+  }
+  // The same evaluation under another object -- a material, a mass, an
+  // appearance or a name set through modify_feature, its undo and redo --
+  // keeps the old object's derived state, as a cache hit restores an
+  // evaluation's clone into an object that holds another. Without it the
+  // new object holds none, and on a baked open, whose cache keeps no clone
+  // to restore, setting the material of a machined upright rebuilt every
+  // feature it has (5 s); with it the regeneration is the hit it is.
+  const Feature& old = *m_features[index];
+  if (old.DerivedFor() != 0 && feature->GetId() == old.GetId() &&
+      feature->TypeName() == old.TypeName() &&
+      KeyOf(*feature, m_print, m_printSettings) ==
+          KeyOf(old, m_print, m_printSettings)) {
+    feature->CopyDerivedState(old);
+    feature->SetDerivedFor(old.DerivedFor());
   }
   m_features[index] = std::move(feature);
   Regenerate();
@@ -731,96 +840,13 @@ bool Document::Regenerate() {
     // suppresses feature i (without changing any field value) must still move
     // the cache divergence to i. Parameter overrides invalidate for free —
     // they change the evaluated field values already baked into the JSON.
+    // What the feature contributes is KeyOf's (shared with ReplaceFeature).
     // Reference images (v49) are cosmetic sketch underlays contributing no
     // geometry — strip them from the hash input so toggling opacity / moving an
     // image never invalidates the cache and rebuilds downstream features.
-    nlohmann::json fj = DocumentIO::FeatureToJson(*m_features[i]);
-    fj.erase("images");
-    fj.erase("next_image_id");
-    // Appearance and material are cosmetic to the GEOMETRY (both stamp
-    // passes reapply them after any cache hit): keep them out of the hash so
-    // a recolour never rebuilds. Material still reaches physics — the BOM and
-    // FEM read Body::material, which the stamp sets.
-    fj.erase("appearance");
-    fj.erase("face_appearance");
-    fj.erase("material");
-    fj.erase("mass_override"); // what the bodies weigh, never their shape
-    // An import is WHAT it imports, not where the file sits: a save adopts
-    // staged files into the project directory and rewrites the path, which
-    // must not read as a changed part (every Derived copy of an imported
-    // part went stale after the first save). A file that cannot be read
-    // keeps its path in the hash, so it still differs from one that can.
-    if (const auto* imp =
-            dynamic_cast<const ImportFeature*>(m_features[i].get()))
-      if (const size_t content = imp->ContentHash(); content != 0) {
-        fj.erase("path");
-        fj["content_hash"] = content;
-      }
-    // A Fold's side given as a point (side_at_mm) is never written -- it is
-    // resolved to `side` on the first Execute -- but until then it is an
-    // input: without it two folds that differ only in the point share a key,
-    // and the second is served the first one's side.
-    if (const auto* fold =
-            dynamic_cast<const FoldFeature*>(m_features[i].get()))
-      if (fold->sideAt)
-        fj["side_at_mm"] = {fold->sideAt->x, fold->sideAt->y};
-    // A clearance-fitted Hole on a printed part is modelled at the fit plus
-    // the process's allowance (HoleFeature::Execute), so the process is one
-    // of ITS inputs — and only its: a part with no such hole keeps its
-    // hashes whatever the process. The rows' CONTENT, not the names: a
-    // profile's gap edited from a coupon (v169) is the same name with a
-    // different number, and must rebuild what was modelled from the old one.
-    // A sketch standing on a face, a datum plane, another sketch or a frame
-    // works its plane out in Execute and writes it back: an OUTPUT, so it is
-    // not keyed on. Kept in, the key carried the plane of whichever history
-    // last executed the sketch, and a value set back missed from that sketch
-    // on (Execute refuses rather than fall back to it when the reference
-    // fails to resolve, so leaving it out cannot make two inputs one).
-    if (const auto* sk =
-            dynamic_cast<const SketchFeature*>(m_features[i].get())) {
-      if (sk->faceRef.IsSet() || sk->planeRef != 0)
-        fj.erase("plane");
-      // A section's drawing is an OUTPUT too: the cut of the bodies before
-      // it, refitted every regeneration
-      // (docs/sketching/README.md#a-section-into-a-sketch). Keyed on, an
-      // upstream edit set back missed, because the entities still held the
-      // edited cut.
-      std::set<uint32_t> drawn;
-      for (const sketch::ExternalGeom& e : sk->external)
-        if (e.kind == sketch::ExternalKind::Section)
-          drawn.insert(e.genIds.begin(), e.genIds.end());
-      if (!drawn.empty()) {
-        nlohmann::json kept = nlohmann::json::array();
-        for (const nlohmann::json& e :
-             fj.value("entities", nlohmann::json::array()))
-          if (!e.contains("id") || !e.at("id").is_number_unsigned() ||
-              drawn.count(e.at("id").get<uint32_t>()) == 0)
-            kept.push_back(e);
-        fj["entities"] = std::move(kept);
-        for (nlohmann::json& e : fj["external"])
-          if (e.value("kind", std::string()) == "section")
-            e.erase("gen_ids");
-      }
-    }
-    if (m_print && PrintDrivesGeometry(*m_features[i]))
-      fj["print"] = printfit::Fingerprint(*m_print);
-    // A snap hook also reads what the fingerprint leaves out, because no
-    // other geometry does: the line, the layer and the snap strains.
-    if (m_print && m_print->profile &&
-        dynamic_cast<const SnapHookFeature*>(m_features[i].get()) != nullptr)
-      fj["print_snap"] = {m_print->profile->lineWidthMm,
-                          m_print->profile->layerHeightMm,
-                          m_print->profile->snapStrainInLayerPct,
-                          m_print->profile->snapStrainAcrossLayersPct,
-                          m_print->profile->snapStrainSource};
-    // A teardrop's roof points up the print direction: an input of the
-    // printed holes alone.
-    if (PrintUpDrivesGeometry(*m_features[i])) {
-      const glm::dvec3 up = PrintUp(m_printSettings);
-      fj["print_up"] = {up.x, up.y, up.z};
-    }
     return std::hash<std::string>{}(
-        std::to_string(before) + fj.dump() +
+        std::to_string(before) +
+        KeyOf(*m_features[i], m_print, m_printSettings).dump() +
         (EffectiveSuppressed(i) ? "|cfg-suppressed" : ""));
   };
   for (size_t i = 0; i < upTo; i++) {

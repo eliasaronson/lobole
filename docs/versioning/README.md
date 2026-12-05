@@ -367,7 +367,14 @@ Consequences:
   plus the tip, none holding a clone of its feature, so a later regeneration
   with no edit is free, but the first edit rebuilds from the start, and so
   does the first return to the opened state (nothing evaluated it in this
-  session to return to).
+  session to return to). An edit that leaves a feature the same evaluation
+  -- a material, a mass, an appearance or a name, set through
+  `ModifyFeatureCommand`, its undo and redo -- is not one:
+  `Document::ReplaceFeature` hands the new object the old one's derived
+  state when the two are keyed alike (the chain hash's input,
+  `KeyOf`), as a cache hit restores a clone, so the regeneration is the
+  hit it is. A material set on a machined upright straight after an open
+  rebuilt every feature of it (5.2 s) before.
 
 `Document::CopyWithGeometry` uses the same mechanism for an in-memory copy
 (a motion study's snapshot of an assembly): the copy is offered the source's

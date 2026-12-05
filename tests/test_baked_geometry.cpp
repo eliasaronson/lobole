@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "TestIO.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -21,6 +22,7 @@
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/io/GeometryCache.h"
+#include "core/io/Serialization.h"
 #include "core/sheet/Unfold.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -93,6 +95,49 @@ TEST_CASE("Baked geometry loads instead of rebuilding", "[baked]") {
   dynamic_cast<BoxFeature*>(loaded->GetFeature(0))->width = 44.0;
   loaded->Regenerate();
   CHECK(loaded->LastRegenStats().executed == 3);
+  fs::remove_all(proj);
+}
+
+// set_material, set_mass_override and modify_feature replace the feature
+// with one built from its JSON (ModifyFeatureCommand). A baked open's cache
+// holds no clone to restore into that new object, so a material set straight
+// after an open rebuilt every feature of the part: 5 s on a machined upright.
+// The same evaluation under another object keeps the old one's derived
+// state; an edit that changes the geometry still rebuilds.
+TEST_CASE("A material set after a baked open rebuilds nothing", "[baked]") {
+  const fs::path proj = TempProject("baked-material.lob");
+  auto doc = MakePart();
+  const double volume = doc->GetBodies()[0].shape.Volume();
+  REQUIRE(testio::Save(*doc, proj.string()));
+  auto loaded = testio::Load(proj.string());
+  REQUIRE(loaded != nullptr);
+  REQUIRE(loaded->LastRegenStats().executed == 0);
+
+  // As the set_material handler does it.
+  const nlohmann::json before =
+      DocumentIO::FeatureToJson(*loaded->GetFeature(0));
+  loaded->GetFeature(0)->SetMaterial("steel");
+  loaded->Regenerate();
+  const nlohmann::json after =
+      DocumentIO::FeatureToJson(*loaded->GetFeature(0));
+  ModifyFeatureCommand set(0, before, after);
+  REQUIRE(set.Execute(*loaded));
+  CHECK(loaded->LastRegenStats().executed == 0);
+  CHECK(loaded->GetBodies()[0].material == "steel");
+  CHECK(loaded->GetBodies()[0].shape.Volume() == volume);
+
+  set.Undo(*loaded);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  CHECK(loaded->GetBodies()[0].material.empty());
+
+  // A wider plate is another evaluation: built, from the start.
+  nlohmann::json wider = before;
+  wider["width"] = 44.0;
+  ModifyFeatureCommand widen(0, before, wider);
+  REQUIRE(widen.Execute(*loaded));
+  CHECK(loaded->LastRegenStats().executed == 3);
+  CHECK_THAT(loaded->GetBodies()[0].shape.Volume(),
+             WithinRel(volume * 44.0 / 40.0, 1e-9));
   fs::remove_all(proj);
 }
 
