@@ -4,6 +4,7 @@
 #include "remote/RemoteRequirements.h"
 #include "cad/CADKernel.h"
 #include "cad/CADMaterials.h"
+#include "cad/KernelThreads.h"
 #include "common/Logger.h"
 #include "core/PrintAllowance.h"
 #include "core/features/SnapHookFeature.h"
@@ -27,6 +28,7 @@
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
+#include "core/Parallel.h"
 #include "core/PartMeasures.h"
 #include "core/Receipt.h"
 #include "core/Requirements.h"
@@ -2171,17 +2173,39 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
-Taken MeasureContact(ui::AppState& state, const json& m) {
-  Taken t;
-  const json r =
-      Call(state, "interference", {{"a", m.at("a")}, {"b", m.at("b")}});
+// An `interference` answer read as a contact's evidence.
+void TakeContact(Taken& t, const json& r, const std::string& want) {
   const std::string st = r.value("state", std::string());
-  const std::string want = m.at("expect").get<std::string>();
   t.pass = want == "not_clashing" ? st != "clash" && !st.empty() : st == want;
   t.detail = {{"state", st}};
   for (const char* k : {"volume_mm3", "distance", "press_fits"})
     if (r.contains(k))
       t.detail[k] = r.at(k);
+}
+
+Taken MeasureContact(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const json params{{"a", m.at("a")}, {"b", m.at("b")}};
+  const std::string want = m.at("expect").get<std::string>();
+  // Off the frame, the boolean goes to a worker on deep copies, as a parked
+  // `interference` call's does; a pair the meshes prove apart is answered
+  // here, and anything the handler would refuse or answer otherwise is
+  // asked on the frame below.
+  if (ctx.async)
+    if (auto named = PrepareNamedInterference(state, params)) {
+      if (named->answered) {
+        TakeContact(t, *named->answered, want);
+        return t;
+      }
+      t.work = [compute = std::move(named->compute),
+                want](Taken& out, const std::atomic<bool>&,
+                      std::atomic<double>& fraction) {
+        TakeContact(out, compute(), want);
+        fraction.store(1.0);
+      };
+      return t;
+    }
+  TakeContact(t, Call(state, "interference", params), want);
   return t;
 }
 
@@ -3073,7 +3097,7 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
   if (kind == "clearance")
     return MeasureClearance(state, m, ctx);
   if (kind == "contact")
-    return MeasureContact(state, m);
+    return MeasureContact(state, m, ctx);
   if (kind == "seal")
     return MeasureSeal(state, m, ctx);
   if (kind == "insertion")
@@ -3417,6 +3441,33 @@ bool AnyStudyJobRunning(ui::AppState& state, uint64_t except) {
   return false;
 }
 
+// The measures whose worker reads only its own deep copies (taken on the
+// main thread): any number of them may measure at once, and beside the
+// main thread reading and measuring the model.
+bool CopiesItsInputs(const std::string& kind) {
+  return kind == "clearance" || kind == "seal" || kind == "insertion" ||
+         kind == "contained_in" || kind == "contact";
+}
+
+// The requirements a check may start while workers of the kinds above are
+// still measuring: those that measure copies themselves, and those that
+// read the model on the main thread and no other requirement's evidence
+// (an `expression` reads variables). Any other kind waits for every worker
+// to land: an `attached` or `assembly_sequence` worker reads the model's
+// own shapes, and a kind not listed here has not been looked at.
+bool BesideWorkers(const std::string& kind) {
+  return CopiesItsInputs(kind) || kind == "contact" || kind == "motion_value" ||
+         kind == "expression";
+}
+
+// How many measures a check runs at once. Each is one thread and some run
+// booleans, so on a kernel that shares its error-handler lock it is half
+// the machine (cad/KernelThreads.h); LOBOLE_SWEEP_THREADS=1 measures one at
+// a time, as the check did before.
+size_t CheckWorkers() {
+  return cad::BooleanWorkers(parallel::MachineWorkers());
+}
+
 // The check as a job (docs/requirements/README.md#checking-is-a-job). Its
 // `finish` steps through the requirements on the main thread, one a frame;
 // it waits on the study jobs and CAM passes the measures start, and on the
@@ -3430,7 +3481,13 @@ struct CheckRun {
   bool recomputeThis = false; // this requirement's first run, not its retry
   uint64_t waitJob = 0;
   bool waitCam = false;
-  std::unique_ptr<Pending> pending; // ids[next]'s worker
+  // The workers measuring now, each on its own copies: requirements started
+  // before ids[next] and not landed yet (docs/requirements/README.md
+  // #checking-is-a-job). Several at once only while each is a kind that
+  // measures copies (BesideWorkers); joined before the run returns true or
+  // when it is dropped.
+  std::vector<std::unique_ptr<Pending>> pending;
+  bool pendingShared = false; // a pending worker reads the model's shapes
   // The studies this run has re-run (recompute): run once, they are as
   // current for the next requirement over them as a re-run would make them.
   std::set<std::pair<uint64_t, uint64_t>> rerun; // {document, study}
@@ -3458,27 +3515,37 @@ bool StepCheck(ui::AppState& state, CheckRun& run, ui::BackgroundJob& job) {
     ~Unbusy() { b = false; }
   } unbusy{run.busy};
   const double count = static_cast<double>(run.ids.size());
-  if (run.pending) {
-    // A measure on its worker. Cancel is a request it reads between its
-    // pieces; the job ends once it has stopped, so nothing outlives it.
-    if (job.cancel.load() && !run.pending->cancel.exchange(true))
-      job.label = "Cancelling the requirements check";
-    if (!run.pending->done.load(std::memory_order_acquire)) {
-      job.fraction.store((static_cast<double>(run.next) +
-                          std::clamp(run.pending->fraction.load(), 0.0, 1.0)) /
-                         count);
+  if (!run.pending.empty()) {
+    // Measures on their workers. Cancel is a request each reads between
+    // its pieces; the job ends once every one has stopped, so nothing
+    // outlives it. A finished worker's reading lands as it finishes, in
+    // whatever order they finish: evidence is per requirement.
+    const bool cancelled = job.cancel.load();
+    if (cancelled)
+      for (const auto& p : run.pending)
+        if (!p->cancel.exchange(true))
+          job.label = "Cancelling the requirements check";
+    double running = 0.0;
+    for (auto it = run.pending.begin(); it != run.pending.end();) {
+      Pending& p = **it;
+      if (!p.done.load(std::memory_order_acquire)) {
+        running += std::clamp(p.fraction.load(), 0.0, 1.0);
+        ++it;
+        continue;
+      }
+      p.thread.join();
+      if (!cancelled) {
+        Land(state, p);
+        run.checked++;
+      }
+      it = run.pending.erase(it);
+    }
+    if (run.pending.empty())
+      run.pendingShared = false;
+    job.fraction.store(
+        (static_cast<double>(run.next - run.pending.size()) + running) / count);
+    if (cancelled && !run.pending.empty())
       return false;
-    }
-    run.pending->thread.join();
-    if (!job.cancel.load()) {
-      Land(state, *run.pending);
-      run.checked++;
-      run.next++;
-      run.recomputeThis = run.recompute;
-    }
-    run.pending.reset();
-    if (!job.cancel.load())
-      return false; // one measured requirement per frame
   }
   if (job.cancel.load()) {
     if (run.waitJob)
@@ -3531,6 +3598,14 @@ bool StepCheck(ui::AppState& state, CheckRun& run, ui::BackgroundJob& job) {
       run.recomputeThis = run.recompute;
       continue;
     }
+    // Beside workers still measuring, only a requirement that cannot
+    // meet them: they hold copies, it reads the model (or copies its own),
+    // and no worker of theirs reads the model's shapes. Anything else
+    // waits for them to land.
+    if (!run.pending.empty() &&
+        (run.pendingShared || !BesideWorkers(r->Kind()) ||
+         run.pending.size() >= CheckWorkers()))
+      return false;
     job.label = "Checking '" + r->name + "' (" + std::to_string(run.next + 1) +
                 " of " + std::to_string(run.ids.size()) + ")";
     job.fraction.store(static_cast<double>(run.next) / count);
@@ -3551,8 +3626,11 @@ bool StepCheck(ui::AppState& state, CheckRun& run, ui::BackgroundJob& job) {
       return false;
     }
     if (o.work) {
-      run.pending = std::move(o.work);
-      run.pending->Start();
+      o.work->Start();
+      run.pendingShared = run.pendingShared || !CopiesItsInputs(r->Kind());
+      run.pending.push_back(std::move(o.work));
+      run.next++;
+      run.recomputeThis = run.recompute;
       return false;
     }
     run.checked++;
@@ -3560,6 +3638,8 @@ bool StepCheck(ui::AppState& state, CheckRun& run, ui::BackgroundJob& job) {
     run.recomputeThis = run.recompute;
     return false; // one measured requirement per frame
   }
+  if (!run.pending.empty())
+    return false; // the last of them still measuring
   Restore(state, run.returnTo);
   LogFindings(state, run.asked);
   job.fraction.store(1.0);

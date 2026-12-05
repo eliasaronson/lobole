@@ -727,9 +727,80 @@ def clash_clearance(d):
            f"a bound allowing overlap cannot be judged: {got['may overlap']}")
 
 
+def several_at_once(binary):
+    """Clearances measure on workers side by side, and the main thread goes
+    on to the requirements after them (a contact) meanwhile
+    (docs/requirements/README.md#checking-is-a-job): every row is the row
+    the one-at-a-time check (LOBOLE_SWEEP_THREADS=1) gives, and four held
+    measures take about one hold, not four."""
+    hold = 1.5
+
+    def run(env):
+        with launch(binary, env=dict(os.environ, **env)) as app:
+            d = Client(app.port, timeout=300)
+            a = connect(app.port)
+            _, axle, _, _ = build_crank(a, 20.0, 70.0)
+            asm = [p for p in d.call("list_parts")["parts"]
+                   if p["type"] == "assembly"][0]["id"]
+            d.call("set_active_part", part=asm)
+            occ = {o["name"]: o["id"]
+                   for o in d.call("list_occurrences")["occurrences"]}
+            names = sorted(occ)
+            crank = next(occ[n] for n in names if "crank" in n)
+            block = next(occ[n] for n in names if "block" in n)
+            piston = next(occ[n] for n in names if "piston" in n)
+            motion = d.call("add_motion_study", driver=axle, dof="rotation",
+                            to=360, samples=13, name="turn",
+                            **{"from": 0})["id"]
+            d.call("run_motion_study", study=motion)
+            at_least = {"kind": "at_least", "value": 0.5}
+            for name, a_, b_, mode in (("crank/piston exact", crank, piston,
+                                        "exact"),
+                                       ("crank/piston mesh", crank, piston,
+                                        "mesh"),
+                                       ("crank/block", crank, block, "mesh")):
+                add(d, name, {"kind": "clearance", "document": asm,
+                              "a": a_, "b": b_, "mode": mode,
+                              "motion_study": motion}, at_least)
+            add(d, "piston in block", {"kind": "contact", "document": asm,
+                                       "a": piston, "b": block,
+                                       "expect": "not_clashing"},
+                {"kind": "pass"})
+            add(d, "piston/block here", {"kind": "clearance", "document": asm,
+                                         "a": piston, "b": block,
+                                         "mode": "exact"},
+                {"kind": "at_least", "value": 0.0})
+            with host_load.Window(app.pid) as busy:
+                t0 = time.time()
+                r = d.call("check_requirements")
+                took = time.time() - t0
+            got = [{k: row.get(k) for k in ("name", "state", "value",
+                                            "detail")}
+                   for row in r["requirements"]]
+            return got, took, r["checked"], busy
+
+    serial, _, _, _ = run({"LOBOLE_SWEEP_THREADS": "1"})
+    held, took, checked, busy = run(
+        {"LOBOLE_TEST_REQUIREMENT_MS": str(int(hold * 1000))})
+    expect(checked == 5, f"every requirement was measured: {checked}")
+    expect(held == serial,
+           f"side by side, the rows one at a time gives:\n{held}\n{serial}")
+    expect(took >= hold * 0.9, f"the hold was measured: {took:.2f} s")
+    # At least half the machine's threads measure at once (all of them on a
+    # kernel that keeps its error handlers per thread): four holds in
+    # ceil(4 / that) rounds, not four.
+    side = max(1, min(4, (os.cpu_count() or 1) // 2))
+    rounds = -(-4 // side)
+    host_load.judge(busy, took < (rounds + 0.75) * hold,
+                    f"four held clearances took {took:.2f} s, {rounds} "
+                    f"round(s) of a {hold} s hold expected: measured one "
+                    f"at a time", expect, "requirements_smoke")
+
+
 def main():
     binary = sys.argv[1]
     off_frame(binary)
+    several_at_once(binary)
     with launch(binary) as app:
         d = Client(app.port, timeout=300)
         study, created_by, _, load_face = build_bar(d)

@@ -9,6 +9,7 @@
 #include "remote/RpcParams.h"
 #include <nlohmann/json.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,6 +91,20 @@ nlohmann::json InsertionJson(const Measure::InsertionReport& r,
 // kinematic carrier -- or one whose features build nothing). Empty when it
 // does place matter.
 std::string NoMatterWhy(ui::AppState& state, uint64_t occurrenceId);
+
+// A named exact `interference` {a, b} (no other key), prepared as a parked
+// request prepares it (docs/inspect/README.md#a-pair-the-meshes-prove-apart):
+// `answered` when the meshes prove the pair apart, or `compute` for a
+// worker, on deep copies of both sides taken here. nullopt when the handler
+// would refuse the call or answer it another way: ask it on the frame,
+// which says why in its own words. What a contact requirement's worker
+// measures (docs/requirements/README.md#checking-is-a-job).
+struct NamedInterference {
+  std::optional<nlohmann::json> answered;
+  std::function<nlohmann::json()> compute;
+};
+std::optional<NamedInterference>
+PrepareNamedInterference(ui::AppState& state, const nlohmann::json& params);
 
 // The active assembly's sequence, checked
 // (docs/assemblies/README.md#assembly-sequences): read on the frame -- every

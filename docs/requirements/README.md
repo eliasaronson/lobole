@@ -562,7 +562,8 @@ synchronous call starts the same job and waits for it parked
 frame and other clients' calls carry on, and answers when it is reaped.
 Nothing to measure answers at once either way.
 
-- The job's `finish` steps on the main thread, one requirement a frame.
+- The job's `finish` steps on the main thread, starting one requirement a
+  frame.
   The main thread only reads the model and writes evidence: a measure whose
   reading is expensive hands it to a **worker** the run owns. A clearance
   and a seal do (one pose or over a motion study's samples): the main
@@ -570,6 +571,28 @@ Nothing to measure answers at once either way.
   extrema writing into their arguments
   ([query booleans](../inspect/README.md#query-booleans-are-non-destructive)),
   and every sample's pose, and the worker measures those.
+- A contact's exact interference goes to a worker the same way, on deep
+  copies of both sides, as a parked `interference` call's does
+  ([a pair the meshes prove apart](../inspect/README.md#a-pair-the-meshes-prove-apart)
+  is answered on the main thread, with no copies).
+- **Several workers measure at once.** A worker that holds only its own
+  copies (a clearance, a seal, an insertion, a containment, a contact)
+  does not wait for the one before it: the main thread starts the next
+  requirement's worker on the next frame, and goes on meanwhile to the
+  requirements that read the model on the main thread and no other
+  requirement's evidence (a motion value, an expression). Any other kind, or a worker
+  that reads the model's own shapes (`attached`, `assembly_sequence`),
+  waits until every worker has landed. As many measure at once as a loop
+  of booleans may use (`cad::BooleanWorkers`, half the machine on a kernel
+  that shares its error-handler lock,
+  [the lock](../performance/README.md#the-kernels-error-handler-lock));
+  `LOBOLE_SWEEP_THREADS=1` measures one at a time. A reading lands when
+  its worker finishes, whatever the order, and is the reading the
+  one-at-a-time check gives: each worker measures its own copies, and
+  nothing it measures depends on another's (`requirements_smoke`
+  compares the two). The suspension stage's 289 requirements (52
+  clearances over motion studies, 214 contacts) went from 124 s to under
+  30 s.
 - The evidence a worker lands carries the input hash taken when its copies
   were made. An edit while it measures leaves the requirement `stale`, not
   a pass for a model nobody measured; a requirement edited (its revision

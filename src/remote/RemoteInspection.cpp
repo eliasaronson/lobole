@@ -3245,6 +3245,31 @@ std::unique_ptr<Parking> ParkInsertionRequest(ui::AppState& state,
   return std::make_unique<InterferenceWait>(std::move(run));
 }
 
+std::optional<NamedInterference> PrepareNamedInterference(ui::AppState& state,
+                                                          const json& params) {
+  if (!params.is_object() || params.size() != 2 || !params.contains("a") ||
+      !params.contains("b"))
+    return std::nullopt;
+  RpcParams p{params};
+  OffFrameInterference slot;
+  g_offFrame = &slot;
+  try {
+    (void)HandleInspectionRpc(state, state.document.get(), "interference", p);
+  } catch (...) {
+    g_offFrame = nullptr;
+    return std::nullopt; // the frame refuses it again, in its own words
+  }
+  g_offFrame = nullptr;
+  NamedInterference out;
+  if (slot.answered)
+    out.answered = std::move(slot.answered);
+  else if (slot.compute)
+    out.compute = std::move(slot.compute);
+  else
+    return std::nullopt;
+  return out;
+}
+
 std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
                                                const std::string& m,
                                                const json& request,
