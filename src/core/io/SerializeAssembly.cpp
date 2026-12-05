@@ -1292,7 +1292,7 @@ json RouteToJson(const Route& r) {
     j["fixed_length_mm"] = *r.fixedLengthMm;
   if (r.maxUnsupportedMm)
     j["max_unsupported_mm"] = *r.maxUnsupportedMm;
-  // vNEXT: a tree's segments, and a loom's wires, sleeve and fill
+  // v262: a tree's segments, and a loom's wires, sleeve and fill
   if (!r.segments.empty()) {
     json segs = json::array();
     for (const auto& [a, b] : r.segments)

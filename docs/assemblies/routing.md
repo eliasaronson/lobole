@@ -470,7 +470,7 @@ that change nothing; the saved form. The golden
 `tests/golden/assembly/v260-route.json` and
 `tests/golden/v260-route-port-frame.json`, `tests/golden/v261-hermite-curve.json`
 and `tests/golden/assembly/v261-route-hose.json`, and
-`tests/golden/assembly/vNEXT-route-wires.json` (a branching loom with
+`tests/golden/assembly/v262-route-wires.json` (a branching loom with
 wires); `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
 case. The loom (`[route]`): three branches whose wires are cut to their
 hand sums, a bundle per segment, the mass of each branch, the BOM's length
