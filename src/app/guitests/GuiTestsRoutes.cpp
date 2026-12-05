@@ -7,6 +7,7 @@
 #include "render/Camera.h"
 #include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h"
+#include "ui/DragMath.h" // GizmoScale
 #include "ui/RouteActions.h"
 #include "ui/RouteTool.h"
 #include "ui/SelectionPipeline.h"
@@ -118,16 +119,25 @@ ui::RoutePort PortOf(uint64_t occ, uint64_t frame) {
   return {};
 }
 
-// Where the published glyph of the port {occ, frame} is grabbed: along its
-// arrow, which is what is drawn and what the hit test measures.
+// Where the glyph of the port {occ, frame} is grabbed: along its arrow,
+// which is what is drawn and what the hit test measures. A port without a
+// bore is drawn only near the cursor, so this is read off the port.
 std::optional<glm::vec3> PortGrab(uint64_t occ, uint64_t frame) {
+  const ui::RoutePort port = PortOf(occ, frame);
+  if (port.at.occurrenceId == 0)
+    return std::nullopt;
+  return glm::vec3(port.origin + port.z * (0.3 * ui::GizmoScale(*s_App)));
+}
+
+// Whether the port's glyph is published (drawn and grabbable) now.
+bool PortShown(uint64_t occ, uint64_t frame) {
   const ui::RoutePort port = PortOf(occ, frame);
   for (const ui::ViewportHandle& h : s_App->viewportHandles)
     if (ui::OwnerOf(h.id) == ui::HandleOwner::Route &&
         h.kind == ui::HandleKind::Linear &&
         glm::length(h.origin - glm::vec3(port.origin)) < 1e-3f)
-      return h.origin + h.dir * (0.6f * h.length);
-  return std::nullopt;
+      return true;
+  return false;
 }
 
 // Presses on one port's glyph and lets go on another's, moving in steps as
@@ -215,7 +225,13 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ToolbarClick(ctx, "###tb_route");
     ctx->Yield(2);
     IM_CHECK(ui::RouteToolOpen(*s_App));
-    IM_CHECK(PortGrab(r.pumpOcc, r.outlet).has_value());
+    // A port with a bore shows wherever the cursor is; one without shows
+    // only near it.
+    IM_CHECK(PortShown(r.pumpOcc, r.outlet));
+    IM_CHECK(!PortShown(r.pumpOcc, r.drain));
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.pumpOcc, r.drain)));
+    ctx->Yield(2);
+    IM_CHECK(PortShown(r.pumpOcc, r.drain));
     const size_t undo0 = UndoDepth();
     IM_CHECK(DragPortToPort(ctx, r.pumpOcc, r.outlet, r.radOcc, r.inlet));
     ctx->Yield(2);
@@ -388,6 +404,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     const uint64_t hose = AddHose(r, {clipStop});
     IM_CHECK_NE(hose, uint64_t{0});
     const Route* h = s_App->assembly->FindRouteById(hose);
+    // the live part: the route writes the document itself
     const Document* part = ui::PartDocById(*s_App, h->partId);
     IM_CHECK_SILENT(part != nullptr);
     const uint64_t partVersion = part->Version();
@@ -416,11 +433,13 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     }));
     GuiShot(ctx, "routes_live_reroute");
     // ...and the part is as it was: a drag does not sweep.
+    // the live part, as above
     IM_CHECK_EQ(ui::PartDocById(*s_App, h->partId)->Version(), partVersion);
     ctx->MouseUp(ImGuiMouseButton_Left);
     ctx->Yield(3);
     h = s_App->assembly->FindRouteById(hose);
     IM_CHECK(h->error.empty());
+    // the live part, rewritten at release
     IM_CHECK(ui::PartDocById(*s_App, h->partId)->Version() != partVersion);
     IM_CHECK(DistanceToLine(h->solved->samples, clipNow()) < 0.5);
     IM_CHECK(s_App->routeSession->live.empty());

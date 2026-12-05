@@ -532,7 +532,9 @@ panel `src/ui/RoutePanel.cpp`).
   assembly tab) is a toggle with a tool window. While it is on, every
   Frame of every part placed (into placed sub-assemblies too, route parts
   left out) shows a **port glyph**: an arrow at its origin along its Z,
-  orange with a route bore, grey without (any Frame can be a stop). The
+  orange with a route bore; one without (any Frame can be a stop) is grey
+  and shows only within about 90 px of the cursor -- a car has a hundred
+  mate frames, and a run is sized from a bore. The
   window chooses the kind (hose, cable, hard line) and says what the last
   gesture did or why it was refused.
 - **Port to port.** Press on a port and drag: a preview run follows the
@@ -569,8 +571,8 @@ panel `src/ui/RoutePanel.cpp`).
   resolve and a hash. Nothing is swept during the drag: the solve after a
   mate-drag frame leaves the routes as they are (`ui::RoutesHeldForDrag`),
   and the release's solve writes the parts once.
-- **Via handles.** While the command is on, or a route is selected in the
-  panel, each via point is a small ring facing the camera
+- **Via handles.** The vias of the route selected in the panel (a run
+  just made is selected) are each a small ring facing the camera
   (`HandleOwner::Route`, [viewport handles](../ui/viewport-handles.md)).
   Dragged, it moves over the surface of the part it is on, or on the plane
   facing the camera off it; the route is re-solved live and set once on

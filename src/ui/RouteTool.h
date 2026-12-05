@@ -154,7 +154,7 @@ bool HandleRouteInput(AppState& state, bool overViewport);
 void UpdateLiveRoutes(AppState& state);
 // Whether the solve after a mate drag should leave the routes as they are:
 // true while the gizmo drags, so a drag never sweeps
-// (docs/assemblies/routing.md#performance).
+// (docs/assemblies/routing.md#in-the-gui).
 [[nodiscard]] bool RoutesHeldForDrag(const AppState& state);
 
 // The drag preview, the live lines, soft vias' balls and the marked check,

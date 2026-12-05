@@ -6,7 +6,8 @@
 #include "core/Route.h"
 #include "core/RouteSolve.h"
 #include "ui/AppState.h"
-#include "ui/AssemblyActions.h" // PartDocById
+#include "ui/AssemblyActions.h" // OccurrencePartDoc
+#include "ui/ExprInput.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteTool.h"
 #include "ui/TextFit.h"     // TextDisabledWrapped
@@ -48,7 +49,7 @@ std::string NodeLabel(AppState& state, const Route& r, const RouteNode& n) {
   // sub-assembly keeps its id).
   if (o != nullptr && n.at.innerPath.empty() &&
       o->refKind == OccurrenceRef::Part)
-    if (const Document* part = PartDocById(state, o->partId))
+    if (const Document* part = OccurrencePartDoc(state, *o))
       if (const Feature* f = part->FindFeatureById(n.at.anchor.frameId))
         return on + ": " + f->GetName();
   return on + ": frame " + std::to_string(n.at.anchor.frameId);
@@ -66,10 +67,14 @@ void Apply(AppState& state, uint64_t id, Route r) {
 
 // A number committed with Enter (or by leaving the field): one edit, not
 // one per keystroke.
-bool NumberEdit(const char* label, double& v, const char* fmt) {
+bool NumberEdit(AppState& state, const char* label, double& v,
+                const char* fmt) {
   ImGui::SetNextItemWidth(-FLT_MIN);
-  ImGui::InputDouble(label, &v, 0.0, 0.0, fmt);
-  return ImGui::IsItemDeactivatedAfterEdit();
+  // An expression ("2*od") commits as its value; a number on Enter or on
+  // leaving the field.
+  const bool changed = ExprInputDouble(state, label, &v, fmt);
+  return ImGui::IsItemDeactivatedAfterEdit() ||
+         (changed && !ImGui::IsItemActive());
 }
 
 bool TextEdit(const char* label, std::string& v, float width,
@@ -157,7 +162,7 @@ void DrawLength(AppState& state, const Route& r) {
     if (mode == 1) {
       ImGui::SameLine();
       double& v = Edited("slack" + id, *r.slackPct);
-      if (NumberEdit(("###route_slack_" + id).c_str(), v, "%.1f %%")) {
+      if (NumberEdit(state, ("###route_slack_" + id).c_str(), v, "%.1f %%")) {
         Route next = r;
         next.slackPct = v;
         Apply(state, r.id, std::move(next));
@@ -165,7 +170,7 @@ void DrawLength(AppState& state, const Route& r) {
     } else if (mode == 2) {
       ImGui::SameLine();
       double& v = Edited("fixed" + id, *r.fixedLengthMm);
-      if (NumberEdit(("###route_fixed_" + id).c_str(), v, "%.1f mm")) {
+      if (NumberEdit(state, ("###route_fixed_" + id).c_str(), v, "%.1f mm")) {
         Route next = r;
         next.fixedLengthMm = v;
         Apply(state, r.id, std::move(next));
@@ -245,7 +250,8 @@ void DrawNodes(AppState& state, const Route& r) {
       if (soft) {
         ImGui::SameLine();
         double& v = Edited("radius" + nid, n.radiusMm);
-        if (NumberEdit(("###route_radius_" + nid).c_str(), v, "%.1f mm")) {
+        if (NumberEdit(state, ("###route_radius_" + nid).c_str(), v,
+                       "%.1f mm")) {
           Route next = r;
           for (RouteNode& m : next.nodes)
             if (m.id == n.id)

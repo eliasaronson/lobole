@@ -16,6 +16,7 @@
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame
 #include "ui/RouteActions.h"
 #include "ui/SelectionPipeline.h" // SelectedOccurrenceId
+#include "ui/SketchInteraction.h" // WorldToScreen
 #include "ui/SketchOverlay.h"     // AppendPrimLine, AppendPrimDot
 #include "ui/ViewportHandle.h"
 #include "ui/ViewportHandleDraw.h" // AppendHandleRing
@@ -326,8 +327,21 @@ std::optional<glm::dvec3> ViaPoint(AppState& state, const Route& r,
   return glm::dvec3(ph->world * glm::dvec4(p, 1.0));
 }
 
+// A route's vias are handles while it is the one the panel shows: on a car
+// with forty routes, every via of every run at once is a field of rings.
 bool ShowsVias(const RouteSession& s, const Route& r) {
-  return s.open || s.selectedRoute == r.id;
+  return s.selectedRoute == r.id || (s.via.active && s.via.route == r.id);
+}
+
+// A Frame with no route bore is a stop the run cannot be sized from, and a
+// car has a hundred of them (mate frames): its glyph shows only near the
+// cursor, where it is being aimed at.
+bool NearCursor(AppState& state, const glm::dvec3& p) {
+  const ImVec2 m = ImGui::GetIO().MousePos;
+  const glm::vec2 at = WorldToScreen(state, glm::vec3(p));
+  const float dx = at.x - m.x, dy = at.y - m.y;
+  const float r = 90.0f * ImGui::GetIO().FontGlobalScale;
+  return dx * dx + dy * dy < r * r;
 }
 
 } // namespace
@@ -492,6 +506,9 @@ void PublishRouteHandles(AppState& state) {
   if (s.open) {
     const std::vector<RoutePort>& ports = Ports(state);
     for (size_t i = 0; i < ports.size(); i++) {
+      if (!ports[i].boreMm && !NearCursor(state, ports[i].origin) &&
+          !(s.drag.active && s.drag.hoverPort == static_cast<int>(i)))
+        continue;
       ViewportHandle h;
       h.id = PortHandleId(i);
       h.kind = HandleKind::Linear;
