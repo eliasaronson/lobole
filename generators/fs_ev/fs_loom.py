@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """The low-voltage loom as ONE route of the car: a tree of FLRY-B wires in
 a DR-25 sleeve (docs/assemblies/routing.md#branching,
 #wires-and-bundles), from the LV plate (the VCU's two connectors and the
@@ -199,7 +201,6 @@ def loom(D, g, info):
     W = wires()
     # each run's wires: those whose path through the tree crosses it
     # (for its clips' size; the app sizes the loom itself)
-    nodes_of = {}
     adj = {}
     for k, (a, pts, b) in enumerate(runs):
         adj.setdefault(a, []).append((b, k))
@@ -256,7 +257,7 @@ def loom(D, g, info):
         # the clip's size: a millimetre over the bundle, so the run may
         # curve a little through its 13 mm loop
         d = math.ceil(bundle_mm(run_types[k])) + 1
-        for kk, P, mname, *side_ in [c for c in clip_at if c[0] == k]:
+        for _, P, mname, *side_ in [c for c in clip_at if c[0] == k]:
             P = np.asarray(P, float)
             # where it falls along the polyline, and the run's direction
             best = None
