@@ -726,6 +726,45 @@ TEST_CASE("Whole bodies are measurable, and a clash reports as one",
 // A whole occurrence's distance walks its bodies closest box first and stops
 // where a box is past the best distance found; the answer must still be the
 // nested walk's: the smallest distance, a tie to the earlier body pair.
+// Mesh mode asks each body pair for its distance alone, pruned at the best
+// so far; the answer (distance, tolerance, deflection) must be the one the
+// full walk over every body pair's nearest triangles gives, a tie to the
+// earlier pair.
+TEST_CASE("A many-body mesh distance answers as the full walk",
+          "[measure][collide]") {
+  Document near;
+  near.AddFeature(std::make_unique<BoxFeature>("A", glm::dvec3(0), 2, 2, 2));
+  Document many;
+  many.AddFeature(
+      std::make_unique<BoxFeature>("far", glm::dvec3(200, 0, 0), 40, 4, 4));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("left", glm::dvec3(-5, 0, 0), 2, 2, 2));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("right", glm::dvec3(5, 0, 0), 9, 9, 9));
+  many.AddFeature(
+      std::make_unique<BoxFeature>("below", glm::dvec3(0, 0, -7), 2, 2, 2));
+  const glm::dmat4 I(1.0);
+  const Measure::Target a{&near.GetBodies(), I,
+                          ElementRef{near.GetFeature(0)->GetId(), ""}};
+  const Measure::Target whole{&many.GetBodies(), I, ElementRef{0, ""}};
+  const collide::Gap got = Measure::MeshGap(a, whole);
+  REQUIRE(got.known);
+
+  collide::Gap want;
+  for (const Body& x : near.GetBodies())
+    for (const Body& y : many.GetBodies()) {
+      const collide::Gap g = collide::Nearest(x.shape, I, y.shape, I, 2.0);
+      if (g.known && (!want.known || g.distance < want.distance)) {
+        want = g;
+        want.known = true;
+      }
+    }
+  CHECK(got.distance == want.distance);
+  CHECK(got.tolerance == want.tolerance);
+  CHECK(got.deflection == want.deflection);
+  CHECK_THAT(got.distance, WithinAbs(3.0, 0.05));
+}
+
 TEST_CASE("A many-body distance answers as the walk over every body pair",
           "[measure]") {
   Document near;
