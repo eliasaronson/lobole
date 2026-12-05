@@ -88,9 +88,11 @@ struct CheckedBoolean {
   std::string warning; // set with `fuzzy`: what the retry saved
 };
 // `extra` (optional) is a check of the caller's own that a result must also
-// pass, returning why not (the Boolean feature's BRepCheck); it runs before
-// BooleanRefusal on either attempt. `refine` (optional) cleans each attempt's
-// result up before it is named and checked (topo::RefineResult).
+// pass, returning why not (the Boolean feature's BRepCheck); it runs BESIDE
+// BooleanRefusal on another thread, on either attempt, so it must only read
+// the result, and its reason is reported before the refusal's. `refine`
+// (optional) cleans each attempt's result up before it is named and checked
+// (topo::RefineResult).
 CheckedBoolean CheckedBooleanNamed(
     const std::string& feature, BooleanOp op, const std::string& body,
     const CADShape& target, const ElementMap& targetMap, const CADShape& tool,

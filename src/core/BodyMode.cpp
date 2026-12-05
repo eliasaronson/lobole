@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <memory>
 
 namespace {
@@ -448,11 +449,35 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
                     const std::function<std::string(const CADShape&)>& extra,
                     const topo::RefineResult& refine) {
   CheckedBoolean out;
+  // The caller's check and BooleanRefusal side by side: both only READ the
+  // result (and BooleanRefusal the operands), and neither waits on the
+  // other. A fused wing's well-formedness (BRepCheck and the cavity check,
+  // which meshes its skin) and its refusal check (the volume integral, every
+  // face against the tool) were each a third of its fuse, one after the
+  // other. The answer is the one the serial order gives -- the caller's
+  // reason first, then the refusal's -- whichever finishes first; on one
+  // thread (LOBOLE_SWEEP_THREADS=1, or a share of one) For runs them in turn.
   const auto check = [&](const CADShape& result) {
-    if (extra)
-      if (std::string why = extra(result); !why.empty())
-        return why;
-    return BooleanRefusal(feature, op, body, target, tool, result);
+    if (!extra)
+      return BooleanRefusal(feature, op, body, target, tool, result);
+    std::string why[2];
+    std::exception_ptr thrown[2];
+    parallel::For(2, [&](size_t k) {
+      try {
+        why[k] = k == 0
+                     ? extra(result)
+                     : BooleanRefusal(feature, op, body, target, tool, result);
+      } catch (...) {
+        thrown[k] = std::current_exception(); // a worker must not throw
+      }
+    });
+    for (size_t k = 0; k < 2; k++) {
+      if (thrown[k])
+        std::rethrow_exception(thrown[k]);
+      if (!why[k].empty())
+        return why[k];
+    }
+    return std::string();
   };
   out.shape = topo::BooleanNamed(op, target, targetMap, tool, toolMap,
                                  featureTag, out.map, &out.error, 0.0, refine);
@@ -694,7 +719,7 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
     // leaves the bodies exactly as they were, which is what a broken feature
     // contributing nothing means.
     std::vector<std::pair<CADShape, ElementMap>> cuts(bodies.size());
-    std::string retried; // the fuzzy retries this cut needed, if any
+    std::string retried;  // the fuzzy retries this cut needed, if any
     bool removed = false; // a body kept the cut: it took material
     // A body the tool's box does not reach keeps what it was, as one the
     // boolean found untouched does below, without the boolean, its check and

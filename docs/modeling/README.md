@@ -2322,6 +2322,14 @@ context; the first wrong face in the result's face order is the one
 reported, and a face the kernel fails on ends the check where the serial
 walk ended it.
 
+A `Boolean` feature also checks that the result is well formed
+(`Measure::CheckGeometry`: BRepCheck, free edges, a cavity reaching outside),
+and the two checks run side by side (`CheckedBooleanNamed`), each only
+reading the result: on a fused wing they were a third of a fuse each, one
+after the other, and the car's two wings build in 42 s against 47 s. The
+reason reported is the one the serial order gave, the well-formedness
+check's before the refusal's.
+
 The refusal is the feature's error, so it reaches the `regen` block of the
 call that made it. It names the feature, the operation, the body, both
 volumes and a point, and says what usually causes it: a tool that shares a
