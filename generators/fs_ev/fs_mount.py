@@ -99,10 +99,13 @@ def touching(d, a, b):
     pair of a box's walls cost the car's mounting 20 s for joints it then
     did not make. The meshes' floor (distance less both deflections) is
     never above the exact distance, so nothing that touches is passed
-    over. Both sides whole (an occurrence or a body)."""
-    r = ok(d.call("measure", a=a, b=b, mode="mesh"),
-           f"measure (mesh) {a} {b}")
-    if r["distance"] - r["tolerance_mm"] > JOINT_TOUCH_MM:
+    over. Both sides whole (an occurrence or a body). The meshes are asked
+    only whether the two come within JOINT_TOUCH_MM (`within_mm`: the walk
+    stops at the first pair that might, where the minimum visits every
+    pair: docs/inspect/README.md#within-a-distance)."""
+    r = ok(d.call("measure", a=a, b=b, mode="mesh",
+                  within_mm=JOINT_TOUCH_MM), f"measure (mesh) {a} {b}")
+    if not r["within"]:
         return None
     return contact(d, a, b)
 
