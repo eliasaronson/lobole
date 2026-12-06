@@ -504,11 +504,11 @@ TEST_CASE("A harness view is placed on its sheet with its tables, drawn at "
   CHECK(l.state.drawing->NoteCount() == 0);
 }
 
-TEST_CASE("Drawing golden loads and round-trips (vNEXT harness view)",
+TEST_CASE("Drawing golden loads and round-trips (v264 harness view)",
           "[drawing][serialization][golden][harness]") {
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "drawing" /
-                                       "vNEXT-harness-view.json";
+                                       "v264-harness-view.json";
   auto dwg = testio::LoadDrawing(golden.string());
   REQUIRE(dwg != nullptr);
   REQUIRE(dwg->GetViews().size() == 1);

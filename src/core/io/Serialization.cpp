@@ -2385,7 +2385,7 @@ json DrawingViewToJson(const DrawingView& v) {
     j["exploded_view"] = v.explodedView;
   if (!v.hiddenWelds.empty()) // v254
     j["hidden_welds"] = v.hiddenWelds;
-  if (v.harness.on) // vNEXT
+  if (v.harness.on) // v264
     j["harness"] = {{"route", v.harness.route}, {"root", v.harness.root}};
   // Each number's text beside it (`scale_expr`, `position_expr` [x, y]):
   // v224, docs/drawings/README.md#numbers-that-are-expressions.
@@ -2455,7 +2455,7 @@ DrawingView DrawingViewFromJson(const json& j) {
       throw std::runtime_error("hidden_welds is a list of joint ids");
     v.hiddenWelds = hw.get<std::vector<uint64_t>>();
   }
-  if (j.contains("harness")) { // vNEXT: a route of the source assembly
+  if (j.contains("harness")) { // v264: a route of the source assembly
     const json& hj = j.at("harness");
     if (!hj.is_object())
       throw std::runtime_error("a harness view's `harness` is {route, root}");

@@ -966,7 +966,7 @@ which writes once the views have landed); the format is chosen by extension and 
   its standard scale, clear of the tables and the title block, each branch
   drawn at its length times the scale, exported to SVG and PDF with its
   lengths, names and tables, refusals changing nothing, one undo step; the
-  vNEXT golden and its refusals. GUI: `routes/harness_drawing_from_add_view`
+  v264 golden and its refusals. GUI: `routes/harness_drawing_from_add_view`
   (the Add view window's Harness section, one undo step).
 - `tests/test_flat_drawing.cpp`: a view draws its configuration, a dimension
   across a blank reads the developed length, bend tables.
