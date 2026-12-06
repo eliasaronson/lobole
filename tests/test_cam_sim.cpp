@@ -16,6 +16,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 // Cutting simulation (docs/cam/simulation.md). The load-bearing test in this
@@ -320,6 +321,82 @@ TEST_CASE("cam sim: scrubbing back and forward lands in the same place",
   }
   CHECK(halfRemoved > 0.0);
   CHECK(halfRemoved < allRemoved);
+}
+
+// docs/cam/simulation.md#stock: a jump restarts from the nearest snapshot
+// and carves on every core. Both are caches: wherever the cursor lands, the
+// stock must be the one a step-by-step replay from the blank reaches, to the
+// bit. A wavy raster long enough for several snapshots and for the banded
+// carve (it forks from 512 sweeps).
+TEST_CASE("cam sim: a jump through the snapshots is the replay to the bit",
+          "[cam]") {
+  const cam::Setup setup = BasicSetup();
+  std::string g = "G90 G21\nT1 M6\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F200\n";
+  int lines = 0;
+  for (int pass = 0; pass < 3; pass++) {
+    const double z = -1.0 - 2.0 * pass;
+    for (int row = 0; row < 40; row++) {
+      const double y = row * 0.75;
+      for (int k = 0; k <= 40; k++) {
+        const double x = (row % 2 == 0 ? k : 40 - k) * 1.0;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f Z%.3f F600\n", x,
+                      y + 0.3 * std::sin(x * 0.4 + pass),
+                      z + 0.4 * std::cos(x));
+        g += buf;
+        lines++;
+      }
+    }
+  }
+  const cam::Timeline tl =
+      cam::BuildTimeline(cam::ParseGcode(g), setup.rapidFeed);
+  REQUIRE(tl.Segments() > 4000);
+  const cam::HeightMap blank = cam::MakeStock({-4, -4, -8}, {44, 34, 0}, 0.25);
+
+  // Snapshots sized for this test: the spacing is derived from the budget,
+  // so on this small grid it is the floor, and there are many.
+  cam::StockSim jumping;
+  jumping.Begin(tl, setup, blank);
+  jumping.SeekTo(tl.End());
+  INFO("snapshots every " << jumping.KeyframeEvery() << " segments, "
+                          << jumping.Keyframes() << " kept");
+  REQUIRE(jumping.Keyframes() >= 4); // or this is not testing snapshots
+
+  const auto replay = [&](cam::SimCursor at) {
+    // Step by step, a few segments at a time, as playing does.
+    cam::StockSim step;
+    step.Begin(tl, setup, blank);
+    for (size_t seg = 0; seg < at.seg; seg += 7)
+      step.SeekTo({seg, 0.5});
+    step.SeekTo(at);
+    return step.Stock().z;
+  };
+  const size_t every = jumping.KeyframeEvery();
+  for (const cam::SimCursor at :
+       {cam::SimCursor{every, 0.0}, cam::SimCursor{every, 0.6},
+        cam::SimCursor{3 * every + 11, 0.25}, cam::SimCursor{every - 1, 1.0},
+        tl.CursorAtDistance(tl.totalDistance * 0.37), cam::SimCursor{5, 0.5},
+        tl.CursorAtDistance(tl.totalDistance * 0.91), tl.End()}) {
+    jumping.SeekTo(at);
+    INFO("at segment " << at.seg << " + " << at.t);
+    CHECK(jumping.Stock().z == replay(at));
+  }
+
+  // The banded carve itself: every sweep at once, against one at a time.
+  std::vector<cam::Sweep> sweeps;
+  cam::HeightMap serial = blank, banded = blank;
+  for (size_t seg = 0; seg < tl.Segments(); seg++) {
+    if (tl.program.moves[seg + 1].rapid)
+      continue;
+    sweeps.push_back({tl.program.moves[seg].to, tl.program.moves[seg + 1].to,
+                      setup.FindTool(1)});
+    cam::CarveSweep(sweeps.back().from, sweeps.back().to, sweeps.back().tool,
+                    serial);
+  }
+  REQUIRE(sweeps.size() >= 512);
+  cam::CarveSweeps(sweeps, banded);
+  CHECK(banded.z == serial.z);
+  (void)lines;
 }
 
 TEST_CASE("cam sim: the parser keeps the feed, the tool change and the op",

@@ -263,6 +263,22 @@ double CarveSweep(const glm::dvec3& from, const glm::dvec3& to,
          stock.res;
 }
 
+void CarveSweeps(const std::vector<Sweep>& sweeps, HeightMap& stock) {
+  if (sweeps.empty() || stock.ny <= 0)
+    return;
+  // A few hundred sweeps are cheaper on one thread than a fork.
+  const size_t bands = sweeps.size() < 512
+                           ? 1
+                           : std::min<size_t>(static_cast<size_t>(stock.ny),
+                                              4 * parallel::Workers());
+  parallel::For(bands, [&](size_t b) {
+    const int rowLo = static_cast<int>(b * stock.ny / bands);
+    const int rowHi = static_cast<int>((b + 1) * stock.ny / bands);
+    for (const Sweep& s : sweeps)
+      (void)CarveRows(s.from, s.to, s.tool, stock, rowLo, rowHi);
+  });
+}
+
 void Simulate(const GProgram& program, const Setup& setup, HeightMap& stock) {
   glm::dvec3 from(0.0);
   bool have = false;

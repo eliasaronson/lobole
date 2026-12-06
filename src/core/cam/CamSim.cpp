@@ -161,6 +161,21 @@ SimCursor Timeline::NextToolChange(SimCursor at) const {
 
 // --- StockSim -------------------------------------------------------------
 
+namespace {
+// What the snapshots may cost, in total. A budget, not a count: the pin's
+// 0.5 mm grid is ~800 KB a snapshot, so this is about eighty of them, and a
+// part a tenth the size gets ten times as many for the same memory.
+constexpr size_t kKeyframeBudgetBytes = 64u << 20;
+
+size_t KeyframeSpacing(size_t segments, size_t cells) {
+  const size_t bytes = std::max<size_t>(1, cells * sizeof(float));
+  const size_t budgetKeys = std::max<size_t>(1, kKeyframeBudgetBytes / bytes);
+  // At least a few hundred segments between snapshots: below that the replay
+  // a snapshot saves is cheaper than the copy it costs.
+  return std::max<size_t>(256, (segments + budgetKeys - 1) / budgetKeys);
+}
+} // namespace
+
 void StockSim::Begin(const Timeline& timeline, const Setup& setup,
                      HeightMap pristine) {
   m_timeline = &timeline;
@@ -168,6 +183,8 @@ void StockSim::Begin(const Timeline& timeline, const Setup& setup,
   m_pristine = std::move(pristine);
   m_stock = m_pristine;
   m_at = {0, 0.0};
+  m_keys.clear();
+  m_every = KeyframeSpacing(timeline.Segments(), m_pristine.z.size());
   m_revision++;
 }
 
@@ -176,6 +193,7 @@ void StockSim::Clear() {
   m_pristine = HeightMap{};
   m_stock = HeightMap{};
   m_at = {0, 0.0};
+  m_keys.clear();
   m_revision++;
 }
 
@@ -200,8 +218,28 @@ void StockSim::Carve(SimCursor from, SimCursor to) {
   // only the slice between two cursors would instead clamp the tool's Z at
   // the split, which is right for the frame and can differ by a hair at the
   // end.
+  //
+  // The sweeps are gathered and carved in runs (`CarveSweeps`, on every core
+  // once a run is long), a run ending at each snapshot boundary: a snapshot
+  // must see every cut before it and none after.
+  std::vector<Sweep> run;
+  const auto flush = [&] {
+    CarveSweeps(run, m_stock);
+    run.clear();
+  };
   for (size_t seg = from.seg; seg <= to.seg && seg < m_timeline->Segments();
        seg++) {
+    // Before this segment is carved every segment before it already is --
+    // carving is in order, and one the previous call stopped part way
+    // through is carved again from its own start -- so the snapshot is
+    // exactly "all of [0, seg) carved".
+    if (m_every > 0 && seg % m_every == 0) {
+      const size_t k = seg / m_every;
+      if (k == m_keys.size()) {
+        flush();
+        m_keys.push_back(m_stock.z);
+      }
+    }
     const double t1 = seg == to.seg ? to.t : 1.0;
     if (t1 <= 0.0)
       continue;
@@ -210,9 +248,10 @@ void StockSim::Carve(SimCursor from, SimCursor to) {
     // rather than quietly machined.
     if (p.moves[seg + 1].rapid)
       continue;
-    CarveSweep(p.moves[seg].to, Lerp(p, seg, t1),
-               m_setup.FindTool(p.moves[seg + 1].tool), m_stock);
+    run.push_back({p.moves[seg].to, Lerp(p, seg, t1),
+                   m_setup.FindTool(p.moves[seg + 1].tool)});
   }
+  flush();
 }
 
 void StockSim::SeekTo(SimCursor to) {
@@ -223,10 +262,23 @@ void StockSim::SeekTo(SimCursor to) {
   if (to == m_at)
     return;
 
-  if (to < m_at) {
-    // Backwards: the map cannot be un-cut, so start over. See the header.
-    m_stock = m_pristine;
-    m_at = {0, 0.0};
+  // Restart from the nearest snapshot at or behind `to` -- always going
+  // backward, since the map cannot be un-cut, and going forward when the
+  // snapshot is further along than the cursor (a jump past a stretch the
+  // simulation has already been through). That snapshot is "every segment
+  // before k * m_every carved", so carving on from the start of that segment
+  // is the same stock a replay from the beginning would reach.
+  size_t k = m_every > 0 ? to.seg / m_every : 0;
+  k = std::min(k, m_keys.empty() ? size_t{0} : m_keys.size() - 1);
+  const SimCursor key{k * m_every, 0.0};
+  if (to < m_at || (!m_keys.empty() && m_at < key)) {
+    if (!m_keys.empty()) {
+      m_stock.z = m_keys[k];
+      m_at = key;
+    } else {
+      m_stock = m_pristine;
+      m_at = {0, 0.0};
+    }
   }
   Carve(m_at, to);
   m_at = to;
@@ -234,13 +286,6 @@ void StockSim::SeekTo(SimCursor to) {
 }
 
 // --- RotaryStockSim -------------------------------------------------------
-
-namespace {
-// What the snapshots may cost, in total. A budget, not a count: the pin's
-// 0.5 mm grid is ~800 KB a snapshot, so this is about eighty of them, and a
-// part a tenth the size gets ten times as many for the same memory.
-constexpr size_t kKeyframeBudgetBytes = 64u << 20;
-} // namespace
 
 void RotaryStockSim::Begin(const Timeline& timeline, const Setup& setup,
                            RadiusMap pristine) {
@@ -250,12 +295,7 @@ void RotaryStockSim::Begin(const Timeline& timeline, const Setup& setup,
   m_stock = m_pristine;
   m_at = {0, 0.0};
   m_keys.clear();
-  const size_t bytes = std::max<size_t>(1, m_pristine.r.size() * sizeof(float));
-  const size_t budgetKeys = std::max<size_t>(1, kKeyframeBudgetBytes / bytes);
-  // At least a few hundred segments between snapshots: below that the replay
-  // a snapshot saves is cheaper than the copy it costs.
-  m_every = std::max<size_t>(256, (timeline.Segments() + budgetKeys - 1) /
-                                      budgetKeys);
+  m_every = KeyframeSpacing(timeline.Segments(), m_pristine.r.size());
   m_revision++;
 }
 

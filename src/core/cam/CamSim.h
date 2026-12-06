@@ -117,12 +117,13 @@ BuildTimeline(GProgram program, double rapidFeed,
 
 // The stock at a cursor.
 //
-// Forward is incremental — a segment's swept bbox is a handful of cells.
-// BACKWARD RESTARTS FROM THE STARTING BLOCK, because a height map is lossy: a
-// cell that has been lowered cannot say what it used to be. That is a
-// property of the model, not an oversight; if scrubbing a long program back
-// ever measures too slow, the fix is to keep snapshots every N segments,
-// which is a cache and not a redesign.
+// Forward is incremental — a segment's swept bbox is a handful of cells, and
+// a long stretch (a jump) is carved on every core (`CarveSweeps`). Backward
+// cannot un-cut, because a height map is lossy: a cell that has been lowered
+// cannot say what it used to be. So a SNAPSHOT is kept every
+// `KeyframeEvery()` segments on the way forward, and a backward seek restarts
+// from the nearest one behind it. On a 500,000-line relief a jump back
+// replayed from the blank, one core, up to 6.7 s.
 class StockSim {
 public:
   // Arms the simulation over `pristine`, the stock this setup starts from
@@ -148,6 +149,10 @@ public:
   // Bumped whenever the stock changed, so a mesher can tell "nothing moved"
   // from "the same cursor by coincidence" without comparing the whole grid.
   [[nodiscard]] uint64_t Revision() const { return m_revision; }
+  // How many segments between snapshots, derived from a memory budget and
+  // the grid's size, as the rotary twin's is.
+  [[nodiscard]] size_t KeyframeEvery() const { return m_every; }
+  [[nodiscard]] size_t Keyframes() const { return m_keys.size(); }
 
 private:
   void Carve(SimCursor from, SimCursor to);
@@ -158,6 +163,9 @@ private:
   HeightMap m_stock;
   SimCursor m_at{0, 0.0};
   uint64_t m_revision = 0;
+  size_t m_every = 0;
+  // m_keys[k] is the stock with every segment before k * m_every carved.
+  std::vector<std::vector<float>> m_keys;
 };
 
 // The stock at a cursor, for a program whose part TURNS

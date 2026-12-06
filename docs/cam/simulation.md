@@ -554,10 +554,19 @@ segments that begin an operation or a tool change, for the skip buttons.
 
 `StockSim` holds the block the setup starts from (the fresh stock less what
 earlier setups removed, [above](#leftover-another-setup-removes)) and the
-cursor. Forward is incremental; **backward re-runs from that starting
-block**, because a height map is lossy
-and a lowered cell cannot say what it was — a full re-run of a real program is
-a frame. The rotary twin keeps snapshots ([rotary.md](rotary.md#the-rotary-picture)).
+cursor. Forward is incremental. A height map is lossy -- a lowered cell
+cannot say what it was -- so going backward cannot un-cut: the simulation
+keeps a **snapshot** every `KeyframeEvery()` segments on the way forward
+(the spacing derived from a 64 MB budget and the grid's size, as the rotary
+twin's is: [rotary.md](rotary.md#the-rotary-picture)), and a seek restarts
+from the nearest one at or behind the cursor -- backward, and forward past a
+stretch already played. The cuts between two snapshots are carved together
+by `CarveSweeps`, on every core in bands of rows
+([above](#on-every-core)); a cell only takes the lower value, so it is the
+serial map to the bit (`cam sim: a jump through the snapshots is the replay
+to the bit`). On a 500,000-line relief a click on the scrub bar replayed from
+the blank on one core, up to 6.7 s; it is now about 0.1 s anywhere already
+played and under a second into a stretch not yet reached.
 
 The height map is meshed by runs, not cells (`BuildStockMesh`): equal-height
 cells merge along a row and identical rows merge, a vertical wall joins

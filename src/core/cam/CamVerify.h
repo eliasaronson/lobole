@@ -80,6 +80,16 @@ inline constexpr double kCutterWallTolerance = 1e-4;
 double CarveSweep(const glm::dvec3& from, const glm::dvec3& to,
                   const Tool* tool, HeightMap& stock);
 
+// Many sweeps at once, on every core: the map is split into bands of rows
+// and each band carves every sweep, in order, over its own rows only. A cell
+// only ever takes the lower value, so the result is the serial one to the
+// bit (docs/cam/simulation.md#on-every-core). What a simulation jump uses.
+struct Sweep {
+  glm::dvec3 from, to;
+  const Tool* tool = nullptr;
+};
+void CarveSweeps(const std::vector<Sweep>& sweeps, HeightMap& stock);
+
 // Runs `program` against `stock`, lowering it where the tool passes. Tool
 // radii come from the setup's tool table (the file carries only T-words).
 void Simulate(const GProgram& program, const Setup& setup, HeightMap& stock);
