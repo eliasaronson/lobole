@@ -41,6 +41,20 @@ RULES = [
     Rule("T 2.9.1", "wheelbase", {"min_mm": 1525.0}, "geo", "fs_spec"),
     Rule("T 2.9.2", "smaller track over larger", {"min_ratio": 0.75}, "geo",
          "fs_spec"),
+    # --- T 2.5, T 2.6, T 2.8.3, T 2.9.3: wheels in motion and tilt (cov2) ---
+    Rule("T 2.5.1", "front and rear: usable wheel travel >= 50 mm and jounce "
+         ">= 25 mm with the driver seated (what the damper's stroke allows)",
+         {"travel_min_mm": 50.0, "jounce_min_mm": 25.0}, "geo",
+         "stage_suspension"),
+    Rule("T 2.6.4", "radial clearance from any non-rotating part to the rim "
+         ">= 5 mm, at any steering angle and any ride height",
+         {"min_mm": 5.0}, "koz", "corner_motion"),
+    Rule("T 2.8.3", "positive steering stops on the rack; at the stops the "
+         "tires and rims contact no other part (any ride height)", {},
+         "koz", "corner_motion"),
+    Rule("T 2.9.3", "tilt test (IN 7.1): the tallest driver strapped in, "
+         "every fluid at its maximum fill, 60 deg, every wheel stays on the "
+         "table", {"angle_deg": 60.0}, "calc", "fs_tilt"),
     # --- T 3: chassis --------------------------------------------------------
     Rule("T 3.2.1 hoop", "main and front hoop, shoulder harness bar: steel "
          "tube wall, area, second moment",
@@ -240,6 +254,59 @@ RULES = [
     Rule("T 4.8.7", "every TS firewall two layers: >= 0.5 mm aluminium "
          "(grounded) on the TS side, an insulator that is not CFRP on the "
          "driver's", {"al_min_mm": 0.5}, "geo", "fs_hv"),
+    # --- T 13, EV 4.8.3, EV 7.1, EV 8.1: team equipment (fs_equipment) ---
+    Rule("T 13.1.1", "a removable push bar attached to the car's rear: two "
+         "people push and pull it standing erect behind the car", {},
+         "geo", "fs_equipment"),
+    Rule("T 13.1.2", "the push bar red", {}, "geo", "fs_equipment"),
+    Rule("T 13.1.3", "the university's name on the push bar, high "
+         "contrast", {}, "geo", "fs_equipment"),
+    Rule("T 13.1.4", "the push bar slows, stops and pulls the car", {},
+         "calc", "fs_equipment"),
+    Rule("T 13.1.6", "two pairs of HV gloves in a case opened without "
+         "tools and a multimeter with 4 mm leads, 600 V CAT III or better, "
+         "attached to the push bar", {"cat_v": 600.0}, "geo",
+         "fs_equipment"),
+    Rule("EV 4.8.3", "the HVD's dummy attached to the push bar when not "
+         "in use", {}, "geo", "fs_equipment"),
+    Rule("T 13.2.1", "one or two jacks hold the car with all driven wheels "
+         ">= 75 mm off the ground (all four here)", {"min_mm": 75.0},
+         "calc", "fs_equipment"),
+    Rule("T 13.2.3", "lifted: supported and stable (the CoG inside the "
+         "supports), the jacks inside the car's plan view", {}, "geo",
+         "fs_equipment"),
+    Rule("T 13.2.5", "the university's name on the jacks, high contrast",
+         {}, "geo", "fs_equipment"),
+    Rule("EV 7.1.2", "the charger's mains side accredited (CE); the rest "
+         "to the TS's electrical rules", {}, "doc", "fs_equipment"),
+    Rule("EV 7.1.4", "TS charging leads orange", {}, "geo", "fs_equipment"),
+    Rule("EV 7.1.5", "the charger: a push-type emergency stop >= 40 mm, "
+         "IMD and AMS indicator lights, TSMPs on its TS output, a green "
+         "'TS OFF' indicator", {"estop_min_mm": 40.0}, "geo",
+         "fs_equipment"),
+    Rule("EV 7.1.8", "every indicator, switch, button and connector of "
+         "the charger labelled", {}, "geo", "fs_equipment"),
+    Rule("EV 8.1.2", "the TSAC hand cart has >= 4 wheels", {"min": 4},
+         "geo", "fs_equipment"),
+    Rule("EV 8.1.3", "a brake always on, released only while the handle "
+         "is pushed (dead-man)", {}, "geo", "fs_equipment"),
+    Rule("EV 8.1.4", "the brake stops the loaded cart", {}, "calc",
+         "fs_equipment"),
+    Rule("EV 8.1.7", "the cart's firewall: the cart's width, >= 300 mm "
+         "over the handle and the TSAC, rigid fire-retardant, transparent "
+         "from 1.3 m", {"over_mm": 300.0, "transparent_mm": 1300.0}, "geo",
+         "fs_equipment"),
+    Rule("EV 8.1.8", "the TSAC mechanically fixed to the cart", {}, "geo",
+         "fs_equipment"),
+    Rule("EV 8.1.9", "the TSAC does not protrude the cart", {}, "geo",
+         "fs_equipment"),
+    Rule("EV 8.1.10", "the TSAC protected from shocks (air tyres)", {},
+         "geo", "fs_equipment"),
+    Rule("EV 8.1.11", "the cart's EV 5.3.5 label on its firewall, <= 1.3 m "
+         "above the ground", {"max_mm": 1300.0}, "geo", "fs_equipment"),
+    Rule("EV 8.1.12", "the loaded cart's footprint <= 1200 x 800 or (TSAC "
+         "length + 300) x 800, the larger", {"mm": (1200.0, 800.0)}, "geo",
+         "fs_equipment"),
     # --- documentation only ----------------------------------------------
     Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",

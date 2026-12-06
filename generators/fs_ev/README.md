@@ -26,7 +26,7 @@ tools/headless-preview.sh --stop $port
 ```
 
 `build.py` runs the stages in order (frame, suspension, corner, accumulator,
-controls, aero, car, systems), each its own script. A stage runs only when
+controls, aero, car, equipment, systems), each its own script. A stage runs only when
 something it read changed since its last run. Each stage is started under
 `build.py --trace-stage`, which records every `generators/` module it
 imported and every file it opened for reading (the JSON beside the
@@ -124,6 +124,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
+| `fs_equipment.py`, `stage_equipment.py` | the team's equipment in its own project (`equipment.lob`): the push bar with the gloves, the meter and the HVD's dummy, the two lever jacks, the TSAC hand cart, the charger; fs_systems data from the car's numbers, built and checked by its stage ([team equipment](#team-equipment-t-13-ev-71-ev-81)) |
 | `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
 | `fs_wing_brace.py` | the rear wing's crossed stays, and the lateral load case both wings are checked under (the aero stage's studies) |
@@ -1846,12 +1847,100 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
 
 ### The jacks and the push bar (T 13.1, T 13.2)
 
-Every wheel is driven, so the jacks lift all four 75 mm (T 13.2.1): two,
-the front one under the bulkhead's bottom tube, the rear one under a 300 mm
-25.4 x 1.65 4130 bar on two stubs welded to the rear bottom tube, 33 mm over
-the diffuser's top (a jack's saddle slides in there); both points carry
-T 13.2.4's orange triangles. The push bar (T 13.1: push and pull) pins
-through a 6 mm 4130 eye welded on each rear upright, rearward at z 175-225.
+The car carries the pickup points only (`fs_safety.jack_and_tow`): the
+front jack lifts under the bulkhead's bottom tube, the rear one under a
+300 mm 25.4 x 1.65 4130 bar on two stubs welded to the rear bottom tube,
+33 mm over the diffuser's top; both points carry T 13.2.4's orange
+triangles. The push bar pins through a 6 mm 4130 eye welded on each rear
+upright, rearward at z 175-225. The jacks and the push bar themselves are
+the team's equipment, in their own project
+([below](#team-equipment-t-13-ev-71-ev-81)).
+
+### Team equipment (T 13, EV 7.1, EV 8.1)
+
+`fs_equipment.py` and `stage_equipment.py` (receipt
+`scratch/fs_ev/equipment.json`, project `equipment.lob`; fs-coverage A9).
+The push bar, the two jacks, the TSAC hand cart and the charger, each a
+sub-assembly of `Team equipment`, never in the car's project or its mass.
+They are designed from the car's numbers: the eyes and the jacking points
+from `fs_safety` on the frame graph, the mass and CoG from `car.json`, the
+wings' plan from `aero.json`, the TSAC from `accumulator.json`. The car's
+pickups, its tires and the TSAC are references (`in_bom` false). The stage
+opens `aero.lob` read only (never saved) and measures the jacks as they
+are slid in, and the push bar, against the wings and the undertray.
+
+- **Push bar** (T 13.1; 11.3 kg): E355 30 x 2 tube bent on a 60 mm
+  former, red. Each arm ends in a fork round the car's eye and a 12 mm
+  ball lock pin (KIPP K0790 family) through the eye's 12.5 mm hole (pin to
+  eye 0.25 mm, `measure`). The arms run back under the rear wing at the
+  eyes' height (172 mm under it, 92 mm over the diffuser) and rise behind
+  it to a 900 mm handle at 950 mm: two people side by side, standing
+  erect. A 3 mm board between the posts carries the HV glove case (Peli
+  1400, latches without tools, two pairs of Salisbury E011R/10 Class 0
+  gloves inside), a Fluke 117 (CAT III 600 V) with TL175 leads in a
+  strapped cradle, the HVD's dummy (Amphenol C270006809, the Mini MSD
+  receptacle's dust cap) latched on a printed copy of the receptacle's
+  mouth (EV 4.8.3), and the placard with the university's name (a
+  placeholder; the letters are a decal). T 13.1.4: two people's 1 kN along
+  the pinned bar bends each arm by its offset from the pin-handle line,
+  274 mm: 119 MPa, 3.0 on E355's yield (0.32 g on the car with driver).
+- **Jacks** (T 13.2; 12.7 kg with the two removable handles). Every wheel
+  is driven, so both ends come up: the lift at the pickups is the droop
+  (`fs_hardpoints.DROOP_MM`, 30) + the tire's growth to its free radius
+  (8.6) + 75 + a margin: 124.6 mm, the wheels 86 mm off the ground (the
+  tires' references hang at full droop; the app reads their bottom at 86.0).
+  Each is a lever jack whose saddle (200 mm across, lips either side of the
+  tube) rides level on an M10 pin at the arm's end, and a prop holds the
+  lifted arm; the handle comes out (T 13.2.3). The front one slides in
+  under the front wing on two PA6 rollers at its pivot (the arm 9.2 mm
+  under the wing, the rollers 11.3, the handle's first 700 mm 22 mm clear
+  of its leading edge), lifts through 24.3 deg and rolls back 25 mm under
+  the car; its prop is pinned through the arm and stands on a 240 mm foot.
+  The rear one stands behind the diffuser's trailing edge on a base whose
+  skids run forward under the diffuser; its 70 x 14 arm lies along the
+  diffuser's 12 deg (4.7 mm over it, the saddle's cheeks 3.5) and lifts
+  through 36.5 deg; its prop hinges on the base and bears on the arm.
+  Lifted, with the driver in (322 kg): the CoG is 98 mm inside the two
+  saddles and 130 mm inside the jacks' ground contacts, a 14 deg tip angle
+  (808 N sideways at the CoG to tip it); every jack part's app box is
+  inside the car's plan (the frame graph's hull, the wings' boxes, the
+  nose, the undertray), the worst corner 1.6 mm inside the rear wing's
+  trailing edge. The arms: 120 and 156 MPa at the pivot (2.97 and 2.28 on
+  S355), the props 3.4 and 5.0 kN.
+- **TSAC hand cart** (EV 8.1; 35.7 kg, 85.1 with the TSAC): a 30 x 2
+  welded frame and a 3 mm deck on four Blickle 260 mm pneumatic castors
+  (L-P 261R swivel, B-P 261R fixed: EV 8.1.10). The TSAC (a stand-in:
+  `accumulator.json`'s container and its four brackets, 49.4 kg) is bolted
+  through the deck and the frame at the car's bolt pattern (EV 8.1.8),
+  inside the cart's plan (EV 8.1.9). The dead-man brake (EV 8.1.3): a
+  compression spring presses rubber shoes on the fixed wheels' tread; a
+  lever on the handle lifts them through a cable only while it is
+  squeezed; 240 N against the 183 N that stops the loaded cart from
+  walking pace in 0.5 m (EV 8.1.4, hand check). The firewall (EV 8.1.7):
+  the cart's width (650 mm, its castor plates), 1.5 mm aluminium to 1.3 m,
+  UL94 V-0 polycarbonate from 1.3 m to 1.47 m (>= 300 mm over the 1.0 m
+  handle and the TSAC's 523 mm top), the EV 5.3.5 label on it under 1.3 m
+  (EV 8.1.11). Footprint 980 x 650 against 1200 x 800 (EV 8.1.12).
+- **Charger** (EV 7.1; 25.4 kg): a TC Charger HK-LF-540-12 (6.6 kW, 0-720
+  V / 0-12 A, CAN: set to 588 V and 11 A, 3.7 A a cell) and a steel control
+  box on a welded stand. On its door: a 45 mm push-type emergency stop
+  (Eaton M22-PVT45P-MPI), red IMD and AMS lights, a green TS OFF light,
+  TS+ / TS- 4 mm shrouded sockets on an orange field, and a label under
+  each and for the lead (EV 7.1.8); the charging lead orange (EV 7.1.4).
+
+`check_sources` passes on every item (bought 49, made 27, unsourced 0);
+`check_attachment` holds every part to its item's frame or stand but the
+two jack handles (loose tools); the clash sweep's 24 overlaps are screws
+through tubes whose holes are not drawn and the saddles on the car's
+references. Not modelled: the charger box's inside (the charging SDC, the
+TSMP resistors, the IMD's line to the charger's case: EV 7.1.7, 7.2), the
+mains cable, the brake's cable run, the letters of the names. Not checked
+(`verified` false in the source): the Peli 1400's and the Fluke's
+envelopes and masses, the B-P 261R, the KIPP pin, the Rittal box's order
+number, the polycarbonate grade, the brake lever and spring; the castors'
+and the charger's envelopes are estimated. The car's own items T 13.2.4
+(orange triangles) and the drivers' equipment (T 13.3, T 13.4) are not
+here.
 
 ## The frame
 

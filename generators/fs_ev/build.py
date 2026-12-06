@@ -53,6 +53,10 @@ STAGES = [
     ("aero", "stage_aero.py", [], "aero.json", [], 3600),
     ("car", "stage_car.py", [], "car.json",
      ["corner_on_suspension.lob", "corner.lob"], 3600),
+    # the team's equipment (push bar, jacks, TSAC hand cart, charger) in its
+    # own project, from the car's numbers; aero.lob opened read only
+    ("equipment", "stage_equipment.py", [], "equipment.json", ["aero.lob"],
+     900),
     # the systems are built in the car (fs_car.build_systems); this stage
     # checks them there: sources, attachment, the rules' zones, the TSAL
     ("systems", "stage_systems.py", [], "systems.json", ["car.lob"], 1800),
@@ -495,6 +499,11 @@ def headline(name, rec):
         return rec.get("requirements_summary")
     if name == "accumulator":
         return {"kg": rec.get("mass", {}).get("accumulator_kg")}
+    if name == "equipment":
+        return {"kg": {k: v.get("mass_kg") for k, v in
+                       (rec.get("mass") or {}).items()},
+                "rules_failing": [r["id"] for r in rec.get("rules") or []
+                                  if r.get("result") == "FAIL"]}
     if name == "systems":
         return {"sources": rec.get("sources", {}).get("by_source"),
                 "attachment_held": rec.get("attachment", {}).get("held"),
