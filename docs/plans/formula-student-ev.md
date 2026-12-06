@@ -12,24 +12,25 @@ reviews asked for that is not built yet.
   estimated dimensions (marked in `systems.json` `design.sources`).
 - **The wheel is bought under two vendors' names**: one modelled part for
   the Hoosier and the Keizer shells.
-- **The front phase cables cannot keep a cable's bend**: checked over the
-  suspension's travel and the steering's lock with the brake and coolant
-  hoses (`stage_systems.routes_over_motion`, the app's route_report over a
-  motion study), the rear ones reach with 31 % to spare and bend no
-  tighter than 73 mm; the front ones, from the conduit's end to the
-  gland, are drawn with 26 mm bends where a 13 mm shielded lead wants
-  5 x its diameter (ESTIMATED: no AMK sheet), and at 65 mm the shortest
-  run between those ends is 266 mm against their 251. The generator's
-  phase cables are bodies, not the app's routes, so the check is a
-  temporary route on their ends. Nothing checks the EV 4.4.3 interlocks
-  along the TS wiring and a suspension member.
+- **The front phase cables run inside the cockpit**: from the TS bay's
+  front plate they run in a PVC-over-steel conduit (Flexicon FPAS16)
+  under the side impact structure's upper tubes and down the front hoop's
+  legs. T 4.8.1 / T 4.8.7 want 0.5 mm aluminium and a rigid insulator
+  between the driver and TS wiring; a conduit is likely not accepted as
+  that. Outside the cockpit skin there is no run yet: the sidepod is the
+  radiator (x 410-464, its core 60-352 high, its inner face at |y| 290),
+  its fan and the coolant hoses along its outer wall, and under the floor
+  the undertray leaves no gap. Nothing checks the EV 4.4.3 interlocks
+  along the TS wiring and a suspension member either. (Where they leave
+  the frame the motor leads are the car's cable routes, checked over the
+  motion: README "The harness".)
 - **The front motor's coolant hoses do not reach at full lock (T 7.2)**:
-  the end cap's ports face inboard 118 mm from the kingpin and swing
-  +-50 mm to either lock; from their last clip on the fan shroud the app's
-  shortest run keeping their 33 mm radius is 596-617 mm over the motion
-  (the least-bending one 707) against tails of 560 and 525, and a tail
-  long enough has nowhere to lie at static between the radiator, the tie
-  rod, the phase cables and the sidepod.
+  from their clip on the fan shroud the shortest run keeping their 33 mm
+  radius is 589-617 mm over the motion against tails of 560 and 525. Cut
+  to 660 / 620 they pass over the motion, but at static that hose has
+  nowhere to lie between the radiator and the sidepod's wall; clipped
+  along the upper wishbone the short free tail cannot take the port's
+  +-45 mm at lock (README "Cooling").
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: inside the RPE and
   within 75 mm of the main hoop's top, every position tried leaves 30-50 %
   of the azimuths hidden by the hoop, its V and its braces
@@ -38,10 +39,8 @@ reviews asked for that is not built yet.
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
-  brackets are taken; the pedal box turned out to fail T 6.1.10 as built
-  (FoS 0.67), and its braced fix (FoS 2.0, 0.34 kg lighter) waits for the
-  front right brake line to leave the tray's front edge; the frame tabs
-  wait for a study of a tab's clamped stack.
+  brackets and the braced pedal box are taken; the frame tabs wait for a
+  study of a tab's clamped stack.
 - **The roll centres run across the car** (-33.8 / -50.3 mm per degree
   of roll against 15): the front's solution is found (-10.6, every other
   front target held) but moves the rocker group, the body panels' openings
@@ -67,15 +66,16 @@ fixed by its owner.
    docs/assemblies/routing.md#over-a-motion), the phase cables with the
    hoses, each held 10 mm off the wheel at every sample (the route's
    clearance to the rest of the corner is the app's to measure too, not
-   asked yet). Left: the phase cables made the car's routes (cable routes with
-   a datasheet's bend, so the check runs on the cable as built, not on a
-   temporary route on the generator's body's ends) and the front ones
-   re-laid to keep that bend; the interlock wires along them; and the
-   front motor's coolant hoses taken to a fitting the steering moves
-   less: ports on the upright near the upper ball joint (the kingpin), or
-   the hoses clipped along the upper wishbone to its outer end (a clip
-   there tried from the rear leg's inner end still bent to 32 mm at
-   lock), re-checked by the same study.
+   asked yet). Left: the front phase cables re-run outside the cockpit
+   skin (outside the side impact structure, or under the floor outside
+   the driver cell: the sidepod and the radiator packaged round them),
+   the conduit gone; the rear motor leads made the car's routes like the
+   front ones (they are still checked as temporary routes on the
+   generator's bodies' ends); the interlock wires along them; and the
+   front motor's coolant tails cut to 660 / 620 mm (they pass the motion
+   at that length) with room for the loop at static: the sidepod's wall
+   out ~20 mm past the radiator, or a second clip at the radiator's front
+   edge and the loop in the sidepod's nose (with the bodywork).
 10. **The TSAL**: two lamps (one each side of the hoop's top) or a mount
     the rule's reading allows, re-checked by the rays.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
@@ -84,10 +84,8 @@ fixed by its owner.
     assembly study of a tab with its bolt, spacers and the bearing's inner
     ring bonded, each tab under its joint's worst force,
     `susp_hardware.joint_loads`, before the ears go from 4 to 3 mm and the
-    box brackets and the ARB's plate housings are hollowed); the braced
-    pedal box built (`fs_controls.PEDAL_BOX_BRACED`) once the front right
-    brake line runs clear of the tray's front edge (with the routing's
-    owner); the rear wing's pylons thinner once the shell study takes a
+    box brackets and the ARB's plate housings are hollowed); the rear
+    wing's pylons thinner once the shell study takes a
     4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
 13. **The roll centres**: the front's search (`fs_hardpoints_front_rc.json`,
     README "The roll centres") built with its packaging: the damper's

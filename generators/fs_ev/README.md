@@ -326,6 +326,13 @@ the Keizer shells and our centre are modelled.
 | torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.51 kg | <= 30 | miss |
 
+**The harness round** (2026-12-06: the LV loom held and its bends
+passing, the front motor leads as car routes on LAPP's cable, the braced
+pedal box): 242.36 -> 242.42 kg modelled (the pedal box -0.34, the
+loom's eleven clips, fins and screws, the phase cables' trefoil and the
+brake line's re-run the rest); CoG with the driver 256.0 -> 256.2 mm high,
+x 809.8 -> 810.6; front 47.42 -> 47.36 % (45-49).
+
 The realism round ([Parts that look like the real thing](#parts-that-look-like-the-real-thing))
 added 2.5 kg to the mass round's 241.0 (244.2 against its 241.7 with the
 allowance): cooling +2.6 (the pump lines 3/4 in, since the EBP40's
@@ -517,8 +524,8 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 - **The pedal box fails T 6.1.10 as built** (FoS 0.67 on the plain plate
   at 2 kN; it had no study until now) and its braced fix (FoS 2.0) is also 0.34 kg lighter;
-  it waits for the front right brake line to leave the tray's front edge
-  ([Cockpit and controls](#cockpit-and-controls-on-the-new-frame)).
+  built in the harness round, once the front right brake line left the
+  tray's front edge ([Cockpit and controls](#cockpit-and-controls-on-the-new-frame)).
 - **The frame tabs are not thinned.** A static study of each tab as the
   tab alone (fixed on its tube, its joint's worst force on its bores, 3 mm
   ears) read 470-1200 MPa where the pivot's axial share (1.2 kN of the
@@ -750,11 +757,11 @@ builds and checks them (`controls.json`), the car builds the same.
   (tray, MC bracket, the pivot's clevises) reads **FoS 0.67** on the plain
   plate (415 MPa where the bracket stands on the tray; 0.44 at the raw
   peak), 20 mm at the bracket's top (`stage_controls.pedal_box_study`, 6061-T6; the
-  extra rule "T 6.1.10 (pedal box)" FAILs): the push sits 146 mm over the
+  extra rule "T 6.1.10 (pedal box)" failed): the push sits 146 mm over the
   tray and its 290 N m goes through a 6 mm plate to four bolts on the
   rails, 160-190 mm beside the box. The pedal at 4.2:1 puts 8.4 kN on the
-  cylinders and 6.4 kN back on the pivot. **The fix is designed and
-  studied, not built** (`fs_controls.PEDAL_BOX_BRACED`, off): the brake
+  cylinders and 6.4 kN back on the pivot. **The box is braced**
+  (`fs_controls.PEDAL_BOX_BRACED`, on since the harness round): the brake
   pedal's clevises run forward and are welded to the bracket's rear face
   (the cylinders' push and the pivot's reaction close through them), a
   16 x 1.5 6061 tube from each of the bracket's top corners runs down to
@@ -766,11 +773,18 @@ builds and checks them (`controls.json`), the car builds the same.
   tray 1 t clear of the welds and bolts, and the bracket's own readings:
   the raw peak is a brace foot's weld wedge, singular) at **138 MPa, FoS
   2.0**; the braces by hand (1.3 / 1.9 kN, FoS 4.0 on welded 6061's 110,
-  their fillet welds 3.7, Euler 29 x); 1.548 -> 1.206 kg. What it waits
-  for: the front right brake line runs along the tray's front edge 8 mm
-  over it (`fs_brakes`, another agent's route), across both braces' feet
-  and the front bolts' heads, and the left foot sits where the line leaves
-  the BSE manifold; the car's clash sweep found both.
+  their fillet welds 3.7, Euler 29 x); 1.548 -> 1.206 kg. As built
+  (the harness round) it reads 146.6 MPa, **FoS 1.88**: "T 6.1.10 (pedal
+  box)" passes. Each front bolt stands 16 mm outboard of its brace's foot
+  (`fs_controls.FRONT_BOLT_DY`; under the foot its head stood in the
+  brace's plugged end, which the car's clash sweep found), the pad 56 mm
+  wide round both; the BSE manifold's front foot is 14 mm (at 18 it
+  reached the left pad). The front right brake line, which ran along the tray's
+  front edge 8 mm over it across both braces' feet and front bolts, now
+  leaves the BSE manifold's right face low (x -502) and crosses the tray
+  at x -517 (`fs_brakes.FR_X`): behind the feet's pads (x <= -525.6),
+  ahead of the accelerator stop's foot (x >= -512.3), 8 mm over the tray
+  and under both braces and the cylinders, P-clipped to the tray at y -40.
 - **Seat**: at 50 deg its back reached the firewall at z 581 (two clashes,
   9000 / 3000 mm^3). It is trimmed where its outer face comes 5 mm short
   of the firewall: its top at z 570, 23 mm under Percy's shoulder top (the
@@ -1042,13 +1056,28 @@ shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
 tighter than 33 mm and keep 10 mm off the wheel. The rear tails pass (the
 supply 367 mm against a reach of 340 at most, its tightest bend 61 mm; the
 return 532 against 390, 70 mm), as they did by the generator's own loop.
-**The front tails do not reach**: from the shroud's clip to the fitting
-the shortest run keeping 33 mm is 596-617 mm over the motion (606 at
-static, where the tail is laid through its points instead) against tails
-of 560 and 525, short at every sample; the least-bending run there is up
-to 707 mm, which the old check held them to. `T 7.2` fails on these two
-until the front hoses are clipped where the steering moves them less
-(docs/plans/formula-student-ev.md).
+**The front tails still do not reach** (`T 7.2` fails on them): from the
+shroud's clip to the fitting the shortest run keeping 33 mm is 589-617 mm
+over the motion against tails of 560 and 525, taut through their points.
+The harness round tried, with the app's route_report over the motion
+(`scratch/fs_ev/friction-harness.md`):
+
+- **clipped along the upper wishbone** (the plan's item 9: a clip on its
+  rear or front leg 15-45 % out, or a fin on the footwell's post inboard
+  of the port): the 180-235 mm free tail sees the port's +-45 mm at lock
+  as a 45-55 mm change of its shortest run; cut to reach, it bends on
+  9-17 mm at the short poses. The port's distance from the kingpin (109
+  mm: the cap is 100 mm inboard of it) is what moves it, and no place on
+  the cap is nearer;
+- **cut to length from the shroud's clip**: at 660 / 620 mm they pass over
+  the motion (7 / 5 % to spare, bends 33.8 / 50.3 mm, 39 / 36 mm off the
+  wheel; at 690 the supply bends on 38), but at static the 100-130 mm
+  more hose has nowhere to lie: free it lies into the radiator (1.4
+  cm3), laid through points off the clip's line it bows into the
+  sidepod's wall, through a point on it the length folds next to the
+  clip. They need room in the sidepod's nose for a loop (its wall out
+  ~20 mm past the radiator, or a second clip at the radiator's front edge
+  and the loop ahead of it), the next round's with the bodywork.
 
 ### The LV system
 
@@ -1150,17 +1179,24 @@ A rain light is not an FS rule (it is FSAE's); none is fitted.
 ### The harness
 
 Swept paths at their real sections (`fs_systems_calc.CABLE`), the masses
-by the metre: the HV DC pair (Coroplast 9-2611 16 mm2, 10.2 mm), four
-phase cables (AMK's motor lead, 13 mm, ESTIMATED), the hoses.
+by the metre: the HV DC pair (Coroplast 9-2611 16 mm2, 10.2 mm), the
+phase cables, the hoses. **The phase cables** are three LAPP OLFLEX HV EV
+T6 FHLR2GCB2G 1x4 mm2 single cores a motor (550000000806: OD 5.4, 85
+kg/km, 4 x OD fixed, LAPP's data sheet), laid as a trefoil 11.6 mm across;
+where they move with the corner a core bends no tighter than 8 x its OD
+(43.2 mm: Coroplast's FHLR2GCB2G sheets' factor for unfixed laying, on
+LAPP's OD). They replace the "AMK motor cable 3 x 4 mm2, 13 mm"
+estimate; the motor's M20 gland closes on the trefoil.
 
 **The LV loom** (`fs_loom.py`) is ONE route of the car, a tree
 (docs/assemblies/routing.md#branching): from the LV plate (the VCU's two
-connectors and the fuse block) through a junction over the plate, forward
-along the right of the cockpit to a junction behind the dash (the AiM's
-plug; down the footwell to the APPS), and
-back through the firewall to a junction that sends it to the TSAC's LV
-connector, aft to the brake light and up the hoop to the master switches
-and the TSAL. Its wire list is the car's circuits, a gauge per circuit
+connectors and the fuse block) up to a junction over the VCU's plugs,
+forward along the right of the cockpit to a junction behind the dash (the
+AiM's plug; along the bulkhead's upper support to the APPS), and back
+through the firewall's grommet to a junction that sends it aft to the
+brake light, up through the TS cover to the master switches (and on up
+the hoop to the TSAL) and across the firewall's TS face to the TSAC's LV
+connector. Its wire list is the car's circuits, a gauge per circuit
 (FLRY-B: 0.35 mm2 sensors, 0.5 CAN and status, 0.75 the shutdown circuit
 and the lamps, 2.5 the LV master switch's run and the TSAC's 24 V), in a
 DR-25-TW sleeve; the app sizes each branch as the bundle of the wires
@@ -1169,54 +1205,78 @@ sleeve, and cuts each wire to its path plus the length inside its
 connectors (`car.json` `systems.routes`, the route's `wires`;
 `scratch/fs_ev/lv_loom.json` and `lv_loom_cut_list.csv`). Its polyline's
 corners are SOFT via points (docs/assemblies/routing.md#soft-via-points,
-`fs_loom.SOFT_*`): the loom passes within a ball of each, sized from how
-far a bend on the bundle's own radius stands off the corner, kept 3 mm off
-the frame's tubes, where it bends least. Pinned, 11 of its 12 branches
-bent tighter than their bundle's 6 x; soft, 10 still do, but the
-tightest bend rose on seven (VCU A 12 to 25 mm, VCU B 15 to 26, the APPS
-21 to 29, the display 16 to 26, the master switches 10 to 26, the TSAL 21
-to 29, the switch junction's leg 45 to 77, now passing): what is left is
-where the loom meets a connector or a junction with no room to turn --
-the VCU's plugs face the firewall 53 mm away (a 41 mm bend needs 82), the
-plate's junction sends the forward trunk off at 70 degrees within 31 mm
-(10 mm), the brake light's plug is entered from above beside the last
-corner (7 mm), the firewall's grommet line and the TSAC's corner (held:
-softened, the TSAC leg swung into the side panel's tube) -- the next
-loom round's, by moving those points. As built
-(2026-12-05): 27 wires, 35.0 m of them cut 0.72-2.07 m, on 5.13 m of loom
-in 12 branches 5.3-12.4 mm across; 475 g (310 g of wire by the spools, the
-rest the sleeve), where the hand-drawn trunks and branches weighed an
-estimated 0.68 kg. P-clips on
-weld-on tabs hold it where a tube runs along it within ~60 mm, held to 400
-mm at most by the app's `clip_spacing` -- which it FAILS: the front trunk
-runs under the SIS upper, which carries the TS conduit (LV kept off TS
-wiring), and the rear runs cross tubes a tab cannot take; a bracket of its
-own is the next step. What it does not model: the plate's own jumpers,
-the BOTS and the inertia switch in the shutdown circuit, the cockpit
-switch panel's wires, the brake pressure sensors' leads (their branch
-across the pedal box met the master cylinders). The front phase cables leave the TS bay
-through glands in its front plate into a **Flexicon FPAS16 conduit**
-(PVC-covered steel flexible conduit: the metal toward the cable, the
-insulator toward the driver, the two layers T 4.8.7 asks between the
-driver and TS wiring) along the cockpit's sides under the SIS uppers and
-down the front hoop's legs, and out of the footwell's side panel (an
-opening the bodywork cuts) between the tie rod and the pushrod to the
-motor. The rear phase cables run from the enclosure's rear wall through
-the firewall along the rear bay's lower rails, out between its posts.
-P-clips (HellermannTyton ALU series) on weld-on tabs and spacers hold the
-conduit to the SIS uppers and the rear runs to the lower rails. EV 4.4.3: the length of each phase cable outboard of the frame
-against the straight line from where it leaves (`systems.json`
-`ev_4_4_3`). Over the travel and the lock
-(`stage_systems.routes_over_motion`, `systems.json`
-`phase_cables_over_motion`): each phase cable from where it leaves the
-chassis (the rear's last clip, the front conduit's end) to its gland is a
-temporary cable route of the generator's length between, free between
-them, held to 5 x its 13 mm (ESTIMATED: no AMK sheet gives the lead's
-bend). The rear ones pass (484 mm against a reach of 369 at most, the
-tightest bend 73 mm); **the front ones do not**: drawn with 26 mm bends,
-their 251 mm between the conduit and the gland is 15 mm short of the
-266 mm the shortest run keeping 65 mm needs, at static already (the row
-`phase cables over the motion (design)` fails).
+`fs_loom.SOFT_*`).
+
+**It is held** (the harness round): eleven P-clips (HellermannTyton ALU
+series) and the firewall's grommet, no two supports further apart than
+400 mm along any path through the breakouts (`clip_spacing` 396 mm at
+worst, the fuse block's leg to the trunk's first clip). Ten clips stand
+on **fins**: a 3 mm steel tab welded along a tube that runs within reach
+of the loom, standing out toward it, the clip's ear bolted (M5) flat on
+the fin's face (`fs_systems.fin_clip`), so a loom 30-95 mm off a tube is
+held without a spacer as long as itself; the fin leans to the side that
+keeps it furthest from TS wiring. One is screwed through the firewall's
+TS face on a spacer (the TSAC's run along it). `fs_loom._candidates`
+places them: along each run, the furthest place within 360 mm of the last
+support (and within a breakout's reach of each junction) where a tube
+takes a fin whose clip's bore lies within 25 deg of the run, no clip
+within 15 mm of a corner or 130 mm of a connector, no fin through the
+firewall, every fin and clip at least 15 mm off the TS conduit, the phase
+and the HV DC cables (the nearest, the trunk's clip on the SIS upper over
+the conduit's drop, 28 mm). The tubes: the SIS rear diagonal, the SIS
+upper (x 630, where the conduit has dropped to the TS bay), the SIS front
+diagonal, the bulkhead's upper support (twice), the rear top V, the rear
+diagonal, the harness strut, the MH plane V and the MH brace; not the rear
+top cross, beside the rear anti-roll bar.
+
+**Its bends** (`bend_radius`, every branch at 6 x its bundle) pass.
+What was moved: the VCU 14 mm forward on its plate (x 936; the plate's
+front edge and its front spacer 4 mm forward with it), its legs turning up off the plugs to the
+plate junction over them (they faced the firewall 53 mm away: 25 mm bends
+against 41-47); the plate junction inboard and the trunk through it
+straight into the firewall's grommet (its Z along the trunk); the dash
+junction 25 mm inboard of the switch panel, the display the trunk's
+continuation through it (the pedals' branch leaves it); the firewall
+junction 90 mm behind the grommet so the trunk turns on 150 mm; the
+switch junction inboard, under the master switches, so the loom climbs
+through the TS cover (a 14 mm grommeted pass, `body_passes`) and comes to
+the switches' backs from inboard (from the hoop's side it had to turn
+back on itself); the brake light's lead out of its lamp's end, the loom
+coming to it level, over the rear diagonal (it was entered from above
+beside the last corner, 7 mm); the TSAC's DT06-12SA plug with Deutsch's
+90 deg backshell (1011-248-1205, Del City's listing for the 12-way plug),
+the loom leaving it upward (straight out, a 54 mm bend needed 54 mm the
+rear bay's diagonal did not leave). The trunk forward stays outboard of
+the seat's sides (|y| 229, to z 300 from x 280 to 846) and crosses over
+them at x 300 (the seat's front), under the TS conduit (23 mm) and
+inboard of its drop down the front hoop. 
+
+**The front phase cables** leave the TS bay through glands in its front
+plate into a **Flexicon FPAS16 conduit** (PVC-covered steel flexible
+conduit) along the cockpit's sides under the SIS uppers and down the
+front hoop's legs to its end in the footwell (x 65). **This run is inside
+the cockpit**, which T 4.8.1 / T 4.8.7 (0.5 mm aluminium and a rigid
+insulator between the driver and TS wiring) likely do not accept from a
+conduit; outside the cockpit skin there is no run yet (the sidepod is the
+radiator, its fan and the coolant hoses; under the floor the undertray
+leaves no gap): the plan's item 9, not solved this round. From the
+conduit's end each motor's trefoil is **the car's cable route**
+("Phase cables front (motor lead)", type `fs_hv_phase_trefoil_3x4`) to
+its gland in the motor's end cap, free between them (through the
+footwell's side panel in a 40 mm grommeted opening), cut to 300 mm. Over the travel and the lock
+(`stage_systems.routes_over_motion`) the shortest run keeping its 43.2
+mm is 284 mm at worst: it reaches with 5.5 % to spare and bends no
+tighter than 44.9 mm, 60 mm off the wheel (`systems.json`
+`phase_cables_over_motion`; at 330 its slack bent it on 30, at 260-280
+it does not reach). The rear phase cables run from the enclosure's rear
+wall through the firewall along the rear bay's lower rails, out between
+its posts, still the generator's bodies: checked as temporary routes on
+their ends (484 mm against a reach of 363, the tightest bend 73 mm, on
+the trefoil's 43.2). P-clips (HellermannTyton ALU series) on weld-on tabs
+and spacers hold the conduit to the SIS uppers and the rear runs to the
+lower rails. EV 4.4.3: the length of each phase cable outboard of the
+frame against the straight line from where it leaves (`systems.json`
+`ev_4_4_3`).
 
 ### What is checked, and where
 
@@ -1244,7 +1304,7 @@ their 251 mm between the conduit and the gland is 15 mm short of the
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
   the RTDS's 80-90 dB(A) at 2 m (EV 4.12.2: the Mallory is 95 dB at 30 cm),
-  the HV cables' bend radii, the interlocks along the TS wiring and a
+  the HV DC cables' bend radii, the interlocks along the TS wiring and a
   suspension member (EV 4.4.3), the 200 N pull on each HV cable's mount
   (EV 4.5.8), the probe test (EV 4.5.1).
 
