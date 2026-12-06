@@ -17,13 +17,6 @@ reviews asked for that is not built yet.
   cockpit is a firewalled duct now: README "The tractive system outside
   the TSAC".) Where they leave the frame the motor leads are the car's
   cable routes, checked over the motion (README "The harness").
-- **The front motor's coolant hoses do not reach at full lock (T 7.2)**:
-  from their clip on the fan shroud the shortest run keeping their 33 mm
-  radius is 589-617 mm over the motion against tails of 560 and 525. Cut
-  to 660 / 620 they pass over the motion, but at static that hose has
-  nowhere to lie between the radiator and the sidepod's wall; clipped
-  along the upper wishbone the short free tail cannot take the port's
-  +-45 mm at lock (README "Cooling").
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: one lamp now (EV
   4.10.1: the "two lamps" this plan offered are not allowed), under the
   main hoop's top bar in its plane, is seen whole from 55 % of the eye
@@ -41,10 +34,12 @@ reviews asked for that is not built yet.
   front target held) but moves the rocker group, the body panels' openings
   and the routing; the rear needs the rear plane widened (README "The
   roll centres").
-- **The aero balance is 34 % front against the weight's 47.4 %** (the
-  CFD, README "Aero (CFD)"): the rear wing carries 65 % of the car's
-  downforce, so the car understeers more the faster it goes. The wings
-  were sized before any CFD.
+- **The aero balance is 21 % front against the weight's 47 %** (the
+  CFD, README "Aero (CFD)"): the front wing split clear of the AIP for the
+  standard IA (T 3.19.4) lost half its downforce (its centre section
+  under the nose), and the rear's flaps can be trimmed only a little
+  inside T 8.2.3a and T 2.4.1. And the split front wing fails T 8.3: each
+  half hangs on one pylon and rolls about its foot.
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -67,11 +62,7 @@ fixed by its owner.
    clearance to the rest of the corner is the app's to measure too, not
    asked yet). Left: the rear motor leads made the car's routes like the
    front ones (they are still checked as temporary routes on the
-   generator's bodies' ends); the interlock wires along them; and the
-   front motor's coolant tails cut to 660 / 620 mm (they pass the motion
-   at that length) with room for the loop at static: the sidepod's wall
-   out ~20 mm past the radiator, or a second clip at the radiator's front
-   edge and the loop in the sidepod's nose (with the bodywork).
+   generator's bodies' ends); and the interlock wires along them.
 10. **The TSAL**: a main hoop whose top is wide enough that its corners
     fall below the lamp's sight lines, the braces landing at the corners
     and no V on the top bar (its SES case re-run on the beam study), the
@@ -97,12 +88,15 @@ fixed by its owner.
     out to y ~340; with pack D (README "Pack D against C") one rear-bay
     redesign.
 
-14. **The wings' balance**: ~50 N of the 423 at 20 m/s moved from the
-    rear axle to the front (45 % front): the rear wing's flaps trimmed and
-    the front flap's angle raised inside T 8.2's box, the front wing not
-    moved (D1), checked by the CFD's FINE case (`cfd/`, its export taken
-    from `Car with driver`) and the T 8.3 studies re-run on the changed
-    elements.
+14. **The front wing's centre section back, and its halves held**: the
+    front bulkhead's floor raised (`fs_frame`) so the main element passes
+    under the AIP in front view and runs continuous again (the centre
+    section made half the wing's downforce: README "Aero (CFD)", round 2),
+    or a tested IA whose drop test includes the wing (T 3.19.4's first
+    method); until then each half a second mount (a stay from the
+    endplate's foot to a tab on the lower rail, as the rear wing's crossed
+    stays) so T 8.3 passes. Then the balance (45 % front) by the CFD's
+    FINE case and the T 8.3 studies on the changed elements.
 
 ## Verification
 

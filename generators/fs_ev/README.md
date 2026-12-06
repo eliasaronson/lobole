@@ -654,25 +654,29 @@ would otherwise face.
   1.5-2.1 mm under 200 N at the load (<= 10), 1.3-2.9 mm under 50 N
   (<= 25), the core's shear now in it (the old solid model read
   0.9-3.0 mm without it).
-- **Nose**: derived from the frame now: its tip 42 mm ahead of the IA
-  envelope (x -824), its rear 3 mm ahead of the AIP (x -586.5; it ended at
-  -492, inside the bulkhead moved forward to -569, and round the master
-  cylinders), its rear section |y| 217 and z 103-392, enclosing the
-  panels' front ends; the underside 6.7 mm over the front wing's main
-  element. Every surface slopes 10-23 deg from the forward direction, the
-  tip's perimeter rounded 40 (T 2.3.4). 0.44 kg (0.9 mm skin since the
-  mass round; 0.59 at 1.2).
+- **Nose**: drawn round the standard IA (Type 12, `fs_bodywork.IA_*`):
+  its tip 42 mm ahead of the IA's front (x -880), its rear 3 mm ahead of
+  the AIP (x -586.5), its rear section |y| 217 (the panels' front ends)
+  and z 55-392, the IA's base corners 3 mm inside the skin's corner rounds
+  (`nose_rear_z0`). The front wing's main element no longer runs under it
+  (split at |y| 225). Every surface slopes 17-19 deg from the forward
+  direction, the tip's perimeter rounded 40 (T 2.3.4). 0.9 mm skin.
 - **Sidepods**: 0.9 mm CFRP skins (four 0.22 mm plies; 1.2 until the mass
   round) from x 320 to 1137, 12 mm outboard of the side impact tubes to
-  |y| 480, their top at z 386.2. 1.29 kg the pair.
+  |y| 480 front and rear (the front was 465: the front motor's coolant
+  tails need the room, "Cooling"), their top at z 386.2.
 - **The wings on the new frame**: the rear pylons at |y| 130 (they were at
   170, where the main hoop brace ran through their front edge: 3443 mm^3),
-  24 mm clear of it now; the front pylons at |y| 232 and the front flaps'
-  inner ends at 226 (were 214 / 208), outboard of the footwell's side
-  panels. T 8.3 on both wings as laminate shells: the table under
-  [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells).
+  24 mm clear of it now; the front pylons at |y| 232, the front flaps'
+  inner ends at 226 and, since the standard IA, the main element split
+  too, its halves from |y| 225 (T 3.19.4: nothing of the wing in front
+  view of the AIP). The front wing's main at 5 deg and its flap 225 mm at
+  34 deg (were 3, and 200 at 28); the rear's flaps at 22 / 42 deg (were 25
+  / 45). T 8.3 on both wings as laminate shells: the table under
+  [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells)
+  (the split front wing fails it).
 - **Aero forces: CFD** (OpenFOAM, external: [Aero (CFD)](#aero-cfd)):
-  ClA 1.76 m^2, CdA 1.22 m^2, 34 % of the downforce on the front axle;
+  ClA 1.29 m^2, CdA 1.10 m^2, 21 % of the downforce on the front axle;
   `aero.json` `aero_forces.cfd` gives each part at 15 and 25 m/s. The
   hand estimate (`aero_forces.rows`: the planforms at a 2D section CL
   of 1.8, 133 / 370 N front and 195 / 543 N rear at 15 / 25 m/s) stays
@@ -721,27 +725,18 @@ motion anywhere beside it; FoS the laminate's governing index inverted):
 
 | part, case | deflection | anywhere | FoS | limit |
 |---|---|---|---|---|
-| front wing, 200 N on the main element | 5.3 mm | 8.6 | 5.1 | 10 |
-| front wing, 200 N on the flap | **9.0 mm** | 15.0 (the endplate's top rear corner) | 1.4 | 10 |
-| front wing, 50 N at the flap's trailing edge | 4.9 | 5.1 | 5.5 | 25 |
-| front wing, 50 N at the endplate's corner | 0.9 | 1.0 | 11.4 | 25 |
-| rear wing, 200 N on the main / on flap 2 | 0.5 / 1.7 | 1.0 / 2.3 | 7.3 / 6.7 | 10 |
-| rear wing, 50 N at flap 2's trailing edge / the endplate | 1.0 / 0.2 | | 17 / 14 | 25 |
+| front wing, 200 N on the main element | **251 mm** | 592 (the left endplate's top) | 0.3 | 10 |
+| front wing, 200 N on the flap | **269 mm** | 587 | 0.3 | 10 |
+| front wing, 50 N at the flap's trailing edge | **87** | 153 | 1.0 | 25 |
+| front wing, 50 N at the endplate's corner | **94** | 96 | 1.9 | 25 |
+| rear wing, 200 N on the main / on flap 2 | 0.6 / 2.4 | 1.0 / 3.3 | 20.7 / 4.3 | 10 |
+| rear wing, 50 N at flap 2's trailing edge / the endplate | 1.3 / 0.3 | | 15.5 / 11.8 | 25 |
 | undertray, 200 N (three places) | 1.5-2.1 | 1.7-3.2 | 6.7-16 | 10 |
 | undertray, 50 N (three points) | 1.3-2.9 | | 9.6-16 | 25 |
 
-**The front flap is the wing's weak element**: 9.0 mm of the rule's 10
-on a model that leaves 27 % of the wing's material out (its filled
-trailing edges), an upper bound; the old smeared solid read the main
-element 5.8 mm where the shell reads 5.3 at the load (8.6 anywhere),
-and could not see the flap's skin and endplate moving. The undertray's
-5 mm sandwich's core shear governs at FoS 1.06 (index 0.94 against
-HRH-10's 0.69 MPa across the ribbon): where, the result does not say,
-and a fixed 12 mm patch on a sandwich concentrates core shear at its
-edge (docs/simulation/README.md#sandwich-cores); the built panel has a
-potted insert at each mount, which the model does not, so this is read
-as the mounts' detail to check, not the panel's. Its deflections are a
-fifth of the limit. The studies
+**The split front wing fails T 8.3** (round 2, [Aero (CFD)](#aero-cfd)):
+each half hangs on one pylon and rolls about its foot; round 1's
+continuous wing read 5.3 / 9.0 mm here. The studies
 take 46 s (front wing, five cases), 96 s (rear, five) and 74 s
 (undertray, six) on one factor each, against ~460 s for the T 8.3 cases
 one study a case before.
@@ -752,13 +747,17 @@ The car as assembled, exported from the app (`export_visual`, OBJ) and
 solved in OpenFOAM: half the car on a symmetry plane, a moving road and
 turning wheels, steady k-omega SST, two meshes; the scripts, the model
 and every number are in [cfd/README.md](cfd/README.md), the summary the
-generator reads in `cfd/aero_cfd.json`. The whole car at 20 m/s on the
-fine mesh: 423 N of downforce (143 front, 280 rear) and 293 N of drag.
+generator reads in `cfd/aero_cfd.json`. The whole car as built at 20
+m/s on the fine mesh: **309 N of downforce (66 front, 243 rear: 21.4 %
+front) and 264 N of drag; ClA 1.288, CdA 1.100**. Round 1's car (the
+continuous front wing before the standard IA, the rear flaps at 25 / 45
+deg, `aero_cfd.json` config `diff12`) made 423 N (33.8 % front) and 293 N.
 
-| per part, ClA / CdA m^2 | front wing | rear wing | floor | diffuser | body | wheels | chassis, suspension | driver | car |
+| per part, ClA / CdA m^2 (FINE) | front wing | rear wing | floor | diffuser | body | wheels | chassis, suspension | driver | car |
 |---|---|---|---|---|---|---|---|---|---|
-| built (diffuser 12 deg) | 0.83 / 0.11 | 1.15 / 0.39 | 0.16 / 0.00 | 0.01 / 0.01 | -0.16 / 0.14 | -0.18 / 0.18 | -0.02 / 0.42 | -0.02 / -0.03 | **1.76 / 1.22** |
-| no diffuser | 0.82 / 0.11 | 1.11 / 0.39 | 0.10 / 0.01 | | -0.16 / 0.14 | -0.17 / 0.17 | -0.02 / 0.41 | -0.02 / -0.03 | 1.67 / 1.20 |
+| **built (round 2: front wing split for the standard IA, rear flaps 22 / 42 deg)** | 0.50 / 0.17 | 0.86 / 0.29 | 0.22 / 0.00 | 0.01 / 0.01 | -0.05 / 0.12 | -0.20 / 0.14 | -0.03 / 0.41 | -0.02 / -0.04 | **1.29 / 1.10** |
+| round 1 (diffuser 12 deg) | 0.83 / 0.11 | 1.15 / 0.39 | 0.16 / 0.00 | 0.01 / 0.01 | -0.16 / 0.14 | -0.18 / 0.18 | -0.02 / 0.42 | -0.02 / -0.03 | 1.76 / 1.22 |
+| round 1, no diffuser | 0.82 / 0.11 | 1.11 / 0.39 | 0.10 / 0.01 | | -0.16 / 0.14 | -0.17 / 0.17 | -0.02 / 0.41 | -0.02 / -0.03 | 1.67 / 1.20 |
 
 - **The diffuser stays, at 12 deg.** It adds 0.093 m^2 of ClA for 0.023
   m^2 of CdA and 0.78 kg of layup (fine mesh; 0.059 and 0.022 on the
@@ -770,16 +769,22 @@ fine mesh: 423 N of downforce (143 front, 280 rear) and 293 N of drag.
   is the rear's cheapest. Most of its gain is the floor ahead of it
   (39 N against 24 without) and the rear wing (+10 N), not the ramp
   (3 N). 8 deg gives the same (coarse mesh): the angle stays.
-- **The aero balance is 34 % front against the weight's 47.4 %.** The
-  rear wing carries 65 % of the downforce, and its 93 N of drag 0.7 m up
-  loads the rear further. Weighted like that the car understeers more
-  the faster it goes. 45 % at the same downforce is ~50 N moved forward
-  at 20 m/s: the rear wing's flaps trimmed (~-17 % on it) and the front
-  wing's flap angle raised, within T 8.2's box. The wings are not
-  redesigned this round: [the plan](../../docs/plans/formula-student-ev.md)
-  holds it. The front wing stays where it is (the IA's front-view
-  question is not touched; the CFD gives no reason to move it).
-- **Against the hand estimate**: the wings make 16-20 % less downforce
+- **The aero balance is 21.4 % front against the weight's 47.1 %** (it
+  was 33.8): splitting the front wing for the standard IA (round 2,
+  below) took half its downforce, and the rear wing's flaps could be
+  trimmed only from 25 / 45 to 22 / 42 deg (flatter, flap 2 reaches past
+  T 8.2.3a's 250 mm, and a shorter flap's leading edge rounds under T
+  2.4.1's 3 mm). The car understeers more the faster it goes, more than
+  it did. 45 % needs the front wing's centre section back: the front
+  bulkhead's floor raised so the main element passes under the AIP in
+  front view (`fs_frame`), or a tested IA whose drop test includes the
+  wing (T 3.19.4's first method).
+- **In points it is a wash**: `laptime.json` `aero_price`, the built car
+  379.20 against round 1's 379.62 (-0.42): the lap model prices drag
+  (-9.5 points a 0.1 m^2 of CdA) far over downforce at this ClA (-0.7 a
+  0.1 m^2), and the split wing lost 0.12 m^2 of CdA with 0.47 of ClA. The
+  model is a point mass: the balance is in no lap time.
+- **Against the hand estimate** (round 1's car): the wings make 16-20 % less downforce
   than it says (309 / 432 N at 25 m/s against 370 / 543), and the rear
   wing 40 % more drag (146 N against 104; the front wing 42 against 67);
   the body, the wheels, the chassis and the driver lift 148 N, the floor
@@ -787,10 +792,73 @@ fine mesh: 423 N of downforce (143 front, 280 rear) and 293 N of drag.
   The car's ClA is 1.76, not the 2.41 the lap model used, and its CdA
   1.22, not the 1.09 it assumed: pack C's autocross lap goes 53.71 ->
   54.46 s and the skidpad 4.48 -> 4.52 s in `fs_laptime`.
-- T 8 is unchanged: the diffuser and the wings are as they were. The
-  round's rebuild (aero with its studies, car, systems) passes T 8.2.1-3
-  and T 8.3.1-2 again, the car's clash sweep leaves 0 to resolve, and its
-  mass and balance are where they were (242.4 kg, 47.4 % front).
+- **T 8.3 fails on the split front wing** (round 2): each half hangs on
+  one pylon, an 8 mm plate in the x-z plane, and 200 N on a half rolls it
+  about the pylon's foot: 251 mm at the load (590 at the endplate's top),
+  FoS 0.3, a lateral mode of 2.8 Hz. Round 1's continuous main element
+  tied the two pylons into a frame. The halves need a second mount each
+  (a stay from the endplate's foot to a tab on the lower rail, as the
+  rear wing's crossed stays, or a second pylon), the next round's; the
+  rear wing (0.6 / 2.4 mm under 200 N, 1.3 / 0.3 under 50) and the
+  undertray pass as before. T 8.2.1-3 pass; the car's clash sweep leaves
+  0 to resolve.
+
+#### Round 2: the underbody, the standard IA's front wing, the balance
+
+Every case at 20 m/s, the whole car; COARSE unless said. The scripts'
+variants are `cfd/geometry.py` `VARIANTS`.
+
+**The underbody: walled tunnels do not pay here.** A diffuser between the
+rear wheels with walls and strakes (`fs_bodywork.DIFFUSER`, `tunnels`:
+two side tunnels outboard of the rear bay's rails from ahead of the rear
+axle, an outer and an inner wall each, two strakes in each, a centre ramp
+with two strakes behind the rear plane) against round 1's single ramp, on
+the UNDER mesh (the floor's 36 mm gap at 5 mm; COARSE's 10 mm ranked them
+the other way round):
+
+| underbody (UNDER mesh, round 1's car) | floor + diffuser N | car ClA / CdA | layup kg |
+|---|---|---|---|
+| round 1: one 12 deg ramp behind the rear plane, fences | 49.1 | 1.812 / 1.214 | 3.73 |
+| tunnels from x 1200, 2 deg under the wishbone, 16 deg behind it | 55.0 | (rear wing unsteady) | 4.53 |
+| tunnels from x 1140, 6 deg to 1290, flat, 16 deg behind (t6) | 58.8 | 1.833 / 1.204 | 4.61 |
+
+The best of them, +9.7 N and 0.021 m^2 of ClA and -0.010 of CdA for 0.87 kg,
+is +0.6 points (2.3 a 0.1 ClA, -6.4 a 0.1 CdA, 0.62 a kg), inside the
+CFD's own spread (1 % of ClA between averaging windows). What caps it is
+the rear lower wishbone: its legs cross every tunnel at z 85-117, so at
+droop the roof stays under ~52 mm until x 1650, and the expansion (3.9 to
+1) comes in the last 300 mm behind the axle, where the rear wheels' wakes
+are. The rear brake hoses cross that region too, 5 mm over the floor. The
+**round 1 ramp stays** (`DIFFUSER["tunnels"]` False, the same solid as
+before); the walled build is kept in the generator for a car whose
+wishbone sits higher. Floor edge skirts were not tried: T 2.2.1 leaves 6 mm
+under the floor's 36, and neither mesh resolves a lip that size.
+
+**The front wing, split for the standard IA, loses half its downforce.**
+T 3.19.4 asks a physical test when a non-crushable object is in front view
+of the AIP; the main element ran across the AIP's lower 45 mm. Split at
+|y| 225 (clear of the AIP and of the nose, which now comes down round the
+standard IA's base), the front wing makes 100 N instead of 204: the centre
+section under the nose was the wing's best part (in ground effect, with
+the nose above it). Tried to win it back:
+
+| front wing / rear wing | front wing N | rear wing N | floor N | car ClA / CdA | front % |
+|---|---|---|---|---|---|
+| round 1: continuous main / 25, 45 deg | 203.6 | 249.6 | 55.7 | 1.763 / 1.167 | 39.7 |
+| split, flap 200 at 28 deg / as round 1 | 99.8 | 203.2 | 67.6 | 1.272 / 1.092 | 12.5 |
+| split, main 5 deg, flap 225 at 34 / 22, 38 deg | 118.8 | 180.8 | 66.0 | 1.243 / 1.040 | 26.7 |
+| split, three elements, inner endplates / as round 1 | 109.2 | 211.9 | 50.8 | 1.254 / 1.083 | 11.5 |
+| split, main 5 deg, flap 225 at 34, inner endplates / as round 1 | 99.2 | 210.3 | 64.2 | 1.266 / 1.076 | 8.4 |
+
+Inner endplates on the halves' inner ends make it worse (they wall off the
+flow under the nose that the outer halves still use). The built wings are
+the third row's front with the rear's flaps at 22 / 42 deg (its FINE
+numbers head this section). What it did to the car (the build of
+2026-12-06 against main's before it): 247.21 kg without the driver
+(+0.53: the standard IA and its bolts +0.53, the nose round it +0.15,
+the front tails' longer hoses +0.10, the wings -0.26), the CoG with the driver at 257.6 mm, 47.1 % on the front axle;
+the clash sweep leaves 0 to resolve; every rule passes but T 8.3.1,
+T 8.3.2 and the lateral case on the split front wing.
 
 ### Cockpit and controls on the new frame
 
@@ -1124,28 +1192,29 @@ shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
 tighter than 33 mm and keep 10 mm off the wheel. The rear tails pass (the
 supply 367 mm against a reach of 340 at most, its tightest bend 61 mm; the
 return 532 against 390, 70 mm), as they did by the generator's own loop.
-**The front tails still do not reach** (`T 7.2` fails on them): from the
-shroud's clip to the fitting the shortest run keeping 33 mm is 589-617 mm
-over the motion against tails of 560 and 525, taut through their points.
-The harness round tried, with the app's route_report over the motion
-(`scratch/fs_ev/friction-harness.md`):
+**The front tails are cut to length** (`fs_systems.TAIL_LEN`: 660 and
+620 mm from the shroud's clip; taut through their points they were 560
+and 525, and the shortest run keeping 33 mm is 589-617 mm over the
+motion). Over the travel and the lock they reach with 7 / 5 % to spare,
+bend no tighter than 33.3 mm and stay 23-26 mm off the wheel. At static
+the 100-130 mm more lies in the sidepod's nose beside the radiator: the
+sidepod's front is out at |y| 480 (it was 465, which left 21 mm between
+the radiator's side and the wall), and the app's solve holds each tail
+off its neighbours (`clearance_mm` 2.5 / 3.5, `fs_systems.TAIL_CLEAR_MM`:
+the P-clip holds it 1.8 mm off the radiator's side plate, and the solve
+takes it 2.6 / 4.0 mm clear from there). Their via points stay: without
+them the runs fold into the radiator (-9 mm). The harness round's tries,
+before the sidepod moved (`scratch/fs_ev/friction-harness.md`):
 
-- **clipped along the upper wishbone** (the plan's item 9: a clip on its
-  rear or front leg 15-45 % out, or a fin on the footwell's post inboard
-  of the port): the 180-235 mm free tail sees the port's +-45 mm at lock
-  as a 45-55 mm change of its shortest run; cut to reach, it bends on
-  9-17 mm at the short poses. The port's distance from the kingpin (109
-  mm: the cap is 100 mm inboard of it) is what moves it, and no place on
-  the cap is nearer;
-- **cut to length from the shroud's clip**: at 660 / 620 mm they pass over
-  the motion (7 / 5 % to spare, bends 33.8 / 50.3 mm, 39 / 36 mm off the
-  wheel; at 690 the supply bends on 38), but at static the 100-130 mm
-  more hose has nowhere to lie: free it lies into the radiator (1.4
-  cm3), laid through points off the clip's line it bows into the
-  sidepod's wall, through a point on it the length folds next to the
-  clip. They need room in the sidepod's nose for a loop (its wall out
-  ~20 mm past the radiator, or a second clip at the radiator's front edge
-  and the loop ahead of it), the next round's with the bodywork.
+- **clipped along the upper wishbone** (a clip on its rear or front leg
+  15-45 % out, or a fin on the footwell's post inboard of the port): the
+  180-235 mm free tail sees the port's +-45 mm at lock as a 45-55 mm
+  change of its shortest run; cut to reach, it bends on 9-17 mm at the
+  short poses. The port's distance from the kingpin (109 mm: the cap is
+  100 mm inboard of it) is what moves it, and no place on the cap is
+  nearer;
+- **cut to length, the sidepod as it was**: the length had nowhere to lie
+  (into the radiator, or bowed into the wall).
 
 ### The LV system
 
@@ -1580,6 +1649,39 @@ the TS between the TSAC and the inverters was two cables and a plug.
 - **Still failing on the loom, as on main**: the trunk's bend at its
   corner by the seat's front (37.7 mm against 50.5) and the display's
   leg's 400 mm between supports (446 mm).
+### Route clearance
+
+Every hose and cable of the car states the clearance the app's solve keeps
+from its neighbours (docs/assemblies/routing.md#clearance): 5 mm
+(`stage_systems.ROUTE_CLEAR_DEFAULT_MM`), smaller only where a run must
+pass close by design, each named with why (`stage_systems.ROUTE_CLEAR_MM`,
+`fs_systems.TAIL_CLEAR_MM`). The rigid brake lines are measured, not
+steered (their bends are their via points). `systems.json` `route_report`
+keeps each clearance row's note (the body and where).
+
+| run | clearance stated | gap built | before (none stated) |
+|---|---|---|---|
+| radiator to pump, pump to inverter, the motors' runs, return, header lines, overflow | 5 | 5.0-14.6 | not measured |
+| inverter to tee (leaves the TS bay's union beside the enclosure's wall) | 2.5 | 2.6 | 3.1 to the enclosure |
+| front motor tails (their P-clip holds them 1.8 mm off the radiator) | 2.5 / 3.5 | 2.6 / 4.0 | T 7.2 failing (short) |
+| rear motor tails | 5 | 6.3 / 10.9 | |
+| hose to the rear motor | 5 | 5.5 | 0.6 off the sidepod's rear port's edge, through a via |
+| front phase cables' motor lead (leaves the TS duct's end on the footwell's tube) | 1 | 1.2 | |
+| front brake hoses | 5 | 5.6 | |
+| rear brake hoses (between the undertray and the lower wishbone) | 4 | 4.9 | lay on the undertray (cut 320 mm) |
+
+What the solve's steering changed in the design: the hose to the rear
+motor lost its via point (1120, 340, 110), which held it beside the
+port's edge; steered, it passes the port 5.5 mm clear. The rear brake
+hoses are cut 305 mm (were 320: the extra length lay on the floor; they
+reach over the travel with 4 % to spare). The front tails keep their via
+points: without them the solve folds them into the radiator (-9 mm),
+a dodge larger than its steer reach. The LV loom states none
+(`ROUTE_CLEAR_MM["LV harness"] = None`): at 5 mm it reads 1.7 mm into the
+firewall's FR4 where it passes it, a pass to make a stop
+([the plan](../../docs/plans/route-clearance-solve.md)). The car
+stage's routes step, 34 runs stating a clearance among them, takes
+13-24 s.
 
 ### What is checked, and where
 
@@ -1780,8 +1882,8 @@ the part would give): the weld-on tabs, brackets, panels and plates (cut
 from sheet); the turned spacers, the P-clips' loops, the stays' and the
 jacking bar's tubes, the eye bolts' shanks and collars; the radiator's
 core (a finned block is a block to the outside) and the shroud's walls;
-the TS bay enclosure's flange strip and centre rib; the IA (a honeycomb
-block cut to size) and its front plate; the accumulator's busbars, FR4
+the TS bay enclosure's flange strip and centre rib; the accumulator's
+busbars, FR4
 liners, separator and covers; the BSE manifold, the accelerator's stop
 block and pad, the brake tee (machined blocks); the wing mounts'
 welded plates and the firewall's stand-off blocks (fs_car_mount); a
@@ -1938,27 +2040,42 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
 
 ### The impact attenuator and the AIP (T 3.17, T 3.19)
 
-- **Why not the standard IA**: FSAE's Type 12 (Impaxx 700, 0.7 kg) is 14 x
-  12 in at its base. On this bulkhead (outside 395 x 340, its floor at z 55
-  for the CoG) it would stand from z <= 78, and the front wing's main
-  element runs under the nose to 11 mm ahead of the AIP at z 99: the
-  standard IA sits in the wing, and it may not be trimmed.
-- **Ours, tested (T 3.19)**: a pre-crushed aluminium honeycomb block,
-  bought cut to size with a certified crush strength (Plascore CrushLite,
-  2.0 MPa), 220 x 110 x 230 mm (over T 3.17.2's 200 x 100 x 200), z
-  163-273 (over the wing, under 350), inside the nose's tip; a 1 mm 5052
-  front plate bonded over its cells (a closed front). By hand: 48.4 kN of
-  crush force over 70 % of its length absorbs 7790 J (T 3.19.1: 7350), 18.9
-  g average with a 1.15 dynamic factor (20 g); 0.40 kg against the standard
-  one's 0.70. The drop test (with this AIP and its welds) is what proves it.
+`fs_safety.ia_aip`, its rows in `systems.json` `round4` (T 3.17.1-3,
+T 3.17.5, T 3.17.7, T 3.19.1) and `aero.json` `extra_rules` (T 3.19.4).
+
+- **The standard IA, no test**: FSAE's Type 12 (SAE drawing FSAE-IA-12,
+  Impaxx 700 foam, 0.70 kg): a frustum 14 x 12 in (355.6 x 304.8) at its
+  base, 10 in (254) deep, 8 x 4 in at its front (its sides at 16.7 and
+  21.8 deg). Centred on the AIP (z 60-365); 200 mm ahead of it its section
+  is 236 x 145, the required 100 x 200 x 200 volume's top at z 262.5 (T
+  3.17.2: <= 350); no wider or higher than the AIP (370 x 315). T 3.17.7's
+  conditions: a 1.5 mm steel AIP welded round its whole perimeter to a
+  steel bulkhead (as built), a bulkhead 395 x 340 outside (<= 400 x 350:
+  no diagonal asked; it has one), nothing non-crushable in front view of
+  the AIP (T 3.19.4, below). It replaces round 4's tested honeycomb block,
+  which stood where the wing's main element passed.
+- **Its attachment (T 3.17.5, T 3.2.8)**: the rule allows four M8 8.8
+  critical bolts (T 10), or an adhesive that carries 60 kN in any
+  direction; for the standard IA T 3.17.7 asks an adhesive of 24 MPa shear,
+  and T 3.2.8 halves every nominal adhesive value. 3M DP460's 31 MPa
+  halved is 15.5: under 24, so it is **bolted**: eight M8 x 65 8.8 ISO
+  4017 (`fs_safety.IA_HOLES`, the drawing's 12.0 x 9.8 in pattern, corners
+  and mid-sides), each through a 9 mm hole counterbored 26 mm into the
+  foam to a flat seat 50 mm from the AIP, an ISO 7093 washer under the head
+  and a nut on the AIP's back. Single shear at the AIP 140.5 kN, tension
+  210.8 kN (8 x As 36.6 mm^2). A bond would need 60 kN / 15.5 MPa = 3870
+  mm^2 at the least (the base is 108 400 mm^2): what limits it is the
+  foam's own tensile strength, which SAE's sheet does not give.
 - **The AIP**: 1.5 mm steel (T 3.17.3's baseline) welded round its
   perimeter on the bulkhead's front face, out to the tubes' centrelines and
-  not past their outsides, 1.37 kg; the IA bonded to it (3M DP460, 31 MPa
-  lap shear). The nose's brackets moved outboard of its edge.
-- Not settled: T 3.19.4. The aero stage reads it by the third method
-  (95 kN plus the wing mounts' failure load), but the front wing's main
-  element passes in front of the AIP's lower 45 mm, and the rule asks for a
-  physical test when a non-crushable object is in front view of the AIP.
+  not past their outsides, eight 9 mm holes for the IA's bolts.
+- **T 3.19.4**: the front wing's main element is split at |y| 225
+  (`fs_aero.FW_MAIN_GAP_Y`): every element of the wing is 40 mm or more
+  outboard of the AIP (|y| 185) in front view, so no physical test is
+  asked; the third method still holds (95 kN + the wing mounts' 19.3 kN
+  fuse = 114.3 kN <= 120). The nose comes down round the IA's base (its
+  rear station z 55-392, 3 mm off the foam, `fs_bodywork.nose_rear_z0`)
+  and the main element's halves stay outboard of it (217 + 5).
 
 ### The jacks and the push bar (T 13.1, T 13.2)
 
@@ -2888,11 +3005,7 @@ impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
   names (tire and shells in one part). No bought envelope was replaced by
   its vendor's STEP; round 4's own part numbers marked `_verified: False`
   (the harness, the AIRs, the fuse, the precharge parts, the connectors,
-  the plugs, the IA block, the brake hoses and unions) are to confirm.
-- **T 3.19.4 with the front wing in front of the AIP** (its main element
-  passes in front of the AIP's lower 45 mm): the rule asks for a physical
-  test; the aero stage reads it by the 95 kN method. The IA's drop test
-  (T 3.19.2) can include a dummy of the wing's centre section.
+  the plugs, the brake hoses and unions) are to confirm.
 - **The accumulator's cooling** rests on two correlations past their
   data (the bank's pressure drop and the cells' conductance at a 1.04 D
   pitch along the lane): a cooling test of one compartment measures both

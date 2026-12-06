@@ -11,10 +11,11 @@ release). These scripts make the case from the export; every output is in
 ```sh
 port=$(python3 tools/scratch_port.py)
 systemd-run --user --scope -p MemoryMax=8G tools/headless-preview.sh --start $port
-tools/nix-run "python3 generators/fs_ev/cfd/geometry.py --port $port"
+tools/nix-run "python3 generators/fs_ev/cfd/geometry.py --port $port"   # every VARIANTS entry; --variants a,b for some
 tools/headless-preview.sh --stop $port
-systemd-run --user --scope -p MemoryMax=8G generators/fs_ev/cfd/all.sh   # ~3.5 h on 8 shared cores: COARSE ~15-18 min a case, FINE ~50
-tools/nix-run "python3 generators/fs_ev/cfd/post.py --commit --ref-mesh fine --built diff12 c_diff12_20 c_flat_20 c_diff8_20 c_diff12_12 f_diff12_20 f_flat_20"
+# a case is <mesh>_<variant>_<speed>: c COARSE, u UNDER, f FINE
+CASES="c_built_20 f_built_20" systemd-run --user --scope -p MemoryMax=8G generators/fs_ev/cfd/all.sh
+tools/nix-run "python3 generators/fs_ev/cfd/post.py --commit --ref-mesh fine --built built <cases>"
 for c in f_diff12_20 f_flat_20; do
   generators/fs_ev/cfd/of.sh pvbatch --force-offscreen-rendering \
     generators/fs_ev/cfd/render.py scratch/fs_ev/cfd/runs/$c scratch/fs_ev/cfd/png/$c
@@ -25,9 +26,9 @@ done
 |---|---|
 | `of.sh` | runs one command in OpenFOAM's environment (mpirun, pvbatch with it) without a nix-shell: it applies the two lines nixpkgs' wrapper of each OpenFOAM binary runs |
 | `objmesh.py` | reads the app's OBJ export into named bodies; writes ASCII STL in metres |
-| `geometry.py` | exports the assembled car (`export_visual`, OBJ), sorts its bodies into patches by occurrence name, builds the undertray variants in the app (`fs_bodywork.build_undertray`), adds the driver, keeps the left half: `scratch/fs_ev/cfd/geom/<variant>/` |
+| `geometry.py` | exports the assembled car (`export_visual`, OBJ), sorts its bodies into patches by occurrence name, builds each variant's undertray (`fs_bodywork.undertray`'s cfg) and wings (`fs_aero` element lists) in the app, adds the driver, keeps the left half: `scratch/fs_ev/cfd/geom/<variant>/` (`VARIANTS`) |
 | `case.py` | writes a case (blockMesh, snappyHexMesh, simpleFoam, the fields, a `forces` function object per patch) and runs it |
-| `all.sh` | the round's cases, one after another |
+| `all.sh` | the cases `CASES` names, one after another |
 | `post.py` | each case's forces as the whole car's: ClA, CdA, the front share, per patch; convergence; `--commit` writes `aero_cfd.json` |
 | `render.py` | pvbatch pictures: Cp on the car and on the ground, the velocity on the centre plane |
 
@@ -71,6 +72,10 @@ done
   under the floor and the diffuser's wake (5 / 2.5 mm, the gap 5 mm),
   the rest as COARSE: ~2.5 M. The FINE pair is the mesh check of the
   decision's difference (`case.py` `SURF`, `BOXES`, `MESH_DELTA`).
+  UNDER: COARSE with FINE's levels under the car only (the floor, the
+  diffuser, the gap under the floor, the diffuser's wake): ~1.5 M, the
+  underbody's variants compared where they act (COARSE leaves 3-4 cells in
+  the 36 mm gap and ranked them wrongly).
 - **What it does not model**: flow through the radiator (it is a solid
   block in the sidepod), the rear bay's internal flow only as resolved as
   10-20 mm cells allow, the car's own driver (the export took `Car`, not
@@ -132,3 +137,35 @@ at 20 m/s):
 
 The decision these feed (keep the diffuser; the balance) is in the car's
 README, [Aero (CFD)](../README.md#aero-cfd).
+
+## Results (2026-12, round 2: the underbody, the standard IA, the balance)
+
+`aero_cfd.json`'s `built` is the car as built now (FINE, 20 m/s); its
+`diff12` is round 1's car (the continuous front wing); the COARSE and
+UNDER cases are its `checks`. The decisions are in the car's README,
+[Aero (CFD)](../README.md#aero-cfd) "Round 2".
+
+| case | mesh (half) | ClA m^2 | CdA m^2 | front share |
+|---|---|---|---|---|
+| **built: front wing split 225 mm either side, main 5 deg, flap 225 at 34; rear flaps 22 / 42** | FINE 2.52 M | **1.288** | **1.100** | **21.4 %** |
+| round 1 (continuous front wing, rear 25 / 45) | FINE 2.59 M | 1.761 | 1.220 | 33.8 % |
+| split, round 1's flaps | COARSE 0.80 M | 1.272 | 1.092 | 12.5 % |
+| split, main 5, flap 225 at 34; rear 22 / 38 (flap 2 155) | COARSE 0.80 M | 1.243 | 1.040 | 26.7 % |
+| split, three elements, inner endplates | COARSE 0.85 M | 1.254 | 1.083 | 11.5 % |
+| split, main 5, flap 225 at 34, inner endplates | COARSE 0.83 M | 1.266 | 1.076 | 8.4 % |
+| round 1's car, its ramp | UNDER 1.44 M | 1.812 | 1.214 | 36.9 % |
+| round 1's car, walled tunnels from x 1200 | UNDER 1.61 M | 1.657 | 1.145 | (the rear wing unsteady: 11 % drift) |
+| round 1's car, walled tunnels from x 1140, 6 deg kick | UNDER 1.64 M | 1.833 | 1.204 | 36.9 % |
+
+- **The front wing's centre section was half of it.** Split clear of the
+  AIP in front view (T 3.19.4), the front wing makes 100-119 N at 20 m/s
+  against 198-204 continuous, on both meshes; inner endplates on the
+  halves cost more (they wall off the flow under the nose). The flatter
+  flap and the steeper main win 19 N back.
+- **The underbody**: on UNDER the walled tunnels add 6-10 N of floor and
+  diffuser load (49 -> 55-59 N) and the best of them 0.021 m^2 of ClA
+  for -0.010 of CdA and 0.87 kg of layup: +0.6 points, inside the CFD's
+  spread; COARSE ranked them the other way round (3-4 cells in the 36 mm
+  gap). The ramp stays.
+- **Convergence**: the built FINE case's last 200 iterations move ClA
+  0.1 % from the 200 before.

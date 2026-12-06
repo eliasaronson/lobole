@@ -5,49 +5,39 @@ neighbours where its parts stand, over a motion and live in the GUI, and a
 steered loom costs a fraction of what it did. All of it is described in
 [../assemblies/routing.md#clearance](../assemblies/routing.md#clearance),
 [#over-a-motion](../assemblies/routing.md#over-a-motion) and
-[#in-the-gui](../assemblies/routing.md#in-the-gui). Step 6, the car,
-remains.
+[#in-the-gui](../assemblies/routing.md#in-the-gui).
+
+Step 6, the car, landed for its hoses and cables but the loom: every
+coolant hose, brake hose and phase cable of generators/fs_ev states a
+clearance (`stage_systems.ROUTE_CLEAR_DEFAULT_MM`, 5 mm, smaller where a
+run must pass close by design, each named with why in `ROUTE_CLEAR_MM`
+and `fs_systems.TAIL_CLEAR_MM`), and every one passes its row (the car's
+README, "Route clearance"). What remains is below.
 
 ## The problem left
 
-The car (generators/fs_ev) holds its hoses off their neighbours with taut
-runs through hand-placed vias and clips (`slack_pct=0.0`), and states no
-clearance on them in the saved project. At 10 mm everywhere the solve
-steered 7 of the 33 flexible routes (6 to a pass, the loom part way) and
-left 25 failing rows, most against the fitting, plate or panel a hose ends
-at or is clipped beside: a smaller clearance near an end, a via, or a
-clearance only as wide as the run must keep is the generator's call.
-
-The app-side cost is paid: the 33 steered solves take 3.1 s with the
-bodies' meshes cached (blind 0.26 s) and 7.2 s in a fresh process, about
-4 s of it meshing the bodies near the runs once.
+- **The LV loom states no clearance.** At 5 mm its solve finds it 1.7 mm
+  into the firewall's FR4 at (1170, -70, 285), where it passes the
+  firewall; `fs_loom.py` was another round's when this one ran.
+- **No bench workload** for the car's routes: the solve of a full build
+  and one suspension mate edit's re-solve are not timed by `tools/bench.py`.
 
 ## The shape of the fix
 
-Coolant hoses and the loom state `clearance_mm`; vias and clips that exist
-only to hold a run off a neighbour are removed where the run clears
-without them.
+The loom's pass through the firewall made a stop (a grommet's frame on the
+firewall, as the coolant unions are), so the clearance is measured from
+it; then `ROUTE_CLEAR_MM["LV harness"]` removed. A `bench.py` fixture of
+the car's systems project and a workload that re-solves its routes after a
+rear wishbone mate edit.
 
 ## Files
 
-- generators/fs_ev/fs_systems.py, stage_systems.py, fs_loom.py.
-- generators/fs_ev/README.md: before and after renders and `route_report`
-  numbers.
-- tools/bench.py: the car's routes workload.
+- generators/fs_ev/fs_loom.py, stage_systems.py.
+- tools/bench.py.
 
 ## Verification
 
-- Each coolant hose and loom branch before and after, as a render from the
-  same camera and its `route_report` row (clearance, nearest, min radius,
-  length); none worse on radius than its limit allows; the count of
-  generator vias and clips removed.
-- `bench.py`, measured not assumed: the route solve of a full build within
-  +5 s of its current time; one suspension mate edit re-solves only routes
-  whose `reads` the moved parts touch.
-
-## Limits it leaves
-
-Routes do not avoid each other. A dodge larger than the steer reach wants
-a via. No sag still. A span still cannot be told to take the length
-(friction 2's second half): the car's split tails stay. A live steered
-solve on the car is 180-310 ms at the 95th percentile, not 100.
+- The loom's `clearance` row passes in `systems.json` `route_report`.
+- `bench.py`: the route solve of a full build within +5 s of its current
+  time; one suspension mate edit re-solves only routes whose `reads` the
+  moved parts touch.
