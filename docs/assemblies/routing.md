@@ -406,7 +406,10 @@ field:
    bend radius (one already under it gets no tighter): a run is not made
    clear by bending it tighter than the section allows, which on the car
    traded a 10 mm clearance for a failing `bend_radius` on most hoses. One
-   that is not kept is removed and its span is finished. At most three a span and eight a route, each no
+   that is not kept is removed and its span is finished. A try holds the
+   points already kept where the last kept run passed them and searches
+   only the new one, inside its ball (the run is still a pure function of
+   its inputs: the order of the tries is fixed). At most three a span and eight a route, each no
    further than the **steer reach** from the blind run: twice the minimum
    bend radius (a dodge shorter than that cannot be bent into), derived
    from the section, not a setting. Steering points are not nodes: they
@@ -429,20 +432,42 @@ field:
    it is never built through the body and called clear.
 
 Every loop is bounded and every acceptance a strict improvement, with no
-random start and no thread inside one solve: equal inputs build an equal
-run, on any thread, from leaves in any order (`tests/test_route_field.cpp`).
+random start: equal inputs build an equal run, on any thread, from leaves
+in any order (`tests/test_route_field.cpp`). A tree's branches are steered
+at once (`parallel::For`), each with the whole budget left, and taken in
+branch order as one after another would spend it: a branch that kept
+fewer points than were left by then never met the bound, and one that met
+it is steered again with what is left -- so the answer does not depend on
+the threads (on a live worker they are steered one by one).
+
+**What it costs.** A place a soft via or steering point is tried at is
+scored span by span: the spans already built first, then the one that
+violated most when last asked, each span's field stopping at the first
+probe nearer than the place to beat (`Field::Least`'s `stopBelowMm`), and
+a place stops at the first span that says it cannot beat the best. A
+span's taut shape is kept by its ends while its via is searched, and
+refined from the shape it had at the place before (`hermite::TautNear`);
+a steering point goes on the way it last went first. With 10 mm on all
+33 hoses and cables of the car's systems project, one `set_route` each:
+3.1 s with the bodies' meshes cached (blind, 0.26 s), 7.2 s in a fresh
+process, about 4 s of it meshing the bodies near the runs once
+(`collide::WarmAll`, every core); the LV loom 0.44 s warm (7.6 s before
+any of this).
 
 **What it reads.** The blind run is a pure function of the route's key,
 and the solve looks no further from it than the steer reach, the
-clearance, the radius and the horizon: that box (`Solved::reads`) is all
-whose content can change the answer. The route's **field key**
+clearance, the radius and the horizon: that region (`Solved::reads`, a
+`route::Reach`: the blind run cut into pieces that long, each piece's box
+grown by it -- a tube of boxes, so a loom across a car reads the bodies
+near its branches, not everything in its bounding box) is all whose
+content can change the answer. The route's **field key**
 (`route::Leaves::Key`) is a hash over the leaves whose box meets it, in
 path order, of each one's part instance, version, hand, body and
 placement -- no mesh touched. `SyncRoutes` skips a route whose key, field
 key and part stamp are unchanged; a body moved elsewhere in the assembly
 solves nothing. The leaves are flattened once per pass, only when a route
 with a clearance is in it, and the meshes are fetched (`collide::WarmAll`,
-main thread) only for the leaves in the box of a route about to solve.
+main thread) only for the leaves in the region of a route about to solve.
 
 A failing row is in the answer of the call that caused it: `add_route` and
 `set_route` return the route with its checks, and every answer that
@@ -472,11 +497,26 @@ sample solved, or refused) and checks each route at every sample
   run does not build -- it folds, or bends tighter than its own radius),
   and on a rigid line `moves` (its nodes moving relative to each other,
   which a hard line cannot follow). `fit` does not change with the pose;
-  `clearance` is measured at every sample against the posed bodies (each
-  sample's run is built blind at the cut length: a run the solve steered
-  where its parts stand now is not yet steered at the samples);
+- a route that states `clearance_mm` is **steered at every sample** as its
+  solve would steer it there: against the posed bodies (every one, even
+  with `clearance_to`, which narrows only what the row measures), at the
+  cut length -- the steered run's, since the document's run is steered --
+  and its `clearance` row is the solve's own. A hose does not jump to the
+  other side of a tube between two samples, so each sample starts from
+  the steering points the sample before kept (`route::CarrySteering`:
+  each carried in the frame of the declared node nearest it,
+  `ResolvedNode::frame`; the first sample's from the document's run), all
+  at once, each free to settle within the clearance and a tenth of the
+  diameter: kept while that run violates no more than the best so far,
+  then more points as the solve adds them. When a sample's run holds off
+  a body from a point the segment from the sample before's point would
+  pass through it, the run has changed sides: `builds` fails, "it passes
+  'Post' on the other side at sample k than at the sample before ...:
+  between them it would pass through it -- give it a via on the side it
+  should keep";
 - `poses` gives every sample: built, its length, its tightest radius,
-  taut and reach, its clearance and nearest body, or why it did not build.
+  taut and reach, its clearance and nearest body, how many steering
+  points it took (`steered`), or why it did not build.
 
 The route parts are left out of a motion study's own clash sweep: there
 they are fixed solids while their clips move, and their clearance over the
@@ -671,6 +711,28 @@ panel `src/ui/RoutePanel.cpp`).
   resolve and a hash. Nothing is swept during the drag: the solve after a
   mate-drag frame leaves the routes as they are (`ui::RoutesHeldForDrag`),
   and the release's solve writes the parts once.
+  - **A route that keeps a clearance is steered live.** The drag's bodies
+    are flattened once (`route::Leaves`, at the first such route of the
+    drag) and placed again each frame from the placements the drag writes
+    (`Leaves::Repose`: no flatten, no shape read). A route is submitted
+    when its key or its **field key** over the region its document run
+    read moved -- a body dragged into a hose's way re-solves it, one
+    dragged elsewhere does not -- with that region's field
+    (`Leaves::Take`: meshes fetched on the main thread, only for the
+    routes about to solve; a worker only reads immutable meshes:
+    `RouteLiveSolver::Around`). The line is the steered run -- solved as
+    the release will solve it, from nothing carried, so the run written is
+    the one shown when the drag ends where the last line was; the stretch
+    of it nearer a body than the clearance is drawn over it in the error
+    colour, and its steering points as dots. A route whose solve still
+    waits for a worker is not taken again that frame. Each solve's time
+    on its worker is kept (`RouteSession::liveSolveMs`). On the car with
+    10 mm on all 33 runs, the whole systems sub-assembly dragged (every
+    run re-solved, four workers, the GUI suite's software renderer
+    sharing the cores): a live solve 40-50 ms at the median and 180-310
+    ms at the 95th percentile, the loom's up to a second; the frame's own
+    work for it (`UpdateLiveRoutes`) about 3 ms median, 10 ms at the 95th
+    percentile, against 1 and 2 blind.
   - **The workers end with the session** (`ui::RouteLiveSolver`,
     `src/ui/RouteLive.cpp`). A solve is pure and is handed copies, so the
     only question is how long its thread lives: the solver owns up to four
@@ -707,7 +769,11 @@ panel `src/ui/RoutePanel.cpp`).
   its reason, and the section header says some do not; the Route window
   lists them too. A route's details hold its type, its length mode (taut,
   slack, a cut length, which starts at the length it has), its length, taut
-  and reach, its checks coloured by verdict (a click frames the worst
+  and reach, its **clearance** (`Keep clear`: switched on at the tube's
+  radius, derived from the section -- refused, naming the body, when a
+  third body already sits nearer than that to where the run leaves a stop
+  -- then typed; the clearance row's note under it, naming the nearest
+  body), its checks coloured by verdict (a click frames the worst
   place and marks it), its nodes (a via made **Soft** at three times the
   run's diameter, its radius editable) and a loom's wire table (each cell
   editable). A node is **removed** from its row's x (`ui::RemoveRouteNode`:
@@ -729,12 +795,19 @@ panel `src/ui/RoutePanel.cpp`).
   route say which span takes its length: the car's coolant hoses to the
   hub motors are split into two routes at their last clip so the moving
   tail alone carries a cut length.
-- **The live line is blind.** A route dragged in the GUI is previewed as
-  solved without its neighbours (its `clearance` row `unchecked`); the
-  run written on release is the steered one. Over a motion each sample is
-  built blind at the cut length too ([over a motion](#over-a-motion)).
-  Both are the plan's next steps
-  ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md)).
+- **The live line reads the region its document run read.** A drag that
+  takes a run far from where it was solved steers it against the bodies
+  near the old run only; the run written on release reads its own. The
+  drag's bodies keep their places inside their top-level occurrence: a
+  flexible sub-assembly's inner moves are read at release.
+- **A live steered solve is not yet under 100 ms at the 95th percentile**
+  on the car: a steering point tried is a relaxation scored against the
+  field, and the loom tries a dozen. The line follows a few frames late
+  rather than stalling the frame.
+- **The car does not state its clearances yet**: its hoses are held off
+  their neighbours by hand-placed vias and clips
+  ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md),
+  step 6).
 - **Over a motion a via point holds its place** (a soft one relaxes again
   at each pose, within its ball): a hard via between a clip and a moving
   end is a place the run is held at every pose, which a real hose is not.

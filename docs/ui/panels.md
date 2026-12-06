@@ -128,7 +128,9 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
   (`###route_type_<id>`, the library's entries of its kind), its length
   mode (`###route_length_mode_<id>`: taut, slack `###route_slack_<id>`, or
   a cut length `###route_fixed_<id>`) with the length, taut and reach, its
-  checks coloured by verdict (a click frames the worst place and marks it),
+  clearance (`###route_clear_on_<id>` switches it on at the tube's radius,
+  `###route_clearance_<id>` types it; the clearance row's note under it,
+  naming the nearest body), its checks coloured by verdict (a click frames the worst place and marks it),
   its nodes (a row each, `###route_node_<id>_<node>`: dragged onto another
   to move it there in a chain, removed by its x
   `###route_node_remove_<id>_<node>`; a via's **Soft**

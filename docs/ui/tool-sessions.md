@@ -198,6 +198,11 @@ origin that misses the body. Examples in the code:
   bore, or no entry passing it, is refused in the Route window naming
   which and why, and nothing is made (`defaults/route`;
   [routing in the GUI](../assemblies/routing.md#in-the-gui)).
+- A route's **Keep clear** in the panel starts at the tube's radius, half
+  the section's outside diameter. Where a third body already sits nearer
+  than that to where the run leaves a stop, it is refused under the route
+  naming the body, and nothing changes
+  (`routes/panel_clearance_field`).
 - Picking a cylindrical face into the Thread tool sizes it: the ISO metric
   coarse size whose major diameter (a boss) or tap drill (a hole) is
   nearest the face's diameter (`defaults/thread_takes_the_faces_size`).
