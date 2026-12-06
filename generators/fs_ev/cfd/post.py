@@ -174,7 +174,11 @@ def commit(results, built, ref_mesh, speed):
     for (v, m, sp), r in sorted(by.items()):
         if m == ref_mesh and sp == speed:
             c = _coeffs(r)
-            c["diffuser_deg"] = man["variants"][v]["diffuser_deg"]
+            mv = man["variants"][v]
+            c["undertray"] = mv.get("undertray", {"diffuser_deg":
+                                                  mv.get("diffuser_deg")})
+            if mv.get("wings"):
+                c["wings"] = mv["wings"]
             c["d_mass_kg"] = round(man["variants"][v]["undertray_layup_kg"]
                                    - kg_built, 3)
             configs[v] = c
@@ -203,7 +207,7 @@ def main():
     ap.add_argument("names", nargs="+")
     ap.add_argument("--summary", default=None)
     ap.add_argument("--commit", action="store_true")
-    ap.add_argument("--built", default="diff12")
+    ap.add_argument("--built", default="built")
     ap.add_argument("--ref-mesh", default="fine")
     ap.add_argument("--speed", type=float, default=20.0)
     a = ap.parse_args()

@@ -23,7 +23,7 @@ for name in $cases; do
     echo "== $name: done before"; continue
   fi
   IFS=_ read -r m variant speed <<< "$name"
-  mesh=$([ "$m" = f ] && echo fine || echo coarse)
+  mesh=$(case "$m" in f) echo fine;; u) echo under;; *) echo coarse;; esac)
   python3 "$here/case.py" write "$name" --variant "$variant" --speed "$speed" \
     --mesh "$mesh" --iters "$iters" --np "$np" > /dev/null
   # a speed changes no mesh: reuse the same variant's at the other speed

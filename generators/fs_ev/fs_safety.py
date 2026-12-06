@@ -25,54 +25,76 @@ import fs_systems as FS               # noqa: E402
 G = 9.81
 
 # --- the impact attenuator (T 3.17, T 3.19) ----------------------------------
-# The standard FSAE IA (Type 12, Impaxx 700, 0.7 kg; fsaeonline.com
-# FSAE_Spec_IA_TYPE_12) is 14 x 12 in at its base, 10 in deep. On this
-# bulkhead (outside 395 x 340 mm, its floor at z 55 for the CoG) its base
-# is 305 mm tall, so it stands from z <= 78 up; the front wing's main
-# element runs under the nose to 11 mm ahead of the AIP at z 99 (its
-# trailing edge): the standard IA would sit in the wing. And it cannot be
-# trimmed (no change but the drawing's radii). So the IA is our own,
-# tested (T 3.19): a pre-crushed aluminium honeycomb block, bought cut to
-# size with a certified crush strength, bonded to the AIP, with a closed
-# front (T 3.17.2). Sized here:
-IA_W, IA_H, IA_L = 220.0, 110.0, 230.0   # y, z, x: over T 3.17.2's 200 x 100
-#                                          x 200, inside the nose's tip
-IA_Z = (163.0, 273.0)                    # over the wing (99), under 350
-IA_CRUSH_MPA = 2.0                       # certified crush strength (290 psi)
-IA_STROKE = 0.70                         # Plascore's minimum stroke
-IA_DENSITY = 72.0                        # kg/m^3: ~4.5 pcf 5052 for that
-#                                          crush strength (an estimate)
-IA_DYNAMIC = 1.15                        # crush strength at 7 m/s over the
-#                                          quasi-static (an assumption)
-IA_TEST_KG, IA_TEST_V = 300.0, 7.0       # T 3.19.1
-AIP_T = 1.5                              # T 3.17.3: steel baseline
+# The standard FSAE IA, Type 12 (SAE drawing FSAE-IA-12: Impaxx 700 foam,
+# fsaeonline.com/content/FSAE_Spec_IA_TYPE_12.PDF): a frustum 14.0 x 12.0
+# in at its base, 10.0 in deep, its sides at 16.7 deg (the 14 in way) and
+# 21.8 deg (the 12 in way), so its front is 8.0 x 4.0 in: T 3.17.2's 200 x
+# 100. No change but the drawing's radii is allowed. It needs no test
+# (T 3.17.7) on a 1.5 mm steel AIP welded round its whole perimeter to a
+# steel bulkhead (ours), a bulkhead no wider than 400 / higher than 350
+# (ours: 395 x 340 outside; it has a diagonal besides), and no
+# non-crushable object in front view of the AIP (T 3.19.4: the front
+# wing's main element is split clear of it, fs_aero.FW_MAIN_GAP_Y).
+# It stood in the front wing until that split: the round before it was a
+# tested honeycomb block (README "The impact attenuator and the AIP").
+# (its dimensions are fs_bodywork's: the nose is drawn round it)
+from fs_bodywork import IA_BASE, IA_FRONT, IA_L, IN   # noqa: E402
+IA_KG = 0.70                              # SAE's Type 12 (Impaxx 700)
+IA_PEAK_N = 95000.0                       # T 3.19.4: the standard IA's
+IA_TEST_KG, IA_TEST_V = 300.0, 7.0        # T 3.19.1
+AIP_T = 1.5                               # T 3.17.3: steel baseline
+# The IA to the AIP (T 3.17.5): "a minimum of four 8 mm metric grade 8.8
+# bolts" (critical fasteners, T 10), or adhesive that carries 60 kN in any
+# direction; for the standard IA T 3.17.7 asks an adhesive of >= 24 MPa
+# shear, and T 3.2.8 halves every nominal adhesive value. A structural
+# epoxy's 31 MPa (3M DP460) is 15.5 halved: under 24. So BOLTS: eight
+# M8 8.8 through the drawing's eight holes (12.0 x 9.8 in pattern, the
+# corners and the sides' middles), counterbored into the foam to a flat
+# seat IA_CB from the AIP, an ISO 7093 washer under the head and a nyloc
+# on the AIP's back. (Bonded as well would be 60 kN / 15.5 MPa = 3870
+# mm^2 of bond at the least, against the 108 400 mm^2 base: what holds is
+# the foam's own tensile strength, which SAE's sheet does not give.)
+IA_HOLES = [(sy * 6.0 * IN, sz * 4.9 * IN) for sy, sz in
+            ((1, 1), (-1, 1), (1, -1), (-1, -1), (0, 1), (0, -1),
+             (1, 0), (-1, 0))]
+IA_HOLE_D = 9.0                           # M8 clearance (ISO 273 medium)
+IA_CB_D, IA_CB = 26.0, 50.0               # counterbore: an M8 ISO 7093
+#                                           washer (24) on a flat seat 50
+#                                           mm from the AIP
 
 
 def ia_numbers():
-    a = IA_W * IA_H                      # mm^2
-    f = IA_CRUSH_MPA * a                 # N, quasi-static
-    stroke = IA_STROKE * IA_L
-    e = f * stroke / 1000.0              # J
+    """T 3.17.5 / T 3.17.7 / T 3.19.1 by hand: the attachment and the
+    standard IA's energy."""
     e_need = 0.5 * IA_TEST_KG * IA_TEST_V ** 2
-    g_avg = f * IA_DYNAMIC / (IA_TEST_KG * G)
-    return {"section_mm": [IA_W, IA_H], "length_mm": IA_L,
-            "crush_mpa": IA_CRUSH_MPA, "force_kn": round(f / 1000.0, 1),
-            "stroke_mm": round(stroke, 1),
-            "energy_j": round(e, 0), "energy_needed_j": round(e_need, 0),
-            "avg_decel_g_dynamic": round(g_avg, 1),
-            "limits": "T 3.19.1: >= 7350 J, <= 20 g average, <= 40 g peak",
-            "mass_kg": round(IA_W * IA_H * IA_L * 1e-9 * IA_DENSITY, 3),
-            "pass": e >= e_need and g_avg <= 20.0,
-            "note": "the honeycomb's constant crush force over 70 % of its "
-            "length; the dynamic factor and the density are assumptions "
-            "the drop test (T 3.19.2, with this AIP and its welds as on "
-            "the car) settles"}
+    as_m8, fub = 36.6, 800.0                    # mm^2, MPa (8.8)
+    shear = len(IA_HOLES) * 0.6 * fub * as_m8   # single shear at the AIP
+    tension = len(IA_HOLES) * 0.9 * fub * as_m8
+    return {"ia": "FSAE standard Type 12 (Impaxx 700), SAE FSAE-IA-12",
+            "base_mm": [round(v, 1) for v in IA_BASE],
+            "front_mm": [round(v, 1) for v in IA_FRONT],
+            "length_mm": IA_L, "mass_kg": IA_KG,
+            "peak_n": IA_PEAK_N, "energy_needed_j": round(e_need, 0),
+            "attachment": {
+                "chosen": f"{len(IA_HOLES)} x M8 8.8 (T 3.17.5: >= 4)",
+                "bolt_shear_kn": round(shear / 1000.0, 1),
+                "bolt_tension_kn": round(tension / 1000.0, 1),
+                "adhesive_rule": "T 3.17.5: 60 kN any direction; T 3.17.7: "
+                "shear >= 24 MPa; T 3.2.8: nominal values halved",
+                "dp460_nominal_mpa": 31.0, "dp460_halved_mpa": 15.5,
+                "adhesive_ok_t3177": 15.5 >= 24.0,
+                "bond_area_for_60kn_mm2": round(60000.0 / 15.5),
+                "base_area_mm2": round(IA_BASE[0] * IA_BASE[1])},
+            "pass": len(IA_HOLES) >= 4,
+            "note": "the standard IA needs no test data (T 3.19.1); its "
+            "peak 95 kN is what T 3.19.4's third method adds the wing "
+            "mounts to"}
 
 
 def ia_aip(D, g):
     """The AIP (1.5 mm steel on the bulkhead's front face, welded along
     its perimeter to the bulkhead tubes, out to their centrelines: T
-    3.17.3) and the IA bonded to it, its front closed by a 1 mm sheet."""
+    3.17.3) and the standard IA bolted to it (T 3.17.5, T 3.17.7)."""
     import fs_frame as F
     L = g.lay
     r = F.R_TUBE
@@ -80,45 +102,51 @@ def ia_aip(D, g):
     zf = L["z_floor"]
     half = F.BULK_HALF
     x_face = xb - r - FS.WELD_GAP           # the AIP's back on the tubes
+    zc = (zf + F.BULK_TOP_Z) / 2.0          # the IA centred on the AIP
     AIP = "AIP 1.5 mm steel (frame weld-on)"
     D.part(AIP, "steel", FS.made("sheet", "1.5 mm steel, laser-cut, "
-           "welded round its perimeter to the bulkhead (T 3.17.3)"),
+           "welded round its perimeter to the bulkhead (T 3.17.3), eight "
+           "9 mm holes for the IA's bolts"),
            sheet={"material": "steel", "gauge": "1.5mm"})
     # u = z, v = y: n = u x v = -x, out of the frame; o on the bottom tube
     D.body(AIP, FS.plate("AIP", (x_face, 0.0, zf), (0, 0, 1), (0, 1, 0),
                          FS.rect(0.0, F.BULK_TOP_Z - zf, -half, half),
-                         AIP_T))
+                         AIP_T, [(zc + hz - zf, hy, IA_HOLE_D)
+                                 for hy, hz in IA_HOLES]))
     x_front = x_face - AIP_T
-    IA = "Impact attenuator (Plascore CrushLite)"
+    IA = "Impact attenuator (FSAE standard, Type 12)"
     nums = ia_numbers()
-    D.part(IA, "aluminum_6061_t6", FS.bought(
-        "Plascore", "CrushLite PACL-XR1-4.5-1/4-25-P-5052, pre-crushed, "
-        "crush strength certified 2.0 MPa (ASTM D7336), cut to "
-        f"{IA_L:.0f} x {IA_W:.0f} x {IA_H:.0f} mm", None, None,
-        "the block's density for that strength ESTIMATED (4.5 pcf); its "
-        "mass by override", verified=False), mass_g=1000.0 * nums["mass_kg"])
-    D.body(IA, FS.box("honeycomb block", (x_front - IA_L, x_front),
-                      (-IA_W / 2.0, IA_W / 2.0), IA_Z))
-    FP = "Impact attenuator front plate"
-    D.part(FP, "aluminum_6061_t6", FS.made("sheet", "1 mm 5052, laser-cut; "
-           "the IA's closed front (T 3.17.2)"),
-           sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
-    D.body(FP, FS.box("front plate", (x_front - IA_L - 1.0, x_front - IA_L),
-                      (-IA_W / 2.0, IA_W / 2.0), IA_Z))
-    zc = sum(IA_Z) / 2.0
-    D.joint("bond", (IA, (x_front, 0.0, zc), "plane", None, (1, 0, 0)),
+    if IA_BASE[0] / 2.0 > half or IA_BASE[1] / 2.0 > (F.BULK_TOP_Z - zf) / 2:
+        raise SystemExit("the standard IA is wider or higher than the AIP "
+                         "(T 3.17.2)")
+    D.part(IA, "plastic_white", FS.bought(
+        "SAE International (FSAE standard IA)", "FSAE-IA-12 (Type 12), "
+        "Impaxx 700 foam; drilled for its eight mounting holes (the "
+        "drawing's reference holes, counterbored)", 1000.0 * IA_KG,
+        "https://fsaeonline.com/content/FSAE_Spec_IA_TYPE_12.PDF",
+        "the drawing's dimensions; the mass SAE's", verified=True),
+        mass_g=1000.0 * IA_KG)
+    D.body(IA, {"k": "frustum", "name": "Impaxx 700 frustum",
+                "x": [x_front - IA_L, x_front], "c": [0.0, zc],
+                "front": list(IA_FRONT), "base": list(IA_BASE),
+                "holes": [[hy, zc + hz, IA_HOLE_D] for hy, hz in IA_HOLES],
+                "counterbores": [[hy, zc + hz, IA_CB_D, x_front - IA_CB]
+                                 for hy, hz in IA_HOLES]})
+    for hy, hz in IA_HOLES:
+        D.bolt((x_front - IA_CB, hy, zc + hz), (1, 0, 0), IA_CB + AIP_T,
+               size="M8", std="iso4017", why="the standard IA to the AIP "
+               "(T 3.17.5: M8 8.8, critical: T 10)")
+    D.joint("contact", (IA, (x_front, 0.0, zc), "plane", None, (1, 0, 0)),
             (AIP, (x_front, 0.0, zc), "plane", None, (-1, 0, 0)),
-            "the IA bonded to the AIP (3M DP460, 31 MPa lap shear: over "
-            "T 3.17.7's 24 MPa)")
-    D.joint("bond", (FP, (x_front - IA_L, 0.0, zc), "plane", None,
-                     (1, 0, 0)),
-            (IA, (x_front - IA_L, 0.0, zc), "plane", None, (-1, 0, 0)),
-            "the front plate bonded over the honeycomb's cells")
+            "the IA's base on the AIP, held by its eight M8 bolts")
     return {"aip_x": [round(x_front, 2), round(x_face, 2)],
             "aip_yz": [[-half, half], [zf, F.BULK_TOP_Z]],
             "ia_x": [round(x_front - IA_L, 2), round(x_front, 2)],
-            "ia_yz": [[-IA_W / 2.0, IA_W / 2.0], list(IA_Z)],
-            "numbers": nums}
+            "ia_yz": [[-IA_BASE[0] / 2.0, IA_BASE[0] / 2.0],
+                      [zc - IA_BASE[1] / 2.0, zc + IA_BASE[1] / 2.0]],
+            "ia_front_yz": [[-IA_FRONT[0] / 2.0, IA_FRONT[0] / 2.0],
+                            [zc - IA_FRONT[1] / 2.0, zc + IA_FRONT[1] / 2.0]],
+            "standard": True, "numbers": nums}
 
 
 # --- the harness (T 4.5, T 5) ------------------------------------------------

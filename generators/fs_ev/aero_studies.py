@@ -64,6 +64,7 @@ def wing_regions(d, fused):
     # the filled trailing edge there; docs/simulation/README.md, the FS
     # front wing)
     end_rounds = [k for k, v in fn.items() if v.endswith(" end round")]
+    fw_py = A.front_wing()["pylon_y"][0]
     for f in fused["faces"]:
         n = fn.get(f["name"].split("/")[0], "")
         nm = f.get("normal") or [0.0, 0.0, 0.0]
@@ -91,8 +92,16 @@ def wing_regions(d, fused):
                     nm[1] * side > 0:
                 pylons.append(f)
         elif f["kind"] != "plane" and abs(nm[1]) < 0.5:
-            if any(f"G{k};" in f["name"] or f["name"].endswith(f"G{k}")
-                   for k in end_rounds):
+            # (the face's own name, before the provenance in brackets: a
+            # skin merged with faces the end round made carries its G in
+            # there, and is a skin all the same)
+            head = f["name"].split("[")[0].split(";")
+            if any(f"G{k}" in head for k in end_rounds):
+                continue
+            if n.startswith("FW ") and abs(f["centroid"][1]) < fw_py:
+                # a split main element's stub inboard of its pylon: the
+                # pylon's inner face (not a shell) cuts it off the rest
+                # (it hangs on the pylon; 7 mm of span)
                 continue
             (skins if f["area_mm2"] > 20000.0 else rounds).append(f)
 
@@ -524,12 +533,20 @@ def build_brace_strips(d, add, target):
 
 def undertray_regions(d, DB, faces, created_by):
     """The undertray's shells: the tops of its 5 mm centre and 10 mm
-    zones and of the diffuser (Nomex sandwiches, 0.6 mm faces), the
-    fences' outer faces (3 mm twill)."""
+    zones, of the tunnels' roofs and the centre ramp (Nomex sandwiches,
+    0.6 mm faces), one face of each wall and strake (3 mm twill): each
+    plate's face by its plane (fs_bodywork.undertray's plates)."""
     import fs_bodywork as B
+    U = DB["undertray"]
     z_thin, z_thick = B.RIDE_Z + B.THIN, B.RIDE_Z + B.THICK
-    s = math.sin(math.radians(B.DIFFUSER_DEG))
-    c = math.cos(math.radians(B.DIFFUSER_DEG))
+    slopes = sorted({a for p_ in U["plates"]
+                     for a in p_.get("shell_slopes", [])})
+    sn = [(math.sin(math.radians(a)), math.cos(math.radians(a)))
+          for a in slopes if a > 0]
+    # each wall's face on its sketch plane (normal -y, the plane's own
+    # side: one face a plate, the other lies on the next solid or faces
+    # the channel beside it, which the shell needs once)
+    wall_y = [p_["shell_y"] for p_ in U["plates"] if p_["layup"] == "fence"]
     thin, thick, fence = [], [], []
     for f in faces:
         n = f.get("normal")
@@ -539,13 +556,11 @@ def undertray_regions(d, DB, faces, created_by):
             thin.append(f)
         elif n[2] > 0.999 and abs(f["centroid"][2] - z_thick) < 0.3:
             thick.append(f)
-        elif s > 0 and abs(n[0] + s) < 1e-3 and abs(n[2] - c) < 1e-3:
-            thick.append(f)            # the diffuser ramp's top
-        elif abs(abs(n[1]) - 1) < 1e-6 and abs(abs(f["centroid"][1]) -
-                                               (B.FLOOR_HALF - B.FENCE)) \
-                < 0.3 and n[1] * f["centroid"][1] < 0:
-            # each fence's inner face (its outer face and the other
-            # fence's lie across the diffuser's solid: one wall to the app)
+        elif any(abs(n[0] + s_) < 1e-3 and abs(n[2] - c_) < 1e-3
+                 for s_, c_ in sn):
+            thick.append(f)            # a tunnel's or the ramp's top
+        elif abs(abs(n[1]) - 1) < 1e-6 and any(
+                abs(f["centroid"][1] - y) < 0.3 for y in wall_y):
             fence.append(f)
     ref = lambda f: {"feature_id": created_by,        # noqa: E731
                      "element": f["name"]}

@@ -17,8 +17,9 @@ stage and the car only.
   frame it is a 5 mm CFRP/Nomex sandwich (the lower rails' underside is
   42.3 mm up, so 5 mm is what fits); outboard of the frame, where nothing
   sits over it but the sidepods, a 10 mm one. Behind the frame a diffuser
-  ramp (10 mm sandwich) rises at DIFFUSER_DEG to T 8.2.3a's limit, with a
-  fence along each outer edge. Mounted at the lower rails and the floor
+  ramp (10 mm sandwich) rises to T 8.2.3a's limit, with a wall along each
+  outer edge (DIFFUSER; its `tunnels` build, walled tunnels from ahead of
+  the rear axle, is the CFD's variant, not built). Mounted at the lower rails and the floor
   crosses (FEM supports; the tabs are not modelled, as the wings' are not).
 - **Nose**: a 1.2 mm CFRP shell over the impact attenuator, from a blunt
   tip to the AIP's plane, open at the back. Its front edges are rounded to
@@ -74,18 +75,55 @@ FLOOR_TIRE_GAP = 10.0     # the floor's outer edge inside the rear tires'
 FLOOR_HALF = S.TRACK_R_MM / 2.0 - S.TIRE_WIDTH_MM / 2.0 - FLOOR_TIRE_GAP
 X_FLOOR0 = 290.0          # behind the front tires' 75 mm keep-out (278)
 #                           and their sweep at full lock
-DIFF_GAP = 3.0            # the ramp starts this far behind the rear
+DIFF_GAP = 3.0            # the centre ramp starts this far behind the rear
 #                           plane's tubes (undertray()["x_diff0"])
-DIFFUSER_DEG = 12.0
-FENCE = 3.0               # mm, CFRP plate (solid)
-FENCE_X0 = 1620.0         # behind the rear lower wishbone's rear leg
-#                           (it crosses |y| 487 at x ~1574)
-FENCE_TOP = (120.0, 170.0)   # z at FENCE_X0 and at the trailing edge
+FENCE = 3.0               # mm, CFRP plate (solid): the diffuser's walls
+#
+# The diffuser (the CFD round 2, cfd/README.md): two side tunnels outboard
+# of the rear bay's rails from ahead of the rear axle, between a wall on
+# the floor's outer edge and one at TUNNEL_Y_IN, split by strakes; a
+# centre ramp behind the rear plane between the inner walls, split by
+# strakes too. The walls and strakes stand from the floor's underside
+# plane (RIDE_Z) to the roof: each channel is closed at its sides down to
+# the floor's level, so the air under the floor cannot spill in from the
+# side as it expands. A tunnel's roof rises gently (a1) under the rear
+# lower wishbone (its legs cross it, at droop, with a tube's radius and
+# 10 mm to spare over the roof's top) and steeply (a2) behind its rear leg.
+DIFFUSER = {
+    "tunnel_x0": 1200.0,      # the tunnels' kick: behind the main hoop
+    #                           (1153), 340 mm ahead of the rear axle
+    "tunnel_y_in": 335.0,     # the inner wall: 27 mm outboard of the rear
+    #                           bay's lower rail at the kick (y 295 + 12.7)
+    "a1_deg": 2.0,            # under the lower wishbone
+    "x_a1_end": None,         # the a1 kick ends here, flat on to x_kink
+    #                           (None: a1 runs to x_kink)
+    "x_kink": 1650.0,         # behind its rear leg at |y| >= 330 (1633)
+    "a2_deg": 16.0,           # behind it, to the trailing edge
+    "centre_deg": 12.0,       # the centre ramp, behind the rear plane
+    "strakes_side": 2,        # strakes in each tunnel
+    "strakes_centre": 0,      # in the centre ramp
+    "walls": True,            # the outer and inner walls
+    "wall_top_te": 170.0,     # the outer wall's top at the trailing edge
+    "wall_over_roof": 5.0,    # its top over the roof's under the wishbone
+    "tunnels": False,         # False: one ramp across the floor's width
+    #                           behind the rear plane (round 1's diffuser)
+    "wall_x0": 1620.0,        # without tunnels: the walls' front, behind
+    #                           the rear lower wishbone's rear leg
+    "wall_top0": 120.0,       # without tunnels: the walls' top there
+}
 EDGE_R = 1.2              # every undertray edge (T 2.4.1 "other")
 VENTS = [(700.0, 120.0), (700.0, -120.0), (725.0, 390.0), (725.0, -390.0)]
 VENT_D = 30.0
 
-NOSE_TIP_AHEAD = 42.0     # the tip ahead of the IA envelope's front
+# The impact attenuator the nose is drawn round: the FSAE standard IA,
+# Type 12 (fs_safety places it): a frustum 14 x 12 in at its base on the
+# AIP, 8 x 4 in at its front, 10 in deep
+IN = 25.4
+IA_BASE = (14.0 * IN, 12.0 * IN)          # y, z at the AIP
+IA_FRONT = (8.0 * IN, 4.0 * IN)           # y, z at its front
+IA_L = 10.0 * IN                          # x
+NOSE_IA_GAP = 3.0         # the nose's inside off the IA
+NOSE_TIP_AHEAD = 42.0     # the tip ahead of the IA's front
 NOSE_TIP = {"half": 125.0, "z": (145.0, 290.0)}
 NOSE_WING_GAP = 5.0       # its underside over the front wing's main element
 NOSE_CORNER_R = 45.0      # the sections' corners
@@ -97,7 +135,12 @@ POD_REAR_GAP = 1.0        # the rear cap this far ahead of the main hoop's
 POD_GAP = 12.0            # inner edge outboard of the side impact tubes:
 #                           1-7 mm outside the side panels' outer face
 #                           (they lean out to the top)
-POD_OUT = (465.0, 480.0)  # outer face |y|, front and rear
+POD_OUT = (480.0, 480.0)  # outer face |y|, front and rear: straight, on
+#                           the floor's edge (479.5); the front was 465,
+#                           which left the front motor's coolant tails
+#                           21 mm between the radiator and the wall: the
+#                           length they need over the lock had nowhere to
+#                           lie (T 7.2, README "Cooling")
 POD_TOP_UNDER = 0.5       # the top this far under the cockpit surround,
 #                           which laps over its inner edge
 POD_R = 70.0              # the outer-top corner's radius (the outer
@@ -149,52 +192,194 @@ def side_y(g, x):
     return max(_y_on(up, x) + up["od"] / 2.0, _y_on(lo, x) + lo["od"] / 2.0)
 
 
-def undertray(g, diffuser_deg=None):
-    """The floor's zones in plan (x, y), the diffuser's side profile and the
-    fences, with the numbers the checks read. `diffuser_deg` overrides
-    DIFFUSER_DEG (the CFD's variants, cfd/geometry.py); 0 is no diffuser:
-    the floor ends at the rear plane, no ramp and no fences."""
-    deg = DIFFUSER_DEG if diffuser_deg is None else diffuser_deg
+def undertray(g, cfg=None):
+    """The floor's zones in plan (x, y) and the diffuser as plates (each a
+    sketch on a plane extruded to a thickness), with the numbers the checks
+    read. `cfg` overrides DIFFUSER's keys (the CFD's variants,
+    cfd/geometry.py); {"none": True} is no diffuser: the floor ends at the
+    rear plane."""
+    c = dict(DIFFUSER, **(cfg or {}))
+    none = bool(c.get("none"))
+    tun = bool(c["tunnels"]) and not none
     xs = [X_FLOOR0]
     mh_x = _member(g, "Main hoop")["points"][0][0]
     rr = _member(g, "Rear lower rail L")
     for x in (mh_x - 30.0, mh_x, mh_x + 30.0, rr["points"][-1][0]):
         xs.append(x)
     x_d0 = g.lay["x_rear"] + F_R(g, "Rear bottom") + DIFF_GAP
-    x_end = x_d0                   # the ramp starts where it ends
-    xs.append(x_end)
+    xs.append(x_d0)
     xs = sorted(set(xs))
     inner = [(x, step_y(g, min(x, rr["points"][-1][0]))) for x in xs]
     centre = inner + [(x, -y) for x, y in reversed(inner)]
-    outer_l = [(X_FLOOR0, FLOOR_HALF), (x_end, FLOOR_HALF)] + \
-        list(reversed(inner))
+    x0, y_in = c["tunnel_x0"], c["tunnel_y_in"]
+    if not tun:
+        outer_l = [(X_FLOOR0, FLOOR_HALF), (x_d0, FLOOR_HALF)] + \
+            list(reversed(inner))
+    else:
+        if not inner[0][1] + 15.0 < y_in < FLOOR_HALF - 60.0 or \
+                step_y(g, x0) + 10.0 > y_in:
+            raise SystemExit(f"undertray: the tunnel's inner wall at |y| "
+                             f"{y_in} leaves no outboard floor beside it")
+        outer_l = [(X_FLOOR0, FLOOR_HALF), (x0, FLOOR_HALF), (x0, y_in),
+                   (x_d0, y_in)] + list(reversed(inner))
     outer_r = [(x, -y) for x, y in outer_l]
-    t = math.tan(math.radians(deg))
     import fs_aero as A
     x_te = A.REAR_TIRE_TE_X + 250.0 - A.MARGIN - 38.0   # behind the tires,
-    #                 short of T 8.2.3a with the fences' rounds to spare
-    z_te = RIDE_Z + (x_te - x_d0) * t
-    ramp = [(x_d0, RIDE_Z), (x_te, z_te), (x_te, z_te + THICK),
-            (x_d0, RIDE_Z + THICK)]
-    fence = [(FENCE_X0, RIDE_Z), (x_d0, RIDE_Z), (x_te, z_te),
-             (x_te, FENCE_TOP[1]), (FENCE_X0, FENCE_TOP[0])]
-    area_thin = poly_area(centre)
-    area_thick = 2 * poly_area(outer_l)
-    ramp_len = (x_te - x_d0) / math.cos(math.radians(deg))
-    area_ramp = ramp_len * 2 * FLOOR_HALF
-    area_fence = 2 * poly_area(fence)
-    if deg <= 0.0:
-        ramp, fence, x_te, z_te = None, None, x_d0, RIDE_Z
-        area_ramp = area_fence = 0.0
+    #                 short of T 8.2.3a with the walls' rounds to spare
+    t1 = math.tan(math.radians(c["a1_deg"]))
+    t2 = math.tan(math.radians(c["a2_deg"]))
+    tc = math.tan(math.radians(c["centre_deg"]))
+    xk = c["x_kink"]
+    x1 = c["x_a1_end"] or xk
+    zk = RIDE_Z + (x1 - x0) * t1
+    z_te = zk + (x_te - xk) * t2
+    zc_te = RIDE_Z + (x_te - x_d0) * tc
+
+    def side_under(x):
+        if x <= x0:
+            return RIDE_Z
+        if x <= xk:
+            return RIDE_Z + (min(x, x1) - x0) * t1
+        return zk + (x - xk) * t2
+
+    def centre_under(x):
+        return RIDE_Z + max(0.0, x - x_d0) * tc
+
+    plates = [{"name": "Floor centre (5 mm sandwich)", "plane": "xy",
+               "at": RIDE_Z, "poly": centre, "t": THIN, "layup": "thin",
+               "area": poly_area(centre)}]
+    for tag, pl in (("L", outer_l), ("R", outer_r)):
+        plates.append({"name": f"Floor outboard {tag} (10 mm sandwich)",
+                       "plane": "xy", "at": RIDE_Z, "poly": pl, "t": THICK,
+                       "layup": "thick", "area": poly_area(pl)})
+    walls = []
+    if not none and not tun:
+        ramp = [(x_d0, RIDE_Z), (x_te, zc_te), (x_te, zc_te + THICK),
+                (x_d0, RIDE_Z + THICK)]
+        plates.append({"name": "Diffuser ramp (10 mm sandwich)",
+                       "plane": "xz", "at": FLOOR_HALF, "poly": ramp,
+                       "t": 2 * FLOOR_HALF, "layup": "thick",
+                       "area": (x_te - x_d0) / math.cos(math.atan(tc))
+                       * 2 * FLOOR_HALF, "shell_slopes": [c["centre_deg"]]})
+        if c["walls"]:
+            wx = c["wall_x0"]
+            ow = [(wx, RIDE_Z), (x_d0, RIDE_Z), (x_te, zc_te),
+                  (x_te, c["wall_top_te"]), (wx, c["wall_top0"])]
+            walls += [("Diffuser outer wall L", FLOOR_HALF, ow),
+                      ("Diffuser outer wall R", -FLOOR_HALF + FENCE, ow)]
+        nc = c["strakes_centre"]
+        xc0 = x_d0 + 30.0
+        stc = [(xc0, RIDE_Z), (x_te, RIDE_Z), (x_te, zc_te + 1.0),
+               (xc0, centre_under(xc0) + 1.0)]
+        h_ = FLOOR_HALF - FENCE
+        for i in range(nc):
+            yc = -h_ + 2 * h_ * (i + 1) / (nc + 1)
+            walls.append((f"Diffuser strake {i + 1}", yc + FENCE / 2.0, stc))
+    if tun:
+        roof = [(x0, RIDE_Z), (x1, zk), (xk, zk), (x_te, z_te),
+                (x_te, z_te + THICK), (xk, zk + THICK), (x1, zk + THICK),
+                (x0, RIDE_Z + THICK)]
+        if x1 >= xk - 1e-6:
+            roof = [q for i, q in enumerate(roof) if i not in (2, 5)]
+        w = FLOOR_HALF - y_in
+        rl = math.hypot(x1 - x0, zk - RIDE_Z) + (xk - x1) + \
+            math.hypot(x_te - xk, z_te - zk)
+        for tag, yp in (("L", FLOOR_HALF), ("R", -y_in)):
+            plates.append({"name": f"Diffuser tunnel {tag} (10 mm "
+                           f"sandwich)", "plane": "xz", "at": yp,
+                           "poly": roof, "t": w, "layup": "thick",
+                           "area": rl * w, "shell_slopes":
+                           [c["a1_deg"], c["a2_deg"]]})
+        ramp = [(x_d0, RIDE_Z), (x_te, zc_te), (x_te, zc_te + THICK),
+                (x_d0, RIDE_Z + THICK)]
+        plates.append({"name": "Diffuser centre ramp (10 mm sandwich)",
+                       "plane": "xz", "at": y_in, "poly": ramp,
+                       "t": 2 * y_in, "layup": "thick",
+                       "area": (x_te - x_d0) / math.cos(math.atan(tc))
+                       * 2 * y_in, "shell_slopes": [c["centre_deg"]]})
+        if c["walls"]:
+            ov = c["wall_over_roof"]
+            ow = [(x0, RIDE_Z), (x_te, RIDE_Z), (x_te, c["wall_top_te"]),
+                  (xk, zk + THICK + ov), (x0, RIDE_Z + THICK + ov)]
+
+            def inner_top(x):
+                ct = centre_under(x) + THICK if x >= x_d0 else \
+                    RIDE_Z + THICK
+                return max(side_under(x) + THICK, ct)
+            # the inner wall's top: the higher roof's top, at the break
+            # points and where the two roofs' tops cross
+            bx = sorted({x0, xk, x_d0, x_te})
+            fine = list(np.linspace(x0, x_te, 200))
+            for i in range(len(fine) - 1):
+                f0 = side_under(fine[i]) - (centre_under(fine[i])
+                                            if fine[i] >= x_d0 else RIDE_Z)
+                f1 = side_under(fine[i + 1]) - (
+                    centre_under(fine[i + 1]) if fine[i + 1] >= x_d0
+                    else RIDE_Z)
+                if f0 * f1 < 0:
+                    bx.append(fine[i] + (fine[i + 1] - fine[i])
+                              * f0 / (f0 - f1))
+            bx = sorted(set(round(x, 3) for x in bx))
+            iw = [(x0, RIDE_Z), (x_te, RIDE_Z)] + \
+                [(x, inner_top(x)) for x in reversed(bx)]
+            walls += [("Diffuser outer wall L", FLOOR_HALF, ow),
+                      ("Diffuser outer wall R", -FLOOR_HALF + FENCE, ow),
+                      ("Diffuser inner wall L", y_in + FENCE, iw),
+                      ("Diffuser inner wall R", -y_in, iw)]
+        # the strakes: from the floor's plane up 1 mm into the roof
+        ns = c["strakes_side"]
+        ylo = y_in + (FENCE if c["walls"] else 0.0)
+        yhi = FLOOR_HALF - (FENCE if c["walls"] else 0.0)
+        xs0 = x0 + 100.0
+        st = [(xs0, RIDE_Z), (x_te, RIDE_Z), (x_te, z_te + 1.0),
+              (xk, zk + 1.0)] + ([(x1, zk + 1.0)] if xs0 < x1 < xk else
+                                 []) + [(xs0, side_under(xs0) + 1.0)]
+        for i in range(ns):
+            yc = ylo + (yhi - ylo) * (i + 1) / (ns + 1)
+            for tag, sg in (("L", 1.0), ("R", -1.0)):
+                walls.append((f"Diffuser strake {tag}{i + 1}",
+                              sg * yc + FENCE / 2.0, st))
+        nc = c["strakes_centre"]
+        xc0 = x_d0 + 30.0
+        stc = [(xc0, RIDE_Z), (x_te, RIDE_Z), (x_te, zc_te + 1.0),
+               (xc0, centre_under(xc0) + 1.0)]
+        for i in range(nc):
+            yc = -y_in + 2 * y_in * (i + 1) / (nc + 1)
+            walls.append((f"Diffuser centre strake {i + 1}",
+                          yc + FENCE / 2.0, stc))
+    for nm, yp, poly in walls:
+        # the face the shell study puts the wall's plies on: the one that
+        # faces into its channel (its other face lies on the roof's or
+        # the ramp's end, one face with it to the app)
+        if "outer wall" in nm:
+            sy = yp - FENCE if yp > 0 else yp
+        elif "inner wall" in nm:
+            sy = yp if yp > 0 else yp - FENCE
+        else:
+            sy = yp
+        plates.append({"name": nm, "plane": "xz", "at": yp, "poly": poly,
+                       "t": FENCE, "layup": "fence",
+                       "area": poly_area(poly), "shell_y": sy})
     vents = sum(math.pi * VENT_D ** 2 / 4.0 for _ in VENTS)
+    areas = {"thin_5mm": 0.0, "thick_10mm": 0.0, "diffuser_10mm": 0.0,
+             "walls_3mm": 0.0}
+    for p_ in plates:
+        k = {"thin": "thin_5mm", "fence": "walls_3mm"}.get(p_["layup"])
+        if k is None:
+            k = "diffuser_10mm" if p_["plane"] == "xz" else "thick_10mm"
+        areas[k] += p_["area"] * 1e-6
+    areas["vents"] = vents * 1e-6
+    if none:
+        x_te, z_te = x_d0, RIDE_Z
+    if not tun:
+        z_te = zc_te
     return {"centre": centre, "outer_l": outer_l, "outer_r": outer_r,
-            "ramp": ramp, "fence": fence, "x_te": x_te, "z_te": z_te,
-            "x_diff0": x_d0, "diffuser_deg": deg,
-            "areas_m2": {"thin_5mm": area_thin * 1e-6,
-                         "thick_10mm": area_thick * 1e-6,
-                         "diffuser_10mm": area_ramp * 1e-6,
-                         "fences_3mm": area_fence * 1e-6,
-                         "vents": vents * 1e-6}}
+            "plates": plates, "x_te": x_te, "z_te": z_te, "zc_te": zc_te,
+            "x_diff0": x_d0, "tunnel_x0": x0 if tun else None,
+            "tunnel_y_in": y_in, "x_kink": xk, "z_kink": zk,
+            "cfg": c, "none": none, "tunnels": tun,
+            "expansion": None if none else round(z_te / RIDE_Z, 2),
+            "areas_m2": areas}
 
 
 def poly_area(p):
@@ -223,7 +408,7 @@ def undertray_layup_kg(u):
     a = u["areas_m2"]
     m = (a["thin_5mm"] * sandwich_kg_m2(THIN)
          + (a["thick_10mm"] + a["diffuser_10mm"]) * sandwich_kg_m2(THICK)
-         + a["fences_3mm"] * FENCE * SKIN_KG_M3 * 1e-3
+         + a["walls_3mm"] * FENCE * SKIN_KG_M3 * 1e-3
          - a["vents"] * sandwich_kg_m2(THICK))
     return m
 
@@ -300,10 +485,14 @@ def mount_points(g):
 
 
 def ia_front_x(g):
-    """The impact attenuator's 200 mm envelope ahead of the AIP
-    (stage_aero.ia_envelope: the frame phase owns the IA)."""
+    """The standard IA's front (fs_safety.ia_aip: on the AIP's face)."""
     import fs_frame as F
-    return g.lay["x_bulkhead"] - F.R_TUBE - 200.0
+    return g.lay["x_bulkhead"] - F.R_TUBE - 1.5 - IA_L
+
+
+def ia_centre_z(g):
+    import fs_frame as F
+    return (g.lay["z_floor"] + F.BULK_TOP_Z) / 2.0
 
 
 def nose_rear_x(g):
@@ -311,21 +500,41 @@ def nose_rear_x(g):
     return g.lay["x_bulkhead"] - F.R_TUBE - 1.5 - NOSE_GAP
 
 
-def nose_rear_z0(g):
-    """The lowest the nose's rear station may be: its straight underside
-    from the tip stays NOSE_WING_GAP over the front wing's main element
-    wherever they overlap in plan (the main runs under the whole nose)."""
+def nose_rear_z0(g, half):
+    """The highest the nose's rear station's bottom may be for the IA's
+    base (NOSE_IA_GAP inside the skin) to lie inside it, the station
+    `half` wide with NOSE_CORNER_R corners; and, where the front wing's
+    main element is under the nose in plan, no lower than NOSE_WING_GAP
+    over it (since the standard IA the main element is split outboard of
+    the nose: fs_aero.FW_MAIN_GAP_Y; the aero stage checks it)."""
     import fs_aero as A
-    o = np.asarray(A.design()["Front wing"]["sections"]["FW main"]
-                   ["outline"])
-    x0, x1 = ia_front_x(g) - NOSE_TIP_AHEAD, nose_rear_x(g)
-    zt = NOSE_TIP["z"][0]
-    need = -1e9
-    for x, z in o:
-        if x0 < x <= x1:
-            f = (x - x0) / (x1 - x0)
-            need = max(need, zt + (z + NOSE_WING_GAP - zt) / f)
-    return math.ceil(need)
+    r, s_ = NOSE_CORNER_R, SHELL
+    hy = IA_BASE[0] / 2.0 + NOSE_IA_GAP
+    zc_ = ia_centre_z(g) - IA_BASE[1] / 2.0 - NOSE_IA_GAP  # IA's corner
+    dx = hy - (half - r)          # past the corner round's centre
+    if dx <= 0.0:
+        z_ia = zc_ - s_
+    else:
+        if dx >= r - s_:
+            raise SystemExit(f"nose: a rear station {half} wide cannot "
+                             f"hold the IA's base ({IA_BASE[0]} wide)")
+        z_ia = zc_ - r + math.sqrt((r - s_) ** 2 - dx * dx)
+    sec = A.design()["Front wing"]["sections"]["FW main"]
+    if any(min(abs(a), abs(b)) < half for a, b in
+           sec["element"]["span"]):
+        o = np.asarray(sec["outline"])
+        x0, x1 = ia_front_x(g) - NOSE_TIP_AHEAD, nose_rear_x(g)
+        zt = NOSE_TIP["z"][0]
+        need = -1e9
+        for x, z in o:
+            if x0 < x <= x1:
+                f = (x - x0) / (x1 - x0)
+                need = max(need, zt + (z + NOSE_WING_GAP - zt) / f)
+        if need > z_ia:
+            raise SystemExit(f"nose: the front wing's main element under "
+                             f"it needs its bottom at z >= {need:.1f}, "
+                             f"the IA at <= {z_ia:.1f}")
+    return math.floor(z_ia)
 
 
 def nose(g, P=None):
@@ -335,7 +544,6 @@ def nose(g, P=None):
     forward-facing ends are behind the nose, not struck first."""
     P = P or panels(g)
     x0, x1 = ia_front_x(g) - NOSE_TIP_AHEAD, nose_rear_x(g)
-    z0 = nose_rear_z0(g)
     ys, zs = [], []
     for nm in ("Side panel front", "Slant panel", "Top panel"):
         p = P[nm]
@@ -345,8 +553,12 @@ def nose(g, P=None):
                 qo = q + pl.n * PANEL_T
                 ys.append(abs(qo[1]))
                 zs.append(qo[2])
-    rear = {"half": math.ceil(max(ys) + NOSE_COVER),
-            "z": (float(z0), math.ceil(max(zs) + NOSE_COVER))}
+    half = math.ceil(max(ys) + NOSE_COVER)
+    z0 = nose_rear_z0(g, half)
+    top = max(math.ceil(max(zs) + NOSE_COVER),
+              math.ceil(ia_centre_z(g) + IA_BASE[1] / 2.0 + NOSE_IA_GAP
+                        + SHELL + NOSE_CORNER_R * (1 - math.sqrt(0.5))))
+    rear = {"half": half, "z": (float(z0), top)}
     a, b = NOSE_TIP, rear
     L = x1 - x0
     slopes = {
@@ -469,6 +681,59 @@ def faces_of(d):
 def edges_of(d):
     return [e for b in d.call("list_elements")["bodies"]
             for e in b.get("edges", [])]
+
+
+def _fillet_in_halves(d, name, eds, radius):
+    """Round `eds` in several fillets when one will not build: a group
+    that does not build is split in two, an edge that does not build
+    alone is left sharp (named). Edges are found again on the body each
+    fillet leaves by their midpoint and length (a fillet renames its
+    body's edges' owner and moves the ends of the edges beside it).
+    Returns the last fillet's answer (None when none built)."""
+    groups = [[(tuple(e["midpoint"]), e.get("length_mm", 0.0))
+               for e in eds]]
+    last, k, sharp = None, 0, []
+    while groups:
+        grp = groups.pop(0)
+        body = d.call("list_elements")["bodies"][0]
+        cur = [e for e in body["edges"] if not e.get("smooth")]
+        pick = []
+        for mp, ln in grp:
+            best = min(cur, key=lambda e: sum((a - b) ** 2 for a, b in
+                                              zip(e["midpoint"], mp)))
+            dd = sum((a - b) ** 2 for a, b in zip(best["midpoint"], mp))
+            if dd ** 0.5 <= radius and abs(best.get("length_mm", 0.0)
+                                            - ln) <= 2 * radius + 0.5:
+                pick.append(best)
+        if not pick:
+            continue
+        try:
+            last = d.call("add_feature", feature={
+                "type": "Fillet", "name": f"{name} {k}", "radius": radius,
+                "edges": [_ref(e, body["created_by"]) for e in pick]})
+            k += 1
+        except Exception as ex:  # noqa: BLE001 - split it, try the halves
+            import re
+            m = re.search(r"edges? ((?:'[^']+'(?:, )?)+) do(?:es)? not "
+                          r"build either", str(ex))
+            if m:
+                bad = set(re.findall(r"'([^']+)'", m.group(1)))
+                keep = [q for q, e in zip(grp, pick) if e["name"] not in bad]
+                sharp += [[round(v, 1) for v in e["midpoint"]]
+                          for e in pick if e["name"] in bad]
+                if len(keep) < len(grp) and len(pick) == len(grp):
+                    if keep:
+                        groups.insert(0, keep)
+                    continue
+            if len(grp) == 1:
+                sharp.append([round(v, 1) for v in grp[0][0]])
+                continue
+            h = len(grp) // 2
+            groups[:0] = [grp[:h], grp[h:]]
+    if sharp:
+        print(f"{name}: {len(sharp)} edges left sharp (no round builds on "
+              f"them): {sharp}", flush=True)
+    return last
 
 
 def _ref(e, owner=None):
@@ -646,29 +911,21 @@ def systems_obstacles():
 
 
 def build_undertray(d, U, fem=False):
-    """The undertray as ONE body: the 5 mm centre, the 10 mm outboard
-    zones, the ramp and the fences fused; its edges rounded and its vents
-    cut (not in the FEM model: cosmetic there)."""
-    z0 = RIDE_Z
+    """The undertray as ONE body: its plates (the 5 mm centre, the 10 mm
+    outboard zones, the tunnels' roofs and the centre ramp, the walls and
+    strakes) fused; its edges rounded and its vents cut (not in the FEM
+    model: cosmetic there)."""
     ids = {}
-    sk = _sketch(d, "Floor centre outline", T._plane_xy(z0), T._poly(U["centre"]))
-    ids["centre"] = _extrude(d, "Floor centre (5 mm sandwich)", sk, THIN)
-    parts = []
-    for tag, p in (("L", U["outer_l"]), ("R", U["outer_r"])):
-        sk = _sketch(d, f"Floor outboard {tag} outline", T._plane_xy(z0),
-                     T._poly(p))
-        parts.append(_extrude(d, f"Floor outboard {tag} (10 mm sandwich)", sk,
-                              THICK))
-    if U["ramp"] is not None:
-        sk = _sketch(d, "Diffuser profile", T._plane_xz(FLOOR_HALF),
-                     T._poly(U["ramp"]))
-        parts.append(_extrude(d, "Diffuser (10 mm sandwich)", sk,
-                              2 * FLOOR_HALF))
-    for tag, yf in (() if U["fence"] is None else
-                    (("L", FLOOR_HALF), ("R", -FLOOR_HALF + FENCE))):
-        sk = _sketch(d, f"Fence {tag} profile", T._plane_xz(yf),
-                     T._poly(U["fence"]))
-        parts.append(_extrude(d, f"Diffuser fence {tag}", sk, FENCE))
+    parts, walls = [], []
+    for p_ in U["plates"]:
+        plane = T._plane_xy(p_["at"]) if p_["plane"] == "xy" else \
+            T._plane_xz(p_["at"])
+        if p_["layup"] == "fence" and not fem and U["tunnels"]:
+            walls.append((p_, plane))       # built after the round
+            continue
+        sk = _sketch(d, p_["name"] + " outline", plane, T._poly(p_["poly"]))
+        parts.append(_extrude(d, p_["name"], sk, p_["t"]))
+    ids["centre"] = parts.pop(0)
     target = ids["centre"]
     for tool in parts:
         target = _add(d, {"type": "Boolean", "name": f"fuse {tool}",
@@ -685,7 +942,7 @@ def build_undertray(d, U, fem=False):
     # left out, named, and the fillet tried again
     import re
     r = None
-    for _ in range(12):
+    for _ in range(40):
         try:
             r = d.call("add_feature", feature={
                 "type": "Fillet", "name": "Undertray edges",
@@ -696,12 +953,26 @@ def build_undertray(d, U, fem=False):
             if m:
                 eds = [e for e in eds if e["name"] != m.group(1)]
                 continue
+            # edges no radius builds on alone (a wall's or a strake's end
+            # where it meets a roof at a shallow angle): left out, named
+            m = re.search(r"edges? ((?:'[^']+'(?:, )?)+) do(?:es)? not "
+                          r"build either", str(ex))
+            if m:
+                bad = set(re.findall(r"'([^']+)'", m.group(1)))
+                print(f"undertray: {len(bad)} edges left sharp (no round "
+                      f"builds on them alone): {sorted(bad)}", flush=True)
+                keep = [e for e in eds if e["name"] not in bad]
+                if len(keep) < len(eds):
+                    eds = keep
+                    continue
             # a sliver the radius does not fit in (the frame's rear plane
             # left one at the floor's corner): the edges there are left out
             m = re.search(r"near \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)",
                           str(ex))
             if not m:
-                raise
+                # "fewer edges in one fillet usually builds": in halves
+                r = _fillet_in_halves(d, "Undertray edges", eds, EDGE_R)
+                break
             p = [float(v) for v in m.groups()]
             keep = [e for e in eds if sum((a - b) ** 2 for a, b in
                                           zip(e["midpoint"], p)) ** 0.5
@@ -722,7 +993,33 @@ def build_undertray(d, U, fem=False):
         ids["round"] = None
     else:
         ids["round"] = _ok(r, "Undertray edges")["id"]
-    sk = _sketch(d, "Vents (T 2.3.3)", T._plane_xy(z0 - 5.0),
+    # the diffuser's walls and strakes: each its own laid-up plate, its
+    # edges rounded alone (one round over the fused body's walls and roofs
+    # does not build: their shallow meetings leave it no blend), then
+    # bonded on (fused): the seams are inside corners, no edge a hand meets
+    for p_, plane in walls:
+        sk = _sketch(d, p_["name"] + " outline", plane, T._poly(p_["poly"]))
+        w_ = _extrude(d, p_["name"], sk, p_["t"])
+        b_ = [b for b in d.call("list_elements")["bodies"]
+              if b.get("created_by") == w_]
+        if b_:
+            e_ = [e for e in b_[0]["edges"] if not e.get("smooth")]
+            try:
+                d.call("add_feature", feature={
+                    "type": "Fillet", "name": f"round {w_}",
+                    "radius": EDGE_R,
+                    "edges": [_ref(e, w_) for e in e_]})
+            except Exception as ex:  # noqa: BLE001 - said, left sharp
+                print(f"undertray: wall {w_} left sharp: {str(ex)[:160]}",
+                      flush=True)
+        body = d.call("list_elements")["bodies"]
+        main = [b for b in body if b.get("created_by") != w_]
+        if len(main) != 1:
+            raise SystemExit(f"undertray: {len(main)} bodies besides {w_}")
+        _add(d, {"type": "Boolean", "name": f"fuse {w_}",
+                 "target_id": main[0]["created_by"], "tool_id": w_,
+                 "op": "union"})
+    sk = _sketch(d, "Vents (T 2.3.3)", T._plane_xy(RIDE_Z - 5.0),
                  [T._circle(c, VENT_D / 2.0) for c in VENTS])
     ids["vents"] = _extrude(d, "Vents", sk, THICK + 10.0, mode="cut")
     return ids
@@ -756,10 +1053,22 @@ def face_on(faces, normal, p, what, largest=False):
     return min(c, key=lambda f: math.dist(f["centroid"], p))["name"]
 
 
+def tunnel_z(U, x, top=True):
+    """A tunnel roof's underside (top: its top) at x."""
+    c = U["cfg"]
+    x0, xk = U["tunnel_x0"], U["x_kink"]
+    if x <= xk:
+        z = RIDE_Z + (x - x0) * math.tan(math.radians(c["a1_deg"]))
+    else:
+        z = U["z_kink"] + (x - xk) * math.tan(math.radians(c["a2_deg"]))
+    return z + (THICK if top else 0.0)
+
+
 def ramp_z(U, x, top=True):
-    a = math.radians(U["diffuser_deg"])
+    """The centre ramp's underside (top: its top) at x."""
+    a = math.radians(U["cfg"]["centre_deg"])
     return RIDE_Z + (x - U["x_diff0"]) * math.tan(a) + (
-        THICK / math.cos(a) if top else 0.0)
+        THICK if top else 0.0)
 
 
 def undertray_supports(D, faces):
@@ -781,12 +1090,13 @@ def undertray_cases(D, faces):
     that move most (the diffuser's trailing corner down, a fence's top
     rear corner inboard, the floor's front outer corner down)."""
     U = D["undertray"]
-    s = math.sin(math.radians(U["diffuser_deg"]))
-    c = math.cos(math.radians(U["diffuser_deg"]))
-    ramp_n = [-s, 0.0, c]
     zt = RIDE_Z + THICK
     xt = U["x_te"]
     out = []
+
+    def slope_n(deg):
+        a = math.radians(deg)
+        return [-math.sin(a), 0.0, math.cos(a)]
 
     def case(name, rule, normal, p, n, direction, r, lim, largest=False):
         out.append((name, rule, {
@@ -801,19 +1111,30 @@ def undertray_cases(D, faces):
     case("T 8.3.1 200 N on the centre floor between the crosses", "T 8.3.1",
          [0, 0, 1], (910.0, 0.0, RIDE_Z + THIN), T831_N, [0.0, 0.0, -1.0],
          T831_R, T831_MAX_MM)
-    if U["ramp"] is not None:
+    if not U["none"]:
+        c = U["cfg"]
+        yt = (U["tunnel_y_in"] + FLOOR_HALF) / 2.0
         xr = xt - T831_R - 6.0
-        case("T 8.3.1 200 N on the diffuser's trailing half", "T 8.3.1",
-             ramp_n, (xr, 0.0, ramp_z(U, xr)), T831_N, [0.0, 0.0, -1.0],
-             T831_R, T831_MAX_MM)
+        if U["tunnels"]:
+            case("T 8.3.1 200 N on a tunnel's roof, its trailing half",
+                 "T 8.3.1", slope_n(c["a2_deg"]), (xr, yt, tunnel_z(U, xr)),
+                 T831_N, [0.0, 0.0, -1.0], T831_R, T831_MAX_MM)
+        case("T 8.3.1 200 N on the centre ramp, its trailing half",
+             "T 8.3.1", slope_n(c["centre_deg"]), (xr, 0.0, ramp_z(U, xr)),
+             T831_N, [0.0, 0.0, -1.0], T831_R, T831_MAX_MM)
         xc = xt - 8.0
         case("T 8.3.2 50 N down at the diffuser's trailing corner",
-             "T 8.3.2", ramp_n, (xc, FLOOR_HALF - FENCE - 8.0,
-                                 ramp_z(U, xc)), T832_N, [0.0, 0.0, -1.0],
-             POINT_R, T832_MAX_MM)
-        case("T 8.3.2 50 N inboard at a fence's top rear corner", "T 8.3.2",
-             [0, 1, 0], (xt - 10.0, FLOOR_HALF, FENCE_TOP[1] - 10.0),
-             T832_N, [0.0, -1.0, 0.0], POINT_R, T832_MAX_MM, largest=True)
+             "T 8.3.2", slope_n(c["a2_deg" if U["tunnels"] else
+                                  "centre_deg"]),
+             (xc, FLOOR_HALF - FENCE - 8.0, tunnel_z(U, xc) if U["tunnels"]
+              else ramp_z(U, xc)), T832_N,
+             [0.0, 0.0, -1.0], POINT_R, T832_MAX_MM)
+        if c["walls"]:
+            case("T 8.3.2 50 N inboard at an outer wall's top rear corner",
+                 "T 8.3.2", [0, 1, 0], (xt - 10.0, FLOOR_HALF,
+                                        c["wall_top_te"] - 10.0),
+                 T832_N, [0.0, -1.0, 0.0], POINT_R, T832_MAX_MM,
+                 largest=True)
     else:
         # no diffuser: the floor's trailing edge, behind its last mounts
         xr = xt - T831_R - 6.0
@@ -835,7 +1156,7 @@ def geometry_key(D):
     blob = {"u": {k: v for k, v in D["undertray"].items()
                   if k != "areas_m2"}, "mounts": D["mounts"],
             "consts": [RIDE_Z, THIN, THICK, FLOOR_HALF, X_FLOOR0,
-                       DIFFUSER_DEG, FENCE, FENCE_X0, FENCE_TOP]}
+                       FENCE, sorted(DIFFUSER.items())]}
     return hashlib.sha1(_j.dumps(blob, sort_keys=True,
                                  default=str).encode()).hexdigest()
 
@@ -1362,7 +1683,9 @@ def panels(g):
     pH = _meet_at_x([ps_f, ps_s], H_[0])
     pK = _meet_at_x([ps_s, ps_t], K_[0])
     # the side front's outline (3D, on its inner face)
-    zn = nose_rear_z0(g)
+    # (the nose's bottom at the rear is at most this: its rear station
+    # comes down round the IA's base, nose_rear_z0)
+    zn = math.floor(ia_centre_z(g) - IA_BASE[1] / 2.0 - NOSE_IA_GAP - SHELL)
     a_top = _at_xz(ps_f, x_front, zn)
     drop = (zn - z_bot) * math.tan(math.radians(INCLINE_DEG))
     a_low = _at_xz(ps_f, x_front + drop, z_bot)

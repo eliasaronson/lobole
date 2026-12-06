@@ -65,7 +65,11 @@ DIST = {"front_wing": ((0.012, 5), (0.04, 4)),
 # downforce is made (the wings, the floor, the diffuser, the gap under the
 # floor and the diffuser's wake) and keeps COARSE's levels elsewhere
 # (MEDIUM in full is ~4 M cells: over an hour a solve on 8 shared cores).
-MESH_DELTA = {"medium": 0, "coarse": -1, "fine": -1}
+MESH_DELTA = {"medium": 0, "coarse": -1, "fine": -1, "under": -1}
+# UNDER: COARSE with FINE's levels under the car only (the floor, the
+# diffuser, the gap under the floor and the diffuser's wake): the
+# underbody's variants compared where they act, at half FINE's cost
+UNDER_KEYS = {"floor", "diffuser", "underfloor", "diffwake"}
 FINE_KEYS = {"front_wing", "rear_wing", "floor", "diffuser", "underfloor",
              "diffwake"}
 
@@ -101,7 +105,9 @@ def write_case(name, variant, speed, mesh, iters, np_):
     dl = MESH_DELTA[mesh]
 
     def lv(n, key=None):
-        return max(0, n + dl + (1 if mesh == "fine" and key in FINE_KEYS
+        refined = FINE_KEYS if mesh == "fine" else \
+            UNDER_KEYS if mesh == "under" else set()
+        return max(0, n + dl + (1 if key in refined
                                 else 0))
 
     # blockMesh

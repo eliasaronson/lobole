@@ -70,8 +70,99 @@ DROP = re.compile(r"ISO \d|DIN \d|\bnut\b|washer|\bbolt\b|screw|rivet|"
                   r"cable|conduit|clamp|bead|insert$|rod end|clevis|"
                   r"overflow|header", re.I)
 
-# The diffuser variants: name -> ramp angle (deg); 0 = no diffuser
-VARIANTS = {"diff12": B.DIFFUSER_DEG, "flat": 0.0, "diff8": 8.0}
+# The variants: name -> {"undertray": fs_bodywork.undertray's cfg (None:
+# as built), "wings": fs_aero element lists {"front": [...], "rear":
+# [...]} (absent: the car's own wings)}. "built" is the car as built; the
+# rest are the rounds' alternatives (the CFD round 1's diff12 / flat /
+# diff8 were the short 12 deg ramp's, no longer buildable: their numbers
+# stay in their runs and in the manifest).
+VARIANTS = {
+    "built": {},
+    # the underbody round (README "Aero (CFD)"): the tunnels' walls and
+    # strakes, and a bigger expansion
+    "t2": {"undertray": {"tunnels": True, "centre_deg": 15.0,
+                         "strakes_centre": 2, "wall_top_te": 175.0}},
+    "t0": {"undertray": {"tunnels": True, "centre_deg": 15.0,
+                         "strakes_side": 0, "strakes_centre": 0,
+                         "wall_top_te": 175.0}},
+    "t4": {"undertray": {"tunnels": True, "centre_deg": 15.0,
+                         "strakes_side": 4, "strakes_centre": 3,
+                         "wall_top_te": 175.0}},
+    "tnw": {"undertray": {"tunnels": True, "centre_deg": 15.0,
+                          "strakes_centre": 2, "walls": False}},
+    # the kick early and steep, from the sidepod's tail to the wishbone,
+    # then flat under it (its front leg at droop is the roof's ceiling)
+    "t6": {"undertray": {"tunnels": True, "tunnel_x0": 1140.0,
+                         "a1_deg": 6.0, "x_a1_end": 1290.0,
+                         "centre_deg": 15.0, "strakes_centre": 2,
+                         "wall_top_te": 175.0}},
+    "tbig": {"undertray": {"tunnels": True, "a2_deg": 20.0,
+                           "centre_deg": 18.0, "strakes_centre": 2,
+                           "wall_top_te": 200.0}},
+}
+
+
+def _wing_variants():
+    """The balance round's wings (README "Aero (CFD)"): the front wing's
+    main element split clear of the AIP in front view (T 3.19.4), its flaps
+    raised or a third element added; the rear wing's flaps trimmed. Each
+    variant is a whole wing in fs_aero's terms."""
+    import copy
+    import fs_aero as A
+    half = A.FRONT_OUTER_Y - A.VAR_KOZ_W - A.MARGIN
+    le_x = A.FRONT_TIRE_LE_X - 700.0 + A.MARGIN + 8.0
+    yc = A.FW_MAIN_GAP_Y
+    out_ = (half - A.PLATE + 1.0)
+
+    def main(ch, al):
+        return {"name": "FW main", "chord": ch, "alpha": al,
+                "le": (le_x, None), "span": [(yc, out_), (-out_, -yc)],
+                "open_ends": []}
+
+    def flap(nm, after, ch, al, dx=10.0, dz=12.0, yi=226.0):
+        return {"name": nm, "chord": ch, "alpha": al,
+                "after": (after, dx, dz),
+                "span": [(yi, out_), (-out_, -yi)], "open_ends": []}
+    # with an inner endplate (223.5-226, outboard of the nose's 217 + 5
+    # and the footwell's panels' 221): every element from |y| 225
+    ie = yc - A.PLATE + 1.0
+
+    def rear(a1, a2, c2):
+        els = copy.deepcopy(A.rear_wing()["elements"])
+        els[1]["alpha"], els[2]["alpha"], els[2]["chord"] = a1, a2, c2
+        return els
+    return {
+        "FA": [main(300.0, 3.0), flap("FW flap", "FW main", 200.0, 28.0)],
+        "FB": [main(300.0, 5.0), flap("FW flap", "FW main", 225.0, 34.0)],
+        "FC": [main(270.0, 4.0), flap("FW flap", "FW main", 170.0, 24.0),
+               flap("FW flap 2", "FW flap", 115.0, 42.0, 8.0, 9.0)],
+        "FBi": {"elements": [main(300.0, 5.0),
+                             flap("FW flap", "FW main", 225.0, 34.0,
+                                  yi=yc)], "inner_endplate_y": ie},
+        "FCi": {"elements": [main(270.0, 4.0),
+                             flap("FW flap", "FW main", 170.0, 24.0, yi=yc),
+                             flap("FW flap 2", "FW flap", 115.0, 42.0, 8.0,
+                                  9.0, yi=yc)], "inner_endplate_y": ie},
+        "RA": rear(22.0, 38.0, 155.0),
+        "RB": rear(20.0, 32.0, 140.0)}
+
+
+UNDER_FOR_WINGS = {}       # the underbody the wing variants sit on
+
+
+def _add_wing_variants():
+    W = _wing_variants()
+    for name, f, r in (("w1", "FA", None), ("w2", "FB", "RA"),
+                       ("w3", "FC", "RB"), ("w4", "FCi", None),
+                       ("w5", "FBi", None)):
+        wings = {"front": W[f]}
+        if r:
+            wings["rear"] = W[r]
+        VARIANTS[name] = {"undertray": UNDER_FOR_WINGS, "wings": wings,
+                          "wing_names": [f, r or "R0"]}
+
+
+_add_wing_variants()
 
 HELMET_D = T.PERCY_HEAD_D          # T 4.3.2: the head WITH helmet
 SHOULDER_W = 440.0                 # a 95th-percentile male's shoulder
@@ -165,35 +256,66 @@ def read_stl(path):
     return V, inv.reshape(-1, 3)
 
 
-def build_undertrays(c, g, angles, tmp):
-    """Each angle's undertray built in the app (a scratch project) and
-    exported as STL; {angle: (V, F)}."""
+def build_undertrays(c, g, cfgs, tmp):
+    """Each undertray configuration built in the app (a scratch project)
+    and exported as STL; {key: (V, F)}, key the cfg's JSON."""
     out = {}
     c.call("new_project")
-    for i, deg in enumerate(angles):
-        name = f"Undertray {deg:g} deg"
+    for i, (key, cfg) in enumerate(cfgs.items()):
+        name = f"Undertray {i}"
         c.call("add_part", name=name)
         c.call("set_active_part", part=name)
-        U = B.undertray(g, diffuser_deg=deg)
-        B.build_undertray(c, U)
+        U = B.undertray(g, cfg)
+        # unrounded, no vents (its FEM model's form): 1.2 mm rounds and
+        # 30 mm holes are under the mesh's cells
+        B.build_undertray(c, U, fem=True)
         cg = c.call("check_geometry")
         if not cg.get("valid", True):
-            raise SystemExit(f"{name}: check_geometry {cg}")
-        path = os.path.join(tmp, f"undertray_{deg:g}.stl")
+            raise SystemExit(f"{name} {key}: check_geometry {cg}")
+        path = os.path.join(tmp, f"undertray_{i}.stl")
         r = c.call("export_stl", path=path, stl_deflection_mm=DEFLECTION_MM)
         if not r.get("watertight"):
             print(f"   {name}: export not watertight: {r}", flush=True)
-        out[deg] = read_stl(path)
+        out[key] = read_stl(path)
     return out
 
 
-def split_undertray(V, F, x_diff0):
-    """The floor ahead of the rear plane, and the diffuser (the ramp and
-    the fences) behind it: a triangle by its centroid."""
+def build_wings(c, wings, tmp, tag):
+    """A wing variant's wings built in the app by fs_aero.build_wing (as
+    the aero stage builds them) and exported as STL: {"front_wing": (V, F),
+    "rear_wing": ...} for the wings the variant names."""
+    import fs_aero as A
+    W = {"front": A.front_wing, "rear": A.rear_wing}
+    out = {}
+    for side, spec in wings.items():
+        # an element list, or {"elements": [...], other wing keys}
+        if isinstance(spec, dict):
+            w = dict(W[side](spec["elements"]),
+                     **{k: v for k, v in spec.items() if k != "elements"})
+        else:
+            w = W[side](spec)
+        dw = A.design(wings=[w])[w["name"]]
+        c.call("new_project")
+        c.call("add_part", name=w["name"])
+        c.call("set_active_part", part=w["name"])
+        A.build_wing(c, dw, log=lambda *a: None)
+        path = os.path.join(tmp, f"{tag}_{side}.stl")
+        r = c.call("export_stl", path=path, stl_deflection_mm=DEFLECTION_MM)
+        if not r.get("watertight"):
+            print(f"   {tag} {side}: export not watertight: {r}", flush=True)
+        out[f"{side}_wing"] = read_stl(path)
+    return out
+
+
+def split_undertray(V, F, U):
+    """The floor ahead of the diffuser, and the diffuser (the tunnels
+    from their kick, the centre ramp behind the rear plane, the walls and
+    the strakes) behind it: a triangle by its centroid."""
     cen = V[F].mean(axis=1)
-    fence = (np.abs(cen[:, 1]) > B.FLOOR_HALF - B.FENCE - 0.6) & \
-        (cen[:, 0] > B.FENCE_X0 - 1.0) & (cen[:, 2] > B.RIDE_Z + B.THICK + 0.5)
-    diff = (cen[:, 0] > x_diff0 + 0.5) | fence
+    diff = cen[:, 0] > U["x_diff0"] + 0.5
+    if U.get("tunnel_x0") is not None:
+        diff |= (cen[:, 0] > U["tunnel_x0"] + 0.5) & \
+            (np.abs(cen[:, 1]) > U["tunnel_y_in"] - 0.5)
     return F[~diff], F[diff]
 
 
@@ -203,6 +325,11 @@ def main():
     ap.add_argument("--car", default=CAR)
     ap.add_argument("--reuse-obj", action="store_true",
                     help="parse the OBJ already exported")
+    ap.add_argument("--variants", default=None,
+                    help="comma-separated VARIANTS to write (default all)")
+    ap.add_argument("--no-car-check", action="store_true",
+                    help="the export's undertray is not the generator's "
+                    "as built (variants against an older export)")
     args = ap.parse_args()
     from lobole.client import Client
     import fs_frame as F
@@ -221,9 +348,18 @@ def main():
 
     g = F.design()
     F.place_templates(g)
-    U0 = B.undertray(g)
-    x_diff0 = U0["x_diff0"]
-    built = build_undertrays(c, g, sorted(set(VARIANTS.values())), tmp)
+    names = list(VARIANTS) if not args.variants else \
+        args.variants.split(",")
+    bad = [n for n in names if n not in VARIANTS]
+    if bad:
+        raise SystemExit(f"unknown variants {bad}; known: {list(VARIANTS)}")
+    cfgs = {}
+    for n in names + ["built"]:
+        cfg = VARIANTS[n].get("undertray") or {}
+        cfgs[json.dumps(cfg, sort_keys=True)] = cfg
+    built = build_undertrays(c, g, cfgs, tmp)
+    wing_sets = {n: build_wings(c, VARIANTS[n]["wings"], tmp, n)
+                 for n in names if VARIANTS[n].get("wings")}
 
     patches = {}
     dropped = {}
@@ -243,39 +379,51 @@ def main():
             continue
         patches.setdefault(p, []).append((name, V, Fc))
 
-    # the car's own undertray against the generator's at the same angle
+    # the car's own undertray against the generator's as built
     if car_under is None:
         raise SystemExit("no undertray in the car's export")
-    Vb, _ = built[B.DIFFUSER_DEG]
+    Vb, _ = built[json.dumps({}, sort_keys=True)]
     lo_c, hi_c = car_under[0].min(0), car_under[0].max(0)
     lo_b, hi_b = Vb.min(0), Vb.max(0)
     dev = float(max(np.abs(lo_c - lo_b).max(), np.abs(hi_c - hi_b).max()))
-    if dev > 0.5:
+    if dev > 0.5 and not args.no_car_check:
         raise SystemExit(f"the rebuilt undertray is {dev:.2f} mm off the "
                          f"car's: {lo_c} {hi_c} vs {lo_b} {hi_b}")
 
     drv, drv_info = driver()
+    mpath = os.path.join(OUT, "geom", "manifest.json")
+    old = {}
+    if os.path.exists(mpath):
+        with open(mpath) as f:
+            old = json.load(f).get("variants", {})
     manifest = {"source": os.path.relpath(args.car, ROOT),
                 "obj_sha256_16": obj_hash, "deflection_mm": DEFLECTION_MM,
                 "min_diag_mm": MIN_DIAG_MM, "dropped_by_group": dropped,
-                "x_diff0_mm": x_diff0, "undertray_rebuilt_dev_mm": dev,
-                "driver": drv_info, "variants": {},
+                "undertray_rebuilt_dev_mm": dev,
+                "driver": drv_info, "variants": old,
                 "wheels": {"front": [0.0, S.TRACK_F_MM / 2.0,
                                      S.TIRE_LOADED_R_MM],
                            "rear": [S.WHEELBASE_MM, S.TRACK_R_MM / 2.0,
                                     S.TIRE_LOADED_R_MM],
                            "rolling_r_mm": S.TIRE_LOADED_R_MM},
                 "wheelbase_mm": S.WHEELBASE_MM}
-    for vn, deg in VARIANTS.items():
+    for vn in names:
         d = os.path.join(OUT, "geom", vn)
         os.makedirs(d, exist_ok=True)
-        V, Fu = built[deg]
-        Ff, Fd = split_undertray(V, Fu, x_diff0)
+        cfg = VARIANTS[vn].get("undertray") or {}
+        V, Fu = built[json.dumps(cfg, sort_keys=True)]
+        U = B.undertray(g, cfg)
+        Ff, Fd = split_undertray(V, Fu, U)
         sets = dict(patches)
         sets["floor"] = [("floor", V, Ff)]
         if len(Fd):
             sets["diffuser"] = [("diffuser", V, Fd)]
+        for wp, (Vw, Fw) in wing_sets.get(vn, {}).items():
+            sets[wp] = [(wp, Vw, Fw)]
         sets["driver"] = drv
+        for stale in os.listdir(d):
+            if stale.endswith(".stl"):
+                os.remove(os.path.join(d, stale))
         info = {}
         for p, items in sorted(sets.items()):
             # one solid per patch: snappyHexMesh names the patch after it
@@ -291,14 +439,15 @@ def main():
                                    .tolist(),
                                    np.round(Va[np.unique(Fa)].max(0), 1)
                                    .tolist()]}
-        U = B.undertray(g, diffuser_deg=deg)
         manifest["variants"][vn] = {
-            "diffuser_deg": deg, "x_te_mm": round(U["x_te"], 1),
-            "z_te_mm": round(U["z_te"], 1), "patches": info,
+            "undertray": U["cfg"], "x_diff0_mm": round(U["x_diff0"], 1),
+            "x_te_mm": round(U["x_te"], 1), "z_te_mm": round(U["z_te"], 1),
+            "expansion": U["expansion"],
+            "wings": VARIANTS[vn].get("wings"), "patches": info,
             "undertray_layup_kg": round(B.undertray_layup_kg(U), 3)}
         print(f"   {vn}: " + ", ".join(f"{p} {v['triangles']}"
                                        for p, v in info.items()), flush=True)
-    with open(os.path.join(OUT, "geom", "manifest.json"), "w") as f:
+    with open(mpath, "w") as f:
         json.dump(manifest, f, indent=1)
     print(json.dumps({k: v for k, v in manifest.items()
                       if k != "variants"}, indent=1))

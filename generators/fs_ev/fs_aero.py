@@ -290,13 +290,19 @@ N_POLES = 30        # the section spline (fit_open: 0.3-0.7 mm from the
 #                     coordinate file at these chords, and a smooth LE)
 MARGIN = 5.0        # every T 8.2 limit is met with this to spare (build
 #                     tolerance, T 8.2.4's setups)
+FW_MAIN_GAP_Y = 225.0   # the front main element's inner ends: outboard of
+#                     the AIP's edge (fs_frame.BULK_HALF 185), so no part
+#                     of the wing is in front view of the AIP (T 3.19.4:
+#                     else a physical test with the wing), and outboard of
+#                     the nose (its rear station 217 + NOSE_WING_GAP), which
+#                     comes down round the standard IA's base
 GROUND_MIN = 45.0   # the front wing's lowest point at static ride height:
 #                     T 2.2.1's 30 mm plus 15 mm for pitch under braking
 #                     (a design choice; the suspension's heave is the
 #                     corner agent's)
 
 
-def front_wing():
+def front_wing(elements=None):
     """The front wing: a full-span main element and two flaps split at
     the centre (the nose and the impact attenuator sit between them).
 
@@ -309,26 +315,36 @@ def front_wing():
     places it, and here it sits outboard of the endplates)."""
     le_x = FRONT_TIRE_LE_X - 700.0 + MARGIN + 8.0          # -890.2
     half = FRONT_OUTER_Y - VAR_KOZ_W - MARGIN              # 630.25
-    return {
-        "name": "Front wing",
-        "elements": [
-            # main: chord sized to the 700 mm zone less the flap; 3 deg
-            {"name": "FW main", "chord": 300.0, "alpha": 3.0,
-             "le": (le_x, None), "span": [(-half + PLATE - 1.0,
-                                            half - PLATE + 1.0)],
+    if elements is None:
+        elements = [
+            # main: chord sized to the 700 mm zone less the flap;
+            # split at FW_MAIN_GAP_Y, clear of the AIP and the nose in
+            # front view (T 3.19.4), each half carried by its pylon
+            # (5 deg and the flap 225 mm at 34: the CFD round 2's, to win
+            # back some of what the split costs; 3 and 200 at 28 before)
+            {"name": "FW main", "chord": 300.0, "alpha": 5.0,
+             "le": (le_x, None),
+             # (its outer ends 1.5 mm into the endplates: at 1.0 the right
+             # half's end left a sliver of its cap on the endplate's face,
+             # which cut the endplate's shell off the wing's)
+             "span": [(FW_MAIN_GAP_Y, half - PLATE + 1.5),
+                      (-half + PLATE - 1.5, -FW_MAIN_GAP_Y)],
              "open_ends": []},
-            # flap: 28 deg, its LE 10 mm under the main's TE in x and a
+            # flap: its LE 10 mm under the main's TE in x and a
             # 12 mm slot gap above it (inverted wing: the flap sits above
             # and behind the main TE); split at |y| 226: its trailing part
             # reaches behind the AIP's plane, so it stays outboard of the
             # footwell's side panels (fs_bodywork: their outer face at
             # |y| <= 221 there), 6 mm inboard of the pylon
-            {"name": "FW flap", "chord": 200.0, "alpha": 28.0,
+            {"name": "FW flap", "chord": 225.0, "alpha": 34.0,
              "after": ("FW main", 10.0, 12.0),
              "span": [(226.0, half - PLATE + 1.0),
                       (-half + PLATE - 1.0, -226.0)],
              "open_ends": []},
-        ],
+        ]
+    return {
+        "name": "Front wing",
+        "elements": elements,
         "ground_min": GROUND_MIN,
         "endplate_y": half,            # outer face
         # each flap's inner end closed and rounded, 6 mm inboard of the
@@ -352,7 +368,7 @@ def front_wing():
     }
 
 
-def rear_wing():
+def rear_wing(elements=None):
     """The rear wing: three elements behind the head restraint support.
 
     Length: T 8.2.3a, the last flap's TE MARGIN short of 250 mm behind the
@@ -363,22 +379,30 @@ def rear_wing():
     The main element's LE is set where the main hoop braces have dropped
     well below it (they run from the hoop top down to the rear plane)."""
     half = REAR_OUTER_Y - MARGIN                            # 685.25
-    return {
-        "name": "Rear wing",
-        "elements": [
+    if elements is None:
+        elements = [
             {"name": "RW main", "chord": 240.0, "alpha": 5.0,
              "le": (1475.0, None),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
-            {"name": "RW flap 1", "chord": 175.0, "alpha": 25.0,
+            # the flaps trimmed for the balance (README "Aero (CFD)", the
+            # round 2: 25 / 45 deg put 65 % of the car's downforce on the
+            # rear wing). Flatter does not fit: flap 2 at 165 mm (its LE
+            # radius 3.1 mm, T 2.4.1's 3; 140 read 2.7) reaches past T
+            # 8.2.3a's 250 mm below 41 deg, and with a shorter main the
+            # flap brackets' fuse turned the wing inside out
+            {"name": "RW flap 1", "chord": 175.0, "alpha": 22.0,
              "after": ("RW main", 8.0, 10.0),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
-            {"name": "RW flap 2", "chord": 165.0, "alpha": 45.0,
+            {"name": "RW flap 2", "chord": 165.0, "alpha": 42.0,
              "after": ("RW flap 1", 8.0, 9.0),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
-        ],
+        ]
+    return {
+        "name": "Rear wing",
+        "elements": elements,
         "ground_min": 700.0 + MARGIN + 15.0,   # the main's lowest point
         "endplate_y": half,
         "endplate_margin": 15.0,
@@ -580,12 +604,14 @@ def pylon_outline(wing, secs):
             (x_a, _mid_z(m, x_a))]
 
 
-def design(pts=None):
+def design(pts=None, wings=None):
     """Both wings: their sections, endplates and pylons, with
-    the numbers every check reads."""
+    the numbers every check reads. `wings`: other wing dicts than the
+    built ones (front_wing(elements), rear_wing(elements): cfd/wings.py's
+    variants)."""
     pts = pts or load_s1223()
     out = {}
-    for w in (front_wing(), rear_wing()):
+    for w in (wings or (front_wing(), rear_wing())):
         secs = sections(w, pts)
         ep = endplate_outline(secs, w["endplate_margin"],
                               w["endplate_z_min"], *w["endplate_x"])
@@ -598,6 +624,31 @@ def design(pts=None):
                           "pylon": pylon_outline(w, secs),
                           "stay": simplify(convex_hull(allp))}
     return out
+
+
+def front_view_clear(aip_yz):
+    """T 3.19.4: is any of the front wing in front view of the AIP? Each
+    element's spans and its section's height (fs_aero.design) against the
+    AIP's rectangle; the endplates and pylons stand outboard of the
+    elements' outer ends."""
+    fw = design()["Front wing"]
+    (y0, y1), (z0, z1) = aip_yz
+    worst = None
+    for nm, sec in fw["sections"].items():
+        zlo, zhi = sec["bbox"][2], sec["bbox"][3]
+        for a, b in sec["element"]["span"]:
+            lo, hi = min(a, b), max(a, b)
+            dy = max(lo - y1, y0 - hi, 0.0)
+            dz = max(zlo - z1, z0 - zhi, 0.0)
+            gap = max(dy, dz)
+            if worst is None or gap < worst["gap_mm"]:
+                worst = {"element": nm, "span": [round(lo, 1), round(hi, 1)],
+                         "gap_mm": round(gap, 1)}
+    py = fw["wing"]["pylon_y"][0]
+    yi = fw["wing"].get("inner_endplate_y")
+    ok = worst["gap_mm"] > 0.0 and py > y1 and (yi is None or yi > y1)
+    return {"clear": ok, "nearest": worst, "pylon_inner_y_mm": py,
+            "inner_endplate_y_mm": yi}
 
 
 # --- building it in the app ---------------------------------------------------
@@ -669,11 +720,24 @@ def build_element(d, sec, y_lo, y_hi, tag, fem=False):
                           e2.get("faces", [])) and not e2.get("smooth")]
             if not eds:
                 raise SystemExit(f"{nm}: no edges round its free end")
-            _add(d, {"type": "Fillet", "name": nm + " end round",
-                     "radius": TE_ROUND,
-                     "edges": [{"feature_id": e2["made_by"],
-                                "element": e2["name"]} for e2 in eds]},
-                 nm + " end round")
+            rr = TE_ROUND
+            for _ in range(2):
+                try:
+                    _add(d, {"type": "Fillet", "name": nm + " end round",
+                             "radius": rr,
+                             "edges": [{"feature_id": e2["made_by"],
+                                        "element": e2["name"]}
+                                       for e2 in eds]}, nm + " end round")
+                    break
+                except Exception as ex_:  # noqa: BLE001 - its largest
+                    # (a thick element's free end beside its 1.2 mm TE
+                    # rounds takes 1.17: still over T 2.4.1's 1 mm)
+                    import re
+                    m = re.search(r"largest radius that fits is "
+                                  r"([\d.]+) mm", str(ex_))
+                    if not m or float(m.group(1)) - 0.01 < EDGE_R_OTHER:
+                        raise
+                    rr = float(m.group(1)) - 0.01
     inner = sec["inner"]
     ip, ik, _ = fit_open(inner, 24)
     # at a fused end the cut runs 1 mm past the end face (the plate it is
@@ -842,7 +906,8 @@ def build_wing(d, dw, log=print, fem=False):
             # a split flap's inner end is free (cantilevered from the
             # endplate): closed by a FREE_CAP end wall, its edge rounded
             sec["free_ends"] = (min((a, b), key=abs),) \
-                if len(e["span"]) > 1 else ()
+                if len(e["span"]) > 1 and not w.get("inner_endplate_y") \
+                else ()
             ids["elements"].append(build_element(d, sec, a, b, f"{k}",
                                                  fem))
     ep = dw["endplate"]
@@ -860,6 +925,19 @@ def build_wing(d, dw, log=print, fem=False):
             ids["beads"] += build_bead(d, f"{w['name']} endplate bead "
                                        f"{tag}", (x0, ym, front[0][1]),
                                        (x0, ym, front[-1][1]))
+        yi = w.get("inner_endplate_y")
+        if yi:
+            # the inner endplate: the elements' inner ends closed by a
+            # plate of the same outline (a split wing's free ends shed the
+            # pressure round them: the CFD's)
+            ids["plates"].append(build_plate(
+                d, f"{w['name']} inner endplate {tag}", ep, side * yi,
+                PLATE, side, PLATE_ROUND, fem))
+            if not fem:
+                ymi = side * (yi + PLATE / 2.0)
+                ids["beads"] += build_bead(
+                    d, f"{w['name']} inner endplate bead {tag}",
+                    (x0, ymi, front[0][1]), (x0, ymi, front[-1][1]))
         y0, y1 = w["pylon_y"]
         yface = side * y1             # the outer face; toward the centre
         ids["pylons"].append(build_plate(d, f"{w['name']} pylon {tag}",

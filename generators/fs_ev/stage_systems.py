@@ -102,6 +102,41 @@ def build_body(d, b):
         return add(d, {"type": "Extrude", "name": b["name"],
                        "sketch_id": sk, "distance": b["t"],
                        "mode": "new_body", "end_mode": "blind"})
+    if k == "frustum":
+        # a loft from its front rectangle to its base (both centred on
+        # c = (y, z)), its holes along x through it and their
+        # counterbores from the front to a flat seat (fs_safety's IA)
+        (x0, x1), (yc, zc) = b["x"], b["c"]
+        sks = []
+        for x, (w, h) in ((x0, b["front"]), (x1, b["base"])):
+            sks.append(add(d, {"type": "Sketch", "name": f"{b['name']} "
+                               f"section x {x:.0f}",
+                               "plane": T._plane_yz(x),
+                               "entities": T._poly([
+                                   (yc - w / 2, zc - h / 2),
+                                   (yc + w / 2, zc - h / 2),
+                                   (yc + w / 2, zc + h / 2),
+                                   (yc - w / 2, zc + h / 2)])}))
+        lo = add(d, {"type": "Loft", "name": b["name"], "sketch_ids": sks,
+                     "mode": "new_body"})
+        if b.get("holes"):
+            sk = add(d, {"type": "Sketch", "name": b["name"] + " holes",
+                         "plane": T._plane_yz(x0 - 1.0),
+                         "entities": [_circle((y, z), dd)
+                                      for y, z, dd in b["holes"]]})
+            add(d, {"type": "Extrude", "name": b["name"] + " holes",
+                    "sketch_id": sk, "distance": float(x1 - x0 + 2.0),
+                    "mode": "cut", "end_mode": "blind"})
+        for k_, (y, z, dd, xs) in enumerate(b.get("counterbores", [])):
+            sk = add(d, {"type": "Sketch", "name": f"{b['name']} "
+                         f"counterbore {k_ + 1}",
+                         "plane": T._plane_yz(x0 - 1.0),
+                         "entities": [_circle((y, z), dd)]})
+            add(d, {"type": "Extrude", "name": f"{b['name']} counterbore "
+                    f"{k_ + 1}", "sketch_id": sk,
+                    "distance": float(xs - x0 + 1.0), "mode": "cut",
+                    "end_mode": "blind"})
+        return lo
     if k == "prism_xz":
         y0, y1 = b["y"]
         ents = T._poly(b["poly"]) + [_circle((a, c), dd)
@@ -701,6 +736,13 @@ def make_routes(d, D, built, top, systems_path):
             if r.get("max_unsupported_mm"):
                 args["max_unsupported_mm"] = r["max_unsupported_mm"]
             args.update(r.get("length") or {})
+            if r["kind"] in ("hose", "cable") and "clearance_mm" not in args:
+                # the app keeps it clear of its neighbours (docs/assemblies/
+                # routing.md#clearance): a hose or cable states what it
+                # keeps, ROUTE_CLEAR_MM's own or the default
+                cl = ROUTE_CLEAR_MM.get(r["name"], ROUTE_CLEAR_DEFAULT_MM)
+                if cl is not None:
+                    args["clearance_mm"] = cl
             t = time.time()
             try:
                 a = d.request("add_route", args, timeout=300)
@@ -1247,6 +1289,29 @@ def route_rule(rr, rid, summary, prefixes, generator, generator_pass):
 
 
 MOTION_MARGIN = 1.02     # a hose's cut length over its shortest run, at worst
+# Every hose and cable of the car states a clearance the app's solve keeps
+# (route clearance, step 6: docs/plans/route-clearance-solve.md): the
+# default, and a smaller one where a run must pass close by design (named,
+# with why)
+ROUTE_CLEAR_DEFAULT_MM = 5.0
+ROUTE_CLEAR_MM = {
+    # leaves the TS bay's lower union beside the enclosure's wall: the
+    # union's stub (a diameter) is not measured, the moulded bend after it
+    # passes 3 mm off the wall
+    "hose inverter to tee": 2.5,
+    # (the front motor tails state theirs: fs_systems.TAIL_CLEAR_MM)
+    # crosses the 80 mm between the undertray and the rear lower
+    # wishbone on its way to the upright: 4.9 mm off the floor there
+    "Brake hose rear": 4.0,
+    # leaves the TS duct's end beside the footwell's tube (the duct's end
+    # sits on it)
+    "Phase cables front (motor lead)": 1.0,
+    # the LV loom states none yet: fs_loom is another round's (wtfscov2)
+    # and at 5 mm the solve finds it 1.7 mm into the firewall's FR4 at
+    # (1170, -70, 285): where it passes the firewall, which its owner
+    # checks
+    "LV harness": None,
+}
 TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
 MOTION_SAMPLES = 9       # each study's samples over the travel
 MARKERS = "Motion check markers"
@@ -1550,29 +1615,63 @@ def round4_rules(D, g, rr=None, motion=None):
     L = g.lay
     bulk_out = (2 * F.BULK_HALF + 2 * F.R_TUBE,
                 F.BULK_TOP_Z - L["z_floor"] + 2 * F.R_TUBE)
+    import fs_safety as SF
+    f_ = 1.0 - 200.0 / SF.IA_L
+    sec200 = [SF.IA_FRONT[i] + (SF.IA_BASE[i] - SF.IA_FRONT[i]) * f_
+              for i in (0, 1)]
+    zc = sum(ia["ia_yz"][1]) / 2.0
+    top100 = zc + 50.0
+    import fs_aero as A
+    fv = A.front_view_clear(ia["aip_yz"])
     rows = [
         {"id": "T 3.17.1", "summary": "an IA assembly: IA and AIP",
          "result": "pass", "value": {"ia_x": ia["ia_x"], "aip_x": ia["aip_x"]},
-         "how": "fs_safety.ia_aip: the honeycomb IA bonded on a 1.5 mm "
-         "steel AIP welded to the bulkhead"},
+         "how": "fs_safety.ia_aip: the FSAE standard IA (Type 12) bolted "
+         "on a 1.5 mm steel AIP welded to the bulkhead"},
         {"id": "T 3.17.2", "summary": "IA >= 100 x 200 for 200 mm, under "
          "350 mm, no wider or higher than the AIP",
-         "result": "pass" if ia["ia_yz"][0][1] * 2 >= 200 and
-         ia["ia_yz"][1][1] - ia["ia_yz"][1][0] >= 100 and
-         ia["ia_x"][1] - ia["ia_x"][0] >= 200 and ia["ia_yz"][1][1] <= 350
-         and ia["ia_yz"][1][1] <= ia["aip_yz"][1][1] else "FAIL",
-         "value": {"ia_yz": ia["ia_yz"], "aip_yz": ia["aip_yz"]}},
+         "result": "pass" if sec200[0] >= 200 and sec200[1] >= 100 and
+         ia["ia_x"][1] - ia["ia_x"][0] >= 200 and top100 <= 350 and
+         ia["ia_yz"][0][1] <= ia["aip_yz"][0][1] and
+         ia["ia_yz"][1][1] <= ia["aip_yz"][1][1] and
+         ia["ia_yz"][1][0] >= ia["aip_yz"][1][0] else "FAIL",
+         "value": {"section_200mm_ahead": [round(v, 1) for v in sec200],
+                   "required_volume_top_z": round(top100, 1),
+                   "ia_yz": ia["ia_yz"], "aip_yz": ia["aip_yz"]},
+         "how": "the frustum's section 200 mm ahead of the AIP (it narrows "
+         "linearly from base to front); the 100 x 200 x 200 volume centred "
+         "in it"},
         {"id": "T 3.17.3", "summary": "AIP 1.5 mm steel, welded: to the "
          "tubes' centrelines, not past their outside",
          "result": "pass" if abs(ia["aip_yz"][0][1] - F.BULK_HALF) < 1e-6
          else "FAIL", "value": {"aip_yz": ia["aip_yz"],
                                 "bulkhead_outside_mm": bulk_out}},
-        {"id": "T 3.19.1", "summary": "IA: >= 7350 J, <= 20 g average "
-         "(by hand; the drop test of T 3.19.2 decides)",
+        {"id": "T 3.17.5", "summary": "IA to the AIP: >= four M8 8.8 "
+         "critical bolts (T 10), or adhesive carrying 60 kN any way "
+         "(T 3.2.8: nominal adhesive values halved)",
          "result": "pass" if ia["numbers"]["pass"] else "FAIL",
-         "value": {k: ia["numbers"][k] for k in ("energy_j",
-                                                 "avg_decel_g_dynamic")},
-         "how": "not checked by the app: a hand estimate, the test proves"},
+         "value": ia["numbers"]["attachment"],
+         "how": "fs_safety: eight M8 8.8 through the drawing's holes; a "
+         "bond is not used (DP460's 31 MPa halved is under T 3.17.7's 24)"},
+        {"id": "T 3.17.7", "summary": "the standard IA without a test: "
+         "1.5 mm steel AIP welded round its perimeter, bulkhead <= 400 x "
+         "350 (or braced), T 3.19.4's front view, adhesive >= 24 MPa if "
+         "bonded",
+         "result": "pass" if ia.get("standard") and bulk_out[0] <= 400.0
+         and bulk_out[1] <= 350.0 and fv["clear"] else "FAIL",
+         "value": {"bulkhead_outside_mm": [round(v, 1) for v in bulk_out],
+                   "aip": "1.5 mm steel, welded round its perimeter",
+                   "front_view": fv, "bonded": False},
+         "how": "generator: the bulkhead's outside, the AIP as built, the "
+         "front wing's elements against the AIP in front view "
+         "(fs_aero.design)"},
+        {"id": "T 3.19.1", "summary": "IA: >= 7350 J, <= 20 g average, "
+         "<= 40 g peak",
+         "result": "pass" if ia.get("standard") else "FAIL",
+         "value": {k: ia["numbers"][k] for k in ("ia", "peak_n",
+                                                 "energy_needed_j")},
+         "how": "the standard IA: no test data asked (T 3.19.1's third "
+         "point)"},
         {"id": "T 5.4.5", "summary": "lap belt 60-80 deg (reclined)",
          "result": "pass" if 60.0 <= h["lap_deg"] <= 80.0 else "FAIL",
          "value": h["lap_deg"]},
@@ -1710,7 +1809,12 @@ def main():
                                                "error")}
                        | {"checks": [{k: c.get(k) for k in (
                            "name", "status", "value", "limit")}
+                           # a clearance row says which body and where
+                           | ({"note": c.get("note")} if c["name"] ==
+                              "clearance" else {})
                            for c in r["checks"]]}
+                       | ({"clearance_mm": r["clearance_mm"]}
+                          if r.get("clearance_mm") is not None else {})
                        for r in rr["routes"]]}
     with rec.step("runs over the travel and the lock (route_report study)"):
         rom = routes_over_motion(d, D)

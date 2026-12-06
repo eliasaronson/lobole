@@ -50,7 +50,9 @@ HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
 HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
-HOSE_LEN = {"front": 485.0, "rear": 320.0}
+HOSE_LEN = {"front": 485.0, "rear": 305.0}   # rear: 320 lay on the
+#   undertray at static (the route clearance round); 305 still reaches over
+#   the travel with 4 % to spare (292.7 mm at most)
 #   each flex hose's cut length (fixed: a made-up hose assembly), chosen
 #   with stage_systems' check over the travel and the lock (the app's hose
 #   solve at each pose): long enough to reach at every pose, short enough

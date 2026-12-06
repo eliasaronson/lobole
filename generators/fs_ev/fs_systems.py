@@ -3729,7 +3729,7 @@ def plumbing(D, g):
          joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]),
          clips_at=ca("hose to the front motor"))
     hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
-         dm[("rear", "front")], [(1120.0, 340.0, 110.0)],
+         dm[("rear", "front")], [],
          joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]),
          clips_at=ca("hose to the rear motor"))
     # each motor -> the return Y
@@ -3815,15 +3815,22 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
 
 
 # a motor tail cut to a length (fixed_length_mm) instead of taut through
-# its points: none yet. The front ones need it (T 7.2 over the travel and
-# the lock: the shortest run keeping their 33 mm radius is 617 and 589 mm
-# at the worst pose, against 560 and 525 taut through their points), and
-# cut to 660 / 620 they pass over the motion (7 / 5 % to spare, 33.8 /
-# 50.3 mm bends), but at static the 100-130 mm more hose has nowhere to
-# lie: free it lies into the radiator, through points off the clip's line
-# into the sidepod's wall, through the clip's line it folds (README
-# "Cooling"; scratch/fs_ev/friction-harness.md).
-TAIL_LEN = {}
+# its points. The front ones: the shortest run keeping their 33 mm radius
+# is 617 and 589 mm at the worst pose of the travel and the lock, against
+# 560 and 525 taut through their points; cut to 660 / 620 they pass over
+# the motion. At static the 100-130 mm more lies in the sidepod's nose
+# beside the radiator, held off it and off the sidepod's wall by the app's
+# clearance (TAIL_CLEAR_MM): the sidepod's front is out to |y| 480 for it
+# (it was 465, 21 mm between radiator and wall: README "Cooling").
+TAIL_LEN = {"hose to the front motor": 660.0,
+            "hose from the front motor": 620.0}
+# what each keeps off its neighbours at static: its P-clip on the shroud's
+# outboard wall holds it 1.8 mm off the radiator's side plate, and from
+# there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of
+# set_route, 1.5-6 mm: at 1.5-2.5 the "from" tail's blind run is clear but
+# bends on 15 mm, friction-aero2.md)
+TAIL_CLEAR_MM = {"hose to the front motor": 2.5,
+                 "hose from the front motor": 3.5}
 
 
 def split_motor_hoses(D):
@@ -3902,7 +3909,8 @@ def split_motor_hoses(D):
         # the run's other clips stay on the run
         r["clips"] = [c for c in r["clips"]
                       if (along(c["at"]) < k_a) == to_motor]
-        length = {"fixed_length_mm": TAIL_LEN[rn]} if rn in TAIL_LEN \
+        length = {"fixed_length_mm": TAIL_LEN[rn],
+                  "clearance_mm": TAIL_CLEAR_MM[rn]} if rn in TAIL_LEN \
             else {"slack_pct": 0.0}
         D.app_route(f"{rn} (tail)", "hose", r["type"], tail_nodes,
                     tail_pts, r["od"], source=r["source"], mirror=True,

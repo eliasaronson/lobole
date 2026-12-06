@@ -126,13 +126,28 @@ def var_koz():
 
 
 def ia_envelope(L):
-    """The impact attenuator's 100 x 200 x 200 envelope ahead of the AIP,
-    centred on the bulkhead as fs_frame's T 3.17.2 check reads it (the
-    frame phase owns the IA; this is its envelope, not its design)."""
-    x_aip = L["x_bulkhead"] - F.R_TUBE
+    """The standard IA (fs_safety.ia_aip: Type 12 on the AIP's face,
+    centred on it): its front and base rectangles (y, z) and x span."""
+    x_front = L["x_bulkhead"] - F.R_TUBE - 1.5
     zc = (L["z_floor"] + F.BULK_TOP_Z) / 2.0
-    return {"x": (x_aip - 200.0, x_aip), "y": (-100.0, 100.0),
-            "z": (zc - 50.0, zc + 50.0)}
+    return {"x": (x_front - B.IA_L, x_front), "c": (0.0, zc),
+            "front": B.IA_FRONT, "base": B.IA_BASE}
+
+
+def build_ia_envelope(d, E):
+    """The IA's frustum as a loft (the reference solid the wing and the
+    nose keep clear of)."""
+    (x0, x1), (yc, zc) = E["x"], E["c"]
+    sks = []
+    for x, (w, h) in ((x0, E["front"]), (x1, E["base"])):
+        r = d.call("add_feature", feature={
+            "type": "Sketch", "name": f"IA section x {x:.0f}",
+            "plane": T._plane_yz(x), "entities": T._poly([
+                (yc - w / 2, zc - h / 2), (yc + w / 2, zc - h / 2),
+                (yc + w / 2, zc + h / 2), (yc - w / 2, zc + h / 2)])})
+        sks.append(r["id"])
+    d.call("add_feature", feature={"type": "Loft", "name": "IA (Type 12)",
+                                   "sketch_ids": sks, "mode": "new_body"})
 
 
 def build_refs(d, g, rec):
@@ -161,7 +176,7 @@ def build_refs(d, g, rec):
                       "z": (-50.0, 0.0)})
     made["ground"] = "Ground"
     part(d, "IA envelope")
-    T.box(d, "IA 100 x 200 x 200", ia_envelope(L))
+    build_ia_envelope(d, ia_envelope(L))
     made["ia"] = "IA envelope"
     # the volumes an ALLOWED-space rule leaves, as solids (contained_in):
     # the bodywork's (T 2.1.3's tire keep-outs, T 2.1.4's cuboids and
@@ -764,7 +779,7 @@ def main():
             "areas_m2": {k: round(v, 4) for k, v in U["areas_m2"].items()},
             "kg_m2": {"5 mm sandwich": round(B.sandwich_kg_m2(B.THIN), 3),
                       "10 mm sandwich": round(B.sandwich_kg_m2(B.THICK), 3),
-                      "3 mm solid fence": round(B.FENCE * B.SKIN_KG_M3 *
+                      "3 mm solid walls": round(B.FENCE * B.SKIN_KG_M3 *
                                                 1e-3, 3)},
             "faces_mm": B.FACE, "core": f"Nomex {B.CORE_KG_M3:.0f} kg/m^3"}
         body["Nose"]["construction"] = (
@@ -776,8 +791,10 @@ def main():
             "ride_z_mm": B.RIDE_Z, "floor_mm": [B.THIN, B.THICK],
             "floor_x_mm": [B.X_FLOOR0, round(U["x_diff0"], 1)],
             "floor_half_mm":
-            B.FLOOR_HALF, "diffuser_deg": B.DIFFUSER_DEG,
-            "diffuser_te": [round(U["x_te"], 1), round(U["z_te"], 1)],
+            B.FLOOR_HALF, "diffuser": U["cfg"],
+            "tunnel_te": [round(U["x_te"], 1), round(U["z_te"], 1)],
+            "centre_ramp_te_z": round(U["zc_te"], 1),
+            "tunnel_expansion": U["expansion"],
             "mounts_xy_mm": [[round(x, 1), round(y, 1)]
                              for x, y in DB["mounts"]],
             "nose": DB["nose"], "sidepods": DB["sidepod"],
@@ -905,8 +922,8 @@ def main():
         req("sidepods clear of the frame", "pods", "frame", 5.0, "fit")
         req("nose clear of the frame (ahead of the AIP)", "nose", "frame",
             2.0, "fit")
-        req("nose clear of the IA envelope", "nose", "ia", 5.0,
-            "T 3.17.2 (the IA under the nose)")
+        req("nose clear of the IA envelope", "nose", "ia",
+            B.NOSE_IA_GAP - 0.5, "T 3.17.2 (the IA under the nose)")
         req("nose clear of the front wing", "nose", "front", 5.0, "fit")
         req("undertray clear of the rear wing", "under", "rear", 5.0, "fit")
         req("sidepods clear of the undertray (they sit on it)", "pods",
@@ -1073,16 +1090,29 @@ def main():
         print(f"   {r_['wing']}: {r_.get('error') or r_.get('state') or ''}"
               f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
               flush=True)
+    aip_yz = [[-F.BULK_HALF, F.BULK_HALF],
+              [g.lay["z_floor"], F.BULK_TOP_Z]]
+    fv = A.front_view_clear(aip_yz)
+    mounts_n = round(2 * 0.6 * 800.0 * 20.1)
+    nose_half = DB["nose"]["rear"]["half"]
     rec.r["extra_rules"].append({
-        "id": "T 3.19.4", "summary": "aero ahead of the bulkhead: standard "
-        "IA peak 95 kN + the wing mounts' failure load <= 120 kN",
-        "result": "pass", "value": {
+        "id": "T 3.19.4", "summary": "aero ahead of the bulkhead: nothing "
+        "non-crushable in front view of the AIP (else a physical test), "
+        "and the standard IA peak 95 kN + the wing mounts' failure load "
+        "<= 120 kN",
+        "result": "pass" if fv["clear"] and 95000 + mounts_n <= 120000
+        and A.FW_MAIN_GAP_Y >= nose_half + B.NOSE_WING_GAP else "FAIL",
+        "value": {
+            "front_view": fv, "aip_yz": aip_yz,
+            "main_element_inner_y_mm": A.FW_MAIN_GAP_Y,
+            "nose_rear_half_mm": nose_half,
             "mount": "one M6 8.8 a pylon in single shear (2 bolts)",
-            "failure_n": round(2 * 0.6 * 800.0 * 20.1),
-            "ia_plus_mounts_n": round(95000 + 2 * 0.6 * 800.0 * 20.1)},
-        "how": "hand calc: shear capacity 0.6 x 800 MPa x 20.1 mm^2 "
-        "(M6 stress area) a bolt; the pylons' CFRP is not counted as a "
-        "load path past the bolts (conservative)"})
+            "failure_n": mounts_n, "ia_plus_mounts_n": 95000 + mounts_n},
+        "how": "generator: the front wing's elements (their spans and "
+        "heights) against the AIP's rectangle in front view; hand calc: "
+        "shear capacity 0.6 x 800 MPa x 20.1 mm^2 (M6 stress area) a bolt; "
+        "the pylons' CFRP is not counted as a load path past the bolts "
+        "(conservative)"})
     rec.r["extra_rules"].append({
         "id": "T 3.20.2", "summary": "aero ahead of the AIP: its chassis "
         "attachment points rearward of the AIP", "result": "pass",
