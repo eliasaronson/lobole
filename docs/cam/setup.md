@@ -224,6 +224,46 @@ the verifier and the simulator lower it by what earlier setups removed
 operation (`StockTopOver`). `list_cam_setups` reports both the stock request
 (mode, size, place, margins) and the box it resolves to.
 
+## Mesh bodies
+
+A part that is only triangles -- a relief from elevation data, a sculpt, a
+scan -- comes in as a [mesh body](../interchange/README.md#mesh-bodies) at
+any size in about a second, and is cut by the surface passes:
+`surface_parallel` (a finish, or a rough with a `stepdown`) and
+`surface_waterline`, over the whole part. Those read nothing a mesh lacks:
+its box (the stock and the origin), its triangles (the cutter-location
+surface and the surface the verifier measures against) and its Z sections.
+
+- **Every other op refuses it by name**, through the op table's
+  `OpField::TakesMesh` fact (`MeshOpRefusal`, asked by both derivation and
+  generation): a profile, pocket, drill or engraving follows a face or an
+  edge, and a mesh has neither. A pick on a mesh body is refused for the
+  same reason, even by a surface pass -- leave the target out. An op aimed
+  only at B-Rep parts of the same job is not refused.
+- **It must be closed** (`OpenMeshRefusal`, asked by `machine_part`,
+  `add_job_part` and the job tab's part menus, before anything is made):
+  stock, a section and "is this cut through" all need an inside. The
+  refusal names the boundary loops; close the mesh where it was made.
+- **`lay_face_up` refuses it**: there is no face to lay up. `flip` turns a
+  mesh part over like any other.
+- **Its silhouette is a coverage mask**, not a union of every projected
+  triangle: at 220k triangles the union alone took 9.4 s and ran at derive
+  and again at generate. Each cell of a grid the box's diagonal / 2000 across
+  that a triangle covers is marked, widened by a cell, and each row's runs
+  are one rectangle, so the region is at most a cell or two larger than the
+  part and never short of it. Memoised by the mesh's hash.
+- **Placed copies are memoised.** A B-Rep moves into a setup's frame by its
+  location; a mesh moves by copying every vertex, so `BodiesInSetupFrame`
+  keeps the last few placed meshes per (mesh, transform).
+- **Caches key on the mesh.** The surface store's content key hashes
+  `TriMesh::Hash()` and the section memo compares the mesh pointer; every
+  shapeless body used to hash and compare equal, which would hand one mesh
+  part another's cutter-location surface.
+
+`tests/test_cam_mesh_body.cpp` cuts the same dome as faces and as its
+triangles, and roughs, finishes and verifies a 200k-triangle relief through
+the real post and verifier in a few seconds.
+
 ## Work origin
 
 Every coordinate the post writes is relative to `Setup::origin`, the corner

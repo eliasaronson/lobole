@@ -1021,7 +1021,8 @@ holding only a `Poly_Triangulation`, which BRepMesh leaves alone.
 - an extrude or revolve Cut that reaches it, and an Add that reaches only
   mesh bodies (an Add elsewhere skips it; a new body beside it is fine);
 - a mate's connector, a drawing view (unless `hidden` leaves it off), a FEM
-  study's load or refinement, and `add_job_part`.
+  study's load or refinement, and every CAM op but the surface passes
+  ([CAM on a mesh body](../cam/setup.md#mesh-bodies)).
 
 A body a [Cradle](../modeling/README.md#cradle) or a
 [mesh Boolean](../modeling/README.md#mesh-booleans) made a mesh says so in

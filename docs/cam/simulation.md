@@ -38,7 +38,8 @@ playback stock), `CamStockMesh.{h,cpp}` (meshes), `src/render/StockRenderer`,
   each segment from its own start so a program played in pieces ends
   bit-identical to one played whole.
 - **The designed surface** is sampled on the same grid (`SampleModel`, a
-  flat-tool drop cutter). It meshes the model detached
+  flat-tool drop cutter). A [mesh body](setup.md#mesh-bodies) gives its own
+  triangles as they are; a B-Rep is meshed detached
   (`GenerateMeshDetached`) at a quarter of a cell, because the default mesh
   deflection scales with the part and would be coarser than the grid
   measuring it, and because meshing a shared shape would re-mesh the

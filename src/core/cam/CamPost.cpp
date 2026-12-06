@@ -318,7 +318,6 @@ size_t LastCollinear(const std::vector<Move>& moves, size_t i,
   // O(n^2) over the whole thing.
   constexpr size_t kMaxRun = 256;
   const Move& first = moves[i];
-  size_t best = i;
   // A move that TURNS the part is never merged forward: the run's end would
   // carry its A, so a turn followed by a straight feed became one move doing
   // both at once -- a different cut. Only a spiral makes the first of those,
@@ -326,24 +325,54 @@ size_t LastCollinear(const std::vector<Move>& moves, size_t i,
   if (i > 0 && first.hasA && moves[i - 1].hasA &&
       Emitter::Differs(first.a, moves[i - 1].a))
     return i;
+  // How far the run may reach at all: the same kind, feed and A throughout.
+  size_t reach = i;
   for (size_t j = i + 1; j < end && j - i < kMaxRun; j++) {
     const Move& m = moves[j];
     if (m.kind != first.kind || Emitter::Differs(m.feed, first.feed) ||
         m.hasA != first.hasA || (m.hasA && Emitter::Differs(m.a, first.a)))
       break;
-    // Every point between `from` and this candidate end must lie on the line.
-    const glm::dvec3 dir = m.to - from;
+    reach = j;
+  }
+  // Can the run end at `j`: every point from `i` on lies on the line from
+  // `from` to it.
+  const auto straightTo = [&](size_t j) {
+    const glm::dvec3 dir = moves[j].to - from;
     const double len = glm::length(dir);
     if (len < 1e-12)
+      return false;
+    for (size_t k = i; k < j; k++)
+      if (glm::length(glm::cross(moves[k].to - from, dir)) / len > tol)
+        return false;
+    return true;
+  };
+  // Galloping, then bisecting. Asking every candidate end, each against
+  // every point before it, cost 32k cross products per run of 256 -- a
+  // relief's roughing layer is long straight rows of short moves, and that
+  // was most of a 3M-move post. Every answer is still checked whole, so
+  // the line written is straight to the tolerance; on a straight row the
+  // run ends where it always did.
+  size_t good = i, bad = reach + 1;
+  for (size_t step = 1; i + step <= reach; step *= 2) {
+    if (!straightTo(i + step)) {
+      bad = i + step;
       break;
-    bool straight = true;
-    for (size_t k = i; k < j && straight; k++)
-      straight = glm::length(glm::cross(moves[k].to - from, dir)) / len <= tol;
-    if (!straight)
-      break;
-    best = j;
+    }
+    good = i + step;
   }
-  return best;
+  if (bad == reach + 1 && good < reach) {
+    if (straightTo(reach))
+      return reach;
+    bad = reach;
+  }
+  while (bad - good > 1) {
+    const size_t mid = good + (bad - good) / 2;
+    if (straightTo(mid))
+      good = mid;
+    else
+      bad = mid;
+  }
+  return good;
 }
 
 // Signed turn from `from` to `to` about `centre`, in (-pi, pi].

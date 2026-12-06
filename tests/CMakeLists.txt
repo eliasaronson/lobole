@@ -157,6 +157,7 @@ add_executable(designer_tests
     test_cam_tools.cpp
     test_cam_sim.cpp
     test_cam_surface.cpp
+    test_cam_mesh_body.cpp
     test_cam_capability.cpp
     test_cam_travel.cpp
     test_cam_rotary.cpp

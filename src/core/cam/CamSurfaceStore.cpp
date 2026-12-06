@@ -3,6 +3,8 @@
 
 #include "core/cam/CamSurfaceStore.h"
 
+#include "core/mesh/TriMesh.h"
+
 #include <BinTools.hxx>
 
 #include <algorithm>
@@ -82,6 +84,13 @@ uint64_t BodiesContentKey(const std::vector<Body>& bodies) {
     for (const auto& [index, name] : b.elementMap.edgeNames) {
       hash.U(static_cast<uint64_t>(index));
       hash.S(name);
+    }
+    if (b.IsMesh()) {
+      // A mesh body's triangles are its geometry: two mesh parts must not
+      // share a key, as they did when every shapeless body hashed 0.
+      hash.U(1);
+      hash.U(b.mesh->Hash());
+      continue;
     }
     if (!b.shape.IsValid()) {
       hash.U(0);

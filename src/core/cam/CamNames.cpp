@@ -72,10 +72,10 @@ constexpr OpTypeRow kRows[] = {
     {OpType::SurfaceParallel, "surface_parallel", true,
      OpField::Stepdown | OpField::StockToLeave | OpField::Stepover |
          OpField::SampleStep | OpField::CutAngle | OpField::RestFromTool |
-         OpField::Indexed},
+         OpField::Indexed | OpField::TakesMesh},
     {OpType::SurfaceWaterline, "surface_waterline", true,
      OpField::StockToLeave | OpField::SampleStep | OpField::ZStep |
-         OpField::Indexed},
+         OpField::Indexed | OpField::TakesMesh},
     // 4-axis finishing: parallel passes (a rotary raster), one spiral, or
     // helical passes that follow a twist (both continuous 4-axis), by
     // `rotaryPattern`; `leadMm` is the helical pattern's. The absences are

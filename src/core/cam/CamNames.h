@@ -99,6 +99,11 @@ enum class OpField : uint32_t {
   ThreadPasses = 1u << 25,
   // Cutter compensation in the controller on the wall passes (v158).
   CutterComp = 1u << 26,
+  // Not a field: this op cuts a MESH body. A surface pass reads only the
+  // part's triangles, its box and its sections, which a mesh has; every
+  // other op follows a face or an edge, which a mesh has not
+  // (docs/cam/setup.md#mesh-bodies).
+  TakesMesh = 1u << 27,
 };
 
 constexpr OpField operator|(OpField a, OpField b) {

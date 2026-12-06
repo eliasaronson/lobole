@@ -183,6 +183,13 @@ DerivedOp DeriveOperation(const Setup& setup,
   // derives them from the wrong axis (C9).
   const std::vector<Body> bodies = BodiesInSetupFrame(setup, rawBodies);
   DerivedOp out;
+  // A mesh body is cut by the surface passes and nothing else, and has no
+  // face to pick (docs/cam/setup.md#mesh-bodies).
+  out.why = MeshOpRefusal(bodies, type,
+                          target.IsSet() ? std::vector<Target>{target}
+                                         : std::vector<Target>{});
+  if (!out.why.empty())
+    return out;
   if (setup.tools.empty()) {
     out.why = "add a tool first — every depth here comes from its diameter";
     return out;

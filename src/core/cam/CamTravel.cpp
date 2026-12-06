@@ -90,7 +90,8 @@ bool PlacedPartsBounds(const Setup& setup, const std::vector<Body>& bodies,
     // part 38 mm across reported as needing 310 mm of Z travel, and this is
     // the check that tells an operator their job does not fit the machine.
     // A warning that wrong is a warning nobody reads.
-    b.shape.GetBoundingBox(bmin, bmax, /*tight=*/true);
+    if (!BodyBounds(b, bmin, bmax, /*tight=*/true))
+      continue;
     lo = glm::min(lo, glm::dvec3(bmin));
     hi = glm::max(hi, glm::dvec3(bmax));
     any = true;

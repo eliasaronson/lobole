@@ -4,6 +4,7 @@
 #include "core/cam/CamToolpath.h"
 
 #include "core/cam/CamToolpathInternal.h"
+#include "core/mesh/TriMesh.h"
 
 #include <clipper2/clipper.h>
 
@@ -13,8 +14,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 // The surfacing PICK: a face of any orientation, as the XY region under it
 // (docs/cam/operations.md#3-axis-surfacing).
@@ -76,6 +82,142 @@ Clipper2Lib::Paths64 SilhouetteOf(const CADShape& shape, double deflection,
   if (tris.empty())
     return {};
   return Clipper2Lib::Union(tris, Clipper2Lib::FillRule::NonZero);
+}
+
+// A mesh body's silhouette, from a coverage mask instead of a union.
+//
+// The union of every projected triangle is exact, and at a mesh body's size
+// it is the whole cost of a surfacing op: 9.4 s for a 220k-triangle relief,
+// run once to derive and once to generate. A mesh body's triangles are
+// already facets, so exactness to the facet is nothing to keep: each cell a
+// triangle covers is marked, the mask is widened by one cell so the region
+// never falls short of the part, and each row's runs are one rectangle --
+// a union of a few thousand rectangles. The region is then at most one cell
+// (the box's diagonal / kMaskCellsAcross) larger than the part; it bounds
+// where passes run, and their Z comes from the cutter-location surface, so a
+// region a cell larger costs a pass a cell longer over the floor.
+//
+// Memoised by the mesh's hash: the same mesh is asked at derive and at
+// generate, and a placed mesh is a new hash.
+constexpr double kMaskCellsAcross = 2000.0;
+
+struct MeshSilhouette {
+  Clipper2Lib::Paths64 paths;
+  double minZ = 0.0, maxZ = 0.0;
+};
+
+MeshSilhouette ComputeMeshSilhouette(const mesh::TriMesh& m) {
+  MeshSilhouette out;
+  glm::dvec3 lo, hi;
+  m.Bounds(lo, hi);
+  out.minZ = lo.z;
+  out.maxZ = hi.z;
+  const double diag = glm::length(glm::dvec2(hi - lo));
+  if (m.triangles.empty() || diag <= 0.0)
+    return out;
+  const double res = diag / kMaskCellsAcross;
+  // Two cells of border all round: one for the widening to grow into, and
+  // one it never writes, so it needs no bounds check.
+  const int nx = static_cast<int>(std::ceil((hi.x - lo.x) / res)) + 5;
+  const int ny = static_cast<int>(std::ceil((hi.y - lo.y) / res)) + 5;
+  const double x0 = lo.x - 2.0 * res, y0 = lo.y - 2.0 * res;
+  std::vector<uint8_t> mask(static_cast<size_t>(nx) * static_cast<size_t>(ny),
+                            0);
+  const auto at = [&](int i, int j) -> uint8_t& {
+    return mask[static_cast<size_t>(j) * static_cast<size_t>(nx) +
+                static_cast<size_t>(i)];
+  };
+  for (const auto& t : m.triangles) {
+    const glm::dvec2 a(m.positions[t[0]]), b(m.positions[t[1]]),
+        c(m.positions[t[2]]);
+    const double d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    if (std::abs(d) < 1e-12)
+      continue; // edge-on: its neighbours cover the same ground
+    const int i0 = static_cast<int>((std::min({a.x, b.x, c.x}) - x0) / res);
+    const int i1 = static_cast<int>((std::max({a.x, b.x, c.x}) - x0) / res);
+    const int j0 = static_cast<int>((std::min({a.y, b.y, c.y}) - y0) / res);
+    const int j1 = static_cast<int>((std::max({a.y, b.y, c.y}) - y0) / res);
+    // A triangle narrower than a cell marks the cell it is in: the centre
+    // test below would find no centre inside it.
+    at((i0 + i1) / 2, (j0 + j1) / 2) = 1;
+    for (int j = j0; j <= j1; j++)
+      for (int i = i0; i <= i1; i++) {
+        const double x = x0 + (i + 0.5) * res, y = y0 + (j + 0.5) * res;
+        const double l0 =
+            ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / d;
+        const double l1 =
+            ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / d;
+        if (l0 >= 0.0 && l1 >= 0.0 && l0 + l1 <= 1.0)
+          at(i, j) = 1;
+      }
+  }
+  // Widen by one cell (8-connected): a cell partly under the part whose
+  // centre was outside every triangle is covered now.
+  std::vector<uint8_t> wide(mask.size(), 0);
+  for (int j = 1; j + 1 < ny; j++)
+    for (int i = 1; i + 1 < nx; i++) {
+      uint8_t v = 0;
+      for (int dj = -1; dj <= 1 && v == 0; dj++)
+        for (int di = -1; di <= 1 && v == 0; di++)
+          v = at(i + di, j + dj);
+      wide[static_cast<size_t>(j) * static_cast<size_t>(nx) +
+           static_cast<size_t>(i)] = v;
+    }
+  Clipper2Lib::Paths64 rects;
+  const auto X = [&](int i) {
+    return static_cast<int64_t>((x0 + i * res) * kScale);
+  };
+  const auto Y = [&](int j) {
+    return static_cast<int64_t>((y0 + j * res) * kScale);
+  };
+  for (int j = 0; j < ny; j++) {
+    const uint8_t* row =
+        &wide[static_cast<size_t>(j) * static_cast<size_t>(nx)];
+    for (int i = 0; i < nx;) {
+      if (row[i] == 0) {
+        i++;
+        continue;
+      }
+      int e = i;
+      while (e < nx && row[e] != 0)
+        e++;
+      rects.push_back(
+          {{X(i), Y(j)}, {X(e), Y(j)}, {X(e), Y(j + 1)}, {X(i), Y(j + 1)}});
+      i = e;
+    }
+  }
+  if (rects.empty())
+    return out;
+  out.paths = Clipper2Lib::Union(rects, Clipper2Lib::FillRule::NonZero);
+  return out;
+}
+
+Clipper2Lib::Paths64 SilhouetteOf(const mesh::TriMesh& m, double& minZ,
+                                  double& maxZ, bool& any) {
+  static std::mutex memoMutex;
+  static std::vector<std::pair<uint64_t, std::shared_ptr<const MeshSilhouette>>>
+      memo; // the few most recent meshes, newest last
+  const uint64_t key = m.Hash();
+  std::shared_ptr<const MeshSilhouette> got;
+  {
+    std::lock_guard<std::mutex> lock(memoMutex);
+    for (const auto& [k, v] : memo)
+      if (k == key)
+        got = v;
+  }
+  if (!got) {
+    got = std::make_shared<const MeshSilhouette>(ComputeMeshSilhouette(m));
+    std::lock_guard<std::mutex> lock(memoMutex);
+    memo.emplace_back(key, got);
+    if (memo.size() > 4)
+      memo.erase(memo.begin());
+  }
+  if (got->paths.empty())
+    return {};
+  minZ = any ? std::min(minZ, got->minZ) : got->minZ;
+  maxZ = any ? std::max(maxZ, got->maxZ) : got->maxZ;
+  any = true;
+  return got->paths;
 }
 
 SurfaceRegion RegionFromPaths(const Clipper2Lib::Paths64& paths, double minZ,
@@ -155,10 +297,11 @@ SurfaceRegion WholePartSilhouette(const std::vector<Body>& bodies,
   double minZ = 0.0, maxZ = 0.0;
   bool any = false;
   for (const Body& body : bodies) {
-    if (!body.shape.IsValid())
+    if (!body.IsMesh() && !body.shape.IsValid())
       continue;
     const Clipper2Lib::Paths64 one =
-        SilhouetteOf(body.shape, deflection, minZ, maxZ, any);
+        body.IsMesh() ? SilhouetteOf(*body.mesh, minZ, maxZ, any)
+                      : SilhouetteOf(body.shape, deflection, minZ, maxZ, any);
     all.insert(all.end(), one.begin(), one.end());
   }
   if (!any) {

@@ -266,16 +266,22 @@ bool DrawPartAddMenu(AppState& state) {
     const std::vector<Configuration> none;
     const std::vector<Configuration>& cfgs =
         src != nullptr ? src->GetConfigurations() : none;
+    // An open mesh has no inside to cut from: offered, greyed, saying why.
+    const std::string refused =
+        src != nullptr ? cam::OpenMeshRefusal(src->GetBodies()) : "";
     ImGui::PushID(static_cast<int>(slot->id));
     if (cfgs.empty()) {
       if (!JobCuts(*state.job, slot->id)) {
         any = true;
-        if (ImGui::MenuItem((slot->name + "###cam_part_add").c_str())) {
+        if (ImGui::MenuItem((slot->name + "###cam_part_add").c_str(), nullptr,
+                            false, refused.empty())) {
           AddJobPart(state, *slot, 0);
           added = true;
         }
-        ImGui::SetItemTooltip("Cut it: place it in the stock and give it "
-                              "operations");
+        ImGui::SetItemTooltip("%s", refused.empty()
+                                        ? "Cut it: place it in the stock and "
+                                          "give it operations"
+                                        : refused.c_str());
       }
     } else {
       bool free = !JobHolds(*state.job, slot->id, 0);
@@ -283,7 +289,11 @@ bool DrawPartAddMenu(AppState& state) {
         free = free || !JobHolds(*state.job, slot->id, c.id);
       if (free) {
         any = true;
-        if (ImGui::BeginMenu((slot->name + "###cam_part_add_cfgs").c_str())) {
+        const bool open = ImGui::BeginMenu(
+            (slot->name + "###cam_part_add_cfgs").c_str(), refused.empty());
+        if (!refused.empty())
+          ImGui::SetItemTooltip("%s", refused.c_str());
+        if (open) {
           const std::string active =
               src->ActiveConfiguration() != 0 &&
                       src->FindConfiguration(src->ActiveConfiguration())
@@ -588,13 +598,20 @@ void DrawSetupStep(AppState& state) {
   for (const PartSlot* slot : ProjectParts(state)) {
     if (JobCuts(*state.job, slot->id))
       continue;
+    const Document* src = JobSourceDocument(state, slot->id);
+    const std::string refused =
+        src != nullptr ? cam::OpenMeshRefusal(src->GetBodies()) : "";
     ImGui::PushID(static_cast<int>(slot->id));
+    ImGui::BeginDisabled(!refused.empty());
     if (ImGui::SmallButton(
             ("Add " + slot->name + "###cam_new_part_add").c_str())) {
       state.job->AddPart(slot->id, slot->name);
       state.job->BumpVersion();
       MarkJobEdited(state);
     }
+    ImGui::EndDisabled();
+    if (!refused.empty())
+      ImGui::SetItemTooltip("%s", refused.c_str());
     ImGui::PopID();
   }
 }

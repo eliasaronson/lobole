@@ -1894,6 +1894,11 @@ Toolpath GenerateFramed(const Setup& setup, const Operation& op,
                " is a thread mill -- it cuts threads and nothing else";
     return tp;
   }
+  // The same gate derivation has: an op added before its part became a
+  // mesh, or loaded from a file, is refused here by the same words.
+  tp.error = MeshOpRefusal(bodies, op.type, op.targets);
+  if (!tp.error.empty())
+    return tp;
 
   // The toleranced walls these bodies carry, for every strategy below to
   // aim at, and the floor this operation ends on when its distance from a

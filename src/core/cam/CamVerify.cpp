@@ -10,6 +10,7 @@
 
 #include "core/cam/CamRotary.h"
 #include "core/cam/CamToolpath.h"
+#include "core/mesh/TriMesh.h"
 
 #include <algorithm>
 #include <atomic>
@@ -286,11 +287,12 @@ struct Tri {
   double d = 0.0;       // twice its signed area in XY
   int j0 = 0, j1 = -1;
 };
-Tri TriOf(const CADShape::Mesh& mesh, size_t tri, const HeightMap& out) {
+Tri TriOf(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2,
+          const HeightMap& out) {
   Tri t;
-  t.p0 = mesh.vertices[mesh.indices[tri]].position;
-  t.p1 = mesh.vertices[mesh.indices[tri + 1]].position;
-  t.p2 = mesh.vertices[mesh.indices[tri + 2]].position;
+  t.p0 = p0;
+  t.p1 = p1;
+  t.p2 = p2;
   t.d = (t.p1.y - t.p2.y) * (t.p0.x - t.p2.x) +
         (t.p2.x - t.p1.x) * (t.p0.y - t.p2.y);
   if (std::abs(t.d) < 1e-12)
@@ -370,24 +372,37 @@ HeightMap SampleModel(const std::vector<Body>& bodies, const HeightMap& like,
       bandOfRow[j] = b;
 
   for (const Body& body : bodies) {
-    if (!body.shape.IsValid())
-      continue;
-    // Detached: this is the CHECK's tolerance, not the document's. Meshing
-    // the body itself here would make the renderer's mesh of the same part
-    // fine too, because the triangulation rides on the shared TShape.
-    const CADShape::Mesh mesh = body.shape.GenerateMeshDetached(deflection);
     std::vector<Tri> tris;
-    tris.reserve(mesh.indices.size() / 3);
     std::vector<std::vector<uint32_t>> inBand(bands);
-    for (size_t tri = 0; tri + 2 < mesh.indices.size(); tri += 3) {
-      const Tri t = TriOf(mesh, tri, out);
+    const auto add = [&](const Tri& t) {
       if (t.j0 > t.j1)
-        continue;
+        return;
       const uint32_t k = static_cast<uint32_t>(tris.size());
       tris.push_back(t);
       for (size_t b = bandOfRow[static_cast<size_t>(t.j0)];
            b <= bandOfRow[static_cast<size_t>(t.j1)]; b++)
         inBand[b].push_back(k);
+    };
+    if (body.IsMesh()) {
+      // A mesh body IS its triangles: no tolerance to mesh at.
+      const mesh::TriMesh& m = *body.mesh;
+      tris.reserve(m.triangles.size());
+      for (const auto& tri : m.triangles)
+        add(TriOf(glm::vec3(m.positions[tri[0]]),
+                  glm::vec3(m.positions[tri[1]]),
+                  glm::vec3(m.positions[tri[2]]), out));
+    } else if (body.shape.IsValid()) {
+      // Detached: this is the CHECK's tolerance, not the document's. Meshing
+      // the body itself here would make the renderer's mesh of the same part
+      // fine too, because the triangulation rides on the shared TShape.
+      const CADShape::Mesh mesh = body.shape.GenerateMeshDetached(deflection);
+      tris.reserve(mesh.indices.size() / 3);
+      for (size_t tri = 0; tri + 2 < mesh.indices.size(); tri += 3)
+        add(TriOf(mesh.vertices[mesh.indices[tri]].position,
+                  mesh.vertices[mesh.indices[tri + 1]].position,
+                  mesh.vertices[mesh.indices[tri + 2]].position, out));
+    } else {
+      continue;
     }
     parallel::For(bands, [&](size_t b) {
       const int rowLo =

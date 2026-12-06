@@ -670,7 +670,8 @@ two are independent.
   a rotated one by name rather than dropping along the wrong axis.
 - **The region** (`PickedSurfaceRegion`): a face of any orientation,
   tessellated and projected to its XY silhouette; with no pick the whole
-  part's silhouette. The face contributes only its outline — Z always comes
+  part's silhouette (a [mesh body](setup.md#mesh-bodies)'s from a coverage
+  mask). The face contributes only its outline — Z always comes
   from the CL surface of the whole model, or a pass would gouge the material
   beside the face.
 - **`surface_parallel`**: raster passes at `cut_angle_deg` (anticlockwise

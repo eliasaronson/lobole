@@ -105,6 +105,10 @@ Where the arc fitter declines, runs of collinear moves collapse to their
 endpoints within the same tolerance (`LastCollinear`, fully 3D), stopping
 before any arc so a tangentially-leaving arc keeps its first points. With
 `fitArcs` off this is what keeps an adaptive pocket's file a manageable size.
+A run's end is found by galloping (1, 2, 4, … moves ahead, at most 256)
+and then bisecting, each candidate checked against every point before it:
+asking every candidate in turn cost 32k cross products a run, which was
+most of a 3M-move relief's post.
 The verifier parses `G2`/`G3` into chords, so the check is exact for what it
 sees; posting with arcs on and off must give the same verdict.
 

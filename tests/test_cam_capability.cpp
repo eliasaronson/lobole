@@ -386,7 +386,8 @@ TEST_CASE("cam: every operation field survives a save and a reload", "[cam]") {
   constexpr uint32_t kFacts =
       static_cast<uint32_t>(cam::OpField::FullWidth) |
       static_cast<uint32_t>(cam::OpField::ClearsInside) |
-      static_cast<uint32_t>(cam::OpField::NeedsFlatFloor);
+      static_cast<uint32_t>(cam::OpField::NeedsFlatFloor) |
+      static_cast<uint32_t>(cam::OpField::TakesMesh);
   uint32_t declared = 0;
   for (const cam::OpTypeRow& row : cam::OpTypes())
     declared |= static_cast<uint32_t>(row.fields);

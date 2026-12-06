@@ -132,7 +132,10 @@ constexpr MethodDoc kCamMethods[] = {
      "job's tab id and the job part it holds. Every verb below then takes "
      "`job` (name or id) to say WHICH job it acts on; without one they act on "
      "whichever job tab is in front, which is fine interactively and is a "
-     "trap in a script that switches tabs between calls.",
+     "trap in a script that switches tabs between calls. A part that is a "
+     "closed mesh body is cut by the surface passes (surface_parallel, "
+     "surface_waterline) and refused by every other op; an open mesh is "
+     "refused here (docs/cam/setup.md#mesh-bodies).",
      "configuration, name, part", remote::NotInBatch},
     {"add_job_part",
      "Add a part to the open job {part: id or name, configuration?: name or "
@@ -140,7 +143,8 @@ constexpr MethodDoc kCamMethods[] = {
      "default its active one). Returns the job part's id, which is what an "
      "operation target and a placement name. A job is what makes four "
      "brackets out of one sheet expressible; before v73 a setup could only "
-     "ever be about one part.",
+     "ever be about one part. A closed mesh body is a part the surface passes "
+     "cut; an open one is refused (docs/cam/setup.md#mesh-bodies).",
      "configuration, job, part"},
     {"set_job_part",
      "Change which configuration of its source a job part is cut in {id, "
@@ -1675,6 +1679,28 @@ json VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
 
 std::span<const MethodDoc> CamMethodDocs() { return kCamMethods; }
 
+// lay_face_up on a mesh body: it has no face to lay up, and FaceNormalOf
+// would only say "no flat face", which reads as a wrong name.
+static void RefuseMeshFaceUp(const std::vector<Body>& bodies,
+                             const ElementRef& ref, uint64_t partId) {
+  for (const Body& b : bodies)
+    if (b.IsMesh() && b.createdBy == ref.featureId &&
+        (partId == 0 || b.jobPartId == partId))
+      throw std::runtime_error(MeshBodyRefusal(b, "lay_face_up") +
+                               "; `flip` turns a mesh part over");
+}
+
+// A part whose mesh body is open cannot be a job's part
+// (docs/cam/setup.md#mesh-bodies): asked before anything is made, so the
+// refusal changes nothing.
+static void RefuseOpenMeshPart(ui::AppState& state, uint64_t sourceId,
+                               const char* method) {
+  if (const Document* src = ui::PartDocById(state, sourceId))
+    if (const std::string why = cam::OpenMeshRefusal(src->GetBodies());
+        !why.empty())
+      throw std::runtime_error(std::string(method) + ": " + why);
+}
+
 std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                                  const std::string& m, const RpcParams& p) {
   bool ours = false;
@@ -1716,6 +1742,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     const uint64_t cfg =
         SourceConfiguration(state, sourceId, sourceName,
                             p.value("configuration", nlohmann::json(nullptr)));
+    RefuseOpenMeshPart(state, sourceId, "machine_part");
     const size_t tab =
         ui::CreateJobForPart(state, sourceId, p.value("name", std::string()));
     cam::JobDocument* made = ui::ActiveJob(state);
@@ -1793,13 +1820,9 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     const uint64_t cfg =
         SourceConfiguration(state, sourceId, sourceName,
                             p.value("configuration", nlohmann::json(nullptr)));
-    // A mesh body has no faces for a toolpath to follow
-    // (docs/interchange/README.md#mesh-bodies).
-    if (const Document* src = ui::PartDocById(state, sourceId))
-      for (const Body& b : src->GetBodies())
-        if (const std::string why = MeshBodyRefusal(b, "a CAM job");
-            !why.empty() && !b.reference)
-          throw std::runtime_error("add_job_part: " + why);
+    // A closed mesh body is a part the surface passes cut; an open one has
+    // no inside (docs/cam/setup.md#mesh-bodies).
+    RefuseOpenMeshPart(state, sourceId, "add_job_part");
     const uint64_t id = job->AddPart(sourceId, sourceName);
     job->FindPart(id)->configuration = cfg;
     job->BumpVersion();
@@ -2010,6 +2033,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
       ref.featureId = p.at("lay_face_up").value("feature_id", uint64_t{0});
       ref.name = p.at("lay_face_up").value("element", std::string());
       glm::dvec3 normal(0.0);
+      RefuseMeshFaceUp(ui::JobBodies(state), ref, partId);
       if (!cam::FaceNormalOf(ui::JobBodies(state), ref, normal, partId))
         throw std::runtime_error(
             "lay_face_up needs a FLAT face on this part; list_elements shows "
@@ -2576,6 +2600,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
         }
       }
       glm::dvec3 normal(0.0);
+      RefuseMeshFaceUp(ui::JobBodies(state), ref, partId);
       if (!cam::FaceNormalOf(ui::JobBodies(state), ref, normal, partId))
         throw std::runtime_error(
             "no planar face '" + ref.name + "' on feature " +

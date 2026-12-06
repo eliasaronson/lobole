@@ -3,11 +3,14 @@
 
 #include "core/cam/CamToolpath.h"
 
+#include "core/cam/CamNames.h"
 #include "core/cam/CamToolpathInternal.h"
 
 #include "core/Document.h"
 #include "core/FitStandards.h"
 #include "core/Measure.h"
+#include "core/mesh/Slice.h"
+#include "core/mesh/TriMesh.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -35,6 +38,8 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -84,8 +89,6 @@ bool ModelBoundsFramed(const std::vector<Body>& bodies, glm::dvec3& min,
   bool any = false;
   glm::dvec3 lo(0.0), hi(0.0);
   for (const Body& b : bodies) {
-    if (!b.shape.IsValid())
-      continue;
     glm::dvec3 bmin(0.0), bmax(0.0);
     // TIGHT. The default bound is computed from a B-spline's CONTROL POINTS,
     // which lie outside the surface -- fine for a broad phase, wrong for
@@ -94,8 +97,10 @@ bool ModelBoundsFramed(const std::vector<Body>& bodies, glm::dvec3& min,
     // 16 mm oversize across and the facing and profile passes cut air to
     // reach it (docs/cam/README.md#invariants). CADKernel.h says which answer
     // is for which purpose; this is the "what a PERSON or a script wants"
-    // case, and it is also what sets the work origin.
-    b.shape.GetBoundingBox(bmin, bmax, /*tight=*/true);
+    // case, and it is also what sets the work origin. A mesh body's box is
+    // its vertices', tight already.
+    if (!BodyBounds(b, bmin, bmax, /*tight=*/true))
+      continue;
     lo = any ? glm::min(lo, bmin) : bmin;
     hi = any ? glm::max(hi, bmax) : bmax;
     any = true;
@@ -328,6 +333,9 @@ glm::dquat SolveFaceUp(const glm::dvec3& normal, const glm::dquat& current) {
 namespace {
 struct SectionMemoEntry {
   std::vector<TopoDS_Shape> shapes; // handles: they keep the TShapes alive
+  // A mesh body has no shape: every one would match every other's null
+  // handle. Its mesh is the identity, held so the pointer cannot be reused.
+  std::vector<std::shared_ptr<const mesh::TriMesh>> meshes;
   double z = 0.0;
   double deflection = 0.0;
   std::vector<Loop> loops;
@@ -337,12 +345,12 @@ struct SectionMemo {
 };
 thread_local SectionMemo* t_sectionMemo = nullptr;
 
-bool SameShapes(const std::vector<TopoDS_Shape>& a,
-                const std::vector<Body>& b) {
-  if (a.size() != b.size())
+bool SameBodies(const SectionMemoEntry& e, const std::vector<Body>& b) {
+  if (e.shapes.size() != b.size())
     return false;
-  for (size_t i = 0; i < a.size(); i++)
-    if (!a[i].IsEqual(
+  for (size_t i = 0; i < b.size(); i++)
+    if (e.meshes[i] != b[i].mesh ||
+        !e.shapes[i].IsEqual(
             b[i].shape.GetShape())) // same TShape, location, orientation
       return false;
   return true;
@@ -368,15 +376,39 @@ std::vector<Loop> SectionLoops(const std::vector<Body>& bodies, double z,
   SectionMemo* memo = t_sectionMemo;
   if (memo != nullptr)
     for (const SectionMemoEntry& e : memo->entries)
-      if (e.z == z && e.deflection == deflection &&
-          SameShapes(e.shapes, bodies))
+      if (e.z == z && e.deflection == deflection && SameBodies(e, bodies))
         return e.loops;
   std::vector<Loop> loops;
+  // A mesh body's section is its slice's loops, as they are: the cap the
+  // Section tool draws for one is a triangulation with no wires to walk. An
+  // open mesh's slice does not close and gives no loop (a CAM job refuses
+  // an open mesh, docs/cam/setup.md#mesh-bodies).
+  std::vector<Body> breps;
+  for (const Body& b : bodies) {
+    if (!b.IsMesh()) {
+      breps.push_back(b);
+      continue;
+    }
+    const mesh::SliceResult slice = mesh::Slice(
+        *b.mesh, glm::dvec3(0.0, 0.0, z), glm::dvec3(0.0, 0.0, 1.0));
+    for (const mesh::SlicePolyline& pl : slice.polylines) {
+      if (!pl.closed || pl.points.size() < 3)
+        continue;
+      Loop loop;
+      loop.pts.reserve(pl.points.size());
+      for (const glm::dvec3& p : pl.points)
+        loop.pts.emplace_back(p.x, p.y);
+      loop.hole = pl.signedArea < 0.0;
+      loops.push_back(std::move(loop));
+    }
+  }
   // The section machinery the Section TOOL already uses (I3): one plane, the
   // filled cut face per body. Reusing it means a toolpath cannot disagree
   // with what the section view shows.
-  const std::vector<CADShape> caps = Measure::SectionCaps(
-      bodies, glm::dvec3(0.0, 0.0, z), glm::dvec3(0.0, 0.0, 1.0));
+  const std::vector<CADShape> caps =
+      breps.empty() ? std::vector<CADShape>{}
+                    : Measure::SectionCaps(breps, glm::dvec3(0.0, 0.0, z),
+                                           glm::dvec3(0.0, 0.0, 1.0));
   for (const CADShape& cap : caps) {
     if (!cap.IsValid())
       continue;
@@ -397,8 +429,10 @@ std::vector<Loop> SectionLoops(const std::vector<Body>& bodies, double z,
   }
   if (memo != nullptr) {
     SectionMemoEntry e;
-    for (const Body& b : bodies)
+    for (const Body& b : bodies) {
       e.shapes.push_back(b.shape.GetShape());
+      e.meshes.push_back(b.mesh);
+    }
     e.z = z;
     e.deflection = deflection;
     e.loops = loops;
@@ -438,6 +472,36 @@ glm::dmat4 BodyToSetup(const Setup& setup, uint64_t jobPartId) {
 // Same reason as SectionLoops above: placing bodies in the setup's frame is
 // OCC transforms, and the job tab draws them in a build with no toolpath
 // generator at all.
+namespace {
+// A mesh body placed in a setup's frame, memoised. A B-Rep moves by its
+// location (cheap); a mesh moves by copying every vertex, and this is asked
+// by ~30 callers, some every frame on the job tab. Holding the source keeps
+// its pointer from being reused for another mesh.
+std::shared_ptr<const mesh::TriMesh>
+PlacedMesh(const std::shared_ptr<const mesh::TriMesh>& src,
+           const glm::dmat4& m) {
+  struct Entry {
+    std::shared_ptr<const mesh::TriMesh> src, placed;
+    glm::dmat4 m{1.0};
+  };
+  static std::mutex mutex;
+  static std::vector<Entry> memo; // newest last
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const Entry& e : memo)
+      if (e.src == src && e.m == m)
+        return e.placed;
+  }
+  auto placed =
+      std::make_shared<const mesh::TriMesh>(mesh::Transformed(*src, m));
+  std::lock_guard<std::mutex> lock(mutex);
+  memo.push_back({src, placed, m});
+  if (memo.size() > 8)
+    memo.erase(memo.begin());
+  return placed;
+}
+} // namespace
+
 std::vector<Body> BodiesInSetupFrame(const Setup& setup,
                                      const std::vector<Body>& in) {
   if (SetupIsSquare(setup) && setup.placements.empty())
@@ -456,11 +520,63 @@ std::vector<Body> BodiesInSetupFrame(const Setup& setup,
       continue; // on the sheet, not cut this run
     const glm::dmat4 m = BodyToSetup(setup, b.jobPartId);
     Body copy = b; // keeps createdBy and the element map: names must survive
-    if (b.shape.IsValid())
+    if (b.IsMesh())
+      copy.mesh = PlacedMesh(b.mesh, m);
+    else if (b.shape.IsValid())
       copy = PlacedBody(b, m);
     out.push_back(std::move(copy));
   }
   return out;
+}
+
+std::string OpenMeshRefusal(const std::vector<Body>& bodies) {
+  for (const Body& b : bodies) {
+    if (b.reference || !b.IsMesh() || b.mesh->Closed())
+      continue;
+    const std::vector<double> loops = mesh::BoundaryLoops(*b.mesh);
+    const double longest =
+        loops.empty() ? 0.0 : *std::max_element(loops.begin(), loops.end());
+    char len[32];
+    std::snprintf(len, sizeof len, "%.1f", longest);
+    return "a CAM job needs a closed mesh, and body '" + b.name +
+           "' is open (" + std::to_string(loops.size()) + " boundary loop" +
+           (loops.size() == 1 ? "" : "s") + ", the longest " + len +
+           " mm): it has no inside to size the stock from or to section. "
+           "Close it where it was made (MeshLab: Close Holes; Blender: "
+           "Fill) and import it again";
+  }
+  return "";
+}
+
+std::string MeshOpRefusal(const std::vector<Body>& bodies, OpType type,
+                          const std::vector<Target>& targets) {
+  const auto isMesh = [&](const Target& t) -> const Body* {
+    for (const Body& b : bodies)
+      if (b.IsMesh() && b.createdBy == t.ref.featureId &&
+          (t.jobPartId == 0 || b.jobPartId == t.jobPartId))
+        return &b;
+    return nullptr;
+  };
+  const char* name = OpTypeName(type);
+  const std::string what =
+      std::string("a ") + (name != nullptr ? name : "this") + " operation";
+  const std::string way = "; surface_parallel and surface_waterline cut a "
+                          "mesh body, over the whole part";
+  for (const Target& t : targets)
+    if (const Body* b = isMesh(t))
+      return "body '" + b->name +
+             "' is a mesh: it has no face or edge to pick for " + what +
+             ". Leave the target out" + way;
+  if (OpTypeHas(type, OpField::TakesMesh))
+    return "";
+  // Aimed at B-Rep picks only: the mesh body beside them is not its
+  // business. With no pick, it would cut the whole part, mesh and all.
+  if (!targets.empty())
+    return "";
+  for (const Body& b : bodies)
+    if (b.IsMesh() && !b.reference)
+      return MeshBodyRefusal(b, what) + way;
+  return "";
 }
 
 uint64_t FramingKey(const Setup& setup) {

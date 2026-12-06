@@ -487,8 +487,9 @@ void StampBands(const Document& doc, Body& body);
 // face-up. This is what the plan meant by generating toolpaths in SETUP
 // SPACE: an orientation becomes a transform, not a rewrite.
 //
-// Element names survive: only the shape is transformed, so a machining
-// selection still resolves.
+// Element names survive: only the shape (or a mesh body's triangles, copied
+// once per framing and memoised) is transformed, so a machining selection
+// still resolves.
 [[nodiscard]] std::vector<Body> BodiesInSetupFrame(const Setup& setup,
                                                    const std::vector<Body>& in);
 
@@ -498,6 +499,18 @@ void StampBands(const Document& doc, Body& body);
 // setups of one job, or one operation cut at four indices, share that
 // fingerprint and not their outlines.
 [[nodiscard]] uint64_t FramingKey(const Setup& setup);
+
+// Why these bodies cannot be a job's part, or "": an OPEN mesh body, which
+// has no inside to size stock from or to section
+// (docs/cam/setup.md#mesh-bodies). A closed mesh body is a part; reference
+// bodies are skipped.
+[[nodiscard]] std::string OpenMeshRefusal(const std::vector<Body>& bodies);
+// Why an op of `type` aimed at `targets` cannot cut these bodies, or "": it
+// follows a face or an edge (no OpField::TakesMesh) on a mesh body, or it
+// picks a mesh body, which has no face to pick.
+[[nodiscard]] std::string MeshOpRefusal(const std::vector<Body>& bodies,
+                                        OpType type,
+                                        const std::vector<Target>& targets);
 
 // The outward normal of a planar face, or false when the ref names nothing
 // resolvable or something curved. Engine-side because both doors need it --
