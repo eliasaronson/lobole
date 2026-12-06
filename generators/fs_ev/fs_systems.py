@@ -1728,16 +1728,36 @@ def safety(D, g):
     TB = "Master switch panel tabs (frame weld-on)"
     D.part(TB, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
-    n = (0.0, -1.0, 0.0)
-    t1 = tab(D, g, TB, "Main hoop", (1153.0, -295.0, 470.0), n, [-24.0],
-             hole_a=(-12.0, 12.0), name="tab main hoop")
-    t2 = tab(D, g, TB, "Rear upper rail R", (1265.0, -290.0, 368.0), n,
-             [24.0], hole_a=(0.0,), name="tab rear upper rail")
-    yp = float(min(t1["o"][1], t2["o"][1]))      # the panel's inner face
-    x0, x1, z0, z1 = 1170.0, 1340.0, 382.0, 522.0
-    sw = [("TSMS", 1228.0, 475.0), ("LVMS", 1298.0, 475.0)]
-    jacks = [("TSMP +", 1220.0, 412.0), ("TSMP -", 1260.0, 412.0),
-             ("GND", 1300.0, 412.0)]
+    # the tabs on the tubes' inboard sides, the panel inboard of them: the
+    # TSMPs (TS parts) inside the RPE (EV 4.4.1: the hull of the hoop's
+    # leg and the rear upper rail, fs_hv.rpe_planes), the keys and the
+    # sockets facing outboard past the tubes. (Outboard of the tubes the
+    # sockets' collars stood 15-25 mm outside it.)
+    # (both on the rear upper rail, behind the firewall: a tab on the
+    # hoop's inboard side would pass through it)
+    n = (0.0, 1.0, 0.0)
+    # (the panel's foot over the TS cover, which ends at the rails'
+    # centrelines: the tabs pass it in notches, fs_bodywork)
+    t1 = tab(D, g, TB, "Rear upper rail R", (1245.0, -290.0, 368.0), n,
+             [38.0], hole_a=(-12.0, 12.0), name="tab rear upper rail 1",
+             b_hint=(0, 0, 1))
+    t2 = tab(D, g, TB, "Rear upper rail R", (1310.0, -285.0, 368.0), n,
+             [38.0], hole_a=(-12.0, 12.0), name="tab rear upper rail 2",
+             b_hint=(0, 0, 1))
+    yo = float(max(t1["o"][1], t2["o"][1]))      # the panel's outer face
+    yp = yo + 3.0                                # and its inner face
+    x0, x1, z0, z1 = 1182.0, 1340.0, 390.0, 522.0
+    for k_, t_ in enumerate((t1, t2)):
+        c_ = np.mean(t_["holes"], axis=0)
+        D._hv_passes.append({"name": f"master switch panel tab {k_ + 1}",
+                             "points": [[float(c_[0]), float(c_[1]) - 4.0,
+                                         350.0],
+                                        [float(c_[0]), float(c_[1]) - 4.0,
+                                         400.0]],
+                             "r": 22.0, "mirror": False})
+    sw = [("TSMS", 1228.0, 485.0), ("LVMS", 1298.0, 485.0)]
+    jacks = [("TSMP +", 1220.0, 436.0), ("TSMP -", 1260.0, 436.0),
+             ("GND", 1300.0, 436.0)]
     holes = [(float(h[2]) - z0, float(h[0]) - x0, HOLE["M5"])
              for h in t1["holes"] + t2["holes"]]
     for nm, x, z in sw:
@@ -1746,15 +1766,14 @@ def safety(D, g):
                   (z - z0, x + 30.0 - x0, HOLE["M4"])]
     for nm, x, z in jacks:
         holes.append((z - z0, x - x0, 12.0))
-    # plane y = yp, extruded -y (outboard): u = z, v = -x... use u=x, v=z:
-    # n = x cross z = -y
+    # plane y = yp, extruded -y (outboard): u = x, v = z, n = x cross z
+    # = -y
     D.body(MS, plate("panel", (x0, yp, z0), (1, 0, 0), (0, 0, 1),
                      rect(0, x1 - x0, 0, z1 - z0), 3.0,
                      [(b, a, d) for a, b, d in holes]))
-    yo = yp - 3.0
     SP = "Spacer 10 (master switch panel)"
     for i, t_ in enumerate((t1, t2)):
-        gap = float(t_["o"][1]) - yp
+        gap = yo - float(t_["o"][1])
         if gap > 0.3:
             if SP not in D.parts:
                 D.part(SP, "aluminum_6061_t6", made("turned", "6061 bar, "
@@ -1762,9 +1781,9 @@ def safety(D, g):
             for h in t_["holes"]:
                 D.body(SP, cyl(f"spacer {i} {h[0]:.0f}",
                                (h[0], float(t_["o"][1]), h[2]),
-                               (h[0], yp, h[2]), 5.0, HOLE["M5"] / 2))
+                               (h[0], yo, h[2]), 5.0, HOLE["M5"] / 2))
         for h in t_["holes"]:
-            D.bolt((h[0], yo, h[2]), (0, 1, 0), 3.0 + max(gap, 0.0)
+            D.bolt((h[0], yp, h[2]), (0, -1, 0), 3.0 + max(gap, 0.0)
                    + t_["t"], why=f"master switch panel to its tab on "
                    f"{t_['member']}")
     SWP = "Battery isolator (Hella 6EK 002 843-052)"
@@ -1810,7 +1829,9 @@ def safety(D, g):
         "envelope ESTIMATED: dia 12 through the panel, 30 long; EV 4.7: "
         "two TSMPs and a GND socket next to the master switches",
         verified=False), mass_g=36.0)
-    jl = {"TSMP +": SH.RED, "TSMP -": SH.BLACK, "GND": SH.GREEN}
+    # EV 4.7.8: the GND socket black; the TSMPs red, marked "TS+" and
+    # "TS-" on the panel's orange field (EV 4.7.4)
+    jl = {"TSMP +": SH.RED, "TSMP -": SH.RED, "GND": SH.BLACK}
     for nm, x, z in jacks:
         # Staubli's shrouded socket: the collar on the panel's face, the
         # body through it, the nut behind
@@ -1829,6 +1850,60 @@ def safety(D, g):
                 (MS, (x, yp - 1.5, z), "cylinder", 6.0, None),
                 f"{nm} socket held in the panel by its nut")
     out["master_switches"] = {nm: [x, float(yo), z] for nm, x, z in sw}
+    # the sockets' backs, where the TSMP leads end (fs_hv.tsmp_leads)
+    out["tsmp_backs"] = {nm: [x, float(yp + 22.0), z] for nm, x, z in
+                         jacks}
+    # EV 4.7.5: a non-conductive cover over the three sockets, opened
+    # without tools and always held to the car: a printed PETG hood on a
+    # hinge pin along its top edge (its knuckles printed on the hood and
+    # on a strip screwed to the panel by the sockets' own nuts' studs)
+    CV = "TSMP cover (PETG, hinged)"
+    D.part(CV, "petg", made("printed", "PETG hood, its hinge knuckles "
+           "printed on; a 3 mm stainless pin; marked 'TS+ TS- GND' on an "
+           "orange field (EV 4.7.4)"), print_process=("fdm", "petg"))
+    xs = [x for _, x, _ in jacks]
+    cx0, cx1 = min(xs) - 22.0, max(xs) + 22.0
+    cz0, cz1 = min(z for *_, z in jacks) - 20.0, \
+        max(z for *_, z in jacks) + 16.0
+    depth = 16.0                       # past the collars' 8 mm
+    D.body(CV, SH.rplate("hood face", (cx0, yo - depth + 2.0, cz0), (1, 0, 0),
+                         (0, 0, 1), rect(0, cx1 - cx0, 0, cz1 - cz0), 2.0,
+                         3.0, look=SH.ORANGE))
+    for nm_, zz in (("hood bottom", cz0), ("hood top", cz1 - 2.0)):
+        D.body(CV, plate(nm_, (cx0, yo - depth + 2.0, zz), (1, 0, 0),
+                         (0, 1, 0), rect(0, cx1 - cx0, 0, depth - 2.0), 2.0))
+    for nm_, xx in (("hood side 1", cx0), ("hood side 2", cx1 - 2.0)):
+        D.body(CV, plate(nm_, (xx, yo - depth + 2.0, cz0 + 2.0), (0, 1, 0),
+                         (0, 0, 1), rect(0, depth - 2.0, 0,
+                                         cz1 - cz0 - 4.0), 2.0))
+    D.body(CV, cyl("hinge knuckle", (cx0 + 10.0, yo - 3.0, cz1 + 3.0),
+                   (cx1 - 10.0, yo - 3.0, cz1 + 3.0), 3.0))
+    D.joint("clip", (CV, ((cx0 + cx1) / 2.0, yo, cz0 + 1.0), "plane", None,
+                     (0, 1, 0)),
+            (MS, ((cx0 + cx1) / 2.0, yo, cz0 + 1.0), "plane", None,
+             (0, -1, 0)), "the TSMP cover on its hinge on the panel "
+            "(mechanically linked, EV 4.7.5)")
+    # the GND socket's lead to the panel (aluminium, on welded tabs): its
+    # lug under the panel's lower screw (EV 4.7.8: connected to LVS ground)
+    gx, gz = jacks[2][1], jacks[2][2]
+    D.route("GND measuring point lead", "lv",
+            [(gx, yp + 22.0, gz), (gx, yp + 32.0, gz - 4.0),
+             (gx - 16.0, yp + 18.0, gz - 22.0),
+             (gx - 16.0, yp + 6.0, gz - 24.0), (gx - 16.0, yp, gz - 24.0)],
+            3.0, part="GND measuring point lead (FLRY-B 1.5 mm2, black)",
+            mirror=False, source=bought("Coroplast", "FLRY-B 1.5 mm2 black "
+                                        "with a ring lug", None, None,
+                                        "OD 2.4 (drawn 3.0 for the lug's "
+                                        "sleeve)", verified=False),
+            material="copper", kg_m=0.02)
+    D.joint("clamp", ("GND measuring point lead (FLRY-B 1.5 mm2, black)",
+                      (gx - 16.0, yp, gz - 24.0), "plane", None, None),
+            (MS, (gx - 16.0, yp, gz - 24.0), "plane", None, (0, 1, 0)),
+            "the GND lead's lug on the panel's inner face (its screw)")
+    D.joint("clamp", ("GND measuring point lead (FLRY-B 1.5 mm2, black)",
+                      (gx, yp + 22.0, gz), "plane", None, None),
+            (TJ, (gx, yp + 22.0, gz), "plane", None, None),
+            "the GND lead on its socket's terminal")
     # --- side shutdown buttons (T 11.4.3): on the main hoop's legs behind
     # the driver, at about head height; left built, right mirrored --------
     SB = "Side shutdown button panel"
@@ -2589,20 +2664,25 @@ def harness(D, g, info):
     they pass a wall; the coolant hoses."""
     C = SC.CABLE
     e = D._enc
-    # --- HV DC: the TSAC's connector (left wall) to the enclosure --------------
-    plug = "HV connector plug (TE HVA280, 2-pole, HVIL)"
+    # --- HV DC: the TSAC's connector (left wall) up to the junction box
+    # (the HVD in DC+, the officials' logger in DC-) and down to the
+    # enclosure (fs_hv) -------------------------------------------------------
+    plug = "HV connector plug (Amphenol ePower-Lite, 2-pole, HVIL)"
     D.part(plug, "plastic_white", bought(
-        "TE Connectivity", "4-2103177-1 (HVA280 2-position plug, shunted "
-        "HVIL)", None, None, "envelope ESTIMATED 50 x 35 x 40 mm",
+        "Amphenol", "ePower-Lite 2-pole plug, 5.7 mm RADSOK, HVIL, for "
+        "16 mm2 (ELP2 series)", None, None, "rated 100 A with 16 mm2 "
+        "(Amphenol's ePower-Lite sheet: 16 mm2 max. 100 A); the exact "
+        "part number and the envelope (50 x 35 x 40 mm) ESTIMATED",
         verified=False), mass_g=90.0)
     import fs_accumulator as A
+    import fs_hv as HV
     # the TSAC's HV connector: fs_accumulator.electrical_items' (its outer
     # face at the left wall's YO + 25)
     hx0, hx1 = A.XW0 + 15.0, A.XW0 + 75.0
     hy = A.YO + 25.0
     hz = A.Z_FLOOR + 65.0
-    # TE's HVA280 plug: the moulded body on the header, its latch lever
-    # over it, the two cables' seals leaving its back (outboard: +y)
+    # the plug: the moulded body on the header, its latch lever over it,
+    # the two cables' seals leaving its back (outboard: +y)
     D.body(plug, SH.rplate("plug body", (hx0 + 1.0, hy + 22.0, hz - 24.0),
                            (1, 0, 0), (0, 0, 1),
                            rect(0, hx1 - hx0 - 2.0, 0, 48.0), 22.0, 6.0,
@@ -2619,43 +2699,27 @@ def harness(D, g, info):
     D.joint("clip", (plug, ((hx0 + hx1) / 2, hy, hz), "plane", None,
                      (0, -1, 0)),
             ({"ext": ["Accumulator", "TSAC box", "TSAC open",
-                      "TSAC HV connector (TE HVA280 header)"]},
+                      A.HV_HEADER]},
              ((hx0 + hx1) / 2, hy, hz), "plane", None, (0, 1, 0)),
             "the plug latched on the TSAC's HV connector (HVIL)")
-    # (28 mm apart in z: their grommeted holes in the firewall, 16 over
-    # the cable, stay apart)
-    for k, dz in enumerate((-14.0, 14.0)):
-        z = hz + dz
-        px = hx0 + 20.0 + 20.0 * k      # out of its seal in the plug's back
-        y0 = hy + 40.0                  # inboard of the rear bay's first
-        #                                 diagonal (y 282 at its height)
-        yw = 178.0 - 12.0 * k           # through the enclosure's rear wall
-        pts = [(px, hy + 22.0, z), (px, hy + 50.0, z), (1228.0, y0, z),
-               (1196.0, y0, z), (1188.0, 225.0, z),
-               (1160.0, 225.0, z),        # square through the firewall
-               (e["x1"] + 8.0, yw, z), (INV_X[1] - 1.5, yw, z)]
-        D.route(f"HV DC {'+-'[k]}", "hv", pts, C["hv_dc_16"]["od_mm"],
-                part="HV DC cables (Coroplast 9-2611 16 mm2)", mirror=False,
-                source=bought("Coroplast", "9-2611 (FHLR2GCB2G 16 mm2, "
-                              "orange, shielded)", None, None,
-                              "OD 10.2; kg/m ESTIMATED (Coroplast gives "
-                              "none)"), material="copper",
-                kg_m=C["hv_dc_16"]["kg_m"])
-        D._enc_wall_holes["rear"].append((yw, z,
-                                          C["hv_dc_16"]["od_mm"] + 2.0))
-        cp = "HV DC cables (Coroplast 9-2611 16 mm2)"
-        D.joint("clamp", (cp, pts[-1], "plane", None, None),
-                ("AMK 2WD inverter", pts[-1], "plane", None, (1, 0, 0)),
-                f"HV DC {'+-'[k]} on the inverter's DC terminal (lug)")
+    D._dc_runs = HV.dc_runs(D, hx0, hy, hz, D._jb_ends, INV_X[1] - 1.5,
+                            e["x1"])
+    # the BSPD's current sensor (T 11.6.6, 11.6.9: outside the TSAC):
+    # clamped round DC+ out where it leaves the junction box
+    HV.bspd_sensor(D, D._dc_runs)
+    # the TSMPs' leads, from the box's DC link side to the sockets
+    HV.tsmp_leads(D, D._jb_ends, info["safety"]["tsmp_backs"])
     # --- phase cables to the rear motor (left; the right mirrored) -------------
     ph = C["hv_phase"]
     # each phase cable ends in an M20 gland in its motor's end cap
     # (corner_mounting.GLAND: the lead's strain relief, EV 4.5.8)
     GL = "Motor lead gland (M20 x 1.5)"
     D.part(GL, "plastic_black", bought(
-        "Lapp", "SKINTOP MS-M 20x1.5 (nickel-plated brass) with its lock "
-        "nut, two a side", 2 * 18.0, None, "AF 24 nut, a 20 mm dome "
-        "(Lapp's drawing); ESTIMATED", verified=False), mirror=True,
+        "Lapp", "SKINTOP MS-M BRUSH 20x1.5 (EMC, nickel-plated brass) "
+        "with its lock nut, two a side: the screens contacted all round, "
+        "the motor's housing grounded through them (EV 4.5.9, EV 3.1)",
+        2 * 18.0, None, "AF 24 nut, a 20 mm dome (Lapp's drawing); "
+        "ESTIMATED", verified=False), mirror=True,
         mass_g=2 * 18.0)
     gl_end = {}
     for ax in ("front", "rear"):
@@ -2700,12 +2764,12 @@ def harness(D, g, info):
     # front plate into a conduit along the cockpit's side (left; mirrored)
     xf = D._front["x"]
     pts = [(830.0, 191.0, 180.0), (830.0, e["yo"] + 14.0, 180.0),
-           (800.0, 238.0, 180.0), (xf + 10.0, 242.0, 180.0),
-           (xf - 30.0, 242.0, 180.0), (690.0, 248.0, 240.0),
-           (640.0, 244.0, 342.0), (300.0, 236.0, 345.0),
-           (250.0, 222.0, 332.0), (195.0, 212.0, 300.0),
-           (190.0, 208.0, 200.0), (130.0, 205.0, 188.0),
-           (45.0, 205.0, 186.0), (36.0, 250.0, 186.0),
+           (800.0, 240.0, 180.0), (xf + 10.0, 246.0, 180.0),
+           (xf - 30.0, 246.0, 180.0), (690.0, 251.0, 240.0),
+           (640.0, 246.0, 337.0), (300.0, 237.0, 338.0),
+           (250.0, 219.0, 327.0), (195.0, 210.0, 298.0),
+           (190.0, 208.0, 200.0), (130.0, 203.0, 188.0),
+           (45.0, 203.0, 186.0), (36.0, 250.0, 186.0),
            (28.0, 320.0, 188.0),
            (gl_end["front"][0], gl_end["front"][1] - 25.0, 194.0),
            tuple(gl_end["front"])]
@@ -2714,11 +2778,13 @@ def harness(D, g, info):
     # with the corner, the car's cable route (its section the trefoil's,
     # its bend the moving one, its cut length checked over the travel and
     # the lock by stage_systems.routes_over_motion)
-    k_end = pts.index((130.0, 205.0, 188.0)) + 1
+    k_end = pts.index((130.0, 203.0, 188.0)) + 1
+    # (its corners on the duct's 30 mm former: the trefoil on the duct's
+    # axis)
     D.route("phase cable front L", "hv",
             pts[:k_end] + [tuple(np.add(PHASE_FRONT_OUT, (1.0, 0, 0)))],
             ph["od_mm"], part=PHASE_PART, mirror=True,
-            material="copper", kg_m=ph["kg_m"])
+            material="copper", kg_m=ph["kg_m"], bend_r=30.0)
     D._enc_wall_holes["left"].append((830.0, 180.0, ph["od_mm"] + 2.0))
     D._enc_wall_holes["right"].append((830.0, 180.0, ph["od_mm"] + 2.0))
     D.joint("clamp", (PC, pts[0], "plane", None, None),
@@ -2727,30 +2793,20 @@ def harness(D, g, info):
     qf, _ = on_route(pts, ENC["x"][0] - 1.75)
     D._front["pass"] += [(float(qf[1]), float(qf[2]), 20.0),
                          (-float(qf[1]), float(qf[2]), 20.0)]
-    # the conduit in the cockpit (T 4.8.1: TS wiring behind two layers):
-    # PVC-sheathed steel flexible conduit, metal toward the cable, the
-    # insulator toward the driver
-    xg = ENC["x"][0] - 1.0            # into the front plate, past its FR4
+    # the duct in the cockpit (T 4.8.1, 4.8.7: TS wiring behind two
+    # layers, 0.5 mm aluminium toward it, an insulator toward the driver):
+    # from the front plate's FR4 face along the cables to the footwell
+    # (fs_hv.front_duct)
+    xg = ENC["x"][0] - 2.5            # the front plate's FR4 face
     q, _ = on_route(pts, xg + 1e-6)
-    cpts = [tuple(q)] + [p for p in pts[4:12]] + [PHASE_FRONT_OUT]
-    qm = q - np.array([1.0, 0.0, 0.0]) * 0.75     # mid-FR4
-    D.joint("clamp", ("TS conduit (Flexicon FPAS16)", tuple(qm),
-                      "cylinder", 10.0, None),
-            ("TS bay front plate insulator (FR4)", tuple(qm), "cylinder",
-             10.0, None), "the conduit in its gland on the front plate",
-            mirror=True)
-    D.route("TS conduit front L", "conduit", cpts, 20.0, wall=2.6,
-            bend_r=2.0 * ph["od_mm"],
-            part="TS conduit (Flexicon FPAS16)", mirror=True,
-            source=bought("Flexicon", "FPAS16 (PVC-covered galvanised steel "
-                          "flexible conduit, 16 mm)", None, None,
-                          "OD 20.5 ESTIMATED; 0.25 kg/m ESTIMATED",
-                          verified=False), material="steel", kg_m=0.25)
+    cpts = [tuple(q)] + [p for p in pts[4:12]] + [DUCT_END]
+    info["duct"] = HV.front_duct(D, cpts)
+    info["footwell_cover"] = HV.footwell_cover(D, g)
     # the front phase cables' motor leads: the car's route (from the
     # conduit's end to the gland)
     tail = [PHASE_FRONT_OUT] + PHASE_FRONT_LAY + [pts[-1]]
-    CO = "TS conduit (Flexicon FPAS16)"
-    zo = unit((-20.0, 0.0, -0.5))       # out of the conduit, along it
+    CO = HV.DUCT_AL
+    zo = unit((-20.0, 0.0, -0.5))       # out of the duct, along it
     for tag, o, z in (("", tail[0], zo), (" (R)", mir(tail[0]), mir(zo))):
         D.frame(CO, f"phase cable out{tag}", o, z, ph["od_mm"] + 1.0,
                 stub_mm=0.01)
@@ -2769,7 +2825,7 @@ def harness(D, g, info):
                  "sheets' unfixed laying; LAPP gives 4 x fixed only)")
     D.app_route(PHASE_FRONT, "cable", PHASE_TYPE,
                 [{"stop": (CO, "phase cable out"),
-                  "r": (CO, "phase cable out (R)"), "name": "conduit end"},
+                  "r": (CO, "phase cable out (R)"), "name": "duct end"},
                  {"stop": (GL, "front lead"), "r": (GL, "front lead (R)"),
                   "name": "gland"}],
                 tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
@@ -2792,7 +2848,11 @@ PHASE_SOURCE = bought("LAPP", "OLFLEX HV EV T6 FHLR2GCB2G 1x4 mm2 "
 PHASE_TYPE = "fs_hv_phase_trefoil_3x4"
 # the front ones from the conduit's end to the gland: the car's route
 PHASE_FRONT = "Phase cables front (motor lead)"
-PHASE_FRONT_OUT = (65.0, 205.0, 186.5)       # the conduit's end
+PHASE_FRONT_OUT = (65.0, 203.0, 186.5)       # where the lead leaves
+#                                              the duct's fixed run (the
+#                                              duct goes on 10 mm into its
+#                                              footwell cover)
+DUCT_END = (55.0, 203.0, 186.4)
 # where the app lays it at static (its 300 mm free between the conduit's
 # end and the gland: the route part's Curve3D sampled, the harness round):
 # the generator's copy of its path, for the side panel's opening and EV
@@ -2802,8 +2862,10 @@ PHASE_FRONT_LAY = [(13.3, 212.2, 185.5), (-14.8, 231.9, 185.7),
                    (-8.9, 333.8, 190.0), (5.9, 371.7, 191.8),
                    (18.6, 406.4, 193.3)]
 # its cut length: over the travel and the lock (routes_over_motion) the
-# shortest run keeping its 43 mm bend is 284 mm at worst; at 300 it keeps
-# 44.9 mm and reaches with 5 % to spare (at 330 its slack bent it on 30)
+# shortest run keeping its 43 mm bend was 284 mm at worst from x 65 (at
+# 300 it kept 44.9 mm, 5 % to spare; at 330 its slack bent it on 30). (A
+# duct ending 20 mm further aft, the lead leaving it along -x, needed
+# 283-293 mm and bent on 39-41 mm: it ends where the conduit did.)
 PHASE_FRONT_LEN = 300.0
 
 
@@ -2826,8 +2888,8 @@ def clips(D, g):
     # hoses each on a tab on the rear bay's first diagonal, at the points
     # plumbing() routed them through (D._hose_clips)
     for rn, mname, xs, mirror, d, nz, side in (
-            ("TS conduit front L", "SIS upper L", (600.0, 520.0), True,
-             20.0, None, 1.0),
+            ("TS duct front L", "SIS upper L", (600.0, 520.0), True,
+             40.0, None, 1.0),
             ("phase cable rear L", "Rear lower rail L", (1262.0,), True,
              12.0, None, 1.0),
             ("hose to the rear motor", "Rear bay diagonal 1 L", (1210.0,),
@@ -3464,9 +3526,13 @@ def design(g=None):
         F.place_templates(g)
     D = Design()
     st, pd, se, fw, hr, rm = C.cockpit(g)
-    info = {}
+    info = {"firewall": fw, "st": st}
     D.group = "TS bay and inverters"
     info["ts_bay"] = ts_bay(D, g)
+    # the TS junction box over the TSAC: the HVD, the officials' logger,
+    # the discharge circuit, the TSMPs' resistors (fs_hv)
+    import fs_hv
+    D._jb_ends = fs_hv.junction_box(D, g, info)
     D.group = "LV system"
     info["lv_battery"] = lv_battery(D, g)
     info["lv_plate"] = lv_plate(D, g)
@@ -3485,6 +3551,10 @@ def design(g=None):
     D.group = "TS bay and inverters"
     front_plate(D, g)
     enclosure_walls(D)
+    info["bay_skirt"] = fs_hv.bay_skirt(D, g)
+    # grounding and bonding (EV 3.1, EV 6.3.6, T 11.1.7)
+    D.group = "Harness"
+    fs_hv.grounding(D, g, info)
     # round 4: the IA and AIP, the driver's harness, the jacks' and the
     # push bar's points (fs_safety); the brake lines (fs_brakes)
     import fs_brakes
@@ -3511,7 +3581,11 @@ def design(g=None):
             "motor_tails": D._motor_tails,
             "hose_anchor": D._hose_anchor,
             "motor_tail_routes": D._motor_tail_routes,
-            "route_types": D.route_types, "ext_frames": D.ext_frames}
+            "route_types": D.route_types, "ext_frames": D.ext_frames,
+            "duct_boxes": getattr(D, "_duct_boxes", []),
+            "front_poly": D._front_poly, "front_x": D._front["x"],
+            "enc": D._enc, "skirt": getattr(D, "_skirt", None),
+            "hv_passes": getattr(D, "_hv_passes", [])}
     out["motion_hoses"] = motion_hoses(out)
     return out
 
@@ -3548,6 +3622,8 @@ def write_bodywork_snapshot(D):
                            "r": r["od"] / 2.0 if r["name"] != PHASE_FRONT
                            else 20.0, "mirror": True})
         passes += r.get("body_passes", [])     # the LV loom's (fs_loom)
+    # the TS junction box's glands and spacers through the TS cover (fs_hv)
+    passes += D.get("hv_passes", [])
     # the front brake hoses through the footwell's sides, at every pose
     # of fs_brakes.hose_poses (the suspension's travel by the rack's lock)
     import fs_brakes

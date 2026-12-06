@@ -124,6 +124,22 @@ VIEWS = {
                   ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
     "loom_footwell": ((100.0, 250.0, 750.0), (-250.0, -180.0, 320.0),
                       ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    # the tractive system outside the TSAC (fs_hv): the junction box with
+    # the HVD (with the bodywork: what a marshal sees), its inside, the HV
+    # DC runs, the grounding straps, the front duct and its footwell
+    # cover, the TSMPs
+    "hv_junction_box": ((1150.0, 650.0, 950.0), (1470.0, 0.0, 450.0),
+                        ("Aero (car)",)),
+    "hv_ts_run": ((1120.0, 750.0, 620.0), (1330.0, 120.0, 260.0),
+                  ("Bodywork (car)", "Aero (car)")),
+    "hv_grounding": ((1380.0, 20.0, 520.0), (1380.0, 250.0, 110.0),
+                     ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "hv_duct": ((760.0, -250.0, 820.0), (430.0, 235.0, 300.0),
+                ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "hv_footwell_cover": ((280.0, -150.0, 520.0), (20.0, 215.0, 190.0),
+                          ("Bodywork (car)", "Aero (car)")),
+    "hv_tsmp": ((1280.0, -850.0, 620.0), (1255.0, -260.0, 440.0),
+                ("Aero (car)",)),
     # the front phase cable and the motor's coolant tails at the corner
     "front_corner_top": ((150.0, 300.0, 900.0), (0.0, 450.0, 240.0),
                          ("Bodywork (car)", "Aero (car)")),

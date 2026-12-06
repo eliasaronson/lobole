@@ -45,18 +45,24 @@ RULES = [
      r"^Top panel|^Cockpit surround|^TS cover|^Floor closeout|"
      r"^Bodywork"),
     ("TS bay and inverters", r"^Inverter|^AMK|^TS bay"),
+    ("TS junction box (HVD, logger)", r"^TS junction box|^HVD|^Data logger|"
+     r"^Discharge|^TSMP resistor|^Cable gland|^TSAL red|"
+     r"\(TS junction box\)"),
     ("Cooling", r"^Radiator|^Coolant|^Pump|^Header tank|^Hose clamps|"
      r"^Cold plate|^Motor coolant|^P-clip 16|\(radiator\)"),
     ("LV system", r"^LV (battery|electronics|fuse)|^VCU|^DC-DC|^BSPD|"
      r"^Shutdown circuit board|^Inertia switch|\(LV plate\)"),
     ("Shutdown and lights", r"^Master switch|^Battery isolator|"
-     r"^TS measuring|^Side shutdown|^Shutdown button|^TSAL|^Brake light|"
+     r"^TS measuring|^TSMP cover|^Side shutdown|^Shutdown button|^TSAL|"
+     r"^Brake light|"
      r"\(master switch panel\)"),
     ("Dash and driver controls", r"^Dash|^Display|indicator \(|"
      r"^Ready-to-drive|^TS on button|^Cockpit shutdown|^Wheel |^Paddle|"
      r"^Accelerator|^APPS|^BSE"),
-    ("Harness and cables", r"^HV |^Phase cables|^TS conduit|^LV harness|"
-     r"^Motor lead gland|^P-clip|\(harness clips\)|^Harness clip"),
+    ("Harness and cables", r"^HV |^Phase cables|^TS duct|^TSMP lead|"
+     r"^LV harness|^Motor lead gland|^P-clip|\(harness clips\)|"
+     r"^Harness clip|^Ground strap|^LVS ground|^IMD chassis|"
+     r"^GND measuring"),
     ("Frame weld-on tabs", r"\(frame weld-on\)|^Firewall stand-offs|"
      r"^Nose brackets|^Undertray tabs"),
 ]

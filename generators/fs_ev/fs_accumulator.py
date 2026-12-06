@@ -322,6 +322,10 @@ def _floor_item(name, src, mass_g, x, y, h, foot_axis, size="M5",
             "hold": ("floor", size, screws)}
 
 
+HV_HEADER = "TSAC HV connector (Amphenol ePower-Lite header)"
+A_FLOOR_Y = W_IN / 2.0   # the bay's inside half-width
+
+
 def electrical_items():
     xm = (XA + 5.0 + XB - 5.0) / 2.0      # the AIR box's inside, mid x
     items = [
@@ -335,9 +339,11 @@ def electrical_items():
             at=((0, 0, 0), (0, 70.0, 0)),
             why="the two AIRs (EV 5.6.1), in the FR4 box (EV 5.5.17)"),
         _floor_item(
-            "TSAC main fuse (Littelfuse L70QS200)", _src(
-                "bought", "Littelfuse", "L70QS200.V (700 V, 200 A) in its "
-                "bolted holder", verified=False, note="envelope ESTIMATED"),
+            "TSAC main fuse (Littelfuse L70QS100)", _src(
+                "bought", "Littelfuse", "L70QS100.V (700 V AC/DC, 100 A, "
+                "aR, 50 kA DC) in its bolted holder", verified=False,
+                note="the TS's weakest part is the connector's 100 A (EV "
+                "3.2.2: fs_hv.rating_walk); envelope ESTIMATED"),
             150.0, (xm - 33.0, xm + 33.0), (-26.0, -4.0), 22.0, "x",
             why="the TSAC's main fuse (EV 5.6.2), in the FR4 box"),
         _floor_item(
@@ -370,14 +376,36 @@ def electrical_items():
     ams = {"part": "TSAC AMS master board", "source": _src(
         "made", process="machined", note="our board: FR4 routed to its "
         "outline and populated (the drawing is the outline and its "
-        "holes)"), "mass_g": 150.0,
+        "holes); its TS area carries the TSAL green light's relay-state "
+        "and voltage detection (EV 4.10.3, 4.10.4: inside the TSAC; "
+        "independent of the red one in the TS junction box, EV 4.10.6)"),
+        "mass_g": 150.0,
         "why": "the AMS master (EV 5.8), the segments' slaves on isoSPI",
         "boxes": [("board (envelope)", (XA + 68.0, XB - 4.0), (64.0, 194.0),
                    (Z_FLOOR, Z_FLOOR + 20.0))],
         "at": [(0.0, 0.0, 0.0)]}
     ams["hold"] = ("floor", "M4", [(XA + 72.0, 69.0), (XB - 8.0, 69.0),
                                    (XA + 72.0, 189.0), (XB - 8.0, 189.0)])
-    items += [imd, ams]
+    # the AMS's TS current sensor (EV 5.8.3, in the TSAC: EV 5.8.2):
+    # Isabellenhuette's IVT-S on the DC- lead, standing on its edge on a
+    # foot in the strip between the AIR box and the right wall
+    yb0 = -A_FLOOR_Y + 4.0
+    ivt = {"part": "TSAC current sensor (Isabellenhuette IVT-S-300-U3)",
+           "source": _src("bought", "Isabellenhuette", "IVT-S-300-U3-I-"
+                          "CAN2-12/24 (300 A, 3 voltage channels, CAN)",
+                          verified=False, note="83.2 x 84 x 16.2 mm, 133 g "
+                          "(Rhopoint's IVT-S listing); the AMS reads the TS "
+                          "current on its CAN"), "mass_g": 133.0 + 20.0,
+           "why": "the AMS's TS current (EV 5.8.3)",
+           "boxes": [("foot", (XA + 3.0, XA + 94.0), (yb0, yb0 + 27.0),
+                      (Z_FLOOR, Z_FLOOR + FOOT_T)),
+                     ("sensor (envelope)", (XA + 7.0, XA + 90.2),
+                      (yb0 + 9.0, yb0 + 25.2),
+                      (Z_FLOOR + FOOT_T, Z_FLOOR + FOOT_T + 84.0))],
+           "at": [(0.0, 0.0, 0.0)],
+           "hold": ("floor", "M4", [(XA + 12.0, yb0 + 4.5),
+                                    (XA + 85.0, yb0 + 4.5)])}
+    items += [imd, ams, ivt]
     # the fans: four, two stacks of two, the top one under the lid
     fz0 = FAN_Z[0]
     fh = FAN["size_mm"][2]
@@ -398,11 +426,14 @@ def electrical_items():
     # on the left wall's outside, facing outboard (EV 5.5.19)
     hz = (Z_FLOOR + 40.0, Z_FLOOR + 90.0)
     items.append({
-        "part": "TSAC HV connector (TE HVA280 header)", "source": _src(
-            "bought", "TE Connectivity", "HVA280 2-position header, "
-            "shunted HVIL (mates 4-2103177-1)", verified=False,
-            note="envelope ESTIMATED 60 x 25 x 50 mm; the mass with its "
-            "internal leads an estimate"), "mass_g": 250.0,
+        "part": HV_HEADER, "source": _src(
+            "bought", "Amphenol", "ePower-Lite 2-pole header, 5.7 mm "
+            "RADSOK, HVIL, for 16 mm2 (ELP2 series)", verified=False,
+            note="16 mm2 max. 100 A (Amphenol's ePower-Lite sheet); it "
+            "replaces TE's HVA280 (40 A at 85 C, under a 200 A fuse: EV "
+            "3.2.2); the exact part number and the envelope (60 x 25 x 50 "
+            "mm) ESTIMATED; the mass with its internal leads an estimate"),
+        "mass_g": 250.0,
         "why": "the TS connector (EV 5.5.19)",
         "boxes": [("header (envelope)", (XW0 + 15.0, XW0 + 75.0),
                    (YO, YO + 25.0), hz)],

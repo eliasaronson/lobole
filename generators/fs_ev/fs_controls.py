@@ -674,6 +674,16 @@ def firewall_rays(L, outline, x_fw, n=9):
             fx = x0 + (x1 - x0) * j / (n - 1)
             src.append((x0, fy, fz))          # front face
             src.append((fx, fy, z1))          # top face
+    # the TS parts over the TSAC: the junction box and the HVD's plug on
+    # it (fs_hv; every TS part's lines are stage_systems' check, this is
+    # what sets the firewall's height)
+    for (bx0, bx1), (by0, by1), (bz0, bz1) in ts_boxes_over_tsac():
+        for i in range(n):
+            for j in range(n):
+                fy = by0 + (by1 - by0) * i / (n - 1)
+                fx = bx0 + (bx1 - bx0) * j / (n - 1)
+                src.append((fx, fy, bz1))     # its top
+                src.append((bx0, fy, bz0 + (bz1 - bz0) * j / (n - 1)))
     worst_z, miss = -1e9, 0
     for s in src:
         for q in drv:
@@ -687,6 +697,14 @@ def firewall_rays(L, outline, x_fw, n=9):
                 miss += 1
     return {"rays": len(src) * len(drv), "highest_crossing_z": worst_z,
             "missed": miss, "driver_cut_z": z_cut}
+
+
+def ts_boxes_over_tsac():
+    """The boxes (x, y, z ranges) of the TS parts that stand over the
+    TSAC behind the main hoop: the TS junction box with its lid and the
+    HVD's plug on it (fs_hv.firewall_sources)."""
+    import fs_hv
+    return fs_hv.firewall_sources()
 
 
 def _inside(pt, poly):

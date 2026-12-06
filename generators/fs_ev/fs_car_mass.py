@@ -248,7 +248,9 @@ def system_of(lf):
 # that weighing the car imports nothing of the systems' layout
 SYSTEMS_GROUPS = [
     ("inverters", ("AMK 2WD inverter", "Inverter enclosure", "TS bay",
-                   "Cold plate pipes")),
+                   "Cold plate pipes", "TS junction box", "HVD", "Data logger",
+                   "Discharge", "TSMP resistor", "Cable gland", "TSAL red",
+                   "Spacer 12 (TS junction box)")),
     ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs", "hose ",
                  "Spacer 10 (radiator)")),
     ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
@@ -260,7 +262,9 @@ SYSTEMS_GROUPS = [
                            "Ready-to-drive", "AMS indicator",
                            "IMD indicator", "TS off", "Steering quick",
                            "Accelerator", "APPS", "BSE", "Brake pressure")),
-    ("harness", ("HV ", "Phase cables", "TS conduit", "LV harness",
+    ("harness", ("HV ", "Phase cables", "TS duct", "TSMP lead",
+                 "LV harness", "Ground strap", "Ground stud", "LVS ground",
+                 "IMD chassis", "GND measuring", "BSPD current sensor",
                  "P-clip", "Harness clip", "Spacer 10 (harness")),
     ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
                      "Spacer 10 (brake")),
@@ -283,7 +287,10 @@ SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 # the realism round
                 "Dash cowl", "Display mount", "Pump bracket",
                 "Paddles (CFRP)",
-                "Paddle brackets")
+                "Paddle brackets",
+                # the HV round (fs_hv)
+                "TS junction box", "TSAL red detection board", "TS duct",
+                "Ground stud tabs", "TSMP cover")
 
 
 # `Systems (car)`'s sub-assemblies (fs_systems.GROUPS) and the mass

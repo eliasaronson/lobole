@@ -111,6 +111,49 @@ def build_body(d, b):
         return add(d, {"type": "Extrude", "name": b["name"],
                        "sketch_id": sk, "distance": float(y1 - y0),
                        "mode": "new_body", "end_mode": "blind"})
+    if k == "sweep":
+        # a square hollow section (outer and inner half-widths) swept
+        # along a bent path: a duct (fs_hv.front_duct)
+        pts = [list(map(float, p)) for p in b["pts"]]
+        n0 = np.array(pts[1]) - np.array(pts[0])
+        n0 /= np.linalg.norm(n0)
+        h = np.array([0.0, 0.0, 1.0]) if abs(n0[2]) < 0.8 else \
+            np.array([1.0, 0.0, 0.0])
+        u0 = np.cross(h, n0)
+        u0 /= np.linalg.norm(u0)
+        ro, ri = float(b["outer"]), float(b["inner"])
+        last = None
+        for rb in b.get("rbs", (30.0, 24.0, 20.0, 17.0)):
+            try:
+                cv = add(d, {"type": "Curve3D", "name": b["name"] + " path",
+                             "kind": "bent_path", "radius": rb,
+                             "points": pts})
+                fid = None
+                # the outer square swept as a body, the inner swept as a
+                # cut (a section of two loops sweeps solid)
+                for tag, r_, mode in (("outer", ro, "new_body"),
+                                      ("inner", ri, "cut")):
+                    sk = add(d, {"type": "Sketch", "name": b["name"] +
+                                 f" section {tag}", "plane": {
+                                     "origin": pts[0],
+                                     "normal": [float(c) for c in n0],
+                                     "uAxis": [float(c) for c in u0]},
+                                 "entities": T._poly([(-r_, -r_), (r_, -r_),
+                                                      (r_, r_), (-r_, r_)])})
+                    f_ = add(d, {"type": "Sweep", "name": b["name"] +
+                                 ("" if tag == "outer" else " bore"),
+                                 "profile_id": sk, "path_id": cv,
+                                 "frame": "corrected_frenet", "mode": mode})
+                    fid = fid or f_
+                b["rb_used"] = rb
+                return fid
+            except (SystemExit, Exception) as e:   # noqa: BLE001
+                last = e
+                for ft in reversed(d.call("get_state").get("features",
+                                                           [])):
+                    if ft.get("name", "").startswith(b["name"]):
+                        d.call("delete_feature", feature_id=ft["id"])
+        raise SystemExit(f"{b['name']}: no sweep at any radius: {last}")
     if k in ("cyl", "pipe"):
         pts = [b["a"], b["b"]] if k == "cyl" else b["pts"]
         od = 2.0 * b["r"] if k == "cyl" else b["od"]
@@ -879,9 +922,11 @@ def zones(g, info):
     out = [
         ("Zone T 11.2.2 master switches", "T 11.2.2",
          {"x": (L["x_mh"] - 60.0, L["x_mh"] + 200.0),
-          "y": (-420.0, -250.0), "z": (0.8 * z_mid, z_mid + 120.0)},
+          "y": (-420.0, -150.0), "z": (0.8 * z_mid, z_mid + 120.0)},
          ["Battery isolator (Hella 6EK 002 843-052)"],
-         f"right side, near the main hoop, centre >= 0.8 x {z_mid:.0f} = "
+         f"right side (y -420 to -150: the panel inboard of the hoop's "
+         "leg, the isolators' bodies inboard of it), near the main hoop, "
+         f"centre >= 0.8 x {z_mid:.0f} = "
          f"{0.8 * z_mid:.0f} mm (Percy's middle circle), about the "
          "shoulder's height (reading: +120 mm)"),
         ("Zone EV 4.10.7 TSAL", "EV 4.10.7",
@@ -1618,6 +1663,16 @@ def main():
                   "track_seen_from_mm_ahead":
                   ck["over_the_hoop"]["ahead_of_the_front_axle_mm"]},
         "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
+    # the tractive system outside the TSAC (fs_hv): the rating walk, the
+    # discharge, the TSMPs, the HVD, the RPE, every TS part's lines to the
+    # driver, the grounding, and what conductive is within 100 mm of TS
+    import fs_hv as HV
+    with rec.step("conductive parts within 100 mm of TS (app meshes)"):
+        gp = ground_proximity(d)
+    with rec.step("the HV checks (fs_hv)"):
+        hv, hv_rows = HV.report(D, g, gp)
+    rec.r["hv"] = hv
+    rec.r["rules"] = hv_rows
     with rec.step("save"):
         rec.r["tab_folders"] = FF.file_tabs(d)
         # the rules' zones (zone_requirements' bodies): this project's own
@@ -1630,6 +1685,84 @@ def main():
                 n for n in rec.r["tab_folders"]["unfiled"] if n not in zs]
         ok(d.call("save_project", path=dst), "save")
     rec.write(os.path.join(OUT, "systems.json"))
+
+
+CONDUCTIVE = ("alumin", "steel", "copper", "titanium", "carbon", "brass")
+
+
+def ground_proximity(d):
+    """EV 3.1.4 by the app: every leaf of `Car` whose material conducts
+    (metal, CFRP) and whose mesh comes within 100 mm of a TS leaf (the
+    TSAC's box, the motors, the systems' TS parts: fs_hv.is_ts_part), and
+    its ground path (fs_hv.ground_path, by its part's name, then its
+    path); fasteners are grounded through what they clamp."""
+    import fs_hv as HV
+    import fs_mount as M
+    T = M.Tree(d, "Car")
+    cache = {}
+
+    def info(lf):
+        p = lf["part"]
+        if p not in cache:
+            r = d.call("mass_properties", part=p)
+            mats = sorted({b.get("material") or "" for b in
+                           r.get("bodies", [])})
+            cache[p] = (r["bbox_mm"], mats)
+        b, mats = cache[p]
+        lo, hi = np.array(b["min"], float), np.array(b["max"], float)
+        C = np.array([[x, y, z] for x in (lo[0], hi[0])
+                      for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        W = (lf["R"] @ C.T).T + lf["p"]
+        return W.min(axis=0), W.max(axis=0), mats
+
+    def is_ts(key, part):
+        return (key.startswith("Accumulator/TSAC box/")
+                or "/motor_" in key or HV.is_ts_part(part)
+                or part.startswith("Phase cables front"))
+
+    def fastener(part):
+        return part.startswith(("ISO ", "DIN ")) or any(
+            w in part for w in (" bolt", " screw", " nut", " stud"))
+    ts, cand = [], []
+    for k, lf in T.leaves.items():
+        if k.startswith(("Frame (car)/Frame", "Driver")):
+            continue
+        try:
+            lo, hi, mats = info(lf)
+        except Exception:                  # noqa: BLE001
+            continue
+        if is_ts(k, lf["part"]):
+            ts.append((k, lo, hi))
+        elif any(c in m for m in mats for c in CONDUCTIVE) and \
+                not fastener(lf["part"]):
+            cand.append((k, lf["part"], lo, hi, mats))
+    near, pairs = {}, 0
+    for k, part, lo, hi, mats in cand:
+        for tk, tlo, thi in ts:
+            gap = np.maximum(0.0, np.maximum(tlo - hi, lo - thi))
+            if float(np.linalg.norm(gap)) > 100.0:
+                continue
+            pairs += 1
+            try:
+                r = d.call("measure", a={"occurrence": k},
+                           b={"occurrence": tk}, mode="mesh",
+                           within_mm=100.0)
+            except Exception:              # noqa: BLE001
+                continue
+            if r.get("within"):
+                near[k] = {"part": part, "materials": mats, "ts": tk,
+                           "path": HV.ground_path(part) or
+                           HV.ground_path(k)}
+                break
+    missing = sorted(k for k, v in near.items() if not v["path"])
+    return {"count": len(near), "pairs_measured": pairs,
+            "ts_leaves": len(ts), "candidates": len(cand),
+            "parts": near, "missing": missing, "pass": not missing,
+            "how": "the app's meshes (measure within_mm 100) between every "
+            "conductive leaf of Car and every TS leaf whose boxes come "
+            "within 100 mm; each found part's ground path from "
+            "fs_hv.GROUND_PATHS (EV 3.1.4: < 100 Ohm; the rotating wheel "
+            "parts need none, EV 3.1.5)"}
 
 
 def zone_requirements(d, g, D):

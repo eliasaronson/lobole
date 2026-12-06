@@ -92,6 +92,9 @@ NO_CLIP_RUNS = ("firewall", "switches")
 HARD_POINTS = set()
 
 ROUTE = "LV harness"
+# the firewall's top (fs_controls.firewall: loom() sets it): no fin
+# through it under there
+FW_Z_TOP = [627.0]
 
 
 def wires():
@@ -179,7 +182,7 @@ TS_GAP = 15.0
 NO_CLIP_MEMBERS = ("Rear top cross (bolted)", "Rear diagonal outer R",
                    "Rear upper rail R", "Rear upper rail L")
 TSAC_CLEAR = 40.0     # a clip's fin and screw stay this far over the lid
-TS_ROUTES = ("TS conduit", "phase cable", "Phase cables", "HV DC")
+TS_ROUTES = ("TS duct", "phase cable", "Phase cables", "HV DC", "TSMP lead")
 
 
 def _ts_dist(D, pts):
@@ -251,7 +254,7 @@ def _candidates(D, g, poly, arc, s0, s1, d, fw_face=None):
             Q, ax = SY.closest_on(m, P)
             if fw_face is not None and (float(Q[0]) - fw_face + 2.5) * (
                     float(P[0]) - fw_face + 2.5) < 0 and abs(P[1]) < 300 \
-                    and min(float(P[2]), float(Q[2])) < 627.0:
+                    and min(float(P[2]), float(Q[2])) < FW_Z_TOP[0]:
                 continue          # a fin through the firewall
             L = float(np.linalg.norm(P - Q))
             ang = math.degrees(math.acos(min(1.0, abs(float(ax @ c)))))
@@ -331,6 +334,7 @@ def loom(D, g, info):
     tsal = info["safety"]["tsal"]
     bl = info["safety"]["brake_light"]
     fw = C.firewall(g.lay)
+    FW_Z_TOP[0] = float(fw["z_top"])
     x_gr = fw["x"] + (C.FW_INSULATOR + C.FW_AL) / 2.0   # the grommet's
     fw_face = fw["x"] + C.FW_INSULATOR + C.FW_AL        # its TS face
     # --- the ends: a Frame on each connector, its Z out along the run ------

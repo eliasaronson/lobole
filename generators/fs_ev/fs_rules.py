@@ -13,6 +13,7 @@ Check kinds:
   koz   a keep-out body or template and a clearance / contact requirement
   fem   a load case (an app study, or the generator's beam model, said which)
   mass  a mass property
+  calc  a computation from the parts' datasheet values (a rating, a time)
   doc   documentation only (SES, IAD): listed, not checkable in CAD
 
 Values come from scratch/fs_ev/rules/digest.md, checked against rules.txt;
@@ -181,6 +182,64 @@ RULES = [
          {"min": 2}, "geo", "fs_accumulator"),
     Rule("EV 4.4.2", "TS parts under 350 mm impact-protected per T 3.15",
          {"z_mm": 350.0}, "geo", "fs_frame"),
+    # --- EV 3, EV 4, EV 6: the tractive system outside the TSAC (fs_hv) ---
+    Rule("EV 3.1.1", "TS enclosures (TSAC, inverter enclosure, junction "
+         "box) a grounded solid conductive layer >= 0.5 mm",
+         {"min_mm": 0.5}, "geo", "fs_hv"),
+    Rule("EV 3.1.2", "the seat, harness, firewall mounting points, the "
+         "firewall's aluminium and the LVS ground measuring point grounded "
+         "(< 100 mOhm, a conductor carrying 10 % of the main fuse)",
+         {"fraction_of_fuse": 0.10}, "geo", "fs_hv"),
+    Rule("EV 3.1.4", "every part that is or may become conductive within "
+         "100 mm of a TS part < 100 Ohm to LVS ground",
+         {"within_mm": 100.0, "max_ohm": 100.0}, "geo", "fs_hv"),
+    Rule("EV 3.2.2", "the main fuse's continuous rating not over any "
+         "part it protects", {}, "calc", "fs_hv"),
+    Rule("EV 3.2.3", "every fuse's interrupt rating over the short "
+         "circuit current it protects", {}, "calc", "fs_hv"),
+    Rule("EV 4.1.1", "maximum TS voltage", {"max_v": 600.0}, "calc",
+         "fs_hv"),
+    Rule("EV 4.4.1", "every TS part (cables included; the whole HVD) inside "
+         "the rollover protection envelope, but what EV 4.4.3 allows "
+         "(outboard wheel motors' wiring)", {}, "geo", "fs_hv"),
+    Rule("EV 4.6.4", "the officials' data logger outside the TSAC (4.6.3), "
+         "in the negative supply between the most negative AIR and the "
+         "inverters, in a TS enclosure, accessible (4.6.2)", {}, "geo",
+         "fs_hv"),
+    Rule("EV 4.7.1", "two TSMPs and the GND socket next to the master "
+         "switches, inside the RPE", {"next_to_mm": 150.0}, "geo", "fs_hv"),
+    Rule("EV 4.7.5", "a non-conductive cover over the TSMPs, opened without "
+         "tools, linked to the car", {}, "geo", "fs_hv"),
+    Rule("EV 4.7.6", "TSMP resistors 15 kOhm (400-600 V), rated for both "
+         "TSMPs shorted; no fuse", {"ohm": 15000.0}, "calc", "fs_hv"),
+    Rule("EV 4.8.1", "HVD: above 350 mm, unobstructed and reached with the "
+         "bodywork on, the whole device inside the RPE (EV 4.4.1), no "
+         "tools, interlocked", {"min_z_mm": 350.0}, "geo", "fs_hv"),
+    Rule("EV 4.9.1", "discharge resistor rated for the maximum TS voltage "
+         "permanently", {"v": 588.0}, "calc", "fs_hv"),
+    Rule("EV 6.1.5", "TS under 60 V in under 5 s after the SDC opens",
+         {"v": 60.0, "s": 5.0}, "calc", "fs_hv"),
+    Rule("EV 4.10.4", "the TSAL's voltage detection inside the TS "
+         "enclosure it measures (red: the DC link's; green: the TSAC)", {},
+         "geo", "fs_hv"),
+    Rule("EV 5.8.3", "the AMS measures the TS current and >= 30 % of the "
+         "cells' temperatures, spread over the TSAC", {"fraction": 0.30},
+         "calc", "fs_hv"),
+    Rule("EV 5.8.5", "each cell temperature sensor < 15 mm from its "
+         "reference point along the high current path", {"max_mm": 15.0},
+         "calc", "fs_hv"),
+    Rule("EV 6.3.6", "the IMD's two chassis lines: one to the grounded "
+         "TSAC, one to the main hoop, separate conductors rated for the "
+         "TS voltage", {}, "geo", "fs_hv"),
+    Rule("T 11.1.7", "the LVS grounded to the chassis", {}, "geo", "fs_hv"),
+    Rule("T 11.6.9", "the BSPD's sensors not inside the TSAC (and a DC "
+         "current sensor, T 11.6.6)", {}, "geo", "fs_hv"),
+    Rule("T 4.8.2", "a firewall covers every straight line from any TS "
+         "part and the LV battery to the driver below 100 mm over the "
+         "helmet's bottom", {"above_helmet_mm": 100.0}, "geo", "fs_hv"),
+    Rule("T 4.8.7", "every TS firewall two layers: >= 0.5 mm aluminium "
+         "(grounded) on the TS side, an insulator that is not CFRP on the "
+         "driver's", {"al_min_mm": 0.5}, "geo", "fs_hv"),
     # --- documentation only ----------------------------------------------
     Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",
