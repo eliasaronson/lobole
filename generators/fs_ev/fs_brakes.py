@@ -71,6 +71,9 @@ MANIFOLD = (-505.0, -465.0, 115.0, 150.0)    # fs_systems.accelerator's
 MC_PART = "Master cylinder"            # fs_controls.MC_PART
 MC_FRAME = "brake outlet"              # its -3AN top outlet's frame
 MANIFOLD_PART = "BSE manifold block"
+FR_X = -517.0    # the front right line's run across the tray: behind the
+#                  braces' feet (x <= -525.6) and ahead of the accelerator
+#                  stop's foot (x >= -512.3), under the braces' tubes
 CLIP_PART = "Brake line clips (P-clip 3/16 in)"
 CLIP_TABS = "Brake line clip tabs (frame weld-on)"
 HOSE_F = "Brake hose front (Goodridge -3)"
@@ -210,7 +213,9 @@ def line_plan(pd, UF, UR, tee, g):
              # it, inside the footwell's first diagonal, and over it to
              # the union; the block 10 mm further inboard for that)
              "front left": ((mx0 + 10.0, my1, tz + 22.0), (0, 1.0, 0)),
-             "front right": ((mx0 + 5.0, my0, tz + 8.0), (0, -1.0, 0)),
+             # (low on the right face, out under the braced pedal box's
+             # left brace: FR_X)
+             "front right": ((mx0 + 3.0, my0, tz + 8.0), (0, -1.0, 0)),
              # (out of the rear face, inside: out of the left face the
              # trunk climbed across the front left line's union)
              "rear out": ((mx1, my0 + 25.0, tz + 22.0), (1.0, 0, 0))}
@@ -243,13 +248,15 @@ def line_plan(pd, UF, UR, tee, g):
         "front left": {
             "a": mp("front left"), "b": un(UF["L"], "front L"),
             "vias": [(mx0 + 10.0, my1 + off, tz + 75.0)]},
-        # out of its right face, forward round the accelerator's stop and
-        # the APPS bracket, across under the first cylinder's nose to the
-        # right union
+        # out of its right face and straight across the tray under the
+        # cylinders and both braces (8 mm over the tray, 4 under each
+        # brace), ahead of the accelerator's stop, to the right union: the
+        # tray's front edge is the braces' feet and front bolts
+        # (fs_controls.PEDAL_BOX_BRACED), where it ran before
         "front right": {
             "a": mp("front right"), "b": un(UF["R"], "front R"),
-            "vias": [(-545.0, my0 - off, tz + 8.0),
-                     (-545.0, -150.0, tz + 8.0)],
+            "vias": [(FR_X, my0 - off - 25.0, tz + 8.0),
+                     (FR_X, -150.0, tz + 8.0)],
             "clips": [(2, -40.0, 1, ("plate", "tray"))]},
         # the rear circuit, along the frame's tubes so that it is clipped
         # to them: up the footwell's first left diagonal, along the upper

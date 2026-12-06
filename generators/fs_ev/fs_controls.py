@@ -215,12 +215,11 @@ def body_materials(d, part):
 
 # --- pedals ----------------------------------------------------------------
 # The pedal box as braced to the bulkhead (README "Mass round 2"): studied
-# at FoS 2.0 under T 6.1.10 and 0.34 kg lighter than the box as built,
-# which reads FoS 0.28; NOT built yet: the front right brake line runs
-# along the tray's front edge 8 mm over it (fs_brakes' route), across both
-# braces' feet and the front bolts' heads, and the left brace's foot sits
-# where the line leaves the BSE manifold. True builds the braced box.
-PEDAL_BOX_BRACED = False
+# at FoS 2.0 under T 6.1.10 and 0.34 kg lighter than the unbraced box,
+# which reads FoS 0.67. The front right brake line runs across the tray
+# behind the braces' feet (fs_brakes.FR_X), not along its front edge
+# where they stand. False builds the unbraced box.
+PEDAL_BOX_BRACED = True
 TRAY_T = 4.0 if PEDAL_BOX_BRACED else 6.0   # pedal tray, 6061-T6 plate on
 #                              its tabs inboard of the lower rails
 TRAY_TOP = 6.0               # its top this far over the rails' tops (the
@@ -256,7 +255,10 @@ BRACE_FOOT_IN = 13.0         # the brace's axis meets the pad's middle this
 #                              the pad and the tray (at 9.6 it reached the
 #                              bulkhead tube's rear face)
 BRACE_PLUG = 12.0            # the brace's foot: a solid 6061 plug this long
-BRACE_PAD = (32.0, 40.0, 5.0)   # each brace's foot: a 6061 pad welded on
+# each front bolt beside its brace's foot, outboard of it (under the foot
+# its head stood in the brace's plugged end), the pad round both
+FRONT_BOLT_DY = 16.0
+BRACE_PAD = (32.0, 56.0, 5.0)   # each brace's foot: a 6061 pad welded on
 #                                 the tray over its front bolt (x, y, z;
 #                                 the bolt through both): the brace's
 #                                 1.5 kN into a 5 mm plate at a tube's end
@@ -430,7 +432,9 @@ def pedals(L):
                            (tray["x"][0] + BRACE_FOOT_IN, yf,
                             tray["z"][1] + BRACE_PAD[2] / 2.0))
                           for yb, yf in zip(mc_brace_ys(), mc_brace_ys())],
-            "tray_front_bolts": [(tray["x"][0] + FRONT_BOLT_IN, yf)
+            "tray_front_bolts": [(tray["x"][0] + FRONT_BOLT_IN,
+                                  yf + (FRONT_BOLT_DY if yf > BRAKE_Y
+                                        else -FRONT_BOLT_DY))
                                  for yf in mc_brace_ys()]
             if PEDAL_BOX_BRACED else [],
             "tray_pockets": tray_pockets(tray, flange, piv)

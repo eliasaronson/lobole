@@ -109,6 +109,26 @@ VIEWS = {
     "brake_rear_upright": ((1250.0, 250.0, 120.0), (1450.0, 480.0, 180.0),
                            ("Bodywork (car)", "Aero (car)",
                             "Cockpit (car)")),
+    # the LV loom and its supports (fs_loom): the cockpit's right side
+    # from inside, the plate and the firewall's junctions, the rear bay,
+    # up the main hoop, the footwell's run to the APPS and the dash
+    "loom_cockpit": ((700.0, 250.0, 900.0), (700.0, -240.0, 300.0),
+                     ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "loom_firewall": ((850.0, 150.0, 750.0), (1170.0, -120.0, 320.0),
+                      ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "loom_rear": ((1350.0, -750.0, 950.0), (1350.0, -150.0, 350.0),
+                  ("Bodywork (car)", "Aero (car)")),
+    "loom_plate": ((900.0, 250.0, 650.0), (1110.0, -90.0, 300.0),
+                   ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "loom_hoop": ((1650.0, -750.0, 1050.0), (1190.0, -140.0, 700.0),
+                  ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    "loom_footwell": ((100.0, 250.0, 750.0), (-250.0, -180.0, 320.0),
+                      ("Bodywork (car)", "Aero (car)", "Cockpit (car)")),
+    # the front phase cable and the motor's coolant tails at the corner
+    "front_corner_top": ((150.0, 300.0, 900.0), (0.0, 450.0, 240.0),
+                         ("Bodywork (car)", "Aero (car)")),
+    "front_corner_rear": ((450.0, 350.0, 450.0), (20.0, 440.0, 240.0),
+                          ("Bodywork (car)", "Aero (car)")),
 }
 
 

@@ -401,6 +401,7 @@ ENC = {"x": (758.0, 1138.0), "y": 198.0, "z0": 71.75, "floor": 2.0,
        "flange": (3.0, 12.0)}
 INV_X = (780.0, 1119.0)        # the units: 20 mm at the front for the cold
 #                                plates' coolant elbows (G 1/4)
+LV_FRONT_SPACER = (931.0, 0.0)   # the LV plate's front spacer, on the rib
 LV_PLATE_Z = 220.2             # the LV electronics plate (cockpit side)
 
 
@@ -625,7 +626,7 @@ def ts_bay(D, g):
     hl = [(a, b, HOLE["M5"]) for a, b in lid_screws]
     # the LV plate's screws: through the rib at 938, and behind the units
     # (under the lid, between the enclosure's rear wall and the units)
-    lv_pts = [(935.0, 0.0), (1131.0, 150.0), (1131.0, -150.0)]
+    lv_pts = [LV_FRONT_SPACER, (1131.0, 150.0), (1131.0, -150.0)]
     hl += [(a, b, HOLE["M5"]) for a, b in lv_pts]
     L1 = "TS bay lid (aluminium)"
     L2 = "TS bay lid insulator (FR4)"
@@ -655,7 +656,7 @@ def ts_bay(D, g):
                     (1, 0, 0), (0, 1, 0), rect(0, fl_w, 0, 2 * (yo - wt)),
                     fl_t, fh))
     rh = [(a - INV_X[0], b + 6.0, HOLE["M5"]) for a, b in lid_screws
-          + [(935.0, 0.0)] if b == 0.0]
+          + [LV_FRONT_SPACER] if b == 0.0]
     D.body(E, plate("centre rib", (INV_X[0], -6.0, zl - fl_t), (1, 0, 0),
                     (0, 1, 0), rect(0, INV_X[1] - INV_X[0], 0, 12.0), fl_t,
                     rh))
@@ -911,9 +912,12 @@ def lv_plate(D, g):
     SP = "Spacer 10 x 5 (LV plate)"
     D.part(SP, "aluminum_6061_t6", made("turned", "6061 bar, drilled 5.5; "
            "drawing"), drawing=True)
-    x0, x1, yy = 928.0, 1135.0, 200.0
+    # (its front edge 4 mm further forward than the round before, the front
+    # spacer with it, so the VCU's flange at x 936 clears the spacer's
+    # screw head)
+    x0, x1, yy = 924.0, 1135.0, 200.0
     z0 = D._lid_top + 5.0
-    pts = [(935.0, 0.0), (1131.0, 150.0), (1131.0, -150.0)]
+    pts = [LV_FRONT_SPACER, (1131.0, 150.0), (1131.0, -150.0)]
     comps = []
     # (name, part, source, x, y, size x,y,z, mass g, mount holes along)
     VCU = ("VCU (AEM VCU200)", bought(
@@ -921,7 +925,7 @@ def lv_plate(D, g):
         "https://documents.aemelectronics.com/techlibrary_aemev_vcu200_"
         "product_description_revg.pdf", "envelope 210 x 137.5 x 37.2 mm "
         "(product description); mass from a retailer's 1.2 lb"),
-        (950.0, -200.0), (137.5, 210.0, 37.2), 540.0)
+        (936.0, -200.0), (137.5, 210.0, 37.2), 540.0)
     DCDC = ("DC-DC 24-12 V (for the VCU and the dash)", bought(
         "MEAN WELL", "SD-25B-12", None, None, "envelope ESTIMATED (78 x 51 "
         "x 28 mm, not from the data sheet); the VCU200 and the AiM dash "
@@ -1627,6 +1631,88 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
                        hole - n * gap, 5.0, HOLE["M5"] / 2))
     D.bolt(hole + n * CLIP_T, -n, grip, why=f"P-clip on {mname}")
     return hole
+
+
+FIN_MIN_REACH = 30.0   # a fin takes a cable at least this far off the axis
+
+
+def fin_clip(D, g, mname, P, d, cdir, side=1.0, name=None, part_tab=None,
+             clip_part=None, clip_source=None, per_unit_g=None):
+    """A P-clip round a cable of diameter d at P (running along cdir) on a
+    FIN: a 3 mm steel tab welded along member mname and standing out of it
+    toward the cable, the clip's ear bolted (M5) flat on the fin's face, so
+    a cable 35-80 mm off a tube is held without a spacer as long as itself
+    (clip(), which stands the ear on a spacer on a tab lying on the tube,
+    is for a cable nearer its tube). The fin's plane holds the tube's axis;
+    its face stands the clip's reach (d/2 + liner + band) off the cable,
+    so the fin leans `side` (+1 / -1: either way round the cable) from the
+    plane through the axis and P. The cable's direction is taken in the
+    fin's face (the clip's bore is square to the ear). Returns (the clip's
+    centre, its axis)."""
+    P = np.asarray(P, float)
+    m = member(g, mname)
+    Q, ax = closest_on(m, P)
+    v = P - Q
+    L = float(np.linalg.norm(v))
+    r = m["od"] / 2.0
+    need = d / 2 + 0.6 + CLIP_T
+    s = r + WELD_GAP + TAB_T + need          # the face's standoff
+    if L < FIN_MIN_REACH or L <= s + 1.0:
+        raise SystemExit(f"fin clip on {mname} at {P.round(1)}: the cable is "
+                         f"{L:.1f} off the axis (a fin wants "
+                         f">= {max(FIN_MIN_REACH, s + 1.0):.0f})")
+    e1 = v / L
+    e2 = unit(np.cross(ax, e1))
+    th = math.acos(s / L)
+    nf = unit(math.cos(th) * e1 + side * math.sin(th) * e2)
+    c = unit(perp(np.asarray(cdir, float), nf))
+    # the fin's frame (as tab() places it, normal nf) and its top face
+    base, u, b, _, _ = frame_of(g, mname, Q, nf)
+    top = base + nf * TAB_T
+    P = P + nf * (float((top - P) @ nf) + need)
+    f = unit(np.cross(nf, c))
+    if float(f @ e1) > 0:
+        f = -f                                # the ear toward the tube
+    hb_ = need + 7.0
+    hole = P - nf * need + f * hb_            # on the fin's face
+    if abs(float((hole - base) @ b)) < r + NUT_R["M5"] + 0.5:
+        # the cable too near the tube for the ear to point at it: the
+        # ear the other way, the fin reaching past the cable
+        f = -f
+        hole = P - nf * need + f * hb_
+    TB = part_tab or "Harness clip tabs (frame weld-on)"
+    if TB not in D.parts:
+        D.part(TB, "steel", made("sheet", "3 mm steel, welded on"),
+               sheet={"material": "steel", "gauge": "3mm"})
+    ha = float((hole - base) @ u)
+    hb = float((hole - base) @ b)
+    tab(D, g, TB, mname, Q, nf, [hb], hole_a=(ha,),
+        name=name or f"fin {mname}")
+    CP = clip_part or f"P-clip {d:.0f} mm"
+    if CP not in D.parts:
+        D.part(CP, "aluminum_6061_t6", clip_source or bought(
+            "HellermannTyton", f"ALU series P-clip for {d:.0f} mm "
+            "(ALU13C 211-15130 is the 17.5 mm one), the set on the car",
+            None, "https://www.hellermanntyton.co.uk/products/alu13c/"
+            "211-15130", "aluminium with a chloroprene liner, 8.4 g each "
+            "(ALU13C); one part holds the set (each clip is placed at its "
+            "own pose), so its mass is n x 8.4 g by override",
+            verified=d < 18))
+        D.parts[CP]["per_unit_g"] = per_unit_g or (8.4 if d < 18 else 12.0)
+    D.body(CP, cyl(f"loop {len(D.parts[CP]['bodies'])}", P - c * 6.5,
+                   P + c * 6.5, d / 2 + 0.6 + CLIP_T, d / 2 + 0.6))
+    # the ear: a strip on the fin's face from the loop's foot to past the
+    # hole, 13 wide along the cable
+    foot = P - nf * (d / 2 + 0.6)
+    uu = c if float(np.cross(c, f) @ nf) > 0 else -c   # extruded along nf
+    D.body(CP, plate(f"ear {len(D.parts[CP]['bodies'])}", foot - nf * CLIP_T,
+                     uu, f, rect(-6.5, 6.5, 0.0, hb_ + 7.0), CLIP_T,
+                     [(0.0, hb_, HOLE["M5"])]))
+    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * sum(
+        1 for b_ in D.parts[CP]["bodies"] if b_["name"].startswith("loop"))
+    D.bolt(hole + nf * CLIP_T, -nf, CLIP_T + TAB_T,
+           why=f"P-clip on a fin on {mname}")
+    return P, c
 
 
 # ---------------------------------------------------------------------------
@@ -2452,13 +2538,15 @@ def accelerator(D, g, pd):
     D.body(MB, plate("block", (mx0, my0, tz), (1, 0, 0), (0, 1, 0),
                      rect(0, mx1 - mx0, 0, my1 - my0), 30.0,
                      [(10.0, 17.5, 10.0), (30.0, 17.5, 10.0)]))
-    D.body(MB, plate("foot", (mx0 - 18.0, my0, tz), (1, 0, 0), (0, 1, 0),
-                     rect(0, 18.0, 0, my1 - my0), 3.0,
-                     [(9.0, 17.5, HOLE["M5"])]))
+    # (its front foot 14 long: at 18 it reached the braced pedal box's
+    # left pad)
+    D.body(MB, plate("foot", (mx0 - 14.0, my0, tz), (1, 0, 0), (0, 1, 0),
+                     rect(0, 14.0, 0, my1 - my0), 3.0,
+                     [(7.0, 17.5, HOLE["M5"])]))
     D.body(MB, plate("foot 2", (mx1, my0, tz), (1, 0, 0), (0, 1, 0),
                      rect(0, 18.0, 0, my1 - my0), 3.0,
                      [(9.0, 17.5, HOLE["M5"])]))
-    for x in (mx0 - 9.0, mx1 + 9.0):
+    for x in (mx0 - 7.0, mx1 + 9.0):
         D.bolt((x, my0 + 17.5, tz + 3.0), (0, 0, -1), 3.0 + C.TRAY_T,
                why="BSE manifold to the tray")
     BS = "Brake pressure sensor (TE XPM10)"
@@ -2572,14 +2660,16 @@ def harness(D, g, info):
     gl_end = {}
     for ax in ("front", "rear"):
         G, dg = D._motor_ports[ax]["gland"]
+        # (its seal closed on the cable: the bore the cable's)
+        rc = ph["od_mm"] / 2.0
         D.body(GL, {"k": "plate", "name": f"{ax} gland nut",
                     "o": [float(v) for v in G], "u": [1.0, 0.0, 0.0],
                     "n": [float(v) for v in dg], "poly": SH.hexagon(24.0),
-                    "t": 5.0, "holes": [(0.0, 0.0, 13.0)], "loops": [],
+                    "t": 5.0, "holes": [(0.0, 0.0, 2.0 * rc)], "loops": [],
                     "look": SH.ZINC})
         D.body(GL, SH.rev(f"{ax} gland dome", G + dg * 5.0, dg,
-                          [(6.6, 0.0), (13.0, 0.0, 1.0), (12.0, 9.0, 3.0),
-                           (8.0, 17.0, 2.0), (6.6, 17.0)], look=SH.ZINC))
+                          [(rc, 0.0), (13.0, 0.0, 1.0), (12.0, 9.0, 3.0),
+                           (8.0, 17.0, 2.0), (rc, 17.0)], look=SH.ZINC))
         gl_end[ax] = G + dg * 22.0
         cap = {"ext": [f"susp_{ax}", f"motor end cap {ax[0].upper()}L"],
                "ext_r": [f"susp_{ax}", f"motor end cap {ax[0].upper()}R"]}
@@ -2595,14 +2685,11 @@ def harness(D, g, info):
            (gl_end["rear"][0], gl_end["rear"][1] - 18.0, gl_end["rear"][2]),
            tuple(gl_end["rear"])]
     D.route("phase cable rear L", "hv", pts, ph["od_mm"],
-            part="Phase cables (AMK motor cable, orange)", mirror=True,
-            source=bought("AMKmotion", "motor cable 3 x 4 mm2 + PE, "
-                          "shielded, orange (with the RACING KIT motor)",
-                          None, None, "OD and kg/m ESTIMATED"),
+            part=PHASE_PART, mirror=True, source=PHASE_SOURCE,
             material="copper", kg_m=ph["kg_m"])
     D._enc_wall_holes["rear"].append((140.0, 104.5, ph["od_mm"] + 4.0))
     D._enc_wall_holes["rear"].append((-140.0, 104.5, ph["od_mm"] + 4.0))
-    PC = "Phase cables (AMK motor cable, orange)"
+    PC = PHASE_PART
     D.joint("clamp", (PC, pts[0], "plane", None, None),
             ("AMK 2WD inverter", pts[0], "plane", None, (1, 0, 0)),
             "the rear phase cable on its inverter's terminals", mirror=True)
@@ -2622,17 +2709,21 @@ def harness(D, g, info):
            (28.0, 320.0, 188.0),
            (gl_end["front"][0], gl_end["front"][1] - 25.0, 194.0),
            tuple(gl_end["front"])]
-    D.route("phase cable front L", "hv", pts, ph["od_mm"],
-            part="Phase cables (AMK motor cable, orange)", mirror=True,
+    # inside the frame, through the conduit to its end in the footwell, a
+    # body; from the conduit's end to the motor's gland, where it moves
+    # with the corner, the car's cable route (its section the trefoil's,
+    # its bend the moving one, its cut length checked over the travel and
+    # the lock by stage_systems.routes_over_motion)
+    k_end = pts.index((130.0, 205.0, 188.0)) + 1
+    D.route("phase cable front L", "hv",
+            pts[:k_end] + [tuple(np.add(PHASE_FRONT_OUT, (1.0, 0, 0)))],
+            ph["od_mm"], part=PHASE_PART, mirror=True,
             material="copper", kg_m=ph["kg_m"])
     D._enc_wall_holes["left"].append((830.0, 180.0, ph["od_mm"] + 2.0))
     D._enc_wall_holes["right"].append((830.0, 180.0, ph["od_mm"] + 2.0))
     D.joint("clamp", (PC, pts[0], "plane", None, None),
             ("AMK 2WD inverter", pts[0], "plane", None, (0, 1, 0)),
             "the front phase cable on its inverter's terminals", mirror=True)
-    D.joint("clamp", (PC, pts[-1], None, None, None),
-            (GL, pts[-1], None, None, None),
-            "the front phase cable through its gland", mirror=True)
     qf, _ = on_route(pts, ENC["x"][0] - 1.75)
     D._front["pass"] += [(float(qf[1]), float(qf[2]), 20.0),
                          (-float(qf[1]), float(qf[2]), 20.0)]
@@ -2641,7 +2732,7 @@ def harness(D, g, info):
     # insulator toward the driver
     xg = ENC["x"][0] - 1.0            # into the front plate, past its FR4
     q, _ = on_route(pts, xg + 1e-6)
-    cpts = [tuple(q)] + [p for p in pts[4:12]] + [(65.0, 205.0, 186.5)]
+    cpts = [tuple(q)] + [p for p in pts[4:12]] + [PHASE_FRONT_OUT]
     qm = q - np.array([1.0, 0.0, 0.0]) * 0.75     # mid-FR4
     D.joint("clamp", ("TS conduit (Flexicon FPAS16)", tuple(qm),
                       "cylinder", 10.0, None),
@@ -2655,11 +2746,65 @@ def harness(D, g, info):
                           "flexible conduit, 16 mm)", None, None,
                           "OD 20.5 ESTIMATED; 0.25 kg/m ESTIMATED",
                           verified=False), material="steel", kg_m=0.25)
+    # the front phase cables' motor leads: the car's route (from the
+    # conduit's end to the gland)
+    tail = [PHASE_FRONT_OUT] + PHASE_FRONT_LAY + [pts[-1]]
+    CO = "TS conduit (Flexicon FPAS16)"
+    zo = unit((-20.0, 0.0, -0.5))       # out of the conduit, along it
+    for tag, o, z in (("", tail[0], zo), (" (R)", mir(tail[0]), mir(zo))):
+        D.frame(CO, f"phase cable out{tag}", o, z, ph["od_mm"] + 1.0,
+                stub_mm=0.01)
+    ge = np.asarray(gl_end["front"], float)
+    dgf = unit(D._motor_ports["front"]["gland"][1])
+    for tag, o, z in (("", ge, dgf), (" (R)", mir(ge), mir(dgf))):
+        D.frame(GL, f"front lead{tag}", o, z, ph["od_mm"] + 1.0,
+                stub_mm=0.01)
+    D.route_type(name=PHASE_TYPE, kind="cable", od_mm=ph["od_mm"],
+                 kg_per_m=ph["kg_m"], material="copper", colour="#e8761b",
+                 min_bend_radius_mm=ph["bend_moving_mm"],
+                 source="LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4 "
+                 "(550000000806), three in a trefoil: OD 5.4 mm and 85 "
+                 "kg/km a core (LAPP's data sheet); its bend 8 x the "
+                 "core's OD where it moves (Coroplast's FHLR2GCB2G "
+                 "sheets' unfixed laying; LAPP gives 4 x fixed only)")
+    D.app_route(PHASE_FRONT, "cable", PHASE_TYPE,
+                [{"stop": (CO, "phase cable out"),
+                  "r": (CO, "phase cable out (R)"), "name": "conduit end"},
+                 {"stop": (GL, "front lead"), "r": (GL, "front lead (R)"),
+                  "name": "gland"}],
+                tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
+                fixed_length_mm=PHASE_FRONT_LEN)
     # --- the LV loom: one route, a tree with its wire list (fs_loom) ------
     import fs_loom
     fs_loom.loom(D, g, info)
     clips(D, g)
     return {}
+
+
+# the phase cables (fs_systems_calc.CABLE['hv_phase'])
+PHASE_PART = "Phase cables (LAPP OLFLEX HV EV T6, orange)"
+PHASE_SOURCE = bought("LAPP", "OLFLEX HV EV T6 FHLR2GCB2G 1x4 mm2 "
+                      "(550000000806), screened, orange: three a motor, "
+                      "laid as a trefoil", None,
+                      "https://lappmobility.lappgroup.com/",
+                      "OD 5.4 +-0.4, 85 kg/km, 4 x OD fixed (LAPP's data "
+                      "sheet)")
+PHASE_TYPE = "fs_hv_phase_trefoil_3x4"
+# the front ones from the conduit's end to the gland: the car's route
+PHASE_FRONT = "Phase cables front (motor lead)"
+PHASE_FRONT_OUT = (65.0, 205.0, 186.5)       # the conduit's end
+# where the app lays it at static (its 300 mm free between the conduit's
+# end and the gland: the route part's Curve3D sampled, the harness round):
+# the generator's copy of its path, for the side panel's opening and EV
+# 4.4.3's length (both read it from `points`)
+PHASE_FRONT_LAY = [(13.3, 212.2, 185.5), (-14.8, 231.9, 185.7),
+                   (-24.5, 260.8, 186.7), (-20.8, 295.8, 188.2),
+                   (-8.9, 333.8, 190.0), (5.9, 371.7, 191.8),
+                   (18.6, 406.4, 193.3)]
+# its cut length: over the travel and the lock (routes_over_motion) the
+# shortest run keeping its 43 mm bend is 284 mm at worst; at 300 it keeps
+# 44.9 mm and reaches with 5 % to spare (at 330 its slack bent it on 30)
+PHASE_FRONT_LEN = 300.0
 
 
 def on_route(pts, x):
@@ -2684,7 +2829,7 @@ def clips(D, g):
             ("TS conduit front L", "SIS upper L", (600.0, 520.0), True,
              20.0, None, 1.0),
             ("phase cable rear L", "Rear lower rail L", (1262.0,), True,
-             13.0, None, 1.0),
+             12.0, None, 1.0),
             ("hose to the rear motor", "Rear bay diagonal 1 L", (1210.0,),
              True, 16.5, None, 1.0),
             ("hose from the rear motor", "Rear bay diagonal 1 L", (1240.0,),
@@ -3161,6 +3306,18 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
                                           (1552.0, 408.0, 365.0)]}
 
 
+# a motor tail cut to a length (fixed_length_mm) instead of taut through
+# its points: none yet. The front ones need it (T 7.2 over the travel and
+# the lock: the shortest run keeping their 33 mm radius is 617 and 589 mm
+# at the worst pose, against 560 and 525 taut through their points), and
+# cut to 660 / 620 they pass over the motion (7 / 5 % to spare, 33.8 /
+# 50.3 mm bends), but at static the 100-130 mm more hose has nowhere to
+# lie: free it lies into the radiator, through points off the clip's line
+# into the sidepod's wall, through the clip's line it folds (README
+# "Cooling"; scratch/fs_ev/friction-harness.md).
+TAIL_LEN = {}
+
+
 def split_motor_hoses(D):
     """Each motor hose as two routes at its last clip on the car (its
     anchor): the run from the tee or to the Y and the tail from the clip
@@ -3237,9 +3394,11 @@ def split_motor_hoses(D):
         # the run's other clips stay on the run
         r["clips"] = [c for c in r["clips"]
                       if (along(c["at"]) < k_a) == to_motor]
+        length = {"fixed_length_mm": TAIL_LEN[rn]} if rn in TAIL_LEN \
+            else {"slack_pct": 0.0}
         D.app_route(f"{rn} (tail)", "hose", r["type"], tail_nodes,
                     tail_pts, r["od"], source=r["source"], mirror=True,
-                    slack_pct=0.0)
+                    **length)
         D._motor_tail_routes = getattr(D, "_motor_tail_routes", {})
         D._motor_tail_routes[rn] = (f"{rn} (tail)", None, A, d_m)
 
@@ -3270,6 +3429,18 @@ def motion_hoses(D):
                     "end": {"o": [float(v) for v in root],
                             "z": [float(v) for v in e],
                             "stub": stub}})
+    # the front phase cables from the conduit's end to the gland
+    import fs_systems_calc as SC
+    ge = np.asarray(D["motor_ports"]["front"]["gland"][0], float) + unit(
+        D["motor_ports"]["front"]["gland"][1]) * 22.0
+    out.append({"route": PHASE_FRONT, "axle": "front", "type": PHASE_TYPE,
+                "od": SC.CABLE["hv_phase"]["od_mm"], "kind": "phase",
+                "fixed": {"o": list(PHASE_FRONT_OUT), "z": [-1.0, 0, 0]},
+                "toward_end": True,
+                "end": {"o": [float(v) for v in ge],
+                        "z": [float(v) for v in unit(
+                            D["motor_ports"]["front"]["gland"][1])],
+                        "stub": 0.01}})
     for axle, h in D["info"]["brakes"]["hoses"].items():
         import fs_brakes
         out.append({"route": f"Brake hose {axle}", "axle": axle,
@@ -3369,10 +3540,13 @@ def write_bodywork_snapshot(D):
     import json
     passes = []
     for r in D["routes"]:
-        if r["name"] == "phase cable front L":
+        if r["name"] in ("phase cable front L", PHASE_FRONT):
             pts = [p for p in r["points"] if p[0] < 140.0]
+            # (the motor lead's opening grommeted, 20 mm round its line:
+            # the cable is free through it)
             passes.append({"name": r["name"], "points": pts,
-                           "r": r["od"] / 2.0, "mirror": True})
+                           "r": r["od"] / 2.0 if r["name"] != PHASE_FRONT
+                           else 20.0, "mirror": True})
         passes += r.get("body_passes", [])     # the LV loom's (fs_loom)
     # the front brake hoses through the footwell's sides, at every pose
     # of fs_brakes.hose_poses (the suspension's travel by the rack's lock)

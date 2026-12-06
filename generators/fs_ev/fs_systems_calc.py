@@ -404,10 +404,18 @@ CABLE = {
                  "shielded, single core", "od_mm": 10.2, "kg_m": 0.22,
                  "why": "16 mm2 Cu 0.142 kg/m, insulation, braid and jacket "
                         "(estimate: Coroplast publishes no kg/km)"},
-    "hv_phase": {"what": "AMK motor cable, 3 x 4 mm2 + PE, orange, shielded "
-                 "(the motor's own lead, extended)", "od_mm": 13.0,
-                 "kg_m": 0.26, "why": "3 x 4 mm2 Cu 0.107 kg/m, braid, "
-                 "jacket (estimate)"},
+    # each motor's three phases: LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4,
+    # single-core screened (550000000806: OD 5.4 +-0.4, 85 kg/km, LAPP's
+    # data sheet), laid as a trefoil (2.155 x the core: 11.6 mm across);
+    # each core bends no tighter than 4 x its OD fixed (LAPP) and 8 x
+    # where it moves (Coroplast's FHLR2GCB2G sheets' unfixed laying: the
+    # factor, applied to LAPP's OD)
+    "hv_phase": {"what": "3 x LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4 mm2 "
+                 "(550000000806), screened, orange, in a trefoil",
+                 "od_mm": 11.6, "kg_m": 0.255, "core_od_mm": 5.4,
+                 "bend_fixed_mm": 4.0 * 5.4, "bend_moving_mm": 8.0 * 5.4,
+                 "why": "3 x 85 kg/km (LAPP's data sheet); the trefoil's "
+                 "diameter 2.155 x the core's"},
     "lv_trunk": {"what": "LV trunk: ~30 cores 0.5-1.5 mm2 (FLRY-B), "
                  "DR-25 sleeve", "od_mm": 14.0, "kg_m": 0.30,
                  "why": "estimate"},

@@ -1015,7 +1015,7 @@ def harness_lengths(D, g):
     import fs_bodywork as B
     out = []
     for r in D["routes"]:
-        if not r["name"].startswith("phase cable"):
+        if not r["name"].lower().startswith("phase cable"):
             continue
         pts = np.asarray(r["points"], float)
         out_pts = [p for p in pts if abs(p[1]) > B.side_y(g, min(max(
@@ -1077,10 +1077,10 @@ MOTION_MARGIN = 1.02     # a hose's cut length over its shortest run, at worst
 TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
 MOTION_SAMPLES = 9       # each study's samples over the travel
 MARKERS = "Motion check markers"
-# A motor lead flexing with the suspension: no AMK sheet gives its bend, so
-# VDE 0298-3's fixed-installation rule for a 10-25 mm cable (5 x D) is the
-# floor it is held to (ESTIMATED: a lead that flexes wants more).
-PHASE_BEND_RATIO = 5.0
+# A motor lead flexing with the suspension: the trefoil of LAPP's 1x4
+# cores bends no tighter than 8 x a core where it moves
+# (fs_systems_calc.CABLE['hv_phase'])
+PHASE_BEND_MM = SC.CABLE["hv_phase"]["bend_moving_mm"]
 
 
 def _node_spec(n):
@@ -1174,7 +1174,7 @@ def routes_over_motion(d, D):
                                  "inner_path": ids[1:],
                                  "frame": f"route end {rn}"},
                         "name": end.get("name") or "end"}
-            if sp["kind"] == "coolant":
+            if sp["kind"] in ("coolant", "phase"):
                 # a tail's via points are where it lies at static, not what
                 # holds it: from its clip to the fitting it is free, so over
                 # the motion it runs from one to the other at its cut length
@@ -1205,7 +1205,8 @@ def routes_over_motion(d, D):
     temp = []
     R_ = {r["name"]: r for r in D["routes"]}
     od = SC.CABLE["hv_phase"]["od_mm"]
-    for ax in ("front", "rear"):
+    # (the front ones are the car's routes, checked above with the hoses)
+    for ax in ("rear",):
         pts = np.asarray(R_[f"phase cable {ax} L"]["points"], float)
         if ax == "rear":
             # its last clip on the rear lower rail (fs_systems.clips)
@@ -1248,7 +1249,7 @@ def routes_over_motion(d, D):
             try:
                 d.request("add_route", {
                     "kind": "cable", "name": rn, "nodes": nodes,
-                    "od_mm": od, "min_bend_ratio": PHASE_BEND_RATIO,
+                    "od_mm": od, "min_bend_radius_mm": PHASE_BEND_MM,
                     "fixed_length_mm": round(L, 2),
                     "clearance_mm": TIRE_CLEAR_MM}, timeout=300)
                 temp.append(rn)
@@ -1548,7 +1549,7 @@ def main():
     # the coolant hoses: the app's routes as built, and the motors' over
     # travel and lock (routes_over_motion: route_report over a motion study)
     ch = {k: v for k, v in (motion or {}).items()
-          if not k.startswith(("Brake hose", "phase cable"))}
+          if not k.lower().startswith(("brake hose", "phase cable"))}
     rec.r["cooling_hoses"] = ch
     rec.r["extra_rules"].append(route_rule(
         rr, "T 7.2 (hoses, design)", "the coolant hoses as the app's "
@@ -1568,23 +1569,26 @@ def main():
     # the phase cables over the same motion (the systems in motion:
     # docs/plans/formula-student-ev.md item 9)
     pc = {k: v for k, v in (motion or {}).items()
-          if k.startswith("phase cable")}
+          if k.lower().startswith("phase cable")}
     rec.r["phase_cables_over_motion"] = pc
     rec.r["extra_rules"].append({
         "id": "phase cables over the motion (design)",
-        "summary": "each motor's phase cable from where it leaves the "
-        "chassis to its gland, cut to the generator's length, over +-30 mm "
-        "of travel and the rack to either lock (route_report over a motion "
-        "study): reaching with 2 % to spare, no bend under 5 x its "
-        "diameter (ESTIMATED), 10 mm off the wheel",
+        "summary": "each motor's phase cables (three LAPP OLFLEX HV EV T6 "
+        "1x4 in a trefoil) from where they leave the chassis to the "
+        "gland, at their cut length, over +-30 mm of travel and the rack "
+        "to either lock (route_report over a motion study): reaching with "
+        "2 % to spare, no bend under 8 x a core (43.2 mm), 10 mm off the "
+        "wheel",
         "result": "pass" if pc and all(v.get("pass") for v in pc.values())
         else "FAIL",
         "value": {k: {kk: v.get(kk) for kk in (
             "length_mm", "min_radius_mm", "bend_limit_mm", "reach_max_mm",
             "margin", "tire_clear_mm", "failing", "error", "pass")}
             for k, v in pc.items()},
-        "how": "temporary cable routes on the generator's phase cable "
-        "bodies' ends, free between them (stage_systems.routes_over_motion)"})
+        "how": "the front: the car's cable routes from the conduit's end "
+        "to the gland; the rear: temporary cable routes on the generator's "
+        "phase cable bodies' ends, free between them "
+        "(stage_systems.routes_over_motion)"})
     # the dash packaged (fs_cockpit): the sightline over the hoop, the
     # screen over the wheel, the cockpit shutdown button beside it
     ck = D["info"]["dash"]["cockpit"]
