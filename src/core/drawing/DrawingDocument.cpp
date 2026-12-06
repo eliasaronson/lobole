@@ -250,6 +250,10 @@ const char* NoteTableToString(NoteTable t) {
     return "bends";
   case NoteTable::Bom:
     return "bom";
+  case NoteTable::Wires:
+    return "wires";
+  case NoteTable::Spools:
+    return "spools";
   }
   return "none";
 }
@@ -261,6 +265,10 @@ bool NoteTableFromString(const std::string& s, NoteTable& out) {
     out = NoteTable::Bends;
   else if (s == "bom")
     out = NoteTable::Bom;
+  else if (s == "wires")
+    out = NoteTable::Wires;
+  else if (s == "spools")
+    out = NoteTable::Spools;
   else
     return false;
   return true;
@@ -268,7 +276,7 @@ bool NoteTableFromString(const std::string& s, NoteTable& out) {
 
 std::string UnknownNoteTable(const std::string& given) {
   return "unknown note table '" + given +
-         "' (expected one of: none, bends, bom)";
+         "' (expected one of: none, bends, bom, wires, spools)";
 }
 
 const char* NoteStyleToString(NoteStyle s) {

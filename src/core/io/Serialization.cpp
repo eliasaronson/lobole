@@ -2385,6 +2385,8 @@ json DrawingViewToJson(const DrawingView& v) {
     j["exploded_view"] = v.explodedView;
   if (!v.hiddenWelds.empty()) // v254
     j["hidden_welds"] = v.hiddenWelds;
+  if (v.harness.on) // vNEXT
+    j["harness"] = {{"route", v.harness.route}, {"root", v.harness.root}};
   // Each number's text beside it (`scale_expr`, `position_expr` [x, y]):
   // v224, docs/drawings/README.md#numbers-that-are-expressions.
   drawing::VisitViewExprs(
@@ -2394,13 +2396,28 @@ json DrawingViewToJson(const DrawingView& v) {
 }
 
 DrawingView DrawingViewFromJson(const json& j) {
-  readctx::RefuseUnknownKeys(
-      j,
-      {"id", "name", "source", "orientation", "scale", "position",
-       "show_hidden", "quality", "hidden", "base_view", "scale_expr",
-       "configuration", "rotation_deg", "section", "detail", "exploded_view",
-       "position_expr", "rotation_deg_expr", "hidden_welds"},
-      "drawing view");
+  readctx::RefuseUnknownKeys(j,
+                             {"id",
+                              "name",
+                              "source",
+                              "orientation",
+                              "scale",
+                              "position",
+                              "show_hidden",
+                              "quality",
+                              "hidden",
+                              "base_view",
+                              "scale_expr",
+                              "configuration",
+                              "rotation_deg",
+                              "section",
+                              "detail",
+                              "exploded_view",
+                              "position_expr",
+                              "rotation_deg_expr",
+                              "hidden_welds",
+                              "harness"},
+                             "drawing view");
   DrawingView v;
   v.id = j.value("id", uint64_t{0});
   v.name = j.value("name", std::string{});
@@ -2437,6 +2454,24 @@ DrawingView DrawingViewFromJson(const json& j) {
         }))
       throw std::runtime_error("hidden_welds is a list of joint ids");
     v.hiddenWelds = hw.get<std::vector<uint64_t>>();
+  }
+  if (j.contains("harness")) { // vNEXT: a route of the source assembly
+    const json& hj = j.at("harness");
+    if (!hj.is_object())
+      throw std::runtime_error("a harness view's `harness` is {route, root}");
+    readctx::RefuseUnknownKeys(hj, {"route", "root"}, "harness");
+    for (const auto& [key, what] :
+         {std::pair<const char*, const char*>{"route",
+                                              "its route in the source "
+                                              "assembly"},
+          {"root", "the node it is laid out from, one of the route's ends"}})
+      if (!hj.contains(key) || !readctx::IsWhole(hj.at(key)) ||
+          hj.at(key).get<uint64_t>() == 0)
+        throw std::runtime_error(std::string("a harness view's `") + key +
+                                 "` is the id of " + what);
+    v.harness.on = true;
+    v.harness.route = hj.at("route").get<uint64_t>();
+    v.harness.root = hj.at("root").get<uint64_t>();
   }
   if (j.contains("section")) {
     const json& sj = j.at("section");

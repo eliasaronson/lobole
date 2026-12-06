@@ -13,6 +13,7 @@
 #include "ui/DrawingJob.h"
 #include "ui/DrawingSheet.h"
 #include "ui/ExprInput.h" // expression-capable numeric fields
+#include "ui/HarnessDrawing.h"
 #include "ui/PanelLayout.h"
 #include "ui/PanelTitles.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame
@@ -1192,6 +1193,73 @@ void DrawAddViewToolWindow(AppState& state) {
       // A scale typed here is respected; 0 asks for the fitted standard one.
       v.scale = addScale > 0 ? addScale : 0.0;
       AddDrawingViewPlaced(state, v);
+    }
+    // A harness (docs/drawings/README.md#harness-views): one of an
+    // assembly's hoses or cables laid out flat from one of its ends, with a
+    // loom's wire table and spools beside it.
+    if (partSlots[srcIdx]->kind == DocKind::Assembly) {
+      const uint64_t asmId = partSlots[srcIdx]->id;
+      const auto routes = HarnessRoutes(state, asmId);
+      static uint64_t harnessRoute = 0, harnessRoot = 0;
+      if (!routes.empty()) {
+        ImGui::Separator();
+        ImGui::TextDisabled("Harness, laid flat at true length");
+        const auto routeIt =
+            std::find_if(routes.begin(), routes.end(),
+                         [](const auto& r) { return r.first == harnessRoute; });
+        if (routeIt == routes.end())
+          harnessRoute = routes.front().first;
+        const std::string routeName =
+            routeIt == routes.end() ? routes.front().second : routeIt->second;
+        LeftLabel("Route");
+        if (ImGui::BeginCombo("###dwg_harness_route", routeName.c_str())) {
+          for (const auto& [id, name] : routes) {
+            const std::string label = name + "##route" + std::to_string(id);
+            if (ImGui::Selectable(label.c_str(), id == harnessRoute))
+              harnessRoute = id;
+          }
+          ImGui::EndCombo();
+        }
+        const auto ends = HarnessEnds(state, asmId, harnessRoute);
+        const auto rootIt =
+            std::find_if(ends.begin(), ends.end(),
+                         [](const auto& e) { return e.first == harnessRoot; });
+        if (rootIt == ends.end())
+          harnessRoot = ends.empty() ? 0 : ends.front().first;
+        const std::string rootName =
+            rootIt != ends.end() ? rootIt->second
+                                 : (ends.empty() ? "" : ends.front().second);
+        LeftLabel("From");
+        if (ImGui::BeginCombo("###dwg_harness_root", rootName.c_str())) {
+          for (const auto& [id, name] : ends) {
+            const std::string label = name + "##end" + std::to_string(id);
+            if (ImGui::Selectable(label.c_str(), id == harnessRoot))
+              harnessRoot = id;
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::BeginDisabled(ends.empty());
+        if (ImGui::Button("Add harness###dwg_add_harness")) {
+          HarnessRequest req;
+          req.assemblySlot = asmId;
+          req.route = harnessRoute;
+          req.root = std::to_string(harnessRoot);
+          // Its scale the largest standard one at which it fits the sheet
+          // beside its tables: the views' scale above is theirs.
+          HarnessPlaced placed;
+          std::string why;
+          if (AddHarnessView(state, req, placed, &why) == 0) {
+            state.drawingMessage = "Harness not added: " + why;
+            state.drawingMessageIsError = true;
+          } else {
+            state.drawingMessage.clear();
+            state.drawingMessageIsError = false;
+          }
+        }
+        ImGui::EndDisabled();
+        if (state.drawingMessageIsError && !state.drawingMessage.empty())
+          ImGui::TextWrapped("%s", state.drawingMessage.c_str());
+      }
     }
   }
 

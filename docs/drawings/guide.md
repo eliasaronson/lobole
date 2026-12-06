@@ -71,6 +71,13 @@ as a cache ([saved projections](README.md#saved-projections)).
   on an occurrence, shows that part's item number from the list.
   `layout_balloons` puts one on every row for you, round the views you name,
   with no two leaders crossing.
+- **Harness view**: one of an assembly's hoses or cables laid out flat at
+  true length from one of its ends, each branch straight and fanned at its
+  breakouts so none cross, labelled with its segments' lengths, its
+  branches' names and bundles and its connectors'; a loom's wire table
+  (`table: "wires"`) and spool and sleeve summary (`table: "spools"`) stand
+  beside it. Drawn from the route, so it needs no projection
+  ([harness views](README.md#harness-views)).
 - **Weld notes**: `layout_weld_notes` puts an ISO 2553 weld symbol on every
   weld joint of the assembly the views show, its arrow on the weld's toe,
   its size and length read from the joint (`set_joint_weld`); see
@@ -113,7 +120,11 @@ as a cache ([saved projections](README.md#saved-projections)).
 3. **Views**: **Add view** opens a tool window: source (part or assembly),
    orientation, scale (0 picks a standard scale that fits), and for a part
    with configurations, which **Configuration** to draw. The view is placed
-   clear of the views already there. Each view is a row in the panel;
+   clear of the views already there. With an assembly as the source that
+   has hoses or cables, its **Harness** section picks a route and the end to
+   lay it out **From**; **Add harness** places the flat harness with its
+   wire table and spools, at the scale that fits the sheet beside them.
+   Each view is a row in the panel;
    right-click it to change the **Scale**, **Add bend table** beside a view
    of a part with bends, or **Delete** it. **Update views** re-projects the
    views that need it, off the frame, with its progress and Cancel on the
@@ -174,6 +185,8 @@ add_drawing_view {source, orientation?, scale?, position?, base_view?,
                   dry_run?}     # dry_run: the answer, nothing added
 add_drawing_view {detail: {view, center: [x, y, z], radius_mm, label?},
                   scale, position, name?}   # a detail of another view
+add_harness_view {route, root, source?, scale?, position?, tables?, name?}
+                               # a route laid out flat, with its loom's tables
 set_drawing_view {id, position?, scale?, name?, show_hidden?, quality?,
                   base_view?, configuration?, hidden?, rotation_deg?, section?,
                   exploded_view?}
@@ -187,7 +200,8 @@ add_drawing_dim {view, kind, refs: [{edge | sil_face: {feature_id, element},
 list_drawing_dims / remove_drawing_dim {id}
 add_drawing_note {text, position: [x, y], view?, ref?: {feature_id, element}
                   | {edge | sil_face: {...}, occurrence?, end? | extreme?},
-                  style?: "text"|"balloon"|"datum"|"fcf", table?: "bends"|"bom",
+                  style?: "text"|"balloon"|"datum"|"fcf",
+                  table?: "bends"|"bom"|"wires"|"spools",
                   fcf?: {symbol, tolerance_mm, diameter?, modifier?: "mmc"|"lmc",
                          datums?: ["A", "B"]}, dim?, dry_run?}
 layout_balloons {views: [ids]} # a balloon on every parts-list row, none crossing

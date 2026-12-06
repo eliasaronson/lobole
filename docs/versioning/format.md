@@ -403,6 +403,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A drawing view may be a harness: `harness: {route, root}`, a route of its source assembly laid out flat from one of its ends (both whole ids, neither 0; an unknown key refused), and a note's `table` takes `wires` and `spools`, that view's loom ([../drawings/README.md#harness-views](../drawings/README.md#harness-views)). Golden `vNEXT-harness-view`. |
 
 ## Paths in a project
 

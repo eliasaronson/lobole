@@ -13,6 +13,7 @@
 #include "ui/CamPanel.h" // RefreshCamToolpaths (job undo)
 #include "ui/CamTool.h"  // RunCamVerification (job undo)
 #include "ui/DrawingJob.h"
+#include "ui/HarnessDrawing.h"
 #include "ui/JobActions.h"
 
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
@@ -464,6 +465,11 @@ bool FillCopies(AppState& state, PreparedView& pv, bool create) {
 PreparedView PrepareView(AppState& state, const DrawingView& asked,
                          bool createCopies) {
   PreparedView pv;
+  if (asked.harness.on) {
+    // Drawn from its route's solve (ui/HarnessDrawing.h), never projected.
+    pv.error = "a harness view is drawn from its route, not projected";
+    return pv;
+  }
   const auto eff = EffectiveView(*state.drawing, asked, &pv.error);
   if (!eff)
     return pv;
@@ -583,6 +589,17 @@ bool AssembleKeptView(AppState& state, uint64_t viewId, bool allowStale,
   const DrawingView* asked = state.drawing->FindView(viewId);
   if (asked == nullptr)
     return false;
+  if (asked->harness.on) {
+    // A harness has nothing to project: it is drawn from its route's solve
+    // every time, which costs a layout (docs/drawings/README.md#harness-views).
+    std::string why;
+    if (auto sv = HarnessSheetView(state, *asked, &why))
+      state.drawingRenders[viewId] = std::move(*sv);
+    else
+      SetViewError(state.drawingRenders, viewId, why,
+                   DrawingSourceVersion(state, asked->sourceDocId));
+    return true;
+  }
   const auto kept = state.drawingProjections.kept.find(ProjectedViewId(*asked));
   if (kept == state.drawingProjections.kept.end())
     return false;
@@ -703,6 +720,8 @@ PlanDrawingUpdate(AppState& state, const std::set<uint64_t>* only, bool* owed) {
 // view starts from. The conservative box of each body, so a little large.
 bool EstimateViewBox(AppState& state, const DrawingView& asked, glm::dvec2& lo,
                      glm::dvec2& hi) {
+  if (asked.harness.on)
+    return HarnessBox(state, asked, lo, hi);
   std::string error;
   const auto eff = EffectiveView(*state.drawing, asked, &error);
   if (!eff)
@@ -1518,6 +1537,20 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
     rn.error = why;
     return rn;
   };
+  if (note.table == NoteTable::Wires || note.table == NoteTable::Spools) {
+    // A harness view's loom, read from its route's solve now: an edit of a
+    // wire or a moved clip is in the next update
+    // (docs/drawings/README.md#harness-views).
+    std::string why;
+    DrawingNote table = note;
+    table.text = HarnessTableText(state, view, note.table, note.text, &why);
+    if (table.text.empty())
+      return unresolved(note.text.empty()
+                            ? std::string(NoteTableToString(note.table))
+                            : note.text,
+                        why);
+    return drawing::ResolveNote(table, sheetView, symbols);
+  }
   if (note.table == NoteTable::Bom) {
     // The rows are what the view draws NOW: an occurrence the view hides
     // is not on its parts list.
@@ -2176,6 +2209,8 @@ bool ProjectedBox(AppState& state, uint64_t viewId, glm::dvec2& lo,
   const DrawingView* v = state.drawing->FindView(viewId);
   if (v == nullptr)
     return false;
+  if (v->harness.on)
+    return HarnessBox(state, *v, lo, hi);
   const auto kept = state.drawingProjections.kept.find(ProjectedViewId(*v));
   if (kept == state.drawingProjections.kept.end())
     return false;

@@ -530,7 +530,10 @@ under it and deletes. Those are the drawing tab's select-first: rows have the
 menu gestures but no selection, and a click highlights nothing on the sheet.
 What the last balloon layout did is a line under Views. **Add view** is one path: the toolbar opens it in the
 tool window (`DrawAddViewToolWindow`, `drawingAddViewOpen`) with the source,
-configuration, all seven orientations and the scale. Dimensions, Update
+configuration, all seven orientations and the scale, and for an assembly
+with hoses or cables a Harness section (`###dwg_harness_route`,
+`###dwg_harness_root`, `###dwg_add_harness`: a route laid out flat with its
+loom's tables, [../drawings/README.md#harness-views](../drawings/README.md#harness-views)). Dimensions, Update
 views, the part note (`###tb_dwg_part_note`, L), the detail view
 (`###tb_dwg_detail`), the frame, the datum and the balloon layout
 (`###tb_dwg_fcf`, `###tb_dwg_datum`, `###tb_dwg_balloons`) are on the

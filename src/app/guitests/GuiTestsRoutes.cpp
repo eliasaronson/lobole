@@ -8,6 +8,7 @@
 #include "ui/AssemblyActions.h"
 #include "ui/Commands.h" // RunCommand
 #include "ui/DocumentSlots.h"
+#include "ui/DrawingActions.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteLive.h"
 #include "ui/RouteTool.h"
@@ -1130,5 +1131,87 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(UndoDepth(), undo0);
     IM_CHECK(s_App->routeSession->panelMessage.find("Not changed") !=
              std::string::npos);
+  };
+
+  // The flattened harness drawing (docs/drawings/README.md#harness-views),
+  // placed from the Add view window: the assembly as the source, its loom
+  // and the end to lay it out from, then Add harness -- the view and the
+  // loom's two tables in one undo step, drawn without projecting.
+  t = IM_REGISTER_TEST(engine, "routes", "harness_drawing_from_add_view");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});
+    Route loom;
+    loom.name = "Fan loom";
+    loom.kind = RouteKind::Cable;
+    loom.slackPct = 5.0;
+    loom.sleeve = "dr25_tw_sleeve";
+    RouteNode a;
+    a.id = 1;
+    a.name = "Pump";
+    a.at.occurrenceId = r.pumpOcc;
+    a.at.anchor.frameId = r.outlet;
+    RouteNode b;
+    b.id = 2;
+    b.name = "Radiator";
+    b.at.occurrenceId = r.radOcc;
+    b.at.anchor.frameId = r.inlet;
+    loom.nodes = {a, b};
+    for (const char* name : {"FAN+", "FAN-"}) {
+      RouteWire w;
+      w.name = name;
+      w.from = 1;
+      w.to = 2;
+      w.type = "flry_b_0_5";
+      loom.wires.push_back(w);
+    }
+    std::string why;
+    const uint64_t id = ui::AddRoute(*s_App, loom, &why);
+    IM_CHECK_NE(id, uint64_t{0});
+    ctx->Yield(2);
+
+    ctx->ItemClick("//##PartTabs/+##addmenu");
+    ctx->ItemClick("//$FOCUSED/New Drawing##adddwg");
+    ctx->Yield(3);
+    IM_CHECK(s_App->drawing != nullptr);
+    const size_t undo0 = s_App->drawingHistory.undo.size();
+    ToolbarClick(ctx, "###tb_dwg_add_view");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###dwg_source/Car");
+    ctx->Yield(2);
+    ctx->ComboClick("###dwg_harness_root/Radiator##end2");
+    ctx->Yield();
+    ctx->ItemClick("###dwg_add_harness");
+    ctx->Yield(3);
+    ctx->ItemClick("###dwg_add_view_close");
+    ctx->Yield();
+
+    IM_CHECK_EQ(s_App->drawing->ViewCount(), size_t{1});
+    const DrawingView& v = s_App->drawing->GetViews()[0];
+    IM_CHECK(v.harness.on);
+    IM_CHECK_EQ(v.harness.route, id);
+    IM_CHECK_EQ(v.harness.root, uint64_t{2});
+    IM_CHECK(v.scale.value > 0.0);
+    IM_CHECK_EQ(s_App->drawing->NoteCount(), size_t{2});
+    IM_CHECK_EQ(s_App->drawingHistory.undo.size(), undo0 + 1);
+    const auto it = s_App->drawingRenders.find(v.id);
+    IM_CHECK(it != s_App->drawingRenders.end());
+    IM_CHECK(it->second.hasGeometry);
+    IM_CHECK(it->second.error.empty());
+    // Inside the sheet's border, at the scale that fits it.
+    const SheetChrome chrome = ChromeOf(s_App->drawing->GetSheet());
+    IM_CHECK(it->second.bboxMin.x >= chrome.borderMin.x);
+    IM_CHECK(it->second.bboxMax.x <= chrome.borderMax.x);
+    IM_CHECK(it->second.bboxMin.y >= chrome.borderMin.y);
+    IM_CHECK(it->second.bboxMax.y <= chrome.borderMax.y);
+    for (const DrawingNote& n : s_App->drawing->GetNotes())
+      IM_CHECK(ui::ResolveDrawingNote(*s_App, n).resolved);
+    GuiShot(ctx, "routes_harness_drawing");
+
+    // One Ctrl+Z takes the view and its tables away together.
+    ctx->SetRef("");
+    Undo(ctx);
+    IM_CHECK_EQ(s_App->drawing->ViewCount(), size_t{0});
+    IM_CHECK_EQ(s_App->drawing->NoteCount(), size_t{0});
   };
 }

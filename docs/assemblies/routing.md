@@ -15,9 +15,8 @@ length. A hose or cable may [branch](#branching), and a cable may carry
 each wire cut to its path. A route's checks run where its parts stand or
 [over a motion study](#over-a-motion), with its
 [clearance](#clearance) to what is around it. A run is made, clipped,
-moved and edited [in the GUI](#in-the-gui) by dragging. What comes next
-(the flattened harness drawing), and why, is
-[../plans/routing.md](../plans/routing.md).
+moved and edited [in the GUI](#in-the-gui) by dragging, and a loom is
+drawn [flat on a sheet](#the-harness-drawing) with its wire table.
 
 ## The route
 
@@ -333,6 +332,19 @@ part number, the pieces, their cut lengths summed over every placement
 own row stays one part: what is bought is the made-up loom, and the spools
 are what it is made of.
 
+## The harness drawing
+
+A hose's or a cable's tree is drawn flat at true length on a drawing sheet
+by a harness view (`add_harness_view {route, root}`, or the Add view
+window's Harness section): laid out from one of its ends, each branch
+straight and the branches fanned at their breakouts so that none cross,
+with every segment's length, each branch's name and bundle, and each
+connector's and breakout's name; a loom's wire table (from, to, gauge,
+colour, cut length, part number) and its spool and sleeve summary stand
+beside it as table notes. It is drawn from the route's solve, so it
+follows the route, and it exports as any sheet does. How it is laid out
+and placed: [../drawings/README.md#harness-views](../drawings/README.md#harness-views).
+
 ## Checks
 
 Each solve answers these, each a row {name, status `pass` | `fail` |
@@ -636,7 +648,8 @@ an unknown key ([../versioning/format.md](../versioning/format.md)).
 `add_route`, `set_route`, `insert_route_node`, `remove_route`,
 `list_routes`, `route_report`, `list_route_types`, `add_route_type`,
 `set_route_wires` and `export_route_cut_list`
-(`src/remote/RemoteRouting.cpp`); `bom` carries the lengths and the
+(`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
+sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:
 nodes with where they stand (`at_mm`, a stop's `z`), `length_mm`,
@@ -843,8 +856,10 @@ panel `src/ui/RoutePanel.cpp`).
 
 ## Not built
 
-The flattened harness drawing: [../plans/routing.md](../plans/routing.md),
-R6. In the GUI: a branching loom is not drawn out port by port
+The AN-6/8/10 hoses (no datasheet found) and TXL wire (for a team that
+wires to SAE) in the library. A `bench.py` workload timing a car's mate
+edit with its routes against the same car without them. In the GUI: a
+branching loom is not drawn out port by port
 (`segments` through the RPC), and a hose dropped onto a frame that is not
 a clip is not told apart from one that is. Removing or moving a node has no
 RPC of its own (`set_route` with the `nodes`).

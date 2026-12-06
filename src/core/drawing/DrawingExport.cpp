@@ -225,7 +225,7 @@ bool SaveSVG(const DrawingDocument& doc,
 
     // View geometry: visible edges solid, hidden edges dashed.
     for (const drawing::SheetView& v : views) {
-      if (v.curves.empty())
+      if (v.curves.empty() && v.extras.empty())
         continue;
       out << "  <g id=\"view-" << v.viewId << "\">\n";
       for (const drawing::SheetCurve& c : v.curves) {

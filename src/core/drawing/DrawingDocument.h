@@ -133,6 +133,17 @@ struct DetailSpec {
   std::string label;      // "B" -> "DETAIL B"
 };
 
+// A harness view (vNEXT, docs/drawings/README.md#harness-views): route
+// `route` of the view's source ASSEMBLY laid out flat at true length from
+// its end `root` (drawing/HarnessLayout.h), drawn from the route's solve
+// with no projection. Its orientation, section, detail and hidden lists
+// are not read.
+struct HarnessSpec {
+  bool on = false;
+  uint64_t route = 0; // the route's id in the source assembly
+  uint64_t root = 0;  // the node it is laid out from: one of its ends
+};
+
 // A view on the sheet: a base view of a source document in a named
 // orientation, or an orthographically-folded child kept aligned to its base.
 struct DrawingView {
@@ -191,6 +202,8 @@ struct DrawingView {
   // note (v254): layout_weld_notes skips them, set_weld_note shows one
   // again (docs/drawings/README.md#weld-notes).
   std::vector<uint64_t> hiddenWelds;
+  // A flattened harness of one of the source assembly's routes (vNEXT).
+  HarnessSpec harness;
 };
 
 // A driven dimension: measured from projected geometry, read-only, re-measured
@@ -216,7 +229,11 @@ struct DrawingDim {
 // carries is not listed as part of the head), drawn as a ruled table whose
 // bottom-right corner is the note's position -- where it stands on the title
 // block.
-enum class NoteTable { None, Bends, Bom };
+//
+// Wires and Spools (vNEXT) are a HARNESS view's loom: its wire table (from,
+// to, gauge, colour, cut length, part number per wire) and its spool and
+// sleeve summary (docs/drawings/README.md#harness-views).
+enum class NoteTable { None, Bends, Bom, Wires, Spools };
 
 // How a note is drawn (v147). A balloon is the item number of the part its
 // leader points at, in a circle, with a dot on the part: on an assembly view

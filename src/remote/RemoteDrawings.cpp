@@ -17,6 +17,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/HarnessDrawing.h"
 
 #include <glm/glm.hpp>
 
@@ -239,6 +240,31 @@ static constexpr MethodDoc DrawingMethods[] = {
     {"list_drawing_dims", "List dimensions with values.", "", remote::NoFlags,
      "dims:{id:int, kind:string, resolved:bool, text:string, "
      "value:number, view:int}[]"},
+    {"add_harness_view",
+     "Add a flattened HARNESS view (docs/drawings/README.md#harness-views): "
+     "route `route` (id or name) of assembly `source` (name or id; omitted, "
+     "the project's one assembly with that route) laid out flat at TRUE "
+     "length from `root` (a node name or id: one of the route's ends), each "
+     "branch straight, the branches fanned at their breakouts so none cross, "
+     "every segment's length, each branch's name and bundle, every "
+     "connector's and breakout's name drawn on it; for a loom (`tables`, "
+     "default true) its wire table on the title block and its spool and "
+     "sleeve summary beside it, as `wires` and `spools` table notes. "
+     "`scale` (drawing:model) omitted: the largest standard scale at which "
+     "the drawing, its words included, fits the sheet left of the tables; "
+     "`position` (sheet mm, where the root lands) omitted: centred there. "
+     "Drawn from the route's solve, so it needs no projection and follows "
+     "the route. One undo step. Refused, changing nothing: a rigid route (a "
+     "hard line's drawing is its bend table), a root that is not an end "
+     "(naming the ends), a wire table taller than the sheet holds (naming "
+     "the sheet size that does). Answers the view's id, its `scale`, "
+     "`position`, `bbox` and the table notes' ids.",
+     "drawing?:int|string, source?:int|string, route:int|string, "
+     "root:int|string, scale?:number>0, position?:number[2], tables?:bool, "
+     "name?:string",
+     remote::NoFlags,
+     "bbox:number[4], id:int, position:number[2], root:int, scale:number, "
+     "spools?:int, wires?:int"},
     {"export_drawing",
      "Export the drawing to SVG or PDF by extension {path}. The views are "
      "brought up to date first: a stale or half-projected sheet is never "
@@ -266,7 +292,11 @@ static constexpr MethodDoc DrawingMethods[] = {
      "quantity, part, kind (made, printed, bought), material grade and unit "
      "mass of every part the view draws (its `hidden` occurrences left out), "
      "numbered as its balloons are, ruled, its bottom-right corner at "
-     "`position`. A datum's text is its letter: one capital, not I, O or Q, "
+     "`position`. `table: \"wires\"` and `\"spools\"` are a HARNESS "
+     "view's loom (add_harness_view adds both): its wire table (wire, from, "
+     "to, gauge, colour, cut length, part number) and its spool and sleeve "
+     "summary, read from the route's solve each time. A datum's text is its "
+     "letter: one capital, not I, O or Q, "
      "once per sheet. `style: \"fcf\"` is a feature control frame (ISO 1101): "
      "`fcf: {symbol, tolerance_mm, diameter?: bool (a Ø zone), modifier?: "
      "\"mmc\" | \"lmc\", datums?: [\"A\", \"B\"] primary first}`, symbol one "
@@ -1504,6 +1534,17 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     DrawingView* view = state.drawing->FindView(p.at("id").get<uint64_t>());
     if (!view)
       throw std::runtime_error("no such view");
+    if (view->harness.on)
+      // A harness is laid out from its route, flat: nothing it would read.
+      for (const char* key :
+           {"base_view", "configuration", "detail", "exploded_view", "hidden",
+            "quality", "rotation_deg", "rotation_deg_expr", "section",
+            "show_hidden"})
+        if (p.contains(key))
+          throw std::runtime_error(
+              std::string("view ") + std::to_string(view->id) +
+              " is a harness, laid out flat from its route: `" + key +
+              "` means nothing to it (it takes name, position and scale)");
     const DrawingView edited = SetViewFromParams(state, *view, p);
     ui::SnapshotDrawing(state);
     *view = edited;
@@ -1582,6 +1623,9 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
                  {"configuration", view.configuration}};
       if (view.explodedView != 0)
         vj["exploded_view"] = view.explodedView;
+      if (view.harness.on)
+        vj["harness"] = {{"route", view.harness.route},
+                         {"root", view.harness.root}};
       if (view.section.on)
         vj["section"] = {{"point",
                           {view.section.point.x, view.section.point.y,
@@ -1884,6 +1928,95 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     return json{{"placed", placed},
                 {"unplaced", report.unplaced},
                 {"crossings", report.crossings}};
+  }
+  if (m == "add_harness_view") {
+    // Everything is read and checked before a tab is switched or the sheet
+    // touched: a refusal leaves the world as it was.
+    const auto named = [](const json& v, const ui::PartSlot& slot) {
+      return v.is_number() ? slot.id == v.get<uint64_t>()
+                           : slot.name == v.get<std::string>();
+    };
+    std::optional<size_t> drawingSlot;
+    if (p.contains("drawing")) {
+      for (size_t i = 0; i < state.parts.size(); i++)
+        if (state.parts[i].kind == ui::DocKind::Drawing &&
+            named(p.at("drawing"), state.parts[i]))
+          drawingSlot = i;
+      if (!drawingSlot)
+        SelectDrawing(state, p); // refuses, naming the drawings
+    } else if (!state.drawing) {
+      throw std::runtime_error("the active document is not a drawing");
+    }
+    // The assembly: `source`, or every assembly that has the route.
+    std::vector<uint64_t> assemblies;
+    for (const ui::PartSlot& slot : state.parts)
+      if (slot.kind == ui::DocKind::Assembly &&
+          (!p.contains("source") || named(p.at("source"), slot)))
+        assemblies.push_back(slot.id);
+    if (p.contains("source") && assemblies.empty())
+      throw std::runtime_error("no assembly named " + p.at("source").dump());
+    const json& routeArg = p.at("route");
+    std::vector<std::pair<uint64_t, uint64_t>> found; // {assembly, route}
+    std::vector<std::string> have;
+    for (const uint64_t a : assemblies)
+      if (const AssemblyDocument* doc = ui::AssemblyDocById(state, a))
+        for (const Route& r : doc->GetRoutes()) {
+          have.push_back(std::to_string(r.id) + " '" + r.name + "'");
+          if (routeArg.is_number() ? r.id == routeArg.get<uint64_t>()
+                                   : r.name == routeArg.get<std::string>())
+            found.emplace_back(a, r.id);
+        }
+    if (found.empty())
+      throw std::runtime_error(
+          "no route " + routeArg.dump() +
+          (p.contains("source") ? " in " + p.at("source").dump() : "") +
+          "; routes: " +
+          (have.empty() ? std::string("none") : KnownList(have)));
+    if (found.size() > 1)
+      throw std::runtime_error("route " + routeArg.dump() + " names " +
+                               std::to_string(found.size()) +
+                               " routes; say which with `source` (an "
+                               "assembly) or the route's id");
+    ui::HarnessRequest req;
+    req.assemblySlot = found[0].first;
+    req.route = found[0].second;
+    const json& rootArg = p.at("root");
+    req.root = rootArg.is_number() ? std::to_string(rootArg.get<uint64_t>())
+                                   : rootArg.get<std::string>();
+    if (p.contains("scale"))
+      req.scale = p.at("scale").get<double>();
+    if (p.contains("position"))
+      req.position = glm::dvec2(p.at("position").at(0).get<double>(),
+                                p.at("position").at(1).get<double>());
+    req.tables = p.value("tables", true);
+    req.name = p.value("name", std::string{});
+    // Asked of the sheet it would land on before switching to it.
+    const DrawingDocument* target =
+        !drawingSlot ? state.drawing.get()
+        : static_cast<int>(*drawingSlot) == state.activePart
+            ? state.drawing.get()
+            : state.parts[*drawingSlot].drawing.get();
+    if (target == nullptr)
+      throw std::runtime_error("the active document is not a drawing");
+    if (const std::string why =
+            ui::WhyHarnessRefused(state, req, target->GetSheet());
+        !why.empty())
+      throw std::runtime_error("add_harness_view: " + why);
+    SelectDrawing(state, p);
+    ui::HarnessPlaced placed;
+    std::string why;
+    if (ui::AddHarnessView(state, req, placed, &why) == 0)
+      throw std::runtime_error("add_harness_view: " + why);
+    json out{{"id", placed.view},
+             {"root", placed.root},
+             {"scale", placed.scale},
+             {"position", {placed.position.x, placed.position.y}},
+             {"bbox", {placed.lo.x, placed.lo.y, placed.hi.x, placed.hi.y}}};
+    if (placed.wires != 0) {
+      out["wires"] = placed.wires;
+      out["spools"] = placed.spools;
+    }
+    return out;
   }
   if (m == "export_drawing") {
     if (!state.drawing)

@@ -33,7 +33,8 @@ onto one sheet. A project holds any number of drawings.
   `quality` (`exact` or `fast`), `hidden` occurrences or bodies
   ([leaving bodies off a view](#leaving-bodies-off-a-view)), a part
   `configuration`, a `rotation_deg`, `baseViewId` for a projected child, a
-  `section` and a `detail` (below).
+  `section` and a `detail` (below), or a `harness`: a route laid out flat
+  ([harness views](#harness-views)).
 - **Dimensions** (`DrawingDim`): a kind, a view, one or more `ProjRef`s and a
   label offset in sheet mm.
 - **Notes** (`DrawingNote`): text at a sheet position, optionally with a
@@ -193,6 +194,82 @@ same world direction to sheet X, the child's X is locked to the base's, and
 likewise for Y (`ui::DrawingFoldedPosition`). Front and top share X; front
 and right share Y; iso shares neither and is placed freely. The coordinate
 along the fold axis is the child's own.
+
+### Harness views
+
+A view with `harness: {route, root}` draws route `route` of its source
+assembly (a hose or a cable, its branching tree:
+[../assemblies/routing.md#branching](../assemblies/routing.md#branching))
+FLAT, the way a harness board is drawn: laid out from its end `root`, every
+segment at its true length, as its solve measured it along the run
+(`src/core/drawing/HarnessLayout.{h,cpp}`). It projects nothing: it is
+drawn from the route's solve whenever the sheet is assembled, so it follows
+the route (a moved clip, a wire added) at the next update, and costs a
+layout, microseconds.
+
+- **The layout, in branches**: a branch is a chain between two nodes that
+  are not a run's middle (an end or a breakout), drawn straight, its clips
+  and vias ticks across it at their true distances (a clip's tick the
+  longer). The root's branch leaves along +X. At a breakout the run goes on
+  straight along its trunk (the other of the first two segments the route
+  lists there, when it came in on one of them; else the child with the most
+  ends), and the other branches fan out to either side, 45 degrees off the
+  trunk where their room allows.
+- **None cross**: the whole tree is drawn inside a wedge of 80 degrees
+  either side of +X, and at every breakout each branch beyond it gets its
+  share of the wedge it is in -- by how many ends lie beyond it -- with the
+  branches on the trunk's right taking theirs below the incoming direction
+  until the next would pass it, the rest above. A branch's direction lies
+  strictly inside its share, and every point of a subtree lies within its
+  share's cone from the breakout, so two subtrees can meet only at the
+  breakout they leave, however long their branches. The same tree lays out
+  the same, bit for bit.
+- **What it writes**: each branch as a line as wide as its bundle at the
+  view's scale (a hairline at least); each segment's length under its line
+  where the number fits along it; each branch's name -- the route part's
+  body name, `to <node>` -- its bundle Ø and, when it has clips, its whole
+  length over it; a dot and the name at a breakout, in the widest gap
+  between its runs; a box with its name at every end (its connector); and
+  the caption `HARNESS <route>, FLAT FROM <root>` under it.
+- **No word lands on another**, nor on a run or a box (a separating-axis
+  test of each turned word box against what is already drawn, runs first,
+  then the connectors, the breakouts' names, the branches' names and the
+  lengths): a connector's box stands further out along its run with a line
+  to it; a breakout's name goes further out in each gap in turn, with a
+  leader that may cross a run, as a drafting leader does; a branch's name
+  goes under its run or further along it. A word with nowhere to stand is
+  left off, which happens to lengths and names in a tight knot of short
+  branches at a small scale: the wire table still carries every length
+  that is cut.
+- **Its tables**: a note with `table: "wires"` on a harness view is its
+  loom's wire table, `WIRE`, `FROM`, `TO`, gauge (mm²), `COLOUR`, `CUT mm`
+  (its path's segments plus each end's `internal_mm`, the cut list's
+  length) and `PART NO.`; `table: "spools"` its spool summary, per wire
+  type, gauge, colour and part number the pieces, their length together and
+  their mass, then the sleeve over every branch, its length and mass, and
+  the bundle's range of diameters and its fill. Both are read from the
+  route's solve each time they are resolved, as a parts list is from its
+  assembly, and stand on their bottom-right corner.
+- **Placing it**: `add_harness_view {route, root, source?, scale?,
+  position?, tables?, name?}` and the Add view window's Harness section
+  (`ui::AddHarnessView`, `src/ui/HarnessDrawing.{h,cpp}`) add the view and,
+  for a loom, its wire table standing on the title block with the spools
+  above it (or beside it, when the two do not stand one above the other),
+  in one undo step. The scale, unless given, is the largest standard scale
+  at which the drawing -- its words included, which keep their size --
+  fits the sheet left of the tables and the title block (with no tables,
+  the larger of that and the width above the title block); the view is
+  centred there, its `position` the root's place. It is placed as if the
+  sheet were its own: a harness wants a sheet of its own, and
+  `check_drawing` reports anything it lands on.
+- **Refused**, changing nothing: a rigid route (a hard line's drawing is
+  its bend table), a root that is not an end (naming the ends), a wire
+  table taller than the sheet's room above its title block (naming the
+  smallest sheet size that holds it). A harness view takes `name`,
+  `position` and `scale` from `set_drawing_view`; what it does not read
+  (`section`, `hidden`, `rotation_deg`, ...) is refused. A route gone from
+  its assembly, or one that does not build, is the view's error and its
+  last drawing stays.
 
 ## Numbers that are expressions
 
@@ -815,6 +892,7 @@ which writes once the views have landed); the format is chosen by extension and 
 | the `drawing` job | `src/ui/DrawingJob.{h,cpp}` |
 | section cut, hatching | `src/core/drawing/DrawingSection.{h,cpp}` |
 | balloon layout (and weld notes') | `src/core/drawing/DrawingBalloons.{h,cpp}` |
+| a harness view's layout, graphics and tables | `src/core/drawing/HarnessLayout.{h,cpp}`; placing it, `src/ui/HarnessDrawing.{h,cpp}` |
 | dimension and note resolution, bend tables | `src/core/drawing/DrawingDimension.{h,cpp}`, `DrawingCallout.{h,cpp}` |
 | sheet-space render structures | `src/core/drawing/DrawingRender.h` |
 | validation | `src/core/drawing/DrawingValidate.{h,cpp}` |
@@ -876,6 +954,20 @@ which writes once the views have landed); the format is chosen by extension and 
   whose views come back projected without HLR, a part view that leaves a
   body off by name and by feature id (and refuses a misspelt one), and
   `render_still` on a drawing tab naming the tab.
+- `tests/test_harness_drawing.cpp` (`[route][drawing][harness]`): every
+  segment laid out at its true length from its root, the trunk straight and
+  a branch 45 degrees off it, the same input laid out the same; no two
+  segments crossing and every wedge inside its parent's on a star of eight
+  (one 2 m long), a trunk with a side tree at every breakout and a deep
+  binary tree of uneven lengths; a root that is not an end refused naming
+  the ends; a loom's wire table and spools from its solve (cut lengths with
+  a connector's inside length, the sleeve over all of it), a rigid route and
+  a loom without wires refused; a harness placed on an A3 with its tables,
+  its standard scale, clear of the tables and the title block, each branch
+  drawn at its length times the scale, exported to SVG and PDF with its
+  lengths, names and tables, refusals changing nothing, one undo step; the
+  vNEXT golden and its refusals. GUI: `routes/harness_drawing_from_add_view`
+  (the Add view window's Harness section, one undo step).
 - `tests/test_flat_drawing.cpp`: a view draws its configuration, a dimension
   across a blank reads the developed length, bend tables.
 - `tests/test_actions.cpp`: layout reuse and nested-part invalidation through

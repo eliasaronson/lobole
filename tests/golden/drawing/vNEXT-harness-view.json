@@ -1,0 +1,44 @@
+{
+  "format": "designer-document",
+  "version": 264,
+  "kind": "drawing",
+  "sheet": {
+    "size": "a3",
+    "landscape": true,
+    "title_block": {
+      "project": "Car",
+      "document": "Loom"
+    }
+  },
+  "views": [
+    {
+      "id": 1,
+      "name": "Harness Loom",
+      "source": 4,
+      "orientation": "front",
+      "scale": 0.5,
+      "position": [80.0, 180.0],
+      "show_hidden": false,
+      "quality": "exact",
+      "hidden": [],
+      "harness": {"route": 7, "root": 2}
+    }
+  ],
+  "dims": [],
+  "notes": [
+    {
+      "id": 2,
+      "text": "WIRES: Loom",
+      "pos": [410.0, 58.0],
+      "view": 1,
+      "table": "wires"
+    },
+    {
+      "id": 3,
+      "text": "SPOOLS AND SLEEVE: Loom",
+      "pos": [410.0, 90.0],
+      "view": 1,
+      "table": "spools"
+    }
+  ]
+}

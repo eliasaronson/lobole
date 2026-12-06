@@ -494,6 +494,7 @@ set(core_sources
     src/core/drawing/DrawingCallout.cpp
     src/core/drawing/DrawingSection.cpp
     src/core/drawing/DrawingBalloons.cpp
+    src/core/drawing/HarnessLayout.cpp
     src/core/io/Format.cpp
     src/core/Command.cpp
     src/core/Expression.cpp
@@ -1145,6 +1146,7 @@ set(app_sources
     src/ui/RetainingRingActions.cpp
     src/ui/FastenerActions.cpp
     src/ui/RouteActions.cpp
+    src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp
     src/ui/RouteLive.cpp
     src/ui/RouteTool.cpp

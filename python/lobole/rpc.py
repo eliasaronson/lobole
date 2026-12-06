@@ -32,6 +32,7 @@ COLUMNS: dict[str, str] = {
     'add_assembly': 'name?:string',
     'add_configuration': 'name?:string',
     'add_feature': 'feature:object, fit?:string, expect_revision?:revision',
+    'add_harness_view': 'drawing?:int|string, source?:int|string, route:int|string, root:int|string, scale?:number>0, position?:number[2], tables?:bool, name?:string',
     'add_mate': "type?:@mate_types, a:object, b:object, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string",
     'add_occurrence': 'part?:string|int, name?:string, transform?:object, visible?:bool, fixed?:bool, configuration?:string|int|null, material?:string|null, flexible?:bool, mirror_of?:object, in_bom?:bool',
     'add_part': 'name?:string',
@@ -170,6 +171,16 @@ class AddFeatureParams(TypedDict):
     feature: FeatureSpec | Mapping[str, Any]
     fit: NotRequired[str]
     expect_revision: NotRequired[Revision]
+
+class AddHarnessViewParams(TypedDict):
+    drawing: NotRequired[int | str]
+    source: NotRequired[int | str]
+    route: int | str
+    root: int | str
+    scale: NotRequired[float]
+    position: NotRequired[Sequence[float]]
+    tables: NotRequired[bool]
+    name: NotRequired[str]
 
 class AddMateParams(TypedDict):
     type: NotRequired[str]
@@ -1702,6 +1713,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'accept_candidates': {'type': 'object', 'properties': {'accepted': {'type': 'array', 'items': {'type': 'object'}}, 'left': {'type': 'array', 'items': {'type': 'object'}}, 'section_fit': {'type': 'array', 'items': {'type': 'object'}}, 'regen': {'type': 'object'}, 'digest': {'type': 'object'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['accepted', 'left', 'section_fit', 'regen', 'digest'], 'additionalProperties': False},
     'add_assertion': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name'], 'additionalProperties': False},
     'add_bearing': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['occurrence', 'part'], 'additionalProperties': False},
+    'add_harness_view': {'type': 'object', 'properties': {'bbox': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'id': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'root': {'type': 'integer'}, 'scale': {'type': 'number'}, 'spools': {'type': 'integer'}, 'wires': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['bbox', 'id', 'position', 'root', 'scale'], 'additionalProperties': False},
     'add_job_fixture': {'type': 'object', 'properties': {'box': {'type': 'array', 'items': {'type': 'number'}}, 'enabled': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'pos': {'type': 'array', 'items': {'type': 'number'}}, 'rot_z': {'type': 'number'}, 'safe_z': {'type': 'number'}, 'setup': {'type': 'integer'}, 'part': {'type': 'integer'}, 'box_expr': {'type': 'array', 'items': {'type': 'string'}}, 'pos_expr': {'type': 'array', 'items': {'type': 'string'}}, 'rot_z_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['enabled', 'id', 'name', 'pos', 'rot_z', 'safe_z', 'setup'], 'additionalProperties': False},
     'add_joint': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'gap_mm': {'type': 'number'}, 'faces': {'type': 'object', 'properties': {'a': {'type': 'object'}, 'b': {'type': 'object'}, 'contact_mm2': {'type': 'number'}}, 'required': ['a', 'b', 'contact_mm2'], 'additionalProperties': False}, 'joints': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'gap_mm'], 'additionalProperties': False},
     'add_requirement': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'requirement': {'type': 'object', 'properties': {'bound': {'type': 'object'}, 'id': {'type': 'integer'}, 'measure': {'type': 'object'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'revision': {'type': 'integer'}, 'source': {'type': 'string'}, 'state': {'type': 'string'}, 'checked_at': {'type': 'string'}, 'detail': {'type': 'object'}, 'evidence_revision': {'type': 'integer'}, 'input_hash': {'type': 'string'}, 'limit': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'unit': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['bound', 'id', 'measure', 'name', 'revision', 'state'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'requirement'], 'additionalProperties': False},
@@ -1849,6 +1861,16 @@ AddAssertionResult = TypedDict('AddAssertionResult', {
 AddBearingResult = TypedDict('AddBearingResult', {
     'occurrence': int,
     'part': str,
+})
+
+AddHarnessViewResult = TypedDict('AddHarnessViewResult', {
+    'bbox': list[float],
+    'id': int,
+    'position': list[float],
+    'root': int,
+    'scale': float,
+    'spools': NotRequired[int],
+    'wires': NotRequired[int],
 })
 
 AddJobFixtureResult = TypedDict('AddJobFixtureResult', {
@@ -4953,6 +4975,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def add_feature(self, _timeout: float | None = None, **params: Unpack[AddFeatureParams]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def add_harness_view(self, _timeout: float | None = None, **params: Unpack[AddHarnessViewParams]) -> AddHarnessViewResult:
         raise NotImplementedError
 
     def add_job_fixture(self, _timeout: float | None = None, **params: Any) -> AddJobFixtureResult:

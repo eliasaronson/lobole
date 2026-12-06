@@ -18,6 +18,7 @@
   "add_exploded_view": ["name"],
   "add_fastener": ["drive", "length", "name", "orientation", "position", "size", "standard"],
   "add_feature": ["expect_revision", "feature", "fit"],
+  "add_harness_view": ["drawing", "name", "position", "root", "route", "scale", "source", "tables"],
   "add_job_fixture": ["box", "box_expr", "job", "name", "part", "pos", "pos_expr", "rot_z", "rot_z_expr", "setup", "side"],
   "add_job_part": ["configuration", "job", "part"],
   "add_joint": ["a", "all", "b", "kind", "name", "weld"],
