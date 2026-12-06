@@ -6,6 +6,7 @@
 #include "render/SketchRenderer.h" // PrimVertex
 #include "ui/AppState.h"
 
+#include <memory>
 #include <vector>
 
 // The cutting simulation's session: arm it, run it, draw it, end it
@@ -68,6 +69,17 @@ void DrawCamTransportWindow(AppState& state);
 // backplot while a playback is open — during playback the line drawn IS the
 // file being played, so the two cannot drift.
 [[nodiscard]] bool CamPlaybackDrawsPath(const AppState& state);
+// A 3-axis program's played path, for the renderer's cached channel: the
+// whole program built once, then only the vertices the cursor crossed
+// recoloured, named by `changedLo..changedHi` (empty when nothing moved or
+// the list is new). Null for a rotary program, which draws a window instead.
+struct PlayedPathRef {
+  std::shared_ptr<const std::vector<PrimVertex>> verts;
+  uint64_t version = 0;
+  size_t changedLo = 0, changedHi = 0;
+};
+[[nodiscard]] PlayedPathRef CamPlayedPath(AppState& state);
+// The rotary window, appended to the frame's own list.
 void AppendCamPlaybackPath(AppState& state, std::vector<PrimVertex>& out);
 
 } // namespace ui

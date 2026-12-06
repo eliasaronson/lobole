@@ -91,13 +91,20 @@ public:
   // and uploaded into a frame's buffer only when `version` differs from what
   // that buffer last held: an idle frame copies nothing. Handed over through
   // SetPrimitives it cost 93% of an idle frame on the rolling pin, two 38 MB
-  // copies per frame (docs/cam/gui.md#what-the-viewport-draws). The list must
-  // not be mutated once handed over; a change is a NEW list and version.
+  // copies per frame (docs/cam/gui.md#what-the-viewport-draws). A rebuilt list
+  // is a NEW list and version; the one the renderer holds is not touched.
+  //
+  // `changed` is for a list that is the SAME list as last time with only a
+  // range of it rewritten -- a played path recoloured where the cursor
+  // crossed (docs/cam/gui.md#what-the-viewport-draws). Each frame buffer then
+  // copies the ranges changed since it was last filled, not the whole list: a
+  // playing frame on a 500,000-line program copied 168 MB twice. Only the
+  // owner of the list rewrites it, and only on the main thread between
+  // frames, which is when Render reads it.
+  // `changedLo..changedHi` is [lo, hi) in vertices; empty means no range.
   void SetCachedPrimitives(std::shared_ptr<const std::vector<PrimVertex>> prims,
-                           uint64_t version) {
-    m_cachedPrims = std::move(prims);
-    m_cachedVersion = m_cachedPrims ? version : 0;
-  }
+                           uint64_t version, size_t changedLo = 0,
+                           size_t changedHi = 0);
   [[nodiscard]] size_t CachedPrimitiveCount() const {
     return m_cachedPrims ? m_cachedPrims->size() : 0;
   }
@@ -107,6 +114,9 @@ public:
   // How many times the cached list has been copied into a frame buffer, for a
   // test to see an idle frame copy nothing.
   [[nodiscard]] size_t CachedUploads() const { return m_cachedUploads; }
+  // ...and how many bytes those copies moved, for a test to see a playing
+  // frame copy what the cursor changed rather than the whole path.
+  [[nodiscard]] size_t CachedBytesUploaded() const { return m_cachedBytes; }
   // The same thick primitives with DEPTH TEST OFF, for annotations that
   // describe the solid rather than living on it. A measurement is the case
   // this exists for: a plate's thickness or a bore-to-wall distance runs
@@ -179,9 +189,18 @@ private:
   DynamicBuffer m_primOnTopBuffers[kFramesInFlight];
   DynamicBuffer m_cachedBuffers[kFramesInFlight];
   uint64_t m_cachedUploaded[kFramesInFlight] = {};
+  // What each frame buffer still lacks of the current version: the union of
+  // the ranges changed since it was filled, or everything.
+  struct VertexRange {
+    size_t lo, hi;
+  };
+  VertexRange m_cachedStale[kFramesInFlight] = {};
+  bool m_cachedStaleAll[kFramesInFlight] = {};
   std::shared_ptr<const std::vector<PrimVertex>> m_cachedPrims;
   uint64_t m_cachedVersion = 0;
+  size_t m_cachedSize = 0;
   size_t m_cachedUploads = 0;
+  size_t m_cachedBytes = 0;
 
   std::vector<LineVertex3D> m_staticLines;
   std::vector<LineVertex3D> m_overlayLines;

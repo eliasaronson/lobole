@@ -27,14 +27,18 @@ void AppendCamToolpathOverlay(AppState& state, std::vector<PrimVertex>& out);
 // The same backplot split for the renderer's cached channel
 // (docs/cam/gui.md#what-the-viewport-draws). `CamBackplot` is the cached vertex
 // list, SHARED rather than copied, with the key that changes when it does --
-// null when nothing is drawn this way (the path hidden, no toolpath, or a
-// simulation playing its own). `AppendCamToolpathExtras` is everything else
-// the overlay draws: the tool glyphs, or the played path.
+// null when nothing is drawn this way (the path hidden, or no toolpath).
+// While a simulation is open it is the PLAYED path instead (CamPlayedPath).
+// `AppendCamToolpathExtras` is everything else the overlay draws: the tool
+// glyphs, or a rotary program's played window.
 // `AppendCamToolpathOverlay` is the two joined, for a test that reads the
 // whole picture.
 struct CamBackplotRef {
   std::shared_ptr<const std::vector<PrimVertex>> verts;
   uint64_t key = 0;
+  // For the played path (the same list, recoloured): the vertices rewritten
+  // since the previous key. Empty for the backplot, which is rebuilt whole.
+  size_t changedLo = 0, changedHi = 0;
 };
 [[nodiscard]] CamBackplotRef CamBackplot(AppState& state);
 void AppendCamToolpathExtras(AppState& state, std::vector<PrimVertex>& out);

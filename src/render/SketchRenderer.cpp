@@ -288,6 +288,36 @@ bool SketchRenderer::CreatePipelines() {
   return ok;
 }
 
+void SketchRenderer::SetCachedPrimitives(
+    std::shared_ptr<const std::vector<PrimVertex>> prims, uint64_t version,
+    size_t changedLo, size_t changedHi) {
+  const VertexRange changed{changedLo, changedHi};
+  const bool same = prims != nullptr && prims == m_cachedPrims &&
+                    prims->size() == m_cachedSize;
+  if (!prims)
+    version = 0;
+  if (version != m_cachedVersion || !same) {
+    // A slot that already holds this list at an older version needs only the
+    // changed range; anything else -- a new list, a resized one, a version
+    // change that names no range -- is a full copy.
+    const bool partial = same && changed.lo < changed.hi;
+    for (int i = 0; i < kFramesInFlight; i++) {
+      if (!partial) {
+        m_cachedStaleAll[i] = true;
+        continue;
+      }
+      VertexRange& r = m_cachedStale[i];
+      if (r.lo >= r.hi)
+        r = changed;
+      else
+        r = {std::min(r.lo, changed.lo), std::max(r.hi, changed.hi)};
+    }
+  }
+  m_cachedPrims = std::move(prims);
+  m_cachedSize = m_cachedPrims ? m_cachedPrims->size() : 0;
+  m_cachedVersion = version;
+}
+
 uint32_t SketchRenderer::UploadRaw(DynamicBuffer& buf, const void* data,
                                    VkDeviceSize bytes, uint32_t count) {
   if (count == 0)
@@ -363,10 +393,28 @@ void SketchRenderer::Render(VkCommandBuffer commandBuffer,
   uint32_t cachedCount = 0;
   if (m_cachedPrims && !m_cachedPrims->empty()) {
     const auto n = static_cast<uint32_t>(m_cachedPrims->size());
+    const VkDeviceSize bytes = m_cachedPrims->size() * sizeof(PrimVertex);
+    DynamicBuffer& buf = m_cachedBuffers[frame];
     if (m_cachedUploaded[frame] != m_cachedVersion) {
-      cachedCount = UploadRaw(m_cachedBuffers[frame], m_cachedPrims->data(),
-                              m_cachedPrims->size() * sizeof(PrimVertex), n);
+      const VertexRange r = m_cachedStale[frame];
+      if (m_cachedStaleAll[frame] || bytes > buf.capacity ||
+          buf.mapped == nullptr) {
+        cachedCount = UploadRaw(buf, m_cachedPrims->data(), bytes, n);
+        m_cachedBytes += cachedCount == n ? bytes : 0;
+      } else {
+        const size_t hi = std::min<size_t>(r.hi, n);
+        if (r.lo < hi) {
+          const VkDeviceSize off = r.lo * sizeof(PrimVertex);
+          const VkDeviceSize len = (hi - r.lo) * sizeof(PrimVertex);
+          std::memcpy(static_cast<char*>(buf.mapped) + off,
+                      m_cachedPrims->data() + r.lo, len);
+          m_cachedBytes += len;
+        }
+        cachedCount = n;
+      }
       m_cachedUploaded[frame] = cachedCount == n ? m_cachedVersion : 0;
+      m_cachedStale[frame] = {0, 0};
+      m_cachedStaleAll[frame] = cachedCount != n;
       m_cachedUploads++;
     } else {
       cachedCount = n;
@@ -432,6 +480,7 @@ void SketchRenderer::Shutdown() {
     DestroyDynamic(m_primOnTopBuffers[i]);
     DestroyDynamic(m_cachedBuffers[i]);
     m_cachedUploaded[i] = 0;
+    m_cachedStaleAll[i] = true;
   }
   if (m_linePipeline)
     vkDestroyPipeline(m_device, m_linePipeline, nullptr);

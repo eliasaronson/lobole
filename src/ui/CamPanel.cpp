@@ -471,10 +471,14 @@ uint64_t CamToolpathsKey(const std::vector<cam::Toolpath>& paths) {
 }
 
 CamBackplotRef CamBackplot(AppState& state) {
-  // While a simulation is open the line drawn is the file being PLAYED
-  // (AppendCamToolpathExtras), not this one.
-  if (CamPlaybackDrawsPath(state) || !state.camShowToolpath ||
-      state.camToolpaths.empty())
+  // While a simulation is open the line drawn is the file being PLAYED, not
+  // this one: a 3-axis program through this same cached channel, a rotary
+  // one's window through AppendCamToolpathExtras.
+  if (CamPlaybackDrawsPath(state)) {
+    const PlayedPathRef p = CamPlayedPath(state);
+    return {p.verts, p.version, p.changedLo, p.changedHi};
+  }
+  if (!state.camShowToolpath || state.camToolpaths.empty())
     return {};
   // Moves are in SETUP space (C9), and so is the viewport on a job tab
   // (v73/J6) — the parts are drawn laid out. Nothing to convert.

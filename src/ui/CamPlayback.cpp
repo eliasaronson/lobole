@@ -662,7 +662,7 @@ bool CamPlaybackDrawsPath(const AppState& state) {
 
 namespace {
 
-// The played path's vertices, cached — and RECOLOURED rather than rebuilt as
+// The played path's vertices, cached -- and RECOLOURED rather than rebuilt as
 // the cursor moves.
 //
 // This ran in full every frame while a simulation was open, and a 3-axis job
@@ -671,9 +671,15 @@ namespace {
 // colour does, and only at one place — `done` is the prefix k < at — so a
 // cursor step needs the vertices between the old split and the new one
 // touched and nothing else. Playing forward that is a handful per frame.
-std::vector<PrimVertex> g_played;
+//
+// The list goes to the renderer's cached channel with the range a step
+// rewrote (SketchRenderer::SetCachedPrimitives). Appended to the frame's
+// primitive list instead, it was copied whole twice a frame: 168 MB each on
+// a 500,000-line relief, which held playback to two or three frames a second.
+std::shared_ptr<std::vector<PrimVertex>> g_played;
 size_t g_playedAt = 0;    // the split the cache currently holds
 uint64_t g_playedKey = 0; // which program it was built from
+uint64_t g_playedVersion = 0;
 
 constexpr size_t kVertsPerSeg = 6; // AppendPrimLine's two triangles
 
@@ -698,8 +704,62 @@ void SegmentStyle(const cam::GMove& m, bool done, glm::vec4& color,
 
 } // namespace
 
+PlayedPathRef CamPlayedPath(AppState& state) {
+  if (!CamPlaybackDrawsPath(state) || !state.camShowToolpath ||
+      state.camTimeline.rotary)
+    return {};
+  // Setup space is what the viewport draws on a job tab (v73/J6).
+  const cam::Timeline& tl = state.camTimeline;
+  const size_t at = state.camCursor.seg;
+  const size_t segs = tl.Segments();
+  PlayedPathRef out;
+  if (const uint64_t key = PlayedKey(tl);
+      g_played == nullptr || key != g_playedKey ||
+      g_played->size() != segs * kVertsPerSeg) {
+    // A new list, never the one the renderer may hold rewritten whole.
+    auto built = std::make_shared<std::vector<PrimVertex>>();
+    built->reserve(segs * kVertsPerSeg);
+    for (size_t k = 0; k < segs; k++) {
+      const cam::GMove& m = tl.program.moves[k + 1];
+      glm::vec4 color;
+      float halfPx = 1.0f;
+      SegmentStyle(m, k < at, color, halfPx);
+      AppendPrimLine(glm::vec3(tl.program.moves[k].to), glm::vec3(m.to), halfPx,
+                     color, *built);
+    }
+    g_played = std::move(built);
+    g_playedKey = key;
+    g_playedAt = at;
+    g_playedVersion++;
+  } else if (at != g_playedAt) {
+    // Only the segments the cursor crossed change side.
+    const size_t lo = std::min(at, g_playedAt);
+    const size_t hi = std::min(std::max(at, g_playedAt), segs);
+    for (size_t k = lo; k < hi; k++) {
+      glm::vec4 color;
+      float halfPx = 1.0f;
+      SegmentStyle(tl.program.moves[k + 1], k < at, color, halfPx);
+      for (size_t v = 0; v < kVertsPerSeg; v++) {
+        PrimVertex& pv = (*g_played)[k * kVertsPerSeg + v];
+        pv.color = color;
+        pv.params.x = halfPx;
+      }
+    }
+    out.changedLo = lo * kVertsPerSeg;
+    out.changedHi = hi * kVertsPerSeg;
+    g_playedAt = at;
+    g_playedVersion++;
+  }
+  out.verts = g_played;
+  out.version = g_playedVersion;
+  return out;
+}
+
 void AppendCamPlaybackPath(AppState& state, std::vector<PrimVertex>& out) {
   if (!CamPlaybackDrawsPath(state) || !state.camShowToolpath)
+    return;
+  // A 3-axis program is drawn from the cached channel (CamPlayedPath).
+  if (!state.camTimeline.rotary)
     return;
   // Setup space is what the viewport draws on a job tab (v73/J6).
   const auto shown = [&](const glm::dvec3& p) { return glm::vec3(p); };
@@ -717,53 +777,18 @@ void AppendCamPlaybackPath(AppState& state, std::vector<PrimVertex>& out) {
   // of them. Drawing the whole program here would put the pin's 644,160
   // moves in one line along the top -- the flat fan the backplot used to be
   // -- and rebuild it for nothing.
-  if (tl.rotary) {
-    constexpr size_t kBehind = 600, kAhead = 1800;
-    const size_t from = at > kBehind ? at - kBehind : 0;
-    const size_t to = std::min(segs, at + kAhead);
-    out.reserve(out.size() + (to - from) * kVertsPerSeg);
-    for (size_t k = from; k < to; k++) {
-      const cam::GMove& m = tl.program.moves[k + 1];
-      glm::vec4 color;
-      float halfPx = 1.0f;
-      SegmentStyle(m, k < at, color, halfPx);
-      AppendPrimLine(shown(tl.program.moves[k].to), shown(m.to), halfPx, color,
-                     out);
-    }
-    return;
+  constexpr size_t kBehind = 600, kAhead = 1800;
+  const size_t from = at > kBehind ? at - kBehind : 0;
+  const size_t to = std::min(segs, at + kAhead);
+  out.reserve(out.size() + (to - from) * kVertsPerSeg);
+  for (size_t k = from; k < to; k++) {
+    const cam::GMove& m = tl.program.moves[k + 1];
+    glm::vec4 color;
+    float halfPx = 1.0f;
+    SegmentStyle(m, k < at, color, halfPx);
+    AppendPrimLine(shown(tl.program.moves[k].to), shown(m.to), halfPx, color,
+                   out);
   }
-
-  if (const uint64_t key = PlayedKey(tl);
-      key != g_playedKey || g_played.size() != segs * kVertsPerSeg) {
-    g_played.clear();
-    g_played.reserve(segs * kVertsPerSeg);
-    for (size_t k = 0; k < segs; k++) {
-      const cam::GMove& m = tl.program.moves[k + 1];
-      glm::vec4 color;
-      float halfPx = 1.0f;
-      SegmentStyle(m, k < at, color, halfPx);
-      AppendPrimLine(shown(tl.program.moves[k].to), shown(m.to), halfPx, color,
-                     g_played);
-    }
-    g_playedKey = key;
-    g_playedAt = at;
-  } else if (at != g_playedAt) {
-    // Only the segments the cursor crossed change side.
-    const size_t lo = std::min(at, g_playedAt);
-    const size_t hi = std::min(std::max(at, g_playedAt), segs);
-    for (size_t k = lo; k < hi; k++) {
-      glm::vec4 color;
-      float halfPx = 1.0f;
-      SegmentStyle(tl.program.moves[k + 1], k < at, color, halfPx);
-      for (size_t v = 0; v < kVertsPerSeg; v++) {
-        PrimVertex& pv = g_played[k * kVertsPerSeg + v];
-        pv.color = color;
-        pv.params.x = halfPx;
-      }
-    }
-    g_playedAt = at;
-  }
-  out.insert(out.end(), g_played.begin(), g_played.end());
 }
 
 void DrawCamTransportWindow(AppState& state) {
@@ -922,6 +947,7 @@ void SeekCamPlayback(AppState&, cam::SimCursor) {}
 void SyncCamPlayback(AppState&) {}
 void DrawCamTransportWindow(AppState&) {}
 bool CamPlaybackDrawsPath(const AppState&) { return false; }
+PlayedPathRef CamPlayedPath(AppState&) { return {}; }
 void AppendCamPlaybackPath(AppState&, std::vector<PrimVertex>&) {}
 } // namespace ui
 

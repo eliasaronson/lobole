@@ -179,6 +179,15 @@ decision is made.
   grey — handed to the renderer's cached channel
   (`SketchRenderer::SetCachedPrimitives`, a shared immutable list uploaded
   only when it changes, never copied per frame).
+- **While a simulation plays:** the played path in place of the backplot,
+  through the same cached channel (`ui::CamPlayedPath`). Its geometry is built
+  once per program; a cursor step recolours only the segments it crossed and
+  hands the renderer that vertex range, so each frame buffer copies the
+  ranges changed since it was last filled. Appended to the frame's own list
+  it was copied whole twice a frame, 168 MB each on a 500,000-line relief,
+  and playback crawled at two or three frames a second
+  (`cam/played_path_uploads_what_the_cursor_crossed`). A rotary program draws
+  a window round the cursor instead ([simulation.md](simulation.md#transport)).
 - **Framing.** Fit (`job.fit`, F), the first visit to a job tab, and opening
   a project whose active tab is a job frame the parts laid out, by their
   EXACT boxes, with the stock round them and the fixtures

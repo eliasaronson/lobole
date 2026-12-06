@@ -3659,6 +3659,56 @@ void RegisterCamGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
   };
 
+  // docs/cam/gui.md#what-the-viewport-draws: the PLAYED path went into the
+  // frame's own primitive list, so a playing frame copied all of it twice --
+  // into the list and into the vertex buffer. On a 500,000-line relief that
+  // was 168 MB each and two or three frames a second. It now lives in the
+  // cached channel, and a playing frame uploads only what the cursor
+  // recoloured.
+  t = IM_REGISTER_TEST(engine, "cam",
+                       "played_path_uploads_what_the_cursor_crossed");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    CamPart()->AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::vec3(0, 0, 0), 60, 40, 12));
+    ctx->Yield(2);
+    cam::Setup& setup = MakeJob()->AddSetup("Job");
+    s_App->camActiveSetup = setup.id;
+    ctx->Yield(2);
+    ToolbarClick(ctx, "###tb_job_whole");
+    ctx->Yield(4);
+    IM_CHECK(!s_App->camToolpaths.empty());
+    ctx->ItemClick("//Cut out the whole part###ToolWindow/###cam_tool_done");
+    ctx->Yield(2);
+    ToolbarClick(ctx, "###tb_job_simulate");
+    ctx->Yield(3);
+    IM_CHECK(s_App->camPlaybackOpen);
+    IM_CHECK(!s_App->camTimeline.rotary);
+
+    const ui::CamBackplotRef played = ui::CamBackplot(*s_App);
+    IM_CHECK(played.verts != nullptr && !played.verts->empty());
+    IM_CHECK(s_App->sketchRenderer->CachedPrimitives() == played.verts.get());
+    const size_t listBytes = played.verts->size() * sizeof(PrimVertex);
+
+    s_App->camPlaying = true;
+    s_App->camPlaybackSpeed = 4.0f;
+    ctx->Yield(4); // each frame buffer catches up once
+    const size_t bytes = s_App->sketchRenderer->CachedBytesUploaded();
+    const size_t at = s_App->camCursor.seg;
+    ctx->Yield(10);
+    const size_t moved = s_App->sketchRenderer->CachedBytesUploaded() - bytes;
+    ctx->LogInfo("10 playing frames: cursor %zu -> %zu, %zu of a %zu-byte "
+                 "list uploaded",
+                 at, s_App->camCursor.seg, moved, listBytes);
+    IM_CHECK(s_App->camCursor.seg > at); // it played
+    // The same list, recoloured in place -- not rebuilt, not re-sent whole.
+    IM_CHECK(s_App->sketchRenderer->CachedPrimitives() == played.verts.get());
+    IM_CHECK(moved < listBytes);
+    s_App->camPlaying = false;
+    ui::EndCamPlayback(*s_App);
+    ctx->Yield(2);
+  };
+
   // A verb whose operation would cut NOTHING is refused, not added. The
   // derivation only sees what it can see (a wall, a depth); the generator
   // finds the rest — a 6 mm drill asked for a 4 mm hole — and its answer

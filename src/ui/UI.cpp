@@ -1186,7 +1186,8 @@ void DrawUI(AppState& state) {
       prims.insert(prims.end(), camPrims.begin(), camPrims.end());
     }
     state.sketchRenderer->SetCachedPrimitives(std::move(backplot.verts),
-                                              backplot.key);
+                                              backplot.key, backplot.changedLo,
+                                              backplot.changedHi);
     state.sketchRenderer->SetPrimitives(std::move(prims));
 
     // The measurement draws in its OWN channel, with depth test off: a
