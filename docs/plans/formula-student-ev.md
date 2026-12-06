@@ -39,6 +39,10 @@ reviews asked for that is not built yet.
   front target held) but moves the rocker group, the body panels' openings
   and the routing; the rear needs the rear plane widened (README "The
   roll centres").
+- **The aero balance is 34 % front against the weight's 47.4 %** (the
+  CFD, README "Aero (CFD)"): the rear wing carries 65 % of the car's
+  downforce, so the car understeers more the faster it goes. The wings
+  were sized before any CFD.
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -87,6 +91,13 @@ fixed by its owner.
     rear impact structure's M re-laid (T 3.15.5), the rear upper pivots
     out to y ~340; with pack D (README "Pack D against C") one rear-bay
     redesign.
+
+14. **The wings' balance**: ~50 N of the 423 at 20 m/s moved from the
+    rear axle to the front (45 % front): the rear wing's flaps trimmed and
+    the front flap's angle raised inside T 8.2's box, the front wing not
+    moved (D1), checked by the CFD's FINE case (`cfd/`, its export taken
+    from `Car with driver`) and the T 8.3 studies re-run on the changed
+    elements.
 
 ## Verification
 

@@ -134,6 +134,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
 | `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
 | `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
+| `cfd/` | the car's aerodynamics in OpenFOAM (external): the case made from the app's export of the car, its runs, forces and pictures; `cfd/aero_cfd.json` is what fs_laptime and the aero stage read ([its README](cfd/README.md), [aero](#aero-cfd)) |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
 | `fs_car_mass.py` | the car's mass model: the app's per-part rows, corrected where a solid is an envelope, combined into mass, CoG and inertia |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
@@ -664,12 +665,14 @@ would otherwise face.
   inner ends at 226 (were 214 / 208), outboard of the footwell's side
   panels. T 8.3 on both wings as laminate shells: the table under
   [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells).
-- **Aero forces, a hand estimate** (`aero_forces`, no CFD): the planforms
-  moved under 1 %, so the downforce is where it was: 133 / 370 N front and
-  195 / 543 N rear at 15 / 25 m/s. The drag is new, the same kind of
-  number (CD0 0.025 and the induced CL^2 / (pi 0.9 AR_e), the endplates
-  1.5 times the aspect ratio): 24 / 67 N front, 37 / 104 N rear. The
-  floor's, the body's and the wheels' are not estimated.
+- **Aero forces: CFD** (OpenFOAM, external: [Aero (CFD)](#aero-cfd)):
+  ClA 1.76 m^2, CdA 1.22 m^2, 34 % of the downforce on the front axle;
+  `aero.json` `aero_forces.cfd` gives each part at 15 and 25 m/s. The
+  hand estimate (`aero_forces.rows`: the planforms at a 2D section CL
+  of 1.8, 133 / 370 N front and 195 / 543 N rear at 15 / 25 m/s) stays
+  beside it as the cross-check, and as the load the pylons' and the
+  lateral case's hand checks take: it is 20-26 % over the CFD's wings,
+  so they stay on the safe side.
 
 ### The wings' and the undertray's studies are laminate shells
 
@@ -736,6 +739,52 @@ fifth of the limit. The studies
 take 46 s (front wing, five cases), 96 s (rear, five) and 74 s
 (undertray, six) on one factor each, against ~460 s for the T 8.3 cases
 one study a case before.
+
+### Aero (CFD)
+
+The car as assembled, exported from the app (`export_visual`, OBJ) and
+solved in OpenFOAM: half the car on a symmetry plane, a moving road and
+turning wheels, steady k-omega SST, two meshes; the scripts, the model
+and every number are in [cfd/README.md](cfd/README.md), the summary the
+generator reads in `cfd/aero_cfd.json`. The whole car at 20 m/s on the
+fine mesh: 423 N of downforce (143 front, 280 rear) and 293 N of drag.
+
+| per part, ClA / CdA m^2 | front wing | rear wing | floor | diffuser | body | wheels | chassis, suspension | driver | car |
+|---|---|---|---|---|---|---|---|---|---|
+| built (diffuser 12 deg) | 0.83 / 0.11 | 1.15 / 0.39 | 0.16 / 0.00 | 0.01 / 0.01 | -0.16 / 0.14 | -0.18 / 0.18 | -0.02 / 0.42 | -0.02 / -0.03 | **1.76 / 1.22** |
+| no diffuser | 0.82 / 0.11 | 1.11 / 0.39 | 0.10 / 0.01 | | -0.16 / 0.14 | -0.17 / 0.17 | -0.02 / 0.41 | -0.02 / -0.03 | 1.67 / 1.20 |
+
+- **The diffuser stays, at 12 deg.** It adds 0.093 m^2 of ClA for 0.023
+  m^2 of CdA and 0.78 kg of layup (fine mesh; 0.059 and 0.022 on the
+  coarse one). In points (`laptime.json` `aero_price`: 2.3 points per
+  0.1 m^2 ClA, -6.4 per 0.1 m^2 CdA, 0.62 per kg) it is a wash: +0.26
+  points on the fine mesh, -0.52 on the coarse one. What decides it is
+  what it is for: its downforce comes at L/D 4, the rear wing's at 3, so
+  when the balance below takes downforce off the rear wing, the diffuser
+  is the rear's cheapest. Most of its gain is the floor ahead of it
+  (39 N against 24 without) and the rear wing (+10 N), not the ramp
+  (3 N). 8 deg gives the same (coarse mesh): the angle stays.
+- **The aero balance is 34 % front against the weight's 47.4 %.** The
+  rear wing carries 65 % of the downforce, and its 93 N of drag 0.7 m up
+  loads the rear further. Weighted like that the car understeers more
+  the faster it goes. 45 % at the same downforce is ~50 N moved forward
+  at 20 m/s: the rear wing's flaps trimmed (~-17 % on it) and the front
+  wing's flap angle raised, within T 8.2's box. The wings are not
+  redesigned this round: [the plan](../../docs/plans/formula-student-ev.md)
+  holds it. The front wing stays where it is (the IA's front-view
+  question is not touched; the CFD gives no reason to move it).
+- **Against the hand estimate**: the wings make 16-20 % less downforce
+  than it says (309 / 432 N at 25 m/s against 370 / 543), and the rear
+  wing 40 % more drag (146 N against 104; the front wing 42 against 67);
+  the body, the wheels, the chassis and the driver lift 148 N, the floor
+  and the diffuser push 66.
+  The car's ClA is 1.76, not the 2.41 the lap model used, and its CdA
+  1.22, not the 1.09 it assumed: pack C's autocross lap goes 53.71 ->
+  54.46 s and the skidpad 4.48 -> 4.52 s in `fs_laptime`.
+- T 8 is unchanged: the diffuser and the wings are as they were. The
+  round's rebuild (aero with its studies, car, systems) passes T 8.2.1-3
+  and T 8.3.1-2 again, the car's clash sweep leaves 0 to resolve, and its
+  mass and balance are where they were (242.4 kg, 47.4 % front).
 
 ### Cockpit and controls on the new frame
 
@@ -1944,8 +1993,9 @@ with downforce on a friction circle, 4WD traction per axle with load
 transfer, the AMK motors' 21 Nm through 12.43:1, the pack as an OCV curve
 plus series resistance, the TSAC outlet held to the power map and to the
 AMS current limit, each cell one lumped thermal mass. The car: 214.9 kg +
-75 kg driver, CoG 289 mm, ClA 2.41 m^2 (aero.json's hand estimate, wings
-only), CdA 1.09 m^2 (L/D 2.2, assumed), mu 1.6 (1.47 in endurance), drive
+75 kg driver, CoG 289 mm, ClA 1.76 m^2 and CdA 1.22 m^2 with 34 % on the
+front axle (the CFD's, `cfd/aero_cfd.json`; until 2026-12 ClA 2.41 from
+the wings' hand estimate and CdA 1.09 assumed), mu 1.6 (1.47 in endurance), drive
 efficiency 0.87 each way. Tracks: 75 m acceleration, the skidpad circle
 (R 8.5 m), a 1004 m FSG-style lap (straights <= 80 m, 12-15 m slaloms,
 a 9 m hairpin) for autocross and 22 laps of endurance with a 3 min driver
@@ -2569,8 +2619,10 @@ impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
   `axial_n` is unsigned, so `fs_frame_beam` reads a member's compression
   from its end nodes' motion, and no study buckles a member, so Euler's
   load is checked beside it ([The frame](#the-frame)).
-- **Aero forces**: no CFD. The wings and the undertray are drawn and
-  rule-checked; the wings' forces are a hand estimate labelled as one.
+- **Aero forces**: no CFD in the app, and none is built into it: the car
+  is exported (`export_visual`) and solved in OpenFOAM
+  ([Aero (CFD)](#aero-cfd)); the wings' hand estimate stays as the
+  cross-check.
 - **Thin skins**: a Shell of a filleted loft does not build; the nose's
   and sidepods' skins are the outer solid less an inner one
   (`scratch/fs_ev/friction-bodywork.md`).
