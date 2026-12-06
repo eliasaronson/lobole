@@ -124,6 +124,10 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
+| `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
+| `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the RPE and the surface envelope (T 1.1.18), the hoops' plates, the plain water's lines to the driver; stage_systems reports them |
+| `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); stage_car reports it |
+| `corner_motion.py` | each corner held off what moves relative to its upright over the lock and the travel (T 2.6.4, T 2.8.3), in the corner stage, and in the car against the wings, the bodywork and the frame |
 | `fs_equipment.py`, `stage_equipment.py` | the team's equipment in its own project (`equipment.lob`): the push bar with the gloves, the meter and the HVD's dummy, the two lever jacks, the TSAC hand cart, the charger; fs_systems data from the car's numbers, built and checked by its stage ([team equipment](#team-equipment-t-13-ev-71-ev-81)) |
 | `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
@@ -211,8 +215,9 @@ The car stage's last build step, `fs_car_mount.mount_car` (helpers in
 `fs_mount.py`, the corners' features in `corner_mounting.py`), adds them
 to the assembled car. Every hole is cut before any joint is made: a hole
 cut through a face renames it, and a joint made on it before no longer
-finds it. Fasteners are standard parts (ISO 4017/4762/7380 and ISO 4032
-nyloc nuts, 8.8 or better: T 10's critical fasteners), each fastened to
+finds it. Fasteners are standard parts (ISO 4017/4762/7380 and lock nuts, ISO
+7042 all-metal from M5 and ISO 7040 nylon insert at M4, 8.8 or better:
+T 10's critical fasteners), each fastened to
 the part it rides on so the suspension's studies carry it.
 
 - **The frame's tabs** (the suspension's 30, the accumulator's four, the
@@ -322,7 +327,7 @@ the Keizer shells and our centre are modelled.
 | CoG with driver (x from the front axle, z up) | 809.8, 1.9, 256.0 mm | z <= 270 | pass |
 | CoG without driver | 894.5, 2.6, 224.8 mm | | |
 | front / rear, with driver | 47.4 / 52.6 % | 45-49 % front | pass |
-| tilt (T 2.9.3), static rigid criterion | h 256 < 344 mm; tips at 66.7 deg | 60 deg | pass |
+| tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.5 deg (the rigid car 65.8) | 60 deg | pass |
 | lowest non-tire point, static with driver | 35.4 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
 | yaw / pitch / roll inertia about the CoG, without driver (app) | 151 / 127 / 38 kg m^2 | | |
 | with driver (app) | 168 / 146 / 41 kg m^2 | | |
@@ -1175,10 +1180,10 @@ the accumulator put them.
 | LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs (red) and GND (black) beside them under a hinged PETG hood (EV 4.7) | right side behind the main hoop and the firewall, the panel on two tabs inboard of the rear upper rail (its TSMPs inside the RPE), centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop); EV 4.7.1: `fs_hv` |
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel on the front hoop's right leg, beside the wheel's right grip, facing the driver | T 11.4.4: zone requirement; `fs_cockpit.check` (unobstructed at any wheel angle, in reach) |
-| TS on button; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel; the sounder in the dash cowl's left cheek | EV 4.11, 4.12: listed |
+| TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | printed PETG housing, LED board | a vertical lamp on a tab behind the main hoop's top bar at y 80, z 1077-1111 | EV 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (below) |
+| TSAL | printed PETG housing, a 32 mm polycarbonate lens, LED board | one lamp hung under the main hoop's top bar in its plane at y 60, z 1067-1098 | EV 4.10.1, 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (fails, [cov2](#the-rules-the-cov2-round-added)) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -1234,8 +1239,9 @@ A rain light is not an FS rule (it is FSAE's); none is fitted.
   machined 7075 part on the pedal box's pivot shaft, a stop block on the
   tray; **APPS:** two Variohm Euro-XPD-2832-836-214-911-00 (Hall,
   redundant opposite-slope outputs, T 11.8.5/6) on a welded bracket on the
-  tray, one on the pivot's axis, one on a link; the two return springs
-  (T 11.8.4) are not modelled. **BSE:** two TE XPM10 pressure sensors in a
+  tray, one on the pivot's axis, one on a link; two return springs on
+  the stop post ahead of the arm (T 11.8.4,
+  [cov2](#the-rules-the-cov2-round-added)). **BSE:** two TE XPM10 pressure sensors in a
   machined manifold on the tray, one per circuit (T 11.6.5: the BSPD's
   sensor among them).
 
@@ -1260,8 +1266,11 @@ through the firewall's grommet to a junction that sends it aft to the
 brake light, up through the TS cover to the master switches (and on up
 the hoop to the TSAL) and across the firewall's TS face to the TSAC's LV
 connector. Its wire list is the car's circuits, a gauge per circuit
-(FLRY-B: 0.35 mm2 sensors, 0.5 CAN and status, 0.75 the shutdown circuit
-and the lamps, 2.5 the LV master switch's run and the TSAC's 24 V), in a
+(FLRY-B: 0.35 mm2 sensors, 0.5 CAN, status, the shutdown circuit and
+the lamps (0.75 until cov2: the plate's legs had no bend left for the
+BOTS's and the junction box's lines), 0.75 the display's and the junction
+box's supplies, 1.5 the TSAC's 24 V (its fans' 10 A; 2.5 until cov2),
+2.5 the LV master switch's run), in a
 DR-25-TW sleeve; the app sizes each branch as the bundle of the wires
 through it, holds it to the sleeve's 6 x bend, weighs its copper and
 sleeve, and cuts each wire to its path plus the length inside its
@@ -1401,11 +1410,9 @@ the TS between the TSAC and the inverters was two cables and a plug.
     mounted; 5.8 W each with the TSMPs shorted), on the DC link's side.
   - **the TSAL's red detection board** (EV 4.10.4; the green detection is
     the AMS master's TS area in the TSAC, independent of it).
-  The box's busbars and its inside wiring are not modelled, nor its LV
-  side: the HVD's HVIL in the shutdown circuit, the logger's supply and
-  CAN, the discharge relay's coil, the BSPD sensor's lead and the red
-  board's line to the TSAL need a connector on the box and a branch of
-  the loom (`fs_loom`), not routed this round.
+  The box's busbars and its inside wiring are not modelled. Its LV side
+  is a 12-way Deutsch in its right wall on a branch of the loom
+  ([cov2](#the-rules-the-cov2-round-added)).
 - **The HV DC runs** (four Coroplast 9-2611 16 mm2): from the TSAC's plug
   up outside its left wall, over its lid at two levels (inboard of the
   fans' inlets) into glands in the box's floor, and back down in front
@@ -1462,6 +1469,118 @@ the TS between the TSAC and the inverters was two cables and a plug.
   with the driver 256.2 -> 257.6 mm high, 810.6 -> 816.5 mm aft; the
   front's share 47.4 -> 47.0 % (45-49).
 
+### The rules the cov2 round added
+
+(docs/plans/fs-coverage.md, "Closed by the cov2 round"; `fs_cov2.py`,
+`fs_joints.py`, `fs_controls.bots` / `return_springs`, the rows in
+`fs_rules.py`.)
+
+- **The pedal box had no over-travel.** The bar's travel from each
+  circuit's fluid (Tilton's dead stroke, the calipers' take-up, the
+  circuit's compliance per bar: ESTIMATED, `fs_controls.circuit_stroke`)
+  puts the full travel at T 6.1.10's 2 kN at 15.0 deg over the balance
+  range (40/60 to 60/40); with a circuit failed the bar cocks to its stop
+  (10 deg, ESTIMATED) and the pedal goes at least 17.4 deg at a touch. The
+  pad met the MC bracket's top (z 245) at ~15 deg and the bar's sleeve the
+  bracket at 17.5: a failed circuit had nothing left to brake with (T
+  6.1.2) and no travel for a BOTS. Now the pivot is under the pad's face
+  (`PIVOT_BEHIND_FACE` 0, was -30), the bracket's top is at 165 (over the
+  cylinders' flanges, under the pad's sweep; its braces meet it at 150),
+  the reservoirs stand 26 mm outboard of their cylinders on a shelf at 165
+  (out of the pad's 70 mm, their feed hoses bent across under it): the
+  pedal's stop is the pad on the bracket at 29.7 deg, where one circuit
+  still makes 242 bar against the 38 the brakes were sized on (T 6.1.2).
+- **BOTS (T 6.2)**: Eaton's M22-PV (38 mm latching mushroom, pull to
+  release: push-pull, T 6.2.3) with an NC M22-K01 in the shutdown circuit,
+  on a 3 mm flap over the reservoirs' shelf, facing the pad's back: the
+  pad meets it 0.2 deg past the full travel and latches it at 17.0 deg,
+  before the least failure travel (17.4); past that the flap's spring
+  hinge (3 N m, ESTIMATED designation) gives and the flap folds forward
+  over the shelf (26.5 deg of its 43 at the pedal's stop), so nothing is
+  crushed. Ahead of the pedal, out of the driver's hands (T 6.2.2). Its two
+  wires in the loom's new pedal branch (a junction over the pedal box, the
+  APPS down from it, the BOTS across over the cylinders, held on the
+  footwell's top diagonal).
+- **The accelerator's two return springs (T 11.8.4)**: ASR C0300-035-2000-S
+  stainless compression springs side by side between a cup on the arm and
+  the stop post ahead of it (which carries the full-throttle stop): 1.36
+  N/mm, 11 N preload, 0.44 N m each at 0 % against an ESTIMATED 0.15 N m
+  of friction; 29 mm long at full throttle over their 13.3 solid.
+- **The junction box's LV side**: a Deutsch DT04-12PA in its right wall
+  (its 90 deg backshell turned forward) and a branch of the loom from the
+  master switches' junction over the TS cover: the HVD's interlock in the
+  SDC after the TSMS (EV 4.8.5), the discharge relay's coil on the SDC
+  there (EV 4.9.2), the logger's and the red TSAL board's 24 V off the
+  LVMS's switched side, the logger's CAN off the TSAC branch's AMS bus, the BSPD current
+  sensor's lead from the plate (its pigtail through a floor grommet, not
+  modelled). The lamp's red now comes from that board and its green from
+  the AMS master in the TSAC (EV 4.10.9: it took a VCU output until now).
+  The plate's legs were at their bends' limit: the shutdown circuit's and
+  the lamps' wires went to 0.5 mm2 and the TSAC's supply to 1.5 to make
+  room for the BOTS's and the BSPD sensor's.
+- **The TSAL**: one lamp (EV 4.10.1), a 32 mm lens hung under the main
+  hoop's top bar in the hoop's plane at y 60 (left of the node its V and
+  braces leave from), on a 3 mm plate welded under the bar. EV 4.10.8
+  **fails**: the rays (`stage_systems.tsal_visibility`: eyes at 1.6 m on
+  circles of 0.5-3 m round the lamp, outside the car's plan, the rear
+  wing's sections in the set) see the whole lens from 55 %; the reasons
+  and what was tried are in fs-coverage.
+- **Guards**: perforated 1 mm stainless over each radiator fan's outlet
+  (10 mm holes, under the fan's screws) and over the TSAC's two fan
+  openings (5 mm holes, bonded round them: T 7.3.5's 12 mm and EV 4.5.1's
+  6 mm probe).
+- **The ready-to-drive sound**: Moflash's AE20M (95 dB at 1 m): 89 dB at 2
+  m in free field, 83-89 with the cowl's loss (EV 4.12.2: 80-90; the
+  Mallory gave 78.5).
+- **The steering wheel's outline (T 2.8.7)**: the grips stood 20 mm proud
+  of the plate, a 13.5 mm concave step at each end; four fairings moulded
+  with the grips fill them (0 mm).
+- **Footwell covers (T 5.9)**: a 1 mm 5052 tunnel over the rack and its
+  tie rods' inner ends on the rack's strip, a channel over the lower
+  U-joint and the shaft to the front hoop, both on Dzus quarter-turns.
+- **Padding (T 5.8.1)**: SFI 45.1 foam (19 mm wall) on the main hoop V's
+  legs above the head restraint, the stretch within 300 mm of the
+  helmet's centre not behind its plate.
+- **Lock nuts (T 10.2)**: every critical nut a prevailing-torque lock nut
+  (`susp_hardware.lock_nut`): ISO 7042 all-metal from M5 (good past 80 C,
+  in the corners where the brakes and motors run hot, and no taller than
+  the plain nut's style 2), ISO 7040 nylon insert at M4 (7042 has none);
+  the app makes both now (`docs/parts/README.md`). Every screw is sized
+  for two threads past its nut. The bodywork's M5 and the LV units' M4 on
+  their plate stay plain (not critical, T 10.1.1). (ISO 7040 everywhere
+  first: its taller nut lengthened screws into a frame tube, a wishbone
+  and the TS bay's lid.)
+- **Bolted joints (T 3.16)**: every bolted member end is a spigot: the
+  member on a welded 4130 insert in a 4130 sleeve (+6.4 mm, 2.4 wall, 60
+  long) welded to the node, the bolts across both on the centreline in
+  double shear (one M10 at the main hoop's braces, T 3.16.4; two M8 at
+  the rear top, its V's, the harness plane's V and the harness struts, T
+  3.16.3: they are not bracing). Its capacity, by hand, 36.3 kN at the
+  least (the sleeve's foot weld) against T 3.16.1's 30 kN in any
+  direction; the old row compared the beam study's 10.9 kN demand. The
+  negative control: one M10 in single shear, 27.8 kN. The sleeves and
+  inserts (~4.3 kg for the 22 ends) are not modelled as bodies.
+- **Harness anchors (T 4.5)**: the shoulder tab carries 19.4 kN at the
+  least (its weld) against 13 kN, the lap eye's boss 25.6 kN (its weld,
+  4 mm legs) against 19.5; T 4.5.2 **fails** as written (one fastener a
+  bracket where it asks two M8): fs-coverage.
+- **Envelopes**: the LV battery and the rack's housing inside the RPE (T
+  11.7.2, T 2.8.9); the brake system and every sensor inside the surface
+  envelope (T 6.1.9, T 11.12.3: the RPE and the hull of the main hoop's
+  top, the tires' outer edges and the bulkhead's and rear structure's
+  tops).
+- **T 7.2.3 fails**: the plain water's header tanks, pumps and hoses have
+  straight lines to the driver past the firewalls.
+- **Mass** (`car.json`): 246.7 -> 247.7 kg without the driver (the
+  guards, the covers, the padding, the BOTS, the springs, the junction
+  box's connector and branch; the lock nuts' metal); the CoG with the
+  driver 816.6, 2.2, 257.6 -> 815.8, 2.1, 257.7 mm; the front's share
+  47.0 % (45-49). Not in it: the frame's 22 spigot joints' sleeves and
+  inserts (~4.3 kg by hand, `fs_joints.SLEEVE`).
+- **Still failing on the loom, as on main**: the trunk's bend at its
+  corner by the seat's front (37.7 mm against 50.5) and the display's
+  leg's 400 mm between supports (446 mm).
+
 ### What is checked, and where
 
 - **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
@@ -1478,11 +1597,8 @@ the TS between the TSAC and the inverters was two cables and a plug.
   the rules allow (`stage_systems.zones`, each box's reading stated in its
   requirement's `source`): all 11 pass.
 - **TSAL visibility (EV 4.10.8)**, the generator's rays (the app casts
-  none): **50 % of the azimuths see the whole lamp**: from 100 to 275
-  deg (the front half) the hoop's top bar and its V hide part of it. Every
-  place tried inside the RPE and within 75 mm of the hoop's top leaves 30-50
-  % hidden (on the centre line the V and the braces leave from the same
-  node and hide it everywhere): the plan's item 10.
+  none): the single lamp is seen whole from 55 % of the eye points;
+  fails ([cov2](#the-rules-the-cov2-round-added); the plan's item 10).
 - **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
   than the straight line from where they leave.
 - **The tractive system outside the TSAC** (`systems.json` `hv`, its rows
@@ -1492,7 +1608,6 @@ the TS between the TSAC and the inverters was two cables and a plug.
   mm of TS ([above](#the-tractive-system-outside-the-tsac)).
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
-  the RTDS's 80-90 dB(A) at 2 m (EV 4.12.2: the Mallory is 95 dB at 30 cm),
   the HV DC cables' bend radii, the interlocks along the TS wiring and a
   suspension member (EV 4.4.3), the 200 N pull on each HV cable's mount
   (EV 4.5.8), the probe test (EV 4.5.1).
@@ -2481,6 +2596,23 @@ refused by its study: arms 16 / spines 11 put 308 MPa at the upper ball
 joint's outer ear in traction (1.49), arms 14 with a 3 mm web 257 MPa at
 the web's edge in cornering (1.79); the target is >= 2.
 
+### The corner in motion
+
+`corner_motion.py` holds each corner (wheel, upright, motor, end cap,
+caliper, disc) off everything that moves relative to its upright. Front:
+the rack from stop to stop at full rebound, ride height and full bump
+(`lock_*` studies). Rear: over travel and roll. Pairs are screened by box
+over the study's poses, then clearance requirements check them: the wheel
+to 5 mm (T 2.6.4, T 2.8.3), the rest of the corner to 2 mm. The least
+wheel gap is 6.2 mm (front lower wishbone at bump and lock). **Open:** the
+motor end caps clash with the upper wishbone at full bump and lock, and
+with the tie rod at full rebound and the stop (`corner in motion
+(packaging)` fails: 2.0 and 0.9 mm^3); the fix is the end cap's outline
+trimmed there, or a bump rubber ending jounce at 28-30 mm. In the car,
+`car_wheels_over_motion` does the same against the wings, bodywork and
+frame by posing the car, since a requirement does not follow a flexible
+placement's inner poses.
+
 ### The right-hand corners are mirrored occurrences
 
 `corner_assembly.right_corner`: each left corner part placed again with
@@ -2621,8 +2753,11 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 - **Kinematics from the app, as requirements**: camber at ride height and
   its gain, bump steer (the toe's max and min over T 2.5.1's +-30 mm),
   the motion ratio (the slope of the damper's length against the wheel
-  centre's height) and T 2.5.1's jounce and travel are `motion_value`
-  requirements on the heave study, re-read at every check. What the app
+  centre's height) are `motion_value` requirements on the heave study,
+  re-read at every check. T 2.5.1's jounce and travel are motion values
+  on each axle's `travel` study (the wheel from the TTX25's 200 mm to its
+  143 mm; two readings of the damper's length prove the study is its
+  stroke). What the app
   cannot construct from the links (the roll centre and its migration, the
   anti numbers, Ackermann, KPI, caster, scrub, trail) stays a variable the
   stage writes, held by an `expression` requirement.
@@ -2633,7 +2768,7 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | camber gain | -0.0485 deg/mm | -0.0514 deg/mm | -0.048 / -0.050 +- 0.004 deg/mm |
 | bump steer, toe min .. max | -0.002 .. +0.002 deg | -0.002 .. +0.002 deg | +-0.03 deg |
 | motion ratio | 0.850 | 0.850 | 0.85 +- 0.02 |
-| travel, jounce | 60 / +30 mm | 60 / +30 mm | >= 50 / >= 25 (T 2.5.1) |
+| travel, jounce (T 2.5.1): over the `travel` study, damper full extension to full bump | 66.4 / +32.8 mm | 66.4 / +32.8 mm | >= 50 / >= 25 |
 
 ### The roll centres
 

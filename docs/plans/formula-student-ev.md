@@ -24,10 +24,12 @@ reviews asked for that is not built yet.
   nowhere to lie between the radiator and the sidepod's wall; clipped
   along the upper wishbone the short free tail cannot take the port's
   +-45 mm at lock (README "Cooling").
-- **The TSAL is not seen from everywhere (EV 4.10.8)**: inside the RPE and
-  within 75 mm of the main hoop's top, every position tried leaves 30-50 %
-  of the azimuths hidden by the hoop, its V and its braces
-  (`systems.json` `tsal_visibility`).
+- **The TSAL is not seen from everywhere (EV 4.10.8)**: one lamp now (EV
+  4.10.1: the "two lamps" this plan offered are not allowed), under the
+  main hoop's top bar in its plane, is seen whole from 55 % of the eye
+  points the rule describes; moving the braces' and V's node off the
+  centre does not free it and overloads the top bar in the SES case
+  (fs-coverage, "Closed by the cov2 round").
 - **The car is 242.4 kg (243.0 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
@@ -70,8 +72,11 @@ fixed by its owner.
    at that length) with room for the loop at static: the sidepod's wall
    out ~20 mm past the radiator, or a second clip at the radiator's front
    edge and the loop in the sidepod's nose (with the bodywork).
-10. **The TSAL**: two lamps (one each side of the hoop's top) or a mount
-    the rule's reading allows, re-checked by the rays.
+10. **The TSAL**: a main hoop whose top is wide enough that its corners
+    fall below the lamp's sight lines, the braces landing at the corners
+    and no V on the top bar (its SES case re-run on the beam study), the
+    lamp under the top's centre; re-checked by the rays
+    (`stage_systems.tsal_visibility`).
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
 12. **Mass, what is left**: the frame tabs checked and lightened (an
