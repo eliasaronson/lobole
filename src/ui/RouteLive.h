@@ -29,9 +29,26 @@ public:
   // What one solve built: the run's centreline per branch, or why not.
   struct Result {
     uint64_t route = 0;
-    uint64_t key = 0; // the resolution's: what the solve read
+    uint64_t key = 0;      // the resolution's: what the solve read
+    uint64_t fieldKey = 0; // the field's (0: none)
     std::vector<std::vector<glm::dvec3>> lines;
+    // A route keeping a clearance: the stretches of `lines` nearer a body
+    // than it (drawn in the error colour), the steering points it took,
+    // and its clearance row's status ("" without one).
+    std::vector<std::vector<glm::dvec3>> tooNear;
+    std::vector<glm::dvec3> steered;
+    std::string clearance;
     std::string error;
+    double ms = 0.0; // the solve's wall time on its worker
+  };
+  // What a route keeping a clearance is solved against
+  // (docs/assemblies/routing.md#in-the-gui): the bodies near it, their
+  // meshes fetched on the main thread, and the key over them. No steering
+  // points carried from the run before: the line drawn is the run the
+  // release writes, a pure function of what it reads.
+  struct Around {
+    std::shared_ptr<const route::Field> field;
+    uint64_t key = 0;
   };
 
   RouteLiveSolver();
@@ -44,9 +61,15 @@ public:
   // one still waiting for that route is replaced, and one running is let
   // finish first, so a route's results arrive in the order asked.
   void Submit(uint64_t routeId, Route route, route::Section section,
+              route::Resolution res, Around around);
+  void Submit(uint64_t routeId, Route route, route::Section section,
               route::Resolution res);
   // The key of the newest solve of `routeId` waiting or running, 0 = none.
   [[nodiscard]] uint64_t InFlight(uint64_t routeId) const;
+  // That solve's field key (0: none, or no field).
+  [[nodiscard]] uint64_t InFlightField(uint64_t routeId) const;
+  // Whether a solve of `routeId` waits for a worker (not yet started).
+  [[nodiscard]] bool Waiting(uint64_t routeId) const;
   // What finished since the last call, oldest first.
   [[nodiscard]] std::vector<Result> Take();
   // Forgets what waits and what finished; a solve running now finishes and

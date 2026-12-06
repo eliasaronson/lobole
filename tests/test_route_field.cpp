@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -434,4 +435,37 @@ TEST_CASE("A tree's branches steered at once are the run steered one by one",
   REQUIRE(row != nullptr);
   INFO(row->note);
   CHECK(row->status == "pass");
+}
+
+TEST_CASE("Leaves placed again after a move are the leaves made there",
+          "[route]") {
+  // What a drag does (docs/assemblies/routing.md#in-the-gui): the bodies
+  // flattened once, then placed again from the placements it writes.
+  Scene s({0, 0, 0}, {1, 0, 0}, {300, 0, 0}, {-1, 0, 0});
+  s.SetBlock({130, -10, -20}, {40, 30, 40});
+  route::Leaves moved(s.a, s.Parts(), nullptr);
+  route::Reach all;
+  route::Box b;
+  b.Add(glm::dvec3(-1e4));
+  b.Add(glm::dvec3(1e4));
+  all.boxes.push_back(b);
+  const uint64_t before = moved.Key(all);
+  CHECK_FALSE(moved.Repose(s.a)); // nothing moved
+  s.a.FindById(s.bOcc)->position = {0.0, 25.0, 5.0};
+  s.a.FindById(s.bOcc)->orientation =
+      glm::angleAxis(0.3, glm::dvec3(0.0, 0.0, 1.0));
+  CHECK(moved.Repose(s.a));
+  const route::Leaves fresh(s.a, s.Parts(), nullptr);
+  CHECK(moved.Key(all) != before);
+  CHECK(moved.Key(all) == fresh.Key(all));
+  // and the field taken from it measures what the fresh one does
+  s.r.clearanceMm = 4.0;
+  const auto blind = s.Build(nullptr);
+  const double horizon = 4.0 + route::kClearanceHorizonMm;
+  const route::FieldGap a =
+      moved.Take(all)->Worst(s.r, *blind, s.Res().nodes, horizon);
+  const route::FieldGap c =
+      fresh.Take(all)->Worst(s.r, *blind, s.Res().nodes, horizon);
+  REQUIRE(a.any);
+  CHECK_THAT(a.gapMm, WithinAbs(c.gapMm, 1e-9));
 }

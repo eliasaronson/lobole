@@ -274,24 +274,17 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       l.leaf.inner = inst.innerIds;
       l.leaf.body = bi;
       l.leaf.world = inst.world;
-      l.leaf.inverse = glm::inverse(inst.world);
       l.shape = &b.shape;
       glm::dvec3 lo, hi;
       b.shape.GetBoundingBox(lo, hi);
-      for (int k = 0; k < 8; k++) {
-        const glm::dvec3 c((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y,
-                           (k & 4) ? hi.z : lo.z);
-        l.leaf.box.Add(glm::dvec3(inst.world * glm::dvec4(c, 1.0)));
-      }
-      inputhash::Hasher h;
-      h.U64(inst.part->InstanceId());
-      h.U64(inst.part->Version());
-      h.U64(inst.mirrored ? 1 : 0);
-      h.U64(bi);
-      for (int c = 0; c < 4; c++)
-        for (int rr = 0; rr < 4; rr++)
-          h.F64(inst.world[c][rr]);
-      l.identity = h.Digest();
+      l.local.Add(lo);
+      l.local.Add(hi);
+      if (const Occurrence* root = asmDoc.FindById(inst.rootOccurrenceId))
+        l.rootAt = root->Rigid();
+      l.instance = inst.part->InstanceId();
+      l.version = inst.part->Version();
+      l.mirrored = inst.mirrored;
+      Place(l);
       m_leaves.push_back(std::move(l));
     }
   }
@@ -301,6 +294,44 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
 }
 
 uint64_t Leaves::MadeCount() { return g_leavesMade.load(); }
+
+void Leaves::Place(L& l) {
+  const glm::dmat4& w = l.leaf.world;
+  l.leaf.inverse = glm::inverse(w);
+  l.leaf.box = Box{};
+  const glm::dvec3 lo = l.local.lo, hi = l.local.hi;
+  for (int k = 0; k < 8; k++) {
+    const glm::dvec3 c((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y,
+                       (k & 4) ? hi.z : lo.z);
+    l.leaf.box.Add(glm::dvec3(w * glm::dvec4(c, 1.0)));
+  }
+  inputhash::Hasher h;
+  h.U64(l.instance);
+  h.U64(l.version);
+  h.U64(l.mirrored ? 1 : 0);
+  h.U64(l.leaf.body);
+  for (int c = 0; c < 4; c++)
+    for (int rr = 0; rr < 4; rr++)
+      h.F64(w[c][rr]);
+  l.identity = h.Digest();
+}
+
+bool Leaves::Repose(const AssemblyDocument& asmDoc) {
+  bool moved = false;
+  for (L& l : m_leaves) {
+    const Occurrence* root = asmDoc.FindById(l.leaf.root);
+    if (root == nullptr)
+      continue;
+    const glm::dmat4 now = root->Rigid();
+    if (now == l.rootAt)
+      continue;
+    l.leaf.world = now * glm::inverse(l.rootAt) * l.leaf.world;
+    l.rootAt = now;
+    Place(l);
+    moved = true;
+  }
+  return moved;
+}
 
 namespace {
 

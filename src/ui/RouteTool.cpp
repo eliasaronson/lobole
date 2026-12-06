@@ -6,6 +6,7 @@
 #include "cad/FaceSelector.h"
 #include "core/AssemblySolve.h"
 #include "core/InputHash.h"
+#include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
 #include "render/Camera.h"
@@ -837,6 +838,7 @@ void UpdateLiveRoutes(AppState& state) {
     s.live.clear();
     if (s.solver)
       s.solver->Clear();
+    s.liveLeaves.reset(); // the bodies of the drag before, or of another doc
     s.liveOwner = owner;
     if (!dragging)
       return;
@@ -845,12 +847,32 @@ void UpdateLiveRoutes(AppState& state) {
     for (RouteLiveSolver::Result& done : s.solver->Take()) {
       RouteSession::Live& L = s.live[done.route];
       L.lines = std::move(done.lines);
+      L.tooNear = std::move(done.tooNear);
+      L.steered = std::move(done.steered);
+      L.clearance = std::move(done.clearance);
       L.error = std::move(done.error);
       L.shownKey = done.key;
+      L.shownFieldKey = done.fieldKey;
       s.liveSolves++;
+      s.liveSolveMs.push_back(done.ms);
+      if (s.liveSolveMs.size() > 512)
+        s.liveSolveMs.erase(s.liveSolveMs.begin(), s.liveSolveMs.begin() + 256);
     }
   const assembly::PartResolver parts = PartResolverFor(state);
   const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  // The bodies a route keeping a clearance is solved against: flattened at
+  // the first such route of the drag, then placed again each frame from
+  // the placements the drag writes (docs/assemblies/routing.md#in-the-gui).
+  bool leavesPlaced = false;
+  const auto leaves = [&]() -> const route::Leaves* {
+    if (!s.liveLeaves)
+      s.liveLeaves =
+          std::make_shared<route::Leaves>(*state.assembly, parts, assemblies);
+    else if (!leavesPlaced)
+      s.liveLeaves->Repose(*state.assembly);
+    leavesPlaced = true;
+    return s.liveLeaves->Error().empty() ? s.liveLeaves.get() : nullptr;
+  };
   for (const Route& stored : state.assembly->GetRoutes()) {
     const Route& r =
         s.via.active && s.via.route == stored.id ? s.via.working : stored;
@@ -868,17 +890,41 @@ void UpdateLiveRoutes(AppState& state) {
       L.shownKey = res.key;
       continue;
     }
-    if (res.key == L.shownKey ||
-        (s.solver && s.solver->InFlight(stored.id) == res.key))
+    // A route keeping a clearance reads the bodies in the region its run
+    // read when it was last solved: their key says whether one moved.
+    const route::Leaves* around =
+        r.clearanceMm && stored.solved && !stored.solved->reads.Empty()
+            ? leaves()
+            : nullptr;
+    const uint64_t fieldKey =
+        around ? around->Key(stored.solved->reads) : uint64_t{0};
+    if ((res.key == L.shownKey && fieldKey == L.shownFieldKey) ||
+        (s.solver && s.solver->InFlight(stored.id) == res.key &&
+         s.solver->InFlightField(stored.id) == fieldKey))
       continue;
-    if (L.shownKey == 0 && stored.solved && res.key == stored.solvedKey) {
-      L.shownKey = res.key; // nothing it reads has moved: nothing to draw
+    if (L.shownKey == 0 && stored.solved && res.key == stored.solvedKey &&
+        (!around || fieldKey == stored.solvedFieldKey)) {
+      // nothing it reads has moved: nothing to draw
+      L.shownKey = res.key;
+      L.shownFieldKey = fieldKey;
       continue;
+    }
+    // One of a route keeping a clearance already waits for a worker: it is
+    // taken again once that one starts, not each frame -- its field is the
+    // main thread's work.
+    if (around && s.solver && s.solver->Waiting(stored.id))
+      continue;
+    RouteLiveSolver::Around field;
+    if (around) {
+      // meshes fetched here, on the main thread, only for the routes about
+      // to solve; the worker reads them and nothing else
+      field.field = around->Take(stored.solved->reads);
+      field.key = fieldKey;
     }
     // Latest wins: this replaces a solve of the route still waiting.
     if (!s.solver)
       s.solver = std::make_shared<RouteLiveSolver>();
-    s.solver->Submit(stored.id, r, *section, std::move(res));
+    s.solver->Submit(stored.id, r, *section, std::move(res), std::move(field));
   }
 }
 
@@ -936,10 +982,17 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
   // The runs as they will be when the drag is let go.
   for (const auto& [id, L] : s.live) {
     const Route* r = state.assembly->FindRouteById(id);
-    if (r == nullptr || (r->solved && L.shownKey == r->solvedKey))
+    if (r == nullptr || (r->solved && L.shownKey == r->solvedKey &&
+                         L.shownFieldKey == r->solvedFieldKey))
       continue;
     for (const auto& line : L.lines)
       AppendPolyline(line, 2.0f, kLiveColour, out);
+    // where it comes nearer a body than its clearance, over it, and the
+    // points the solve steered it through
+    for (const auto& line : L.tooNear)
+      AppendPolyline(line, 3.0f, kErrorColour, out);
+    for (const glm::dvec3& p : L.steered)
+      AppendPrimDot(glm::vec3(p), 4.0f, kLiveColour, out);
   }
   // The route the panel shows, and the balls of its soft vias.
   for (const Route& r : state.assembly->GetRoutes()) {

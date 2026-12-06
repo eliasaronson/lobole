@@ -3,8 +3,12 @@
 
 #include "ui/RouteLive.h"
 
+#include "core/Parallel.h"
+#include "core/RouteField.h"
+
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <map>
 #include <mutex>
@@ -40,7 +44,37 @@ struct Job {
   Route route;
   route::Section section;
   route::Resolution res;
+  RouteLiveSolver::Around around;
 };
+
+// The stretches of `s`'s branches nearer a body than the route's
+// clearance: runs of the probes the clearance measures, each a polyline.
+std::vector<std::vector<glm::dvec3>>
+TooNear(const Route& r, const route::Solved& s,
+        const std::vector<route::ResolvedNode>& nodes,
+        const route::Field& field) {
+  std::vector<std::vector<glm::dvec3>> out;
+  const std::vector<char> own = field.Own(r);
+  const double clearance = *r.clearanceMm;
+  for (const route::Solved::Branch& b : s.branches) {
+    bool open = false;
+    for (const route::Probe& pt : route::BranchProbes(b, nodes)) {
+      const route::FieldGap g =
+          field.Least({pt}, clearance, own, nullptr, clearance - 1e-9);
+      const bool near = g.any && g.gapMm < clearance - 1e-9;
+      if (near && !open)
+        out.emplace_back();
+      if (near)
+        out.back().push_back(pt.p);
+      open = near;
+    }
+  }
+  // a single probe is drawn as a short stretch: repeat it
+  for (auto& line : out)
+    if (line.size() == 1)
+      line.push_back(line.front());
+  return out;
+}
 
 } // namespace
 
@@ -48,7 +82,7 @@ struct RouteLiveSolver::State {
   mutable std::mutex mutex;
   std::condition_variable_any wake;
   std::map<uint64_t, Job> waiting;      // by route: the newest asked
-  std::map<uint64_t, uint64_t> running; // route -> its key
+  std::map<uint64_t, std::pair<uint64_t, uint64_t>> running; // keys
   std::vector<Result> done;
   // Raised by Clear: a solve started under an older one is dropped.
   uint64_t epoch = 0;
@@ -65,6 +99,9 @@ struct RouteLiveSolver::State {
 
   void Work(std::stop_token stop) {
     g_workersAlive.fetch_add(1);
+    // a loom's branches are steered on this worker alone: the workers
+    // already share the cores the frame leaves
+    parallel::detail::tlShare = 1;
     std::unique_lock lock(mutex);
     while (wake.wait(lock, stop, [&] { return Runnable() != waiting.end(); }) &&
            !stop.stop_requested()) {
@@ -72,7 +109,7 @@ struct RouteLiveSolver::State {
       const uint64_t id = it->first;
       const Job job = std::move(it->second);
       waiting.erase(it);
-      running[id] = job.res.key;
+      running[id] = {job.res.key, job.around.key};
       const uint64_t started = epoch;
       const auto hook = beforeSolve;
       lock.unlock();
@@ -82,13 +119,29 @@ struct RouteLiveSolver::State {
       Result r;
       r.route = id;
       r.key = job.res.key;
+      r.fieldKey = job.around.key;
       if (!stop.stop_requested()) {
+        const auto t0 = std::chrono::steady_clock::now();
         std::string why;
-        if (const auto built =
-                route::Build(job.route, job.section, job.res, &why))
+        const route::Field* field = job.around.field.get();
+        const auto built =
+            route::Build(job.route, job.section, job.res, &why, field);
+        if (built) {
           r.lines = Lines(*built);
-        else
+          if (field != nullptr && job.route.clearanceMm) {
+            r.tooNear = TooNear(job.route, *built, job.res.nodes, *field);
+            for (const route::Solved::Steered& st : built->steered)
+              r.steered.push_back(st.at);
+            for (const route::Check& c : built->checks)
+              if (c.name == "clearance")
+                r.clearance = c.status;
+          }
+        } else {
           r.error = why;
+        }
+        r.ms = std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now() - t0)
+                   .count();
       }
 
       lock.lock();
@@ -111,13 +164,14 @@ RouteLiveSolver::~RouteLiveSolver() {
 }
 
 void RouteLiveSolver::Submit(uint64_t routeId, Route route,
-                             route::Section section, route::Resolution res) {
+                             route::Section section, route::Resolution res,
+                             Around around) {
   State& s = *m_state;
   route.solved = nullptr; // the document's, and nothing a solve reads
   {
     const std::lock_guard lock(s.mutex);
-    s.waiting[routeId] =
-        Job{std::move(route), std::move(section), std::move(res)};
+    s.waiting[routeId] = Job{std::move(route), std::move(section),
+                             std::move(res), std::move(around)};
     // Started on the first solve asked, one per solve waiting, up to the
     // few there are: a session that never drags starts none.
     if (s.workers.size() <
@@ -127,13 +181,35 @@ void RouteLiveSolver::Submit(uint64_t routeId, Route route,
   s.wake.notify_one();
 }
 
+void RouteLiveSolver::Submit(uint64_t routeId, Route route,
+                             route::Section section, route::Resolution res) {
+  Submit(routeId, std::move(route), std::move(section), std::move(res),
+         Around{});
+}
+
 uint64_t RouteLiveSolver::InFlight(uint64_t routeId) const {
   const State& s = *m_state;
   const std::lock_guard lock(s.mutex);
   if (const auto w = s.waiting.find(routeId); w != s.waiting.end())
     return w->second.res.key;
   if (const auto r = s.running.find(routeId); r != s.running.end())
-    return r->second;
+    return r->second.first;
+  return 0;
+}
+
+bool RouteLiveSolver::Waiting(uint64_t routeId) const {
+  const State& s = *m_state;
+  const std::lock_guard lock(s.mutex);
+  return s.waiting.contains(routeId);
+}
+
+uint64_t RouteLiveSolver::InFlightField(uint64_t routeId) const {
+  const State& s = *m_state;
+  const std::lock_guard lock(s.mutex);
+  if (const auto w = s.waiting.find(routeId); w != s.waiting.end())
+    return w->second.around.key;
+  if (const auto r = s.running.find(routeId); r != s.running.end())
+    return r->second.second;
   return 0;
 }
 

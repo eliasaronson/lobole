@@ -4,6 +4,7 @@
 #include "ui/RoutePanel.h"
 
 #include "core/Route.h"
+#include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // OccurrencePartDoc
@@ -190,6 +191,102 @@ void DrawLength(AppState& state, const Route& r) {
                                       s->minRadiusMm,
                                       s->section.minBendRadiusMm));
   }
+}
+
+// Why a clearance of `mm` cannot be kept where the run leaves its ends: a
+// body other than the stop's own part already nearer the end of a stop's
+// stub (where the run starts to bend) than that. "" when none is.
+std::string EndsTooNear(AppState& state, const Route& r, double mm) {
+  std::string why;
+  const auto section = route::ResolveSection(r, state.projectRouteTypes, &why);
+  if (!section)
+    return {};
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  const route::Resolution res =
+      route::Resolve(*state.assembly, r, *section, parts, assemblies);
+  if (!res.error.empty())
+    return {};
+  const route::Leaves leaves(*state.assembly, parts, assemblies);
+  if (!leaves.Error().empty())
+    return {};
+  const double radius = 0.5 * section->odMm;
+  route::Reach ends;
+  std::vector<glm::dvec3> at;
+  for (const route::ResolvedNode& n : res.nodes)
+    if (n.stop) {
+      const glm::dvec3 p =
+          n.at + n.z * (n.stubMm.value_or(1.5 * section->odMm) + section->odMm);
+      at.push_back(p);
+      route::Box b;
+      b.Add(p);
+      ends.boxes.push_back(b.Grown(mm + radius + 1.0));
+    }
+  const auto field = leaves.Take(ends);
+  const std::vector<char> own = field->Own(r);
+  for (const glm::dvec3& p : at) {
+    const route::FieldGap g = field->Gap(p, radius, mm, own);
+    if (g.any && g.gapMm < mm)
+      return std::format("'{}' is {:.1f} mm from where the run leaves a "
+                         "stop, under the {:.1f} mm it would keep (the tube's "
+                         "radius): state a smaller clearance",
+                         g.body, g.gapMm, mm);
+  }
+  return {};
+}
+
+// The clearance the solve keeps the run by (docs/assemblies/routing.md
+// #clearance): off, or a distance; switched on at the tube's radius.
+void DrawClearance(AppState& state, const Route& r) {
+  const std::string id = std::to_string(r.id);
+  RouteSession& s = RouteSessionOf(state);
+  bool on = r.clearanceMm.has_value();
+  if (ImGui::Checkbox(("Keep clear###route_clear_on_" + id).c_str(), &on)) {
+    Route next = r;
+    if (on) {
+      const double od = r.solved ? r.solved->section.odMm : 0.0;
+      const double mm = 0.5 * od;
+      if (!(mm > 0.0)) {
+        s.panelMessage = "Not changed: the run has no section to take a "
+                         "clearance from (it does not build)";
+        return;
+      }
+      if (std::string why = EndsTooNear(state, r, mm); !why.empty()) {
+        s.panelMessage = "Not changed: " + why;
+        return;
+      }
+      next.clearanceMm = mm;
+    } else {
+      next.clearanceMm.reset();
+    }
+    Apply(state, r.id, std::move(next));
+    return;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Keep the run this far from every other body: the "
+                      "solve steers it round them");
+  if (!r.clearanceMm)
+    return;
+  ImGui::SameLine();
+  double& v = Edited("clear" + id, *r.clearanceMm);
+  if (NumberEdit(state, ("###route_clearance_" + id).c_str(), v, "%.1f mm")) {
+    if (v < 0.0) {
+      s.panelMessage = "Not changed: a clearance is a distance, 0 or more";
+      return;
+    }
+    Route next = r;
+    next.clearanceMm = v;
+    Apply(state, r.id, std::move(next));
+    return;
+  }
+  // the row, with the body it is nearest
+  if (r.solved)
+    for (const route::Check& c : r.solved->checks)
+      if (c.name == "clearance") {
+        ImGui::PushStyleColor(ImGuiCol_Text, c.status == "fail" ? kBad : kGood);
+        ImGui::TextWrapped("%s", c.note.c_str());
+        ImGui::PopStyleColor();
+      }
 }
 
 void DrawChecks(AppState& state, const Route& r) {
@@ -450,6 +547,8 @@ void DrawDetails(AppState& state, const Route& r) {
   };
   if (const Route* cur = again())
     DrawLength(state, *cur);
+  if (const Route* cur = again())
+    DrawClearance(state, *cur);
   if (const Route* cur = again())
     DrawChecks(state, *cur);
   if (const Route* cur = again())

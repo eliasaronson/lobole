@@ -963,4 +963,170 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(h->nodes[1].pointMm.y + 60.0) < 1e-9);
     IM_CHECK_EQ(UndoDepth(), undo0); // and the drag made no step
   };
+
+  // A body dragged across a hose that keeps a clearance: mid-drag the live
+  // line goes round it, solved on a worker against the bodies' meshes
+  // fetched on the main thread; nothing is written until release, and the
+  // run written then is clear too.
+  t = IM_REGISTER_TEST(engine, "routes", "a_block_dragged_across_a_kept_run");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    // the clip block well below the run, a body the hose does not pass
+    const Rig r = BuildRig(ctx, {170.0, -60.0, 20.0});
+    const uint64_t hose = AddHose(r);
+    IM_CHECK_NE(hose, uint64_t{0});
+    {
+      Route h = *s_App->assembly->FindRouteById(hose);
+      h.clearanceMm = 5.0;
+      std::string why;
+      IM_CHECK(ui::SetRoute(*s_App, hose, h, &why));
+    }
+    const Route* h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK(h->solved != nullptr);
+    IM_CHECK(h->solved->steered.empty()); // clear where it stands
+    const Document* part = ui::PartDocById(*s_App, h->partId);
+    IM_CHECK_SILENT(part != nullptr);
+    const uint64_t partVersion = part->Version();
+    ui::SelectOccurrence(*s_App, r.clipOcc);
+    ctx->Yield(3);
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 6; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(0.0f, 105.0f * i / 6.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    // the block now stands across the hose's blind run
+    IM_CHECK(s_App->assembly->FindById(r.clipOcc)->position.y > -20.0);
+    IM_CHECK(WaitFor(ctx, "the live run round the block", [&] {
+      const auto it = s_App->routeSession->live.find(hose);
+      return it != s_App->routeSession->live.end() &&
+             s_App->routeSession->solver->InFlight(hose) == 0 &&
+             !it->second.lines.empty() && !it->second.clearance.empty();
+    }));
+    {
+      const ui::RouteSession::Live& L = s_App->routeSession->live.at(hose);
+      IM_CHECK(L.error.empty());
+      IM_CHECK_EQ(L.clearance, std::string("pass"));
+      IM_CHECK(L.tooNear.empty());
+      IM_CHECK(!L.steered.empty());
+    }
+    GuiShot(ctx, "routes_live_clearance");
+    // the part is as it was: a drag does not sweep
+    IM_CHECK_EQ(ui::PartDocById(*s_App, h->partId)->Version(), partVersion);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK(h->error.empty());
+    IM_CHECK(ui::PartDocById(*s_App, h->partId)->Version() != partVersion);
+    IM_CHECK(!h->solved->steered.empty());
+    bool pass = false;
+    for (const route::Check& c : h->solved->checks)
+      pass = pass || (c.name == "clearance" && c.status == "pass");
+    IM_CHECK(pass);
+    IM_CHECK(s_App->routeSession->live.empty());
+    // the live solves were timed on their workers
+    IM_CHECK(!s_App->routeSession->liveSolveMs.empty());
+  };
+
+  // The same drag where no clear run is within reach: the live line shows
+  // the stretch nearer the block than the clearance, in the error colour.
+  t = IM_REGISTER_TEST(engine, "routes", "a_run_too_near_shows_where");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {170.0, 20.0, 20.0});
+    const uint64_t hose = AddHose(r);
+    IM_CHECK_NE(hose, uint64_t{0});
+    {
+      Route h = *s_App->assembly->FindRouteById(hose);
+      h.clearanceMm = 300.0; // more than any run here can keep
+      std::string why;
+      IM_CHECK(ui::SetRoute(*s_App, hose, h, &why));
+    }
+    ui::SelectOccurrence(*s_App, r.clipOcc);
+    ctx->Yield(3);
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 4; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(0.0f, 30.0f * i / 4.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(WaitFor(ctx, "the live run", [&] {
+      const auto it = s_App->routeSession->live.find(hose);
+      return it != s_App->routeSession->live.end() &&
+             s_App->routeSession->solver->InFlight(hose) == 0 &&
+             !it->second.clearance.empty();
+    }));
+    {
+      const ui::RouteSession::Live& L = s_App->routeSession->live.at(hose);
+      IM_CHECK_EQ(L.clearance, std::string("fail"));
+      IM_CHECK(!L.tooNear.empty());
+    }
+    GuiShot(ctx, "routes_live_too_near");
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+  };
+
+  // The panel's clearance: switched on at the tube's radius, typed, each
+  // one undo step; refused, changing nothing, where a stop already sits
+  // nearer a third body than that.
+  t = IM_REGISTER_TEST(engine, "routes", "panel_clearance_field");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {170.0, 20.0, 20.0});
+    const uint64_t hose = AddHose(r);
+    IM_CHECK_NE(hose, uint64_t{0});
+    ctx->Yield(2);
+    const std::string id = std::to_string(hose);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    const double od =
+        s_App->assembly->FindRouteById(hose)->solved->section.odMm;
+    size_t undo0 = UndoDepth();
+    ctx->ItemClick(("//###Model/###route_clear_on_" + id).c_str());
+    ctx->Yield(3);
+    {
+      const Route* h = s_App->assembly->FindRouteById(hose);
+      IM_CHECK(h->clearanceMm.has_value());
+      IM_CHECK(std::abs(*h->clearanceMm - 0.5 * od) < 1e-9); // its radius
+      IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    }
+    undo0 = UndoDepth();
+    ctx->ItemInputValue(("//###Model/###route_clearance_" + id).c_str(), "12");
+    ctx->Yield(3);
+    IM_CHECK(std::abs(*s_App->assembly->FindRouteById(hose)->clearanceMm -
+                      12.0) < 1e-9);
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    GuiShot(ctx, "routes_panel_clearance");
+    Undo(ctx);
+    IM_CHECK(std::abs(*s_App->assembly->FindRouteById(hose)->clearanceMm -
+                      0.5 * od) < 1e-9);
+    Undo(ctx);
+    IM_CHECK(!s_App->assembly->FindRouteById(hose)->clearanceMm.has_value());
+
+    // The clip block moved against the pump's outlet: a clearance of the
+    // tube's radius cannot be kept where the run leaves it.
+    const glm::dvec3 out = PortOf(r.pumpOcc, r.outlet).origin;
+    Occurrence* clip = s_App->assembly->FindById(r.clipOcc);
+    clip->position +=
+        out + glm::dvec3(40.0, 0.0, 0.0) - (clip->position + glm::dvec3(15.0));
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    undo0 = UndoDepth();
+    ctx->ItemClick(("//###Model/###route_clear_on_" + id).c_str());
+    ctx->Yield(3);
+    IM_CHECK(!s_App->assembly->FindRouteById(hose)->clearanceMm.has_value());
+    IM_CHECK_EQ(UndoDepth(), undo0);
+    IM_CHECK(s_App->routeSession->panelMessage.find("Not changed") !=
+             std::string::npos);
+  };
 }

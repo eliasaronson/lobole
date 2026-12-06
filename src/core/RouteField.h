@@ -143,12 +143,26 @@ public:
   // writes the shape: the main thread's job).
   std::shared_ptr<const Field> Take(const Reach& reads) const;
 
+  // The leaves placed again from `asmDoc`'s top-level placements, as a
+  // drag moves them: no flatten, no shape read. True when one moved. Each
+  // leaf keeps its place inside its top-level occurrence (a flexible
+  // placement's inner poses are not read again).
+  bool Repose(const AssemblyDocument& asmDoc);
+
 private:
   struct L {
     FieldLeaf leaf;
     const CADShape* shape = nullptr;
     uint64_t identity = 0;
+    // what Repose reads: the top-level placement the leaf was made at, its
+    // box in its own frame, and what its identity hashes besides its place
+    glm::dmat4 rootAt{1.0};
+    Box local;
+    uint64_t instance = 0, version = 0;
+    bool mirrored = false;
   };
+  // `l`'s inverse, box and identity from its world placement
+  static void Place(L& l);
   std::vector<L> m_leaves;
   std::string m_error;
 };

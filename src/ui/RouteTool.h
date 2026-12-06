@@ -27,6 +27,10 @@
 struct PrimVertex;
 struct Ray;
 
+namespace route {
+class Leaves; // core/RouteField.h
+}
+
 namespace ui {
 
 struct AppState;
@@ -141,8 +145,14 @@ struct RouteSession {
   // is dragged, each route whose input key moved is re-solved on a worker,
   // latest wins, and drawn as an overlay line; the sweep comes at release.
   struct Live {
-    uint64_t shownKey = 0; // the key `lines` were solved at
+    uint64_t shownKey = 0;      // the key `lines` were solved at
+    uint64_t shownFieldKey = 0; // and the field's
     std::vector<std::vector<glm::dvec3>> lines; // per branch
+    // keeping a clearance: the stretches nearer a body than it, the
+    // steering points, the row's status
+    std::vector<std::vector<glm::dvec3>> tooNear;
+    std::vector<glm::dvec3> steered;
+    std::string clearance;
     std::string error;
   };
   std::map<uint64_t, Live> live;
@@ -159,8 +169,14 @@ struct RouteSession {
   // The workers, made at the first solve asked. They end with the session:
   // its destructor joins them.
   std::shared_ptr<RouteLiveSolver> solver;
-  // How many live solves finished, for a test to wait on.
+  // How many live solves finished, for a test to wait on, and each one's
+  // time on its worker (the newest few hundred): what the p95 is read from.
   uint64_t liveSolves = 0;
+  std::vector<double> liveSolveMs;
+  // The bodies a route keeping a clearance is solved against while
+  // something is dragged: flattened once a drag, placed again each frame
+  // (route::Leaves::Repose). Main thread only.
+  std::shared_ptr<route::Leaves> liveLeaves;
 };
 
 // The session, made on first use.
