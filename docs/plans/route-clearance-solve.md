@@ -81,12 +81,14 @@ both:
    [{at, from, body}]`), never in `Route::nodes`, never saved, and the node
    ids, `nodeS`, `clip_spacing` and `insert_route_node` see the declared
    nodes only.
-4. **The length holds.** A steered run is longer taut. Under `slack_pct` the
-   length is the *blind* taut run's times 1 + slack, so stating a clearance
-   does not lengthen a hose; under `fixed_mm` it is the cut length. A
-   steering point whose chain no longer fits that length (below its reach)
-   is not kept. The cut length, `taut_mm` and `reach_mm` a route answers stay
-   the blind run's, which is what a motion check holds.
+4. **The length grows to go round.** A steered run is longer taut. Under
+   `slack_pct` the length is the *steered* taut run's times 1 + slack, as a
+   fitter cuts a hose for the way it actually goes; under `fixed_mm` it is
+   the cut length, and a steering point whose chain no longer fits it
+   (below its reach) is not kept. The cut length, `taut_mm` and `reach_mm` a
+   route answers are the steered run's; a motion check holds the static
+   cut length over the motion. Because the length now follows the field,
+   the field key is an input to the length as well as the shape.
 5. **No clear run.** When the loop ends with violation left, the run built is
    the least-violating one found and its `clearance` row **fails in the
    solve's own answer**, naming the body, the place, the gap, and what was
