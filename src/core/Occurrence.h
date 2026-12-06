@@ -479,10 +479,14 @@ struct Route {
   // not build at this pose -- its part keeps the last good run. `solved`:
   // the last solve. `solvedKey`: the hash of what that solve read (its
   // content and every node's resolved frame); unchanged, nothing is solved
-  // or written. `writtenStamp`: its part's save stamp after the last write.
+  // or written. `solvedFieldKey`: with a clearance, the hash of the bodies
+  // in the box that solve could read (route::Leaves::Key over
+  // Solved::reads). `writtenStamp`: its part's save stamp after the last
+  // write.
   std::string error;
   std::shared_ptr<const route::Solved> solved;
   uint64_t solvedKey = 0;
+  uint64_t solvedFieldKey = 0;
   uint64_t writtenStamp = 0;
 
   const RouteNode* FindNode(uint64_t nodeId) const {

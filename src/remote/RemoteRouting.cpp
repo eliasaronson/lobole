@@ -60,7 +60,14 @@ static constexpr MethodDoc RoutingMethods[] = {
      "arc-straight-arc per span, beside taut_mm, the one that bends "
      "least; a check that fails is a finding, not an error), with "
      "errored_routes. `clearance_mm`: the gap the tube keeps to every "
-     "other body, which route_report measures. "
+     "other body, KEPT by the solve: a hose or cable built too near a body "
+     "is re-solved clear -- its slack, via directions and soft vias placed "
+     "clear, then steering points (`steered` [{at_mm, from_mm, body}], "
+     "never nodes) moving it off the body, its slack then a share of the "
+     "steered run taut -- and its `clearance` check says the gap it keeps, "
+     "or fails naming the body where no clear run is within reach (a rigid "
+     "line is measured, not steered; docs/assemblies/routing.md"
+     "#clearance). "
      "`segments` [[a, b], ...] (node ids, 1 = the first of `nodes`, or "
      "names) makes a hose or cable a TREE: a breakout is a via point with "
      "three or more segments, its first two its trunk "
@@ -90,7 +97,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
      "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
      "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
-     "mass_g?:number, errored_routes:object[]"},
+     "mass_g?:number, steered?:object[], errored_routes:object[]"},
     {"set_route",
      "Change route `route` (id or name): any of add_route's fields. "
      "`nodes` replaces the whole list; `type`, or any section number, "
@@ -99,7 +106,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
      "(slack_pct 0: taut). `nodes` without `segments` makes it a chain "
      "again; `segments` replaces the tree; `wires`, `sleeve`, `fill` as "
-     "set_route_wires. Returns the route, as add_route does.",
+     "set_route_wires. `clearance_mm` is kept by the solve, as add_route "
+     "says. Returns the route, as add_route does.",
      "route:int|string, kind?:@route_kinds, nodes?:object[], "
      "name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
@@ -118,7 +126,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "fixed_length_mm?:number, max_unsupported_mm?:number, "
      "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
      "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
-     "mass_g?:number, errored_routes:object[]"},
+     "mass_g?:number, steered?:object[], errored_routes:object[]"},
     {"set_route_wires",
      "Set the wires of cable route `route` (id or name): `wires` "
      "[{name, from, to, type? | od_mm + kg_per_m (+ gauge_mm2?), colour?, "
@@ -172,14 +180,16 @@ static constexpr MethodDoc RoutingMethods[] = {
      "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
      "max_unsupported_mm), does_not_reach (with fixed_length_mm), "
      "clearance (with clearance_mm: the tube's surface to every other "
-     "body's mesh, less its deflection, not within a stop's stub of it; "
-     "`nearest` names the closest bodies) -- its length_mm, length_mode, "
+     "body's mesh, less its deflection, not within a stop's stub of it -- "
+     "the measure the solve keeps it clear by; `nearest` names the closest "
+     "bodies) -- its length_mm, length_mode, "
      "taut_mm and reach_mm, and segments {from, to, length_mm, taut_mm, "
      "reach_mm, min_radius_mm, tightest_at_mm?, diameter_mm, branch}, "
      "`configuration`, `error` (docs/assemblies/routing.md#checks); a "
      "tree's bend_radius is one row per branch, and a loom answers its "
      "`wires` and `branches`. `clearance_to` [occurrence paths or ids] "
-     "narrows the bodies a clearance is measured against. `centreline: "
+     "narrows the bodies a clearance is measured against in this report "
+     "(the run is the document's: it is not steered again). `centreline: "
      "true` adds each branch's sampled centreline {nodes, points_mm}. "
      "`study` (a motion study id, its run stored and current) checks "
      "them OVER THE MOTION instead (docs/assemblies/routing.md"
@@ -830,6 +840,14 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     for (const route::Check& c : s.checks)
       checks.push_back(CheckJson(c));
     j["checks"] = std::move(checks);
+    // where the solve steered the run off a body to keep its clearance
+    if (!s.steered.empty()) {
+      json st = json::array();
+      for (const route::Solved::Steered& p : s.steered)
+        st.push_back(
+            {{"at_mm", Vec(p.at)}, {"from_mm", Vec(p.from)}, {"body", p.body}});
+      j["steered"] = std::move(st);
+    }
   }
   if (!r.error.empty())
     j["error"] = r.error;
@@ -844,6 +862,23 @@ json TypeRow(const route::RouteType& t) {
 }
 
 } // namespace
+
+json FailingRoutesJson(const ui::AppState& state) {
+  json out = json::array();
+  if (!state.assembly)
+    return out;
+  for (const Route& r : state.assembly->GetRoutes()) {
+    if (!r.solved || !r.error.empty())
+      continue;
+    json rows = json::array();
+    for (const route::Check& c : r.solved->checks)
+      if (c.status == "fail")
+        rows.push_back(CheckJson(c));
+    if (!rows.empty())
+      out.push_back({{"id", r.id}, {"name", r.name}, {"checks", rows}});
+  }
+  return out;
+}
 
 json ErroredRoutesJson(const ui::AppState& state) {
   if (!state.assembly || state.assembly->GetRoutes().empty())
@@ -1003,10 +1038,14 @@ json RouteReportJson(ui::AppState& state, const json& params) {
       if (run == nullptr) {
         if (r->solved)
           for (const route::Check& c : r->solved->checks) {
+            if (c.name == "clearance")
+              continue; // measured below, against `clearance_to`'s bodies
             pass = pass && c.status != "fail";
             checks.push_back(CheckJson(c));
           }
-        // the clearance it declares, where its parts stand now
+        // the clearance it declares, where its parts stand now: the solve's
+        // own measure (route::Field::Worst), narrowed to `clearance_to`'s
+        // bodies when it names some
         if (r->solved && r->clearanceMm) {
           if (!around)
             around.emplace(a, ui::PartResolverFor(state),

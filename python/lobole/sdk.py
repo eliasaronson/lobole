@@ -3429,8 +3429,10 @@ class Asm(_Tab):
         `wall_mm`, `min_bend_radius_mm` or `min_bend_ratio`,
         `former_radius_mm`, `kg_per_m`, `material`. A hose or cable is
         `slack_pct` longer than taut or cut to `fixed_length_mm` (neither:
-        taut); `max_unsupported_mm` adds the clip_spacing check,
-        `clearance_mm` the clearance route_report measures.
+        taut); `max_unsupported_mm` adds the clip_spacing check;
+        `clearance_mm` is a gap the solve keeps to every other body (a
+        hose or cable is steered clear, or its `clearance` check fails
+        naming the body).
         `segments=[(a, b), ...]` (node ids from 1, or names) makes a hose
         or cable a tree; a cable's `wires=[{name, from, to, type}, ...]`
         with `sleeve=` (and `fill=`) makes it a loom sized by its wires

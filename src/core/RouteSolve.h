@@ -12,6 +12,7 @@
 #include "core/AssemblySolve.h"
 #include "core/Occurrence.h"
 #include "core/Route.h"
+#include "core/RouteField.h"
 
 #include <memory>
 #include <string>
@@ -54,8 +55,23 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
 // bends, one that doubles back; a hose whose fixed length is shorter than
 // the run taut: does_not_reach). A check that fails is not an error: a line
 // bent tighter than its tube allows is a design finding, and it is built.
+//
+// A hose or cable that states `clearance_mm` is held clear of the bodies in
+// `around` (docs/assemblies/routing.md#clearance): its run blind first --
+// clear, that is the answer, bit for bit -- then, where it is not, its
+// length, via directions and soft vias placed clear, then steering points
+// added off the bodies it still comes too near. Its `clearance` row says
+// what it measured; with no field it is `unchecked`. A rigid line is
+// measured, never steered.
 std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
-                                    const Resolution& nodes, std::string* why);
+                                    const Resolution& nodes, std::string* why,
+                                    const Field* around = nullptr);
+// The same, the field asked of `around` for the box the blind run says the
+// solve can read (Solved::reads), on the calling thread; only a route with
+// `clearance_mm` asks.
+std::shared_ptr<const Solved>
+BuildAround(const Route& r, const Section& section, const Resolution& nodes,
+            std::string* why, const FieldFor& around);
 
 // Why `r` cannot be added or set as it stands, before anything resolves:
 // too few nodes, a section neither typed nor stated, a length mode a rigid

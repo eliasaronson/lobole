@@ -4,7 +4,6 @@
 #include "core/RouteMotion.h"
 
 #include "core/Document.h"
-#include "core/MeshCollide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,201 +99,26 @@ AssemblyDocument PosedAt(const AssemblyDocument& asmDoc,
 Neighbours::Neighbours(const AssemblyDocument& asmDoc,
                        const assembly::PartResolver& parts,
                        const assembly::AssemblyResolver& assemblies,
-                       const std::vector<std::vector<uint64_t>>& to) {
-  auto flat = assembly::Flatten(asmDoc, parts, assemblies);
-  if (!flat) {
-    m_error = flat.error();
-    return;
-  }
-  const auto under = [&](const assembly::FlatInstance& inst) {
-    if (to.empty())
-      return true;
-    for (const std::vector<uint64_t>& p : to) {
-      if (p.empty() || p[0] != inst.rootOccurrenceId ||
-          p.size() - 1 > inst.innerIds.size())
-        continue;
-      if (std::equal(p.begin() + 1, p.end(), inst.innerIds.begin()))
-        return true;
-    }
-    return false;
-  };
-  for (const assembly::FlatInstance& inst : *flat) {
-    if (!inst.visible || inst.part == nullptr ||
-        inst.part->RouteOwnerOf().IsSet() || !under(inst))
-      continue;
-    for (const Body& b : inst.part->GetBodies()) {
-      if (b.reference || !b.shape.IsValid())
-        continue;
-      Leaf l;
-      l.path = inst.path;
-      l.root = inst.rootOccurrenceId;
-      l.inner = inst.innerIds;
-      l.world = inst.world;
-      l.inverse = glm::inverse(inst.world);
-      l.shape = &b.shape;
-      glm::dvec3 lo, hi;
-      b.shape.GetBoundingBox(lo, hi);
-      l.lo = glm::dvec3(std::numeric_limits<double>::infinity());
-      l.hi = -l.lo;
-      for (int k = 0; k < 8; k++) {
-        const glm::dvec3 c((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y,
-                           (k & 4) ? hi.z : lo.z);
-        const glm::dvec3 w = glm::dvec3(inst.world * glm::dvec4(c, 1.0));
-        l.lo = glm::min(l.lo, w);
-        l.hi = glm::max(l.hi, w);
-      }
-      m_leaves.push_back(std::move(l));
-    }
-  }
-}
+                       const std::vector<std::vector<uint64_t>>& to)
+    : m_leaves(asmDoc, parts, assemblies, to) {}
 
 Neighbours::Gap Neighbours::Clearance(const Route& r, const Solved& s,
                                       const Resolution& res, double horizonMm,
                                       std::vector<Gap>* nearest) const {
-  Gap best;
-  // The points measured: each branch's centreline at 2 mm at most, with
-  // its tube's radius, outside every stop's stub (and a diameter) of it.
-  struct Pt {
-    glm::dvec3 p;
-    double radius;
-  };
-  std::vector<Pt> pts;
-  glm::dvec3 lo(std::numeric_limits<double>::infinity()), hi = -lo;
+  Box run;
   double rMax = 0.0;
   for (const Solved::Branch& b : s.branches) {
-    const double rad = 0.5 * b.diameterMm;
-    rMax = std::max(rMax, rad);
-    std::vector<std::pair<double, double>> skip; // arc-length intervals
-    for (size_t k = 0; k < b.nodes.size() && k < b.nodeS.size(); k++)
-      for (const ResolvedNode& n : res.nodes)
-        if (n.id == b.nodes[k] && n.stop) {
-          const double w = n.stubMm.value_or(1.5 * b.diameterMm) + b.diameterMm;
-          skip.push_back({b.nodeS[k] - w, b.nodeS[k] + w});
-        }
-    const auto skipped = [&](double sa) {
-      for (const auto& [a, z] : skip)
-        if (sa >= a && sa <= z)
-          return true;
-      return false;
-    };
-    for (size_t i = 0; i + 1 < b.samples.size(); i++) {
-      const glm::dvec3 a = b.samples[i], z = b.samples[i + 1];
-      const double l = glm::length(z - a);
-      const int k = std::max(1, static_cast<int>(std::ceil(l / 2.0)));
-      for (int j = 0; j < k; j++) {
-        const double f = static_cast<double>(j) / k;
-        const double sa = b.sampleS[i] + f * l;
-        if (skipped(sa))
-          continue;
-        const glm::dvec3 p = a + f * (z - a);
-        pts.push_back({p, rad});
-        lo = glm::min(lo, p);
-        hi = glm::max(hi, p);
-      }
-    }
-    if (!b.samples.empty() && !skipped(b.sampleS.back())) {
-      pts.push_back({b.samples.back(), rad});
-      lo = glm::min(lo, b.samples.back());
-      hi = glm::max(hi, b.samples.back());
-    }
+    rMax = std::max(rMax, 0.5 * b.diameterMm);
+    for (const glm::dvec3& p : b.samples)
+      run.Add(p);
   }
-  if (pts.empty())
-    return best;
-  // A stop's own part holds the run there: not a neighbour.
-  std::vector<std::pair<uint64_t, std::vector<uint64_t>>> own;
-  for (const RouteNode& n : r.nodes)
-    if (n.kind == RouteNodeKind::Stop)
-      own.push_back({n.at.occurrenceId, n.at.innerPath});
-  const double reachOut = horizonMm + rMax;
-  std::map<std::string, Gap> perBody;
-  for (const Leaf& l : m_leaves) {
-    if (l.lo.x > hi.x + reachOut || l.hi.x < lo.x - reachOut ||
-        l.lo.y > hi.y + reachOut || l.hi.y < lo.y - reachOut ||
-        l.lo.z > hi.z + reachOut || l.hi.z < lo.z - reachOut)
-      continue;
-    bool isOwn = false;
-    for (const auto& [root, inner] : own)
-      isOwn = isOwn || (root == l.root && inner == l.inner);
-    if (isOwn)
-      continue;
-    if (!l.mesh)
-      l.mesh = collide::Cached(*l.shape);
-    if (!l.mesh || l.mesh->Empty())
-      continue;
-    const double defl = l.mesh->Deflection();
-    Gap g;
-    double bestHere = std::numeric_limits<double>::infinity();
-    for (const Pt& pt : pts) {
-      // points beyond the body's box by more than the horizon
-      if (pt.p.x < l.lo.x - reachOut || pt.p.x > l.hi.x + reachOut ||
-          pt.p.y < l.lo.y - reachOut || pt.p.y > l.hi.y + reachOut ||
-          pt.p.z < l.lo.z - reachOut || pt.p.z > l.hi.z + reachOut)
-        continue;
-      const glm::dvec3 local = glm::dvec3(l.inverse * glm::dvec4(pt.p, 1.0));
-      const double below = std::min(bestHere, horizonMm) + pt.radius + defl;
-      const double d = l.mesh->DistanceTo(local, below);
-      const bool inBox =
-          local.x >= l.mesh->Min().x && local.x <= l.mesh->Max().x &&
-          local.y >= l.mesh->Min().y && local.y <= l.mesh->Max().y &&
-          local.z >= l.mesh->Min().z && local.z <= l.mesh->Max().z;
-      const bool inside = inBox && l.mesh->Contains(local);
-      if (!std::isfinite(d) && !inside)
-        continue;
-      const double gap = inside ? -(std::isfinite(d) ? d : 0.0) - pt.radius
-                                : d - pt.radius - defl;
-      if (gap < bestHere) {
-        bestHere = gap;
-        g.any = true;
-        g.gapMm = gap;
-        g.body = l.path;
-        g.at = pt.p;
-        g.inside = inside;
-        g.deflectionMm = defl;
-      }
-    }
-    if (!g.any)
-      continue;
-    auto it = perBody.find(l.path);
-    if (it == perBody.end() || g.gapMm < it->second.gapMm)
-      perBody[l.path] = g;
-    if (!best.any || g.gapMm < best.gapMm)
-      best = g;
+  if (run.Empty()) {
+    if (nearest)
+      nearest->clear();
+    return {};
   }
-  if (nearest) {
-    nearest->clear();
-    for (const auto& [path, g] : perBody)
-      nearest->push_back(g);
-    std::sort(nearest->begin(), nearest->end(),
-              [](const Gap& a, const Gap& b) { return a.gapMm < b.gapMm; });
-    if (nearest->size() > 5)
-      nearest->resize(5);
-  }
-  return best;
-}
-
-Check ClearanceCheck(const Route& r, const Neighbours::Gap& g, double limitMm,
-                     double horizonMm) {
-  Check c;
-  c.name = "clearance";
-  c.limit = limitMm;
-  if (!g.any) {
-    c.status = "pass";
-    c.value = horizonMm;
-    c.note = "nothing within " + Fmt(horizonMm) +
-             " mm of the run's surface, which is as far as it looks (without "
-             "sag: the run is the shape the solve gives it, with no gravity)";
-    return c;
-  }
-  c.value = g.gapMm;
-  c.where = g.at;
-  c.status = g.gapMm + 1e-9 >= limitMm ? "pass" : "fail";
-  c.note = (g.inside ? "the run passes through '" + g.body + "'"
-                     : "the run's surface is " + Fmt(g.gapMm) + " mm from '" +
-                           g.body + "'") +
-           " (to its mesh, less its " + Fmt(g.deflectionMm) +
-           " mm deflection; without sag); the " + KindName(r.kind) + " keeps " +
-           Fmt(limitMm) + " mm clear";
-  return c;
+  const auto field = m_leaves.Take(run.Grown(horizonMm + rMax));
+  return field->Worst(r, s, res.nodes, horizonMm, nearest);
 }
 
 std::vector<RouteMotion> OverMotion(const MotionIn& in) {

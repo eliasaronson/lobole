@@ -522,6 +522,47 @@ def main():
         expect([r["id"] for r in solved.get("errored_routes", [])] ==
                [line["id"]], f"solve_assembly names it: {solved}")
 
+        # --- a move that puts a body in a hose's way ------------------------
+        # A hose keeping 4 mm clear of its neighbours, and a wall moved
+        # across its run, too wide to go round: the move's own answer says
+        # the route's clearance fails, naming the wall -- the run is built,
+        # and nobody has to ask route_report
+        # (docs/assemblies/routing.md#clearance).
+        d.call("new_project")
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "Out", "kind": "explicit",
+            "origin": [0, 10, 10], "z_axis": [1, 0, 0], "x_axis": [0, 0, 1]})
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "In", "kind": "explicit",
+            "origin": [300, 10, 10], "z_axis": [-1, 0, 0],
+            "x_axis": [0, 0, 1]})
+        tabs = d.call("list_parts")
+        ports = next(t["name"] for t in tabs["parts"]
+                     if t["index"] == tabs["active"])
+        d.call("add_part", name="Wall")
+        box(d, (0, 0, 0), (20, 400, 400), "Wall")
+        d.call("add_assembly", name="Cooling")
+        pocc = d.call("add_occurrence", part=ports, fixed=True)["id"]
+        wall = d.call("add_occurrence", part="Wall", fixed=True)["id"]
+        d.call("set_occurrence_transform", id=wall,
+               transform={"position": [140, 1000, -190]})
+        hose = d.call("add_route", kind="hose", name="Supply", od_mm=10,
+                      wall_mm=2, min_bend_radius_mm=30, clearance_mm=4,
+                      nodes=[{"stop": {"occurrence": pocc, "frame": "Out"}},
+                             {"stop": {"occurrence": pocc, "frame": "In"}}])
+        row = [c for c in hose["checks"] if c["name"] == "clearance"]
+        expect(row and row[0]["status"] == "pass" and
+               "steered" not in hose,
+               f"the hose clears the wall where it stands: {hose}")
+        moved = d.call("set_occurrence_transform", id=wall,
+                       transform={"position": [140, -190, -190]})
+        failing = moved.get("solve", {}).get("failing_routes", [])
+        rows = [c for f in failing if f["id"] == hose["id"]
+                for c in f["checks"] if c["name"] == "clearance"]
+        expect(rows and rows[0]["status"] == "fail" and
+               "'Wall'" in rows[0]["note"],
+               f"the move names the hose its wall blocks: {moved}")
+
         print("regen_honesty_smoke: OK")
     finally:
         app.terminate()

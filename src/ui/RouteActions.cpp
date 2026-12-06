@@ -6,6 +6,7 @@
 #include "common/Logger.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/FrameFeature.h"
@@ -16,8 +17,10 @@
 #include "ui/DocumentSlots.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 namespace ui {
 
@@ -223,8 +226,25 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   RouteSyncReport report;
   if (asmDoc.GetRoutes().empty())
     return report;
+  const auto t0 = std::chrono::steady_clock::now();
+  size_t built = 0;
+  double flattenMs = 0.0;
   const assembly::PartResolver parts = PartResolverFor(state);
   const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  // The bodies a route keeping a clearance is measured and steered against
+  // (docs/assemblies/routing.md#clearance): flattened once a pass, and only
+  // when such a route asks.
+  std::optional<route::Leaves> leaves;
+  const auto allLeaves = [&]() -> const route::Leaves& {
+    if (!leaves) {
+      const auto f0 = std::chrono::steady_clock::now();
+      leaves.emplace(asmDoc, parts, assemblies);
+      flattenMs = std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - f0)
+                      .count();
+    }
+    return *leaves;
+  };
   for (Route& r : asmDoc.GetRoutes()) {
     std::string why;
     const auto section =
@@ -251,12 +271,30 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       report.errored++;
       continue;
     }
+    // Nothing it reads moved -- with a clearance, nor a body in the box its
+    // solve could read: no solve, no write.
     if (r.solved && res.key == r.solvedKey &&
-        part->SaveStamp() == r.writtenStamp) {
-      r.error.clear(); // nothing it reads moved: no solve, no write
+        part->SaveStamp() == r.writtenStamp &&
+        (!r.clearanceMm ||
+         allLeaves().Key(r.solved->reads) == r.solvedFieldKey)) {
+      r.error.clear();
       continue;
     }
-    const auto solved = route::Build(r, *section, res, &why);
+    built++;
+    uint64_t fieldKey = 0;
+    const auto solved =
+        !r.clearanceMm
+            ? route::Build(r, *section, res, &why)
+            : route::BuildAround(
+                  r, *section, res, &why,
+                  [&](const route::Box& reads)
+                      -> std::shared_ptr<const route::Field> {
+                    const route::Leaves& all = allLeaves();
+                    fieldKey = all.Key(reads);
+                    if (!all.Error().empty())
+                      return nullptr; // unchecked, and the row says so
+                    return all.Take(reads);
+                  });
     if (!solved) {
       r.error = why;
       report.errored++;
@@ -265,12 +303,21 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     r.error.clear();
     r.solved = solved;
     r.solvedKey = res.key;
+    r.solvedFieldKey = fieldKey;
     if (WriteRoutePart(*part, r, *solved))
       report.written++;
     r.writtenStamp = part->SaveStamp();
   }
   if (report.written > 0)
     asmDoc.BumpVersion(); // what it places changed shape: resync
+  if (built > 0)
+    LOG_INFO("routes: {} of {} solved, {} written, in {:.1f} ms (the "
+             "bodies flattened in {:.1f} ms)",
+             built, asmDoc.GetRoutes().size(), report.written,
+             std::chrono::duration<double, std::milli>(
+                 std::chrono::steady_clock::now() - t0)
+                 .count(),
+             flattenMs);
   return report;
 }
 

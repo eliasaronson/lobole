@@ -850,6 +850,51 @@ double Mesh::DistanceTo(const glm::dvec3& point, double below) const {
   return std::sqrt(best2);
 }
 
+Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
+  PointHit out;
+  if (m_tris.empty() || m_nodes.empty() || !(below > 0.0))
+    return out;
+  double best2 = std::isfinite(below) ? below * below : 1e300;
+  const double start2 = best2;
+  glm::dvec3 at{0.0};
+  std::vector<uint32_t> stack{0};
+  const auto boxD2 = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
+    const glm::dvec3 d = glm::max(glm::max(lo - point, point - hi), 0.0);
+    return glm::dot(d, d);
+  };
+  while (!stack.empty()) {
+    const Node& n = m_nodes[stack.back()];
+    stack.pop_back();
+    if (boxD2(n.lo, n.hi) >= best2)
+      continue;
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& t = m_tris[m_order[n.start + i]];
+        if (boxD2(t.lo, t.hi) >= best2)
+          continue;
+        const glm::dvec3 q = ClosestOnTriangle(point, t.a, t.b, t.c);
+        const double d2 = glm::dot(q - point, q - point);
+        if (d2 < best2) {
+          best2 = d2;
+          at = q;
+        }
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    const bool leftFirst = boxD2(l.lo, l.hi) <= boxD2(r.lo, r.hi);
+    stack.push_back(leftFirst ? n.right : n.left);
+    stack.push_back(leftFirst ? n.left : n.right);
+  }
+  if (best2 >= start2)
+    return out;
+  out.found = true;
+  out.point = at;
+  out.distance = std::sqrt(best2);
+  return out;
+}
+
 bool Mesh::Contains(const glm::dvec3& point) const {
   if (m_tris.empty())
     return false;

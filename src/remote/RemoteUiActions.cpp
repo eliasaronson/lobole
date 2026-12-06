@@ -1435,14 +1435,24 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
             continue;
           }
         }
-        // Beside every errored_mates, the routes the same solve left
-        // errored; and a part edit that broke a route's stop says so in its
+        // Beside every errored_mates (a move's is in its `solve`), the
+        // routes the same solve left errored and those whose solve fails a
+        // check; and a part edit that broke a route's stop says so in its
         // own regen (docs/assemblies/routing.md#errors).
         if (result.is_object()) {
-          if (result.contains("errored_mates") &&
-              !result.contains("errored_routes"))
-            if (json er = remote::ErroredRoutesJson(state); !er.is_null())
-              result["errored_routes"] = std::move(er);
+          const auto routes = [&](json& at) {
+            if (!at.is_object() || !at.contains("errored_mates"))
+              return;
+            if (!at.contains("errored_routes"))
+              if (json er = remote::ErroredRoutesJson(state); !er.is_null())
+                at["errored_routes"] = std::move(er);
+            if (!at.contains("failing_routes"))
+              if (json fr = remote::FailingRoutesJson(state); !fr.empty())
+                at["failing_routes"] = std::move(fr);
+          };
+          routes(result);
+          if (result.contains("solve"))
+            routes(result["solve"]);
           if (result.contains("regen") && state.document &&
               state.document.get() == docBefore &&
               state.document->SaveStamp() != saveStampBefore)

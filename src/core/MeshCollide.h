@@ -155,6 +155,20 @@ public:
   DistanceTo(const glm::dvec3& point,
              double below = std::numeric_limits<double>::infinity()) const;
 
+  // The nearest point of the triangles to `point` (in this mesh's local
+  // frame) and how far it is: DistanceTo's walk, keeping where. Only a point
+  // nearer than `below` is looked for; `found` false when none is. What a
+  // route's clearance steers by (core/RouteField.h): the direction from that
+  // point to `point` is out of the body, or into it from inside.
+  struct PointHit {
+    bool found = false;
+    glm::dvec3 point{0.0};
+    double distance = std::numeric_limits<double>::infinity();
+  };
+  [[nodiscard]] PointHit
+  ClosestTo(const glm::dvec3& point,
+            double below = std::numeric_limits<double>::infinity()) const;
+
   // Is `point` (in this mesh's local frame) inside the closed surface? A ray
   // parity count, so a body wholly inside another still counts as a clash
   // even though no triangle of theirs crosses.

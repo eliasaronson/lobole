@@ -1,0 +1,375 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// A flexible route keeps clear of what is around it
+// (docs/assemblies/routing.md#clearance): the field its solve is measured
+// and steered against, the run built clear of a block it bows into blind,
+// the run left as it was where it already clears, the failing row where no
+// clear run is within reach, and the same answer however often, on however
+// many threads, and from leaves in any order.
+
+#include "cad/CADKernel.h"
+#include "core/AssemblySolve.h"
+#include "core/Document.h"
+#include "core/InputHash.h"
+#include "core/MeshCollide.h"
+#include "core/Occurrence.h"
+#include "core/RouteField.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <random>
+#include <thread>
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+void AddFrame(Document& d, const std::string& name, glm::dvec3 o,
+              glm::dvec3 z) {
+  auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+  for (int i = 0; i < 3; i++)
+    f->origin[i] = o[i];
+  f->zAxis = glm::normalize(z);
+  f->xAxis =
+      std::abs(f->zAxis.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  d.AddFeature(std::move(f));
+}
+
+// Two ports on one part and a block on another, each placed at the origin.
+struct Scene {
+  std::unique_ptr<Document> ports = std::make_unique<Document>();
+  std::unique_ptr<Document> block = std::make_unique<Document>();
+  AssemblyDocument a;
+  uint64_t pOcc = 0, bOcc = 0;
+  Route r;
+  std::optional<route::Section> sec;
+
+  Scene(glm::dvec3 pa, glm::dvec3 za, glm::dvec3 pb, glm::dvec3 zb) {
+    AddFrame(*ports, "a", pa, za);
+    AddFrame(*ports, "b", pb, zb);
+    ports->Regenerate();
+    Occurrence po;
+    po.name = "Ports";
+    po.partId = 1;
+    po.fixed = true;
+    pOcc = a.AddOccurrence(po);
+    Occurrence bo;
+    bo.name = "Block";
+    bo.partId = 2;
+    bo.fixed = true;
+    bOcc = a.AddOccurrence(bo);
+    r.id = 9;
+    r.name = "Hose";
+    r.kind = RouteKind::Hose;
+    r.section.odMm = 10.0;
+    r.section.wallMm = 2.0;
+    r.section.minBendRadiusMm = 30.0;
+    RouteNode n1;
+    n1.id = 1;
+    n1.kind = RouteNodeKind::Stop;
+    n1.at.occurrenceId = pOcc;
+    n1.at.anchor.frameId = ports->GetFeature(0)->GetId();
+    RouteNode n2 = n1;
+    n2.id = 2;
+    n2.at.anchor.frameId = ports->GetFeature(1)->GetId();
+    r.nodes = {n1, n2};
+    std::string why;
+    sec = route::ResolveSection(r, {}, &why);
+  }
+  // The block: a box from `lo`, `size` along X, Y, Z.
+  void SetBlock(glm::dvec3 lo, glm::dvec3 size) {
+    block = std::make_unique<Document>();
+    block->AddFeature(
+        std::make_unique<BoxFeature>("Block", lo, size.x, size.y, size.z));
+    block->Regenerate();
+  }
+  assembly::PartResolver Parts() {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      return id == 1 ? ports.get() : id == 2 ? block.get() : nullptr;
+    };
+  }
+  route::Resolution Res() {
+    return route::Resolve(a, r, *sec, Parts(), nullptr);
+  }
+  std::shared_ptr<const route::Field> Field() {
+    const route::Leaves leaves(a, Parts(), nullptr);
+    REQUIRE(leaves.Error().empty());
+    route::Box all;
+    all.Add(glm::dvec3(-1e5));
+    all.Add(glm::dvec3(1e5));
+    return leaves.Take(all);
+  }
+  std::shared_ptr<const route::Solved> Build(const route::Field* f) {
+    std::string why;
+    const route::Resolution res = Res();
+    REQUIRE(res.error.empty());
+    auto s = route::Build(r, *sec, res, &why, f);
+    INFO(why);
+    REQUIRE(s);
+    return s;
+  }
+};
+
+const route::Check* Row(const route::Solved& s, const std::string& name) {
+  for (const route::Check& c : s.checks)
+    if (c.name == name)
+      return &c;
+  return nullptr;
+}
+
+uint64_t RunHash(const route::Solved& s) {
+  inputhash::Hasher h;
+  for (const auto* v : {&s.hermitePoints, &s.hermiteTangents})
+    for (const glm::dvec3& p : *v) {
+      h.F64(p.x);
+      h.F64(p.y);
+      h.F64(p.z);
+    }
+  h.F64(s.lengthMm);
+  return h.Digest();
+}
+
+double TopY(const route::Solved& s) {
+  double y = -1e300;
+  for (const glm::dvec3& p : s.samples)
+    y = std::max(y, p.y);
+  return y;
+}
+
+// The arch: two ports 200 apart, both pointing +Y, so the run rises out of
+// one and comes down into the other. With 5 % slack it rises higher than
+// taut; a block is set over it, its underside between the two, so the run
+// taut clears it by more than the clearance and the run slack does not.
+struct Arch : Scene {
+  double tautTop = 0.0, slackTop = 0.0;
+  Arch() : Scene({0, 0, 0}, {0, 1, 0}, {200, 0, 0}, {0, 1, 0}) {
+    SetBlock({-1000, 5000, -10}, {10, 10, 10}); // out of the way
+    r.slackPct = 0.0;
+    tautTop = TopY(*Build(nullptr));
+    r.slackPct = 5.0;
+    slackTop = TopY(*Build(nullptr));
+    r.clearanceMm = 5.0;
+    // the tube's surface: the centreline plus 5
+    const double under = 5.0 + 5.0 + tautTop + 0.5 * (slackTop - tautTop);
+    SetBlock({40, under, -40}, {120, 30, 80});
+  }
+};
+
+} // namespace
+
+TEST_CASE("Mesh::ClosestTo finds DistanceTo's point, inside and out",
+          "[route][collide]") {
+  for (const CADShape& shape :
+       {CADKernel::Instance().CreateSphere({0, 0, 0}, 20.0),
+        CADKernel::Instance().CreateBox(glm::dvec3(-10, -15, -20),
+                                        glm::dvec3(10, 15, 20))}) {
+    const auto mesh = collide::Mesh::Build(shape);
+    REQUIRE(mesh);
+    for (const glm::dvec3 p : {glm::dvec3(40, 3, -2), glm::dvec3(2, 1, 3),
+                               glm::dvec3(-5, 25, 1), glm::dvec3(0, 0, 0)}) {
+      const double d = mesh->DistanceTo(p);
+      const collide::Mesh::PointHit c = mesh->ClosestTo(p);
+      REQUIRE(c.found);
+      CHECK_THAT(c.distance, WithinAbs(d, 1e-9));
+      CHECK_THAT(glm::length(c.point - p), WithinAbs(d, 1e-9));
+      // below the distance there is nothing nearer
+      CHECK_FALSE(mesh->ClosestTo(p, d * 0.99).found);
+    }
+  }
+}
+
+TEST_CASE("A hose that bows into a block with slack is built clear of it",
+          "[route]") {
+  Arch s;
+  REQUIRE(s.slackTop > s.tautTop + 2.0);
+  const auto field = s.Field();
+  // blind: into the block's clearance, which the field measures
+  const auto blind = s.Build(nullptr);
+  REQUIRE(Row(*blind, "clearance"));
+  CHECK(Row(*blind, "clearance")->status == "unchecked");
+  const double horizon = 5.0 + route::kClearanceHorizonMm;
+  const route::FieldGap g0 = field->Worst(s.r, *blind, s.Res().nodes, horizon);
+  REQUIRE(g0.any);
+  CHECK(g0.gapMm < 5.0);
+  CHECK(g0.body == "Block");
+
+  const auto kept = s.Build(field.get());
+  const route::Check* row = Row(*kept, "clearance");
+  REQUIRE(row);
+  INFO(row->note);
+  CHECK(row->status == "pass");
+  // the row is Worst on the run it built: one measure
+  const route::FieldGap g = field->Worst(s.r, *kept, s.Res().nodes, horizon);
+  REQUIRE(g.any);
+  CHECK_THAT(row->value, WithinAbs(g.gapMm, 1e-9));
+  CHECK(g.gapMm >= 5.0 - 1e-9);
+  // it went round, so it is steered, and the slack is on the steered run
+  CHECK_FALSE(kept->steered.empty());
+  for (const route::Solved::Steered& st : kept->steered)
+    CHECK(st.body == "Block");
+  CHECK(kept->lengthMode == "slack");
+  CHECK_THAT(kept->lengthMm, WithinAbs(kept->tautMm * 1.05, 1e-6));
+  CHECK(Row(*kept, "bend_radius")->status == "pass");
+  CHECK(kept->minRadiusMm >= 30.0);
+  // the steering points are no nodes: the route's two, one segment
+  REQUIRE(kept->nodes.size() == 2);
+  REQUIRE(kept->segments.size() == 1);
+  CHECK_THAT(kept->segments[0].lengthMm, WithinAbs(kept->lengthMm, 1e-6));
+  REQUIRE(kept->nodeS.size() == 2);
+  CHECK_THAT(kept->nodeS[1], WithinAbs(kept->lengthMm, 1e-6));
+}
+
+TEST_CASE("A hose that clears its neighbours is its blind run, bit for bit",
+          "[route]") {
+  Arch s;
+  s.SetBlock({40, TopY(*s.Build(nullptr)) + 200.0, -40}, {120, 30, 80});
+  const auto blind = s.Build(nullptr);
+  const auto field = s.Field();
+  const auto kept = s.Build(field.get());
+  CHECK(RunHash(*kept) == RunHash(*blind));
+  CHECK(kept->steered.empty());
+  CHECK(Row(*kept, "clearance")->status == "pass");
+  // and a route without a clearance neither measures nor reads one
+  s.r.clearanceMm.reset();
+  const auto none = s.Build(field.get());
+  CHECK(Row(*none, "clearance") == nullptr);
+  CHECK(none->reads.Empty());
+}
+
+TEST_CASE("A hose through a block goes round it, or says it could not",
+          "[route]") {
+  // Two facing coaxial ports 300 apart along X; a block across the line,
+  // nearer its -Y face (10) than its +Y one (20).
+  Scene s({0, 0, 0}, {1, 0, 0}, {300, 0, 0}, {-1, 0, 0});
+  s.SetBlock({130, -10, -20}, {40, 30, 40});
+  s.r.clearanceMm = 4.0;
+  const auto field = s.Field();
+  const double horizon = 4.0 + route::kClearanceHorizonMm;
+
+  SECTION("taut, it goes round below the block") {
+    s.r.slackPct = 0.0;
+    const auto kept = s.Build(field.get());
+    const route::Check* row = Row(*kept, "clearance");
+    INFO(row->note);
+    CHECK(row->status == "pass");
+    CHECK_FALSE(kept->steered.empty());
+    for (const glm::dvec3& p : kept->samples)
+      if (p.x > 130 && p.x < 170)
+        CHECK(p.y < -10.0 - 5.0 - 4.0 + 1e-6);
+    // the taut run that goes round is longer than the straight
+    CHECK(kept->lengthMm > 300.0);
+    CHECK_THAT(kept->lengthMm, WithinAbs(kept->tautMm, 1e-6));
+  }
+  SECTION("cut too short to go round, it fails the row and keeps its length") {
+    s.r.fixedLengthMm = 300.0;
+    const auto blind = s.Build(nullptr);
+    const auto kept = s.Build(field.get());
+    CHECK_THAT(kept->lengthMm, WithinAbs(300.0, 1e-6));
+    const route::Check* row = Row(*kept, "clearance");
+    INFO(row->note);
+    CHECK(row->status == "fail");
+    CHECK_THAT(row->note, ContainsSubstring("passes through 'Block'"));
+    CHECK_THAT(row->note, ContainsSubstring("give it a via beyond"));
+    CHECK(kept->steered.empty());
+    const route::FieldGap gb =
+        field->Worst(s.r, *blind, s.Res().nodes, horizon);
+    CHECK(row->value >= gb.gapMm - 1e-9);
+  }
+  SECTION("a wall across the whole reach fails the row, built") {
+    s.SetBlock({140, -1000, -1000}, {20, 2000, 2000});
+    const auto wall = s.Field();
+    s.r.slackPct = 0.0;
+    const auto blind = s.Build(nullptr);
+    const auto kept = s.Build(wall.get());
+    const route::Check* row = Row(*kept, "clearance");
+    INFO(row->note);
+    CHECK(row->status == "fail");
+    CHECK_THAT(row->note, ContainsSubstring("'Block'"));
+    CHECK(row->where.has_value());
+    const route::FieldGap gb = wall->Worst(s.r, *blind, s.Res().nodes, horizon);
+    CHECK(row->value >= gb.gapMm - 1e-9);
+  }
+}
+
+TEST_CASE("A soft via beside a bar stays clear of it inside its ball",
+          "[route]") {
+  // A run between coaxial ports through a soft via 60 off the line: blind,
+  // the via drops to the bottom of its 40 mm ball, toward the line, where a
+  // bar stands.
+  Scene s({0, 0, 0}, {1, 0, 0}, {300, 0, 0}, {-1, 0, 0});
+  s.SetBlock({140, 20, -40}, {10, 10, 80});
+  RouteNode via;
+  via.id = 3;
+  via.kind = RouteNodeKind::Via;
+  via.at.occurrenceId = s.pOcc;
+  via.pointMm = {145, 60, 0};
+  via.radiusMm = 40.0;
+  s.r.nodes.insert(s.r.nodes.begin() + 1, via);
+  s.r.clearanceMm = 5.0;
+  const auto field = s.Field();
+  const auto blind = s.Build(nullptr);
+  const double horizon = 5.0 + route::kClearanceHorizonMm;
+  REQUIRE(field->Worst(s.r, *blind, s.Res().nodes, horizon).gapMm < 5.0);
+  const auto kept = s.Build(field.get());
+  const route::Check* row = Row(*kept, "clearance");
+  INFO(row->note);
+  CHECK(row->status == "pass");
+  CHECK(kept->steered.empty()); // placing the via was enough
+  for (const route::SolvedNode& n : kept->nodes)
+    if (n.id == 3) {
+      CHECK(n.soft);
+      CHECK(n.offsetMm <= 40.0 + 1e-9);
+      CHECK(n.at.y > 30.0);
+    }
+}
+
+TEST_CASE("A steered run is one answer: every time, on any thread, from "
+          "leaves in any order",
+          "[route]") {
+  Arch s;
+  // more bodies about it, so the leaves have an order to lose
+  for (int k = 1; k <= 3; k++) {
+    Occurrence o;
+    o.name = "Block " + std::to_string(k + 1);
+    o.partId = 2;
+    o.fixed = true;
+    o.position = {0.0, 0.0, 150.0 * k};
+    s.a.AddOccurrence(o);
+  }
+  const auto field = s.Field();
+  REQUIRE(field->Leaves().size() == 4);
+  const uint64_t first = RunHash(*s.Build(field.get()));
+  for (int i = 0; i < 50; i++)
+    CHECK(RunHash(*s.Build(field.get())) == first);
+  // four threads asking one field at once
+  const route::Resolution res = s.Res();
+  std::vector<uint64_t> got(4 * 6, 0);
+  {
+    std::vector<std::jthread> workers;
+    for (int t = 0; t < 4; t++)
+      workers.emplace_back([&, t] {
+        for (int i = 0; i < 6; i++) {
+          std::string why;
+          const auto b = route::Build(s.r, *s.sec, res, &why, field.get());
+          got[t * 6 + i] = b ? RunHash(*b) : 0;
+        }
+      });
+  }
+  for (const uint64_t h : got)
+    CHECK(h == first);
+  // the leaves in another order make the same field
+  std::vector<route::FieldLeaf> leaves = field->Leaves();
+  std::mt19937 rng(7);
+  std::shuffle(leaves.begin(), leaves.end(), rng);
+  const route::Field shuffled(leaves);
+  CHECK(RunHash(*s.Build(&shuffled)) == first);
+}

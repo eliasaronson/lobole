@@ -10,6 +10,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Occurrence.h"
+#include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/FrameFeature.h"
@@ -441,6 +442,88 @@ TEST_CASE("A hose route writes a hermite run and does no work unchanged",
   const json j = DocumentIO::RouteToJson(hose);
   CHECK(j.at("slack_pct") == 5.0);
   CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(j)) == j);
+}
+
+TEST_CASE("A route keeping a clearance re-solves when a body near it moves, "
+          "and only then",
+          "[route]") {
+  // The rig's hose, and two posts: one beside the run, inside the box its
+  // solve could read, and one far off.
+  Rig r;
+  r.state.document = std::make_unique<Document>();
+  r.state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(r.state);
+  r.state.parts.at(0).name = "Fitting";
+  AddPort(*r.state.document, "Outlet", {0, 0, 0}, {1, 0, 0}, 6.0);
+  r.partA = r.state.parts.at(0).id;
+  ui::AddPart(r.state, "Block");
+  AddPort(*r.state.document, "Inlet", {0, 0, 0}, {-1, 0, 0}, 4.0);
+  r.partB = r.state.parts.at(1).id;
+  ui::AddPart(r.state, "Post");
+  r.state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Post", glm::dvec3(0, 0, 0), 20.0, 20.0, 20.0));
+  r.state.document->Regenerate();
+  const uint64_t partPost = r.state.parts.at(2).id;
+  r.asmSlot = ui::AddAssembly(r.state, "Car");
+  AssemblyDocument& a = *r.state.assembly;
+  const auto place = [&](const char* name, uint64_t part, glm::dvec3 at) {
+    Occurrence o;
+    o.name = name;
+    o.partId = part;
+    o.fixed = true;
+    o.position = at;
+    return a.AddOccurrence(o);
+  };
+  r.occA = place("Fitting", r.partA, {0, 0, 0});
+  r.occB = place("Block", r.partB, {300, 100, 0});
+  const uint64_t near = place("Near post", partPost, {140, 150, -10});
+  const uint64_t far = place("Far post", partPost, {140, 3000, -10});
+  ui::SolveActiveAssembly(r.state);
+
+  // Without a clearance no solve flattens the assembly.
+  const uint64_t flattened = route::Leaves::MadeCount();
+  Route plain = HoseRoute(r);
+  plain.slackPct = 5.0;
+  std::string why;
+  const uint64_t plainId = ui::AddRoute(r.state, plain, &why);
+  REQUIRE(plainId != 0);
+  a.FindById(near)->position = {140, 160, -10};
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::Leaves::MadeCount() == flattened);
+  REQUIRE(ui::RemoveRoute(r.state, plainId, &why));
+
+  Route h = HoseRoute(r);
+  h.slackPct = 5.0;
+  h.clearanceMm = 5.0;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const Route& hose = *a.FindRouteById(id);
+  REQUIRE(hose.solved);
+  const route::Check* row = FindCheck(hose, "clearance");
+  REQUIRE(row);
+  CHECK(row->status == "pass");
+  CHECK(hose.solved->steered.empty());
+  CHECK_FALSE(hose.solved->reads.Empty());
+  CHECK(hose.solvedFieldKey != 0);
+  const Document* part = ui::PartDocById(r.state, hose.partId);
+  const uint64_t stamp = part->SaveStamp();
+
+  // The far post moved: nothing it could read moved, no solve.
+  const uint64_t builds = route::BuildCount();
+  a.FindById(far)->position = {140, 3100, -10};
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds);
+  // The near one moved, still clear: one solve, to the same run, and the
+  // part holds it already, so nothing is written.
+  a.FindById(near)->position = {140, 170, -10};
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds + 1);
+  CHECK(part->SaveStamp() == stamp);
+  CHECK(FindCheck(*a.FindRouteById(id), "clearance")->status == "pass");
+  // And unchanged again: no solve.
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds + 1);
 }
 
 TEST_CASE("A hose cut too short does not reach, and is refused", "[route]") {

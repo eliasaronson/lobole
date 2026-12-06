@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -155,6 +156,35 @@ struct Check {
   int sample = -1;
 };
 
+// An axis-aligned box in the assembly's frame; empty until a point is added.
+struct Box {
+  glm::dvec3 lo{std::numeric_limits<double>::infinity()};
+  glm::dvec3 hi{-std::numeric_limits<double>::infinity()};
+  bool Empty() const { return lo.x > hi.x; }
+  void Add(const glm::dvec3& p) {
+    lo = glm::min(lo, p);
+    hi = glm::max(hi, p);
+  }
+  void Add(const Box& b) {
+    if (!b.Empty()) {
+      Add(b.lo);
+      Add(b.hi);
+    }
+  }
+  Box Grown(double by) const {
+    Box b = *this;
+    if (!b.Empty()) {
+      b.lo -= glm::dvec3(by);
+      b.hi += glm::dvec3(by);
+    }
+    return b;
+  }
+  bool Meets(const Box& o) const {
+    return !Empty() && !o.Empty() && lo.x <= o.hi.x && hi.x >= o.lo.x &&
+           lo.y <= o.hi.y && hi.y >= o.lo.y && lo.z <= o.hi.z && hi.z >= o.lo.z;
+  }
+};
+
 // A node as the solve placed it, in the assembly's frame.
 struct SolvedNode {
   uint64_t id = 0;
@@ -237,6 +267,18 @@ struct Solved {
     double cutLengthMm = 0.0;
   };
   std::vector<WireRun> wireRuns; // in section.wires order
+  // A route that keeps a clearance (docs/assemblies/routing.md#clearance):
+  // the steering points the solve added to hold the run off a body -- where
+  // the run passes, the place on the run it was moved from, and the body --
+  // never nodes of the route; and the box whose bodies the solve could read
+  // (its blind run grown by the steer reach, the clearance, the radius and
+  // the horizon), what the field key is taken over. Empty without one.
+  struct Steered {
+    glm::dvec3 at{0.0}, from{0.0};
+    std::string body;
+  };
+  std::vector<Steered> steered;
+  Box reads;
 };
 
 // The arc length along `s`'s centreline nearest `p`, and how far `p` is

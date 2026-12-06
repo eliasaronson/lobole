@@ -622,6 +622,62 @@ double MinimiseScalar(const std::function<double(double)>& f, double lo,
   return f(x) <= fb ? x : lo + h * best;
 }
 
+// A branch against the bodies around it (docs/assemblies/routing.md
+// #clearance): what the solve scores its choices by when the route keeps a
+// clearance and its blind run does not. A choice's violation is the
+// clearance less the least gap of the spans it shapes, 0 when they clear.
+struct ChainField {
+  const Field* field = nullptr;
+  std::vector<char> own; // the leaves a stop of the route is a frame of
+  double clearance = 0.0;
+  double Violation(const std::vector<Probe>& pts,
+                   FieldGap* at = nullptr) const {
+    const FieldGap g = field->Least(pts, clearance, own);
+    if (at)
+      *at = g;
+    return g.any ? std::max(0.0, clearance - g.gapMm) : 0.0;
+  }
+};
+
+// The points of a span built as `shape` that the clearance measures: the
+// span sampled as its branch is (Solved::Branch::samples), at 2 mm at most,
+// outside the first `skip0` and the last `skip1` of it (a stop's stub and a
+// diameter: BranchProbes).
+std::vector<Probe> SpanProbes(const hermite::Pieces& shape, double radius,
+                              double skip0, double skip1) {
+  std::vector<glm::dvec3> line;
+  const int perPiece =
+      std::max(8, 48 / static_cast<int>(std::max<size_t>(shape.size(), 1)));
+  for (const hermite::Span& pc : shape)
+    for (int k = 0; k <= perPiece; k++) {
+      const glm::dvec3 p = pc.At(k / static_cast<double>(perPiece));
+      if (line.empty() || glm::length(p - line.back()) >= 1e-12)
+        line.push_back(p);
+    }
+  double total = 0.0;
+  for (size_t i = 0; i + 1 < line.size(); i++)
+    total += glm::length(line[i + 1] - line[i]);
+  std::vector<Probe> pts;
+  double s = 0.0;
+  const auto keep = [&](double sa) {
+    return sa >= skip0 && sa <= total - skip1;
+  };
+  for (size_t i = 0; i + 1 < line.size(); i++) {
+    const glm::dvec3 a = line[i], z = line[i + 1];
+    const double l = glm::length(z - a);
+    const int k = std::max(1, static_cast<int>(std::ceil(l / 2.0)));
+    for (int j = 0; j < k; j++) {
+      const double f = static_cast<double>(j) / k;
+      if (keep(s + f * l))
+        pts.push_back({a + f * (z - a), radius});
+    }
+    s += l;
+  }
+  if (!line.empty() && keep(total))
+    pts.push_back({line.back(), radius});
+  return pts;
+}
+
 // One branch of a hose or cable: a chain of nodes, one cubic Hermite span
 // per pair of consecutive ones (docs/assemblies/routing.md#flexible-routes).
 // An end that is a breakout takes the direction the tree gives it (`t0`
@@ -684,10 +740,15 @@ glm::dvec3 FreeDirection(const glm::dvec3& p0, const glm::dvec3& p1,
 // over the vias. (A cheaper proxy -- each span a cubic with its chord's
 // tangents -- moved vias near a port to places the taut run bent tighter
 // through.)
-void RelaxSoftVias(std::vector<glm::dvec3>& P,
-                   const std::vector<std::optional<glm::dvec3>>& held,
-                   const std::vector<double>& radius,
-                   const std::vector<glm::dvec3>& centre) {
+// With `viol` (a route keeping a clearance) a place is scored by the
+// violation of those spans first (core/RouteField.h), their radius second:
+// a move is taken when it lowers the violation, or keeps it and raises the
+// radius.
+void RelaxSoftVias(
+    std::vector<glm::dvec3>& P,
+    const std::vector<std::optional<glm::dvec3>>& held,
+    const std::vector<double>& radius, const std::vector<glm::dvec3>& centre,
+    const std::function<double(size_t, const hermite::Span&)>* viol = nullptr) {
   const size_t n = P.size();
   const auto dirAt = [&](size_t i) {
     if (held[i])
@@ -704,11 +765,40 @@ void RelaxSoftVias(std::vector<glm::dvec3>& P,
     const double r = hermite::MinRadius(sp);
     return std::isinf(r) ? 1e12 : r;
   };
-  const auto score = [&](size_t v) {
-    double m = std::numeric_limits<double>::infinity();
-    for (size_t i = v >= 2 ? v - 2 : 0; i <= v + 1 && i + 1 < n; i++)
-      m = std::min(m, spanRadius(i));
-    return m;
+  struct Score {
+    double viol = 0.0, radius = 0.0;
+    bool Above(const Score& o) const {
+      return viol < o.viol - 1e-6 ||
+             (viol <= o.viol + 1e-6 && radius > o.radius * (1.0 + 1e-6));
+    }
+  };
+  // `against`: the score to beat. While it violates nothing, a place that
+  // does not raise the radius cannot beat it, so its violation -- the
+  // field's work -- is not asked.
+  const auto score = [&](size_t v, const Score* against = nullptr) {
+    Score sc;
+    sc.radius = std::numeric_limits<double>::infinity();
+    std::vector<std::pair<size_t, hermite::Span>> asked;
+    for (size_t i = v >= 2 ? v - 2 : 0; i <= v + 1 && i + 1 < n; i++) {
+      if (viol == nullptr || glm::length(P[i + 1] - P[i]) < 1e-6) {
+        sc.radius = std::min(sc.radius, spanRadius(i));
+        continue;
+      }
+      // the taut span once, for its radius and its violation
+      const hermite::Span sp =
+          hermite::Taut({P[i], dirAt(i), P[i + 1], dirAt(i + 1)});
+      const double r = hermite::MinRadius(sp);
+      sc.radius = std::min(sc.radius, std::isinf(r) ? 1e12 : r);
+      asked.push_back({i, sp});
+    }
+    if (against && against->viol <= 1e-6 &&
+        !(sc.radius > against->radius * (1.0 + 1e-6))) {
+      sc.viol = std::numeric_limits<double>::infinity();
+      return sc;
+    }
+    for (const auto& [i, sp] : asked)
+      sc.viol = std::max(sc.viol, (*viol)(i, sp));
+    return sc;
   };
   const auto project = [&](size_t v, glm::dvec3 x) {
     const glm::dvec3 d = x - centre[v];
@@ -720,7 +810,7 @@ void RelaxSoftVias(std::vector<glm::dvec3>& P,
     for (size_t v = 1; v + 1 < n; v++) {
       if (!(radius[v] > 0.0))
         continue;
-      double best = score(v);
+      Score best = score(v);
       // the corner's inside: from the point toward its neighbours' middle
       glm::dvec3 inside = 0.5 * (P[v - 1] + P[v + 1]) - P[v];
       const double il = glm::length(inside);
@@ -739,8 +829,8 @@ void RelaxSoftVias(std::vector<glm::dvec3>& P,
             if (glm::length(x - from) < 1e-6)
               continue;
             P[v] = x;
-            const double sc = score(v);
-            if (sc > best * (1.0 + 1e-6)) {
+            const Score sc = score(v, &best);
+            if (sc.Above(best)) {
               best = sc;
               better = true;
               moved = true;
@@ -778,11 +868,33 @@ hermite::Pieces ShapeAt(const hermite::Ends& e, const hermite::Span& taut,
   return {at.span};
 }
 
+// `cf`: the field its choices are scored against (violation first, radius
+// second), null for the run blind.
 bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
-                std::string* why) {
+                std::string* why, const ChainField* cf = nullptr) {
   const std::vector<ResolvedNode>& nodes = in.nodes;
   const size_t n = nodes.size();
   const double defaultStub = 1.5 * in.odMm;
+  // What of span i the clearance does not measure, from each end: a stop's
+  // stub and a diameter, less the end stub the span starts past
+  // (BranchProbes).
+  const auto skipAt = [&](size_t i) {
+    if (!nodes[i].stop)
+      return 0.0;
+    const double stub = nodes[i].stubMm.value_or(defaultStub);
+    return i == 0 || i + 1 == n ? in.odMm : stub + in.odMm;
+  };
+  const std::function<double(size_t, const hermite::Pieces&)> spanViol =
+      [&](size_t i, const hermite::Pieces& shape) {
+        if (cf == nullptr)
+          return 0.0;
+        return cf->Violation(
+            SpanProbes(shape, 0.5 * in.odMm, skipAt(i), skipAt(i + 1)));
+      };
+  const std::function<double(size_t, const hermite::Span&)> spanViolTaut =
+      [&](size_t i, const hermite::Span& sp) {
+        return spanViol(i, hermite::Pieces{sp});
+      };
   // Each node's span end: an end stop's stub end, else the node itself.
   std::vector<glm::dvec3> P(n), T(n);
   double stubA = 0.0, stubB = 0.0;
@@ -825,7 +937,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                       ? nodes[i].z
                       : -nodes[i].z;
     if (any) {
-      RelaxSoftVias(P, held, rad, centre);
+      RelaxSoftVias(P, held, rad, centre, cf ? &spanViolTaut : nullptr);
       for (size_t i = 0; i < n; i++)
         if (rad[i] > 0.0)
           out.moved.push_back({nodes[i].id, P[i]});
@@ -960,6 +1072,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                                                 : glm::dvec3(1, 0, 0)));
         const glm::dvec3 e2 = glm::cross(cr, e1);
         const double both = share[v - 1] + share[v];
+        const size_t v0 = v - 1;
         double ga = 0.0, gb = 0.0;
         const auto score = [&](double a, double b) {
           const glm::dvec3 d =
@@ -979,8 +1092,13 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
           if (!a0.met || !a1.met)
             return 1e12;
           const double cap = 10.0 * both;
-          return -std::min({hermite::MinRadius(a0.span),
-                            hermite::MinRadius(a1.span), cap}) +
+          // keeping a clearance: the two spans' violation first
+          const double v = cf ? std::max(spanViol(v0, {a0.span}),
+                                         spanViol(v0 + 1, {a1.span}))
+                              : 0.0;
+          return 1e6 * v -
+                 std::min({hermite::MinRadius(a0.span),
+                           hermite::MinRadius(a1.span), cap}) +
                  1e-6 * (a * a + b * b);
         };
         constexpr double kTurn = 1.2; // radians, each way
@@ -1026,30 +1144,53 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
         return at.met ? hermite::MinRadius(at.span) : 0.0;
       };
-      std::vector<double> rr(n - 1);
-      for (size_t i = 0; i + 1 < n; i++)
+      // keeping a clearance: each span's violation at a length, scored
+      // first
+      const auto violAt = [&](size_t i, double L) {
+        if (cf == nullptr)
+          return 0.0;
+        if (L <= taut[i] + 1e-9)
+          return spanViol(i, {spans[i]});
+        const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
+        return at.met ? spanViol(i, {at.span})
+                      : std::numeric_limits<double>::infinity();
+      };
+      std::vector<double> rr(n - 1), vv(n - 1, 0.0);
+      for (size_t i = 0; i + 1 < n; i++) {
         rr[i] = radiusAt(i, target[i]);
+        vv[i] = violAt(i, target[i]);
+      }
       constexpr int kSteps = 24;
       const double step = extra / kSteps;
       for (int k = 0; k < kSteps; k++) {
         size_t best = 0;
         double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
+        double bestV = std::numeric_limits<double>::infinity(), bestVj = 0.0;
         for (size_t j = 0; j + 1 < n; j++) {
           const double rj = radiusAt(j, target[j] + step);
-          double m = rj;
+          const double vj = violAt(j, target[j] + step);
+          double m = rj, mv = vj;
           for (size_t i = 0; i + 1 < n; i++)
-            if (i != j)
+            if (i != j) {
               m = std::min(m, rr[i]);
-          if (m > bestMin * (1.0 + 1e-9) ||
-              (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)) {
+              mv = std::max(mv, vv[i]);
+            }
+          const bool fewer = cf != nullptr && mv < bestV - 1e-9;
+          const bool same = cf == nullptr || mv <= bestV + 1e-9;
+          if (fewer ||
+              (same && (m > bestMin * (1.0 + 1e-9) ||
+                        (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
             best = j;
             bestMin = m;
             bestOwn = rj;
             bestR = rj;
+            bestV = mv;
+            bestVj = vj;
           }
         }
         target[best] += step;
         rr[best] = bestR;
+        vv[best] = bestVj;
       }
     }
     for (size_t i = 0; i + 1 < n; i++) {
@@ -1163,6 +1304,222 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   return true;
 }
 
+// A steering point's node id: above any a route gives its own nodes.
+constexpr uint64_t kSteerBase = uint64_t{1} << 62;
+
+// The route-wide bound on steering (docs/assemblies/routing.md#clearance).
+struct SteerBudget {
+  int left = 8;  // points a route keeps, over its branches
+  int kept = 0;  // points kept
+  int tried = 0; // points tried
+  double reachMm = 0.0;
+};
+
+// A branch's probes by declared span (the span from the k-th declared node
+// to the next): steering points are not declared.
+std::vector<std::vector<Probe>>
+ProbesBySpan(const Solved::Branch& b, const std::vector<ResolvedNode>& nodes,
+             size_t declaredSpans) {
+  std::vector<std::vector<Probe>> out(declaredSpans);
+  std::vector<size_t> spanOf(b.nodes.size(), 0);
+  size_t d = 0;
+  for (size_t k = 0; k < b.nodes.size(); k++) {
+    if (b.nodes[k] < kSteerBase && k > 0)
+      d++;
+    spanOf[k] = std::min(d, declaredSpans - 1);
+  }
+  std::vector<double> arc;
+  const std::vector<Probe> all = BranchProbes(b, nodes, &arc);
+  for (size_t i = 0; i < all.size(); i++) {
+    size_t k = 0;
+    while (k + 1 < b.nodeS.size() && b.nodeS[k + 1] <= arc[i])
+      k++;
+    out[spanOf[k]].push_back(all[i]);
+  }
+  return out;
+}
+
+// A branch whose blind run comes nearer a body than its clearance
+// (docs/assemblies/routing.md#clearance): its length, via directions and
+// soft vias placed clear, then steering points added at the worst place,
+// moved off the body by the shortfall and a tenth of the diameter, and the
+// chain solved again through each as through a soft via (its ball: how far
+// it moved). A point is kept only when the branch's worst violation falls;
+// one that does not is removed and its span is finished. At most three a
+// span and the budget's a route; none further than the reach from the
+// blind run. `out` is replaced by the least-violating run found, its
+// steering points stripped from its nodes and segments and listed in
+// `steered`.
+void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
+                const ChainField& cf, SteerBudget& budget,
+                std::vector<Solved::Steered>& steered) {
+  const auto violation = [&](const ChainOut& o, FieldGap* at = nullptr) {
+    return cf.Violation(BranchProbes(o.branch, in.nodes), at);
+  };
+  const ChainOut blind = out;
+  double bestV = violation(out);
+  if (bestV <= 1e-9)
+    return; // clear blind: that run, bit for bit
+  ChainOut best = out;
+  std::vector<ResolvedNode> bestNodes = in.nodes;
+  // A run is not made clear by bending it tighter than the section allows:
+  // one that keeps its minimum radius keeps it, and one already under it
+  // gets no tighter.
+  const auto roundEnough = [&](const ChainOut& o) {
+    const double floor = std::min(in.rMin, best.minR);
+    return o.minR >= floor * (1.0 - 1e-9);
+  };
+  // 2. the length, via directions and soft vias placed clear
+  {
+    ChainOut placed;
+    std::string w;
+    if (SolveChain(r, in, placed, &w, &cf) && roundEnough(placed)) {
+      const double v = violation(placed);
+      if (v < bestV - 1e-6 ||
+          (v <= bestV + 1e-6 && placed.minR > best.minR * (1.0 + 1e-9))) {
+        best = std::move(placed);
+        bestV = v;
+      }
+    }
+  }
+  // 3. steering points
+  const size_t declared = in.nodes.size() - 1;
+  std::vector<int> perSpan(declared, 0);
+  std::vector<char> done(declared, 0);
+  struct Pt {
+    uint64_t id;
+    glm::dvec3 from;
+    std::string body;
+  };
+  std::vector<Pt> pts;
+  uint64_t nextId = kSteerBase;
+  while (budget.left > 0 && bestV > 1e-6) {
+    // the worst span not finished
+    const std::vector<std::vector<Probe>> bySpan =
+        ProbesBySpan(best.branch, in.nodes, declared);
+    size_t span = SIZE_MAX;
+    double worst = 0.0;
+    FieldGap g;
+    for (size_t k = 0; k < declared; k++) {
+      if (done[k] || perSpan[k] >= 3 || bySpan[k].empty())
+        continue;
+      FieldGap gk;
+      const double v = cf.Violation(bySpan[k], &gk);
+      if (v > worst + 1e-9) {
+        worst = v;
+        span = k;
+        g = gk;
+      }
+    }
+    if (span == SIZE_MAX)
+      break;
+    const glm::dvec3 away = cf.field->Away(g.leaf, g.at);
+    if (glm::length(away) < 0.5) {
+      done[span] = 1;
+      continue;
+    }
+    glm::dvec3 q = g.at + away * (cf.clearance - g.gapMm + 0.1 * in.odMm);
+    // no further than the reach from the blind run
+    {
+      double d = 0.0;
+      const double sa = NearestArcLength(blind.branch, q, &d);
+      if (d > budget.reachMm) {
+        glm::dvec3 on = q;
+        for (size_t k = 0; k + 1 < blind.branch.samples.size(); k++)
+          if (blind.branch.sampleS[k + 1] >= sa) {
+            const double f = (sa - blind.branch.sampleS[k]) /
+                             std::max(1e-12, blind.branch.sampleS[k + 1] -
+                                                 blind.branch.sampleS[k]);
+            on = blind.branch.samples[k] +
+                 f * (blind.branch.samples[k + 1] - blind.branch.samples[k]);
+            break;
+          }
+        q = on + (q - on) * (budget.reachMm / d);
+      }
+    }
+    // where it goes: after the node the worst place follows
+    const double sa = NearestArcLength(best.branch, g.at);
+    size_t after = 0;
+    while (after + 2 < best.branch.nodeS.size() &&
+           best.branch.nodeS[after + 1] <= sa)
+      after++;
+    ResolvedNode sn;
+    sn.id = nextId++;
+    sn.label = "a steering point";
+    sn.at = q;
+    sn.radiusMm = glm::length(q - g.at);
+    std::vector<ResolvedNode> trial = bestNodes;
+    trial.insert(trial.begin() + static_cast<std::ptrdiff_t>(after) + 1, sn);
+    ChainIn tin = in;
+    tin.nodes = trial;
+    ChainOut o;
+    std::string w;
+    budget.tried++;
+    double v = std::numeric_limits<double>::infinity();
+    if (SolveChain(r, tin, o, &w, &cf) && roundEnough(o))
+      v = violation(o);
+    if (v < bestV - 1e-3) {
+      best = std::move(o);
+      bestV = v;
+      bestNodes = std::move(trial);
+      perSpan[span]++;
+      budget.left--;
+      budget.kept++;
+      pts.push_back({sn.id, g.at, g.body});
+    } else {
+      done[span] = 1;
+    }
+  }
+  // the steering points out of the nodes and the segments
+  if (!pts.empty()) {
+    std::vector<glm::dvec3> at(pts.size());
+    for (size_t k = 0; k < pts.size(); k++) {
+      at[k] = bestNodes[0].at;
+      for (const ResolvedNode& nd : bestNodes)
+        if (nd.id == pts[k].id)
+          at[k] = nd.at;
+      for (const auto& [id, p] : best.moved)
+        if (id == pts[k].id)
+          at[k] = p;
+      steered.push_back({at[k], pts[k].from, pts[k].body});
+    }
+    Solved::Branch& b = best.branch;
+    std::vector<uint64_t> ids;
+    std::vector<double> ss;
+    for (size_t k = 0; k < b.nodes.size(); k++)
+      if (b.nodes[k] < kSteerBase) {
+        ids.push_back(b.nodes[k]);
+        ss.push_back(b.nodeS[k]);
+      }
+    b.nodes = std::move(ids);
+    b.nodeS = std::move(ss);
+    std::vector<Solved::Segment> segs;
+    for (const Solved::Segment& g2 : best.segs) {
+      if (g2.from < kSteerBase) {
+        segs.push_back(g2);
+      } else {
+        Solved::Segment& m = segs.back();
+        m.lengthMm += g2.lengthMm;
+        m.tautMm += g2.tautMm;
+        m.reachMm += g2.reachMm;
+        if (g2.minRadiusMm > 0.0 &&
+            (m.minRadiusMm <= 0.0 || g2.minRadiusMm < m.minRadiusMm)) {
+          m.minRadiusMm = g2.minRadiusMm;
+          m.tightestAt = g2.tightestAt;
+        }
+      }
+      segs.back().to = g2.to;
+    }
+    best.segs = std::move(segs);
+    std::vector<std::pair<uint64_t, glm::dvec3>> moved;
+    for (const auto& mv : best.moved)
+      if (mv.first < kSteerBase)
+        moved.push_back(mv);
+    best.moved = std::move(moved);
+  }
+  out = std::move(best);
+}
+
 // The bend_radius row of a branch (or of the whole run, a chain's).
 Check BendCheck(const Route& r, double minR, const glm::dvec3& minAt,
                 double Rmin, const std::string& lengthMode,
@@ -1197,10 +1554,15 @@ Check BendCheck(const Route& r, double minR, const glm::dvec3& minAt,
 // two segments -- passes through it along the Catmull-Rom direction of its
 // two neighbours; every further branch leaves it in the direction that
 // bends it least. A loom's branch takes the bundle of the wires through it.
+// With `around` (a route keeping a clearance) each branch is solved blind,
+// the field is asked for the box those runs can read, and a branch that
+// comes too near a body is steered (SteerChain); `field` gets the field.
 std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
                                       const std::vector<ResolvedNode>& nodes,
                                       std::shared_ptr<Solved> solved,
-                                      std::string* why) {
+                                      std::string* why, const FieldFor* around,
+                                      std::shared_ptr<const Field>* field,
+                                      SteerBudget& budget) {
   std::vector<uint64_t> ids;
   for (const ResolvedNode& nd : nodes)
     ids.push_back(nd.id);
@@ -1334,10 +1696,11 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     return std::nullopt;
   };
   std::vector<ChainOut> outs(brs.size());
+  std::vector<ChainIn> ins(brs.size());
   std::vector<size_t> segOfEdge(t.edges.size());
   for (size_t k = 0; k < brs.size(); k++) {
     const Br& b = brs[k];
-    ChainIn in;
+    ChainIn& in = ins[k];
     for (const size_t i : b.idx)
       in.nodes.push_back(nodes[i]);
     in.odMm = brD[k];
@@ -1355,6 +1718,35 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     }
     if (!SolveChain(r, in, outs[k], why))
       return nullptr;
+  }
+  // The box a steered run can read: the blind runs grown by how far a
+  // steering point may move them (twice the stiffest branch's minimum
+  // radius), the clearance, the tube's radius and the horizon.
+  if (r.clearanceMm) {
+    Box run;
+    double rMax = 0.0, rBend = 0.0;
+    for (size_t k = 0; k < brs.size(); k++) {
+      for (const glm::dvec3& p : outs[k].branch.samples)
+        run.Add(p);
+      rMax = std::max(rMax, 0.5 * brD[k]);
+      rBend = std::max(rBend, brR[k]);
+    }
+    budget.reachMm = 2.0 * rBend;
+    solved->reads =
+        run.Grown(budget.reachMm + *r.clearanceMm + rMax + kClearanceHorizonMm);
+    if (around && *around)
+      *field = (*around)(solved->reads);
+    if (*field) {
+      ChainField cf;
+      cf.field = field->get();
+      cf.own = (*field)->Own(r);
+      cf.clearance = *r.clearanceMm;
+      for (size_t k = 0; k < brs.size(); k++)
+        SteerChain(r, ins[k], outs[k], cf, budget, solved->steered);
+    }
+  }
+  for (size_t k = 0; k < brs.size(); k++) {
+    const Br& b = brs[k];
     for (const auto& [id, at] : outs[k].moved)
       for (SolvedNode& sn : solved->nodes)
         if (sn.id == id) {
@@ -1556,8 +1948,48 @@ MakeTree(const std::vector<uint64_t>& ids,
   return t;
 }
 
-std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
-                                    const Resolution& res, std::string* why) {
+namespace {
+
+// The clearance row of a route that keeps one: measured against `field`,
+// or unchecked without one; a failing row says what the solve tried.
+void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
+                  const Field* field, const SteerBudget& budget,
+                  Solved& solved) {
+  Check c;
+  if (field == nullptr) {
+    c.name = "clearance";
+    c.status = "unchecked";
+    c.limit = *r.clearanceMm;
+    c.note = "this solve was given no bodies to measure against (a live "
+             "preview, a probe); route_report measures it";
+    solved.checks.push_back(c);
+    return;
+  }
+  const double horizon = *r.clearanceMm + kClearanceHorizonMm;
+  c = ClearanceCheck(r, field->Worst(r, solved, nodes, horizon), *r.clearanceMm,
+                     horizon);
+  if (c.status == "fail") {
+    if (r.kind == RouteKind::Rigid)
+      c.note += ": a hard line is bent where its via points are, not "
+                "steered -- move a via point";
+    else
+      c.note +=
+          ": " +
+          (budget.kept == 0 ? std::string("no steering point moved it clear")
+                            : std::to_string(budget.kept) + " steering point" +
+                                  (budget.kept == 1 ? "" : "s")) +
+          " within the " + Fmt(budget.reachMm) +
+          " mm it may move (twice its minimum bend radius), " +
+          std::to_string(budget.tried) +
+          " tried; give it a via beyond, more length, or a smaller "
+          "clearance";
+  }
+  solved.checks.push_back(c);
+}
+
+std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
+                                        const Resolution& res, std::string* why,
+                                        const FieldFor* around) {
   g_builds++;
   auto solved = std::make_shared<Solved>();
   solved->section = section;
@@ -1576,8 +2008,15 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
     sn.clip = nodes[i].stop && i > 0 && i + 1 < nodes.size();
     solved->nodes.push_back(sn);
   }
-  if (r.kind != RouteKind::Rigid)
-    return BuildFlexible(r, section, nodes, solved, why);
+  if (r.kind != RouteKind::Rigid) {
+    SteerBudget budget;
+    std::shared_ptr<const Field> field;
+    auto built =
+        BuildFlexible(r, section, nodes, solved, why, around, &field, budget);
+    if (built && r.clearanceMm)
+      ClearanceRow(r, nodes, field.get(), budget, *built);
+    return built;
+  }
   solved->lengthMode = "bent";
 
   // RIGID: line-arc-line on the former. The corners are the ends, the stubs'
@@ -1795,7 +2234,38 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
   line.sampleS = solved->sampleS;
   line.nodeS = solved->nodeS;
   solved->branches.push_back(std::move(line));
+  if (r.clearanceMm) {
+    // measured, never steered
+    Box run;
+    for (const glm::dvec3& p : solved->samples)
+      run.Add(p);
+    solved->reads =
+        run.Grown(*r.clearanceMm + 0.5 * section.odMm + kClearanceHorizonMm);
+    std::shared_ptr<const Field> field;
+    if (around && *around)
+      field = (*around)(solved->reads);
+    ClearanceRow(r, nodes, field.get(), SteerBudget{}, *solved);
+  }
   return solved;
+}
+
+} // namespace
+
+std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
+                                    const Resolution& res, std::string* why,
+                                    const Field* around) {
+  if (around == nullptr)
+    return BuildWith(r, section, res, why, nullptr);
+  const FieldFor given = [around](const Box&) {
+    return std::shared_ptr<const Field>(std::shared_ptr<const Field>(), around);
+  };
+  return BuildWith(r, section, res, why, &given);
+}
+
+std::shared_ptr<const Solved>
+BuildAround(const Route& r, const Section& section, const Resolution& res,
+            std::string* why, const FieldFor& around) {
+  return BuildWith(r, section, res, why, &around);
 }
 
 uint64_t BuildCount() { return g_builds.load(); }

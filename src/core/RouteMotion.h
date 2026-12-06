@@ -23,10 +23,6 @@
 #include <string>
 #include <vector>
 
-namespace collide {
-class Mesh;
-}
-
 namespace route {
 
 // The assembly as a study's sample left it: every top-level placement, and
@@ -36,57 +32,32 @@ AssemblyDocument PosedAt(const AssemblyDocument& asmDoc,
 
 // The bodies a run is measured against at one pose: every visible,
 // non-reference body of the flattened assembly but the route parts', each
-// with its world placement and box. `to`, when not empty, narrows them to
-// the leaves under those occurrences (paths of ids from the top: a root,
-// or a root and the ids inside it).
+// with its world placement and box (route::Leaves). `to`, when not empty,
+// narrows them to the leaves under those occurrences (paths of ids from the
+// top: a root, or a root and the ids inside it). Main thread: a clearance
+// fetches the meshes of the bodies near the run.
 class Neighbours {
 public:
   Neighbours(const AssemblyDocument& asmDoc,
              const assembly::PartResolver& parts,
              const assembly::AssemblyResolver& assemblies,
              const std::vector<std::vector<uint64_t>>& to = {});
-  const std::string& Error() const { return m_error; }
+  const std::string& Error() const { return m_leaves.Error(); }
 
-  struct Gap {
-    bool any = false;    // a body within the horizon
-    double gapMm = 0.0;  // the tube's surface to the body's, less the
-                         // mesh's deflection; negative: in it
-    std::string body;    // the leaf's path, "Systems (car)/Cooling/..."
-    glm::dvec3 at{0.0};  // the centreline point it is nearest
-    bool inside = false; // the centreline is inside the body
-    double deflectionMm = 0.0;
-  };
+  using Gap = FieldGap;
   // The least gap between `s`'s tube and the bodies, looked for within
-  // `horizonMm` of its surface (none nearer: `any` false). A stop's own part
-  // is not measured, nor is anything within a stop's stub (and a diameter)
-  // of it along the run: the fitting it is in, the clip it passes.
-  // `nearest`, when given, gets the nearest few bodies, one row each.
+  // `horizonMm` of its surface (none nearer: `any` false): Field::Worst over
+  // the bodies near the run. A stop's own part is not measured, nor is
+  // anything within a stop's stub (and a diameter) of it along the run: the
+  // fitting it is in, the clip it passes. `nearest`, when given, gets the
+  // nearest few bodies, one row each.
   Gap Clearance(const Route& r, const Solved& s, const Resolution& res,
                 double horizonMm, std::vector<Gap>* nearest = nullptr) const;
+  const Leaves& All() const { return m_leaves; }
 
 private:
-  struct Leaf {
-    std::string path;
-    uint64_t root = 0;
-    std::vector<uint64_t> inner;
-    glm::dmat4 world{1.0}, inverse{1.0};
-    mutable std::shared_ptr<const collide::Mesh> mesh;
-    const CADShape* shape = nullptr;
-    glm::dvec3 lo{0.0}, hi{0.0};
-  };
-  std::vector<Leaf> m_leaves;
-  std::string m_error;
+  Leaves m_leaves;
 };
-
-// How far past its `clearanceMm` a clearance looks for the nearest body:
-// one further than that is reported as "nothing within" it.
-inline constexpr double kClearanceHorizonMm = 50.0;
-
-// The clearance check's row (docs/assemblies/routing.md#clearance) of a
-// route that declares `clearanceMm`, at this pose: `g` looked for within
-// `horizonMm` of the run's surface.
-Check ClearanceCheck(const Route& r, const Neighbours::Gap& g, double limitMm,
-                     double horizonMm);
 
 // A route's checks over a motion study (docs/assemblies/routing.md
 // #over-a-motion). Each sample's poses the assembly (PosedAt), the route is

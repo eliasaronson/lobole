@@ -52,8 +52,10 @@ everything else. It holds:
   `fixed_length_mm` (a cut length that stays when its ends move); neither
   is taut. A rigid line takes neither: its bends make its length.
 - `max_unsupported_mm`, optional: the [clip_spacing](#checks) check's limit.
-- `clearance_mm`, optional: the gap its tube keeps to every other body,
-  which `route_report` measures ([clearance](#clearance)).
+- `clearance_mm`, optional: the gap its tube keeps to every other body.
+  The solve keeps it -- a hose or cable that comes nearer a body is built
+  clear of it, or its `clearance` check fails naming the body -- and
+  `route_report` measures it the same way ([clearance](#clearance)).
 - `segments`, optional: pairs of node ids, the route's [tree](#branching).
   None: the nodes in order are a chain.
 - a cable's `wires`, `sleeve` and `fill` ([wires](#wires-and-bundles)).
@@ -344,7 +346,7 @@ design finding, not an error: the line is built.
 | `clip_off_straight` | rigid: a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
 | `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point, a breakout too, holds nothing) |
 | `does_not_reach` | with `fixed_length_mm`: the cut length against the [reach](#reach) here (failing it at the route's own pose is an error, not a row) |
-| `clearance` | with `clearance_mm`, in `route_report`: the [clearance](#clearance) of its tube to the bodies around it |
+| `clearance` | with `clearance_mm`, at every solve: the [clearance](#clearance) of its tube to the bodies around it; a hose or cable is built to keep it, and the row fails, naming the body and what was tried, where no run within reach does; `unchecked` from a solve given no bodies (the live preview) |
 
 `route_report {route?}` answers them per route with an overall `pass`,
 the segments ({from, to, length_mm, taut_mm, reach_mm, min_radius_mm,
@@ -356,19 +358,97 @@ route_report's verdict for one route
 
 ### Clearance
 
-A route's `clearance_mm` is held by `route_report` (not by every solve: it
-reads every body's mesh). `route::Neighbours` (`src/core/RouteMotion.h`)
-flattens the assembly, every visible non-reference body but the route
-parts', each with its world box; `clearance_to` [occurrence paths]
-narrows it to the leaves under those. The run is measured as its branches'
-centrelines at 2 mm at most, each point's distance to every body whose box
-is within reach (`collide::Mesh::DistanceTo` on the body's cached mesh,
-`Contains` for a point inside it), less the tube's radius and the mesh's
-deflection -- so a gap it passes is a gap the part has. A stop's own part
-is not measured, nor anything within a stop's stub (and a diameter) of it
-along the run: the fitting it ends in, the clip it passes. The row names
-the nearest body and where; `nearest` lists the five nearest. The shape
-has no gravity, so the row says it is measured without sag.
+A route's `clearance_mm` is kept by its solve and measured by one
+function, `route::Field::Worst` (`src/core/RouteField.h`), for the row
+every solve answers and for `route_report` alike: the run the solve calls
+clear is clear by exactly what the report measures.
+
+**The measure.** `route::Leaves` flattens the assembly: every visible
+non-reference body but the route parts', each with its world box (route
+parts stay out: a run steered by another's would depend on the order they
+solve in). A `route::Field` is the leaves inside one box with their
+meshes, ordered by path, immutable -- what a solve is handed and may ask
+from any thread. The run is measured as its branches' centrelines at
+2 mm at most, each point's distance to every body whose box is within
+reach (`collide::Mesh::DistanceTo` on the body's cached mesh, `Contains`
+for a point inside it), less the tube's radius and the mesh's deflection
+-- so a gap it passes is a gap the part has. A stop's own part is not
+measured, nor anything within a stop's stub (and a diameter) of it along
+the run: the fitting it ends in, the clip it passes. The row names the
+nearest body and where; `route_report`'s `nearest` lists the five
+nearest, and its `clearance_to` [occurrence paths] narrows what that
+report measures (the run is the document's: it is not steered again).
+The shape has no gravity, so the row says it is measured without sag.
+
+**The solve keeps it** (hose and cable; a rigid line is measured, never
+steered: its bends are where its via points are). `route::Build` with a
+field:
+
+1. **Blind first.** The run is solved as without a clearance and measured.
+   Clear, that run is the answer, bit for bit: a route that already clears
+   its neighbours keeps its geometry and costs one measurement.
+2. **Its choices placed clear.** The three choices the solve makes are
+   scored by violation first (the clearance less the least gap of the
+   spans the choice shapes, 0 when they clear) and radius second: each of
+   the 24 length steps goes to the span whose taking it leaves the least
+   violation; a via turns its direction to the one whose two spans violate
+   least; a [soft via](#soft-via-points) moves in its ball when the move
+   lowers the violation, or keeps it and raises the radius -- so a soft via
+   beside a tube stays clear inside its ball instead of dropping into the
+   tube.
+3. **Steering points.** While a span still comes too near, a steering point
+   is put at its worst place, moved along the direction out of the body
+   there (`Field::Away`, from the body's nearest surface point:
+   `collide::Mesh::ClosestTo`) by the shortfall and a tenth of the
+   diameter, and the branch is solved again through it as through a soft
+   via whose ball is how far it moved. A point is kept only when the
+   branch's worst violation falls and the run still keeps its minimum
+   bend radius (one already under it gets no tighter): a run is not made
+   clear by bending it tighter than the section allows, which on the car
+   traded a 10 mm clearance for a failing `bend_radius` on most hoses. One
+   that is not kept is removed and its span is finished. At most three a span and eight a route, each no
+   further than the **steer reach** from the blind run: twice the minimum
+   bend radius (a dodge shorter than that cannot be bent into), derived
+   from the section, not a setting. Steering points are not nodes: they
+   are in the answer (`steered` [{at_mm, from_mm, body}]: where the run
+   passes, the place it was moved from, the body), never saved, and node
+   ids, segments, `clip_spacing` and `insert_route_node` see the declared
+   nodes only.
+4. **The length grows to go round.** A steered run is longer taut. Under
+   `slack_pct` the length is the steered run's taut length times 1 +
+   slack, as a fitter cuts a hose for the way it actually goes, and the
+   `taut_mm` and `reach_mm` a route answers are the steered run's. Under
+   `fixed_length_mm` the cut length holds: a steering point whose run no
+   longer reaches at it is not kept.
+5. **No clear run.** When no point helps, the run built is the
+   least-violating one found and its `clearance` row fails, naming the
+   body, the place, the gap and what was tried ("2 steering points within
+   the 66 mm it may move (twice its minimum bend radius), 4 tried; give it
+   a via beyond, more length, or a smaller clearance"). It is a finding,
+   like `bend_radius`: the run is built and `add_route` is not refused;
+   it is never built through the body and called clear.
+
+Every loop is bounded and every acceptance a strict improvement, with no
+random start and no thread inside one solve: equal inputs build an equal
+run, on any thread, from leaves in any order (`tests/test_route_field.cpp`).
+
+**What it reads.** The blind run is a pure function of the route's key,
+and the solve looks no further from it than the steer reach, the
+clearance, the radius and the horizon: that box (`Solved::reads`) is all
+whose content can change the answer. The route's **field key**
+(`route::Leaves::Key`) is a hash over the leaves whose box meets it, in
+path order, of each one's part instance, version, hand, body and
+placement -- no mesh touched. `SyncRoutes` skips a route whose key, field
+key and part stamp are unchanged; a body moved elsewhere in the assembly
+solves nothing. The leaves are flattened once per pass, only when a route
+with a clearance is in it, and the meshes are fetched (`collide::WarmAll`,
+main thread) only for the leaves in the box of a route about to solve.
+
+A failing row is in the answer of the call that caused it: `add_route` and
+`set_route` return the route with its checks, and every answer that
+carries `errored_mates` (a move's in its `solve`) carries `failing_routes`
+[{id, name, checks}] beside `errored_routes` when a route's solve has a
+failing row (`tests/regen_honesty_smoke.py`).
 
 ### Over a motion
 
@@ -392,7 +472,9 @@ sample solved, or refused) and checks each route at every sample
   run does not build -- it folds, or bends tighter than its own radius),
   and on a rigid line `moves` (its nodes moving relative to each other,
   which a hard line cannot follow). `fit` does not change with the pose;
-  `clearance` is measured at every sample against the posed bodies;
+  `clearance` is measured at every sample against the posed bodies (each
+  sample's run is built blind at the cut length: a run the solve steered
+  where its parts stand now is not yet steered at the samples);
 - `poses` gives every sample: built, its length, its tightest radius,
   taut and reach, its clearance and nearest body, or why it did not build.
 
@@ -453,6 +535,11 @@ What a solve costs:
 - **A route whose key changed** pays its build (microseconds a span, no
   kernel) and its part's regeneration of a Curve3D and a Pipe per
   branch.
+- **A route with `clearance_mm`** pays, unchanged, the field key over the
+  bodies in its box -- the assembly flattened once a pass for every such
+  route -- and, changed, one measurement of its blind run against the
+  meshes there; steering only when that run comes too near
+  ([clearance](#clearance)).
 
 ## Errors
 
@@ -464,9 +551,11 @@ the type's minimum but over the tube's own radius is a `bend_radius`
 finding, this is not) is errored, naming the node or the place, and its
 part keeps the last good run.
 
-- Every answer that carries `errored_mates` carries `errored_routes`
-  [{id, name, error}] beside it when the assembly has routes; the route
-  RPCs answer it themselves.
+- Every answer that carries `errored_mates` (a move's, in its `solve`)
+  carries `errored_routes` [{id, name, error}] beside it when the
+  assembly has routes, and `failing_routes` [{id, name, checks}] when a
+  route's solve fails a check (a `clearance` a moved body broke, a
+  `bend_radius`); the route RPCs answer them themselves.
 - A part edit that removes or breaks a Frame a route stops on says so in
   its own answer: a `regen.assemblies[]` row {assembly, failed: [{owner:
   "route 'Line'", id, error}]}, `regen.ok` false
@@ -633,14 +722,19 @@ panel `src/ui/RoutePanel.cpp`).
 
 ## Known limits
 
-- **Length is placed without knowing what is around the run.** Under
-  slack or a fixed length the extra goes to the spans and via directions
-  that keep the route's tightest radius largest; nothing steers it away
-  from a neighbour, so a hose run in a narrow channel can be pushed into
-  its walls -- which the [clearance](#clearance) check now measures, but
-  does not prevent. Nor can a route say which span takes it: the car's
-  coolant hoses to the hub motors are split into two routes at their last
-  clip so the moving tail alone carries a cut length.
+- **Only a route that states `clearance_mm` keeps clear**, and only of
+  bodies: routes do not avoid each other (a run steered by another's
+  would depend on the order they solve in). A dodge larger than the steer
+  reach (twice the minimum bend radius) wants a via point. Nor can a
+  route say which span takes its length: the car's coolant hoses to the
+  hub motors are split into two routes at their last clip so the moving
+  tail alone carries a cut length.
+- **The live line is blind.** A route dragged in the GUI is previewed as
+  solved without its neighbours (its `clearance` row `unchecked`); the
+  run written on release is the steered one. Over a motion each sample is
+  built blind at the cut length too ([over a motion](#over-a-motion)).
+  Both are the plan's next steps
+  ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md)).
 - **Over a motion a via point holds its place** (a soft one relaxes again
   at each pose, within its ball): a hard via between a clip and a moving
   end is a place the run is held at every pose, which a real hose is not.
@@ -715,6 +809,18 @@ small move, a too-tight hose built and failing, a rigid stub of 0.
 length between the reach and taut that builds keeping its radius, a fold
 read as a fold and the slack kept off two coaxial clips, a soft via
 rounding a corner within its ball, and where a soft via is refused.
+`tests/test_route_field.cpp` (`[route]`): `Mesh::ClosestTo` against
+`DistanceTo` on a sphere and a box, inside and out; a hose with 5 % slack
+that bows into a block blind built clear of it, steered, its slack on the
+steered run and the row equal to `Field::Worst` on what it built; the same
+hose with the block away byte-equal to its blind run; a hose through a
+block going round it taut, failing the row cut too short to go round (its
+length held), and failing it against a wall across its reach (built, no
+worse than blind); a soft via kept clear of a bar inside its ball; and one
+run built 50 times, on four threads at once and from shuffled leaves.
+`tests/test_route.cpp` also: a route keeping a clearance re-solves when a
+body in its box moves, not when one elsewhere does, and a route without
+one never flattens the assembly.
 `tests/test_route_motion.cpp` (`[route]`): a hose on a slider-crank cut as
 built does not reach at the ends of the stroke, one cut long enough
 reaches at every sample keeping its radius, one 10 mm shorter fails at an
