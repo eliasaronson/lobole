@@ -120,6 +120,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_studies.py` | when a stage solves its studies (`--studies`, `--check`) and what it reports when it does not |
 | `fs_cockpit.py` | the dash's layout under the front hoop's line and its checks: the sightline, the screen over the wheel, the cockpit shutdown button beside it ([dash](#dash-and-driver-controls)) |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods |
+| `fs_hv.py` | the tractive system outside the TSAC: the TS junction box (the HVD, the officials' logger, the discharge circuit, the TSMPs' resistors), the HV DC runs through it, the TSMP leads, the front phase cables' firewalled duct and its footwell cover, the TS bay's skirt, the grounding; the checks that read them without the app (the rating walk, the discharge, the RPE hull, the HVD's reach, every TS part's lines to the driver) and the rules rows ([the tractive system outside the TSAC](#the-tractive-system-outside-the-tsac)) |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
@@ -544,11 +545,14 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md`: of the 62 rows in `fs_rules.py`, 60 pass and 2 are
-documentation (the SES equivalency), which CAD cannot check. The stages checked 41 rules `fs_rules.py` does not
-carry (EV 5.3.3, EV 5.5.11/14/18, T 2.1.4, T 2.3.1, T 2.3.3, T 2.3.4, T 2.4.1,
+`rules_report.md`: of the 84 rows in `fs_rules.py`, 82 pass and 2 are
+documentation (the SES equivalency), which CAD cannot check; the HV round
+added 22 (EV 3.1-6.3, T 4.8.2/7, T 11.1.7, T 11.6.9: [the tractive system
+outside the TSAC](#the-tractive-system-outside-the-tsac)). The stages
+checked rules `fs_rules.py` does not carry (EV 5.3.3, EV 5.5.11/14/18,
+T 2.1.4, T 2.3.1, T 2.3.3, T 2.3.4, T 2.4.1,
 T 2.5.1, T 2.6.4, T 3.17.1/2/3, T 3.19.1, T 3.19.4, T 3.20.2, T 4.7,
-T 4.8.2/7, T 5.7.2, T 6.1.10, T 6.1.8 (the brake hoses), T 7.3.2/4,
+T 5.7.2, T 6.1.10, T 6.1.8 (the brake hoses), T 7.3.2/4,
 T 8.3.1/2, T 2.9.3 here, …): 39 pass and 2 are not checked (T 2.8.4
 steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal electrics: not
 geometry).
@@ -918,19 +922,28 @@ FL and RL), so its phase leads run out of its own side.
 **Mounting:** the enclosure's floor has four ears bolted (M6) to 4 mm tabs
 welded on the lower rails' tops at x 790 and 1105; each unit's cold plate
 to the floor by four M5 from below. **HV:** the TSAC's HV connector (left
-wall) takes a TE HVA280 2-pole plug with HVIL (4-2103177-1), two Coroplast
-9-2611 16 mm2 orange shielded cables through grommets in the firewall and
-the enclosure's rear wall to the units' DC terminals (a 16 mm2 for 80 kW /
-480 V = 167 A peak, 73 A at 35 kW). **LV:** 24 V +-15 %, <= 0.5 A per
-channel (X08), from the LV plate.
+wall, an Amphenol ePower-Lite 2-pole header with HVIL) takes its plug; two
+Coroplast 9-2611 16 mm2 orange shielded cables run up to the TS junction
+box over the TSAC (DC+ through the HVD, DC- through the officials' data
+logger) and two back down through grommets in the firewall and the
+enclosure's rear wall to the units' DC terminals (a 16 mm2 for 80 kW /
+480 V = 167 A peak, 73 A at 35 kW): [the tractive system outside the
+TSAC](#the-tractive-system-outside-the-tsac). **LV:** 24 V +-15 %, <= 0.5
+A per channel (X08), from the LV plate.
 
 **The TS bay closed to the cockpit (T 4.8):** the enclosure's lid is the
 bay's top (1 mm Al lid under 1.5 mm FR4, 755-1171, obround cut-outs round
 the main hoop's low V legs) and a front plate closes the bay from the floor
 to the lid (0.5 Al + 1.5 FR4, bolted to the enclosure's front wall,
-overlapped 3 mm by the lid). Everything in the bay -- the units, the LV
-battery, the coolant pipes, the HV cables -- is behind two layers; what
-leaves it does so in glands in the front plate or grommets in the firewall.
+overlapped 3 mm by the lid), and beside the LV battery a skirt of the same
+two layers hangs from the lid's left edge to the battery's feet, round the
+SIS's rear diagonal where it crosses (lines from the battery's outboard
+side passed under the lid's edge to the driver's elbows); ahead of x 805
+under the diagonal the cold plates' two hoses cross it, in a split
+grommet plate that is not modelled. Everything in
+the bay -- the units, the LV battery, the coolant pipes, the HV cables --
+is behind two layers; what leaves it does so in glands in the front plate
+or grommets in the firewall.
 
 ### Cooling: two circuits, a radiator in each sidepod
 
@@ -1109,7 +1122,7 @@ the accumulator put them.
 
 | part | what | where | rule, checked as |
 |---|---|---|---|
-| LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs and GND beside them (EV 4.7.1) | right side behind the main hoop, centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop) |
+| LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs (red) and GND (black) beside them under a hinged PETG hood (EV 4.7) | right side behind the main hoop and the firewall, the panel on two tabs inboard of the rear upper rail (its TSMPs inside the RPE), centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop); EV 4.7.1: `fs_hv` |
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel on the front hoop's right leg, beside the wheel's right grip, facing the driver | T 11.4.4: zone requirement; `fs_cockpit.check` (unobstructed at any wheel angle, in reach) |
 | TS on button; RTDS | Eaton M22 family; Mallory PK-20A35EW-24VQ | the same panel; the sounder in the dash cowl's left cheek | EV 4.11, 4.12: listed |
@@ -1221,10 +1234,10 @@ places them: along each run, the furthest place within 360 mm of the last
 support (and within a breakout's reach of each junction) where a tube
 takes a fin whose clip's bore lies within 25 deg of the run, no clip
 within 15 mm of a corner or 130 mm of a connector, no fin through the
-firewall, every fin and clip at least 15 mm off the TS conduit, the phase
+firewall, every fin and clip at least 15 mm off the TS duct, the phase
 and the HV DC cables (the nearest, the trunk's clip on the SIS upper over
-the conduit's drop, 28 mm). The tubes: the SIS rear diagonal, the SIS
-upper (x 630, where the conduit has dropped to the TS bay), the SIS front
+the duct's drop, 28 mm). The tubes: the SIS rear diagonal, the SIS
+upper (x 630, where the duct has dropped to the TS bay), the SIS front
 diagonal, the bulkhead's upper support (twice), the rear top V, the rear
 diagonal, the harness strut, the MH plane V and the MH brace; not the rear
 top cross, beside the rear anti-roll bar.
@@ -1248,19 +1261,26 @@ beside the last corner, 7 mm); the TSAC's DT06-12SA plug with Deutsch's
 the loom leaving it upward (straight out, a 54 mm bend needed 54 mm the
 rear bay's diagonal did not leave). The trunk forward stays outboard of
 the seat's sides (|y| 229, to z 300 from x 280 to 846) and crosses over
-them at x 300 (the seat's front), under the TS conduit (23 mm) and
+them at x 300 (the seat's front), under the TS duct and
 inboard of its drop down the front hoop. 
 
 **The front phase cables** leave the TS bay through glands in its front
-plate into a **Flexicon FPAS16 conduit** (PVC-covered steel flexible
-conduit) along the cockpit's sides under the SIS uppers and down the
-front hoop's legs to its end in the footwell (x 65). **This run is inside
-the cockpit**, which T 4.8.1 / T 4.8.7 (0.5 mm aluminium and a rigid
-insulator between the driver and TS wiring) likely do not accept from a
-conduit; outside the cockpit skin there is no run yet (the sidepod is the
-radiator, its fan and the coolant hoses; under the floor the undertray
-leaves no gap): the plan's item 9, not solved this round. From the
-conduit's end each motor's trefoil is **the car's cable route**
+plate into **a firewalled duct** along the cockpit's sides under the SIS
+uppers and down the front hoop's legs to the footwell (x 55): a square
+channel of 0.5 mm 5052 (24 mm inside) inside a 1.5 mm FR4 channel, closed
+all round, its corners on a 30 mm radius (the trefoil's fixed bend is
+21.6), its foot bonded to the front plate and its aluminium grounded
+through it (T 4.8.1, T 4.8.7: the TS firewall's two layers
+between the cables and the driver; outside the cockpit skin there is no
+run: the sidepod is the radiator, its fan and the hoses, the undertray
+leaves no gap under the floor). Two P-clips (40 mm) hold it to each SIS
+upper. In the footwell **a cover of the same two layers** (124 x 58 x 46
+mm, five sides, the side panel the sixth; the duct runs 10 mm into it)
+takes the motor lead from the duct's mouth to the side panel's grommeted
+opening, the footwell's second post and diagonal through its top and
+bottom in grommeted holes, clamped round the post: the lead's first 80 mm
+are inside the RPE and were in the open. From the duct's end each motor's
+trefoil is **the car's cable route**
 ("Phase cables front (motor lead)", type `fs_hv_phase_trefoil_3x4`) to
 its gland in the motor's end cap, free between them (through the
 footwell's side panel in a 40 mm grommeted opening), cut to 300 mm. Over the travel and the lock
@@ -1273,10 +1293,124 @@ wall through the firewall along the rear bay's lower rails, out between
 its posts, still the generator's bodies: checked as temporary routes on
 their ends (484 mm against a reach of 363, the tightest bend 73 mm, on
 the trefoil's 43.2). P-clips (HellermannTyton ALU series) on weld-on tabs
-and spacers hold the conduit to the SIS uppers and the rear runs to the
+and spacers hold the duct to the SIS uppers and the rear runs to the
 lower rails. EV 4.4.3: the length of each phase cable outboard of the
 frame against the straight line from where it leaves (`systems.json`
 `ev_4_4_3`).
+
+### The tractive system outside the TSAC
+
+(`fs_hv.py`; the plan's fs-coverage A1-A4, A8, B1-B3.) Until this round
+the TS between the TSAC and the inverters was two cables and a plug.
+
+- **The connector and the fuse (EV 3.2.2).** TE's HVA280 on the TSAC is
+  a 2.8 mm terminal system, 40 A at 85 C, and it sat under a 200 A
+  Littelfuse L70QS200. The TS's parts are now rated at or over their
+  fuse: the TSAC's connector is an **Amphenol ePower-Lite** 2-pole 5.7 mm
+  RADSOK header and plug with HVIL (16 mm2: 100 A), and the main fuse is
+  a **Littelfuse L70QS100** (100 A, 700 V DC, 50 kA DC): over the
+  endurance map's 73 A, the 167 A of an 80 kW pull is 1.67 x its rating
+  for ~4 s, where an aR fuse does not melt (its range starts at ~2 x). The
+  walk (`fs_hv.rating_walk`, `systems.json` `hv.rating_walk`): fuse 100,
+  AIRs 500, connector 100, cables 175 (Coroflex's 9-2611 16 mm2 curve at
+  85 C ambient to its 180 C class), HVD 170, logger 500, busbars 250; the
+  branches by their own fuse (the logger's sense, 1 A) or resistor (the
+  TSMPs, the discharge, the precharge). The HVA280 under 200 A fails it:
+  the negative control. The pack's short circuit (588 V over 140 x 6.5
+  mOhm / 3: ~1.9 kA) is under the fuse's 50 kA (EV 3.2.3).
+- **The TS junction box** sits over the TSAC's lid, above the TS cover,
+  between the harness plane's bolted V legs and the main hoop's braces
+  (x 1380-1570, |y| <= 105, z 384-476): 1.5 mm 5052 welded, a 2 mm lid on
+  ten M5, on three tabs on the bolted V's front legs through the cover on
+  spacers (it comes out with the struts the TSAC is lifted past). In it:
+  - **the HVD** (EV 4.8): Amphenol's Excel|Mate **Mini MSD**, the shunt
+    version (170 A, 1500 V DC, IP67, a two-stage lever with its HVIL, no
+    tools), its receptacle (MINI MSD F 000 F) in the lid, its plug (M 000)
+    on top, pulled straight up; in DC+. Its lowest point (the
+    receptacle's studs) is 405 mm over the ground (350), the whole device
+    46 mm inside the RPE, and from a hemisphere of hand positions 500 mm
+    round its lever (a hand 40 mm thick) 36 of 61 reach it past the
+    frame's tubes (the main hoop's braces hide the rest); its lift is
+    clear. Nothing of the bodywork is over it (it stands on the TS cover's
+    level).
+    The lid is marked "HVD"; its dummy is Amphenol's dust cap C270006809,
+    carried on the push bar (equipment: fs-coverage A9).
+  - **the officials' data logger** (EV 4.6; FSG's Data Logger
+    Specification: 100 x 100 x 59 mm, ~800 g, an IVT-500 inside, only its
+    two Dual Lock strips may hold it, in a TS enclosure): a volume kept
+    for it, its mass carried, in DC- between the TSAC's plug and the
+    inverters; its TS+ sense from the HVD's inverter-side stud through a
+    1 A 1000 V DC fuse (EV 4.6.5).
+  - **the discharge circuit** (EV 4.9, EV 6.1.5): an Arcol HS100 4K7 on
+    the floor (its heatsink) and a normally closed contactor whose coil
+    the SDC holds, on the inverter side of the HVD (it discharges with the
+    HVD out), unfused. AMK's DC link is 300 uF for the four channels (PDK
+    205481 6.3.1): to 60 V in 3.2 s (5 s); 73.6 W if it sat across 588 V
+    for good, against the HS100's 100 W mounted.
+  - **the TSMPs' resistors** (EV 4.7.6): two Arcol HS10 15K (10 W
+    mounted; 5.8 W each with the TSMPs shorted), on the DC link's side.
+  - **the TSAL's red detection board** (EV 4.10.4; the green detection is
+    the AMS master's TS area in the TSAC, independent of it).
+  The box's busbars and its inside wiring are not modelled, nor its LV
+  side: the HVD's HVIL in the shutdown circuit, the logger's supply and
+  CAN, the discharge relay's coil, the BSPD sensor's lead and the red
+  board's line to the TSAL need a connector on the box and a branch of
+  the loom (`fs_loom`), not routed this round.
+- **The HV DC runs** (four Coroplast 9-2611 16 mm2): from the TSAC's plug
+  up outside its left wall, over its lid at two levels (inboard of the
+  fans' inlets) into glands in the box's floor, and back down in front
+  of the TSAC through the firewall to the enclosure's rear wall. The
+  **BSPD's current sensor** (LEM DHAB S/124, 75 A channel: 5 kW is 8.5 A
+  at 588 V) is clipped round DC+ under the box (T 11.6.6, outside the
+  TSAC: T 11.6.9); the **AMS's** is an Isabellenhuette IVT-S-300 in the
+  TSAC's front bay (EV 5.8.3).
+- **The TSMPs** (EV 4.7): the master switch panel now hangs inboard of the
+  rear upper rail on two tabs (outboard of the hoop's leg and the rail
+  its sockets' collars stood 15-25 mm outside the RPE; a tab on the
+  hoop's inboard side would cross the firewall), its foot over the TS
+  cover; the two TSMPs red, the GND black (EV 4.7.8) with its lead to the
+  panel; a printed PETG hood on a hinge pin over the three (EV 4.7.5);
+  two LAPP OLFLEX HV EV T6 1x2.5 leads from the box's front wall over the
+  cover to the sockets.
+- **Cell temperatures** (EV 5.8.3, 5.8.5): an NTC every third cell, 140
+  of 420 (33 %), on each segment's sense flex, pressed on the busbar's
+  tab 4 mm from its weld on the cell's negative end (counted, not
+  modelled as bodies).
+- **Grounding** (EV 3.1, EV 6.3.6, T 11.1.7): 16 mm2 tinned braids (~80 A
+  against the 10 A EV 3.1.3 asks) from the junction box, the inverter
+  enclosure, the TSAC and the firewall's aluminium to weld-on studs; the
+  LV battery's negative to a stud on the left lower rail; the IMD's
+  second line (H07V-K 1.5 mm2, 750 V) from the TSAC's LV connector to a
+  stud on the main hoop. Each conductor ends in an eye: on a weld-on
+  stud tab under an M6 at the frame, riveted at the part. The motors are
+  grounded through their screens:
+  the motor leads' glands are Lapp's SKINTOP BRUSH (EMC). The CFRP parts
+  near TS (the TS cover, the seat, the panels, the undertray) are bonded
+  by a brass bush under a tab screw: stated, not modelled. Within 100 mm
+  of a TS part the app finds 208 conductive parts (the seat, the side,
+  surround and TS cover panels, the floor closeout, the undertray and the
+  sidepods among the CFRP ones); every one has a path. The stage asks
+  the app for every conductive leaf within 100 mm of a TS leaf and reads
+  its ground path (`fs_hv.GROUND_PATHS`; `systems.json`
+  `hv.ground_proximity`).
+- **The firewall from every TS part (T 4.8.2).** The generator's rays from
+  every TS part's bodies and the LV battery, inside the RPE (outside it
+  T 4.8.9 asks none), to the driver's body below 100 mm over the
+  helmet's bottom, against the main firewall, the TS bay's lid, front
+  plate and skirt, the front duct and its footwell cover. The old check
+  cast from the TSAC only; casting from all of them found the junction
+  box seen over the firewall's top by the helmet's lower back (the
+  firewall now rises to z 673, from 627: `fs_controls.firewall` sets it
+  from the box), the LV battery's lines under the lid's edge to the driver's
+  elbows (the skirt) and the motor lead's first 80 mm in the footwell
+  (the cover). The RPE is the convex hull of the frame graph's member
+  ends (`fs_hv.rpe_planes`; the app makes no hull).
+
+- **Mass** (`car.json`): 242.4 -> 246.7 kg without the driver (the
+  junction box with the logger's 0.8 kg, the HVD and the resistors, the
+  longer DC runs, the duct, its cover and the skirt, the straps); the CoG
+  with the driver 256.2 -> 257.6 mm high, 810.6 -> 816.5 mm aft; the
+  front's share 47.4 -> 47.0 % (45-49).
 
 ### What is checked, and where
 
@@ -1301,6 +1435,11 @@ frame against the straight line from where it leaves (`systems.json`
   node and hide it everywhere): the plan's item 10.
 - **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
   than the straight line from where they leave.
+- **The tractive system outside the TSAC** (`systems.json` `hv`, its rows
+  in `fs_rules.py`): the rating walk, the discharge, the TSMPs, the HVD's
+  height, RPE and reach, every TS part against the RPE, every TS part's
+  lines to the driver, the grounding and what conductive is within 100
+  mm of TS ([above](#the-tractive-system-outside-the-tsac)).
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
   the RTDS's 80-90 dB(A) at 2 m (EV 4.12.2: the Mallory is 95 dB at 30 cm),
@@ -1527,7 +1666,7 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   trunk no longer runs free across the cockpit: out of the manifold's
   rear face it climbs along the footwell's first diagonal, runs inboard of the
   upper side rails (the bulkhead's support, then the side impact
-  structure's upper tube) over the TS conduit, comes through the main
+  structure's upper tube) over the TS duct, comes through the main
   hoop's plane between its low V and its cross tube and the firewall at a
   shallow angle, and turns down into the tee's top (the tee 65 mm higher
   on the firewall's TS face, its inlet on top).

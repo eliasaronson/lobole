@@ -12,18 +12,11 @@ reviews asked for that is not built yet.
   estimated dimensions (marked in `systems.json` `design.sources`).
 - **The wheel is bought under two vendors' names**: one modelled part for
   the Hoosier and the Keizer shells.
-- **The front phase cables run inside the cockpit**: from the TS bay's
-  front plate they run in a PVC-over-steel conduit (Flexicon FPAS16)
-  under the side impact structure's upper tubes and down the front hoop's
-  legs. T 4.8.1 / T 4.8.7 want 0.5 mm aluminium and a rigid insulator
-  between the driver and TS wiring; a conduit is likely not accepted as
-  that. Outside the cockpit skin there is no run yet: the sidepod is the
-  radiator (x 410-464, its core 60-352 high, its inner face at |y| 290),
-  its fan and the coolant hoses along its outer wall, and under the floor
-  the undertray leaves no gap. Nothing checks the EV 4.4.3 interlocks
-  along the TS wiring and a suspension member either. (Where they leave
-  the frame the motor leads are the car's cable routes, checked over the
-  motion: README "The harness".)
+- **The interlocks along the TS wiring and a suspension member (EV
+  4.4.3) are not checked.** (The front phase cables' run inside the
+  cockpit is a firewalled duct now: README "The tractive system outside
+  the TSAC".) Where they leave the frame the motor leads are the car's
+  cable routes, checked over the motion (README "The harness").
 - **The front motor's coolant hoses do not reach at full lock (T 7.2)**:
   from their clip on the fan shroud the shortest run keeping their 33 mm
   radius is 589-617 mm over the motion against tails of 560 and 525. Cut
@@ -66,10 +59,7 @@ fixed by its owner.
    docs/assemblies/routing.md#over-a-motion), the phase cables with the
    hoses, each held 10 mm off the wheel at every sample (the route's
    clearance to the rest of the corner is the app's to measure too, not
-   asked yet). Left: the front phase cables re-run outside the cockpit
-   skin (outside the side impact structure, or under the floor outside
-   the driver cell: the sidepod and the radiator packaged round them),
-   the conduit gone; the rear motor leads made the car's routes like the
+   asked yet). Left: the rear motor leads made the car's routes like the
    front ones (they are still checked as temporary routes on the
    generator's bodies' ends); the interlock wires along them; and the
    front motor's coolant tails cut to 660 / 620 mm (they pass the motion
