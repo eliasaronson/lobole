@@ -397,3 +397,80 @@ TEST_CASE("a 200k-triangle relief is roughed, finished and verified",
   // measured it. A few microns at a vertical wall is the grid, not the cut.
   CHECK(v.maxGouge <= 0.25 * 1.5);
 }
+
+TEST_CASE("a relief cut from a blank its own size is not gouged at its edge",
+          "[cam][surface][mesh_body]") {
+  // A relief is glued up to its own size and held from below, so the stock
+  // is the part's footprint and nothing round it: the rough's ring one
+  // cutter wide runs outside the blank, and must still not cut the part.
+  const auto relief = Relief(120, 100, 0.5); // 60 x 50 mm
+  const std::vector<Body> bodies{MeshBody(relief, "Relief")};
+  cam::Setup setup = BasicSetup();
+  cam::Tool flat = Ball(6.0, 1);
+  flat.type = cam::ToolType::Flat;
+  setup.tools[0] = flat;
+  setup.tools.push_back(Ball(3.0, 2));
+  setup.stock.margin = {0.0, 0.0, 1.0};
+  setup.stock.bottomMargin = 0.0;
+  setup.safeZ = 45.0;
+  cam::Operation rough;
+  rough.id = 1;
+  rough.type = cam::OpType::SurfaceParallel;
+  rough.toolNumber = 1;
+  rough.topZ = 40.0;
+  rough.bottomZ = 0.0;
+  rough.stepdown = 4.0;
+  rough.stepover = 0.45;
+  rough.stockToLeave = 0.4;
+  cam::Operation finish = rough;
+  finish.id = 2;
+  finish.toolNumber = 2;
+  finish.stepdown = 0.0;
+  finish.stockToLeave = 0.0;
+  finish.stepover = 0.15;
+  SECTION("rough") { setup.operations = {rough}; }
+  SECTION("finish") { setup.operations = {finish}; }
+  const Cut c = Generate(setup, bodies);
+  const cam::Verdict v = cam::VerifyGcode(c.gcode, setup, bodies, 0.25);
+  INFO("gouge " << v.maxGouge << " at " << v.gougeAt.x << ", " << v.gougeAt.y);
+  CHECK(v.maxGouge <= 0.25 * 1.5);
+}
+
+TEST_CASE("a rough's link between passes does not cut a corner off the part",
+          "[cam][surface]") {
+  // A blank its own size puts every pass end out in the ring round the
+  // part, and the straight cut linking one pass to the next ran past the
+  // part's corner at the layer's depth: a sliver off the corner, the full
+  // height of the part. Several stepovers and angles, so some link passes
+  // within a cutter's radius of a corner whatever the rounding.
+  std::vector<Body> bodies(1);
+  bodies[0].name = "Block";
+  bodies[0].shape = CADKernel::Instance().CreateBox(
+      glm::vec3(0.0f), glm::vec3(40.0f, 30.0f, 20.0f));
+  for (const double stepover : {0.3, 0.37, 0.45, 0.52})
+    for (const double angle : {0.0, 30.0}) {
+      cam::Setup setup = BasicSetup();
+      cam::Tool flat = Ball(6.0, 1);
+      flat.type = cam::ToolType::Flat;
+      setup.tools[0] = flat;
+      setup.stock.margin = {0.0, 0.0, 1.0};
+      setup.stock.bottomMargin = 0.0;
+      setup.safeZ = 30.0;
+      cam::Operation rough;
+      rough.id = 1;
+      rough.type = cam::OpType::SurfaceParallel;
+      rough.toolNumber = 1;
+      rough.topZ = 21.0;
+      rough.bottomZ = 0.0;
+      rough.stepdown = 7.0;
+      rough.stepover = stepover;
+      rough.cutAngleDeg = angle;
+      setup.operations = {rough};
+      const Cut c = Generate(setup, bodies);
+      const cam::Verdict v = cam::VerifyGcode(c.gcode, setup, bodies, 0.25);
+      INFO("stepover " << stepover << ", angle " << angle << ": gouge "
+                       << v.maxGouge << " at " << v.gougeAt.x << ", "
+                       << v.gougeAt.y);
+      CHECK(v.maxGouge <= 0.25 * 1.5);
+    }
+}

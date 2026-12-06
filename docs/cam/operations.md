@@ -679,6 +679,11 @@ two are independent.
   `sample_step_mm` along. Passes are ordered nearest end to nearest end and
   neighbouring passes are linked by a cut straight across rather than a lift,
   which also keeps a ball's rim out of the uncut strip beside a steep groove.
+  A link is cut only where the cutter-location surface, read bilinearly every
+  half cell, stays under it to within 0.02 mm (`LinkClears`); otherwise it
+  lifts. A rough's pass ends lie out in the ring round the part, and on a
+  blank the part's own size the straight link from one to the next cut a
+  corner off the part at the layer's depth.
   A pass ends at any sample with an unreached cell among its four neighbours,
   and takes the highest of four where they differ steeply, so bilinear
   interpolation cannot undercut a cliff or a masked cell.

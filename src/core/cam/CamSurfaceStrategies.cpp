@@ -59,10 +59,50 @@ namespace {
 // runs below by the sagitta, which for a 0.9 mm step on a 30 mm crown is
 // 3 microns. Anything further apart than a couple of stepovers is a real gap
 // -- a hole in the region, or the far side of it -- and gets the lift.
-void EmitSurfacePasses(
-    Toolpath& tp, const Setup& setup, const Tool& tool,
-    const std::vector<SurfacePath>& passes, double linkWithin,
-    const std::function<double(const glm::dvec3&)>& floorAt) {
+//
+// "Safe over one stepover" holds where the surface between the two ends is
+// the surface the passes ran on. It does not beside a convex corner of the
+// part: a rough's passes end out in the ring round it, and the straight line
+// from one end to the next cut the corner off at the floor -- 15 mm deep on a
+// relief, at the depth of every layer. So a link is cut only where `surface`
+// (the lowest the tool centre may stand, on the grid the passes were planned
+// on, read bilinearly) stays under it the whole way, every half cell, within
+// kLinkSag. Otherwise it lifts. Bilinear and not the highest of the cells
+// round a point: on a slope that stands a cell's rise above the surface and
+// refused a quarter of a relief's links, while a corner the tool's own
+// radius rounds is millimetres high on this surface either way.
+constexpr double kLinkSag = 0.02; // mm: the convex chord the comment allows
+double Bilinear(const HeightMap& m, double x, double y) {
+  const double fx = std::clamp((x - m.x0) / m.res - 0.5, 0.0, m.nx - 1.0);
+  const double fy = std::clamp((y - m.y0) / m.res - 0.5, 0.0, m.ny - 1.0);
+  const int i = std::min(static_cast<int>(fx), m.nx - 2 < 0 ? 0 : m.nx - 2);
+  const int j = std::min(static_cast<int>(fy), m.ny - 2 < 0 ? 0 : m.ny - 2);
+  const int i1 = std::min(i + 1, m.nx - 1), j1 = std::min(j + 1, m.ny - 1);
+  const double u = fx - i, v = fy - j;
+  return (1 - u) * (1 - v) * m.At(i, j) + u * (1 - v) * m.At(i1, j) +
+         (1 - u) * v * m.At(i, j1) + u * v * m.At(i1, j1);
+}
+
+bool LinkClears(const HeightMap& surface, double lift, const glm::dvec3& a,
+                const glm::dvec3& b) {
+  if (surface.nx <= 0 || surface.ny <= 0)
+    return true;
+  const double len = glm::length(glm::dvec2(b - a));
+  const int n =
+      std::max(1, static_cast<int>(std::ceil(len / (0.5 * surface.res))));
+  for (int k = 0; k <= n; k++) {
+    const glm::dvec3 p = a + (b - a) * (static_cast<double>(k) / n);
+    if (Bilinear(surface, p.x, p.y) + lift > p.z + kLinkSag)
+      return false;
+  }
+  return true;
+}
+
+void EmitSurfacePasses(Toolpath& tp, const Setup& setup, const Tool& tool,
+                       const std::vector<SurfacePath>& passes,
+                       double linkWithin,
+                       const std::function<double(const glm::dvec3&)>& floorAt,
+                       const HeightMap& surface, double lift) {
   // ORDER them first, nearest end to nearest end, reversing a pass when its
   // far end is the closer one.
   //
@@ -109,7 +149,9 @@ void EmitSurfacePasses(
   for (const SurfacePath& path : tour) {
     if (path.size() < 2)
       continue;
-    const bool linkable = down && glm::length(path.front() - at) <= linkWithin;
+    const bool linkable = down &&
+                          glm::length(path.front() - at) <= linkWithin &&
+                          LinkClears(surface, lift, at, path.front());
     if (linkable) {
       Emit(tp, Move::Kind::Cut, path.front(), tool.feedCut);
     } else {
@@ -1201,7 +1243,7 @@ void GenerateSurface(const Setup& setup, const Operation& op, const Tool& tool,
       if (!r.passes.empty()) {
         emitted += r.passes.size();
         EmitSurfacePasses(tp, setup, tool, r.passes, req.stepover_mm * 2.0,
-                          layerAt);
+                          layerAt, target, 0.0);
       }
       above = f;
     }
@@ -1264,7 +1306,7 @@ void GenerateSurface(const Setup& setup, const Operation& op, const Tool& tool,
       op.type == OpType::SurfaceParallel
           ? std::clamp(op.stepover.value, 0.02, 0.95) * tool.diameter.value
           : (op.zStep > 0.0 ? op.zStep : tool.diameter * 0.1);
-  EmitSurfacePasses(tp, setup, tool, passes, step * 2.0, floorAt);
+  EmitSurfacePasses(tp, setup, tool, passes, step * 2.0, floorAt, cl.z, lift);
 }
 
 } // namespace
