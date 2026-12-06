@@ -52,7 +52,8 @@ std::vector<char> Field::Own(const Route& r) const {
 
 FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
                       const std::vector<char>& own,
-                      std::vector<FieldGap>* perLeaf) const {
+                      std::vector<FieldGap>* perLeaf,
+                      double stopBelowMm) const {
   FieldGap best;
   if (perLeaf)
     perLeaf->assign(m_leaves.size(), FieldGap{});
@@ -122,6 +123,8 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
         g.at = pt.p;
         g.inside = inside;
         g.deflectionMm = defl;
+        if (gap < stopBelowMm && perLeaf == nullptr)
+          return g;
       }
     }
     if (!g.any)
@@ -299,11 +302,28 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
 
 uint64_t Leaves::MadeCount() { return g_leavesMade.load(); }
 
-uint64_t Leaves::Key(const Box& reads) const {
+namespace {
+
+// Whether `b` meets `reads`, its boxes' bound asked first: most leaves of a
+// car are nowhere near one route.
+struct ReachTest {
+  const Reach& reads;
+  Box bound;
+  explicit ReachTest(const Reach& r) : reads(r) {
+    for (const Box& x : r.boxes)
+      bound.Add(x);
+  }
+  bool Meets(const Box& b) const { return bound.Meets(b) && reads.Meets(b); }
+};
+
+} // namespace
+
+uint64_t Leaves::Key(const Reach& reads) const {
+  const ReachTest test(reads);
   inputhash::Hasher h;
   uint64_t n = 0;
   for (const L& l : m_leaves)
-    if (l.leaf.box.Meets(reads)) {
+    if (test.Meets(l.leaf.box)) {
       h.U64(l.identity);
       n++;
     }
@@ -311,15 +331,16 @@ uint64_t Leaves::Key(const Box& reads) const {
   return h.Digest();
 }
 
-std::shared_ptr<const Field> Leaves::Take(const Box& reads) const {
+std::shared_ptr<const Field> Leaves::Take(const Reach& reads) const {
+  const ReachTest test(reads);
   std::vector<const CADShape*> shapes;
   for (const L& l : m_leaves)
-    if (l.leaf.box.Meets(reads))
+    if (test.Meets(l.leaf.box))
       shapes.push_back(l.shape);
   collide::WarmAll(shapes);
   std::vector<FieldLeaf> leaves;
   for (const L& l : m_leaves)
-    if (l.leaf.box.Meets(reads)) {
+    if (test.Meets(l.leaf.box)) {
       FieldLeaf f = l.leaf;
       f.mesh = collide::Cached(*l.shape);
       leaves.push_back(std::move(f));

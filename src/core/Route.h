@@ -185,6 +185,40 @@ struct Box {
   }
 };
 
+// A region as boxes along a run: what a route's solve can read
+// (Solved::reads). A tube of boxes rather than one round the whole run, so
+// a long diagonal run or a loom across a car reads the bodies near it, not
+// everything in its bounding box.
+struct Reach {
+  std::vector<Box> boxes;
+  bool Empty() const { return boxes.empty(); }
+  bool Meets(const Box& b) const {
+    for (const Box& x : boxes)
+      if (x.Meets(b))
+        return true;
+    return false;
+  }
+  // `line` (a run's samples, in order) cut into pieces about `pieceMm`
+  // long, each piece's box grown by `byMm`.
+  void AddLine(const std::vector<glm::dvec3>& line, double pieceMm,
+               double byMm) {
+    Box b;
+    double s = 0.0;
+    for (size_t i = 0; i < line.size(); i++) {
+      b.Add(line[i]);
+      if (i + 1 < line.size())
+        s += glm::length(line[i + 1] - line[i]);
+      if (s >= pieceMm || i + 1 == line.size()) {
+        if (i + 1 < line.size()) // the piece's end starts the next
+          b.Add(line[i + 1]);
+        boxes.push_back(b.Grown(byMm));
+        b = Box{};
+        s = 0.0;
+      }
+    }
+  }
+};
+
 // A node as the solve placed it, in the assembly's frame.
 struct SolvedNode {
   uint64_t id = 0;
@@ -278,7 +312,7 @@ struct Solved {
     std::string body;
   };
   std::vector<Steered> steered;
-  Box reads;
+  Reach reads;
 };
 
 // The arc length along `s`'s centreline nearest `p`, and how far `p` is

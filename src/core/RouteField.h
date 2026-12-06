@@ -83,10 +83,13 @@ public:
   // The least gap of `pts` to the bodies, looked for within `horizonMm` of
   // the tube's surface (none nearer: `any` false); leaves marked in `own`
   // skipped. `perLeaf`, when given, gets each leaf's least (any false where
-  // none was within).
-  FieldGap Least(const std::vector<Probe>& pts, double horizonMm,
-                 const std::vector<char>& own,
-                 std::vector<FieldGap>* perLeaf = nullptr) const;
+  // none was within). `stopBelowMm`: the first gap found under it is
+  // answered at once -- a gap the least is no greater than, all a caller
+  // that only asks "nearer than this?" needs.
+  FieldGap
+  Least(const std::vector<Probe>& pts, double horizonMm,
+        const std::vector<char>& own, std::vector<FieldGap>* perLeaf = nullptr,
+        double stopBelowMm = -std::numeric_limits<double>::infinity()) const;
 
   // The gap at one point, to every body but the `own`: Least of one probe.
   FieldGap Gap(const glm::dvec3& point, double radius, double horizonMm,
@@ -135,10 +138,10 @@ public:
   // What a solve that reads `reads` read: a hash over the leaves whose box
   // meets it, in path order, of each one's part instance and version, its
   // hand, its body and its placement. No mesh is touched.
-  uint64_t Key(const Box& reads) const;
+  uint64_t Key(const Reach& reads) const;
   // The leaves whose box meets `reads`, their meshes fetched now (meshing
   // writes the shape: the main thread's job).
-  std::shared_ptr<const Field> Take(const Box& reads) const;
+  std::shared_ptr<const Field> Take(const Reach& reads) const;
 
 private:
   struct L {
@@ -151,7 +154,8 @@ private:
 };
 
 // Hands a solve the field of the box it reads (core/RouteSolve.h).
-using FieldFor = std::function<std::shared_ptr<const Field>(const Box& reads)>;
+using FieldFor =
+    std::function<std::shared_ptr<const Field>(const Reach& reads)>;
 
 // How far past its `clearanceMm` a clearance looks for the nearest body:
 // one further than that is reported as "nothing within" it.

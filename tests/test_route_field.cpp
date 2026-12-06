@@ -106,7 +106,7 @@ struct Scene {
     route::Box all;
     all.Add(glm::dvec3(-1e5));
     all.Add(glm::dvec3(1e5));
-    return leaves.Take(all);
+    return leaves.Take(route::Reach{{all}});
   }
   std::shared_ptr<const route::Solved> Build(const route::Field* f) {
     std::string why;
@@ -372,4 +372,66 @@ TEST_CASE("A steered run is one answer: every time, on any thread, from "
   std::shuffle(leaves.begin(), leaves.end(), rng);
   const route::Field shuffled(leaves);
   CHECK(RunHash(*s.Build(&shuffled)) == first);
+}
+
+TEST_CASE("A tree's branches steered at once are the run steered one by one",
+          "[route]") {
+  // Three ports about a breakout via: a T whose two arms each run through a
+  // block. The branches are steered on every core and taken in order
+  // (docs/assemblies/routing.md#clearance): the answer is the one thread's.
+  Scene s({0, 0, 0}, {1, 0, 0}, {400, 0, 0}, {-1, 0, 0});
+  AddFrame(*s.ports, "c", {200, -300, 0}, {0, 1, 0});
+  s.ports->Regenerate();
+  RouteNode c = s.r.nodes[0];
+  c.id = 3;
+  c.at.anchor.frameId = s.ports->GetFeature(2)->GetId();
+  RouteNode t;
+  t.id = 4;
+  t.kind = RouteNodeKind::Via;
+  t.at.occurrenceId = s.pOcc;
+  t.pointMm = {200, 0, 0};
+  s.r.nodes.push_back(c);
+  s.r.nodes.push_back(t);
+  s.r.segments = {{1, 4}, {4, 2}, {4, 3}};
+  s.r.slackPct = 0.0;
+  s.r.clearanceMm = 4.0;
+  // one block across the first arm, a second (another placement of it)
+  // across the third
+  s.SetBlock({90, -10, -20}, {30, 30, 40});
+  Occurrence o;
+  o.name = "Block 2";
+  o.partId = 2;
+  o.fixed = true;
+  o.position = {95.0, -115.0, 0.0};
+  s.a.AddOccurrence(o);
+  const auto field = s.Field();
+  REQUIRE(field->Leaves().size() == 2);
+
+  const auto hashOf = [](const route::Solved& b) {
+    inputhash::Hasher h;
+    for (const route::Solved::Branch& br : b.branches)
+      for (const glm::dvec3& p : br.samples) {
+        h.F64(p.x);
+        h.F64(p.y);
+        h.F64(p.z);
+      }
+    for (const route::Solved::Steered& st : b.steered) {
+      h.F64(st.at.x);
+      h.F64(st.at.y);
+      h.F64(st.at.z);
+    }
+    return h.Digest();
+  };
+  ::setenv("LOBOLE_SWEEP_THREADS", "1", 1);
+  const auto one = s.Build(field.get());
+  ::unsetenv("LOBOLE_SWEEP_THREADS");
+  const auto many = s.Build(field.get());
+  REQUIRE(one->branches.size() == 3);
+  CHECK(hashOf(*one) == hashOf(*many));
+  CHECK_FALSE(many->steered.empty());
+  CHECK(many->steered.size() <= 8); // the route's budget, over its branches
+  const route::Check* row = Row(*many, "clearance");
+  REQUIRE(row != nullptr);
+  INFO(row->note);
+  CHECK(row->status == "pass");
 }

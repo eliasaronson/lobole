@@ -287,7 +287,7 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
             ? route::Build(r, *section, res, &why)
             : route::BuildAround(
                   r, *section, res, &why,
-                  [&](const route::Box& reads)
+                  [&](const route::Reach& reads)
                       -> std::shared_ptr<const route::Field> {
                     const route::Leaves& all = allLeaves();
                     fieldKey = all.Key(reads);

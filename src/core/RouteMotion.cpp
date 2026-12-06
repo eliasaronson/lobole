@@ -105,19 +105,18 @@ Neighbours::Neighbours(const AssemblyDocument& asmDoc,
 Neighbours::Gap Neighbours::Clearance(const Route& r, const Solved& s,
                                       const Resolution& res, double horizonMm,
                                       std::vector<Gap>* nearest) const {
-  Box run;
   double rMax = 0.0;
-  for (const Solved::Branch& b : s.branches) {
+  for (const Solved::Branch& b : s.branches)
     rMax = std::max(rMax, 0.5 * b.diameterMm);
-    for (const glm::dvec3& p : b.samples)
-      run.Add(p);
-  }
+  Reach run;
+  for (const Solved::Branch& b : s.branches)
+    run.AddLine(b.samples, horizonMm + rMax, horizonMm + rMax);
   if (run.Empty()) {
     if (nearest)
       nearest->clear();
     return {};
   }
-  const auto field = m_leaves.Take(run.Grown(horizonMm + rMax));
+  const auto field = m_leaves.Take(run);
   return field->Worst(r, s, res.nodes, horizonMm, nearest);
 }
 
