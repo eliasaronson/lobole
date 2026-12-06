@@ -65,10 +65,10 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
     rMax = std::max(rMax, pt.radius);
   }
   const double reachOut = horizonMm + rMax;
-  const Box near = run.Grown(reachOut);
+  const Box within = run.Grown(reachOut);
   for (size_t li = 0; li < m_leaves.size(); li++) {
     const FieldLeaf& l = m_leaves[li];
-    if ((li < own.size() && own[li]) || !l.box.Meets(near) || !l.mesh ||
+    if ((li < own.size() && own[li]) || !l.box.Meets(within) || !l.mesh ||
         l.mesh->Empty())
       continue;
     const double defl = l.mesh->Deflection();
