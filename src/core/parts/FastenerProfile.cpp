@@ -33,6 +33,17 @@ const std::vector<Profile>& Table() {
        Drive::Hex, "", false, true},
       {"iso4032", "iso4032def", "ISO 4032", "hex nut", Kind::Nut, Head::None,
        Drive::None, "", false},
+      // Prevailing-torque (lock) nuts, the ones a positive locking rule
+      // names (FS T 10.2.2): nylon insert to 80 C, all-metal above it.
+      // ISO 7040's table gives the height with its insert as h_max and the
+      // flats as s_max; the nut builder reads those where m and s_nom are
+      // absent.
+      {"iso7040", "iso7040def", "ISO 7040",
+       "prevailing torque hex nut (nylon insert)", Kind::Nut, Head::None,
+       Drive::None, "", false},
+      {"iso7042", "iso7042def", "ISO 7042",
+       "prevailing torque hex nut (all-metal)", Kind::Nut, Head::None,
+       Drive::None, "", false},
       {"iso7089", "iso7089def", "ISO 7089", "plain washer", Kind::Washer,
        Head::None, Drive::None, "", false},
   };

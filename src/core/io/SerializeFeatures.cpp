@@ -2341,7 +2341,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
     {"Fastener", 69,
      "standard: iso4762|iso14579|iso4017|iso10642|iso7380 (screws), "
      "asme_b18_3 (inch socket head cap screw, size a UNC designation such as "
-     "1/4-20), iso4032 (nut), iso7089 (washer); size (a key in that table, "
+     "1/4-20), iso4032, iso7040, iso7042 (nuts: plain, nylon-insert and "
+     "all-metal lock nuts), iso7089 (washer); size (a key in that table, "
      "e.g. M6); length "
      "(+_expr) mm — under the head, or OVERALL for a countersunk one, and "
      "omitted for a nut or a washer; drive?: leave empty for the one the "

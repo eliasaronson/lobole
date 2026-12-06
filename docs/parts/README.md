@@ -19,7 +19,8 @@ is the one place the directory name is written, under `DataDir()`
 
 | file | from | licence |
 |---|---|---|
-| `iso4762def.csv`, `iso14579def.csv`, `iso4017head.csv`, `iso10642def.csv`, `iso7380def.csv`, `iso4032def.csv`, `iso7089def.csv`, `iso888length.csv`, `iso10664def.csv` (torx lobes), `iso4757def.csv` (Phillips, unused) | FreeCAD Fasteners Workbench | GPL-2.0-or-later |
+| `iso4762def.csv`, `iso14579def.csv`, `iso4017head.csv`, `iso10642def.csv`, `iso7380def.csv`, `iso4032def.csv`, `iso7040def.csv`, `iso7089def.csv`, `iso888length.csv`, `iso10664def.csv` (torx lobes), `iso4757def.csv` (Phillips, unused) | FreeCAD Fasteners Workbench | GPL-2.0-or-later |
+| `iso7042def.csv` | typed from ISO 7042:2012, Table 1 (no permissive table carries it) | — |
 | `clearance_hole_sizes.csv`, `tap_hole_sizes.csv` (metric rows only) | bd_warehouse | Apache-2.0 |
 | `asmeb18_3def.csv` | typed from ASME B18.3-2012 Table 1 ([inch screws](#inch-screws-asme-b183)) | the standard's numbers |
 
@@ -64,6 +65,8 @@ standard.
 | `iso7380` | button head socket screw | under the head |
 | `iso10642` | countersunk socket head screw | overall |
 | `iso4032` | hex nut | — |
+| `iso7040` | prevailing torque hex nut, nylon insert (to 80 °C) | — |
+| `iso7042` | prevailing torque hex nut, all-metal | — |
 | `iso7089` | plain washer | — |
 | `asme_b18_3` | socket head cap screw, inch (UNC) | under the head |
 

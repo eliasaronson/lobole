@@ -1,0 +1,16 @@
+# Typed from ISO 7042:2012 (prevailing torque type all-metal hex nuts,
+# style 2), Table 1: m the nut's height (maximum), s across flats
+# (nominal), e across corners (minimum), dw the bearing face (minimum).
+# No permissively licensed table carried them (FreeCAD_FastenersWB has
+# none); the columns are the ones iso4032def.csv names. See
+# docs/parts/README.md.
+"ISO7042def"
+"Dia","P","m","s_nom","e","dw"
+"M5",0.8,5.1,8.0,8.79,6.9
+"M6",1.0,6.0,10.0,11.05,8.9
+"M8",1.25,8.0,13.0,14.38,11.6
+"M10",1.5,10.0,16.0,17.77,14.6
+"M12",1.75,12.0,18.0,20.03,16.6
+"M16",2.0,16.4,24.0,26.75,22.5
+"M20",2.5,20.3,30.0,32.95,27.7
+"M24",3.0,23.9,36.0,39.55,33.2

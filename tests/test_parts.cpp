@@ -341,8 +341,8 @@ TEST_CASE("parts: the shipped tables all load", "[parts]") {
   for (const char* standard :
        {"iso4762def", "iso4032def", "iso7089def", "iso888length", "iso4757def",
         "iso10664def", "iso14579def", "iso4017head", "iso10642def",
-        "iso7380def", "asmeb18_3def", "clearance_hole_sizes",
-        "tap_hole_sizes"}) {
+        "iso7380def", "asmeb18_3def", "iso7040def", "iso7042def",
+        "clearance_hole_sizes", "tap_hole_sizes"}) {
     INFO(standard << ": " << error);
     CHECK(parts::Load(standard, &error) != nullptr);
   }
@@ -361,8 +361,8 @@ TEST_CASE("parts: the build stages the tables where the app looks", "[parts]") {
   for (const char* standard :
        {"iso4762def", "iso4032def", "iso7089def", "iso888length", "iso4757def",
         "iso10664def", "iso14579def", "iso4017head", "iso10642def",
-        "iso7380def", "asmeb18_3def", "clearance_hole_sizes",
-        "tap_hole_sizes"}) {
+        "iso7380def", "asmeb18_3def", "iso7040def", "iso7042def",
+        "clearance_hole_sizes", "tap_hole_sizes"}) {
     INFO(standard);
     CHECK(fs::exists(staged / (std::string(standard) + ".csv")));
   }
@@ -577,6 +577,40 @@ double TorxArea(double A, double B, double Re) {
 }
 
 } // namespace
+
+TEST_CASE("parts: a lock nut is as tall as its insert", "[parts]") {
+  // ISO 7040's table gives the nylon-insert nut's height as h_max and its
+  // flats as s_max (no m, no s_nom); built from the plain nut's columns it
+  // refused, and as a plain nut it would be 2 mm short at M8 -- the two
+  // threads that must project past it (FS T 10.2.4) would be counted on a
+  // nut that is not there. ISO 7042's all-metal one is typed from the
+  // standard with the plain nut's columns.
+  const SourceTables tables;
+  std::string error;
+  for (const char* standard : {"iso7040", "iso7042"}) {
+    INFO(standard << ": " << error);
+    const auto dims = parts::Dimensions(standard, "M8", &error);
+    REQUIRE(dims.has_value());
+    const double height =
+        dims->count("h_max") ? dims->at("h_max") : dims->at("m");
+    const double flats =
+        dims->count("s_max") ? dims->at("s_max") : dims->at("s_nom");
+    Document doc;
+    BuildVolume(standard, "M8", 0.0, doc);
+    REQUIRE(doc.GetBodies().size() == 1);
+    glm::dvec3 lo(0.0), hi(0.0);
+    doc.GetBodies()[0].shape.GetBoundingBox(lo, hi);
+    CHECK_THAT(hi.z - lo.z, WithinAbs(height, 1e-3));
+    CHECK_THAT(std::min(hi.x - lo.x, hi.y - lo.y), WithinAbs(flats, 1e-3));
+  }
+  // and the plain nut's is shorter than the lock nut's: the reason to
+  // name the standard
+  const auto plain = parts::Dimensions("iso4032", "M8", &error);
+  const auto lock = parts::Dimensions("iso7040", "M8", &error);
+  REQUIRE(plain.has_value());
+  REQUIRE(lock.has_value());
+  CHECK(lock->at("h_max") > plain->at("m") + 2.0);
+}
 
 TEST_CASE("parts: a nut and a washer are their standards' own numbers",
           "[parts]") {

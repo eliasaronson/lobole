@@ -306,8 +306,11 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
     }
     solid = disc.Difference(hole);
   } else if (profile->kind == parts::Kind::Nut) {
-    const std::optional<double> acrossFlats = First(*dims, {"s_nom", "s"});
-    const std::optional<double> height = First(*dims, {"m"});
+    // (a prevailing-torque nut's table names its overall height, insert
+    // included, h_max, and its flats s_max: ISO 7040)
+    const std::optional<double> acrossFlats =
+        First(*dims, {"s_nom", "s", "s_max"});
+    const std::optional<double> height = First(*dims, {"m", "h_max"});
     if (!acrossFlats || !height) {
       missing({"s_nom", "m"});
       return false;

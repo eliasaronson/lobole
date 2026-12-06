@@ -817,8 +817,8 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                   "inside " +
                   stack.back().part +
                   ", which is a blind hole. Tap it and leave the nut off.");
-    const auto m =
-        CompanionDim(request.nut, parts::Kind::Nut, fit.size, {"m"}, &why);
+    const auto m = CompanionDim(request.nut, parts::Kind::Nut, fit.size,
+                                {"m", "h_max"}, &why);
     if (!m)
       return fail(why);
     nutHeight = *m;
