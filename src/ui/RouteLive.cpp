@@ -61,12 +61,12 @@ TooNear(const Route& r, const route::Solved& s,
     for (const route::Probe& pt : route::BranchProbes(b, nodes)) {
       const route::FieldGap g =
           field.Least({pt}, clearance, own, nullptr, clearance - 1e-9);
-      const bool near = g.any && g.gapMm < clearance - 1e-9;
-      if (near && !open)
+      const bool tooNear = g.any && g.gapMm < clearance - 1e-9;
+      if (tooNear && !open)
         out.emplace_back();
-      if (near)
+      if (tooNear)
         out.back().push_back(pt.p);
-      open = near;
+      open = tooNear;
     }
   }
   // a single probe is drawn as a short stretch: repeat it

@@ -983,6 +983,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     const Route* h = s_App->assembly->FindRouteById(hose);
     IM_CHECK(h->solved != nullptr);
     IM_CHECK(h->solved->steered.empty()); // clear where it stands
+    // the live part: the route writes the document itself
     const Document* part = ui::PartDocById(*s_App, h->partId);
     IM_CHECK_SILENT(part != nullptr);
     const uint64_t partVersion = part->Version();
@@ -1017,12 +1018,13 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
       IM_CHECK(!L.steered.empty());
     }
     GuiShot(ctx, "routes_live_clearance");
-    // the part is as it was: a drag does not sweep
+    // the live part, as it was: a drag does not sweep
     IM_CHECK_EQ(ui::PartDocById(*s_App, h->partId)->Version(), partVersion);
     ctx->MouseUp(ImGuiMouseButton_Left);
     ctx->Yield(3);
     h = s_App->assembly->FindRouteById(hose);
     IM_CHECK(h->error.empty());
+    // the live part, rewritten at release
     IM_CHECK(ui::PartDocById(*s_App, h->partId)->Version() != partVersion);
     IM_CHECK(!h->solved->steered.empty());
     bool pass = false;

@@ -243,10 +243,10 @@ Span Taut(const Ends& e) {
   return Member(e, c, s, bestU(s));
 }
 
-Span TautNear(const Ends& e, const Span& near) {
+Span TautNear(const Ends& e, const Span& from) {
   const double c = Scale(e);
-  const double a = glm::length(near.m0), b = glm::length(near.m1);
-  const double cn = std::max(glm::length(near.p1 - near.p0), 1e-3);
+  const double a = glm::length(from.m0), b = glm::length(from.m1);
+  const double cn = std::max(glm::length(from.p1 - from.p0), 1e-3);
   if (!(a > 1e-12) || !(b > 1e-12))
     return Taut(e);
   const double s0 =

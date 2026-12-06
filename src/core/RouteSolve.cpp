@@ -2530,21 +2530,21 @@ std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to) {
     return out;
   for (const Solved::Steered& st : s.steered) {
     // the declared node nearest it, where the solve read it
-    size_t near = SIZE_MAX;
-    double nearD = std::numeric_limits<double>::infinity();
+    size_t closest = SIZE_MAX;
+    double closestD = std::numeric_limits<double>::infinity();
     for (size_t i = 0; i < s.nodes.size(); i++) {
       const glm::dvec3 at(s.nodeFrames[i][3]);
       const double d = glm::length(st.at - at);
-      if (d < nearD) {
-        nearD = d;
-        near = i;
+      if (d < closestD) {
+        closestD = d;
+        closest = i;
       }
     }
-    if (near == SIZE_MAX)
+    if (closest == SIZE_MAX)
       continue;
     for (const ResolvedNode& n : to.nodes)
-      if (n.id == s.nodes[near].id) {
-        const glm::dmat4 carry = n.frame * glm::inverse(s.nodeFrames[near]);
+      if (n.id == s.nodes[closest].id) {
+        const glm::dmat4 carry = n.frame * glm::inverse(s.nodeFrames[closest]);
         out.push_back({glm::dvec3(carry * glm::dvec4(st.at, 1.0)), st.body});
       }
   }
