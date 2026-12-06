@@ -539,7 +539,7 @@ def undertray_regions(d, DB, faces, created_by):
             thin.append(f)
         elif n[2] > 0.999 and abs(f["centroid"][2] - z_thick) < 0.3:
             thick.append(f)
-        elif abs(n[0] + s) < 1e-3 and abs(n[2] - c) < 1e-3:
+        elif s > 0 and abs(n[0] + s) < 1e-3 and abs(n[2] - c) < 1e-3:
             thick.append(f)            # the diffuser ramp's top
         elif abs(abs(n[1]) - 1) < 1e-6 and abs(abs(f["centroid"][1]) -
                                                (B.FLOOR_HALF - B.FENCE)) \
@@ -556,6 +556,7 @@ def undertray_regions(d, DB, faces, created_by):
          "layup": L.sandwich(B.THICK, B.FACE, [1, 0, 0])},
         {"faces": [ref(f) for f in fence],
          "layup": L.monolithic(B.FENCE, [1, 0, 0])}]
+    regions = [r for r in regions if r["faces"]]     # no diffuser: no fences
     return regions, {"thin": len(thin), "thick": len(thick),
                      "fence": len(fence)}
 

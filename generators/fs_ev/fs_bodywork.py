@@ -149,9 +149,12 @@ def side_y(g, x):
     return max(_y_on(up, x) + up["od"] / 2.0, _y_on(lo, x) + lo["od"] / 2.0)
 
 
-def undertray(g):
+def undertray(g, diffuser_deg=None):
     """The floor's zones in plan (x, y), the diffuser's side profile and the
-    fences, with the numbers the checks read."""
+    fences, with the numbers the checks read. `diffuser_deg` overrides
+    DIFFUSER_DEG (the CFD's variants, cfd/geometry.py); 0 is no diffuser:
+    the floor ends at the rear plane, no ramp and no fences."""
+    deg = DIFFUSER_DEG if diffuser_deg is None else diffuser_deg
     xs = [X_FLOOR0]
     mh_x = _member(g, "Main hoop")["points"][0][0]
     rr = _member(g, "Rear lower rail L")
@@ -166,7 +169,7 @@ def undertray(g):
     outer_l = [(X_FLOOR0, FLOOR_HALF), (x_end, FLOOR_HALF)] + \
         list(reversed(inner))
     outer_r = [(x, -y) for x, y in outer_l]
-    t = math.tan(math.radians(DIFFUSER_DEG))
+    t = math.tan(math.radians(deg))
     import fs_aero as A
     x_te = A.REAR_TIRE_TE_X + 250.0 - A.MARGIN - 38.0   # behind the tires,
     #                 short of T 8.2.3a with the fences' rounds to spare
@@ -177,13 +180,16 @@ def undertray(g):
              (x_te, FENCE_TOP[1]), (FENCE_X0, FENCE_TOP[0])]
     area_thin = poly_area(centre)
     area_thick = 2 * poly_area(outer_l)
-    ramp_len = (x_te - x_d0) / math.cos(math.radians(DIFFUSER_DEG))
+    ramp_len = (x_te - x_d0) / math.cos(math.radians(deg))
     area_ramp = ramp_len * 2 * FLOOR_HALF
     area_fence = 2 * poly_area(fence)
+    if deg <= 0.0:
+        ramp, fence, x_te, z_te = None, None, x_d0, RIDE_Z
+        area_ramp = area_fence = 0.0
     vents = sum(math.pi * VENT_D ** 2 / 4.0 for _ in VENTS)
     return {"centre": centre, "outer_l": outer_l, "outer_r": outer_r,
             "ramp": ramp, "fence": fence, "x_te": x_te, "z_te": z_te,
-            "x_diff0": x_d0,
+            "x_diff0": x_d0, "diffuser_deg": deg,
             "areas_m2": {"thin_5mm": area_thin * 1e-6,
                          "thick_10mm": area_thick * 1e-6,
                          "diffuser_10mm": area_ramp * 1e-6,
@@ -653,11 +659,13 @@ def build_undertray(d, U, fem=False):
                      T._poly(p))
         parts.append(_extrude(d, f"Floor outboard {tag} (10 mm sandwich)", sk,
                               THICK))
-    sk = _sketch(d, "Diffuser profile", T._plane_xz(FLOOR_HALF),
-                 T._poly(U["ramp"]))
-    parts.append(_extrude(d, "Diffuser (10 mm sandwich)", sk,
-                          2 * FLOOR_HALF))
-    for tag, yf in (("L", FLOOR_HALF), ("R", -FLOOR_HALF + FENCE)):
+    if U["ramp"] is not None:
+        sk = _sketch(d, "Diffuser profile", T._plane_xz(FLOOR_HALF),
+                     T._poly(U["ramp"]))
+        parts.append(_extrude(d, "Diffuser (10 mm sandwich)", sk,
+                              2 * FLOOR_HALF))
+    for tag, yf in (() if U["fence"] is None else
+                    (("L", FLOOR_HALF), ("R", -FLOOR_HALF + FENCE))):
         sk = _sketch(d, f"Fence {tag} profile", T._plane_xz(yf),
                      T._poly(U["fence"]))
         parts.append(_extrude(d, f"Diffuser fence {tag}", sk, FENCE))
@@ -749,9 +757,9 @@ def face_on(faces, normal, p, what, largest=False):
 
 
 def ramp_z(U, x, top=True):
-    t = math.tan(math.radians(DIFFUSER_DEG))
-    return RIDE_Z + (x - U["x_diff0"]) * t + (THICK / math.cos(
-        math.radians(DIFFUSER_DEG)) if top else 0.0)
+    a = math.radians(U["diffuser_deg"])
+    return RIDE_Z + (x - U["x_diff0"]) * math.tan(a) + (
+        THICK / math.cos(a) if top else 0.0)
 
 
 def undertray_supports(D, faces):
@@ -773,8 +781,8 @@ def undertray_cases(D, faces):
     that move most (the diffuser's trailing corner down, a fence's top
     rear corner inboard, the floor's front outer corner down)."""
     U = D["undertray"]
-    s = math.sin(math.radians(DIFFUSER_DEG))
-    c = math.cos(math.radians(DIFFUSER_DEG))
+    s = math.sin(math.radians(U["diffuser_deg"]))
+    c = math.cos(math.radians(U["diffuser_deg"]))
     ramp_n = [-s, 0.0, c]
     zt = RIDE_Z + THICK
     xt = U["x_te"]
@@ -793,17 +801,28 @@ def undertray_cases(D, faces):
     case("T 8.3.1 200 N on the centre floor between the crosses", "T 8.3.1",
          [0, 0, 1], (910.0, 0.0, RIDE_Z + THIN), T831_N, [0.0, 0.0, -1.0],
          T831_R, T831_MAX_MM)
-    xr = xt - T831_R - 6.0
-    case("T 8.3.1 200 N on the diffuser's trailing half", "T 8.3.1", ramp_n,
-         (xr, 0.0, ramp_z(U, xr)), T831_N, [0.0, 0.0, -1.0], T831_R,
-         T831_MAX_MM)
-    xc = xt - 8.0
-    case("T 8.3.2 50 N down at the diffuser's trailing corner", "T 8.3.2",
-         ramp_n, (xc, FLOOR_HALF - FENCE - 8.0, ramp_z(U, xc)), T832_N,
-         [0.0, 0.0, -1.0], POINT_R, T832_MAX_MM)
-    case("T 8.3.2 50 N inboard at a fence's top rear corner", "T 8.3.2",
-         [0, 1, 0], (xt - 10.0, FLOOR_HALF, FENCE_TOP[1] - 10.0), T832_N,
-         [0.0, -1.0, 0.0], POINT_R, T832_MAX_MM, largest=True)
+    if U["ramp"] is not None:
+        xr = xt - T831_R - 6.0
+        case("T 8.3.1 200 N on the diffuser's trailing half", "T 8.3.1",
+             ramp_n, (xr, 0.0, ramp_z(U, xr)), T831_N, [0.0, 0.0, -1.0],
+             T831_R, T831_MAX_MM)
+        xc = xt - 8.0
+        case("T 8.3.2 50 N down at the diffuser's trailing corner",
+             "T 8.3.2", ramp_n, (xc, FLOOR_HALF - FENCE - 8.0,
+                                 ramp_z(U, xc)), T832_N, [0.0, 0.0, -1.0],
+             POINT_R, T832_MAX_MM)
+        case("T 8.3.2 50 N inboard at a fence's top rear corner", "T 8.3.2",
+             [0, 1, 0], (xt - 10.0, FLOOR_HALF, FENCE_TOP[1] - 10.0),
+             T832_N, [0.0, -1.0, 0.0], POINT_R, T832_MAX_MM, largest=True)
+    else:
+        # no diffuser: the floor's trailing edge, behind its last mounts
+        xr = xt - T831_R - 6.0
+        case("T 8.3.1 200 N on the centre floor at its trailing edge",
+             "T 8.3.1", [0, 0, 1], (xr, 0.0, RIDE_Z + THIN), T831_N,
+             [0.0, 0.0, -1.0], T831_R, T831_MAX_MM)
+        case("T 8.3.2 50 N down at the floor's rear outer corner",
+             "T 8.3.2", [0, 0, 1], (xt - 8.0, FLOOR_HALF - 8.0, zt), T832_N,
+             [0.0, 0.0, -1.0], POINT_R, T832_MAX_MM)
     case("T 8.3.2 50 N down at the floor's front outer corner", "T 8.3.2",
          [0, 0, 1], (X_FLOOR0 + 8.0, FLOOR_HALF - 8.0, zt), T832_N,
          [0.0, 0.0, -1.0], POINT_R, T832_MAX_MM)

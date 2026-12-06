@@ -65,11 +65,24 @@ def car_mass_kg():
     return m + sum(CM.NOT_MODELLED_KG.values())
 
 
-def aero_cla():
-    """ClA (m^2) from the aero stage's HAND ESTIMATE (aero.json
-    aero_forces: wings only, 2D section CL 1.8 on the planform, no floor; the
-    stage says it can be wrong by a factor of two either way). Returns
-    (ClA, front share)."""
+CFD_JSON = os.path.join(HERE, "cfd", "aero_cfd.json")
+
+
+def aero_cfd():
+    """The CFD's summary (cfd/aero_cfd.json: OpenFOAM on the car as built
+    and its diffuser variants, cfd/README.md), or None."""
+    try:
+        with open(CFD_JSON) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def aero_hand():
+    """ClA (m^2) and the front share from the aero stage's HAND ESTIMATE
+    (aero.json aero_forces: wings only, 2D section CL 1.8 on the planform,
+    no floor; the stage says it can be wrong by a factor of two either
+    way), the cross-check of the CFD's."""
     try:
         with open(os.path.join(OUT, "aero.json")) as f:
             rows = json.load(f)["aero_forces"]["rows"]
@@ -82,10 +95,21 @@ def aero_cla():
         return 2.4, 0.41
 
 
-CLA, AERO_FRONT = aero_cla()
-# Drag: ASSUMPTION. No CFD; an FS car with full wings has a lift-to-drag
-# ratio of about 2-2.5 (wings, wheels, driver in the open): CdA = ClA / 2.2.
-CDA = CLA / 2.2
+def aero_cla():
+    """(ClA, CdA, front share, source): the CFD's for the car as built
+    (the whole car: wings, floor, diffuser, body, wheels, driver) when
+    cfd/aero_cfd.json is there; else the wings' hand estimate with the
+    drag ASSUMED from a lift-to-drag ratio of 2.2 (an FS car with full
+    wings, wheels and driver in the open is about 2-2.5)."""
+    c = aero_cfd()
+    if c:
+        b = c["configs"][c["built"]]
+        return b["cla_m2"], b["cda_m2"], b["front_pct"] / 100.0, "cfd"
+    cla, front = aero_hand()
+    return cla, cla / 2.2, front, "hand estimate"
+
+
+CLA, CDA, AERO_FRONT, AERO_SOURCE = aero_cla()
 CRR = 0.015           # ASSUMPTION: rolling resistance of a warm slick
 MU = 1.60             # ASSUMPTION: a warm Hoosier-class slick, peak; FS TTC
 #                       data put it at 1.5-1.7 at FS loads (sensitivity below)
@@ -604,6 +628,63 @@ def mass_price(tmin, ef_min, dm=(-10.0, 10.0),
         "yardstick is this run's (scoring_assumptions)"}
 
 
+def _points(q, tmin, ef_min, maps=((35, 0.4), (35, 0.5), (40, 0.4))):
+    """Pack q's points over the five dynamic events against a fixed
+    yardstick (mass_price's sum)."""
+    efm = 2 * ef_min
+    pts = (score(acceleration(q, 80e3)["time_s"], tmin["accel"], 50, 1.7,
+                 0.05)
+           + score(skidpad(q)["time_s"], tmin["skid"], 50, 1.35, 0.05)
+           + score(autocross(q, 80e3)["time_s"], tmin["ax"], 100, 1.4, 0.1))
+    best = 0.0
+    for p_kw, bf in maps:
+        e = endurance(q, p_kw * 1e3, bf)
+        if feasible(e, "forced air"):
+            best = max(best, score(e["time_s"], tmin["end"], 250, 1.5, 0.1)
+                       + 75 * ((efm - min(e["ef"], efm))
+                               / (efm - ef_min)) ** 2)
+    return pts + best
+
+
+def aero_price(tmin, ef_min):
+    """What each aero configuration the CFD solved is worth: its ClA, CdA
+    and front share in the car, its undertray's mass difference from the
+    built one, the built pack (C), scored against THIS run's yardstick so
+    the difference is the aero's alone; and the price of a 0.1 m^2 of
+    ClA and of CdA on their own."""
+    global CLA, CDA, AERO_FRONT
+    c = aero_cfd()
+    if not c:
+        return None
+    pk = PACKS[2]
+    saved = (CLA, CDA, AERO_FRONT)
+    rows = []
+    try:
+        for name, cf in c["configs"].items():
+            CLA, CDA, AERO_FRONT = (cf["cla_m2"], cf["cda_m2"],
+                                    cf["front_pct"] / 100.0)
+            q = dict(pk, d_mass_kg=pk["d_mass_kg"] + cf.get("d_mass_kg", 0.0))
+            rows.append({"config": name, "cla_m2": cf["cla_m2"],
+                         "cda_m2": cf["cda_m2"],
+                         "front_pct": cf["front_pct"],
+                         "d_mass_kg": cf.get("d_mass_kg", 0.0),
+                         "points": round(_points(q, tmin, ef_min), 2)})
+        CLA, CDA, AERO_FRONT = saved
+        base = _points(pk, tmin, ef_min)
+        CLA = saved[0] + 0.1
+        dcl = _points(pk, tmin, ef_min) - base
+        CLA, CDA = saved[0], saved[1] + 0.1
+        dcd = _points(pk, tmin, ef_min) - base
+    finally:
+        CLA, CDA, AERO_FRONT = saved
+    return {"rows": rows, "points_per_0_1_cla": round(dcl, 2),
+            "points_per_0_1_cda": round(dcd, 2),
+            "note": "pack C, forced air, the best of three endurance maps; "
+            "the yardstick is this run's (scoring_assumptions); the front "
+            "share only moves the traction split here (a point mass: no "
+            "balance, no yaw)"}
+
+
 # --- scoring (D 9.1.1, D 9.4) -------------------------------------------
 def score(t, t_min, pmax, tmax_f, pmin_f):
     tmax = tmax_f * t_min
@@ -636,6 +717,7 @@ def main():
            "car": {"mass_kg": round(car_mass_kg(), 1), "driver_kg": S.DRIVER_KG,
                    "m_rot_kg": round(M_ROT, 1), "cla_m2": round(CLA, 2),
                    "aero_front": round(AERO_FRONT, 2), "cda_m2": round(CDA, 2),
+                   "aero_source": AERO_SOURCE,
                    "mu": MU, "mu_endurance": round(MU * MU_ENDURANCE, 3),
                    "ratio": round(RATIO, 3), "v_top_kmh": round(V_TOP * 3.6, 1),
                    "eta_outlet_to_tire": round(ETA, 3),
@@ -706,6 +788,8 @@ def main():
         "infeasible": "a map that does not finish scores 0 in both"}
     out["mass_price"] = mass_price(tmin, ef_min)
     print("mass price", out["mass_price"])
+    out["aero_price"] = aero_price(tmin, ef_min)
+    print("aero price", out["aero_price"])
     out["sensitivity"] = sensitivity(35, 0.6)
     out["lap_trace_pack_A_35kw"] = endurance(PACKS[0], 35e3, 0.6,
                                              record=True)["laps_rows"][0]

@@ -347,7 +347,8 @@ def hand_estimate(D):
                          "downforce_n": round(q * s * cl),
                          "drag_n": round(q * s * cd),
                          "aspect_ratio_effective": round(ar, 2)})
-    return {"label": "HAND ESTIMATE, not computed by the app (no CFD)",
+    return {"label": "HAND ESTIMATE, not computed by the app: the "
+            "cross-check of the CFD's (aero_forces.cfd)",
             "method": hand_estimate.__doc__.split("\n\n")[0].strip()
             if hand_estimate.__doc__ else "",
             "drag_assumed": {"cd0": cd0, "span_efficiency": e,
@@ -357,6 +358,50 @@ def hand_estimate(D):
             "floor's, the body's and the wheels' drag and the floor's "
             "downforce are not estimated",
             "rows": rows}
+
+
+CFD_JSON = os.path.join(HERE, "cfd", "aero_cfd.json")
+
+
+def cfd_forces(hand):
+    """The CFD's forces on the car as built (cfd/aero_cfd.json: OpenFOAM,
+    the half car with a moving ground and turning wheels, k-omega SST;
+    cfd/README.md), each component at 15 and 25 m/s from its coefficient,
+    and the hand estimate's wings beside the CFD's as the cross-check.
+    None when the CFD has not been summarised."""
+    try:
+        with open(CFD_JSON) as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        return None
+    b = c["configs"][c["built"]]
+    rows = []
+    for v in (15.0, 25.0):
+        q = 0.5 * 1.2 * v * v
+        for comp, k in [("car", b)] + sorted(b["components"].items()):
+            rows.append({"component": comp, "speed_m_s": v,
+                         "downforce_n": round(q * k["cla_m2"]),
+                         "drag_n": round(q * k["cda_m2"]),
+                         "front_pct": k.get("front_pct")})
+    cross = []
+    for wn, comp in (("Front wing", "front_wing"), ("Rear wing", "rear_wing")):
+        h = [r for r in hand["rows"] if r["wing"] == wn
+             and r["speed_m_s"] == 25.0][0]
+        cf = [r for r in rows if r["component"] == comp
+              and r["speed_m_s"] == 25.0][0]
+        cross.append({"wing": wn, "speed_m_s": 25.0,
+                      "hand_downforce_n": h["downforce_n"],
+                      "cfd_downforce_n": cf["downforce_n"],
+                      "hand_drag_n": h["drag_n"], "cfd_drag_n": cf["drag_n"],
+                      "cfd_over_hand": round(cf["downforce_n"]
+                                             / h["downforce_n"], 2)})
+    return {"label": "CFD, OpenFOAM (external), not the app: "
+            "generators/fs_ev/cfd/",
+            "config": c["built"], "cla_m2": b["cla_m2"],
+            "cda_m2": b["cda_m2"], "front_pct": b["front_pct"],
+            "mesh": b.get("mesh"), "cells": b.get("cells"),
+            "method": c.get("method"), "rows": rows,
+            "hand_vs_cfd": cross}
 
 
 def build_models(d, D):
@@ -1099,6 +1144,9 @@ def main():
         "sidepod (each sidepod's floor is its own lowest part)"})
     rec.r["not_built"] = []
     rec.r["aero_forces"] = hand_estimate(D)
+    cfd = cfd_forces(rec.r["aero_forces"])
+    if cfd:
+        rec.r["aero_forces"]["cfd"] = cfd
     rec.r["rules"] = rules
     rec.r["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
     with rec.step("save"):
