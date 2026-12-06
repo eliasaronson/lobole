@@ -250,6 +250,10 @@ GLAND_D = {"M20": 20.5, "M12": 12.5}
 GLAND_AF = {"M20": 24.0, "M12": 15.0}
 # the box's three mounting points (bolts through its floor, spacers through
 # the TS cover, tabs on the bolted V's front legs)
+# the LV connector on the right wall (between the TSMP resistors and the
+# logger): (x, z) of its centre, its panel hole
+JB_LV = {"part": "TS junction box LV connector (Deutsch DT04-12PA)",
+         "x": 1438.0, "z": 438.0, "hole": 21.0}
 MOUNTS = [("Rear top V front (bolted) L", (1392.0, 96.0)),
           ("Rear top V front (bolted) R", (1392.0, -96.0)),
           ("Rear top V front (bolted) L", (1450.0, 80.0)),
@@ -442,8 +446,13 @@ def junction_box(D, g, info):
     D.body(JB_BOX, box("wall rear", (x1 - wt, x1), (y0, y1), (zf, zt)))
     D.body(JB_BOX, box("wall left", (x0 + wt, x1 - wt), (y1 - wt, y1),
                        (zf, zt)))
-    D.body(JB_BOX, box("wall right", (x0 + wt, x1 - wt), (y0, y0 + wt),
-                       (zf, zt)))
+    # the right wall carries the box's LV connector (JB_LV)
+    lvx, lvz = JB_LV["x"], JB_LV["z"]
+    D.body(JB_BOX, plate("wall right", (x0 + wt, y0 + wt, zf), (1, 0, 0),
+                         (0, 0, 1), rect(0, x1 - x0 - 2 * wt, 0, zt - zf),
+                         wt, [(lvx - x0 - wt, lvz - zf, JB_LV["hole"])]
+                         + [(lvx + sx - x0 - wt, lvz + 14.0 - zf, HOLE["M4"])
+                            for sx in (-11.0, 11.0)]))
     fl_t, fl_w = JB["flange"]
     lid_screws = [(x, s * (y1 - wt - fl_w / 2.0)) for s in (1, -1)
                   for x in (x0 + 20.0, (x0 + x1) / 2.0, x1 - 20.0)]
@@ -574,6 +583,41 @@ def junction_box(D, g, info):
                 f"the {k} gland's lock nut on the box")
         ends[k] = {"p": tuple(float(v) for v in outer + out_d * L),
                    "d": tuple(float(v) for v in out_d), "bore": dm - 3.0}
+    # --- the LV side (fs-coverage cov2): a sealed 12-way Deutsch
+    # receptacle in the right wall, its mating plug with a 90 deg
+    # backshell (the loom leaves it toward the master switches' junction:
+    # fs_loom). Through it: the HVD's interlock in the shutdown circuit
+    # (EV 4.8.5), the discharge relay's coil (held by the SDC, EV 4.9.2),
+    # the logger's supply and CAN (EV 4.6), the red TSAL board's supply
+    # and its line to the lamp (EV 4.10.9: hard-wired), the BSPD current
+    # sensor's lead (its pigtail through a grommet in the floor)
+    LVC = JB_LV["part"]
+    D.part(LVC, "plastic_black", bought(
+        "TE Connectivity (Deutsch)", "DT04-12PA-L012 (flange receptacle) "
+        "+ DT06-12SA plug + 1011-248-1205 90 deg backshell", 45.0,
+        "https://www.te.com/", "the TSAC's LV connector's family; the "
+        "flange 30 x 36 ESTIMATED from Deutsch's drawing"), mass_g=45.0)
+    cy = y0
+    D.body(LVC, SH.rplate("flange", (lvx - 15.0, cy, lvz - 18.0),
+                          (1, 0, 0), (0, 0, 1), rect(0, 30.0, 0, 36.0), 2.5,
+                          3.0, holes=[(15.0 + sx, 32.0, HOLE["M4"])
+                                      for sx in (-11.0, 11.0)],
+                          look=SH.BLACK))
+    D.body(LVC, SH.rplate("receptacle body", (lvx - 10.5, cy + wt,
+                                              lvz - 9.0), (0, 0, 1),
+                          (1, 0, 0), rect(0, 18.0, 0, 21.0), 16.0, 2.0,
+                          look=SH.BLACK))
+    for b_ in SH.rect_connector("plug", (lvx, cy - 2.5, lvz), (0, -1, 0),
+                                26.0, 20.0, 34.0, up=(0, 0, 1)):
+        D.body(LVC, b_)
+    for sx in (-11.0, 11.0):
+        D.bolt((lvx + sx, cy - 2.5, lvz + 14.0), (0, 1, 0), 2.5 + wt,
+               size="M4", why="the box's LV receptacle on its right wall")
+    # (its 90 deg backshell turned forward: the loom leaves it toward the
+    # master switches' junction, 34 mm out from the wall and 16 ahead of
+    # the plug's axis: fs_loom's TSAC_BACKSHELL, Deutsch 1011-248-1205)
+    info["jb_lv"] = {"end": [lvx - 16.0, cy - 2.5 - 34.0, lvz],
+                     "dir": [-1.0, 0.0, 0.0]}
     # what passes the TS cover under the box (the bodywork opens round
     # it: fs_systems.write_bodywork_snapshot): the four DC glands and
     # their cables, the three spacers

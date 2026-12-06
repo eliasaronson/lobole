@@ -140,6 +140,32 @@ VIEWS = {
                           ("Bodywork (car)", "Aero (car)")),
     "hv_tsmp": ((1280.0, -850.0, 620.0), (1255.0, -260.0, 440.0),
                 ("Aero (car)",)),
+    # the cov2 round: the single TSAL under the main hoop's top (from the
+    # rear left, the front right); the BOTS on its flap and the pedal at
+    # rest from the front left; the accelerator's return springs; the
+    # junction box's LV connector and its branch; the fans' guards; the
+    # footwell's steering covers; the padding; the wheel's fairings
+    "cov2_tsal_rear": ((1700.0, 600.0, 1350.0), (1153.0, 30.0, 1080.0),
+                       ()),
+    "cov2_tsal_front": ((700.0, -500.0, 1300.0), (1153.0, 30.0, 1080.0),
+                        ()),
+    "cov2_bots": ((-300.0, 330.0, 420.0), (-450.0, 45.0, 215.0),
+                  ("Bodywork (car)", "Aero (car)")),
+    "cov2_bots_side": ((-450.0, 520.0, 250.0), (-440.0, 45.0, 200.0),
+                       ("Bodywork (car)", "Aero (car)")),
+    "cov2_springs": ((-330.0, -380.0, 330.0), (-445.0, -85.0, 140.0),
+                     ("Bodywork (car)", "Aero (car)")),
+    "cov2_jb_lv": ((1450.0, -600.0, 700.0), (1430.0, -110.0, 430.0),
+                   ("Aero (car)",)),
+    "cov2_radiator_guard": ((800.0, 700.0, 450.0), (550.0, 367.0, 206.0),
+                            ("Bodywork (car)",)),
+    "cov2_tsac_guards": ((1050.0, 500.0, 700.0), (1260.0, 0.0, 260.0),
+                         ("Bodywork (car)", "Cockpit (car)")),
+    "cov2_leg_cover": ((450.0, 380.0, 520.0), (100.0, 0.0, 170.0),
+                       ("Bodywork (car)", "Aero (car)")),
+    "cov2_padding": ((850.0, 500.0, 1150.0), (1153.0, 0.0, 900.0),
+                     ("Bodywork (car)",)),
+    "cov2_wheel": ((600.0, 0.0, 700.0), (330.0, 0.0, 480.0), ()),
     # the front phase cable and the motor's coolant tails at the corner
     "front_corner_top": ((150.0, 300.0, 900.0), (0.0, 450.0, 240.0),
                          ("Bodywork (car)", "Aero (car)")),

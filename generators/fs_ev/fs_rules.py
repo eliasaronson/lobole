@@ -143,10 +143,17 @@ RULES = [
                                          "allowable_mpa": 180.0,
                                          "max_mm": 25.0}, "fem",
          "fs_frame_beam"),
-    Rule("T 3.16.1", "each bolted primary-structure attachment carries 30 kN "
-         "in any direction (one M10 8.8 on the tube's centreline suffices for "
-         "hoop bracing and its supports, T 3.16.4)", {"n": 30000.0}, "fem",
-         "fs_frame_beam"),
+    Rule("T 3.16.1", "each bolted primary-structure attachment CARRIES 30 "
+         "kN in any direction (its capacity along and across the tube, not "
+         "the beam study's demand)", {"n": 30000.0}, "calc", "fs_joints"),
+    Rule("T 3.16.3", "each bolted primary-structure attachment: two M8 8.8 "
+         "and 2 mm steel backing (ISO 7093-1 washers)", {}, "geo",
+         "fs_joints"),
+    Rule("T 3.16.4", "one M10 8.8 on the tube's centreline only for hoop "
+         "bracing and its supports", {}, "geo", "fs_joints"),
+    Rule("T 4.5.2", "a harness fastened to the primary structure with "
+         "brackets: two M8 8.8 or stronger fasteners", {"fasteners": 2},
+         "geo", "fs_joints"),
     Rule("T 4.5.4", "lap and anti-sub closer than 100 mm: 19.5 kN together",
          {"apart_mm": 100.0, "n": 19500.0}, "fem", "fs_frame_beam"),
     Rule("T 4.6.1", "seat lowest point not below the lowest SIS member's "
@@ -307,6 +314,60 @@ RULES = [
     Rule("EV 8.1.12", "the loaded cart's footprint <= 1200 x 800 or (TSAC "
          "length + 300) x 800, the larger", {"mm": (1200.0, 800.0)}, "geo",
          "fs_equipment"),
+    # --- the cov2 round: the TSAL, pedals, guards, envelopes (fs_cov2) ----
+    Rule("EV 4.10.1", "a single TSAL", {"lamps": 1}, "geo", "fs_cov2"),
+    Rule("EV 4.10.8", "the TSAL's whole lit surface seen from 1.6 m within "
+         "3 m but 10 deg either side blocked by the main hoop", {},
+         "geo", "stage_systems"),
+    Rule("EV 4.10.9", "the TSAL and its circuitry hard-wired", {}, "geo",
+         "fs_cov2"),
+    Rule("T 6.2.1", "a BOTS in the SDC: opened by the pedal's over-travel "
+         "when a circuit fails, at every pedal and balance setting, "
+         "nothing damaged", {}, "calc", "fs_controls"),
+    Rule("T 6.2.3", "the BOTS a push-pull, push-rotate or flip mechanical "
+         "switch", {}, "geo", "fs_cov2"),
+    Rule("T 6.1.2", "two independent circuits: one failed, the other "
+         "still brakes", {}, "calc", "fs_controls"),
+    Rule("T 11.8.4", "the accelerator returned by two springs, each alone; "
+         "a positive stop", {"springs": 2}, "calc", "fs_controls"),
+    Rule("T 7.3.5", "finger guards on what spins with the car standing: no "
+         "12 mm object through", {"max_mm": 12.0}, "geo", "fs_cov2"),
+    Rule("EV 4.5.1", "live TS parts out of reach of a 6 mm x 100 mm probe "
+         "(the TSAC's fan openings)", {"probe_mm": 6.0}, "geo", "fs_cov2"),
+    Rule("EV 4.12.2", "ready-to-drive sound 80-90 dB(A) at 2 m",
+         {"db": (80.0, 90.0)}, "calc", "fs_systems"),
+    Rule("T 2.8.7", "steering wheel's perimeter near round or oval, no "
+         "concave section", {}, "geo", "fs_wheel"),
+    Rule("T 5.9.1", "moving steering and suspension parts in the cockpit "
+         "from the front hoop to 100 mm behind the pedals shielded "
+         "(removable, T 5.9.2)", {}, "geo", "fs_systems"),
+    Rule("T 5.8.1", "roll bar and bracing within the helmet's reach padded "
+         ">= 12 mm (SFI 45.1)", {"min_mm": 12.0}, "geo", "fs_systems"),
+    Rule("T 11.7.2", "LV batteries inside the RPE", {}, "geo", "fs_cov2"),
+    Rule("T 2.8.9", "the steering's stationary parts inside the RPE, the "
+         "rack attached to the primary structure", {}, "geo", "fs_cov2"),
+    Rule("T 6.1.9", "every part of the brake system inside the surface "
+         "envelope (T 1.1.18)", {}, "geo", "fs_cov2"),
+    Rule("T 11.12.3", "sensors and their housings inside the surface "
+         "envelope", {}, "geo", "fs_cov2"),
+    Rule("T 3.8.5", "plates welded to the roll hoops >= 2 mm steel",
+         {"min_mm": 2.0}, "geo", "fs_cov2"),
+    Rule("T 4.6.2", "no part the driver can touch over 60 C: 25 mm of air "
+         "or insulation", {"air_mm": 25.0}, "geo", "fs_cov2"),
+    Rule("T 11.10.1", "status lights (the brake light) >= 15 cm2 lit",
+         {"cm2": 15.0}, "calc", "fs_cov2"),
+    Rule("T 7.2.3", "plain-water cooling covered from the tallest driver "
+         "below 100 mm over the helmet's bottom (not the wheel motors' "
+         "hoses)", {}, "geo", "fs_cov2"),
+    Rule("EV 4.8.5", "the HVD interlocked (its HVIL in the SDC)", {}, "geo",
+         "fs_cov2"),
+    Rule("EV 4.9.2", "the discharge circuit discharges with the SDC open "
+         "(its relay held by the SDC), the HVD in or out", {}, "geo",
+         "fs_cov2"),
+    Rule("T 10.2.1", "critical fasteners positively locked (lock nuts: ISO "
+         "7040 to 80 C, ISO 7042 over)", {}, "geo", "stage_car"),
+    Rule("T 10.2.4", "two full threads past every lock nut",
+         {"threads": 2}, "geo", "stage_car"),
     # --- documentation only ----------------------------------------------
     Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",

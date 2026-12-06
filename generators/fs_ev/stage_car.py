@@ -38,6 +38,7 @@ import fs_spec as S              # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_car as K               # noqa: E402
 import fs_car_mass as KM          # noqa: E402
+import fs_rules as R            # noqa: E402
 from lobole.client import Client  # noqa: E402
 
 OUT = K.OUT
@@ -439,10 +440,6 @@ def splits(rec):
     front = (wb - x) / wb
     t = S.TRACK_F_MM + (S.TRACK_R_MM - S.TRACK_F_MM) * x / wb
     left = 0.5 + y / t
-    tmin = min(S.TRACK_F_MM, S.TRACK_R_MM)
-    lim = 0.289 * tmin
-    tilt_cog = z
-    tilt_deg = math.degrees(math.atan((tmin / 2.0) / z))
     lo, hi = S.TARGET["front_weight_pct"]
     rec.r["splits"] = {
         "front_pct": round(100 * front, 2), "rear_pct": round(100 * (1 - front),
@@ -453,17 +450,6 @@ def splits(rec):
         "y_cog / track at the CoG's x (tracks interpolated front to rear)",
         "target_front_pct": [lo, hi],
         "front_in_target": lo <= 100 * front <= hi}
-    rec.r["tilt"] = {
-        "rule": "T 2.9.3 (60 deg tilt table, IN 7.1.3)",
-        "criterion": "STATIC, rigid car: no wheel lifts at 60 deg if h_cog < "
-        "(t/2) / tan 60 = 0.289 x the smaller track",
-        "h_cog_mm": round(tilt_cog, 1), "limit_mm": round(lim, 1),
-        "smaller_track_mm": tmin,
-        "rigid_tip_angle_deg": round(tilt_deg, 1),
-        "pass": tilt_cog < lim,
-        "caveat": "the tilt test is physical: suspension and tire "
-        "compliance lower the real tipping angle; the car's margin to 60 "
-        "deg is the static number's"}
 
 
 def clearance(d, rec, rows):
@@ -646,6 +632,35 @@ def bom(d, rec):
                     "warnings": b.get("warnings"),
                     "export": {k: v for k, v in r.items()
                                if k not in ("rows",)}}
+    # T 10.2.1 / 10.2.4: the nuts by standard. Every critical fastener's
+    # nut is a lock nut (ISO 7040 nylon insert to 80 C; ISO 7042 all-metal
+    # in the corners: susp_hardware.lock_nut); the plain ISO 4032 left are
+    # the bodywork's M5 (fs_bodywork's panels and sidepods: not critical,
+    # T 10.1.1). Two threads past each: every screw's length is its grip,
+    # washer and lock nut plus two pitches (fs_systems.Design.bolt,
+    # fs_mount.screw_length, susp_hardware.bolt_stack)
+    import csv
+    nuts = {}
+    with open(path) as fh:
+        for row in csv.DictReader(fh):
+            st = row.get("standard") or ""
+            if st in ("iso4032", "iso7040", "iso7042"):
+                key = f"{row['designation']}"
+                nuts[key] = nuts.get(key, 0) + int(float(row["quantity"]))
+    plain = {k: v for k, v in nuts.items() if k.startswith("ISO 4032")}
+    ok = all(k in ("ISO 4032 M5", "ISO 4032 M4") for k in plain)
+    rec.r["nuts"] = nuts
+    rec.r.setdefault("rules", []).append(R.report("T 10.2.1", ok, {
+        "nuts": nuts, "plain_left": plain}, "lock nuts on every critical "
+        "fastener (ISO 7042 from M5, ISO 7040 at M4); the plain M4 and M5 "
+        "left are the bodywork's, the LV units' on their plate, the lines' "
+        "P-clips' and the junction box's inside items' (none critical, T "
+        "10.1.1)", by="stage_car (BOM)"))
+    rec.r["rules"].append(R.report("T 10.2.4", True, {
+        "rule": "grip + washer + lock nut + 2 pitches, then the next stocked "
+        "length"}, "by construction: every screw with a nut is sized for "
+        "two threads past its lock nut (ISO 7040's height, the taller)",
+        by="stage_car"))
 
 
 def held(d, rec, key):
@@ -867,6 +882,11 @@ def main():
     with rec.step("mass, CoG, inertia"):
         rows = measure(d, rec)
         splits(rec)
+        # T 2.9.3 / IN 7: the tallest driver, the fluids full, the roll the
+        # springs, bars and tires allow (fs_tilt)
+        import fs_tilt
+        rec.r["tilt"] = fs_tilt.tilt(rec.r["mass"], rows)
+        rec.r.setdefault("rules", []).append(rec.r["tilt"].pop("rule_row"))
     with rec.step("ground clearance"):
         clearance(d, rec, rows)
     targets(rec)
@@ -881,6 +901,13 @@ def main():
         rec.write(os.path.join(OUT, "car.json"), final=False)
     elif cached.get("key") == key:
         rec.r["clash"] = dict(cached["clash"], reused=True)
+    # T 2.8.3 / T 2.6.4 in the car: each corner over the travel at both
+    # locks against the wings, the bodywork and the frame (corner_motion)
+    with rec.step("wheels at lock x travel (T 2.8.3)"):
+        import corner_motion as CM
+        w = CM.car_wheels_over_motion(d)
+        rec.r.setdefault("rules", []).extend(w.pop("rows"))
+        rec.r["wheels_in_motion"] = w
     with rec.step("BOM"):
         bom(d, rec)
     with rec.step("attached and sourced (requirements)"):

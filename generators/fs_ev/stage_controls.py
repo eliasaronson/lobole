@@ -207,6 +207,19 @@ def build_wheel_shell(d, W, u1, t):
                       "distance": float(G["b"][1] - G["b"][0]),
                       "mode": "new_body", "end_mode": "blind"})
         d.call("set_appearance", feature_id=fid, **SH.SUEDE)
+    # the fairings between the grips' ends and the plate's corners, moulded
+    # with the grips (T 2.8.7: the perimeter has no concave section)
+    s0, s1 = FW.FAIRING_S
+    for k, poly in enumerate(FW.fairings()):
+        pl = {"origin": [float(v) for v in o + es * s0],
+              "normal": [float(v) for v in es], "uAxis": [0.0, 1.0, 0.0]}
+        sk = add(d, {"type": "Sketch", "name": f"Grip fairing {k + 1}",
+                     "plane": pl, "entities": T._poly([ab(*p)
+                                                       for p in poly])})
+        fid = add(d, {"type": "Extrude", "name": f"Grip fairing {k + 1}",
+                      "sketch_id": sk, "distance": float(s1 - s0),
+                      "mode": "new_body", "end_mode": "blind"})
+        d.call("set_appearance", feature_id=fid, **SH.SUEDE)
 
 
 def uj_bodies(nm, P, ua, ub):
@@ -564,7 +577,7 @@ def build_pedals(d, pd, L):
     bx = pd["mc_bracket_x"]
     box(d, "MC bracket", {"x": bx, "y": (pd["mc_ys"][0] - 30.0,
                                         pd["mc_ys"][1] + 30.0),
-                          "z": (tr["z"][1], 245.0)})
+                          "z": (tr["z"][1], C.MC_BRACKET_TOP)})
     mc_gussets(d, pd)
     mc_braces(d, pd)
     if C.PEDAL_BOX_BRACED:
@@ -585,14 +598,20 @@ def build_pedals(d, pd, L):
     # the reservoirs' shelf, welded to the MC bracket's front face (the
     # reservoirs stood on nothing until round 4), a hole for each feed hose
     zs0, zs1 = C.SHELF_Z
+    # (the reservoirs outboard of their cylinders, out of the brake pad's
+    # sweep: fs_controls.RES_DY; the BOTS's spring hinge on its middle,
+    # two M4 through it: fs_systems.accelerator)
+    yres = [C.BRAKE_Y + dy for dy in C.reservoir_dy()]
+    bt = C.bots(pd)
     sk = add(d, {"type": "Sketch", "name": "Reservoir shelf outline",
                  "plane": T._plane_xy(zs0),
-                 "entities": T._poly([(bx[0] - rd - 6.0, ym[0] - 24.0),
-                                      (bx[0], ym[0] - 24.0),
-                                      (bx[0], ym[1] + 24.0),
-                                      (bx[0] - rd - 6.0, ym[1] + 24.0)])
+                 "entities": T._poly([(bx[0] - rd - 6.0, yres[0] - 24.0),
+                                      (bx[0], yres[0] - 24.0),
+                                      (bx[0], yres[1] + 24.0),
+                                      (bx[0] - rd - 6.0, yres[1] + 24.0)])
                  + [T._circle((xr, yc), C.RES_HOSE_OD / 2 + 1.5)
-                    for yc in ym]})
+                    for yc in yres]
+                 + [T._circle(h, 2.25) for h in C.bots_hinge_holes(bt)]})
     shelf = add(d, {"type": "Extrude", "name": "Reservoir shelf",
                     "sketch_id": sk, "distance": float(zs1 - zs0),
                     "mode": "new_body", "end_mode": "blind"})
@@ -688,10 +707,23 @@ def build_pedals(d, pd, L):
             "z_axis": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0],
             "route": {"bore_mm": FB.LINE["port_bore"]}})
     part(d, C.RES_PART)
-    cyl_z(d, "reservoir", xr, yc, rd / 2, zs1, zs1 + rh)
+    yr = C.BRAKE_Y + C.reservoir_dy()[0]
+    cyl_z(d, "reservoir", xr, yr, rd / 2, zs1, zs1 + rh)
     part(d, C.RES_HOSE_PART)
     z_mc = bar[1] + C.MC["body_d_mm"] / 2 + 6.0     # the inlet boss's top
-    cyl_z(d, "feed hose (-4AN)", xr, yc, C.RES_HOSE_OD / 2, z_mc, zs1)
+    # up off the cylinder's inlet, across under the shelf to the
+    # reservoir outboard, up through the shelf's hole into its outlet
+    xi = x0 + C.MC_INLET_BEHIND_FRONT
+    zm = (z_mc + zs0) / 2.0
+    cv = add(d, {"type": "Curve3D", "name": "feed hose path",
+                 "kind": "bent_path", "radius": 6.0,
+                 "points": [[float(xi), float(yc), float(z_mc)],
+                            [float(xi), float(yc), float(zm)],
+                            [float(xr), float(yr), float(zm)],
+                            [float(xr), float(yr), float(zs1)]]})
+    add(d, {"type": "Pipe", "name": "feed hose (-4AN)", "path_id": cv,
+            "outer_diameter": float(C.RES_HOSE_OD), "wall_thickness": 0.0,
+            "mode": "new_body"})
     # the balance bar: its bearing sleeve in the pedal's bar bore, the
     # threaded bar through it, a clevis at each end on a pushrod
     part(d, C.BAR_PART)
@@ -1211,7 +1243,7 @@ def pedal_box_study(d, pd, g, cache, recompute):
     bx = pd["mc_bracket_x"]
     tools = [box(d, "study MC bracket", {
         "x": bx, "y": (pd["mc_ys"][0] - 30.0, pd["mc_ys"][1] + 30.0),
-        "z": (tr["z"][1], 245.0)})]
+        "z": (tr["z"][1], C.MC_BRACKET_TOP)})]
     tools += mc_gussets(d, pd, prefix="study ")
     tools += mc_braces(d, pd, prefix="study ")
     tools += box_welds(d, pd, prefix="study ")
@@ -1749,11 +1781,11 @@ def main():
     extra.append({"id": "T 2.8.4", "summary": "steering free play <= 7 deg",
                   "result": "not checked", "note": "a property of the "
                   "built joints and rack, not of the model"})
-    extra.append({"id": "T 6.1.13 / T 6.2 / T 11.8.4",
-                  "summary": "regen-only first 90 % of pedal travel, BOTS, "
-                  "two throttle return springs", "result": "not checked",
-                  "note": "envelopes only (two spring envelopes and the "
-                  "APPS sensors are modelled); the BOTS switch is not"})
+    extra.append({"id": "T 6.1.13",
+                  "summary": "regen-only first 90 % of pedal travel",
+                  "result": "not checked",
+                  "note": "the VCU's map, not the model (the BOTS and the "
+                  "return springs are fs_cov2's rows: T 6.2.1, T 11.8.4)"})
     rec.r["rules"] = rules
     rec.r["extra_rules"] = extra
     rec.r["not_built"] = ["harness mounts: the frame phase models the "

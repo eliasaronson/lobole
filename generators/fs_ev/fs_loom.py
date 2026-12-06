@@ -20,8 +20,13 @@ currents): a gauge per circuit from its current, 0.35 mm2 for the sensors,
 feeds, 2.5 for the LV master switch's run and the TSAC's fans and
 electronics (~10 A at 24 V).
 
-Not modelled: the LV plate's own jumpers between its units, the BOTS and
-the inertia switch's legs of the shutdown circuit, the cockpit's switch
+The cov2 round added the pedal box's branch (a junction over it: the APPS
+down, the BOTS across over the master cylinders) and the TS junction
+box's (its 12-way connector: the HVD's interlock, the discharge relay's
+coil, the logger's supply and CAN, the red TSAL board).
+
+Not modelled: the LV plate's own jumpers between its units, the inertia
+switch's legs of the shutdown circuit, the cockpit's switch
 panel (its wires end at the display's connector here, the dash's own
 harness), the brake pressure sensors' leads (a branch across the pedal box
 met the master cylinders and the reservoir), each end's pigtails past the
@@ -115,25 +120,59 @@ def wires():
             "APPS", "flry_b_0_35", "ws")
     # TSAC: its electronics' and fans' 24 V (~10 A), the AMS CAN, the IMD
     # and AMS status, the shutdown circuit through it (to the AIRs)
-    add(["TSAC 24V", "TSAC GND"], "Fuse block", "TSAC", "flry_b_2_5",
+    # (1.5 mm2 since cov2: the fans' 10 A; 2.5 left the fuse block's leg
+    # no bend for the BSPD's and the BOTS's lines)
+    add(["TSAC 24V", "TSAC GND"], "Fuse block", "TSAC", "flry_b_1_5",
         "rt/br")
     add(["CAN2 H", "CAN2 L", "IMD OK", "AMS OK"], "VCU A", "TSAC",
         "flry_b_0_5", "ye/gn")
+    # (the shutdown circuit's loop and the lamps' lines 0.5 mm2 since cov2:
+    # ~1 A in the loop, under 0.5 A a lamp; the fuse block's leg had no
+    # bend left for the BOTS's two)
     add(["SDC TSAC IN", "SDC TSAC OUT"], "Fuse block", "TSAC",
-        "flry_b_0_75", "or")
+        "flry_b_0_5", "or")
     # the master switches: the LVMS breaks the whole LV current (~19 A at
     # 26 V driving), the TSMS is in the shutdown circuit
     add(["LVMS IN", "LVMS OUT"], "Fuse block", "Master switches",
         "flry_b_2_5", "rt")
     add(["SDC TSMS IN", "SDC TSMS OUT"], "Fuse block", "Master switches",
-        "flry_b_0_75", "or")
+        "flry_b_0_5", "or")
     # TSAL (EV 4.10.7) and the brake light (T 6.3): 24 V, ground, and the
     # VCU's switched line
-    add(["TSAL 24V", "TSAL GND"], "Fuse block", "TSAL", "flry_b_0_75",
+    add(["TSAL 24V", "TSAL GND"], "Fuse block", "TSAL", "flry_b_0_5",
         "rt/br")
-    add(["TSAL HV ACTIVE"], "VCU A", "TSAL", "flry_b_0_5", "vi")
+    # the lamp's red from the red detection board in the junction box
+    # (EV 4.10.2, 4.10.4), its green from the AMS master in the TSAC (EV
+    # 4.10.3): hard-wired, no software (EV 4.10.9). (It took a VCU output,
+    # "TSAL HV ACTIVE", until the junction box's LV side was wired.)
+    add(["TSAL RED"], "Junction box", "TSAL", "flry_b_0_5", "rt")
+    add(["TSAL GREEN"], "TSAC", "TSAL", "flry_b_0_5", "gn")
     add(["BL 24V SW"], "VCU A", "Brake light", "flry_b_0_75", "rt/sw")
-    add(["BL GND"], "Fuse block", "Brake light", "flry_b_0_75", "br")
+    add(["BL GND"], "Fuse block", "Brake light", "flry_b_0_5", "br")
+    # the TS junction box's LV side (fs_hv.JB_LV), from the master switch
+    # panel: the HVD's interlock in the shutdown circuit after the TSMS (EV
+    # 4.8.5), the discharge relay's coil on the circuit there (EV 4.9.2: it
+    # opens only while the SDC is closed), the officials' logger's 24 V
+    # (FSG's DL spec: 9-30 V) and the red TSAL board's off the LVMS's
+    # switched side and the panel's ground; the logger's CAN the TSAC
+    # branch's (the AMS's bus; on the VCU's legs it pushed them into the
+    # firewall);
+    # the BSPD current sensor's 5 V, ground and its 75 A channel (T 11.6)
+    # from the plate (the BSPD board's jumper across it is the plate's
+    # own, not modelled)
+    add(["SDC HVIL IN", "SDC HVIL OUT"], "Master switches", "Junction box",
+        "flry_b_0_5", "or")
+    add(["DISCH COIL"], "Master switches", "Junction box", "flry_b_0_5",
+        "or/sw")              # (its return on DL GND: 12 ways)
+    add(["DL 24V", "DL GND", "TSAL BOARD 24V"], "Master switches",
+        "Junction box", "flry_b_0_75", "rt/br")
+    add(["DL CAN H", "DL CAN L"], "TSAC", "Junction box", "flry_b_0_5",
+        "ye/gn")              # (the AMS CAN, spliced at the breakout)
+    add(["BSPD I 5V", "BSPD I GND", "BSPD I SIG"], "Fuse block",
+        "Junction box", "flry_b_0_35", "ws")
+    # the BOTS (T 6.2.1): its NC contact in the shutdown circuit
+    add(["SDC BOTS IN", "SDC BOTS OUT"], "Fuse block", "BOTS",
+        "flry_b_0_5", "or")
     return W
 
 
@@ -155,11 +194,12 @@ CLIP_EVERY = 360.0
 # this: what the breakout's other legs leave of MAX_UNSUPPORTED (their
 # nearest stop: the VCU's plugs, the display, the grommet, the switches)
 CLIP_NEAR = {"Plate junction": 200.0, "Dash junction": 130.0,
+             "Pedal junction": 150.0,
              "Firewall junction": 150.0, "Switch junction": 120.0}
 # (and the last onto a breakout, where it differs: the trunk's onto the
 # dash's, which no tube near it holds: its first clip toward the pedals is
 # within CLIP_NEAR of it, so the two sum under MAX_UNSUPPORTED)
-CLIP_NEAR_END = {"Dash junction": 270.0}
+CLIP_NEAR_END = {"Dash junction": 270.0, "Pedal junction": 200.0}
 CLIP_MIN_GAP = 120.0          # two clips of a run no nearer than this
 CLIP_VIA_GAP = 50.0           # a corner this near a clip is dropped
 CORNER_GAP = 15.0             # no clip this near a corner that turns
@@ -280,6 +320,13 @@ def _candidates(D, g, poly, arc, s0, s1, d, fw_face=None):
                             FIN_TILT)):
                         continue      # the clip's bore would cross the run
                     foot = Q + nf * (m["od"] / 2.0)
+                    # (not on a side tube's outboard face between the
+                    # hoops: the side panels lie on it; a fin there met
+                    # the rear side panel, cov2)
+                    if 160.0 < float(Q[0]) < 1153.0 and abs(float(
+                            foot[1])) > abs(float(Q[1])) + 2.0 and \
+                            abs(float(Q[1])) > 200.0:
+                        continue
                     pts = [foot + (P - foot) * t for t in np.linspace(
                         0, 1, 6)]
                 else:
@@ -355,6 +402,14 @@ def loom(D, g, info):
                     tuple(ce - 1.0 * cn), tuple(-cn), "AiM"),
         "APPS": ("APPS sensor (Variohm Euro-XPD-2832-836-214-911-00)",
                  tuple(acc["apps_connector"]), (0, 0, 1), "sensor"),
+        # the TS junction box's LV receptacle, the loom leaving its plug
+        # along -y
+        "Junction box": ("TS junction box LV connector (Deutsch DT04-12PA)",
+                         tuple(info["jb_lv"]["end"]),
+                         tuple(info["jb_lv"]["dir"]), "Deutsch DT 90"),
+        # the BOTS's contact block, its terminals ahead of its flap
+        "BOTS": (SY.BOTS_PART, tuple(acc["bots"]["connector"]),
+                 (-1, 0, 0), "isolator"),
         # the TSAC's DT04-12PA takes a DT06-12SA plug with Deutsch's 90
         # deg backshell (1011-248-1205, the 12-way plug's, Del City's
         # listing): the loom leaves it upward over the plug's end, where
@@ -371,8 +426,8 @@ def loom(D, g, info):
         "Master switches": ("Master switch panel", (1263.0, -240.0, 470.0),
                             (0, 1, 0), "isolator"),
         # into the lamp's foot from under it
-        "TSAL": ("TSAL", (tsal["centre"][0] - 3.0, tsal["centre"][1],
-                          tsal["z"][0] - 3.0), (0, 0, -1), "lamp"),
+        "TSAL": ("TSAL", (tsal["centre"][0], tsal["centre"][1],
+                          tsal["z"][0] - 1.0), (0, 0, -1), "lamp"),
         # the lamp's lead out of its body's right-hand end (HELLA's slim
         # lamp has its 2-core lead at an end of its body), so the loom
         # comes to it level from the front: entered from above, beside
@@ -400,7 +455,10 @@ def loom(D, g, info):
         # over the TS cover, under the master switches, the run up through
         # the cover's pass (the hole the bodywork cuts round the loom,
         # fs_systems.write_bodywork_snapshot) and on up to them
-        "Switch junction": (1265.0, -150.0, 432.0)}
+        "Switch junction": (1265.0, -150.0, 432.0),
+        # over the pedal box's right side: the APPS down, the BOTS across
+        # over the master cylinders
+        "Pedal junction": (-400.0, -150.0, 350.0)}
     runs = [
         # the trunk forward, along the right of the cockpit: under the
         # seat's back, outboard of the seat's side and of the TS conduit
@@ -410,7 +468,7 @@ def loom(D, g, info):
          [(1040.0, -120.0, 335.0), (960.0, -230.0, 312.0),
           (900.0, -262.0, 302.0), (840.0, -270.0, 300.0),
           (780.0, -275.0, 300.0), (470.0, -268.0, 300.0),
-          (330.0, -262.0, 302.0), (300.0, -240.0, 307.0),
+          (330.0, -256.0, 303.0), (300.0, -240.0, 307.0),
           (272.0, -200.0, 316.0)], "Dash junction"),
         # back through the firewall's grommet
         ("firewall", "Plate junction", [(x_gr, -80.0, 327.0)],
@@ -426,8 +484,12 @@ def loom(D, g, info):
         # (along the bulkhead's upper support, 60 mm over it: its fins)
         ("apps", "Dash junction",
          [(100.0, -195.0, 390.0), (-100.0, -200.0, 400.0),
-          (-300.0, -200.0, 415.0), (-420.0, -158.0, 300.0),
-          (-424.0, -150.0, 200.0)], "APPS"),
+          (-300.0, -200.0, 415.0)], "Pedal junction"),
+        ("apps leg", "Pedal junction", [(-398.0, -140.0, 235.0)], "APPS"),
+        # (along under the footwell's top diagonal, over the master
+        # cylinders, down the bulkhead to the switch's back)
+        ("bots", "Pedal junction",
+         [(-470.0, -70.0, 365.0), (-545.0, 15.0, 320.0)], "BOTS"),
         # rear: aft to the brake light (the trunk), up the hoop to the
         # switches and the TSAL, across to the TSAC
         # (along the rear upper rail, inboard of it and under: its fins)
@@ -444,12 +506,16 @@ def loom(D, g, info):
           (1225.0, 240.0, 300.0)], "TSAC"),
         # (on up and out to the switches' backs: the trunk)
         ("master", "Switch junction", [], "Master switches"),
-        # (down the firewall's TS face, clipped to it, and up the main
-        # hoop's V and the hoop over the firewall's top)
+        # (aft from the master switches' junction over the TS cover to the
+        # junction box's right wall, straight into its plug's backshell)
+        ("junction box", "Switch junction", [], "Junction box"),
+        # (down the firewall's TS face, clipped to it, up behind the main
+        # hoop's V leg over the firewall's top, and in under the lamp,
+        # which hangs from the hoop's top bar on its centre)
         ("tsal", "Switch junction",
-         [(1195.0, -215.0, 500.0), (1195.0, -195.0, 615.0),
-          (1186.0, -165.0, 800.0), (1184.0, -90.0, 1035.0),
-          (1190.0, 40.0, 1010.0)], "TSAL"),
+         [(1195.0, -205.0, 500.0), (1195.0, -195.0, 615.0),
+          (1186.0, -165.0, 800.0), (1210.0, -40.0, 985.0),
+          (1180.0, 40.0, 1012.0)], "TSAL"),
     ]
     names = [r[0] for r in runs]
     hard_runs = {names.index(n) for n in HARD_RUNS}
@@ -542,6 +608,7 @@ def loom(D, g, info):
                     rad = PASS_R - bundle_mm(run_types[k]) / 2.0 - 2.0
                 if k == k_fw:
                     seq.append((s0, "grommet", None))
+
                 else:
                     seq.append((s0, "via", (poly[i], round(rad, 1))))
             s0 += float(np.linalg.norm(q - p))
@@ -557,12 +624,16 @@ def loom(D, g, info):
         # breakout, CLIP_EVERY of a connector or the grommet)
         first = a in J
         last = 0.0
+        # (a run off a breakout to a connector: what is left of
+        # MAX_UNSUPPORTED past the breakout's nearest clip, CLIP_NEAR back)
         reach_end = CLIP_NEAR_END.get(b, CLIP_NEAR.get(b)) if b in J \
             else MAX_UNSUPPORTED - 20.0
+        reach_first = reach_end - (CLIP_NEAR.get(a, 0.0)
+                                   if a in J and b not in J else 0.0)
         # (and none within JUNCTION_GAP of a breakout at the run's end)
         total_c = total - (JUNCTION_GAP if b in J else 0.0)
         while k not in hard_runs and names[k] not in NO_CLIP_RUNS and \
-                total - last > reach_end:
+                total - last > (reach_first if last == 0.0 else reach_end):
             if first:
                 lo, hi = JUNCTION_GAP, min(CLIP_NEAR[a], total - END_GAP)
             else:
@@ -672,7 +743,8 @@ def loom(D, g, info):
                          "points": [list(J["Firewall junction"]),
                                     list(PASS), list(J["Switch junction"]),
                                     list(ends["Master switches"][1])],
-                         "r": PASS_R, "mirror": False}]
+                         "r": PASS_R, "mirror": False},
+                        ]
     D._loom = {"clips": clips, "clips_left_out": skipped,
                "wires": len(wl), "nodes": len(node_list),
                "segments": len(segments)}

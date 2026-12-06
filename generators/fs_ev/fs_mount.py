@@ -183,7 +183,8 @@ def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,
     n = None
     if nut:
         kn = {"name": f"{name} nut"} if name else {}
-        nr = ok(d.call("add_fastener", standard="iso4032", size=size,
+        nstd, _ = HW.lock_nut(size, head - out * grip)
+        nr = ok(d.call("add_fastener", standard=nstd, size=size,
                        position=[float(v) for v in head - out * grip],
                        orientation=HW.quat_z(out), **kn), f"nut {size}")
         n = nr["occurrence"]

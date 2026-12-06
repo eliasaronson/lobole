@@ -74,7 +74,26 @@ MOUNT_FACE = ROCKER_GAP / 2 + ROCKER_PLATE_T + 2.0   # the pivot mount's face
 HOUSING_WALL = 3.0
 # ISO 4017 lengths (the table's series; a length nobody makes is refused)
 ISO4017_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)
-NUT_M = {"M6": 5.2, "M8": 6.8, "M12": 10.8}     # ISO 4032 m
+# the nuts are lock nuts (T 10.2.1/10.2.2: positive locking): ISO 7042
+# (all-metal prevailing torque: good past 80 C, in the corners where the
+# brakes and the motors run hot, and no taller than a plain nut's style 2)
+# from M5 up, ISO 7040 (nylon insert) at M4, which 7042 does not make. Their
+# heights (7042: m max; 7040: h max, insert included) set the screws'
+# lengths: two full threads past the nut (T 10.2.4).
+NUT_7040 = {"M4": 6.0, "M5": 6.8, "M6": 8.0, "M8": 9.5, "M10": 11.9,
+            "M12": 14.9}
+NUT_7042 = {"M5": 5.1, "M6": 6.0, "M8": 8.0, "M10": 10.0, "M12": 12.0}
+NUT_M = {k: NUT_7042.get(k, v) for k, v in NUT_7040.items()}
+HOT_Y = 450.0
+
+
+def lock_nut(size, at=None):
+    """(standard, height) of the lock nut for a bolt (`at`, where its nut
+    sits, kept for a rule that would place them by temperature): ISO
+    7042 where it is made (M5 up), ISO 7040 at M4."""
+    if size in NUT_7042:
+        return "iso7042", NUT_7042[size]
+    return "iso7040", NUT_7040[size]
 PITCH = {"M6": 1.0, "M8": 1.25, "M12": 1.75}
 
 
@@ -100,7 +119,8 @@ WASHER_T = {"M6": 1.6, "M8": 1.6, "M12": 2.5}   # ISO 7089 h
 def bolt_stack(grip, size):
     """A bolt through `grip` mm with its nut: (length, washers under the
     nut, the thread standing past the nut). The table's lengths step 5 mm,
-    so the stack is chosen for 1-3 threads past the nut (a nut needs its
+    so the stack is chosen for 2-4 threads past the nut (T 10.2.4: two
+    full threads past a lock nut) (a nut needs its
     full engagement and the end its chamfer; more is a bolt that reads as
     too long): one ISO 7089 washer under the nut where it fits, two (or
     none) where one does not."""
@@ -108,7 +128,7 @@ def bolt_stack(grip, size):
     for nw in (1, 2, 0, 3):
         for L in ISO4017_L:
             pro = L - grip - nw * h - m
-            if P - 1e-6 <= pro <= 3 * P + 1e-6:
+            if 2 * P - 1e-6 <= pro <= 4 * P + 1e-6:
                 return L, nw, pro
     L = bolt_length(grip, size)
     return L, 1, L - grip - h - m

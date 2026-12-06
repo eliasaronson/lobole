@@ -85,6 +85,146 @@ PADDLE = {"a": (62.0, 128.0), "b": (4.0, 46.0), "s": 14.0, "t": 3.0,
 CONNECTOR = {"c": (0.0, -58.0), "shell_d": 16.0, "len": 30.0}
 
 
+def _hull(pts):
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]
+
+
+def outline(with_fairings=True):
+    """The wheel's outer perimeter in its plane (a, b): the plate's
+    vertices, the grips' rectangles and (with_fairings) the fairings that
+    fill the steps between them (T 2.8.7: no concave section)."""
+    pts = [p for p, _ in PLATE]
+    for sg in (1.0, -1.0):
+        for a in GRIP["a"]:
+            for b in GRIP["b"]:
+                pts.append((sg * a, b))
+    if with_fairings:
+        for poly in fairings():
+            pts += poly
+    return pts
+
+
+def fairings():
+    """Each grip's two fairings (a, b polygons): the region between the
+    convex hull of the plate and the grips and the plate's corner and the
+    grip's end, so the perimeter has no concave section (T 2.8.7). Moulded
+    with the grips."""
+    out = []
+    for sg in (1.0, -1.0):
+        a0, a1 = GRIP["a"]
+        b0, b1 = GRIP["b"]
+        top = [p for p, _ in PLATE if p[1] > b1 and sg * p[0] > 0]
+        bot = [p for p, _ in PLATE if p[1] <= b0 + 0.1 and sg * p[0] > 0]
+        # the plate's corner the hull runs to past the grip's end, and the
+        # plate's side under the grip's end
+        tc = min(top, key=lambda p: -p[1])            # the top corner
+        bc = min(bot, key=lambda p: p[1])
+        side_t = max(top, key=lambda p: sg * p[0])
+        side_b = max(bot, key=lambda p: sg * p[0])
+        out.append([(tc[0], tc[1]), (sg * a1, b1), (side_t[0], b1),
+                    side_t])
+        out.append([(sg * a1, b0), (bc[0], bc[1]), side_b,
+                    (side_b[0], b0)])
+    # (a corner of the plate already at the grip's end leaves a triangle)
+    clean = []
+    for poly in out:
+        q = []
+        for p in poly:
+            p = (float(p[0]), float(p[1]))
+            if not q or abs(p[0] - q[-1][0]) + abs(p[1] - q[-1][1]) > 1e-6:
+                q.append(p)
+        if abs(q[0][0] - q[-1][0]) + abs(q[0][1] - q[-1][1]) < 1e-6:
+            q.pop()
+        clean.append(q)
+    return clean
+
+
+FAIRING_S = (-8.0, 8.0)      # the fairings' thickness about the plate's
+#                              mid-plane: the grip's moulding, thinner
+
+
+def convexity(with_fairings=True):
+    """T 2.8.7: the deepest the perimeter lies inside its convex hull
+    (0 for a convex outline), mm: from every millimetre of the hull's
+    boundary, inward along its normal to the first point of the wheel
+    (the plate's polygon, a grip, a fairing)."""
+    import math as _m
+    H = _hull(outline(with_fairings))
+    plate = [p for p, _ in PLATE]
+    regions = [plate] + [[(sg * a, b) for a, b in (
+        (GRIP["a"][0], GRIP["b"][0]), (GRIP["a"][1], GRIP["b"][0]),
+        (GRIP["a"][1], GRIP["b"][1]), (GRIP["a"][0], GRIP["b"][1]))]
+        for sg in (1.0, -1.0)]
+    if with_fairings:
+        regions += fairings()
+
+    def inside(q):
+        return any(_inside(q, r) for r in regions)
+    # the hull runs counter-clockwise: its inward normal is to the left
+    worst = 0.0
+    for i in range(len(H)):
+        a, b = H[i], H[(i + 1) % len(H)]
+        L = _m.hypot(b[0] - a[0], b[1] - a[1])
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        nx, ny = -uy, ux
+        for k in range(1, int(L) - 1):
+            p = (a[0] + ux * k, a[1] + uy * k)
+            d = 0.0
+            while d < 40.0 and not inside((p[0] + nx * (d + 0.25),
+                                           p[1] + ny * (d + 0.25))):
+                d += 0.25
+            worst = max(worst, d)
+    return round(worst, 2)
+
+
+def _seg_dist(p, a, b):
+    import math as _m
+    ax, ay = b[0] - a[0], b[1] - a[1]
+    L = ax * ax + ay * ay
+    t = 0.0 if L == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ax +
+                                              (p[1] - a[1]) * ay) / L))
+    return _m.hypot(p[0] - a[0] - t * ax, p[1] - a[1] - t * ay)
+
+
+def _inside(p, poly):
+    c = False
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+        if (y1 > p[1]) != (y2 > p[1]) and p[0] < (x2 - x1) * (p[1] - y1) / \
+                (y2 - y1) + x1:
+            c = not c
+    return c
+
+
+def _in_fairing(q):
+    return any(_inside(q, f) for f in fairings())
+
+
+def _on_perimeter(q, with_fairings):
+    """A plate corner covered by a grip is not on the perimeter."""
+    for sg in (1.0, -1.0):
+        a0, a1 = sorted((sg * GRIP["a"][0], sg * GRIP["a"][1]))
+        if a0 + 0.5 < q[0] < a1 - 0.5 and GRIP["b"][0] - 0.5 <= q[1] <= \
+                GRIP["b"][1] + 0.5:
+            return False
+    return True
+
+
 def plate_outline():
     return PLATE
 

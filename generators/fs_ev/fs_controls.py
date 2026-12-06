@@ -23,6 +23,7 @@ driver's left, z up from the road; mm, N, MPa.
 import json
 import math
 import os
+import numpy as np
 
 import fs_spec as S
 import fs_templates as T
@@ -235,10 +236,16 @@ TRAY_TOP = 6.0               # its top this far over the rails' tops (the
 # corner nodes. The forward push then goes down the braces, not through
 # the tray, and the tray can be 4 mm.
 MC_BRACE = {"od": 16.0, "wall": 1.5}     # 6061-T6 tube
-MC_BRACE_TOP_Z = 180.0       # where the braces meet the bracket: lower than
+MC_BRACE_TOP_Z = 157.0       # where the braces meet the bracket: lower than
 #                              its top, so they lean further forward (46
 #                              deg off level, not 58): more of their force
 #                              holds the push, less lifts the box
+MC_BRACKET_TOP = 165.0       # the MC bracket's top: over the cylinders'
+#                              flanges (to z 162), under the brake pad's
+#                              sweep (its lowest edge, z 170, rises as it
+#                              turns): at z 245 the pad met it at ~15 deg,
+#                              the full travel at 2 kN, and the pedal had
+#                              no over-travel for the BOTS or one circuit
 MC_BRACKET_T = 6.0           # the MC bracket (6061-T6; 6 until the mass
 #                              round 2): it spans between the braces and
 #                              the clevises under the cylinders' 8.4 kN
@@ -270,8 +277,13 @@ TRAY_HALF = 190.0            # on the rails (y 186-199 there)
 TRAY_FRONT_HALF = 160.0      # its first 40 mm: inside the diagonals that
 #                              leave the bulkhead's bottom corners
 PIVOT_ABOVE_TRAY = 22.0      # the pivot's axis over the tray (its clevis)
-PIVOT_BEHIND_FACE = -30.0    # pivot 30 mm AHEAD of the pad face in x: the
-#                              arm leans back toward the driver
+PIVOT_BEHIND_FACE = 0.0      # the pivot under the pad's face: the arm
+#                              stands upright. 30 mm ahead of it (as
+#                              until the BOTS round) the bar's sleeve met
+#                              the MC bracket after 9 mm of travel (17.5
+#                              deg) and the arm's lower part at ~21 deg:
+#                              no room for a failed circuit's over-travel
+#                              (pedal_stop, bots)
 BAR_ABOVE_PIVOT = 30.0       # the balance bar over the pivot: the least
 #                              that leaves a 6 mm web between the pivot's
 #                              12 mm bore (r 6 + 7 boss wall) and the bar's
@@ -310,14 +322,25 @@ def second_placement(pn):
     off upright, puts the lower bolt outboard on both sides: on the
     inboard side the second one's met the brake pedal's pivot bolt)."""
     y1 = BRAKE_Y - MC_SPACING / 2.0
-    if pn == MC_PART:
-        return {"position": [0.0, 2.0 * y1 + MC_SPACING, 0.0],
-                "mirror": True}
-    return {"position": [0.0, MC_SPACING, 0.0]}
+    # (the reservoirs stand outboard of their cylinders, RES_DY: the
+    # second one is the first's mirror image too)
+    return {"position": [0.0, 2.0 * y1 + MC_SPACING, 0.0], "mirror": True}
 
 
-SHELF_Z = (172.0, 175.0)     # the reservoirs' shelf on the MC bracket's
-#                              front face (its top: the reservoirs' feet)
+# each reservoir this far outboard of its cylinder's axis, out of the brake
+# pad's sweep (the pad is 70 wide on the pedal's line; over the cylinders
+# they stood in its way past ~20 deg)
+RES_DY = 26.0
+
+
+def reservoir_dy():
+    """Each reservoir's y offset from the brake pedal's line."""
+    return (-MC_SPACING / 2.0 - RES_DY, MC_SPACING / 2.0 + RES_DY)
+
+
+SHELF_Z = (162.0, 165.0)     # the reservoirs' shelf on the MC bracket's
+#                              front face, flush with its top (its top:
+#                              the reservoirs' feet)
 PEDAL_FORCE_TARGET = 450.0   # N, the most a driver should push for the
 #                              1.5 g stop (a design choice; the 2 kN rule
 #                              case is the abuse load)
@@ -442,6 +465,294 @@ def pedals(L):
             "mc_ys": (BRAKE_Y - MC_SPACING / 2.0, BRAKE_Y + MC_SPACING / 2.0),
             "noncrush_gap_mm": mc_front - aip_x,
             "corner_brake": brake}
+
+
+# --- the brake pedal's travel and its over-travel switch (T 6.2, T 6.1.2) --
+# The pedal's travel from the fluid each circuit takes: the master
+# cylinder's dead stroke, the calipers' take-up (running clearance and the
+# pads' compression) and the circuit's compliance per bar (lines, hoses,
+# calipers' bodies, the fluid). ESTIMATED: Tilton states no dead stroke on
+# 98-1236; the take-up and the compliance are a small FS circuit's (two
+# ISR 2-piston calipers, ~1.2 m of 3/16 line, two short braided hoses).
+MC_STROKE = 1.10 * 25.4      # Tilton 76-series: 1.10 in of stroke (Tilton's
+#                              76-series catalogue page)
+MC_DEAD = 1.5                # mm before the port closes (ESTIMATED)
+CAL_TAKEUP = 0.30            # mm a piston (ESTIMATED)
+CIRCUIT_MM3_BAR = 3.0        # mm^3 per bar a circuit (ESTIMATED)
+# the balance bar's adjustment: the pedal's sleeve this far either side of
+# the clevises' middle, as a fraction of their 2.50 in (40/60 to 60/40)
+BIAS_RANGE = 0.10
+# how far the bar cocks before it binds (its sleeve's spherical bearing and
+# the clevises' cheeks): ESTIMATED, Tilton states no figure
+BAR_COCK_MAX_DEG = 10.0
+# the BOTS: Eaton's M22-PV (38 mm mushroom, latching, pull to release: a
+# push-pull switch, T 6.2.3) with an M22-K01 NC contact, in the shutdown
+# circuit. It stands on a flap over the reservoirs' shelf, its mushroom
+# facing the brake pad's back: the pad meets it just past the full travel
+# and pushes it to its latch; the flap is on a spring hinge whose closing
+# torque holds it upright against the latch's force, so past the latch the
+# pad folds the flap forward over the shelf instead of crushing the switch
+# (a failed circuit's pedal travels ~15 deg further). Out of the driver's
+# reach, ahead of the pedal: the driver cannot reset it (T 6.2.2).
+BOTS_Z = 232.0               # the mushroom's centre (over the hinge's leaf)
+BOTS_LATCH = 4.5             # the M22-PV's travel to latch (ESTIMATED from
+#                              Eaton's M22 data: ~5.5 mm full travel)
+BOTS_LATCH_N = 30.0          # the force to latch it (ESTIMATED)
+BOTS_MARGIN_DEG = 0.2        # contact this far past the full travel
+BOTS_FLAP = {"t": 3.0, "y": (25.0, 65.0), "z_top": 257.0}
+BOTS_HINGE = {"leaf": 25.0, "w": 40.0, "t": 2.0, "knuckle_r": 4.0,
+              "torque_nm": 3.0,
+              "vendor": "Ganter", "pn": "GN 337-40-B (stainless spring "
+              "hinge, closing torque ~3 N m)"}
+
+
+def _rot(piv, p, a):
+    """p turned forward (the pedal pressed) by a radians about the pivot."""
+    dx, dz = p[0] - piv[0], p[1] - piv[1]
+    c, s_ = math.cos(a), math.sin(a)
+    return (piv[0] + dx * c - dz * s_, piv[1] + dx * s_ + dz * c)
+
+
+def circuit_stroke(p_bar, bore_area):
+    """One master cylinder's stroke (mm) at p_bar in its circuit."""
+    caliper = math.pi / 4.0 * 25.0 ** 2       # ISR 22-049's 25 mm pistons
+    v = 2 * 2 * caliper * CAL_TAKEUP + CIRCUIT_MM3_BAR * max(p_bar, 0.0)
+    return MC_DEAD + v / bore_area
+
+
+def pedal_angle(pd, d_bar):
+    """The pedal's angle (deg) when its balance bar has moved d_bar."""
+    return math.degrees(math.asin(min(d_bar / pd["arm_mc_mm"], 1.0)))
+
+
+def pedal_stop(pd):
+    """The angle (deg) at which the pressed pedal first meets something:
+    the bar's sleeve (its boss, r 11) on the MC bracket's rear face, the
+    arm or the pad on the bracket (to its top, MC_BRACKET_TOP), the pad on
+    a reservoir (each a cylinder on the shelf). Returns (deg, what)."""
+    piv = pd["pivot"]
+    xb = pd["mc_bracket_x"][1]
+    poly = pedal_outline(piv, pd["face"])
+    pf = pd["face"]
+    pad = [(pf[0] - PAD[2] + dx, pf[1] + dz) for dz in
+           np.linspace(-PAD[1] / 2.0, PAD[1] / 2.0, 21)
+           for dx in (0.0, PAD[2])]
+    rd, rh = RESERVOIR
+    res = [(x, SHELF_Z[1], SHELF_Z[1] + rh) for x in
+           (pd["mc_bracket_x"][0] - rd / 2.0 - 2.0,)]
+    for k in range(0, 1200):
+        a = math.radians(k * 0.05)
+        bar = _rot(piv, pd["bar"], a)
+        if bar[0] - 11.0 <= xb:
+            return k * 0.05, "the balance bar's sleeve on the MC bracket"
+        for p in poly:
+            q = _rot(piv, p, a)
+            if q[1] <= MC_BRACKET_TOP and q[0] <= xb:
+                return k * 0.05, "the pedal's arm on the MC bracket"
+        for p in pad:
+            q = _rot(piv, p, a)
+            if q[1] <= MC_BRACKET_TOP and q[0] <= xb:
+                return k * 0.05, "the pad on the MC bracket"
+            # (the reservoirs stand outboard of the pad's width:
+            # reservoir_ys; checked here only if they do not)
+            for xr, z0, z1 in res:
+                if min(abs(y) for y in reservoir_dy()) < \
+                        PAD[0] / 2.0 + rd / 2.0 and \
+                        abs(q[0] - xr) < rd / 2.0 and z0 <= q[1] <= z1:
+                    return k * 0.05, "the pad on a reservoir"
+    return 60.0, "none within 60 deg"
+
+
+def bots(pd):
+    """T 6.2.1 and T 6.1.2 from the pedal's travel: the bar's travel at
+    T 6.1.10's 2 kN with both circuits at each end of the balance range
+    (the full travel), and with either circuit failed (its cylinder free,
+    the bar cocked to its stop) at a touch of the pedal and at 2 kN; the
+    BOTS placed where the pad meets it just past the full travel, latched
+    before the least failure travel; its flap's hinge against the latch;
+    the pedal's stop, and what one circuit brakes with on it."""
+    A = pd["bore_area_mm2"]
+    S_ = MC_SPACING
+    F2k = BRAKE_PEDAL_N * pd["ratio"]          # the bar's push at 2 kN
+    rows = []
+    full = 0.0
+    for f in (0.5 - BIAS_RANGE, 0.5, 0.5 + BIAS_RANGE):
+        # f: the sleeve's place from cylinder 1 as a fraction of S;
+        # cylinder 2 takes f of the push, cylinder 1 the rest
+        p1 = F2k * (1.0 - f) / A * 10.0
+        p2 = F2k * f / A * 10.0
+        s1, s2 = circuit_stroke(p1, A), circuit_stroke(p2, A)
+        d = s1 * (1.0 - f) + s2 * f
+        full = max(full, d)
+        rows.append({"share_cyl_1": round(1.0 - f, 2),
+                     "p_bar": [round(p1), round(p2)], "bar_mm": round(d, 2),
+                     "deg": round(pedal_angle(pd, d), 2)})
+    cock = S_ * math.tan(math.radians(BAR_COCK_MAX_DEG))
+    fail = []
+    for f in (0.5 - BIAS_RANGE, 0.5 + BIAS_RANGE):
+        for failed, w in (("cylinder 1", 1.0 - f), ("cylinder 2", f)):
+            d0 = circuit_stroke(0.0, A) + w * cock
+            d2 = circuit_stroke(F2k / A * 10.0, A) + w * cock
+            fail.append({"share_cyl_1": round(1.0 - f, 2), "failed": failed,
+                         "bar_mm_touch": round(d0, 2),
+                         "deg_touch": round(pedal_angle(pd, d0), 2),
+                         "bar_mm_2kn": round(d2, 2),
+                         "deg_2kn": round(pedal_angle(pd, d2), 2),
+                         "weight": w})
+    deg_full = pedal_angle(pd, full)
+    deg_fail = min(r["deg_touch"] for r in fail)
+    stop, stop_by = pedal_stop(pd)
+    # the mushroom's tip: the pad's back face at BOTS_Z when the pedal is
+    # BOTS_MARGIN_DEG past its full travel
+    piv = pd["pivot"]
+    xpb = pd["face"][0] - PAD[2]
+    a_c = math.radians(deg_full + BOTS_MARGIN_DEG)
+    lo, hi = pd["face"][1] - PAD[1] / 2.0, pd["face"][1] + PAD[1] / 2.0
+    for _ in range(60):
+        mid = (lo + hi) / 2.0
+        if _rot(piv, (xpb, mid), a_c)[1] < BOTS_Z:
+            lo = mid
+        else:
+            hi = mid
+    x_tip = _rot(piv, (xpb, lo), a_c)[0]
+    h = math.hypot(xpb - piv[0], lo - piv[1])      # its radius
+    deg_latch = deg_full + BOTS_MARGIN_DEG + math.degrees(BOTS_LATCH / h)
+    # the flap: its rear face 24 mm (the mushroom) ahead of the tip, the
+    # hinge at its foot on the shelf
+    x_flap = x_tip - 24.0
+    z_hinge = SHELF_Z[1] + BOTS_HINGE["knuckle_r"]
+    lever = BOTS_Z - z_hinge
+    hinge_ok = BOTS_HINGE["torque_nm"] * 1000.0 >= 1.5 * BOTS_LATCH_N * lever
+    # how far the flap folds at the stop: the pad's point past the latch
+    a_s = math.radians(stop)
+    x_at_stop = _rot(piv, (xpb, lo), a_s)[0]
+    push = (x_tip - BOTS_LATCH) - x_at_stop
+    fold = math.degrees(math.asin(min(1.0, max(0.0, push) / lever)))
+    # the contact block ahead of the flap meets the shelf when the flap
+    # has folded this far (its far end 43 mm ahead, 20 under the centre)
+    fold_max = math.degrees(math.atan2(lever - 20.0, 3.0 + 9.0 + 34.0))
+    # T 6.1.2: what the good circuit reaches with the pedal on its stop
+    d_stop = pd["arm_mc_mm"] * math.sin(math.radians(stop))
+    worst_w = max(r["weight"] for r in fail)
+    s_good = d_stop - worst_w * cock
+    p_good = max(0.0, (s_good - MC_DEAD) * A
+                 - 2 * 2 * math.pi / 4.0 * 25.0 ** 2 * CAL_TAKEUP) \
+        / CIRCUIT_MM3_BAR
+    need = pd["line_bar_1_5g"]
+    worst_2kn = max(r["deg_2kn"] for r in fail)
+    return {
+        "full_travel": rows, "full_travel_deg": round(deg_full, 2),
+        "failed": fail, "failure_least_deg": round(deg_fail, 2),
+        "failure_2kn_most_deg": round(worst_2kn, 2),
+        "stop_deg": round(stop, 2), "stop_by": stop_by,
+        "contact_deg": round(deg_full + BOTS_MARGIN_DEG, 2),
+        "latched_deg": round(deg_latch, 2),
+        "contact_radius_mm": round(h, 1), "mushroom_tip_x": x_tip,
+        "flap_x": x_flap, "hinge_z": z_hinge,
+        "hinge_torque_nm": BOTS_HINGE["torque_nm"],
+        "latch_torque_nm": round(BOTS_LATCH_N * lever / 1000.0, 2),
+        "flap_fold_at_stop_deg": round(fold, 1),
+        "flap_fold_room_deg": round(fold_max, 1),
+        "pass": (deg_latch <= deg_fail and deg_latch <= stop and hinge_ok
+                 and fold <= fold_max),
+        "one_circuit": {"bar_at_stop_mm": round(d_stop, 2),
+                        "good_circuit_bar_at_stop": round(p_good, 1),
+                        "needed_bar": round(need, 1),
+                        "pass": p_good >= need,
+                        "how": "the pedal on its stop, the failed "
+                        "circuit's cylinder stroked until the bar binds "
+                        f"({BAR_COCK_MAX_DEG:.0f} deg), the worst end of "
+                        "the balance range: the good circuit's pressure "
+                        "against the 1.5 g line pressure the brakes were "
+                        "sized for"},
+        "how": "the bar's travel from each circuit's fluid (dead stroke "
+        f"{MC_DEAD} mm, {CAL_TAKEUP} mm a piston, {CIRCUIT_MM3_BAR} mm^3/bar:"
+        " ESTIMATED) at T 6.1.10's 2 kN over the balance range (40/60 to "
+        "60/40), and with a circuit failed (the bar cocked to its stop, "
+        f"{BAR_COCK_MAX_DEG:.0f} deg ESTIMATED) at a touch of the pedal; the "
+        "pedal's angle asin(bar / 30); the mushroom where the pad meets it "
+        f"{BOTS_MARGIN_DEG} deg past the full travel, latched {BOTS_LATCH} "
+        "mm later, before the least failure travel and the pedal's stop; "
+        "its flap's spring hinge 1.5 x the latch's torque, folding within "
+        "its room to the stop"}
+
+
+def bots_hinge_holes(bt):
+    """The spring hinge's fixed leaf on the shelf: its two M4 (x, y)."""
+    xk = bt["flap_x"] - BOTS_FLAP["t"] - BOTS_HINGE["knuckle_r"]
+    # (on the pedal's line, between the cylinders: off it the screws' nuts
+    # met the cylinders' flange nuts under the shelf)
+    return [(xk + 11.0, BRAKE_Y), (xk + 18.5, BRAKE_Y)]
+
+
+# --- the accelerator's return springs (T 11.8.4) -----------------------------
+# Two compression springs side by side between a cup on the accelerator's
+# arm (its front face, SPRING_H over the pivot) and the stop post ahead of
+# it; each alone returns the pedal to 0 % against its pivot's friction.
+# Associated Spring Raymond's stock stainless compression spring
+# C0300-035-2000-S (OD 0.300 in, wire 0.035 in, free 2.000 in): the rate
+# from its size (G 69 GPa, 302 stainless), the active coils ESTIMATED.
+SPRING = {"pn": "C0300-035-2000-S", "od": 0.300 * 25.4, "wire": 0.035 * 25.4,
+          "free": 2.000 * 25.4, "active": 13, "g_mpa": 69000.0,
+          "vendor": "Associated Spring Raymond"}
+SPRING_H = 40.0              # the springs' line over the pivot
+SPRING_DY = 10.0             # either side of the arm's middle
+THROTTLE_TRAVEL_DEG = 20.0   # the stop's bolt: full throttle (the APPS'
+#                              range used, Variohm Euro-XPD +-?: ESTIMATED)
+PIVOT_FRICTION_NM = 0.15     # the pivot bolt in its bushes and the APPS'
+#                              shafts (ESTIMATED)
+CUP_T = 8.0                  # the cup on the arm's front face
+STOP_POST_DX = -68.0         # the throttle's stop post's rear face from the
+#                              pivot (its full-throttle bolt and the springs'
+#                              seats)
+POST_FACE_X = None           # set by return_springs: the post's rear face
+
+
+def return_springs(pd):
+    """T 11.8.4: two springs, each returning the pedal alone. The rate
+    from the spring's size, the preload from where its ends sit, the
+    torque each gives at 0 % against the pivot's friction, and the length
+    left at full throttle against the solid length."""
+    piv, face = pd["pivot"], pd["face"]
+    sp = SPRING
+    d, D = sp["wire"], sp["od"] - sp["wire"]
+    k = sp["g_mpa"] * d ** 4 / (8.0 * D ** 3 * sp["active"])
+    solid = (sp["active"] + 2) * d
+    # the arm's front edge at SPRING_H over the pivot (its outline)
+    z = piv[1] + SPRING_H
+    poly = pedal_outline(piv, face)
+    xs = []
+    for i in range(len(poly)):
+        (x1, z1), (x2, z2) = poly[i], poly[(i + 1) % len(poly)]
+        if (z1 - z) * (z2 - z) < 0:
+            xs.append(x1 + (x2 - x1) * (z - z1) / (z2 - z1))
+    x_arm = min(xs)
+    x_cup = x_arm - CUP_T
+    x_post = piv[0] + STOP_POST_DX        # the stop post's rear face
+    #                                       (fs_systems.accelerator)
+    rest = x_cup - x_post
+    a = math.radians(THROTTLE_TRAVEL_DEG)
+    travel = SPRING_H * math.sin(a)
+    pre = sp["free"] - rest
+    f0, f1 = k * pre, k * (pre + travel)
+    t0 = f0 * SPRING_H / 1000.0
+    left = rest - travel
+    return {"rate_n_mm": round(k, 2), "solid_mm": round(solid, 1),
+            "free_mm": round(sp["free"], 1), "rest_mm": round(rest, 1),
+            "preload_n": round(f0, 1), "full_n": round(f1, 1),
+            "torque_each_at_0_nm": round(t0, 3),
+            "friction_nm": PIVOT_FRICTION_NM,
+            "length_at_full_mm": round(left, 1),
+            "pad_force_full_n": round(2 * f1 * SPRING_H /
+                                      math.hypot(face[0] - piv[0],
+                                                 face[1] - piv[1]), 1),
+            "x_cup": x_cup, "x_post": x_post, "z": z,
+            "pass": t0 >= PIVOT_FRICTION_NM and left > solid + 1.0 and
+            pre > 0.0,
+            "how": "k = G d^4 / (8 D^3 n) (302 stainless, n ESTIMATED); "
+            "each spring alone at 0 %: its preload x its line's lever "
+            "against the pivot's friction (ESTIMATED); at full throttle "
+            "(the stop) its length over its solid length"}
 
 
 POCKET_MARGIN = 10.0   # a pocket's edge from anything standing on the tray

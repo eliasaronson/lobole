@@ -1621,7 +1621,8 @@ def place_hardware(d, axle, occ, J):
             rec["thread_past_nut_mm"] = round(
                 length - float(np.linalg.norm(head - nut)) - HW.NUT_M[size],
                 2)
-            nu = d.call("add_fastener", standard="iso4032", size=size,
+            nu = d.call("add_fastener",
+                        standard=HW.lock_nut(size, nut)[0], size=size,
                         position=L(nut), orientation=HW.quat_z(out))
             fasten(f"{tag} nut", A, nu["occurrence"])
             rec["nut"] = nu["occurrence"]

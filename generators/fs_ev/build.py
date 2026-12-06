@@ -395,20 +395,13 @@ def rules_report():
     car = recs.get("car") or {}
     if car.get("ground_clearance"):
         gc = car["ground_clearance"]
-        rows["T 2.2.1"]["evidence"].append({
+        # the car's own first: the rule reads "any portion of the vehicle"
+        # (the frame's row is one portion of it)
+        rows["T 2.2.1"]["evidence"].insert(0, {
             "stage": "car", "result": "pass" if gc["pass"] else "FAIL",
             "value": {"lowest_non_tire_mm": gc["lowest_non_tire_mm"],
                       "part": gc["part"]},
             "note": "the whole car, static with driver (app world bounds)"})
-    if car.get("tilt"):
-        t = car["tilt"]
-        extra["T 2.9.3"] = {"id": "T 2.9.3", "summary": "60 deg tilt: no "
-                            "wheel lifts (not in fs_rules)", "evidence": [{
-                                "stage": "car", "result": "pass" if
-                                t["pass"] else "FAIL",
-                                "value": {"h_cog_mm": t["h_cog_mm"],
-                                          "limit_mm": t["limit_mm"]},
-                                "note": t["criterion"]}]}
     # decide each row
     for r in list(rows.values()) + list(extra.values()):
         res = [e["result"] for e in r["evidence"]]

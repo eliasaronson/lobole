@@ -394,10 +394,8 @@ def beam_studies(d, g, rec, rules):
     bolted = [(rule_rows[m["name"]]["axial_n"], m["name"])
               for m in g.members if F.is_bolted(m) and m["name"] in rule_rows]
     worst = max(bolted)
-    rules.append(R.report("T 3.16.1", worst[0] <= 30000.0,
-                          {"largest_axial_n": round(worst[0]),
-                           "member": worst[1]},
-                          "app beam study, rule cases", by="stage_frame (app)"))
+    out["bolted_demand"] = {"largest_axial_n": round(worst[0]),
+                            "member": worst[1]}
     # requirements: the study's own answers held in the project
     reqs = []
     doc = slot_id(d, "Frame")
@@ -478,6 +476,57 @@ def beam_key(g):
     return h.hexdigest()
 
 
+def joint_rows(g, rec, rules):
+    """T 3.16.1 / 3.16.3 / 3.16.4 and the harness's anchors (T 4.5.2,
+    4.5.3) by hand (fs_joints): the attachments' CAPACITY, which the beam
+    study's member forces (the demand, kept beside it) do not give. Drops
+    a demand-only T 3.16.1 row a cached beam study carried."""
+    import fs_joints as J
+    rules[:] = [r for r in rules if r["id"] != "T 3.16.1"]
+    dem = (rec.r.get("beam") or {}).get("bolted_demand") or {}
+    bj = J.bolted_joints(g, F.is_bolted)
+    rec.r["bolted_joints"] = bj
+    rules.append(R.report("T 3.16.1", bj["pass"], {
+        "least_capacity_n": bj["least_n"], "at": bj["least_at"],
+        "limited_by": bj["limited_by"], "ends": bj["count_ends"],
+        "largest_demand_n": dem.get("largest_axial_n"),
+        "demand_member": dem.get("member"),
+        "negative_control_single_shear_m10_n":
+        bj["negative_control"]["n"]}, bj["how"], by="fs_joints (hand)"))
+    rules.append(R.report("T 3.16.3", all(
+        r["bolts"].startswith(("2 x M8", "1 x M10")) for r in bj["joints"]),
+        {r["member"]: r["bolts"] for r in bj["joints"]},
+        "two M8 8.8 and ISO 7093-1 washers at every bolted primary-"
+        "structure attachment but the main hoop's bracing (T 3.16.4)",
+        by="fs_joints"))
+    rules.append(R.report("T 3.16.4", all(
+        r["bolts"] == "1 x M10 8.8" for r in bj["joints"]
+        if r["member"].startswith("MH brace")),
+        {r["member"]: r["bolts"] for r in bj["joints"]
+         if r["member"].startswith("MH brace")},
+        "one M10 8.8 on the tube's centreline only at the main hoop's "
+        "bracing (the rear top and the harness struts are not its "
+        "supports: T 1.1.15)", by="fs_joints"))
+    ha = J.harness_anchors()
+    rec.r["harness_anchors"] = ha
+    for k, nm in (("shoulder_tab", "shoulder tab"), ("lap_eye", "lap eye")):
+        rules.append(R.report("T 4.5.3", ha[k]["pass"], {
+            "anchor": nm, "load_n": ha[k]["load_n"],
+            "least_capacity_n": ha[k]["least_n"], "modes": ha[k]["modes"]},
+            ha["how"], by="fs_joints (hand)"))
+    rules.append(R.report("T 4.5.2", ha["t_4_5_2"]["pass"], {
+        "shoulder": ha["t_4_5_2"]["shoulder"], "lap": ha["t_4_5_2"]["lap"]},
+        ha["t_4_5_2"]["reading"], by="fs_joints"))
+    import fs_controls as C
+    hr = C.cockpit(g)[4]
+    hc = J.head_restraint_corner(hr)
+    rec.r["head_restraint_corner"] = hc
+    rules.append(R.report("T 5.7.3", hc["pass"], {
+        "case": "890 N at the plate's corners (hand)",
+        "worst_mpa": hc["worst_mpa"], "fos": hc["fos"]}, hc["how"],
+        by="fs_joints (hand)"))
+
+
 def beam_studies_gated(d, g, rec, rules, studies):
     """beam_studies when the studies run (fs_studies), its cached answer
     when the frame has not changed since, else every rule it backs
@@ -492,8 +541,7 @@ def beam_studies_gated(d, g, rec, rules, studies):
     if not studies.run:
         rec.r["beam"] = studies.skip("frame beam studies")
         rec.r["torsion"] = {"state": FSS.UNCHECKED}
-        for rid in sorted({"T 3.16.1"} | {r for _, r, _ in
-                                          B.rule_cases(g)}):
+        for rid in sorted({r for _, r, _ in B.rule_cases(g)}):
             rules.append(dict(R.report(rid, None, None, "its beam study "
                                        "was not run (fs_studies)",
                                        by="stage_frame (app)"),
@@ -524,6 +572,7 @@ def check_only(d, args, studies):
     with rec.step("beam study: torsion, the car's design cases, the rule "
                   "cases"):
         beam_studies_gated(d, g, rec, rules, studies)
+    joint_rows(g, rec, rules)
     rec.r["rules"] = rules
     rec.r["checked_only"] = True
     rec.write(rp)
@@ -825,6 +874,7 @@ def main():
     with rec.step("beam study: torsion, the car's design cases, the rule "
                   "cases"):
         beam = beam_studies_gated(d, g, rec, rules, studies)
+        joint_rows(g, rec, rules)
         if beam:
             print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; "
                   f"over: {beam['over'] or 'none'}")
