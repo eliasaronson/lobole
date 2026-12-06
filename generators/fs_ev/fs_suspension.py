@@ -1418,7 +1418,7 @@ def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
     lim = math.degrees(math.radians(12.0))
     if front:
         lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
-        # positive steering stops ON THE RACK (T 2.8.2): 1 mm past the lock
+        # positive steering stops ON THE RACK (T 2.8.3): 1 mm past the lock
         mate("rack", "slider", (ch, "rack_slide"), ("rack_front", "rack_slide"),
              offset_range_mm=[-(lock + 1.0), lock + 1.0])
     for s in SIDES:

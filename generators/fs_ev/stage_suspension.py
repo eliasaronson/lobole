@@ -33,6 +33,10 @@ ROOT = Path(HERE).resolve().parent.parent
 OUT = ROOT / "scratch" / "fs_ev"
 SAMPLES = 25
 STEER_BUMP_MM = 20.0   # the steer studies at droop / static / bump
+# the rack from stop to stop at the travel's ends and at ride height
+# (T 2.8.3, T 2.6.4: "at any steering angle and any ride height")
+LOCK_STUDIES = {"lock_rebound": "rebound", "lock_static": "static",
+                "lock_bump": "bump"}
 
 
 def quat_R(q):
@@ -53,6 +57,30 @@ def lca_deg_at(g, travel):
     x = H.solve_pose(g, travel)
     _, f = H.pose_points(g, x)
     return math.degrees(H.lca_angle(g, f(g["LBJ"])))
+
+
+DAMPER_CLOSED = H.DAMPER_EXT - H.DAMPER_STROKE   # 143: the TTX25 at bump
+DAMPER_END_IN = 0.2    # the travel study stops this far (wheel mm) inside
+#                        each end of the damper's stroke
+
+
+def damper_ends(g):
+    """The wheel's travel (mm from ride height with the driver) at which
+    the damper is fully extended and fully closed (fs_hardpoints' TTX25:
+    200 mm eye to eye, 57 stroke), by bisection on the python linkage. The
+    app's `travel` study is driven between them, and its damper-length
+    readings say whether these ARE the damper's ends (T 2.5.1's usable
+    travel is what the damper allows)."""
+    def z_at(target, lo, hi):
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            # the damper shortens as the wheel rises
+            if H.rocker_state(g, mid)["damper_L"] > target:
+                lo = mid
+            else:
+                hi = mid
+        return 0.5 * (lo + hi)
+    return z_at(H.DAMPER_EXT, -80.0, 0.0), z_at(DAMPER_CLOSED, 0.0, 80.0)
 
 
 class Timer:
@@ -294,12 +322,78 @@ def mv_requirements(d, axle, occ, fids, studies, g):
     # the damper's length falls as the wheel rises: the slope is -MR
     req("motion ratio (damper / wheel, as -slope)", dl, "slope",
         {"kind": "within", "min": -(mr + mtol), "max": -(mr - mtol)}, at=z0)
-    req("jounce: wheel centre's highest (mm, T 2.5.1)", wc_z, "max",
-        {"kind": "at_least", "value": z0 + 25.0}, against=None,
-        src="T 2.5.1")
-    req("travel: wheel centre's span (mm, T 2.5.1)", wc_z, "span",
-        {"kind": "at_least", "value": 50.0}, against=None, src="T 2.5.1")
     return out
+
+
+def travel_requirements(d, axle, occ, fids, studies, g):
+    """T 2.5.1, read by the app off the `travel` study, which drives the
+    wheel from the damper's full extension to its full bump: the damper's
+    longest and shortest over the study (that the study IS the damper's
+    stroke, within 1 mm and not past it), the wheel centre's rise over its
+    ride height with the driver at full bump (the jounce) and its span (the
+    usable travel). The rise is measured against a point the chassis holds
+    at the wheel centre's static place, so the value is mm of travel."""
+    ax = axle[0].upper()
+    up = occ[f"upright_{ax}L"]
+    spin = {"occurrence": up, "anchor": {"frame": fids["spin_L"]}}
+    rise = {"quantity": "distance", "a": spin,
+            "b": {"occurrence": occ[f"chassis_{axle}"],
+                  "point_mm": [float(v) for v in g["WC"]]},
+            "along": [0, 0, 1.0]}
+    dl = {"quantity": "distance",
+          "a": {"occurrence": occ[f"damper_shaft_{ax}L"],
+                "anchor": {"frame": fids["rkd_eye_L"]}},
+          "b": {"occurrence": occ[f"damper_body_{ax}L"],
+                "anchor": {"frame": fids["dmf_eye_L"]}}}
+    out = {}
+    for key, reading, take, bound in (
+            ("travel study: the damper's longest (mm, T 2.5.1)", dl, "max",
+             {"kind": "within", "min": H.DAMPER_EXT - 1.0,
+              "max": H.DAMPER_EXT}),
+            ("travel study: the damper's shortest (mm, T 2.5.1)", dl, "min",
+             {"kind": "within", "min": DAMPER_CLOSED,
+              "max": DAMPER_CLOSED + 1.0}),
+            ("jounce: wheel centre's rise at the damper's full bump "
+             "(mm, T 2.5.1)", rise, "max", {"kind": "at_least",
+                                            "value": 25.0}),
+            ("usable travel: wheel centre's span over the damper's stroke "
+             "(mm, T 2.5.1)", rise, "span", {"kind": "at_least",
+                                             "value": 50.0})):
+        r = d.call("add_requirement", name=f"{axle} {key}",
+                   measure={"kind": "motion_value", "document":
+                            occ["_assembly"], "study": studies["travel"],
+                            "reading": reading, "take": take},
+                   bound=bound, source="T 2.5.1")
+        out[f"{axle} {key}"] = r.get("id")
+    return out
+
+
+def t251_row(receipt):
+    """The T 2.5.1 row from the travel requirements' states (both axles)."""
+    import fs_rules as R
+    reqs = {r["name"]: r for r in receipt.get("requirements", [])}
+    val, ok, notes = {}, True, []
+    for axle in receipt["axles"]:
+        mine = {k: reqs.get(k) for k in
+                receipt["axles"][axle].get("travel_requirements", {})}
+        for k, r in mine.items():
+            if r is None or r.get("state") != "pass":
+                ok = False
+                notes.append(f"{k}: {None if r is None else r.get('state')}")
+
+        def get(s):
+            return next((r.get("value") for k, r in mine.items()
+                         if r and s in k), None)
+        val[axle] = {"jounce_mm": get("jounce"),
+                     "usable_travel_mm": get("usable travel"),
+                     "damper_mm": [get("shortest"), get("longest")]}
+    if not val:
+        return None
+    return R.report("T 2.5.1", ok, val, "; ".join(notes) or
+                    "the app's motion values on each axle's `travel` study "
+                    "(the wheel from the damper's full extension to its "
+                    "full bump, ride height with the driver)",
+                    by="stage_suspension")
 
 
 def sizing(axle, J):
@@ -459,10 +553,33 @@ def main():
               th[-H.DROOP_MM], th[H.JOUNCE_MM], cf["heave"])
         study("roll", mates["lca_L"], "rotation", th[-27.0], th[27.0],
               cf["roll"])
+        # T 2.5.1's usable travel: the wheel from the damper's full
+        # extension to its full bump (travel_requirements)
+        z_reb, z_bump = damper_ends(g)
+        ends = {"rebound": z_reb + DAMPER_END_IN, "bump": z_bump - DAMPER_END_IN}
+        rec["travel_study"] = {"wheel_mm_at_damper_ends": {
+            "extended": round(z_reb, 2), "closed": round(z_bump, 2)},
+            "driven_mm": [round(ends["rebound"], 2), round(ends["bump"], 2)]}
+        study("travel", mates["lca_L"], "rotation", lca_deg_at(g, ends["rebound"]),
+              lca_deg_at(g, ends["bump"]), cf["heave"])
         if front:
             lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
             for k in ("steer_droop", "steer_static", "steer_bump"):
                 study(k, mates["rack"], "offset", -lock, lock, cf[k])
+            # T 2.8.3 / T 2.6.4: the rack from stop to stop (the slider's
+            # range, 1 mm past the lock: fs_suspension) at full rebound,
+            # static and full bump: the corner stage holds the wheel and the
+            # corner off everything else over them (corner_motion)
+            stop = lock + 1.0
+            for k, z in LOCK_STUDIES.items():
+                zz = ends[z] if z in ends else 0.0
+                c_ = cfg(k, [{"mate": mates["lca_L"],
+                              "rotation_deg": lca_deg_at(g, zz)}], ["roll"])
+                study(k, mates["rack"], "offset", -stop, stop, c_)
+            rec["lock_studies"] = {"rack_stop_mm": stop,
+                                   "rack_lock_mm": lock,
+                                   "wheel_mm": {k: round(ends.get(z, 0.0), 2)
+                                                for k, z in LOCK_STUDIES.items()}}
         runs = {}
         for sname, sid in studies.items():
             t = time.time()
@@ -520,6 +637,8 @@ def main():
         # analysis, held by expression requirements.
         t = time.time()
         reqs = mv_requirements(d, axle, occ, fids, studies, g)
+        rec["travel_requirements"] = travel_requirements(d, axle, occ, fids,
+                                                         studies, g)
         MV = ("camber_gain_deg_per_mm", "bump_steer_deg", "motion_ratio")
         for k, row in rows.items():
             if row.get("app") is None or "target" not in row or k in MV:
@@ -549,7 +668,7 @@ def main():
             cids.append(rr.get("id"))
         rec["contact_requirements"] = len(cids)
         # wheel/tire envelope clears the suspension members over the
-        # studies (T 2.8.2: the rack stops keep tire and rim off every part)
+        # studies (T 2.8.3: the rack stops keep tire and rim off every part)
         doc = occ["_assembly"]
         clr = []
         for sname in (["steer_droop", "steer_static", "steer_bump"] if front
@@ -568,7 +687,7 @@ def main():
                                          "mode": "mesh",
                                          "motion_study": studies[sname]},
                                 bound={"kind": "at_least", "value": 3.0},
-                                source="T 2.8.2")
+                                source="T 2.8.3")
                     clr.append(rr.get("id"))
         # members that pass close to each other: the tie rod over the LCA's
         # rear leg, the pushrod through the UCA's legs
@@ -596,6 +715,8 @@ def main():
         {"name": r.get("name"), "state": r.get("state"), "value": r.get("value")}
         for r in chk.get("requirements", [])]
     receipt["requirements_summary"] = chk.get("summary")
+    row = t251_row(receipt)
+    receipt["rules"] = [row] if row else []
     t = time.time()
     receipt["tab_folders"] = FF.file_tabs(d)
     d.call("save_project", path=str(OUT / "suspension.lob"))

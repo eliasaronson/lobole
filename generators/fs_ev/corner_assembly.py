@@ -175,6 +175,11 @@ def run(d, g_gear, clock, axles=("front", "rear")):
         t0 = time.time()
         out[axle]["fastening"] = CMT.mount_axle(d, axle)
         clock(f"corner {axle}: fastened (corner_mounting)", t0)
+    # T 2.8.3 / T 2.6.4: the whole corner, both sides, against everything
+    # that moves relative to it, the rack stop to stop at the travel's ends
+    # (corner_motion; requirements only, nothing placed or moved)
+    import corner_motion as CM
+    out["motion"] = CM.run(d, axles, clock)
     import fs_folders as FF
     out["tab_folders"] = FF.file_tabs(d)
     d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))

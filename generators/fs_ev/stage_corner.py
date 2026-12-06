@@ -337,6 +337,24 @@ def main():
         # on the suspension's project (saved under its own name there)
         import corner_assembly as CA
         rec["corner"] = CA.run(d, g, clock)
+        # T 2.6.4 and T 2.8.3 over lock x travel (corner_motion)
+        rec["rules"] = rec["corner"].get("motion", {}).get("rules", [])
+        # the rest of the corner (upright, motor, end cap, caliper, disc)
+        # against the links and the frame over the same studies: packaging,
+        # no rule, but a clash in motion all the same
+        mo = rec["corner"].get("motion", {})
+        rows = [r for ax in ("front", "rear")
+                for r in (mo.get(ax) or {}).get("requirements", [])
+                if not r["wheel"]]
+        bad = [f"{r['name']}: {r['state']} {r['value']}" for r in rows
+               if r["state"] != "pass"]
+        rec["extra_checks"] = {
+            "corner in motion (packaging)": {
+                "pass": bool(rows) and not bad, "pairs": len(rows),
+                "bound_mm": 2.0, "failing": bad,
+                "how": "corner_motion: clearance requirements over the rack "
+                       "stop to stop at full rebound, ride height and full "
+                       "bump (front), travel and roll (rear)"}}
         rec["corner_note"] = ("corner: both axles' corners placed on the "
                               "suspension's left uprights, "
                               "corner_on_suspension.lob")

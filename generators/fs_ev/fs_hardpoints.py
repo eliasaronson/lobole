@@ -213,7 +213,7 @@ AXLE = {
 # Steering lock at the inner wheel. The tightest FS hairpin is ~4.5 m
 # outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
 # 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
-# the lock (the rack's stops, T 2.8.2).
+# the lock (the rack's stops, T 2.8.3).
 STEER_LOCK_DEG = 25.0
 BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
 #               BJ_R_MAX with room for +/-25 mm of caster offset)
