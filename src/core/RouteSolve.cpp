@@ -396,6 +396,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
       const glm::dmat4 world = occ->Rigid() * *local;
       rn.at = glm::dvec3(world[3]);
       rn.z = glm::normalize(glm::dvec3(world[2]));
+      rn.frame = world;
       if (const Document* part = LeafPart(asmDoc, n.at, parts, assemblies))
         if (const auto* fr = dynamic_cast<const FrameFeature*>(
                 part->FindFeatureById(n.at.anchor.frameId));
@@ -423,6 +424,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
         p.y = -p.y;
       rn.at = glm::dvec3(hit->world * glm::dvec4(p, 1.0));
       rn.radiusMm = n.radiusMm;
+      rn.frame = hit->world;
     }
     h.U64(rn.id);
     h.U64(rn.stop ? 1 : 0);
@@ -788,6 +790,7 @@ void RelaxSoftVias(
     bool exact = false; // else `viol` is only a bound it is no less than
   };
   std::map<std::array<double, 13>, Memo> memo;
+  std::vector<std::optional<hermite::Span>> lastSpan(n);
   const auto spanAt = [&](size_t i) -> Memo& {
     const glm::dvec3 a = dirAt(i), b = dirAt(i + 1);
     const std::array<double, 13> key{static_cast<double>(i),
@@ -807,7 +810,12 @@ void RelaxSoftVias(
     if (it == memo.end()) {
       Memo m;
       m.index = i;
-      m.sp = hermite::Taut({P[i], a, P[i + 1], b});
+      // keeping a clearance, a place is a step from the last one asked of
+      // this span: its taut shape refined from that one's
+      m.sp = viol != nullptr && lastSpan[i]
+                 ? hermite::TautNear({P[i], a, P[i + 1], b}, *lastSpan[i])
+                 : hermite::Taut({P[i], a, P[i + 1], b});
+      lastSpan[i] = m.sp;
       const double r = hermite::MinRadius(m.sp);
       m.radius = std::isinf(r) ? 1e12 : r;
       it = memo.emplace(key, m).first;
@@ -923,12 +931,16 @@ void RelaxSoftVias(
       inside = il > 1e-9 ? inside / il : glm::dvec3(0.0);
       const glm::dvec3 dirs[] = {inside,    -inside,    {1, 0, 0}, {-1, 0, 0},
                                  {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+      // a steering try's point goes on the way it last went first
+      size_t first = 0;
       for (const double f : {1.0, 0.5, 0.25}) {
         bool better = true;
         for (int step = 0; better && step < 24; step++) {
           better = false;
           const glm::dvec3 from = P[v];
-          for (const glm::dvec3& d : dirs) {
+          for (size_t k = 0; k < std::size(dirs); k++) {
+            const size_t di = settled ? (first + k) % std::size(dirs) : k;
+            const glm::dvec3& d = dirs[di];
             if (glm::length(d) < 0.5)
               continue;
             const glm::dvec3 x = project(v, from + d * (f * radius[v]));
@@ -940,6 +952,7 @@ void RelaxSoftVias(
               best = sc;
               better = true;
               moved = true;
+              first = di;
               break;
             }
             P[v] = from;
@@ -1468,7 +1481,8 @@ ProbesBySpan(const Solved::Branch& b, const std::vector<ResolvedNode>& nodes,
 // `steered`.
 void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
                 const ChainField& cf, SteerBudget& budget,
-                std::vector<Solved::Steered>& steered) {
+                std::vector<Solved::Steered>& steered,
+                const std::vector<SteerSeed>& seeds = {}) {
   const auto violation = [&](const ChainOut& o, FieldGap* at = nullptr) {
     return cf.Violation(BranchProbes(o.branch, in.nodes), at);
   };
@@ -1509,6 +1523,79 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
   };
   std::vector<Pt> pts;
   uint64_t nextId = kSteerBase;
+  // The span of `best` a place falls in, and the node it follows there.
+  const auto placeOf = [&](const glm::dvec3& at) {
+    const double sa = NearestArcLength(best.branch, at);
+    size_t after = 0;
+    while (after + 2 < best.branch.nodeS.size() &&
+           best.branch.nodeS[after + 1] <= sa)
+      after++;
+    return std::pair<double, size_t>{sa, after};
+  };
+  // the place on the blind run nearest `at`
+  const auto onBlind = [&](const glm::dvec3& at) {
+    const double sa = NearestArcLength(blind.branch, at);
+    const Solved::Branch& b = blind.branch;
+    for (size_t k = 0; k + 1 < b.samples.size(); k++)
+      if (b.sampleS[k + 1] >= sa) {
+        const double f = (sa - b.sampleS[k]) /
+                         std::max(1e-12, b.sampleS[k + 1] - b.sampleS[k]);
+        return b.samples[k] + f * (b.samples[k + 1] - b.samples[k]);
+      }
+    return b.samples.empty() ? at : b.samples.back();
+  };
+  // The points an earlier run kept (a motion's previous sample, the run
+  // before a drag), all at once, each free to settle within the clearance
+  // and a tenth of the diameter of where it was carried: kept when that
+  // run violates no more than the best so far, so a run steered round one
+  // side of a body stays on it while it clears there.
+  if (!seeds.empty() && budget.left > 0) {
+    std::vector<std::pair<double, size_t>> order; // arc length, seed
+    std::vector<size_t> afterOf(seeds.size());
+    for (size_t k = 0; k < seeds.size(); k++) {
+      const auto [sa, after] = placeOf(seeds[k].at);
+      afterOf[k] = after;
+      order.push_back({sa, k});
+    }
+    std::stable_sort(order.begin(), order.end());
+    if (order.size() > static_cast<size_t>(budget.left))
+      order.resize(static_cast<size_t>(budget.left));
+    std::vector<ResolvedNode> trial = bestNodes;
+    std::vector<Pt> seeded;
+    // from the last along the run back, so each goes in after its node
+    for (size_t j = order.size(); j-- > 0;) {
+      const SteerSeed& sd = seeds[order[j].second];
+      ResolvedNode sn;
+      sn.id = nextId + j;
+      sn.label = "a steering point";
+      sn.at = sd.at;
+      sn.radiusMm = cf.clearance + 0.1 * in.odMm;
+      trial.insert(trial.begin() +
+                       static_cast<std::ptrdiff_t>(afterOf[order[j].second]) +
+                       1,
+                   sn);
+      seeded.insert(seeded.begin(), {sn.id, onBlind(sd.at), sd.body});
+    }
+    nextId += order.size();
+    ChainIn tin = in;
+    tin.nodes = trial;
+    ChainOut o;
+    std::string w;
+    budget.tried += static_cast<int>(order.size());
+    if (SolveChain(r, tin, o, &w, &cf) && roundEnough(o)) {
+      const double v = violation(o);
+      if (v <= bestV + 1e-6) {
+        best = std::move(o);
+        bestV = v;
+        bestNodes = std::move(trial);
+        for (size_t j = 0; j < order.size(); j++)
+          perSpan[std::min(afterOf[order[j].second], declared - 1)]++;
+        budget.left -= static_cast<int>(order.size());
+        budget.kept += static_cast<int>(order.size());
+        pts.insert(pts.end(), seeded.begin(), seeded.end());
+      }
+    }
+  }
   while (budget.left > 0 && bestV > 1e-6) {
     // the worst span not finished
     const std::vector<std::vector<Probe>> bySpan =
@@ -1681,7 +1768,8 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
                                       std::shared_ptr<Solved> solved,
                                       std::string* why, const FieldFor* around,
                                       std::shared_ptr<const Field>* field,
-                                      SteerBudget& budget) {
+                                      SteerBudget& budget,
+                                      const std::vector<SteerSeed>* seeds) {
   std::vector<uint64_t> ids;
   for (const ResolvedNode& nd : nodes)
     ids.push_back(nd.id);
@@ -1871,12 +1959,30 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         SteerBudget budget;
         std::vector<Solved::Steered> steered;
       };
+      // each seed to the branch whose blind run passes nearest it
+      std::vector<std::vector<SteerSeed>> brSeeds(brs.size());
+      if (seeds)
+        for (const SteerSeed& sd : *seeds) {
+          size_t bestK = 0;
+          double bestD = std::numeric_limits<double>::infinity();
+          for (size_t k = 0; k < brs.size(); k++) {
+            double d = 0.0;
+            (void)NearestArcLength(outs[k].branch, sd.at, &d);
+            if (d < bestD) {
+              bestD = d;
+              bestK = k;
+            }
+          }
+          if (bestD <= budget.reachMm)
+            brSeeds[bestK].push_back(sd);
+        }
       std::vector<Spec> spec(brs.size());
       parallel::For(brs.size(), [&](size_t k) {
         spec[k].out = outs[k];
         spec[k].budget.left = budget.left;
         spec[k].budget.reachMm = budget.reachMm;
-        SteerChain(r, ins[k], spec[k].out, cf, spec[k].budget, spec[k].steered);
+        SteerChain(r, ins[k], spec[k].out, cf, spec[k].budget, spec[k].steered,
+                   brSeeds[k]);
       });
       for (size_t k = 0; k < brs.size(); k++) {
         if (spec[k].budget.kept < budget.left) {
@@ -1887,7 +1993,8 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
           solved->steered.insert(solved->steered.end(), spec[k].steered.begin(),
                                  spec[k].steered.end());
         } else {
-          SteerChain(r, ins[k], outs[k], cf, budget, solved->steered);
+          SteerChain(r, ins[k], outs[k], cf, budget, solved->steered,
+                     brSeeds[k]);
         }
       }
     }
@@ -2136,7 +2243,8 @@ void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
 
 std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
                                         const Resolution& res, std::string* why,
-                                        const FieldFor* around) {
+                                        const FieldFor* around,
+                                        const std::vector<SteerSeed>* seeds) {
   g_builds++;
   auto solved = std::make_shared<Solved>();
   solved->section = section;
@@ -2154,12 +2262,13 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
       sn.z = nodes[i].z;
     sn.clip = nodes[i].stop && i > 0 && i + 1 < nodes.size();
     solved->nodes.push_back(sn);
+    solved->nodeFrames.push_back(nodes[i].frame);
   }
   if (r.kind != RouteKind::Rigid) {
     SteerBudget budget;
     std::shared_ptr<const Field> field;
-    auto built =
-        BuildFlexible(r, section, nodes, solved, why, around, &field, budget);
+    auto built = BuildFlexible(r, section, nodes, solved, why, around, &field,
+                               budget, seeds);
     if (built && r.clearanceMm)
       ClearanceRow(r, nodes, field.get(), budget, *built);
     return built;
@@ -2398,19 +2507,48 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
 
 std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
                                     const Resolution& res, std::string* why,
-                                    const Field* around) {
+                                    const Field* around,
+                                    const std::vector<SteerSeed>* seeds) {
   if (around == nullptr)
-    return BuildWith(r, section, res, why, nullptr);
+    return BuildWith(r, section, res, why, nullptr, seeds);
   const FieldFor given = [around](const Reach&) {
     return std::shared_ptr<const Field>(std::shared_ptr<const Field>(), around);
   };
-  return BuildWith(r, section, res, why, &given);
+  return BuildWith(r, section, res, why, &given, seeds);
 }
 
 std::shared_ptr<const Solved>
 BuildAround(const Route& r, const Section& section, const Resolution& res,
-            std::string* why, const FieldFor& around) {
-  return BuildWith(r, section, res, why, &around);
+            std::string* why, const FieldFor& around,
+            const std::vector<SteerSeed>* seeds) {
+  return BuildWith(r, section, res, why, &around, seeds);
+}
+
+std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to) {
+  std::vector<SteerSeed> out;
+  if (s.nodeFrames.size() != s.nodes.size())
+    return out;
+  for (const Solved::Steered& st : s.steered) {
+    // the declared node nearest it, where the solve read it
+    size_t near = SIZE_MAX;
+    double nearD = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < s.nodes.size(); i++) {
+      const glm::dvec3 at(s.nodeFrames[i][3]);
+      const double d = glm::length(st.at - at);
+      if (d < nearD) {
+        nearD = d;
+        near = i;
+      }
+    }
+    if (near == SIZE_MAX)
+      continue;
+    for (const ResolvedNode& n : to.nodes)
+      if (n.id == s.nodes[near].id) {
+        const glm::dmat4 carry = n.frame * glm::inverse(s.nodeFrames[near]);
+        out.push_back({glm::dvec3(carry * glm::dvec4(st.at, 1.0)), st.body});
+      }
+  }
+  return out;
 }
 
 uint64_t BuildCount() { return g_builds.load(); }

@@ -313,6 +313,9 @@ struct Solved {
   };
   std::vector<Steered> steered;
   Reach reads;
+  // Each node's placement as the solve read it (ResolvedNode::frame), in
+  // `nodes` order: what its steering points are carried in to another pose.
+  std::vector<glm::dmat4> nodeFrames;
 };
 
 // The arc length along `s`'s centreline nearest `p`, and how far `p` is

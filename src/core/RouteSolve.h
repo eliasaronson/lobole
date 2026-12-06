@@ -36,6 +36,9 @@ struct ResolvedNode {
   glm::dvec3 z{0.0, 0.0, 1.0};
   std::optional<double> boreMm, stubMm, internalMm;
   double radiusMm = 0.0; // a soft via's: the run passes within it
+  // The placement the node is held in (a stop's frame, a via's part): what
+  // a steering point is carried in from one pose to the next.
+  glm::dmat4 frame{1.0};
 };
 
 struct Resolution {
@@ -63,15 +66,33 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
 // added off the bodies it still comes too near. Its `clearance` row says
 // what it measured; with no field it is `unchecked`. A rigid line is
 // measured, never steered.
-std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
-                                    const Resolution& nodes, std::string* why,
-                                    const Field* around = nullptr);
-// The same, the field asked of `around` for the box the blind run says the
-// solve can read (Solved::reads), on the calling thread; only a route with
-// `clearance_mm` asks.
+//
+// `seeds`, when given, are steering points an earlier solve of the route
+// kept -- the previous sample of a motion, the run before a drag -- carried
+// to where its nodes stand now (CarrySteering). The solve starts from them
+// before it looks for points of its own, so a run steered round one side
+// of a body stays on that side while it still clears there
+// (docs/assemblies/routing.md#over-a-motion).
+struct SteerSeed {
+  glm::dvec3 at{0.0};
+  std::string body; // the body it held the run off
+};
+std::shared_ptr<const Solved>
+Build(const Route& r, const Section& section, const Resolution& nodes,
+      std::string* why, const Field* around = nullptr,
+      const std::vector<SteerSeed>* seeds = nullptr);
+// The same, the field asked of `around` for the region the blind run says
+// the solve can read (Solved::reads), on the calling thread; only a route
+// with `clearance_mm` asks.
 std::shared_ptr<const Solved>
 BuildAround(const Route& r, const Section& section, const Resolution& nodes,
-            std::string* why, const FieldFor& around);
+            std::string* why, const FieldFor& around,
+            const std::vector<SteerSeed>* seeds = nullptr);
+
+// `s`'s steering points carried to where `to` places the route's nodes:
+// each in the frame of the declared node nearest it (ResolvedNode::frame,
+// as the solve kept it in Solved::nodeFrames).
+std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to);
 
 // Why `r` cannot be added or set as it stands, before anything resolves:
 // too few nodes, a section neither typed nor stated, a length mode a rigid

@@ -243,6 +243,32 @@ Span Taut(const Ends& e) {
   return Member(e, c, s, bestU(s));
 }
 
+Span TautNear(const Ends& e, const Span& near) {
+  const double c = Scale(e);
+  const double a = glm::length(near.m0), b = glm::length(near.m1);
+  const double cn = std::max(glm::length(near.p1 - near.p0), 1e-3);
+  if (!(a > 1e-12) || !(b > 1e-12))
+    return Taut(e);
+  const double s0 =
+      std::clamp(std::log(a / cn) - std::log(b / cn), -kSMax, kSMax);
+  const double u0 = 0.5 * (std::log(a / cn) + std::log(b / cn));
+  const auto f = [&](double s, double u) {
+    double L = 0.0, E = 0.0;
+    LengthEnergy<32>(Member(e, c, s, u), L, E);
+    return L * E + 1e-6 * (s * s + u * u);
+  };
+  // the cells Taut's grid has, round the hint
+  constexpr double uLo = -2.5, uHi = 2.0;
+  constexpr int ns = 16, nu = 18;
+  const double hs = 2.0 * kSMax / ns, hu = (uHi - uLo) / nu;
+  const auto bestU = [&](double s) {
+    return Minimise([&](double u) { return f(s, u); }, u0 - hu, u0 + hu, 2, 16);
+  };
+  const double s = Minimise([&](double x) { return f(x, bestU(x)); }, s0 - hs,
+                            s0 + hs, 2, 16);
+  return Member(e, c, s, bestU(s));
+}
+
 AtLengthResult AtLength(const Ends& e, double lengthMm, double minRadiusMm,
                         const Span* taut) {
   const double c = Scale(e);

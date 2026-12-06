@@ -131,6 +131,14 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     size_t moveAt = 0;
     bool chain = true;
     std::vector<std::optional<Check>> worst; // by check name order below
+    // the run built at the sample before, what its steering starts from,
+    // and the last run that was steered, and at which sample
+    std::shared_ptr<const Solved> last, lastSteered;
+    size_t lastSteeredAt = 0;
+    // where it first passed a body on the other side than the last sample
+    // steered round it, which sample that was, and how often
+    size_t sideChanges = 0, sideAt = 0, sideFrom = 0;
+    std::string sideBody;
   };
   std::vector<Per> per(in.routes.size());
   bool anyClearance = false;
@@ -199,7 +207,8 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   for (size_t si = 0; si < in.run->samples.size(); si++) {
     const motion::Sample& smp = in.run->samples[si];
     std::optional<AssemblyDocument> posed;
-    std::optional<Neighbours> around;
+    std::optional<Neighbours> around;   // what the rows measure against
+    std::optional<Leaves> steerAgainst; // what a run is steered against
     for (size_t k = 0; k < in.routes.size(); k++) {
       RouteMotion& o = out[k];
       if (!o.error.empty())
@@ -241,7 +250,30 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
           row.reachMm = t->reachMm;
         }
       }
-      const auto built = Build(p.held, *p.section, res, &why);
+      // A route keeping a clearance is built as its solve would build it
+      // here: steered against this pose's bodies, starting from the
+      // points the sample before kept.
+      const bool keeps = in.clearance && r.clearanceMm.has_value();
+      std::shared_ptr<const Field> field;
+      std::vector<SteerSeed> seeds;
+      // (the first sample's: the document's run, where its parts stand)
+      if (keeps && (p.last || r.solved))
+        seeds = CarrySteering(p.last ? *p.last : *r.solved, res);
+      std::shared_ptr<const Solved> built;
+      if (keeps) {
+        if (!steerAgainst)
+          steerAgainst.emplace(*posed, in.parts, in.assemblies);
+        const FieldFor fieldFor =
+            [&](const Reach& reads) -> std::shared_ptr<const Field> {
+          if (!steerAgainst->Error().empty())
+            return nullptr;
+          field = steerAgainst->Take(reads);
+          return field;
+        };
+        built = BuildAround(p.held, *p.section, res, &why, fieldFor, &seeds);
+      } else {
+        built = Build(p.held, *p.section, res, &why);
+      }
       if (!built) {
         row.error = why;
         o.poses.push_back(row);
@@ -250,20 +282,60 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       row.built = true;
       row.lengthMm = built->lengthMm;
       row.minRadiusMm = built->minRadiusMm;
+      row.steered = built->steered.size();
       std::vector<Check> rows;
       for (const Check& c : built->checks)
         if (c.name == "bend_radius" || c.name == "clip_spacing" ||
             c.name == "clip_off_straight")
           rows.push_back(c);
-      if (in.clearance && r.clearanceMm) {
-        if (!around)
-          around.emplace(*posed, in.parts, in.assemblies, in.clearanceTo);
+      if (keeps) {
         const double horizon = *r.clearanceMm + kClearanceHorizonMm;
-        const Neighbours::Gap g = around->Clearance(r, *built, res, horizon);
-        rows.push_back(ClearanceCheck(r, g, *r.clearanceMm, horizon));
+        Neighbours::Gap g;
+        if (in.clearanceTo.empty() && field) {
+          // the solve's own row, against what it was steered against
+          g = field->Worst(r, *built, res.nodes, horizon);
+          for (const Check& c : built->checks)
+            if (c.name == "clearance")
+              rows.push_back(c);
+        } else {
+          if (!around)
+            around.emplace(*posed, in.parts, in.assemblies, in.clearanceTo);
+          g = around->Clearance(r, *built, res, horizon);
+          rows.push_back(ClearanceCheck(r, g, *r.clearanceMm, horizon));
+        }
         if (g.any) {
           row.clearanceMm = g.gapMm;
           row.nearest = g.body;
+        }
+        // A point of the last sample steered that is now across a body from
+        // the point that holds the run off it here: between the two samples
+        // the run would pass through it.
+        if (field && p.lastSteered && !built->steered.empty())
+          for (const SteerSeed& was : CarrySteering(*p.lastSteered, res))
+            for (const Solved::Steered& now : built->steered) {
+              if (now.body != was.body)
+                continue;
+              std::vector<Probe> across;
+              const double len = glm::length(now.at - was.at);
+              const int k = std::max(1, static_cast<int>(std::ceil(len / 2.0)));
+              for (int j = 0; j <= k; j++)
+                across.push_back(
+                    {glm::mix(was.at, now.at, j / static_cast<double>(k)),
+                     0.0});
+              const FieldGap cut = field->Least(across, 0.0, field->Own(r));
+              if (cut.any && cut.inside && cut.body == now.body) {
+                if (p.sideChanges++ == 0) {
+                  p.sideAt = si;
+                  p.sideFrom = p.lastSteeredAt;
+                  p.sideBody = now.body;
+                }
+                break;
+              }
+            }
+        p.last = built;
+        if (!built->steered.empty()) {
+          p.lastSteered = built;
+          p.lastSteeredAt = si;
         }
       }
       // the worst of each row so far, by name and node
@@ -321,15 +393,27 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         tautMin = std::min(tautMin, row.tautMm);
       }
     }
-    if (firstFail) {
+    if (firstFail || p.sideChanges > 0) {
       Check c;
       c.name = "builds";
       c.status = "fail";
-      c.value = static_cast<double>(fails);
-      c.sample = static_cast<int>(firstFail->index);
-      c.note = "it does not build at " + std::to_string(fails) + " of " +
-               std::to_string(o.poses.size()) + " samples, first at sample " +
-               std::to_string(firstFail->index) + ": " + firstFail->error;
+      c.value = static_cast<double>(fails + p.sideChanges);
+      c.sample = static_cast<int>(firstFail ? firstFail->index : p.sideAt);
+      if (firstFail)
+        c.note = "it does not build at " + std::to_string(fails) + " of " +
+                 std::to_string(o.poses.size()) + " samples, first at sample " +
+                 std::to_string(firstFail->index) + ": " + firstFail->error;
+      if (p.sideChanges > 0) {
+        if (!c.note.empty())
+          c.note += "; and ";
+        c.note += "it passes '" + p.sideBody +
+                  "' on the other side at sample " + std::to_string(p.sideAt) +
+                  " than at sample " + std::to_string(p.sideFrom) + " (" +
+                  std::to_string(p.sideChanges) +
+                  (p.sideChanges == 1 ? " time" : " times") +
+                  "): between them it would pass through it -- give it a "
+                  "via on the side it should keep";
+      }
       o.checks.push_back(c);
     }
     if (r.kind == RouteKind::Rigid) {

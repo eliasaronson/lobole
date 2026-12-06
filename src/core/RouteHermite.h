@@ -59,6 +59,11 @@ struct Ends {
 };
 
 Span Taut(const Ends& e);
+// The same, the search started from `near` -- the taut span of ends a step
+// away (a via's place searched a step at a time): its magnitudes' ratio and
+// scale, refined round them as Taut refines round its grid's best cell,
+// without the grid. A different place's taut span, it is close to Taut's.
+Span TautNear(const Ends& e, const Span& near);
 
 struct AtLengthResult {
   Span span;

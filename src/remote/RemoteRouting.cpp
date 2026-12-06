@@ -199,10 +199,14 @@ static constexpr MethodDoc RoutingMethods[] = {
      "is its worst sample's {sample, t, driver_deg|driver_mm} -- with "
      "does_not_reach (the cut length against the longest reach_mm), "
      "length_change (reach_mm's range over the study), `builds` (a sample "
-     "where it does not build) and, on a rigid line, `moves` (its nodes "
-     "moving relative to each other); `poses` per sample {sample, t, "
-     "driver, built, length_mm, min_radius_mm, taut_mm, reach_mm, "
-     "clearance_mm?, nearest?, error?}, `moves` and `held_length_mm`.",
+     "where it does not build, or where a run kept clear passes a body on "
+     "the other side than at the sample before) and, on a rigid line, "
+     "`moves` (its nodes moving relative to each other). A route with "
+     "clearance_mm is steered at every sample as its solve would steer it "
+     "there, starting from the sample before's steering points. `poses` "
+     "per sample {sample, t, driver, built, length_mm, min_radius_mm, "
+     "taut_mm, reach_mm, clearance_mm?, nearest?, steered?, error?}, "
+     "`moves` and `held_length_mm`.",
      "route?:int|string, study?:int, centreline?:bool, "
      "clearance_to?:any[]",
      Deferrable,
@@ -1112,6 +1116,8 @@ json RouteReportJson(ui::AppState& state, const json& params) {
               pj["clearance_mm"] = *pr.clearanceMm;
               pj["nearest"] = pr.nearest;
             }
+            if (pr.steered > 0)
+              pj["steered"] = pr.steered;
             poses.push_back(std::move(pj));
           }
           row["poses"] = std::move(poses);

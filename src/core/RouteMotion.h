@@ -83,6 +83,7 @@ struct PoseRow {
   double minRadiusMm = 0.0; // 0: straight
   std::optional<double> clearanceMm;
   std::string nearest;
+  size_t steered = 0; // the steering points the run took at this sample
 };
 struct RouteMotion {
   uint64_t route = 0;

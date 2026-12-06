@@ -4,8 +4,9 @@
 // Routes over a motion and against their neighbours
 // (docs/assemblies/routing.md#over-a-motion, #clearance): a hose on a
 // slider-crank's slider, cut once, re-solved at every sample of the
-// crank's half turn, must reach at both ends of the stroke; a tube's gap to
-// a body beside it.
+// crank's half turn, must reach at both ends of the stroke; kept clear of a
+// post, steered at every sample and keeping its side; a tube's gap to a
+// body beside it.
 
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
@@ -56,7 +57,7 @@ uint64_t FrameId(const Document& d, size_t i) {
 // along +Z: its ends are 70 apart across the stroke's middle and 81 at
 // either end of it.
 struct SliderCrank {
-  std::unique_ptr<Document> ground, crank, rod, slider;
+  std::unique_ptr<Document> ground, crank, rod, slider, post;
   AssemblyDocument asmDoc;
   uint64_t gOcc = 0, cOcc = 0, rOcc = 0, sOcc = 0, crankMate = 0;
   assembly::PartResolver Parts() {
@@ -70,6 +71,8 @@ struct SliderCrank {
         return rod.get();
       case 4:
         return slider.get();
+      case 5:
+        return post.get();
       }
       return nullptr;
     };
@@ -351,4 +354,104 @@ TEST_CASE("A route's clearance is its tube's gap to the bodies beside it",
   CHECK(in.inside);
   CHECK(in.gapMm < 0.0);
   CHECK(route::ClearanceCheck(r, in, 10.0, 60.0).status == "fail");
+}
+
+// The slider-crank's hose, kept `clearanceMm` 4 clear, its section bending
+// to `minBendMm`, and a 6 mm post standing upright from `postLo`: the run
+// over the half turn, steered at every sample as its solve would.
+std::vector<route::RouteMotion> PostCase(glm::dvec3 postLo, double minBendMm,
+                                         double slackPct) {
+  // The slider-crank's hose, and a post standing beside its run: at every
+  // sample the run is built as its solve would build it there, steered
+  // round the post, each sample's points carried from the one before.
+  auto sc = MakeSliderCrank();
+  sc->post = std::make_unique<Document>();
+  sc->post->AddFeature(
+      std::make_unique<BoxFeature>("Post", postLo, 6.0, 6.0, 300.0));
+  sc->post->Regenerate();
+  Occurrence po;
+  po.name = "Post";
+  po.partId = 5;
+  po.fixed = true;
+  sc->asmDoc.AddOccurrence(po);
+  MotionStudy study;
+  study.name = "half turn";
+  study.driverMate = sc->crankMate;
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = kPi;
+  study.samples = 13;
+  study.checkClash = false;
+  const motion::Result run =
+      motion::Run(sc->asmDoc, sc->Parts(), nullptr, study);
+  REQUIRE(run.error.empty());
+
+  Route hose = Hose(*sc, std::nullopt);
+  hose.slackPct = slackPct;
+  hose.section.minBendRadiusMm = minBendMm;
+  hose.clearanceMm = 4.0;
+  std::string why;
+  const auto sec = route::ResolveSection(hose, {}, &why);
+  REQUIRE(sec);
+  {
+    const route::Resolution res =
+        route::Resolve(sc->asmDoc, hose, *sec, sc->Parts(), nullptr);
+    const route::Leaves leaves(sc->asmDoc, sc->Parts(), nullptr);
+    hose.solved = route::BuildAround(
+        hose, *sec, res, &why,
+        [&](const route::Reach& reads) { return leaves.Take(reads); });
+    REQUIRE(hose.solved);
+  }
+  route::MotionIn in;
+  in.asmDoc = &sc->asmDoc;
+  in.parts = sc->Parts();
+  in.run = &run;
+  in.routes = {&hose};
+  const auto m = route::OverMotion(in);
+  REQUIRE(m[0].error.empty());
+  return m;
+}
+
+TEST_CASE("A hose kept clear over a motion is steered at every sample and "
+          "keeps its side",
+          "[route]") {
+  SECTION("a post beside the run: steered clear where it comes near") {
+    const auto m = PostCase({89, 62, -100}, 15.0, 10.0);
+    size_t steered = 0;
+    for (const route::PoseRow& p : m[0].poses) {
+      INFO("sample " << p.index);
+      REQUIRE(p.built);
+      REQUIRE(p.clearanceMm.has_value());
+      CHECK(*p.clearanceMm >= 4.0 - 1e-6); // the run judged is the one built
+      CHECK(p.nearest == "Post");
+      steered += p.steered;
+    }
+    // the stroke's end brings the post near: steered there, not before
+    CHECK(m[0].poses.front().steered == 0);
+    CHECK(m[0].poses.back().steered > 0);
+    CHECK(steered > 0);
+    const route::Check* c = Find(m[0], "clearance");
+    REQUIRE(c != nullptr);
+    INFO(c->note);
+    CHECK(c->status == "pass");
+    CHECK(Find(m[0], "builds") == nullptr); // it kept its side
+    // one answer, every time
+    const auto again = PostCase({89, 62, -100}, 15.0, 10.0);
+    for (size_t i = 0; i < m[0].poses.size(); i++) {
+      CHECK(again[0].poses[i].lengthMm == m[0].poses[i].lengthMm);
+      CHECK(again[0].poses[i].clearanceMm == m[0].poses[i].clearanceMm);
+    }
+  }
+  SECTION("a post the run sweeps across: it says where it changes sides") {
+    // the run's line crosses the post mid-stroke: steered round one side
+    // early, through it, then round the other
+    const auto m = PostCase({126, 62, -100}, 5.0, 30.0);
+    const route::Check* b = Find(m[0], "builds");
+    REQUIRE(b != nullptr);
+    INFO(b->note);
+    CHECK(b->status == "fail");
+    CHECK_THAT(b->note, ContainsSubstring("passes 'Post' on the other side"));
+    CHECK(b->sample > 0);
+    CHECK(Find(m[0], "clearance")->status == "fail");
+  }
 }
