@@ -1250,6 +1250,12 @@ file(COPY ${CMAKE_SOURCE_DIR}/assets/hdri/${LOBOLE_HDRI}
      DESTINATION ${CMAKE_BINARY_DIR}/assets/hdri)
 # The vendored standard-parts tables (docs/parts/README.md). Staged beside the
 # executable for a development build; installed under share/lobole below.
+# The glob re-runs on every build (CONFIGURE_DEPENDS), so a table added or
+# edited is staged without a hand reconfigure.
+file(GLOB_RECURSE LOBOLE_PART_TABLES CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/assets/parts/*)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${LOBOLE_PART_TABLES})
 file(COPY ${CMAKE_SOURCE_DIR}/assets/parts
      DESTINATION ${CMAKE_BINARY_DIR}/assets)
 

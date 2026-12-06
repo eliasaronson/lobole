@@ -688,8 +688,8 @@ def make_routes(d, D, built, top, systems_path):
                                     "inner_path": ids[1:],
                                     "point_mm": [float(v) for v in pl]}}
                     if n.get("radius_mm"):
-                        # a soft via (docs/assemblies/routing.md
-                        # #soft-via-points)
+                        # a soft via
+                        # (docs/assemblies/routing.md#soft-via-points)
                         node["via"]["radius_mm"] = float(n["radius_mm"])
                     if n.get("name"):
                         node["name"] = n["name"]
@@ -737,8 +737,8 @@ def make_routes(d, D, built, top, systems_path):
                 args["max_unsupported_mm"] = r["max_unsupported_mm"]
             args.update(r.get("length") or {})
             if r["kind"] in ("hose", "cable") and "clearance_mm" not in args:
-                # the app keeps it clear of its neighbours (docs/assemblies/
-                # routing.md#clearance): a hose or cable states what it
+                # the app keeps it clear of its neighbours
+                # (docs/assemblies/routing.md#clearance): a hose or cable states what it
                 # keeps, ROUTE_CLEAR_MM's own or the default
                 cl = ROUTE_CLEAR_MM.get(r["name"], ROUTE_CLEAR_DEFAULT_MM)
                 if cl is not None:
