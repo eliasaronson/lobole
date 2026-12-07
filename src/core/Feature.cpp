@@ -880,8 +880,11 @@ double ImportFeature::BuildCostS(const std::vector<Body>& input,
   if (ec && stored.empty())
     return 0.0;
   const double mb = ec ? 1.0 : static_cast<double>(size) / 1e6;
+  // A mesh body (representation mesh) is the triangles read, nothing sewn
+  // or segmented: a scan of tens of megabytes reads in about a second.
   const double perMb =
       interchange::FormatOf(path) == interchange::ImportFormat::Brep ? 0.05
+      : IsMesh(path) && representation == mesh::Representation::Mesh ? 0.02
                                                                      : 0.5;
   return mb * perMb;
 }

@@ -144,7 +144,7 @@ again.
 
 A read the cache does not hold is a [heavy
 feature](../ui/long-operations.md#heavy-features)'s build: `BuildCostS`
-costs it at 0.5 s a megabyte (0.05 for a BREP), so a cold read of a big
+costs it at 0.5 s a megabyte (0.05 for a BREP, 0.02 for a mesh body), so a cold read of a big
 file -- after a restart, a changed file, an open whose baked geometry did
 not match -- runs on a `feature` job, and a cached or seeded one is a
 copy, inline. `[import]`: `A regeneration copies the import's read...`,
