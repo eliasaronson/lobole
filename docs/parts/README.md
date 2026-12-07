@@ -923,7 +923,7 @@ unknown size, and BOUGHT in a parts list),
 `tests/test_faceselector.cpp` (a head-on rim pick takes the near rim), GUI
 `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
 ghost count tracks the options, place, joined, check). Goldens
-`v69-fastener`, `v70-fastener-kinds`, `vNEXT-fastener-iso4014`,
+`v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
 `assembly/v157-attach-seat`.
 
 ## Not built

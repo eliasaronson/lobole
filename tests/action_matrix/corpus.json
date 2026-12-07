@@ -962,9 +962,9 @@
       "source": "tests/golden/v70-fastener-kinds.json"
     },
     {
-      "design": "golden/vNEXT-fastener-iso4014",
+      "design": "golden/v266-fastener-iso4014",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-fastener-iso4014.json"
+      "source": "tests/golden/v266-fastener-iso4014.json"
     },
     {
       "design": "golden/v71-hole-fit",
