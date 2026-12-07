@@ -60,6 +60,7 @@
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
+#include "ui/RouteActions.h"
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (U1b)
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
 #include "ui/SimulationActions.h"
@@ -757,6 +758,10 @@ struct RemoteServer::Parked {
   // the answer comes from them rather than from a handler.
   std::unique_ptr<remote::RpcParams> params;
   std::unique_ptr<remote::Parking> wait;
+  // A gate in front of the request rather than a wait for its own work
+  // (JobGate): dispatched, it goes through every check again, parking
+  // included, rather than straight to its handler.
+  bool gate = false;
 };
 
 bool RemoteServer::ConnectionOpen(uint64_t connection) {
@@ -777,6 +782,30 @@ public:
       return Next::Wait;
     return Next::Dispatch;
   }
+};
+
+// A call that would wait on the main thread for a job's workers -- land a
+// `route` job (its worker joined), or finish the tessellation jobs a big
+// open starts -- waits PARKED until they are done
+// (docs/architecture.md#requests-that-wait): on the FS car a call arriving
+// after the open held the frame for the whole solve, and a background_jobs
+// poll for the whole tessellation (10 s). Dispatched once nothing it would
+// wait for works; the landing then only applies what was done.
+bool HeldByJobs(const ui::AppState& state, const std::string& method) {
+  return (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(method)) ||
+         (ui::WaitsForTessellation(method) &&
+          ui::TessellationJobsWorking(state));
+}
+
+class JobGate : public remote::Parking {
+public:
+  explicit JobGate(std::string method) : m_method(std::move(method)) {}
+  Next Poll(ui::AppState& state, const remote::RpcParams&, json&) override {
+    return HeldByJobs(state, m_method) ? Next::Wait : Next::Dispatch;
+  }
+
+private:
+  std::string m_method;
 };
 
 bool ActivePartBuilding(const ui::AppState& state) {
@@ -947,7 +976,8 @@ void RemoteServer::PollParked(ui::AppState& state) {
       continue;
     }
     if (next == remote::CamParking::Next::Dispatch) {
-      parked.request.resumed = true;
+      if (!parked.gate)
+        parked.request.resumed = true;
       resume.push_back(std::move(parked.request));
     } else if (auto unknown = parked.params->UnknownKeys(); !unknown.empty()) {
       RespondError(parked.request.client, parked.request.id,
@@ -1221,6 +1251,20 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                                                 state.renderer.lostReason)},
             {"diagnostic", remote::DeviceLostDiagnostic(
                                request.method, state.renderer.lostReason)}});
+      continue;
+    }
+
+    // Routes solving or parts meshing off the frame: a call that would wait
+    // for them on the main thread waits parked, before anything of it runs
+    // (JobGate, above).
+    if (HeldByJobs(state, request.method)) {
+      auto parked = std::make_shared<Parked>();
+      parked->request = std::move(request);
+      parked->params =
+          std::make_unique<remote::RpcParams>(parked->request.params);
+      parked->wait = std::make_unique<JobGate>(parked->request.method);
+      parked->gate = true;
+      m_parked.push_back(std::move(parked));
       continue;
     }
 

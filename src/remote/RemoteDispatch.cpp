@@ -1395,14 +1395,17 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   // arguments) waits until they are done. Two calls touch no shape and the
   // poll loops depend on them answering while a big assembly is still
   // appearing (docs/assemblies/README.md#opening-a-big-assembly).
-  if (m != "ping" && m != "frame_stats")
+  // The pump parked the call while the workers ran (JobGate,
+  // RemoteUiActions.cpp), so this waits for nothing still working.
+  if (ui::WaitsForTessellation(m))
     ui::FinishTessellationJobs(state);
   // Routes an open left to solve off the frame land before any call that
   // could read or move them, so no answer is about a run still in flight
   // (docs/assemblies/routing.md#solving-off-the-frame). The job's own
-  // status and cancel are answered without waiting for it.
-  if (m != "ping" && m != "frame_stats" && m != "background_jobs" &&
-      m != "cancel_background_job")
+  // status and cancel are answered without waiting for it. The pump parked
+  // the call while the job ran (JobGate, RemoteUiActions.cpp), so this
+  // finds it done and joins nothing that is still working.
+  if (ui::LandsRouteSolves(m))
     ui::LandRouteSolves(state);
   // The method's typed contract, if it has one (an inspection contract or a
   // typed row, docs/scripting/rpc.md#typed-contracts). ProcessPending has

@@ -701,12 +701,20 @@ of the Routes section, which also cancels it.
   started (their versions), writes the parts, and leaves the rest to the
   next solve; another project, another tab or an edit in between drops its
   runs, and an edit asks for the routes again, off the frame.
-- **Every answer waits for it.** Every RPC but `ping`, `frame_stats`,
-  `background_jobs` and `cancel_background_job` lands it first
-  (`ui::LandRouteSolves`, from `HandleSemantic`), as does any solve of the
-  assembly in place, so `list_routes`, `route_report` or a check over a
-  route never reads a run still in flight. `open_project` itself solves in
-  place: its caller asked for the project as it stands.
+- **Every answer waits for it, parked.** Every RPC but `ping`,
+  `frame_stats`, `background_jobs` and `cancel_background_job`
+  (`ui::LandsRouteSolves`) lands it first (`ui::LandRouteSolves`, from
+  `HandleSemantic`), as does any solve of the assembly in place, so
+  `list_routes`, `route_report` or a check over a route never reads a run
+  still in flight. Landing joins the worker, so a call that arrives while
+  the job runs is PARKED until the worker is done (`JobGate`,
+  [requests that wait](../architecture.md#requests-that-wait)) and only
+  then dispatched: joined on the main thread, a call after the FS car's
+  open held the frame for the whole solve. The frame and every other
+  connection's calls go on meanwhile (`tests/route_wait_smoke.py` holds
+  the job with `LOBOLE_TEST_ROUTE_MS` and counts a second connection's
+  pings answered while a `list_routes` waits). `open_project` itself
+  solves in place: its caller asked for the project as it stands.
 
 ## Errors
 

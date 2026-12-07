@@ -60,6 +60,16 @@ public:
 void LandRouteSolves(AppState& state);
 // Whether a `route` job runs, and how far it is: for the routes panel's bar.
 [[nodiscard]] bool RouteSolvesRunning(const AppState& state);
+// Whether an RPC of `method` lands a running `route` job before it is
+// answered (HandleSemantic): all but the job's own status and cancel and the
+// two the poll loops depend on. Such a call arriving while the job runs
+// waits for it PARKED (docs/architecture.md#requests-that-wait), so the
+// landing never joins the worker on the frame.
+[[nodiscard]] bool LandsRouteSolves(const std::string& method);
+// How long the `route` job's worker holds before it solves (tests only;
+// LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while
+// it runs.
+void SetTestRouteHold(int ms);
 
 // After an undo or redo of the assembly: makes again the part of a route
 // the step brought back, and deletes (SweepRouteOrphans) the part of one it

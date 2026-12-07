@@ -2215,6 +2215,18 @@ void SyncInContextGhosts(AppState& state) {
   }
 }
 
+bool TessellationJobsWorking(const AppState& state) {
+  for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs)
+    if (!WaitTessellationJob(*job, 0.0))
+      return true;
+  return false;
+}
+
+bool WaitsForTessellation(const std::string& method) {
+  return method != "ping" && method != "frame_stats" &&
+         method != "background_jobs" && method != "cancel_background_job";
+}
+
 void FinishTessellationJobs(AppState& state) {
   for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs)
     WaitTessellationJob(*job);

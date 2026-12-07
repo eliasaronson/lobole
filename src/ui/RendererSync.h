@@ -109,6 +109,14 @@ void SyncDocumentRenderers(AppState& state,
 // the main thread: a job's workers read the document's shapes while they
 // copy them, and a boolean writes to its arguments.
 void FinishTessellationJobs(AppState& state);
+// Whether a tessellation job's workers are still meshing: what
+// FinishTessellationJobs would wait for. An RPC that would wait parks while
+// it holds (docs/architecture.md#requests-that-wait).
+[[nodiscard]] bool TessellationJobsWorking(const AppState& state);
+// Whether an RPC of `method` waits for the tessellation jobs before it runs
+// (HandleSemantic): all but those that touch no shape and that a poll loop
+// asks while a big assembly is still appearing.
+[[nodiscard]] bool WaitsForTessellation(const std::string& method);
 
 // The whole document->renderer projection as ONE idempotent unit, in the
 // order the steps depend on each other. Every step is version- or key-gated,

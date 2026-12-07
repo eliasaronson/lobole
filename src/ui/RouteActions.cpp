@@ -27,9 +27,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
+#include <thread>
 
 namespace ui {
 
@@ -297,7 +299,22 @@ double MsSince(std::chrono::steady_clock::time_point t0) {
       .count();
 }
 
+// SetTestRouteHold; -1: not read from the environment yet.
+std::atomic<int> g_testRouteHoldMs{-1};
+
+int TestRouteHoldMs() {
+  int ms = g_testRouteHoldMs.load();
+  if (ms < 0) {
+    const char* env = std::getenv("LOBOLE_TEST_ROUTE_MS");
+    ms = env ? std::max(0, std::atoi(env)) : 0;
+    g_testRouteHoldMs.store(ms);
+  }
+  return ms;
+}
+
 void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
+  if (const int hold = TestRouteHoldMs(); hold > 0)
+    std::this_thread::sleep_for(std::chrono::milliseconds(hold));
   const size_t n = job.inputs.size();
   // Each clearance route's region (its blind run) and the bodies in it.
   parallel::For(n, [&](size_t i) {
@@ -504,6 +521,13 @@ bool RouteSolvesRunning(const AppState& state) {
       return true;
   return false;
 }
+
+bool LandsRouteSolves(const std::string& method) {
+  return method != "ping" && method != "frame_stats" &&
+         method != "background_jobs" && method != "cancel_background_job";
+}
+
+void SetTestRouteHold(int ms) { g_testRouteHoldMs.store(std::max(0, ms)); }
 
 void LandRouteSolves(AppState& state) {
   bool cancelled = false, any = false;

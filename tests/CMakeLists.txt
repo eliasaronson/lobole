@@ -1471,6 +1471,16 @@ add_test(NAME unsaved_work_smoke
 set_tests_properties(unsaved_work_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77)
 
+# A call arriving while routes solve off the frame waits parked, and the
+# frame goes on (docs/assemblies/routing.md#solving-off-the-frame): windowed,
+# since only a person's open leaves the routes to a job.
+add_test(NAME route_wait_smoke
+         COMMAND ${XVFB_EXEC} python3
+                 ${CMAKE_CURRENT_SOURCE_DIR}/route_wait_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_wait_smoke PROPERTIES LABELS "gui;pygui;route"
+                     TIMEOUT 300)
+
 add_test(NAME device_loss_smoke
          COMMAND ${XVFB_EXEC} python3
                  ${CMAKE_CURRENT_SOURCE_DIR}/device_loss_smoke.py

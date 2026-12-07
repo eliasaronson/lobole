@@ -397,7 +397,18 @@ synchronous `design_sweep`, on its job
 on the `import` job, in every mode ([long
 operations](ui/long-operations.md#import)); and an `align_import`
 best fit, on its `align` job, which commits the placement when it lands
-([laying a scan onto a body](interchange/README.md#laying-a-scan-onto-a-body)). A request that reads a part's geometry
+([laying a scan onto a body](interchange/README.md#laying-a-scan-onto-a-body)).
+Before any of them, a request that would wait on the main thread for a
+job's workers waits parked instead (`JobGate`): one that would land a
+`route` job still solving off the frame (landing joins its worker;
+[routing](assemblies/routing.md#solving-off-the-frame)), and one that
+would finish the tessellation jobs a big open starts
+([opening a big assembly](assemblies/README.md#opening-a-big-assembly)).
+Joined on the main thread, a call after the FS car's windowed open held
+the frame for the whole solve, and a `background_jobs` poll for the whole
+tessellation (10 s). It is a gate rather than a wait for the call's own
+work, so once the workers are done the call goes through every check
+again, its own parking included. A request that reads a part's geometry
 while a heavy feature of it builds waits for the build, and a call that left
 its part building one answers when it lands, with the part as built
 ([heavy features](ui/long-operations.md#heavy-features)). The pump sets

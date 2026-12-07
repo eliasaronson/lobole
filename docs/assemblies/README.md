@@ -1576,9 +1576,14 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
     or be a boolean's argument, which writes to it
     ([inspect](../inspect/README.md#query-booleans-are-non-destructive)).
     The copy costs the job about 0.6 s of its 2 s and the frame nothing.
-    Every RPC but `ping` and `frame_stats` waits for the jobs before it
-    runs (`FinishTessellationJobs`), so a call that runs the kernel never
-    meets a worker reading the shape.
+    Every RPC but `ping`, `frame_stats`, `background_jobs` and
+    `cancel_background_job` (`ui::WaitsForTessellation`) waits for the
+    jobs before it runs (`FinishTessellationJobs`), so a call that runs the
+    kernel never meets a worker reading the shape. It waits PARKED while
+    the workers mesh (`JobGate`,
+    [requests that wait](../architecture.md#requests-that-wait)), not on
+    the frame: a `background_jobs` poll right after the FS car's windowed
+    open held the frame 10 s waiting for them.
   - **A reader finishes it.** `SyncRenderersToDocument` (every capture,
     every RPC that resolves a render mesh) waits for the jobs and places
     everything; `RenderMeshesCurrent` is false while a job is pending, and
