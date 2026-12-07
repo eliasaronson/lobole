@@ -30,7 +30,7 @@ enum class Kind {
 
 enum class Head {
   SocketCap,   // a plain cylinder (ISO 4762, ISO 14579)
-  HexHead,     // a hexagonal prism, turned from the outside (ISO 4017)
+  HexHead,     // a hexagonal prism, turned from the outside (ISO 4017, 4014)
   Countersunk, // a cone, sunk INTO the part (ISO 10642)
   Button,      // a spherical cap (ISO 7380)
   None,        // a nut or a washer
@@ -66,7 +66,20 @@ struct Profile {
   // and its designation writes the length in inches ("1/4-20 x 3/4"). The
   // model is in millimetres all the same; the table is scaled on load.
   bool inch = false;
+  // Threaded only over the last `b` of its length, a plain shank under the
+  // head (ISO 4014): b is ThreadLengthB's, and a length at or under it is
+  // refused naming the fully threaded standard
+  // (docs/parts/README.md#partly-threaded-bolts).
+  bool partlyThreaded = false;
+  // The vendored file this standard reads when it has none of its own: ISO
+  // 4014's head and lengths are ISO 4017's table. Empty: `stem`'s own file.
+  // The stem stays its own, because it is what a document saves.
+  std::string table;
 };
+
+// ISO 4014's thread length b for a bolt of nominal diameter d and length l,
+// mm: 2d + 6 up to l = 125, 2d + 12 up to 200, 2d + 25 past it.
+[[nodiscard]] double ThreadLengthB(double d, double l);
 
 // The profile for a standard, by its name ("iso4762") or by the vendored file
 // stem ("iso4762def"). Both resolve, because documents written before this

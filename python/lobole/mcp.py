@@ -526,8 +526,8 @@ typed `contract`: every field, its type and its enum values.
   features (docs/modeling/templates.md).
 - Fastener (a standard screw, nut or washer read from its ISO table — every
   dimension but these comes from the standard): {{"type": "Fastener",
-  "name": str, "standard": "iso4762"|"iso14579"|"iso4017"|"iso10642"|
-  "iso7380" (screws) | "asme_b18_3" (inch socket head cap screw, "size" a
+  "name": str, "standard": "iso4762"|"iso14579"|"iso4017"|"iso4014"
+  (partly threaded hex head bolt)|"iso10642"|"iso7380" (screws) | "asme_b18_3" (inch socket head cap screw, "size" a
   UNC designation such as "1/4-20") | "iso4032" (nut) | "iso7089"
   (washer), "size": str
   (a stocked key, e.g. "M6" — an unstocked one is refused naming the

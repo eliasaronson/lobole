@@ -291,8 +291,12 @@ const TableFile* Load(const std::string& named, std::string* error) {
   // re-vendor can diff, and upstream calls ISO 4017's `iso4017head` — which
   // is not a thing anybody would think to type. So the profile table resolves
   // one to the other, here, once, rather than at every call site.
+  // A standard with no file of its own reads the one it names (ISO 4014
+  // reads ISO 4017's).
   const Profile* profile = ProfileFor(named);
-  const std::string stem = profile ? profile->stem : named;
+  const std::string stem =
+      profile ? (profile->table.empty() ? profile->stem : profile->table)
+              : named;
 
   std::lock_guard<std::mutex> lock(g_mutex);
   const auto cached = g_cache.find(stem);

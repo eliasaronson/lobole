@@ -630,7 +630,8 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                   " sinks its head into the part, so it needs a COUNTERSUNK "
                   "hole — this one is not, and the head would end up inside "
                   "solid material. Countersink the hole, or use a screw whose "
-                  "head stands proud (iso4762, iso14579, iso7380, iso4017).");
+                  "head stands proud (iso4762, iso14579, iso7380, iso4017, "
+                  "iso4014).");
     if (std::abs(radius * 2.0 - drilled->csDiameter) > 1e-3)
       return fail("pick the rim of the COUNTERSINK, not the bore — the head "
                   "sits in the cone, so " +

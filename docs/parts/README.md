@@ -62,6 +62,7 @@ standard.
 | `iso4762` | socket head cap screw, hex drive | under the head |
 | `iso14579` | hexalobular (torx) socket head cap screw | under the head |
 | `iso4017` | hex head screw | under the head |
+| `iso4014` | hex head bolt, partly threaded (ISO 4017's head and lengths) | under the head |
 | `iso7380` | button head socket screw | under the head |
 | `iso10642` | countersunk socket head screw | overall |
 | `iso4032` | hex nut | — |
@@ -85,6 +86,19 @@ standard.
   tapped hole or an engagement-enabled thread instead of clashing.
 - A button head's socket opens through the crown, so its head is shorter than
   the table's `k`.
+
+### Partly threaded bolts
+
+ISO 4014 is ISO 4017's head on a shank threaded over its last `b` only, the
+plain shank under the head being what a pivot in double shear bears on. It
+has no table of its own: its profile reads ISO 4017's file (`Profile::table`,
+`iso4017head`) under a stem of its own (`iso4014`), the stem being what a
+document saves. `b` is the standard's, `parts::ThreadLengthB`: 2d + 6 up to
+l = 125, 2d + 12 up to 200, 2d + 25 past it. The shank is two faces, the
+plain one and the threaded last `b`, and the thread region names only the
+second, so a nut or a tapped hole relieves only where the thread is. A
+length at or under `b` would be threaded to the head and is refused naming
+ISO 4017, the fully threaded one; it is not quietly built as one.
 
 **One generated part document per distinct `(standard, size, length, drive)`**,
 named as its designation (`ISO 4762 M6x20`), reused by every occurrence of that
@@ -894,7 +908,8 @@ washer_under_head?, washer_under_nut?, washer?, far_end?, dry_run?}`,
 
 `tests/test_parts.cpp` (the tables, their shapes and refusals, the generated
 geometry against the rows — an M6x20 ISO 4762 volume computed from head +
-shank − socket; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
+shank − socket; ISO 4014's thread region over its last b, its b at each
+length band and its refusal at or under b; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
 series and a 1/4-20 x 3/4 measured against Table 1), `tests/test_actions.cpp` (`[parts]`: one part per spec and
 the part-tab refusal, the four derivation cases, whole joints with washers and
 nut, a second pick, a thread ends a joint, countersunk screws, a bolt mates
@@ -908,7 +923,8 @@ unknown size, and BOUGHT in a parts list),
 `tests/test_faceselector.cpp` (a head-on rim pick takes the near rim), GUI
 `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
 ghost count tracks the options, place, joined, check). Goldens
-`v69-fastener`, `v70-fastener-kinds`, `assembly/v157-attach-seat`.
+`v69-fastener`, `v70-fastener-kinds`, `vNEXT-fastener-iso4014`,
+`assembly/v157-attach-seat`.
 
 ## Not built
 

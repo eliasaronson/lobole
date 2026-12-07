@@ -2339,7 +2339,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "height_expr?:string, offset?:number[], offset_expr?:string[], "
      "mode?:'new_body'|'add'|'cut', reversed?:bool, ids?:int[]"},
     {"Fastener", 69,
-     "standard: iso4762|iso14579|iso4017|iso10642|iso7380 (screws), "
+     "standard: iso4762|iso14579|iso4017|iso4014 (hex head bolt threaded "
+     "over its last b only; a length at or under b refused)|iso10642|"
+     "iso7380 (screws), "
      "asme_b18_3 (inch socket head cap screw, size a UNC designation such as "
      "1/4-20), iso4032, iso7040, iso7042 (nuts: plain, nylon-insert and "
      "all-metal lock nuts), iso7089 (washer); size (a key in that table, "

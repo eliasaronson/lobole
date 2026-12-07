@@ -21,6 +21,11 @@ const std::vector<Profile>& Table() {
        Drive::Torx, "iso4762def", false},
       {"iso4017", "iso4017head", "ISO 4017", "hex head screw", Kind::Screw,
        Head::HexHead, Drive::None, "", false},
+      // ISO 4017's head on a shank threaded over its last b only: the head
+      // and the lengths are 4017's table, the stem its own.
+      {"iso4014", "iso4014", "ISO 4014", "hex head bolt, partly threaded",
+       Kind::Screw, Head::HexHead, Drive::None, "", false, false, true,
+       "iso4017head"},
       {"iso10642", "iso10642def", "ISO 10642", "countersunk socket head screw",
        Kind::Screw, Head::Countersunk, Drive::Hex, "", true},
       {"iso7380", "iso7380def", "ISO 7380", "button head socket screw",
@@ -53,6 +58,10 @@ const std::vector<Profile>& Table() {
 } // namespace
 
 const std::vector<Profile>& AllProfiles() { return Table(); }
+
+double ThreadLengthB(double d, double l) {
+  return 2.0 * d + (l <= 125.0 ? 6.0 : l <= 200.0 ? 12.0 : 25.0);
+}
 
 const Profile* ProfileFor(const std::string& standard) {
   for (const Profile& p : Table())

@@ -1,0 +1,14 @@
+{
+  "features": [
+    {
+      "id": 1,
+      "name": "Pivot bolt",
+      "size": "M8",
+      "length": 60.0,
+      "standard": "iso4014",
+      "type": "Fastener"
+    }
+  ],
+  "format": "designer-document",
+  "version": 266
+}

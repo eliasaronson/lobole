@@ -269,6 +269,20 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
              " was asked for " + std::to_string(length) + " mm");
     return false;
   }
+  // A partly threaded bolt's thread runs over its last b; one no longer than
+  // b is threaded to the head, which is the fully threaded standard
+  // (docs/parts/README.md#partly-threaded-bolts).
+  const double threadB =
+      profile->partlyThreaded ? parts::ThreadLengthB(*nominal, length) : 0.0;
+  if (profile->partlyThreaded && length <= threadB + 1e-9) {
+    std::ostringstream b;
+    b << threadB;
+    SetError(Designation() + " would be threaded to the head: " +
+             profile->designation + "'s thread is b = " + b.str() +
+             " mm long at this size and length, so a bolt is longer than "
+             "that -- one threaded all the way is ISO 4017 (iso4017)");
+    return false;
+  }
 
   CADKernel& kernel = CADKernel::Instance();
   const glm::dvec3 up(0.0, 0.0, 1.0);
@@ -412,8 +426,18 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
       return false;
     }
 
+    // A partly threaded bolt's shank is two faces, the plain one under the
+    // head and the threaded last b, so the thread names only its own.
     const CADShape shank =
-        kernel.CreateCylinder(glm::dvec3(0.0), up, *nominal * 0.5, length);
+        profile->partlyThreaded
+            ? kernel
+                  .CreateCylinder(glm::dvec3(0.0), up, *nominal * 0.5,
+                                  length - threadB)
+                  .Union(kernel.CreateCylinder(
+                      glm::dvec3(0.0, 0.0, length - threadB), up,
+                      *nominal * 0.5, threadB))
+            : kernel.CreateCylinder(glm::dvec3(0.0), up, *nominal * 0.5,
+                                    length);
     if (!shank.IsValid()) {
       SetError("could not build the shank of " + Designation());
       return false;
@@ -490,9 +514,9 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
   // job — and the only way past it was an allowance list that would hide a
   // real collision just as well.
   //
-  // The span is the whole shank: relief is the INTERSECTION with a matching
-  // internal thread, so naming more of the screw than is cut threads
-  // nothing else loose.
+  // The span is the whole shank (a partly threaded bolt's last b): relief is
+  // the INTERSECTION with a matching internal thread, so naming more of the
+  // screw than is cut threads nothing else loose.
   // An inch size is keyed as a supplier writes it ("1/4-20"); its thread
   // is the coarse series B18.3's table is (UNC).
   const std::string thread = profile->inch ? size + " UNC" : size;
@@ -507,6 +531,18 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
         continue;
       if (std::abs(surface.Cylinder().Radius() - shankRadius) > 1e-4)
         continue;
+      // A partly threaded bolt's plain shank is not its thread: the
+      // thread's face is the one that reaches the tip.
+      if (profile->partlyThreaded) {
+        const double v0 = surface.FirstVParameter(),
+                     v1 = surface.LastVParameter();
+        const double z0 = surface.Cylinder().Location().Z() +
+                          surface.Cylinder().Axis().Direction().Z() * v0;
+        const double z1 = surface.Cylinder().Location().Z() +
+                          surface.Cylinder().Axis().Direction().Z() * v1;
+        if (std::max(z0, z1) < length - 1e-6)
+          continue;
+      }
       threadOn = {GetId(), name};
       break;
     }

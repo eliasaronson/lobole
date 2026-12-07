@@ -11,11 +11,15 @@
 #include "core/features/FastenerFeature.h"
 #include "core/io/Serialization.h"
 #include "core/parts/AxisStack.h"
+#include "core/parts/FastenerProfile.h"
 #include "core/parts/FastenerTable.h"
 
+#include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
+#include <TopExp_Explorer.hxx>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -787,6 +791,85 @@ TEST_CASE("parts: the four head shapes each measure their standard",
     CHECK_THAT(volume, WithinAbs(kPi * dk * dk / 4.0 * k + shank - lobed, 0.6));
     CHECK(dynamic_cast<const FastenerFeature*>(doc.GetFeature(0))
               ->Designation() == "ISO 14579 M6x20");
+  }
+}
+
+TEST_CASE("parts: an ISO 4014 bolt is threaded over its last b only",
+          "[parts]") {
+  // ISO 4017's head on a plain shank, the thread over the last b
+  // (docs/parts/README.md#partly-threaded-bolts): b = 2d + 6 to l 125,
+  // 2d + 12 to 200, 2d + 25 past it.
+  const SourceTables tables;
+  std::string error;
+  CHECK(parts::ThreadLengthB(8.0, 60.0) == 22.0);
+  CHECK(parts::ThreadLengthB(8.0, 125.0) == 22.0);
+  CHECK(parts::ThreadLengthB(8.0, 140.0) == 28.0);
+  CHECK(parts::ThreadLengthB(8.0, 200.0) == 28.0);
+  CHECK(parts::ThreadLengthB(8.0, 220.0) == 41.0);
+  // The head is ISO 4017's table, read under ISO 4014's own name.
+  const auto head = parts::Dimensions("iso4014", "M8", &error);
+  const auto fully = parts::Dimensions("iso4017", "M8", &error);
+  INFO(error);
+  REQUIRE(head.has_value());
+  REQUIRE(fully.has_value());
+  CHECK(*head == *fully);
+
+  // The thread region's face spans [l - b, l] along the shank.
+  const auto threadSpan = [](const Document& doc) {
+    REQUIRE(doc.GetBodies().size() == 1);
+    const Body& body = doc.GetBodies()[0];
+    REQUIRE(body.threadRegions.size() == 1);
+    CHECK(body.threadRegions[0].designation == "M8");
+    CHECK(body.threadRegions[0].external);
+    const auto index = body.elementMap.Resolve(body.threadRegions[0].face.name);
+    REQUIRE(index.has_value());
+    int i = 0;
+    for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+         ex.Next(), i++)
+      if (i == *index) {
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(ex.Current(), box, false, false);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        return std::pair{z0, z1};
+      }
+    FAIL("the thread's face is not in the body");
+    return std::pair{0.0, 0.0};
+  };
+  for (const double length : {60.0, 140.0}) {
+    CAPTURE(length);
+    Document doc;
+    const double volume = BuildVolume("iso4014", "M8", length, doc);
+    const double b = parts::ThreadLengthB(8.0, length);
+    const auto [lo, hi] = threadSpan(doc);
+    CHECK_THAT(lo, WithinAbs(length - b, 1e-6));
+    CHECK_THAT(hi, WithinAbs(length, 1e-6));
+    // The same matter as the fully threaded bolt: only the faces differ.
+    Document same;
+    CHECK_THAT(volume,
+               WithinAbs(BuildVolume("iso4017", "M8", length, same), 1e-6));
+    CHECK(dynamic_cast<const FastenerFeature*>(doc.GetFeature(0))
+              ->Designation() ==
+          "ISO 4014 M8x" + std::to_string(static_cast<int>(length)));
+  }
+  // ISO 4017 stays threaded over its whole shank.
+  {
+    Document doc;
+    BuildVolume("iso4017", "M8", 60.0, doc);
+    const auto [lo, hi] = threadSpan(doc);
+    CHECK_THAT(lo, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(hi, WithinAbs(60.0, 1e-6));
+  }
+
+  // A bolt no longer than b would be threaded to the head: refused, naming
+  // the fully threaded standard.
+  for (const double length : {20.0, 22.0}) {
+    CAPTURE(length);
+    Document doc;
+    CHECK(BuildVolume("iso4014", "M8", length, doc) == 0.0);
+    REQUIRE(doc.FeatureCount() == 1);
+    CHECK_THAT(doc.GetFeature(0)->GetError(), ContainsSubstring("b = 22"));
+    CHECK_THAT(doc.GetFeature(0)->GetError(), ContainsSubstring("ISO 4017"));
   }
 }
 

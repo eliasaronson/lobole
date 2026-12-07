@@ -405,6 +405,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Fastener `standard: "iso4014"`, a hex head bolt threaded over its last b only ([parts](../parts/README.md#partly-threaded-bolts)); an older build refuses the standard by name. Golden `vNEXT-fastener-iso4014` |
 
 ## Paths in a project
 
