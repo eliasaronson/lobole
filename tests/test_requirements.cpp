@@ -10,6 +10,7 @@
 
 #include "TestPaths.h"
 #include "core/Document.h"
+#include "core/Feature.h"
 #include "core/InputHash.h"
 #include "core/Occurrence.h"
 #include "core/Requirements.h"
@@ -649,4 +650,61 @@ TEST_CASE("the expression golden round-trips with its evidence",
   CHECK(list[1].evidence.limitMax == 30.0);
   for (const req::Requirement& r : list)
     CHECK(req::ToJson(req::FromJson(req::ToJson(r))) == req::ToJson(r));
+}
+
+// A table of requirements on one assembly reads its key once per change of
+// the model, not once a row, and not once a frame: the FS car's panel took
+// every row's key, a walk of the whole assembly each, and stalled the frame
+// 6 s. Counted, not timed (docs/ui/testing.md#tests-that-time-things). The
+// rows still go stale when the model moves.
+TEST_CASE("A requirements table keys its assembly once per change, and still "
+          "goes stale after an edit",
+          "[requirements][assembly]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(0, 0, 0), 10.0, 10.0, 10.0));
+  state.document->Regenerate();
+  const uint64_t part = app.PartId();
+  ui::AddAssembly(state, "Rig");
+  const uint64_t asmId = state.parts[state.activePart].id;
+  Occurrence o;
+  o.name = "Block";
+  o.partId = part;
+  o.fixed = true;
+  const uint64_t occ = state.assembly->AddOccurrence(o);
+  constexpr int kRows = 40;
+  std::vector<uint64_t> ids;
+  for (int i = 0; i < kRows; i++)
+    ids.push_back(app.Add("light " + std::to_string(i),
+                          {{"kind", "mass"}, {"document", asmId}},
+                          {{"kind", "at_most"}, {"value", 1e6}}));
+
+  // As if checked now: evidence under the current input hash.
+  for (req::Requirement& r : state.requirements) {
+    r.evidence.taken = true;
+    r.evidence.value = 1.0;
+    r.evidence.pass = true;
+    r.evidence.inputHash = remote::testing::RequirementInputHash(state, r.id);
+    r.evidence.revision = r.revision;
+  }
+  const uint64_t before = remote::testing::AssemblyKeysTaken();
+  json rows = remote::RequirementRows(state);
+  CHECK(remote::testing::AssemblyKeysTaken() - before <= 1);
+  REQUIRE(rows.at("requirements").size() == kRows);
+  for (const json& row : rows.at("requirements"))
+    CHECK(row.at("state") == "pass");
+  // Again and again, as frames ask, with nothing changed: no more keys.
+  const uint64_t once = remote::testing::AssemblyKeysTaken();
+  for (int frame = 0; frame < 30; frame++)
+    rows = remote::RequirementRows(state);
+  CHECK(remote::testing::AssemblyKeysTaken() == once);
+
+  // The block moved: one key for the new model, and every row is stale.
+  state.assembly->FindById(occ)->position = {5, 0, 0};
+  state.assembly->BumpVersion();
+  rows = remote::RequirementRows(state);
+  CHECK(remote::testing::AssemblyKeysTaken() - once == 1);
+  for (const json& row : rows.at("requirements"))
+    CHECK(row.at("state") == "stale");
 }

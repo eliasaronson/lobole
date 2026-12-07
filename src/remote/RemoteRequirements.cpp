@@ -660,7 +660,59 @@ void HashLiteralsInputs(inputhash::Hasher& h, const ui::AppState& state,
   }
 }
 
+uint64_t ContentStamp(ui::AppState& state);
+
+// AssemblyKey's answers for the content they were taken from
+// (ContentStamp: every document's save stamp, the project's values): a
+// table of requirements reads one assembly's key once per change, not once
+// a row. On the FS car one key is a walk of 2000 placements and every
+// body's digest; a panel of rows each taking it stalled the frame 6 s.
+struct AssemblyKeyMemo {
+  uint64_t stamp = ~0ull;
+  std::map<std::pair<const AssemblyDocument*, uint64_t>, uint64_t> keys;
+};
+AssemblyKeyMemo& KeyMemo(ui::AppState& state) {
+  static AssemblyKeyMemo memo;
+  const uint64_t now = ContentStamp(state);
+  if (memo.stamp != now) {
+    memo.stamp = now;
+    memo.keys.clear();
+  }
+  return memo;
+}
+
+uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc);
+
 uint64_t AssemblyKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
+  AssemblyKeyMemo& memo = KeyMemo(state);
+  const auto at = std::make_pair(&asmDoc, asmDoc.SaveStamp());
+  if (const auto it = memo.keys.find(at); it != memo.keys.end())
+    return it->second;
+  const uint64_t key = AssemblyKeyNow(state, asmDoc);
+  memo.keys[at] = key;
+  return key;
+}
+
+// A motion study's input key, through the same memo.
+uint64_t StudyKey(ui::AppState& state, const AssemblyDocument& asmDoc,
+                  const MotionStudy& study) {
+  AssemblyKeyMemo& memo = KeyMemo(state);
+  inputhash::Hasher which;
+  which.Str("motion");
+  which.Json(DocumentIO::MotionStudyToJson(study));
+  const auto at = std::make_pair(&asmDoc, which.Digest() ^ asmDoc.SaveStamp());
+  if (const auto it = memo.keys.find(at); it != memo.keys.end())
+    return it->second;
+  const uint64_t key = motion::InputKey(asmDoc, ui::PartResolverFor(state),
+                                        ui::AssemblyResolverFor(state), study);
+  memo.keys[at] = key;
+  return key;
+}
+
+std::atomic<uint64_t> g_assemblyKeysTaken{0};
+
+uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc) {
+  g_assemblyKeysTaken++;
   inputhash::Hasher h;
   h.U64(motion::AssemblyInputKey(asmDoc, ui::PartResolverFor(state),
                                  ui::AssemblyResolverFor(state)));
@@ -957,12 +1009,10 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
         study = needStudy("study");
         if (!study)
           return 0;
-        h.U64(motion::InputKey(*a, ui::PartResolverFor(state),
-                               ui::AssemblyResolverFor(state), *study));
+        h.U64(StudyKey(state, *a, *study));
       }
     } else if (study) {
-      h.U64(motion::InputKey(*a, ui::PartResolverFor(state),
-                             ui::AssemblyResolverFor(state), *study));
+      h.U64(StudyKey(state, *a, *study));
     } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
                kind == "insertion" || kind == "contained_in") {
       // Only what the gap is between: each side's placement and what it
@@ -5144,6 +5194,18 @@ bool IsRequirementsMethod(const std::string& method) {
 }
 
 json RequirementRows(ui::AppState& state) { return RowsJson(state, nullptr); }
+
+namespace testing {
+uint64_t AssemblyKeysTaken() { return g_assemblyKeysTaken.load(); }
+uint64_t RequirementInputHash(ui::AppState& state, uint64_t id) {
+  for (const req::Requirement& r : state.requirements)
+    if (r.id == id) {
+      std::string why;
+      return CurrentHash(state, r, why);
+    }
+  return 0;
+}
+} // namespace testing
 
 void SetTestRequirementHold(int ms) { g_testHoldMs.store(std::max(0, ms)); }
 

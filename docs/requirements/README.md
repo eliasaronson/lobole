@@ -730,6 +730,19 @@ hook the RPC module installs (`ui::SetRequirementsEngine`), and are cached
 on the documents' save stamps. Requirements are stated over the RPC, the
 SDK or MCP; the panel shows and checks them.
 
+**A table keys its assembly once.** A row's input hash reads its
+assembly's whole key (every placement, every placed body's digest, the
+tolerances; `AssemblyKey` in `src/remote/RemoteRequirements.cpp`) or a
+motion study's; both are kept for the content they were taken from (the
+same save stamps the rows are cached on) and handed to every row that asks,
+so a table of rows on one assembly takes it once per change of the model
+rather than once a row. On the FS car (854 rows) a `list_requirements` --
+and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s; the
+first one of a session still takes about 3 s, most of it the bodies'
+digests (1.75 s), on the main thread. `tests/test_requirements.cpp`, "A
+requirements table keys its assembly once per change, and still goes stale
+after an edit", counts the keys taken.
+
 ## Design sweep
 
 Whether the part rebuilds over the range its author stated is otherwise

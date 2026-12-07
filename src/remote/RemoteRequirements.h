@@ -82,6 +82,14 @@ nlohmann::json JudgeExpectations(ui::AppState& state, const Expectations& e);
 // Every requirement's row with its state, as list_requirements answers it.
 nlohmann::json RequirementRows(ui::AppState& state);
 
+namespace testing {
+// How many times an assembly's whole key has been taken in this process:
+// what a test counts to show that a table of rows takes it once per change.
+uint64_t AssemblyKeysTaken();
+// Requirement `id`'s input hash as the model stands (0: unresolved).
+uint64_t RequirementInputHash(ui::AppState& state, uint64_t id);
+} // namespace testing
+
 // Starts a check of every requirement as a job (the panel's Check). Returns
 // the job id, 0 when every requirement was already current and nothing had
 // to run.
