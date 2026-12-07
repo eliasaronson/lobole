@@ -737,7 +737,24 @@ TopoDS_Wire MakeLoopWire(const SketchPlane& plane, const Loop& loop,
   }
 }
 
-// The loop's boundary as a UV polygon (arcs/circles tessellated).
+// Segments for an arc of `sweep` radians on radius `r` whose chords sit
+// within kClassifySagMm of it (and never fewer than the drawing's 32 a
+// turn). Nesting is decided on these polygons: at 32 a turn a R200 arc's
+// chords cut 1 mm inside it, and a hole drawn 0.5 mm inside the arc read as
+// crossing it.
+constexpr double kClassifySagMm = 1e-3;
+int ClassifySegments(double r, double sweep) {
+  const int coarse = std::max(
+      1, static_cast<int>(std::lround(kCircleSegments * sweep / (2.0 * M_PI))));
+  if (!(r > kClassifySagMm))
+    return coarse;
+  const double step = 2.0 * std::acos(1.0 - kClassifySagMm / r);
+  const int fine = static_cast<int>(std::ceil(sweep / step));
+  return std::clamp(fine, coarse, 4096);
+}
+
+// The loop's boundary as a UV polygon (arcs/circles tessellated within
+// kClassifySagMm), what nesting is decided on.
 std::vector<glm::dvec2> LoopPolygon(const Loop& loop) {
   std::vector<glm::dvec2> poly;
   if (loop.circle || loop.ellipse) {
@@ -746,8 +763,9 @@ std::vector<glm::dvec2> LoopPolygon(const Loop& loop) {
     const double rx = loop.circle ? loop.circle->radius : loop.ellipse->rMajor;
     const double ry = loop.circle ? loop.circle->radius : loop.ellipse->rMinor;
     const double rot = loop.ellipse ? loop.ellipse->rotation : 0.0;
-    for (int i = 0; i < kCircleSegments; i++) {
-      const double a = 2.0 * M_PI * i / kCircleSegments;
+    const int segs = ClassifySegments(std::max(rx, ry), 2.0 * M_PI);
+    for (int i = 0; i < segs; i++) {
+      const double a = 2.0 * M_PI * i / segs;
       const double x = rx * std::cos(a), y = ry * std::sin(a);
       poly.push_back({c.x + x * std::cos(rot) - y * std::sin(rot),
                       c.y + x * std::sin(rot) + y * std::cos(rot)});
@@ -755,7 +773,18 @@ std::vector<glm::dvec2> LoopPolygon(const Loop& loop) {
     return poly;
   }
   for (const auto& e : loop.edges) {
-    std::vector<glm::dvec2> seg = TessellateLoopEdge(e);
+    std::vector<glm::dvec2> seg;
+    if (e.arc && !e.spline && !e.ellipseArc) {
+      const double sweep = e.angEnd - e.angStart;
+      const int segs = ClassifySegments(e.radius, sweep);
+      for (int i = 0; i <= segs; i++)
+        seg.push_back(
+            OnCircle(e.center, e.radius, e.angStart + sweep * i / segs));
+      if (glm::length(seg.front() - e.a) > glm::length(seg.back() - e.a))
+        std::reverse(seg.begin(), seg.end());
+    } else {
+      seg = TessellateLoopEdge(e);
+    }
     for (size_t i = (poly.empty() ? 0 : 1); i < seg.size(); i++)
       poly.push_back(seg[i]);
   }
@@ -809,7 +838,12 @@ std::string LoopKey(const Loop& loop) {
 // islands inside holes become outers again (the mainstream CAD behavior).
 // Empty on partially-overlapping loops — an ambiguous profile is a loud
 // error, never a guess.
+// Why the last ClassifyLoops on this thread returned nothing: the loops
+// that cross, by LoopKey (their lowest entity id).
+thread_local std::string tlClassifyWhy;
+
 std::vector<ProfileGroup> ClassifyLoops(const std::vector<Loop>& loops) {
+  tlClassifyWhy.clear();
   const size_t n = loops.size();
   std::vector<std::vector<glm::dvec2>> polys(n);
   std::vector<std::pair<glm::dvec2, glm::dvec2>> boxes(n);
@@ -844,6 +878,11 @@ std::vector<ProfileGroup> ClassifyLoops(const std::vector<Loop>& loops) {
         LOG_ERROR("Sketch profile: loops {} and {} overlap — profiles must "
                   "be disjoint or fully nested",
                   a, b);
+        tlClassifyWhy =
+            "the loop of entity " + LoopKey(loops[a]).substr(1) +
+            " crosses the loop of entity " + LoopKey(loops[b]).substr(1) +
+            " (" + std::to_string(inside) + " of its " +
+            std::to_string(polys[a].size()) + " outline points inside it)";
         return {};
       }
     }
@@ -1623,8 +1662,9 @@ CADShape BuildPrismNamed(const SketchPlane& plane,
   try {
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
-      ProfileFail(error,
-                  "profile loops overlap or nest inconsistently (see log)");
+      ProfileFail(error, "profile loops overlap or nest inconsistently" +
+                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                                                    : ": " + tlClassifyWhy));
       return CADShape();
     }
 
@@ -1723,8 +1763,9 @@ CADShape BuildTwistedPrismNamed(const SketchPlane& plane,
   try {
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
-      ProfileFail(error,
-                  "profile loops overlap or nest inconsistently (see log)");
+      ProfileFail(error, "profile loops overlap or nest inconsistently" +
+                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                                                    : ": " + tlClassifyWhy));
       return CADShape();
     }
     const glm::dvec3 o = plane.GetOrigin();
@@ -1891,8 +1932,9 @@ CADShape BuildRevolveNamed(const SketchPlane& plane,
   try {
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
-      ProfileFail(error,
-                  "profile loops overlap or nest inconsistently (see log)");
+      ProfileFail(error, "profile loops overlap or nest inconsistently" +
+                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                                                    : ": " + tlClassifyWhy));
       return CADShape();
     }
 

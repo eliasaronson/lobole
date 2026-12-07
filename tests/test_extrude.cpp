@@ -943,3 +943,41 @@ TEST_CASE("Holes subtract at every winding of outer and hole", "[profile]") {
     }
   }
 }
+
+TEST_CASE("A hole 0.5 mm inside a large arc outline extrudes with its hole",
+          "[extrude][profile]") {
+  // A half disc of R200 and a R9.5 hole whose edge is 0.5 mm inside the
+  // arc, midway between two of the drawing's 32-a-turn chords (whose sag
+  // there is about 1 mm): nesting is decided within a micrometre of the
+  // arc, so it is a plate with a hole, not "loops overlap".
+  Document doc;
+  auto sk = std::make_unique<SketchFeature>("Sketch", kXY);
+  sk->AddEntity(sketch::Line{{-200, 0}, {200, 0}});
+  sk->AddEntity(sketch::Arc{{0, 0}, 200.0, 0.0, M_PI});
+  const double a = (7.5 / 16.0) * M_PI; // midway between chord ends
+  sk->AddEntity(
+      sketch::Circle{{190.0 * std::cos(a), 190.0 * std::sin(a)}, 9.5});
+  doc.AddFeature(std::move(sk));
+  const uint64_t sid = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  doc.AddFeature(
+      std::make_unique<ExtrudeFeature>("Pad", sid, 3.0, ExtrudeMode::NewBody));
+  INFO(doc.GetFeature(doc.FeatureCount() - 1)->GetError());
+  REQUIRE(doc.GetBodies().size() == 1);
+  const double area = 0.5 * M_PI * 200.0 * 200.0 - M_PI * 9.5 * 9.5;
+  CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(area * 3.0, 1e-6));
+}
+
+TEST_CASE("Crossing loops are refused naming the loops", "[extrude][profile]") {
+  Document doc;
+  auto sk = std::make_unique<SketchFeature>("Sketch", kXY);
+  sk->AddRectangle({0, 0}, {20, 20});
+  sk->AddEntity(sketch::Circle{{20, 10}, 4.0});
+  doc.AddFeature(std::move(sk));
+  const uint64_t sid = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  doc.AddFeature(
+      std::make_unique<ExtrudeFeature>("Pad", sid, 3.0, ExtrudeMode::NewBody));
+  const std::string err = doc.GetFeature(doc.FeatureCount() - 1)->GetError();
+  INFO(err);
+  CHECK(err.find("crosses the loop of entity") != std::string::npos);
+  CHECK(err.find("see log") == std::string::npos);
+}

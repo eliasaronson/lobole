@@ -1508,7 +1508,10 @@ faces named from their cap edges. Every wire goes through `ShapeFix_Wire`
 (`ClassifyLoops`): a loop inside an even number of others is an outer
 boundary, inside an odd number a hole of its innermost container, so a
 letter's counter is a hole and an island inside a hole is an outer again.
-Partially overlapping loops are refused. Side faces are named
+Partially overlapping loops are refused, naming the two. The test runs on
+outlines whose chords lie within a micrometre of each arc (`LoopPolygon`;
+the drawing's 32 a turn cut 1 mm inside a R200 arc, and a hole there read
+as crossing it). Side faces are named
 `<feature>/g<entityId>` after the generating entity; a text segment's face is
 `<feature>/g<textId>.<glyph>.<contour>.<seg>`, the glyph counted over
 rendered characters only, so a space renumbers nothing

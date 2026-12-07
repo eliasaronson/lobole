@@ -282,7 +282,11 @@ or the GUI. The saved form did not change, so this is not a format version.
   depth: even depth is an outer, odd depth a hole of its immediate container,
   and an island inside a hole is an outer again. Each outer with its holes is
   one prism; the prisms are assembled into one result. Loops that partially
-  overlap are refused ("profile loops overlap"). `regions` restricts the
+  overlap are refused ("profile loops overlap", naming the two loops by an
+  entity of each and how many of one's outline points fall inside the
+  other). Nesting is decided on the loops' outlines with every arc cut into
+  chords within a micrometre of it, so a hole drawn half a millimetre inside
+  a large arc is a hole. `regions` restricts the
   extrude to picked regions (each named by the sorted entity ids of its outer
   loop); a region that no longer matches a loop is an error.
 - **End conditions** (`end_mode`): `blind` (`distance`), `symmetric` (centred
