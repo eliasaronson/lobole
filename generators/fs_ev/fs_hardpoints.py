@@ -246,12 +246,7 @@ AXLE = {
 # outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
 # 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
 # the lock (the rack's stops, T 2.8.3).
-STEER_LOCK_DEG = 23.0
-# 23, not 25 (the dynamics round, the plan's last lever): with the motor's
-# rear end and the rim held over the lock the front's migration could not
-# come inside 15 mm per degree at 25 (-16.2); at 23 the outer wheel turns
-# ~19.5 deg, a ~4.6 m radius at the outer wheel where the tightest
-# hairpin's line wants 4.4: the hairpin pays.
+STEER_LOCK_DEG = 25.0
 BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
 #               BJ_R_MAX with room for +/-25 mm of caster offset)
 ROCKER_PUSH_ARM = 50.0

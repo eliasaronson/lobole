@@ -483,14 +483,14 @@
  "AXES": {
   "standoff_mm": {
    "front": {
-    "uca_front": 37.9,
-    "uca_rear": 16.6,
-    "lca_front": 18.1,
+    "uca_front": 38.1,
+    "uca_rear": 16.4,
+    "lca_front": 21.5,
     "lca_rear": 38.0,
     "rocker_pivot": 29.9,
     "damper_frame": 36.7,
     "arb_bearing": 21.1,
-    "tri": 71.3
+    "tri": 72.5
    },
    "rear": {
     "uca_front": 36.9,
