@@ -6,12 +6,12 @@ reviews asked for that is not built yet.
 
 ## The problem
 
-- **The bought parts are envelopes**: the motor, the caliper, the damper,
-  the inverters and the cooling, LV and shutdown parts are modelled from
-  their datasheets' outlines (no vendor STEP fetched), several of them with
-  estimated dimensions (marked in `systems.json` `design.sources`).
-- **The wheel is bought under two vendors' names**: one modelled part for
-  the Hoosier and the Keizer shells.
+- **Some bought parts are still envelopes**: the dampers and the rim
+  shells are the vendors' own CAD now (README "The bought parts from their
+  vendors' CAD"), and the estimated envelopes' dimensions were checked
+  against the vendors' datasheets; several turned out wrong and are still
+  drawn at the old size (listed there). AMK publishes STEPs of the motor
+  and the inverter (FSE R25 documentation) that the car does not use yet.
 - **The interlocks along the TS wiring and a suspension member (EV
   4.4.3) are not checked.** (The front phase cables' run inside the
   cockpit is a firewalled duct now: README "The tractive system outside
@@ -44,11 +44,18 @@ Each stage is integrated into the car as it lands (`build.py` through
 `stage_car.py` and `stage_systems.py`), not at the end, so a fault found is
 fixed by its owner.
 
-7. **Bought parts**: vendor STEPs where fetchable (motor, caliper, damper,
-   the AMK inverter on request), checked against the envelopes they
-   replace; the estimated envelopes' dimensions confirmed.
-8. **The wheel's two purchases**: the tire and the shells as their own
-   parts (the BOM's last row that is two vendors').
+7. **Bought parts, what is left**: the real damper does not fit the
+   rocker layout (its spring seat is 26 mm from the shaft's eye, where the
+   layout planned 49, so the pushrod passes through the spring; its
+   reservoir and head reach the upper wishbone and the rear frame tab:
+   README "The bought parts from their vendors' CAD"), a fix for the
+   suspension's packaging (with item 13); the motor's and the inverter's
+   STEPs (AMK, public) in place of their envelopes, the motor's by the
+   round that owns its packaging; the envelopes the datasheets corrected
+   redrawn (the DC-DC converter, the fuse block, the discharge relay and
+   resistor, the BSPD sensor, the battery isolator, the brake light, the
+   radiator's end tanks); the caliper's length and width, which nothing
+   public gives.
 9. **The systems in motion**: the runs over the suspension's travel and
    the steering's lock are the app's (`stage_systems.routes_over_motion`,
    docs/assemblies/routing.md#over-a-motion), the phase cables with the

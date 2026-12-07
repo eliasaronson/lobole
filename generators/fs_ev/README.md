@@ -11,8 +11,9 @@ Every dimension comes from a few choices in `fs_spec.py` and carries its
 source: a rule ID, a datasheet, or the computation it came from. What the app
 measures is the app's; what the generator computes itself is labelled so.
 
-What is not built yet (vendor STEPs for the bought parts) is in
-[the plan](../../docs/plans/formula-student-ev.md).
+What is not built yet (the motor's and the inverter's vendor STEPs, the
+dampers' fit to the rocker layout, the envelopes the datasheets corrected)
+is in [the plan](../../docs/plans/formula-student-ev.md).
 
 ## Running it
 
@@ -111,7 +112,8 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_suspension.py` | the suspension's parts and assembly: wishbones with their welded housings, links with threaded inserts, the rocker's plates, the frame's tabs; its mates, motion studies and requirements |
 | `susp_hardware.py` | what each joint is (the bought bearing or rod end, its bolt, which part holds which), and the joints' loads |
 | `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, the brake's layout inside the bought rim; the upright's topology study and its machined form; the corners on the suspension, the right ones mirrored |
-| `corner_wheel.py` | the bought wheel: the Hoosier's section (flat tread, square shoulders, the bead on the Keizer seats), the Keizer shells from their STEP's sections, our centre |
+| `corner_wheel.py` | the wheel's two purchases: the Hoosier's section (flat tread, square shoulders, the bead on the Keizer seats) as `tire`, the Keizer shells imported from Keizer's STEP (or revolved from its sections) as `rim`; our centre |
+| `vendor_step.py` | the vendor STEP files the car imports (in scratch, never in the repo) and what is done to them first: Öhlins' damper split into its body and its shaft, converted once to BREP |
 | `fs_accumulator.py` | the P50B pack: cells, segments, the container in sheet metal with its air slots, its mounts and the frame's tabs, the hand checks (cell stress, tab bending, bolt-group loads) |
 | `fs_acc_thermal.py` | the accumulator's cooling row by row: the fans against the cell bank's pressure drop, the cells' conductance, endurance with the air warming along the pack and the power map's derate; no app |
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
@@ -296,9 +298,10 @@ hubs, discs, centres, rockers and the brackets machined, the wishbones,
 links and tabs welded, the CFRP parts laid up, each with a drawing; the
 bought parts with vendor and part number (AMK DD5-14-10-POW-18600-B5,
 ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
-61814-2RS1, Keizer KA-08-08-9 / KA-08-07-8 shells with a Hoosier 43075,
-a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
-their catalogue mass by a mass override.
+61814-2RS1, the Keizer KA-08-08-9 / KA-08-07-8 shells and the Hoosier
+43075 as two rows, a Kirkey SFI 45.2 sheet for the pad), the motor,
+caliper, dampers, rim shells and tire weighed at their catalogue mass by a
+mass override.
 
 ## The car as measured (2026-12-07, the frame round)
 
@@ -2790,6 +2793,89 @@ weighs the car as built.
 `fs_corner.py`, `corner_wheel.py`, `corner_upright.py`,
 `corner_assembly.py`.
 
+### The bought parts from their vendors' CAD
+
+Vendor files live in `scratch/fs_ev/vendor/<vendor_part>/`, each with its
+`SOURCES.txt` (file <- URL); they are untrusted data, read as text or
+imported by the app, never executed, and never in the repo. The build needs
+no network: where a vendor file is not in scratch the part is drawn from
+its datasheet envelope and the stage's receipt says so.
+
+| part | vendor CAD (public, no account) | in the car |
+|---|---|---|
+| damper, Öhlins TTX25 MkII FSAE (GTTX25) | ohlins.com/motorsports/track/ttx25-mkii "CAD Models" (TTX25_stp.zip: 200 and 267 mm, extended and compressed) | **imported with `FS_EV_VENDOR_DAMPER=1`** (`vendor_step.py`; run the suspension stage with `--force suspension`, the build's key does not see the variable): the file's 47 open surface shells split into the body's (less the preload collar and the eye's bearing and pin) and the shaft's, each placed on its eye (`fs_suspension._ohlins_frame`), the preload collar drawn where the spring's 84 mm puts it (41.5 mm from the frame eye, on the 34-81 mm thread). **Not the default: it does not fit the layout** (below), so the car is built with the drawn damper |
+| rim shells, Keizer KA-08-07-8 / KA-08-08-9 | keizerwheels.com CAD zips | **imported** (`corner_wheel.build_rim`) |
+| tire, Hoosier 43075 | none published | drawn from Hoosier's catalogue section (its own part now) |
+| caliper, ISR 22-049 | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; its length and width stay ESTIMATED (80 x 46): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
+| motor, AMK DD5-14-10-POW-18600-B5 | amk-motion.com FSE R25 documentation: step-file_motor_a2370dd_dd5.zip | **not changed** (another round owns its packaging): compared, see below |
+| inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | drawn; checked against the STEP: two units on one 339 x 180 x 20 cold plate (as drawn), one above and one below it, 341 x 186 x 244.5 over all; each unit 112.2 over the plate (drawn 111). The envelope holds it; placing the STEP is left (plan item 7) |
+| BSPD current sensor, LEM DHAB S/124 | lem.com 3d_drawing 90.B6.99.118.0 (STEP + IGES) | drawn (its mass corrected) |
+
+The Öhlins model against the drawn damper it replaces: eye to eye 199.63
+extended in the file (200 by the drawing), 171.5 static in the car; the
+eyes' bores dia 8 on dia 15.98 bearings, the GE 8 E the joints put there;
+the shaft **8 mm** (drawn 12); the body tube dia 33.9 and the collar 36.2
+(drawn 33 and 46); the **reservoir** beside the body, its axis 45 mm off
+the damper's, 59.5 mm from the frame eye's axis to its far side (the drawn
+damper had none: it stood inside a 50 mm envelope), placed on whichever
+side of the eye leaves it farther from the frame's tubes and the
+wishbones, pushrod and tie rod (up, in this layout); the spring seat's
+face 26.0 mm from the shaft eye (drawn 49).
+The mass stays Öhlins' 394 g without the spring (353 + 41, by override:
+the file is surfaces, so its "volume" is not one). The spherical bearings
+and pins in Öhlins' eyes are left out of the import (the joints' own GE 8
+E and bolts are them; Öhlins presses the bearings into its 15.97 / 15.98
+bores, so that overlap is a DESIGNED pair in `stage_car`), and the frame
+tab's clevis is opened to the eye's 12.7 mm lug plus 1 mm.
+
+**The real damper does not fit the layout** (open, the suspension's
+packaging), the car's clash sweep with it in place (14 pairs to resolve,
+mm^3): its spring seat is 26 mm from the shaft's eye, where the layout
+planned 49 to let the pushrod pass 20-30 mm from the damper's axis, so the
+pushrod runs through the spring (front 12-14, rear 32-109) and at the rear
+through the seat (191); the reservoir, which the drawn damper did not
+have, finds no room at the front: on the eye's one side it is in the
+upper wishbone (395), on the other in the frame's top tube (573) and the
+front side panel (1650); the rear frame tab's ear meets the head (329)
+even with its clevis opened to the 12.7 mm lug. The fix is the rocker
+group's (the pushrod's line, the damper's arm and its frame eye's place,
+with the roll centres' round, plan item 13), not the damper.
+`renders/buy-round/ohlins_damper_front.png` and `_rear.png` show it.
+
+**The estimated envelopes against their datasheets** (each source in
+`systems.json` `design.sources`, the files in `vendor/`): confirmed --
+the Stäubli SLB4-F/N-X socket, the TE XPM10, the Davies Craig EBP40's 570
+g, the Plascore block's 4.5 pcf; corrected in the source (mass and
+designation in the model, the outline NOT yet redrawn) -- the Arcol HS100
+(88 x 47.5 x 24.1, 115 g, was 72 x 48 x 27, 62 g), the HS10s (4 g each),
+the discharge relay (Gigavac's GV200 is normally open: the PNC113,
+81.3 x 37 x 54, 135 g), the LEM DHAB S/124 (52.75 x 48.2 x 24, a 22.5 mm
+aperture, 82 g; LEM publishes its STEP), the TS glands (the M12 is an MS-M,
+the BRUSH starts at M16), the sense fuse (the SPXV is 10 x 85, 1500 V; the
+10 x 38 is the SPF); found wrong and left drawn as they were, with the
+datasheet's numbers in the source -- the MEAN WELL SD-25B-12 (99 x 97 x
+36, drawn 78 x 51 x 28), the Blue Sea 5045 (4 circuits, 92.5 x 43.8 x
+32.5), the HELLA battery isolator (a round dia 57 front), the HELLA brake
+light (283 x 25 x 11), the Setrab's end tanks (~32.5, drawn 20; no 154 mm
+core in the series). Not public: the Sensata inertia switch's outline,
+the ISR caliper's body.
+
+**The motor against AMK's data** (reported, not changed: its packaging is
+another round's): AMK's dimensional drawing (PDK 205481 2022/15 p. 19)
+gives the housing dia 95.9, **110 mm long behind a 5 mm flange**, a dia
+55 j6 spigot 3 deep, the spline 17.7 proud of the flange face, 4 x M4 on
+dia 80 and 4 x 10 slots on dia 88 at the front, and at the back the M12
+encoder connector's box reaching 65 mm from the axis (the housing's
+radius is 48) with the power cable leaving 40 mm below the axis; the
+model's motor is a plain dia 95.9 x 102 cylinder (`fs_corner._STACK`;
+`MOTOR["length_mm_est"]` says 130 and "not published"). AMK's STEP of
+the R25 motor (`vendor/amk_fse_r25/`, imported for the comparison only)
+is 166.3 long over everything: the stator housing dia 95.9 x 115 (13 mm
+more than the model's), the rear cover with the M12 connector and the M16
+cable gland 24.8 behind it, inside the housing's diameter (the R25 has no
+box standing out, unlike the 2022 drawing), and the splined shaft 26.5
+proud of the front.
+
 ### The wheel is the bought one
 
 `scratch/fs_ev/wheels.md` has the sources and the choice;
@@ -2807,17 +2893,30 @@ from them.
   the 2.5 mm is the pushrods' ride-height adjustment (their LH/RH rod
   ends), not new hardpoints.
 - **Rim: Keizer 10 in 12-bolt spun shells**, outer 10x1.25 and inner 10x6
-  brake-clearance half, each revolved from the section of Keizer's own
-  STEP (traced through the axis by `project_section`, thinned to 0.1 mm)
-  with the 12 holes on the 6.750 in PCD: 1.310 + 0.511 kg as modelled,
-  against Keizer's 1.31 + 0.51 (the revolved sections are 0.3 % over the
-  STEP's volumes; `corner.json` `wheel`).
+  brake-clearance half, imported from **Keizer's own STEP**
+  (`scratch/fs_ev/vendor/keizer/step`, from the CAD zips on
+  keizerwheels.com/product/10-fsae-12-bolt-shell/; `corner_wheel.build_rim`),
+  turned 15 deg about the axis so their 12 holes (at 15 + 30 k deg in
+  Keizer's file, 0.281 in on the 6.750 in PCD) line up with our centre's
+  and the rim bolts: 1.310 + 0.512 kg as modelled (Keizer: 1.31 + 0.51).
+  Where the STEPs are not in scratch the halves are revolved from the
+  sections traced off them (`INNER_RZ` / `OUTER_RZ`, 0.3 % over the STEP's
+  volumes) with the holes drilled, and the stage's receipt says which
+  (`suspension.json` `rim_from`).
+- **Two parts, two BOM rows**: `tire` (Hoosier, 3.63 kg by its catalogue
+  override) and `rim` (both Keizer halves, one purchase), each sourced with
+  its vendor, part number, catalogue mass and URL (`fs_car_mount.SOURCES`).
+  The tire is placed by a fastened mate of its `bead` frame on the rim's
+  `bead seats` frame and held by a **press** joint on the seats
+  (`corner_mounting.mount_axle`): its bead radius is 126.75, on the seats'
+  126.63-126.72 taper (0.05 mm off them at worst, what a joint accepts).
 - **Our centre**, 7075-T6, 0.56 kg: a 0.25 in clamp ring between the
   shells' mounting flanges, a tube out through the outer half's bore, and
   the face that bolts to the hub's flange (six M8 on 96 mm, a 60 mm
-  spigot, six 12 mm lightening holes between the studs). One `wheel` and one `wheelcentre` part, each placed at all four
-  corners (a body of revolution needs no mirror). Wheel and tire: 6.0 kg
-  a corner as modelled (the class estimate was 6.2).
+  spigot, six 12 mm lightening holes between the studs). One `tire`, one
+  `rim` and one `wheelcentre` part, each placed at all four corners (a
+  body of revolution needs no mirror). Tire, rim and centre: 6.0 kg a
+  corner as modelled (the class estimate was 6.2).
 
 ### The brake inside the rim
 
@@ -3164,9 +3263,11 @@ impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
   reach without losing points ([Mass round](#mass-round)). The frame is
   9.5 kg over its 30 kg target ([what holds it there](#what-holds-the-frame-above-30-kg)),
   and the corners are 15.5 kg each. CoG with driver 255.7 mm against 270.
-- **What is not yet one purchase**: the wheel, bought under two vendors'
-  names (tire and shells in one part). No bought envelope was replaced by
-  its vendor's STEP; round 4's own part numbers marked `_verified: False`
+- **Vendor CAD**: the dampers and the rim shells are the vendors' STEPs;
+  the real damper does not fit the rocker layout (the pushrod through its
+  spring, [the bought parts from their vendors' CAD](#the-bought-parts-from-their-vendors-cad));
+  the motor's and the inverter's public STEPs are not used yet; round 4's
+  own part numbers marked `_verified: False`
   (the harness, the AIRs, the fuse, the precharge parts, the connectors,
   the plugs, the brake hoses and unions) are to confirm.
 - **The accumulator's cooling** rests on two correlations past their
