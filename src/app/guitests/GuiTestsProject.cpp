@@ -1170,6 +1170,57 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     std::filesystem::remove_all(dir);
   };
 
+  // The History panel's list is read off the frame, at once when it is
+  // owed (docs/versioning/README.md#the-poll-runs-off-the-frame): a save
+  // that added a commit had the panel run `git log` with its changes on the
+  // frame, 9 s on the FS car's history. A COST check: the main thread reads
+  // no log while the panel is drawn and the list is owed, and the panel
+  // draws the list it had until the new one lands.
+  t = IM_REGISTER_TEST(engine, "history", "an_owed_list_is_read_off_the_frame");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    if (!GitVault::Available()) {
+      ctx->LogWarning("git not on PATH — skipping");
+      return;
+    }
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+                                      "designer_history_offframe.lob";
+    std::filesystem::remove_all(dir);
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    AddFixtureBox(ctx);
+    std::string err;
+    IM_CHECK(ui::SaveProject(*s_App, dir.string(), &err));
+    ui::MarkProjectSaved(*s_App, dir.string(), "save");
+    ImGuiWindow* panel = ImGui::FindWindowByName(ui::kPanelHistory);
+    IM_CHECK(panel != nullptr && panel->DockNode != nullptr);
+    ctx->ItemClick(panel->TabId);
+    const size_t logsBefore = GitVault::LogsReadOnThisThread();
+    IM_CHECK(WaitFor(ctx, "the first list", [&] {
+      return panel->DockNode->SelectedTabId == panel->TabId &&
+             !s_App->historyLog.empty() && !ui::HistoryPending(*s_App);
+    }));
+    const size_t first = s_App->historyLog.size();
+    const std::string head = s_App->historyLog[0].hash;
+
+    // Another version, and the list owed, as a save from the panel leaves
+    // it; the panel stays in front.
+    ui::AddPart(*s_App, "Second");
+    ctx->Yield();
+    IM_CHECK(ui::SaveProject(*s_App, dir.string(), &err));
+    ui::MarkProjectSaved(*s_App, dir.string(), "save");
+    s_App->historyStamp = -1.0;
+    bool keptPrevious = true;
+    IM_CHECK(WaitFor(ctx, "the new list", [&] {
+      keptPrevious = keptPrevious && s_App->historyLog.size() >= first;
+      return !s_App->historyLog.empty() && s_App->historyLog[0].hash != head;
+    }));
+    IM_CHECK(keptPrevious); // the previous list, never an empty one
+    IM_CHECK_GT(s_App->historyLog.size(), first);
+    IM_CHECK_EQ(GitVault::LogsReadOnThisThread(), logsBefore);
+    std::filesystem::remove_all(dir);
+  };
+
   // A save owes a conflicts scan (the tree it wrote is new), and the scan
   // walks the whole project and starts `git` — on Windows a hitch the size
   // of the old disk poll after every save. It runs on the disk poller's
@@ -1423,7 +1474,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ui::SaveProject(*s_App, dir.string(), &err));
     ui::MarkProjectSaved(*s_App, dir.string(), "save");
     s_App->historyStamp = -1.0;
-    ctx->Yield(3);
+    IM_CHECK(WaitForHistory(ctx));
 
     // Change the model AFTER that version, and write it — the diff is against
     // what is ON DISK, which is what "since that version" means. Saved but
@@ -1440,6 +1491,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(panel != nullptr && panel->DockNode != nullptr);
     ctx->ItemClick(panel->TabId);
     ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     ctx->SetRef("//###History");
     ctx->ItemClick("**/###hist_row0"); // the version, not a button
     ctx->Yield(3);
@@ -1688,6 +1740,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(panel != nullptr);
     ctx->ItemClick(panel->TabId);
     ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     ctx->SetRef("//###History");
     ctx->ItemClick("**/###hist_row0");
     ctx->Yield(3);
@@ -1735,7 +1788,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ui::SaveProject(*s_App, dir.string(), &err));
     ui::MarkProjectSaved(*s_App, dir.string(), "save");
     s_App->historyStamp = -1.0;
-    ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     IM_CHECK(ui::ProjectHasHistory(*s_App));
 
     // A second line of work, started the way a user does: the History
@@ -1932,7 +1985,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     // ~1 s timer; a test's frames are far quicker than that, so a save made
     // around the panel rather than through it has to invalidate the cache.
     s_App->historyStamp = -1.0;
-    ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     IM_CHECK(ui::ProjectHasHistory(*s_App));
 
     // Name the state we just saved. It is unchanged, so this only works
@@ -1942,6 +1995,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     ctx->KeyCharsReplace("before the lid");
     ctx->ItemClick("###hist_name_go");
     ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     IM_CHECK_EQ(s_App->historyLog.size(), (size_t)2);
     IM_CHECK_EQ(s_App->historyLog[0].subject, std::string("before the lid"));
     IM_CHECK(s_App->historyLog[0].named);
@@ -1958,7 +2012,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ui::SaveProject(*s_App, dir.string(), &err));
     ui::MarkProjectSaved(*s_App, dir.string(), "save");
     s_App->historyStamp = -1.0;
-    ctx->Yield(2);
+    IM_CHECK(WaitForHistory(ctx));
     IM_CHECK_EQ(s_App->parts.size(), (size_t)2);
     IM_CHECK(s_App->historyLog.size() >= 3);
 
@@ -1971,6 +2025,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     ctx->ItemClick("//###History/###hist_save");
     ctx->Yield(2);
     IM_CHECK(!ui::ProjectDirty(*s_App));
+    IM_CHECK(WaitForHistory(ctx));
 
     // Restore the named version: the parts added after it are gone, and the
     // restore is itself a version (nothing is lost).
@@ -1984,6 +2039,7 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
         ("//###History/**/###hist_restore" + std::to_string(named)).c_str());
     ctx->Yield(3);
     IM_CHECK_EQ(s_App->parts.size(), (size_t)1);
+    IM_CHECK(WaitForHistory(ctx));
     IM_CHECK(s_App->historyLog.size() > before);
 
     std::filesystem::remove_all(dir);

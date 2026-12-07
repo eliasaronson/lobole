@@ -666,7 +666,7 @@ static void RegisterDemoScenes(ImGuiTestEngine* engine) {
     ctx->ItemClick("###hist_save");
     ctx->Yield(2);
     s_App->historyStamp = -1.0;
-    ctx->Yield(2);
+    IM_CHECK_SILENT(WaitForHistory(ctx));
     Hold(ctx, 0.8);
     int named = -1;
     for (int i = 0; i < static_cast<int>(s_App->historyLog.size()); i++)

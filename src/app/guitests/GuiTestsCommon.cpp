@@ -581,6 +581,15 @@ bool WaitForConflictScan(ImGuiTestContext* ctx) {
                  [] { return !ui::ConflictScanPending(*s_App); });
 }
 
+bool WaitForHistory(ImGuiTestContext* ctx) {
+  return WaitFor(ctx, "the history read", [] {
+    s_App->historyShownFrame = ImGui::GetFrameCount(); // as the panel asks
+    return s_App->historyStamp >= 0.0 &&
+           s_App->historyPath == s_App->projectPath &&
+           !(s_App->diskPoller && s_App->diskPoller->ReadingHistory());
+  });
+}
+
 bool WaitForJobs(ImGuiTestContext* ctx, const char* kind) {
   const std::string what = std::string("the '") + kind + "' jobs";
   return WaitFor(ctx, what.c_str(),

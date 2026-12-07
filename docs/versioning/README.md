@@ -755,10 +755,16 @@ for itself — so the frame only asks and applies:
   records it the same way, so the two cannot disagree.
 - The History panel's log and "saved, not yet a version", and the Sharing
   section's remotes and ahead/behind counts, ride the same worker on a 1 s
-  clock while they are drawn. The panel still fills its cache itself,
-  synchronously, when it is empty, for another project, or invalidated by an
-  action (naming, restoring, a push): the person just did something and is
-  looking for the result.
+  clock while they are drawn. The log is asked AT ONCE when it is owed --
+  never read, another project's, or invalidated by an action (a save that
+  committed, naming, restoring, a push) -- and the panel draws the list it
+  holds until the answer lands ("Reading the history…" when it holds none).
+  It used to read an owed log itself, on the frame: after a save had added
+  a commit, one `git log` with its changes held the FS car's frame 9.1 s.
+  `GitVault::LogsReadOnThisThread` counts the logs a thread read, and the
+  GUI test `history/an_owed_list_is_read_off_the_frame` asserts the main
+  thread reads none while the list is owed and that the previous list stays
+  drawn meanwhile.
 - The conflicts scan (F7) rides it too, whenever something could have
   changed its answer: after an open, every save, a merge, a resolution, a
   change from outside. Every save owes one, so on the frame it was a hitch

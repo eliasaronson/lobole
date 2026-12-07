@@ -197,6 +197,10 @@ bool PollDiskNow(ImGuiTestContext* ctx);
 // The conflicts scan the last action owed has landed (it runs on the disk
 // poller's worker, ui/DiskPoller.h).
 bool WaitForConflictScan(ImGuiTestContext* ctx);
+// The History panel's list as git has it now: the read the last action owed
+// has landed (it runs on the disk poller's worker, ui/DiskPoller.h). Asks it
+// as the drawn panel does, so the panel need not be in front.
+bool WaitForHistory(ImGuiTestContext* ctx);
 
 // The CPU time the app's MAIN thread has used, in ms. What a frame COST, for
 // a test that bounds it ("no frame ran the pass"): under load a frame's WALL

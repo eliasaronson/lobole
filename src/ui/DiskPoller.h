@@ -57,7 +57,9 @@ struct DiskPollRequest {
   bool stampUsable = false;       // a stamp of THIS path to compare with
   std::string head;               // HEAD when stamped; empty: no cheap check
 
-  // The History panel's log and "saved, not yet a version".
+  // The History panel's log and "saved, not yet a version": on the clock
+  // while the panel is drawn, and at once when it is owed (an open, a save,
+  // an action invalidated it).
   bool history = false;
   double historyStamp = -1.0; // AppState::historyStamp when asked
   size_t knownLogSize = 0;    // the cache, to decide whether to pay for
@@ -108,6 +110,8 @@ public:
   bool Busy() const { return m_thread.joinable(); }
   // A poll is in flight and it includes the conflicts scan.
   bool ScanningConflicts() const { return Busy() && m_conflicts; }
+  // A poll is in flight and it reads the history.
+  bool ReadingHistory() const { return Busy() && m_history; }
 
   // Starts answering `request` on a worker; refused (false) while one is in
   // flight. `answer` is AnswerDiskPoll unless a test holds it.
@@ -121,6 +125,7 @@ private:
   std::thread m_thread;
   std::atomic<bool> m_done{false};
   bool m_conflicts = false; // the poll in flight scans for conflicts
+  bool m_history = false;   // the poll in flight reads the history
   DiskPollAnswer m_answer;  // written by the worker before m_done
 };
 
@@ -129,6 +134,12 @@ private:
 // Each part is checked on its own: a save between the start and the answer
 // discards the disk part but keeps the remotes.
 bool ApplyDiskPollAnswer(AppState& state, const DiskPollAnswer& answer);
+
+// True while the History panel's list is owed and not yet read: a refresh
+// was asked (an open, a save, an action) and its poll has not landed. The
+// panel draws the list it holds meanwhile, the previous one, and never runs
+// `git` on the frame (docs/versioning/README.md#the-poll-runs-off-the-frame).
+bool HistoryPending(const AppState& state);
 
 // True while `state.conflicts` may not describe the tree: a scan is owed
 // (stale, or for another project) or one is in flight. The Conflicts panel

@@ -486,7 +486,10 @@ bool Dirty(const std::string& dir) {
   if (!Available() || !IsRepo(dir))
     return false;
   std::string status;
-  if (RunGit(dir, "status --porcelain", &status) != 0)
+  // No optional locks: a status refreshes the index under index.lock when
+  // it may, and the disk poller asks it on its worker while the main thread
+  // commits a save -- which then fails on the lock.
+  if (RunGit(dir, "--no-optional-locks status --porcelain", &status) != 0)
     return false;
   return !status.empty();
 }
@@ -624,7 +627,14 @@ std::string HeadHash(const std::string& dir) {
   return IsObjectHash(target) ? target : std::string();
 }
 
+namespace {
+thread_local size_t t_logsRead = 0;
+} // namespace
+
+size_t LogsReadOnThisThread() { return t_logsRead; }
+
 std::vector<LogEntry> Log(const std::string& dir, int limit) {
+  t_logsRead++;
   std::vector<LogEntry> out;
   if (!Available() || !IsRepo(dir))
     return out;

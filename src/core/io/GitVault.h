@@ -119,6 +119,11 @@ std::string HeadHash(const std::string& dir);
 std::vector<LogEntry> LogWithChanges(const std::string& dir, int limit = 20,
                                      int maxNamed = 20);
 
+// How many logs (Log, and so LogWithChanges) the CALLING thread has read: a
+// test counts the main thread's to show the History panel reads none on the
+// frame (docs/versioning/README.md#the-poll-runs-off-the-frame).
+[[nodiscard]] size_t LogsReadOnThisThread();
+
 // Set the working tree to `commit`'s tree — including DELETING tracked files
 // that commit did not have (a `git checkout <commit> -- .` would leave them,
 // so restoring past a part's creation kept the part). HEAD is left alone, so

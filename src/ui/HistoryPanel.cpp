@@ -26,9 +26,10 @@ namespace ui {
 namespace {
 
 // Re-reading the log means spawning `git`, so the panel works off a cache
-// (AppState::historyLog). The panel fills it itself only when it is empty,
-// for another project, or invalidated by an action; keeping it current on a
-// clock is the disk poller's job, off the frame (ui/DiskPoller.h).
+// (AppState::historyLog) that the disk poller fills off the frame
+// (ui/DiskPoller.h): on a clock while the panel is drawn, and at once when it
+// is owed -- empty, another project's, or invalidated by an action. The
+// panel draws what it holds meanwhile.
 
 // "3 minutes ago". Coarse on purpose: which of two versions is newer is what
 // a person reads off this column, not a duration.
@@ -57,12 +58,7 @@ std::string Ago(int64_t unixTime, int64_t now) {
 }
 
 void RefreshHistory(AppState& state, bool force) {
-  const double now = ImGui::GetTime();
   state.historyShownFrame = ImGui::GetFrameCount();
-  const bool stale =
-      state.historyStamp < 0.0 || state.historyPath != state.projectPath;
-  if (!force && !stale)
-    return;
   // A diff belongs to the project it was opened in. Without this, opening
   // another project leaves the panel showing the previous one's changes —
   // and the version list hidden behind them.
@@ -71,20 +67,11 @@ void RefreshHistory(AppState& state, bool force) {
     state.diffTo.clear();
     state.diffChanges.clear();
   }
-  state.historyStamp = now;
-  state.historyPath = state.projectPath;
-  // The cheap log first: one process, and it answers "has anything changed"
-  // — which is what decides whether to pay for the descriptions (F11 G1).
-  std::vector<GitVault::LogEntry> fresh =
-      GitVault::Log(state.projectPath, kHistoryVersionsShown);
-  const bool unchanged =
-      fresh.size() == state.historyLog.size() &&
-      (fresh.empty() || fresh[0].hash == state.historyLog[0].hash);
-  if (!unchanged) {
-    state.historyLog =
-        GitVault::LogWithChanges(state.projectPath, kHistoryVersionsShown);
-  }
-  state.historyUncommitted = GitVault::Dirty(state.projectPath);
+  // No `git` here: the list is read by the disk poller, off the frame, as
+  // soon as it is owed (never read, another project's, or invalidated), and
+  // the panel draws what it holds until the answer lands (PumpDiskPoll).
+  if (force)
+    state.historyStamp = -1.0;
 }
 
 // Remotes and the ahead/behind counts, cached: each is a `git` process, and
@@ -253,7 +240,7 @@ void DrawHistoryPanel(AppState& state) {
   PanelHeading(kPanelHistory);
   if (!visible) {
     // Behind another tab (or collapsed). ImGui would skip the widgets anyway,
-    // but RefreshHistory would not: it spawns `git` twice a second for a
+    // but the poller would not: it reads `git` once a second for a
     // panel nobody is looking at.
     ImGui::End();
     return;
@@ -398,7 +385,10 @@ void DrawHistoryPanel(AppState& state) {
   ImGui::Separator();
 
   if (state.historyLog.empty()) {
-    ImGui::TextDisabled("No versions yet — the next save makes one.");
+    ImGui::TextDisabled("%s", HistoryPending(state)
+                                  ? "Reading the history…"
+                                  : "No versions yet — the next save makes "
+                                    "one.");
     ImGui::End();
     return;
   }

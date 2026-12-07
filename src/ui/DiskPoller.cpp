@@ -76,6 +76,7 @@ bool DiskPoller::Start(DiskPollRequest request, Answerer answer) {
     return false;
   m_done.store(false);
   m_conflicts = request.conflicts;
+  m_history = request.history;
   m_thread = std::thread(
       [this, request = std::move(request), answer = std::move(answer)] {
         m_answer = answer(request);
@@ -89,6 +90,7 @@ std::optional<DiskPollAnswer> DiskPoller::Take() {
     return std::nullopt;
   m_thread.join();
   m_conflicts = false;
+  m_history = false;
   return std::move(m_answer);
 }
 
@@ -156,6 +158,12 @@ bool ApplyDiskPollAnswer(AppState& state, const DiskPollAnswer& answer) {
   return applied;
 }
 
+bool HistoryPending(const AppState& state) {
+  return state.historyStamp < 0.0 || state.historyPath != state.projectPath ||
+         (state.diskPoller && state.diskPoller->ReadingHistory() &&
+          state.historyLog.empty());
+}
+
 bool ConflictScanPending(const AppState& state) {
   return state.conflictsStale || state.conflictsPath != state.projectPath ||
          (state.diskPoller && state.diskPoller->ScanningConflicts());
@@ -200,13 +208,26 @@ void PumpDiskPoll(AppState& state) {
     request.head = state.diskStampHead;
   }
 
-  // The panels' caches, only while they are drawn (they drew last frame),
-  // and only on the clock: a cache that was never filled, or that an action
-  // invalidated, is refreshed by the panel itself, synchronously, because
-  // the person just did something and is looking for the result.
-  if (state.historyShownFrame >= frame - 1 && state.historyStamp >= 0.0 &&
-      state.historyPath == state.projectPath &&
-      now - state.historyStamp > kPanelRefreshSeconds) {
+  // The panels' caches, only while they are drawn (they drew last frame).
+  // The history on the clock, and AT ONCE when it is owed: never filled,
+  // another project's, or invalidated by an action (a save that added a
+  // commit). It was read on the frame then, because the person had just
+  // done something and was looking for the result, and on the FS car's
+  // history one `git log` with its changes held the frame 9 s. Now the
+  // panel draws the list it has until this answer lands.
+  if (state.historyShownFrame >= frame - 1 &&
+      (state.historyStamp < 0.0 || state.historyPath != state.projectPath ||
+       now - state.historyStamp > kPanelRefreshSeconds)) {
+    if (state.historyPath != state.projectPath) {
+      // Another project's list, and the diff opened from it, say nothing
+      // here: a diff left open hid the new project's list behind it.
+      state.historyLog.clear();
+      state.historyUncommitted = false;
+      state.diffFrom.clear();
+      state.diffTo.clear();
+      state.diffChanges.clear();
+      state.historyPath = state.projectPath;
+    }
     state.historyStamp = now;
     request.history = true;
     request.historyStamp = now;
