@@ -14,6 +14,7 @@
 #include "CostCheck.h"
 #include "SameCore.h"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -1029,4 +1030,47 @@ TEST_CASE("placing a geometry many times does not rebuild it",
   REQUIRE(hit.hit);
   CHECK(hit.meshId == 201u);
   CHECK_THAT(hit.point.z, WithinAbs(5.0f, 0.05f));
+}
+
+TEST_CASE("two placements at one depth pick by their order, not by which "
+          "registered first",
+          "[picking][placement]") {
+  // Two boxes overlapping with their tops in one plane, the second turned a
+  // quarter about Z so its depth along the ray is computed through another
+  // matrix. A tie went to whichever placement registered first -- on an
+  // assembly the order its parts finished meshing, so one click picked a
+  // different part from one open to the next.
+  const CADShape::Mesh mesh = BoxMesh(); // [0, 2]^3
+  const std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  const std::shared_ptr<const PickGeometry> geo =
+      FaceSelector::BuildPickGeometry(vertices, mesh.indices,
+                                      mesh.triangleFaces);
+  const glm::mat4 turned =
+      glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 0.0f, 0.0f)),
+                  glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+  const Ray down{glm::vec3(1.5f, 1.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)};
+  for (const bool lowFirst : {true, false}) {
+    INFO((lowFirst ? "the lower order registered first"
+                   : "the lower order registered last"));
+    FaceSelector selector;
+    // Mesh 1 is occurrence 5's, mesh 2 occurrence 1's.
+    const auto add = [&](uint32_t id) {
+      selector.AddMesh(id, geo, id == 1 ? glm::mat4(1.0f) : turned,
+                       PickOrder{id == 1 ? 5u : 1u, 0, 0});
+    };
+    add(lowFirst ? 2 : 1);
+    add(lowFirst ? 1 : 2);
+    const RayHit hit = selector.PickFace(down);
+    REQUIRE(hit.hit);
+    CHECK_THAT(hit.distance, WithinAbs(8.0f, 1e-4f));
+    CHECK(hit.meshId == 2);
+  }
+  // A face clearly in front still wins whatever its order.
+  FaceSelector selector;
+  selector.AddMesh(
+      1, geo, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.01f)),
+      PickOrder{5, 0, 0});
+  selector.AddMesh(2, geo, turned, PickOrder{1, 0, 0});
+  CHECK(selector.PickFace(down).meshId == 1);
 }

@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <compare>
 #include <functional>
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -91,6 +93,21 @@ struct PickGeometry {
   bool hasBounds = false;
 };
 
+// Which of two placements a pick takes when the ray meets both at the same
+// depth -- two parts touching on a face both show, a flush panel on a
+// bracket. Lower wins, compared member by member. Without it the tie went
+// to whichever placement registered first, which on an assembly is the
+// order its parts finished meshing: the same click picked a different part
+// from one open to the next (docs/rendering/README.md#picking). An
+// assembly sets the top-level occurrence, the leaf under it and the body;
+// a part tab the body.
+struct PickOrder {
+  uint64_t occurrence = 0;
+  uint64_t leaf = 0; // a stable key of the path below `occurrence`
+  uint64_t body = 0;
+  auto operator<=>(const PickOrder&) const = default;
+};
+
 class FaceSelector {
 public:
   FaceSelector();
@@ -120,8 +137,16 @@ public:
                std::shared_ptr<const mesh::Bvh> bvh = nullptr);
   // One placement of a shared geometry: the transform and what derives from
   // it, a few matrix operations. Null registers nothing.
+  // `order` settles a tie in depth with another placement (PickOrder);
+  // unset, it is the mesh id.
   void AddMesh(uint32_t meshId, std::shared_ptr<const PickGeometry> geometry,
-               const glm::mat4& transform = glm::mat4(1.0f));
+               const glm::mat4& transform = glm::mat4(1.0f),
+               std::optional<PickOrder> order = std::nullopt);
+  // Two depths along one ray closer than this fraction of the larger are
+  // one depth: two touching faces placed by different transforms land a
+  // few float roundings apart, and which is nearer is then rounding, not
+  // geometry.
+  static constexpr float kPickTieRelative = 1e-5f;
   // The arguments of the first AddMesh, as the geometry it builds. Reads
   // nothing of a selector, so it runs on a worker with the mesh.
   static std::shared_ptr<const PickGeometry> BuildPickGeometry(
@@ -202,6 +227,7 @@ private:
   // One placement: the shared geometry, and what its transform derives.
   struct MeshData {
     uint32_t meshId;
+    PickOrder order;
     std::shared_ptr<const PickGeometry> geo; // never null
     glm::mat4 transform = glm::mat4(1.0f);
 

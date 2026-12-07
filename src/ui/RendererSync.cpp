@@ -430,7 +430,8 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
     uploadMs += msSince(outlineStart);
     const auto pickStart = SyncClock::now();
     if (state.faceSelector)
-      state.faceSelector->AddMesh(meshId, tess->pick, glm::mat4(1.0f));
+      state.faceSelector->AddMesh(meshId, tess->pick, glm::mat4(1.0f),
+                                  PickOrder{0, 0, bi});
     pickMs += msSince(pickStart);
     state.gpu.documentMeshes.push_back({meshId,
                                         outlineId,
@@ -1674,6 +1675,21 @@ PartRenderCacheEntry BuildPartEntry(AppState& state,
   return entry;
 }
 
+// The path below a top-level occurrence as one number, for PickOrder: the
+// same path is the same key in every session (FNV-1a over the ids), and the
+// empty path, a part placed directly, is 0.
+uint64_t LeafPickKey(const std::vector<uint64_t>& innerIds) {
+  if (innerIds.empty())
+    return 0;
+  uint64_t h = 1469598103934665603ull;
+  for (uint64_t id : innerIds)
+    for (int b = 0; b < 8; ++b) {
+      h ^= (id >> (8 * b)) & 0xffu;
+      h *= 1099511628211ull;
+    }
+  return h;
+}
+
 // One leaf placed: an instance per body in both renderers and the pick, its
 // documentMeshes rows, and its section caps.
 void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
@@ -1716,7 +1732,9 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
     tally.instanceCount++;
     const auto pickStart = SyncClock::now();
     if (state.faceSelector)
-      state.faceSelector->AddMesh(meshId, sb.tess->pick, xf);
+      state.faceSelector->AddMesh(
+          meshId, sb.tess->pick, xf,
+          PickOrder{occ.id, LeafPickKey(inst.innerIds), bi});
     tally.pickMs += MsSince(pickStart);
     // localXf: the leaf's place inside the unit. xf = DisplayMatrix(occ) *
     // localXf by construction, which is what lets the drag path recompose

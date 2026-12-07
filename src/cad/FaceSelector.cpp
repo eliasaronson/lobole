@@ -29,11 +29,13 @@ void FaceSelector::AddMesh(
 
 void FaceSelector::AddMesh(uint32_t meshId,
                            std::shared_ptr<const PickGeometry> geometry,
-                           const glm::mat4& transform) {
+                           const glm::mat4& transform,
+                           std::optional<PickOrder> order) {
   if (!geometry)
     return;
   auto meshData = std::make_unique<MeshData>();
   meshData->meshId = meshId;
+  meshData->order = order.value_or(PickOrder{0, 0, meshId});
   meshData->geo = std::move(geometry);
   meshData->transform = transform;
   Place(*meshData);
@@ -417,6 +419,23 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
 
   LOG_TRACE("Testing ray against {} meshes", m_meshes.size());
 
+  // Whether a hit at `distance` on `mesh` replaces the nearest so far.
+  // Within one placement the nearer wins outright; between two, depths
+  // within kPickTieRelative are a tie, settled by PickOrder rather than by
+  // which placement this loop reached first.
+  const MeshData* closestOwner = nullptr;
+  const auto beats = [&](float distance, const MeshData& mesh) {
+    if (closestOwner == nullptr || closestOwner == &mesh)
+      return distance < closestHit.distance;
+    const float tie =
+        kPickTieRelative * std::max(distance, closestHit.distance);
+    if (distance < closestHit.distance - tie)
+      return true;
+    if (distance > closestHit.distance + tie)
+      return false;
+    return mesh.order < closestOwner->order;
+  };
+
   for (const auto& mesh : m_meshes) {
     // The box first. On an assembly the ray crosses one or two parts and
     // misses the rest, and a MISS used to cost exactly as much as a hit —
@@ -458,8 +477,9 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
       const double tMax = double(tExit) - t0;
       if (tMax >= 0.0) {
         const mesh::Bvh::Hit h = bvh.Ray(o + d * t0, d, tMax);
-        if (h.hit && h.t + t0 > 0.0 && float(h.t + t0) < closestHit.distance) {
+        if (h.hit && h.t + t0 > 0.0 && beats(float(h.t + t0), *mesh)) {
           const float distance = float(h.t + t0);
+          closestOwner = mesh.get();
           const glm::vec3 n(bvh.Mesh().AreaNormal(h.triangle));
           closestHit.hit = true;
           closestHit.cap = false;
@@ -482,6 +502,7 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
       }
       if (sectioned && geo.solid && lastCrossingEnters &&
           tEnter <= closestHit.distance) {
+        closestOwner = mesh.get();
         closestHit.hit = true;
         closestHit.cap = true;
         closestHit.distance = tEnter;
@@ -523,8 +544,9 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
         }
         if (distance > tExit)
           continue; // cut away by a second section, past the kept wedge
-        if (distance < closestHit.distance) {
+        if (beats(distance, *mesh)) {
           const uint32_t faceId = geo.triangleFaces[t];
+          closestOwner = mesh.get();
           closestHit.hit = true;
           closestHit.cap = false;
           closestHit.distance = distance;
@@ -546,6 +568,7 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
     // surface lying exactly on the plane, which is the cap's own outline.
     if (sectioned && geo.solid && lastCrossingEnters &&
         tEnter <= closestHit.distance) {
+      closestOwner = mesh.get();
       closestHit.hit = true;
       closestHit.cap = true;
       closestHit.distance = tEnter;

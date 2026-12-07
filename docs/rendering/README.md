@@ -856,6 +856,16 @@ Picking is a CPU ray cast in `FaceSelector` (`src/cad/FaceSelector.cpp`).
   swept every triangle of the scene (21-45 ms a frame on the car).
 - A **mirrored** placement reports an **inward** face normal, as
   `GetFaceNormal` does; `tests/test_faceselector.cpp` pins that answer.
+- **A tie in depth goes by a rule, not by registration order.** Two
+  placements the ray meets at depths within `kPickTieRelative` (1e-5 of
+  the depth) of each other -- two parts touching on a face, a flush panel
+  -- are one depth, and the lower `PickOrder` wins: the top-level
+  occurrence id, then a key of the path below it, then the body index (on a
+  part tab, the body index). Before, the first placement registered won,
+  and an assembly registers its parts in the order they finish meshing: the
+  same click on the FS car picked occurrence 1 in one open and 5 in
+  another. Within one placement the nearer triangle still wins outright.
+  `tests/test_faceselector.cpp` registers a tie both ways round.
 
 The hover pick runs on every frame the cursor is over the viewport, so it is
 the costliest CPU work in such a frame, and the per-triangle loop is kept to
