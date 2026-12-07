@@ -967,12 +967,14 @@ def main():
             expect(False, "out-of-range body should error")
         except RuntimeError:
             pass
-        try:
-            d.call("set_material", material="steel")
-            expect(False, "set_material with no target should error")
-        except RuntimeError as e:
-            expect("created_by" in str(e) and "body" in str(e),
-                   "no-target error says where the ids come from")
+        # No target: every body of the part, one undo step.
+        d.call("set_material", material="steel")
+        expect(all(b["material"] == "steel"
+                   for b in d.call("get_state")["bodies"]),
+               "set_material with no target sets every body")
+        d.call("undo")
+        expect(d.call("get_state")["bodies"][0]["material"] == "brass",
+               "one undo restores the by-body material")
         try:
             d.call("set_material", feature_id=mb["id"], body=0,
                    material="steel")
