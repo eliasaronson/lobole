@@ -1245,6 +1245,15 @@ OpenCASCADE's `RWGltf_CafWriter` / `RWObj_CafWriter` / `RWPly_CafWriter`).
   primitive.
 - glTF is written in metres and Y-up, as the format defines; OBJ and PLY
   stay in millimetres, Z-up.
+- Each placed item is an assembly label of its own in the XCAF document,
+  named by its occurrence path and its id chain (`"Gangway/Board 03
+  [2/17]"`, a multi-body part's body after a `-`; names are not unique, the
+  ids are), holding one component that refers to the part's shape. The
+  shape labels are shared by every occurrence of a part, which is what
+  keeps the geometry instanced, so a name on them cannot tell two boards
+  apart; the OBJ writer names a group by the labels it passes through, so
+  the path is in the group's name (`g Gangway/Board 03 [2/17]/SOLID`), not
+  only in its `usemtl`.
 
 ## The Export dialog
 
@@ -1314,7 +1323,7 @@ committed yet: which public corpora to pin is still to choose.
 | `tests/test_mesh_import.cpp` `[interchange][import]` | counting a binary, an ASCII and a lying STL and an OBJ's polygons; the limit is where the law reaches the patient wait, and the refusal names the count, the time and the override; a mesh read reports its phases and stops on a cancel (STL and OBJ); a seeded import is the import of its file (bodies, names, volume, units) |
 | `tests/import_job_smoke.py` | `import_step` of a mesh as a job: listed with its triangles, its fraction moving, other calls answered; a cancel from another connection answers the call and leaves the part; a second import refused; past the limit refused naming the count, the time and `allow_large_mesh` (and `add_feature` naming `import_step`), with it started; `--file` cancellable, landing, and past the limit refused naming `--allow-large-mesh` |
 | GUI `import/a_mesh_import_runs_in_background`, `import/a_large_mesh_asks_first` | the modal says the triangles, lands, and its Cancel goes at once adding nothing; past the limit the ask's Cancel imports nothing and Import anyway starts the job |
-| `tests/visual_export_smoke.py` | parses the binary glTF: meshes, materials, instancing; an assembly's STL read back: its triangle count and bounds, `body` refused |
+| `tests/visual_export_smoke.py` | parses the binary glTF: meshes, materials, instancing; an assembly's OBJ groups named by their occurrence paths; an assembly's STL read back: its triangle count and bounds, `body` refused |
 | `tests/part_configuration_smoke.py` | one part placed in two configurations and two materials exports as two products |
 
 `export_step` is an MCP tool, so a change to it is measured by the

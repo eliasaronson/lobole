@@ -40,6 +40,9 @@ struct Item {
     float roughness = 0.5f;
   };
   std::vector<FaceStyle> faces;
+  // An assembly item's occurrence id chain ("12/47"), which tells apart two
+  // occurrences of one name; empty for a part's body.
+  std::string occurrence;
 };
 
 // Writes `items` to `path`; the format is chosen by the file extension

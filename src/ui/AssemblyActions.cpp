@@ -427,6 +427,9 @@ std::vector<MeshExport::Item> BuildVisualExportItems(AppState& state) {
             inst.path.empty() ? ("occ" + std::to_string(inst.rootOccurrenceId))
                               : inst.path;
         item.name = bodies.size() > 1 ? label + "-" + bodies[bi].name : label;
+        item.occurrence = std::to_string(inst.rootOccurrenceId);
+        for (uint64_t id : inst.innerIds)
+          item.occurrence += "/" + std::to_string(id);
         item.transform = inst.world; // solved, not exploded
         FillItemAppearance(bodies[bi], palette, item);
         items.push_back(std::move(item));

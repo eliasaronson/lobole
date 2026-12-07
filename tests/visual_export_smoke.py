@@ -9,7 +9,7 @@ directly (no external deps): magic/version header + the JSON chunk, then
 asserts meshes/nodes/materials are present and that a body's assigned
 material carried through as PBR (metallic + baseColorFactor). Also exports
 .obj and .ply and checks the files are non-empty and well-formed at the head;
-the assembly's
+an assembly's OBJ groups carry their occurrence paths, and the assembly's
 STL holds every placed body at its place.
 
 Usage: visual_export_smoke.py <path-to-designer-binary>
@@ -142,6 +142,22 @@ def main():
         expect(len(gltf["meshes"]) <= len(placed),
                f"shared part instanced (meshes {len(gltf['meshes'])} <= placed "
                f"{len(placed)})")
+
+        # --- the assembly's OBJ: each group named by its occurrence path
+        # (docs/interchange/README.md#exporting-visual-meshes), not only its
+        # usemtl -- the two pins are two groups a reader can tell apart.
+        asm_obj = os.path.join(tmp, "rig.obj")
+        d.call("export_visual", path=asm_obj)
+        groups = [line[2:].strip() for line in open(asm_obj)
+                  if line.startswith("g ")]
+        occs = d.call("list_occurrences")["occurrences"]
+        expect(len(groups) == 3 and len(set(groups)) == 3,
+               f"three distinct OBJ groups: {groups}")
+        # Both pins are called "pin": the id is what tells them apart.
+        for o in occs:
+            own = f"{o['name']} [{o['id']}]"
+            expect(sum(1 for g in groups if g.split("/")[-2] == own) == 1,
+                   f"occurrence {own!r} names one OBJ group: {groups}")
 
         # --- the assembly as STL: every placed body in its frame
         # (docs/interchange/README.md#an-assembly-as-stl).

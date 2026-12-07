@@ -6,7 +6,6 @@
 #include "common/Logger.h"
 
 #include <BRepMesh_IncrementalMesh.hxx>
-#include <BRep_Builder.hxx>
 #include <Message_ProgressRange.hxx>
 #include <Quantity_ColorRGBA.hxx>
 #include <RWGltf_CafWriter.hxx>
@@ -30,7 +29,7 @@
 #include <TDocStd_Document.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
-#include <TopoDS_Compound.hxx>
+#include <TopoDS_Shape.hxx>
 
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
@@ -99,15 +98,37 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
     Handle(XCAFDoc_VisMaterialTool) materials =
         XCAFDoc_DocumentTool::VisMaterialTool(doc->Main());
 
-    TopoDS_Compound compound;
-    BRep_Builder builder;
-    builder.MakeCompound(compound);
-    for (const Item* item : valid)
-      builder.Add(compound, item->shape.GetShape().Moved(
-                                TopLoc_Location(ToTrsf(item->transform))));
-    // makeAssembly: the compound becomes an assembly whose components are
-    // the placed shapes (shared TShapes stay shared → instancing).
-    const TDF_Label root = shapes->AddShape(compound, Standard_True);
+    // One assembly; each placed item an assembly label of its OWN, named by
+    // its occurrence path, holding one component that refers to the part's
+    // shape. The shape labels are shared by every occurrence of a part
+    // (instancing), so a name on them cannot tell two boards apart -- and
+    // the OBJ writer names a group by the labels it passes through, not by
+    // the instance (docs/interchange/README.md#exporting-visual-meshes).
+    const TDF_Label root = shapes->NewShape();
+    std::vector<TDF_Label> placed, protos;
+    for (const Item* item : valid) {
+      // The prototype is the UNLOCATED shape, its location the inner
+      // component's: XCAF makes a located shape a reference, which takes no
+      // sub-shape styles.
+      const TopoDS_Shape& placedShape = item->shape.GetShape();
+      const TopoDS_Shape bare = placedShape.Located(TopLoc_Location());
+      TDF_Label proto;
+      if (!shapes->FindShape(bare, proto))
+        proto = shapes->AddShape(bare, Standard_False);
+      // Its name, and the id chain: occurrence names are not unique (every
+      // ISO 4017 M8x35 is called that), the chain is.
+      const TDF_Label own = shapes->NewShape();
+      const std::string ownName =
+          item->occurrence.empty() ? item->name
+                                   : item->name + " [" + item->occurrence + "]";
+      if (!ownName.empty())
+        TDataStd_Name::Set(own, TCollection_ExtendedString(ownName.c_str()));
+      shapes->AddComponent(own, proto, placedShape.Location());
+      placed.push_back(shapes->AddComponent(
+          root, own, TopLoc_Location(ToTrsf(item->transform))));
+      protos.push_back(proto);
+    }
+    shapes->UpdateAssemblies();
 
     const auto pbrMaterial = [&](const glm::vec3& c, float metallic,
                                  float roughness, const std::string& name) {
@@ -123,12 +144,11 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
                                     TCollection_AsciiString(name.c_str()));
     };
 
-    TDF_LabelSequence components;
-    shapes->GetComponents(root, components);
-    for (Standard_Integer i = 1;
-         i <= components.Length() && i <= Standard_Integer(valid.size()); i++) {
-      const Item& item = *valid[static_cast<size_t>(i - 1)];
-      const TDF_Label component = components.Value(i);
+    for (size_t i = 0; i < valid.size(); i++) {
+      const Item& item = *valid[i];
+      const TDF_Label component = placed[i];
+      if (component.IsNull())
+        continue;
       if (!item.name.empty())
         TDataStd_Name::Set(component,
                            TCollection_ExtendedString(item.name.c_str()));
@@ -148,9 +168,7 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
       // with it these faces, as they share the faces' geometry.
       if (item.faces.empty())
         continue;
-      TDF_Label proto;
-      if (!shapes->GetReferredShape(component, proto))
-        continue;
+      const TDF_Label proto = protos[i];
       std::map<int, const Item::FaceStyle*> byIndex;
       for (const Item::FaceStyle& f : item.faces)
         byIndex[f.face] = &f;
