@@ -1621,8 +1621,8 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
   };
   const ChainOut blind = out;
   double bestV = violation(out);
-  if (bestV <= 1e-9)
-    return; // clear blind: that run, bit for bit
+  if (bestV <= 1e-9 && !(out.minR < in.rMin * (1.0 - 1e-9)))
+    return; // clear and round enough blind: that run, bit for bit
   ChainOut best = out;
   std::vector<ResolvedNode> bestNodes = in.nodes;
   // A run is not made clear by bending it tighter than the section allows:
@@ -1808,6 +1808,41 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     } else {
       done[span] = 1;
     }
+  }
+  // 4. A clear run that bends tighter than the section allows: a steering
+  // point at its tightest place, free inside the steer reach, searched as
+  // a soft via is (clear first, then round); kept only while the run stays
+  // clear and its tightest bend opens. A run clear blind was the answer
+  // even when it failed bend_radius, though a run through one more free
+  // point passed both.
+  for (int rounding = 0;
+       rounding < 3 && budget.left > 0 && bestV <= 1e-6 &&
+       std::isfinite(best.minR) && best.minR < in.rMin * (1.0 - 1e-9);
+       rounding++) {
+    const glm::dvec3 at = best.minAt;
+    const auto [sa, after] = placeOf(at);
+    (void)sa;
+    ResolvedNode sn;
+    sn.id = nextId++;
+    sn.label = "a steering point";
+    sn.at = at;
+    sn.radiusMm = budget.reachMm;
+    std::vector<ResolvedNode> trial = bestNodes;
+    trial.insert(trial.begin() + static_cast<std::ptrdiff_t>(after) + 1, sn);
+    ChainIn tin = in;
+    tin.nodes = trial;
+    tin.warm = best.moved;
+    ChainOut o;
+    std::string w;
+    budget.tried++;
+    if (!SolveChain(r, tin, o, &w, &cf) || violation(o) > 1e-6 ||
+        !(o.minR > best.minR * (1.0 + 1e-3)))
+      break;
+    best = std::move(o);
+    bestNodes = std::move(trial);
+    budget.left--;
+    budget.kept++;
+    pts.push_back({sn.id, at, std::string()});
   }
   // the steering points out of the nodes and the segments
   if (!pts.empty()) {

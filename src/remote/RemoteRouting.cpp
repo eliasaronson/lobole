@@ -64,7 +64,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "is re-solved clear -- its slack, via directions and soft vias placed "
      "clear, then steering points (`steered` [{at_mm, from_mm, body}], "
      "never nodes) moving it off the body, its slack then a share of the "
-     "steered run taut -- and its `clearance` check says the gap it keeps, "
+     "steered run taut; a clear run bending tighter than the section "
+     "allows is opened by points of its own (`for: \"bend_radius\"` in "
+     "place of `body`) -- and its `clearance` check says the gap it keeps, "
      "or fails naming the body where no clear run is within reach (a rigid "
      "line is measured, not steered; docs/assemblies/routing.md"
      "#clearance). "
@@ -847,9 +849,16 @@ json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
     // where the solve steered the run off a body to keep its clearance
     if (!s.steered.empty()) {
       json st = json::array();
-      for (const route::Solved::Steered& p : s.steered)
-        st.push_back(
-            {{"at_mm", Vec(p.at)}, {"from_mm", Vec(p.from)}, {"body", p.body}});
+      for (const route::Solved::Steered& p : s.steered) {
+        json e = {{"at_mm", Vec(p.at)}, {"from_mm", Vec(p.from)}};
+        // a point steered off a body names it; one that opened a bend
+        // tighter than the section allows says so
+        if (p.body.empty())
+          e["for"] = "bend_radius";
+        else
+          e["body"] = p.body;
+        st.push_back(std::move(e));
+      }
       j["steered"] = std::move(st);
     }
   }

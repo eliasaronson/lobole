@@ -397,8 +397,10 @@ steered: its bends are where its via points are). `route::Build` with a
 field:
 
 1. **Blind first.** The run is solved as without a clearance and measured.
-   Clear, that run is the answer, bit for bit: a route that already clears
-   its neighbours keeps its geometry and costs one measurement.
+   Clear and round enough (no bend under the section's minimum), that run
+   is the answer, bit for bit: a route that already clears its neighbours
+   keeps its geometry and costs one measurement. A clear run that bends too
+   tight goes on to step 2, and then to the rounding points of step 6.
 2. **Its choices placed clear.** The three choices the solve makes are
    scored by violation first (the clearance less the least gap of the
    spans the choice shapes, 0 when they clear) and radius second: each of
@@ -442,6 +444,14 @@ field:
    a via beyond, more length, or a smaller clearance"). It is a finding,
    like `bend_radius`: the run is built and `add_route` is not refused;
    it is never built through the body and called clear.
+6. **Rounding a clear run.** A run that is clear but bends tighter than
+   the section allows gets a steering point at its tightest place, free
+   inside the steer reach and searched as a soft via is (clear first, then
+   round), kept only while the run stays clear and its tightest bend
+   opens by more than a thousandth; up to three, inside the route's
+   budget. Such a point is in `steered` with `for: "bend_radius"` in place
+   of a body (`tests/test_route_field.cpp`, "A clear run that bends too
+   tight is opened, not kept").
 
 Every loop is bounded and every acceptance a strict improvement, with no
 random start: equal inputs build an equal run, on any thread, from leaves
