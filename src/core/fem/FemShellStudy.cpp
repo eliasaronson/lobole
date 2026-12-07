@@ -1395,27 +1395,47 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     for (const shell::Hold& h : job->holds)
       heldPieces.insert(find(h.node));
     std::map<int, std::set<int>> freeFaces; // piece -> its faces
+    std::map<int, std::pair<glm::dvec3, double>> freeAt; // area-weighted
     for (size_t t = 0; t < tris.size(); ++t) {
       const int piece = find(tris[t][0]);
-      if (!heldPieces.count(piece))
+      if (!heldPieces.count(piece)) {
         freeFaces[piece].insert(surf->triFace[t]);
+        const glm::dvec3 &p0 = surf->nodes[tris[t][0]],
+                         &p1 = surf->nodes[tris[t][1]],
+                         &p2 = surf->nodes[tris[t][2]];
+        const double a = 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
+        freeAt[piece].first += a * (p0 + p1 + p2) / 3.0;
+        freeAt[piece].second += a;
+      }
     }
     if (!job->holds.empty() && !freeFaces.empty()) {
+      // Each free piece by where it is and how big, and its faces: an
+      // index alone sent a generator to list_elements and a script.
       std::string names;
-      int shown = 0;
-      for (const auto& [piece, fs] : freeFaces)
+      size_t shownPieces = 0;
+      for (const auto& [piece, fs] : freeFaces) {
+        if (shownPieces++ >= 4)
+          break;
+        const auto& [sum, area] = freeAt[piece];
+        const glm::dvec3 c = area > 0.0 ? sum / area : glm::dvec3(0.0);
+        std::string faces;
+        int shown = 0;
         for (const int f : fs)
-          if (shown++ < 6) {
-            const std::string* n = nullptr;
-            (void)n;
-            names += (names.empty() ? "" : ", ") + std::string("face ") +
-                     std::to_string(f);
-          }
+          if (shown++ < 4)
+            faces += (faces.empty() ? "" : ", ") + std::to_string(f);
+        char at[160];
+        std::snprintf(at, sizeof at, " about (%.1f, %.1f, %.1f) mm, %.4g mm2",
+                      c.x, c.y, c.z, area);
+        names += (names.empty() ? "" : "; ") +
+                 std::string(fs.size() == 1 ? "face " : "faces ") + faces +
+                 (shown > 4 ? ", ..." : "") + at;
+      }
+      if (freeFaces.size() > shownPieces)
+        names += "; ...";
       return Refuse(error,
                     who + std::to_string(freeFaces.size()) +
                         (freeFaces.size() == 1 ? " piece" : " pieces") +
                         " of the shell joins no support (" + names +
-                        (shown > 6 ? ", ..." : "") +
                         "): its faces meet the rest at a corner or not at "
                         "all. Pick the faces between, or leave it out");
     }

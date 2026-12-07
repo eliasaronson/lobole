@@ -415,6 +415,11 @@ TEST_CASE("a body of pieces that share no node needs a support on each",
   const std::string refused = run({fixed(aEnd), push});
   CHECK_THAT(refused, ContainsSubstring("is 3 pieces that share no node"));
   CHECK_THAT(refused, ContainsSubstring("2 of them join no support"));
+  // each free piece by where it is and its surface, not by index alone
+  CHECK_THAT(refused, ContainsSubstring(
+                          "about (25.0, 5.0, 5.0) mm, 600 mm2 of surface"));
+  CHECK_THAT(refused, ContainsSubstring(
+                          "about (45.0, 5.0, 5.0) mm, 600 mm2 of surface"));
   // One more support: one piece left free, named as one.
   CHECK_THAT(run({fixed(aEnd), fixed(bEnd), push}),
              ContainsSubstring("1 of them joins no support"));

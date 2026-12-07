@@ -2951,23 +2951,44 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
           for (int v : mesh->boundary[t].nodes)
             hold(v);
       std::map<int, std::set<int>> freeFaces; // piece -> its faces
+      std::map<int, std::pair<glm::dvec3, double>> freeAt; // area-weighted
       std::set<int> pieces;
       for (const auto& tri : mesh->boundary) {
         if (tri.nodes[0] >= nn)
           continue;
         const int piece = find(tri.nodes[0]);
         pieces.insert(piece);
-        if (!heldPieces.count(piece))
+        if (!heldPieces.count(piece)) {
           freeFaces[piece].insert(tri.faceIndex);
+          const glm::dvec3 &p0 = mesh->nodes[tri.nodes[0]],
+                           &p1 = mesh->nodes[tri.nodes[1]],
+                           &p2 = mesh->nodes[tri.nodes[2]];
+          const double a = 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
+          freeAt[piece].first += a * (p0 + p1 + p2) / 3.0;
+          freeAt[piece].second += a;
+        }
       }
       if (!heldPieces.empty() && !freeFaces.empty()) {
+        // Each free piece by where it is and its surface, and its faces.
         std::string names;
         int shown = 0;
-        for (const auto& [piece, fs] : freeFaces)
+        size_t shownPieces = 0;
+        for (const auto& [piece, fs] : freeFaces) {
+          if (shownPieces++ >= 4)
+            break;
+          const auto& [sum, area] = freeAt[piece];
+          const glm::dvec3 c = area > 0.0 ? sum / area : glm::dvec3(0.0);
+          std::string faces;
           for (const int f : fs)
             if (shown++ < 6)
-              names += (names.empty() ? "" : ", ") + std::string("face ") +
+              faces += (faces.empty() ? "" : ", ") + std::string("face ") +
                        std::to_string(f);
+          char at[160];
+          std::snprintf(at, sizeof at,
+                        " about (%.1f, %.1f, %.1f) mm, %.4g mm2 of surface",
+                        c.x, c.y, c.z, area);
+          names += (names.empty() ? "" : "; ") + faces + at;
+        }
         return fail(
             "body '" + bp.bodyName + "' is " + std::to_string(pieces.size()) +
             " pieces that share no node, and " +

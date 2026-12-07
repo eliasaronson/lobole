@@ -411,15 +411,18 @@ stalled, many minutes on a big mesh.
 
 A static or buckling study now refuses that body right after meshing,
 before any solve (`MeshPlannedStudy`, `src/core/fem/FemStudy.cpp`): `body
-'B' is 3 pieces that share no node, and 2 of them join no support (face 6,
-face 7, ...)`, naming the free pieces' faces, with the three ways out: a
+'B' is 3 pieces that share no node, and 2 of them join no support (face 6
+about (12.0, 0.0, 40.0) mm, 120 mm2 of surface; ...)`, naming each free
+piece's faces, where it is (its surface's centroid) and how much surface
+it has, with the three ways out: a
 support on each piece, the pieces joined into one solid, or the free ones
 left out of the part. A piece counts as held when a fixed, roller, held or
 cylindrical support, a pin, or a contact touches it (a part held by a
 contact alone takes the contact's springs:
 [below](#a-part-held-by-a-contact-alone)); a contact partner's own pieces
 are not counted. The shell path refuses a shell piece that joins no support
-the same way ([shell studies](#shell-studies)). Test: "a body of pieces that
+the same way ([shell studies](#shell-studies)), each piece by its faces,
+its centroid and its area. Test: "a body of pieces that
 share no node needs a support on each" (`tests/test_fem_supports.cpp`).
 
 ### A peak on a support's edge
