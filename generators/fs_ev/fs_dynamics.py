@@ -267,7 +267,7 @@ def inputs(car=None):
     return {"m": m, "cg": cg, "ixx": ixx, "front": front, "mu_c": mu_c,
             "ax": ax, "cla": cla, "aero_front": afront,
             "tire_k": TL.TIRE_K_N_MM, "mu": LT.MU,
-            "wing_static_mm": gc.get("lowest_non_tire_mm", 35.5),
+            "wing_static_mm": gc.get("front_wing_lowest_mm") or 35.5,
             "wing_x_mm": _wing_x(), "v_top": S.TOP_SPEED_KMH / 3.6,
             "src": src}
 

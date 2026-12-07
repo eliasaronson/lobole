@@ -294,10 +294,14 @@ FW_PYLON_X = -500.0     # the front pylons' bolts: on a tab beside each
 #                     lower front rail, behind the AIP (T 3.20.2); the
 #                     pylon's foot ends 25 mm behind it, ahead of where
 #                     the front brake hose leaves the footwell (x -430)
-GROUND_MIN = 45.0   # the front wing's lowest point at static ride height:
-#                     T 2.2.1's 30 mm plus 15 mm for pitch under braking
-#                     (a design choice; the suspension's heave is the
-#                     corner agent's)
+GROUND_MIN = 52.0   # the front wing's main element at static ride height
+#                     (its endplates' bottoms 3 mm lower). 45 left the
+#                     wing's lowest point 3.5 mm over the road in
+#                     fs_dynamics' 1.5 g braking case at top speed (the
+#                     axle's sink and the pitch: 32 mm at the wing) against
+#                     its 10; 7 mm higher holds it on the springs the ride
+#                     targets choose (no catalogue spring is stiff enough
+#                     to hold it instead: README "Dynamics")
 
 
 def _rail_z(x):

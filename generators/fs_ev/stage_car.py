@@ -477,8 +477,11 @@ def clearance(d, rec, rows):
     over = {o["member"] for o in fr.get("checks", {}).get("overruns", [])}
     designed = [(z, n) for z, n in low
                 if not any(f"[{m}]" in n for m in over)]
+    fw = [z for z, n in low if "/Front wing" in n]
     rec.r["ground_clearance"] = {
         "lowest_non_tire_mm": round(z0, 1), "part": who,
+        # the front wing's own lowest point (fs_dynamics' braking case)
+        "front_wing_lowest_mm": round(min(fw), 1) if fw else None,
         "next": [(round(z, 1), n) for z, n in low[1:10]],
         "rule": "T 2.2.1: >= 30 mm static with driver, all but the tires",
         "pass": z0 >= S.GROUND_CLEARANCE_MIN_MM,
@@ -962,10 +965,12 @@ def main():
         import fs_tilt
         rec.r["tilt"] = fs_tilt.tilt(rec.r["mass"], rows)
         rec.r.setdefault("rules", []).append(rec.r["tilt"].pop("rule_row"))
-    with rec.step("dynamics (fs_dynamics: ride, roll, damping, balance)"):
-        dynamics(d, rec)
+    # (the clearance first: the dynamics' braking case reads the front
+    # wing's lowest point from it; after it, it read its 35.5 mm default)
     with rec.step("ground clearance"):
         clearance(d, rec, rows)
+    with rec.step("dynamics (fs_dynamics: ride, roll, damping, balance)"):
+        dynamics(d, rec)
     targets(rec)
     rec.write(os.path.join(OUT, "car.json"), final=False)
     cpath = os.path.join(OUT, "cache", "car_clash.json")
