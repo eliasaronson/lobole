@@ -390,9 +390,9 @@ def loom(D, g, info):
         # VCU 14 mm further forward on the plate, x 936, so its legs turn
         # up off the plugs in the 66 mm to the firewall: at x 950 the 53
         # mm left bent them on 25 mm against 41-47)
-        "VCU A": ("VCU (AEM VCU200)", (1107.5, -143.3, 241.8), (1, 0, 0),
+        "VCU A": ("VCU (AEM VCU200)", (1086.5, -143.3, 241.8), (1, 0, 0),
                   "AEM VCU"),
-        "VCU B": ("VCU (AEM VCU200)", (1107.5, -46.7, 241.8), (1, 0, 0),
+        "VCU B": ("VCU (AEM VCU200)", (1086.5, -46.7, 241.8), (1, 0, 0),
                   "AEM VCU"),
         # the fuse block's feed and returns, up out of its top
         "Fuse block": ("LV fuse and relay box", (1100.0, 40.0, 269.2),
@@ -444,7 +444,7 @@ def loom(D, g, info):
         # over the VCU's plugs (its legs turn up off them on 51 mm), the
         # trunk through it along the car: forward and through the
         # firewall
-        "Plate junction": (1107.5, -95.0, 330.0),
+        "Plate junction": (1086.5, -95.0, 330.0),
         # beside the front hoop's leg, over the bulkhead's upper support
         # that the pedals' run follows
         "Dash junction": (200.0, -150.0, 375.0),

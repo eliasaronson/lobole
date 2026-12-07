@@ -2004,7 +2004,11 @@ def main():
     # the routes' own checks as built (docs/assemblies/routing.md#checks):
     # what the hose and line rules read
     with rec.step("route_report on the car"):
-        d.call("set_active_part", part="Car")
+        # (by its id: after the TSAL's walk of the car's leaves the name
+        # once left another document active)
+        car_id = {p["name"]: p["id"] for p in
+                  d.call("list_parts")["parts"]}["Car"]
+        d.call("set_active_part", part=car_id)
         rr = d.request("route_report", {}, timeout=300)
         rec.r["route_report"] = {
             "pass": rr["pass"], "errored": rr["errored_routes"],

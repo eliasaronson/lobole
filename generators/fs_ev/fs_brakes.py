@@ -50,7 +50,7 @@ HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
 HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
-HOSE_LEN = {"front": 400.0, "rear": 305.0}   # front: 485 until the
+HOSE_LEN = {"front": 415.0, "rear": 305.0}   # front: 485 until the
 #   union moved onto the footwell's first diagonal behind the pedal tray
 #   (the raised bulkhead): 388 mm at most to reach there, its tightest
 #   bend over the travel and the lock 56.5 mm (at x -250 the reach varied

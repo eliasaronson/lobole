@@ -136,8 +136,13 @@ def corrected_bodies(part, mp, acc_corr):
         if b.get("mass_source") in ("mass_override", "density_override"):
             why = b["mass_source"]
         if part.startswith("motor_"):
+            # (the datasheet's mass shared over the motor's bodies by
+            # volume: the housing, the rear cover and its plate; per body
+            # it weighed the motor three times)
             import fs_corner as C
-            m, why = C.MOTOR["mass_kg"], "datasheet (fs_corner.MOTOR)"
+            vt = sum(b_["volume_mm3"] for b_ in bodies) or v
+            m = C.MOTOR["mass_kg"] * v / vt
+            why = "datasheet (fs_corner.MOTOR)"
         elif part == "Driver":
             m, why = driver_body_kg(nm), "driver segment (DRIVER_SEGMENTS)"
         elif part == "Seat":

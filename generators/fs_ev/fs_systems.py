@@ -418,7 +418,7 @@ ENC = {"x": (758.0, 1138.0), "y": 198.0, "z0": 71.75, "floor": 2.0,
        "flange": (3.0, 12.0)}
 INV_X = (780.0, 1119.0)        # the units: 20 mm at the front for the cold
 #                                plates' coolant elbows (G 1/4)
-LV_FRONT_SPACER = (931.0, 0.0)   # the LV plate's front spacer, on the rib
+LV_FRONT_SPACER = (910.0, 0.0)   # the LV plate's front spacer, on the rib
 LV_PLATE_Z = 220.2             # the LV electronics plate (cockpit side)
 
 
@@ -939,7 +939,10 @@ def lv_plate(D, g):
     # (its front edge 4 mm further forward than the round before, the front
     # spacer with it, so the VCU's flange at x 936 clears the spacer's
     # screw head)
-    x0, x1, yy = 924.0, 1135.0, 200.0
+    # (21 mm further forward than the round before, the VCU and the front
+    # spacer with it: the VCU's plug faced the firewall 64 mm short of it,
+    # and the loom's leg off it ran 0.05 mm off the firewall's FR4)
+    x0, x1, yy = 903.0, 1135.0, 200.0
     z0 = D._lid_top + 5.0
     pts = [LV_FRONT_SPACER, (1131.0, 150.0), (1131.0, -150.0)]
     comps = []
@@ -949,7 +952,7 @@ def lv_plate(D, g):
         "https://documents.aemelectronics.com/techlibrary_aemev_vcu200_"
         "product_description_revg.pdf", "envelope 210 x 137.5 x 37.2 mm "
         "(product description); mass from a retailer's 1.2 lb"),
-        (936.0, -200.0), (137.5, 210.0, 37.2), 540.0)
+        (915.0, -200.0), (137.5, 210.0, 37.2), 540.0)
     DCDC = ("DC-DC 24-12 V (for the VCU and the dash)", bought(
         "MEAN WELL", "SD-25B-12", None, "https://www.meanwell.com/Upload/"
         "PDF/SD-25/SD-25-SPEC.PDF", "MEAN WELL's spec: 99 x 97 x 36 "
@@ -1833,14 +1836,14 @@ def perforation(c, r, hole, pitch):
 # bay, and a guard plate in the main hoop's plane ahead of each catch can.
 # The cockpit's CFRP side panels ahead of it (fs_bodywork:
 # COOLANT_COVER_PANELS, their layup rated past 100 C) close the footwell.
-SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 383.4,
+SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 382.4,
           # the elbow's recess: x from, x to, its ledge's z, its wall's y
           "recess": (560.0, 830.0, 335.0, 305.0),
           "lid_x1": 1166.0, "lid_out": 419.0, "front_out": 335.0,
           "strip_z0": 362.0, "front_y_out": 305.0,
           # the wall's inner face this far off a tab's face (a tab on a
           # tube that runs out across it stands proud by up to 0.7 mm)
-          "tab_gap": 1.0,
+          "tab_gap": 1.5,
           # the inverter hoses' shroud: x from, x to, its top's z, its
           # inner face's |y|, its bottom
           "shroud": (748.0, 826.0, 165.0, 264.0, 60.0),
@@ -1849,7 +1852,8 @@ SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 383.4,
                     (268.0, 520.0)]}
 
 
-def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None):
+def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
+                   extra=()):
     """Rectangular cut-outs (loops) in a sheet (o + a u + b v, thickness t
     along n) wherever another part's body (or, with g, a frame tube)
     passes through it: the tabs, brackets, feet and tubes the sheet closes
@@ -1861,6 +1865,8 @@ def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None):
     B0, B1 = min(p[1] for p in poly), max(p[1] for p in poly)
     out, who = [], []
     parts = [p for p in D.parts.values() if p["name"] not in skip]
+    if extra:
+        parts.append({"name": "beside it", "bodies": list(extra)})
     if g is not None:
         parts.append({"name": "Frame", "bodies": [
             {"k": "pipe", "name": m["name"], "od": m["od"],
@@ -1886,12 +1892,10 @@ def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None):
             a, c = (P - o) @ u, (P - o) @ v
             if a.max() < A0 or a.min() > A1 or c.max() < B0 or c.min() > B1:
                 continue
-            a0, a1 = max(A0 + 1.0, a.min() - margin), \
-                min(A1 - 1.0, a.max() + margin)
-            c0, c1 = max(B0 + 1.0, c.min() - margin), \
-                min(B1 - 1.0, c.max() + margin)
-            if a1 - a0 < 1.0 or c1 - c0 < 1.0:
-                continue
+            # (one that reaches the sheet's edge is a notch:
+            # _split_openings)
+            a0, a1 = a.min() - margin, a.max() + margin
+            c0, c1 = c.min() - margin, c.max() + margin
             out.append((0.0, 0.0, 0.0, rect(a0, a1, c0, c1)))
             who.append(f"{p['name']} ({b.get('name', '')})")
     return out, who
@@ -2096,6 +2100,33 @@ def coolant_shield(D, g):
             "Catch can guard"}
     sh_x0, sh_x1, sh_z, sh_y, sh_zb = S["shroud"]
     cut_log = []
+    # the cockpit surround's tabs and their screws' stacks (screw, panel,
+    # tab, weld nut), which come down beside the SIS upper (fs_bodywork)
+    beside = []
+    # every other fastener's stack near it (a harness clip's nut, ...)
+    for f in D.fasteners:
+        w_ = f["why"]
+        if w_.endswith(" (R)") or any(k_ in w_ for k_ in (
+                "coolant shield", "header tank", "shroud", "guard")):
+            continue
+        h_ = np.asarray(f["head"], float)
+        beside.append({"k": "pipe", "name": "fastener", "od": 12.0,
+                       "pts": [list(h_ - np.asarray(f["axis"]) * 6.0),
+                               list(h_ + np.asarray(f["axis"]) *
+                                    (f["length"] + 2.0))]})
+    PS = B.panel_set(g)[0]["Cockpit surround L"]
+    pl_s = PS["plane"]
+    for f in PS["fasteners"]:
+        tt = float(f["tab_t"])
+        beside.append({"k": "plate", "name": "surround tab",
+                       "o": [float(c) for c in pl_s.at(0.0, 0.0, -tt)],
+                       "u": [float(c) for c in pl_s.u],
+                       "n": [float(c) for c in pl_s.n],
+                       "poly": [tuple(p) for p in f["tab"]], "t": tt})
+        sc = pl_s.at(*f["screw_st"])
+        beside.append({"k": "pipe", "name": "surround screw", "od": 11.0,
+                       "pts": [list(sc + pl_s.n * B.PANEL_T),
+                               list(sc - pl_s.n * (tt + 6.0))]})
     # --- the elbow's recess: ledge, its wall, the ends --------------------
     def ywl(x):
         return float(np.interp(x, xs, ys))
@@ -2136,25 +2167,21 @@ def coolant_shield(D, g):
         [(x, y) for x, y in zip(xs, ys) if rx1 <= x <= S["lid_x1"]]
     if inner[-1][0] < S["lid_x1"]:
         inner.append((S["lid_x1"], ywl(S["lid_x1"])))
-    x_pod = B.POD_X0
-    outer = [(S["lid_x1"], S["lid_out"]), (x_pod, S["lid_out"]),
-             (x_pod, S["front_out"]), (sx[0], S["front_out"])]
+    # (the lid widens behind the sidepod's front cap and its 20 mm round)
+    x_pod = B.POD_X0 + B.POD_FRONT_R + 5.0
+    # (behind the sidepod's rear cap, x 1120 on, only over the wall's
+    # line: the cap's skin comes down there)
+    outer = [(S["lid_x1"], ywl(S["lid_x1"]) + 20.0),
+             (1120.0, ywl(1120.0) + 20.0), (1120.0, S["lid_out"]),
+             (x_pod, S["lid_out"]), (x_pod, S["front_out"]),
+             (sx[0], S["front_out"])]
     lid = inner + outer
     # (round the cockpit surround's tabs, screws and weld nuts, which come
     # down to the SIS upper's side through it, and the sidepods' top
     # screws into the surround: fs_bodywork.fasteners, fs_car_mount.
     # sidepod_screws)
-    lid_h = []
-    PS = B.panel_set(g)[0]["Cockpit surround L"]
-    pl_s = PS["plane"]
-    for f in PS["fasteners"]:
-        tw = [pl_s.at(a_, b_) for a_, b_ in f["tab"]]
-        x0_, x1_ = min(q[0] for q in tw) - 2.0, max(q[0] for q in tw) + 2.0
-        y0_, y1_ = min(q[1] for q in tw) - 2.0, max(q[1] for q in tw) + 2.0
-        sc = pl_s.at(*f["screw_st"])
-        x0_, x1_ = min(x0_, sc[0] - 11.0), max(x1_, sc[0] + 11.0)
-        y0_, y1_ = min(y0_, sc[1] - 11.0), max(y1_, sc[1] + 11.0)
-        lid_h.append((0.0, 0.0, 0.0, rect(x0_, x1_, y0_, y1_)))
+    lid_h, _ = _sheet_cutouts(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
+                              (0, 0, 1), T, lid, skip, g=g, extra=beside)
     for xq in (450.0, 750.0, 1050.0):
         lid_h.append((xq, B.side_y(g, xq) + B.POD_GAP + 12.0, 18.0))
     lh, lc = _split_openings(lid, lid_h)
@@ -2218,8 +2245,9 @@ def coolant_shield(D, g):
                "to the shield; drawing"), drawing=True,
                sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
         y_in = sh_y
-        yo = ywl(sh_x0)
-        y_o1 = ywl(sh_x1)
+        # (0.5 short of the wall's inner face, which runs out across them)
+        yo = ywl(sh_x0) - 0.5
+        y_o1 = ywl(sh_x1) - 0.5
 
         def Y(y):
             return sgn * y
@@ -2273,7 +2301,11 @@ def coolant_shield(D, g):
                             ih.append((float(q[0]), float(q[2]),
                                        r["od"] + 20.0))
         if side == "R":
-            ihh, ihc = _split_openings(inn, ih)
+            ic, who = _sheet_cutouts(D, (0.0, -y_in, 0.0), (1, 0, 0),
+                                     (0, 0, 1), (0, -1, 0), T, inn, skip,
+                                     g=g)
+            cut_log += who
+            ihh, ihc = _split_openings(inn, ih + ic)
             D.body(P_, dict(plate("inner", (0.0, -y_in, 0.0), (1, 0, 0),
                                   (0, 0, 1), inn, T, ihh), cuts=ihc))
             cover(f"shroud inner {side}", (0.0, Y(y_in), 0.0), (1, 0, 0),
@@ -2283,13 +2315,13 @@ def coolant_shield(D, g):
         for k, (xa_, xb_) in enumerate(((sh_x0 - T - 14.0, sh_x0 - T),
                                         (sh_x1, sh_x1 + 14.0))):
             xc = (xa_ + xb_) / 2.0
-            yf_ = ywl(xc)
+            yf_ = ywl(xc) - 0.6
             D.body(P_, plate(f"flange {k + 1}",
                              (xa_, yf_ if sgn > 0 else -yf_ + T, 70.0),
                              (1, 0, 0), (0, 0, 1),
                              rect(0.0, xb_ - xa_, 0.0, 70.0), T,
                              [(7.0, 35.0, HOLE["M4"])]))
-            D.bolt((xc, Y(yf_ - T - 0.5), 105.0), (0, sgn, 0), 2 * T + 1.0,
+            D.bolt((xc, Y(yf_ - T - 0.5), 105.0), (0, sgn, 0), 2 * T + 1.6,
                    size="M4",
                    why=f"inverter hose shroud {side} to the coolant shield")
     # --- the wall, a sheet per stretch between the xs (built last: it
@@ -2304,7 +2336,8 @@ def coolant_shield(D, g):
         top = rz if (xa >= rx0 - 1e-6 and xb <= rx1 + 1e-6) else zt
         poly = rect(0.0, Ln, zb, top)
         o = np.array([xa, ya, 0.0]) - n * T   # its outer face
-        holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g)
+        holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g,
+                                    extra=beside)
         cut_log += who
         holes += _sheet_bolt_holes(D, o, u, v, n, T, poly)
         if xa <= sh_x0 < xb or xa < sh_x1 <= xb or (sh_x0 <= xa and
@@ -3935,7 +3968,7 @@ PHASE_FRONT_LAY = [(13.3, 212.2, 185.5), (-14.8, 231.9, 185.7),
 # 300 it kept 44.9 mm, 5 % to spare; at 330 its slack bent it on 30). (A
 # duct ending 20 mm further aft, the lead leaving it along -x, needed
 # 283-293 mm and bent on 39-41 mm: it ends where the conduit did.)
-PHASE_FRONT_LEN = 300.0
+PHASE_FRONT_LEN = 275.0
 
 
 def on_route(pts, x):
@@ -4446,7 +4479,7 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
 # clearance (TAIL_CLEAR_MM): the sidepod's front is out to |y| 480 for it
 # (it was 465, 21 mm between radiator and wall: README "Cooling").
 TAIL_LEN = {"hose to the front motor": 660.0,
-            "hose from the front motor": 620.0}
+            "hose from the front motor": 607.0}
 # what each keeps off its neighbours at static: its P-clip on the shroud's
 # outboard wall holds it 1.8 mm off the radiator's side plate, and from
 # there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of
