@@ -78,6 +78,9 @@ them:
   and FEM constants but no cost, stock form or finish, and a BOM row has a
   standard and a designation but no price, supplier, part number or lead
   time.
+- **Modelling a vehicle asked for:** a convex hull feature; a shell on a
+  filleted loft (OpenCASCADE's offset fails there); lettering, raised or
+  cut; SLS and SLA print processes.
 - **A holder for a scanned object, made and tried.** Each step exists
   ([mesh bodies](interchange/README.md#mesh-bodies),
   [Cradle](modeling/README.md#cradle)); nothing has run them as one job.
@@ -152,6 +155,21 @@ them:
   ([rpc.md](scripting/rpc.md#a-refused-call-changes-nothing)); giving each a
   command would let a batch take them too.
 
+- **Queries across an assembly:** ray casting and line of sight; a "near"
+  neighbourhood query, and the nearest pair over a motion; a clash's
+  penetration depth (an exact clearance on an overlap reads none); a
+  `contact` per body; leaf pairs for a named pair of sub-assemblies.
+- **Placement and structure:** a part riding on an occurrence inside a
+  flexible placement; compound planets in `epicyclic`; parts from another
+  project; nested tab folders (the tab bar and the format); a reference
+  occurrence left out of the BOM; a quantity per sourced part.
+- **Routes:** slack per span; a search for clip sites; clearance between
+  routes, which do not avoid each other, waits on deciding what a route
+  must clear ([routing](assemblies/routing.md)).
+- **Frame joins:** a bare pipe end joins only the nearest path, and a
+  shallow cope misses its node in `check_frame`; each needs the joint model
+  reworked.
+
 ## 4. Analysis
 
 - **FEM:** hardening curves for the metals other than steel (large
@@ -188,6 +206,10 @@ them:
   and CalculiX `B32R` as a cross-check are built; modal and buckling on
   beams, a bent tube's flexibility (Karman) and thinning, and the panel's
   pinned, moment and couple tools are not.
+
+- **Studies, smaller:** bolt preload; peak filters at re-entrant corners;
+  beam studies with several materials; a live residual in `study_status`;
+  `mesh_study` on an assembly study with no loads.
 
 ## 5. Interchange
 
@@ -242,6 +264,11 @@ them:
 - **Packaging:** rpm, a signed and notarised macOS app (it ships ad-hoc
   signed: [macOS](packaging/README.md#signing-and-notarisation)), Windows
   signing and Netgen, and a Flathub submission for the existing Flatpak.
+
+- **Speed at size**, each waiting on a profile: an exact clearance over
+  420 cells, a Boolean's geometry check on a hollow wing, `open_project`'s
+  variance, `new_project` keeping memory, and two hangs not yet reproduced
+  ([performance](performance/README.md)).
 
 ## 8. Code structure
 
