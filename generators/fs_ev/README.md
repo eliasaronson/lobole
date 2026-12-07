@@ -266,8 +266,9 @@ the part it rides on so the suspension's studies carry it.
   main hoop's V legs, its pad bonded to the plate; the firewall's two
   layers bonded and screwed (M5) to seven stand-offs welded to the main
   hoop, its base and the plane cross.
-- **Wings**: the front pylons each on a bracket welded to the lower rail
-  (a web over the rail, a flange on the pylon's inner face), one M6 at
+- **Wings**: the front pylons each on a bracket welded to the lower front
+  rail at x -500 (a web over the rail, a flange on the pylon's inner
+  face), one M6 at
   the pylon's fix -- the point the aero stage's T 8.3 study holds it, and
   the fuse T 3.19.4 asks for; the rear pylons each in two clevises (ears
   either side of the pylon) welded on the rear top cross and the rear top,
@@ -299,7 +300,7 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-05, the mass round 2)
+## The car as measured (2026-12-07, the raised bulkhead)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
 because the app's assembly total weighs envelopes as solids (326.3 kg
@@ -321,15 +322,24 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 242.4 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 243.0 kg | <= 205 | miss |
-| mass with driver | 317.4 kg | | |
-| CoG with driver (x from the front axle, z up) | 809.8, 1.9, 256.0 mm | z <= 270 | pass |
-| CoG without driver | 894.5, 2.6, 224.8 mm | | |
-| front / rear, with driver | 47.4 / 52.6 % | 45-49 % front | pass |
-| tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.5 deg (the rigid car 65.8) | 60 deg | pass |
-| lowest non-tire point, static with driver | 35.4 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 151 / 127 / 38 kg m^2 | | |
+| mass without driver, modelled parts | 248.9 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled | 249.6 kg | <= 205 | miss |
+| mass with driver | 323.9 kg | | |
+| CoG with driver (x from the front axle, z up) | 811.6, 2.1, 261.7 mm | z <= 270 | pass |
+| CoG without driver | 893.9, 2.7, 230.5 mm | | |
+| front / rear, with driver | 47.3 / 52.7 % | 45-49 % front | pass |
+| tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.2 deg (the rigid car 65.5) | 60 deg | pass |
+| lowest non-tire point, static with driver | 35.5 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 155 / 131 / 38 kg m^2 | | |
+
+The raised bulkhead round against the car before it (the split front wing
+and the standard IA): +0.71 kg (the continuous front wing +0.43, the
+suspension's longer ARB housing plates and bolts +0.15, the frame's group
++0.07: its tubes -0.24, the pedal tray's rear blocks and the wing mounts
+more; the bodywork +0.07), the CoG with the driver 4.0 mm higher (the
+pedals, the driver's feet and legs 60 mm up with the footwell's floor;
+the bulkhead, the IA and the nose 70 mm up), 47.3 % on the front axle
+(47.2).
 | with driver (app) | 168 / 146 / 41 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.51 kg | <= 30 | miss |
@@ -552,17 +562,17 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md`: of the 84 rows in `fs_rules.py`, 82 pass and 2 are
-documentation (the SES equivalency), which CAD cannot check; the HV round
-added 22 (EV 3.1-6.3, T 4.8.2/7, T 11.1.7, T 11.6.9: [the tractive system
-outside the TSAC](#the-tractive-system-outside-the-tsac)). The stages
-checked rules `fs_rules.py` does not carry (EV 5.3.3, EV 5.5.11/14/18,
-T 2.1.4, T 2.3.1, T 2.3.3, T 2.3.4, T 2.4.1,
-T 2.5.1, T 2.6.4, T 3.17.1/2/3, T 3.19.1, T 3.19.4, T 3.20.2, T 4.7,
-T 5.7.2, T 6.1.10, T 6.1.8 (the brake hoses), T 7.3.2/4,
-T 8.3.1/2, T 2.9.3 here, …): 39 pass and 2 are not checked (T 2.8.4
-steering free play and T 6.1.13 / T 6.2 / T 11.8.4 pedal electrics: not
-geometry).
+`rules_report.md` (the raised bulkhead round, 2026-12-07): of the 138
+rows in `fs_rules.py` 131 pass, 3 are not checkable by the app (the SES
+equivalency and the like), 1 is unchecked (EV 5.5.8: the accumulator
+stage's own FEM, not run, as on main before the round; the frame's beam
+cases of it pass) and 3 fail, as before the round: T 4.5.2 (one fastener
+at each harness bracket), EV 4.10.8 (the TSAL's visibility) and T 7.2.3
+(the coolant's rays). Of the rules the stages check beyond `fs_rules.py`
+(T 2.3.1-4, T 2.4.1, T 3.17, T 3.19.4, T 3.20.2, T 4.7, T 6.1.8, T 6.1.10,
+T 8.3.1/2, the lateral case, T 13.2, ...) 42 pass, 2 are not checked (T
+2.8.4 steering free play and T 6.1.13 pedal electrics: not geometry) and
+1 fails, as before: the corner in motion's packaging.
 
 ### Bodywork
 
@@ -590,9 +600,13 @@ would otherwise face.
   every outer edge here is rounded 3.2. And it is 17 times the solid
   skin's bending stiffness, so a panel needs no rib between its tabs.
 - **The floor closeout (T 4.7)**: one 0.5 mm 5052-H32 sheet under the lower
-  rails, its top on their underside, from the bulkhead's face (x -582) to
-  the firewall (1173), out under the side panels' bottom edges: 0.91 m^2,
-  1.22 kg. Aluminium because T 4.7.3 asks "solid, non-brittle" and a CFRP
+  rails, its top on their underside, from the bulkhead's face (x -577) to
+  the firewall (1173), out under the side panels' bottom edges: 0.92 m^2,
+  1.23 kg. It is bent at the lower rail's kink (x -101): ahead of it the
+  footwell's part rises with the lower front rails to the raised
+  bulkhead (`fs_bodywork.footwell_floor`, 2.5 mm under them: laid tangent
+  to the inclined tubes, the car's exact interference read it into them,
+  scratch friction notes), behind it the sheet lies on the level rails. Aluminium because T 4.7.3 asks "solid, non-brittle" and a CFRP
   sheet is brittle by any reading; 0.5 mm because nothing rests on it (the
   heels are on the pedal tray, the seat on its cross) and behind x 290 the
   undertray lies 0.3 mm under it.
@@ -657,9 +671,10 @@ would otherwise face.
 - **Nose**: drawn round the standard IA (Type 12, `fs_bodywork.IA_*`):
   its tip 42 mm ahead of the IA's front (x -880), its rear 3 mm ahead of
   the AIP (x -586.5), its rear section |y| 217 (the panels' front ends)
-  and z 55-392, the IA's base corners 3 mm inside the skin's corner rounds
-  (`nose_rear_z0`). The front wing's main element no longer runs under it
-  (split at |y| 225). Every surface slopes 17-19 deg from the forward
+  and z 125-462, the IA's base corners 3 mm inside the skin's corner rounds
+  (`nose_rear_z0`), its tip's heights from the IA's centre
+  (`nose_tip`: it rose with the bulkhead). The front wing's main element
+  runs under it. Every surface slopes 17-19 deg from the forward
   direction, the tip's perimeter rounded 40 (T 2.3.4). 0.9 mm skin.
 - **Sidepods**: 0.9 mm CFRP skins (four 0.22 mm plies; 1.2 until the mass
   round) from x 320 to 1137, 12 mm outboard of the side impact tubes to
@@ -667,16 +682,17 @@ would otherwise face.
   tails need the room, "Cooling"), their top at z 386.2.
 - **The wings on the new frame**: the rear pylons at |y| 130 (they were at
   170, where the main hoop brace ran through their front edge: 3443 mm^3),
-  24 mm clear of it now; the front pylons at |y| 232, the front flaps'
-  inner ends at 226 and, since the standard IA, the main element split
-  too, its halves from |y| 225 (T 3.19.4: nothing of the wing in front
-  view of the AIP). The front wing's main at 5 deg and its flap 225 mm at
-  34 deg (were 3, and 200 at 28); the rear's flaps at 22 / 42 deg (were 25
-  / 45). T 8.3 on both wings as laminate shells: the table under
-  [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells)
-  (the split front wing fails it).
+  24 mm clear of it now; the front pylons at |y| 232, bolted to the lower
+  front rails at x -500 (`fs_aero.FW_PYLON_X`: the rail's axis height
+  there, their foot rising with the rail, its top edge 5 mm under the
+  flap), the front flaps' inner ends at 226; the main element runs across
+  the car under the AIP in front view (T 3.19.4). The front wing's main
+  at 5 deg and its flap 225 mm at 28 deg; the rear's flaps at 25 / 45 deg
+  (the balance: [Aero (CFD)](#aero-cfd), round 3). T 8.3 on both wings
+  as laminate shells: the table under
+  [laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells).
 - **Aero forces: CFD** (OpenFOAM, external: [Aero (CFD)](#aero-cfd)):
-  ClA 1.29 m^2, CdA 1.10 m^2, 21 % of the downforce on the front axle;
+  ClA 1.76 m^2, CdA 1.20 m^2, 49 % of the downforce on the front axle;
   `aero.json` `aero_forces.cfd` gives each part at 15 and 25 m/s. The
   hand estimate (`aero_forces.rows`: the planforms at a 2D section CL
   of 1.8, 133 / 370 N front and 195 / 543 N rear at 15 / 25 m/s) stays
@@ -725,18 +741,23 @@ motion anywhere beside it; FoS the laminate's governing index inverted):
 
 | part, case | deflection | anywhere | FoS | limit |
 |---|---|---|---|---|
-| front wing, 200 N on the main element | **251 mm** | 592 (the left endplate's top) | 0.3 | 10 |
-| front wing, 200 N on the flap | **269 mm** | 587 | 0.3 | 10 |
-| front wing, 50 N at the flap's trailing edge | **87** | 153 | 1.0 | 25 |
-| front wing, 50 N at the endplate's corner | **94** | 96 | 1.9 | 25 |
-| rear wing, 200 N on the main / on flap 2 | 0.6 / 2.4 | 1.0 / 3.3 | 20.7 / 4.3 | 10 |
-| rear wing, 50 N at flap 2's trailing edge / the endplate | 1.3 / 0.3 | | 15.5 / 11.8 | 25 |
-| undertray, 200 N (three places) | 1.5-2.1 | 1.7-3.2 | 6.7-16 | 10 |
-| undertray, 50 N (three points) | 1.3-2.9 | | 9.6-16 | 25 |
+| front wing, 200 N on the main element | 1.9 mm | 2.8 | 8.6 | 10 |
+| front wing, 200 N on the flap | 2.3 | 3.0 | 3.9 | 10 |
+| front wing, 50 N at the flap's trailing edge | 1.2 | 1.3 | 12.2 | 25 |
+| front wing, 50 N at the endplate's corner | 0.4 | 0.4 | 4.2 | 25 |
+| rear wing, 200 N on the main / on flap 2 | 0.6 / 2.1 | 1.0 / 3.0 | 14.7 / 4.5 | 10 |
+| rear wing, 50 N at flap 2's trailing edge / the endplate | 1.2 / 0.4 | | 16.8 / 5.3 | 25 |
+| undertray, 200 N (three places) | 1.5-2.1 | 1.7-3.2 | 6.7-16.7 | 10 |
+| undertray, 50 N (three points) | 1.3-2.9 | | 9.6-15.6 | 25 |
 
-**The split front wing fails T 8.3** (round 2, [Aero (CFD)](#aero-cfd)):
-each half hangs on one pylon and rolls about its foot; round 1's
-continuous wing read 5.3 / 9.0 mm here. The studies
+**The continuous front wing passes T 8.3** (round 3): its main element
+ties the pylons into a frame (round 2's split halves each hung on one
+pylon and rolled about its foot, 251 mm and FoS 0.3). The lateral case:
+0.08 mm, FoS 67, the sideways mode 105 Hz (front); 0.6 mm, FoS 18, 70 Hz
+(rear). The endplate's corner patch sits 30 mm ahead of its rear edge and
+6 mm under its top (at 20 / 20 it reached the flap's end fused into the
+plate); the pylons' bolted patches and the corner pick their face on its
+plane (`fs_aero.plane_face_on`). The studies
 take 46 s (front wing, five cases), 96 s (rear, five) and 74 s
 (undertray, six) on one factor each, against ~460 s for the T 8.3 cases
 one study a case before.
@@ -748,14 +769,18 @@ solved in OpenFOAM: half the car on a symmetry plane, a moving road and
 turning wheels, steady k-omega SST, two meshes; the scripts, the model
 and every number are in [cfd/README.md](cfd/README.md), the summary the
 generator reads in `cfd/aero_cfd.json`. The whole car as built at 20
-m/s on the fine mesh: **309 N of downforce (66 front, 243 rear: 21.4 %
-front) and 264 N of drag; ClA 1.288, CdA 1.100**. Round 1's car (the
-continuous front wing before the standard IA, the rear flaps at 25 / 45
-deg, `aero_cfd.json` config `diff12`) made 423 N (33.8 % front) and 293 N.
+m/s on the fine mesh (round 3: the bulkhead raised, the front wing's main
+element continuous under it, `aero_cfd.json` config `m2`): **422 N of
+downforce (205 front, 217 rear: 48.7 % front) and 287 N of drag; ClA
+1.757, CdA 1.197**. Round 2's car (the front wing split for the standard
+IA, config `r2`) made 309 N (21.4 % front) and 264 N; round 1's (the
+continuous wing on the low bulkhead and the tested IA, `diff12`) 423 N
+(33.8 %) and 293 N.
 
 | per part, ClA / CdA m^2 (FINE) | front wing | rear wing | floor | diffuser | body | wheels | chassis, suspension | driver | car |
 |---|---|---|---|---|---|---|---|---|---|
-| **built (round 2: front wing split for the standard IA, rear flaps 22 / 42 deg)** | 0.50 / 0.17 | 0.86 / 0.29 | 0.22 / 0.00 | 0.01 / 0.01 | -0.05 / 0.12 | -0.20 / 0.14 | -0.03 / 0.41 | -0.02 / -0.04 | **1.29 / 1.10** |
+| **built (round 3: continuous front wing under the raised AIP, flap 28 deg; rear flaps 25 / 45)** | 1.06 / 0.12 | 0.92 / 0.34 | 0.20 / 0.01 | 0.03 / 0.01 | -0.25 / 0.13 | -0.15 / 0.17 | -0.03 / 0.46 | -0.02 / -0.03 | **1.76 / 1.20** |
+| round 2 (front wing split for the standard IA, rear flaps 22 / 42 deg) | 0.50 / 0.17 | 0.86 / 0.29 | 0.22 / 0.00 | 0.01 / 0.01 | -0.05 / 0.12 | -0.20 / 0.14 | -0.03 / 0.41 | -0.02 / -0.04 | 1.29 / 1.10 |
 | round 1 (diffuser 12 deg) | 0.83 / 0.11 | 1.15 / 0.39 | 0.16 / 0.00 | 0.01 / 0.01 | -0.16 / 0.14 | -0.18 / 0.18 | -0.02 / 0.42 | -0.02 / -0.03 | 1.76 / 1.22 |
 | round 1, no diffuser | 0.82 / 0.11 | 1.11 / 0.39 | 0.10 / 0.01 | | -0.16 / 0.14 | -0.17 / 0.17 | -0.02 / 0.41 | -0.02 / -0.03 | 1.67 / 1.20 |
 
@@ -769,21 +794,16 @@ deg, `aero_cfd.json` config `diff12`) made 423 N (33.8 % front) and 293 N.
   is the rear's cheapest. Most of its gain is the floor ahead of it
   (39 N against 24 without) and the rear wing (+10 N), not the ramp
   (3 N). 8 deg gives the same (coarse mesh): the angle stays.
-- **The aero balance is 21.4 % front against the weight's 47.1 %** (it
-  was 33.8): splitting the front wing for the standard IA (round 2,
-  below) took half its downforce, and the rear wing's flaps could be
-  trimmed only from 25 / 45 to 22 / 42 deg (flatter, flap 2 reaches past
-  T 8.2.3a's 250 mm, and a shorter flap's leading edge rounds under T
-  2.4.1's 3 mm). The car understeers more the faster it goes, more than
-  it did. 45 % needs the front wing's centre section back: the front
-  bulkhead's floor raised so the main element passes under the AIP in
-  front view (`fs_frame`), or a tested IA whose drop test includes the
-  wing (T 3.19.4's first method).
-- **In points it is a wash**: `laptime.json` `aero_price`, the built car
-  379.20 against round 1's 379.62 (-0.42): the lap model prices drag
-  (-9.5 points a 0.1 m^2 of CdA) far over downforce at this ClA (-0.7 a
-  0.1 m^2), and the split wing lost 0.12 m^2 of CdA with 0.47 of ClA. The
-  model is a point mass: the balance is in no lap time.
+- **The aero balance is 48.7 % front against the weight's 47.3 %**
+  (round 3, below): the front wing's centre section is back under the
+  raised AIP, and the balance came from taking its flap down (34 -> 28
+  deg) and the rear flaps back up (22 / 42 -> 25 / 45). Round 2's split
+  wing had left it at 21.4 %.
+- **In points**: `laptime.json` `aero_price` (one run's yardstick, the
+  differences are what it says): the built car 376.79, round 2's split
+  wing 372.15 (+4.64 now), round 1's 375.05 (+1.74: the same ClA for
+  0.023 m^2 less CdA). A 0.1 m^2 of ClA is worth 2.3 points, of CdA -6.3.
+  The model is a point mass: the balance is in no lap time.
 - **Against the hand estimate** (round 1's car): the wings make 16-20 % less downforce
   than it says (309 / 432 N at 25 m/s against 370 / 543), and the rear
   wing 40 % more drag (146 N against 104; the front wing 42 against 67);
@@ -792,16 +812,14 @@ deg, `aero_cfd.json` config `diff12`) made 423 N (33.8 % front) and 293 N.
   The car's ClA is 1.76, not the 2.41 the lap model used, and its CdA
   1.22, not the 1.09 it assumed: pack C's autocross lap goes 53.71 ->
   54.46 s and the skidpad 4.48 -> 4.52 s in `fs_laptime`.
-- **T 8.3 fails on the split front wing** (round 2): each half hangs on
-  one pylon, an 8 mm plate in the x-z plane, and 200 N on a half rolls it
-  about the pylon's foot: 251 mm at the load (590 at the endplate's top),
-  FoS 0.3, a lateral mode of 2.8 Hz. Round 1's continuous main element
-  tied the two pylons into a frame. The halves need a second mount each
-  (a stay from the endplate's foot to a tab on the lower rail, as the
-  rear wing's crossed stays, or a second pylon), the next round's; the
-  rear wing (0.6 / 2.4 mm under 200 N, 1.3 / 0.3 under 50) and the
-  undertray pass as before. T 8.2.1-3 pass; the car's clash sweep leaves
-  0 to resolve.
+- **T 8.3 passes on the continuous front wing** (round 3): the main
+  element ties the two pylons into a frame again, each pylon bolted to
+  its lower front rail at x -500: 1.9 mm under 200 N on the main, 2.3 on
+  the flap, 1.2 under 50 N at the flap's trailing edge, 0.4 at the
+  endplate (FoS 3.9-12), the lateral case 0.08 mm at FoS 67, its sideways
+  mode 105 Hz (the split wing read 251 mm, FoS 0.3, 2.8 Hz). The rear
+  wing (0.6 / 2.1 mm under 200 N, 1.2 / 0.4 under 50) and the undertray
+  pass. T 8.2.1-3 pass.
 
 #### Round 2: the underbody, the standard IA's front wing, the balance
 
@@ -851,14 +869,41 @@ the nose above it). Tried to win it back:
 | split, main 5 deg, flap 225 at 34, inner endplates / as round 1 | 99.2 | 210.3 | 64.2 | 1.266 / 1.076 | 8.4 |
 
 Inner endplates on the halves' inner ends make it worse (they wall off the
-flow under the nose that the outer halves still use). The built wings are
-the third row's front with the rear's flaps at 22 / 42 deg (its FINE
-numbers head this section). What it did to the car (the build of
-2026-12-06 against main's before it): 247.21 kg without the driver
-(+0.53: the standard IA and its bolts +0.53, the nose round it +0.15,
-the front tails' longer hoses +0.10, the wings -0.26), the CoG with the driver at 257.6 mm, 47.1 % on the front axle;
-the clash sweep leaves 0 to resolve; every rule passes but T 8.3.1,
-T 8.3.2 and the lateral case on the split front wing.
+flow under the nose that the outer halves still use). Round 2 built the
+third row's front with the rear's flaps at 22 / 42 deg (`aero_cfd.json`
+config `r2`), and the split wing failed T 8.3 (each half on one pylon).
+
+#### Round 3: the bulkhead raised, the front wing continuous, the balance
+
+The front bulkhead's bottom rose to z 125 so the main element passes
+under the AIP in front view (T 3.19.4; [the frame](#what-changed-and-why))
+and runs across the car again. Under the raised bulkhead the continuous
+wing makes more than round 1's on the low bulkhead and the tested IA: 290
+N at the round 2 settings (main 5, flap 225 at 34 deg), against 204, and
+the car went 70 % front. The balance came from the flap and the rear
+flaps:
+
+| front flap / rear flaps (main 5 deg, flap 225 mm) | mesh | front wing N | rear wing N | car ClA / CdA | front % |
+|---|---|---|---|---|---|
+| 34 deg / 22, 42 deg (round 2's angles) | COARSE | 290.3 | 168.7 | 1.705 / 1.101 | 69.5 |
+| 40 deg / rear main 3 deg, 22, 42 | COARSE | 326.3 | 133.8 | 1.706 / 1.076 | 85.1 |
+| 25 deg / 25, 45 deg | COARSE | 233.9 | 203.2 | 1.592 / 1.153 | 46.7 |
+| 28 deg / 25, 45 deg | COARSE | 255.1 | 206.7 | 1.758 / 1.154 | 51.0 |
+| **28 deg / 25, 45 deg (built)** | **FINE** | **255.4** | **221.6** | **1.757 / 1.197** | **48.7** |
+
+- **Built: the flap at 28 deg, the rear flaps at 25 / 45** (round 1's):
+  48.7 % front on FINE against the weight's 47.3, the car as round 1's
+  in ClA for 0.023 m^2 less CdA. The flap at 25 deg would put the
+  balance near 44 % (COARSE 46.7, FINE ~2 points under COARSE here) for
+  0.17 m^2 less ClA, 3.8 points in the lap model: 28 is kept. A flap at
+  22 deg did not build (the app refused the wing's fuse:
+  scratch friction notes).
+- **COARSE against FINE**: here FINE reads the front share 2.3 points
+  under COARSE (round 1's car: 5.9); the rear wing gets 7 % more on FINE,
+  the floor 21 % less.
+- **The pylons' top edge** is 9 mm lower in the car than in the CFD's
+  geometry (under the flap at 28 deg; the shell study needed it, the
+  CFD ran the round before): a few cm^2 of an 8 mm plate's side.
 
 ### Cockpit and controls on the new frame
 
@@ -879,6 +924,17 @@ builds and checks them (`controls.json`), the car builds the same.
   laid across the lower rails' tops under it: the footwell has no cross
   tube at x 85 (the floor cross is at -100, the front hoop's base at 161).
   0.58 kg; on the housing and on the rails by app contact requirements.
+- **The pedal box on the raised footwell floor**: the lower front rails
+  rise to the raised bulkhead, so the whole box stands 60 mm higher than
+  on a level floor (`fs_controls.PEDAL_DZ`; its tray rests on the rails
+  where it first reaches over them, 1 mm clear there) and the ball of the
+  foot with it (`fs_spec.PEDAL_FACE_Z` 280); the pedals' geometry, ratio
+  (4.12:1) and travel are unchanged. The tray's rear tabs are 30 mm steel
+  blocks from the rail's axis up to the tray (the rail falls away 28 mm
+  under the tray's length; `fs_controls.tray_tabs`), its front ones 4 mm
+  plates. The points the systems lay round the box (the BSE manifold,
+  the front right line's run, the loom's vias) move with it
+  (`fs_controls.PEDAL_DX`, `PEDAL_DZ`).
 - **The pedal box under T 6.1.10** (the mass round 2): "the brake pedal and
   its mounting" carry 2 kN. Only the pedal had a study; the box as built
   (tray, MC bracket, the pivot's clevises) reads **FoS 0.67** on the plain
@@ -908,9 +964,9 @@ builds and checks them (`controls.json`), the car builds the same.
   wide round both; the BSE manifold's front foot is 14 mm (at 18 it
   reached the left pad). The front right brake line, which ran along the tray's
   front edge 8 mm over it across both braces' feet and front bolts, now
-  leaves the BSE manifold's right face low (x -502) and crosses the tray
-  at x -517 (`fs_brakes.FR_X`): behind the feet's pads (x <= -525.6),
-  ahead of the accelerator stop's foot (x >= -512.3), 8 mm over the tray
+  leaves the BSE manifold's right face low and crosses the tray 122.7 mm
+  ahead of the pedal face (`fs_brakes.FR_X`): behind the feet's pads,
+  ahead of the accelerator stop's foot, 8 mm over the tray
   and under both braces and the cylinders, P-clipped to the tray at y -40.
 - **Seat**: at 50 deg its back reached the firewall at z 581 (two clashes,
   9000 / 3000 mm^3). It is trimmed where its outer face comes 5 mm short
@@ -1929,9 +1985,10 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   right angle needs 14.25 of straight on each side and each port keeps
   its 7.1 mm stub, so the lines leave the manifold's side ports ~21 mm
   before they turn (the front left one straight up out of the left face
-  and over the footwell's first diagonal to its union), and the rear
+  and back to its union on the footwell's first diagonal), and the rear
   trunk no longer runs free across the cockpit: out of the manifold's
-  rear face it climbs along the footwell's first diagonal, runs inboard of the
+  rear face it runs back over the pedal tray and up beside the footwell's
+  first post (clipped to it), runs inboard of the
   upper side rails (the bulkhead's support, then the side impact
   structure's upper tube) over the TS duct, comes through the main
   hoop's plane between its low V and its cross tube and the firewall at a
@@ -1947,14 +2004,17 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   the line stands off the tab, through the pedal box's tray, and through
   the firewall for the right rear line.
 - **Unions**: a -3AN bulkhead union through a 3 mm tab on each
-  footwell's first diagonal (30 % of the way up from the bulkhead; the
-  tab on the tube's lower side, so that only the hose goes through the
-  side panel) and on each rear bay's first diagonal (low, the tab on its
-  inboard side: outboard, the line's first bend sat in the main hoop's
-  leg), pointing out of the frame toward its corner. Placed by a search with the app's hose solve over the
-  motion: on the footwell's first post (where it was) the end cap's swing
-  to either lock made the front hose 170 to 330 mm taut over the poses,
-  and no one cut length kept its 2 in radius at all of them.
+  footwell's first diagonal (since the bulkhead rose it runs down from
+  the bulkhead's top corner to the rail's kink: the union at x -330,
+  behind the pedal tray, pointing out and down; the side panel opened
+  round the union, its tab and the hose) and on each rear bay's first
+  diagonal (low, the tab on its inboard side: outboard, the line's first
+  bend sat in the main hoop's leg), pointing out of the frame toward its
+  corner. Placed with the app's hose solve over the motion: on the
+  footwell's first post the end cap's swing to either lock made the
+  front hose 170 to 330 mm taut over the poses; at x -250 on the
+  diagonal 285-308, a window no cut length fitted (305 did not reach,
+  316 bent to 48.5 mm).
 - **On the corner: a hard line into the caliper.** The ISR's port is on
   the inboard half's leading end, ~25 mm under the rim's barrel; a -3
   hose turning there bent to 11.3 mm (its minimum is 50.8). So a 3/16 in
@@ -1971,15 +2031,15 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   (the library's `brake_hose_3_ptfe`, 2 in minimum radius), from the
   frame union's `hose ...` frame to a Goodridge 45 deg female hose end on
   the cap union's inboard cone, cut to `fs_brakes.HOSE_LEN` (fixed: a
-  made-up assembly; front 485 mm, rear 320).
+  made-up assembly; front 400 mm, rear 305).
 - **Over travel and lock** (`stage_systems.routes_over_motion`, the
   app's route_report over a motion study,
   docs/assemblies/routing.md#over-a-motion): the suspension flexible in the
   car, a study per rack position over +-30 mm of travel, each hose's end
   re-anchored on the upright where its hose end is, at its cut length: it
   must reach with 2 % to spare over the shortest run keeping 2 in, bend no
-  tighter than 2 in and keep 10 mm off the wheel. Front 485 mm against a
-  reach of 446 at most, tightest bend 68 mm; rear 320 against 293, 65 mm.
+  tighter than 2 in and keep 10 mm off the wheel. Front 400 mm against a
+  reach of 388 at most, tightest bend 56.5 mm; rear 305 against 293, 60 mm.
   `T 6.1.8 hoses` reads both that and the app's `route_report` of the hose
   as built.
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
@@ -2046,14 +2106,13 @@ T 3.17.5, T 3.17.7, T 3.19.1) and `aero.json` `extra_rules` (T 3.19.4).
 - **The standard IA, no test**: FSAE's Type 12 (SAE drawing FSAE-IA-12,
   Impaxx 700 foam, 0.70 kg): a frustum 14 x 12 in (355.6 x 304.8) at its
   base, 10 in (254) deep, 8 x 4 in at its front (its sides at 16.7 and
-  21.8 deg). Centred on the AIP (z 60-365); 200 mm ahead of it its section
-  is 236 x 145, the required 100 x 200 x 200 volume's top at z 262.5 (T
-  3.17.2: <= 350); no wider or higher than the AIP (370 x 315). T 3.17.7's
+  21.8 deg). Centred on the AIP (z 125-440); 200 mm ahead of it its
+  section is 236 x 145, the required 100 x 200 x 200 volume's top at z
+  332.5 (T 3.17.2: <= 350); no wider or higher than the AIP (370 x 315). T 3.17.7's
   conditions: a 1.5 mm steel AIP welded round its whole perimeter to a
   steel bulkhead (as built), a bulkhead 395 x 340 outside (<= 400 x 350:
   no diagonal asked; it has one), nothing non-crushable in front view of
-  the AIP (T 3.19.4, below). It replaces round 4's tested honeycomb block,
-  which stood where the wing's main element passed.
+  the AIP (T 3.19.4, below). It replaces round 4's tested honeycomb block.
 - **Its attachment (T 3.17.5, T 3.2.8)**: the rule allows four M8 8.8
   critical bolts (T 10), or an adhesive that carries 60 kN in any
   direction; for the standard IA T 3.17.7 asks an adhesive of 24 MPa shear,
@@ -2069,18 +2128,26 @@ T 3.17.5, T 3.17.7, T 3.19.1) and `aero.json` `extra_rules` (T 3.19.4).
 - **The AIP**: 1.5 mm steel (T 3.17.3's baseline) welded round its
   perimeter on the bulkhead's front face, out to the tubes' centrelines and
   not past their outsides, eight 9 mm holes for the IA's bolts.
-- **T 3.19.4**: the front wing's main element is split at |y| 225
-  (`fs_aero.FW_MAIN_GAP_Y`): every element of the wing is 40 mm or more
-  outboard of the AIP (|y| 185) in front view, so no physical test is
-  asked; the third method still holds (95 kN + the wing mounts' 19.3 kN
-  fuse = 114.3 kN <= 120). The nose comes down round the IA's base (its
-  rear station z 55-392, 3 mm off the foam, `fs_bodywork.nose_rear_z0`)
-  and the main element's halves stay outboard of it (217 + 5).
+- **T 3.19.4**: the AIP's bottom edge is over the front wing in front
+  view. The front bulkhead's bottom member is at z 125
+  (`fs_spec.BULKHEAD_LOW_Z`), not on the floor: the continuous main
+  element's top is 106.3, so the AIP (to the tubes' centrelines, z
+  125-440) clears it by 18.7 mm (the aero stage asks 10), and the flaps
+  stay outboard of it (|y| >= 226 against the AIP's 185). Nothing
+  non-crushable is in front view of the AIP, no physical test is asked;
+  the third method holds (95 kN + the wing mounts' 19.3 kN fuse = 114.3
+  kN <= 120). The IA rose with the bulkhead (centred on the AIP): the
+  required volume's top is at 332.5 (T 3.17.2: <= 350). The nose comes
+  down round the IA's base (its rear station from z 125, 3 mm off the
+  foam, `fs_bodywork.nose_rear_z0`), over the main element, which runs
+  under it.
 
 ### The jacks and the push bar (T 13.1, T 13.2)
 
 The car carries the pickup points only (`fs_safety.jack_and_tow`): the
-front jack lifts under the bulkhead's bottom tube, the rear one under a
+front jack lifts under the footwell's floor cross at the lower rail's
+kink (x -100; the bulkhead's bottom tube, raised over the front wing, is
+out of reach of a jack slid in under the wing), the rear one under a
 300 mm 25.4 x 1.65 4130 bar on two stubs welded to the rear bottom tube,
 33 mm over the diffuser's top; both points carry T 13.2.4's orange
 triangles. The push bar pins through a 6 mm 4130 eye welded on each rear
@@ -2124,10 +2191,13 @@ are slid in, and the push bar, against the wings and the undertray.
   Each is a lever jack whose saddle (200 mm across, lips either side of the
   tube) rides level on an M10 pin at the arm's end, and a prop holds the
   lifted arm; the handle comes out (T 13.2.3). The front one slides in
-  under the front wing on two PA6 rollers at its pivot (the arm 9.2 mm
-  under the wing, the rollers 11.3, the handle's first 700 mm 22 mm clear
-  of its leading edge), lifts through 24.3 deg and rolls back 25 mm under
-  the car; its prop is pinned through the arm and stands on a 240 mm foot.
+  under the front wing on two PA6 rollers at its pivot (x -872: the arm
+  8.0 mm under the wing, the rollers 4.8, the handle 13.2) and reaches
+  back under the footwell's rising floor to the floor cross at the lower
+  rail's kink (x -100: the bulkhead's raised bottom tube is out of a
+  jack's reach under the continuous wing), lifts through 9.7 deg; its
+  arm is 70 x 25 (762 mm of lever: at 30 wide it read FoS 0.9 on S355);
+  its prop is pinned through the arm and stands on a 240 mm foot.
   The rear one stands behind the diffuser's trailing edge on a base whose
   skids run forward under the diffuser; its 70 x 14 arm lies along the
   diffuser's 12 deg (4.7 mm over it, the saddle's cheeks 3.5) and lifts
@@ -2137,8 +2207,8 @@ are slid in, and the push bar, against the wings and the undertray.
   (808 N sideways at the CoG to tip it); every jack part's app box is
   inside the car's plan (the frame graph's hull, the wings' boxes, the
   nose, the undertray), the worst corner 1.6 mm inside the rear wing's
-  trailing edge. The arms: 120 and 156 MPa at the pivot (2.97 and 2.28 on
-  S355), the props 3.4 and 5.0 kN.
+  trailing edge. The arms: 170 and 129 MPa at the pivot (2.09 and 2.75 on
+  S355), the props 4.3 and 4.1 kN.
 - **TSAC hand cart** (EV 8.1; 35.7 kg, 85.1 with the TSAC): a 30 x 2
   welded frame and a 3 mm deck on four Blickle 260 mm pneumatic castors
   (L-P 261R swivel, B-P 261R fixed: EV 8.1.10). The TSAC (a stand-in:
@@ -2176,11 +2246,10 @@ here.
 
 ## The frame
 
-`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.3 kg with the
-accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3), 84
-members; torsional stiffness 3216 N m/deg (the app's beam study; the
-generator's own Euler-Bernoulli model reads 3068, 4.8 % less); every rule
-case passes.
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.27 kg with the
+accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3);
+torsional stiffness 3210 N m/deg (the app's beam study; the generator's
+own Euler-Bernoulli model reads 2919); every rule case passes.
 
 ### The analysis is the app's beam study
 
@@ -2224,7 +2293,13 @@ meet) and on its structural members alone:
 | T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.30 |
 | SES main hoop | 100 MPa (the hoop itself 69); top moves 1.05 mm | MH base | 1.81 |
 | EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 148 / 135 / 69 MPa | rear floor diagonals, firewall V | 1.21 / 1.34 / 2.62 |
-| car braking 1.5 g / cornering 1.6 g / bump 3 g | 267 / 151 / 280 MPa | footwell floor cross, bulkhead support upper | 1.63 / 2.88 / 1.55 on 435 |
+| car braking 1.5 g / cornering 1.6 g / bump 3 g | 380 / 349 / 786 MPa | footwell floor cross, rear bay post 1 | **0.76 / 0.83 / 0.37** on 435 |
+
+The design cases read under 1 (the receipt's `beam` rows; the car before
+the bulkhead rose read the same, 377 / 349 / 786 MPa, where this table
+said 267 / 151 / 280): no rule asks them and no report row carries them,
+and nothing has looked at why the rear bay's first post takes the
+cornering and bump cases. Open.
 
 ### Sizing
 
@@ -2242,6 +2317,33 @@ nothing: 3216 against 2500 with every member at its minimum.
 
 ### What changed, and why
 
+- **The front bulkhead is raised over the front wing** (T 3.19.4, the
+  front wing's main element continuous under the AIP in front view: [the
+  IA and the AIP](#the-impact-attenuator-and-the-aip-t-317-t-319)). Its
+  bottom member sits at z 125 (`fs_spec.BULKHEAD_LOW_Z`), its top at 440;
+  the lower rails stay on the floor from the main hoop to the footwell's
+  first post (x -100, the front upper wishbone's front pivot's station,
+  where the first floor cross is) and rise from there to the bulkhead as
+  the lower front rails, 8.6 deg: the usual FS layout. Kinked at a post's
+  node and a floor cross, the kink is a truss node, and every pickup,
+  floor cross and post behind it stayed where it was. The upper bulkhead
+  support is kinked at the same post: behind it it runs where it ran to
+  a bulkhead on the floor (the front rocker, the damper and the ARB are
+  packaged round it); ahead of it it rises to the raised bulkhead's top
+  corner (T 3.14.1: within 50 mm of its top). Straight, from the raised
+  top corner to the front hoop, it ran through the rocker and its bolts
+  (the car's clash sweep). The first bay's diagonal runs down from the
+  bulkhead's top corner to the rail's kink: from the raised bottom corner
+  up it crossed the front ARB's bar (z 313 at x -200), which crosses that
+  bay; the ARB's journal housing hangs 49 mm under the upper support's
+  front tube (`fs_frame.REACH`). The pedal box rides 60 mm higher with
+  the footwell's floor (fs_spec.PEDAL_FLOOR_RISE_MM, the ball of the foot
+  with it) and 4.7 mm further back (Percy's hip, and so everything behind
+  it, where it was). The T 4.2 template runs as two sweeps, the second
+  ahead of the kink 25 mm higher (T 4.2.1 lets it move up and down: the
+  path check). The frame: 38.79 kg (-0.24: the upper support's front part
+  is a 1.2 mm support tube where the straight one was sized up to 1.65 for
+  the rocker).
 - **The main hoop's top**: the SES load sits where the braces' heads and
   the main hoop plane V's apex meet, one node at the top's centre (the
   braces one bolted A-frame there). With the braces 18.5 mm off the

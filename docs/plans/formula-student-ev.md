@@ -23,7 +23,7 @@ reviews asked for that is not built yet.
   points the rule describes; moving the braces' and V's node off the
   centre does not free it and overloads the top bar in the SES case
   (fs-coverage, "Closed by the cov2 round").
-- **The car is 242.4 kg (243.0 with the allowance) against the spec's 205**, which this layout cannot
+- **The car is 248.9 kg (249.6 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
@@ -34,12 +34,6 @@ reviews asked for that is not built yet.
   front target held) but moves the rocker group, the body panels' openings
   and the routing; the rear needs the rear plane widened (README "The
   roll centres").
-- **The aero balance is 21 % front against the weight's 47 %** (the
-  CFD, README "Aero (CFD)"): the front wing split clear of the AIP for the
-  standard IA (T 3.19.4) lost half its downforce (its centre section
-  under the nose), and the rear's flaps can be trimmed only a little
-  inside T 8.2.3a and T 2.4.1. And the split front wing fails T 8.3: each
-  half hangs on one pylon and rolls about its foot.
 - **The cooling's numbers are a model's**: the radiator core's conductance,
   the sidepod's ram ratio, the cold plate's and the jackets' pressure
   drops and the motors' iron loss are assumptions.
@@ -87,16 +81,6 @@ fixed by its owner.
     rear impact structure's M re-laid (T 3.15.5), the rear upper pivots
     out to y ~340; with pack D (README "Pack D against C") one rear-bay
     redesign.
-
-14. **The front wing's centre section back, and its halves held**: the
-    front bulkhead's floor raised (`fs_frame`) so the main element passes
-    under the AIP in front view and runs continuous again (the centre
-    section made half the wing's downforce: README "Aero (CFD)", round 2),
-    or a tested IA whose drop test includes the wing (T 3.19.4's first
-    method); until then each half a second mount (a stay from the
-    endplate's foot to a tab on the lower rail, as the rear wing's crossed
-    stays) so T 8.3 passes. Then the balance (45 % front) by the CFD's
-    FINE case and the T 8.3 studies on the changed elements.
 
 ## Verification
 

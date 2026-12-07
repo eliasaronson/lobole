@@ -15,7 +15,10 @@ tools/nix-run "python3 generators/fs_ev/cfd/geometry.py --port $port"   # every 
 tools/headless-preview.sh --stop $port
 # a case is <mesh>_<variant>_<speed>: c COARSE, u UNDER, f FINE
 CASES="c_built_20 f_built_20" systemd-run --user --scope -p MemoryMax=8G generators/fs_ev/cfd/all.sh
-tools/nix-run "python3 generators/fs_ev/cfd/post.py --commit --ref-mesh fine --built built <cases>"
+tools/nix-run "python3 generators/fs_ev/cfd/post.py --commit --ref-mesh fine --built m2 <cases>"
+# (a round's built car gets a variant name of its own, b3 / m2, so the
+# cases of the rounds before stay; a finished case renamed is a link in
+# runs/, and post.py reads the variant from the case's name)
 for c in f_diff12_20 f_flat_20; do
   generators/fs_ev/cfd/of.sh pvbatch --force-offscreen-rendering \
     generators/fs_ev/cfd/render.py scratch/fs_ev/cfd/runs/$c scratch/fs_ev/cfd/png/$c
@@ -138,11 +141,41 @@ at 20 m/s):
 The decision these feed (keep the diffuser; the balance) is in the car's
 README, [Aero (CFD)](../README.md#aero-cfd).
 
+## Results (2026-12, round 3: the bulkhead raised, the balance)
+
+`aero_cfd.json`'s `built` is now `m2`: the car with the front bulkhead
+raised (its bottom at z 125) and the front wing's main element continuous
+under the AIP, its flap at 28 deg, the rear flaps at 25 / 45. `r2` is
+round 2's car (the split front wing, case `f_built_20`, linked as
+`f_r2_20`: `post.py` names a case's variant by its case name), `diff12`
+round 1's. The geometry was exported from that round's car
+(`scratch/fs_ev/cfd/round3/car.lob`, variant `b3`); the wing variants are
+`geometry.py` `_balance_variants`. The decisions are in the car's README,
+[Aero (CFD)](../README.md#aero-cfd) "Round 3".
+
+| case | mesh (half) | ClA m^2 | CdA m^2 | front share |
+|---|---|---|---|---|
+| **built (m2): front flap 28 deg, rear flaps 25 / 45** | FINE 2.59 M | **1.757** | **1.197** | **48.7 %** |
+| m2 | COARSE 0.82 M | 1.758 | 1.154 | 51.0 % |
+| m4: front flap 25 deg, rear 25 / 45 | COARSE 0.82 M | 1.592 | 1.153 | 46.7 % |
+| b3: round 2's angles (flap 34, rear 22 / 42) | COARSE 0.83 M | 1.705 | 1.101 | 69.5 % |
+| k1: flap 40, rear main 3 deg | COARSE 0.82 M | 1.706 | 1.076 | 85.1 % |
+
+- **The continuous wing under the raised bulkhead** makes 290 N at round
+  2's angles (COARSE), against round 1's 204 on the low bulkhead with the
+  tested IA in front of it and round 2's 100 split: the main element's
+  centre section in ground effect, the AIP and the IA now above it.
+- **COARSE against FINE**: the front share reads 2.3 points lower on
+  FINE for m2 (5.9 for round 1's car); the rear wing 7 % more, the floor
+  21 % less. FINE took 58 min (8 ranks, 1000 iterations), COARSE 24.
+- A front flap at 22 deg did not build (the app refused the wing's
+  fuse); k2-k4 were stopped once b3 showed the front was too strong.
+
 ## Results (2026-12, round 2: the underbody, the standard IA, the balance)
 
-`aero_cfd.json`'s `built` is the car as built now (FINE, 20 m/s); its
-`diff12` is round 1's car (the continuous front wing); the COARSE and
-UNDER cases are its `checks`. The decisions are in the car's README,
+Round 2's car is `aero_cfd.json`'s `r2` (FINE, 20 m/s); its `diff12` is
+round 1's car (the continuous front wing); the COARSE and UNDER cases are
+its `checks`. The decisions are in the car's README,
 [Aero (CFD)](../README.md#aero-cfd) "Round 2".
 
 | case | mesh (half) | ClA m^2 | CdA m^2 | front share |
