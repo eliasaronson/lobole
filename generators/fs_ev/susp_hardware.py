@@ -41,6 +41,7 @@ double shear and the tabs in bearing, at the corner's worst case.
 import math
 
 import numpy as np
+import fs_hardpoints as H  # noqa: E402
 
 
 # --- what each joint is ----------------------------------------------------
