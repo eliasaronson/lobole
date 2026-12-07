@@ -241,6 +241,15 @@ saved part moves.
 A scan arrives tilted, off-centre and, from photogrammetry, at an arbitrary
 scale. An `Import` carries a placement of its own (`src/core/ImportPlacement.h`):
 
+- **The turn three ways.** `rotate_deg` (Euler angles), or
+  `rotate_axis` [x, y, z] with `rotate_angle_deg` (a right-hand turn about
+  that axis), or `x_axis` and `z_axis` [x, y, z] -- where the file's X and
+  Z axes go, the frame a `Frame` feature or a joint states; perpendicular
+  within about 0.1 degree, squared about Z. One form at a time; the other
+  two are read into `rotate_deg`, which is what is saved
+  (`importplace::ReadPlacement`; `[import]` `A placement turns by an axis
+  and an angle, or onto a frame`). A suspension pickup's rotation matrix
+  had been turned into "X then Y then Z" by hand.
 - **`placement` {`translate_mm`, `rotate_deg`} and `scale`.** Applied after
   the up axis and the centring: the import is scaled about the part origin
   by `scale` (a factor greater than 0; a mirror is not a placement), turned

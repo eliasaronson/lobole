@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -95,16 +96,21 @@ glm::dvec3 EulerDeg(const glm::dmat3& r) {
 
 void ReadPlacement(const nlohmann::json& pl, Placement& out,
                    const std::string& who) {
+  const std::string forms =
+      "translate_mm and rotate_deg: [x, y, z] (about the world axes, X then Y "
+      "then Z), or for the turn instead rotate_axis: [x, y, z] with "
+      "rotate_angle_deg (a right-hand turn about that axis), or x_axis and "
+      "z_axis: [x, y, z] (where the file's X and Z axes go; perpendicular)";
   if (!pl.is_object())
-    throw std::runtime_error(who +
-                             ": placement is {translate_mm: [x, y, z], "
-                             "rotate_deg: [x, y, z]}, not " +
+    throw std::runtime_error(who + ": placement is " + forms + ", not " +
                              pl.dump());
   for (const auto& [key, value] : pl.items())
     if (key != "translate_mm" && key != "rotate_deg" &&
-        key != "translate_mm_expr" && key != "rotate_deg_expr")
+        key != "translate_mm_expr" && key != "rotate_deg_expr" &&
+        key != "rotate_axis" && key != "rotate_angle_deg" && key != "x_axis" &&
+        key != "z_axis")
       throw std::runtime_error(who + ": placement has no '" + key +
-                               "'; it takes translate_mm and rotate_deg");
+                               "'; it takes " + forms);
   const auto triple = [&](const char* key, glm::dvec3& into) {
     if (!pl.contains(key))
       return;
@@ -118,8 +124,70 @@ void ReadPlacement(const nlohmann::json& pl, Placement& out,
                                v.dump());
     into = {v[0].get<double>(), v[1].get<double>(), v[2].get<double>()};
   };
+  const bool euler =
+      pl.contains("rotate_deg") || pl.contains("rotate_deg_expr");
+  const bool axisAngle =
+      pl.contains("rotate_axis") || pl.contains("rotate_angle_deg");
+  const bool frame = pl.contains("x_axis") || pl.contains("z_axis");
+  if (int(euler) + int(axisAngle) + int(frame) > 1)
+    throw std::runtime_error(
+        who + ": placement turns one way, not several: " + forms);
   triple("translate_mm", out.translateMm);
   triple("rotate_deg", out.rotateDeg);
+  const auto unit = [&](const char* key) {
+    glm::dvec3 v(0.0);
+    if (!pl.contains(key))
+      throw std::runtime_error(who + ": placement " + key +
+                               " is missing: " + forms);
+    triple(key, v);
+    const double n = glm::length(v);
+    if (!(n > 1e-12))
+      throw std::runtime_error(who + ": placement " + key +
+                               " is a direction, not [0, 0, 0]");
+    return v / n;
+  };
+  if (axisAngle) {
+    const glm::dvec3 axis = unit("rotate_axis");
+    const nlohmann::json* a =
+        pl.contains("rotate_angle_deg") ? &pl.at("rotate_angle_deg") : nullptr;
+    if (a == nullptr || !a->is_number() || !std::isfinite(a->get<double>()))
+      throw std::runtime_error(
+          who +
+          ": placement rotate_angle_deg is the turn about rotate_axis, "
+          "a finite number of degrees" +
+          (a == nullptr ? std::string() : ", not " + a->dump()));
+    // Rodrigues: R = cI + s[k]x + (1-c)kk^T.
+    const double t = Rad(a->get<double>());
+    const double c = std::cos(t), s = std::sin(t), C = 1.0 - c;
+    const glm::dvec3& k = axis;
+    glm::dmat3 r; // r[column][row]
+    r[0] = {c + k.x * k.x * C, k.y * k.x * C + k.z * s,
+            k.z * k.x * C - k.y * s};
+    r[1] = {k.x * k.y * C - k.z * s, c + k.y * k.y * C,
+            k.z * k.y * C + k.x * s};
+    r[2] = {k.x * k.z * C + k.y * s, k.y * k.z * C - k.x * s,
+            c + k.z * k.z * C};
+    out.rotateDeg = EulerDeg(r);
+  } else if (frame) {
+    const glm::dvec3 x = unit("x_axis");
+    const glm::dvec3 z = unit("z_axis");
+    const double cosAngle = glm::dot(x, z);
+    // Within about a tenth of a degree of square: a frame read off a
+    // drawing or a solver is square to that, and anything further off is
+    // a mistake the turn would hide.
+    if (std::abs(cosAngle) > 2e-3)
+      throw std::runtime_error(
+          who +
+          ": placement x_axis and z_axis must be perpendicular; they "
+          "are " +
+          std::to_string(std::acos(std::clamp(cosAngle, -1.0, 1.0)) * 180.0 /
+                         kPi) +
+          " degrees apart");
+    // Square it up about z: z is the axis kept exactly.
+    const glm::dvec3 xs = glm::normalize(x - cosAngle * z);
+    const glm::dvec3 y = glm::cross(z, xs);
+    out.rotateDeg = EulerDeg(glm::dmat3(xs, y, z));
+  }
 }
 
 void ReadScale(const nlohmann::json& sc, Placement& out,
