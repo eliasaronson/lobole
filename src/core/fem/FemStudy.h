@@ -503,6 +503,9 @@ struct Study {
   // them (docs/simulation/README.md#free-free-modes). A free study takes no
   // support: one with any is refused, never solved as supported.
   bool freeFree = false;
+  // Runtime only, never saved or hashed: planned for its mesh alone
+  // (mesh_study), so a study with no loads yet meshes every solid body.
+  bool meshOnly = false;
 
   // What a stored result keeps (v229): the surface, or the whole field.
   KeepMode keep = KeepMode::Surface;

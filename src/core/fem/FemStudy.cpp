@@ -1861,6 +1861,12 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
     for (size_t b = 0; b < bodies.size(); ++b)
       if (!bodies[b].reference)
         perBody[static_cast<int>(b)].settings.maxSize = study.meshSize;
+  // Planned for its mesh alone and loaded by nothing yet: every solid body,
+  // so a mesh can be tried before the loads exist.
+  if (study.meshOnly && perBody.empty())
+    for (size_t b = 0; b < bodies.size(); ++b)
+      if (!bodies[b].reference)
+        perBody[static_cast<int>(b)].settings.maxSize = study.meshSize;
   // A shell and the solids tied to it are solved as one system
   // (docs/simulation/README.md#a-shell-tied-to-a-solid): one of them
   // solved is all of them solved, so a bracket tied to a loaded panel is
@@ -2028,7 +2034,8 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
                       std::find(siblings->heldThroughTie.begin(),
                                 siblings->heldThroughTie.end(),
                                 body.name) != siblings->heldThroughTie.end();
-    if (!hasFixed && !study.freeFree && !tied)
+    // (planned for its mesh alone, a body need hold nothing yet)
+    if (!hasFixed && !study.freeFree && !tied && !study.meshOnly)
       return fail("body '" + body.name + "' has loads but no fixed support" +
                   (study.type == AnalysisType::Modal
                        ? std::string(" (a modal study of the part hanging "
@@ -2806,7 +2813,7 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
         tiedToShell = true;
     if (fixedSet.empty() && pins.empty() && bp.contacts.empty() &&
         heldNodes.empty() && plan.type != AnalysisType::Thermal &&
-        !plan.freeFree && !tiedToShell)
+        !plan.freeFree && !tiedToShell && !plan.meshOnly)
       return fail("body '" + bp.bodyName + "': fixed face meshed to no nodes");
 
     // Each contact: the body's facets against its partner's, a rigid

@@ -1843,7 +1843,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "threshold_lowered_from?:number, topology?:int"},
     {"remove_keep_face", "Unmark a kept face.", "face, study, simulation"},
     {"mesh_study",
-     "Mesh the study (Netgen tets) and KEEP the mesh for set_mesh_display; "
+     "Mesh the study (Netgen tets) and KEEP the mesh for set_mesh_display "
+     "(a part study with no loads yet meshes every solid body); "
      "returns per body its counts, worst quality and `report` "
      "(worst_elements with where each is, size_mm {min, mean, max}, "
      "thin_walls -- a wall crossed by ONE element, straightened_nodes -- "

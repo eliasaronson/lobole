@@ -960,7 +960,10 @@ simulation toolbar, mesh the study's bodies and keep the mesh for the session
 its [report](#the-mesh-report)). A part meshes off the frame as a `mesh`
 job; an assembly study's plan is made of its placed parts on the main
 thread, and its mesh with it. A run does not need it: it meshes for itself
-as it always did, and the kept mesh is for looking first.
+as it always did, and the kept mesh is for looking first. A part study
+with no loads yet meshes every solid body (`Study::meshOnly`, set by
+`PlanSimMesh`), so a mesh can be tried before the loads are placed; an
+assembly study still needs its loads to know which participants it solves.
 
 `set_mesh_display {view}` (the window's **Show mesh** combo) draws it in
 place of the body, through the [field renderer](#results-display):

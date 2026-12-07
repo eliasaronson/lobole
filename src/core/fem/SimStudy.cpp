@@ -349,11 +349,12 @@ void KeyMeshes(const SimDocument& sim, StudyPlan& plan) {
 } // namespace
 
 bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
-                  std::string* error) {
+                  std::string* error, bool meshOnly) {
   out = StudyPlan{};
   Route route;
   if (!RouteOf(ctx, studyId, route, error))
     return false;
+  route.study.meshOnly = meshOnly;
   if (route.study.IsBeam())
     return Refuse(error, kBeamHasNoMesh);
   std::string err;
@@ -546,7 +547,7 @@ bool PlanSimMesh(const SimContext& ctx, uint64_t studyId, SimMeshRun& out,
                              "it to see the mesh it optimises on");
       out.sharesMesh = SimDocument::SharesMesh(*s);
     }
-  return PlanSimStudy(ctx, studyId, out.plan, error);
+  return PlanSimStudy(ctx, studyId, out.plan, error, /*meshOnly=*/true);
 }
 
 bool MeshSimPlanned(SimMeshRun& run, std::string* error) {

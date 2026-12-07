@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <string>
@@ -621,9 +622,45 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
     mp.perfstepsstart = netgen::MESHCONST_MESHVOLUME;
     mp.perfstepsend = netgen::MESHCONST_OPTVOLUME;
     rc = geo.GenerateMesh(ngmesh, mp);
-    if (rc != 0)
+    if (rc != 0) {
+      // Where to look: the smallest face and the thinnest wall. Netgen
+      // says only that it failed, and a sliver a cut left on a wall (a
+      // slot 0.5 mm into a 2 mm wall) is what it fails on; the body name
+      // alone sent a generator bisecting features.
+      std::string where;
+      int smallest = 0;
+      double smallestArea = std::numeric_limits<double>::infinity();
+      for (int i = 1; i <= faceMap.Extent(); ++i) {
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(faceMap(i), g);
+        if (g.Mass() < smallestArea) {
+          smallestArea = g.Mass();
+          smallest = i;
+        }
+      }
+      if (smallest > 0) {
+        char area[64];
+        std::snprintf(area, sizeof area, "%.3g mm2", smallestArea);
+        where += "; its smallest face is face " + std::to_string(smallest) +
+                 " of " + std::to_string(faceMap.Extent()) + " (" +
+                 DescribeFace(faceMap, smallest) + ", " + area + ")";
+      }
+      if (settings.walls && settings.walls->thinnestMm > 0.0) {
+        char wall[96];
+        std::snprintf(wall, sizeof wall,
+                      "; its thinnest wall is %.3g mm against a %.3g mm "
+                      "element",
+                      settings.walls->thinnestMm, mp.maxh);
+        where += wall;
+        if (!settings.walls->thinnestAt.empty())
+          where += " (" + settings.walls->thinnestAt + ")";
+      }
       return fail("volume meshing failed (netgen returned " +
-                  std::to_string(rc) + ")");
+                  std::to_string(rc) + ")" + where +
+                  ": a sliver or a wall thinner than the mesh is where it "
+                  "usually fails -- check_geometry, or a finer mesh_size_mm "
+                  "there");
+    }
 
     // Second order with geometry adaption: midside nodes projected onto the
     // true surface rather than linearly interpolated.

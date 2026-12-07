@@ -81,8 +81,10 @@ struct SimContext {
 
 // Plans study `studyId` of `ctx.sim` (its effective form,
 // SimDocument::Effective). False with the reason when it is refused.
+// `meshOnly`: planned for its mesh alone, so a part study with no loads
+// yet meshes every solid body (mesh_study).
 bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
-                  std::string* error);
+                  std::string* error, bool meshOnly = false);
 
 // The input hash of a run of study `studyId`: StudyInputKey on the part
 // path, AssemblyStudyInputKey beside neighbours. 0 when it would be refused.
