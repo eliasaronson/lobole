@@ -1217,9 +1217,9 @@
       "source": "tests/golden/v239-materials-7075-pc-fr4.json"
     },
     {
-      "design": "golden/vNEXT-materials-epp-foam",
+      "design": "golden/v265-materials-epp-foam",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-materials-epp-foam.json"
+      "source": "tests/golden/v265-materials-epp-foam.json"
     },
     {
       "design": "golden/v255-materials-ti64",

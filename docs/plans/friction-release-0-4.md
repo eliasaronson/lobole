@@ -20,7 +20,7 @@ an agent had to work around, then what was judged not worth doing before
 2. **No ISO 4014 (partly threaded hex bolt).** A pivot in double shear
    wants the plain shank in the ears. Fix: a profile sharing ISO 4017's
    head table under a stem of its own (the stem is what a document saves,
-   so it is a format change, vNEXT), the thread region on the last `b`
+   so it is a format change, v265), the thread region on the last `b`
    (2d + 6 to l 125, 2d + 12 to 200, 2d + 25 past it) and a length at or
    under `b` refused naming ISO 4017 (src/core/parts/FastenerProfile.cpp,
    src/core/features/FastenerFeature.cpp). Test: test_fastener, the

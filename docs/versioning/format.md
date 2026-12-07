@@ -395,6 +395,7 @@ here; the golden corpus and git history cover them.
 | 262 | A route may carry `segments` [[node id, node id], ...] (a hose's or cable's tree, none on a rigid line), and a cable `wires` [{`name`, `from`, `to`, `wire_type`? \| `od_mm` + `kg_per_m`, `gauge_mm2`?, `colour`?, `part_number`?}], `sleeve` and `fill`, when it writes no `route_type` or `section`; `project.json`'s `route_types` may hold kinds `wire` (with `gauge_mm2`) and `sleeve` ([routing](../assemblies/routing.md#wires-and-bundles)). A segment list that is not a tree, a breakout that is a stop, a wire not from end to end, a loom without its sleeve, an unknown key are refused; an older build refuses the keys. Golden `v262-route-wires` (assembly) |
 | 263 | A route's via node may carry `radius_mm` (a soft via, above 0: the run passes within it), and a route `clearance_mm` (the gap its tube keeps to every other body, measured by route_report); `project.json`'s `route_types` entries may say `verified: true` (with a `source`) ([routing](../assemblies/routing.md#soft-via-points)). A `radius_mm` of 0 or below, or a verified entry without a source, is refused; an older build refuses the keys. Golden `v263-route-soft-via` (assembly) |
 | 264 | A drawing view may be a harness: `harness: {route, root}`, a route of its source assembly laid out flat from one of its ends (both whole ids, neither 0; an unknown key refused), and a note's `table` takes `wires` and `spools`, that view's loom ([../drawings/README.md#harness-views](../drawings/README.md#harness-views)). Golden `v264-harness-view`. |
+| 265 | Material slug `epp_foam` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `v265-materials-epp-foam` |
 
 ## Pending changes
 
@@ -404,7 +405,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | Material slug `epp_foam` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `vNEXT-materials-epp-foam` |
 
 ## Paths in a project
 
