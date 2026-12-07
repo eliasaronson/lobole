@@ -7,11 +7,14 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -179,6 +182,10 @@ private:
     glm::dvec3 a, b, c;
     glm::dvec3 lo, hi;
     uint32_t face = 0; // the B-Rep face it was tessellated from
+    // Its unit normal, rounded to float (zero for a sliver whose normal the
+    // doubles do not fix): DistanceTo's plane bound, which skips a triangle
+    // whose plane alone is further than the nearest so far.
+    glm::vec3 n{0.0f};
   };
   struct Node {
     glm::dvec3 lo{0.0}, hi{0.0};
@@ -211,10 +218,43 @@ private:
             std::pair<uint32_t, uint32_t>* at = nullptr,
             std::pair<uint32_t, uint32_t>* tris = nullptr) const;
 
+  // A grid of the triangles by the cells they pass through, for DistanceTo
+  // within a bound (docs/assemblies/routing.md#clearance). A tree of
+  // boxes serves a point badly where the triangles are long slivers -- the
+  // sides of a frame's tubes, each triangle's box the whole tube's when the
+  // tube runs diagonally -- and the clearance asks millions of such points:
+  // the grid holds a sliver only in the cells it crosses. Made on first
+  // use, for a mesh large enough to need it.
+  struct PointGrid {
+    glm::dvec3 origin{0.0};
+    double cell = 0.0;
+    int nx = 0, ny = 0, nz = 0;
+    std::vector<uint32_t> start; // per cell, into `tris` (one more at end)
+    std::vector<uint32_t> tris;
+    // Beside each entry its triangle's box in floats, rounded outward (so
+    // never nearer the point than the triangle): read in the cell's order,
+    // it settles most entries without the triangle being fetched.
+    std::vector<std::array<float, 6>> boxes;
+  };
+  const PointGrid* Grid() const;
+  // Whether the bounded walk over the grid answered (false: too many cells
+  // for the bound; the tree answers).
+  bool GridDistance(const glm::dvec3& point, double margin,
+                    double& best2) const;
+  mutable std::once_flag m_gridOnce;
+  mutable std::unique_ptr<PointGrid> m_grid;
+  // The grid once made, for Contains, which uses it where a distance query
+  // has made it and never makes one itself: a clash check asks a body once.
+  mutable std::atomic<const PointGrid*> m_gridMade{nullptr};
+
   std::vector<Tri> m_tris;
   std::vector<uint32_t> m_order;
   std::vector<Node> m_nodes;
   glm::dvec3 m_min{0.0}, m_max{0.0};
+  // The middle of the box and half its diagonal: what bounds how far a
+  // point is from any vertex (DistanceTo's margin on the plane bound).
+  glm::dvec3 m_centre{0.0};
+  double m_halfDiagonal = 0.0;
   double m_deflection = 0.0;
 };
 

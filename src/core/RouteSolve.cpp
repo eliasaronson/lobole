@@ -26,6 +26,8 @@ namespace {
 
 std::atomic<uint64_t> g_builds{0};
 
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
 std::string Fmt(double v) {
   char buf[32];
   std::snprintf(buf, sizeof buf, "%.4g", v);
@@ -590,14 +592,19 @@ void Spacing(const Route& r, const std::vector<ResolvedNode>& nodes,
 }
 
 // The minimum of f on [lo, hi]: the best of 9 samples, then golden
-// section between its neighbours.
-double MinimiseScalar(const std::function<double(double)>& f, double lo,
+// section between its neighbours. `f(x, against)` answers f(x) exactly when
+// it is no greater than `against`, and otherwise any value above `against`
+// that f(x) is no less than: each value the search asks is asked against
+// the one it is to be compared with, and only one that can win is needed
+// exactly -- the same comparisons, so the same minimum, as with f exact.
+double MinimiseScalar(const std::function<double(double, double)>& f, double lo,
                       double hi) {
+  constexpr double kInf = std::numeric_limits<double>::infinity();
   constexpr int n = 8;
   int best = 0;
-  double fb = std::numeric_limits<double>::infinity();
+  double fb = kInf;
   for (int i = 0; i <= n; i++) {
-    const double v = f(lo + (hi - lo) * i / n);
+    const double v = f(lo + (hi - lo) * i / n, fb - 1e-15);
     if (v < fb - 1e-15) {
       fb = v;
       best = i;
@@ -607,24 +614,26 @@ double MinimiseScalar(const std::function<double(double)>& f, double lo,
   double a = lo + h * std::max(best - 1, 0), b = lo + h * std::min(best + 1, n);
   constexpr double kR = 0.6180339887498949;
   double c = b - kR * (b - a), d = a + kR * (b - a);
-  double fc = f(c), fd = f(d);
+  // the one kept from each comparison is the lesser: exact
+  double fc = f(c, kInf);
+  double fd = f(d, fc);
   for (int i = 0; i < 14; i++) {
     if (fc < fd) {
       b = d;
       d = c;
       fd = fc;
       c = b - kR * (b - a);
-      fc = f(c);
+      fc = f(c, fd);
     } else {
       a = c;
       c = d;
       fc = fd;
       d = a + kR * (b - a);
-      fd = f(d);
+      fd = f(d, fc);
     }
   }
   const double x = 0.5 * (a + b);
-  return f(x) <= fb ? x : lo + h * best;
+  return f(x, fb) <= fb ? x : lo + h * best;
 }
 
 // A branch against the bodies around it (docs/assemblies/routing.md
@@ -637,13 +646,18 @@ struct ChainField {
   double clearance = 0.0;
   // `stopAbove`: once the violation is known to be above it, that is
   // answered (no less than it, and above `stopAbove`).
-  double
-  Violation(const std::vector<Probe>& pts, FieldGap* at = nullptr,
-            double stopAbove = std::numeric_limits<double>::infinity()) const {
-    const FieldGap g =
-        field->Least(pts, clearance, own, nullptr, clearance - stopAbove);
+  // `stopped`, when given, says whether the answer is such a bound.
+  double Violation(const std::vector<Probe>& pts, FieldGap* at = nullptr,
+                   double stopAbove = std::numeric_limits<double>::infinity(),
+                   bool* stopped = nullptr) const {
+    const double stopBelow = clearance - stopAbove;
+    const FieldGap g = field->Least(pts, clearance, own, nullptr, stopBelow);
     if (at)
       *at = g;
+    // Least answers at the first gap under its stop, and only then is one
+    // under it: whether the answer is a bound, not the least
+    if (stopped)
+      *stopped = g.any && g.gapMm < stopBelow;
     return g.any ? std::max(0.0, clearance - g.gapMm) : 0.0;
   }
 };
@@ -1003,12 +1017,17 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     const double stub = nodes[i].stubMm.value_or(defaultStub);
     return i == 0 || i + 1 == n ? in.odMm : stub + in.odMm;
   };
-  const std::function<double(size_t, const hermite::Pieces&)> spanViol =
-      [&](size_t i, const hermite::Pieces& shape) {
+  // `stopAbove` and `stopped` as ChainField::Violation takes them
+  const std::function<double(size_t, const hermite::Pieces&, double, bool*)>
+      spanViol = [&](size_t i, const hermite::Pieces& shape, double stopAbove,
+                     bool* stopped) {
+        if (stopped)
+          *stopped = false;
         if (cf == nullptr)
           return 0.0;
         return cf->Violation(
-            SpanProbes(shape, 0.5 * in.odMm, skipAt(i), skipAt(i + 1)));
+            SpanProbes(shape, 0.5 * in.odMm, skipAt(i), skipAt(i + 1)), nullptr,
+            stopAbove, stopped);
       };
   const std::function<double(size_t, const hermite::Span&, double)>
       spanViolTaut = [&](size_t i, const hermite::Span& sp, double stopAbove) {
@@ -1203,7 +1222,13 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         const double both = share[v - 1] + share[v];
         const size_t v0 = v - 1;
         double ga = 0.0, gb = 0.0;
-        const auto score = [&](double a, double b) {
+        // `against`: as MinimiseScalar asks (exact when no greater than it,
+        // else a value above it the score is no less than): a place that
+        // violates more than a score of `against` allows is answered as
+        // soon as its spans' probes say so.
+        const auto scoreOf = [&](double a, double b, double against,
+                                 bool& exact) {
+          exact = true;
           const glm::dvec3 d =
               glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
           const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
@@ -1221,23 +1246,79 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
           if (!a0.met || !a1.met)
             return 1e12;
           const double cap = 10.0 * both;
-          // keeping a clearance: the two spans' violation first
-          const double v = cf ? std::max(spanViol(v0, {a0.span}),
-                                         spanViol(v0 + 1, {a1.span}))
-                              : 0.0;
+          const double reg = 1e-6 * (a * a + b * b);
+          // keeping a clearance: the two spans' violation first, each asked
+          // to stop once it is more than a score under `against` can have
+          double v = 0.0;
+          if (cf) {
+            const double vStop =
+                std::isfinite(against)
+                    ? std::max(0.0, (against + cap - reg) / 1e6)
+                    : kInfinity;
+            // a violation the probes stopped at, no greater than the
+            // span's: the score is no less than this, and when it is above
+            // `against`, that is the answer
+            const auto above = [&](double lb) {
+              const double bound = 1e6 * lb - cap + reg;
+              return bound > against ? std::optional<double>(bound)
+                                     : std::nullopt;
+            };
+            bool stopped = false;
+            const double first = spanViol(v0, {a0.span}, vStop, &stopped);
+            if (stopped) {
+              if (const auto bnd = above(first)) {
+                exact = false;
+                return *bnd;
+              }
+            } else {
+              const double second =
+                  spanViol(v0 + 1, {a1.span}, vStop, &stopped);
+              if (!stopped) {
+                v = std::max(first, second);
+              } else if (const auto bnd = above(second)) {
+                exact = false;
+                return *bnd;
+              }
+            }
+            if (stopped) // a bound that did not clear `against`: exact
+              v = std::max(spanViol(v0, {a0.span}, kInfinity, nullptr),
+                           spanViol(v0 + 1, {a1.span}, kInfinity, nullptr));
+          }
           return 1e6 * v -
                  std::min({hermite::MinRadius(a0.span),
                            hermite::MinRadius(a1.span), cap}) +
-                 1e-6 * (a * a + b * b);
+                 reg;
+        };
+        // The searches ask some places twice (the middle of each one's
+        // samples is the other's start, and the end compares two asked
+        // already): each place is scored once.
+        struct Scored {
+          double value = 0.0;
+          bool exact = false; // else the score is above `value`'s against
+        };
+        std::map<std::pair<double, double>, Scored> scored;
+        const auto score = [&](double a, double b, double against) {
+          const auto [it, fresh] = scored.try_emplace({a, b});
+          // a bound kept answers an `against` it is above
+          if (fresh || (!it->second.exact && !(it->second.value > against))) {
+            bool exact = true;
+            it->second.value = scoreOf(a, b, against, exact);
+            it->second.exact = exact;
+          }
+          return it->second.value;
         };
         constexpr double kTurn = 1.2; // radians, each way
-        ga = MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn,
-                            kTurn);
-        gb = MinimiseScalar([&](double b) { return score(ga, b); }, -kTurn,
-                            kTurn);
-        ga = MinimiseScalar([&](double a) { return score(a, gb); }, -kTurn,
-                            kTurn);
-        if (score(ga, gb) < score(0.0, 0.0))
+        ga = MinimiseScalar(
+            [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
+            kTurn);
+        gb = MinimiseScalar(
+            [&](double b, double vs) { return score(ga, b, vs); }, -kTurn,
+            kTurn);
+        ga = MinimiseScalar(
+            [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
+            kTurn);
+        const double still = score(0.0, 0.0, kInfinity);
+        if (score(ga, gb, still) < still)
           T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
       }
       // The spans a turned via touches, taut again; kept only while the
@@ -1279,9 +1360,9 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         if (cf == nullptr)
           return 0.0;
         if (L <= taut[i] + 1e-9)
-          return spanViol(i, {spans[i]});
+          return spanViol(i, {spans[i]}, kInfinity, nullptr);
         const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-        return at.met ? spanViol(i, {at.span})
+        return at.met ? spanViol(i, {at.span}, kInfinity, nullptr)
                       : std::numeric_limits<double>::infinity();
       };
       std::vector<double> rr(n - 1), vv(n - 1, 0.0);
@@ -1289,6 +1370,53 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         rr[i] = radiusAt(i, target[i]);
         vv[i] = violAt(i, target[i]);
       }
+      // Both at a length a step on, the span shaped once for the two: a
+      // span the step did not go to is asked the same again at the next
+      // step, so its answer is kept until its length moves.
+      // A span's violation is wanted exactly only where it can win the
+      // step: asked against the best so far (`stopAbove`), one shown to be
+      // more is answered as that (`bound`), which loses the step as the
+      // exact one would.
+      struct Next {
+        bool known = false, met = true;
+        hermite::Span shape;
+        double r = 0.0;
+        bool vKnown = false, bound = false;
+        double v = 0.0;
+      };
+      std::vector<Next> next(n - 1);
+      const auto stepOn = [&](size_t i, double L,
+                              double stopAbove) -> const Next& {
+        Next& x = next[i];
+        if (!x.known) {
+          // radiusAt's and violAt's shape at L, made once for both
+          if (L <= taut[i] + 1e-9) {
+            x.shape = spans[i];
+          } else {
+            const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
+            x.met = at.met;
+            x.shape = at.span;
+          }
+          x.r = x.met ? hermite::MinRadius(x.shape) : 0.0;
+          x.known = true;
+        }
+        if (cf == nullptr || !x.met) {
+          x.v = cf == nullptr ? 0.0 : std::numeric_limits<double>::infinity();
+          return x;
+        }
+        if (x.vKnown && (!x.bound || x.v > stopAbove))
+          return x;
+        bool stopped = false;
+        x.v = spanViol(i, {x.shape}, stopAbove, &stopped);
+        // a bound the rounding left no more than `stopAbove`: exact
+        if (stopped && !(x.v > stopAbove)) {
+          x.v = spanViol(i, {x.shape}, kInfinity, nullptr);
+          stopped = false;
+        }
+        x.bound = stopped;
+        x.vKnown = true;
+        return x;
+      };
       constexpr int kSteps = 24;
       const double step = extra / kSteps;
       for (int k = 0; k < kSteps; k++) {
@@ -1296,8 +1424,12 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
         double bestV = std::numeric_limits<double>::infinity(), bestVj = 0.0;
         for (size_t j = 0; j + 1 < n; j++) {
-          const double rj = radiusAt(j, target[j] + step);
-          const double vj = violAt(j, target[j] + step);
+          // a violation more than this loses the step however much more
+          const double stopAbove =
+              cf != nullptr && std::isfinite(bestV) ? bestV + 1e-9 : kInfinity;
+          const Next at = stepOn(j, target[j] + step, stopAbove);
+          const double rj = at.r;
+          const double vj = at.v;
           double m = rj, mv = vj;
           for (size_t i = 0; i + 1 < n; i++)
             if (i != j) {
@@ -1320,6 +1452,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         target[best] += step;
         rr[best] = bestR;
         vv[best] = bestVj;
+        next[best] = Next{};
       }
     }
     for (size_t i = 0; i + 1 < n; i++) {

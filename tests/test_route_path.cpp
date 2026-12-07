@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
+#include <random>
 
 using Catch::Matchers::ContainsSubstring;
 constexpr double kPiOver2 = 1.5707963267948966;
@@ -412,4 +413,61 @@ TEST_CASE("Slack goes where it bends the run least, not into a fold",
   std::string why;
   CHECK_FALSE(Solve(slack, HoseSection(20.0), straight, &why));
   CHECK_THAT(why, ContainsSubstring("via point off"));
+}
+
+// The span's length and bending are the taut search's inner loop, worked out
+// a Gauss point at a time from weights computed once; they must be what
+// Span::D1 and D2 give, summed in the same order -- bit for bit where the
+// compiler does not fuse a multiply and an add (x86-64's baseline).
+TEST_CASE("A span's length and energy are D1's and D2's, bit for bit",
+          "[route]") {
+  // The 32-point Gauss-Legendre rule, as RouteHermite.cpp finds it.
+  constexpr int n = 32;
+  double x[n], w[n];
+  for (int i = 0; i < (n + 1) / 2; i++) {
+    double z = std::cos(M_PI * (i + 0.75) / (n + 0.5));
+    double pp = 0.0;
+    for (int it = 0; it < 100; it++) {
+      double p1 = 1.0, p2 = 0.0;
+      for (int j = 0; j < n; j++) {
+        const double p3 = p2;
+        p2 = p1;
+        p1 = ((2.0 * j + 1.0) * z * p2 - j * p3) / (j + 1);
+      }
+      pp = n * (z * p1 - p2) / (z * z - 1.0);
+      const double z1 = z;
+      z = z1 - p1 / pp;
+      if (std::abs(z - z1) < 1e-15)
+        break;
+    }
+    const double wt = 2.0 / ((1.0 - z * z) * pp * pp);
+    x[i] = 0.5 * (1.0 - z);
+    x[n - 1 - i] = 0.5 * (1.0 + z);
+    w[i] = w[n - 1 - i] = 0.5 * wt;
+  }
+  std::mt19937_64 rng(3);
+  std::uniform_real_distribution<double> u(-300.0, 300.0);
+  for (int k = 0; k < 500; k++) {
+    route::hermite::Span s;
+    s.p0 = {u(rng), u(rng), u(rng)};
+    s.p1 = {u(rng), u(rng), u(rng)};
+    s.m0 = {u(rng), u(rng), u(rng)};
+    s.m1 = k % 7 == 0 ? glm::dvec3(0.0) : glm::dvec3(u(rng), u(rng), u(rng));
+    double L = 0.0, E = 0.0;
+    for (int i = 0; i < n; i++) {
+      const glm::dvec3 d1 = s.D1(x[i]), d2 = s.D2(x[i]);
+      const double sp = glm::length(d1);
+      L += w[i] * sp;
+      const double c = glm::length(glm::cross(d1, d2));
+      const double spf = std::max(sp, 1e-9);
+      E += w[i] * c * c / (spf * spf * spf * spf * spf);
+    }
+#if defined(__x86_64__) && !defined(__FMA__)
+    CHECK(route::hermite::Length(s) == L);
+    CHECK(route::hermite::Energy(s) == E);
+#else
+    CHECK_THAT(route::hermite::Length(s), WithinRel(L, 1e-13));
+    CHECK_THAT(route::hermite::Energy(s), WithinRel(E, 1e-12));
+#endif
+  }
 }

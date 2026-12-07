@@ -6,6 +6,7 @@
 #include "core/Parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -326,12 +327,24 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
     t.c = glm::dvec3(tess.vertices[tess.indices[i + 2]].position);
     t.lo = glm::min(t.a, glm::min(t.b, t.c));
     t.hi = glm::max(t.a, glm::max(t.b, t.c));
+    {
+      // Only where the cross product fixes the direction to well under the
+      // float the normal is kept in (1e-4 of a right angle: an error of
+      // 1e-12 rad); a sliver keeps zero and is never skipped by its plane.
+      const glm::dvec3 ab = t.b - t.a, ac = t.c - t.a;
+      const glm::dvec3 nn = glm::cross(ab, ac);
+      const double ln = glm::length(nn);
+      if (ln > 1e-4 * glm::length(ab) * glm::length(ac) && ln > 0.0)
+        t.n = glm::vec3(nn / ln);
+    }
     lo = glm::min(lo, t.lo);
     hi = glm::max(hi, t.hi);
     mesh->m_tris.push_back(t);
   }
   mesh->m_min = lo;
   mesh->m_max = hi;
+  mesh->m_centre = 0.5 * (lo + hi);
+  mesh->m_halfDiagonal = 0.5 * glm::length(hi - lo);
   mesh->m_deflection = stated ? deflectionMm : glm::length(hi - lo) * 0.002;
 
   mesh->m_order.resize(mesh->m_tris.size());
@@ -813,26 +826,273 @@ Mesh::Near Mesh::Nearest(const glm::dmat4& xfA, const Mesh& other,
   return out;
 }
 
+namespace {
+
+// Whether triangle a-b-c meets the box of half-size `h` round `centre` (the
+// separating axes of Akenine-Moller: the box's three, the triangle's normal
+// and the nine edge-by-axis crosses). The caller grows `h` by a margin, so
+// a triangle that only grazes a cell is counted in it.
+bool TriangleMeetsBox(const glm::dvec3& centre, const glm::dvec3& h,
+                      const glm::dvec3& a, const glm::dvec3& b,
+                      const glm::dvec3& c) {
+  const glm::dvec3 v0 = a - centre, v1 = b - centre, v2 = c - centre;
+  for (int k = 0; k < 3; k++) {
+    const double lo = std::min({v0[k], v1[k], v2[k]});
+    const double hi = std::max({v0[k], v1[k], v2[k]});
+    if (lo > h[k] || hi < -h[k])
+      return false;
+  }
+  const glm::dvec3 e[3] = {v1 - v0, v2 - v1, v0 - v2};
+  for (int i = 0; i < 3; i++)
+    for (int k = 0; k < 3; k++) {
+      glm::dvec3 unit(0.0);
+      unit[k] = 1.0;
+      const glm::dvec3 ax = glm::cross(unit, e[i]);
+      const double p0 = glm::dot(ax, v0), p1 = glm::dot(ax, v1),
+                   p2 = glm::dot(ax, v2);
+      const double r =
+          h.x * std::abs(ax.x) + h.y * std::abs(ax.y) + h.z * std::abs(ax.z);
+      if (std::min({p0, p1, p2}) > r || std::max({p0, p1, p2}) < -r)
+        return false;
+    }
+  const glm::dvec3 n = glm::cross(e[0], e[1]);
+  const double d = glm::dot(n, v0);
+  const double r =
+      h.x * std::abs(n.x) + h.y * std::abs(n.y) + h.z * std::abs(n.z);
+  return std::abs(d) <= r;
+}
+
+// Each triangle once a query, though it crosses several cells: a stamp per
+// triangle, the query's number in it once seen. Per thread, as the queries
+// are.
+thread_local std::vector<uint32_t> tlStamp;
+thread_local uint32_t tlEpoch = 0;
+uint32_t NextEpoch(size_t triangles) {
+  if (tlStamp.size() < triangles)
+    tlStamp.resize(triangles, 0);
+  if (++tlEpoch == 0) {
+    std::fill(tlStamp.begin(), tlStamp.end(), 0);
+    tlEpoch = 1;
+  }
+  return tlEpoch;
+}
+
+// Below this many triangles the tree is fast enough. (A thin tube of a few
+// hundred slivers is not: the clearance's queries on the car's cables
+// walked hundreds of its boxes a point.)
+constexpr size_t kGridMinTriangles = 64;
+
+} // namespace
+
+const Mesh::PointGrid* Mesh::Grid() const {
+  if (m_tris.size() < kGridMinTriangles)
+    return nullptr;
+  std::call_once(m_gridOnce, [&] {
+    auto g = std::make_unique<PointGrid>();
+    const glm::dvec3 ext = glm::max(m_max - m_min, glm::dvec3(1e-6));
+    const double big = std::max({ext.x, ext.y, ext.z});
+    // The finest cell whose grid has no more cells than a few a triangle.
+    const double target = std::clamp<double>(
+        4.0 * static_cast<double>(m_tris.size()), 4096.0, 2097152.0);
+    const auto cells = [&](double h) {
+      return std::max(1.0, std::ceil(ext.x / h)) *
+             std::max(1.0, std::ceil(ext.y / h)) *
+             std::max(1.0, std::ceil(ext.z / h));
+    };
+    double lo = big * 1e-6, hi = big;
+    for (int i = 0; i < 60; i++) {
+      const double mid = std::sqrt(lo * hi);
+      (cells(mid) > target ? lo : hi) = mid;
+    }
+    for (int attempt = 0; attempt < 8; attempt++) {
+      const double h = hi;
+      g->cell = h;
+      g->nx = static_cast<int>(std::max(1.0, std::ceil(ext.x / h)));
+      g->ny = static_cast<int>(std::max(1.0, std::ceil(ext.y / h)));
+      g->nz = static_cast<int>(std::max(1.0, std::ceil(ext.z / h)));
+      // centred on the box, so the box is inside it with room each side
+      const glm::dvec3 span(g->nx * h, g->ny * h, g->nz * h);
+      g->origin = 0.5 * (m_min + m_max) - 0.5 * span;
+      const double grow = 1e-6 * h + 1e-9;
+      const glm::dvec3 half(0.5 * h + grow);
+      const auto clampCell = [](double v, int n) {
+        return std::clamp(static_cast<int>(std::floor(v)), 0, n - 1);
+      };
+      std::vector<std::vector<uint32_t>> per(static_cast<size_t>(g->nx) *
+                                             g->ny * g->nz);
+      size_t refs = 0;
+      const size_t cap = 24 * m_tris.size() + 4096;
+      bool over = false;
+      for (uint32_t t = 0; t < m_tris.size() && !over; t++) {
+        const Tri& tr = m_tris[t];
+        const int i0 = clampCell((tr.lo.x - grow - g->origin.x) / h, g->nx),
+                  i1 = clampCell((tr.hi.x + grow - g->origin.x) / h, g->nx),
+                  j0 = clampCell((tr.lo.y - grow - g->origin.y) / h, g->ny),
+                  j1 = clampCell((tr.hi.y + grow - g->origin.y) / h, g->ny),
+                  k0 = clampCell((tr.lo.z - grow - g->origin.z) / h, g->nz),
+                  k1 = clampCell((tr.hi.z + grow - g->origin.z) / h, g->nz);
+        for (int k = k0; k <= k1; k++)
+          for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++) {
+              const glm::dvec3 centre =
+                  g->origin +
+                  glm::dvec3((i + 0.5) * h, (j + 0.5) * h, (k + 0.5) * h);
+              if (!TriangleMeetsBox(centre, half, tr.a, tr.b, tr.c))
+                continue;
+              per[(static_cast<size_t>(k) * g->ny + j) * g->nx + i].push_back(
+                  t);
+              if (++refs > cap)
+                over = true;
+            }
+      }
+      if (over) {
+        // slivers crossing too many cells: coarser
+        hi *= 1.5;
+        continue;
+      }
+      g->start.assign(per.size() + 1, 0);
+      g->tris.reserve(refs);
+      for (size_t c = 0; c < per.size(); c++) {
+        g->start[c] = static_cast<uint32_t>(g->tris.size());
+        g->tris.insert(g->tris.end(), per[c].begin(), per[c].end());
+      }
+      const auto down = [](double v) {
+        float f = static_cast<float>(v);
+        return static_cast<double>(f) > v
+                   ? std::nextafter(f, -std::numeric_limits<float>::infinity())
+                   : f;
+      };
+      const auto up = [](double v) {
+        float f = static_cast<float>(v);
+        return static_cast<double>(f) < v
+                   ? std::nextafter(f, std::numeric_limits<float>::infinity())
+                   : f;
+      };
+      g->boxes.reserve(g->tris.size());
+      for (const uint32_t t : g->tris) {
+        const Tri& tr = m_tris[t];
+        g->boxes.push_back({down(tr.lo.x), down(tr.lo.y), down(tr.lo.z),
+                            up(tr.hi.x), up(tr.hi.y), up(tr.hi.z)});
+      }
+      g->start[per.size()] = static_cast<uint32_t>(g->tris.size());
+      m_grid = std::move(g);
+      m_gridMade.store(m_grid.get(), std::memory_order_release);
+      return;
+    }
+  });
+  return m_grid.get();
+}
+
+bool Mesh::GridDistance(const glm::dvec3& point, double margin,
+                        double& best2) const {
+  const PointGrid* g = Grid();
+  if (g == nullptr)
+    return false;
+  // Every triangle with a point nearer than the bound has that point in a
+  // cell of this range (grown a micrometre: no rounding of the bound or of
+  // the cells' edges loses one).
+  const double r = std::sqrt(best2) * (1.0 + 1e-12) + 1e-6;
+  const double h = g->cell;
+  const glm::dvec3 lo = (point - r - g->origin) / h;
+  const glm::dvec3 hi = (point + r - g->origin) / h;
+  if (hi.x < 0.0 || hi.y < 0.0 || hi.z < 0.0 || lo.x >= g->nx ||
+      lo.y >= g->ny || lo.z >= g->nz)
+    return true; // nothing of the mesh within the bound
+  const auto at = [](double v, int n) {
+    return std::clamp(static_cast<int>(std::floor(v)), 0, n - 1);
+  };
+  const int i0 = at(lo.x, g->nx), i1 = at(hi.x, g->nx);
+  const int j0 = at(lo.y, g->ny), j1 = at(hi.y, g->ny);
+  const int k0 = at(lo.z, g->nz), k1 = at(hi.z, g->nz);
+  if (static_cast<double>(i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1) > 512.0)
+    return false;
+  const uint32_t epoch = NextEpoch(m_tris.size());
+  std::vector<uint32_t>& stamp = tlStamp;
+  const auto boxD2 = [&](const glm::dvec3& blo, const glm::dvec3& bhi) {
+    const glm::dvec3 d = glm::max(glm::max(blo - point, point - bhi), 0.0);
+    return glm::dot(d, d);
+  };
+  // A cell no nearer than the best so far holds no nearer point of a
+  // triangle: the triangle's nearest point is in a cell of its own, asked
+  // there. (Its box grown as the triangles' cells were, so no rounding
+  // skips one.)
+  const double grow = 1e-6 * h + 1e-9;
+  for (int k = k0; k <= k1; k++)
+    for (int j = j0; j <= j1; j++)
+      for (int i = i0; i <= i1; i++) {
+        const glm::dvec3 clo =
+            g->origin + glm::dvec3(i * h, j * h, k * h) - grow;
+        if (boxD2(clo, clo + (h + 2.0 * grow)) >= best2)
+          continue;
+        const size_t c = (static_cast<size_t>(k) * g->ny + j) * g->nx + i;
+        for (uint32_t q = g->start[c]; q < g->start[c + 1]; q++) {
+          // the float box holds the triangle's: no nearer than the triangle
+          const std::array<float, 6>& bx = g->boxes[q];
+          if (boxD2(glm::dvec3(bx[0], bx[1], bx[2]),
+                    glm::dvec3(bx[3], bx[4], bx[5])) >= best2)
+            continue;
+          const uint32_t ti = g->tris[q];
+          if (stamp[ti] == epoch)
+            continue;
+          stamp[ti] = epoch;
+          const Tri& t = m_tris[ti];
+          const double plane =
+              std::abs(glm::dot(glm::dvec3(t.n), point - t.a)) - margin;
+          if (plane > 0.0 && plane * plane >= best2)
+            continue;
+          const glm::dvec3 cq = ClosestOnTriangle(point, t.a, t.b, t.c);
+          best2 = std::min(best2, glm::dot(cq - point, cq - point));
+        }
+      }
+  return true;
+}
+
 double Mesh::DistanceTo(const glm::dvec3& point, double below) const {
   if (m_tris.empty() || m_nodes.empty() || !(below > 0.0))
     return std::numeric_limits<double>::infinity();
   double best2 = std::isfinite(below) ? below * below : 1e300;
   const double start2 = best2;
-  // Nearer child first, pruned at the best so far, as Walk does.
-  std::vector<uint32_t> stack{0};
+  // The plane bound's margin: a float normal is off the true one by under
+  // 1.2e-7, which moves a dot product with p - a (no longer than the
+  // distance to the box's middle and half its diagonal) by under that times
+  // the length; and a micrometre, so that a triangle the bound skips is one
+  // whose own distance, as ClosestOnTriangle computes it, is further than
+  // the best so far -- the answer is the one the walk without the bound
+  // gives, bit for bit.
+  const double margin =
+      2.5e-7 * (glm::length(point - m_centre) + m_halfDiagonal) + 1e-6;
+  // Bounded, a large mesh answers from its grid; the same triangles within
+  // the bound are measured, so the same least.
+  if (std::isfinite(below) && GridDistance(point, margin, best2)) {
+    if (best2 >= start2)
+      return std::numeric_limits<double>::infinity();
+    return std::sqrt(best2);
+  }
+  // Nearer child first, pruned at the best so far, as Walk does. Each node
+  // goes on the stack with its box's distance, worked out once: the best
+  // only falls, so a child already no nearer than it when pushed never
+  // would be, and is not pushed. The tree is at most 24 deep, so the stack
+  // holds at most 26.
   const auto boxD2 = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
     const glm::dvec3 d = glm::max(glm::max(lo - point, point - hi), 0.0);
     return glm::dot(d, d);
   };
-  while (!stack.empty()) {
-    const Node& n = m_nodes[stack.back()];
-    stack.pop_back();
-    if (boxD2(n.lo, n.hi) >= best2)
+  std::array<std::pair<uint32_t, double>, 64> stack;
+  size_t top = 0;
+  stack[top++] = {0, boxD2(m_nodes[0].lo, m_nodes[0].hi)};
+  while (top > 0) {
+    const auto [ni, nd2] = stack[--top];
+    const Node& n = m_nodes[ni];
+    if (nd2 >= best2)
       continue;
     if (n.count > 0) {
       for (uint32_t i = 0; i < n.count; i++) {
         const Tri& t = m_tris[m_order[n.start + i]];
         if (boxD2(t.lo, t.hi) >= best2)
+          continue;
+        const double plane =
+            std::abs(glm::dot(glm::dvec3(t.n), point - t.a)) - margin;
+        if (plane > 0.0 && plane * plane >= best2)
           continue;
         const glm::dvec3 q = ClosestOnTriangle(point, t.a, t.b, t.c);
         best2 = std::min(best2, glm::dot(q - point, q - point));
@@ -841,9 +1101,16 @@ double Mesh::DistanceTo(const glm::dvec3& point, double below) const {
     }
     const Node& l = m_nodes[n.left];
     const Node& r = m_nodes[n.right];
-    const bool leftFirst = boxD2(l.lo, l.hi) <= boxD2(r.lo, r.hi);
-    stack.push_back(leftFirst ? n.right : n.left);
-    stack.push_back(leftFirst ? n.left : n.right);
+    const double ld2 = boxD2(l.lo, l.hi), rd2 = boxD2(r.lo, r.hi);
+    const bool leftFirst = ld2 <= rd2;
+    const std::pair<uint32_t, double> closer{leftFirst ? n.left : n.right,
+                                             leftFirst ? ld2 : rd2};
+    const std::pair<uint32_t, double> further{leftFirst ? n.right : n.left,
+                                              leftFirst ? rd2 : ld2};
+    if (further.second < best2)
+      stack[top++] = further;
+    if (closer.second < best2)
+      stack[top++] = closer;
   }
   if (best2 >= start2)
     return std::numeric_limits<double>::infinity();
@@ -908,56 +1175,107 @@ bool Mesh::Contains(const glm::dvec3& point) const {
       glm::normalize(glm::dvec3(1.0, 0.013, 0.007)),
       glm::normalize(glm::dvec3(0.011, 1.0, 0.017)),
       glm::normalize(glm::dvec3(0.019, 0.009, 1.0))};
+  // The grid, where a distance query has made it: the cells the ray passes
+  // hold every triangle it can cross, each tested as the tree's walk tests
+  // it, so the count is the same.
+  const PointGrid* grid = m_gridMade.load(std::memory_order_acquire);
   int inside = 0;
-  for (const glm::dvec3& dir : dirs) {
+  for (int di = 0; di < 3; di++) {
+    const glm::dvec3& dir = dirs[di];
     int crossings = 0;
-    // Down the tree: only the boxes the ray passes through (a slab test),
-    // so a point costs the triangles along its ray, not every triangle.
-    const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
-    const auto hits = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
-      double t0 = 0.0, t1 = 1e300;
-      for (int k = 0; k < 3; ++k) {
-        double a = (lo[k] - point[k]) * inv[k];
-        double b = (hi[k] - point[k]) * inv[k];
-        if (a > b)
-          std::swap(a, b);
-        t0 = std::max(t0, a);
-        t1 = std::min(t1, b);
-        if (t0 > t1)
-          return false;
-      }
-      return true;
+    // Möller–Trumbore, front and back faces alike.
+    const auto crosses = [&](const Tri& t) {
+      const glm::dvec3 e1 = t.b - t.a, e2 = t.c - t.a;
+      const glm::dvec3 p = glm::cross(dir, e2);
+      const double det = glm::dot(e1, p);
+      if (std::abs(det) < 1e-12)
+        return false;
+      const double invDet = 1.0 / det;
+      const glm::dvec3 tv = point - t.a;
+      const double u = glm::dot(tv, p) * invDet;
+      if (u < 0.0 || u > 1.0)
+        return false;
+      const glm::dvec3 q = glm::cross(tv, e1);
+      const double v = glm::dot(dir, q) * invDet;
+      if (v < 0.0 || u + v > 1.0)
+        return false;
+      return glm::dot(e2, q) * invDet > 1e-9;
     };
-    std::vector<uint32_t> stack{0};
-    while (!stack.empty()) {
-      const Node& n = m_nodes[stack.back()];
-      stack.pop_back();
-      if (!hits(n.lo, n.hi))
-        continue;
-      if (n.count == 0) {
-        stack.push_back(n.left);
-        stack.push_back(n.right);
-        continue;
+    if (grid != nullptr) {
+      // Slab by slab along the ray's main axis (each ray's every component
+      // is positive), the cells across each slab that the ray's stretch in
+      // it can touch, grown as the triangles' cells were.
+      const int k = di, a = (di + 1) % 3, b = (di + 2) % 3;
+      const int n[3] = {grid->nx, grid->ny, grid->nz};
+      const double h = grid->cell;
+      const glm::dvec3& o = grid->origin;
+      const double grow = 1e-6 * h + 1e-9;
+      const uint32_t epoch = NextEpoch(m_tris.size());
+      const auto cellOf = [&](double v, int axis) {
+        return std::clamp(static_cast<int>(std::floor((v - o[axis]) / h)), 0,
+                          n[axis] - 1);
+      };
+      for (int ik = cellOf(point[k], k); ik < n[k]; ik++) {
+        const double s0 = std::max(point[k], o[k] + ik * h);
+        const double s1 = o[k] + (ik + 1) * h;
+        const double t0 = (s0 - point[k]) / dir[k];
+        const double t1 = (s1 - point[k]) / dir[k] + grow;
+        const double a0 = point[a] + dir[a] * t0 - grow;
+        const double a1 = point[a] + dir[a] * t1 + grow;
+        const double b0 = point[b] + dir[b] * t0 - grow;
+        const double b1 = point[b] + dir[b] * t1 + grow;
+        if (a0 > o[a] + n[a] * h || b0 > o[b] + n[b] * h)
+          break; // off the grid, and only further off from here
+        int idx[3];
+        idx[k] = ik;
+        for (int ia = cellOf(a0, a); ia <= cellOf(a1, a); ia++)
+          for (int ib = cellOf(b0, b); ib <= cellOf(b1, b); ib++) {
+            idx[a] = ia;
+            idx[b] = ib;
+            const size_t c =
+                (static_cast<size_t>(idx[2]) * n[1] + idx[1]) * n[0] + idx[0];
+            for (uint32_t q = grid->start[c]; q < grid->start[c + 1]; q++) {
+              const uint32_t ti = grid->tris[q];
+              if (tlStamp[ti] == epoch)
+                continue;
+              tlStamp[ti] = epoch;
+              if (crosses(m_tris[ti]))
+                crossings++;
+            }
+          }
       }
-      for (uint32_t i = 0; i < n.count; i++) {
-        const Tri& t = m_tris[m_order[n.start + i]];
-        // Möller–Trumbore, front and back faces alike.
-        const glm::dvec3 e1 = t.b - t.a, e2 = t.c - t.a;
-        const glm::dvec3 p = glm::cross(dir, e2);
-        const double det = glm::dot(e1, p);
-        if (std::abs(det) < 1e-12)
+    } else {
+      // Down the tree: only the boxes the ray passes through (a slab test),
+      // so a point costs the triangles along its ray, not every triangle.
+      const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+      const auto hits = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
+        double t0 = 0.0, t1 = 1e300;
+        for (int k = 0; k < 3; ++k) {
+          double a = (lo[k] - point[k]) * inv[k];
+          double b = (hi[k] - point[k]) * inv[k];
+          if (a > b)
+            std::swap(a, b);
+          t0 = std::max(t0, a);
+          t1 = std::min(t1, b);
+          if (t0 > t1)
+            return false;
+        }
+        return true;
+      };
+      std::vector<uint32_t> stack{0};
+      while (!stack.empty()) {
+        const Node& nd = m_nodes[stack.back()];
+        stack.pop_back();
+        if (!hits(nd.lo, nd.hi))
           continue;
-        const double invDet = 1.0 / det;
-        const glm::dvec3 tv = point - t.a;
-        const double u = glm::dot(tv, p) * invDet;
-        if (u < 0.0 || u > 1.0)
+        if (nd.count == 0) {
+          stack.push_back(nd.left);
+          stack.push_back(nd.right);
           continue;
-        const glm::dvec3 q = glm::cross(tv, e1);
-        const double v = glm::dot(dir, q) * invDet;
-        if (v < 0.0 || u + v > 1.0)
-          continue;
-        if (glm::dot(e2, q) * invDet > 1e-9)
-          crossings++;
+        }
+        for (uint32_t i = 0; i < nd.count; i++)
+          if (crosses(m_tris[m_order[nd.start + i]]))
+            crossings++;
       }
     }
     if (crossings % 2 == 1)

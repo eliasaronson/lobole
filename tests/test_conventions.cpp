@@ -1488,6 +1488,11 @@ TEST_CASE("the model is double: no float type in a model header",
        "one value an element, which the mesh view colours by"},
       {"src/core/fem/FemMeshReport.h", "std::vector<float> size;",
        "one value an element, which the mesh view colours by"},
+      // Bounds a distance query prunes by, never a distance it answers.
+      {"src/core/MeshCollide.h", "glm::vec3 n{0.0f};",
+       "a triangle's plane bound, taken less a margin for the rounding"},
+      {"src/core/MeshCollide.h", "std::vector<std::array<float, 6>> boxes;",
+       "a grid entry's box rounded outward: a lower bound only"},
       // What the viewport draws over a feature.
       {"src/core/features/ThreadFeature.h", "glm::vec3 origin{0.0f};",
        "the cosmetic thread the viewport draws"},

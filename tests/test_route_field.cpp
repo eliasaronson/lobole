@@ -188,6 +188,81 @@ TEST_CASE("Mesh::ClosestTo finds DistanceTo's point, inside and out",
   }
 }
 
+// DistanceTo within a bound answers from a mesh's grid of cells, its tree
+// walked with each node's box measured once, and a triangle whose plane
+// alone is further than the best skipped; Contains, once the grid is made,
+// counts the triangles of the cells its rays pass. None of it may change
+// an answer: the least of the same triangles, bit for bit, against
+// ClosestTo's plain walk of the tree, and the same inside or out as the
+// tree's ray count -- on long slivers (thin tubes turned off the axes: the
+// frame's are what the grid is for), a sphere, and a box.
+TEST_CASE("DistanceTo within a bound is the plain walk's least, bit for bit",
+          "[route][collide]") {
+  // a frame of thin tubes, each turned off the axes
+  std::vector<CADShape> tubes;
+  for (int i = 0; i < 6; i++) {
+    CADShape t = CADKernel::Instance().CreateCylinder(
+        glm::dvec3(40.0 * i, 0, 0), glm::dvec3(0, 0, 1), 6.0, 600.0);
+    t.RotateAbout(glm::dvec3(40.0 * i, 0, 0),
+                  glm::normalize(glm::dvec3(1, -1 + 0.3 * i, 0.3)),
+                  0.5 + 0.15 * i);
+    tubes.push_back(t);
+  }
+  const std::vector<std::shared_ptr<const collide::Mesh>> meshes = {
+      collide::Mesh::Build(CADShape::CompoundOf(tubes), 0.02),
+      collide::Mesh::Build(
+          CADKernel::Instance().CreateSphere({10, -5, 3}, 40.0), 0.05),
+      collide::Mesh::Build(CADKernel::Instance().CreateBox(
+          glm::dvec3(-10, -15, -20), glm::dvec3(10, 15, 20)))};
+  // the first two are large enough to have a grid
+  REQUIRE(meshes[0]->TriangleCount() >= 512);
+  REQUIRE(meshes[1]->TriangleCount() >= 512);
+  std::mt19937_64 rng(11);
+  size_t compared = 0, within = 0, insides = 0;
+  for (const auto& mesh : meshes) {
+    const glm::dvec3 lo = mesh->Min() - 40.0, hi = mesh->Max() + 40.0;
+    std::uniform_real_distribution<double> ux(lo.x, hi.x), uy(lo.y, hi.y),
+        uz(lo.z, hi.z);
+    std::vector<glm::dvec3> points;
+    for (int i = 0; i < 1500; i++)
+      points.emplace_back(ux(rng), uy(rng), uz(rng));
+    // and points on the mesh's box's middle lines, where rays graze
+    for (int i = 0; i <= 40; i++) {
+      const glm::dvec3 m = 0.5 * (mesh->Min() + mesh->Max());
+      points.push_back(m + (mesh->Max() - mesh->Min()) *
+                               glm::dvec3(i / 40.0 - 0.5, 0.0, 0.0));
+    }
+    // inside or out by the tree, before any bounded query made the grid
+    std::vector<char> treeInside;
+    for (const glm::dvec3& p : points)
+      treeInside.push_back(mesh->Contains(p) ? 1 : 0);
+    for (const glm::dvec3& p : points) {
+      const collide::Mesh::PointHit plain = mesh->ClosestTo(p);
+      REQUIRE(plain.found);
+      for (const double below : {0.5, 3.0, 11.0, 25.0, 70.0}) {
+        const double d = mesh->DistanceTo(p, below);
+        compared++;
+        if (plain.distance < below) {
+          within++;
+          CHECK(d == plain.distance); // the same bits
+        } else {
+          CHECK(std::isinf(d));
+        }
+      }
+      CHECK(mesh->DistanceTo(p) == plain.distance);
+    }
+    // and by the grid the queries made
+    for (size_t i = 0; i < points.size(); i++) {
+      CHECK((mesh->Contains(points[i]) ? 1 : 0) == treeInside[i]);
+      insides += treeInside[i];
+    }
+  }
+  // enough of them found something within the bound, or were inside, to
+  // mean it
+  CHECK(within > compared / 10);
+  CHECK(insides > 40);
+}
+
 TEST_CASE("A hose that bows into a block with slack is built clear of it",
           "[route]") {
   Arch s;

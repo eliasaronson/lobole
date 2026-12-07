@@ -19,6 +19,11 @@ namespace {
 // ten times the chord for the taut run.
 template <int N> struct Rule {
   std::array<double, N> x{}, w{};
+  // Span::D1's and D2's weights of p0, m0, p1 and m1 at each x, computed as
+  // they compute them: LengthEnergy is the search's inner loop (thousands
+  // of evaluations a taut span), and its sums are D1's and D2's, bit for
+  // bit, without the weights worked out again at every point.
+  std::array<double, N> a1{}, b1{}, c1{}, e1{}, a2{}, b2{}, c2{}, e2{};
   Rule() {
     const int n = N;
     for (int i = 0; i < (n + 1) / 2; i++) {
@@ -43,6 +48,17 @@ template <int N> struct Rule {
       x[n - 1 - i] = 0.5 * (1.0 + z);
       w[i] = w[n - 1 - i] = 0.5 * wt;
     }
+    for (int i = 0; i < n; i++) {
+      const double t = x[i], t2 = t * t;
+      a1[i] = 6 * t2 - 6 * t;
+      b1[i] = 3 * t2 - 4 * t + 1;
+      c1[i] = -6 * t2 + 6 * t;
+      e1[i] = 3 * t2 - 2 * t;
+      a2[i] = 12 * t - 6;
+      b2[i] = 6 * t - 4;
+      c2[i] = -12 * t + 6;
+      e2[i] = 6 * t - 2;
+    }
   }
 };
 
@@ -51,20 +67,45 @@ template <int N> const Rule<N>& GaussRule() {
   return rule;
 }
 
-// Length and integral(kappa^2 ds) in one pass.
+// Length and integral(kappa^2 ds) in one pass. Each point's terms are
+// worked out first, as glm works out s.D1(t), s.D2(t), their lengths and
+// cross product, component by component in the same order (so the same
+// bits), in a loop of independent points the compiler can pair; then summed
+// in order.
 template <int N = 32> void LengthEnergy(const Span& s, double& L, double& E) {
   const Rule<N>& g = GaussRule<N>();
+  alignas(16) double lw[N], ew[N];
+  const double p0x = s.p0.x, p0y = s.p0.y, p0z = s.p0.z;
+  const double m0x = s.m0.x, m0y = s.m0.y, m0z = s.m0.z;
+  const double p1x = s.p1.x, p1y = s.p1.y, p1z = s.p1.z;
+  const double m1x = s.m1.x, m1y = s.m1.y, m1z = s.m1.z;
+  for (int i = 0; i < N; i++) {
+    const double a1 = g.a1[i], b1 = g.b1[i], c1 = g.c1[i], e1 = g.e1[i];
+    const double a2 = g.a2[i], b2 = g.b2[i], c2 = g.c2[i], e2 = g.e2[i];
+    const double d1x = a1 * p0x + b1 * m0x + c1 * p1x + e1 * m1x;
+    const double d1y = a1 * p0y + b1 * m0y + c1 * p1y + e1 * m1y;
+    const double d1z = a1 * p0z + b1 * m0z + c1 * p1z + e1 * m1z;
+    const double d2x = a2 * p0x + b2 * m0x + c2 * p1x + e2 * m1x;
+    const double d2y = a2 * p0y + b2 * m0y + c2 * p1y + e2 * m1y;
+    const double d2z = a2 * p0z + b2 * m0z + c2 * p1z + e2 * m1z;
+    // glm::length(d1): sqrt(dot), dot summed x + y + z
+    const double sp = std::sqrt(d1x * d1x + d1y * d1y + d1z * d1z);
+    // glm::cross(d1, d2)
+    const double cx = d1y * d2z - d2y * d1z;
+    const double cy = d1z * d2x - d2z * d1x;
+    const double cz = d1x * d2y - d2x * d1y;
+    const double c = std::sqrt(cx * cx + cy * cy + cz * cz);
+    lw[i] = g.w[i] * sp;
+    // kappa^2 ds = |d1 x d2|^2 / |d1|^5 dt; a cusp's speed floored so a
+    // degenerate member reads as very bent, not as NaN.
+    const double spf = sp < 1e-9 ? 1e-9 : sp; // std::max(sp, 1e-9)
+    ew[i] = g.w[i] * c * c / (spf * spf * spf * spf * spf);
+  }
   L = 0.0;
   E = 0.0;
   for (int i = 0; i < N; i++) {
-    const glm::dvec3 d1 = s.D1(g.x[i]), d2 = s.D2(g.x[i]);
-    const double sp = glm::length(d1);
-    L += g.w[i] * sp;
-    const double c = glm::length(glm::cross(d1, d2));
-    // kappa^2 ds = |d1 x d2|^2 / |d1|^5 dt; a cusp's speed floored so a
-    // degenerate member reads as very bent, not as NaN.
-    const double spf = std::max(sp, 1e-9);
-    E += g.w[i] * c * c / (spf * spf * spf * spf * spf);
+    L += lw[i];
+    E += ew[i];
   }
 }
 

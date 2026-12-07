@@ -81,6 +81,14 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
     // segment between them crosses no surface), so the ray count that says
     // inside or out is asked again only near a surface. The probes run
     // along the run in order.
+    //
+    // Which points are asked and which inherit is part of the answer: a
+    // body whose ray count disagrees with itself across a segment no
+    // surface crosses (solids overlapping in one body) answers by where it
+    // was asked. So `below`, and with it the chain, is the same however a
+    // caller asks: a shortcut that narrows it for one caller (a bound from
+    // another span, the least of the bodies before) changed a hose's run
+    // over a motion.
     bool chain = false, chainInside = false;
     glm::dvec3 chainAt{0.0};
     double chainBelow = 0.0;

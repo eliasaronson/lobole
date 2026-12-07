@@ -459,7 +459,27 @@ probe nearer than the place to beat (`Field::Least`'s `stopBelowMm`), and
 a place stops at the first span that says it cannot beat the best. A
 span's taut shape is kept by its ends while its via is searched, and
 refined from the shape it had at the place before (`hermite::TautNear`);
-a steering point goes on the way it last went first. With 10 mm on all
+a steering point goes on the way it last went first. The searches that
+compare a score with the best so far ask the field only as far as the
+comparison needs, and answer as a search asking every value exactly
+would: a via's turn (`MinimiseScalar` asks each place against the value
+it is compared with, and a place's spans stop at the first probe that
+shows it cannot win) and a length step's span (asked only until it is
+shown to lose the step). Under those, a mesh of more than a few dozen
+triangles answers a bounded distance from a grid of the cells its
+triangles cross, skipping a cell or a triangle (by its plane) further
+than the best (`collide::Mesh::DistanceTo`: the tree of boxes served the
+frame's tube sides and the cables badly, each sliver's box as long as
+its tube), and once made the grid serves the inside-or-out ray count
+too; and the taut span's length and bending sum precomputed Gauss
+weights in a loop the compiler pairs. (A bound narrowed for one caller --
+the least of the bodies already walked, or a span asked only for more
+than its neighbour's violation -- was faster again and changed a hose's
+run over a motion: which points the inside-or-out count is asked at is
+part of the answer where a body's solids overlap, so the bound a body is
+walked within is the same however it is asked.) Each is the same answer
+bit for bit (`tests/test_route_field.cpp`, `tests/test_route_path.cpp`, and the
+car's runs compared run for run: [In the GUI](#in-the-gui)). With 10 mm on all
 33 hoses and cables of the car's systems project, one `set_route` each:
 3.1 s with the bodies' meshes cached (blind, 0.26 s), 7.2 s in a fresh
 process, about 4 s of it meshing the bodies near the runs once
@@ -739,13 +759,25 @@ panel `src/ui/RoutePanel.cpp`).
     of it nearer a body than the clearance is drawn over it in the error
     colour, and its steering points as dots. A route whose solve still
     waits for a worker is not taken again that frame. Each solve's time
-    on its worker is kept (`RouteSession::liveSolveMs`). On the car with
-    10 mm on all 33 runs, the whole systems sub-assembly dragged (every
-    run re-solved, four workers, the GUI suite's software renderer
-    sharing the cores): a live solve 40-50 ms at the median and 180-310
-    ms at the 95th percentile, the loom's up to a second; the frame's own
-    work for it (`UpdateLiveRoutes`) about 3 ms median, 10 ms at the 95th
-    percentile, against 1 and 2 blind.
+    on its worker is kept (`RouteSession::liveSolveMs`). The frame's own
+    work for it (`UpdateLiveRoutes`) on the car, 10 mm on every run and
+    the systems sub-assembly dragged, was about 3 ms median and 10 ms at
+    the 95th percentile, against 1 and 2 blind. What a live solve costs
+    is measured off the GUI by `[.route_live_bench]`
+    (`tests/test_route_live_bench.cpp`): a project's assembly opened, its
+    hoses and cables set to a clearance, one occurrence dragged frame by
+    frame and every run solved as a live worker solves it (one thread,
+    the field taken over the region its run read), the thread's CPU time
+    per solve, and with `LOBOLE_ROUTE_BENCH_DUMP` every run built written
+    out at full precision, so two builds' runs are compared with `cmp`.
+    On the car (35 hoses and cables at 10 mm, the systems dragged 12
+    frames of 1.5 mm, 420 solves, the machine shared with other builds at
+    a load of 4 to 10): 40-43 ms at the median and 279-285 ms at the 95th
+    percentile, the loom 2.4-2.5 s, before the field and the searches were
+    made cheaper (2026-12); 27-32 ms and 86-122 ms, the loom 1.2-1.4 s,
+    after, every run the same bits as before. The 95th percentile is the
+    front phase cables' (R) run, about 90-100 ms on its own, which steers
+    round the most bodies.
   - **The workers end with the session** (`ui::RouteLiveSolver`,
     `src/ui/RouteLive.cpp`). A solve is pure and is handed copies, so the
     only question is how long its thread lives: the solver owns up to four
@@ -813,10 +845,12 @@ panel `src/ui/RoutePanel.cpp`).
   near the old run only; the run written on release reads its own. The
   drag's bodies keep their places inside their top-level occurrence: a
   flexible sub-assembly's inner moves are read at release.
-- **A live steered solve is not yet under 100 ms at the 95th percentile**
-  on the car: a steering point tried is a relaxation scored against the
-  field, and the loom tries a dozen. The line follows a few frames late
-  rather than stalling the frame.
+- **A live steered solve is about 100 ms at the 95th percentile** on the
+  car (86-122 ms on a shared machine, [In the GUI](#in-the-gui)), the
+  front phase cables' run at it; the loom's takes over a second (its
+  dozen soft vias and each steering point tried are a relaxation scored
+  against the field). Their lines follow some frames late; the frame does
+  not wait for them.
 - **The car does not state its clearances yet**: its hoses are held off
   their neighbours by hand-placed vias and clips
   ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md),
@@ -905,7 +939,14 @@ hose with the block away byte-equal to its blind run; a hose through a
 block going round it taut, failing the row cut too short to go round (its
 length held), and failing it against a wall across its reach (built, no
 worse than blind); a soft via kept clear of a bar inside its ball; and one
-run built 50 times, on four threads at once and from shuffled leaves.
+run built 50 times, on four threads at once and from shuffled leaves;
+`DistanceTo` within a bound (the grid, the plane bound) the plain tree
+walk's least bit for bit, and `Contains` by the grid the tree's inside or
+out, on a frame of thin tubes, a sphere and a box.
+`tests/test_route_path.cpp` also: a span's length and energy are
+`Span::D1`'s and `D2`'s, bit for bit. `[.route_live_bench]` (hidden, it
+needs a project): the live solves of a dragged assembly timed and
+dumped ([In the GUI](#in-the-gui)).
 `tests/test_route.cpp` also: a route keeping a clearance re-solves when a
 body in its box moves, not when one elsewhere does, and a route without
 one never flattens the assembly.
