@@ -283,7 +283,8 @@ SYSTEMS_MADE = ("Inverter enclosure", "TS bay", "LV battery case",
                 "Accelerator spring cup", "BOTS flap",
                 # round 4 (fs_safety, fs_brakes)
                 "AIP", "Impact attenuator front plate", "Harness shoulder tabs",
-                "Harness eye bosses", "Rear jacking bar", "Push bar eyes",
+                "Harness lap pads", "Harness lap eye brackets",
+                "Rear jacking bar", "Push bar eyes",
                 "Brake union tabs", "Brake tee tab",
                 # the realism round
                 "Dash cowl", "Display mount", "Pump bracket",

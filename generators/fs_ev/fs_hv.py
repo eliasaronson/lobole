@@ -1437,7 +1437,7 @@ def grounding(D, g, info):
 # 100 mm of a TS part and reads its path here (EV 3.1.4: < 100 Ohm; the
 # EV 3.1.1-3.1.3 parts by a conductor carrying 10 % of the fuse)
 GROUND_PATHS = [
-    (r"\(frame weld-on\)|welded on|Bosses|Harness eye bosses|AIP|"
+    (r"\(frame weld-on\)|welded on|Bosses|Harness lap pads|AIP|"
      r"Push bar eyes|Rear jacking bar|Frame$|^Tab |Bodywork tabs|"
      r"Nose brackets|Undertray tabs|Wing mounts|^tab_|/tab_",
      "welded to the frame"),
@@ -1486,7 +1486,7 @@ GROUND_PATHS = [
      "hoop / not conductive"),
     (r"^TS duct", "the duct's aluminium: in the TS bay front plate's "
      "gland (bare), the front plate on the grounded enclosure"),
-    (r"^Driver harness|^Harness eye bolt|^Harness shoulder", "the "
+    (r"^Driver harness|^Harness lap eye brackets|^Harness shoulder", "the "
      "harness's metal on its welded anchors (EV 3.1.2)"),
     (r"^TS bay side skirt|^TS bay (lid|front plate) insulator",
      "riveted to the TS bay's lid (aluminium, on the grounded enclosure) "

@@ -537,7 +537,7 @@ def joint_rows(g, rec, rules):
         "one M10 8.8 on the tube's centreline only at the main hoop's "
         "bracing (the rear top and the harness struts are not its "
         "supports: T 1.1.15)", by="fs_joints"))
-    ha = J.harness_anchors()
+    ha = J.harness_anchors(g)
     rec.r["harness_anchors"] = ha
     for k, nm in (("shoulder_tab", "shoulder tab"), ("lap_eye", "lap eye")):
         rules.append(R.report("T 4.5.3", ha[k]["pass"], {
