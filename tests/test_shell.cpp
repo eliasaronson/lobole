@@ -377,3 +377,20 @@ TEST_CASE("A shell wall past an inner round says the wall that fits",
   CHECK(Measure::InvalidReasons(shelled).empty());
   CHECK(shelled.Volume() < 0.5 * before);
 }
+
+TEST_CASE("A Shell's open face named by another feature says the id to use",
+          "[shell]") {
+  Document doc;
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("B", glm::vec3(0), 10.0, 10.0, 10.0));
+  const uint64_t id = doc.GetFeature(0)->GetId();
+  const std::string face = AnyFace(doc.GetBodies()[0]);
+  // the face's name, with an id that is not its body's creator (a later
+  // feature's, as list_elements' made_by gives after a fillet or a cut)
+  doc.AddFeature(std::make_unique<ShellFeature>(
+      "Bin", id, std::vector<ElementRef>{ElementRef{id + 40, face}}, 1.0));
+  const std::string err = doc.GetFeature(1)->GetError();
+  INFO(err);
+  CHECK(err.find("reference it as {feature_id: " + std::to_string(id) + "}") !=
+        std::string::npos);
+}

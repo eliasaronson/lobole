@@ -732,3 +732,23 @@ TEST_CASE("A route holds the parts its stops are on, through its part",
   const attach::Report broken = w.Check(a, {{rad, ""}});
   CHECK(Floats(broken, "Tee"));
 }
+
+TEST_CASE("A joint face named by another feature's id says the id to use",
+          "[assembly][attachment]") {
+  World w;
+  const uint64_t tube = w.Box({100, 20, 20});
+  const uint64_t tab = w.Box({20, 20, 5});
+  AssemblyDocument a;
+  const uint64_t t = Place(a, "Tube", tube, {0, 0, 0}, true);
+  const uint64_t b = Place(a, "Tab", tab, {40, 0, 20}, true);
+  ElementRef top = Facing(*w.parts[tube], {0, 0, 1});
+  const uint64_t creator = top.featureId;
+  top.featureId = creator + 77; // a face's maker, not its body's creator
+  a.AddJoint(Weld(t, top, b, Facing(*w.parts[tab], {0, 0, -1})));
+  const attach::Report r = w.Check(a, {{t, ""}});
+  REQUIRE(r.refused.size() == 1);
+  INFO(r.refused[0].why);
+  CHECK(r.refused[0].why.find(
+            "reference it as {feature_id: " + std::to_string(creator) + "}") !=
+        std::string::npos);
+}

@@ -1334,7 +1334,10 @@ face its name became through whole, unsplit `;M<tag>` steps, as a
 fastener's seat is (`assembly::FollowedFace`,
 [toponaming](../modeling/toponaming.md#resolution-and-failure)); a face
 split in pieces names no one face, and the joint is refused naming the
-feature that split it.
+feature that split it. A face named with the id of the feature that MADE
+it (`list_elements`' `made_by`) where its body was created by another is
+refused naming the id to use ("reference it as {feature_id: N}"), as a
+Fillet's and a Shell's references are.
 
 **Joined where they touch.** `add_joint` with no `face` on a side finds
 the faces itself (`attach::TouchingFaces`): every pair of NAMED faces of

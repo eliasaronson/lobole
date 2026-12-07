@@ -248,14 +248,42 @@ std::optional<double> ThinnestWall(const Body& body) {
   return least;
 }
 
+namespace {
+// An open face referenced by another feature's id than the shelled body's:
+// the body that holds the name says which id to use, as a Fillet's
+// refusal does (the face's maker, list_elements' made_by, is not its
+// body's creator once a later feature has touched it).
+std::string ForeignOpenFace(const std::vector<Body>& bodies,
+                            const std::vector<ElementRef>& openFaces,
+                            uint64_t bodyId) {
+  for (const ElementRef& ref : openFaces) {
+    if (ref.featureId == bodyId)
+      continue;
+    for (const Body& b : bodies)
+      if (b.elementMap.Resolve(ref.name))
+        return "open face '" + ref.name + "' is named by feature " +
+               std::to_string(ref.featureId) + ", but the face is on the " +
+               "body feature " + std::to_string(b.createdBy) + " created" +
+               (b.createdBy == bodyId
+                    ? ": reference it as {feature_id: " +
+                          std::to_string(bodyId) + "} (its body's created_by)"
+                    : std::string(", not on the shelled body (") +
+                          std::to_string(bodyId) + ")");
+    return "all open faces must belong to the shelled body (" +
+           std::to_string(bodyId) + "); '" + ref.name + "' of feature " +
+           std::to_string(ref.featureId) + " is not on it";
+  }
+  return {};
+}
+} // namespace
+
 std::string ShellFeature::WhyRefusedOn(const std::vector<Body>& input,
                                        const Document& doc) const {
   (void)doc;
   if (openFaces.empty())
     return {};
-  for (const ElementRef& ref : openFaces)
-    if (ref.featureId != bodyId)
-      return "all open faces must belong to the shelled body";
+  if (std::string no = ForeignOpenFace(input, openFaces, bodyId); !no.empty())
+    return no;
   std::string why;
   const Body* body = topo::FindOwningBodyOfAll(
       input, openFaces, topo::ElementKind::Face, "open face", &why);
@@ -268,11 +296,10 @@ std::string ShellFeature::WhyRefusedOn(const std::vector<Body>& input,
 }
 
 bool ShellFeature::Execute(RegenContext& ctx) {
-  for (const ElementRef& ref : openFaces) {
-    if (ref.featureId != bodyId) {
-      SetError("all open faces must belong to the shelled body");
-      return false;
-    }
+  if (std::string no = ForeignOpenFace(ctx.bodies, openFaces, bodyId);
+      !no.empty()) {
+    SetError(no);
+    return false;
   }
   // Shell needs at least one open face to hollow through (the standard shell
   // semantics in commercial CAD). A sealed hollow shell is a v2 (a manual

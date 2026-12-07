@@ -711,6 +711,19 @@ DocFace ResolveDocFace(const Document& part, const ElementRef& ref,
     }
   }
   out.why = "face " + Quote(ref.name) + " is no longer on " + Quote(path);
+  // The name held by a body another feature created: the reference named
+  // the face's maker (list_elements' made_by), not its body's creator.
+  for (const Body& b : part.GetBodies())
+    if (b.createdBy != ref.featureId &&
+        assembly::FollowedFace(b.elementMap, ref.name)) {
+      out.why = "face " + Quote(ref.name) + " is on the body feature " +
+                std::to_string(b.createdBy) + " created, not feature " +
+                std::to_string(ref.featureId) +
+                "'s: reference it as "
+                "{feature_id: " +
+                std::to_string(b.createdBy) + "} (its body's created_by)";
+      return out;
+    }
   if (splitBy != 0)
     out.why += ": feature " + std::to_string(splitBy) +
                " split it into pieces, so it names no one face (re-pick the "

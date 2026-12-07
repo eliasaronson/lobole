@@ -1641,7 +1641,9 @@ accepted:
   map names it. A name two of them carry is refused, naming both; a name on
   none is the usual "no longer exists"; and a name given with the id of the
   feature that MADE the element (its `made_by`, a Fillet's) rather than the
-  one that created its body is refused naming the id to use. Every ref of
+  one that created its body is refused naming the id to use (a Shell's
+  open face too, and a joint's face: `attach` in
+  [assemblies](../assemblies/README.md#joints-and-attachment)). Every ref of
   one feature must land on one body. Fillet, Chamfer, Draft, Shell, Thread
   and Split's face knife find their body this way; Boolean, Refine, Rib and
   a plane Split name no element and take the first body with their id.
