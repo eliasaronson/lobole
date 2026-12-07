@@ -135,7 +135,9 @@ const MethodDoc RequirementMethods[] = {
      "thermal study's, the margin refused where no body's material has a "
      "service temperature: docs/simulation/README.md#thermal), clearance "
      "{document: "
-     "assembly, a, b: occurrence ids, mode?: mesh|exact, motion_study?: the "
+     "assembly, a, b: occurrence ids, each a top-level id or an id chain "
+     "into a sub-assembly (\"2/17\"), here and in contact, seal, insertion "
+     "and contained_in; mode?: mesh|exact, motion_study?: the "
      "smallest gap over that study's samples}, contact {document, a, b, "
      "expect: clear|touching|not_clashing}, seal {document: assembly, a, "
      "b: occurrence ids, motion_study?: the worst of its samples} (mm: the "
@@ -213,7 +215,7 @@ const MethodDoc RequirementMethods[] = {
      "way from away_from's point or axis, when given; nothing facing that "
      "way reads the "
      "largest number there is: min_radius), contained_in {document: "
-     "assembly, a, b: top-level occurrence ids} (mm: how far a reaches "
+     "assembly, a, b: occurrence ids or id chains} (mm: how far a reaches "
      "outside the volume b, 0 inside, bounded at_most; check_containment), "
      "cam_verify {document: job, setup, resolution?, "
      "allow_uncut?: [what prefixes]}. A number is bounded at_most, at_least "
@@ -875,11 +877,13 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       why = "document " + std::to_string(r.Document()) + " is not loaded";
       return 0;
     }
+    // An occurrence id, or an id chain into a sub-assembly
+    // (docs/requirements/README.md#pairs-of-occurrences).
     const auto needOcc = [&](const char* key) {
-      const uint64_t id = m.at(key).get<uint64_t>();
-      if (a->FindById(id) == nullptr) {
-        why = "occurrence " + std::to_string(id) + " (" + key +
-              ") is gone from '" + state.parts[*slot].name + "'";
+      std::string gone;
+      if (ui::OccurrenceAtChain(state, *a, req::OccurrenceChain(m.at(key), key),
+                                &gone) == nullptr) {
+        why = gone + " from '" + state.parts[*slot].name + "' (" + key + ")";
         return false;
       }
       return true;
@@ -964,8 +968,14 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       // Only what the gap is between: each side's placement and what it
       // places. A part moved elsewhere in the assembly is not this answer's
       // business, and a key that said it was would cry wolf.
+      // A side inside a sub-assembly: the chain, and its top-level
+      // placement with everything that placement holds.
       for (const char* key : {"a", "b"}) {
-        const Occurrence* o = a->FindById(m.at(key).get<uint64_t>());
+        const std::vector<uint64_t> chain =
+            req::OccurrenceChain(m.at(key), key);
+        if (chain.size() > 1)
+          h.Json(chain);
+        const Occurrence* o = a->FindById(chain.front());
         h.Json(DocumentIO::OccurrenceToJson(*o));
         if (o->refKind == OccurrenceRef::Assembly) {
           if (const AssemblyDocument* sub =
@@ -2180,9 +2190,25 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
 // turns. A study job to wait for when the study is not current (nothing
 // filled then). Throws when a sample did not solve: the answer there is
 // unknown, not the best of the rest.
-uint64_t StudyPoses(ui::AppState& state, uint64_t a, uint64_t b, uint64_t sid,
+uint64_t StudyPoses(ui::AppState& state, const std::vector<uint64_t>& sideA,
+                    const std::vector<uint64_t>& sideB, uint64_t sid,
                     const Ctx& ctx, std::vector<ClearanceInputs::Pose>& poses,
                     bool& turns) {
+  // A side inside a sub-assembly moves with its top-level placement
+  // (docs/requirements/README.md#pairs-of-occurrences); inside a flexible
+  // one it may move on its own, which the samples do not carry here.
+  for (const std::vector<uint64_t>* side : {&sideA, &sideB}) {
+    bool flexible = false;
+    (void)ui::OccurrenceAtChain(state, *state.assembly, *side, nullptr,
+                                &flexible);
+    if (flexible)
+      throw std::runtime_error(
+          "occurrence " + req::OccurrenceChainText(*side) +
+          " is inside a flexible placement, where it moves on its own; a "
+          "requirement over a motion study names it by its top-level "
+          "placement or a rigid one");
+  }
+  const uint64_t a = sideA.front(), b = sideB.front();
   if (const uint64_t job =
           RunStudy(state, "run_motion_study", "study", sid, ctx))
     return job;
@@ -2229,7 +2255,8 @@ uint64_t StudyPoses(ui::AppState& state, uint64_t a, uint64_t b, uint64_t sid,
 Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   t.unit = "mm";
-  const uint64_t a = m.at("a").get<uint64_t>(), b = m.at("b").get<uint64_t>();
+  const std::vector<uint64_t> a = req::OccurrenceChain(m.at("a"), "a"),
+                              b = req::OccurrenceChain(m.at("b"), "b");
   auto in = std::make_shared<ClearanceInputs>();
   in->mesh = m.value("mode", std::string("mesh")) == "mesh";
   // Off the frame, the worker gets its own copies: a boolean and an
@@ -2238,8 +2265,9 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   // (docs/inspect/README.md#query-booleans-are-non-destructive).
   in->copies = ctx.async;
   in->holdMs = TestHoldMs();
-  for (const auto& [id, side] : {std::pair{a, &in->A}, std::pair{b, &in->B}})
-    for (const Body& body : ui::OccurrenceSubtreeBodies(state, id)) {
+  for (const auto& [chain, side] :
+       {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
+    for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
       Body nb = body;
       if (in->copies)
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
@@ -2284,7 +2312,13 @@ void TakeContact(Taken& t, const json& r, const std::string& want) {
 
 Taken MeasureContact(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
-  const json params{{"a", m.at("a")}, {"b", m.at("b")}};
+  // One id goes as a number, a chain as the path interference reads
+  // (a bare string would be a name to it).
+  const auto side = [&](const char* key) -> json {
+    const std::vector<uint64_t> c = req::OccurrenceChain(m.at(key), key);
+    return c.size() == 1 ? json(c.front()) : json(req::OccurrenceChainText(c));
+  };
+  const json params{{"a", side("a")}, {"b", side("b")}};
   const std::string want = m.at("expect").get<std::string>();
   // Off the frame, the boolean goes to a worker on deep copies, as a parked
   // `interference` call's does; a pair the meshes prove apart is answered
@@ -2356,11 +2390,13 @@ void SealOver(const SealInputs& in, Taken& t, const std::atomic<bool>& cancel,
 Taken MeasureSeal(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   t.unit = "mm";
-  const uint64_t a = m.at("a").get<uint64_t>(), b = m.at("b").get<uint64_t>();
+  const std::vector<uint64_t> a = req::OccurrenceChain(m.at("a"), "a"),
+                              b = req::OccurrenceChain(m.at("b"), "b");
   auto in = std::make_shared<SealInputs>();
   in->copies = ctx.async;
-  for (const auto& [id, side] : {std::pair{a, &in->A}, std::pair{b, &in->B}})
-    for (const Body& body : ui::OccurrenceSubtreeBodies(state, id)) {
+  for (const auto& [chain, side] :
+       {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
+    for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
       Body nb = body;
       if (in->copies)
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
@@ -2417,16 +2453,18 @@ void InsertionOver(const InsertionInputs& in, Taken& t,
 
 Taken MeasureInsertion(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
-  const uint64_t a = m.at("a").get<uint64_t>(), b = m.at("b").get<uint64_t>();
+  const std::vector<uint64_t> a = req::OccurrenceChain(m.at("a"), "a"),
+                              b = req::OccurrenceChain(m.at("b"), "b");
   auto in = std::make_shared<InsertionInputs>();
   in->call = remote::ReadInsertionCall(state, m, a, b);
   // A side with nothing to slide is refused by name: a frames-only part, a
   // hidden one (docs/inspect/README.md#insertion).
-  for (uint64_t id : {a, b})
-    if (const std::string why = remote::NoMatterWhy(state, id); !why.empty())
+  for (const std::vector<uint64_t>& side : {a, b})
+    if (const std::string why = remote::NoMatterWhy(state, side); !why.empty())
       throw std::runtime_error(why + ", so nothing slides");
-  for (const auto& [id, side] : {std::pair{a, &in->A}, std::pair{b, &in->B}})
-    for (const Body& body : ui::OccurrenceSubtreeBodies(state, id)) {
+  for (const auto& [chain, side] :
+       {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
+    for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
       Body nb = body;
       if (ctx.async)
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
@@ -2960,8 +2998,8 @@ Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   auto in = std::make_shared<ContainmentInputs>();
   for (const auto& [key, side] :
        {std::pair{"a", &in->A}, std::pair{"b", &in->B}})
-    for (const Body& body :
-         ui::OccurrenceSubtreeBodies(state, m.at(key).get<uint64_t>())) {
+    for (const Body& body : ui::OccurrenceChainBodies(
+             state, req::OccurrenceChain(m.at(key), key))) {
       Body nb = body;
       if (ctx.async)
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);

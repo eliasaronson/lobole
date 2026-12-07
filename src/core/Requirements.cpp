@@ -489,12 +489,9 @@ void ValidateValues(const std::string& kind, const json& m) {
         ValidateInsertionAxis(m);
     } else if (kind == "contact")
       oneOf("expect", {"clear", "touching", "not_clashing"});
-    if (!m.at("a").is_number_integer() || !m.at("b").is_number_integer() ||
-        m.at("a").get<int64_t>() < 0 || m.at("b").get<int64_t>() < 0)
-      throw std::runtime_error(kind + ": `a` and `b` are top-level occurrence "
-                                      "ids (list_occurrences), not names: a "
-                                      "name repoints silently on a rename");
-    if (m.at("a") == m.at("b"))
+    const std::vector<uint64_t> a = OccurrenceChain(m.at("a"), kind + " a"),
+                                b = OccurrenceChain(m.at("b"), kind + " b");
+    if (a == b)
       throw std::runtime_error(kind +
                                (kind == "contained_in"
                                     ? ": an occurrence is not a volume "
@@ -502,6 +499,11 @@ void ValidateValues(const std::string& kind, const json& m) {
                                     : ": an occurrence cannot clear "
                                       "itself") +
                                " -- `a` and `b` are the same");
+    const auto& shorter = a.size() < b.size() ? a : b;
+    const auto& longer = a.size() < b.size() ? b : a;
+    if (std::equal(shorter.begin(), shorter.end(), longer.begin()))
+      throw std::runtime_error(kind + ": `a` and `b` overlap -- one names an "
+                                      "occurrence inside the other");
   } else if (kind == "fit_class") {
     oneOf("class", {"clearance", "transition", "interference"});
   } else if (kind == "check_seat" || kind == "bearing_bore") {
@@ -655,6 +657,45 @@ std::vector<std::string> RequiredMeasureKeys(const std::string& kind) {
 std::string DocumentKindFor(const std::string& kind) {
   const KindSpec* s = SpecFor(kind);
   return s ? s->document : "";
+}
+
+std::string OccurrenceChainText(const std::vector<uint64_t>& chain) {
+  std::string out;
+  for (uint64_t id : chain)
+    out += (out.empty() ? "" : "/") + std::to_string(id);
+  return out;
+}
+
+std::vector<uint64_t> OccurrenceChain(const json& v, const std::string& what) {
+  const std::string refusal =
+      what +
+      " is an occurrence id (list_occurrences) or an id chain into a "
+      "sub-assembly (\"2/17\"), not " +
+      v.dump() + " -- ids, not names: a name repoints silently on a rename";
+  if (v.is_number_integer()) {
+    if (v.get<int64_t>() < 0)
+      throw std::runtime_error(refusal);
+    return {v.get<uint64_t>()};
+  }
+  if (!v.is_string())
+    throw std::runtime_error(refusal);
+  const std::string s = v.get<std::string>();
+  std::vector<uint64_t> chain;
+  size_t at = 0;
+  while (true) {
+    const size_t slash = s.find('/', at);
+    const std::string step = s.substr(
+        at, slash == std::string::npos ? std::string::npos : slash - at);
+    if (step.empty() || step.size() > 19 ||
+        !std::all_of(step.begin(), step.end(),
+                     [](unsigned char c) { return std::isdigit(c) != 0; }))
+      throw std::runtime_error(refusal);
+    chain.push_back(std::stoull(step));
+    if (slash == std::string::npos)
+      break;
+    at = slash + 1;
+  }
+  return chain;
 }
 
 void Validate(const json& measure, const Bound& bound) {

@@ -797,7 +797,8 @@ receipt's "no pair interferes" reads.
 
 ### Seals
 
-`check_seal {a, b}` (assembly tab, top-level occurrences by id or name)
+`check_seal {a, b}` (assembly tab, occurrences by id or name, or a path
+into a sub-assembly, `"2/17"` or `"Unit/Pod"`)
 answers whether the contact of two placed occurrences closes all the way
 round: a lid on a jar, a gasket on its rim. The contact is where the two
 overlap (a pressed gasket, the 1 µm-fuzzy boolean `interference` uses) and
@@ -834,8 +835,8 @@ overlap's depth and leaves the pressure to the material: no study models a
 
 ### Containment
 
-`check_containment {a, b}` (assembly tab, top-level occurrences by id or
-name) answers whether `a` lies inside `b`, an ALLOWED volume: an aero
+`check_containment {a, b}` (assembly tab, occurrences by id or name, or a
+path into a sub-assembly, `"2/17"` or `"Unit/Pod"`) answers whether `a` lies inside `b`, an ALLOWED volume: an aero
 package inside the box a rule lets it occupy, modelled as a part. What lies
 outside is the cut a - b (`Measure::Containment`,
 `src/core/MeasureContainment.{h,cpp}`, built non-destructive); its volume
@@ -867,7 +868,8 @@ with every part already seated and the clash checks look at it there, so a
 wheel whose press-D bore could only reach its D by being forced over a
 round pivot -- the printed clock's escape wheel, which bound halfway
 through its hub -- passed every check. `check_insertion {a, b, entry}`
-(assembly tab, top-level occurrences by id or name) slides `a` along an
+(assembly tab, occurrences by id or name, or a path into a sub-assembly)
+slides `a` along an
 axis from clear of `b` to where it is placed, and fails the slide that
 forces something through on the way.
 

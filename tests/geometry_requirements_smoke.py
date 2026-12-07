@@ -19,6 +19,9 @@
   reads 0 (sharp); facing a way nothing convex faces reads none.
 - A pod 12 mm on a side, 7 mm out of a 100 mm box, fails `contained_in`
   at_most 0 by 7 (outside 1008 mm3); moved 10 mm in, it passes with 0.
+  The same pod as a leaf of a sub-assembly, named by its id chain
+  ("unit/leaf"), reads the same 7; moved inside its sub-assembly, the
+  requirement goes stale and then passes; deleted, it is unresolved.
 
 Usage: geometry_requirements_smoke.py <path-to-designer-binary>
 """
@@ -252,6 +255,67 @@ def containment(d):
            "the pod moved")
     got = check(d, rid)["inside the aero box (T 8.2)"]
     expect(got["state"] == "pass" and got["value"] == 0.0, got)
+    nested_containment(d, asm, allowed)
+
+
+def nested_containment(d, asm, allowed):
+    """A leaf of a sub-assembly held inside a zone of the top level, named
+    by its id chain (docs/requirements/README.md#pairs-of-occurrences)."""
+    d.call("add_assembly", name="pod unit")
+    d.call("set_active_part", name="pod unit")
+    unit_box = d.call("add_occurrence", part="aero box", fixed=True,
+                      transform={"position": [0, 300, 0]})["id"]
+    leaf = d.call("add_occurrence", part="pod", name="inner pod",
+                  transform={"position": [0, 0, 0]})["id"]
+    d.call("set_active_part", part=asm)
+    # The unit's own box stands 300 mm off, so only its pod can be inside.
+    unit = d.call("add_occurrence", part="pod unit",
+                  transform={"position": [0, 0, 0]})["id"]
+    chain = f"{unit}/{leaf}"
+    r = d.call("check_containment", a=chain, b=allowed)
+    close(r["protrusion_mm"], 7.0, 1e-6, "the inner pod's reach")
+    r = d.call("check_containment", a="pod unit/inner pod", b=allowed)
+    close(r["protrusion_mm"], 7.0, 1e-6, "the inner pod's reach, by names")
+    refused(d, "check_containment", "inside", a=chain, b=unit)
+    refused(d, "add_requirement", "ids, not names", name="by names",
+            measure={"kind": "contained_in", "document": asm,
+                     "a": "pod unit/inner pod", "b": allowed},
+            bound={"kind": "at_most", "value": 0})
+    refused(d, "add_requirement", "overlap", name="nested",
+            measure={"kind": "contained_in", "document": asm,
+                     "a": chain, "b": unit},
+            bound={"kind": "at_most", "value": 0})
+    name = "inner pod inside the aero box"
+    rid = add(d, name, {"kind": "contained_in", "document": asm,
+                        "a": chain, "b": allowed},
+              {"kind": "at_most", "value": 0})
+    got = check(d, rid)[name]
+    expect(got["state"] == "fail", got)
+    close(got["value"], 7.0, 1e-6, "contained_in reads the inner reach")
+    # The leaf moved inside its sub-assembly: the answer is stale, then
+    # passes.
+    d.call("set_active_part", name="pod unit")
+    d.call("set_occurrence_transform", id=leaf,
+           transform={"position": [-10, 0, 0]})
+    d.call("set_active_part", part=asm)
+    expect(rows(d)[name]["state"] == "stale", "the inner pod moved")
+    got = check(d, rid)[name]
+    expect(got["state"] == "pass" and got["value"] == 0.0, got)
+    # A clearance between two leaves of the unit: the pod's top face at
+    # y = 32 to the unit's own box at y = 300.
+    cid = add(d, "inner pod clear of the unit's box",
+              {"kind": "clearance", "document": asm, "a": chain,
+               "b": f"{unit}/{unit_box}", "mode": "exact"},
+              {"kind": "at_least", "value": 250})
+    got = check(d, cid)["inner pod clear of the unit's box"]
+    expect(got["state"] == "pass", got)
+    close(got["value"], 268.0, 1e-3, "the gap between two inner leaves")
+    # A step that is gone leaves it unverifiable, never a pass.
+    d.call("set_active_part", name="pod unit")
+    d.call("remove_occurrence", id=leaf)
+    d.call("set_active_part", part=asm)
+    row = rows(d)[name]
+    expect(row["state"] == "unresolved" and "gone" in str(row), row)
 
 
 def main():

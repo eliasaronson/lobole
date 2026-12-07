@@ -689,6 +689,62 @@ std::vector<Body> OccurrenceSubtreeBodies(AppState& state,
   return out;
 }
 
+const Occurrence* OccurrenceAtChain(AppState& state,
+                                    const AssemblyDocument& top,
+                                    const std::vector<uint64_t>& chain,
+                                    std::string* why, bool* flexible) {
+  if (flexible)
+    *flexible = false;
+  const AssemblyDocument* doc = &top;
+  const Occurrence* occ = nullptr;
+  std::string got;
+  for (size_t i = 0; i < chain.size(); i++) {
+    if (i > 0) {
+      if (occ->refKind != OccurrenceRef::Assembly) {
+        if (why)
+          *why = "occurrence " + got + " ('" + occ->name +
+                 "') is a part, so nothing is inside it";
+        return nullptr;
+      }
+      if (flexible && occ->flexible)
+        *flexible = true;
+      doc = AssemblyDocById(state, occ->partId);
+    }
+    occ = doc ? doc->FindById(chain[i]) : nullptr;
+    if (occ == nullptr) {
+      if (why)
+        *why = "occurrence " + std::to_string(chain[i]) +
+               (got.empty() ? std::string() : " inside " + got) + " is gone";
+      return nullptr;
+    }
+    got += (got.empty() ? "" : "/") + std::to_string(chain[i]);
+  }
+  if (occ == nullptr && why)
+    *why = "an empty occurrence chain";
+  return occ;
+}
+
+std::vector<Body> OccurrenceChainBodies(AppState& state,
+                                        const std::vector<uint64_t>& chain) {
+  if (chain.empty())
+    return {};
+  if (chain.size() == 1)
+    return OccurrenceSubtreeBodies(state, chain.front());
+  std::vector<Body> out;
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    if (!inst.visible || inst.rootOccurrenceId != chain.front() ||
+        inst.innerIds.size() < chain.size() - 1 ||
+        !std::equal(chain.begin() + 1, chain.end(), inst.innerIds.begin()))
+      continue;
+    for (const Body& b : inst.part->GetBodies()) {
+      if (b.reference)
+        continue; // a derived ghost is not the occurrence's matter
+      out.push_back(PlacedBody(b, inst.world));
+    }
+  }
+  return out;
+}
+
 std::vector<assembly::FlatInstance> FlattenActiveAssembly(AppState& state) {
   if (!state.assembly)
     return {};

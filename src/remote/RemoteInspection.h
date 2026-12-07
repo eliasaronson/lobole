@@ -81,8 +81,11 @@ struct InsertionCall {
   std::string axisFrom;
   Measure::InsertionOptions opt;
 };
+// `a` and `b` are id chains (one id for a top-level occurrence): the one
+// mate joining them is one whose connectors lie inside each.
 InsertionCall ReadInsertionCall(ui::AppState& state, const nlohmann::json& p,
-                                uint64_t a, uint64_t b);
+                                const std::vector<uint64_t>& a,
+                                const std::vector<uint64_t>& b);
 nlohmann::json InsertionJson(const Measure::InsertionReport& r,
                              const std::string& axisFrom);
 
@@ -91,6 +94,11 @@ nlohmann::json InsertionJson(const Measure::InsertionReport& r,
 // kinematic carrier -- or one whose features build nothing). Empty when it
 // does place matter.
 std::string NoMatterWhy(ui::AppState& state, uint64_t occurrenceId);
+// The same for an id chain into a sub-assembly ("2/17",
+// docs/requirements/README.md#pairs-of-occurrences); also says when a step
+// of it is gone.
+std::string NoMatterWhy(ui::AppState& state,
+                        const std::vector<uint64_t>& chain);
 
 // A named exact `interference` {a, b} (no other key), prepared as a parked
 // request prepares it (docs/inspect/README.md#a-pair-the-meshes-prove-apart):

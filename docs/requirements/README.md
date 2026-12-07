@@ -43,9 +43,9 @@ and the call a person would make agree by construction.
 | `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa, % (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean \| principal_max \| across_layers_max \| principal_strain_max, `layer_normal?`) or a formula (`readings`, `expression`, `unit?`) |
 | `flexure` | part | `run_study`, `probe_study` | pass (the root strain, %, as its value) | `study`, `face`, `root` (a list of faces), `deflection_mm` \| `fold_deg`, `direction?`, `permissible_strain_pct?`, `flex_plane?`: in_layer \| across_layers, `design_factor?`, `case?` |
 | `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C, K or N·m/deg | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, and on a beam study member_stress \| member_fos (`member`) \| torsional_stiffness (`rotation`) \| displacement_at (`at`) ([beam studies](../simulation/README.md#beam-studies)), `case?` |
-| `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` (top-level occurrences), `mode?`: mesh \| exact, `motion_study?` |
+| `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` ([occurrences](#pairs-of-occurrences)), `mode?`: mesh \| exact, `motion_study?` |
 | `contact` | assembly | `interference` | verdict | `a`, `b`, `expect`: clear \| touching \| not_clashing |
-| `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` (top-level occurrences), `motion_study?` (the worst of its samples) |
+| `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` (the worst of its samples) |
 | `insertion` | assembly | `check_insertion` | verdict: `a` reaches its seat with no more travel under interference than its own press ([insertion](../inspect/README.md#insertion)) | `a` (the occurrence slid on), `b` (the one it goes on), `entry`: positive \| negative \| either, `mate?` (a mate id; else the one mate joining them) or `axis?` {`origin_mm`, `direction`} (the path for a pair no mate joins; not both), `allowance_mm?`, `samples?`, `rotations?`, `lead_in_mm?` |
 | `assembly_sequence` | assembly | `check_assembly_sequence` | verdict: every step of the assembly's sequence goes home against everything placed before it, and none is missed ([sequences](../assemblies/README.md#assembly-sequences)) | |
 | `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | |
@@ -64,7 +64,7 @@ and the call a person would make agree by construction.
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
-| `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` (top-level occurrences) ([inside a volume](#inside-a-volume)) |
+| `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)) ([inside a volume](#inside-a-volume)) |
 | `route` | assembly | `route_report` | verdict | `route` (its id), `study?` (over a motion study), `checks?` [names], `clearance_to?` [occurrence paths] ([route](#route)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
 | `expression` | none, or a part | the evaluator (`req::EvaluateIn`) | as `unit` says (default mm) | `expression`, `unit?`, `document?` (a part), `configuration?` (that part's; 0 = base) ([expression](#expression)) |
@@ -192,7 +192,9 @@ between the pair over that study's samples: each side's bodies moved from
 where they stand now to where the study put them. The study is run, or its
 result reused, first; a sample that did not solve makes the measure
 unresolved, since the gap there is unknown. Only top-level placements move:
-a flexible placement's inner poses are not followed.
+a side inside a sub-assembly moves with its top-level placement, and one
+inside a flexible placement, which may move on its own, is refused over a
+study.
 
 **An exact clearance on two bodies that overlap has no value.** The exact
 check measures the overlap's volume, not how deep it goes, so the reading
@@ -368,11 +370,28 @@ the ground is the parts fixed at every level, and the row is
 Its graph runs on the measure's worker over copies taken when it starts,
 as `check_attachment`'s job does, sharing that check's cache.
 
+### Pairs of occurrences
+
+`clearance`, `contact`, `seal`, `insertion` and `contained_in` measure
+between two occurrences, `a` and `b`: a top-level occurrence's id, or an
+id chain down into a sub-assembly, `"2/17"` (the top-level 2, then 17
+inside the sub-assembly it places), as `interference` and the `check_*`
+calls name one. Ids only, never names: a name repoints silently on a
+rename, so a name or a name path is refused when the requirement is
+written (`req::OccurrenceChain`). A side is the visible matter at or under
+the occurrence it names, at the solved placements
+(`ui::OccurrenceChainBodies`); `a` and `b` the same, or one inside the
+other, are refused. The answer is kept under each side's chain, its
+top-level placement and everything that placement holds, so a leaf moved
+inside its sub-assembly makes it stale; a step of the chain gone leaves it
+unresolved, naming the step. An `insertion` with no `mate` takes the one
+mate whose connectors lie inside each side.
+
 ### Inside a volume
 
 An ALLOWED volume — the box a rule lets an aero package occupy — is a
 `contained_in` requirement: `a` (the package) inside `b` (the volume, a
-modelled part), top-level occurrences of an assembly. It reads how far a's
+modelled part), [occurrences](#pairs-of-occurrences) of an assembly. It reads how far a's
 material reaches outside b, mm ([containment](../inspect/README.md#containment)),
 0 inside, and is bounded `at_most` 0 (or a tolerance); its detail says
 `outside_volume_mm3` and where the worst point is. The volume must be a
@@ -1013,7 +1032,11 @@ delivering.
   stale and checking again fails it, and a value past the study reads
   unresolved. A plate rounded 2 mm fails `min_radius at_least 3` and passes
   once its fillet's variable is 4; a pod 7 mm out of a box fails
-  `contained_in at_most 0` by 7 and passes moved inside.
+  `contained_in at_most 0` by 7 and passes moved inside; the same pod as
+  a leaf of a sub-assembly, named by its id chain, reads 7, goes stale
+  when moved inside its sub-assembly and then passes, is unresolved once
+  deleted, and a clearance between two leaves reads their gap; a name
+  path and a side inside the other are refused.
 - Golden `v160-requirements` (a lone part's envelope) and
   `v163-bearing-bore-requirement` (the `bearing_bore` measure) and
   `v165-section-area-requirement` (`section_area`, on walls of the building

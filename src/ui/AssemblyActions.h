@@ -667,6 +667,24 @@ std::vector<assembly::FlatInstance> FlattenActiveAssembly(AppState& state);
 std::vector<Body> OccurrenceSubtreeBodies(AppState& state,
                                           uint64_t rootOccurrenceId);
 
+// The occurrence an id chain names in `top` ("2/17": the top-level 2, then
+// 17 inside the sub-assembly 2 places), as a requirement's
+// `a`/`b` names one (docs/requirements/README.md#pairs-of-occurrences).
+// nullptr, with `why` naming the step that is gone, when it does not
+// resolve. `flexible` (optional) is set when a placement ABOVE the named
+// occurrence is flexible, so it may move inside its root.
+const Occurrence* OccurrenceAtChain(AppState& state,
+                                    const AssemblyDocument& top,
+                                    const std::vector<uint64_t>& chain,
+                                    std::string* why = nullptr,
+                                    bool* flexible = nullptr);
+
+// OccurrenceSubtreeBodies for an id chain: the visible matter the occurrence
+// at its end places, in world space, at the solved placements -- one id is
+// exactly OccurrenceSubtreeBodies.
+std::vector<Body> OccurrenceChainBodies(AppState& state,
+                                        const std::vector<uint64_t>& chain);
+
 // The placement a mesh renders at (solved ∘ explode), exposed for tests and
 // for anything that has to reproduce the live-drag composition.
 glm::dmat4 DisplayMatrixOf(const AppState& state, const Occurrence& o);

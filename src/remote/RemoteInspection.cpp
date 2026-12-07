@@ -33,6 +33,7 @@
 #include "core/MeshMeasure.h"
 #include "core/Occurrence.h"
 #include "core/Parallel.h"
+#include "core/Requirements.h" // OccurrenceChainText
 #include "core/ThreadStandards.h"
 #include "core/ToleranceStack.h"
 #include "core/features/CurveFeature.h"
@@ -120,6 +121,76 @@ const Document* PathPartDoc(ui::AppState& state, const assembly::PathHit& hit) {
   const Document* part =
       ui::PartResolverFor(state)(hit.occ->partId, hit.occ->configurationId);
   return part != nullptr && hit.mirrored ? &part->Mirrored() : part;
+}
+
+std::string ChainText(const std::vector<uint64_t>& chain) {
+  return req::OccurrenceChainText(chain);
+}
+
+// One side of a pairwise check (check_insertion, check_seal,
+// check_containment): a top-level occurrence id or name, or a path into a
+// sub-assembly -- an id chain "2/17" or names "Unit/Pod", as interference
+// reads one (docs/requirements/README.md#pairs-of-occurrences). Answers the
+// id chain it names; one id for a top-level occurrence.
+template <class Params>
+std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
+                                const char* key, const char* method) {
+  const std::string what = std::string(method) + ": " + key;
+  if (!p.contains(key))
+    throw std::runtime_error(what + " is missing: an occurrence id, name, "
+                                    "or a path into a sub-assembly");
+  const json& v = p.at(key);
+  if (v.is_number_integer()) {
+    if (v.get<int64_t>() < 0 ||
+        state.assembly->FindById(v.get<uint64_t>()) == nullptr)
+      throw std::runtime_error(what + ": occurrence id " + v.dump() +
+                               " not found (see list_occurrences)");
+    return {v.get<uint64_t>()};
+  }
+  if (!v.is_string())
+    throw std::runtime_error(what +
+                             " is an occurrence id or name, or a path into a "
+                             "sub-assembly (\"2/17\" or \"Unit/Pod\"), not " +
+                             v.dump());
+  const std::string name = v.get<std::string>();
+  if (const Occurrence* o = remote::UniqueNamed(
+          state.assembly->GetOccurrences(), name, what,
+          [](const Occurrence& x) -> const std::string& { return x.name; },
+          [](const Occurrence& x) { return x.id; }))
+    return {o->id};
+  if (name.find('/') == std::string::npos)
+    throw std::runtime_error(what + ": no top-level occurrence is called " +
+                             v.dump() +
+                             " (see list_occurrences; one inside a "
+                             "sub-assembly is named by its path, \"2/17\")");
+  auto hit =
+      assembly::ResolvePath(*state.assembly, name, ui::PartResolverFor(state),
+                            ui::AssemblyResolverFor(state));
+  if (!hit)
+    throw std::runtime_error(what + ": " + hit.error());
+  std::vector<uint64_t> chain;
+  size_t at = 0;
+  while (true) {
+    const size_t slash = hit->path.find('/', at);
+    chain.push_back(std::stoull(hit->path.substr(
+        at, slash == std::string::npos ? std::string::npos : slash - at)));
+    if (slash == std::string::npos)
+      break;
+    at = slash + 1;
+  }
+  return chain;
+}
+// A pair of sides that are one thing: the same occurrence, or one inside
+// the other (a part and the sub-assembly that holds it).
+void RefuseSameSide(const std::vector<uint64_t>& a,
+                    const std::vector<uint64_t>& b) {
+  if (a == b)
+    throw std::runtime_error("a and b are the same occurrence");
+  const auto& shorter = a.size() < b.size() ? a : b;
+  const auto& longer = a.size() < b.size() ? b : a;
+  if (std::equal(shorter.begin(), shorter.end(), longer.begin()))
+    throw std::runtime_error("a and b overlap: " + ChainText(longer) +
+                             " is inside " + ChainText(shorter));
 }
 } // namespace
 
@@ -1787,8 +1858,9 @@ static constexpr MethodDoc InspectionMethods[] = {
      "wall_mm:number, coped_off_mm?:number}[]"},
     {"check_insertion",
      "Whether occurrence `a` can be slid onto occurrence `b` to where it is "
-     "placed (docs/inspect/README.md#insertion) {a, b: top-level "
-     "occurrence ids or names; entry: positive|negative|either, the side "
+     "placed (docs/inspect/README.md#insertion) {a, b: occurrence ids or "
+     "names, or paths into a sub-assembly (\"2/17\", \"Unit/Pod\"); entry: "
+     "positive|negative|either, the side "
      "of the axis `a` goes on from (positive: from the axis direction's "
      "side); mate?: the mate whose frame's Z is the axis (id or name; "
      "revolute, cylindrical, slider or fastened), else axis?: {origin_mm, "
@@ -1873,7 +1945,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "seconds:number, sections:object, reused?:bool"},
     {"check_seal",
      "Whether two occurrences' contact SEALS (docs/inspect/README.md#seals) "
-     "{a, b: top-level occurrence ids or names}: where they overlap (a "
+     "{a, b: occurrence ids or names, or paths into a sub-assembly "
+     "(\"2/17\", \"Unit/Pod\")}: where they overlap (a "
      "gasket pressed) and where analytic faces lie on each other within "
      "1 µm (a skirt on a shoulder), cut by a half-plane through the "
      "contact's axis every half degree; a RING is a path of those traces, "
@@ -1896,8 +1969,9 @@ static constexpr MethodDoc InspectionMethods[] = {
      "overlap_volume_mm3:number, note?:string"},
     {"check_containment",
      "Whether occurrence a lies inside occurrence b, an ALLOWED volume "
-     "(docs/inspect/README.md#containment) {a, b: top-level occurrence ids "
-     "or names}: an aero package inside the box the rules allow it. What "
+     "(docs/inspect/README.md#containment) {a, b: occurrence ids or names, "
+     "or paths into a sub-assembly (\"2/17\", \"Unit/Pod\")}: an aero package "
+     "inside the box the rules allow it. What "
      "lies outside is the cut a - b (non-destructive); answers {inside, "
      "protrusion_mm (how far the outside piece reaches from b: the largest "
      "distance over its vertices and samples along its edges and inside its "
@@ -3395,8 +3469,9 @@ const char* EntryName(bool positive) {
 }
 } // namespace
 
-InsertionCall ReadInsertionCall(ui::AppState& state, const json& p, uint64_t a,
-                                uint64_t b) {
+InsertionCall ReadInsertionCall(ui::AppState& state, const json& p,
+                                const std::vector<uint64_t>& a,
+                                const std::vector<uint64_t>& b) {
   InsertionCall c;
   if (state.assembly == nullptr)
     throw std::runtime_error("check_insertion runs on an assembly: it slides "
@@ -3493,11 +3568,18 @@ InsertionCall ReadInsertionCall(ui::AppState& state, const json& p, uint64_t a,
       throw std::runtime_error("check_insertion: no mate " + v.dump() +
                                " (a mate id or name, see list_mates)");
   } else {
-    // The one mate joining the two, when there is exactly one.
+    // The one mate joining the two, when there is exactly one: a connector
+    // on the side or on anything inside it.
+    const auto inside = [](const Connector& c,
+                           const std::vector<uint64_t>& side) {
+      return c.occurrenceId == side.front() &&
+             c.innerPath.size() + 1 >= side.size() &&
+             std::equal(side.begin() + 1, side.end(), c.innerPath.begin());
+    };
     int n = 0;
     for (const Mate& m : asmDoc.GetMates())
-      if ((m.a.occurrenceId == a && m.b.occurrenceId == b) ||
-          (m.a.occurrenceId == b && m.b.occurrenceId == a)) {
+      if ((inside(m.a, a) && inside(m.b, b)) ||
+          (inside(m.a, b) && inside(m.b, a))) {
         mate = &m;
         n++;
       }
@@ -3574,6 +3656,22 @@ json InsertionJson(const Measure::InsertionReport& r,
                                                         : json(nullptr)},
                       {"agrees", r.confirm.agrees}}
                : json(nullptr)}};
+}
+
+std::string NoMatterWhy(ui::AppState& state,
+                        const std::vector<uint64_t>& chain) {
+  if (chain.size() == 1)
+    return NoMatterWhy(state, chain.front());
+  std::string why;
+  const Occurrence* o =
+      ui::OccurrenceAtChain(state, *state.assembly, chain, &why);
+  if (o == nullptr)
+    return why;
+  if (!ui::OccurrenceChainBodies(state, chain).empty())
+    return {};
+  return "'" + o->name + "' (" + ChainText(chain) +
+         ") places no visible matter: it or what holds it is hidden, or its "
+         "part has no bodies";
 }
 
 std::string NoMatterWhy(ui::AppState& state, uint64_t occurrenceId) {
@@ -4813,31 +4911,9 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_insertion runs on an assembly tab: it "
                                "slides one placed occurrence onto another");
-    const auto side = [&](const char* key) -> uint64_t {
-      const json& v = p.at(key);
-      if (v.is_number_integer()) {
-        if (state.assembly->FindById(v.get<uint64_t>()) == nullptr)
-          throw std::runtime_error(std::string(key) + ": occurrence id " +
-                                   v.dump() +
-                                   " not found (see list_occurrences)");
-        return v.get<uint64_t>();
-      }
-      if (!v.is_string())
-        throw std::runtime_error(std::string(key) +
-                                 " is a top-level occurrence id or name");
-      if (const Occurrence* o = UniqueNamed(
-              state.assembly->GetOccurrences(), v.get<std::string>(), key,
-              [](const Occurrence& x) -> const std::string& { return x.name; },
-              [](const Occurrence& x) { return x.id; }))
-        return o->id;
-      throw std::runtime_error(std::string(key) +
-                               ": no top-level "
-                               "occurrence is called " +
-                               v.dump() + " (see list_occurrences)");
-    };
-    const uint64_t a = side("a"), b = side("b");
-    if (a == b)
-      throw std::runtime_error("a and b are the same occurrence");
+    const std::vector<uint64_t> a = CheckSide(state, p, "a", "check_insertion"),
+                                b = CheckSide(state, p, "b", "check_insertion");
+    RefuseSameSide(a, b);
     // The row's own vocabulary for entry, read here as the shared reader
     // (ReadInsertionCall, which the requirement uses too) reads it.
     const std::string entry = p.at("entry").get<std::string>();
@@ -4858,13 +4934,13 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     if (p.contains("lead_in_mm"))
       q["lead_in_mm"] = p.at("lead_in_mm");
     const InsertionCall call = ReadInsertionCall(state, q, a, b);
-    for (uint64_t id : {a, b})
-      if (const std::string why = NoMatterWhy(state, id); !why.empty())
+    for (const std::vector<uint64_t>& side : {a, b})
+      if (const std::string why = NoMatterWhy(state, side); !why.empty())
         throw std::runtime_error("check_insertion: " + why);
     // Copies, so a job can read them while the frame goes on editing.
-    const auto copies = [&](uint64_t id) {
+    const auto copies = [&](const std::vector<uint64_t>& side) {
       std::vector<Body> out;
-      for (const Body& body : ui::OccurrenceSubtreeBodies(state, id)) {
+      for (const Body& body : ui::OccurrenceChainBodies(state, side)) {
         Body nb = body;
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
         out.push_back(std::move(nb));
@@ -4884,9 +4960,10 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
       return InsertionJson(*r, call.axisFrom);
     };
     if (g_offFrameInsertion != nullptr) {
-      const auto nameOf = [&](uint64_t id) {
-        const Occurrence* o = state.assembly->FindById(id);
-        return o ? o->name : std::to_string(id);
+      const auto nameOf = [&](const std::vector<uint64_t>& side) {
+        const Occurrence* o =
+            ui::OccurrenceAtChain(state, *state.assembly, side);
+        return o ? o->name : ChainText(side);
       };
       g_offFrameInsertion->label = nameOf(a) + " onto " + nameOf(b);
       g_offFrameInsertion->compute = std::move(compute);
@@ -4925,33 +5002,11 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_seal runs on an assembly tab: a seal "
                                "is between two placed occurrences");
-    const auto side = [&](const char* key) -> uint64_t {
-      const json& v = p.at(key);
-      if (v.is_number_integer()) {
-        if (state.assembly->FindById(v.get<uint64_t>()) == nullptr)
-          throw std::runtime_error(std::string(key) + ": occurrence id " +
-                                   v.dump() +
-                                   " not found (see list_occurrences)");
-        return v.get<uint64_t>();
-      }
-      if (!v.is_string())
-        throw std::runtime_error(std::string(key) +
-                                 " is a top-level occurrence id or name");
-      if (const Occurrence* o = UniqueNamed(
-              state.assembly->GetOccurrences(), v.get<std::string>(), key,
-              [](const Occurrence& x) -> const std::string& { return x.name; },
-              [](const Occurrence& x) { return x.id; }))
-        return o->id;
-      throw std::runtime_error(std::string(key) +
-                               ": no top-level "
-                               "occurrence is called " +
-                               v.dump() + " (see list_occurrences)");
-    };
-    const uint64_t a = side("a"), b = side("b");
-    if (a == b)
-      throw std::runtime_error("a and b are the same occurrence");
-    const std::vector<Body> A = ui::OccurrenceSubtreeBodies(state, a),
-                            B = ui::OccurrenceSubtreeBodies(state, b);
+    const std::vector<uint64_t> a = CheckSide(state, p, "a", "check_seal"),
+                                b = CheckSide(state, p, "b", "check_seal");
+    RefuseSameSide(a, b);
+    const std::vector<Body> A = ui::OccurrenceChainBodies(state, a),
+                            B = ui::OccurrenceChainBodies(state, b);
     const auto r = Measure::Seal(A, glm::dmat4(1.0), B, glm::dmat4(1.0));
     if (!r)
       throw std::runtime_error("check_seal: " + r.error());
@@ -4963,32 +5018,13 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_containment runs on an assembly tab: "
                                "it is between two placed occurrences");
-    const auto side = [&](const char* key) -> uint64_t {
-      const json& v = p.at(key);
-      if (v.is_number_integer()) {
-        if (state.assembly->FindById(v.get<uint64_t>()) == nullptr)
-          throw std::runtime_error(std::string(key) + ": occurrence id " +
-                                   v.dump() +
-                                   " not found (see list_occurrences)");
-        return v.get<uint64_t>();
-      }
-      if (!v.is_string())
-        throw std::runtime_error(std::string(key) +
-                                 " is a top-level occurrence id or name");
-      if (const Occurrence* o = UniqueNamed(
-              state.assembly->GetOccurrences(), v.get<std::string>(), key,
-              [](const Occurrence& x) -> const std::string& { return x.name; },
-              [](const Occurrence& x) { return x.id; }))
-        return o->id;
-      throw std::runtime_error(std::string(key) +
-                               ": no top-level occurrence is called " +
-                               v.dump() + " (see list_occurrences)");
-    };
-    const uint64_t a = side("a"), b = side("b");
-    if (a == b)
-      throw std::runtime_error("a and b are the same occurrence");
-    const auto r = Measure::Containment(ui::OccurrenceSubtreeBodies(state, a),
-                                        ui::OccurrenceSubtreeBodies(state, b));
+    const std::vector<uint64_t> a = CheckSide(state, p, "a",
+                                              "check_containment"),
+                                b = CheckSide(state, p, "b",
+                                              "check_containment");
+    RefuseSameSide(a, b);
+    const auto r = Measure::Containment(ui::OccurrenceChainBodies(state, a),
+                                        ui::OccurrenceChainBodies(state, b));
     if (!r)
       throw std::runtime_error("check_containment: " + r.error());
     return ContainmentJson(*r);

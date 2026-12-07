@@ -152,6 +152,17 @@ struct Requirement {
 // max. References (documents, studies, occurrences) are the app's to check.
 void Validate(const nlohmann::json& measure, const Bound& bound);
 
+// An occurrence a pairwise requirement names (`a`/`b` of clearance,
+// contact, seal, insertion, contained_in): a top-level occurrence id, or an
+// id chain "2/17" down into a sub-assembly, as list_occurrences and
+// interference name one (docs/requirements/README.md#pairs-of-occurrences).
+// Ids, never names: a name repoints silently on a rename. Throws naming the
+// accepted forms; an empty `what` names the key in the refusal.
+std::vector<uint64_t> OccurrenceChain(const nlohmann::json& v,
+                                      const std::string& what);
+// The chain as it is written: "2/17", or "12" for a top-level id.
+std::string OccurrenceChainText(const std::vector<uint64_t>& chain);
+
 // Parses a bound from the RPC/file form {kind, value?, min?, max?}; a number
 // or an expression string for each. Throws on an unknown kind.
 Bound BoundFromJson(const nlohmann::json& j);

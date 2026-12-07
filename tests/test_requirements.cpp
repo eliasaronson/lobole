@@ -81,6 +81,26 @@ TEST_CASE("an unknown measure or bound is refused, naming the accepted ones",
                       {"expect", "touching"}},
                      {{"kind", "pass"}}),
              ContainsSubstring("cannot clear itself"));
+  // A side is an id or an id chain into a sub-assembly, never names
+  // (docs/requirements/README.md#pairs-of-occurrences).
+  CHECK(
+      Refusal(
+          {{"kind", "contained_in"}, {"document", 1}, {"a", "2/17"}, {"b", 3}},
+          {{"kind", "at_most"}, {"value", 0}})
+          .empty());
+  CHECK(req::OccurrenceChain("2/17", "a") == std::vector<uint64_t>{2, 17});
+  for (const char* bad : {"Unit/Pod", "2//17", "/2", "2/", ""})
+    CHECK_THAT(
+        Refusal({{"kind", "clearance"}, {"document", 1}, {"a", bad}, {"b", 3}},
+                {{"kind", "at_least"}, {"value", 0}}),
+        ContainsSubstring("ids, not names"));
+  CHECK_THAT(Refusal({{"kind", "seal"}, {"document", 1}, {"a", "2"}, {"b", 2}},
+                     {{"kind", "at_least"}, {"value", 0}}),
+             ContainsSubstring("cannot clear itself"));
+  CHECK_THAT(
+      Refusal({{"kind", "clearance"}, {"document", 1}, {"a", "2/17"}, {"b", 2}},
+              {{"kind", "at_least"}, {"value", 0}}),
+      ContainsSubstring("overlap"));
   CHECK_THAT(Refusal({{"kind", "contact"},
                       {"document", 1},
                       {"a", 2},
