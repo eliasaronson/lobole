@@ -1,27 +1,7 @@
 {
- "design_cases": "Rear upper rail L/R at 2.1 by hand (the sizing steps on the rule cases): the car's 3 g bump read 306 MPa in it, FOS 1.42 on 4130's yield against 1.5, once the rear bay widened to 290 (fs-dynamics round)",
- "left_over": {
-  "MH base": [
-   1.1,
-   "rules",
-   "EV 5.5.8 accumulator mounts 40 g longitudinal",
-   "stress"
-  ],
-  "Rear lower rail L": [
-   1.09,
-   "rules",
-   "EV 5.5.8 accumulator mounts 40 g lateral",
-   "stress"
-  ],
-  "Rear lower rail R": [
-   1.15,
-   "rules",
-   "EV 5.5.8 accumulator mounts 40 g lateral",
-   "stress"
-  ]
- },
- "mass_kg_centrelines": 41.33,
- "rounds": 5,
+ "left_over": {},
+ "mass_kg_centrelines": 43.45,
+ "rounds": 3,
  "sizes": {
   "Bulkhead support upper L": [
    25.4,
@@ -31,43 +11,27 @@
    25.4,
    1.65
   ],
+  "Footwell post 2 L": [
+   25.4,
+   1.2
+  ],
+  "Footwell post 2 R": [
+   25.4,
+   1.2
+  ],
   "MH base": [
    25.4,
-   2.6
-  ],
-  "Rear bay post 1 L": [
-   25.4,
    2.4
-  ],
-  "Rear bay post 1 R": [
-   25.4,
-   2.4
-  ],
-  "Rear floor diagonal front L": [
-   25.4,
-   2.6
-  ],
-  "Rear floor diagonal front R": [
-   25.4,
-   2.6
   ],
   "Rear lower rail L": [
    25.4,
-   2.6
+   2.4
   ],
   "Rear lower rail R": [
    25.4,
-   2.6
-  ],
-  "Rear upper rail L": [
-   25.4,
-   2.1
-  ],
-  "Rear upper rail R": [
-   25.4,
-   2.1
+   2.4
   ]
  },
- "torsion_nm_per_deg": 3406,
+ "torsion_nm_per_deg": 3282,
  "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), from the app's beam study: stage_frame.py --size writes it"
 }
