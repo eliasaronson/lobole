@@ -136,8 +136,11 @@ public:
   static uint64_t MadeCount();
 
   // What a solve that reads `reads` read: a hash over the leaves whose box
-  // meets it, in path order, of each one's part instance and version, its
-  // hand, its body and its placement. No mesh is touched.
+  // meets it, in path order, of each one's part content (its chain hash),
+  // its hand, its body and its placement. No mesh is touched. The same in
+  // another process for the same bodies, so a saved solution keeps it
+  // (docs/assemblies/routing.md#a-saved-solution); a part with no chain
+  // hash keys on its instance, salted per process, and never matches one.
   uint64_t Key(const Reach& reads) const;
   // The leaves whose box meets `reads`, their meshes fetched now (meshing
   // writes the shape: the main thread's job).
@@ -158,6 +161,10 @@ private:
     // box in its own frame, and what its identity hashes besides its place
     glm::dmat4 rootAt{1.0};
     Box local;
+    // What the leaf's shape is: its part's chain hash (TipChainHash, what
+    // baked geometry is checked by), the same in every process; 0 when the
+    // part has none, and then its instance and version, salted per process.
+    uint64_t content = 0;
     uint64_t instance = 0, version = 0;
     bool mirrored = false;
   };

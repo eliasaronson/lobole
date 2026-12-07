@@ -664,11 +664,13 @@ cloned project's history is used as it is.
 A study or motion result is saved beside its study
 ([studies as jobs](../simulation/README.md#studies-as-jobs)), and a drawing
 view's projection beside the view
-([saved projections](../drawings/README.md#saved-projections)), and the
-project's repository keeps neither: `GitVault::CommitAll` (and
+([saved projections](../drawings/README.md#saved-projections)), and a
+route's run beside the route
+([a saved solution](../assemblies/routing.md#a-saved-solution)), and the
+project's repository keeps none of them: `GitVault::CommitAll` (and
 `CommitMerge`) writes `*.result.json`, `*.result.bin`, `*.projection.json`,
-`*.projection.bin`, and a simulation's stored meshes' `*.mesh.json` and
-`*.mesh.bin`, into the repository's own exclude file
+`*.projection.bin`, a simulation's stored meshes' `*.mesh.json` and
+`*.mesh.bin`, and `*.solution.json` and `*.solution.bin`, into the repository's own exclude file
 (`.git/info/exclude`, found with `git rev-parse --git-path`), each pattern
 added when its line is missing (so a repository an earlier build set up
 gains the projections' lines), and takes any such file an earlier build

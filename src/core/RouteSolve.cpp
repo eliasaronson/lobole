@@ -333,6 +333,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
                    const assembly::AssemblyResolver& assemblies) {
   Resolution out;
   inputhash::Hasher h;
+  h.U64(static_cast<uint64_t>(kSolverRevision));
   h.U64(static_cast<uint64_t>(r.kind));
   h.Str(section.type);
   for (const double v : {section.odMm, section.wallMm, section.minBendRadiusMm,
@@ -429,6 +430,13 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
       rn.frame = hit->world;
     }
     h.U64(rn.id);
+    h.Str(rn.label); // a check's note names the node by it
+    // what it is on: a clearance leaves a stop's own part out
+    h.U64(n.at.occurrenceId);
+    h.U64(n.at.innerPath.size());
+    for (const uint64_t id : n.at.innerPath)
+      h.U64(id);
+    h.U64(n.at.anchor.frameId);
     h.U64(rn.stop ? 1 : 0);
     HashVec(h, rn.at);
     HashVec(h, rn.z);

@@ -407,6 +407,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A route's last solution beside it in the directory form: `routes/<id>-<slug>.solution.json` {`kind`: `route-solution`, `revision` (`route::kSolverRevision`), `key` (the route's resolution key: its content, its section, every node's resolved frame, label and occurrence, the solver revision), `field_key` (with `clearance_mm`, the bodies its solve read, keyed on each part's chain hash), `nodes`, `corners`, `length_mm`, `min_radius_mm`, `former_radius_mm`, `taut_mm`, `reach_mm`, `bends`, `checks`, `section`, `length_mode`, `segments`, `branches`, `wire_runs`, `steered`, and the arrays `hermite_points`, `hermite_tangents`, `samples`, `sample_s`, `node_s`, `reads`, `node_frames` as f64 in `.solution.bin`, `bin_bytes`}. Derived: written only when its bytes differ, kept out of the project's history with the results, never in the single-file form; a reopened route whose keys match reads its run from it and builds nothing, one that does not read is dropped with a warning and the route builds, another revision's is read as none ([a saved solution](../assemblies/routing.md#a-saved-solution)). An older build refuses the directory (two files claim the route's id). Golden `vNEXT-route-solution` (the single file, which carries none) |
 
 ## Paths in a project
 

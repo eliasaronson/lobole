@@ -272,12 +272,20 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       continue;
     }
     // Nothing it reads moved -- with a clearance, nor a body in the box its
-    // solve could read: no solve, no write.
+    // solve could read: no solve. Its run is the one it has (this session's,
+    // or the one saved with the project:
+    // docs/assemblies/routing.md#a-saved-solution); the part is written
+    // only when something else changed it since, and then only if it no
+    // longer holds that run.
     if (r.solved && res.key == r.solvedKey &&
-        part->SaveStamp() == r.writtenStamp &&
         (!r.clearanceMm ||
          allLeaves().Key(r.solved->reads) == r.solvedFieldKey)) {
       r.error.clear();
+      if (part->SaveStamp() != r.writtenStamp) {
+        if (WriteRoutePart(*part, r, *r.solved))
+          report.written++;
+        r.writtenStamp = part->SaveStamp();
+      }
       continue;
     }
     built++;

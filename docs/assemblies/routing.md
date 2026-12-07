@@ -620,9 +620,11 @@ What a solve costs:
 
 - **An assembly without routes** pays one test of an empty list.
 - **A route whose key did not change** pays its resolve and a hash. The key
-  is the route's content, its section and every node's resolved frame; it
-  is unchanged, and the part was left at the stamp the route recorded, so
-  nothing is built or written.
+  is the route's content, its section, every node's resolved frame, label
+  and occurrence, and the solver's revision (`route::kSolverRevision`); it
+  is unchanged, so nothing is built, and the part is written only if
+  something else changed it since the route last wrote it (and then only
+  when it no longer holds that run).
 - **A route whose key changed** pays its build (microseconds a span, no
   kernel) and its part's regeneration of a Curve3D and a Pipe per
   branch.
@@ -631,6 +633,41 @@ What a solve costs:
   route -- and, changed, one measurement of its blind run against the
   meshes there; steering only when that run comes too near
   ([clearance](#clearance)).
+
+### A saved solution
+
+A route's run is kept with the project, so an open does not solve it again
+(`src/core/io/SerializeRouteSolutions.cpp`). The directory form writes,
+beside each route's file, `routes/<id>-<slug>.solution.json` and `.bin`:
+the whole solve's answer (`route::Solved`: the centreline, its branches,
+checks, steering points and the region it read, every number exact) and
+the two keys it was built at -- the resolution key above and, for a route
+keeping a clearance, the field key over the bodies in that region. A load
+puts the run back on the route with its keys, and the first solve then
+compares them as it compares a run made in the session: both match, and
+the route builds nothing. On the Formula Student car (46 routes, 35 of them
+keeping a clearance) the open's route pass went from 9.0 s of solving and
+meshing to the field key's flatten, about 0.15 s, and `open_project` from
+12.3 s to 3.8 s.
+
+- **The keys are the same in every process.** A node's frame is the
+  placement the solve read; a body in the field is its part's chain hash
+  (`Document::TipChainHash`, what [baked
+  geometry](../versioning/README.md#baked-geometry) is checked against), its
+  body index, its hand and its placement -- not which document instance
+  holds it (`route::Leaves::Key`). A part with no chain hash (a heavy
+  feature not yet built) keys on its instance, salted per process, and so
+  never matches a saved key: that route builds.
+- **A stale key builds.** An end moved on disk, a part edited by another
+  project, a new solver revision: the key differs and the route is solved
+  as any edit solves it. A solution file that does not read (torn, its bin
+  the wrong size) is dropped with a warning and the route builds; one from
+  another solver revision is read as none.
+- **Derived, as a study's result.** Written only when its bytes differ,
+  never into the single-file form (an autosave's), and kept out of the
+  project's history ([saved results stay out of the
+  history](../versioning/README.md#saved-results-stay-out-of-the-history)),
+  so a clone solves its routes on its first open.
 
 ## Errors
 
@@ -681,6 +718,8 @@ route's part writes `route: {assembly, route}`; `project.json` writes
 `route_types` (an entry `verified: true` only when it is). Each is refused on load when malformed: an unknown kind, a
 stop that is not a Frame, a section stating both minimum bends or neither,
 an unknown key ([../versioning/format.md](../versioning/format.md)).
+Beside a route's file the directory form keeps its last run, derived
+([a saved solution](#a-saved-solution)).
 
 ## RPCs
 

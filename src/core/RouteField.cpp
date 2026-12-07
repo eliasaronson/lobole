@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <tuple>
 
 namespace route {
@@ -27,6 +29,18 @@ std::string Fmt(double v) {
 }
 
 std::atomic<uint64_t> g_leavesMade{0};
+
+// A number no other process draws: what a leaf without a chain hash is
+// keyed under, so its key never matches one another process saved.
+uint64_t ProcessSalt() {
+  static const uint64_t salt = [] {
+    std::random_device rd;
+    return (static_cast<uint64_t>(rd()) << 32) ^ rd() ^
+           static_cast<uint64_t>(
+               std::chrono::steady_clock::now().time_since_epoch().count());
+  }();
+  return salt;
+}
 
 bool LeafBefore(const FieldLeaf& a, const FieldLeaf& b) {
   return std::tie(a.path, a.root, a.inner, a.body) <
@@ -298,6 +312,7 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       l.local.Add(hi);
       if (const Occurrence* root = asmDoc.FindById(inst.rootOccurrenceId))
         l.rootAt = root->Rigid();
+      l.content = inst.part->TipChainHash();
       l.instance = inst.part->InstanceId();
       l.version = inst.part->Version();
       l.mirrored = inst.mirrored;
@@ -323,8 +338,14 @@ void Leaves::Place(L& l) {
     l.leaf.box.Add(glm::dvec3(w * glm::dvec4(c, 1.0)));
   }
   inputhash::Hasher h;
-  h.U64(l.instance);
-  h.U64(l.version);
+  if (l.content != 0) {
+    h.U64(1);
+    h.U64(l.content);
+  } else {
+    h.U64(ProcessSalt());
+    h.U64(l.instance);
+    h.U64(l.version);
+  }
   h.U64(l.mirrored ? 1 : 0);
   h.U64(l.leaf.body);
   for (int c = 0; c < 4; c++)

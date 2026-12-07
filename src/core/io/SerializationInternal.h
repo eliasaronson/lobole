@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -31,6 +32,9 @@
 
 namespace drawing {
 struct ViewProjection; // core/drawing/ViewProjection.h
+}
+namespace route {
+struct Solved; // core/Route.h
 }
 namespace fem {
 struct Participant; // core/fem/FemStudy.h
@@ -51,7 +55,7 @@ inline constexpr const char* kFormat = "designer-document";
 // the other then never conflict.
 inline constexpr int kVersionLanded = 267;
 
-inline constexpr int kVersionPending = 0;
+inline constexpr int kVersionPending = 1;
 inline constexpr int kVersion = kVersionLanded + kVersionPending;
 
 // What a branch's loader migration compares against, `if (version <
@@ -298,6 +302,18 @@ private:
 nlohmann::json ViewProjectionToJson(const drawing::ViewProjection& p);
 drawing::ViewProjection ViewProjectionFromJson(const nlohmann::json& j,
                                                const std::string& what);
+
+// A route's saved solution (vNEXT,
+// docs/assemblies/routing.md#a-saved-solution): the run its last build returned
+// and the keys it was built at, its arrays under kResultData, split by the save
+// into <id>-<slug>.solution.bin. FromJson throws on a malformed one (the loader
+// drops it with a warning) and returns nullptr for another solver revision's: a
+// route builds then.
+nlohmann::json RouteSolutionToJson(const route::Solved& s, uint64_t key,
+                                   uint64_t fieldKey);
+std::shared_ptr<const route::Solved>
+RouteSolutionFromJson(const nlohmann::json& j, const std::string& what,
+                      uint64_t* key, uint64_t* fieldKey);
 
 // A study's participant and refinement rows (SerializeStudies.cpp), which a
 // simulation's roles and mesh write the same way. FromJson refuses an unknown

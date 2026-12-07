@@ -1598,20 +1598,26 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     std::set<std::string> wantedRoute;
     for (const Route& rt : asmDoc.GetRoutes()) {
-      const std::string file =
+      const std::string base =
           std::to_string(IdForFile(rt.id, "route", rt.name)) + "-" +
-          LabelSlug(rt.name) + ".json";
+          LabelSlug(rt.name);
+      const std::string file = base + ".json";
       if (!WriteTextAtomic(routeDir / file, RouteToJson(rt).dump(2) + "\n",
                            error))
         return false;
       index["routes"].push_back(rt.id);
       wantedRoute.insert(file);
+      // Its last solution beside it (vNEXT), keyed, as a view keeps its
+      // projection: an unchanged one is not rewritten
+      // (docs/assemblies/routing.md#a-saved-solution).
+      if (rt.solved && rt.solvedKey != 0 &&
+          !WriteResultFiles(
+              routeDir, base,
+              RouteSolutionToJson(*rt.solved, rt.solvedKey, rt.solvedFieldKey),
+              wantedRoute, error, ".solution"))
+        return false;
     }
-    for (const auto& entry : fs::directory_iterator(routeDir, ec)) {
-      if (entry.path().extension() == ".json" &&
-          !wantedRoute.contains(entry.path().filename().string()))
-        fs::remove(entry.path(), ec);
-    }
+    PruneCollection(routeDir, wantedRoute);
 
     // Motion studies (v87) mirror relations: file-per-study under motion/.
     const fs::path motionDir = dir / "motion";
@@ -1782,11 +1788,34 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, jt.id);
       asmDoc->GetJoints().push_back(std::move(jt));
     });
-    convertAll("routes", "routes", "route", [&](const json& j) { // v260
-      Route rt = RouteFromJson(j);
-      maxId = std::max(maxId, rt.id);
-      asmDoc->GetRoutes().push_back(std::move(rt));
-    });
+    // Routes (v260); a saved solution (vNEXT) beside its route, read back
+    // with its keys for the next solve to compare
+    // (docs/assemblies/routing.md#a-saved-solution). One that does not
+    // read is dropped and reported, and the route builds.
+    {
+      Collection c = ScanCollection(dir, "routes", "route", ".solution");
+      for (const auto& [id, rel] : ListedFiles(index, "routes", c, "route")) {
+        Route rt = ReadItem(dir, id, rel,
+                            [](const json& j) { return RouteFromJson(j); });
+        maxId = std::max(maxId, rt.id);
+        if (const auto sit = c.derived.find(rt.id); sit != c.derived.end())
+          if (const auto sj = ReadResultFiles(dir, sit->second)) {
+            uint64_t key = 0, fieldKey = 0;
+            if (auto solved = ReadDerived<std::shared_ptr<const route::Solved>>(
+                    sit->second,
+                    [&] {
+                      return RouteSolutionFromJson(*sj, sit->second, &key,
+                                                   &fieldKey);
+                    });
+                solved && *solved) {
+              rt.solved = std::move(*solved);
+              rt.solvedKey = key;
+              rt.solvedFieldKey = fieldKey;
+            }
+          }
+        asmDoc->GetRoutes().push_back(std::move(rt));
+      }
+    }
     // Motion studies (v87); a result (v153) beside its study, read current
     // or stale by the app, which can resolve the parts its input hash reads
     // (ui::AdoptSavedMotionResults).

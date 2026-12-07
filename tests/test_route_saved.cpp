@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// A route's saved solution (docs/assemblies/routing.md#a-saved-solution):
+// a project reopened with nothing changed builds no route, one whose end
+// moved on disk builds that route and no other, and a solution file reads
+// back to the run it was written from, bit for bit.
+
+#include "core/Command.h"
+#include "core/Document.h"
+#include "core/Feature.h"
+#include "core/Occurrence.h"
+#include "core/RouteField.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+#include "core/io/SerializationInternal.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/ProjectActions.h"
+#include "ui/RouteActions.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+void AddPort(Document& d, const std::string& name, glm::dvec3 z, double bore) {
+  auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+  f->zAxis = z;
+  f->xAxis = std::abs(z.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  f->route = FrameRoute{ExprValue{bore}, std::nullopt, std::nullopt};
+  d.AddFeature(std::move(f));
+}
+
+RouteNode Stop(uint64_t id, uint64_t occ, const std::string& name) {
+  RouteNode n;
+  n.id = id;
+  n.name = name;
+  n.kind = RouteNodeKind::Stop;
+  n.at.occurrenceId = occ;
+  n.at.anchor.frameId = 1;
+  return n;
+}
+
+Route Hose(const std::string& name, uint64_t from, uint64_t to,
+           std::optional<double> clearance) {
+  Route h;
+  h.name = name;
+  h.kind = RouteKind::Hose;
+  h.section.odMm = 5.0;
+  h.section.wallMm = 1.0;
+  h.section.minBendRadiusMm = 30.0;
+  h.slackPct = 5.0;
+  h.clearanceMm = clearance;
+  h.nodes = {Stop(1, from, "Outlet"), Stop(2, to, "Inlet")};
+  return h;
+}
+
+// Two hoses, each Outlet -> Inlet, one keeping 5 mm clear of a post beside
+// it; saved as a project at `path`. Returns the occurrence the second
+// hose's Inlet is on.
+uint64_t SaveRig(const fs::path& path) {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  state.parts.at(0).name = "Fitting";
+  AddPort(*state.document, "Outlet", {1, 0, 0}, 6.0);
+  const uint64_t fitting = state.parts.at(0).id;
+  ui::AddPart(state, "Block");
+  AddPort(*state.document, "Inlet", {-1, 0, 0}, 4.0);
+  const uint64_t block = state.parts.at(1).id;
+  ui::AddPart(state, "Post");
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Post", glm::dvec3(0, 0, 0), 20.0, 20.0, 20.0));
+  state.document->Regenerate();
+  const uint64_t post = state.parts.at(2).id;
+  ui::AddAssembly(state, "Car");
+  AssemblyDocument& a = *state.assembly;
+  const auto place = [&](const char* name, uint64_t part, glm::dvec3 at) {
+    Occurrence o;
+    o.name = name;
+    o.partId = part;
+    o.fixed = true;
+    o.position = at;
+    return a.AddOccurrence(o);
+  };
+  const uint64_t a1 = place("Fitting 1", fitting, {0, 0, 0});
+  const uint64_t b1 = place("Block 1", block, {300, 100, 0});
+  const uint64_t a2 = place("Fitting 2", fitting, {0, 0, 500});
+  const uint64_t b2 = place("Block 2", block, {300, 100, 500});
+  place("Post", post, {140, 150, -10});
+  ui::SolveActiveAssembly(state);
+  std::string why;
+  REQUIRE(ui::AddRoute(state, Hose("Clear", a1, b1, 5.0), &why) != 0);
+  INFO(why);
+  REQUIRE(ui::AddRoute(state, Hose("Plain", a2, b2, std::nullopt), &why) != 0);
+  for (const Route& r : a.GetRoutes()) {
+    REQUIRE(r.solved);
+    REQUIRE(r.error.empty());
+  }
+  fs::remove_all(path);
+  REQUIRE(ui::SaveProject(state, path.string(), &why));
+  INFO(why);
+  return b2;
+}
+
+// Opens `path` with the assembly in front; route::BuildCount's rise.
+uint64_t OpenAndCount(ui::AppState& state, const fs::path& path) {
+  const uint64_t before = route::BuildCount();
+  std::string why;
+  REQUIRE(ui::OpenProject(state, path.string(), &why));
+  INFO(why);
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].kind == ui::DocKind::Assembly)
+      ui::SetActivePart(state, i);
+  REQUIRE(state.assembly);
+  ui::SolveActiveAssembly(state);
+  return route::BuildCount() - before;
+}
+
+json RunOf(const Route& r) {
+  REQUIRE(r.solved);
+  json j = RouteSolutionToJson(*r.solved, r.solvedKey, r.solvedFieldKey);
+  j.erase("bin_bytes");
+  return j;
+}
+
+} // namespace
+
+TEST_CASE("A project reopened with nothing changed solves no route, and one "
+          "whose end moved solves that route alone",
+          "[route]") {
+  const fs::path path = fs::temp_directory_path() / "route_saved_rig.lob";
+  const uint64_t blockOcc = SaveRig(path);
+
+  // Each route keeps its run beside it.
+  size_t solutions = 0;
+  for (const auto& e : fs::recursive_directory_iterator(path))
+    if (e.path().filename().string().ends_with(".solution.json"))
+      solutions++;
+  CHECK(solutions == 2);
+
+  json saved;
+  {
+    ui::AppState state;
+    CHECK(OpenAndCount(state, path) == 0);
+    for (const Route& r : state.assembly->GetRoutes()) {
+      INFO(r.name);
+      CHECK(r.error.empty());
+      REQUIRE(r.solved);
+      saved[r.name] = RunOf(r);
+    }
+    // The clearance route's field key reads the same bodies in a new
+    // document as in the one that saved it: its key is the parts' content,
+    // not which document instance holds them.
+    CHECK(saved["Clear"]["field_key"] != inputhash::Hex(0));
+  }
+  {
+    // Again: a second open (new documents, new instance ids) still builds
+    // nothing, and its runs are the first open's, bit for bit.
+    ui::AppState state;
+    CHECK(OpenAndCount(state, path) == 0);
+    for (const Route& r : state.assembly->GetRoutes())
+      CHECK(RunOf(r) == saved[r.name]);
+  }
+
+  // Block 2 moved on disk, under the saved solution: the plain hose, whose
+  // Inlet it carries, is solved again; the clear one is not.
+  bool moved = false;
+  for (const auto& e : fs::recursive_directory_iterator(path)) {
+    const std::string name = e.path().filename().string();
+    if (e.path().parent_path().filename() != "occurrences" ||
+        !name.starts_with(std::to_string(blockOcc) + "-"))
+      continue;
+    json o;
+    std::ifstream(e.path()) >> o;
+    o["transform"]["position"] = {300.0, 140.0, 500.0};
+    std::ofstream(e.path()) << o.dump(2) << "\n";
+    moved = true;
+  }
+  REQUIRE(moved);
+  {
+    ui::AppState state;
+    CHECK(OpenAndCount(state, path) == 1);
+    const Route* plain = nullptr;
+    for (const Route& r : state.assembly->GetRoutes())
+      if (r.name == "Plain")
+        plain = &r;
+    REQUIRE(plain != nullptr);
+    REQUIRE(plain->solved);
+    // the run moved with it
+    CHECK(RunOf(*plain)["key"] != saved["Plain"]["key"]);
+    CHECK(plain->solved->nodes.back().at.y > 130.0);
+  }
+  fs::remove_all(path);
+}
+
+TEST_CASE("A route's saved solution reads back bit for bit; a torn or "
+          "foreign one is dropped and the route builds",
+          "[route]") {
+  const fs::path path = fs::temp_directory_path() / "route_saved_torn.lob";
+  SaveRig(path);
+  json first;
+  {
+    ui::AppState state;
+    REQUIRE(OpenAndCount(state, path) == 0);
+    for (const Route& r : state.assembly->GetRoutes()) {
+      // json -> Solved -> json is the identity
+      json j = RouteSolutionToJson(*r.solved, r.solvedKey, r.solvedFieldKey);
+      uint64_t key = 0, fieldKey = 0;
+      const auto back = RouteSolutionFromJson(j, "test", &key, &fieldKey);
+      REQUIRE(back);
+      CHECK(key == r.solvedKey);
+      CHECK(fieldKey == r.solvedFieldKey);
+      CHECK(RouteSolutionToJson(*back, key, fieldKey) == j);
+    }
+  }
+  // One solution's bin cut short, the other's revision another solver's.
+  int touched = 0;
+  for (const auto& e : fs::recursive_directory_iterator(path)) {
+    const std::string name = e.path().filename().string();
+    if (name.ends_with("-clear.solution.bin")) {
+      fs::resize_file(e.path(), 3);
+      touched++;
+    } else if (name.ends_with("-plain.solution.json")) {
+      json j;
+      std::ifstream(e.path()) >> j;
+      j["revision"] = route::kSolverRevision + 1;
+      std::ofstream(e.path()) << j.dump() << "\n";
+      touched++;
+    }
+  }
+  REQUIRE(touched == 2);
+  ui::AppState state;
+  CHECK(OpenAndCount(state, path) == 2);
+  for (const Route& r : state.assembly->GetRoutes()) {
+    CHECK(r.error.empty());
+    CHECK(r.solved);
+  }
+  fs::remove_all(path);
+}

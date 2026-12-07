@@ -1,0 +1,189 @@
+{
+  "format": "designer-document",
+  "version": 268,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Fitting",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 3,
+      "name": "Feed",
+      "part_id": 4,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 6,
+      "name": "Return",
+      "part_id": 5,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "routes": [
+    {
+      "type": "Route",
+      "id": 2,
+      "name": "Feed",
+      "kind": "rigid",
+      "section": {
+        "od_mm": 4.75,
+        "wall_mm": 0.7,
+        "min_bend_radius_mm": 10.0,
+        "former_radius_mm": 12.0,
+        "kg_per_m": 0.079,
+        "material": "copper"
+      },
+      "nodes": [
+        {
+          "id": 1,
+          "name": "Port",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 1
+            }
+          }
+        },
+        {
+          "id": 2,
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              80.0,
+              10.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": 3,
+          "name": "End",
+          "via": {
+            "occurrence": 1,
+            "inner_path": [
+              7
+            ],
+            "point_mm": [
+              80.0,
+              60.0,
+              10.0
+            ]
+          }
+        }
+      ],
+      "part_id": 4,
+      "occurrence": 3
+    },
+    {
+      "type": "Route",
+      "id": 5,
+      "name": "Return",
+      "kind": "hose",
+      "nodes": [
+        {
+          "id": 1,
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": 3,
+          "name": "Corner",
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              60.0,
+              40.0,
+              10.0
+            ],
+            "radius_mm": 15.0
+          }
+        },
+        {
+          "id": 2,
+          "via": {
+            "occurrence": 1,
+            "point_mm": [
+              100.0,
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "part_id": 5,
+      "occurrence": 6,
+      "section": {
+        "od_mm": 8.0,
+        "wall_mm": 2.0,
+        "min_bend_radius_mm": 25.0
+      },
+      "slack_pct": 5.0,
+      "max_unsupported_mm": 300.0,
+      "clearance_mm": 5.0
+    }
+  ]
+}

@@ -525,6 +525,7 @@ set(core_sources
     src/core/io/SerializeSimulation.cpp
     src/core/io/SerializeStudies.cpp
     src/core/io/SerializeDrawingProjections.cpp
+    src/core/io/SerializeRouteSolutions.cpp
     src/core/io/SerializeCam.cpp
     src/core/io/SerializePrintProfiles.cpp
     src/core/io/SerializePrintSettings.cpp

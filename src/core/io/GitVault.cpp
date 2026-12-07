@@ -248,11 +248,12 @@ constexpr const char* kResultsExcluded =
     "# Written by Lobole: saved study results are derived (their input "
     "hash names them)";
 // The study and motion results (v153), and the drawing views' saved
-// projections (v162), and a simulation's stored meshes (v223): derived,
-// each named by its input hash or its key.
+// projections (v162), and a simulation's stored meshes (v223), and the
+// routes' saved solutions (vNEXT): derived, each named by its input hash
+// or its key.
 constexpr const char* kDerivedPatterns[] = {
-    "*.result.json",    "*.result.bin", "*.projection.json",
-    "*.projection.bin", "*.mesh.json",  "*.mesh.bin"};
+    "*.result.json", "*.result.bin", "*.projection.json", "*.projection.bin",
+    "*.mesh.json",   "*.mesh.bin",   "*.solution.json",   "*.solution.bin"};
 
 void KeepResultsOutOfHistory(const std::string& dir) {
   std::string out;
