@@ -676,6 +676,13 @@ add_test(NAME http_on_rpc_port_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(http_on_rpc_port_smoke PROPERTIES TIMEOUT 120)
 
+# A parked request (a synchronous check_requirements) is answered while other
+# clients connect and hang up: a closing connection's fd was reused under it.
+add_test(NAME parked_reply_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/parked_reply_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(parked_reply_smoke PROPERTIES TIMEOUT 120)
+
 # A reference image is a PNG, JPEG or BMP up to 16384 px a side; anything else
 # is refused (src/common/ImageLimits.h).
 add_test(NAME reference_image_formats_smoke

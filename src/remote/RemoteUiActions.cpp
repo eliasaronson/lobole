@@ -764,12 +764,6 @@ bool RemoteServer::ConnectionOpen(uint64_t connection) {
   return m_openConnections.contains(connection);
 }
 
-bool RemoteServer::ClientConnected(int client) {
-  std::lock_guard<std::mutex> lock(m_clientsMutex);
-  return std::find(m_clients.begin(), m_clients.end(), client) !=
-         m_clients.end();
-}
-
 namespace {
 
 // A request that reads the active part's geometry while a heavy feature
@@ -920,8 +914,15 @@ void RemoteServer::PollParked(ui::AppState& state) {
   for (auto it = m_parked.begin(); it != m_parked.end();) {
     Parked& parked = **it;
     // Nobody to answer: the passes keep cutting (they are cached, and paid
-    // for), the answer is simply not sent.
-    if (!ClientConnected(parked.request.client)) {
+    // for), the answer is simply not sent. By the connection's number, which
+    // is never reused, not its fd, which the kernel hands to the next client
+    // as soon as it is closed. And said in the log: a parked answer dropped
+    // in silence is a client that waits forever with nothing to read.
+    if (!ConnectionOpen(parked.request.connection)) {
+      LOG_INFO("Remote control: {} (id {}) parked for connection {}, which "
+               "closed; its answer is not sent",
+               parked.request.method, parked.request.id.dump(),
+               parked.request.connection);
       it = m_parked.erase(it);
       continue;
     }
@@ -1158,7 +1159,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       for (; next != m_requests.end(); ++next) {
         bool held = false;
         for (const std::shared_ptr<Parked>& parked : m_parked)
-          held |= parked->request.client == next->client;
+          held |= parked->request.connection == next->connection;
         if (!held)
           break;
       }

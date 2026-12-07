@@ -166,7 +166,6 @@ private:
   // Advance every parked request one tick: answer it, refuse it, or put it
   // back at the head of the queue to be dispatched.
   void PollParked(ui::AppState& state);
-  bool ClientConnected(int client);
   bool ConnectionOpen(uint64_t connection);
 
   // Accept loop (listen socket bound in Start) spawning one reader per

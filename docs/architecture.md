@@ -407,9 +407,13 @@ A parked request holds only its OWN connection's later requests, so a
 pipelining client still gets its answers in order while other connections
 (the MCP server, a second script) are served. While anything is parked the
 pump reports activity, which keeps the idle pacer at full rate. A parked
-request whose client disconnects is dropped; its passes land in the cache
-anyway. A STUDY job is different: each connection is numbered (never reused,
-unlike its fd), the pump sets `AppState::rpcConnection` around a dispatch,
+request whose client disconnects is dropped, and the log says so; its passes
+land in the cache anyway. "Disconnected" and "held" are asked by the
+connection's NUMBER (never reused), not its fd: a closing connection's fd was
+handed to the next client while the old one was still being forgotten, which
+dropped that client's parked answers and left it blocked on its socket
+(`tests/parked_reply_smoke.py`). A STUDY job is different: each connection is
+numbered, the pump sets `AppState::rpcConnection` around a dispatch,
 and a study job a connection started is cancelled when it closes, unless it
 was started with `outlive_client`
 ([studies as jobs](simulation/README.md#studies-as-jobs)).

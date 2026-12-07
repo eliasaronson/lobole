@@ -403,16 +403,22 @@ void RemoteServer::ClientThread(int client, uint64_t connection) {
     if (hangUp)
       break;
   }
-  SockClose(client);
   {
     std::lock_guard<std::mutex> lock(m_clientsMutex);
-    m_clients.erase(std::remove(m_clients.begin(), m_clients.end(), client),
-                    m_clients.end());
+    // Forgotten BEFORE the fd is closed. Closed first, the kernel could hand
+    // the same number to a client accepted in between, and the erase below
+    // then took THAT client's entry too: a request it parked (a synchronous
+    // check_requirements) was dropped as "nobody to answer" and its client
+    // waited on its socket for good (tests/parked_reply_smoke.py).
+    auto it = std::find(m_clients.begin(), m_clients.end(), client);
+    if (it != m_clients.end())
+      m_clients.erase(it);
     // The pump cancels the study jobs this connection started, unless they
     // were asked to outlive it.
     m_openConnections.erase(connection);
     m_closedConnections.push_back(connection);
   }
+  SockClose(client);
   if (m_wake)
     m_wake();
   LOG_INFO("Remote control: client disconnected");
