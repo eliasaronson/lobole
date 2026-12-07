@@ -491,7 +491,17 @@ def whole_faces(d):
 def measure(d, exp, scratch, digest):
     """What the case is graded on, from the instance."""
     import reference_parts as rp
-    out = dict(rp.measure(d))
+    from lobole.errors import Refused
+    try:
+        out = dict(rp.measure(d))
+    except Refused as e:
+        # An open body has no volume (mass_properties refuses it): the case
+        # is graded without one, so its volume and area rows fail with the
+        # reason rather than the worker stopping on it.
+        if "open" not in str(e):
+            raise
+        out = {"bodies": len(d.call("get_state")["bodies"]),
+               "open": str(e)}
     # A body is a solid: two lumps one feature left in one body are two,
     # unless the case counts its `shells`, which is how it says a body has
     # several.
