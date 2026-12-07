@@ -242,6 +242,15 @@ void MaterialLibrary::InitializeMaterials() {
       0.5f,
       0.045f, // epoxy's, n = 1.55
       "FR4"};
+  // EPP bead foam: the moulded black of an impact attenuator or a seat
+  // insert, matte and grainy.
+  materials[MaterialType::EPP_FOAM] = {
+      glm::vec3(0.035f, 0.035f, 0.038f), // moulded black
+      0.0f,
+      0.85f, // a bead foam's skin scatters
+      0.3f,
+      0.04f, // polypropylene's, n = 1.49
+      "EPP foam"};
 
   // Building materials. Linear base colours, tuned by eye under the corrected
   // tone curve, and matte: none of these has a gloss to speak of, and a felt
@@ -416,6 +425,12 @@ void MaterialLibrary::InitializeMaterials() {
   // IEC 60893, FR-4 per NEMA; issued 02/09/2024, v1.0): 1.90 g/cm^3
   // (ISO 1183).
   materials[MaterialType::FR4].density = 1900.0f;
+  // EPP: a bead foam is sold by its moulded density in grams per litre
+  // (JSP's ARPRO grades and the impact-attenuator foams alike: 20 to 200
+  // g/l); 45 g/l is the grade an FSAE impact attenuator and a seat insert
+  // use. A part of another grade is this with set_mass_override
+  // {density_kg_m3}.
+  materials[MaterialType::EPP_FOAM].density = 45.0f;
   // Polycarbonate transmits, like glass; the same datasheet's refractive
   // index, 1.586 (ASTM D542).
   materials[MaterialType::POLYCARBONATE].transmission = 1.0f;
@@ -846,6 +861,7 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
       {MaterialType::EPOXY, "epoxy"},
       {MaterialType::POLYCARBONATE, "polycarbonate"},
       {MaterialType::FR4, "fr4"},
+      {MaterialType::EPP_FOAM, "epp_foam"},
       {MaterialType::BRICK, "brick"},
       {MaterialType::ROOF_TILE, "roof_tile"},
       {MaterialType::PLASTER, "plaster"},

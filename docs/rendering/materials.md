@@ -38,7 +38,12 @@ index, 1.586. `fr4` is the glass-epoxy laminate (EPGC 202): 1900 kg/m³ and
 a 24 GPa modulus from Röchling's Durostone EPF S3 sheet, an isotropic
 approximation of a woven laminate. No Poisson's ratio is published for
 it, so a structural study of an FR4 body is refused and the row is for its
-mass, as the bimetal's is.
+mass, as the bimetal's is. `epp_foam` is expanded polypropylene bead foam
+at 45 kg/m³ (an impact attenuator, a seat's padding): a bead foam is sold
+by its moulded density in grams per litre, so another grade is this row
+with `set_mass_override {density_kg_m3}`. It carries no stiffness -- a
+foam crushes, and a linear study of one is not a study of it -- so a
+structural study of it is refused.
 
 
 ### The feature that holds a material

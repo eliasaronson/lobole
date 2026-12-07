@@ -404,6 +404,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Material slug `epp_foam` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `vNEXT-materials-epp-foam` |
 
 ## Paths in a project
 

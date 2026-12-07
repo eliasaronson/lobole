@@ -1,0 +1,20 @@
+{
+  "format": "designer-document",
+  "version": 265,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Attenuator",
+      "id": 1,
+      "material": "epp_foam",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 200.0
+    }
+  ]
+}

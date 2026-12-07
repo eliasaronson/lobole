@@ -97,6 +97,12 @@ enum class MaterialType {
   // row is an ISOTROPIC approximation and carries no Poisson's ratio (none
   // is published for it), so a structural study of it is refused.
   FR4,
+  // Expanded polypropylene bead foam, 45 kg/m3: an impact attenuator, a
+  // seat's padding, a packing insert. A foam is named by its density, and
+  // a solid plastic's row weighed one twenty times over; it carries no
+  // stiffness (a foam crushes, and a linear study of it is not one), so a
+  // structural study of it is refused and the row is for mass.
+  EPP_FOAM,
 
   // Building materials (v165): what a house is made of, so its mass and its
   // parts list mean something and a finish is not an override on concrete.

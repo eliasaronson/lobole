@@ -660,7 +660,8 @@ MATERIAL_SLUGS = ("steel, stainless_steel, steel_4130_normalized, brass, "
                   "aluminum_6061_t6, "
                   "aluminum_6082_t6, aluminum_7075_t6, plastic_white, "
                   "plastic_black, petg, pla, tpu, carbon_fibre, rubber, glass, ruby, concrete, "
-                  "epoxy, polycarbonate, fr4, brick, roof_tile, plaster, roofing_felt, render, "
+                  "epoxy, polycarbonate, fr4, epp_foam, brick, roof_tile, plaster, roofing_felt, "
+                  "render, "
                   "soil, wood_oak, wood_pine, wood_walnut, wood_maple, "
                   "wood_beech, plywood_birch, plywood_pine, mdf")
 
@@ -2058,7 +2059,8 @@ _reference("export_visual", "Export the tessellated mesh to glTF (.glb/.gltf), O
           "or PLY, chosen by the path extension — for viewers (Blender, web, "
           "engines), not CAD round-trips. Materials carry through (glTF is "
           "PBR). Works on a part OR the active assembly (all occurrences at "
-          "their solved placements). `deflection` sets mesh fineness.")
+          "their solved placements). `deflection_mm` sets mesh fineness; the answer"
+          " names the document it wrote.")
 
 
 _reference("export_motion_video", "Film a motion study of the active assembly to a "

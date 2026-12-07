@@ -371,7 +371,14 @@ TEST_CASE("7075-T6, polycarbonate and FR4 carry their datasheets' numbers",
       MaterialLibrary::GetMaterial(MaterialType::FR4);
   CHECK(fr4.density == 1900.0);
   CHECK_FALSE(ElasticDataRefusal(fr4).empty());
-  for (const char* slug : {"aluminum_7075_t6", "polycarbonate", "fr4"}) {
+  // EPP foam weighs as a 45 g/l foam, and a study of it is refused: a foam
+  // crushes, and the row carries no stiffness.
+  const MaterialProperties& epp =
+      MaterialLibrary::GetMaterial(MaterialType::EPP_FOAM);
+  CHECK(epp.density == 45.0);
+  CHECK_FALSE(ElasticDataRefusal(epp).empty());
+  for (const char* slug :
+       {"aluminum_7075_t6", "polycarbonate", "fr4", "epp_foam"}) {
     MaterialType t{};
     CHECK(MaterialLibrary::TryMaterialTypeFromString(slug, t));
     CHECK(MaterialLibrary::Slug(t) == slug);
