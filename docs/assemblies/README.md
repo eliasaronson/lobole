@@ -404,7 +404,12 @@ occurrence edit, opening a project, activating an assembly tab whose parts
 changed (`AssemblyPartsStale` compares per-document version stamps taken at
 the last solve, so this works headless too), and every part regeneration
 while editing in context. A mated, non-fixed occurrence's own transform is
-overwritten by the next solve.
+overwritten by the next solve. A solve that moves no occurrence bumps only
+the renderers' version (`AssemblyDocument::BumpRenderVersion`), not the
+save stamp: opening a project and reading an assembly tab -- the stamps are
+one map, so every switch between assemblies re-solves -- left the project
+unsaved, and the next `--fresh` stage refused to replace it
+(`tests/import_store_smoke.py` opens, reads and asserts it saved).
 
 ### Mate limits
 

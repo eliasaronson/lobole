@@ -1150,6 +1150,14 @@ public:
   // tracking and autosave compare this, never Version().
   uint64_t SaveStamp() const { return m_version + m_edits; }
   void MarkEdited() { ++m_edits; }
+  // A bump only the renderers see: a solve that put every occurrence where
+  // it already was. Version() moves, SaveStamp() does not -- the edits
+  // counter takes the step back (unsigned, so it wraps and the sum holds) --
+  // so opening a project and reading an assembly leaves it saved.
+  void BumpRenderVersion() {
+    m_version++;
+    m_edits--;
+  }
 
 private:
   uint64_t m_edits = 0;

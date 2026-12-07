@@ -318,9 +318,27 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   // (docs/parts/README.md#attached-and-mated). A no-op once looked at.
   assembly::BindRidersToHoles(*state.assembly, resolve,
                               AssemblyResolverFor(state));
+  // What the solve may move, before it: a solve that moves nothing (the
+  // one a tab switch or an open runs) must not leave the project unsaved.
+  std::vector<std::pair<glm::dvec3, glm::dquat>> placedBefore;
+  for (const Occurrence& o : state.assembly->GetOccurrences())
+    placedBefore.emplace_back(o.position, o.orientation);
+  const uint64_t stampBefore = state.assembly->SaveStamp();
   const assembly::SolveReport rep = assembly::Solve(
       *state.assembly, resolve, AssemblyResolverFor(state), driven, diagnose);
-  state.assembly->BumpVersion(); // solved transforms changed → renderer resync
+  bool moved = state.assembly->SaveStamp() != stampBefore ||
+               state.assembly->GetOccurrences().size() != placedBefore.size();
+  for (size_t i = 0; !moved && i < placedBefore.size(); i++) {
+    const Occurrence& o = state.assembly->GetOccurrences()[i];
+    moved = o.position != placedBefore[i].first ||
+            o.orientation != placedBefore[i].second;
+  }
+  // Solved transforms changed → renderer resync; unchanged, the renderers
+  // still resync (a part below may have rebuilt), the saved state did not.
+  if (moved)
+    state.assembly->BumpVersion();
+  else
+    state.assembly->BumpRenderVersion();
   // Routes after the mates, so they follow them
   // (docs/assemblies/routing.md#where-the-solve-runs). No routes: one test.
   // While the gizmo drags a mate, the routes are re-solved live as lines
