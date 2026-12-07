@@ -971,6 +971,10 @@ other; the run exits non-zero if any step failed. An interrupted run stops
 every lane's process group and the containers it named
 (`ci-local-<pid>-<lane>-…`). `--serial` runs the lanes one after another
 with their output live, in the order the script ran before it had lanes.
+`--appimage` is release.yml's GUI AppImage, which no push builds: the build
+in `ubuntu:22.04`, then every image and lane of its `appimage-smoke` matrix
+read from release.yml, GPU-less as there
+([packaging](packaging/README.md#the-gui-appimage)).
 
 `tools/ci-local-selftest.sh` checks those promises in about a minute, on a
 copy of the script whose builds, suites and containers are stubs that sleep:

@@ -18,6 +18,9 @@
 #   tools/ci-local.sh --pixel      # the gui-suite job's PIXEL gate, in a
 #                                  # container that matches the runner
 #   tools/ci-local.sh --pixel-record  # ...and record the baseline it wants
+#   tools/ci-local.sh --appimage   # release.yml's GUI AppImage: built in
+#                                  # ubuntu:22.04, smoked in its matrix of
+#                                  # images and lanes (GPU-less, as there)
 #   tools/ci-local.sh --asan       # ASan+UBSan build and suite, ~6 min warm
 #   tools/ci-local.sh --tsan       # ThreadSanitizer build and suite
 #
@@ -60,6 +63,7 @@ run_asan=0
 run_tsan=0
 run_gui=1
 run_pixel=0
+run_appimage=0
 pixel_record=0
 serial=0
 only_image=""
@@ -79,6 +83,10 @@ while [ $# -gt 0 ]; do
     # two weeks with no local way to see it.
     --pixel) run_pixel=1; run_nix=0; run_containers=0 ;;
     --pixel-record) run_pixel=1; pixel_record=1; run_nix=0; run_containers=0 ;;
+    # The release's GUI AppImage, which no CI job on a push builds: the first
+    # run builds OpenCASCADE, Netgen and shaderc (~1 h at a small -j), kept
+    # in .ci-local/appimage/ for the next.
+    --appimage) run_appimage=1; run_nix=0; run_containers=0 ;;
     # The GUI suite is ~95 s and needs a display; --no-gui is the escape
     # hatch for a machine without one (and for --containers, which has none).
     --no-gui) run_gui=0 ;;
@@ -86,7 +94,7 @@ while [ $# -gt 0 ]; do
     # Today's order, one job at a time with its output on the terminal as it
     # happens: for a run being debugged, or a machine that should stay quiet.
     --serial) serial=1 ;;
-    -h|--help) sed -n '5,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '5,38p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -446,6 +454,49 @@ lane_pixel() {
          cd /src && $pixel_cmd"
 }
 
+# ---- release.yml's GUI AppImage: its build, then its smoke matrix ----------
+# Built as root in ubuntu:22.04 (build.sh installs with apt), with the deps
+# prefix, the work tree and ccache kept in .ci-local/appimage/ and handed
+# back to this user at the end. Each smoke runs in a fresh image of the
+# matrix with its lane, as the appimage-smoke job does; no container has a
+# GPU, and LOBOLE_SMOKE_LOG_DIR keeps the app's output and the software
+# lanes' screenshot in .ci-local/appimage/logs/<lane>/.
+lane_appimage() {
+  local dir="$root/.ci-local/appimage" version
+  version="$(cat "$root/VERSION")"
+  mkdir -p "$dir"/{deps,work,ccache,dist,logs}
+  step "GUI AppImage (ubuntu:22.04, packaging/appimage/build.sh)"
+  run_fatal "$root/.ci-local/appimage-build.log" "AppImage build" \
+    docker run --rm --name "$(container_name build)" \
+      -e JOBS="$(build_share)" -e LOBOLE_APPIMAGE_WORK=/work -e CCACHE_DIR=/ccache \
+      -v "$root:/src:ro" -v "$dir/dist:/dist" -v "$dir/work:/work" \
+      -v "$dir/ccache:/ccache" -v "$dir/deps:/opt/lobole-deps" ubuntu:22.04 \
+      bash -c "rc=0; /src/packaging/appimage/build.sh $version /dist || rc=\$?
+               chown -R $(id -u):$(id -g) /dist /work /ccache /opt/lobole-deps; exit \$rc"
+  ls -l "$dir/dist/lobole-$version-x86_64.AppImage"
+  local entry image lane_arg name
+  while IFS= read -r entry; do
+    image="${entry%%@@*}" lane_arg="${entry#*@@}"
+    name="appimage-${image//[:.]/-}${lane_arg}"
+    mkdir -p "$dir/logs/$name"
+    run_tests "$name" "AppImage smoke $image $lane_arg" \
+      docker run --rm --name "$(container_name "${name}")" \
+        -e LOBOLE_SMOKE_LOG_DIR=/logs -v "$root:/src:ro" -v "$dir/dist:/dist:ro" \
+        -v "$dir/logs/$name:/logs" "$image" bash -c "
+          rc=0; /src/packaging/appimage/smoke.sh /dist/lobole-$version-x86_64.AppImage $version $lane_arg || rc=\$?
+          chown -R $(id -u):$(id -g) /logs; exit \$rc"
+  done < <(python3 - "$root/.github/workflows/release.yml" <<'PY'
+import re, sys
+job = open(sys.argv[1]).read().split("\n  appimage-smoke:", 1)[1]
+job = re.split(r"\n  [a-z][\w-]*:\s*\n", job, maxsplit=1)[0]
+for image in re.findall(r'"([^"]+)"', re.search(r"image:\s*\[([^\]]*)\]", job).group(1)):
+    print(f"{image}@@")
+for image, lane in re.findall(r'- image:\s*"([^"]+)"\s*\n\s*lane:\s*"([^"]*)"', job):
+    print(f"{image}@@{lane}")
+PY
+)
+}
+
 # ---- the lanes ---------------------------------------------------------------
 # One lane per independent chain, listed in the order a serial run takes them
 # and the report prints them.
@@ -470,6 +521,10 @@ if [ "$run_containers" = 1 ]; then
   else
     fail "docker not found — skipping containers"
   fi
+fi
+if [ "$run_appimage" = 1 ]; then
+  command -v docker > /dev/null || { fail "docker not found"; exit 1; }
+  add_lane appimage lane_appimage
 fi
 if [ "$run_pixel" = 1 ]; then
   command -v docker > /dev/null || { fail "docker not found"; exit 1; }
