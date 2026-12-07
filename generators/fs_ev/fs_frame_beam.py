@@ -68,10 +68,18 @@ def _u(a, b):
     return v / np.linalg.norm(v)
 
 
-def corner_loads(axle, tire_force, side=1):
+def corner_loads(axle, tire_force, side=1, body=None):
     """The forces (and the rocker's moment) a corner puts on the FRAME when
     the tire carries `tire_force` (N, car frame, on the tire at the contact
     patch), left corner (side=1) or its mirror (side=-1).
+
+    `body` = (kg, effective gravity m/s^2, as the left corner sees it): the
+    corner's own mass at its wheel centre under the case's gravity and
+    inertia. The tire carries the corner's inertia as well as the sprung
+    car's, and the corner's share does not pass through the links: without
+    it every link and the frame carried the whole car's 280 kg on the
+    sprung 214.5 (the sprung car's balance then read 1.96 g braking, 2.09
+    g cornering and 3.91 g bump: each case 1.31 times its name).
 
     The upright with its wheel is one rigid body (the brake caliper and the
     motor's ring gear are on it, so their torques are internal): the UCA's
@@ -108,8 +116,10 @@ def corner_loads(axle, tire_force, side=1):
     for j, (p, d) in enumerate(cols):
         A[0:3, j] = d
         A[3:6, j] = np.cross(p - o, d)
-    b[0:3] = -Fz
-    b[3:6] = -np.cross(cp - o, Fz)
+    fbody = np.zeros(3) if body is None else \
+        float(body[0]) * np.asarray(body[1], float)
+    b[0:3] = -Fz - fbody
+    b[3:6] = -np.cross(cp - o, Fz)   # the body force acts at o
     # the LCA's moment about its pivot axis: the upright pushes the LCA at
     # lbj with -L, the pushrod pulls it at pl with -t_push u_p (the push
     # rod's tension pulls its lower end toward the rocker: +t u_p on the
@@ -177,7 +187,8 @@ def corner_loads(axle, tire_force, side=1):
                for p, f, m in out]
     # the check: the frame's loads balance the tire's force (forces)
     tot = sum(f for _, f, _ in out)
-    want = np.asarray(tire_force, float) * (np.array([1, side, 1.0]))
+    want = (np.asarray(tire_force, float) + fbody) * \
+        (np.array([1, side, 1.0]))
     assert np.allclose(tot, want, atol=1e-6 * np.linalg.norm(want)), \
         (tot, want)
     return [(tuple(map(float, p)), tuple(map(float, f)),
@@ -200,40 +211,55 @@ def car_cases():
     h, wb = H.COG_H / 1000.0, S.WHEELBASE_MM / 1000.0
     ff = H.FRONT_FRAC
     fr, rr = C.load_cases_front(), C.load_cases_rear()
+    m_c = UNSPRUNG_KG / 4.0
+    flip = np.array([1.0, -1.0, 1.0])
+
+    def case(tires):
+        """tires: [(axle, the force its LEFT image carries, side)]: each
+        corner with its own mass under the whole car's effective gravity
+        (the tires' total over the car's mass, the right corners' forces
+        mirrored back)."""
+        tot = sum(np.asarray(f, float) * (flip if s < 0 else 1.0)
+                  for _, f, s in tires)
+        a = -tot / m
+        out_ = []
+        for axle, f, s in tires:
+            out_ += corner_loads(axle, f, s,
+                                 body=(m_c, a * (flip if s < 0 else 1.0)))
+        return out_
     out = []
     # braking
     fb = np.asarray(fr["braking"]["F"], float)
     fz_r = m * g0 * ((1.0 - ff) - h / wb * 1.5) / 2.0
     fx_r = (1.5 * m * g0 - 2.0 * fb[0]) / 2.0
     rb = np.array([fx_r, 0.0, fz_r])
-    loads = (corner_loads("front", fb, 1) + corner_loads("front", fb, -1) +
-             corner_loads("rear", rb, 1) + corner_loads("rear", rb, -1))
-    out.append(("braking 1.5 g", loads))
+    out.append(("braking 1.5 g", case([("front", fb, 1), ("front", fb, -1),
+                                       ("rear", rb, 1), ("rear", rb, -1)])))
     # cornering: the left corners outer, Fy toward -y
-    loads = []
+    tires = []
     for axle, c, fz0 in (("front", fr["cornering"], C.FZ_STATIC_F),
                          ("rear", rr["cornering"], C.FZ_STATIC_R)):
         fo = np.asarray(c["F"], float)
         fz_in = max(0.0, 2.0 * fz0 - fo[2])
         fi = np.array([0.0, fo[1] / fo[2] * fz_in, fz_in])
         # corner_loads takes the force its LEFT mirror image would carry
-        loads += corner_loads(axle, fo, 1)
-        loads += corner_loads(axle, fi * np.array([1.0, -1.0, 1.0]), -1)
-    out.append(("cornering 1.6 g", loads))
-    loads = []
+        tires += [(axle, fo, 1), (axle, fi * flip, -1)]
+    out.append(("cornering 1.6 g", case(tires)))
+    tires = []
     for axle, c in (("front", fr["bump"]), ("rear", rr["bump"])):
         f3 = np.asarray(c["F"], float)
-        loads += corner_loads(axle, f3, 1) + corner_loads(axle, f3, -1)
-    out.append(("bump 3 g", loads))
+        tires += [(axle, f3, 1), (axle, f3, -1)]
+    out.append(("bump 3 g", case(tires)))
     return out
 
 
 # The sprung masses that balance a design case (inertia relief): the
 # driver, the accumulator and the rest of the sprung car spread over the
 # frame's tubes as a body force (gravity's line load, scaled); the corners
-# and half the suspension are unsprung and their inertia is inside the tire
-# forces' resolution, so the balance is approximate and the small rest is
-# held by three supports (3-2-1) at the lower wishbones' front pivots.
+# and half the suspension are unsprung and their inertia is taken off the
+# tire forces in their resolution (corner_loads' `body`), so the sprung car
+# balances the case at its own g; the small rest (the hardpoints' rounding)
+# is held by three supports (3-2-1) at the lower wishbones' front pivots.
 DRIVER_SHARE = {"lap": 0.6, "shoulder": 0.4}   # through the seat to the
 #                                                floor at the lap nodes, the
 #                                                torso through the belts
@@ -571,10 +597,17 @@ def rest_masses(g, sprung_cog):
 
 
 def sprung_cog():
-    """The centre of mass the tire forces assume (fs_hardpoints: the front
-    share and the CoG height of the car with its driver)."""
+    """The sprung car's centre of mass: the whole car's the tire forces
+    assume (fs_hardpoints: the front share and the CoG height of the car
+    with its driver) less the four corners' (UNSPRUNG_KG, a quarter at each
+    wheel centre; corner_loads carries their inertia)."""
     import fs_hardpoints as H
-    return np.array([(1.0 - H.FRONT_FRAC) * S.WHEELBASE_MM, 0.0, H.COG_H])
+    car = np.array([(1.0 - H.FRONT_FRAC) * S.WHEELBASE_MM, 0.0, H.COG_H])
+    wc = [np.asarray(H.OUTBOARD[a]["left"]["wheel_centre"], float)
+          for a in ("front", "rear")]
+    corners = sum(wc) / 2.0 * np.array([1.0, 0.0, 1.0])
+    sprung = H.CAR_KG - UNSPRUNG_KG
+    return (H.CAR_KG * car - UNSPRUNG_KG * corners) / sprung
 
 
 def tsac_cog():

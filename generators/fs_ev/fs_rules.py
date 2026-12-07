@@ -136,6 +136,20 @@ RULES = [
     Rule("T 4.5.3", "shoulder and lap anchorages 13 kN, anti-sub 6.5 kN",
          {"shoulder_n": 13000.0, "lap_n": 13000.0, "antisub_n": 6500.0},
          "fem", "fs_frame_beam"),
+    # the frame's own design cases: no rule asks them, a row each so a
+    # frame that stops holding its suspension's loads shows in the report
+    # (stage_frame; fs_frame_beam.car_cases, judged at 4130's yield over
+    # DESIGN_FOS, stress and Euler buckling)
+    Rule("Frame design braking 1.5 g", "the frame under the car's braking "
+         "at 1.5 g (every corner's tire forces through its links, the sprung "
+         "car's inertia): FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("Frame design cornering 1.6 g", "the frame under the car's "
+         "cornering at 1.6 g: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("Frame design bump 3 g", "the frame under a 3 g bump on all four "
+         "wheels: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
     Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
          "down at the top) on the whole frame: no yield at the welds, top "
          "deflection <= 25 mm (a design requirement here; the load is the "

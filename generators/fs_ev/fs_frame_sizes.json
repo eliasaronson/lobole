@@ -1,17 +1,13 @@
 {
  "left_over": {},
- "mass_kg_centrelines": 40.72,
- "rounds": 4,
+ "mass_kg_centrelines": 40.42,
+ "rounds": 3,
  "sizes": {
   "Bulkhead support upper L": [
    25.4,
    1.65
   ],
   "Bulkhead support upper R": [
-   25.4,
-   1.65
-  ],
-  "Footwell floor cross 1": [
    25.4,
    1.65
   ],
@@ -23,19 +19,19 @@
    25.4,
    1.2
   ],
-  "Footwell post 2 L": [
-   19.05,
-   1.245
-  ],
-  "Footwell post 2 R": [
-   19.05,
-   1.245
-  ],
   "MH base": [
    25.4,
    2.4
+  ],
+  "Rear bay post 1 L": [
+   25.4,
+   1.2
+  ],
+  "Rear bay post 1 R": [
+   25.4,
+   1.2
   ]
  },
- "torsion_nm_per_deg": 3217,
+ "torsion_nm_per_deg": 3187,
  "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), from the app's beam study: stage_frame.py --size writes it"
 }

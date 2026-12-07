@@ -454,6 +454,28 @@ def beam_studies(d, g, rec, rules):
              "load_point_moved_mm": c["max_displacement_mm"]},
             "app beam study (rule cases, T 3.2.5 structural members)",
             by="stage_frame (app)"))
+    # the design cases as rows of the rules report (no rule asks them: a
+    # frame that stops holding its suspension's loads must show there)
+    design_rows = {}
+    for key, (res, kind) in results.items():
+        if kind == "design":
+            design_rows[key] = B.member_rows(res, "design", g.members)
+    for key in [k for k in sids if str(k).startswith("car ")]:
+        c = out["studies"][key]["cases"][0]
+        r_ = [x for x in rows if x["requirement"].startswith(key + ":")]
+        buck = min((r["buckling_ratio"] for r in design_rows[key].values()
+                    if r["buckling_ratio"]), default=None)
+        fos = B.YIELD_4130 / c["max_combined_stress_mpa"]
+        rules.append(R.report(
+            design_rule_id(key),
+            bool(r_) and all(x["state"] == "pass" for x in r_) and
+            (buck is None or buck >= B.DESIGN_FOS),
+            {"fos_on_yield": round(fos, 2), "max_mpa": c[
+                "max_combined_stress_mpa"], "at": c["at"],
+             "least_buckling_ratio": None if buck is None else round(buck,
+                                                                     2)},
+            "app beam study (the frame as built, 4130)",
+            by="stage_frame (app)"))
     out["need_ok"] = not out["over"]
     rec.r["beam"] = out
     rec.r["torsion"] = {"stiffness_nm_per_deg": round(k, 1),
@@ -461,6 +483,14 @@ def beam_studies(d, g, rec, rules):
                         "held": "rear inboard pickups pinned (rigid tabs)",
                         "twisted": "front inboard pickups, vertical couple"}
     return out
+
+
+def design_rule_id(key):
+    """The rules-report id of a design study's key ('car braking 1.5 g')."""
+    return "Frame design " + key[len("car "):]
+
+
+DESIGN_RULE_IDS = [design_rule_id("car " + n) for n, _ in B.car_cases()]
 
 
 def beam_key(g):
@@ -541,7 +571,8 @@ def beam_studies_gated(d, g, rec, rules, studies):
     if not studies.run:
         rec.r["beam"] = studies.skip("frame beam studies")
         rec.r["torsion"] = {"state": FSS.UNCHECKED}
-        for rid in sorted({r for _, r, _ in B.rule_cases(g)}):
+        for rid in sorted({r for _, r, _ in B.rule_cases(g)} |
+                          set(DESIGN_RULE_IDS)):
             rules.append(dict(R.report(rid, None, None, "its beam study "
                                        "was not run (fs_studies)",
                                        by="stage_frame (app)"),
@@ -563,7 +594,8 @@ def check_only(d, args, studies):
     rec.r["steps"] = []
     g = F.design()
     F.place_templates(g)
-    ids = {"T 3.16.1"} | {r for _, r, _ in B.rule_cases(g)}
+    ids = {"T 3.16.1"} | {r for _, r, _ in B.rule_cases(g)} | \
+        set(DESIGN_RULE_IDS)
     rules = [r for r in rec.r.get("rules", []) if r["id"] not in ids]
     with rec.step("open the saved project (--check)"):
         d.request("open_project", {"path": args.save or
