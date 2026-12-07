@@ -309,14 +309,15 @@ def nearest_tube(p):
     return m, best[1], best[2], best[3]
 
 
-def frame_members_near(points, reach=160.0):
-    """Every welded member with a straight segment within `reach` of any
-    of `points`: (name, a, b, od, wall) per segment."""
+def frame_members_near(points, reach=160.0, bolted=False):
+    """Every welded member (and with `bolted` the bolted ones too) with a
+    straight segment within `reach` of any of `points`: (name, a, b, od,
+    wall) per segment."""
     import fs_frame as F
     g = frame_graph()
     out = []
     for m in g.members:
-        if F.is_bolted(m):
+        if F.is_bolted(m) and not bolted:
             continue
         pts = m["points"]
         for i in range(len(pts) - 1):
@@ -572,6 +573,80 @@ def _hull2(pts):
             hi.pop()
         hi.append(q)
     return lo[:-1] + hi[:-1]
+
+
+EYE_BOLT_CLEAR = 2.5
+
+
+def eye_bolt_notch(B, key, g, s, bodies):
+    """The damper's rocker-eye bolt where it passes the upper wishbone's
+    front pivot tab, cut out of the tab's ears with EYE_BOLT_CLEAR all
+    round at full droop, ride height and full bump (the bolt with its
+    nut and washers, fs_hardpoints.damper_eye_bolt: the front rocker's
+    outrigger stands beside that tab, and no rocker the search found kept
+    the bolt's end off the ear's plate where it runs in to its post).
+    Returns the tab's bodies."""
+    out = list(bodies)
+    for k, tz in enumerate(H.TRAVEL_POSES):
+        gp = g if tz == 0.0 else H.posed(g, tz)
+        eb = H.damper_eye_bolt(gp)
+        if eb is None:
+            return out
+        _, a, b, r = eb
+        # (the rocker's damper arm and the outrigger plate beside the eye
+        # too: the rocker grazed the ear's edge)
+        for i, e in enumerate(list(out)):
+            cut = B.cyl(f"{key} arm cut {k} {i}", mir(gp["RKA"], s),
+                        mir(gp["RKD0"], s), 2.0 * (13.0 + EYE_BOLT_CLEAR))
+            out[i] = B.boolean(f"{key} arm notch {k} {i}", e, cut,
+                               "subtract")
+        ou = H.unit(gp["RKU"]) * H._outrigger_u(gp)
+        oa = gp["RKA"] + 0.58 * (gp["RKD0"] - gp["RKA"]) + ou
+        ob = gp["RKD0"] + ou
+        # (on past the eye by the plate's round end)
+        ob = ob + H.unit(ob - oa) * 14.0
+        for i, e in enumerate(list(out)):
+            cut = B.cyl(f"{key} outrigger cut {k} {i}", mir(oa, s),
+                        mir(ob, s), 2.0 * (9.0 + EYE_BOLT_CLEAR))
+            out[i] = B.boolean(f"{key} outrigger notch {k} {i}", e, cut,
+                               "subtract")
+        # (past the bolt's own ends by its nut and thread's length either
+        # way: the bolt the hardware placed runs on past the model's)
+        e_ = H.unit(np.asarray(b, float) - np.asarray(a, float))
+        a, b = np.asarray(a, float) - e_ * 15.0, np.asarray(b, float) + \
+            e_ * 15.0
+        nxt = []
+        for i, e in enumerate(out):
+            cut = B.cyl(f"{key} eye bolt cut {k} {i}", mir(a, s),
+                        mir(b, s), 2.0 * (r + EYE_BOLT_CLEAR))
+            nxt.append(B.boolean(f"{key} eye bolt notch {k} {i}", e, cut,
+                                 "subtract"))
+        out = nxt
+    return out
+
+
+def damper_body_notch(B, key, g, s, bodies):
+    """The damper's body (fs_hardpoints.DAMPER_ENV: r 19.6 from 48 to 126
+    mm off its frame eye) cut out of its own frame tab with 2 mm round it
+    at full droop, ride height and full bump: with the damper moved along
+    its eye's bolt (the rear's DOFF, held off the motor's rear end), the
+    body grazed the tab's neck."""
+    E = H.DAMPER_ENV
+    out = list(bodies)
+    for k, tz in enumerate(H.TRAVEL_POSES):
+        gp = g if tz == 0.0 else H.posed(g, tz)
+        F = np.asarray(gp["DMF"], float)
+        down = H.unit(np.asarray(gp["RKD"], float) - F)
+        # (from its head's start: the head, r 25, is the body's too)
+        a, b = F + down * E["head"][0], F + down * E["body"][1]
+        nxt = []
+        for i, e in enumerate(out):
+            cut = B.cyl(f"{key} body cut {k} {i}", mir(a, s), mir(b, s),
+                        2.0 * (E["head"][2] + 1.0))
+            nxt.append(B.boolean(f"{key} body notch {k} {i}", e, cut,
+                                 "subtract"))
+        out = nxt
+    return out
 
 
 def leg_notches(B, key, j, jb, bodies):
@@ -990,7 +1065,10 @@ def build_parts(B, axle, g, J):
     # --- chassis: the frame's tubes near the axle, the mates' frames ------
     ch = B.part(f"chassis_{axle}")
     tabs = [j["c"] for j in J.values() if j["a"] == "tab"]
-    stubs = frame_members_near(tabs)
+    # (the bolted members too: a tab is cut round every tube near it,
+    # and the rear rocker's pivot tab stood 0.3 mm into the rear top's
+    # bolted cross, which the dynamics round's frame brought beside it)
+    stubs = frame_members_near(tabs, bolted=True)
     for nm, a, b, od, wall in stubs:
         B.rod(nm, a, b, od, wall)
     for s in SIDES:
@@ -1072,6 +1150,10 @@ def build_parts(B, axle, g, J):
                 j["tab_shape"] = "two ears"
             if key in LEG_OF:
                 leg_notches(B, key, j, J[(LEG_OF[key], s)], bodies)
+            if key == "uca_f" and g.get("DOFF"):
+                bodies = eye_bolt_notch(B, key, g, s, bodies)
+            if key == "dmf":
+                bodies = damper_body_notch(B, key, g, s, bodies)
         j["tab_part"] = pn
         j["tube"] = m["name"]
     # --- rack -------------------------------------------------------------

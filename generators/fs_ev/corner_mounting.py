@@ -81,7 +81,12 @@ SLEEVE_IN = U.SLEEVE_IN
 SLEEVE_OUT = U.SLEEVE_IN + U.MACH["sleeve_wall"]
 SLEEVE_END = L["motor"][0] - 4.0                           # -151
 CAP_T = 4.0
-CAP_BEVEL = 2.5          # the plate's rim bevel, radial, over its thickness
+# the plate's rim: on the millimetre of the sleeve's end face its chamfer
+# leaves (corner_upright.MACH "sleeve_end_chamfer"), not out to the sleeve's
+# outside (51.5): the tie rod at full rebound and lock and the front upper
+# wishbone's front leg at full bump and lock pass over it
+CAP_RO = SLEEVE_OUT - U.MACH_BASE["sleeve_end_chamfer"][0]     # 50.0
+CAP_BEVEL = 2.0          # the plate's rim bevel, radial, over its thickness
 # the rim's two flats (deg from the corner's x, as PORT_ANG): where the tie
 # rod passes it at full rebound and lock (-149) and the upper wishbone at
 # full bump and lock (94), corner_motion's packaging rows; CAP_FLAT_R from
@@ -216,7 +221,7 @@ def build_cap(d):
     # rod at full rebound and lock passed over its square edge
     d.call("set_active_part", part=CAP_PART)
     u0, u1 = SLEEVE_END - CAP_T, SLEEVE_END
-    prof = [(CAP_RI, u0), (SLEEVE_OUT - CAP_BEVEL, u0), (SLEEVE_OUT, u1),
+    prof = [(CAP_RI, u0), (CAP_RO - CAP_BEVEL, u0), (CAP_RO, u1),
             (CAP_RI, u1)]
     sk = M.ok(d.call("add_feature", feature={
         "type": "Sketch", "name": "plate profile", "plane": {

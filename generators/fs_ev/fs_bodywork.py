@@ -1461,7 +1461,22 @@ def suspension_obstacles(axle):
             rkp = H.rot_axis(g["RKP"], g["RKA"], g["RKU"], b)
             add("pushrod", "suspension", rs["PRL"], rkp, 15.88 / 2)
             add("rocker", "suspension", g["RKA"], rkp, 13.0)
-            add("rocker", "suspension", g["RKA"], rs["RKD"], 13.0)
+            # (the damper arm to its own eye in the rocker's plane, then
+            # the outrigger and the damper's eye beside it, DOFF along the
+            # axis: an arm straight to the damper's eye left the arm's
+            # real end outside the side panel's opening)
+            gp = g if tz == 0.0 else H.posed(g, tz)
+            rkd0 = gp.get("RKD0", rs["RKD"])
+            add("rocker", "suspension", g["RKA"], rkd0, 13.0)
+            add("rocker", "suspension", rkd0, rs["RKD"], 13.0)
+            # the outrigger plate that makes the damper eye's clevis, the
+            # far side of the eye from the rocker (fs_hardpoints
+            # moving_parts' "rocker outrigger")
+            if gp.get("DOFF"):
+                ou = H.unit(gp["RKU"]) * H._outrigger_u(gp)
+                rka = np.asarray(gp["RKA"], float)
+                add("rocker", "suspension",
+                    rka + 0.58 * (rkd0 - rka) + ou, rkd0 + ou, 13.0)
             add("rocker", "suspension", g["RKA"], rs["RKB"], 13.0)
             add("damper", "suspension", g["DMF"], rs["RKD"], 25.0)
             add("drop link", "suspension", rs["RKB"], g["ARBE"], 6.0)

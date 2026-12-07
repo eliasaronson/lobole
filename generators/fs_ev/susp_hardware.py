@@ -260,10 +260,12 @@ def joints(axle, g):
     return out
 
 
-# the bearing's centre inboard of the arm. The front's 20: its housing
+# the bearing's centre inboard of the arm. The front's 40: its housing
 # plate hangs from the upper bulkhead support's front tube above it since
-# the bulkhead rose, and at 12 the plate's top met the arm's upper end
-ARB_BEARING_IN = {"front": 20.0, "rear": 12.0}
+# the bulkhead rose, and at 12 the plate's top met the arm's upper end; at
+# 20 the bearing itself stood under that tube (4 mm into it) once the
+# followers round's rocker moved the arm forward
+ARB_BEARING_IN = {"front": 40.0, "rear": 12.0}
 
 
 def mirror_joint(jt):

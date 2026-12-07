@@ -717,6 +717,8 @@ def _motor_local():
     pl = FC.MOTOR["rear_plate"]
     r_sl = CMT.SLEEVE_OUT
     u_cap = CMT.SLEEVE_END - CMT.CAP_T
+    import corner_upright as CU
+    _SL_CH = CU.MACH_BASE["sleeve_end_chamfer"]
 
     def cyl(r, u0, u1, ang=None, rr=None, r0=None):
         """A cylinder about the axis (or about an axis parallel to it at
@@ -759,8 +761,13 @@ def _motor_local():
 
     out = [
         # the cap's plate, its rim bevelled CAP_BEVEL on the inboard face
-        ("cap", cyl(r_sl, u_cap, CMT.SLEEVE_END, r0=r_sl - CMT.CAP_BEVEL)),
-        ("sleeve", cyl(r_sl, CMT.SLEEVE_END, u_h + 25.0)),
+        ("cap", cyl(CMT.CAP_RO, u_cap, CMT.SLEEVE_END,
+                    r0=CMT.CAP_RO - CMT.CAP_BEVEL)),
+        # the sleeve, its end's outer edge chamfered down to the cap's rim
+        ("sleeve", np.vstack([
+            cyl(r_sl, CMT.SLEEVE_END, CMT.SLEEVE_END + _SL_CH[1],
+                r0=CMT.CAP_RO),
+            cyl(r_sl, CMT.SLEEVE_END + _SL_CH[1], u_h + 25.0)])),
         ("rear cover", cyl(rc["od_mm"] / 2.0, u_h - rc["len_mm"], u_cap)),
         ("adapter plate", cyl(pl["w_mm"] / 2.0 * math.sqrt(2.0),
                               u_h - rc["len_mm"] - pl["len_mm"],
@@ -792,6 +799,12 @@ def _motor_local():
 
 
 WHEEL_GAP = 6.0      # T 2.6.4's 5 mm from the rim, and 1 for the facets
+# The damper's spring against the motor's rear end reads this much over
+# the app's packaging row (corner_motion, the rear: the search held 3.1 mm
+# where the app read -0.5 over the travel and the roll, the spring's coils
+# and the rear cover's rim as built): the search holds the spring that
+# much further off.
+SPRING_MODEL_OVER = 3.6
 # This model of the wheel reads ~6 mm under the app's clearance to the
 # rim (the corner stage's rows on the front: the upper wishbone 3.2 by the
 # app against -2.6 here, the tie rod 8.3 / 2.4, the lower wishbone 7.3 /
@@ -1000,6 +1013,8 @@ def rocker_corner_clearance(axle, g):
                 c = _seg_cloud(a, b, P) - r
                 if n in ("rim", "tire"):
                     c -= WHEEL_GAP - MOTOR_GAP - RIM_MODEL_UNDER
+                elif nm == "damper spring" and n not in ("upright",):
+                    c -= SPRING_MODEL_OVER
                 out[nm] = min(out.get(nm, 1e9), round(c, 2))
     return out
 
@@ -1831,6 +1846,15 @@ def _c_cost(axle, pa, qb, c, full=True):
     else:
         v += clearance_violation(g, skip=("damper reservoir",))
     v += rocker_tab_violation(g)
+    # the wishbones' pivot tabs as built, at the slides the frame has
+    # (C_SLIDES): their ears and bolts off every moving part over the
+    # travel (the 22 mm round each unslid pivot that part_clearance holds
+    # let the front rocker's damper eye, its bolt and the outrigger into
+    # the upper front pivot's tab)
+    if full:
+        gs = apply_slides(dict(g), C_SLIDES.get(axle))
+        for k in ("UIF", "UIR", "LIF", "LIR"):
+            v += max(0.0, PART_GAP - pivot_tab_clearance(gs, k))
     if not 25.0 < c["r2"] < 90.0:
         v += 100.0
     # an ARB the rocker barely turns is no ARB: at least ARB_TWIST_MIN of
@@ -1842,6 +1866,9 @@ def _c_cost(axle, pa, qb, c, full=True):
 
 
 _GRID_ARGS = None
+# the pivots' slides stage C holds the tabs at (an axle's sol["slides"],
+# set before stage_c runs)
+C_SLIDES = {}
 
 
 def _grid_init(args):
@@ -2047,6 +2074,74 @@ def _ear_meets(g, k):
     return False
 
 
+def pivot_tab_rods(g, k):
+    """The pivot's frame tab as built (fs_suspension.clevis): its two ears
+    (R_EYE 12.5 round an M12 bolt, 4 mm plate, the leg's room apart, the
+    gap _ear_meets reads) and the bolt with its head and nut (r 10.5, 12
+    mm past each ear), as rods (name, a, b, radius) along the pivot axis."""
+    other = {"UIF": "UIR", "UIR": "UIF", "LIF": "LIR", "LIR": "LIF"}[k]
+    p = np.asarray(g[k], float)
+    u = unit(np.asarray(g[other], float) - p)
+    bj = np.asarray(g["UBJ" if k[0] == "U" else "LBJ"], float)
+    cs = min(abs(float(unit(bj - p) @ u)), 0.999)
+    sn = math.sqrt(1.0 - cs * cs)
+    gap = max(12.0, 2.0 * (16.5 * cs / sn + (15.88 / 2 + 2.0) / sn + 1.0))
+    e = gap / 2 + 4.0
+    out = [("ears", p - u * e, p + u * e, 12.5),
+           ("bolt", p - u * (e + 12.0), p + u * (e + 12.0), 10.5)]
+    # each ear's plate from the eye to its tube, as wide as the eye (the
+    # front upper pivot's rear ear took the damper eye's bolt where the
+    # plate runs in to its post, outside the eye's round)
+    q, _ = _nearest_welded(p)
+    if q is not None:
+        qa = q + u * float((p - q) @ u)
+        for sg in (1.0, -1.0):
+            o = u * sg * (gap / 2 + 2.0)
+            out.append((f"ear {'+' if sg > 0 else '-'}", p + o, qa + o,
+                        12.5))
+    return out
+
+
+def damper_eye_bolt(g):
+    """The damper's rocker-eye bolt as a rod: from its head outside the
+    rocker's far plate to its nut outside the outrigger (an M8 with its
+    washers, r 8), across the clevis the damper stands in beside the
+    rocker (DOFF)."""
+    d = g.get("DOFF", 0.0)
+    if abs(d) < 1e-6:
+        return None
+    u = unit(g["RKU"])
+    s = math.copysign(1.0, d)
+    a = g["RKD0"] - u * s * (13.0 + 8.0)
+    b = g["RKD0"] + u * (_outrigger_u(g) + s * (2.5 + 9.0))
+    return ("damper eye bolt", a, b, 8.0)
+
+
+def pivot_tab_clearance(g, k):
+    """mm (least, over the travel's poses) between the pivot's tab as
+    built (pivot_tab_rods) and every moving part of the rocker group
+    (moving_parts, with the damper eye's bolt). A slide along the pivot's
+    axis changes no kinematic number but moves the tab's ears and bolt:
+    the front upper wishbone's front tab, slid 5.5 mm back, took the
+    rocker's damper eye, its bolt and the outrigger through its ear."""
+    best = 1e9
+    tab = pivot_tab_rods(g, k)
+    for tz in TRAVEL_POSES:
+        gp = g if tz == 0.0 else posed(g, tz)
+        mp = list(moving_parts(gp, gp.get("AXLE")))
+        eb = damper_eye_bolt(gp)
+        if eb is not None:
+            mp.append(eb)
+        for _, a, b, r in tab:
+            for n, ma, mb, mr in mp:
+                if n == "pushrod" and k[0] == "L":
+                    continue      # the pushrod lands on the LCA
+                best = min(best, _pair_clear(
+                    a, b, r, np.asarray(ma, float), np.asarray(mb, float),
+                    mr))
+    return best
+
+
 def stage_slide(axle, sol):
     """Stand each frame pickup the wishbones and the steering own off the
     tube it tabs to (STANDOFF_MM), by the smallest slide along its own line
@@ -2074,7 +2169,8 @@ def stage_slide(axle, sol):
             leg = _seg_clear(np.asarray(gg[k], float),
                              np.asarray(gg[bj], float), 15.88 / 2)
             if lo <= d <= hi and leg >= PART_GAP and _bolt_line_clear(
-                    gg, k) and _ear_meets(gg, k):
+                    gg, k) and _ear_meets(gg, k) and \
+                    pivot_tab_clearance(gg, k) >= PART_GAP:
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report
@@ -2286,6 +2382,7 @@ def main():
             # and the steering kept
             for axle in axles:
                 sol = sols[axle]
+                C_SLIDES[axle] = sol.get("slides") or {}
                 sol["C"] = stage_c(axle, sol["A"], sol["B"],
                                    None if "--fresh-c" in sys.argv
                                    else sol.get("C"))

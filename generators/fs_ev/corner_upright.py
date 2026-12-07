@@ -529,6 +529,12 @@ MACH = {
     # uprights, 2.3 kg, sat at 5.4 front / 6.5 rear: corner.json keeps both)
     "sleeve_wall": 2.5,     # round the motor: the T 7.3.4 scatter shield
     #                         (7075-T6 2.5 mm >= 6061-T6 2 mm)
+    # the sleeve's inboard end's outer edge chamfered (radial, axial), the
+    # motor's end cap seated on the millimetre of end face left
+    # (corner_mounting.CAP_RO): the front upper wishbone's front leg at
+    # full bump and lock and the tie rod at full rebound and lock pass
+    # over that edge (corner_motion's packaging rows)
+    "sleeve_end_chamfer": (1.5, 6.0),
     "ring_wall": 3.0,       # round the stage-1 planets (T 7.3.2: 3 mm Al)
     "flange_over_ring": C.SEAT_OVER_RING,  # the ring gear's seat
     "end_over": C.END_OVER_SEAT,   # the end wall over the ring seat: 1 mm,
@@ -597,7 +603,9 @@ def machined(app, pts, name="upright_FL"):
         raise SystemExit("upright: the ring seat's wall reaches the stage-1 "
                          "bore; the profile would not be one solid")
     ch = MACH["web_chamfer"]
-    prof = [(SLEEVE_IN, z0), (sleeve_o, z0), (sleeve_o, L["web"][0] - ch),
+    cr, cu = MACH["sleeve_end_chamfer"]
+    prof = [(SLEEVE_IN, z0), (sleeve_o - cr, z0), (sleeve_o, z0 + cu),
+            (sleeve_o, L["web"][0] - ch),
             # a 45-degree chamfer where the sleeve meets the web: the
             # braking case's peak sat in that re-entrant corner (272 MPa)
             (sleeve_o + ch, L["web"][0]),
