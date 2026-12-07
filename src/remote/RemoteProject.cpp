@@ -84,7 +84,13 @@ static constexpr MethodDoc ProjectMethods[] = {
      "read (derived: true, rebuilt). Empty for a project that loaded whole. "
      "A damaged file is REFUSED, naming it; a drop is what loads around "
      "(docs/versioning/README.md#a-lossy-load). While a drop that is not "
-     "derived stands, save_project to this same path is refused.",
+     "derived stands, save_project to this same path is refused. Returns "
+     "failed_features[] {part, feature, feature_id, error}: every feature "
+     "of every part that the open left failed (an Import whose file and "
+     "stored copy are both gone, a feature the kernel no longer builds), "
+     "with a `warning` naming the first; empty when every part built. "
+     "building_features[] {part, feature, feature_id}, when present: "
+     "features still building off the frame (get_state's `build`).",
      "path:string", remote::NotInBatch},
     {"save_project",
      "Save the project to {path, message?, force?, overwrite_lossy?}. "
@@ -180,11 +186,19 @@ static constexpr MethodDoc ProjectMethods[] = {
      "sagitta), the polygons left flat, and -- when the rebuilt solid failed "
      "a check and the mesh was kept as facets -- `fell_back`, naming the "
      "check (docs/interchange/README.md#recognising-a-faceted-mesh). "
-     "`placement` {translate_mm?: [x, y, z], rotate_deg?: [x, y, z] about "
-     "the world axes, X then Y then Z} and `scale` (a factor > 0) place the "
+     "`placement` {translate_mm?: [x, y, z], and ONE turn: rotate_deg?: "
+     "[x, y, z] about the world axes, X then Y then Z; or rotate_axis: "
+     "[x, y, z] with rotate_angle_deg; or x_axis and z_axis: [x, y, z], "
+     "where the file's X and Z go} and `scale` (a factor > 0) place the "
      "import after the up axis and the centring: scaled about the origin, "
      "turned, moved; align_import writes them from the geometry "
-     "(docs/interchange/README.md#placing-an-import). Not with as_assembly.",
+     "(docs/interchange/README.md#placing-an-import). Not with as_assembly. "
+     "One body is named after the feature (the file's name; rename the "
+     "feature to rename it). The document keeps a copy of the file, so the "
+     "part builds when the file is gone; an import outlives a client that "
+     "disconnects (it lands, unanswered). A surfaces-only product is one "
+     "open body: the feature's split_shells (modify_feature) makes a body "
+     "of each shell.",
      "allow_large_mesh, as_assembly, keep_origin, min_sides, path, "
      "placement, representation, scale, turn_deg, units, up_axis",
      remote::NeedsPart | remote::NotInBatch},
@@ -1091,6 +1105,39 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // What the load kept going past (docs/versioning/README.md#a-lossy-load),
     // said in ITS OWN reply rather than left for a later call to find.
     out["dropped"] = state.openDrops.ToJson();
+    // Every feature, in EVERY part, that the open left failed: a part whose
+    // Import's source was gone opened with no bodies, and the reply said
+    // nothing because only the active tab's `regen` was attached.
+    json failed = json::array(), building = json::array();
+    ui::EnsureParts(state);
+    for (size_t i = 0; i < state.parts.size(); i++) {
+      const Document* d = ui::SlotDoc(state, i);
+      if (d == nullptr)
+        continue;
+      for (const auto& f : d->GetFeatures()) {
+        if (!f->GetError().empty())
+          failed.push_back({{"part", state.parts[i].name},
+                            {"feature", f->GetName()},
+                            {"feature_id", f->GetId()},
+                            {"error", f->GetError()}});
+        // Still building off the frame (a cold read of a big import): not
+        // failed, not built either, and said so.
+        if (d->BuildStateOf(f->GetId()) == Document::BuildState::Building)
+          building.push_back({{"part", state.parts[i].name},
+                              {"feature", f->GetName()},
+                              {"feature_id", f->GetId()}});
+      }
+    }
+    out["failed_features"] = failed;
+    if (!building.empty())
+      out["building_features"] = building;
+    if (!failed.empty())
+      out["warning"] =
+          std::to_string(failed.size()) + " feature(s) failed to build: " +
+          failed[0]["part"].get<std::string>() + " / " +
+          failed[0]["feature"].get<std::string>() + ": " +
+          failed[0]["error"].get<std::string>() +
+          (failed.size() > 1 ? " (failed_features lists every one)" : "");
     // Another document entirely: every body it holds is new to the caller.
     AttachRegen(out, state.document.get(), json::array());
     return out;

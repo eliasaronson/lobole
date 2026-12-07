@@ -209,6 +209,7 @@ add_executable(designer_tests
     test_mesh_body_import.cpp
     test_mesh_cradle.cpp
     test_import_align.cpp
+    test_import_store.cpp
     test_mesh_register.cpp
     test_mesh_deviation.cpp
     test_mesh_costs.cpp
@@ -653,6 +654,15 @@ add_test(NAME import_job_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/import_job_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(import_job_smoke PROPERTIES TIMEOUT 300)
+
+# An imported part keeps a copy of its file and opens with its bodies when
+# the file is gone; open_project names what failed; reading leaves the
+# project saved; an import outlives its client
+# (docs/interchange/README.md#the-file-is-kept-in-the-document).
+add_test(NAME import_store_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/import_store_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(import_store_smoke PROPERTIES TIMEOUT 300)
 
 # A heavy feature builds off the frame: the call waits for it and answers
 # with the part as built, a cancel of an edit rolls it back, a cancelled

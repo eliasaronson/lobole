@@ -1590,6 +1590,10 @@ json FeatureToJson(const Feature& feature) {
     if (pl.scale != 1.0 || !import->scaleExpr.empty()) // v213; absent = 1
       j["scale"] = pl.scale;
     WriteExprText(j, "scale", import->scaleExpr); // v224
+    if (!import->stored.empty()) // vNEXT; absent = the file only
+      j["stored"] = import->stored;
+    if (import->splitShells) // vNEXT; absent = one body a product
+      j["split_shells"] = true;
   } else if (auto* tf = dynamic_cast<const TemplateFeature*>(&feature)) {
     // v161 (docs/modeling/templates.md). The definition rides in full, so
     // the chain hash covers what the instance expands and a part rebuilds
@@ -2650,12 +2654,22 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "Z)} and scale?: a factor > 0 (default 1), applied after the up axis "
      "and the centring: scaled about the origin, turned, moved; align_import "
      "writes both from a floor, three points, the principal axes or a known "
-     "distance (docs/interchange/README.md#placing-an-import)",
+     "distance (docs/interchange/README.md#placing-an-import); placement "
+     "also takes rotate_axis: [x, y, z] with rotate_angle_deg, or x_axis "
+     "and z_axis: [x, y, z] (where the file's X and Z go), saved as "
+     "rotate_deg. split_shells?: true makes each open shell or loose face of "
+     "a surfaces-only product a body of its own (default false: one body a "
+     "product). stored: written by the app, the document asset holding a "
+     "copy of the file, which the import builds from when `path` is gone "
+     "(docs/interchange/README.md#the-file-is-kept-in-the-document). ONE "
+     "body is named after the feature (rename the feature to rename it); "
+     "several after their products",
      "path:string, units?:'mm'|'cm'|'m'|'in', keep_origin?:bool, "
      "color?:any, up_axis?:'auto'|'none'|'+x'|'-x'|'+y'|'-y'|'-z', "
      "turn_deg?:number, "
      "representation?:'facets'|'recognize'|'mesh'|'auto', "
-     "min_sides?:int, placement?:any, scale?:number"},
+     "min_sides?:int, placement?:any, scale?:number, split_shells?:bool, "
+     "stored?:string"},
     {"Derived", 84,
      "source_part (a part slot id), configuration?: the source's "
      "configuration to copy, an id (or its name, which add_feature resolves) "
@@ -3121,7 +3135,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"Import",
              {"path", "keep_origin", "units", "color", "up_axis", "turn_deg",
               "turn_deg_expr", "placement", "scale", "scale_expr",
-              "representation", "min_sides"}},
+              "representation", "min_sides", "stored", "split_shells"}},
             {"DeleteFace", {"body_id", "faces"}},
             {"OffsetFace",
              {"body_id", "faces", "distance_mm", "distance_mm_expr"}},
@@ -3904,6 +3918,22 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       importplace::ReadScale(j.at("scale"), imp->placement, "Import");
     imp->scaleExpr = ReadExprText(j, "scale");   // v224
     imp->turnExpr = ReadExprText(j, "turn_deg"); // v224
+    if (j.contains("stored")) {                  // vNEXT
+      const json& st = j.at("stored");
+      if (!st.is_string() || st.get<std::string>().rfind("import-", 0) != 0)
+        throw std::runtime_error(
+            "Import: stored names the document's copy of the file, an asset "
+            "'import-<hash>.<ext>'; got " +
+            st.dump());
+      imp->stored = st.get<std::string>();
+    }
+    if (j.contains("split_shells")) { // vNEXT
+      const json& sp = j.at("split_shells");
+      if (!sp.is_boolean())
+        throw std::runtime_error("Import: split_shells is true or false, not " +
+                                 sp.dump());
+      imp->splitShells = sp.get<bool>();
+    }
     out = std::move(imp);
   } else if (type == "Template") {
     // A request names the template and gives values; the add_feature

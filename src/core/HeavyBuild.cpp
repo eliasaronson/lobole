@@ -111,6 +111,7 @@ std::optional<Result> Run(Request& request, const std::atomic<bool>* cancel,
   ctx.configuration = request.configuration ? &*request.configuration : nullptr;
   ctx.print = request.print ? &*request.print : nullptr;
   ctx.printUp = request.printUp;
+  ctx.assets = &request.assets;
   built->ClearError();
   built->ClearWarning();
   bool ok = false;

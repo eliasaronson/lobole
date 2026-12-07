@@ -24,6 +24,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -73,6 +74,9 @@ struct Request {
   std::optional<sheet::SheetMetalRules> sheetMetal;
   std::optional<printfit::Process> print;
   glm::dvec3 printUp{0.0, 0.0, 1.0};
+  // The document assets the feature reads (an Import's stored copy of its
+  // file): RegenContext::assets in the build.
+  std::map<std::string, std::vector<unsigned char>> assets;
   bool detached = false;
 };
 

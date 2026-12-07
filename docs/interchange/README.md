@@ -36,12 +36,17 @@ writer, the XCAF document) runs under one process-wide lock,
 ## Importing into a part
 
 An import into a part is an `Import` feature (`ImportFeature` in
-`src/core/Feature.h`, executed in `src/core/Feature.cpp`): the file path is
-the recipe, and each regeneration reads it.
+`src/core/Feature.h`, executed in `src/core/Feature.cpp`): the file is the
+recipe, the document keeps a copy of it, and a regeneration copies the
+session's read of it rather than reading it again (both below).
 
 - **STEP** is read through XCAF (`CADKernel::LoadSTEPStructured`): unique
   products with their names and colours, and the instance tree flattened to
-  placed leaves. Each placed leaf becomes a body named after its product (not
+  placed leaves. An import of ONE body names it after the feature, which
+  takes the file's name when it is made, so renaming the feature renames
+  the body, as for every other feature (two halves from one vendor came in
+  as one product name twice, and nothing renamed either). Of several, each
+  placed leaf becomes a body named after its product (not
   the writer's instance name, `Widget` rather than `Widget:1`), coloured by
   the product's STEP colour unless a material is assigned. Colour is display
   only; it is not a simulation material. The label walk is one
@@ -111,8 +116,58 @@ the recipe, and each regeneration reads it.
 - **One parse per import.** When the caller already parsed the file (the GUI
   worker does, to decide part vs assembly), the model is handed to the
   feature (`SeedGeometry`) and consumed by its first regeneration. It is not
-  serialized and not sticky: later regenerations re-read the path, so editing
-  the source file still updates the part.
+  serialized and not sticky; the worker also files it in the session's read
+  cache (below), so later regenerations copy it.
+- **Open shells, one body each.** A surfaces-only product (a STEP's
+  `SHELL_BASED_SURFACE_MODEL`, an IGES that did not sew) comes in as ONE
+  body of open shells: Öhlins' damper, 47 shells, its body and its shaft
+  together. `split_shells: true` (vNEXT, on the feature: `modify_feature` after
+  `import_step`, or `add_feature`) makes each open shell, loose face and solid of such a
+  product a body of its own, named after the product (or the feature) and
+  numbered, and the warning says how many. Default off: one body a product.
+  An open body has no volume, so `mass_properties` refuses it, naming it
+  ([mass properties](../inspect/README.md#mass-properties)).
+
+### A regeneration does not read the file again
+
+Every read an Import makes -- its own, or the import job's worker's -- is
+filed in the session's read cache (`ImportFeature::RememberRead`, keyed by
+`ReadCacheKey`: the file's content hash and the read options), and every
+regeneration that reaches the Import copies the model from there
+(`CADShape::DetachedUnlocated`: the cache's topology is never handed out,
+since a boolean writes p-curves onto its arguments). A surfaces-only STEP
+that heals for three minutes was read again, on the main thread, by every
+edit before the import: a `delete_feature` stalled the frame 181 s. The
+cache holds about a gigabyte of models, least recently used out. A file
+that changed (its size or mtime, then its bytes) is a new key and is read
+again.
+
+A read the cache does not hold is a [heavy
+feature](../ui/long-operations.md#heavy-features)'s build: `BuildCostS`
+costs it at 0.5 s a megabyte (0.05 for a BREP), so a cold read of a big
+file -- after a restart, a changed file, an open whose baked geometry did
+not match -- runs on a `feature` job, and a cached or seeded one is a
+copy, inline. `[import]`: `A regeneration copies the import's read...`,
+`A cold read of a big import builds off the frame...`.
+
+### The file is kept in the document
+
+An Import names a file anywhere on disk, and a file moves: the car's rims
+named a STEP in a worktree deleted since, and the part opened with no
+bodies, its baked geometry not used because the hash of a missing file
+differs. So the document keeps a copy of the bytes: `ui::StoreImportFiles`,
+run when the import lands and before every project save, puts each Import's
+file into the part's asset store as `import-<content hash>.<ext>` and names
+it on the feature (`stored`, vNEXT), again whenever the file changed. With
+the file gone, `ContentHash` answers the hash the copy's name carries --
+the chain, and with it the baked geometry, are unchanged -- and `Execute`
+builds from the copy (written to a temporary file for the reader, which
+takes a path), warning that the file is gone; `path` stays as where it
+came from. A file there that changed is read instead, and the next save
+stores it. A glTF that reads buffer files beside it is not copied. The
+copy is the file's size again in the project, and `stored` is out of the
+chain hash. `[import]` `The document's copy builds the import when its file
+is gone`; `tests/import_store_smoke.py` deletes the file and reopens.
 
 ### An imported body is checked
 

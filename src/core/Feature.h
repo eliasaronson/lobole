@@ -714,7 +714,8 @@ public:
   // -- an estimate in seconds from what it would act on, never a constant per
   // type -- reaches heavy::kOffFrameS. Its Execute must read only the context's
   // bodies, the features it references (VisitFeatureRefs), the symbols and
-  // the configuration, sheet-metal and print context: not the assets.
+  // the configuration, sheet-metal and print context; of the assets, only
+  // an Import's stored copy of its file (heavy::Request::assets).
   // `print` is the part's print process (RegenContext::print), or null: a
   // feature whose size comes from it (a Cradle's clearance) is costed at it.
   [[nodiscard]] virtual bool MayBuildOffFrame() const { return false; }
@@ -964,8 +965,9 @@ public:
         representation(other.representation), minSides(other.minSides),
         placement(other.placement), turnExpr(other.turnExpr),
         translateExpr(other.translateExpr), rotateExpr(other.rotateExpr),
-        scaleExpr(other.scaleExpr), m_shift(other.m_shift), m_up(other.m_up),
-        m_recognized(other.m_recognized) {}
+        scaleExpr(other.scaleExpr), stored(other.stored),
+        splitShells(other.splitShells), m_shift(other.m_shift),
+        m_up(other.m_up), m_recognized(other.m_recognized) {}
 
   std::string TypeName() const override { return "Import"; }
 
@@ -984,6 +986,15 @@ public:
   }
 
   bool Execute(RegenContext& ctx) override;
+
+  // A read that misses the session's read cache may take minutes (a
+  // surfaces-only STEP heals for three): it builds off the frame
+  // (docs/ui/long-operations.md#heavy-features), costed from the file's size
+  // and format; a cached or seeded read is a copy and builds inline.
+  [[nodiscard]] bool MayBuildOffFrame() const override { return true; }
+  [[nodiscard]] double
+  BuildCostS(const std::vector<Body>& input,
+             const printfit::Process* print) const override;
 
   // Names no other feature: an import's input is a file on disk.
   void VisitFeatureRefs(const RefVisitor&) const override {}
@@ -1125,6 +1136,38 @@ public:
     return ReadModel(path, o, out, error, progress);
   }
   ReadOptions Options() const { return {lengthUnit, representation, minSides}; }
+
+  // The document's own copy of the file (vNEXT, `stored`): the name of a
+  // document asset holding the bytes `path` had when they were last stored,
+  // content-addressed by ContentHash (StoredAssetName). With `path` gone --
+  // a deleted worktree, a project opened on another machine -- the import
+  // builds from it and hashes as the file did, so the part keeps its bodies
+  // and its baked geometry; `path` stays as where it came from, and a file
+  // there that changed is read again
+  // (docs/interchange/README.md#the-file-is-kept-in-the-document).
+  std::string stored;
+  [[nodiscard]] static std::string StoredAssetName(size_t contentHash,
+                                                   const std::string& path);
+  // Whether `stored` holds what `path` holds now (or `path` is gone and the
+  // copy stands in): false asks the save to store the file again.
+  [[nodiscard]] bool StoredIsCurrent() const;
+  // Each open shell (and loose face) of a product a body of its own (vNEXT,
+  // `split_shells`): a surfaces-only STEP of 47 shells came in as ONE open
+  // body, the damper's body and its shaft together.
+  bool splitShells = false;
+
+  // The key the session's read cache files this import's read under ("" when
+  // the file and its stored copy are both unreadable), and a read filed by
+  // whoever made it -- the import job's worker, so the regenerations that
+  // follow are copies
+  // (docs/interchange/README.md#a-regeneration-does-not-read-the-file-again).
+  [[nodiscard]] std::string ReadCacheKey() const;
+  static void RememberRead(const std::string& key,
+                           const CADKernel::ImportedModel& model);
+  [[nodiscard]] static bool ReadCached(const std::string& key);
+  static void ForgetReads(); // tests
+  // How many times an Execute read a file, this process (tests).
+  [[nodiscard]] static size_t FileReads();
 
 private:
   glm::dvec3 m_shift{0.0}; // what the last Execute centred by

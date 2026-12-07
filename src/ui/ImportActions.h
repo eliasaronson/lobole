@@ -48,6 +48,13 @@ namespace ui {
 bool ImportAsFeature(AppState& state, const std::string& filename,
                      std::string* error = nullptr);
 
+// Puts a copy of every Import's file into the document's asset store, where
+// it is not there already or the file changed since (ImportFeature::stored),
+// so the part opens with its bodies when the file is moved or deleted
+// (docs/interchange/README.md#the-file-is-kept-in-the-document). The import
+// and every save call it. Returns how many copies it stored.
+size_t StoreImportFiles(Document& doc);
+
 // Same, for a caller that has ALREADY parsed the file. The GUI import worker
 // parses it to decide part-vs-assembly (ui/ImportJob.cpp); without this a
 // single-product STEP is then read a SECOND time by the feature's first

@@ -6,6 +6,7 @@
 #include "ui/DerivedActions.h" // RefreshLinks (the open and save gates)
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/ImportActions.h" // StoreImportFiles
 #include "ui/MotionActions.h" // AdoptSavedMotionResults
 #include "ui/RendererSync.h"
 #include "ui/SimRunActions.h"
@@ -509,6 +510,11 @@ static bool WriteProject(AppState& state, const std::string& path,
   // before the write so the saved features point inside the project.
   if (DocumentIO::IsProjectFolderName(path) || fs::is_directory(path))
     AdoptStagedImports(state, fs::path(path));
+  // Every Import's file into its document, so the project opens with its
+  // bodies wherever the file has gone since.
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (Document* doc = SlotDoc(state, i))
+      StoreImportFiles(*doc);
   // A single part keeps the flat .lob form (index.json + features/). A lone
   // assembly, or any multi-document project, uses the project container.
   // Phase V: a single part IS the whole project, so its file carries the

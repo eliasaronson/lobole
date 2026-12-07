@@ -406,6 +406,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An `Import` may carry `stored`: the name of a document asset `import-<content hash>.<ext>` holding a copy of its file, which it builds from when `path` is gone (`assets/` in the directory form, the `assets` map in a single file), and `split_shells: true`, a body for each open shell or loose face of a surfaces-only product ([interchange](../interchange/README.md#the-file-is-kept-in-the-document)). A `stored` not naming an `import-` asset, a missing asset or a `split_shells` that is not a boolean is refused; an older build refuses the keys. Golden `vNEXT-import-stored` |
 
 ## Paths in a project
 

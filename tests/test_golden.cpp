@@ -1629,6 +1629,18 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     CHECK(imp->placement.rotateDeg == vec("import_rotate_deg"));
     CHECK(imp->placement.scale == expect.value("import_scale", 1.0));
   }
+  // vNEXT: an Import's stored copy of its file, and split_shells. Lost on
+  // a round trip, a part whose file is gone opens with no bodies.
+  if (expect.contains("import_stored")) {
+    const ImportFeature* imp = nullptr;
+    for (const auto& f : doc.GetFeatures())
+      if (const auto* i = dynamic_cast<const ImportFeature*>(f.get()))
+        imp = i;
+    REQUIRE(imp != nullptr);
+    CHECK(imp->stored == expect.at("import_stored").get<std::string>());
+    CHECK(imp->splitShells == expect.value("import_split_shells", false));
+    REQUIRE(doc.GetAsset(imp->stored) != nullptr);
+  }
   // v195: a projection's fingerprint. Lost on a round trip, a reopened part
   // takes the print from whatever the file then holds under the name.
   if (expect.contains("projection_fingerprint_area_mm2")) {

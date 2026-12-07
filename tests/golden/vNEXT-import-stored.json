@@ -1,0 +1,30 @@
+{
+  "assets": {
+    "import-00c0ffee00c0ffee.stl": "c29saWQgdApmYWNldCBub3JtYWwgMCAwIDAKb3V0ZXIgbG9vcAp2ZXJ0ZXggMCAwIDAKdmVydGV4IDAgMTAgMAp2ZXJ0ZXggMTAgMCAwCmVuZGxvb3AKZW5kZmFjZXQKZmFjZXQgbm9ybWFsIDAgMCAwCm91dGVyIGxvb3AKdmVydGV4IDAgMCAwCnZlcnRleCAxMCAwIDAKdmVydGV4IDAgMCAxMAplbmRsb29wCmVuZGZhY2V0CmZhY2V0IG5vcm1hbCAwIDAgMApvdXRlciBsb29wCnZlcnRleCAwIDAgMAp2ZXJ0ZXggMCAwIDEwCnZlcnRleCAwIDEwIDAKZW5kbG9vcAplbmRmYWNldApmYWNldCBub3JtYWwgMCAwIDAKb3V0ZXIgbG9vcAp2ZXJ0ZXggMTAgMCAwCnZlcnRleCAwIDEwIDAKdmVydGV4IDAgMCAxMAplbmRsb29wCmVuZGZhY2V0CmVuZHNvbGlkIHQK"
+  },
+  "format": "designer-document",
+  "version": 267,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Datum block",
+      "id": 1,
+      "position": [
+        40,
+        0,
+        0
+      ],
+      "width": 10,
+      "height": 10,
+      "depth": 10
+    },
+    {
+      "type": "Import",
+      "name": "Vendor bracket",
+      "id": 2,
+      "path": "a/deleted/worktree/bracket.stl",
+      "stored": "import-00c0ffee00c0ffee.stl",
+      "split_shells": true
+    }
+  ]
+}

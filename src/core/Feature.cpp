@@ -9,8 +9,13 @@
 #include "core/io/ImportFormats.h"
 #include "core/io/MeshImportCost.h"
 #include "core/mesh/MeshReaders.h"
+#include <atomic>
+#include <deque>
 #include <glm/gtc/matrix_transform.hpp>
 #include <mutex>
+#include <optional>
+#include <string_view>
+#include <thread>
 
 #include <algorithm>
 #include <cmath>
@@ -271,6 +276,26 @@ void PushMeshProduct(CADKernel::ImportedModel& model, mesh::TriMesh m,
   model.origin.format = format;
 }
 
+// The content hash a stored copy's name carries (ImportFeature::
+// StoredAssetName), or nullopt for a name that is not one.
+std::optional<size_t> StoredHashOf(const std::string& name) {
+  constexpr std::string_view kPrefix = "import-";
+  if (name.size() < kPrefix.size() + 16 ||
+      name.compare(0, kPrefix.size(), kPrefix) != 0)
+    return std::nullopt;
+  size_t h = 0;
+  for (size_t i = kPrefix.size(); i < kPrefix.size() + 16; i++) {
+    const char c = name[i];
+    int v = c >= '0' && c <= '9'   ? c - '0'
+            : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                   : -1;
+    if (v < 0)
+      return std::nullopt;
+    h = (h << 4) | static_cast<size_t>(v);
+  }
+  return h == 0 ? std::nullopt : std::optional<size_t>(h);
+}
+
 std::string Fixed1(double v) {
   char buf[32];
   std::snprintf(buf, sizeof buf, "%.1f", v);
@@ -281,6 +306,20 @@ std::string Fixed1(double v) {
 
 bool ImportFeature::TakesUnits(const std::string& path) {
   return interchange::TakesUnits(interchange::FormatOf(path));
+}
+
+std::string ImportFeature::StoredAssetName(size_t contentHash,
+                                           const std::string& path) {
+  char hex[32];
+  std::snprintf(hex, sizeof hex, "%016zx", contentHash);
+  return std::string("import-") + hex + interchange::LowerExtension(path);
+}
+
+bool ImportFeature::StoredIsCurrent() const {
+  if (stored.empty())
+    return false;
+  const size_t h = ContentHash();
+  return h != 0 && StoredAssetName(h, path) == stored;
 }
 
 size_t ImportFeature::ContentHash() const {
@@ -299,8 +338,14 @@ size_t ImportFeature::ContentHash() const {
     return st;
   };
   const FileStamp own = stampOf(path);
-  if (own.size == static_cast<uintmax_t>(-1))
+  if (own.size == static_cast<uintmax_t>(-1)) {
+    // The file is gone: the document's copy stands in, and hashes as the
+    // file did when it was stored, so the chain (and the baked geometry
+    // keyed on it) is unchanged.
+    if (const std::optional<size_t> h = StoredHashOf(stored))
+      return *h;
     return 0;
+  }
   if (m_hashValue != 0 && m_hashPath == path && !m_hashStamps.empty() &&
       m_hashStamps[0] == own) {
     bool same = true;
@@ -660,31 +705,186 @@ bool ImportFeature::ReadModel(const std::string& path,
 
 namespace {
 
-// The last mesh-only model an import read, keyed by the file's bytes and the
-// read options. A placement edit re-executes the import -- every preview of
-// align_import's -- and a 2M-triangle scan takes seconds to read again. Meshes
-// only, which Execute copies and never writes: a B-Rep product shares
-// OpenCASCADE topology that a later boolean writes onto, so it is never
-// handed out twice. One entry: it holds a scan's triangles once more.
-struct MeshReadCache {
-  std::mutex mutex;
+// What the session's imports read, keyed by the file's bytes and the read
+// options (ImportFeature::ReadCacheKey). A regeneration that reaches an
+// Import -- an edit before it, an undo, a placement preview -- copies the
+// model from here instead of reading the file again: a surfaces-only STEP
+// heals for three minutes, and that ran on the main thread on every edit.
+// The cache's own model is never handed out: a B-Rep product shares
+// OpenCASCADE topology that a later boolean writes onto, so each taker gets
+// a deep copy (CADShape::DetachedUnlocated); a mesh is shared, as Execute
+// copies it and never writes it. Bounded by an estimate of what it holds,
+// least recently used out.
+struct ReadCacheEntry {
   std::string key;
   CADKernel::ImportedModel model;
+  size_t bytes = 0;
 };
-MeshReadCache& ReadCache() {
-  static MeshReadCache cache;
+struct ImportReadCache {
+  std::mutex mutex;
+  std::deque<ReadCacheEntry> entries; // least recently used first
+  size_t bytes = 0;
+};
+ImportReadCache& ReadCache() {
+  static ImportReadCache cache;
   return cache;
 }
-bool MeshOnly(const CADKernel::ImportedModel& model) {
-  if (model.products.empty())
-    return false;
-  for (const auto& p : model.products)
-    if (p.mesh == nullptr || p.shape.IsValid())
-      return false;
-  return true;
+constexpr size_t kReadCacheBytes = size_t{1} << 30;
+constexpr size_t kReadCacheEntries = 16;
+
+// What a model holds, roughly: a mesh's arrays, and for a B-Rep a fixed
+// multiple of its faces (a face with its surface, wires and p-curves).
+size_t EstimateBytes(const CADKernel::ImportedModel& model) {
+  size_t bytes = 4096;
+  for (const auto& p : model.products) {
+    if (p.mesh)
+      bytes += p.mesh->positions.size() * sizeof(glm::dvec3) +
+               p.mesh->triangles.size() * 3 * sizeof(uint32_t);
+    if (p.shape.IsValid())
+      bytes += static_cast<size_t>(p.shape.FaceCount()) * 16384;
+  }
+  return bytes;
+}
+
+// A copy of `model` that shares no topology with it.
+CADKernel::ImportedModel DetachedCopy(const CADKernel::ImportedModel& model) {
+  CADKernel::ImportedModel out = model;
+  for (auto& p : out.products)
+    if (p.shape.IsValid())
+      p.shape = p.shape.DetachedUnlocated().LocatedLike(p.shape);
+  return out;
+}
+
+// Where a stored copy is put to be read: the readers take a path. One file
+// per content-addressed name, written once.
+std::string MaterializeStored(const std::string& name,
+                              const std::vector<unsigned char>& bytes) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::temp_directory_path(ec) / "lobole-import-store";
+  fs::create_directories(dir, ec);
+  const fs::path file = dir / name;
+  if (fs::file_size(file, ec) == bytes.size() && !ec)
+    return file.string();
+  const fs::path tmp = dir / (name + ".part" +
+                              std::to_string(std::hash<std::thread::id>{}(
+                                  std::this_thread::get_id())));
+  {
+    std::ofstream out(tmp, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+    if (!out)
+      return {};
+  }
+  fs::rename(tmp, file, ec);
+  return ec ? std::string() : file.string();
 }
 
 } // namespace
+
+std::string ImportFeature::ReadCacheKey() const {
+  const size_t content = ContentHash();
+  if (content == 0)
+    return {};
+  return std::to_string(content) + "|" + interchange::LowerExtension(path) +
+         "|" + units::ToString(lengthUnit) + "|" +
+         mesh::ToString(representation) + "|" + std::to_string(minSides);
+}
+
+void ImportFeature::RememberRead(const std::string& key,
+                                 const CADKernel::ImportedModel& model) {
+  if (key.empty() || model.products.empty())
+    return;
+  CADKernel::ImportedModel copy = DetachedCopy(model);
+  const size_t bytes = EstimateBytes(copy);
+  if (bytes > kReadCacheBytes / 2)
+    return; // one this size would push out everything else
+  ImportReadCache& cache = ReadCache();
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  for (auto it = cache.entries.begin(); it != cache.entries.end(); ++it)
+    if (it->key == key) {
+      cache.bytes -= it->bytes;
+      cache.entries.erase(it);
+      break;
+    }
+  cache.entries.push_back({key, std::move(copy), bytes});
+  cache.bytes += bytes;
+  while (!cache.entries.empty() && (cache.bytes > kReadCacheBytes ||
+                                    cache.entries.size() > kReadCacheEntries)) {
+    cache.bytes -= cache.entries.front().bytes;
+    cache.entries.pop_front();
+  }
+}
+
+bool ImportFeature::ReadCached(const std::string& key) {
+  if (key.empty())
+    return false;
+  ImportReadCache& cache = ReadCache();
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  for (const ReadCacheEntry& e : cache.entries)
+    if (e.key == key)
+      return true;
+  return false;
+}
+
+namespace {
+std::atomic<size_t> g_fileReads{0};
+} // namespace
+
+size_t ImportFeature::FileReads() { return g_fileReads.load(); }
+
+void ImportFeature::ForgetReads() {
+  ImportReadCache& cache = ReadCache();
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  cache.entries.clear();
+  cache.bytes = 0;
+}
+
+namespace {
+
+// A copy of the cached read under `key`, most recently used now; nullopt on
+// a miss. The copy is made under the lock: two takers never read one
+// cached shape at once.
+std::optional<CADKernel::ImportedModel> TakeCached(const std::string& key) {
+  if (key.empty())
+    return std::nullopt;
+  ImportReadCache& cache = ReadCache();
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  for (auto it = cache.entries.begin(); it != cache.entries.end(); ++it)
+    if (it->key == key) {
+      ReadCacheEntry hit = std::move(*it);
+      cache.entries.erase(it);
+      CADKernel::ImportedModel copy = DetachedCopy(hit.model);
+      cache.entries.push_back(std::move(hit));
+      return copy;
+    }
+  return std::nullopt;
+}
+
+} // namespace
+
+double ImportFeature::BuildCostS(const std::vector<Body>& input,
+                                 const printfit::Process* print) const {
+  (void)input;
+  (void)print;
+  // A seed or a cached read is a copy: inline.
+  if (m_seed != nullptr || ReadCached(ReadCacheKey()))
+    return 0.0;
+  // A read, costed by size: a STEP reads at a few MB/s and one of trimmed
+  // B-spline surfaces far slower (9 MB in 191 s), a mesh is sewn or
+  // segmented, a BREP is OpenCASCADE's own form. A stored copy read in
+  // place of a missing file is costed as a read too.
+  std::error_code ec;
+  const uintmax_t size = std::filesystem::file_size(path, ec);
+  // Gone with no copy: it fails at once, inline, where the open sees it.
+  if (ec && stored.empty())
+    return 0.0;
+  const double mb = ec ? 1.0 : static_cast<double>(size) / 1e6;
+  const double perMb =
+      interchange::FormatOf(path) == interchange::ImportFormat::Brep ? 0.05
+                                                                     : 0.5;
+  return mb * perMb;
+}
 
 bool ImportFeature::Execute(RegenContext& ctx) {
   auto& bodies = ctx.bodies;
@@ -698,35 +898,54 @@ bool ImportFeature::Execute(RegenContext& ctx) {
   CADKernel::ImportedModel model;
   const bool takesUnits = TakesUnits(path);
   // Consumed, not kept: one Execute uses what the importer already parsed,
-  // every later one re-reads `path` as it always did (see SeedGeometry).
+  // every later one copies the session's read of the same bytes, or reads
+  // (see SeedGeometry, ReadCacheKey).
   std::unique_ptr<CADKernel::ImportedModel> seed = std::move(m_seed);
-  const size_t content = ContentHash();
-  const std::string cacheKey = content == 0
-                                   ? std::string()
-                                   : path + "|" + std::to_string(content) +
-                                         "|" + units::ToString(lengthUnit) +
-                                         "|" + mesh::ToString(representation) +
-                                         "|" + std::to_string(minSides);
-  bool cached = false;
-  if (seed == nullptr && !cacheKey.empty()) {
-    std::lock_guard<std::mutex> lock(ReadCache().mutex);
-    if (ReadCache().key == cacheKey) {
-      model = ReadCache().model;
-      cached = true;
+  // Where the bytes are: the file, or -- the file gone -- the document's
+  // stored copy of it (`stored`).
+  std::string readPath = path;
+  std::string fromStored;
+  {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) && !stored.empty()) {
+      const std::vector<unsigned char>* bytes = nullptr;
+      if (ctx.assets != nullptr)
+        if (const auto it = ctx.assets->find(stored); it != ctx.assets->end())
+          bytes = &it->second;
+      if (bytes != nullptr) {
+        readPath = MaterializeStored(stored, *bytes);
+        fromStored = "'" + path +
+                     "' is gone; built from the copy the document keeps "
+                     "(re-import to read another file)";
+      }
     }
   }
+  const std::string cacheKey = ReadCacheKey();
+  bool cached = false;
+  if (seed == nullptr)
+    if (std::optional<CADKernel::ImportedModel> hit = TakeCached(cacheKey)) {
+      model = std::move(*hit);
+      cached = true;
+    }
   if (cached) {
   } else if (seed != nullptr) {
     model = std::move(*seed);
-  } else if (std::string why; !ReadModel(path, Options(), model, why)) {
-    SetError(why);
+  } else if (readPath.empty()) {
+    SetError("'" + path +
+             "' is gone, and its stored copy could not be "
+             "written out to be read");
+    return false;
+  } else if (std::string why;
+             (g_fileReads++, !ReadModel(readPath, Options(), model, why))) {
+    SetError(readPath == path
+                 ? why
+                 : why + " (the document's stored copy of '" + path + "')");
     LOG_ERROR("ImportFeature '{}': {}", m_name, why);
     return false;
-  }
-  if (!cached && !cacheKey.empty() && MeshOnly(model)) {
-    std::lock_guard<std::mutex> lock(ReadCache().mutex);
-    ReadCache().key = cacheKey;
-    ReadCache().model = model;
+  } else {
+    // Read here: filed, so the next regeneration is a copy. A seed was
+    // filed by the worker that read it (ImportJob).
+    RememberRead(cacheKey, model);
   }
   m_chosen = model.representation;
   m_chosenWhy = model.representationWhy;
@@ -747,6 +966,7 @@ bool ImportFeature::Execute(RegenContext& ctx) {
     std::string name;
     glm::dmat4 placement{1.0}; // file to part, before the centring
     std::shared_ptr<mesh::TriMesh> mesh; // a mesh body's, placed
+    size_t piece = 0;                    // `split_shells`: which piece, from 1
   };
   std::vector<Placed> placed;
   std::vector<std::string> skipped;
@@ -796,6 +1016,17 @@ bool ImportFeature::Execute(RegenContext& ctx) {
       skipped.push_back(who + " (could not be placed)");
       continue;
     }
+    // `split_shells`: each open shell, loose face and solid its own body.
+    // Kept whatever it encloses: an open piece is what the file has.
+    if (splitShells && moved.OpenPieces() > 0) {
+      const std::vector<CADShape> pieces = moved.SplitOpenPieces();
+      for (size_t k = 0; k < pieces.size(); k++)
+        placed.push_back({pieces[k], inst.product, inst.name,
+                          turn * inst.transform, nullptr, k + 1});
+      openNotes.push_back(who + " split into " + std::to_string(pieces.size()) +
+                          " bodies, one per shell");
+      continue;
+    }
     // Measured by the import job's worker when it read the file: a rigid
     // placement keeps a volume, and a 100k-face mesh is seconds to measure.
     CADKernel::ImportedShape& product = model.products[inst.product];
@@ -818,7 +1049,7 @@ bool ImportFeature::Execute(RegenContext& ctx) {
     placed.push_back(
         {std::move(moved), inst.product, inst.name, turn * inst.transform});
   }
-  std::string warning;
+  std::string warning = fromStored;
   for (const std::string& note : model.notes)
     warning += (warning.empty() ? "" : "; ") + note;
   for (const std::string& note : openNotes)
@@ -929,11 +1160,18 @@ bool ImportFeature::Execute(RegenContext& ctx) {
     // The PRODUCT name labels the body ("Widget", not the writer's
     // auto-generated instance name "Widget:1"); instance names matter for
     // assembly occurrences (I2), not part bodies.
+    // ONE body is named after the feature, as every other feature's body
+    // is, so renaming the feature renames it (the feature takes the file's
+    // name when it is made); several are named after their products, a split
+    // piece numbered after its product.
     const auto& product = model.products[p.product];
     const std::string bodyName =
-        !product.name.empty()
-            ? product.name
-            : (!p.name.empty() ? p.name : m_name + " " + std::to_string(added));
+        placed.size() == 1 ? m_name
+        : p.piece > 0 ? (!product.name.empty() ? product.name : m_name) + " " +
+                            std::to_string(p.piece)
+        : !product.name.empty() ? product.name
+        : !p.name.empty()       ? p.name
+                                : m_name + " " + std::to_string(added);
     bodies.push_back({bodyName, std::move(p.shape), m_material, GetId()});
     bodies.back().elementMap = std::move(map);
     if (p.mesh)

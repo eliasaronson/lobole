@@ -42,12 +42,14 @@
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
 #include "core/io/ImportDxf.h"
+#include "core/io/ImportFormats.h"
 #include "core/io/ImportSvg.h"
 #include "core/io/ProjectStamp.h"
 #include "core/io/ReadContext.h" // CheckFeatureRoom
 #include "core/io/RecentProjects.h"
 #include "core/io/Serialization.h"
 #include "core/io/SketchImport.h"
+#include "core/mesh/MeshReaders.h"
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
 #include "render/IBLTextures.h"
@@ -55,6 +57,8 @@
 #include "render/OutlineRenderer.h"
 #include "render/RayTracingRenderer.h"
 #include "render/SketchRenderer.h"
+#include <fstream>
+#include <iterator>
 
 #include "core/features/DraftFeature.h"
 #include "core/features/LoftFeature.h"
@@ -247,6 +251,37 @@ ResolveRepresentation(const AppState& state, const std::string& path,
                                      : mesh::Representation::Facets;
 }
 
+size_t StoreImportFiles(Document& doc) {
+  size_t stored = 0;
+  for (size_t i = 0; i < doc.FeatureCount(); i++) {
+    auto* imp = dynamic_cast<ImportFeature*>(doc.GetFeature(i));
+    if (imp == nullptr || imp->StoredIsCurrent())
+      continue;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(imp->path, ec))
+      continue; // nothing to copy: whatever is stored stands
+    // A glTF's buffers beside it are part of what it reads; one with any is
+    // not copied, and says so when it is missing.
+    if (interchange::FormatOf(imp->path) == interchange::ImportFormat::Gltf &&
+        !mesh::GltfExternalFiles(imp->path).empty())
+      continue;
+    const size_t hash = imp->ContentHash();
+    if (hash == 0)
+      continue;
+    std::ifstream in(imp->path, std::ios::binary);
+    std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>());
+    if (!in && !in.eof())
+      continue;
+    const std::string name = ImportFeature::StoredAssetName(hash, imp->path);
+    if (doc.GetAsset(name) == nullptr)
+      doc.SetAsset(name, std::move(bytes));
+    imp->stored = name;
+    stored++;
+  }
+  return stored;
+}
+
 bool ImportAsFeature(AppState& state, const std::string& filename,
                      CADKernel::ImportedModel* parsed, std::string* error,
                      units::Length unit, bool keepOrigin,
@@ -283,6 +318,7 @@ bool ImportAsFeature(AppState& state, const std::string& filename,
     feature->SeedGeometry(std::move(*parsed));
   state.commands->Execute(
       std::make_unique<AddFeatureCommand>(std::move(feature)), *state.document);
+  StoreImportFiles(*state.document);
 
   if (state.document->GetBodies().size() <= before) {
     // The feature carries the specific reason (bad read, empty file, …).

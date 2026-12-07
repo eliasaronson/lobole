@@ -488,7 +488,12 @@ typed `contract`: every field, its type and its enum values.
   unbinds what it rewrites) (after the axis and the centring: scaled about the origin,
   turned about world X, Y, Z, moved; rpc('align_import', {{feature_id,
   mode: floor|three_points|principal|scale, ...}}) writes them from a
-  picked floor, three points, the principal axes or a known distance)}} —
+  picked floor, three points, the principal axes or a known distance;
+  placement also takes "rotate_axis" [x, y, z] with "rotate_angle_deg", or
+  "x_axis" and "z_axis" [x, y, z], instead of rotate_deg),
+  "split_shells"?: bool (each open shell of a surfaces-only product its own
+  body), "stored"?: str (written by the app: the document's copy of the
+  file, built from when `path` is gone)}} —
   the reply's
   `up_axis` says what was applied and why, and `recognition` what an STL
   was found to be. A DXF or SVG goes into a sketch with

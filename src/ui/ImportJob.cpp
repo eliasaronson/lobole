@@ -228,6 +228,19 @@ void Run(ImportJob* job, BackgroundJob* bg, int holdMs, bool holdDeaf) {
             product.problem =
                 interchange::CheckImportedSolid(product.shape, product.volume);
         }
+      // Filed in the session's read cache, as the feature's own read would
+      // be: the regenerations after this one copy it rather than read the
+      // file again
+      // (docs/interchange/README.md#a-regeneration-does-not-read-the-file-again).
+      {
+        const ImportFeature::ReadOptions opts = ReadOptionsOf(rq);
+        ImportFeature keyed("", rq.path);
+        keyed.lengthUnit = opts.unit;
+        keyed.representation = opts.representation;
+        keyed.minSides = opts.minSides;
+        if (!bg->cancel.load())
+          ImportFeature::RememberRead(keyed.ReadCacheKey(), model);
+      }
       // Carried over rather than dropped: the feature would otherwise parse
       // the same file again on its first regen.
       job->model = std::move(model);

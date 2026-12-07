@@ -1262,6 +1262,11 @@
       "source": "tests/golden/v245-spherical-parts.json"
     },
     {
+      "design": "golden/vNEXT-import-stored",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-import-stored.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

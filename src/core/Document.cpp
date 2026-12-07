@@ -431,6 +431,9 @@ nlohmann::json KeyOf(const Feature& f,
   // keeps its path in the hash, so it still differs from one that can.
   if (const auto* imp = dynamic_cast<const ImportFeature*>(&f))
     if (const size_t content = imp->ContentHash(); content != 0) {
+      // ... nor whether the document keeps a copy of it yet (vNEXT): the
+      // copy is what the file was, and the hash says so.
+      fj.erase("stored");
       fj.erase("path");
       fj["content_hash"] = content;
     }
@@ -1087,6 +1090,13 @@ bool Document::Regenerate() {
               req->sheetMetal = m_sheetMetal;
               req->print = m_print;
               req->printUp = PrintUp(m_printSettings);
+              // An Import's stored copy of its file, which it reads when the
+              // file is gone.
+              if (const auto* imp = dynamic_cast<const ImportFeature*>(&f);
+                  imp != nullptr && !imp->stored.empty())
+                if (const auto it = m_assets.find(imp->stored);
+                    it != m_assets.end())
+                  req->assets.emplace(it->first, it->second);
               // The features it names, as RegenContext::FindById would
               // resolve them here, in history order.
               RegenContext refCtx{m_bodies,   m_features, i,

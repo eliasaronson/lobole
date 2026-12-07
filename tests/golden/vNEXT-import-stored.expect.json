@@ -1,0 +1,10 @@
+{
+  "features": 2,
+  "bodies": 2,
+  "volumes": [
+    1000.0,
+    166.66666666666666
+  ],
+  "import_stored": "import-00c0ffee00c0ffee.stl",
+  "import_split_shells": true
+}
