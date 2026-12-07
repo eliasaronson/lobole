@@ -242,10 +242,61 @@ bool CopyBuffer(VkDevice device, VkCommandPool pool, VkQueue queue,
   return EndSingleTimeCommands(device, pool, queue, cb) == VK_SUCCESS;
 }
 
+bool StagingArena::Take(VkDeviceSize size, StagingChunk& out) {
+  size_t best = m_free.size();
+  for (size_t i = 0; i < m_free.size(); i++)
+    if (m_free[i].size >= size &&
+        (best == m_free.size() || m_free[i].size < m_free[best].size))
+      best = i;
+  if (best == m_free.size())
+    return false;
+  out = m_free[best];
+  out.used = 0;
+  m_free.erase(m_free.begin() + static_cast<ptrdiff_t>(best));
+  return true;
+}
+
+void StagingArena::Return(VkDevice device, std::vector<StagingChunk>& chunks) {
+  for (StagingChunk& c : chunks)
+    m_free.push_back(c);
+  chunks.clear();
+  // Over budget: the smallest go first, since the big ones are what a big
+  // batch is slow to allocate.
+  std::sort(m_free.begin(), m_free.end(),
+            [](const StagingChunk& a, const StagingChunk& b) {
+              return a.size > b.size;
+            });
+  VkDeviceSize kept = 0;
+  size_t keep = 0;
+  while (keep < m_free.size() && kept + m_free[keep].size <= kBudget)
+    kept += m_free[keep++].size;
+  for (size_t i = keep; i < m_free.size(); i++) {
+    void* mapped = m_free[i].mapped;
+    DestroyBuffer(device, m_free[i].buffer, m_free[i].memory, &mapped);
+  }
+  m_free.resize(keep);
+}
+
+void StagingArena::Destroy(VkDevice device) {
+  for (StagingChunk& c : m_free) {
+    void* mapped = c.mapped;
+    DestroyBuffer(device, c.buffer, c.memory, &mapped);
+  }
+  m_free.clear();
+}
+
+VkDeviceSize StagingArena::KeptBytes() const {
+  VkDeviceSize bytes = 0;
+  for (const StagingChunk& c : m_free)
+    bytes += c.size;
+  return bytes;
+}
+
 StagingBatch::StagingBatch(VkDevice device, VkPhysicalDevice physicalDevice,
-                           VkCommandPool pool, VkQueue queue)
+                           VkCommandPool pool, VkQueue queue,
+                           StagingArena* arena)
     : m_device(device), m_physicalDevice(physicalDevice), m_pool(pool),
-      m_queue(queue) {}
+      m_queue(queue), m_arena(arena) {}
 
 StagingBatch::~StagingBatch() { Flush(); }
 
@@ -264,16 +315,19 @@ bool StagingBatch::Stage(VkDeviceSize size, const void* src, VkBuffer& buffer,
     Chunk fresh;
     fresh.size = std::max(size, std::max(m_nextChunk, kMinChunk));
     m_nextChunk = std::min(fresh.size * 2, kMaxChunk);
-    if (!CreateBuffer(m_device, m_physicalDevice, fresh.size,
-                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                      fresh.buffer, fresh.memory))
-      return false;
-    if (vkMapMemory(m_device, fresh.memory, 0, fresh.size, 0, &fresh.mapped) !=
-        VK_SUCCESS) {
-      DestroyBuffer(m_device, fresh.buffer, fresh.memory);
-      return false;
+    // A kept chunk first: any that holds this upload will do.
+    if (m_arena == nullptr || !m_arena->Take(size, fresh)) {
+      if (!CreateBuffer(m_device, m_physicalDevice, fresh.size,
+                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                        fresh.buffer, fresh.memory))
+        return false;
+      if (vkMapMemory(m_device, fresh.memory, 0, fresh.size, 0,
+                      &fresh.mapped) != VK_SUCCESS) {
+        DestroyBuffer(m_device, fresh.buffer, fresh.memory);
+        return false;
+      }
     }
     m_chunks.push_back(fresh);
     chunk = &m_chunks.back();
@@ -336,6 +390,11 @@ bool StagingBatch::Flush() {
          EndSingleTimeCommands(m_device, m_pool, m_queue, m_cb) == VK_SUCCESS;
     m_cb = VK_NULL_HANDLE;
   }
+  // Waited for (or never submitted), so no copy still reads them: kept for
+  // the next batch when there is an arena. Not after a failed submit or
+  // wait -- the device may be lost, and what it held is not reused.
+  if (m_arena != nullptr && ok)
+    m_arena->Return(m_device, m_chunks);
   for (Chunk& c : m_chunks) {
     void* mapped = c.mapped;
     DestroyBuffer(m_device, c.buffer, c.memory, &mapped);

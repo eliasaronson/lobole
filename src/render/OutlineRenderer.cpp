@@ -129,6 +129,7 @@ void OutlineRenderer::Shutdown() {
     m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
   }
   m_bufferPool.Destroy();
+  m_stagingArena.Destroy(m_device);
 
   // Cleanup uniform buffers
   for (size_t i = 0; i < m_outlineUniformBuffers.size(); i++) {
@@ -886,7 +887,8 @@ void OutlineRenderer::BeginAssetBatch() {
   if (m_assetBatch || m_device == VK_NULL_HANDLE)
     return;
   m_assetBatch = std::make_unique<vkutil::StagingBatch>(
-      m_device, m_physicalDevice, m_commandPool, m_graphicsQueue);
+      m_device, m_physicalDevice, m_commandPool, m_graphicsQueue,
+      &m_stagingArena);
 }
 
 void OutlineRenderer::EndAssetBatch() {

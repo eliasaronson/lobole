@@ -113,6 +113,7 @@ void MeshRenderer::Shutdown() {
   m_assets.clear();
   m_instances.clear();
   m_bufferPool.Destroy();
+  m_stagingArena.Destroy(m_device);
 
   // Cleanup uniform buffers
   for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
@@ -203,7 +204,8 @@ void MeshRenderer::BeginAssetBatch() {
   if (m_assetBatch || m_device == VK_NULL_HANDLE)
     return; // already batching, or not initialized
   m_assetBatch = std::make_unique<vkutil::StagingBatch>(
-      m_device, m_physicalDevice, m_commandPool, m_graphicsQueue);
+      m_device, m_physicalDevice, m_commandPool, m_graphicsQueue,
+      &m_stagingArena);
 }
 
 void MeshRenderer::EndAssetBatch() {

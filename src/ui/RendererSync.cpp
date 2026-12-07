@@ -98,6 +98,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <ctime> // clock_gettime (the landing's CPU time)
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1985,8 +1986,21 @@ struct LandingTotals {
   // The split of mainMs, as the full sync logs it: a landing that turns slow
   // says which half it was rather than needing a profile.
   double buildMs = 0, instanceMs = 0, pickMs = 0, flushMs = 0, indexMs = 0;
+  // The thread's CPU time over the same span. Wall less CPU is time the
+  // frame was off its core: a driver that sleeps in a wait, or the job's
+  // workers holding every core.
+  double cpuMs = 0;
 };
 LandingTotals g_landed;
+// This thread's CPU time, ms; 0 where there is no thread CPU clock.
+double ThreadCpuMs() {
+#if defined(__linux__) || defined(__APPLE__)
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+    return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) / 1e6;
+#endif
+  return 0.0;
+}
 // The leaves of each part, from one walk of the tree per assembly version:
 // a walk of a 2009-placement car is tens of milliseconds, a frame's whole
 // landing budget, and the tree does not change while its parts land.
@@ -2017,6 +2031,7 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
     state.partRenderCache = std::make_shared<PartRenderCacheStore>();
   PartRenderCacheStore& cache = *state.partRenderCache;
   const auto start = SyncClock::now();
+  const double cpuStart = ThreadCpuMs();
   LandingIndex& index = g_landingIndex;
   const std::vector<assembly::FlatInstance>& flat = index.flat;
   const auto& leavesOf = index.leavesOf;
@@ -2102,6 +2117,7 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
     g_landed.pickMs += tally.pickMs;
     g_landed.flushMs += flushMs;
     g_landed.indexMs += indexMs;
+    g_landed.cpuMs += ThreadCpuMs() - cpuStart;
   }
   std::erase_if(state.tessellationJobs,
                 [](const std::shared_ptr<TessellationJob>& job) {
@@ -2113,11 +2129,12 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
     LOG_INFO("Assembly: {} parts ({} instances) placed as they finished "
              "meshing, over {} frames: {:.0f} ms of them in all, the most "
              "in one frame {:.0f} ms [build {:.0f}, instances {:.0f}, "
-             "picking {:.0f}, upload flush {:.0f}, tree walk {:.0f}]",
+             "picking {:.0f}, upload flush {:.0f}, tree walk {:.0f}; "
+             "on the CPU {:.0f}]",
              g_landed.parts, g_landed.instances, g_landed.frames,
              g_landed.mainMs, g_landed.worstMs, g_landed.buildMs,
              g_landed.instanceMs, g_landed.pickMs, g_landed.flushMs,
-             g_landed.indexMs);
+             g_landed.indexMs, g_landed.cpuMs);
     g_landed = {};
   }
 }

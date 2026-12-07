@@ -341,6 +341,40 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->tessellationJobs.empty());
   };
 
+  // A landing is an upload batch a frame, and each batch allocated, mapped
+  // and freed its own staging: on the FS car that was most of the landing's
+  // main-thread time. The staging is kept from one batch to the next
+  // (vkutil::StagingArena, docs/rendering/README.md#buffer-memory), so a
+  // batch like the one before it allocates nothing.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "an_upload_batch_reuses_the_last_ones_staging");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    MeshRenderer& renderer = *s_App->meshRenderer;
+    std::vector<Vertex3D> vertices(300);
+    std::vector<uint32_t> indices;
+    for (uint32_t i = 0; i < 300; i++) {
+      vertices[i].position = glm::vec3(float(i % 10), float(i / 10), 0.0f);
+      vertices[i].normal = glm::vec3(0.0f, 0.0f, 1.0f);
+      indices.push_back(i);
+    }
+    const auto batch = [&] {
+      renderer.BeginAssetBatch();
+      const uint32_t id = renderer.CreateAsset(vertices, indices);
+      renderer.EndAssetBatch();
+      renderer.RetainAsset(id);
+      return id;
+    };
+    const uint32_t first = batch();
+    const uint64_t before = vkutil::TotalDeviceAllocations();
+    const uint32_t second = batch();
+    IM_CHECK(first != 0 && second != 0);
+    IM_CHECK_EQ(vkutil::TotalDeviceAllocations() - before, (uint64_t)0);
+    renderer.ReleaseAsset(first);
+    renderer.ReleaseAsset(second);
+    ctx->Yield();
+  };
+
   // Opening a big assembly frames it on the boxes that cost nothing and
   // bounds the exact ones off the frame (docs/assemblies/README.md
   // #opening-a-big-assembly): the open's own frame was ~1 s of them on the FS

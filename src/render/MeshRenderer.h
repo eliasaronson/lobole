@@ -482,6 +482,9 @@ private:
   // Open only between BeginAssetBatch/EndAssetBatch; CreateAssetBuffers uses
   // it when set and a one-shot batch of its own otherwise.
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;
+  // The batches' staging, kept between them (vkutil::StagingArena). Freed
+  // in Shutdown.
+  vkutil::StagingArena m_stagingArena;
   // Where every asset's vertex and index buffers live: a few large blocks
   // rather than an allocation each. Freed in Shutdown, after the assets.
   vkutil::BufferPool m_bufferPool;

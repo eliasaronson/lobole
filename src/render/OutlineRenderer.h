@@ -269,6 +269,7 @@ private:
   size_t MeshSlot(uint32_t id) const { return SlotOf(id, m_meshes.size()); }
   // Open only between BeginAssetBatch/EndAssetBatch (see MeshRenderer).
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;
+  vkutil::StagingArena m_stagingArena; // as MeshRenderer's
   // Every asset's buffers and every instance's edge index buffers: a few
   // large blocks rather than an allocation each (2009 placements made 6027
   // mapped edge buffers). Freed in Shutdown, after everything in it.

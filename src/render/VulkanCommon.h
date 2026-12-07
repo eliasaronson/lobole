@@ -209,6 +209,44 @@ private:
   std::vector<Block> m_blocks; // a freed block's slot is reused
 };
 
+// A host-visible, persistently mapped staging buffer: what a StagingBatch
+// copies its sources into.
+struct StagingChunk {
+  VkBuffer buffer = VK_NULL_HANDLE;
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  void* mapped = nullptr;
+  VkDeviceSize size = 0;
+  VkDeviceSize used = 0;
+};
+
+// Staging chunks kept from one batch to the next. A batch that allocated its
+// own staging and freed it at the flush paid the driver for both on every
+// batch: an open of the FS car lands its parts over ~60-90 frames, a batch
+// each, and allocating, mapping and freeing their staging was most of the
+// landing's main-thread time (docs/rendering/README.md#buffer-memory).
+// Holds at most kBudget between batches; what is over it is freed, the
+// smallest first. Main thread only, like the batches.
+class StagingArena {
+public:
+  StagingArena() = default;
+  StagingArena(const StagingArena&) = delete;
+  StagingArena& operator=(const StagingArena&) = delete;
+
+  // The smallest kept chunk of at least `size` bytes, emptied; false when
+  // none is kept.
+  bool Take(VkDeviceSize size, StagingChunk& out);
+  // Chunks whose copies have EXECUTED (the batch waited for them).
+  void Return(VkDevice device, std::vector<StagingChunk>& chunks);
+  // Frees every kept chunk. Before the device goes; safe to call twice.
+  void Destroy(VkDevice device);
+  [[nodiscard]] VkDeviceSize KeptBytes() const;
+
+  static constexpr VkDeviceSize kBudget = 64ull << 20;
+
+private:
+  std::vector<StagingChunk> m_free;
+};
+
 // Many device-local uploads behind ONE submit and ONE wait.
 //
 // The per-buffer form above (CopyBuffer -> EndSingleTimeCommands) drains the
@@ -224,8 +262,11 @@ private:
 // The destination handles are usable only after a successful Flush.
 class StagingBatch {
 public:
+  // `arena`, when given, supplies the staging chunks and takes them back at
+  // the flush; without one the batch allocates its own and frees them.
   StagingBatch(VkDevice device, VkPhysicalDevice physicalDevice,
-               VkCommandPool pool, VkQueue queue);
+               VkCommandPool pool, VkQueue queue,
+               StagingArena* arena = nullptr);
   ~StagingBatch(); // flushes if the caller did not
 
   StagingBatch(const StagingBatch&) = delete;
@@ -258,18 +299,13 @@ private:
   // asset stays small) and each next one doubles, up to kMaxChunk, so a
   // bulk build of hundreds of megabytes stages through a dozen allocations
   // instead of one per buffer.
-  struct Chunk {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    void* mapped = nullptr;
-    VkDeviceSize size = 0;
-    VkDeviceSize used = 0;
-  };
+  using Chunk = StagingChunk;
   static constexpr VkDeviceSize kMinChunk = 256ull << 10;
   static constexpr VkDeviceSize kMaxChunk = 32ull << 20;
   bool Stage(VkDeviceSize size, const void* src, VkBuffer& buffer,
              VkDeviceSize& offset);
   std::vector<Chunk> m_chunks;
+  StagingArena* m_arena = nullptr;
   VkDeviceSize m_nextChunk = 0;
   size_t m_pending = 0;
   bool m_failed = false;
