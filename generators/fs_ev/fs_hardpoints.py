@@ -1451,6 +1451,7 @@ TRO_DZ_RANGE = {"front": (-70.0, -35.0), "rear": (35.0, 60.0)}
 # fixed choice: a stage B variable since the motor's rear end is an
 # obstacle it must pass)
 TRO_DX_RANGE = {"front": (70.0, 110.0), "rear": (60.0, 80.0)}
+TRO_R_MAX = 100.0     # the outer point's radius from the wheel's axis
 # (the rear's toe link inner point's post stays inside the accumulator's
 # length, where the harness struts and the TSAC's rear mounts land on it:
 # fs_frame.tsac_mount_post)
@@ -1568,6 +1569,9 @@ def stage_b(axle, pa, starts=4, seed=11):
                              poses=motor_poses(axle, g, 3, 7))
         r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in mc.values())
                  / 0.5)
+        # the outer point inside the upright's reach and the rim's room:
+        # at r 115 the machined upright's arm met its own rim clearance
+        r.append(max(0.0, math.hypot(q[3], q[4]) - TRO_R_MAX) / 0.5)
         return np.array(r)
     rng = np.random.default_rng(seed)
     best = None

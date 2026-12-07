@@ -292,6 +292,9 @@ MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
 HARNESS_DX = 300.0     # the harness struts land this far behind the main hoop
 BELT_DEG = 15.0        # the belt's slope from the shoulder to the bar's top
 #                        (T 5.5.5: -20 at most; the centreline reads -17.6)
+TSAC_POST_BACK = 160.0  # the accumulator's rear mount post at least this
+#                        far into the container's length from its back
+TSAC_POST_AT = 90.0     # where one is added for it, from the back
 KINK_AHEAD = 35.0      # the rail kink's post this far ahead of the
 #                        foremost front pickup
 FLOOR_DIAGONALS = {"footwell": True, "cockpit": False, "rear": False}
@@ -915,11 +918,18 @@ def settle_posts(g):
     links = load_links()
     base = list(g.members)
 
+    box = S.ACCUMULATOR_BOX
+
     def trial(posts):
         g.posts = {k: sorted(v) for k, v in posts.items()}
         g.members = list(base)
         finish_panels(g)
         v = _fit_violation(g, links)
+        # a post over the container's rear stays there (tsac_mount_post:
+        # the accumulator's rear mounts and the harness struts on it)
+        if not any(box["x"][1] - TSAC_POST_BACK <= x <= box["x"][1] - 20.0
+                   for x in g.posts.get("rear", [])):
+            v += 10.0
         g.members = list(base)
         return v
 
@@ -1008,10 +1018,30 @@ def route_pickups(g, pickups):
                 continue
             g.posts[panel].append(q[0])
             g.post_for[(panel, len(g.posts[panel]) - 1)] = (corner, name)
-    if tsac_mount_post(g) is None:
-        # no pickup post over the container: the harness struts get one
-        g.posts["rear"].append(g.lay["x_mh"] + HARNESS_DX)
+    ensure_tsac_post(g)
+
+
+
+def ensure_tsac_post(g):
+    """A post over the container's rear for the accumulator's rear mounts
+    and the harness struts (tsac_mount_post), where no pickup's post is."""
+    k = tsac_mount_post(g)
+    box = S.ACCUMULATOR_BOX
+    if k is None or g.posts["rear"][k] < box["x"][1] - TSAC_POST_BACK:
+        # no pickup post over the container's rear: the accumulator's rear
+        # mounts and the harness struts get one there (EV 5.5.8: on a post
+        # mid-bay, as when the rear upper pivot moved off its own post,
+        # the 40 g lateral case bent the rear lower rail at 262 MPa)
+        owner = {g.posts["rear"][i]: v for (pn, i), v in g.post_for.items()
+                 if pn == "rear"}
+        g.posts["rear"].append(box["x"][1] - TSAC_POST_AT)
         g.posts["rear"].sort()
+        g.post_for = {k: v for k, v in g.post_for.items() if k[0] != "rear"}
+        for i, x in enumerate(g.posts["rear"]):
+            if x in owner:
+                g.post_for[("rear", i)] = owner[x]
+        return True
+    return False
 
 
 def is_bolted(m):
