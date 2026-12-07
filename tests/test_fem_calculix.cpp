@@ -443,6 +443,37 @@ TEST_CASE("a cancelled CalculiX run leaves no ccx and no run directory",
   CHECK(EntriesIn(scratch.dir / "runs") == 0);
 }
 
+TEST_CASE("ccx factors on one thread, whatever the machine has",
+          "[fem][calculix]") {
+  // SPOOLES's multithreaded factorisation races: Ubuntu's ccx 2.21 answered
+  // a bar wrongly about once in a hundred runs on a loaded machine, and the
+  // residual rule refused it. Every other phase may use the workers.
+  Scratch scratch;
+  const fs::path envFile = scratch.dir / "env.txt";
+  const auto fake = fem::ProbeCalculix(
+      FakeCcx(scratch.dir, "env > '" + envFile.string() + "'\nexit 1"),
+      nullptr);
+  REQUIRE(fake);
+  auto run = RunWith(*fake, scratch.dir / "runs");
+  run->threads = 8;
+  fem::SolveOptions options;
+  options.calculix = run;
+  const fem::StudyJobBody jb = HandCantilever();
+  std::vector<fem::FemResults> out;
+  fem::SolveReport report;
+  std::string err;
+  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
+                                       report, &err));
+  std::ifstream in(envFile);
+  REQUIRE(in);
+  std::set<std::string> env;
+  for (std::string line; std::getline(in, line);)
+    env.insert(line);
+  CHECK(env.count("CCX_NPROC_EQUATION_SOLVER=1"));
+  CHECK(env.count("CCX_NPROC_STIFFNESS=8"));
+  CHECK(env.count("CCX_NPROC_RESULTS=8"));
+}
+
 TEST_CASE("a CalculiX run larger than the memory free is refused before it "
           "starts",
           "[fem][calculix]") {

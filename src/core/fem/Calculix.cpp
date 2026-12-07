@@ -1258,8 +1258,15 @@ bool RunCcx(const CalculixRun& run, const fs::path& dir,
   co.cwd = dir.string();
   co.stdoutPath = (dir / "job.out").string();
   const std::string threads = std::to_string(std::max(1, run.threads));
+  // SPOOLES factors on ONE thread, whatever the machine has: its
+  // multithreaded factorisation races. Ubuntu's ccx 2.21 (the one the
+  // AppImage carries) answered a 1572-node bar wrongly -- by up to 70 % of
+  // its largest displacement, |K u - f| / |f| = 0.007 -- about once in a
+  // hundred runs on a contended machine, and never with one solver thread
+  // and every other phase on 22 (docs/simulation/README.md#calculix). The
+  // nixpkgs ccx factors on one thread whatever it is told.
   co.env = {{"OMP_NUM_THREADS", threads},
-            {"CCX_NPROC_EQUATION_SOLVER", threads},
+            {"CCX_NPROC_EQUATION_SOLVER", "1"},
             {"CCX_NPROC_STIFFNESS", threads},
             {"CCX_NPROC_RESULTS", threads}};
   proc::PipedChild child;

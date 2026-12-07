@@ -2058,8 +2058,14 @@ deck per body and per load case; `NotInBatch`).
   and kept and named in the refusal when it fails. A run sweeps the
   directories of processes that are no longer running, on Windows as on
   Linux.
-- **Threads.** `OMP_NUM_THREADS` and `CCX_NPROC_*` are the machine's worker
-  count. The nixpkgs ccx factors with SPOOLES on one core whatever they say.
+- **Threads.** `OMP_NUM_THREADS`, `CCX_NPROC_STIFFNESS` and
+  `CCX_NPROC_RESULTS` are the machine's worker count;
+  `CCX_NPROC_EQUATION_SOLVER` is 1. SPOOLES's multithreaded factorisation
+  races: Ubuntu's ccx 2.21, the one the AppImage carries, answered a
+  1572-node bar wrongly about once in a hundred runs on a contended machine
+  (up to 70 % of its largest displacement off, which the residual rule
+  refused as `|K u - f| / |f| = 0.007`), and never with the solver on one
+  thread. The nixpkgs ccx factors on one core whatever it is told.
 - **Cancel.** `cancel_study`, or the starting connection closing, kills the
   process within 20 ms; its directory goes with it. On Windows too: the
   child is a `CreateProcessW` process that is polled, not waited for
