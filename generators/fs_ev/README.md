@@ -3445,7 +3445,66 @@ mm with journal sleeves in the 61802s, three drop-link holes an arm (48 /
 60 / 72 mm). The adjusters in clicks from closed (low speed, 0-25) and
 turns from open (high speed, 0-4.3).
 
-DYNAMICS_TABLE
+**The setup** (`SETUP`, what `--solve` chooses on the car as built):
+
+| | front | rear |
+|---|---|---|
+| spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | the same |
+| preload collar, from the frame eye | 35.5 mm (1.5 mm of thread to spare) | 37.0 mm (3.2) |
+| spring installed / at full bump / solid | 100.5 / 75.0 / 48.5 mm | 98.8 / 73.3 / 48.5 |
+| bar (solid 4130), its arm's hole | 9.0 mm, 60 mm hole | 6.0 mm, 60 mm hole |
+| low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
+| high-speed compression / rebound (turns from open) | 4.0 / 4.0 | 4.3 / 4.0 |
+
+**Achieved** (`dynamics.json`, the car at 326.4 kg with the driver, CoG
+z 262, 47.2 % front; the motion ratios, roll centres and bar twists the
+app's):
+
+| target | achieved | target | |
+|---|---|---|---|
+| ride frequency | 3.67 Hz front, 3.42 rear | 3.5 / 3.25 +- 0.2 | pass |
+| front jounce, 1.5 g braking at top speed with its downforce | 13.9 mm | <= 25 | pass |
+| front wing's clearance in that case | **3.6 mm** (static 35.5, the axle 20.0 down with the tires, the pitch 0.82 deg) | >= 10 | **fail** |
+| roll gradient at the suspension | 0.48 deg/g | 0.50 +- 0.05 | pass |
+| load transfer distribution, front | 50.4 % (neutral 48.7) | neutral + 2 +- 1.5 | pass |
+| its span over the arms' holes | **49.7 - 51.5 %** | reaches 46 and 54 | **fail** |
+| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.83 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
+| high-speed damping, past the knee | 0.32-0.39 | 0.35 +- 0.05 | pass |
+| wheel hop's damping (15.4 Hz) | 0.29 / 0.33 | >= 0.25 | pass |
+| roll damping at the low-speed setting | **1.00** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
+| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.005 / +0.006 / +0.008 deg/g | 0 to +1 | pass |
+| the limit: front first by | 1.4 / 1.6 / 1.9 % at 10 / 20 / 30 m/s | 0-3 % | pass |
+| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.8 mm; 1.5 / 3.2 mm; 141 / 68 MPa | | pass |
+
+Roll stiffness at the suspension 686 N m/deg front (springs 585, bar 101)
+and 561 rear (547, 14): the bars are small next to the springs (the old
+5/8 x 0.065 tubes were 574 / 544 each), and what sets the distribution is
+the roll centres and the axles' masses. The ARB's three holes move the
+front's share 49.7-51.5 % (not 46-54: bars this small cannot reach far;
+stiffer bars to give the holes reach cost the gradient and the
+distribution, so the solve chooses the springs and bars without this row
+and reports it). The sensitivity to the tire's load sensitivity (6 / 12 / 20 % per
+static load): the limit stays front-first, 0.8-2.6 %; the understeer
+gradient stays under 0.01 deg/g.
+
+**What fails, and why**: the front wing's clearance under braking wants
+the front's wheel rate ~62 N/mm (a spring of ~86 N/mm at 0.85): Hyperco's
+FS line ends at 78.8, and the longer 36 mm springs (Öhlins' 18077,
+Cane Creek's) do not fit the body's thread at this damper's length; the
+lever is the wing's height (~6.4 mm) or a custom spring. The roll's
+damping ratio with the ride's low-speed ratios on their targets is ~1.0:
+the sprung roll inertia is light for the stiffness (the corners hold 25 of
+the car's 42 kg m^2 about its CoG); the solve takes the clicks that miss
+the damping rows least (`solve`, the low-speed aims lowered up to the
+tolerance). Both are in `docs/plans/fs-dynamics.md`.
+
+**Readers**: `fs_tilt` takes its spring rates and bars from `SETUP`
+(`fs_dynamics.bar_roll_stiffness`); `fs_laptime` scales its MU in the
+lateral limit and the friction ellipse by `dynamics.json`'s `lat_grip`
+(the four tires' capacity after the transfer over the point mass's: 0.94
+at 5 m/s, 0.92 at 20, 0.88 at 35), and its sensitivity table has the
+distribution +-2 %; `laptime.json` `lat_grip` gives skidpad, autocross and
+endurance with it and without.
 
 ## What the app cannot do, and what the generator does instead
 

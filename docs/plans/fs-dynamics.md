@@ -28,6 +28,10 @@ springs from the catalogue. This is what did not close.
   low-speed damping on its targets: the sprung roll inertia about the
   roll axis is light (the corners' share of the car's 42 kg m^2 taken
   out) for the roll stiffness the gradient asks.
+- **The bars' three holes reach 49.7-51.5 % front, not 46-54**: bars as
+  small as the gradient and the distribution want (9 / 6 mm) cannot move
+  the distribution far; the hole spacing, or a stiffer bar run softer,
+  is the choice.
 - **Öhlins' STEP is not in the car**: its open surface shells have no
   volume, and the app refuses an open body's mass; the damper is drawn
   at Öhlins' dimensions (`fs_hardpoints.DAMPER_ENV`).

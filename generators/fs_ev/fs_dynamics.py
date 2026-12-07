@@ -736,6 +736,12 @@ def evaluate(I, setup, sens=MU_SENS):
     rows["bar_shear_mpa"] = sh
     judged = {k: [(lab, v, _judge(k, v)) for lab, v in vs]
               for k, vs in rows.items()}
+    # the bars' span: the holes reach the band's ends (front stiffest at
+    # or over its top, softest at or under its bottom), not stay inside it
+    lo_, hi_ = TARGETS["arb_span_front_pct"][0]
+    judged["arb_span_front_pct"] = [
+        (span[0][0], span[0][1], span[0][1] >= hi_ - 1e-9),
+        (span[1][0], span[1][1], span[1][1] <= lo_ + 1e-9)]
     detail = {"ride": rd, "roll": r1, "braking": br, "damping": dm,
               "balance": bal, "limit": lim, "spring_fit": sf,
               "neutral_lltd_front_pct": neutral}
@@ -754,6 +760,9 @@ def cost(judged):
                 c += (abs(v - tv) - tol) / tol
             elif isinstance(tv[0], str):
                 c += abs(v - tv[1]) / max(abs(tv[1]), 1.0)
+            elif k == "arb_span_front_pct":
+                c += min(abs(v - tv[0]), abs(v - tv[1])) / max(
+                    tv[1] - tv[0], 0.1)
             else:
                 c += min(abs(v - tv[0]), abs(v - tv[1])) / max(
                     tv[1] - tv[0], 0.1)
@@ -846,8 +855,12 @@ def _adjusters(I, st, shift=0.0):
 
 
 def _eval_no_damping(I, st):
+    """The rows the springs and bars are chosen on: not the damping's
+    (the clicks are chosen after), and not the bars' span over their
+    holes (a check of the adjustment the choice leaves, reported)."""
     j, d = evaluate(I, st)
-    return {k: v for k, v in j.items() if not k.startswith("zeta")}, d
+    return {k: v for k, v in j.items() if not k.startswith("zeta")
+            and k != "arb_span_front_pct"}, d
 
 
 def _centre(I, st):
