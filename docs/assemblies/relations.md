@@ -382,7 +382,7 @@ are refusals there.
 `check_followers {study, relations?, speed_rpm?, max_pressure_angle_deg?}`
 says whether each contact relation's follower stays on its cam, answered
 from the study's STORED run (a missing or stale one is refused: run it
-first). Per relation (`follower::Check`, `src/core/FollowerCheck.{h,cpp}`,
+first; a stale one's refusal names what moved since it ran). Per relation (`follower::Check`, `src/core/FollowerCheck.{h,cpp}`,
 pure; the RPC in `src/remote/RemoteMotion.cpp`):
 
 Samples inside a drop are in free fall: they are counted

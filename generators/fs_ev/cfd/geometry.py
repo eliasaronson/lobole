@@ -340,7 +340,7 @@ def main():
     obj = os.path.join(tmp, "car.obj")
     if not args.reuse_obj:
         c.request("open_project", {"path": args.car}, timeout=900)
-        r = c.call("export_visual", path=obj, deflection=DEFLECTION_MM)
+        r = c.call("export_visual", path=obj, deflection_mm=DEFLECTION_MM)
         print(f"   exported {r.get('items')} bodies to {obj}", flush=True)
     with open(obj, "rb") as f:
         obj_hash = hashlib.sha256(f.read()).hexdigest()[:16]

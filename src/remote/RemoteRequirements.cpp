@@ -217,7 +217,8 @@ const MethodDoc RequirementMethods[] = {
      "outside the volume b, 0 inside, bounded at_most; check_containment), "
      "cam_verify {document: job, setup, resolution?, "
      "allow_uncut?: [what prefixes]}. A number is bounded at_most, at_least "
-     "or within; a verdict is bounded pass. A bound value may be an "
+     "or within; a verdict is bounded pass, which is the bound when none "
+     "is given (a number's must be). A bound value may be an "
      "expression over the project's variables. An unknown kind or key is "
      "refused naming the accepted ones; a document, study or occurrence "
      "that does not exist is refused. Units: mm, deg, MPa, g, mm2, mm3 as the "
@@ -5223,7 +5224,18 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       throw std::runtime_error("a requirement needs a name: what it is");
     r.source = p.value("source", std::string());
     r.measure = p.at("measure");
-    r.bound = req::BoundFromJson(p.at("bound"));
+    // A verdict (contact, insertion, contained_in, sourced...) has one
+    // bound, `pass`, so it need not be spelled; a number's must be.
+    const std::string kind = r.measure.is_object() &&
+                                     r.measure.contains("kind") &&
+                                     r.measure.at("kind").is_string()
+                                 ? r.measure.at("kind").get<std::string>()
+                                 : std::string();
+    if (!p.contains("bound") && !kind.empty() &&
+        !req::MeasureKeys(kind).empty() && !req::IsNumericKind(kind))
+      r.bound = req::BoundFromJson(json{{"kind", "pass"}});
+    else
+      r.bound = req::BoundFromJson(p.at("bound"));
     const json row = AddRequirement(state, std::move(r));
     return json{{"id", row.at("id")}, {"requirement", row}};
   }

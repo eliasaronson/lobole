@@ -147,7 +147,7 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `DatumPlane` | `offset` from a plane, `angle` about an axis, or `through_points`; sketches that reference it move with it |
 | `DatumAxis` | two points, a sketch line, or a global axis |
 | `Frame` | a named datum frame that mates anchor to (assemblies area) |
-| `Boolean` | `union`, `subtract` or `intersect` of two bodies by `createdBy`; both operands consumed into one result, so booleans chain. The result must pass BRepCheck and [the boolean check](#a-boolean-is-checked-before-it-is-kept) |
+| `Boolean` | `union`, `subtract` or `intersect` of two bodies by `createdBy`; both operands consumed into one result whose `createdBy` is the Boolean's own id, so booleans chain: the next names this one as its target. The result must pass BRepCheck and [the boolean check](#a-boolean-is-checked-before-it-is-kept) |
 | `Pattern` | `mirror` (about a base or datum plane), `linear`, `circular` of a source; see [Patterns](#patterns) |
 | `Fillet`, `Chamfer` | edges by `ElementRef`; blend faces named from the spine edge. Chamfers that meet three or more at a corner are built in stages (two at a vertex, then one more at a time), so the corner is mitred where the bevels' planes meet; OpenCASCADE's single build cuts it off flat with a triangle of its own |
 | `Shell` | hollows a body, `open_faces` by `ElementRef` |
@@ -2562,7 +2562,8 @@ and set_appearance put on it unless the spec names them:
 [modify keeps what it does not name](../scripting/rpc.md#modify-keeps-what-it-does-not-name)), `delete_feature`, `suppress_feature {feature_id,
 suppressed}`, `set_rollback {feature_id | index}`, `set_material` and
 `set_appearance` (`{feature_id | body | body_name}`, on the body's creating
-feature; a Boolean, pattern or Split's body continues its source's material:
+feature; `set_material` naming none sets every body of the part in one undo
+step; a Boolean, pattern or Split's body continues its source's material:
 [the feature that holds a material](../rendering/materials.md#the-feature-that-holds-a-material)),
 `project_geometry`, `update_derived`, `set_derived_follow`, `derive_occurrence`
 (`src/remote/RemoteModeling.cpp`), and there too `check_literals` and

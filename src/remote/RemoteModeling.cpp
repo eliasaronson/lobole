@@ -951,7 +951,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Drives mass, BOM and FEM as well as appearance. The write lands on the "
      "CREATING feature: a Boolean, a body pattern or mirror and a Split make "
      "a new body named after themselves, which keeps its source's material "
-     "until a material is set on the new body.",
+     "until a material is set on the new body. With no body named it sets "
+     "every body of the part, one undo step (`features`: how many creating "
+     "features it wrote).",
      "material?:string, feature_id?:int>=0, body?:int>=0, "
      "body_name?:string, expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable},
@@ -2884,6 +2886,51 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // (BodyOwnerFor). params: {feature_id? | body? | body_name?, material}
     // where material is a library slug (e.g. "steel") or "" for default.
     // Commits one undoable edit and regenerates.
+    const std::string slugAll = p.value("material", std::string{});
+    if (!p.contains("feature_id") && !p.contains("body") &&
+        !p.contains("body_name")) {
+      // No body named: every body of the part, one undo step -- each body's
+      // owner found as `body: i` finds it, each owner written once.
+      const size_t n = doc->GetBodies().size();
+      if (n == 0)
+        throw std::runtime_error("set_material: the part has no bodies");
+      std::vector<std::pair<size_t, Feature*>> owners;
+      for (size_t i = 0; i < n; i++) {
+        size_t at = 0;
+        Feature* o =
+            BodyOwnerFor(*doc, RpcParams(json{{"body", static_cast<int>(i)}}),
+                         "set_material", at);
+        if (std::none_of(owners.begin(), owners.end(),
+                         [&](const auto& w) { return w.second == o; }))
+          owners.emplace_back(at, o);
+      }
+      // the slug checked before anything is written: a refused call
+      // changes nothing
+      {
+        Feature* probe = owners.front().second;
+        const std::string was = probe->GetMaterial();
+        probe->SetMaterial(slugAll); // throws on an unknown slug
+        probe->SetMaterial(was);
+      }
+      const json preDigest = BodyDigestJson(*doc);
+      std::vector<std::unique_ptr<Command>> parts;
+      for (const auto& [at, o] : owners) {
+        json before = DocumentIO::FeatureToJson(*o);
+        o->SetMaterial(slugAll);
+        json after = DocumentIO::FeatureToJson(*o);
+        parts.push_back(
+            std::make_unique<ModifyFeatureCommand>(at, before, after));
+      }
+      doc->Regenerate();
+      state.commands->Execute(
+          std::make_unique<CompositeCommand>(std::move(parts), "set material"),
+          *doc);
+      state.gpu.syncedDocumentVersion = UINT64_MAX;
+      json out = json::object();
+      out["features"] = owners.size();
+      AttachRegen(out, doc, preDigest);
+      return out;
+    }
     size_t index = 0;
     Feature* f = BodyOwnerFor(*doc, p, "set_material", index);
     // An unrecognised slug is refused by SetMaterial below, naming what IS

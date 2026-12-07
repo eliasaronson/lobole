@@ -230,6 +230,8 @@ RenamedParams() {
       renamed = {
           // check_print's name for the same chord deviation.
           {{"export_stl", "deflection"}, "stl_deflection_mm"},
+          // a chord tolerance carries its unit (docs/conventions.md)
+          {{"export_visual", "deflection"}, "deflection_mm"},
       };
   return renamed;
 }

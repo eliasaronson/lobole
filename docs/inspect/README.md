@@ -375,7 +375,9 @@ by MASS when every body's density is known (`center_of_mass_from: "mass"`);
 when one is not, `mass_g` is null and the centre is the VOLUME centroid,
 labelled `"volume"`, since it is the centre of mass only if everything
 shares one density. An assembly's occurrence rows say the same of each
-occurrence.
+occurrence. `part` names a part to read without switching to it, or an
+assembly (by name or slot id), which is weighed as its own tab would weigh
+it, from any tab.
 
 **Two inertias, and only one is a mass's.** A body's `inertia` is the
 VOLUME's second moment -- mm^5, unit density -- about the body's centre,
@@ -730,7 +732,10 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
   pieces apart names each piece where it is"). A mesh-mode
   sweep knows only that two sides overlap, so its entries carry
   `within_min_mm` / `within_max_mm` instead: the region the two sides' boxes
-  share, which holds the overlap somewhere. Motion studies use the same names
+  share, which holds the overlap somewhere. A named mesh pair that is apart
+  answers the meshes' `distance_mm` and its `tolerance_mm` (the two
+  deflections), the number a mesh-mode clearance requirement reads. Motion
+  studies use the same names
   ([assemblies](../assemblies/README.md#motion-studies)).
 - An exact named pair waits off the frame ([threads](#threads)).
 - **A flagged unit pair names its leaves.** When the sweep finds a clash

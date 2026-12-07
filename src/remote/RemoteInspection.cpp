@@ -1429,8 +1429,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "the surfaces, the same "
      "box "
      "get_state and the digest report. "
-     "`part` reads another part without switching to it; from an assembly tab "
-     "with no `part`, aggregates every visible occurrence in world space. "
+     "`part` reads another part without switching to it, and `part` naming "
+     "an ASSEMBLY (its name or slot id) weighs that assembly as its tab "
+     "would, from any tab; from an assembly tab with no `part`, aggregates "
+     "every visible occurrence in world space. "
      "A PRINTED part's bodies also carry `printed`: the estimate of what the "
      "slicer's walls, shells and infill weigh (`mass_g`, `volume_mm3` the "
      "solid-equivalent, `shell_mm3` and `core_mm3`, centre and inertia, the "
@@ -1996,7 +1998,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "bounds in millimetres, and where it is several pieces apart `sites` "
      "[{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] (largest first, "
      "at most 16 of `site_count`): the centroid of pieces apart lies "
-     "between them; a mesh check knows only THAT they overlap, so "
+     "between them; a named mesh pair that is apart gives the meshes' "
+     "`distance_mm`, good to `tolerance_mm` (both deflections), as a "
+     "mesh-mode clearance requirement reads it; a mesh check knows only "
+     "THAT they overlap, so "
      "its sweep entries carry `within_min_mm`/`within_max_mm` instead — the "
      "region the two sides' boxes share, which holds the overlap somewhere. "
      "DESIGNED overlaps are relieved by the exact check and reported apart "
@@ -5558,8 +5563,10 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             "'" + (ta.bodies.empty() ? ta.label : tb.label) +
             "' resolves to no geometry (missing, hidden or empty)");
       if (mode == "mesh") {
-        // The same yes/no the sweep gives, for ONE named pair: no volume,
-        // no distance, and the deflection it was decided to.
+        // The same yes/no the sweep gives, for ONE named pair, the
+        // deflection it was decided to, and -- apart -- the meshes'
+        // distance, good to `tolerance_mm` (both deflections): what a
+        // mesh-mode clearance requirement reads.
         const bool hit = pairMesh(ta, tb, &meshTouching);
         json out{{"clash", hit},
                  {"state", hit ? "clash" : meshTouching ? "touching" : "clear"},
@@ -5567,6 +5574,29 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                  {"deflection_mm", meshDeflection.load()},
                  {"a", ta.label},
                  {"b", tb.label}};
+        if (!hit) {
+          double least = std::numeric_limits<double>::infinity();
+          double tol = 0.0;
+          bool known = false;
+          for (const Body& a : ta.bodies)
+            for (const Body& b : tb.bodies) {
+              if (!a.shape.IsValid() || !b.shape.IsValid())
+                continue;
+              const collide::Gap g = collide::Distance(
+                  a.shape, glm::dmat4(1.0), b.shape, glm::dmat4(1.0), least);
+              if (!g.known)
+                continue;
+              known = true;
+              if (g.distance < least) {
+                least = g.distance;
+                tol = g.tolerance;
+              }
+            }
+          if (known && std::isfinite(least)) {
+            out["distance_mm"] = least;
+            out["tolerance_mm"] = tol;
+          }
+        }
         out["relieves"] = kMeshRelievesNothing;
         nameSides(out, ta, tb);
         return out;
@@ -6311,17 +6341,36 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
     // to one — the assembly aggregate below is what you get when you ask from
     // an assembly tab and name no part (W2).
     Document* massDoc = doc;
-    if (p.contains("part"))
-      massDoc = ResolvePartParam(state, p.at("part"));
-    if (massDoc == nullptr && state.assembly) {
+    // `part` naming an ASSEMBLY (by name or slot id) weighs that assembly
+    // as its own tab would, without switching to it.
+    const AssemblyDocument* asmTarget = nullptr;
+    if (p.contains("part")) {
+      ui::EnsureParts(state);
+      const json& pp = p.at("part");
+      for (const auto& slot : state.parts) {
+        if (slot.kind != ui::DocKind::Assembly)
+          continue;
+        const bool named = pp.is_string() && slot.name == pp.get<std::string>();
+        const bool byId = (pp.is_number_unsigned() || pp.is_number_integer()) &&
+                          pp.get<int64_t>() >= 0 &&
+                          slot.id == pp.get<uint64_t>();
+        if (named || byId)
+          asmTarget = ui::AssemblyDocById(state, slot.id);
+      }
+      massDoc = asmTarget != nullptr ? nullptr
+                                     : ResolvePartParam(state, p.at("part"));
+    }
+    if (massDoc == nullptr && (asmTarget != nullptr || state.assembly)) {
+      const AssemblyDocument& weighed =
+          asmTarget != nullptr ? *asmTarget : *state.assembly;
       const assembly::PartResolver resolve = ui::PartResolverFor(state);
       // Laid up as the BOM weighs it (docs/simulation/README.md
       // #laid-up-mass).
       const assembly::AssemblyMass am = assembly::MassProperties(
-          *state.assembly, resolve, ui::AssemblyResolverFor(state),
+          weighed, resolve, ui::AssemblyResolverFor(state),
           ui::LaidUpResolverFor(state));
-      const auto flat = assembly::Flatten(*state.assembly, resolve,
-                                          ui::AssemblyResolverFor(state));
+      const auto flat =
+          assembly::Flatten(weighed, resolve, ui::AssemblyResolverFor(state));
       // Each occurrence's printed estimate, by its leaf: MassProperties
       // weighs the visible leaves in Flatten's order, skipping the ones it
       // could not measure, and names each by its path.

@@ -181,7 +181,10 @@ constexpr MethodDoc MotionMethods[] = {
      "(the driver value), sample, text}; that sample is the last, unsolved, "
      "and the study is not clean. "
      "include_poses adds, per sample, every occurrence's placement "
-     "(`poses`: position mm, orientation quaternion [x,y,z,w]) and every "
+     "(`poses`: position mm, orientation quaternion [x,y,z,w], and "
+     "`mirrored: true` on a mirrored occurrence, whose bodies are its "
+     "part's reflected in the part's own XZ plane, S = diag(1, -1, 1), "
+     "before that rigid placement) and every "
      "moving mate's value (`mates`: {mate, name, rotation_deg, offset} — "
      "what the study actually turned and slid, so no angle has to be "
      "recovered from a quaternion). Inside a FLEXIBLE sub-assembly "
@@ -682,9 +685,16 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
       json poses = json::array();
       for (const auto& [occId, m] : sm.worlds) {
         const glm::dquat q = glm::normalize(glm::quat_cast(glm::dmat3(m)));
-        poses.push_back({{"occurrence", occId},
-                         {"position", {m[3].x, m[3].y, m[3].z}},
-                         {"orientation", {q.x, q.y, q.z, q.w}}});
+        json pose{{"occurrence", occId},
+                  {"position", {m[3].x, m[3].y, m[3].z}},
+                  {"orientation", {q.x, q.y, q.z, q.w}}};
+        // A mirrored occurrence's bodies are its part's reflected in the
+        // part's own XZ plane before this rigid placement
+        // (docs/assemblies/README.md#mirrored-occurrences): said, so a
+        // caller placing its geometry from the pose need not look it up.
+        if (const Occurrence* o = asmDoc.FindById(occId); o && o->mirror)
+          pose["mirrored"] = true;
+        poses.push_back(std::move(pose));
       }
       // Inside a flexible placement (v129): each moving occurrence by its
       // PATH, and no `occurrence` key — its id is the sub-assembly's and
@@ -1243,7 +1253,8 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
     throw std::runtime_error(
         "check_followers answers from a stored run, and study " +
         std::to_string(studyId) + " has " +
-        (run ? "a stale one (its inputs changed)" : "none") +
+        (run ? "a stale one (" + ui::MotionStaleWhy(state, studyId) + ")"
+             : std::string("none")) +
         ": run_motion_study first");
   std::vector<const Relation*> rels;
   for (const Relation& r : asmDoc.GetRelations())

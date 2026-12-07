@@ -723,7 +723,9 @@ together in order.
   refused; a sample that did not solve has no pose to leave it in.
   `set_motion_pose {t}` scrubs (no undo step). `include_poses`
   returns every occurrence's placement and every moving mate's value per
-  sample.
+  sample; a [mirrored](#mirrored-occurrences) occurrence's pose says
+  `mirrored: true` (its bodies are S times its part's before the rigid
+  placement).
 - A run is answered from a stored one when its inputs hash the same
   (`motion::InputKey`: the definition, every occurrence and placement,
   every mate with its current value, relations, configurations and the

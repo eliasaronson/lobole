@@ -356,6 +356,75 @@ bool MotionResultStale(AppState& state, uint64_t studyId) {
          it->second != Revision(state, studyId);
 }
 
+std::string MotionStaleWhy(AppState& state, uint64_t studyId) {
+  const auto it = state.motionResultRevisions.find(studyId);
+  if (it == state.motionResultRevisions.end())
+    return "it has not run";
+  const std::string now = Revision(state, studyId);
+  if (it->second == now)
+    return {};
+  if (it->second == "saved, inputs moved")
+    return "its saved run's inputs no longer hash as they did when it ran";
+  nlohmann::json was, is;
+  try {
+    was = nlohmann::json::parse(it->second);
+    is = nlohmann::json::parse(now);
+  } catch (const std::exception&) {
+    return "its inputs changed";
+  }
+  std::vector<std::string> why;
+  if (was.value("assembly", uintptr_t{0}) != is.value("assembly", uintptr_t{0}))
+    why.push_back("the assembly was reopened");
+  else if (was.value("version", uint64_t{0}) !=
+           is.value("version", uint64_t{0}))
+    why.push_back("the assembly changed since (an occurrence, a mate, or a "
+                  "flexible placement's configuration: put it back as it "
+                  "was when the study ran, or run the study again)");
+  if (was.contains("study") && is.contains("study") &&
+      was["study"] != is["study"]) {
+    std::string keys;
+    for (const auto& [k, v] : is["study"].items())
+      if (!was["study"].contains(k) || was["study"][k] != v)
+        keys += (keys.empty() ? "" : ", ") + k;
+    for (const auto& [k, v] : was["study"].items())
+      if (!is["study"].contains(k))
+        keys += (keys.empty() ? "" : ", ") + k;
+    why.push_back("the study's own " + keys);
+  }
+  if (was.contains("children") && is.contains("children")) {
+    std::map<uint64_t, nlohmann::json> before;
+    for (const auto& row : was["children"])
+      before[row.value("id", uint64_t{0})] = row;
+    std::vector<std::string> parts;
+    for (const auto& row : is["children"]) {
+      const uint64_t id = row.value("id", uint64_t{0});
+      const auto b = before.find(id);
+      if (b != before.end() && b->second == row)
+        continue;
+      std::string name = std::to_string(id);
+      for (const auto& slot : state.parts)
+        if (slot.id == id)
+          name = "'" + slot.name + "'";
+      parts.push_back(name);
+    }
+    if (!parts.empty()) {
+      std::string list;
+      for (size_t k = 0; k < parts.size() && k < 4; k++)
+        list += (k ? ", " : "") + parts[k];
+      if (parts.size() > 4)
+        list += " and " + std::to_string(parts.size() - 4) + " more";
+      why.push_back((parts.size() == 1 ? "part " : "parts ") + list +
+                    " changed");
+    }
+  }
+  if (why.empty())
+    return "its inputs changed";
+  std::string out;
+  for (size_t k = 0; k < why.size(); k++)
+    out += (k ? "; " : "") + why[k];
+  return out;
+}
+
 namespace {
 
 // The study, ready to be posed: validated, and under the configuration it

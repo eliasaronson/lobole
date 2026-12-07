@@ -228,10 +228,12 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"export_visual",
      "Export a visual-quality mesh (glTF/OBJ by extension) of "
      "the part or whole assembly. glTF is written in METRES and Y-up, as "
-     "the format defines; OBJ/PLY stay in millimetres, Z-up. `deflection` "
-     "is the tessellation chord tolerance in MILLIMETRES (smaller = finer, "
-     "more triangles); STEP and BREP are exact solids and ignore it.",
-     "deflection, path", remote::NotInBatch},
+     "the format defines; OBJ/PLY stay in millimetres, Z-up. "
+     "`deflection_mm` is the tessellation chord tolerance (smaller = finer, "
+     "more triangles; default 0.1); STEP and BREP are exact solids and "
+     "ignore it. Answers {path, items, document, kind}: which tab it "
+     "wrote (the active one) and whether it is a part or an assembly.",
+     "deflection_mm, path", remote::NotInBatch},
     {"checkpoint_create",
      "Name the current state of the whole project a version {name}.", "name",
      remote::NotInBatch},
@@ -1899,8 +1901,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     const std::string path = p.at("path").get<std::string>();
     if (std::string why; !DocumentIO::AtomicTargetOk(path, &why))
       throw std::runtime_error(m + ": " + why);
-    // rpc-params: deflection, path
-    const double deflection = DeflectionParam(p, "deflection").value_or(0.1);
+    // rpc-params: deflection_mm, path
+    const double deflection = DeflectionParam(p, "deflection_mm").value_or(0.1);
     const std::vector<MeshExport::Item> items =
         ui::BuildVisualExportItems(state);
     if (items.empty())
@@ -1908,7 +1910,16 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     std::string err;
     if (!MeshExport::SaveVisual(path, items, deflection, &err))
       throw std::runtime_error(err);
-    return json{{"path", path}, {"items", items.size()}};
+    // Which tab it wrote: the active one, which a project opens on and an
+    // agent may not have chosen (a car exported without its driver, unseen).
+    json out{{"path", path}, {"items", items.size()}};
+    if (state.activePart >= 0 &&
+        state.activePart < static_cast<int>(state.parts.size())) {
+      const auto& slot = state.parts[state.activePart];
+      out["document"] = slot.name;
+      out["kind"] = slot.kind == ui::DocKind::Assembly ? "assembly" : "part";
+    }
+    return out;
   }
   if (m == "create_folder") {
     const std::string folder = p.at("folder").get<std::string>();

@@ -1002,7 +1002,8 @@ json RouteReportJson(ui::AppState& state, const json& params) {
         throw std::runtime_error(
             "route_report answers from a stored run, and study '" +
             study->name + "' has " +
-            (run ? "a stale one (its inputs changed)" : "none") +
+            (run ? "a stale one (" + ui::MotionStaleWhy(state, sid) + ")"
+                 : std::string("none")) +
             ": run_motion_study first");
       size_t unsolved = 0;
       for (const motion::Sample& smp : run->samples)

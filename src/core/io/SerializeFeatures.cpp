@@ -2781,7 +2781,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "start_deg_expr?:string, tangents?:any[]"},
     {"Boolean", 1,
      "target_id, tool_id (body created_by ids), op: "
-     "union|subtract|intersect",
+     "union|subtract|intersect. The result is a body of THIS feature's: "
+     "its created_by is the Boolean's id, so a later Boolean on it names "
+     "this one as its target_id (the old id is consumed)",
      "target_id:int>=0, tool_id:int>=0, "
      "op?:'union'|'subtract'|'intersect'"},
     {"Cradle", 211,

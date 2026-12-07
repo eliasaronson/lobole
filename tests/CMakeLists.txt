@@ -1296,6 +1296,15 @@ add_test(NAME papercuts_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(papercuts_smoke PROPERTIES TIMEOUT 120)
 
+# What the FS EV dogfood worked around over the RPC: an assembly weighed by
+# name, a mesh pair's distance, export_visual's unit and document, a
+# verdict's default bound, set_material on a whole part, a mesh with no
+# loads, the mirror flag in poses, why a motion run is stale. Headless.
+add_test(NAME friction_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/friction_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(friction_smoke PROPERTIES TIMEOUT 120)
+
 # Blind-spot suite: tests/blindspots/NN_*.py, one file per known agent
 # mistake — the wrong pattern must be caught loudly, the right one works.
 # Add a file per new trap; never delete one. Headless.

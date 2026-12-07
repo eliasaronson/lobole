@@ -526,7 +526,10 @@ failing row (`tests/regen_honesty_smoke.py`).
 ### Over a motion
 
 `route_report {study}` reads a motion study's stored run (current, every
-sample solved, or refused) and checks each route at every sample
+sample solved, or refused; a stale run's refusal says what moved since it
+ran -- the study's own fields by name, the assembly, a flexible
+placement's configuration, or which part: `ui::MotionStaleWhy`) and checks
+each route at every sample
 (`route::OverMotion`):
 
 - the assembly is posed as the sample left it (`route::PosedAt`: each

@@ -79,6 +79,12 @@ void DropMotionResult(AppState& state, uint64_t studyId);
 void AdoptSavedMotionResults(AppState& state);
 // Conservative revision check; retained results remain available as evidence.
 bool MotionResultStale(AppState& state, uint64_t studyId);
+// Which input moved since the study ran, in words (empty when it is
+// current): the study's own fields by name, the assembly (an occurrence, a
+// mate, a flexible placement's configuration), or a part by name -- what a
+// "stale (its inputs changed)" refusal says, so a caller knows what to put
+// back or that it must run the study again.
+std::string MotionStaleWhy(AppState& state, uint64_t studyId);
 
 // Drive the study's mate to parameter t (0..1) and re-solve: the scrub.
 // Deliberately NO undo snapshot, like the explode slider — a scrub is a look,

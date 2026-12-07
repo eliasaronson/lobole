@@ -1217,14 +1217,17 @@ millimetres by convention.
 
 ## Exporting visual meshes
 
-`export_visual {path, deflection?}` and the Export dialog write glTF (`.glb`
+`export_visual {path, deflection_mm?}` and the Export dialog write glTF (`.glb`
 binary, `.gltf`), OBJ or PLY by extension (`src/cad/MeshExport.{h,cpp}`,
 OpenCASCADE's `RWGltf_CafWriter` / `RWObj_CafWriter` / `RWPly_CafWriter`).
 
 - `ui::BuildVisualExportItems` walks a part's bodies, or the active
   assembly's visible occurrences at their SOLVED placements (never exploded).
   Occurrences of one part share the underlying shape, so the writers emit
-  instanced geometry. Reference bodies are left out.
+  instanced geometry. Reference bodies are left out. The answer names the
+  tab it wrote (`document`, `kind` part or assembly): the active one, which
+  a project opens on and a script may not have chosen. `deflection` (no
+  unit) is refused, naming `deflection_mm`, as `export_stl`'s is.
 - Materials are written as PBR (base colour, metallic, roughness) from the
   same colour resolver as STEP. A face with an appearance of its own carries
   its own material on its sub-shape, so the writer emits it as its own
@@ -1267,7 +1270,7 @@ committed yet: which public corpora to pin is still to choose.
 | `import_sketch {path, sketch_id? \| plane?, units?, layers?, construction_layers?, keep_origin?}` | RemoteModeling | a DXF or SVG into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) |
 | `export_step {path, part?, body?}` | RemoteProject | structured STEP of a part or the assembly |
 | `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part |
-| `export_visual {path, deflection?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
+| `export_visual {path, deflection_mm?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
 | `export_members {dir}` | RemoteTube | one STEP per tube member |
 | `export_dxf` | RemoteSheetMetal | a flat pattern as R12 DXF |
 | `export_print_job {path, plates, slicer_config?, name?}` | RemotePrint | a print job, one 3MF of plates for Bambu Studio ([print jobs](../tolerances/README.md#print-jobs)) |

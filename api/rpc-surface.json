@@ -145,7 +145,7 @@
   "export_study_result": ["case", "id", "path", "simulation", "study"],
   "export_templates": ["names", "path"],
   "export_topo_stl": ["path", "simulation", "smooth", "study", "threshold"],
-  "export_visual": ["deflection", "path"],
+  "export_visual": ["deflection_mm", "path"],
   "extract_variables": ["apply", "feature_ids", "fields", "merge_equal", "prefix", "reuse", "scope"],
   "fetch": ["remote"],
   "fillet": ["entity1", "entity2", "near", "radius", "sketch_id"],

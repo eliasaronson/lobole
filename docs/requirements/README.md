@@ -24,7 +24,7 @@ the assembly, a CAM job's verification).
 | `source` | why it exists, in a sentence |
 | `revision` | starts at 1, bumped by every edit |
 | `measure` | `{kind, document, ...}`: what to read, by stable reference |
-| `bound` | what the reading must come to |
+| `bound` | what the reading must come to: `at_most`, `at_least` or `within` for a number; `pass` for a verdict, which `add_requirement` takes when none is given |
 | `evidence` | what the last check measured (below) |
 
 References are stable ids, never names: a document's slot id, a study's,
