@@ -16,7 +16,9 @@ ninja …"`) are in the repository's `CLAUDE.md` and `CONTRIBUTING.md`.
 
 The Vulkan driver (ICD) is the host's on every channel but macOS, which has
 no system Vulkan: [the app](#the-macos-app) carries MoltenVK and the loader.
-Every channel needs a working Vulkan driver for the GUI.
+Every channel needs a working Vulkan driver for the GUI, except the GUI
+AppImage, which carries Mesa's lavapipe for a host that has none
+([The GUI AppImage](#the-gui-appimage)).
 
 A release is built from one tag by `.github/workflows/release.yml`, which
 publishes both AppImages, the Ubuntu `.deb`, the Windows zip and
@@ -192,8 +194,8 @@ is what to read first; by what it names:
   tried and failed (the message lists each). A driver update usually fixes
   it. Where lavapipe is installed the start has already restarted on it, so
   this report means software rendering failed too, or was turned off
-  (`LOBOLE_RENDERER`, `LOBOLE_SOFTWARE_DRIVER=none`); nothing is bundled,
-  and stock Windows has none.
+  (`LOBOLE_RENDERER`, `LOBOLE_SOFTWARE_DRIVER=none`). Only the GUI AppImage
+  carries a lavapipe of its own; stock Windows has none.
 - **"start the windowing system", "open the main window"**: no desktop
   session reached the app (`DISPLAY` / `WAYLAND_DISPLAY`).
 - **Anything that crashes before the window draws** — a preference, a
@@ -219,7 +221,9 @@ the failure file; the AppImage smoke runs it once more without
 `LOBOLE_NO_DIALOG`, `zenity`, `kdialog` or a session bus, to show the chain
 ends at the file rather than a hang. Before that, its Mesa lane checks the
 restart: the same environment without `none` answers `ping` restarted on
-lavapipe and passes `app/boots_and_renders`.
+lavapipe and passes `app/boots_and_renders`; its lanes without a driver
+check that the window renders on the lavapipe it carries
+([The GUI AppImage](#the-gui-appimage)).
 
 ## The Nix flake
 
@@ -354,14 +358,48 @@ user's own, unlike in the [Flatpak](#the-flatpak).
   `v2026.4`, each checked against its commit, OCC and Netgen with the
   Flatpak manifest's flags. The release caches that prefix on `deps.sh`
   and the patches.
-- The C++ runtime is gcc 13's, newer than 22.04's, and cannot simply be
-  bundled: the host's graphics driver loads into the process and may need
-  a `libstdc++` newer than ours (Mesa links LLVM). So `libstdc++` and
-  `libgcc_s` sit outside every rpath, in `usr/lib/runtime`, and the
-  AppImage's entry point (`packaging/appimage/AppRun`) puts them on the
-  library path only where the host's `libstdc++` lacks the newest
-  `GLIBCXX_` version the bundled one defines. Fedora's is newer and is
-  used; 22.04's and 24.04's are older and the bundled one is.
+- The C++ runtime is the toolchain PPA's (`GLIBCXX_3.4.35`), newer than
+  22.04's (`3.4.30`), and cannot simply be bundled: the host's graphics
+  driver loads into the process and may need a `libstdc++` newer than ours
+  (Mesa links LLVM). So `libstdc++` sits outside every rpath, in
+  `usr/lib/runtime`, and the AppImage's entry point
+  (`packaging/appimage/AppRun`) puts it on the library path only where the
+  host's lacks the newest `GLIBCXX_` version the bundled one defines.
+  Fedora's is newer and is used; 22.04's and 24.04's are older and the
+  bundled one is. That is why the AppImage catalog's lint warns "Blacklisted
+  file libstdc++.so.6": its excludelist assumes the host's is new enough,
+  which on 22.04 it is not. `libgcc_s` is the host's: nothing in the
+  AppImage imports a symbol version newer than `GCC_4.3.0`, and stock
+  22.04's defines up to `GCC_12.0.0` (as the gcc 12 runtime of Debian 12
+  and Fedora 36 does); `build.sh` fails the build if a newer import
+  appears.
+- **Software Vulkan for a host with no driver.** The AppImage carries Mesa's
+  lavapipe from 22.04's `mesa-vulkan-drivers` (`libvulkan_lvp.so`, deployed
+  by linuxdeploy with `libLLVM-15` and its other libraries; their copyrights
+  in `usr/share/doc`), its manifest in `usr/share/lobole/vulkan/icd.d` with
+  a `library_path` relative to it. AppRun ADDS it to the host's drivers
+  (`VK_ADD_DRIVER_FILES`, from wherever the AppImage is mounted), never in
+  their place, and not when the user chose the drivers (`VK_DRIVER_FILES`,
+  `VK_ICD_FILENAMES`) or set `LOBOLE_SOFTWARE_DRIVER=none`. The device
+  ladder puts every hardware device before it
+  ([rendering](../rendering/README.md#the-device-ladder)), so a host with a
+  GPU renders on the GPU: on an RTX 4060 the AppImage lands on it, ray
+  tracing on and no notice, with lavapipe listed as a lower rung (about
+  0.2 s more to the first answer, the loader opening it). A host with no
+  driver renders on the CPU with the `Software rendering` notice, ray
+  tracing off. A loader as old as 22.04's (1.3.204, and the bundled one)
+  ignores `VK_ADD_DRIVER_FILES`: there the start finds no device and the
+  [software restart](../rendering/README.md#software-rendering-when-the-gpu-will-not)
+  takes the same manifest (it searches the data directory after the
+  host's) and renders, as a fallback, with its notice. It costs about
+  45 MB: the AppImage went from 63 MB to 108 MB, most of it libLLVM and
+  ICU's data, which LLVM's `libxml2` links.
+- What the AppImage catalog's lint and AppImageHub read: inside the
+  AppImage the metainfo is `usr/share/metainfo/org.lobole.Lobole.appdata.xml`
+  (the lint looks only for `*appdata.xml`), and `build.sh` runs
+  `appstreamcli validate-tree` on the AppDir as the catalog does; the
+  top-level icon and `.DirIcon` are the 256 px PNG (linuxdeploy picks the
+  SVG), which file managers use for the thumbnail.
 - linuxdeploy (a pinned release, checksum checked) copies the libraries and
   sets rpaths; its excludelist leaves glibc, libGL, X11 and xcb to the host.
   We also leave the Vulkan loader to the host where it has one, so the
@@ -371,8 +409,7 @@ user's own, unlike in the [Flatpak](#the-flatpak).
   the library path only when the host has no `libvulkan.so.1`. Without it
   a host with no Vulkan packages (a VM, the catalog's test machine) ended
   the app in the dynamic linker before `main`: no report, no exit 3, and no
-  `--headless`. With it the app starts, `--headless` works, and a window
-  ends at exit 3 with the report and its `apt` line. And D-Bus: bundled, it brought `libsystemd` and `libgcrypt`
+  `--headless`. With it the app starts and `--headless` works. And D-Bus: bundled, it brought `libsystemd` and `libgcrypt`
   without the `libgpg-error` the excludelist keeps out, and Debian 13 failed
   to start it. appimagetool (pinned) packs it with the static runtime, so
   the host needs FUSE but not `libfuse2`, and no user namespaces.
@@ -381,19 +418,29 @@ user's own, unlike in the [Flatpak](#the-flatpak).
   D-Bus) plus Xvfb and python3 (3.11 where `python3` is older, as on
   22.04: the SDK needs it, the app does not), runs `tools/release-smoke.py`, then opens
   the window on Xvfb for `app/boots_and_renders`, then the software
-  restart and the no-driver report (above). `smoke.sh APPIMAGE VERSION
-  --no-vulkan` is the second lane: X11, fontconfig, D-Bus and python with
-  neither the loader nor a driver (it fails if the image has either, so it
-  cannot pass as the first lane): `tools/release-smoke.py` over
-  `--headless` on the bundled loader, and a window that ends at exit 3 with
-  a report naming the driver packages. Containers have no FUSE, so it runs
-  with `APPIMAGE_EXTRACT_AND_RUN=1`.
+  restart and the no-driver report (above). `--no-vulkan` is the second
+  lane: X11, fontconfig, D-Bus and python with neither the loader nor a
+  driver; `--no-driver` the third, the loader and no driver. Each fails if
+  the image has what it must not, so neither can pass as the first lane,
+  and no container has a GPU. Both run `tools/release-smoke.py` over
+  `--headless`, then `release-smoke.py --software-device`: a hidden window
+  must come up on a software device with ray tracing off, keep a saved
+  part through an open, and write a screenshot (kept in
+  `$LOBOLE_SMOKE_LOG_DIR`, else `/tmp`); then `app/boots_and_renders`, and
+  with `LOBOLE_SOFTWARE_DRIVER=none` exit 3 and a report naming the driver
+  packages. The release runs `--no-vulkan` on 22.04 and `--no-driver` on
+  22.04 (the old loader: through the restart) and 24.04 (directly).
+  Containers have no FUSE, so it runs with `APPIMAGE_EXTRACT_AND_RUN=1`.
 - NixOS runs no generic AppImage without `appimage-run`; Nix users have the
   flake.
 
-To build one here: `docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out"
-ubuntu:22.04 /src/packaging/appimage/build.sh <version> /out` (about 30
-minutes, most of it OpenCASCADE and shaderc; mount a directory at
+To build and smoke one here as the release does: `tools/ci-local.sh
+--appimage` (the build in `ubuntu:22.04`, then every image and lane of the
+`appimage-smoke` matrix, read from release.yml; the deps prefix, work tree,
+ccache, AppImage and smoke logs are kept in `.ci-local/appimage/`). By
+hand: `docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" ubuntu:22.04
+/src/packaging/appimage/build.sh <version> /out` (the first build is about
+an hour, most of it OpenCASCADE and shaderc; mount a directory at
 `/opt/lobole-deps` to keep that between runs).
 
 ## The headless AppImage

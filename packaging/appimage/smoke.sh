@@ -5,7 +5,7 @@
 # Run the GUI AppImage the way a user's machine would, in a fresh image
 # that has never seen the build (docs/packaging/README.md#the-gui-appimage):
 #
-#   packaging/appimage/smoke.sh APPIMAGE VERSION [--no-vulkan]
+#   packaging/appimage/smoke.sh APPIMAGE VERSION [--no-vulkan | --no-driver]
 #
 # Installs only what any desktop already has (python3 for the smoke itself,
 # the Vulkan loader with Mesa's lavapipe, X11, fontconfig, D-Bus) and Xvfb,
@@ -24,9 +24,14 @@
 # --no-vulkan is the other host: X11, fontconfig, D-Bus and python, and
 # neither the Vulkan loader nor any driver (a VM, the AppImage catalog's
 # test machine). The bundled loader is what runs: release-smoke.py passes
-# over --headless, and a window is exit 3 with the report naming the driver
-# packages, with and without a way to show a box. It fails if a loader or a
-# driver manifest is in the image, so it cannot pass as the first lane.
+# over --headless, and a window renders on the lavapipe the AppImage
+# carries (release-smoke.py --software-device: software in ping, a saved
+# part opened again, a screenshot, kept in $LOBOLE_SMOKE_LOG_DIR or /tmp);
+# with LOBOLE_SOFTWARE_DRIVER=none it is exit 3 with the report naming the
+# driver packages, with and without a way to show a box. --no-driver is the
+# same with the host's loader and no driver. Each fails if the image has
+# what it must not (a driver manifest; for --no-vulkan, a loader), so it
+# cannot pass as the first lane. No container has a GPU (/dev/dri).
 # Containers have no FUSE, so the AppImage runs extracted.
 set -euo pipefail
 
@@ -34,37 +39,43 @@ appimage="$(realpath "$1")"
 version="$2"
 lane=mesa
 [ "${3:-}" = --no-vulkan ] && lane=none
+[ "${3:-}" = --no-driver ] && lane=loader
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 if command -v apt-get > /dev/null; then
   vulkan="libvulkan1 mesa-vulkan-drivers"
   [ "$lane" = none ] && vulkan=
+  [ "$lane" = loader ] && vulkan=libvulkan1
   apt-get update
   # shellcheck disable=SC2086 # $vulkan is a list, or nothing
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     python3 $vulkan xvfb libx11-6 libx11-xcb1 \
-    libxcursor1 libxrandr2 libxinerama1 libxi6 libfontconfig1 libdbus-1-3
+    libxcursor1 libxrandr2 libxinerama1 libxi6 libfontconfig1 libdbus-1-3 \
+    libxcb-dri3-0 libdrm2 libwayland-client0
 elif command -v dnf > /dev/null; then
   vulkan="vulkan-loader mesa-vulkan-drivers"
   [ "$lane" = none ] && vulkan=
+  [ "$lane" = loader ] && vulkan=vulkan-loader
   # shellcheck disable=SC2086
   dnf install -y python3 $vulkan \
     xorg-x11-server-Xvfb libX11 libX11-xcb libXcursor libXrandr libXinerama \
-    libXi fontconfig dbus-libs
+    libXi fontconfig dbus-libs libdrm libwayland-client
 else
   echo "no apt-get or dnf in this image" >&2
   exit 1
 fi
 
-if [ "$lane" = none ]; then
-  # What this lane is for: no loader and no driver anywhere the loader or
-  # the dynamic linker would look.
-  found="$( (ldconfig -p 2> /dev/null | grep 'libvulkan\.so\.1 ') || true)"
+if [ "$lane" != mesa ]; then
+  # What these lanes are for: no driver anywhere the loader would look, and
+  # for --no-vulkan no loader where the dynamic linker would.
+  found=
+  [ "$lane" = none ] &&
+    found="$( (ldconfig -p 2> /dev/null | grep 'libvulkan\.so\.1 ') || true)"
   for d in /usr/share/vulkan/icd.d /etc/vulkan/icd.d /usr/local/share/vulkan/icd.d; do
     [ -d "$d" ] && found="$found $(ls "$d")"
   done
   if [ -n "${found// /}" ]; then
-    echo "appimage-smoke: --no-vulkan, yet the image has Vulkan: $found" >&2
+    echo "appimage-smoke: $3, yet the image has Vulkan: $found" >&2
     exit 1
   fi
 fi
@@ -99,6 +110,18 @@ if [ "$lane" = mesa ]; then
   DISPLAY=:99 VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent \
     "$appimage" --gui-tests --gui-test-filter boots_and_renders
   echo "appimage-smoke: with no hardware driver it restarted on lavapipe"
+else
+  # No driver on the host: the lavapipe the AppImage carries renders the
+  # window, added to the loader's drivers by AppRun or, where the loader is
+  # too old for VK_ADD_DRIVER_FILES, through the software restart.
+  shots="${LOBOLE_SMOKE_LOG_DIR:-/tmp}"
+  mkdir -p "$shots"
+  DISPLAY=:99 LOBOLE_NO_DIALOG=1 "$python" "$repo/tools/release-smoke.py" \
+    --software-device "$shots/appimage-software-device.png" --port 8438 \
+    -- "$appimage"
+  DISPLAY=:99 LOBOLE_NO_DIALOG=1 "$appimage" --gui-tests \
+    --gui-test-filter boots_and_renders
+  echo "appimage-smoke: with no driver on the host it rendered on its own lavapipe"
 fi
 
 # No usable renderer is exit 3 and a failure file, never a crash or a hang
@@ -106,8 +129,8 @@ fi
 # box suppressed, once without LOBOLE_NO_DIALOG, zenity, kdialog or a
 # session bus (this image has none of them), where the chain must end at
 # the text file.
-# The first lane has lavapipe, so the restart is turned off for this;
-# the second has no driver to restart on.
+# LOBOLE_SOFTWARE_DRIVER=none turns the restart off and keeps AppRun from
+# adding the bundled lavapipe, so no lane has a driver for this.
 state="$(mktemp -d)"
 no_renderer() {
   local code=0
@@ -120,7 +143,7 @@ no_renderer() {
     cat "$state/out.txt" >&2
     exit 1
   fi
-  if [ "$lane" = none ] &&
+  if [ "$lane" != mesa ] &&
      ! grep -q 'libvulkan1 mesa-vulkan-drivers' "$state/lobole/last-startup-failure.txt"; then
     echo "appimage-smoke: the report does not name the driver packages:" >&2
     cat "$state/lobole/last-startup-failure.txt" >&2

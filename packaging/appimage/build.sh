@@ -13,7 +13,8 @@
 # $LOBOLE_DEPS (default /opt/lobole-deps) unless they are already there,
 # builds the app, and bundles every library except glibc and the graphics
 # stack, which come from the host; libstdc++ is bundled for a host whose own
-# is older (AppRun). Builds Ubuntu 24.04's CalculiX (ccx) source package
+# is older (AppRun), and Mesa's lavapipe for a host with no Vulkan driver
+# (AppRun adds it to the host's drivers, never in their place). Builds Ubuntu 24.04's CalculiX (ccx) source package
 # here, 22.04's being older than the app accepts, and bundles it where the
 # app looks for one beside it, usr/lib/lobole/ccx. Writes
 # OUTDIR/lobole-VERSION-x86_64.AppImage and, because ccx is GPL and we
@@ -33,8 +34,9 @@ work="${LOBOLE_APPIMAGE_WORK:-$(mktemp -d)}"
 
 # The stock-ubuntu CI job's list without OpenCASCADE and GTK (the file
 # dialogs use the portal), plus what deps.sh and OCC's glTF reader need, the
-# bundlers' own needs (file, the desktop-file check), ccache, which CMake
-# uses when it is there, and what building ccx's package takes. 22.04 has no
+# bundlers' own needs (file, the desktop-file and AppStream checks), ccache,
+# which CMake uses when it is there, what building ccx's package takes, and
+# Mesa's Vulkan drivers, whose lavapipe is bundled. 22.04 has no
 # glslc and no Spectra, its libvterm (0.1) predates the selection API the
 # terminal uses (deps.sh builds those), and its gcc 11 is too old.
 export DEBIAN_FRONTEND=noninteractive
@@ -46,14 +48,14 @@ echo 'deb-src http://archive.ubuntu.com/ubuntu noble main universe' \
   > /etc/apt/sources.list.d/noble-src.list
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates git curl file python3 desktop-file-utils \
+  ca-certificates git curl file python3 desktop-file-utils appstream \
   cmake ninja-build build-essential g++-13 \
   libvulkan-dev libglfw3-dev libglm-dev \
   libspdlog-dev nlohmann-json3-dev libeigen3-dev libboost-dev \
   libtbb-dev libtool-bin libdbus-1-dev libx11-dev \
   libfreetype-dev libfontconfig-dev rapidjson-dev \
   libgl-dev libxi-dev libxmu-dev zlib1g-dev ccache dpkg-dev devscripts \
-  equivs
+  equivs mesa-vulkan-drivers
 export CC=gcc-13 CXX=g++-13
 # CMake reads the commit with git, which refuses a checkout another user
 # owns ("dubious ownership"): CI's container runs as root over the runner's.
@@ -102,6 +104,33 @@ appimagetool="$(tool https://github.com/AppImage/appimagetool/releases/download/
   ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0)"
 export APPIMAGE_EXTRACT_AND_RUN=1
 
+# Mesa's lavapipe, software Vulkan on the CPU, for a host with no Vulkan
+# driver (a VM, the AppImage catalog's test machine). linuxdeploy deploys it
+# below like the app's own libraries (libLLVM and the rest beside it, the
+# same excludelist); its manifest goes beside the app's data, where the
+# software restart looks (startup::BundledDriverDir), with a library_path
+# relative to the manifest, so it works wherever the AppImage is mounted.
+# AppRun adds it to the host's drivers (VK_ADD_DRIVER_FILES), never in
+# their place, and the app prefers any hardware device to it.
+lvp_lib="$(dpkg -L mesa-vulkan-drivers | grep '/libvulkan_lvp\.so$' | head -1)"
+lvp_json="$(dpkg -L mesa-vulkan-drivers | grep '/lvp_icd\.x86_64\.json$' | head -1)"
+[ -n "$lvp_lib" ] && [ -n "$lvp_json" ] ||
+  { echo "no lavapipe in mesa-vulkan-drivers" >&2; exit 1; }
+lvp_icd="$work/AppDir/usr/share/lobole/vulkan/icd.d"
+mkdir -p "$lvp_icd"
+python3 - "$lvp_json" "$lvp_icd/lvp_icd.x86_64.json" << 'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["ICD"]["library_path"] = "../../../../lib/libvulkan_lvp.so"
+json.dump(m, open(sys.argv[2], "w"), indent=4)
+EOF
+llvm_pkg="$(dpkg -S "$(readlink -f "$(ldd "$lvp_lib" | awk '/libLLVM/ {print $3}')")" \
+  | cut -d: -f1)"
+for pkg in mesa-vulkan-drivers "$llvm_pkg"; do
+  install -D -m644 "/usr/share/doc/$pkg/copyright" \
+    "$work/AppDir/usr/share/doc/$pkg/copyright"
+done
+
 # linuxdeploy copies every library the binary needs and sets rpaths; its
 # excludelist leaves glibc, libGL, X11 and xcb to the host. The Vulkan
 # loader is the host's too where there is one, so it finds the host's
@@ -113,6 +142,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 LD_LIBRARY_PATH="$deps/lib" "$linuxdeploy" --appdir "$work/AppDir" \
   --executable "$work/AppDir/usr/bin/lobole" \
   --executable "$work/AppDir/usr/bin/ccx" \
+  --library "$lvp_lib" \
   --desktop-file "$work/AppDir/usr/share/applications/org.lobole.Lobole.desktop" \
   --icon-file "$work/AppDir/usr/share/icons/hicolor/256x256/apps/org.lobole.Lobole.png" \
   --exclude-library 'libvulkan.so*' --exclude-library 'libdbus-1.so*' \
@@ -123,17 +153,34 @@ LD_LIBRARY_PATH="$deps/lib" "$linuxdeploy" --appdir "$work/AppDir" \
 mkdir -p "$work/AppDir/usr/lib/lobole"
 ln -sfn ../../bin/ccx "$work/AppDir/usr/lib/lobole/ccx"
 
-# The C++ runtime is gcc 13's, newer than 22.04's. It cannot simply be
-# bundled: the host's graphics driver loads into the process and may need a
-# libstdc++ newer than ours (Mesa links LLVM). So it goes outside every
-# rpath, in usr/lib/runtime, and AppRun puts it on the library path only
-# where the host's lacks the newest version ours defines.
+# The C++ runtime is the toolchain PPA's, newer than 22.04's. It cannot
+# simply be bundled: the host's graphics driver loads into the process and
+# may need a libstdc++ newer than ours (Mesa links LLVM). So it goes outside
+# every rpath, in usr/lib/runtime, and AppRun puts it on the library path
+# only where the host's lacks the newest version ours defines.
+#
+# libgcc_s is NOT bundled: nothing here imports a symbol version newer than
+# stock 22.04's libgcc_s defines (GCC_4.3.0 was the newest imported, against
+# its GCC_12.0.0, as Debian 12's and Fedora 36's gcc 12 runtime define too),
+# so the host's serves on every system the AppImage runs on, and the
+# AppImage catalog's excludelist names it as one to leave to the host. Checked on every build: a newer compiler that starts importing
+# a newer GCC_ version fails here instead of on a user's machine.
 rt="$work/AppDir/usr/lib/runtime"
 mkdir -p "$rt"
-for lib in libstdc++.so.6 libgcc_s.so.1; do
-  rm -f "$work/AppDir/usr/lib/$lib"
-  cp -L "$("$CXX" -print-file-name="$lib")" "$rt/$lib"
-done
+rm -f "$work/AppDir/usr/lib/libstdc++.so.6" "$work/AppDir/usr/lib/libgcc_s.so.1"
+cp -L "$("$CXX" -print-file-name=libstdc++.so.6)" "$rt/libstdc++.so.6"
+# The newest version stock 22.04's libgcc-s1 (gcc 12) defines, as Debian 12
+# and Fedora 36 do; this container's own is the PPA's, newer.
+host_gcc_s=GCC_12.0.0
+needed_gcc_s="$(find "$work/AppDir" -type f \( -name '*.so*' -o -path '*/usr/bin/*' \) \
+  -exec objdump -T {} + 2> /dev/null | grep '\*UND\*' | grep -oE 'GCC_[0-9.]+' \
+  | sort -uV | tail -1)"
+if [ "$(printf '%s\n%s\n' "$needed_gcc_s" "$host_gcc_s" | sort -V | tail -1)" != "$host_gcc_s" ]; then
+  echo "the AppImage imports $needed_gcc_s from libgcc_s; 22.04's has only" \
+    "$host_gcc_s: bundle libgcc_s in usr/lib/runtime again" >&2
+  exit 1
+fi
+echo "libgcc_s: imports up to $needed_gcc_s; stock 22.04's defines $host_gcc_s"
 newest="$(strings "$rt/libstdc++.so.6" | grep -E '^GLIBCXX_3\.4\.[0-9]+$' \
   | sort -t. -k3 -n | tail -1)"
 # The Vulkan loader (Khronos, Apache-2.0), for a host that has none: without
@@ -148,6 +195,19 @@ loader="$(dpkg -L libvulkan1 | grep '/libvulkan\.so\.1$' | head -1)"
 cp -L "$loader" "$vk/libvulkan.so.1"
 install -D -m644 /usr/share/doc/libvulkan1/copyright \
   "$work/AppDir/usr/share/doc/libvulkan1/copyright"
+
+# What the AppImage catalog's lint and AppImageHub read: the metainfo under
+# the name they look for (*.appdata.xml in usr/share/metainfo; the install
+# names it .metainfo.xml), validated as the catalog validates it, and a PNG
+# at the top and as .DirIcon (linuxdeploy picks the SVG there), which file
+# managers use for the thumbnail.
+mi="$work/AppDir/usr/share/metainfo"
+mv "$mi/org.lobole.Lobole.metainfo.xml" "$mi/org.lobole.Lobole.appdata.xml"
+appstreamcli validate-tree --no-net "$work/AppDir"
+icon="$work/AppDir/usr/share/icons/hicolor/256x256/apps/org.lobole.Lobole.png"
+rm -f "$work/AppDir/org.lobole.Lobole.svg" "$work/AppDir/.DirIcon"
+cp "$icon" "$work/AppDir/org.lobole.Lobole.png"
+ln -s org.lobole.Lobole.png "$work/AppDir/.DirIcon"
 
 rm -f "$work/AppDir/AppRun"
 sed "s/@GLIBCXX@/$newest/" "$here/AppRun" > "$work/AppDir/AppRun"

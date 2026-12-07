@@ -34,6 +34,14 @@ hardware driver loads) starts a hidden window instead and checks that it
 restarted itself on the host's lavapipe and says so in `ping`
 (docs/rendering/README.md#software-rendering-when-the-gpu-will-not).
 
+`--software-device SHOT.png` (the AppImage smoke on a host with no GPU and
+no driver of its own: it renders on the lavapipe it carries) starts a hidden
+window and checks that it renders on a software device and says so in
+`ping` (the `Software rendering` notice reads the same field), with ray
+tracing off; that a part built, saved and opened again is in `get_state`;
+and writes a screenshot of it to SHOT.png
+(docs/packaging/README.md#the-gui-appimage).
+
 `--system-faults` (Windows, run by packaging/windows/smoke.sh) checks the
 crash handler with faults in the system's own code, on a worker thread,
 through `debug_crash` (docs/architecture.md#crashes-and-stalls):
@@ -344,6 +352,43 @@ def check_software_restart(cmd, port, timeout):
           f"({r['reason']})")
 
 
+def check_software_device(cmd, port, timeout, shot):
+    """A window where no hardware device renders: it starts on a software
+    device, says so, and models, saves, opens and draws."""
+    proc = start(cmd, port, mode=("--hidden", "--autosave", "0"))
+    try:
+        ping = wait_for_ping(port, proc, timeout)
+        r = ping.get("renderer", {})
+        if not (r.get("software") and r.get("type") == "software" and
+                r.get("ray_tracing") is False):
+            sys.exit(f"FAIL: no hardware device, and the window is not on a "
+                     f"software device with ray tracing off: {r}")
+        c = Client(port)
+        c.call("add_feature", feature={"type": "Box", "name": "B",
+                                       "on": "Top", "width": 20,
+                                       "height": 20, "depth": 20})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "smoke.json")
+            c.call("save_project", path=path)
+            c.call("new_project")
+            c.call("open_project", path=path)
+            bodies = c.call("get_state")["bodies"]
+            if len(bodies) != 1 or abs(bodies[0]["volume_mm3"] - 8000) > 1e-6:
+                sys.exit(f"FAIL: the saved 20 mm box did not open as one "
+                         f"8000 mm³ body: {bodies}")
+        c.call("screenshot", path=os.path.abspath(shot), view="iso",
+               fit=True)
+        data = pathlib.Path(shot).read_bytes()
+        if not data.startswith(b"\x89PNG") or len(data) < 4096:
+            sys.exit(f"FAIL: the screenshot is not a picture "
+                     f"({len(data)} bytes)")
+    finally:
+        stop(proc)
+    print(f"release-smoke: no hardware device: a window rendered on "
+          f"{r['device']}{' (restarted)' if r.get('restarted') else ''}, "
+          f"opened a saved part and wrote {shot}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--port", type=int, default=8437)
@@ -363,6 +408,10 @@ def main():
                     help="the environment loads no hardware driver: a "
                          "window must restart on software rendering and "
                          "say so, instead of modeling")
+    ap.add_argument("--software-device", metavar="SHOT",
+                    help="no hardware device here: a window must render on "
+                         "a software device and say so; its screenshot goes "
+                         "to SHOT, instead of the modeling checks")
     ap.add_argument("cmd", nargs="*", help="the app's command line")
     args = ap.parse_args()
     if args.attach == bool(args.cmd):
@@ -381,6 +430,14 @@ def main():
             ap.error("--software-restart starts the app: give its command "
                      "line")
         check_software_restart(args.cmd, args.port, args.timeout)
+        return
+
+    if args.software_device:
+        if not args.cmd:
+            ap.error("--software-device starts the app: give its command "
+                     "line")
+        check_software_device(args.cmd, args.port, args.timeout,
+                              args.software_device)
         return
 
     if args.system_faults:

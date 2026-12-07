@@ -828,7 +828,8 @@ not abort:
   [safe mode](ui/settings.md#safe-mode), as `--safe-mode` or
   `LOBOLE_SAFE_MODE=1` do.
 - **Before the report, the software restart.** A failure software rendering
-  can cure, on a Linux host with Mesa's lavapipe, restarts the process on it
+  can cure, on a Linux host with Mesa's lavapipe (or in the GUI AppImage,
+  which carries its own), restarts the process on it
   instead (`--software-fallback`, the same pid) and the window says so
   ([the device ladder](rendering/README.md#software-rendering-when-the-gpu-will-not));
   only when that is not on offer, or fails too, does the report follow, and

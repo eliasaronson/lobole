@@ -38,4 +38,19 @@ if [ -z "$vulkan" ]; then
   LD_LIBRARY_PATH="$here/usr/lib/runtime-vulkan${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export LD_LIBRARY_PATH
 fi
+# Mesa's lavapipe (software Vulkan) is bundled as a FALLBACK: added to the
+# drivers the loader finds, never replacing the host's, so a host with a GPU
+# still renders on it (the app prefers hardware) and one with none renders
+# on the CPU. Not added where the user chose the drivers (VK_DRIVER_FILES,
+# VK_ICD_FILENAMES) or turned software rendering off. A loader as old as
+# Ubuntu 22.04's (1.3.204, also the one bundled above) ignores
+# VK_ADD_DRIVER_FILES; there the app's software restart finds the same
+# manifest beside its data and names it in VK_ICD_FILENAMES.
+lvp="$here/usr/share/lobole/vulkan/icd.d/lvp_icd.x86_64.json"
+if [ -e "$lvp" ] && [ -z "${VK_DRIVER_FILES:-}" ] &&
+   [ -z "${VK_ICD_FILENAMES:-}" ] &&
+   [ "${LOBOLE_SOFTWARE_DRIVER:-}" != none ]; then
+  VK_ADD_DRIVER_FILES="${VK_ADD_DRIVER_FILES:+$VK_ADD_DRIVER_FILES:}$lvp"
+  export VK_ADD_DRIVER_FILES
+fi
 exec "$here/usr/bin/lobole" "$@"

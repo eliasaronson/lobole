@@ -93,8 +93,11 @@ Preferences, as before.
 `LOBOLE_RENDERER=software` keeps only the software rungs and
 `LOBOLE_RENDERER=hardware` only the others; any other value is refused at
 start (exit 2), naming those two. The software rung is the host's own Mesa
-— the same lavapipe the CI GUI suite runs on — and nothing is bundled, so a
-machine without it, and every stock Windows system, ends at the report.
+— the same lavapipe the CI GUI suite runs on — except in the GUI AppImage,
+which carries lavapipe of its own and adds it to the host's drivers
+([packaging](../packaging/README.md#the-gui-appimage)); every other package
+bundles none, so a machine without it, and every stock Windows system, ends
+at the report.
 
 ### Software rendering when the GPU will not
 
@@ -121,8 +124,9 @@ reporting (`startup::ShouldRestartInSoftware`) when all of these hold:
   `ICD.library_path` names `libvulkan_lvp`, searched where the loader looks
   (`$XDG_CONFIG_HOME/vulkan/icd.d`, `/etc/vulkan/icd.d`,
   `$XDG_DATA_HOME/vulkan/icd.d`, each of `$XDG_DATA_DIRS` and NixOS's
-  `/run/opengl-driver/share/vulkan/icd.d`), reading files and loading
-  nothing. Linux only. `LOBOLE_SOFTWARE_DRIVER` overrides it: a manifest's
+  `/run/opengl-driver/share/vulkan/icd.d`), then in the data directory's
+  `vulkan/icd.d` (`startup::BundledDriverDir`, where the GUI AppImage
+  carries its own), reading files and loading nothing. Linux only. `LOBOLE_SOFTWARE_DRIVER` overrides it: a manifest's
   path, or `none` for no restart; anything else is refused at start
   (exit 2).
 
@@ -1074,6 +1078,6 @@ renderer, and by looking at the pictures.
   profiled.
 - The path tracer builds one BLAS per body occurrence from pre-transformed
   geometry rather than sharing one per asset.
-- **A software device on Windows.** Nothing is bundled; the software rung is
-  the host's own Mesa, so a Windows machine without a Vulkan driver ends at
+- **A software device on Windows.** Nothing is bundled there (only the GUI
+  AppImage carries lavapipe); the software rung is the host's own Mesa, so a Windows machine without a Vulkan driver ends at
   the message box ([the device ladder](#the-device-ladder)).

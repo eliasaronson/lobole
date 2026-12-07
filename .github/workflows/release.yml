@@ -333,11 +333,18 @@ jobs:
       matrix:
         image: ["ubuntu:22.04", "ubuntu:24.04", "debian:13", "fedora:latest"]
         lane: [""]
-        # The second lane: a host with neither the Vulkan loader nor a
-        # driver (docs/packaging/README.md#the-gui-appimage).
+        # The other lanes: a host with neither the Vulkan loader nor a
+        # driver, and one with the loader and no driver, which renders on
+        # the bundled lavapipe through the software restart (22.04's loader
+        # predates VK_ADD_DRIVER_FILES) or directly (24.04's)
+        # (docs/packaging/README.md#the-gui-appimage).
         include:
           - image: "ubuntu:22.04"
             lane: "--no-vulkan"
+          - image: "ubuntu:22.04"
+            lane: "--no-driver"
+          - image: "ubuntu:24.04"
+            lane: "--no-driver"
     container: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
