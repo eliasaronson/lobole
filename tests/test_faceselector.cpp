@@ -863,3 +863,170 @@ TEST_CASE("a B-Rep tessellation picks the same through its tree",
   walked.SetClipPlanes(std::array<glm::vec4, 1>{glm::vec4(1, 0, 0, 6.0f)});
   CHECK(compare() > 20);
 }
+
+// ---- One geometry, many placements (docs/rendering/README.md#picking) ----
+//
+// An assembly places one part many times, and the pick geometry is the
+// part's: built once, in the part's own space, and shared by every
+// placement. These hold the shared form to the answers the per-placement
+// walk over placed triangles gave.
+
+namespace {
+// What the walk over PLACED triangles answered for a face: the normal of the
+// summed cross products and the area-weighted centre, both in world space.
+struct WalkedFace {
+  glm::vec3 normal{0.0f}, centre{0.0f};
+};
+WalkedFace WalkFace(const CADShape::Mesh& mesh,
+                    const std::vector<Vertex3D>& vertices, const glm::mat4& m,
+                    uint32_t face) {
+  glm::vec3 n(0.0f), c(0.0f);
+  float total = 0.0f;
+  for (size_t t = 0; t < mesh.triangleFaces.size(); t++) {
+    if (mesh.triangleFaces[t] != face)
+      continue;
+    const auto at = [&](size_t k) {
+      return glm::vec3(
+          m * glm::vec4(vertices[mesh.indices[3 * t + k]].position, 1.0f));
+    };
+    const glm::vec3 v0 = at(0), v1 = at(1), v2 = at(2);
+    const glm::vec3 cross = glm::cross(v1 - v0, v2 - v0);
+    const float area = 0.5f * glm::length(cross);
+    n += 0.5f * cross;
+    c += area * (v0 + v1 + v2) / 3.0f;
+    total += area;
+  }
+  return {glm::normalize(n), c / total};
+}
+} // namespace
+
+TEST_CASE("a shared geometry places its faces as the placed walk did",
+          "[picking][placement]") {
+  // A cylinder: curved faces, whose centre and averaged normal are where a
+  // shortcut would go wrong, and flat ones.
+  CADShape cyl = CADKernel::Instance().CreateCylinder(
+      glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0), 3.0, 8.0);
+  REQUIRE(cyl.IsValid());
+  const CADShape::Mesh mesh = cyl.GenerateMesh();
+  const std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  const std::shared_ptr<const PickGeometry> geo =
+      FaceSelector::BuildPickGeometry(vertices, mesh.indices,
+                                      mesh.triangleFaces);
+  REQUIRE(geo->faces.size() >= 3);
+
+  const glm::mat4 moved = glm::rotate(
+      glm::translate(glm::mat4(1.0f), glm::vec3(40.0f, -7.0f, 3.0f)), 0.7f,
+      glm::normalize(glm::vec3(1.0f, 2.0f, 0.5f)));
+  glm::mat4 sheared = glm::scale(moved, glm::vec3(1.0f, 2.5f, 0.4f));
+  sheared[1][0] += 0.6f; // y leans into x
+  const std::pair<const char*, glm::mat4> placements[] = {
+      {"identity", glm::mat4(1.0f)},
+      {"rotated and moved", moved},
+      {"uniformly scaled", glm::scale(moved, glm::vec3(2.5f))},
+      // Mirrored: the walk's normal is INWARD there, and that is pinned
+      // ("a pick reads the same under any placement").
+      {"mirrored", glm::scale(moved, glm::vec3(1.0f, -1.0f, 1.0f))},
+      // Not a similarity: the triangles' areas scale unevenly, so the
+      // centre is walked rather than placed.
+      {"sheared and unevenly scaled", sheared},
+  };
+  for (const auto& [name, m] : placements) {
+    FaceSelector selector;
+    selector.AddMesh(3, geo, m);
+    for (uint32_t f = 0; f < geo->faces.size(); f++) {
+      INFO(name << ", face " << f);
+      // A closed face (the cylinder's side) sums to no normal at all: its
+      // direction is noise in either form, and nothing reads it.
+      const PickGeometry::LocalFace& lf = geo->faces[f];
+      const bool hasNormal = glm::length(lf.areaNormal) > 0.1f * lf.area;
+      const WalkedFace want = WalkFace(mesh, vertices, m, f);
+      const glm::vec3 n = selector.GetFaceNormal(3, f);
+      const glm::vec3 c = selector.GetFaceCenter(3, f);
+      if (hasNormal)
+        CHECK(glm::dot(n, want.normal) > 0.9999f);
+      const float scale = std::max(1.0f, glm::length(want.centre));
+      CHECK(glm::length(c - want.centre) < 1e-4f * scale);
+      selector.SetSelectedFace(3, f);
+      const Face* face = selector.GetSelectedFace();
+      REQUIRE(face != nullptr);
+      CHECK(face->normal == n);
+      CHECK(face->center == c);
+      CHECK(face->faceIndex == f);
+      CHECK(face->vertexCount == geo->faces[f].vertexCount);
+    }
+  }
+}
+
+TEST_CASE("a mesh of edges alone is pickable wherever it is placed",
+          "[picking][placement]") {
+  // The sketch and datum meshes carry edges and no triangles: the box has
+  // to come from the edges, or the prune skips the mesh and every edge on
+  // it is unpickable.
+  const std::vector<std::vector<glm::vec3>> edges = {
+      {glm::vec3(0.0f), glm::vec3(10.0f, 0.0f, 0.0f)}};
+  FaceSelector selector;
+  selector.AddMesh(9, FaceSelector::BuildPickGeometry({}, {}, {}, edges),
+                   glm::translate(glm::mat4(1.0f), glm::vec3(0, 50.0f, 0)));
+  Ray ray;
+  ray.origin = glm::vec3(5.0f, 50.0f, 40.0f);
+  ray.direction = glm::vec3(0.0f, 0.0f, -1.0f);
+  const EdgeHit hit = selector.PickEdge(ray);
+  REQUIRE(hit.hit);
+  CHECK(hit.meshId == 9u);
+  CHECK_THAT(hit.point.y, WithinAbs(50.0f, 1e-3f));
+}
+
+TEST_CASE("placing a geometry many times does not rebuild it",
+          "[picking][placement]") {
+  // The FS car lands 3570 placements of 492 parts, on the frame. A
+  // placement is a transform and a box; the triangles are walked once, by
+  // the build, however many times the part is placed.
+  CADShape sphere = CADKernel::Instance().CreateSphere(glm::dvec3(0.0), 5.0);
+  REQUIRE(sphere.IsValid());
+  const CADShape::Mesh mesh = sphere.GenerateMesh(0.01);
+  const std::vector<Vertex3D> vertices =
+      CADMeshConverter::ConvertCADMeshToVertices(mesh);
+  INFO(mesh.indices.size() / 3 << " triangles");
+  REQUIRE(mesh.indices.size() / 3 > 5000);
+
+  const auto cpu = [] {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return double(ts.tv_sec) + 1e-9 * double(ts.tv_nsec);
+  };
+  constexpr int kPlacements = 400;
+  FaceSelector selector;
+  std::shared_ptr<const PickGeometry> geo;
+  double build = 0.0, place = 0.0;
+  {
+    const SameCore core; // a ratio of CPU times holds on one core
+    const double c0 = cpu();
+    geo = FaceSelector::BuildPickGeometry(vertices, mesh.indices,
+                                          mesh.triangleFaces);
+    build = cpu() - c0;
+    const double c1 = cpu();
+    for (int i = 0; i < kPlacements; i++)
+      selector.AddMesh(
+          static_cast<uint32_t>(i + 1), geo,
+          glm::translate(glm::mat4(1.0f), glm::vec3(float(i) * 11.0f, 0, 0)));
+    place = cpu() - c1;
+  }
+  INFO("build " << build * 1e3 << " ms, " << kPlacements << " placements "
+                << place * 1e3 << " ms");
+  // Every placement holds the one geometry...
+  for (int i = 0; i < kPlacements; i++)
+    REQUIRE(selector.GeometryOf(static_cast<uint32_t>(i + 1)) == geo.get());
+  CHECK(geo.use_count() == kPlacements + 1);
+  // ...and a placement costs under a fiftieth of a build, where each one
+  // rebuilding it, as every one did, cost a build.
+  CHECK_COST(place / kPlacements * 50.0 < build);
+  // And each answers at its own place.
+  Ray ray;
+  ray.origin = glm::vec3(11.0f * 200.0f, 0.3f, 40.0f);
+  ray.direction = glm::vec3(0.0f, 0.0f, -1.0f);
+  const RayHit hit = selector.PickFace(ray);
+  REQUIRE(hit.hit);
+  CHECK(hit.meshId == 201u);
+  CHECK_THAT(hit.point.z, WithinAbs(5.0f, 0.05f));
+}

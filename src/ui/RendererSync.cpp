@@ -429,9 +429,7 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
     uploadMs += msSince(outlineStart);
     const auto pickStart = SyncClock::now();
     if (state.faceSelector)
-      state.faceSelector->AddMesh(meshId, tess->vertices, tess->indices,
-                                  tess->triangleFaces, glm::mat4(1.0f),
-                                  tess->edges, tess->solid, tess->bvh);
+      state.faceSelector->AddMesh(meshId, tess->pick, glm::mat4(1.0f));
     pickMs += msSince(pickStart);
     state.gpu.documentMeshes.push_back({meshId,
                                         outlineId,
@@ -1717,9 +1715,7 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
     tally.instanceCount++;
     const auto pickStart = SyncClock::now();
     if (state.faceSelector)
-      state.faceSelector->AddMesh(meshId, sb.tess->vertices, sb.tess->indices,
-                                  sb.tess->triangleFaces, xf, sb.tess->edges,
-                                  sb.tess->solid, sb.tess->bvh);
+      state.faceSelector->AddMesh(meshId, sb.tess->pick, xf);
     tally.pickMs += MsSince(pickStart);
     // localXf: the leaf's place inside the unit. xf = DisplayMatrix(occ) *
     // localXf by construction, which is what lets the drag path recompose
@@ -1986,6 +1982,9 @@ namespace {
 struct LandingTotals {
   size_t parts = 0, instances = 0, frames = 0;
   double mainMs = 0, worstMs = 0;
+  // The split of mainMs, as the full sync logs it: a landing that turns slow
+  // says which half it was rather than needing a profile.
+  double buildMs = 0, instanceMs = 0, pickMs = 0, flushMs = 0, indexMs = 0;
 };
 LandingTotals g_landed;
 // The leaves of each part, from one walk of the tree per assembly version:
@@ -2024,6 +2023,7 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
   bool batch = false;
   AssemblySyncTally tally;
   size_t landed = 0;
+  double flushMs = 0, indexMs = 0;
   for (const std::shared_ptr<TessellationJob>& job : state.tessellationJobs) {
     while (budgetMs < 0.0 || MsSince(start) < budgetMs) {
       // One part at a time, so the budget is looked at between them: one
@@ -2032,6 +2032,7 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
       if (done.empty())
         break;
       if (!batch) {
+        const auto indexStart = SyncClock::now();
         if (index.assembly != state.assembly.get() ||
             index.version != state.assembly->Version() ||
             index.syncSerial != cache.syncSerial) {
@@ -2048,6 +2049,7 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
                                           flat[i].material, flat[i].mirrored}]
                   .push_back(i);
         }
+        indexMs += MsSince(indexStart);
         state.meshRenderer->BeginAssetBatch();
         if (state.outlineRenderer)
           state.outlineRenderer->BeginAssetBatch();
@@ -2082,9 +2084,11 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
     }
   }
   if (batch) {
+    const auto flushStart = SyncClock::now();
     state.meshRenderer->EndAssetBatch();
     if (state.outlineRenderer)
       state.outlineRenderer->EndAssetBatch();
+    flushMs = MsSince(flushStart);
   }
   if (landed != 0) {
     const double ms = MsSince(start);
@@ -2093,6 +2097,11 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
     g_landed.frames++;
     g_landed.mainMs += ms;
     g_landed.worstMs = std::max(g_landed.worstMs, ms);
+    g_landed.buildMs += tally.buildMs;
+    g_landed.instanceMs += tally.instanceMs;
+    g_landed.pickMs += tally.pickMs;
+    g_landed.flushMs += flushMs;
+    g_landed.indexMs += indexMs;
   }
   std::erase_if(state.tessellationJobs,
                 [](const std::shared_ptr<TessellationJob>& job) {
@@ -2103,9 +2112,12 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
   if (state.tessellationJobs.empty() && g_landed.frames != 0) {
     LOG_INFO("Assembly: {} parts ({} instances) placed as they finished "
              "meshing, over {} frames: {:.0f} ms of them in all, the most "
-             "in one frame {:.0f} ms",
+             "in one frame {:.0f} ms [build {:.0f}, instances {:.0f}, "
+             "picking {:.0f}, upload flush {:.0f}, tree walk {:.0f}]",
              g_landed.parts, g_landed.instances, g_landed.frames,
-             g_landed.mainMs, g_landed.worstMs);
+             g_landed.mainMs, g_landed.worstMs, g_landed.buildMs,
+             g_landed.instanceMs, g_landed.pickMs, g_landed.flushMs,
+             g_landed.indexMs);
     g_landed = {};
   }
 }

@@ -21,33 +21,124 @@ void FaceSelector::AddMesh(
     const std::vector<uint32_t>& triangleFaces, const glm::mat4& transform,
     const std::vector<std::vector<glm::vec3>>& edgePolylines, bool solid,
     std::shared_ptr<const mesh::Bvh> bvh) {
+  AddMesh(meshId,
+          BuildPickGeometry(vertices, indices, triangleFaces, edgePolylines,
+                            solid, std::move(bvh)),
+          transform);
+}
+
+void FaceSelector::AddMesh(uint32_t meshId,
+                           std::shared_ptr<const PickGeometry> geometry,
+                           const glm::mat4& transform) {
+  if (!geometry)
+    return;
   auto meshData = std::make_unique<MeshData>();
   meshData->meshId = meshId;
-  meshData->solid = solid;
-  if (bvh && bvh->Mesh().triangles.size() == indices.size() / 3)
-    meshData->bvh = std::move(bvh);
-  meshData->vertices = vertices;
-  meshData->indices = indices;
-  meshData->edgePolylines = edgePolylines;
+  meshData->geo = std::move(geometry);
   meshData->transform = transform;
+  Place(*meshData);
+  // Trace, not info: an assembly registers one per placement, and the FS
+  // car's open wrote 3570 of these lines.
+  LOG_TRACE("FaceSelector: Adding mesh {} with {} triangles ({} faces)", meshId,
+            meshData->geo->indices.size() / 3, meshData->geo->faces.size());
+  m_meshes.push_back(std::move(meshData));
+  m_pickMemo.valid = false;
+}
+
+std::shared_ptr<const PickGeometry> FaceSelector::BuildPickGeometry(
+    const std::vector<Vertex3D>& vertices, const std::vector<uint32_t>& indices,
+    const std::vector<uint32_t>& triangleFaces,
+    const std::vector<std::vector<glm::vec3>>& edgePolylines, bool solid,
+    std::shared_ptr<const mesh::Bvh> bvh) {
+  auto geo = std::make_shared<PickGeometry>();
+  geo->solid = solid;
+  if (bvh && bvh->Mesh().triangles.size() == indices.size() / 3)
+    geo->bvh = std::move(bvh);
+  geo->positions.reserve(vertices.size());
+  for (const Vertex3D& v : vertices)
+    geo->positions.push_back(v.position);
+  geo->indices = indices;
+  geo->edgePolylines = edgePolylines;
 
   // Without face info, treat each triangle as its own face
   if (triangleFaces.size() == indices.size() / 3) {
-    meshData->triangleFaces = triangleFaces;
+    geo->triangleFaces = triangleFaces;
   } else {
-    meshData->triangleFaces.resize(indices.size() / 3);
-    for (size_t t = 0; t < meshData->triangleFaces.size(); t++) {
-      meshData->triangleFaces[t] = static_cast<uint32_t>(t);
-    }
+    geo->triangleFaces.resize(indices.size() / 3);
+    for (size_t t = 0; t < geo->triangleFaces.size(); t++)
+      geo->triangleFaces[t] = static_cast<uint32_t>(t);
   }
 
-  ExtractFaces(*meshData);
+  const auto cover = [&geo](const glm::vec3& p) {
+    if (!geo->hasBounds) {
+      geo->boundsMin = geo->boundsMax = p;
+      geo->hasBounds = true;
+    } else {
+      geo->boundsMin = glm::min(geo->boundsMin, p);
+      geo->boundsMax = glm::max(geo->boundsMax, p);
+    }
+  };
+  for (const auto& poly : geo->edgePolylines)
+    for (const glm::vec3& p : poly)
+      cover(p);
 
-  LOG_INFO("FaceSelector: Adding mesh {} with {} triangles ({} faces)", meshId,
-           indices.size() / 3, meshData->faces.size());
+  if (geo->triangleFaces.empty())
+    return geo;
 
-  m_meshes.push_back(std::move(meshData));
-  m_pickMemo.valid = false;
+  const uint32_t faceCount =
+      *std::max_element(geo->triangleFaces.begin(), geo->triangleFaces.end()) +
+      1;
+  geo->faces.resize(faceCount);
+  std::vector<glm::vec3> weightedCenter(faceCount, glm::vec3(0.0f));
+  std::vector<uint32_t> minVertex(faceCount, UINT32_MAX);
+  std::vector<uint32_t> maxVertex(faceCount, 0);
+
+  for (size_t t = 0; t < geo->triangleFaces.size(); t++) {
+    const uint32_t faceId = geo->triangleFaces[t];
+    const uint32_t i0 = geo->indices[t * 3];
+    const uint32_t i1 = geo->indices[t * 3 + 1];
+    const uint32_t i2 = geo->indices[t * 3 + 2];
+    const glm::vec3& v0 = geo->positions[i0];
+    const glm::vec3& v1 = geo->positions[i1];
+    const glm::vec3& v2 = geo->positions[i2];
+    // The box rides along with the walk that visits every triangle, so it
+    // cannot disagree with the geometry a pick will test.
+    cover(v0);
+    cover(v1);
+    cover(v2);
+
+    PickGeometry::LocalFace& face = geo->faces[faceId];
+    const glm::vec3 cross = glm::cross(v1 - v0, v2 - v0);
+    const float area = 0.5f * glm::length(cross);
+    face.areaNormal += cross * 0.5f;
+    weightedCenter[faceId] += area * (v0 + v1 + v2) / 3.0f;
+    face.area += area;
+    minVertex[faceId] = std::min({minVertex[faceId], i0, i1, i2});
+    maxVertex[faceId] = std::max({maxVertex[faceId], i0, i1, i2});
+  }
+
+  for (uint32_t f = 0; f < faceCount; f++) {
+    PickGeometry::LocalFace& face = geo->faces[f];
+    if (minVertex[f] != UINT32_MAX) {
+      face.firstVertex = minVertex[f];
+      face.vertexCount = maxVertex[f] - minVertex[f] + 1;
+    }
+    if (face.area > 0.0f)
+      face.centre = weightedCenter[f] / face.area;
+  }
+  return geo;
+}
+
+const PickGeometry* FaceSelector::GeometryOf(uint32_t meshId) const {
+  const MeshData* mesh = Find(meshId);
+  return mesh != nullptr ? mesh->geo.get() : nullptr;
+}
+
+const FaceSelector::MeshData* FaceSelector::Find(uint32_t meshId) const {
+  for (const auto& mesh : m_meshes)
+    if (mesh->meshId == meshId)
+      return mesh.get();
+  return nullptr;
 }
 
 void FaceSelector::UpdateMeshTransform(uint32_t meshId,
@@ -55,8 +146,7 @@ void FaceSelector::UpdateMeshTransform(uint32_t meshId,
   for (auto& mesh : m_meshes) {
     if (mesh->meshId == meshId) {
       mesh->transform = transform;
-      // Re-extract faces to update transformed positions
-      ExtractFaces(*mesh);
+      Place(*mesh);
       m_pickMemo.valid = false;
       break;
     }
@@ -88,97 +178,88 @@ void FaceSelector::Clear() {
   ClearHover();
 }
 
-void FaceSelector::ExtractFaces(MeshData& meshData) {
-  meshData.faces.clear();
-  // The placement-derived values first, so they are right even for a mesh
-  // with no triangles to walk below.
-  meshData.invTransform = glm::inverse(meshData.transform);
-  const glm::mat3 basis(meshData.transform);
+void FaceSelector::Place(MeshData& meshData) {
+  const glm::mat4& m = meshData.transform;
+  meshData.invTransform = glm::inverse(m);
+  const glm::mat3 basis(m);
   const float det = glm::determinant(basis);
   meshData.normalToWorld = glm::transpose(glm::mat3(meshData.invTransform)) *
                            (det < 0.0f ? -1.0f : 1.0f);
-  meshData.hasBounds = false;
+  // A similarity's columns are orthogonal and of one length. The tolerance
+  // is float noise on a composed placement, far under any real shear.
+  const float l0 = glm::dot(basis[0], basis[0]);
+  const float l1 = glm::dot(basis[1], basis[1]);
+  const float l2 = glm::dot(basis[2], basis[2]);
+  const float tol = 1e-4f * std::max({l0, l1, l2});
+  meshData.similarity = std::abs(l0 - l1) <= tol && std::abs(l0 - l2) <= tol &&
+                        std::abs(glm::dot(basis[0], basis[1])) <= tol &&
+                        std::abs(glm::dot(basis[0], basis[2])) <= tol &&
+                        std::abs(glm::dot(basis[1], basis[2])) <= tol;
+
+  // The world box of the local one: its eight corners, placed. Looser than
+  // the placed vertices' own box under a rotation, never smaller, which is
+  // all a prune needs.
+  const PickGeometry& geo = *meshData.geo;
+  meshData.hasBounds = geo.hasBounds;
   meshData.boundsMin = glm::vec3(0.0f);
   meshData.boundsMax = glm::vec3(0.0f);
-
-  // The box has to cover everything PICKABLE, which is triangles AND edge
-  // polylines. A mesh can carry edges and no triangles -- the sketch and
-  // datum meshes do -- and bounding only the triangles gave those an empty
-  // box, which a prune reads as "nothing here" and skips: every edge of
-  // every such mesh became unpickable.
-  const auto cover = [&meshData](const glm::vec3& p) {
-    if (!meshData.hasBounds) {
+  if (!geo.hasBounds)
+    return;
+  for (int c = 0; c < 8; c++) {
+    const glm::vec3 local((c & 1) ? geo.boundsMax.x : geo.boundsMin.x,
+                          (c & 2) ? geo.boundsMax.y : geo.boundsMin.y,
+                          (c & 4) ? geo.boundsMax.z : geo.boundsMin.z);
+    const glm::vec3 p(m * glm::vec4(local, 1.0f));
+    if (c == 0) {
       meshData.boundsMin = meshData.boundsMax = p;
-      meshData.hasBounds = true;
     } else {
       meshData.boundsMin = glm::min(meshData.boundsMin, p);
       meshData.boundsMax = glm::max(meshData.boundsMax, p);
     }
-  };
-  for (const auto& poly : meshData.edgePolylines)
-    for (const glm::vec3& p : poly)
-      cover(glm::vec3(meshData.transform * glm::vec4(p, 1.0f)));
-
-  if (meshData.triangleFaces.empty())
-    return;
-
-  const uint32_t faceCount = *std::max_element(meshData.triangleFaces.begin(),
-                                               meshData.triangleFaces.end()) +
-                             1;
-  meshData.faces.resize(faceCount);
-
-  std::vector<glm::vec3> weightedNormal(faceCount, glm::vec3(0.0f));
-  std::vector<glm::vec3> weightedCenter(faceCount, glm::vec3(0.0f));
-  std::vector<float> totalArea(faceCount, 0.0f);
-  std::vector<uint32_t> minVertex(faceCount, UINT32_MAX);
-  std::vector<uint32_t> maxVertex(faceCount, 0);
-
-  auto transformed = [&](uint32_t idx) {
-    const auto& p = meshData.vertices[idx].position;
-    return glm::vec3(meshData.transform * glm::vec4(p[0], p[1], p[2], 1.0f));
-  };
-
-  for (size_t t = 0; t < meshData.triangleFaces.size(); t++) {
-    const uint32_t faceId = meshData.triangleFaces[t];
-    const uint32_t i0 = meshData.indices[t * 3];
-    const uint32_t i1 = meshData.indices[t * 3 + 1];
-    const uint32_t i2 = meshData.indices[t * 3 + 2];
-
-    const glm::vec3 v0 = transformed(i0);
-    const glm::vec3 v1 = transformed(i1);
-    const glm::vec3 v2 = transformed(i2);
-
-    // The world AABB rides along with a walk that already visits every
-    // triangle in world space, so it cannot disagree with the geometry a
-    // pick will test — and UpdateMeshTransform re-runs this, so it cannot
-    // outlive a placement either.
-    cover(v0);
-    cover(v1);
-    cover(v2);
-
-    const glm::vec3 cross = glm::cross(v1 - v0, v2 - v0);
-    const float area = 0.5f * glm::length(cross);
-    weightedNormal[faceId] += cross * 0.5f; // area-weighted normal
-    weightedCenter[faceId] += area * (v0 + v1 + v2) / 3.0f;
-    totalArea[faceId] += area;
-
-    minVertex[faceId] = std::min({minVertex[faceId], i0, i1, i2});
-    maxVertex[faceId] = std::max({maxVertex[faceId], i0, i1, i2});
   }
+}
 
-  for (uint32_t f = 0; f < faceCount; f++) {
-    Face& face = meshData.faces[f];
-    face.meshId = meshData.meshId;
-    face.faceIndex = f;
-    if (minVertex[f] != UINT32_MAX) {
-      face.firstVertex = minVertex[f];
-      face.vertexCount = maxVertex[f] - minVertex[f] + 1;
+Face FaceSelector::WorldFace(const MeshData& mesh, uint32_t faceIndex) {
+  const PickGeometry::LocalFace& local = mesh.geo->faces[faceIndex];
+  Face face{};
+  face.meshId = mesh.meshId;
+  face.faceIndex = faceIndex;
+  face.firstVertex = local.firstVertex;
+  face.vertexCount = local.vertexCount;
+  // The world sum of the triangles' cross products is det(M) M^-T times the
+  // local one, which is normalToWorld's direction: the same answer the walk
+  // over placed triangles gave, mirrored placements included.
+  const glm::vec3 n = mesh.normalToWorld * local.areaNormal;
+  const float len = glm::length(n);
+  face.normal = (len > 1e-8f) ? n / len : glm::vec3(0, 0, 1);
+  if (local.area <= 1e-12f) {
+    face.center = glm::vec3(0.0f);
+  } else if (mesh.similarity) {
+    face.center = glm::vec3(mesh.transform * glm::vec4(local.centre, 1.0f));
+  } else {
+    // A shear or an uneven scale changes the triangles' areas by different
+    // factors, so the weights change too: walk the face, placed.
+    const PickGeometry& geo = *mesh.geo;
+    glm::vec3 weighted(0.0f);
+    float total = 0.0f;
+    for (size_t t = 0; t < geo.triangleFaces.size(); t++) {
+      if (geo.triangleFaces[t] != faceIndex)
+        continue;
+      const glm::vec3 v0(mesh.transform *
+                         glm::vec4(geo.positions[geo.indices[t * 3]], 1.0f));
+      const glm::vec3 v1(
+          mesh.transform *
+          glm::vec4(geo.positions[geo.indices[t * 3 + 1]], 1.0f));
+      const glm::vec3 v2(
+          mesh.transform *
+          glm::vec4(geo.positions[geo.indices[t * 3 + 2]], 1.0f));
+      const float area = 0.5f * glm::length(glm::cross(v1 - v0, v2 - v0));
+      weighted += area * (v0 + v1 + v2) / 3.0f;
+      total += area;
     }
-    const float len = glm::length(weightedNormal[f]);
-    face.normal = (len > 1e-8f) ? weightedNormal[f] / len : glm::vec3(0, 0, 1);
-    face.center = (totalArea[f] > 1e-12f) ? weightedCenter[f] / totalArea[f]
-                                          : glm::vec3(0.0f);
+    face.center = total > 1e-12f ? weighted / total : glm::vec3(0.0f);
   }
+  return face;
 }
 
 Ray FaceSelector::ScreenToWorldRay(float screenX, float screenY,
@@ -369,8 +450,9 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
     // A large mesh body walks its tree instead (kPickBvhTriangles). The
     // same two answers: the nearest hit in the kept interval, and the last
     // crossing before the cut, found by casting back from where it starts.
-    if (mesh->bvh) {
-      const mesh::Bvh& bvh = *mesh->bvh;
+    const PickGeometry& geo = *mesh->geo;
+    if (geo.bvh) {
+      const mesh::Bvh& bvh = *geo.bvh;
       const glm::dvec3 o(local.origin), d(local.direction);
       const double t0 = std::max(double(tEnter), 0.0);
       const double tMax = double(tExit) - t0;
@@ -385,20 +467,20 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
           closestHit.point = ray.origin + ray.direction * distance;
           closestHit.normal = glm::normalize(mesh->normalToWorld * n);
           closestHit.meshId = mesh->meshId;
-          closestHit.faceIndex = mesh->triangleFaces[h.triangle];
+          closestHit.faceIndex = geo.triangleFaces[h.triangle];
         }
       }
-      if (sectioned && mesh->solid) {
+      if (sectioned && geo.solid) {
         const mesh::Bvh::Hit back =
             bvh.Ray(o + d * double(tEnter), -d, double(tEnter));
         if (back.hit) {
           lastCrossing = float(double(tEnter) - back.t);
           lastCrossingEnters =
               glm::dot(d, bvh.Mesh().AreaNormal(back.triangle)) < 0.0;
-          lastCrossingFace = mesh->triangleFaces[back.triangle];
+          lastCrossingFace = geo.triangleFaces[back.triangle];
         }
       }
-      if (sectioned && mesh->solid && lastCrossingEnters &&
+      if (sectioned && geo.solid && lastCrossingEnters &&
           tEnter <= closestHit.distance) {
         closestHit.hit = true;
         closestHit.cap = true;
@@ -412,10 +494,10 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
     }
 
     // Test every triangle; the hit maps back to its B-Rep face
-    for (size_t t = 0; t < mesh->triangleFaces.size(); t++) {
-      const glm::vec3& v0 = mesh->vertices[mesh->indices[t * 3]].position;
-      const glm::vec3& v1 = mesh->vertices[mesh->indices[t * 3 + 1]].position;
-      const glm::vec3& v2 = mesh->vertices[mesh->indices[t * 3 + 2]].position;
+    for (size_t t = 0; t < geo.triangleFaces.size(); t++) {
+      const glm::vec3& v0 = geo.positions[geo.indices[t * 3]];
+      const glm::vec3& v1 = geo.positions[geo.indices[t * 3 + 1]];
+      const glm::vec3& v2 = geo.positions[geo.indices[t * 3 + 2]];
 
       float distance;
       glm::vec3 hitPoint;
@@ -425,7 +507,7 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
         if (distance < tEnter) {
           // Cut away: invisible, and so unpickable. On the way past, it is a
           // crossing of this solid's boundary — remember the last one.
-          if (mesh->solid && distance > lastCrossing) {
+          if (geo.solid && distance > lastCrossing) {
             lastCrossing = distance;
             // In MESH space, where the tessellation's winding is reliably
             // outward. A mirrored placement reverses winding, so the world
@@ -435,14 +517,14 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
             // so the local sign is the physical one.
             lastCrossingEnters =
                 glm::dot(local.direction, glm::cross(v1 - v0, v2 - v0)) < 0.0f;
-            lastCrossingFace = mesh->triangleFaces[t];
+            lastCrossingFace = geo.triangleFaces[t];
           }
           continue;
         }
         if (distance > tExit)
           continue; // cut away by a second section, past the kept wedge
         if (distance < closestHit.distance) {
-          const uint32_t faceId = mesh->triangleFaces[t];
+          const uint32_t faceId = geo.triangleFaces[t];
           closestHit.hit = true;
           closestHit.cap = false;
           closestHit.distance = distance;
@@ -462,7 +544,7 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
     // sits at the plane — in front of anything the ray goes on to reach,
     // including this same body's far wall. `<=` so it also wins against a
     // surface lying exactly on the plane, which is the cap's own outline.
-    if (sectioned && mesh->solid && lastCrossingEnters &&
+    if (sectioned && geo.solid && lastCrossingEnters &&
         tEnter <= closestHit.distance) {
       closestHit.hit = true;
       closestHit.cap = true;
@@ -475,7 +557,7 @@ RayHit FaceSelector::PickFaceUncached(const Ray& ray) const {
       closestHit.faceIndex = lastCrossingFace;
     }
 
-    LOG_TRACE("  Mesh {}: {} faces checked", mesh->meshId, mesh->faces.size());
+    LOG_TRACE("  Mesh {}: {} faces checked", mesh->meshId, geo.faces.size());
   }
 
   // Always show hit/miss results, but only detailed info occasionally
@@ -527,8 +609,9 @@ EdgeHit FaceSelector::PickEdge(const Ray& ray, const RayHit& occluder) const {
                          mesh->boundsMax + glm::vec3(pad)))
         continue;
     }
-    for (size_t e = 0; e < mesh->edgePolylines.size(); e++) {
-      const auto& poly = mesh->edgePolylines[e];
+    const auto& polylines = mesh->geo->edgePolylines;
+    for (size_t e = 0; e < polylines.size(); e++) {
+      const auto& poly = polylines[e];
       for (size_t i = 0; i + 1 < poly.size(); i++) {
         const glm::vec3 p0 =
             glm::vec3(mesh->transform * glm::vec4(poly[i], 1.0f));
@@ -661,29 +744,21 @@ bool FaceSelector::RayTriangleIntersect(const Ray& ray, const glm::vec3& v0,
 const Face* FaceSelector::GetSelectedFace() const {
   if (!m_hasSelection)
     return nullptr;
-
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId == m_selectedMeshId) {
-      if (m_selectedFaceIndex < mesh->faces.size()) {
-        return &mesh->faces[m_selectedFaceIndex];
-      }
-    }
-  }
-  return nullptr;
+  const MeshData* mesh = Find(m_selectedMeshId);
+  if (mesh == nullptr || m_selectedFaceIndex >= mesh->geo->faces.size())
+    return nullptr;
+  m_selectedFace = WorldFace(*mesh, m_selectedFaceIndex);
+  return &m_selectedFace;
 }
 
 const Face* FaceSelector::GetHoveredFace() const {
   if (!m_hasHover)
     return nullptr;
-
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId == m_hoveredMeshId) {
-      if (m_hoveredFaceIndex < mesh->faces.size()) {
-        return &mesh->faces[m_hoveredFaceIndex];
-      }
-    }
-  }
-  return nullptr;
+  const MeshData* mesh = Find(m_hoveredMeshId);
+  if (mesh == nullptr || m_hoveredFaceIndex >= mesh->geo->faces.size())
+    return nullptr;
+  m_hoveredFace = WorldFace(*mesh, m_hoveredFaceIndex);
+  return &m_hoveredFace;
 }
 
 void FaceSelector::SetSelectedFace(uint32_t meshId, uint32_t faceIndex) {
@@ -713,36 +788,32 @@ void FaceSelector::ClearHover() {
 bool FaceSelector::GetFaceVertexRange(uint32_t meshId, uint32_t faceIndex,
                                       uint32_t& firstVertex,
                                       uint32_t& vertexCount) const {
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId == meshId && faceIndex < mesh->faces.size()) {
-      firstVertex = mesh->faces[faceIndex].firstVertex;
-      vertexCount = mesh->faces[faceIndex].vertexCount;
-      return vertexCount > 0;
-    }
-  }
-  return false;
+  const MeshData* mesh = Find(meshId);
+  if (mesh == nullptr || faceIndex >= mesh->geo->faces.size())
+    return false;
+  firstVertex = mesh->geo->faces[faceIndex].firstVertex;
+  vertexCount = mesh->geo->faces[faceIndex].vertexCount;
+  return vertexCount > 0;
 }
 
 bool FaceSelector::ForEachFaceTriangle(
     uint32_t meshId, uint32_t faceIndex,
     const std::function<void(const glm::vec3&, const glm::vec3&,
                              const glm::vec3&)>& fn) const {
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId != meshId || faceIndex >= mesh->faces.size())
+  const MeshData* mesh = Find(meshId);
+  if (mesh == nullptr || faceIndex >= mesh->geo->faces.size())
+    return false;
+  const PickGeometry& geo = *mesh->geo;
+  const auto world = [&](uint32_t idx) {
+    return glm::vec3(mesh->transform * glm::vec4(geo.positions[idx], 1.0f));
+  };
+  for (size_t t = 0; t < geo.triangleFaces.size(); t++) {
+    if (geo.triangleFaces[t] != faceIndex)
       continue;
-    const auto world = [&](uint32_t idx) {
-      const auto& p = mesh->vertices[idx].position;
-      return glm::vec3(mesh->transform * glm::vec4(p[0], p[1], p[2], 1.0f));
-    };
-    for (size_t t = 0; t < mesh->triangleFaces.size(); t++) {
-      if (mesh->triangleFaces[t] != faceIndex)
-        continue;
-      fn(world(mesh->indices[t * 3]), world(mesh->indices[t * 3 + 1]),
-         world(mesh->indices[t * 3 + 2]));
-    }
-    return true;
+    fn(world(geo.indices[t * 3]), world(geo.indices[t * 3 + 1]),
+       world(geo.indices[t * 3 + 2]));
   }
-  return false;
+  return true;
 }
 
 float FaceSelector::GetFaceArea(uint32_t meshId, uint32_t faceIndex) const {
@@ -757,20 +828,16 @@ float FaceSelector::GetFaceArea(uint32_t meshId, uint32_t faceIndex) const {
 
 glm::vec3 FaceSelector::GetFaceNormal(uint32_t meshId,
                                       uint32_t faceIndex) const {
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId == meshId && faceIndex < mesh->faces.size()) {
-      return mesh->faces[faceIndex].normal;
-    }
-  }
-  return glm::vec3(0.0f, 0.0f, 1.0f); // Default normal
+  const MeshData* mesh = Find(meshId);
+  if (mesh == nullptr || faceIndex >= mesh->geo->faces.size())
+    return glm::vec3(0.0f, 0.0f, 1.0f); // Default normal
+  return WorldFace(*mesh, faceIndex).normal;
 }
 
 glm::vec3 FaceSelector::GetFaceCenter(uint32_t meshId,
                                       uint32_t faceIndex) const {
-  for (const auto& mesh : m_meshes) {
-    if (mesh->meshId == meshId && faceIndex < mesh->faces.size()) {
-      return mesh->faces[faceIndex].center;
-    }
-  }
-  return glm::vec3(0.0f); // Default center
+  const MeshData* mesh = Find(meshId);
+  if (mesh == nullptr || faceIndex >= mesh->geo->faces.size())
+    return glm::vec3(0.0f); // Default center
+  return WorldFace(*mesh, faceIndex).center;
 }

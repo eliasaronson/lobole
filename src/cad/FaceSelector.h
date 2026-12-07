@@ -60,6 +60,37 @@ struct EdgeHit {
   uint32_t edgeIndex = 0;
 };
 
+// What a pick reads of one mesh, in the mesh's OWN space. Built once per
+// geometry (FaceSelector::BuildPickGeometry, on any thread) and shared by
+// every placement of it: an assembly places one part many times, and the FS
+// car's 3570 placements of 492 parts each copied and walked its body's
+// triangles on the frame they landed (docs/rendering/README.md#picking).
+struct PickGeometry {
+  std::vector<glm::vec3> positions;
+  std::vector<uint32_t> indices;
+  std::vector<uint32_t> triangleFaces; // B-Rep face id per triangle
+  // B-Rep edge polylines in edgeIndex order; empty when the mesh has none.
+  std::vector<std::vector<glm::vec3>> edgePolylines;
+  bool solid = false; // bounds a closed volume; see FaceSelector::AddMesh
+  std::shared_ptr<const mesh::Bvh> bvh; // see FaceSelector::AddMesh
+  struct LocalFace {
+    uint32_t firstVertex = 0;
+    uint32_t vertexCount = 0;
+    // Sum of the triangles' half cross products: a placement M carries it
+    // to the world's sum exactly, times det(M) M^-T, whatever M is.
+    glm::vec3 areaNormal{0.0f};
+    glm::vec3 centre{0.0f}; // area-weighted, local
+    float area = 0.0f;      // local
+  };
+  std::vector<LocalFace> faces;
+  // The box over everything PICKABLE, triangles AND edge polylines. A mesh
+  // can carry edges and no triangles -- the sketch and datum meshes do --
+  // and bounding only the triangles gave those an empty box, which a prune
+  // reads as "nothing here": every edge of such a mesh became unpickable.
+  glm::vec3 boundsMin{0.0f}, boundsMax{0.0f};
+  bool hasBounds = false;
+};
+
 class FaceSelector {
 public:
   FaceSelector();
@@ -77,6 +108,9 @@ public:
   // `bvh`, a tree over the same triangles in the same order (a mesh body's,
   // mesh::Bvh), makes the pick walk it instead of every triangle. A body
   // hands one over past kPickBvhTriangles.
+  //
+  // This form builds a PickGeometry for the one mesh; a geometry placed more
+  // than once is built once and handed to the other form.
   void AddMesh(uint32_t meshId, const std::vector<Vertex3D>& vertices,
                const std::vector<uint32_t>& indices,
                const std::vector<uint32_t>& triangleFaces = {},
@@ -84,6 +118,21 @@ public:
                const std::vector<std::vector<glm::vec3>>& edgePolylines = {},
                bool solid = false,
                std::shared_ptr<const mesh::Bvh> bvh = nullptr);
+  // One placement of a shared geometry: the transform and what derives from
+  // it, a few matrix operations. Null registers nothing.
+  void AddMesh(uint32_t meshId, std::shared_ptr<const PickGeometry> geometry,
+               const glm::mat4& transform = glm::mat4(1.0f));
+  // The arguments of the first AddMesh, as the geometry it builds. Reads
+  // nothing of a selector, so it runs on a worker with the mesh.
+  static std::shared_ptr<const PickGeometry> BuildPickGeometry(
+      const std::vector<Vertex3D>& vertices,
+      const std::vector<uint32_t>& indices,
+      const std::vector<uint32_t>& triangleFaces = {},
+      const std::vector<std::vector<glm::vec3>>& edgePolylines = {},
+      bool solid = false, std::shared_ptr<const mesh::Bvh> bvh = nullptr);
+  // The geometry a mesh was registered with; null when there is no such
+  // mesh. What lets a test see that placements share one.
+  const PickGeometry* GeometryOf(uint32_t meshId) const;
 
   // Where a brute-force pick stops fitting the frame: it costs 15.7 ns a
   // triangle (measured, docs/rendering/README.md#picking) and
@@ -121,7 +170,8 @@ public:
   Ray ScreenToWorldRay(float screenX, float screenY, int screenWidth,
                        int screenHeight, const Camera& camera) const;
 
-  // Face access
+  // Face access. The Face is in world space and is made when asked, so the
+  // pointer is valid until the next call of the same function.
   const Face* GetSelectedFace() const;
   const Face* GetHoveredFace() const;
   void SetSelectedFace(uint32_t meshId, uint32_t faceIndex);
@@ -149,26 +199,20 @@ public:
   float GetFaceArea(uint32_t meshId, uint32_t faceIndex) const;
 
 private:
+  // One placement: the shared geometry, and what its transform derives.
   struct MeshData {
     uint32_t meshId;
-    std::vector<Vertex3D> vertices;
-    std::vector<uint32_t> indices;
-    std::vector<uint32_t> triangleFaces; // B-Rep face id per triangle
-    std::vector<Face> faces;
-    bool solid = false; // bounds a closed volume; see AddMesh
-    std::shared_ptr<const mesh::Bvh> bvh; // see AddMesh
-    // B-Rep edge polylines in edgeIndex order (untransformed, like
-    // vertices); empty when the mesh has no pickable edges.
-    std::vector<std::vector<glm::vec3>> edgePolylines;
+    std::shared_ptr<const PickGeometry> geo; // never null
     glm::mat4 transform = glm::mat4(1.0f);
 
-    // Everything below is DERIVED from the three above and is rebuilt by
-    // ExtractFaces, which is already the one place that runs when either the
-    // geometry or the placement changes. Nothing else may set them.
+    // Everything below is DERIVED from the transform and the geometry's box
+    // by Place, which is the one place that runs when either changes.
+    // Nothing else may set them.
 
-    // World-space AABB. A pick tests this first: a ray crosses one or two
-    // parts of an assembly and misses the rest, and without it every mesh
-    // paid for every triangle whether the ray came near it or not.
+    // World-space AABB: the local box's eight corners, placed. A pick tests
+    // this first: a ray crosses one or two parts of an assembly and misses
+    // the rest, and without it every mesh paid for every triangle whether
+    // the ray came near it or not.
     glm::vec3 boundsMin{0.0f}, boundsMax{0.0f};
     bool hasBounds = false;
 
@@ -182,7 +226,16 @@ private:
     // report inward-facing normals — and a normal is what orients a sketch
     // on a face.
     glm::mat3 normalToWorld{1.0f};
+    // The placement keeps ratios of areas (rotation, mirror, uniform
+    // scale), so an area-weighted centre places as a point.
+    bool similarity = true;
   };
+
+  // The placement-derived fields of `meshData` from its transform.
+  static void Place(MeshData& meshData);
+  // A face of a placement, in world space.
+  static Face WorldFace(const MeshData& mesh, uint32_t faceIndex);
+  const MeshData* Find(uint32_t meshId) const;
 
   // The kept interval [tEnter, tExit] along a ray: the clip planes are
   // half-spaces, and their intersection with a line is one interval. `enterN`
@@ -204,9 +257,6 @@ private:
   bool RayTriangleIntersect(const Ray& ray, const glm::vec3& v0,
                             const glm::vec3& v1, const glm::vec3& v2,
                             float& distance, glm::vec3& hitPoint) const;
-
-  // Face extraction
-  void ExtractFaces(MeshData& meshData);
 
   std::vector<std::unique_ptr<MeshData>> m_meshes;
 
@@ -235,4 +285,7 @@ private:
   uint32_t m_hoveredMeshId = 0;
   uint32_t m_hoveredFaceIndex = 0;
   bool m_hasHover = false;
+  // What GetSelectedFace / GetHoveredFace point at.
+  mutable Face m_selectedFace{};
+  mutable Face m_hoveredFace{};
 };

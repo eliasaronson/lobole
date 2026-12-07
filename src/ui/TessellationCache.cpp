@@ -303,6 +303,9 @@ std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
   entry->triangleFaces.assign(body.mesh->triangles.size(), 0u);
   if (body.mesh->triangles.size() >= FaceSelector::kPickBvhTriangles)
     entry->bvh = mesh::Bvh::For(body.mesh);
+  entry->pick = FaceSelector::BuildPickGeometry(entry->vertices, entry->indices,
+                                                entry->triangleFaces, {},
+                                                entry->solid, entry->bvh);
   entry->meshAsset =
       state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
   state.meshRenderer->RetainAsset(entry->meshAsset);
@@ -444,6 +447,9 @@ void MeshBodyInto(const CADShape& shape, bool withOutline, CpuBody& dst) {
   dst.triangleFaces = std::move(m.triangleFaces);
   dst.edges = shape.GenerateEdgePolylines(0.1);
   dst.bvh = BrepPickTree(dst.vertices, dst.indices);
+  dst.pick = FaceSelector::BuildPickGeometry(dst.vertices, dst.indices,
+                                             dst.triangleFaces, dst.edges,
+                                             shape.SolidCount() > 0, dst.bvh);
   if (withOutline)
     dst.adjacency = outline::BuildEdgeAdjacency(
         &dst.vertices[0].position, dst.vertices.size(), sizeof(Vertex3D),
@@ -582,6 +588,7 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
     entry->triangleFaces = std::move(prebuilt->triangleFaces);
     entry->edges = std::move(prebuilt->edges);
     entry->bvh = std::move(prebuilt->bvh);
+    entry->pick = std::move(prebuilt->pick);
     entry->outlineAdjacency = std::move(prebuilt->adjacency);
   } else {
     CADShape::Mesh mesh = shape.GenerateMesh();
@@ -593,6 +600,12 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
     entry->edges = shape.GenerateEdgePolylines(0.1);
     entry->bvh = BrepPickTree(entry->vertices, entry->indices);
   }
+  // A worker's is built against the same mesh; anything else is built here,
+  // once for every placement of the body.
+  if (!entry->pick)
+    entry->pick = FaceSelector::BuildPickGeometry(
+        entry->vertices, entry->indices, entry->triangleFaces, entry->edges,
+        entry->solid, entry->bvh);
   entry->meshAsset =
       state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
   state.meshRenderer->RetainAsset(entry->meshAsset);

@@ -28,6 +28,7 @@ namespace mesh {
 class Bvh;
 }
 
+struct PickGeometry; // cad/FaceSelector.h
 class Document;
 class SketchFeature;
 class AssemblyDocument;
@@ -97,6 +98,10 @@ struct BodyTessellation {
   std::vector<uint32_t> indices;
   std::vector<uint32_t> triangleFaces;
   std::vector<std::vector<glm::vec3>> edges;
+  // What the pick reads, in the body's own space, built with the mesh and
+  // registered by every placement of the body (docs/rendering/README.md
+  // #picking): one walk of its triangles, not one per placement.
+  std::shared_ptr<const PickGeometry> pick;
   // Does the shape bound a closed volume? Stamped once, with the entry: the
   // pick asks it of every mesh it registers (a section cap is inferred only
   // inside a solid), and asking OCC per sync would put a shape walk per body
@@ -303,6 +308,8 @@ struct CpuBody {
   // The pick's tree over its triangles, built on the worker with the mesh
   // (BrepPickTree, docs/rendering/README.md#picking); null when small.
   std::shared_ptr<const mesh::Bvh> bvh;
+  // The pick's geometry (BodyTessellation::pick), on the worker too.
+  std::shared_ptr<const PickGeometry> pick;
   // The outline's edge adjacency, built on the worker too when the sync has
   // an outline renderer: it was a sixth of the first frame's main-thread
   // time on a 355-part assembly

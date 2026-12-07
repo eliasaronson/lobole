@@ -311,6 +311,16 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)3);
     IM_CHECK_EQ(s_App->outlineRenderer->MeshCount(), (size_t)3);
     IM_CHECK_EQ(s_App->outlineRenderer->AssetCount(), (size_t)1);
+    // ...and one pick geometry, built with the mesh: a placement registers
+    // a transform, not a copy of the part's triangles to walk again
+    // (docs/rendering/README.md#picking).
+    {
+      const PickGeometry* geo =
+          s_App->faceSelector->GeometryOf(s_App->gpu.documentMeshes[0].meshId);
+      IM_CHECK(geo != nullptr);
+      for (const auto& row : s_App->gpu.documentMeshes)
+        IM_CHECK(s_App->faceSelector->GeometryOf(row.meshId) == geo);
+    }
 
     // A reader's sync does not leave it half drawn: it finishes the job.
     ui::ReleasePartRenderCache(*s_App);
