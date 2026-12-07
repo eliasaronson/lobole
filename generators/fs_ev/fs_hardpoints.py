@@ -889,6 +889,26 @@ def motor_clearance(axle, g, links=None, poses=None):
     return best
 
 
+def tierod_lca_clear(g, poses):
+    """Least mm between the tie rod (its tube, 12.7) and the lower
+    wishbone's legs (15.88) over the poses, the joints' own ends (the rod
+    end on the upright, the leg's outer housing) left out."""
+    best = 1e9
+    for _, x, rk in poses:
+        _, f = pose_points(g, x)
+        a = np.asarray(g["TRI"], float) + np.array([0.0, rk, 0.0])
+        b = f(g["TRO"])
+        e = b - a
+        b = a + e * (1.0 - 18.0 / float(np.linalg.norm(e)))
+        lbj = f(g["LBJ"])
+        for k in ("LIF", "LIR"):
+            q0 = np.asarray(g[k], float)
+            ee = lbj - q0
+            q1 = q0 + ee * (1.0 - 14.0 / float(np.linalg.norm(ee)))
+            best = min(best, _pair_clear(a, b, 6.35, q0, q1, 7.94))
+    return best
+
+
 def motor_violation(axle, g, poses=None):
     return sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
                motor_clearance(axle, g, poses=poses).values())
@@ -1569,6 +1589,10 @@ def stage_b(axle, pa, starts=4, seed=11):
                              poses=motor_poses(axle, g, 3, 7))
         r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in mc.values())
                  / 0.5)
+        # the tie rod over the lower wishbone's legs (the suspension
+        # stage's "tierod clears lca" over the steering at droop and bump)
+        ps = motor_poses(axle, g, 3, 5)
+        r.append(max(0.0, 3.0 - tierod_lca_clear(g, ps)) / 0.5)
         # the outer point inside the upright's reach and the rim's room:
         # at r 115 the machined upright's arm met its own rim clearance
         r.append(max(0.0, math.hypot(q[3], q[4]) - TRO_R_MAX) / 0.5)

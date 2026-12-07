@@ -1322,8 +1322,8 @@ def build_parts(B, axle, g, J):
                float(np.linalg.norm(top - je["c"])) + 2.0)
         # the arm's two other holes (fs_dynamics.ARM_HOLES_MM: the drop
         # link's bolt moved to one shifts the balance, the bar's twist
-        # going as the hole's radius): the clevis's ears carried on along
-        # the arm and drilled there, without bosses (the rod end's head
+        # going as the hole's radius): an eye of each ear 12 mm either side
+        # of the middle one, drilled, without bosses (the rod end's head
         # in the middle hole stands between them)
         ua = H.unit(m("ARBE") - m("ARBC"))
         for hmm in DY.ARM_HOLES_MM:
@@ -1332,9 +1332,11 @@ def build_parts(B, axle, g, J):
             jh = dict(je, c=m("ARBC") + ua * hmm)
             row_h = dict(je["row"], B_mm=je["gap_mm"])
             top_h = jh["c"] - ua * (je["row"]["d2_mm"] / 2 + 3.0)
+            # (only the eye: its disc overlaps the middle hole's ears,
+            # which joins it to them; a neck toward the bar crossed the
+            # middle hole's bolt)
             clevis(B, f"arm hole {hmm:g}", jh, row_h, HW.CLEVIS_T,
-                   top_h - jh["c"], float(np.linalg.norm(top_h - jh["c"]))
-                   + 2.0)
+                   top_h - jh["c"], 1.0)
         jc = jt("arbc")
         yin = mir([0, -1.0, 0], s)             # inboard
         jr = jc["c"] + yin * 6.0
