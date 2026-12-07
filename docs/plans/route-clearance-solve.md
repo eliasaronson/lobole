@@ -11,28 +11,31 @@ Step 6, the car, landed for its hoses and cables but the loom: every
 coolant hose, brake hose and phase cable of generators/fs_ev states a
 clearance (`stage_systems.ROUTE_CLEAR_DEFAULT_MM`, 5 mm, smaller where a
 run must pass close by design, each named with why in `ROUTE_CLEAR_MM`
-and `fs_systems.TAIL_CLEAR_MM`), and every one passes its row (the car's
-README, "Route clearance"). What remains is below.
+and `fs_systems.TAIL_CLEAR_MM`; the car's README, "Route clearance",
+says which do not hold it). What remains is below.
 
 ## The problem left
 
-- **The LV loom states no clearance.** At 5 mm its solve finds it 1.7 mm
-  into the firewall's FR4 at (1170, -70, 285), where it passes the
-  firewall; `fs_loom.py` was another round's when this one ran.
+- **The LV loom does not hold its clearance.** It states the default 5 mm
+  now (`stage_systems.ROUTE_CLEAR_MM` has no entry for it); its branch off
+  the VCU's right plug reads 0.05 mm off the firewall's FR4 at (1170, -70,
+  285): the plug faces the firewall 64 mm short of it, and the leg turns
+  up on its bend to the junction over the plugs. The grommet, which this
+  plan blamed, passes. Moving the junction aft made it worse.
 - **No bench workload** for the car's routes: the solve of a full build
   and one suspension mate edit's re-solve are not timed by `tools/bench.py`.
 
 ## The shape of the fix
 
-The loom's pass through the firewall made a stop (a grommet's frame on the
-firewall, as the coolant unions are), so the clearance is measured from
-it; then `ROUTE_CLEAR_MM["LV harness"]` removed. A `bench.py` fixture of
-the car's systems project and a workload that re-solves its routes after a
-rear wishbone mate edit.
+The VCU 15 mm further forward on the LV plate (the plate's front spacer
+moved with it, `fs_systems.lv_plate`), or a 90 deg backshell on its plugs
+(the leg leaves upward), so the leg turns up short of the firewall. A
+`bench.py` fixture of the car's systems project and a workload that
+re-solves its routes after a rear wishbone mate edit.
 
 ## Files
 
-- generators/fs_ev/fs_loom.py, stage_systems.py.
+- generators/fs_ev/fs_systems.py (lv_plate), fs_loom.py.
 - tools/bench.py.
 
 ## Verification

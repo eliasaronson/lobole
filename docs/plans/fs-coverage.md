@@ -29,8 +29,8 @@ Each group is ordered by the risk of failing scrutineering.
 **Closed by the HV round** (R column "closed"; the README's [tractive
 system outside the TSAC](../../generators/fs_ev/README.md#the-tractive-system-outside-the-tsac)
 says what was built): A1, A2, A3, A4, A8, B1, B2, B3, C2's TS half (every
-TS part and the LV battery cast; T 7.2.3's coolant sources are still
-open), D4. Their rows are carried in `fs_rules.py` (EV 3.1.1-3.1.4, 3.2.2,
+TS part and the LV battery cast; T 7.2.3's coolant sources closed by
+the systems round), D4. Their rows are carried in `fs_rules.py` (EV 3.1.1-3.1.4, 3.2.2,
 3.2.3, 4.1.1, 4.4.1, 4.6.4, 4.7.1, 4.7.5, 4.7.6, 4.8.1, 4.9.1, 4.10.4,
 5.8.3, 5.8.5, 6.1.5, 6.3.6, T 4.8.2, T 4.8.7, T 11.1.7, T 11.6.9). C1 is
 in part: the RPE is a hull (`fs_hv.rpe_planes`) and every layout TS part
@@ -40,43 +40,32 @@ is checked against it; the rack, T 6.1.9 and T 11.12.3 are not.
 added](../../generators/fs_ev/README.md#the-rules-the-cov2-round-added)):
 A5, A6, A7, A9, C1, C3, C4, C7, C9, C13, D2, D3, D5, D6, D7, the lock nuts
 of B8 and C5, T 3.8.5 of C8, the TSAL's single lamp of B5. Their rows are
-in `fs_rules.py`. What it found open, each a failing row with its reason:
+in `fs_rules.py`. The systems round closed T 7.2.3 (C2's coolant
+sources: the coolant shield, README "The plain water's cover"). What is
+open, each a failing row with its reason:
 
-- **EV 4.10.8 (B5)**: one lamp under the main hoop's top bar in the hoop's
-  plane, left of the node its V and braces leave from, is seen whole from
-  54 % of the eye points (1.6 m high, 0.5-3 m round it, outside the car's
-  plan, the rear wing in the ray set). The other plan's item 10, tried
-  (2026-12-07): a 600 mm top (the legs vertical from the feet), the braces'
-  heads at its straight's ends (y +-183), the plane V's apex down on the
-  harness bar's centre, the lamp under the top's centre. The rays: 68 %
-  seen whole with the lamp hung as built, 79 % hung 10 mm lower (to EV
-  4.10.7's 75 mm), 84 % with a 12 mm lens there, 8 % of the eye points
-  failing once a lens point the hoop hides within 10 deg of its plane
-  counts as the allowance whatever else lies on that line; what still
-  hides it is the top bar over the lamp from 10-25 deg off
-  the hoop's plane within 1.75 m (EV 4.10.7 lets the lamp hang no lower,
-  and any lamp under the bar sits in that cone), and the braces' heads
-  beside the hoop from 5-10 deg behind it. The SES main hoop case, its
-  9 kN at the top's centre with no node there: 575 MPa on the top
-  against the welded 180 (80 as built), so it was not built. What would
-  pass both: the SES's own load point read as the top where the braces
-  land (the SES document, not the rules text, says where; to confirm),
-  or a top carried at its centre by members that stay 165 mm from the
-  lamp at its height (none found that the lamp does not then hit).
-- **T 7.2.3 (C2)**: the header tanks on the SIS uppers, the pumps and the
-  hoses in the sidepods have straight lines to the driver past the
-  firewalls (the side panels are not in the ray set and are not a 100 C
-  cover): 465 015 of 659 184 rays. A 100 C cover tried in the rays only
-  (an aluminium sheet at |y| 280 from x 440 to 1160, z 30 to 440) leaves
-  49 835: the driver's arms reach |y| 298 over the SIS uppers (x 640-790,
-  z 360-430), outboard of any cover on the frame's side, and the hoses
-  into the cockpit to the inverters under the seat (|y| 204) are inside
-  it. A cover over the sidepod's inner wall up to the cockpit's rim, and
-  covers over the inverter hoses' runs inside the cockpit (or the tanks
-  and pumps behind the firewall).
-- **C4's packaging**: the front motor end caps touch the upper wishbone at
-  full bump and lock and the tie rod at full rebound and the stop
-  (`corner in motion (packaging)`, an extra check).
+- **EV 4.10.8 (B5)**, read per direction (the systems round, the reading
+  in the README's [TSAL section](../../generators/fs_ev/README.md#the-tsal-and-ev-4108s-reading)):
+  the whole lens must be seen from at least one eye 1.6 m up within 3 m in
+  each direction outside the car's plan, the main hoop alone excused
+  within 10 deg of its plane. No place EV 4.10.7 allows passes with the
+  hoop and braces as built: in the hoop's plane the top bar hides the
+  lens's top from 10-20 deg off it and the plane V hides the other side;
+  ahead of it (the lamp now 87 mm ahead of the plane at y -115, on an arm
+  off the hoop's right leg, its foot at the 75 mm limit) 299 of 360
+  directions see it, and the rear diagonals (32-59 and 316-348 deg) are
+  hidden by the hoop's bend on the lamp's side and the plane V and braces
+  on the other. What would pass: the plane V's apex off the top's centre,
+  or the wide top (84 % in the stricter reading, 575 MPa in the SES main
+  hoop case), both the frame's.
+- **C4's packaging, against the real motor**: the motor is AMK's envelope
+  now (the R25 STEP: 115 mm housing, a 20 mm rear cover on the axis); its
+  rear cover's rim is 0.8-0.9 mm into the tie rod (full rebound, lock) and
+  the upper wishbone (full bump, lock), the rear's 0.02 into the pushrod
+  (`corner in motion (packaging)`). The stack cannot move outboard; the
+  links' inner points can (a suspension round, its kinematic targets
+  re-checked). The end cap's ring has no fastening yet (README "The
+  corner in motion").
 - **The frame's spigot joints** (D2: sleeves and inserts, ~4 kg) and the
   pedal box's opened bracket are in the hand calculations and the
   controls stage; the sleeves are not modelled as bodies.
@@ -104,7 +93,7 @@ in `fs_rules.py`. What it found open, each a failing row with its reason:
 | B2 | EV 3.2.2 "continuous current rating of the overcurrent protection must not be greater than the continuous current rating of any electric component ... that it protects" | Main fuse Littelfuse L70QS200 (200 A) over a TE HVA280 connector pair and 16 mm2 cable. HVA280 is a 2.8 mm-contact auxiliary connector (about 40 A, 6 mm2 at most: to confirm on TE's sheet); the peak is 167 A, the endurance mean 73 A (README "Inverters") | A TS connector and cable rated at or over the fuse (or a fuse at the cable's rating that still carries the peak), and a row that walks fuse, AIR, plugs, connector, cable and logger and fails the first under the fuse; EV 4.1.1 (588 V of 600) and EV 2.2 (80 kW, 500 A) as expression rows | closed but EV 2.2 |
 | B3 | EV 4.7.1 "Two TSMPs"; 4.7.5 "non-conductive cover that can be opened without tools"; 4.7.6 resistor 15 kΩ for 400-600 V, "Fusing the TSMPs is prohibited"; 4.7.2 "directly connected ... to the intermediate circuit capacitors"; EV 4.4.1 TS parts "within the rollover protection envelope" | One part of three sockets on the master switch panel (y -250 to -420, `systems.json` `zones`), one BOM row of quantity 1; no cover, resistors or TS leads to the DC link; nothing shows the panel is inside the RPE | Three sockets as three purchases, the cover, the two resistors in an enclosure, the leads as TS wiring (orange, EV 4.5.8) through the firewall; the RPE row (C1) | closed, but the three sockets are still one part (one BOM row) |
 | B4 | T 3.17.5 "Attachment(s) using adhesive must be able to carry a load of 60 kN in any direction"; T 3.2.8 "a 50 % reduction must be applied to all nominal and tested adhesive values"; T 3.19.1/3.19.2 test | The standard IA (Type 12) bolted to the AIP with eight M8 8.8 (T 3.17.5); a bond is not used: DP460 halved (15.5 MPa) is under T 3.17.7's 24 (README "The impact attenuator and the AIP") | - | closed |
-| B5 | EV 4.10.1 "a single TSAL"; 4.10.8 "entire illuminated surface ... clearly visible: except for angles less than 10° on each side which are blocked by the main hoop" | Half the azimuths hidden (`systems.json` `tsal_visibility`). The other plan's item 10 offers "two lamps", which 4.10.1 does not allow | One lamp in the hoop's plane under its top bar, where only the hoop's own sides hide it: the main hoop's V and the braces' node moved off that place, re-checked by the rays with the rear wing in the ray set | open: one lamp (EV 4.10.1 passes), EV 4.10.8 fails (below) |
+| B5 | EV 4.10.1 "a single TSAL"; 4.10.8 "entire illuminated surface ... clearly visible: except for angles less than 10° on each side which are blocked by the main hoop" | Half the azimuths hidden (`systems.json` `tsal_visibility`). The other plan's item 10 offers "two lamps", which 4.10.1 does not allow | One lamp in the hoop's plane under its top bar, where only the hoop's own sides hide it: the main hoop's V and the braces' node moved off that place, re-checked by the rays with the rear wing in the ray set | open: one lamp (EV 4.10.1 passes), EV 4.10.8 fails, read per direction (below) |
 | B6 | EV 4.4.3 "an interlock is routed along the TS wiring ... along a suspension member"; "TS wiring is not able to reach the cockpit opening or the driver regardless of where it breaks" | Other plan item 9 holds the interlocks and the front cables' bend. The reach clause is not checked | With item 9: each phase cable's free length from its last clamp against the distance to the cockpit opening and the driver | 0.25 on item 9 |
 | B7 | T 6.1.10 pedal box; T 7.2 front motor hoses | Both FAIL in `rules_report.md`; other plan items 12 and 9 | As planned there | - |
 | B8 | T 10.2.1 "All critical fasteners must be secured ... by the use of positive locking mechanisms"; T 10.2.4 "two full threads must project from any lock nut"; S 3.4.1 the CCBOM "a sorted list of all parts" | The BOM's nuts are plain ISO 4032 ("a nyloc in practice", README); several parts are more than one purchase in a row of 1 (TSMP sockets, brake pressure sensors, TSAC fans) | Lock nuts as the standard parts they are (ISO 7040 / 7042 where over 80 °C); one part a purchase; the audit of C5 | lock nuts closed (cov2: ISO 7040/7042, T 10.2.1/10.2.4 rows); one part a purchase open |
@@ -115,9 +104,9 @@ in `fs_rules.py`. What it found open, each a failing row with its reason:
 | # | rule | today | build | R |
 |---|---|---|---|---|
 | C1 | EV 4.4.1 "all parts belonging to the TS including cables and wiring must be located within the rollover protection envelope"; also T 2.8.9, T 11.7.2, T 9.2.2, EV 4.10.7 | Zones are boxes stated per part (`stage_systems.zones`); there is no RPE solid, and no row for the HV cables, TSMPs or (once built) the HVD and logger | The RPE (T 1.1.16) and the surface envelope (T 1.1.18) as solids from the frame graph; `contained_in` for every part tagged TS, the rack's stationary parts, the LV battery, and T 6.1.9 / T 11.12.3 against the surface envelope | closed (T 11.7.2, T 2.8.9, T 6.1.9, T 11.12.3 rows) |
-| C2 | T 4.8.2 "any straight line between the parts mentioned in T 4.8.1 and any part of the tallest driver"; T 7.2.3 a cover over "any part of the tallest driver" from plain-water cooling | `fs_controls.firewall_rays` casts from the TSAC only; the header tanks sit on the SIS uppers beside the driver with no row | The same rays from every TS part, the LV battery, and (T 7.2.3) the radiators, header tanks and the hoses that are not the wheel motors' | TS half closed; T 7.2.3 a row, failing (below) |
+| C2 | T 4.8.2 "any straight line between the parts mentioned in T 4.8.1 and any part of the tallest driver"; T 7.2.3 a cover over "any part of the tallest driver" from plain-water cooling | `fs_controls.firewall_rays` casts from the TSAC only; the header tanks sit on the SIS uppers beside the driver with no row | The same rays from every TS part, the LV battery, and (T 7.2.3) the radiators, header tanks and the hoses that are not the wheel motors' | closed (T 7.2.3: the systems round's coolant shield) |
 | C3 | EV 4.12.2 "minimum of 80 dB(A) and a maximum of 90 dB(A) ... in a radius of 2 m" | Listed, not checked. The Mallory is 95 dB at 30 cm (`fs_systems.py`): 78.5 dB at 2 m in free field, less behind the cowl | The row; a sounder that passes it | closed (cov2: Moflash AE20M) |
-| C4 | T 2.8.3 stops "must prevent the tires and rims from contacting any other parts"; T 2.6.4 "at any steering angle and any ride height" | The rim clearance is static (`friction-suspension.md`); the clash sweep runs at one pose | The corner's clash and 5 mm rim clearance at lock x travel, wings and bodywork in the set (`routes_over_motion`'s study set) | closed (cov2), the end caps' packaging open (below) |
+| C4 | T 2.8.3 stops "must prevent the tires and rims from contacting any other parts"; T 2.6.4 "at any steering angle and any ride height" | The rim clearance is static (`friction-suspension.md`); the clash sweep runs at one pose | The corner's clash and 5 mm rim clearance at lock x travel, wings and bodywork in the set (`routes_over_motion`'s study set) | closed (cov2), but the motor's packaging with AMK's real envelope (below) |
 | C5 | T 10.1.2 "steel, at least 4 mm metric grade 8.8"; T 10.1.3 bolt types; T 10.2.5 rod ends "in double shear or captured"; T 10.1.5 not first to the ground | 602 fasteners credited by `check_attachment`; no grade, type, lock or projection row | A walk of the app's fastener list over the primary structure, steering, brakes, harness and suspension | lock nuts only (T 10.2.1/10.2.4); grades, types and rod ends open |
 | C6 | T 4.2.3 "driver's feet and legs must be completely contained within the primary structure ... In side and front views" | Mentioned once, no row | Percy's legs and feet (the driver body) against the frame's side and front outlines | 0.25 |
 | C7 | T 2.8.7 "continuous perimeter that is near circular or near oval ... no concave sections"; T 2.8.5 quick release | The wheel is a D plate with grips standing 20 mm proud of it between b -48 and +48 (`fs_wheel.py`): steps in the outline | The outline's convexity as a row; the grips faired into the plate if it fails | closed (cov2: the grips faired) |
@@ -170,7 +159,7 @@ in `fs_rules.py`. What it found open, each a failing row with its reason:
 ## Order
 
 1. (closed) A1 + A2 + A3 + B2 + B3; E4's single-line is still open.
-2. (closed) B1 with C2's TS sources; C2's coolant sources (T 7.2.3) open.
+2. (closed) B1 with C2's TS and coolant sources.
 3. (A4 closed) A5 with the braced pedal box.
 4. (D1, B4 closed: the standard IA) D2, D3.
 5. C1 (the envelopes), then B5, B6 on it.

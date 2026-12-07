@@ -570,22 +570,21 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (the frame round, 2026-12-07, a build without
-studies; the frame's beam studies cached from its `--studies` run): of
-the 141 rows in `fs_rules.py` 135 pass, 3 are not checkable by the app
-(the SES equivalency and the like), 1 is unchecked (EV 5.5.8: the
-accumulator stage's own FEM, not run; the frame's beam cases of it pass)
-and 2 fail: EV 4.10.8 (the TSAL's visibility) and T 7.2.3 (the coolant's
-rays), both open in fs-coverage. T 4.5.2 passes now (two M8 8.8 at each
-harness bracket), and the frame's three design cases are rows of their
-own (`Frame design braking 1.5 g`, `... cornering 1.6 g`, `... bump 3
-g`), passing. Of the rules the stages check beyond `fs_rules.py` (T
-2.3.1-4, T 2.4.1, T 3.17, T 3.19.4, T 3.20.2, T 4.7, T 6.1.8, T 6.1.10,
-T 8.3.1/2, the lateral case, T 13.2, ...) 36 pass, 5 are unchecked (their
-studies not run in this build: T 6.1.10 twice, the lateral case, T
-8.3.1/2), 2 are not checked (T 2.8.4 steering free play and T 6.1.13
-pedal electrics: not geometry) and 2 fail, as on main: the corner in
-motion's packaging and the coolant hoses' design row (T 7.2).
+`rules_report.md` (the systems round, 2026-12-07, a build without
+studies, on main after the bought-parts round): of the 141 rows in
+`fs_rules.py` 128 pass, 3 are not checkable by the app, 9 are unchecked
+(their studies not run: the frame's beam cases, EV 5.5.8, T 4.5.3/4,
+T 5.5.2, T 5.7.3; this worktree's study caches did not carry over) and 1
+fails: EV 4.10.8 (the TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)).
+T 7.2.3 passes ([the plain water's cover](#the-plain-waters-cover-t-723)).
+Of the rules the stages check beyond `fs_rules.py` 34 pass, 5 are
+unchecked, 2 not checked, and 4 fail: the corner in motion (the real
+motor's rear cover against the tie rod and the upper wishbone, [the
+corner in motion](#the-corner-in-motion)), T 6.1.8 hoses and the phase
+cables over the motion (the front brake hose's union in the end cap's
+ear and the motor lead's gland moved inboard with the real motor's rear
+end) and T 7.2 hoses (the front motors' tails: the ports moved to the
+cap's lobes).
 
 ### Bodywork
 
@@ -1285,6 +1284,62 @@ before the sidepod moved (`scratch/fs_ev/friction-harness.md`):
 - **cut to length, the sidepod as it was**: the length had nowhere to lie
   (into the radiator, or bowed into the wall).
 
+### The plain water's cover (T 7.2.3)
+
+T 7.2.3: "Cooling systems using plain water (except outboard wheel motors
+and their cooling hoses) must have a heat resistant (Permanently rated for
+at least 100 °C), rigid and securely mounted cover which covers any part
+of the tallest driver below a plane 100 mm above the bottom of the
+helmet." Checked by rays (`fs_cov2.water_rays`): from the radiators, the
+pumps, the header tanks, the catch cans, the fittings in the hoses and
+every hose but the motors' (the rule's exception) to the tallest driver's
+points under that plane, against the TS firewalls and the covers below
+(`fs_cov2.water_covers`). The radiators and the fittings were not in the
+source set until this round (the set matched "Radiator (" and "Catch
+can", which no part is called).
+
+- **The coolant shield** (`fs_systems.coolant_shield`, one part a side):
+  1 mm 5052-H32, bent and riveted. Its wall stands on the faces of tabs on
+  the SIS upper and, on 6061 spacers, the SIS rear diagonal (5 a side, M5
+  8.8), 1 mm off them, from under the sidepod's front (x 375) to the main
+  hoop's rear face; its lid lies under the sidepod's top from the front
+  hoop to the main hoop, holed round the cockpit surround's tabs, screws
+  and weld nuts and the sidepods' top screws; at the elbow (x 560-830),
+  where the driver's arm reaches |y| 298 over the SIS upper, the wall
+  stops at z 335 and a recess (a ledge out to y 305, a wall there up to
+  the lid, its two ends) keeps the arm outside it; ahead of the wall a
+  strip over the side panel's top and a closing plate at x 186 from the
+  side panel to the sidepod inlet's inner edge (y 305: it blocks none of
+  the inlet). The pump, the radiator and the header tank stand outboard of
+  it: the pump's foot 18 mm (was 6), the header tank's plate on the
+  shield's outer face, both through cut-outs that close round them; every
+  tab, foot and tube that crosses it passes through such a cut-out
+  (`fs_systems._sheet_cutouts`).
+- **The inverter hoses' shrouds**: the hoses leave the sidepod through an
+  opening in the shield into a 1 mm channel (front, rear and top faces,
+  its flanges on the shield) to the TS bay; on the left the bay's skirt
+  closes it, on the right (no skirt) its own inner face up past the TS
+  bay lid, the hoses through grommeted holes.
+- **The catch cans' guards**: a 1 mm plate on a tab on each main hoop leg's
+  rear face, in the hoop's plane ahead of the catch can (moved 10 mm
+  aft for it), the overflow hose through a grommeted hole.
+- **The footwell's side and slant panels and the side panel behind the
+  front hoop** (`fs_bodywork.COOLANT_COVER_PANELS`) are the cover ahead
+  of the shield: the radiators see the driver's feet through the sidepod
+  inlet and those panels. Their layup is specified for it: a 120 C-cure
+  prepreg (Tg >= 120 C) on Rohacell IG-F (processed at up to 180 C),
+  ASSUMED from the makers' classes, to confirm on the chosen prepreg's
+  sheet. Aluminium there instead was tried in the rays (a plate across
+  the sidepod's inlet at the front hoop: 30 % of the inlet's width) and
+  left out for the cooling.
+- **The rays**: 0 of 1 148 736 lines reach the driver (465 015 of 659 184
+  before, without the radiators); tried first in the rays alone
+  (`scratch/fs_ev/sysround/water_try.py`): a cover on the frame's side
+  left the arms over the SIS uppers and the inverter hoses' runs, the
+  lid's inner edge 2 mm short of the wall let lines through at the
+  corner, and the right side's open TS bay let the hoses be seen under
+  the lid's edge.
+
 ### The LV system
 
 24 V, because the AMK logic (X08, 24 V +-15 %) and the TSAC's four San Ace
@@ -1321,7 +1376,7 @@ the accumulator put them.
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | printed PETG housing, a 32 mm polycarbonate lens, LED board | one lamp hung under the main hoop's top bar in its plane at y 60, z 1067-1098 | EV 4.10.1, 4.10.7: zone requirement (75 mm under the top); EV 4.10.8: rays (fails, [cov2](#the-rules-the-cov2-round-added)) |
+| TSAL | printed PETG cap and foot, a 32 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, 87 mm ahead of its plane at y -115, z 1056-1090 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -1656,15 +1711,9 @@ the TS between the TSAC and the inverters was two cables and a plug.
   The plate's legs were at their bends' limit: the shutdown circuit's and
   the lamps' wires went to 0.5 mm2 and the TSAC's supply to 1.5 to make
   room for the BOTS's and the BSPD sensor's.
-- **The TSAL**: one lamp (EV 4.10.1), a 32 mm lens hung under the main
-  hoop's top bar in the hoop's plane at y 60 (left of the node its V and
-  braces leave from), on a 3 mm plate welded under the bar. EV 4.10.8
-  **fails**: the rays (`stage_systems.tsal_visibility`: eyes at 1.6 m on
-  circles of 0.5-3 m round the lamp, outside the car's plan, the rear
-  wing's sections in the set) see the whole lens from 54 %; the reasons
-  and what was tried (a 600 mm top with the braces at its corners: 84 %,
-  but 575 MPa on the top in the SES main hoop case) are in fs-coverage
-  B5.
+- **The TSAL**: one lamp (EV 4.10.1) on an arm ahead of the main hoop;
+  EV 4.10.8, read per direction, fails ([the TSAL and EV 4.10.8's
+  reading](#the-tsal-and-ev-4108s-reading)).
 - **Guards**: perforated 1 mm stainless over each radiator fan's outlet
   (10 mm holes, under the fan's screws) and over the TSAC's two fan
   openings (5 mm holes, bonded round them: T 7.3.5's 12 mm and EV 4.5.1's
@@ -1714,8 +1763,8 @@ the TS between the TSAC and the inverters was two cables and a plug.
   envelope (T 6.1.9, T 11.12.3: the RPE and the hull of the main hoop's
   top, the tires' outer edges and the bulkhead's and rear structure's
   tops).
-- **T 7.2.3 fails**: the plain water's header tanks, pumps and hoses have
-  straight lines to the driver past the firewalls.
+- **T 7.2.3 passes**: the coolant shield, the inverter hoses' shrouds and
+  the catch cans' guards ([the plain water's cover](#the-plain-waters-cover-t-723)).
 - **Mass** (`car.json`): 246.7 -> 247.7 kg without the driver (the
   guards, the covers, the padding, the BOTS, the springs, the junction
   box's connector and branch; the lock nuts' metal); the CoG with the
@@ -1725,6 +1774,59 @@ the TS between the TSAC and the inverters was two cables and a plug.
 - **Still failing on the loom, as on main**: the trunk's bend at its
   corner by the seat's front (37.7 mm against 50.5) and the display's
   leg's 400 mm between supports (446 mm).
+### The TSAL and EV 4.10.8's reading
+
+EV 4.10.8 (FS 2026, verbatim): "The entire illuminated surface of the TSAL
+must be clearly visible: • Except for angles less than 10° on each side
+which are blocked by the main hoop. • From a point 1.60 m vertically from
+ground level, within 3 m horizontal radius from the TSAL. • In direct
+sunlight."
+
+**The reading** (the owner's decision, `stage_systems.tsal_visibility`):
+for each horizontal direction (every 1 deg of azimuth) the whole lit
+surface (the lens's side, 24 points round it at four heights, those that
+face the eye) is seen from at least ONE point 1.6 m over the ground at a
+horizontal distance up to 3 m in that direction, outside the car's plan
+(where nobody stands; eyes every 50 mm). A direction within 10 deg of the
+main hoop's plane where only the main hoop itself (its top bar and legs)
+is in the way is excused; anything else in the way (the braces, the plane
+V, the rear wing, the helmet, the bodywork) never is. The obstacles: the
+frame's tubes, the lamp's own parts, the head restraint, the helmet, the
+rear wing's sections and every other body of the car that reaches above
+the lens's lowest point (its box, from the app: a line from the lamp to
+an eye 1.6 m up only rises). The rounds before read it as the whole lens
+from EVERY eye on circles of 0.5-3 m; that number stays in the receipt
+(`tsal_visibility.all_points`) as information, not the criterion. The
+receipt gives each direction's nearest eye that sees the lens whole and
+what hides it from the others (`by_azimuth`), and the excused and hidden
+sectors.
+
+**The lamp** (EV 4.10.7: lower than the main hoop's highest point and no
+lower than 75 mm under it, it and its mounting inside the RPE, clear of
+the helmet; `stage_systems` checks all four, `ev_4_10_7`): a 32 mm lens 22
+mm tall, its cap no wider than the lens (the old 52 mm cap hid the lens's
+top band from every eye above it), on a 4 mm foot screwed down to a
+machined 6061 arm bolted to a tab on the main hoop's right leg, 87 mm
+ahead of the hoop's plane at y -115, its foot 75 mm under the hoop's top
+(the RPE's top face 0.7 mm over its front edge; the helmet 186 mm off).
+Nothing over the lens is wider than it, and what holds it is under it.
+
+**The search** (`fs_systems.TSAL_*`; offline over the reading's rays): in
+the hoop's plane under the top bar (the rounds before) no height or y
+passes: the bar hides the lens's top from 10-20 deg off the plane, outside
+the 10 deg allowance, and the plane V's legs (at y +-17 at the lamp's
+height) hide it from the other side (the lamp as it was: 233 directions
+seen, 19 excused, 108 hidden without its 52 mm cap; with the cap, which
+overhung the lens, none); behind the plane it leaves the RPE; ahead
+of it (40-100 mm, y 0-140, its top 20-44 mm under the hoop's) the best is
+87 mm ahead at y +-115 at the 75 mm limit: **299 of 360 directions seen,
+61 hidden** (32-59 and 316-348 deg, the rear diagonals: the hoop's bend
+on the lamp's side, the plane V and the braces on the other), none
+excused. The stricter reading of the rounds before: 69 % of the eye
+points (51 % as it was, its cap left out). **EV 4.10.8 fails**: the frame (the main hoop's
+top and its V) decides it, and this round did not change the frame (the
+wide top of the frame round broke the SES main hoop case).
+
 ### Route clearance
 
 Every hose and cable of the car states the clearance the app's solve keeps
@@ -1752,10 +1854,15 @@ port's edge; steered, it passes the port 5.5 mm clear. The rear brake
 hoses are cut 305 mm (were 320: the extra length lay on the floor; they
 reach over the travel with 4 % to spare). The front tails keep their via
 points: without them the solve folds them into the radiator (-9 mm),
-a dodge larger than its steer reach. The LV loom states none
-(`ROUTE_CLEAR_MM["LV harness"] = None`): at 5 mm it reads 1.7 mm into the
-firewall's FR4 where it passes it, a pass to make a stop
-([the plan](../../docs/plans/route-clearance-solve.md)). The car
+a dodge larger than its steer reach. The LV loom states the default 5
+mm now and does not hold it: at (1170, -70, 285) its branch off the VCU's
+right plug (the plug faces the firewall, 64 mm short of it; the leg runs
+out toward it and turns up on its bend to the junction over the plugs)
+reads 0.05 mm off the firewall's FR4 (the plan had it at the grommet; the
+grommet passes). Moving the junction 27.5 mm aft made it worse (-0.11,
+and a 26.5 mm bend at the grommet); the fix is the VCU 15 mm further
+forward on the LV plate (its front spacer moved) or a 90 deg backshell on
+its plugs ([the plan](../../docs/plans/route-clearance-solve.md)). The car
 stage's routes step, 34 runs stating a clearance among them, takes
 13-24 s.
 
@@ -1775,8 +1882,8 @@ stage's routes step, 34 runs stating a clearance among them, takes
   the rules allow (`stage_systems.zones`, each box's reading stated in its
   requirement's `source`): all 11 pass.
 - **TSAL visibility (EV 4.10.8)**, the generator's rays (the app casts
-  none): the single lamp is seen whole from 54 % of the eye points;
-  fails ([cov2](#the-rules-the-cov2-round-added); the plan's item 10).
+  none), read per direction: 299 of 360 directions see the lens whole,
+  61 hidden; fails ([the TSAL](#the-tsal-and-ev-4108s-reading)).
 - **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
   than the straight line from where they leave.
 - **The tractive system outside the TSAC** (`systems.json` `hv`, its rows
@@ -2807,7 +2914,7 @@ its datasheet envelope and the stage's receipt says so.
 | rim shells, Keizer KA-08-07-8 / KA-08-08-9 | keizerwheels.com CAD zips | **imported** (`corner_wheel.build_rim`) |
 | tire, Hoosier 43075 | none published | drawn from Hoosier's catalogue section (its own part now) |
 | caliper, ISR 22-049 | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; its length and width stay ESTIMATED (80 x 46): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
-| motor, AMK DD5-14-10-POW-18600-B5 | amk-motion.com FSE R25 documentation: step-file_motor_a2370dd_dd5.zip | **not changed** (another round owns its packaging): compared, see below |
+| motor, AMK DD5-14-10-POW-18600-B5 | amk-motion.com FSE R25 documentation: step-file_motor_a2370dd_dd5.zip | the envelope taken from it by the systems round (`fs_corner.MOTOR`; [the corner in motion](#the-corner-in-motion)) |
 | inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | drawn; checked against the STEP: two units on one 339 x 180 x 20 cold plate (as drawn), one above and one below it, 341 x 186 x 244.5 over all; each unit 112.2 over the plate (drawn 111). The envelope holds it; placing the STEP is left (plan item 7) |
 | BSPD current sensor, LEM DHAB S/124 | lem.com 3d_drawing 90.B6.99.118.0 (STEP + IGES) | drawn (its mass corrected) |
 
@@ -2860,17 +2967,15 @@ light (283 x 25 x 11), the Setrab's end tanks (~32.5, drawn 20; no 154 mm
 core in the series). Not public: the Sensata inertia switch's outline,
 the ISR caliper's body.
 
-**The motor against AMK's data** (reported, not changed: its packaging is
-another round's): AMK's dimensional drawing (PDK 205481 2022/15 p. 19)
+**The motor against AMK's data** (the systems round took the STEP's
+envelope: [the corner in motion](#the-corner-in-motion)): AMK's dimensional drawing (PDK 205481 2022/15 p. 19)
 gives the housing dia 95.9, **110 mm long behind a 5 mm flange**, a dia
 55 j6 spigot 3 deep, the spline 17.7 proud of the flange face, 4 x M4 on
 dia 80 and 4 x 10 slots on dia 88 at the front, and at the back the M12
 encoder connector's box reaching 65 mm from the axis (the housing's
 radius is 48) with the power cable leaving 40 mm below the axis; the
-model's motor is a plain dia 95.9 x 102 cylinder (`fs_corner._STACK`;
-`MOTOR["length_mm_est"]` says 130 and "not published"). AMK's STEP of
-the R25 motor (`vendor/amk_fse_r25/`, imported for the comparison only)
-is 166.3 long over everything: the stator housing dia 95.9 x 115 (13 mm
+model's motor was a plain dia 95.9 x 102 cylinder. AMK's STEP of
+the R25 motor (`vendor/amk_fse_r25/`) is 166.3 long over everything: the stator housing dia 95.9 x 115 (13 mm
 more than the model's), the rear cover with the M12 connector and the M16
 cable gland 24.8 behind it, inside the housing's diameter (the R25 has no
 box standing out, unlike the 2022 drawing), and the splined shaft 26.5
@@ -2983,11 +3088,28 @@ the rack from stop to stop at full rebound, ride height and full bump
 (`lock_*` studies). Rear: over travel and roll. Pairs are screened by box
 over the study's poses, then clearance requirements check them: the wheel
 to 5 mm (T 2.6.4, T 2.8.3), the rest of the corner to 2 mm. The least
-wheel gap is 6.2 mm (front lower wishbone at bump and lock). **Open:** the
-motor end caps clash with the upper wishbone at full bump and lock, and
-with the tie rod at full rebound and the stop (`corner in motion
-(packaging)` fails: 2.0 and 0.9 mm^3); the fix is the end cap's outline
-trimmed there, or a bump rubber ending jounce at 28-30 mm. In the car,
+wheel gap is 6.2 mm (front lower wishbone at bump and lock).
+
+**Open: the real motor does not fit the front corner's links.** The model's
+motor was a plain dia 95.9 x 102 cylinder; it is now AMK's own envelope
+(`fs_corner.MOTOR`, from the R25 STEP: the housing 95.9 x 115 in the
+sleeve, which grows 13 mm inboard with it, the rear cover 89.9 x 20 and
+its adapter plate standing 24.8 out of the housing on the axis). Its
+rear cover's rim is 0.82 mm into the tie rod at full rebound and lock and
+0.86 mm into the upper wishbone at full bump and lock (the rear: 0.02 into
+the pushrod over the travel); it is a bought part, and the corner's stack
+cannot move outboard (`fs_corner.STACK_SHIFT` is already at the rim's
+limit), so the fix is the links' (the tie rod's and the upper wishbone's
+inner points: a kinematics change for the suspension's own round, its
+targets re-checked) or a shorter motor. With the old cylinder the end cap
+was what met them, and a bevelled, relieved rim fixed it (2.9 / 3.4 mm,
+this round's first pass). The end cap is now a ring round the rear cover
+(its boss on the housing's rear shoulder, the coolant ports on two lobes
+at r 54, the brake union's ear as before) and the lead leaves from the
+motor's own M16 gland in the rear cover's face; the motor is held at its
+front (AMK's 4 x M4 on dia 80, not modelled). The ring's own fastening is
+open: three screws into lugs on the sleeve's end met the lower wishbone
+and the tie rod's end at full rebound and lock. In the car,
 `car_wheels_over_motion` does the same against the wings, bodywork and
 frame by posing the car, since a requirement does not follow a flexible
 placement's inner poses.
