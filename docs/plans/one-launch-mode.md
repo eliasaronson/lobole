@@ -201,6 +201,23 @@ refusal. `ui_action` keeps its own: it needs a window.
     driver (docs/packaging/README.md#the-headless-appimage), so lavapipe is
     its only renderer. The image's closure growth is measured and written
     beside its size figure.
+  - The image also renders on the host's GPU when it is given one. It
+    carries all of nixpkgs Mesa's Vulkan drivers (radv, anv and lavapipe
+    come from the same package), so an AMD or Intel GPU passed in with
+    `--device /dev/dri` is found by its own manifest, and the device pick
+    already prefers a real GPU to lavapipe. NVIDIA's driver is not in Mesa:
+    the NVIDIA container toolkit (`--gpus all`,
+    `NVIDIA_DRIVER_CAPABILITIES=graphics,compute`) mounts the host's driver
+    into the container under `/usr/lib/x86_64-linux-gnu`, its manifest under
+    `/usr/share/vulkan/icd.d` or `/etc/vulkan/icd.d`, where a nix-built
+    loader never looks. The image's entry point is a small wrapper that adds
+    those manifest directories to `VK_ADD_DRIVER_FILES` and the library
+    directory to `LD_LIBRARY_PATH` when they exist, and changes nothing when
+    they do not. The image holds no other `/usr/lib`, so that path can only
+    load what the toolkit mounted. `ping.renderer` names the device, so a
+    client can tell a GPU from lavapipe. The GPU also serves the FEM and
+    topology-optimisation compute paths, which use the same device.
+    docs/packaging/README.md gets one `docker run` line per vendor.
   - `packaging/appimage/smoke.sh` and `tools/release-smoke.py`: each
     artifact's smoke takes one `screenshot` and compares `ping.renderer`.
 - **Docs, when it lands:** `docs/rendering/README.md` (the offscreen section
@@ -250,6 +267,12 @@ refusal. `ui_action` keeps its own: it needs a window.
 - **Packages.** `docker run` the image and take a screenshot through the
   published port. The `nix bundle` AppImage does the same on a stock Ubuntu
   container (`tools/ci-local.sh`).
+- **The image on a GPU.** On a host with an NVIDIA GPU and the container
+  toolkit, `docker run --gpus all` the image: `ping.renderer` names the GPU,
+  not lavapipe, and a screenshot and a GPU topology-optimisation study both
+  run. On a host with an AMD or Intel GPU, the same with
+  `--device /dev/dri`. Without either flag it still names lavapipe. CI has
+  no GPU, so CI checks only the lavapipe case.
 
 ## Risks
 
@@ -281,5 +304,6 @@ refusal. `ui_action` keeps its own: it needs a window.
    go; `--offscreen` is refused. `smoke_app`, the launch sites, tools, CI and
    python move in the same change, which is the one that cannot be split.
 4. The bench workloads and the A/B against 0.4.
-5. The flake's wrapped package, the image, the bundle and their smokes.
+5. The flake's wrapped package, the image (Mesa's drivers and the NVIDIA
+   wrapper), the bundle and their smokes.
 6. Docs, and this plan is deleted.
