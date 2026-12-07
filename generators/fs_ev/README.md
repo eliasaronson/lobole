@@ -1868,14 +1868,14 @@ hoses are cut 305 mm (were 320: the extra length lay on the floor; they
 reach over the travel with 4 % to spare). The front tails keep their via
 points: without them the solve folds them into the radiator (-9 mm),
 a dodge larger than its steer reach. The LV loom states the default 5
-mm now and does not hold it: at (1170, -70, 285) its branch off the VCU's
-right plug (the plug faces the firewall, 64 mm short of it; the leg runs
-out toward it and turns up on its bend to the junction over the plugs)
-reads 0.05 mm off the firewall's FR4 (the plan had it at the grommet; the
-grommet passes). Moving the junction 27.5 mm aft made it worse (-0.11,
-and a 26.5 mm bend at the grommet); the fix is the VCU 15 mm further
-forward on the LV plate (its front spacer moved) or a 90 deg backshell on
-its plugs ([the plan](../../docs/plans/route-clearance-solve.md)). The car
+mm now. Where the plan had it 1.7 mm into the firewall's FR4, the cause
+was the VCU's right plug's leg (the plug faced the firewall 64 mm short of
+it and the leg bulged toward it on its way up), not the grommet: the VCU
+is 21 mm further forward on the LV plate now (the plate's front edge and
+its front spacer with it), and the firewall passes. What is left is at
+the front: the trunk, between the seat's side and the front TS duct at
+(287, -214, 312), holds 2.0 mm of its 5 (lowering it 7 mm there met the
+seat at 0.4) ([the plan](../../docs/plans/route-clearance-solve.md)). The car
 stage's routes step, 34 runs stating a clearance among them, takes
 13-24 s.
 
