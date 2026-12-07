@@ -1629,7 +1629,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     CHECK(imp->placement.rotateDeg == vec("import_rotate_deg"));
     CHECK(imp->placement.scale == expect.value("import_scale", 1.0));
   }
-  // vNEXT: an Import's stored copy of its file, and split_shells. Lost on
+  // v267: an Import's stored copy of its file, and split_shells. Lost on
   // a round trip, a part whose file is gone opens with no bodies.
   if (expect.contains("import_stored")) {
     const ImportFeature* imp = nullptr;

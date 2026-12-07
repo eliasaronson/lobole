@@ -1137,7 +1137,7 @@ public:
   }
   ReadOptions Options() const { return {lengthUnit, representation, minSides}; }
 
-  // The document's own copy of the file (vNEXT, `stored`): the name of a
+  // The document's own copy of the file (v267, `stored`): the name of a
   // document asset holding the bytes `path` had when they were last stored,
   // content-addressed by ContentHash (StoredAssetName). With `path` gone --
   // a deleted worktree, a project opened on another machine -- the import
@@ -1151,7 +1151,7 @@ public:
   // Whether `stored` holds what `path` holds now (or `path` is gone and the
   // copy stands in): false asks the save to store the file again.
   [[nodiscard]] bool StoredIsCurrent() const;
-  // Each open shell (and loose face) of a product a body of its own (vNEXT,
+  // Each open shell (and loose face) of a product a body of its own (v267,
   // `split_shells`): a surfaces-only STEP of 47 shells came in as ONE open
   // body, the damper's body and its shaft together.
   bool splitShells = false;

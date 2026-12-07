@@ -1262,9 +1262,9 @@
       "source": "tests/golden/v245-spherical-parts.json"
     },
     {
-      "design": "golden/vNEXT-import-stored",
+      "design": "golden/v267-import-stored",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-import-stored.json"
+      "source": "tests/golden/v267-import-stored.json"
     },
     {
       "design": "generator/gear",

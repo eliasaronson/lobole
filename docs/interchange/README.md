@@ -121,7 +121,7 @@ session's read of it rather than reading it again (both below).
 - **Open shells, one body each.** A surfaces-only product (a STEP's
   `SHELL_BASED_SURFACE_MODEL`, an IGES that did not sew) comes in as ONE
   body of open shells: Öhlins' damper, 47 shells, its body and its shaft
-  together. `split_shells: true` (vNEXT, on the feature: `modify_feature` after
+  together. `split_shells: true` (v267, on the feature: `modify_feature` after
   `import_step`, or `add_feature`) makes each open shell, loose face and solid of such a
   product a body of its own, named after the product (or the feature) and
   numbered, and the warning says how many. Default off: one body a product.
@@ -158,7 +158,7 @@ bodies, its baked geometry not used because the hash of a missing file
 differs. So the document keeps a copy of the bytes: `ui::StoreImportFiles`,
 run when the import lands and before every project save, puts each Import's
 file into the part's asset store as `import-<content hash>.<ext>` and names
-it on the feature (`stored`, vNEXT), again whenever the file changed. With
+it on the feature (`stored`, v267), again whenever the file changed. With
 the file gone, `ContentHash` answers the hash the copy's name carries --
 the chain, and with it the baked geometry, are unchanged -- and `Execute`
 builds from the copy (written to a temporary file for the reader, which

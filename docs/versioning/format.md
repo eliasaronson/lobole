@@ -397,6 +397,7 @@ here; the golden corpus and git history cover them.
 | 264 | A drawing view may be a harness: `harness: {route, root}`, a route of its source assembly laid out flat from one of its ends (both whole ids, neither 0; an unknown key refused), and a note's `table` takes `wires` and `spools`, that view's loom ([../drawings/README.md#harness-views](../drawings/README.md#harness-views)). Golden `v264-harness-view`. |
 | 265 | Material slug `epp_foam` ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `v265-materials-epp-foam` |
 | 266 | Fastener `standard: "iso4014"`, a hex head bolt threaded over its last b only ([parts](../parts/README.md#partly-threaded-bolts)); an older build refuses the standard by name. Golden `v266-fastener-iso4014` |
+| 267 | An `Import` may carry `stored`: the name of a document asset `import-<content hash>.<ext>` holding a copy of its file, which it builds from when `path` is gone (`assets/` in the directory form, the `assets` map in a single file), and `split_shells: true`, a body for each open shell or loose face of a surfaces-only product ([interchange](../interchange/README.md#the-file-is-kept-in-the-document)). A `stored` not naming an `import-` asset, a missing asset or a `split_shells` that is not a boolean is refused; an older build refuses the keys. Golden `v267-import-stored` |
 
 ## Pending changes
 
@@ -406,7 +407,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | An `Import` may carry `stored`: the name of a document asset `import-<content hash>.<ext>` holding a copy of its file, which it builds from when `path` is gone (`assets/` in the directory form, the `assets` map in a single file), and `split_shells: true`, a body for each open shell or loose face of a surfaces-only product ([interchange](../interchange/README.md#the-file-is-kept-in-the-document)). A `stored` not naming an `import-` asset, a missing asset or a `split_shells` that is not a boolean is refused; an older build refuses the keys. Golden `vNEXT-import-stored` |
 
 ## Paths in a project
 

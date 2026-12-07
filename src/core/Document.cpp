@@ -431,7 +431,7 @@ nlohmann::json KeyOf(const Feature& f,
   // keeps its path in the hash, so it still differs from one that can.
   if (const auto* imp = dynamic_cast<const ImportFeature*>(&f))
     if (const size_t content = imp->ContentHash(); content != 0) {
-      // ... nor whether the document keeps a copy of it yet (vNEXT): the
+      // ... nor whether the document keeps a copy of it yet (v267): the
       // copy is what the file was, and the hash says so.
       fj.erase("stored");
       fj.erase("path");

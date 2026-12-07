@@ -1590,9 +1590,9 @@ json FeatureToJson(const Feature& feature) {
     if (pl.scale != 1.0 || !import->scaleExpr.empty()) // v213; absent = 1
       j["scale"] = pl.scale;
     WriteExprText(j, "scale", import->scaleExpr); // v224
-    if (!import->stored.empty()) // vNEXT; absent = the file only
+    if (!import->stored.empty()) // v267; absent = the file only
       j["stored"] = import->stored;
-    if (import->splitShells) // vNEXT; absent = one body a product
+    if (import->splitShells) // v267; absent = one body a product
       j["split_shells"] = true;
   } else if (auto* tf = dynamic_cast<const TemplateFeature*>(&feature)) {
     // v161 (docs/modeling/templates.md). The definition rides in full, so
@@ -3918,7 +3918,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       importplace::ReadScale(j.at("scale"), imp->placement, "Import");
     imp->scaleExpr = ReadExprText(j, "scale");   // v224
     imp->turnExpr = ReadExprText(j, "turn_deg"); // v224
-    if (j.contains("stored")) {                  // vNEXT
+    if (j.contains("stored")) {                  // v267
       const json& st = j.at("stored");
       if (!st.is_string() || st.get<std::string>().rfind("import-", 0) != 0)
         throw std::runtime_error(
@@ -3927,7 +3927,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             st.dump());
       imp->stored = st.get<std::string>();
     }
-    if (j.contains("split_shells")) { // vNEXT
+    if (j.contains("split_shells")) { // v267
       const json& sp = j.at("split_shells");
       if (!sp.is_boolean())
         throw std::runtime_error("Import: split_shells is true or false, not " +

@@ -594,7 +594,7 @@ std::set<std::string> ReferencedAssets(const Feature& f) {
   if (auto* d = dynamic_cast<const DerivedFeature*>(&f))
     for (const DerivedBody& b : d->snapshot)
       names.insert(b.asset);
-  // An Import's copy of its file (vNEXT).
+  // An Import's copy of its file (v267).
   if (auto* imp = dynamic_cast<const ImportFeature*>(&f);
       imp != nullptr && !imp->stored.empty())
     names.insert(imp->stored);
