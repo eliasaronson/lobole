@@ -11,9 +11,11 @@ Every dimension comes from a few choices in `fs_spec.py` and carries its
 source: a rule ID, a datasheet, or the computation it came from. What the app
 measures is the app's; what the generator computes itself is labelled so.
 
-What is not built yet (the motor's and the inverter's vendor STEPs, the
-dampers' fit to the rocker layout, the envelopes the datasheets corrected)
-is in [the plan](../../docs/plans/formula-student-ev.md).
+What is not built yet (the inverter's vendor STEP, the envelopes the
+datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
+what the dynamics round left (the front roll centre's migration, the
+motor's rear end against two links, the wing under braking, the
+followers of the moved parts) in [its own](../../docs/plans/fs-dynamics.md).
 
 ## Running it
 
@@ -1061,6 +1063,9 @@ section on the centre plane through the cockpit (driver, seat, pedals,
 steering column, firewall, the TSAC's cells), and `front_steer.mp4`, the
 front suspension steered lock to lock with its four corners (the
 suspension's own study; a study cannot be driven from the car's assembly).
+`renders/dyn-round/` (`closeups.py --prefix renders/dyn-round/dyn`): the
+dampers front and rear on their rockers, the pickups, the rear plane from
+behind, the front corner's inboard end, the front motor's coolant.
 
 ## The systems
 
@@ -3505,6 +3510,40 @@ lateral limit and the friction ellipse by `dynamics.json`'s `lat_grip`
 at 5 m/s, 0.92 at 20, 0.88 at 35), and its sensitivity table has the
 distribution +-2 %; `laptime.json` `lat_grip` gives skidpad, autocross and
 endurance with it and without.
+
+### The dynamics round in the car (2026-12-07)
+
+The car with this round's suspension, frame and springs: **254.5 kg**
+(255.2 with the allowance; 251.4 before: the frame +1.9 with its rung,
+posts and thicker rear rails, the solid bars and the springs), **329.5
+with the driver, CoG z 260.7, 46.7 % front**; the tilt's front lifts at
+63.9 deg. The rules report: 135 of 141 pass; EV 4.10.8 as before, and T
+13.1.6 / EV 4.8.3 newly, the push bar's board no longer held by its
+eyes on the wider rear plane (`equipment.json` `app.attachment`); of the
+extra rows the brake hoses (T 6.1.8), the coolant hoses (T 7.2), the front
+motor leads, the corner in motion and three dynamics rows fail.
+
+**The clash sweep reads 78 pairs to resolve**, each the follower of a
+moved part (`car.json` `clash.exact`, class TO RESOLVE):
+
+- the front motor's coolant tails, laid through their old points to the
+  ports' new places (20 / 160 deg), cross each other and the front
+  damper's body and spring; the rear tails meet the rear upper wishbone
+  and a brake hose's end (`fs_systems.TAIL_VIAS`);
+- the front rocker and the damper eye's long bolt against the front upper
+  wishbone's front pivot's tab and its bolt (the rocker's damper arm,
+  pitched 20 deg down, passes the tab: the search held the moving parts
+  22 mm off each pivot, not off its tab's ears);
+- the front motor lead (phase cables) against the pushrod;
+- the footwell cover against the frame and the upper front pivot's tab
+  (the post it is clamped to moved back 47 mm);
+- the rear bay's harness clips, stud tabs, P-clips, spacers and the LV
+  harness at their old fixed points against the panel's members, which
+  moved out 50 mm, and the firewall's stand-offs against the new rear
+  floor post;
+- the rear jacking bar against the N's centre diagonal, a rear wing
+  stay's clevis against its mount, the ARB journals' 61802 against the
+  frame (0.03 cm^3), two M12 heads in the front side panels.
 
 ## What the app cannot do, and what the generator does instead
 

@@ -37,8 +37,26 @@ springs from the catalogue. This is what did not close.
   at Öhlins' dimensions (`fs_hardpoints.DAMPER_ENV`).
 - **What holds the motor's end cap** is open (README "The corner in
   motion").
+- **The followers of the moved parts** (README "The dynamics round in the
+  car"): the car's clash sweep reads 78 pairs to resolve; the front and
+  rear motors' coolant tails (laid through their old points to the
+  ports' new places), the front motor lead against the pushrod (and its
+  fold, T 6.1.8's front brake hose, T 7.2's hoses), the front rocker
+  against the upper front pivot's tab, the footwell cover round its moved
+  post, the rear bay's harness clips and tabs at their old fixed points
+  on a panel 50 mm wider, the push bar's board (T 13.1.6, EV 4.8.3), the
+  rear jacking bar against the N's centre diagonal. The LV loom's trunk
+  by the seat and the front TS duct (2.0 of 5 mm) was not reached.
 
 ## The shape of the fix
+
+0. **The followers**, each in its module (`fs_systems` TAIL_VIAS and the
+   harness's clip points from the frame's members by place, as
+   `fs_systems.member` does with "@x"; `fs_hv` the cover; `fs_brakes`
+   the front hose's length; `fs_safety` the jacking bar's mounts off the
+   N's members; `fs_equipment` the push bar's board), and the search's
+   moving parts held off the pivots' tabs as built (their ears and
+   bolts), not a sphere round the pivot.
 
 1. **The end cap and the sleeve's end** (`corner_mounting`,
    `corner_upright`): a smaller cap rim at the sleeve's end (the sleeve's
