@@ -2233,6 +2233,15 @@ const char* CheckStatusStr(BRepCheck_Status s) {
     return "invalid tolerance";
   case BRepCheck_CheckFail:
     return "check failed (fatal)";
+  // The last three were "invalid geometry": a front wing's fuse that
+  // OpenCASCADE broke (its union weighing more than both operands together)
+  // was refused for a sub-shape its solid does not hold, and said nothing.
+  case BRepCheck_SubshapeNotInShape:
+    return "a sub-shape outside the shape that lists it";
+  case BRepCheck_EnclosedRegion:
+    return "a face region enclosed by another";
+  case BRepCheck_InvalidPolygonOnTriangulation:
+    return "invalid polygon on triangulation";
   default:
     return "invalid geometry";
   }
