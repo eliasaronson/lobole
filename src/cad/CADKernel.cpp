@@ -341,6 +341,7 @@ struct LocatedBoxCache {
     glm::dvec3 min{0.0}, max{0.0};
   };
   static constexpr size_t kCapacity = 1024;
+  size_t capacity = kCapacity; // SetSharedTightBoxCapacityForTest
   std::mutex mutex;
   std::unordered_map<Key, Entry, KeyHash> entries;
   std::deque<Key> order; // insertion order, for eviction
@@ -370,7 +371,7 @@ struct LocatedBoxCache {
     std::lock_guard<std::mutex> lock(mutex);
     if (entries.find(k) == entries.end()) {
       order.push_back(k);
-      while (order.size() > kCapacity) {
+      while (order.size() > capacity) {
         entries.erase(order.front());
         order.pop_front();
       }
@@ -533,6 +534,24 @@ void CADShape::RememberTightBox(const CADShape& shape, const glm::dvec3& min,
 }
 
 bool CADShape::HasTightBox() const { return m_boxValid[1]; }
+
+namespace {
+thread_local size_t t_tightBoxesComputed = 0;
+} // namespace
+
+size_t CADShape::TightBoxesComputedOnThisThread() {
+  return t_tightBoxesComputed;
+}
+
+void CADShape::SetSharedTightBoxCapacityForTest(size_t capacity) {
+  LocatedBoxCache& b = TheLocatedBoxCache();
+  std::lock_guard<std::mutex> lock(b.mutex);
+  b.capacity = capacity == 0 ? LocatedBoxCache::kCapacity : capacity;
+  while (b.order.size() > b.capacity) {
+    b.entries.erase(b.order.front());
+    b.order.pop_front();
+  }
+}
 
 size_t CADShape::SharedTightBoxCount() { return TheLocatedBoxCache().Size(); }
 
@@ -925,6 +944,7 @@ void CADShape::GetBoundingBox(glm::dvec3& min, glm::dvec3& max,
     // Face by face (AddTight): AddOptimal bounds a trimmed elementary face
     // by its UV rectangle, more of the sphere than a cut left.
     AddTight(m_shape, box, /*memo=*/true);
+    t_tightBoxesComputed++;
   } else {
     BRepBndLib::Add(m_shape, box, /*useTriangulation=*/Standard_False);
   }
@@ -974,6 +994,7 @@ void CADShape::WarmTightBoxes(const std::vector<const CADShape*>& shapes) {
     }
     return;
   }
+  t_tightBoxesComputed += items.size(); // a failed one is counted again
   // One group per TShape, as PrewarmTessellations groups its meshing: two
   // located copies of one TShape are bounded by the same worker.
   std::unordered_map<const void*, std::vector<size_t>> byTShape;

@@ -15,6 +15,7 @@
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <thread>
 #include <unordered_set>
@@ -313,8 +314,22 @@ glm::vec4 LargestFreeRect(const glm::vec4& view,
   return best;
 }
 
-bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
-                        bool tight) {
+namespace {
+// How a scene is bounded: by the cheap boxes, by the exact ones (computed
+// where missing), or by the exact ones where the shape already holds one
+// and the cheap ones elsewhere -- what a finish on the frame reads, which
+// computes nothing (FitCameraOnOpen).
+enum class BoundsMode { Loose, Tight, KnownTight };
+
+bool SceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
+                 BoundsMode mode) {
+  const bool tight = mode == BoundsMode::Tight;
+  const auto bodyBounds = [mode](const Body& body, glm::dvec3& lo,
+                                 glm::dvec3& hi) {
+    BodyBounds(body, lo, hi,
+               mode == BoundsMode::Tight || (mode == BoundsMode::KnownTight &&
+                                             body.shape.HasTightBox()));
+  };
   glm::dvec3 min(DBL_MAX), max(-DBL_MAX);
   bool any = false;
   if (state.assembly) {
@@ -350,7 +365,7 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
           inst.world;
       for (const auto& body : part->GetBodies()) {
         glm::dvec3 bmin, bmax;
-        BodyBounds(body, bmin, bmax, tight);
+        bodyBounds(body, bmin, bmax);
         for (int c = 0; c < 8; c++) { // transform all 8 corners
           const glm::dvec3 corner((c & 1) ? bmax.x : bmin.x,
                                   (c & 2) ? bmax.y : bmin.y,
@@ -372,7 +387,7 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
     }
     for (const auto& body : state.document->GetBodies()) {
       glm::dvec3 bmin, bmax;
-      BodyBounds(body, bmin, bmax, tight);
+      bodyBounds(body, bmin, bmax);
       min = glm::min(min, bmin);
       max = glm::max(max, bmax);
       any = true;
@@ -434,7 +449,7 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
     // A simulation tab draws its subject, already placed (SimSubjectBodies).
     for (const Body& body : SimSubjectBodies(state)) {
       glm::dvec3 bmin, bmax;
-      BodyBounds(body, bmin, bmax, tight);
+      bodyBounds(body, bmin, bmax);
       min = glm::min(min, bmin);
       max = glm::max(max, bmax);
       any = true;
@@ -444,6 +459,13 @@ bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
   outMin = glm::vec3(min);
   outMax = glm::vec3(max);
   return any;
+}
+} // namespace
+
+bool VisibleSceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
+                        bool tight) {
+  return SceneBounds(state, outMin, outMax,
+                     tight ? BoundsMode::Tight : BoundsMode::Loose);
 }
 
 namespace {
@@ -736,12 +758,36 @@ struct FitWarmItem {
 // Fewer bodies than this without an exact box are bounded on the frame, as
 // before: the job is for the big assembly, whose bounding was a second.
 constexpr size_t kFitWarmMinBodies = 48;
+// How many rounds the job runs before the finish frames on what it has:
+// a round finds the bodies that appeared while the one before ran (the
+// routes an open solves off the frame rewrite their parts), and a model
+// that keeps changing is framed on the cheap boxes where it has no exact
+// one rather than bounded on the frame.
+constexpr int kFitWarmRounds = 3;
 // A quarter of the cores: the open also starts the tessellation job (half
 // of them, at most 8), and the frame needs one. On every core the two jobs
 // starved the main thread -- a 0.5 s frame where the open's own had gone.
 size_t kFitWarmThreads() {
   return std::max<size_t>(1, std::thread::hardware_concurrency() / 4);
 }
+
+// The visible part bodies of the assembly in front with no exact box on
+// THE DOCUMENT'S OWN shape, each shape once.
+std::vector<const CADShape*> ShapesWithoutTightBox(AppState& state) {
+  std::vector<const CADShape*> out;
+  std::unordered_set<const void*> seen;
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
+    if (inst.visible && inst.part != nullptr)
+      for (const Body& body : inst.part->GetBodies())
+        if (!body.IsMesh() && body.shape.IsValid() &&
+            !body.shape.HasTightBox() && seen.insert(&body.shape).second)
+          out.push_back(&body.shape);
+  return out;
+}
+
+void StartFitWarm(AppState& state, std::vector<CADShape> missing,
+                  const glm::vec3& eye, const glm::vec3& target, uint64_t asmId,
+                  int round, double secondsBefore);
 } // namespace
 
 void FitCameraOnOpen(AppState& state) {
@@ -751,15 +797,9 @@ void FitCameraOnOpen(AppState& state) {
   // capture or a script reads the framing the open left, which must be the
   // exact one (render_pixel_smoke, a still's framing).
   std::vector<CADShape> missing;
-  if (state.assembly && state.window != nullptr) {
-    std::unordered_set<const void*> seen;
-    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
-      if (inst.visible && inst.part != nullptr)
-        for (const Body& body : inst.part->GetBodies())
-          if (!body.IsMesh() && body.shape.IsValid() &&
-              !body.shape.HasTightBox() && seen.insert(&body.shape).second)
-            missing.push_back(body.shape);
-  }
+  if (state.assembly && state.window != nullptr)
+    for (const CADShape* s : ShapesWithoutTightBox(state))
+      missing.push_back(*s);
   if (missing.size() < kFitWarmMinBodies) {
     FitCameraToDocument(state);
     return;
@@ -773,6 +813,19 @@ void FitCameraOnOpen(AppState& state) {
   if (!VisibleSceneBounds(state, lo, hi, /*tight=*/false))
     return;
   FitCameraToBox(state, lo, hi);
+  const uint64_t asmId =
+      state.activePart >= 0 &&
+              static_cast<size_t>(state.activePart) < state.parts.size()
+          ? state.parts[state.activePart].id
+          : 0;
+  StartFitWarm(state, std::move(missing), state.camera->GetPosition(),
+               state.camera->GetTarget(), asmId, 1, 0.0);
+}
+
+namespace {
+void StartFitWarm(AppState& state, std::vector<CADShape> missing,
+                  const glm::vec3& eye, const glm::vec3& target, uint64_t asmId,
+                  int round, double secondsBefore) {
   constexpr const char* kKind = "fit-warm";
   CancelBackgroundJobs(state, kKind);
   auto items = std::make_shared<std::vector<FitWarmItem>>();
@@ -811,42 +864,77 @@ void FitCameraOnOpen(AppState& state) {
         kFitWarmThreads());
     raw->done.store(true); // last
   });
-  const glm::vec3 eye = state.camera->GetPosition();
-  const glm::vec3 target = state.camera->GetTarget();
-  const uint64_t asmId =
-      state.activePart >= 0 &&
-              static_cast<size_t>(state.activePart) < state.parts.size()
-          ? state.parts[state.activePart].id
-          : 0;
-  job->finish = [items, raw, eye, target, asmId](AppState& st) -> bool {
+  job->finish = [items, raw, eye, target, asmId, round,
+                 secondsBefore](AppState& st) -> bool {
     if (raw->cancel.load())
       return true;
-    size_t remembered = 0;
-    for (const FitWarmItem& w : *items)
-      if (w.ok) {
-        CADShape::RememberTightBox(w.key, w.lo, w.hi);
-        remembered++;
-      }
+    const double seconds =
+        secondsBefore + std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - raw->started)
+                            .count();
     const bool sameTab = st.assembly && st.activePart >= 0 &&
                          static_cast<size_t>(st.activePart) < st.parts.size() &&
                          st.parts[st.activePart].id == asmId;
+    // The boxes go onto the DOCUMENT'S shapes, found by identity and
+    // placement. Remembered only on the job's handles, they reached the
+    // documents through the shared memo, which holds 1024: on the FS car
+    // (2137 bodies) the rest were bounded again here, on the frame, 2 to
+    // 6 s (docs/assemblies/README.md#opening-a-big-assembly).
+    std::map<std::pair<const void*, uint64_t>, const FitWarmItem*> byShape;
+    for (const FitWarmItem& w : *items)
+      if (w.ok) {
+        CADShape::RememberTightBox(w.key, w.lo, w.hi); // the shared memo too
+        byShape[{w.key.GeometryId(), w.key.PlacementId()}] = &w;
+      }
+    size_t remembered = 0;
+    std::vector<CADShape> still;
+    if (sameTab)
+      for (const CADShape* s : ShapesWithoutTightBox(st)) {
+        const auto it = byShape.find({s->GeometryId(), s->PlacementId()});
+        if (it != byShape.end() && s->SameGeometryAs(it->second->key)) {
+          CADShape::RememberTightBox(*s, it->second->lo, it->second->hi);
+          remembered++;
+        } else {
+          still.push_back(*s);
+        }
+      }
     const bool untouched = st.camera &&
                            glm::length(st.camera->GetPosition() - eye) <=
                                1e-5f * (1.0f + glm::length(eye)) &&
                            glm::length(st.camera->GetTarget() - target) <=
                                1e-5f * (1.0f + glm::length(target));
-    if (sameTab && untouched)
-      FitCameraToDocument(st); // every box a memo now
+    if (!sameTab || !untouched) {
+      LOG_INFO("Assembly framing off the frame: {} bodies bounded in {:.2f} "
+               "s (the {}: kept)",
+               remembered, seconds,
+               sameTab ? "camera had moved" : "tab had changed");
+      return true;
+    }
+    // Bodies that appeared while it ran have no box yet: another round on
+    // the worker, not a bounding here.
+    if (!still.empty() && round < kFitWarmRounds) {
+      LOG_INFO("Assembly framing off the frame: {} bodies bounded, {} new "
+               "since, bounding those (round {})",
+               remembered, still.size(), round + 1);
+      StartFitWarm(st, std::move(still), eye, target, asmId, round + 1,
+                   seconds);
+      return true;
+    }
+    // Every box read is a memo now, or a cheap box where a body has none:
+    // nothing is bounded on the frame.
+    glm::vec3 lo, hi;
+    if (SceneBounds(st, lo, hi, BoundsMode::KnownTight))
+      FitCameraToBox(st, lo, hi);
     LOG_INFO("Assembly framed off the frame: {} bodies bounded in {:.2f} s{}",
-             remembered,
-             std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                           raw->started)
-                 .count(),
-             sameTab && untouched ? "" : " (the camera had moved: kept)");
+             remembered, seconds,
+             still.empty() ? ""
+                           : " (" + std::to_string(still.size()) +
+                                 " framed on their cheap boxes)");
     return true;
   };
   StartBackgroundJob(state, std::move(job));
 }
+} // namespace
 
 void FitCameraToWorldBox(AppState& state, const glm::vec3& min,
                          const glm::vec3& max) {

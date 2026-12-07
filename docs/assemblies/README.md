@@ -1518,8 +1518,19 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   of the cores: the tessellation job has half of them and the frame needs
   one, and on every core the two starved the main thread into 0.5 s
   frames. When it lands (1634 bodies in 3.6-3.8 s on the car) the boxes are
-  remembered on their shapes and the assembly is framed again on them,
-  unless the camera was moved meanwhile, when the framing is the user's.
+  remembered on the DOCUMENTS' shapes, found by identity and placement, and
+  the assembly is framed again on them, unless the camera was moved
+  meanwhile, when the framing is the user's. Remembered only on the job's
+  own handles they reached the documents through the shared memo, which
+  holds 1024 boxes: the car has 2137 bodies, and the finish bounded the
+  rest again on the frame, 2.1 s with the routes' saved runs and 5.3-6.5 s
+  without. A body that appeared while the job ran (a route the open
+  left to its own job rewrites its part) is bounded by another round of the
+  job, up to three; past that the finish frames such a body on its cheap
+  box. The finish computes no box: the GUI test counts them
+  (`CADShape::TightBoxesComputedOnThisThread`) with the shared memo made
+  smaller than the test's assembly
+  (`CADShape::SetSharedTightBoxCapacityForTest`).
   Measured windowed under Xvfb, three opens each, the machine otherwise
   busy (load 3-6): `open_project` 1.32-1.65 s before, 0.38-0.46 s after;
   the slowest ping in the 8 s after it 0.10-0.15 s before, 0.08-0.11 s

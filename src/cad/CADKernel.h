@@ -141,6 +141,14 @@ public:
   // ForgetSharedTightBoxes drops both memos.
   [[nodiscard]] static size_t SharedFaceBoxCount();
   static void ForgetSharedTightBoxes();
+  // How many entries the shared tight-box memo keeps (0: its own 1024). A
+  // test makes it small to stand for an assembly of more bodies than it
+  // holds, as the FS car's 2137 are.
+  static void SetSharedTightBoxCapacityForTest(size_t capacity);
+  // How many tight boxes have been COMPUTED on the calling thread (by
+  // GetBoundingBox or WarmTightBoxes; a memo read is not one): what a test
+  // counts to show that a finish on the frame bounds nothing.
+  [[nodiscard]] static size_t TightBoxesComputedOnThisThread();
   // Fills the tight-box memo of every shape here that has none yet, the
   // surfaces bounded on parallel::For workers: a caller about to read
   // hundreds of them (the camera fit over an assembly) waits for the

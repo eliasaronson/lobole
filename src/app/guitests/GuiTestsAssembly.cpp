@@ -377,6 +377,10 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
         ctx->Yield();
       IM_CHECK_EQ(fitJobs(), (size_t)0);
     };
+    // The shared memo holds fewer boxes than the assembly has bodies, as
+    // the FS car's 2137 outnumber its 1024: the boxes reach the document's
+    // own shapes, and the finish on the frame bounds none of them again.
+    CADShape::SetSharedTightBoxCapacityForTest(8);
     for (const bool move : {false, true}) {
       ctx->MenuClick("File/New");
       ctx->Yield();
@@ -395,7 +399,11 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
         moved = s_App->camera->GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f);
         s_App->camera->SetPivot(moved);
       }
+      // A COST check: no exact box is computed on this (the main) thread
+      // while the job runs and lands.
+      const size_t computed = CADShape::TightBoxesComputedOnThisThread();
       waitFit();
+      IM_CHECK_EQ(CADShape::TightBoxesComputedOnThisThread(), computed);
       const glm::vec3 eye = s_App->camera->GetPosition();
       const glm::vec3 target = s_App->camera->GetTarget();
       if (move) {
@@ -403,16 +411,18 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
         IM_CHECK_LT(glm::length(target - moved), 1e-4f);
         continue;
       }
-      // Framed on the exact boxes: fitting again changes nothing, and asks
-      // no box of the kernel.
+      // Every body's own shape holds its exact box...
+      for (const Body& b : ui::PartDocById(*s_App, partId)->GetBodies())
+        IM_CHECK(b.shape.HasTightBox());
+      // ...so fitting again changes nothing, and asks no box of the kernel.
       ui::FitCameraToDocument(*s_App);
+      IM_CHECK_EQ(CADShape::TightBoxesComputedOnThisThread(), computed);
       IM_CHECK_LT(glm::length(s_App->camera->GetPosition() - eye),
                   1e-3f * (1.0f + glm::length(eye)));
       IM_CHECK_LT(glm::length(s_App->camera->GetTarget() - target),
                   1e-3f * (1.0f + glm::length(target)));
-      for (const Body& b : ui::PartDocById(*s_App, partId)->GetBodies())
-        IM_CHECK(b.shape.HasTightBox());
     }
+    CADShape::SetSharedTightBoxCapacityForTest(0);
     std::filesystem::remove_all(dir);
   };
 
