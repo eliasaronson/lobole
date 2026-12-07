@@ -1255,44 +1255,60 @@ def build_parts(B, axle, g, J):
                                    j["c"] + dirn * O["e2e_file_mm"],
                                    "Öhlins TTX25 shaft")
                 continue
+            # drawn at Öhlins' dimensions (fs_hardpoints.DAMPER_ENV, their
+            # STEP's shells measured; the layout was cleared on these)
+            E_ = H.DAMPER_ENV
             if part == "damper_body":
                 e_rk = jt("rkd")["c"]
                 e2e = float(np.linalg.norm(e_rk - j["c"]))
-                # the head with its adjusters, the body tube, the collar
-                # the spring bears on (where the installed spring ends)
+                # the head with its adjusters, the body tube, the
+                # reservoir on its neck (toward the rocker search's
+                # choice), the preload collar where SETUP puts it
                 B.cyl("head", j["c"] + dirn * s0,
-                      j["c"] + dirn * (s0 + Dm["head_l"]), Dm["head_d"])
+                      j["c"] + dirn * E_["head"][1], 2 * E_["head"][2] - 4.0)
                 for k_, a_ in enumerate((0.0, math.pi)):
                     q_ = any_perp(dirn)
-                    c_ = j["c"] + dirn * (s0 + Dm["head_l"] / 2) + (
-                        math.cos(a_) * q_) * (Dm["head_d"] / 2 - 1.0)
+                    c_ = j["c"] + dirn * (s0 + 12.0) + (
+                        math.cos(a_) * q_) * (E_["head"][2] - 3.0)
                     B.cyl(f"adjuster {k_ + 1}", c_, c_ + math.cos(a_) * q_
-                          * 7.0, 9.0)
-                body_end = s0 + DAMPER_BODY_L
-                B.cyl("body", j["c"] + dirn * (s0 + Dm["head_l"]),
-                      j["c"] + dirn * body_end, Dm["body_d"])
-                c_at = e2e - Dm["seat_at"] - Dm["seat_t"] - \
-                    Dm["spring_l"] - Dm["collar_l"]
-                c_at = max(c_at, s0 + Dm["head_l"])
+                          * 5.0, 9.0)
+                B.cyl("body", j["c"] + dirn * (E_["head"][1] - 1.0),
+                      j["c"] + dirn * E_["body"][1], 33.9)
+                nres = mir(H.damper_frame(g)[1], s)
+                r0, r1 = E_["res_s"]
+                B.cyl("reservoir neck", j["c"] + dirn * (s0 + 10.0)
+                      + nres * 2.0, j["c"] + dirn * (s0 + 10.0) + nres
+                      * (E_["res_off"] + 1.0), 22.0)
+                B.cyl("reservoir", j["c"] + dirn * (s0 + 8.0) + nres
+                      * E_["res_off"], j["c"] + dirn * r1 + nres
+                      * E_["res_off"], 2 * E_["res_r"])
+                c_at = DY.SETUP[axle]["collar_mm"]
                 B.cyl("spring collar", j["c"] + dirn * c_at,
-                      j["c"] + dirn * (c_at + Dm["collar_l"]),
-                      Dm["collar_d"], Dm["body_d"])
-                spring_at = (j["c"] + dirn * (c_at + Dm["collar_l"]), dirn,
-                             e2e - Dm["seat_at"] - Dm["seat_t"]
-                             - c_at - Dm["collar_l"])
+                      j["c"] + dirn * (c_at + 20.0), 51.0, 33.9)
+                spring_at = (j["c"] + dirn * (c_at + 20.0), dirn,
+                             e2e - E_["seat_from_shaft_eye"] - c_at - 20.0)
+                DAMPER_PLACED[f"{ax}{s}"] = {
+                    "e2e_mm": round(e2e, 2), "collar_at_mm": round(c_at, 1),
+                    "spring_installed_mm": round(spring_at[2], 1),
+                    "spring": DY.SETUP[axle]["spring"],
+                    "reservoir_toward": [round(float(v), 3) for v in nres]}
             else:
-                B.cyl("shaft", j["c"] + dirn * s0, j["c"] + dirn * 70.0,
-                      DAMPER_SHAFT_D)
-                # the lower spring seat on the shaft's eye end, the bump
-                # rubber on the shaft above it
-                B.cyl("spring seat", j["c"] + dirn * Dm["seat_at"],
-                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]),
-                      Dm["seat_d"], DAMPER_SHAFT_D)
-                B.cyl("bump rubber",
-                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]),
-                      j["c"] + dirn * (Dm["seat_at"] + Dm["seat_t"]
-                                       + Dm["bump_l"]), Dm["bump_d"],
-                      DAMPER_SHAFT_D)
+                e2e = float(np.linalg.norm(jt("dmf")["c"] - j["c"]))
+                seat = E_["seat_from_shaft_eye"]
+                # the 8 mm shaft into the body (its end 126 from the frame
+                # eye), the spring's seat (a ring the body enters), the
+                # bump rubber on the shaft over a packer that ends the
+                # stroke at JOUNCE_MM (its top where the body's end stands
+                # at full bump)
+                B.cyl("shaft", j["c"] + dirn * s0,
+                      j["c"] + dirn * (e2e - E_["body"][1] + 15.0), 8.0)
+                B.cyl("spring seat", j["c"] + dirn * (seat - E_["seat_t"]),
+                      j["c"] + dirn * seat, 2 * E_["seat_r"], 36.0)
+                top = H.DAMPER_CLOSED_MM - E_["body"][1]
+                B.cyl("packer", j["c"] + dirn * s0,
+                      j["c"] + dirn * (top - 10.0), 20.0, 8.0)
+                B.cyl("bump rubber", j["c"] + dirn * (top - 10.0),
+                      j["c"] + dirn * top, 20.0, 8.0)
         # the spring: a helix of 5 mm wire from the collar to the seat
         B.part(f"damper_spring_{ax}{s}")
         sp_o, sp_ax, sp_len = spring_at

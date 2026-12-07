@@ -477,20 +477,24 @@ def main():
     W.build_tire(App(d))
     W.build_centre(App(d))
     tm.step("wheel and centre", t)
-    # the dampers: Öhlins' own model (vendor_step) when its STEP is in
-    # scratch/fs_ev/vendor/ (the layout is cleared on its envelope,
-    # fs_hardpoints.DAMPER_ENV, either way); else drawn
+    # the dampers: drawn at Öhlins' dimensions (fs_hardpoints.DAMPER_ENV,
+    # the envelope the layout is cleared on). Öhlins' own model (its STEP
+    # is open surface shells) comes in only with FS_EV_OHLINS_STEP=1, to
+    # look at: the app refuses an open body's mass (it encloses no volume),
+    # so a car carrying it cannot be weighed
     import vendor_step as VS
     t = time.time()
-    FS.OHLINS_BREP = VS.ohlins_breps(d)
+    FS.OHLINS_BREP = VS.ohlins_breps(d) if os.environ.get(
+        "FS_EV_OHLINS_STEP") == "1" else None
     tm.step("Öhlins model (cache)", t)
     receipt = {"what": "FS EV suspension, phase 4", "axles": {},
                "hardpoints": "generators/fs_ev/fs_hardpoints.json",
                "timing": tm.rows, "rim_from": rim_how,
                "damper_from": ("Öhlins' STEP (vendor_step.OHLINS: " +
                                VS.OHLINS["url"] + ")") if FS.OHLINS_BREP
-               else "drawn (Öhlins' STEP is not in "
-               "scratch/fs_ev/vendor/ohlins_ttx25_fsae)",
+               else "drawn at Öhlins' dimensions (fs_hardpoints."
+               "DAMPER_ENV; FS_EV_OHLINS_STEP=1 imports their STEP, which "
+               "the app cannot weigh: open shells)",
                "dampers": FS.DAMPER_PLACED}
     for axle in args.axles.split(","):
         ax = axle[0].upper()

@@ -1690,6 +1690,15 @@ def footwell_cover(D, g):
     def at_z(z):
         return da + (db - da) * (z - da[2]) / (db[2] - da[2])
     rd = dg["od"] / 2.0 + 0.6
+    # where the diagonal crosses the top and the bottom: through them (a
+    # slot), or, where its slot would cross the front end (the post moved
+    # back toward it: settle_posts), the front end moved behind it and no
+    # slot
+    xs = [float(at_z(z1)[0]), float(at_z(z0)[0])]
+    slots = True
+    if min(xs) - rd - 4.0 < x0 + 2.0:
+        x0 = max(x0, max(xs) + rd + 6.0)
+        slots = False
     t_al, t_in = DUCT_AL_T, DUCT_FR4_T
     # the duct's mouth through the rear end: the duct passes it, the
     # cover's aluminium folded onto the duct and riveted through to the
@@ -1706,15 +1715,15 @@ def footwell_cover(D, g):
         D.body(part, plate("top", (x0, y0, z1 + off), (1, 0, 0), (0, 1, 0),
                            rect(0, x1 - x0, 0, y1 - y0), t,
                            [(float(Qt[0]) - x0, float(Qt[1]) - y0,
-                             2 * rp),
+                             2 * rp)] + ([
                             SY.slot(float(dt[0]) - x0, float(dt[1]) - y0,
-                                    2 * rd + 8.0, 2 * rd)]))
+                                    2 * rd + 8.0, 2 * rd)] if slots else [])))
         D.body(part, plate("bottom", (x0, y1, z0 - off), (1, 0, 0),
                            (0, -1, 0), rect(0, x1 - x0, 0, y1 - y0), t,
                            [(float(Qb[0]) - x0, y1 - float(Qb[1]),
-                             2 * rp),
+                             2 * rp)] + ([
                             SY.slot(float(dbm[0]) - x0, y1 - float(dbm[1]),
-                                    2 * rd + 8.0, 2 * rd)]))
+                                    2 * rd + 8.0, 2 * rd)] if slots else [])))
         # the inboard side (normal -y)
         D.body(part, plate("inboard", (x0, y0 - off, z0), (1, 0, 0),
                            (0, 0, 1), rect(0, x1 - x0, 0, z1 - z0), t))

@@ -246,7 +246,12 @@ AXLE = {
 # outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
 # 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
 # the lock (the rack's stops, T 2.8.3).
-STEER_LOCK_DEG = 25.0
+STEER_LOCK_DEG = 23.0
+# 23, not 25 (the dynamics round, the plan's last lever): with the motor's
+# rear end and the rim held over the lock the front's migration could not
+# come inside 15 mm per degree at 25 (-16.2); at 23 the outer wheel turns
+# ~19.5 deg, a ~4.6 m radius at the outer wheel where the tightest
+# hairpin's line wants 4.4: the hairpin pays.
 BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
 #               BJ_R_MAX with room for +/-25 mm of caster offset)
 ROCKER_PUSH_ARM = 50.0
@@ -791,6 +796,66 @@ def _motor_local():
     return out
 
 
+WHEEL_GAP = 6.0      # T 2.6.4's 5 mm from the rim, and 1 for the facets
+# This model of the wheel reads ~6 mm under the app's clearance to the
+# rim (the corner stage's rows on the front: the upper wishbone 3.2 by the
+# app against -2.6 here, the tie rod 8.3 / 2.4, the lower wishbone 7.3 /
+# 1.8): the rim's lip is a flat ring here, its section curls. Its reading
+# is credited that much.
+RIM_MODEL_UNDER = 6.0
+_WHEEL_LOCAL = None
+
+
+def _wheel_local():
+    """The wheel and the upright, in the corner's frame as _motor_local:
+    the rim's inboard lip (Keizer's inner half: r 122-139 at u -102, its
+    barrel r 122 outboard of it), the tire's inboard sidewall (r 139-205
+    at u -106), and a proxy of the upright where its clevises and arms
+    stand inboard of the rim (r <= 100 from u -70 to -40)."""
+    global _WHEEL_LOCAL
+    if _WHEEL_LOCAL is not None:
+        return _WHEEL_LOCAL
+    import corner_wheel as W
+
+    def ring(r0, r1, u, step=3.0):
+        P = []
+        for r in np.arange(r0, r1 + 0.1, step):
+            n = max(24, int(2 * math.pi * r / step))
+            th = np.linspace(0, 2 * math.pi, n, endpoint=False)
+            P += [(u, r * math.cos(t), r * math.sin(t)) for t in th]
+        return np.array(P, float)
+
+    def drum(r, u0, u1, step=3.0):
+        n = max(24, int(2 * math.pi * r / step))
+        th = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        return np.array([(u, r * math.cos(t), r * math.sin(t))
+                         for u in np.arange(u0, u1 + 0.1, step)
+                         for t in th], float)
+    u_lip = min(W.JOINT_U[0] + z for _, z in W.INNER_RZ)
+    r_lip = max(r for r, _ in W.INNER_RZ)
+    _WHEEL_LOCAL = {
+        "rim": np.vstack([ring(122.0, r_lip, u_lip),
+                          drum(122.0, u_lip, u_lip + 40.0)]),
+        "tire": ring(r_lip, S.TIRE_OD_MM / 2.0, u_lip - 4.0, 4.0),
+        "upright": np.vstack([drum(100.0, -70.0, -40.0),
+                              ring(51.0, 100.0, -70.0)])}
+    return _WHEEL_LOCAL
+
+
+def _to_car(g, P):
+    ea = unit(np.asarray(g["axis"], float))
+    ex = np.array([-1.0, 0.0, 0.0])
+    ex = unit(ex - (ex @ ea) * ea)
+    ey = np.cross(ea, ex)
+    wc = np.asarray(g["WC"], float)
+    return wc + P[:, :1] * ea + P[:, 1:2] * ex + P[:, 2:3] * ey
+
+
+def wheel_points(g, which=("rim", "tire")):
+    W_ = _wheel_local()
+    return [(n, _to_car(g, W_[n])) for n in which]
+
+
 def motor_points(g):
     """The obstacles at the static pose, in the car's frame: [(name, (N, 3))]."""
     ea = unit(np.asarray(g["axis"], float))
@@ -850,7 +915,7 @@ def motor_poses(axle, g, n_travel=5, n_rack=5):
     return out
 
 
-def motor_clearance(axle, g, links=None, poses=None):
+def motor_clearance(axle, g, links=None, poses=None, wheel=False):
     """{link: (least mm to the motor's rear end over the poses, the pose,
     the obstacle)}: each link's axis against the obstacles' points, less
     its radius. The links that turn with nothing (the wishbones' legs from
@@ -860,6 +925,10 @@ def motor_clearance(axle, g, links=None, poses=None):
     links = links or [l_ for l_ in MOTOR_LINKS if l_[1] in g and
                       l_[2] in g]
     clouds = motor_points(g)
+    if wheel:
+        # the rim and tire, held WHEEL_GAP - MOTOR_GAP further: read as
+        # the motor's gap less that much
+        clouds += [(n, P) for n, P in wheel_points(g)]
     poses = poses if poses is not None else motor_poses(axle, g)
     best = {n: (1e9, None, None) for n, *_ in links}
     u_lca = unit(g["LIR"] - g["LIF"])
@@ -884,6 +953,8 @@ def motor_clearance(axle, g, links=None, poses=None):
             b = a + e * (L - skip) / L
             for n, P in moved:
                 c = _seg_cloud(a, b, P) - rad
+                if n in ("rim", "tire"):
+                    c -= WHEEL_GAP - MOTOR_GAP - RIM_MODEL_UNDER
                 if c < best[name][0]:
                     best[name] = (round(c, 2), label, n)
     return best
@@ -907,6 +978,35 @@ def tierod_lca_clear(g, poses):
             q1 = q0 + ee * (1.0 - 14.0 / float(np.linalg.norm(ee)))
             best = min(best, _pair_clear(a, b, 6.35, q0, q1, 7.94))
     return best
+
+
+def rocker_corner_clearance(axle, g):
+    """{part: least mm} of the rocker group (moving_parts but the pushrod,
+    which motor_clearance holds) off the corner -- the motor's rear end,
+    the upright's proxy, the rim and the tire (less their extra gap) --
+    over full droop, ride height and full bump, the upright posed with
+    the heave."""
+    out = {}
+    W_ = _wheel_local()
+    base = motor_points(g) + [(n, _to_car(g, W_[n]))
+                              for n in ("upright", "rim", "tire")]
+    wc = np.asarray(g["WC"], float)
+    for tz in TRAVEL_POSES:
+        rs = rocker_state(g, tz)
+        R, _ = pose_points(g, rs["x"])
+        tt = np.asarray(rs["x"][3:], float)
+        clouds = [(n, (P - wc) @ R.T + wc + tt) for n, P in base]
+        gp = g if tz == 0.0 else posed(g, tz)
+        for nm, a, b, r in moving_parts(gp, g.get("AXLE")):
+            if nm == "pushrod":
+                continue
+            a, b = np.asarray(a, float), np.asarray(b, float)
+            for n, P in clouds:
+                c = _seg_cloud(a, b, P) - r
+                if n in ("rim", "tire"):
+                    c -= WHEEL_GAP - MOTOR_GAP - RIM_MODEL_UNDER
+                out[nm] = min(out.get(nm, 1e9), round(c, 2))
+    return out
 
 
 def motor_violation(axle, g, poses=None):
@@ -1521,7 +1621,7 @@ def stage_a(axle, starts=10, seed=7):
         if MOTOR_IN_A:
             mc = motor_clearance(axle, g, links=[
                 l_ for l_ in MOTOR_LINKS if l_[0][:3] in ("uca", "lca")],
-                poses=motor_poses(axle, g, 3, 7))
+                poses=motor_poses(axle, g, 3, 7), wheel=True)
             r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
                          mc.values()) / 0.5)
         return np.array(r)
@@ -1588,7 +1688,7 @@ def stage_b(axle, pa, starts=4, seed=11):
         # the tie rod / toe link off the motor's rear end (the rack from
         # stop to stop at full rebound, ride height and full bump)
         mc = motor_clearance(axle, g, links=[MOTOR_LINKS[0]],
-                             poses=motor_poses(axle, g, 3, 7))
+                             poses=motor_poses(axle, g, 3, 7), wheel=True)
         r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in mc.values())
                  / 0.5)
         # the tie rod over the lower wishbone's legs (the suspension
@@ -1728,8 +1828,11 @@ def _c_cost(axle, pa, qb, c, full=True):
         g["RES_DEG"] = float(res)
         v += travel_violation(g)
         mc = motor_clearance(axle, g, links=[l_ for l_ in MOTOR_LINKS
-                                             if l_[0] == "pushrod"])
+                                             if l_[0] == "pushrod"],
+                             wheel=True)
         v += sum(max(0.0, MOTOR_GAP - cc) for cc, _, _ in mc.values())
+        v += sum(max(0.0, MOTOR_GAP - cc) for cc in
+                 rocker_corner_clearance(axle, g).values())
     else:
         v += clearance_violation(g, skip=("damper reservoir",))
     v += rocker_tab_violation(g)
@@ -2008,7 +2111,8 @@ def report(axle, g):
     # what the search holds, re-read: the motor's rear end against each
     # link over the travel and the lock, every moving part over the travel
     m["motor_clearance_mm"] = {k: list(v) for k, v in
-                               motor_clearance(axle, g).items()}
+                               motor_clearance(axle, g, wheel=True).items()}
+    m["rocker_corner_clearance_mm"] = rocker_corner_clearance(axle, g)
     pc = {}
     for tz in TRAVEL_POSES:
         gp = g if tz == 0.0 else posed(g, tz)
