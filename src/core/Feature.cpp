@@ -764,8 +764,18 @@ std::string MaterializeStored(const std::string& name,
   const fs::path dir = fs::temp_directory_path(ec) / "lobole-import-store";
   fs::create_directories(dir, ec);
   const fs::path file = dir / name;
-  if (fs::file_size(file, ec) == bytes.size() && !ec)
-    return file.string();
+  // Reused only when it holds these bytes: the name is the content hash a
+  // document CLAIMS, so a damaged or hand-written copy under one name (a
+  // reader-fuzz case, a golden's made-up hash) of the same size must not be
+  // handed to the next document that names it.
+  if (fs::file_size(file, ec) == bytes.size() && !ec) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<unsigned char> held(bytes.size());
+    if (in.read(reinterpret_cast<char*>(held.data()),
+                static_cast<std::streamsize>(held.size())) &&
+        held == bytes)
+      return file.string();
+  }
   const fs::path tmp = dir / (name + ".part" +
                               std::to_string(std::hash<std::thread::id>{}(
                                   std::this_thread::get_id())));

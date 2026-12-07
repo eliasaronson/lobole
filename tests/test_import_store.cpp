@@ -192,6 +192,45 @@ TEST_CASE("The document's copy builds the import when its file is gone",
   CHECK_FALSE(bare.GetFeature(0)->GetError().empty());
 }
 
+// The stored copy is put where a reader can open it under the name the
+// document gives it, and reused from there. A file of the same size under
+// that name holding other bytes (a damaged copy a reader-fuzz case wrote, a
+// made-up hash two documents share) is not this document's copy: it is
+// written again. It was reused on its size alone, and a golden read a fuzz
+// case's bytes.
+TEST_CASE("A stored copy is not read from a stale file of the same size",
+          "[import]") {
+  ImportFeature::ForgetReads();
+  const std::string path = CopyOf("box-lobole.step", "poisoned.step");
+  std::vector<unsigned char> bytes;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in),
+                 std::istreambuf_iterator<char>());
+  }
+  fs::remove(path);
+  const std::string name =
+      "import-" + std::string("0badc0de0badc0de") + ".step";
+  // Its slot already taken by bytes of the same length that are not it.
+  const fs::path slot =
+      fs::temp_directory_path() / "lobole-import-store" / name;
+  fs::create_directories(slot.parent_path());
+  {
+    std::vector<unsigned char> other(bytes.size(), 'x');
+    std::ofstream out(slot, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(other.data()),
+              static_cast<std::streamsize>(other.size()));
+  }
+  Document doc;
+  auto f = std::make_unique<ImportFeature>("Poisoned", path);
+  f->stored = name;
+  doc.SetAsset(name, bytes);
+  doc.AddFeature(std::move(f));
+  REQUIRE(doc.GetBodies().size() == 1);
+  CHECK(doc.GetBodies()[0].shape.Volume() > 0.0);
+  fs::remove(slot);
+}
+
 TEST_CASE("split_shells makes a body of each open shell; an open body has no "
           "mass",
           "[import]") {
