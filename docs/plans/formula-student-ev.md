@@ -19,11 +19,11 @@ reviews asked for that is not built yet.
   cable routes, checked over the motion (README "The harness").
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: one lamp now (EV
   4.10.1: the "two lamps" this plan offered are not allowed), under the
-  main hoop's top bar in its plane, is seen whole from 55 % of the eye
-  points the rule describes; moving the braces' and V's node off the
-  centre does not free it and overloads the top bar in the SES case
-  (fs-coverage, "Closed by the cov2 round").
-- **The car is 248.9 kg (249.6 with the allowance) against the spec's 205**, which this layout cannot
+  main hoop's top bar in its plane, is seen whole from 54 % of the eye
+  points the rule describes. A wide top with the braces at its corners
+  and the lamp under its centre reaches 84 % and overloads the top in the
+  SES main hoop case (575 MPa against 180): fs-coverage B5.
+- **The car is 249.2 kg (249.9 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
@@ -57,10 +57,9 @@ fixed by its owner.
    asked yet). Left: the rear motor leads made the car's routes like the
    front ones (they are still checked as temporary routes on the
    generator's bodies' ends); and the interlock wires along them.
-10. **The TSAL**: a main hoop whose top is wide enough that its corners
-    fall below the lamp's sight lines, the braces landing at the corners
-    and no V on the top bar (its SES case re-run on the beam study), the
-    lamp under the top's centre; re-checked by the rays
+10. **The TSAL**: first where the SES puts the main hoop's load (the top's
+    centre or where the braces land); then the wide top of fs-coverage B5
+    if it holds that load, re-checked by the rays
     (`stage_systems.tsal_visibility`).
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.

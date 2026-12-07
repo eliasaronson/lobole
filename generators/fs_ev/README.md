@@ -300,7 +300,7 @@ ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
 a Kirkey SFI 45.2 sheet for the pad), the motor and caliper weighed at
 their catalogue mass by a mass override.
 
-## The car as measured (2026-12-07, the raised bulkhead)
+## The car as measured (2026-12-07, the frame round)
 
 Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
 because the app's assembly total weighs envelopes as solids (326.3 kg
@@ -322,15 +322,20 @@ the Keizer shells and our centre are modelled.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 248.9 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 249.6 kg | <= 205 | miss |
-| mass with driver | 323.9 kg | | |
-| CoG with driver (x from the front axle, z up) | 811.6, 2.1, 261.7 mm | z <= 270 | pass |
-| CoG without driver | 893.9, 2.7, 230.5 mm | | |
-| front / rear, with driver | 47.3 / 52.7 % | 45-49 % front | pass |
+| mass without driver, modelled parts | 249.2 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled | 249.9 kg | <= 205 | miss |
+| mass with driver | 324.2 kg | | |
+| CoG with driver (x from the front axle, z up) | 812.6, 2.1, 261.7 mm | z <= 270 | pass |
+| CoG without driver | 895.1, 2.7, 230.5 mm | | |
+| front / rear, with driver | 47.2 / 52.8 % | 45-49 % front | pass |
 | tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.2 deg (the rigid car 65.5) | 60 deg | pass |
 | lowest non-tire point, static with driver | 35.5 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
 | yaw / pitch / roll inertia about the CoG, without driver (app) | 155 / 131 / 38 kg m^2 | | |
+
+The frame round against the raised bulkhead round: +0.20 kg (the
+frame's tubes -0.14 as sized again on the corrected design cases, the
+harness's two-bolt anchors the rest), the CoG with the driver 1.0 mm
+further back, the same height; 47.2 % on the front axle.
 
 The raised bulkhead round against the car before it (the split front wing
 and the standard IA): +0.71 kg (the continuous front wing +0.43, the
@@ -341,8 +346,8 @@ pedals, the driver's feet and legs 60 mm up with the footwell's floor;
 the bulkhead, the IA and the nose 70 mm up), 47.3 % on the front axle
 (47.2).
 | with driver (app) | 168 / 146 / 41 kg m^2 | | |
-| torsional stiffness (frame, app beam study) | 3264 Nm/deg | >= 2500 | pass |
-| frame mass with tabs | 39.51 kg | <= 30 | miss |
+| torsional stiffness (frame, app beam study) | 3191 Nm/deg | >= 2500 | pass |
+| frame mass with tabs | 39.13 kg | <= 30 | miss |
 
 **The harness round** (2026-12-06: the LV loom held and its bends
 passing, the front motor leads as car routes on LAPP's cable, the braced
@@ -562,17 +567,22 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (the raised bulkhead round, 2026-12-07): of the 138
-rows in `fs_rules.py` 131 pass, 3 are not checkable by the app (the SES
-equivalency and the like), 1 is unchecked (EV 5.5.8: the accumulator
-stage's own FEM, not run, as on main before the round; the frame's beam
-cases of it pass) and 3 fail, as before the round: T 4.5.2 (one fastener
-at each harness bracket), EV 4.10.8 (the TSAL's visibility) and T 7.2.3
-(the coolant's rays). Of the rules the stages check beyond `fs_rules.py`
-(T 2.3.1-4, T 2.4.1, T 3.17, T 3.19.4, T 3.20.2, T 4.7, T 6.1.8, T 6.1.10,
-T 8.3.1/2, the lateral case, T 13.2, ...) 42 pass, 2 are not checked (T
-2.8.4 steering free play and T 6.1.13 pedal electrics: not geometry) and
-1 fails, as before: the corner in motion's packaging.
+`rules_report.md` (the frame round, 2026-12-07, a build without
+studies; the frame's beam studies cached from its `--studies` run): of
+the 141 rows in `fs_rules.py` 135 pass, 3 are not checkable by the app
+(the SES equivalency and the like), 1 is unchecked (EV 5.5.8: the
+accumulator stage's own FEM, not run; the frame's beam cases of it pass)
+and 2 fail: EV 4.10.8 (the TSAL's visibility) and T 7.2.3 (the coolant's
+rays), both open in fs-coverage. T 4.5.2 passes now (two M8 8.8 at each
+harness bracket), and the frame's three design cases are rows of their
+own (`Frame design braking 1.5 g`, `... cornering 1.6 g`, `... bump 3
+g`), passing. Of the rules the stages check beyond `fs_rules.py` (T
+2.3.1-4, T 2.4.1, T 3.17, T 3.19.4, T 3.20.2, T 4.7, T 6.1.8, T 6.1.10,
+T 8.3.1/2, the lateral case, T 13.2, ...) 36 pass, 5 are unchecked (their
+studies not run in this build: T 6.1.10 twice, the lateral case, T
+8.3.1/2), 2 are not checked (T 2.8.4 steering free play and T 6.1.13
+pedal electrics: not geometry) and 2 fail, as on main: the corner in
+motion's packaging and the coolant hoses' design row (T 7.2).
 
 ### Bodywork
 
@@ -1648,8 +1658,10 @@ the TS between the TSAC and the inverters was two cables and a plug.
   braces leave from), on a 3 mm plate welded under the bar. EV 4.10.8
   **fails**: the rays (`stage_systems.tsal_visibility`: eyes at 1.6 m on
   circles of 0.5-3 m round the lamp, outside the car's plan, the rear
-  wing's sections in the set) see the whole lens from 55 %; the reasons
-  and what was tried are in fs-coverage.
+  wing's sections in the set) see the whole lens from 54 %; the reasons
+  and what was tried (a 600 mm top with the braces at its corners: 84 %,
+  but 575 MPa on the top in the SES main hoop case) are in fs-coverage
+  B5.
 - **Guards**: perforated 1 mm stainless over each radiator fan's outlet
   (10 mm holes, under the fan's screws) and over the TSAC's two fan
   openings (5 mm holes, bonded round them: T 7.3.5's 12 mm and EV 4.5.1's
@@ -1685,10 +1697,15 @@ the TS between the TSAC and the inverters was two cables and a plug.
   direction; the old row compared the beam study's 10.9 kN demand. The
   negative control: one M10 in single shear, 27.8 kN. The sleeves and
   inserts (~4.3 kg for the 22 ends) are not modelled as bodies.
-- **Harness anchors (T 4.5)**: the shoulder tab carries 19.4 kN at the
-  least (its weld) against 13 kN, the lap eye's boss 25.6 kN (its weld,
-  4 mm legs) against 19.5; T 4.5.2 **fails** as written (one fastener a
-  bracket where it asks two M8): fs-coverage.
+- **Harness anchors (T 4.5)**, by hand (`fs_joints.harness_anchors`):
+  the shoulder tab carries 19.4 kN at the least (its weld to the bar;
+  the two M8 in single shear 35.1, the 4 mm fitting's bearing 29.3)
+  against 13 kN; the lap anchor 23.0 kN (its collar in tension and
+  bending at the ultimate; the two M8 under the lap belt's pull, 71 deg
+  up: 15.9 kN tension and 7.2 kN shear on the worse one, EN 1993-1-8's
+  interaction 0.84; the pad's saddle weld 34.2) against 19.5. T 4.5.2
+  passes: two M8 8.8 at each bracket (the shoulder's end fittings on
+  their tabs, the lap's eye brackets on their pads).
 - **Envelopes**: the LV battery and the rack's housing inside the RPE (T
   11.7.2, T 2.8.9); the brake system and every sensor inside the surface
   envelope (T 6.1.9, T 11.12.3: the RPE and the hull of the main hoop's
@@ -1755,7 +1772,7 @@ stage's routes step, 34 runs stating a clearance among them, takes
   the rules allow (`stage_systems.zones`, each box's reading stated in its
   requirement's `source`): all 11 pass.
 - **TSAL visibility (EV 4.10.8)**, the generator's rays (the app casts
-  none): the single lamp is seen whole from 55 % of the eye points;
+  none): the single lamp is seen whole from 54 % of the eye points;
   fails ([cov2](#the-rules-the-cov2-round-added); the plan's item 10).
 - **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
   than the straight line from where they leave.
@@ -1936,7 +1953,7 @@ the real part gives the same solid.
 **The boxes and cylinders that stay, and why** (each is what a sketch of
 the part would give): the weld-on tabs, brackets, panels and plates (cut
 from sheet); the turned spacers, the P-clips' loops, the stays' and the
-jacking bar's tubes, the eye bolts' shanks and collars; the radiator's
+jacking bar's tubes, the lap eye brackets' collars; the radiator's
 core (a finned block is a block to the outside) and the shroud's walls;
 the TS bay enclosure's flange strip and centre rib; the accumulator's
 busbars, FR4
@@ -2063,10 +2080,14 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
   view from the eye they pivot on (T 5.4.5: 60-80), the crotch straps at the lap anchors with the
   driver sitting on them (T 5.6.1's second setup; reclined, so they carry
   tilt-lock adjusters, T 5.2.1).
-- **Lap and crotch anchors**: a 7/16-20 UNF eye bolt (pivots in side view,
-  T 5.4.3) in a 4130 boss welded on the seat cross at |y| 233, between the
-  seat's side (229) and the lower rail (248), turned in its boss until
-  the eye stands in the lap belt's vertical plane. The snap hook hangs
+- **Lap and crotch anchors** (T 4.5.2: two M8 8.8 at each bracket): a
+  machined 4130 eye bracket (a 56 x 18 x 6 flange, a 22 mm collar and the
+  eye's ring in one; the ring pivots the hook in side view, T 5.4.3) on a
+  4130 pad welded on the seat cross at |y| 233, between the seat's side
+  (229) and the lower rail (248), its saddle coped round the tube's top
+  half; two M8 8.8 socket heads either side of the eye along x (20 mm off
+  it, 10 mm of thread in the pad), the ring standing in the lap belt's
+  vertical plane where the eye bolt's stood. The snap hook hangs
   through the eye along the belt's pull (its bottom bar in the eye's bore,
   its top edges on it: the clip joint), the lap belt and the crotch strap
   sewn round its top bar through its slot, as wide as the belt. The
@@ -2082,17 +2103,18 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
   the loop would pass, and wraps beside it are 118 or 282 mm apart against
   T 5.5.4's 180-230), and the seat's back is 21 mm in front of the bar. So
   a 5 mm 4130 tab is welded on the bar's top at each strut's node, the
-  strap's bolt-in fitting on it with an M12 8.8 (T 4.5.5: steel over 1.6
-  mm, no test): 200 mm apart (T 5.5.4), the strap -12.7 deg from the
-  shoulder (T 5.5.5: +10 to -20); the load goes straight into the strut. A
-  slot in the seat's back for each. The strap is looped through the
-  fitting's slot round its end bar and lies flat on the fitting (edge-on:
-  the M12 is horizontal), turning through 90 deg to lie flat over the
-  shoulder (it ended 30 mm off the fitting, square to it).
+  strap's end fitting (a 4 mm steel plate) on it with two M8 8.8 along
+  the strap, 22 mm apart, their middle 32 mm over the bar's axis (T
+  4.5.2; T 4.5.5: steel over 1.6 mm, no test): 200 mm apart (T 5.5.4),
+  the strap -11.1 deg from the shoulder (T 5.5.5: +10 to -20); the load
+  goes straight into the strut. A slot in the seat's back for each. The
+  strap is looped through the fitting's slot round its end bar and lies
+  flat on the fitting (edge-on: the bolts are horizontal), turning
+  through 90 deg to lie flat over the shoulder.
 - **The driver is held**: the camlock lies on the driver's trunk and a
   clamp joint (the belts worn tight, T 5.2.3) joins them, so
   `check_attachment` credits the driver through the harness, its eye
-  bolts, bosses and tabs to the frame. The driver is no part of the car
+  brackets, pads and tabs to the frame. The driver is no part of the car
   (nothing bought or made), so `Car` is the product (its `sourced`
   requirement covers every row) and `Car with driver` places `Car` and
   `Driver`: the `attached` requirement, the mass with the driver and the
@@ -2246,10 +2268,10 @@ here.
 
 ## The frame
 
-`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.27 kg with the
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.13 kg with the
 accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3);
-torsional stiffness 3210 N m/deg (the app's beam study; the generator's
-own Euler-Bernoulli model reads 2919); every rule case passes.
+torsional stiffness 3191 N m/deg (the app's beam study); every rule case
+and every design case passes.
 
 ### The analysis is the app's beam study
 
@@ -2275,13 +2297,18 @@ meet) and on its structural members alone:
 - **Suspension loads**: fs_corner's tire forces resolved through the
   upright, the links and the rocker (`corner_loads`: UCA legs, tie rod and
   pushrod as two-force links, the LCA a rigid arm with the pushrod on it,
-  the rocker on its axis); each pickup's load put on the tube its tab is
+  the rocker on its axis), less the corner's own inertia (a quarter of
+  the 65.5 kg unsprung at its wheel centre, under the case's g): the tire
+  carries the corner's inertia as well as the sprung car's, and that part
+  never reaches the links. Each pickup's load put on the tube its tab is
   welded to, with the moment of its offset.
 - **The car's inertia**: the driver (60 % at the lap anchors, 40 % at the
   shoulder anchors), the accumulator (at its mounts, a rigid bolt group
   about its centre of mass), the frame's own tubes (gravity) and the rest
-  at frame nodes weighted so the sprung CoG is the one the tire forces
-  assume.
+  at frame nodes weighted so the sprung car's CoG (the car's less the
+  corners at their wheel centres) is the one the tire forces assume. The
+  sprung car then balances each case at its own g (the three supports
+  carry under 5 N).
 - **Buckling**: Euler, pinned-pinned over the longest run between joints;
   least 2.2 (the MH brace, SES case).
 
@@ -2293,13 +2320,43 @@ meet) and on its structural members alone:
 | T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.30 |
 | SES main hoop | 100 MPa (the hoop itself 69); top moves 1.05 mm | MH base | 1.81 |
 | EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 148 / 135 / 69 MPa | rear floor diagonals, firewall V | 1.21 / 1.34 / 2.62 |
-| car braking 1.5 g / cornering 1.6 g / bump 3 g | 380 / 349 / 786 MPa | footwell floor cross, rear bay post 1 | **0.76 / 0.83 / 0.37** on 435 |
+| car braking 1.5 g / cornering 1.6 g / bump 3 g | 276 / 140 / 250 MPa | lower rail at the front LCA's front pivot, the upper bulkhead support at the front rocker | FoS 1.58 / 3.11 / 1.74 on 435 (>= 1.5) |
 
-The design cases read under 1 (the receipt's `beam` rows; the car before
-the bulkhead rose read the same, 377 / 349 / 786 MPa, where this table
-said 267 / 151 / 280): no rule asks them and no report row carries them,
-and nothing has looked at why the rear bay's first post takes the
-cornering and bump cases. Open.
+Each design case is a row of the rules report (`Frame design braking 1.5
+g`, `... cornering 1.6 g`, `... bump 3 g`: FoS >= 1.5 on 4130's yield
+and Euler >= 1.5), so a frame that stops holding its suspension's loads
+shows there.
+
+**Why they failed** (FoS on yield 1.15 / 1.25 / 0.55 before; 380 / 349 /
+786 MPa at the footwell's floor cross and the rear bay's first post):
+
+- **The load model was 1.31 times too heavy.** `corner_loads` resolved
+  each tire's whole force through the links, the corner treated as
+  massless, and the sprung car balanced the sum: the frame carried the
+  280 kg car's 1.5 / 1.6 / 3 g on the sprung 214.5 kg, so it saw 1.96 g
+  braking, 2.09 g cornering and 3.91 g bump. With each corner's inertia
+  taken off at its wheel centre (and the sprung CoG without the corners)
+  the same frame read 353 / 286 / 614 MPa (FoS 1.23 / 1.52 / 0.71).
+- **The sizes were stale.** `fs_frame_sizes.json` was last written on
+  the frame at its minimums (2026-11-29); the damper moved beside the
+  rocker the next day and the hardpoint search moved the pickups after
+  it, and the sizing was never run again. The rear damper's frame eye
+  and the rear UCA's front pivot hang on the rear bay's first post, a 16
+  x 1 "free" tube, mid-span (its eye 2.6 kN across in bump, 89 mm under
+  the post's top node): 614 MPa on the corrected loads. The front LCA's
+  front pivot's tab sat on the footwell's first floor cross 31 mm from
+  its node, 30 mm over its axis: braking's 5.5 kN across that pivot (a
+  short-based wishbone under the hub brake's torque) twisted the stub
+  between the tab and the node.
+- **The frame, sized again on the corrected loads** (`stage_frame.py
+  --size`, three rounds from the minimums): the rear bay's first posts
+  25.4 x 1.2 (they carry the damper eye and the UCA pivot), the footwell's
+  first posts 25.4 x 1.2, the upper bulkhead supports behind the kink 25.4
+  x 1.65, the MH base 25.4 x 2.4 (EV 5.5.8), and the footwell's first
+  floor cross back to 16 x 1: at 16 mm the front LCA's front pivot's tab
+  is nearer the lower rail (25.4 x 1.65, at the node's side), and the
+  tab goes there (`fs_frame._reach`, the stage that builds the tab reads
+  the same). The footwell's second posts went back to 16 x 1. -0.14 kg.
 
 ### Sizing
 
@@ -2309,11 +2366,15 @@ attachment, 25.4 x 1.2 bulkhead support and the members a rule case loads
 ("structural"), 16 x 1 the free members (pickup posts, floor crosses and
 diagonals). `stage_frame.py --size` steps a member (a left / right pair
 together) up its ladder while a case overloads it, round after round on
-the app, and writes `fs_frame_sizes.json`: seven members left their
-minimum (the bulkhead support's upper members and the front LCA's floor
-cross to 25.4 x 1.65 for the front rocker and the braking LCA, the
-footwell posts), 0.9 kg above the minimums in all. The torsion needed
-nothing: 3216 against 2500 with every member at its minimum.
+the app, and writes `fs_frame_sizes.json`; run it again whenever a
+pickup, the layout or a load case moves (the design cases' rows fail
+when it was not). Seven members left their minimum on the design cases
+of 2026-12-07 (above): the upper bulkhead supports behind the kink to
+25.4 x 1.65 (the front rocker and damper in bump), the footwell's and
+the rear bay's first posts to 25.4 x 1.2 (the front UCA's front pivot
+in braking; the rear damper's eye and UCA pivot in bump), the MH base
+to 25.4 x 2.4 (EV 5.5.8). The torsion needed nothing: 3093 against 2500
+with every member at its minimum, 3191 as sized.
 
 ### What changed, and why
 
@@ -2379,7 +2440,7 @@ nothing: 3216 against 2500 with every member at its minimum.
 
 ### What holds the frame above 30 kg
 
-Of 38.9 kg of tube (the tabs are 0.4): 48 members at the impact row's
+Of 38.7 kg of tube (the tabs are 0.4): 48 members at the impact row's
 25.4 x 1.65 are 23.4 kg (the lower rails, SIS, bulkhead, both hoops'
 bracing, the accumulator's side and rear structure and the harness's
 members), the hoops and the shoulder bar 5.9, the bulkhead support 3.5,

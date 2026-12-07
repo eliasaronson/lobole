@@ -44,25 +44,36 @@ in `fs_rules.py`. What it found open, each a failing row with its reason:
 
 - **EV 4.10.8 (B5)**: one lamp under the main hoop's top bar in the hoop's
   plane, left of the node its V and braces leave from, is seen whole from
-  55 % of the eye points (1.6 m high, 0.5-3 m round it, outside the car's
-  plan, the rear wing in the ray set). Every place tried hides a side
-  quadrant: under the bar the bar itself and the hoop's corners hide it
-  from 40-130 deg off the car's axis; the braces' and V's node moved to
-  +-42, +-70, +-90 mm freed the centre but left 44-64 % visible, and at
-  +-42 the SES main hoop case read 299 MPa on the top bar (180: the node
-  is back on the centre). A 500 mm hoop top with the braces at its
-  corners reached 67 %. What would pass: a hoop top wide enough that its
-  corners fall away below the lamp's line of sight, with no V on the top
-  bar; or the rule's reading made the scrutineers' (whose eye is not 0.5
-  m from the lamp).
+  54 % of the eye points (1.6 m high, 0.5-3 m round it, outside the car's
+  plan, the rear wing in the ray set). The other plan's item 10, tried
+  (2026-12-07): a 600 mm top (the legs vertical from the feet), the braces'
+  heads at its straight's ends (y +-183), the plane V's apex down on the
+  harness bar's centre, the lamp under the top's centre. The rays: 68 %
+  seen whole with the lamp hung as built, 79 % hung 10 mm lower (to EV
+  4.10.7's 75 mm), 84 % with a 12 mm lens there, 8 % of the eye points
+  failing once a lens point the hoop hides within 10 deg of its plane
+  counts as the allowance whatever else lies on that line; what still
+  hides it is the top bar over the lamp from 10-25 deg off
+  the hoop's plane within 1.75 m (EV 4.10.7 lets the lamp hang no lower,
+  and any lamp under the bar sits in that cone), and the braces' heads
+  beside the hoop from 5-10 deg behind it. The SES main hoop case, its
+  9 kN at the top's centre with no node there: 575 MPa on the top
+  against the welded 180 (80 as built), so it was not built. What would
+  pass both: the SES's own load point read as the top where the braces
+  land (the SES document, not the rules text, says where; to confirm),
+  or a top carried at its centre by members that stay 165 mm from the
+  lamp at its height (none found that the lamp does not then hit).
 - **T 7.2.3 (C2)**: the header tanks on the SIS uppers, the pumps and the
   hoses in the sidepods have straight lines to the driver past the
   firewalls (the side panels are not in the ray set and are not a 100 C
-  cover): a cover over the header tanks, or the tanks behind the firewall.
-- **T 4.5.2 (D3)**: each shoulder tab and lap eye takes its strap with one
-  fastener (an M12; an eye bolt) where the rule asks two M8 8.8 or
-  stronger; one M12 is the stronger in shear, the rule counts. Two-bolt
-  fittings, or the shoulder straps wrapped round a welded bar.
+  cover): 465 015 of 659 184 rays. A 100 C cover tried in the rays only
+  (an aluminium sheet at |y| 280 from x 440 to 1160, z 30 to 440) leaves
+  49 835: the driver's arms reach |y| 298 over the SIS uppers (x 640-790,
+  z 360-430), outboard of any cover on the frame's side, and the hoses
+  into the cockpit to the inverters under the seat (|y| 204) are inside
+  it. A cover over the sidepod's inner wall up to the cockpit's rim, and
+  covers over the inverter hoses' runs inside the cockpit (or the tanks
+  and pumps behind the firewall).
 - **C4's packaging**: the front motor end caps touch the upper wishbone at
   full bump and lock and the tie rod at full rebound and the stop
   (`corner in motion (packaging)`, an extra check).
@@ -124,7 +135,7 @@ in `fs_rules.py`. What it found open, each a failing row with its reason:
 |---|---|---|---|---|
 | D1 | T 3.19.4 "Combining the 'standard' IA peak load of 95 kN ..."; "When non-crushable object(s) are located in front view of the AIP, physical testing is required" | The front bulkhead raised (its bottom member at z 125, `fs_spec.BULKHEAD_LOW_Z`): the front wing's continuous main element passes under the AIP in front view, 18.7 mm under its bottom edge, the flaps outboard of it (`aero.json` T 3.19.4 checks every element against the AIP's rectangle); 95 kN + the mounts' 19.3 kN fuse | - | closed |
 | D2 | T 3.16.1 "each attachment point ... must be able to carry a load of 30 kN in any direction"; T 3.16.3 "a minimum of two 8 mm metric grade 8.8 critical fasteners ... steel backing plates"; T 3.16.4 one M10 only for hoop bracing and its supports | `stage_frame.py` passes it because the largest axial force a bolted member sees in the rule cases is 10.9 kN. That is a demand, not the joint's capacity; the harness struts are not hoop bracing | Each bolted joint's capacity at 30 kN along and across the tube: bolt shear (an M10 8.8 in single shear is 27.8 kN), lug bearing and tear-out (T 10.1.4), weld; an app study of one lug | closed (cov2: `fs_joints`) |
-| D3 | T 4.5.3 "attachments for shoulder and lap belts can support a load of 13 kN"; T 4.5.2 brackets "must use two 8 mm metric grade 8.8 or stronger fasteners"; T 5.7.3 890 N "at any point on its surface" | The beam model loads the frame's nodes. The 5 mm shoulder tabs with one M12, the eye-bolt bosses, and the head restraint's plate and brackets are in no study | The tab, the boss and the head restraint plate (load at a corner) as app studies, on the weld's 180 MPa | closed (cov2), T 4.5.2 failing (below) |
+| D3 | T 4.5.3 "attachments for shoulder and lap belts can support a load of 13 kN"; T 4.5.2 brackets "must use two 8 mm metric grade 8.8 or stronger fasteners"; T 5.7.3 890 N "at any point on its surface" | The beam model loads the frame's nodes. The 5 mm shoulder tabs with one M12, the eye-bolt bosses, and the head restraint's plate and brackets are in no study | The tab, the boss and the head restraint plate (load at a corner) as app studies, on the weld's 180 MPa | closed (cov2); T 4.5.2 closed by the frame round: two M8 8.8 at each bracket |
 | D4 | T 4.8.2 | See B1, C2: one source of several | - | closed |
 | D5 | T 2.2.1 "any portion of the vehicle" | The carried row reports the frame (42.3 mm); the car's 35.4 mm (front wing) is in `car.json` only | The car's value in the row | closed (cov2) |
 | D6 | T 2.9.3 / IN 7.1.1 "tallest driver"; IN 7.1.2 "all vehicle fluids at their maximum fill level" | Rigid car, 75 kg driver: tips at 66.7° | The 95th-percentile driver's mass and height, tire and spring roll from the suspension's rates | closed (cov2: `fs_tilt`) |
