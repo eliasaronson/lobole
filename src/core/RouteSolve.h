@@ -96,6 +96,14 @@ BuildAround(const Route& r, const Section& section, const Resolution& nodes,
             std::string* why, const FieldFor& around,
             const std::vector<SteerSeed>* seeds = nullptr);
 
+// The region a BuildAround of `r` would ask its field for (Solved::reads:
+// its blind run, grown), without measuring or steering anything: what a
+// caller that must fetch the field ahead of the solve -- on another thread
+// than the one solving -- takes it over. Empty for a route without
+// `clearance_mm`, and for one that does not build.
+Reach BlindReads(const Route& r, const Section& section,
+                 const Resolution& nodes);
+
 // `s`'s steering points carried to where `to` places the route's nodes:
 // each in the frame of the declared node nearest it (ResolvedNode::frame,
 // as the solve kept it in Solved::nodeFrames).
@@ -126,5 +134,8 @@ MakeTree(const std::vector<uint64_t>& ids,
 // How many times Build has run in this process: what a test counts to show
 // that an unchanged route does no work.
 uint64_t BuildCount();
+// The same, on the calling thread only: what a test counts to show that a
+// solve left to a worker did not run on the frame.
+uint64_t ThreadBuildCount();
 
 } // namespace route

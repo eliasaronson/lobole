@@ -25,6 +25,7 @@ namespace route {
 namespace {
 
 std::atomic<uint64_t> g_builds{0};
+thread_local uint64_t t_builds = 0;
 
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
@@ -2422,6 +2423,7 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
                                         const FieldFor* around,
                                         const std::vector<SteerSeed>* seeds) {
   g_builds++;
+  t_builds++;
   auto solved = std::make_shared<Solved>();
   solved->section = section;
   const auto& nodes = res.nodes;
@@ -2700,6 +2702,31 @@ BuildAround(const Route& r, const Section& section, const Resolution& res,
   return BuildWith(r, section, res, why, &around, seeds);
 }
 
+namespace {
+// Thrown by BlindReads' field request to stop the build there.
+struct ReadsTaken {};
+} // namespace
+
+Reach BlindReads(const Route& r, const Section& section,
+                 const Resolution& nodes) {
+  if (!r.clearanceMm)
+    return {};
+  Reach out;
+  const FieldFor take =
+      [&out](const Reach& reads) -> std::shared_ptr<const Field> {
+    out = reads;
+    throw ReadsTaken{};
+  };
+  std::string why;
+  try {
+    (void)BuildWith(r, section, nodes, &why, &take, nullptr);
+  } catch (const ReadsTaken&) {
+  }
+  g_builds--; // a look ahead, not a build: BuildCount counts solves
+  t_builds--;
+  return out;
+}
+
 std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to) {
   std::vector<SteerSeed> out;
   if (s.nodeFrames.size() != s.nodes.size())
@@ -2728,5 +2755,6 @@ std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to) {
 }
 
 uint64_t BuildCount() { return g_builds.load(); }
+uint64_t ThreadBuildCount() { return t_builds; }
 
 } // namespace route

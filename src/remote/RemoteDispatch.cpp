@@ -83,6 +83,7 @@
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
+#include "ui/RouteActions.h"
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (U1b)
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
 #include "ui/SimulationActions.h"
@@ -510,7 +511,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "what a synchronous one is waiting for), `check` "
      "(check_topology), `job-warm` (framing the job tabs after an open), "
      "`fit-warm` "
-     "(a big assembly's exact boxes after an open), "
+     "(a big assembly's exact boxes after an open), `route` (the routes "
+     "an open found stale, solved off the frame; any other call waits for "
+     "it first), "
      "`drawing` (a drawing view projecting, one job per "
      "view, the next started as one lands; what a waiting update_drawing, "
      "check_drawing, export_drawing, layout_balloons, add_drawing_view or "
@@ -1393,6 +1396,13 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   // appearing (docs/assemblies/README.md#opening-a-big-assembly).
   if (m != "ping" && m != "frame_stats")
     ui::FinishTessellationJobs(state);
+  // Routes an open left to solve off the frame land before any call that
+  // could read or move them, so no answer is about a run still in flight
+  // (docs/assemblies/routing.md#solving-off-the-frame). The job's own
+  // status and cancel are answered without waiting for it.
+  if (m != "ping" && m != "frame_stats" && m != "background_jobs" &&
+      m != "cancel_background_job")
+    ui::LandRouteSolves(state);
   // The method's typed contract, if it has one (an inspection contract or a
   // typed row, docs/scripting/rpc.md#typed-contracts). ProcessPending has
   // checked a single call already; this is the check a batch's calls get

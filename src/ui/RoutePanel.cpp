@@ -8,6 +8,8 @@
 #include "core/RouteSolve.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // OccurrencePartDoc
+#include "ui/BackgroundJob.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/ExprInput.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteTool.h"
@@ -579,6 +581,20 @@ void DrawRoutesSection(AppState& state) {
     TextDisabledWrapped("None. A hose, cable or hard line: Route on the "
                         "toolbar, then drag from one port to another.");
     return;
+  }
+  // The runs an open found stale, solving off the frame: the saved ones
+  // are drawn and listed until they land
+  // (docs/assemblies/routing.md#solving-off-the-frame).
+  if (const BackgroundJob* job = FindBackgroundJob(state, "route")) {
+    JobProgress bar;
+    bar.status = job->label + " (the saved runs are shown until they land)";
+    bar.fraction = job->fraction.load();
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###route_cancel_solve";
+    bar.cancelTip = "Stop solving: the routes keep the runs they have, and "
+                    "the next solve of the assembly builds them";
+    if (DrawJobProgress(bar))
+      (void)CancelBackgroundJobs(state, "route");
   }
   RouteSession& s = RouteSessionOf(state);
   uint64_t doomed = 0;

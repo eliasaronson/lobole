@@ -669,6 +669,42 @@ meshing to the field key's flatten, about 0.15 s, and `open_project` from
   history](../versioning/README.md#saved-results-stay-out-of-the-history)),
   so a clone solves its routes on its first open.
 
+### Solving off the frame
+
+What an open does have to solve -- a route whose saved run is stale, or a
+project saved before runs were kept -- does not hold the frame. An open a
+person starts (`StartOpenProject`'s adopt, under `ui::RouteSolvesOffFrame`)
+leaves the routes `SyncRoutes` would build to a `route` job
+([long operations](../ui/long-operations.md#the-registry)); the saved runs
+stay drawn and listed until it lands, under the one progress bar at the top
+of the Routes section, which also cancels it.
+
+- **The main thread hands over, the worker does the rest.** The main
+  thread resolves each route (as every solve does) and, when one keeps a
+  clearance, flattens the assembly once (`route::Leaves`) and hands the job
+  its leaves by value: each body's box, placement, identity and a handle on
+  its shape. The worker takes each route's region from its blind run
+  (`route::BlindReads`, which for the loom relaxes its soft vias), keys it
+  (`route::KeyOver`, `Leaves::Key`'s hash over the copies) and finds the
+  bodies there (`route::Meeting`); a body the collision cache has meshed
+  is shared as it is, any other is meshed from a deep copy
+  (`CADShape::DetachedUnlocated`), as the tessellation job meshes one,
+  since the frame may mesh the original meanwhile. Then it solves every
+  route on every core. The meshes it made are filed under the originals
+  when it lands (`collide::Adopt`), so the next solve on the frame finds
+  them.
+- **It lands only on what it was solved for.** Its finish applies the runs
+  when the assembly in front and every document are as they were when it
+  started (their versions), writes the parts, and leaves the rest to the
+  next solve; another project, another tab or an edit in between drops its
+  runs, and an edit asks for the routes again, off the frame.
+- **Every answer waits for it.** Every RPC but `ping`, `frame_stats`,
+  `background_jobs` and `cancel_background_job` lands it first
+  (`ui::LandRouteSolves`, from `HandleSemantic`), as does any solve of the
+  assembly in place, so `list_routes`, `route_report` or a check over a
+  route never reads a run still in flight. `open_project` itself solves in
+  place: its caller asked for the project as it stands.
+
 ## Errors
 
 A route whose node does not resolve (an occurrence gone, a frame deleted,
@@ -909,6 +945,12 @@ panel `src/ui/RoutePanel.cpp`).
   dozen soft vias and each steering point tried are a relaxation scored
   against the field). Their lines follow some frames late; the frame does
   not wait for them.
+- **An open that finds every route stale pays the whole solve once, off
+  the frame.** The car's first open without saved runs (a clone, a project
+  saved before they were kept, a new `kSolverRevision`) meshes 1939 bodies
+  from copies and solves 46 routes on a worker: 5.6 s and 3.4 s windowed
+  while the tessellation job shares the cores, against 9-19 s of frame it
+  used to hold. A call made meanwhile waits for it.
 - **The car's LV loom does not state a clearance yet**: its hoses and
   cables do (5 mm by default, named exceptions); the loom is held off its
   neighbours by hand-placed vias and clips

@@ -16,6 +16,7 @@
 #include "core/io/SerializationInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/ProjectActions.h"
 #include "ui/RouteActions.h"
@@ -246,5 +247,115 @@ TEST_CASE("A route's saved solution reads back bit for bit; a torn or "
     CHECK(r.error.empty());
     CHECK(r.solved);
   }
+  fs::remove_all(path);
+}
+
+namespace {
+
+// Deletes every saved solution of the project at `path`: an open then finds
+// every route stale, as the first open of a project saved before solutions
+// were kept, or a clone's.
+void ForgetSolutions(const fs::path& path) {
+  std::vector<fs::path> doomed;
+  for (const auto& e : fs::recursive_directory_iterator(path))
+    if (e.path().filename().string().find(".solution.") != std::string::npos)
+      doomed.push_back(e.path());
+  REQUIRE(!doomed.empty());
+  for (const fs::path& p : doomed)
+    fs::remove(p);
+}
+
+// Opens `path` as a person's open does (StartOpenProject's adopt): the
+// routes it would build are left to the `route` job.
+void OpenOffFrame(ui::AppState& state, const fs::path& path) {
+  std::string why;
+  {
+    ui::RouteSolvesOffFrame offFrame;
+    REQUIRE(ui::OpenProject(state, path.string(), &why));
+  }
+  INFO(why);
+  REQUIRE(state.assembly);
+}
+
+} // namespace
+
+TEST_CASE("Routes an open found stale are solved off the frame, and land "
+          "as an in-place solve would have them",
+          "[route]") {
+  const fs::path path = fs::temp_directory_path() / "route_saved_job.lob";
+  SaveRig(path);
+  json inPlace;
+  {
+    ui::AppState state;
+    REQUIRE(OpenAndCount(state, path) == 0);
+    for (const Route& r : state.assembly->GetRoutes())
+      inPlace[r.name] = RunOf(r);
+  }
+  ForgetSolutions(path);
+
+  ui::AppState state;
+  // No route is built on this thread: the frame's (a COST check by count,
+  // not by clock).
+  const uint64_t onFrame = route::ThreadBuildCount();
+  OpenOffFrame(state, path);
+  CHECK(route::ThreadBuildCount() == onFrame);
+  CHECK(ui::RouteSolvesRunning(state));
+  // The saved runs are what is shown meanwhile; here there are none.
+  for (const Route& r : state.assembly->GetRoutes())
+    CHECK_FALSE(r.solved);
+
+  // Landed (what any RPC does first), every route is current: the runs an
+  // in-place solve gives, and nothing is left to build.
+  ui::LandRouteSolves(state);
+  for (const Route& r : state.assembly->GetRoutes()) {
+    INFO(r.name);
+    CHECK(r.error.empty());
+    REQUIRE(r.solved);
+    CHECK(RunOf(r) == inPlace[r.name]);
+  }
+  const uint64_t builds = route::BuildCount();
+  ui::SolveActiveAssembly(state);
+  CHECK(route::BuildCount() == builds);
+  fs::remove_all(path);
+}
+
+TEST_CASE("A route solve off the frame that is cancelled keeps the runs the "
+          "routes had",
+          "[route]") {
+  const fs::path path = fs::temp_directory_path() / "route_saved_cancel.lob";
+  const uint64_t blockOcc = SaveRig(path);
+  json saved;
+  {
+    ui::AppState state;
+    REQUIRE(OpenAndCount(state, path) == 0);
+    for (const Route& r : state.assembly->GetRoutes())
+      saved[r.name] = RunOf(r);
+  }
+  // Block 2 moved on disk: the plain hose's saved run is stale.
+  for (const auto& e : fs::recursive_directory_iterator(path)) {
+    const std::string name = e.path().filename().string();
+    if (e.path().parent_path().filename() != "occurrences" ||
+        !name.starts_with(std::to_string(blockOcc) + "-"))
+      continue;
+    json o;
+    std::ifstream(e.path()) >> o;
+    o["transform"]["position"] = {300.0, 140.0, 500.0};
+    std::ofstream(e.path()) << o.dump(2) << "\n";
+  }
+  ui::AppState state;
+  OpenOffFrame(state, path);
+  REQUIRE(ui::RouteSolvesRunning(state));
+  CHECK(ui::CancelBackgroundJobs(state, "route") == 1);
+  ui::LandRouteSolves(state);
+  CHECK_FALSE(ui::RouteSolvesRunning(state));
+  // Both keep the run they were opened with: the plain one its stale one.
+  for (const Route& r : state.assembly->GetRoutes()) {
+    INFO(r.name);
+    CHECK(RunOf(r) == saved[r.name]);
+  }
+  // The next solve builds the stale one, in place, and only it.
+  const uint64_t builds = route::BuildCount();
+  ui::SolveActiveAssembly(state);
+  CHECK(route::BuildCount() == builds + 1);
   fs::remove_all(path);
 }

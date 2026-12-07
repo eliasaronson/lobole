@@ -7,6 +7,8 @@
 #include "ui/AppState.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/ImportJob.h" // ImportRunning
+#include "ui/ProjectActions.h"
+#include "ui/RouteActions.h"
 #include "ui/Widgets.h"   // DrawJobProgress
 
 #include "imgui.h"
@@ -42,6 +44,9 @@ bool Finish(AppState& state, const std::shared_ptr<OpenJob>& job,
     return true;
   }
   std::string error;
+  // A route whose saved run is stale is solved off the frame, the saved run
+  // drawn until it lands (docs/assemblies/routing.md#solving-off-the-frame).
+  RouteSolvesOffFrame routesOffFrame;
   if (!AdoptProject(state, std::move(*job->result), &error)) {
     state.openError = "Could not open " + job->path + ": " + error;
     LOG_ERROR("{}", state.openError);

@@ -120,6 +120,14 @@ std::vector<Probe> BranchProbes(const Solved::Branch& b,
                                 const std::vector<ResolvedNode>& nodes,
                                 std::vector<double>* arc = nullptr);
 
+// Leaves::Key and the selection Take makes, over leaves copied out of a
+// Leaves (LeafAt, IdentityAt) in its order: the same answers, on any
+// thread.
+uint64_t KeyOver(const std::vector<FieldLeaf>& leaves,
+                 const std::vector<uint64_t>& identity, const Reach& reads);
+std::vector<size_t> Meeting(const std::vector<FieldLeaf>& leaves,
+                            const Reach& reads);
+
 // The flattened assembly a route's field is taken from (main thread).
 class Leaves {
 public:
@@ -145,6 +153,13 @@ public:
   // The leaves whose box meets `reads`, their meshes fetched now (meshing
   // writes the shape: the main thread's job).
   std::shared_ptr<const Field> Take(const Reach& reads) const;
+
+  // Leaf `i` (path order) without its mesh, its body's shape and the
+  // identity Key hashes: what a caller copies to answer Key and Take on
+  // another thread (KeyOver, Meeting), meshing the shapes itself.
+  const FieldLeaf& LeafAt(size_t i) const { return m_leaves[i].leaf; }
+  const CADShape* ShapeAt(size_t i) const { return m_leaves[i].shape; }
+  uint64_t IdentityAt(size_t i) const { return m_leaves[i].identity; }
 
   // The leaves placed again from `asmDoc`'s top-level placements, as a
   // drag moves them: no flatten, no shape read. True when one moved. Each

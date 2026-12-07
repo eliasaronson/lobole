@@ -299,6 +299,27 @@ std::shared_ptr<const Mesh> Cached(const CADShape& shape) {
   return CachedMesh(shape);
 }
 
+std::shared_ptr<const Mesh> Find(const CADShape& shape) {
+  const uint64_t key = shape.PlacementId();
+  if (key == 0)
+    return nullptr;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto it = g_cache.find(key);
+  return it == g_cache.end() ? nullptr : it->second.mesh;
+}
+
+void Adopt(const CADShape& shape, std::shared_ptr<const Mesh> mesh) {
+  const uint64_t key = shape.PlacementId();
+  if (key == 0 || mesh == nullptr)
+    return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_cache.contains(key))
+    return;
+  if (g_cache.size() + 1 >= g_pruneAt)
+    PruneUnheld();
+  g_cache[key] = Entry{shape.GetShape(), std::move(mesh)};
+}
+
 std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
                                         double deflectionMm) {
   auto mesh = std::shared_ptr<Mesh>(new Mesh());

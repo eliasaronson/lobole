@@ -400,6 +400,31 @@ uint64_t Leaves::Key(const Reach& reads) const {
   return h.Digest();
 }
 
+uint64_t KeyOver(const std::vector<FieldLeaf>& leaves,
+                 const std::vector<uint64_t>& identity, const Reach& reads) {
+  // Leaves::Key's hash, leaf for leaf
+  const ReachTest test(reads);
+  inputhash::Hasher h;
+  uint64_t n = 0;
+  for (size_t i = 0; i < leaves.size(); i++)
+    if (test.Meets(leaves[i].box)) {
+      h.U64(identity[i]);
+      n++;
+    }
+  h.U64(n);
+  return h.Digest();
+}
+
+std::vector<size_t> Meeting(const std::vector<FieldLeaf>& leaves,
+                            const Reach& reads) {
+  const ReachTest test(reads);
+  std::vector<size_t> out;
+  for (size_t i = 0; i < leaves.size(); i++)
+    if (test.Meets(leaves[i].box))
+      out.push_back(i);
+  return out;
+}
+
 std::shared_ptr<const Field> Leaves::Take(const Reach& reads) const {
   const ReachTest test(reads);
   std::vector<const CADShape*> shapes;

@@ -3,9 +3,13 @@
 
 #include "ui/RouteActions.h"
 
+#include "cad/CADKernel.h"
 #include "common/Logger.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/InputHash.h"
+#include "core/MeshCollide.h"
+#include "core/Parallel.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
@@ -14,12 +18,17 @@
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJob.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <memory>
 #include <optional>
 
 namespace ui {
@@ -221,11 +230,312 @@ void RestoreRouteParts(AppState& state, AssemblyDocument& asmDoc,
   SweepRouteOrphans(state, asmDoc, asmSlotId);
 }
 
+namespace {
+
+constexpr const char* kRouteJobKind = "route";
+bool g_offFrame = false;
+struct RouteJob;
+// The job not yet applied (main thread only): whichever of its finish and
+// LandRouteSolves comes first applies it.
+std::weak_ptr<RouteJob> g_pending;
+
+// What a `route` job is handed and hands back
+// (docs/assemblies/routing.md#solving-off-the-frame): copies of the
+// routes, and the flattened assembly's leaves by value -- each body's box,
+// placement and identity, and a handle on its shape. Everything the
+// kernel does, the worker does on a deep copy of the shape, as the
+// tessellation job does; the outputs are read by the main thread once the
+// worker is done.
+struct RouteJobInput {
+  uint64_t id = 0;
+  Route route;
+  route::Section section;
+  route::Resolution res;
+  bool clearance = false;
+  bool unchecked = false; // the bodies did not flatten: no field, as in place
+};
+struct RouteJobOutput {
+  std::shared_ptr<const route::Solved> solved;
+  std::string why;
+  uint64_t fieldKey = 0;
+  std::vector<size_t> leaves; // the field's, by index
+  bool ran = false;
+};
+struct RouteJob {
+  uint64_t asmSlot = 0, stamp = 0;
+  const AssemblyDocument* asmDoc = nullptr; // identity only, never read
+  std::vector<route::FieldLeaf> leaves;     // no meshes
+  std::vector<uint64_t> identity;
+  std::vector<CADShape> shapes;                             // per leaf
+  std::vector<std::shared_ptr<const collide::Mesh>> meshes; // per leaf
+  std::vector<char> built; // per leaf: meshed here, to file when it lands
+  std::vector<RouteJobInput> inputs;
+  std::vector<RouteJobOutput> outputs;
+  std::atomic<size_t> landed{0};
+  double prepareMs = 0.0, meshMs = 0.0, solveMs = 0.0;
+  size_t meshedCount = 0;
+};
+
+// What the job's answers were computed against: the assembly in front and
+// every document's version. A job that lands on another is dropped.
+uint64_t WorldStamp(AppState& state, const AssemblyDocument& asmDoc) {
+  inputhash::Hasher h;
+  h.U64(asmDoc.Version());
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    h.U64(state.parts[i].id);
+    if (const Document* d = SlotDoc(state, i)) {
+      h.U64(d->InstanceId());
+      h.U64(d->Version());
+    }
+  }
+  return h.Digest();
+}
+
+double MsSince(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(
+             std::chrono::steady_clock::now() - t0)
+      .count();
+}
+
+void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
+  const size_t n = job.inputs.size();
+  // Each clearance route's region (its blind run) and the bodies in it.
+  parallel::For(n, [&](size_t i) {
+    const RouteJobInput& in = job.inputs[i];
+    if (!in.clearance || bg.cancel.load())
+      return;
+    const route::Reach reads = route::BlindReads(in.route, in.section, in.res);
+    job.outputs[i].fieldKey = route::KeyOver(job.leaves, job.identity, reads);
+    if (!in.unchecked)
+      job.outputs[i].leaves = route::Meeting(job.leaves, reads);
+  });
+  // Their meshes: the collision cache's where it has one, else built from
+  // a deep copy, one per shape, on every core.
+  const auto t0 = std::chrono::steady_clock::now();
+  std::map<uint64_t, std::vector<size_t>> byShape; // PlacementId -> leaves
+  for (const RouteJobOutput& out : job.outputs)
+    for (const size_t l : out.leaves)
+      byShape[job.shapes[l].PlacementId()].push_back(l);
+  std::vector<const std::vector<size_t>*> groups;
+  for (const auto& [key, ls] : byShape)
+    groups.push_back(&ls);
+  std::atomic<size_t> meshed{0};
+  parallel::For(groups.size(), [&](size_t g) {
+    if (bg.cancel.load())
+      return;
+    const std::vector<size_t>& ls = *groups[g];
+    const CADShape& original = job.shapes[ls.front()];
+    std::shared_ptr<const collide::Mesh> mesh = collide::Find(original);
+    const bool fresh = mesh == nullptr;
+    if (fresh) {
+      mesh = collide::Mesh::Build(
+          original.DetachedUnlocated().LocatedLike(original));
+      meshed++;
+    }
+    for (const size_t l : ls)
+      job.meshes[l] = mesh;
+    job.built[ls.front()] = fresh ? 1 : 0;
+  });
+  job.meshedCount = meshed.load();
+  job.meshMs = MsSince(t0);
+  // The solves.
+  const auto t1 = std::chrono::steady_clock::now();
+  parallel::For(n, [&](size_t i) {
+    if (bg.cancel.load())
+      return;
+    const RouteJobInput& in = job.inputs[i];
+    RouteJobOutput& out = job.outputs[i];
+    if (!in.clearance) {
+      out.solved = route::Build(in.route, in.section, in.res, &out.why);
+    } else {
+      std::shared_ptr<const route::Field> field;
+      if (!in.unchecked) {
+        std::vector<route::FieldLeaf> leaves;
+        for (const size_t l : out.leaves) {
+          route::FieldLeaf f = job.leaves[l];
+          f.mesh = job.meshes[l];
+          leaves.push_back(std::move(f));
+        }
+        field = std::make_shared<const route::Field>(std::move(leaves));
+      }
+      out.solved =
+          route::BuildAround(in.route, in.section, in.res, &out.why,
+                             [&](const route::Reach&) { return field; });
+    }
+    out.ran = true;
+    const size_t landed = ++job.landed;
+    bg.fraction.store(static_cast<double>(landed) / static_cast<double>(n));
+  });
+  job.solveMs = MsSince(t1);
+}
+
+void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
+                   bool resubmit);
+
+// Starts the job over `inputs` for the assembly in front. `leaves` is the
+// pass's flattened assembly when a route keeping a clearance is among them.
+void StartRouteJob(AppState& state, AssemblyDocument& asmDoc,
+                   uint64_t asmSlotId, std::vector<RouteJobInput> inputs,
+                   const route::Leaves* leaves) {
+  const auto t0 = std::chrono::steady_clock::now();
+  auto job = std::make_shared<RouteJob>();
+  job->asmSlot = asmSlotId;
+  job->asmDoc = &asmDoc;
+  job->stamp = WorldStamp(state, asmDoc);
+  const bool flat = leaves != nullptr && leaves->Error().empty();
+  for (RouteJobInput& in : inputs)
+    if (in.clearance && !flat)
+      in.unchecked = true;
+  if (leaves != nullptr) {
+    const size_t n = leaves->Size();
+    job->leaves.reserve(n);
+    job->identity.reserve(n);
+    job->shapes.reserve(n);
+    for (size_t i = 0; i < n; i++) {
+      job->leaves.push_back(leaves->LeafAt(i));
+      job->identity.push_back(leaves->IdentityAt(i));
+      job->shapes.push_back(*leaves->ShapeAt(i));
+    }
+    job->meshes.resize(n);
+    job->built.assign(n, 0);
+  }
+  job->inputs = std::move(inputs);
+  job->outputs.resize(job->inputs.size());
+  job->prepareMs = MsSince(t0);
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = kRouteJobKind;
+  bg->label = "Solving " + std::to_string(job->inputs.size()) + " route" +
+              (job->inputs.size() == 1 ? "" : "s");
+  bg->cancellable = true;
+  bg->fraction.store(0.0);
+  BackgroundJob& started = StartBackgroundJob(state, std::move(bg));
+  BackgroundJob* bgp = &started;
+  g_pending = job;
+  started.finish = [job, bgp](AppState& st) {
+    if (g_pending.lock() == job) {
+      g_pending.reset();
+      ApplyRouteJob(st, *job, bgp->cancel.load(), true);
+    }
+    return true;
+  };
+  started.thread = std::thread([job, bgp] {
+    try {
+      RunRouteJob(*job, *bgp);
+    } catch (const std::exception& e) {
+      bgp->error = e.what();
+    }
+    bgp->done.store(true);
+  });
+  LOG_INFO("routes: {} to solve off the frame (handed over in {:.1f} ms)",
+           job->inputs.size(), job->prepareMs);
+}
+
+void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
+                   bool resubmit) {
+  // What the copies were meshed into is the original's mesh, whatever
+  // happens to the runs: the next solve on the frame finds it.
+  for (size_t l = 0; l < job.built.size(); l++)
+    if (job.built[l] && job.meshes[l])
+      collide::Adopt(job.shapes[l], job.meshes[l]);
+  LOG_INFO("routes: off the frame, {} bodies meshed in {:.1f} ms, {} routes "
+           "solved in {:.1f} ms",
+           job.meshedCount, job.meshMs, job.landed.load(), job.solveMs);
+  const uint64_t slot = ActiveSlotId(state);
+  if (!state.assembly || slot != job.asmSlot ||
+      state.assembly.get() != job.asmDoc) {
+    LOG_INFO("routes: the solve off the frame landed on another document; "
+             "dropped");
+    return;
+  }
+  AssemblyDocument& asmDoc = *state.assembly;
+  if (cancelled || WorldStamp(state, asmDoc) != job.stamp) {
+    // Something moved while it ran (or it was cancelled): its runs answer
+    // a question nobody asks now. The routes keep the runs they had; the
+    // next solve builds what still needs it.
+    LOG_INFO("routes: the solve off the frame was {}; its runs dropped",
+             cancelled ? "cancelled" : "overtaken by an edit");
+    if (!cancelled && resubmit) {
+      RouteSolvesOffFrame offFrame;
+      (void)SyncRoutes(state, asmDoc, slot);
+    }
+    return;
+  }
+  RouteSyncReport report;
+  size_t solved = 0;
+  for (size_t i = 0; i < job.inputs.size(); i++) {
+    const RouteJobInput& in = job.inputs[i];
+    const RouteJobOutput& out = job.outputs[i];
+    Route* r = asmDoc.FindRouteById(in.id);
+    if (r == nullptr || !out.ran)
+      continue;
+    solved++;
+    if (!out.solved) {
+      r->error = out.why;
+      report.errored++;
+      continue;
+    }
+    // The route writes the document itself, which no configuration copies:
+    // the live part
+    Document* part = PartDocById(state, r->partId);
+    if (part == nullptr)
+      continue; // SyncRoutes errored it already
+    r->error.clear();
+    r->solved = out.solved;
+    r->solvedKey = in.res.key;
+    r->solvedFieldKey = out.fieldKey;
+    if (WriteRoutePart(*part, *r, *out.solved))
+      report.written++;
+    r->writtenStamp = part->SaveStamp();
+  }
+  if (report.written > 0)
+    asmDoc.BumpVersion(); // what it places changed shape: resync
+  LOG_INFO("routes: {} solved off the frame landed, {} written, {} errored",
+           solved, report.written, report.errored);
+}
+
+} // namespace
+
+RouteSolvesOffFrame::RouteSolvesOffFrame() { g_offFrame = true; }
+RouteSolvesOffFrame::~RouteSolvesOffFrame() { g_offFrame = false; }
+
+bool RouteSolvesRunning(const AppState& state) {
+  for (const std::unique_ptr<BackgroundJob>& job : state.backgroundJobs)
+    if (job->kind == kRouteJobKind && !job->reaped && !job->done.load())
+      return true;
+  return false;
+}
+
+void LandRouteSolves(AppState& state) {
+  bool cancelled = false, any = false;
+  for (const std::unique_ptr<BackgroundJob>& job : state.backgroundJobs) {
+    if (job->kind != kRouteJobKind || job->reaped)
+      continue;
+    any = true;
+    if (job->thread.joinable())
+      job->thread.join();
+    job->done.store(true);
+    cancelled = job->cancel.load();
+  }
+  if (!any)
+    return;
+  // Applied here, and the loop's reap records it. Nothing is started again
+  // from inside a caller that is about to solve in place.
+  if (const std::shared_ptr<RouteJob> pending = g_pending.lock()) {
+    g_pending.reset();
+    ApplyRouteJob(state, *pending, cancelled, false);
+  }
+}
+
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId) {
   RouteSyncReport report;
   if (asmDoc.GetRoutes().empty())
     return report;
+  // A solve in place first lands one running off the frame: the routes it
+  // solved are current then, and are not solved twice.
+  if (!g_offFrame)
+    LandRouteSolves(state);
+  std::vector<RouteJobInput> deferred;
   const auto t0 = std::chrono::steady_clock::now();
   size_t built = 0;
   double flattenMs = 0.0;
@@ -288,6 +598,20 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       }
       continue;
     }
+    if (g_offFrame) {
+      // Left to the job: the run it has stays meanwhile.
+      RouteJobInput in;
+      in.id = r.id;
+      in.route = r;
+      in.route.solved = nullptr; // the job reads the definition only
+      in.section = *section;
+      in.res = res;
+      in.clearance = r.clearanceMm.has_value();
+      if (in.clearance)
+        (void)allLeaves(); // flattened here, handed to the job by value
+      deferred.push_back(std::move(in));
+      continue;
+    }
     built++;
     uint64_t fieldKey = 0;
     const auto solved =
@@ -318,6 +642,9 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   }
   if (report.written > 0)
     asmDoc.BumpVersion(); // what it places changed shape: resync
+  if (!deferred.empty())
+    StartRouteJob(state, asmDoc, asmSlotId, std::move(deferred),
+                  leaves ? &*leaves : nullptr);
   if (built > 0)
     LOG_INFO("routes: {} of {} solved, {} written, in {:.1f} ms (the "
              "bodies flattened in {:.1f} ms)",

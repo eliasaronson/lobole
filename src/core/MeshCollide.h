@@ -368,6 +368,14 @@ void WarmAll(const std::vector<const CADShape*>& shapes,
 // clearance (core/RouteMotion.h). Single-threaded, as Warm.
 std::shared_ptr<const Mesh> Cached(const CADShape& shape);
 
+// The shared cache's mesh of `shape`, or nullptr: never builds one.
+std::shared_ptr<const Mesh> Find(const CADShape& shape);
+// Files `mesh`, built elsewhere (on a worker, from a deep copy of `shape`
+// at its location: CADShape::DetachedUnlocated + LocatedLike), as
+// `shape`'s, unless it has one already: what a job that meshed copies off
+// the frame hands back, so the next solve on the frame finds it.
+void Adopt(const CADShape& shape, std::shared_ptr<const Mesh> mesh);
+
 // Drops `shape`'s cached mesh. For a caller that meshed its own short-lived
 // copies (an async contact_report's): the cache keys on the TShape's
 // address, and a copy freed with its entry still cached would hand that

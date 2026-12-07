@@ -40,6 +40,27 @@ struct RouteSyncReport {
 // one empty test.
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId);
+// While one is alive, SyncRoutes leaves the routes it would build to a
+// `route` job off the frame (docs/assemblies/routing.md#solving-off-the-frame)
+// instead of building them in place: what a person's open does
+// (StartOpenProject's adopt), so a project whose saved runs are stale does
+// not stall the frame. The saved runs stay meanwhile. Not nested.
+class RouteSolvesOffFrame {
+public:
+  RouteSolvesOffFrame();
+  ~RouteSolvesOffFrame();
+  RouteSolvesOffFrame(const RouteSolvesOffFrame&) = delete;
+  RouteSolvesOffFrame& operator=(const RouteSolvesOffFrame&) = delete;
+};
+
+// The `route` job, if one runs: waits for it and applies what it solved, so
+// what is asked next reads the routes current. Every RPC calls it first
+// (RemoteServer::HandleSemantic), and so does every SyncRoutes that builds
+// in place. Free when none runs.
+void LandRouteSolves(AppState& state);
+// Whether a `route` job runs, and how far it is: for the routes panel's bar.
+[[nodiscard]] bool RouteSolvesRunning(const AppState& state);
+
 // After an undo or redo of the assembly: makes again the part of a route
 // the step brought back, and deletes (SweepRouteOrphans) the part of one it
 // took away. The solve that follows writes the runs.
