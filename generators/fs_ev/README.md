@@ -578,13 +578,26 @@ T 5.5.2, T 5.7.3; this worktree's study caches did not carry over) and 1
 fails: EV 4.10.8 (the TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)).
 T 7.2.3 passes ([the plain water's cover](#the-plain-waters-cover-t-723)).
 Of the rules the stages check beyond `fs_rules.py` 34 pass, 5 are
-unchecked, 2 not checked, and 4 fail: the corner in motion (the real
-motor's rear cover against the tie rod and the upper wishbone, [the
-corner in motion](#the-corner-in-motion)), T 6.1.8 hoses and the phase
-cables over the motion (the front brake hose's union in the end cap's
-ear and the motor lead's gland moved inboard with the real motor's rear
-end) and T 7.2 hoses (the front motors' tails: the ports moved to the
-cap's lobes).
+unchecked, 2 not checked, and 4 fail, all but one from the real motor's
+rear end (the motor's packaging is the other plan's item 13, with the
+roll centres, which moves the links anyway):
+- the corner in motion: the motor's rear cover against the tie rod and
+  the upper wishbone ([the corner in motion](#the-corner-in-motion));
+- T 6.1.8 hoses: the front brake hose, its union in the end cap's ear now
+  13 mm further inboard: at 400 mm it does not reach at the worst pose
+  (409 taut), at 415 it bends on 42 mm against 50.8;
+- the phase cables over the motion: the front motor's lead out of the
+  motor's own gland (in the rear cover's face) folds on 25.5 mm (43.2
+  allowed) even cut to 275 (its worst reach 267);
+- T 7.2 hoses: the front motors' tails (the ports on the cap's lobes at r
+  54): the supply's 0.05 mm into the pushrod (as before the round), the
+  return's 3.2 mm against its 3.5 and, over the motion, a pose where it
+  passes the radiator on the other side.
+
+**Mass**: the first build on main read 280 kg because `fs_car_mass`
+gave every body of `motor_*` the datasheet's 3.55 kg: the real motor has
+three bodies (housing, rear cover, plate), so each weighed 10.65 kg (+28.4
+kg on the four). Fixed: the datasheet's mass shared by volume.
 
 ### Bodywork
 
