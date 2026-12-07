@@ -5112,36 +5112,27 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
             throw std::runtime_error(hit.error());
           t.occ = hit->occ;
           t.label = name;
-          // Its own geometry, at the COMPOSED transform the resolver
-          // returned. Never re-derived from the id: ids are unique per
-          // document, so an inner id collides with a top-level one.
-          if (hit->occ->refKind == OccurrenceRef::Assembly) {
-            if (const AssemblyDocument* sub =
-                    ui::AssemblyDocById(state, hit->occ->partId)) {
-              // Inside a mirrored unit its insides are reflected too
-              // (docs/assemblies/README.md#mirrored-sub-assemblies).
-              auto flat = assembly::Flatten(*sub, ui::PartResolverFor(state),
-                                            ui::AssemblyResolverFor(state), 8,
-                                            hit->mirrored);
-              if (flat)
-                for (const assembly::FlatInstance& inst : *flat)
-                  for (const Body& b : inst.part->GetBodies()) {
-                    if (b.reference)
-                      continue;
-                    Body nb = b;
-                    nb = PlacedBody(b, hit->world * inst.world);
-                    t.bodies.push_back(std::move(nb));
-                  }
-            }
-          } else if (const Document* pd = PathPartDoc(state, *hit)) {
-            for (const Body& b : pd->GetBodies()) {
-              if (b.reference)
-                continue;
-              Body nb = b;
-              nb = PlacedBody(b, hit->world);
-              t.bodies.push_back(std::move(nb));
-            }
+          // Its own geometry, as every requirement places a chain: the
+          // flattened tree's leaves under it, at their SOLVED placements
+          // (ui::OccurrenceChainBodies). Never re-derived from the id alone
+          // (ids are unique per document, so an inner id collides with a
+          // top-level one), and never by flattening the sub-assembly's own
+          // document from here: that read a flexible placement's insides at
+          // the transforms its document stores rather than the poses the
+          // placement keeps, so the unit "1/4" read clear of a block its
+          // crank "1/4/2" clashed with
+          // (docs/inspect/README.md#clashes-contact-and-floating-parts).
+          std::vector<uint64_t> chain;
+          for (size_t at = 0;;) {
+            const size_t slash = hit->path.find('/', at);
+            chain.push_back(std::stoull(hit->path.substr(
+                at,
+                slash == std::string::npos ? std::string::npos : slash - at)));
+            if (slash == std::string::npos)
+              break;
+            at = slash + 1;
           }
+          t.bodies = ui::OccurrenceChainBodies(state, chain);
           return t;
         }
         throw std::runtime_error(

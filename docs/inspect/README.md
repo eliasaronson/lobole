@@ -709,7 +709,11 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
   runs with the same 1 µm fuzz, so parts designed to touch report contact,
   not a sliver of clash. Assert every bolted joint `touching` and every
   designed clearance by number; a clash-only check passes exactly when
-  nothing touches.
+  nothing touches. A side named by path is the visible matter under it at
+  the SOLVED placements, the same bodies a `clearance` or `contact`
+  requirement over that id chain measures: a flexible placement's insides
+  stand where its own poses put them, not where its sub-assembly's
+  document stores them.
 - With no pair, an assembly sweep. It is bounded: pairs whose boxes do not
   overlap cost one box test; the rest are checked closest-first up to
   `max_pairs` (4000) or `deadline_s` (20, checked between pairs — one boolean

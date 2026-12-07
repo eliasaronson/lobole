@@ -676,6 +676,13 @@ add_test(NAME http_on_rpc_port_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(http_on_rpc_port_smoke PROPERTIES TIMEOUT 120)
 
+# A side named by id chain is placed at its solved placement: a flexible
+# unit's crank turned by its parent, by interference, contact and clearance.
+add_test(NAME chain_solved_placement_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/chain_solved_placement_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(chain_solved_placement_smoke PROPERTIES TIMEOUT 120)
+
 # A parked request (a synchronous check_requirements) is answered while other
 # clients connect and hang up: a closing connection's fd was reused under it.
 add_test(NAME parked_reply_smoke
