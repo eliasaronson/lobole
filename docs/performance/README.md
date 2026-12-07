@@ -318,6 +318,65 @@ samples lost the RPC that asked until it was profiled at 32768. For a startup wo
 `tools/profile.sh -- …` command for an instance instead. The profiled instance, like the harness's, has a private
 config and state directory and `--autosave 0`.
 
+## Generator RPCs
+
+The big generators (`generators/fs_ev`'s stages above all) are the app's
+heaviest users, and a stage names its phases, not what the app is slow at:
+one method is called from many phases. `tools/rpc-times.py OUT.json
+SCRIPT [args]` runs a generator script with every RPC it sends timed in
+the client, by method, and prints the methods by their total wall time
+(count, total, slowest) -- OUT.json keeps the table and the sixty slowest
+calls with their parameters. A driver that runs it with `LOBOLE_PORT`
+handed to `tools/profile.sh --app` gives the same run's call graph; fold
+its stacks by the handler (`remote::HandleRequirementsRpc`,
+`route::OverMotion`) to split a method's cost.
+
+What `stage_systems` (the car's systems checked in a copy of the car, its
+hoses and cables keeping their clearances; studies not run) waited for,
+by method, 2026-12, before and after the round that made them cheaper:
+one run each, back to back on a machine shared with other agents' builds
+and meshing (load about 20, so the seconds are long; the ratios are the
+point), `systems.json` the same in both but for its timings. 215 s of
+RPCs before, 148 s after:
+
+| method | calls | before (s) | after (s) |
+|---|---|---|---|
+| `route_report` (over a motion) | 33 | 62.6 | 35.5 |
+| `mass_properties` | 431 | 26.4 | 25.8 |
+| `set_route` | 14 | 22.4 | 15.6 |
+| `check_requirements` | 2 | 20.9 | 8.3 |
+| `set_occurrence_configuration` | 6 | 16.9 | 11.4 |
+| `add_requirement` | 13 | 6.7 | 2.6 |
+| `check_sources` | 2 | 1.3 | 0.5 |
+
+(`set_occurrence_configuration`'s and the smaller rows' differences are
+the load's; nothing of theirs changed.)
+
+- **A route's solve** (`route_report` over a motion, `set_route`): the
+  clearance's field and searches
+  ([routing.md#clearance](../assemblies/routing.md#clearance)).
+- **A BOM's first weighing** (`check_sources`, a `sourced` requirement):
+  every part's bodies integrated one after another on the main thread.
+  `ui::ComputeBomOf` now integrates each distinct body first, on every
+  core (`Measure`'s volume cache is keyed by TShape and the integral is
+  the same bits on any thread), and the rows read the cache.
+- **An assembly key's first digests** (`add_requirement`,
+  `check_requirements`, a motion study's key): each body's digest is a
+  few BinTools round trips (`inputhash::ShapeDigest`), taken body by body
+  on the first key of a car. `motion::AssemblyInputKey` now takes the
+  digests not yet known on every core, each TShape on one worker, when
+  they fit the memo (`inputhash::kShapeMemoCapacity`), and the walk reads
+  the memo.
+
+Left as it was: `mass_properties` asked of 431 distinct parts, each once,
+pays its own-axes box (`Measure::OwnAxesBoxOf`: a detached tessellation
+for a round body's outline and the tight boxes in the box's frame) --
+first-time work per part, already on every core within a call.
+
+A binary copied out of `build/` for an A/B finds no standard-parts tables
+beside it, and `check_attachment` then reads no fastener: copy it beside
+`build/lobole` (`build/lobole-base`).
+
 ## The kernel's error-handler lock
 
 The strandbeest generator's exact clash studies ran their pair checks on

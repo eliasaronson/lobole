@@ -93,6 +93,41 @@ uint64_t InputKey(const AssemblyDocument& asmDoc,
 uint64_t AssemblyInputKey(const AssemblyDocument& asmDoc,
                           const assembly::PartResolver& parts,
                           const assembly::AssemblyResolver& assemblies) {
+  // Each body's digest is memoized by its shape (inputhash::ShapeDigest), a
+  // few milliseconds of BinTools round trips each: the first key of a car
+  // took eight seconds on one thread. So the digests not yet known are
+  // taken first, every distinct shape once and each TShape on one worker,
+  // on every core; the walk below reads them from the memo -- the same
+  // digests, so the same key.
+  {
+    std::vector<std::vector<const CADShape*>> byGeometry;
+    std::map<const void*, size_t> group;
+    size_t count = 0;
+    for (const auto& [part, configuration] :
+         assembly::SubtreePartConfigurations(asmDoc, assemblies))
+      if (const Document* doc = parts ? parts(part, configuration) : nullptr)
+        for (const Body& b : doc->GetBodies()) {
+          if (!b.shape.IsValid())
+            continue;
+          const auto [it, fresh] =
+              group.try_emplace(b.shape.GeometryId(), byGeometry.size());
+          if (fresh)
+            byGeometry.emplace_back();
+          byGeometry[it->second].push_back(&b.shape);
+          count++;
+        }
+    // More than the memo holds would push out what it warmed.
+    if (byGeometry.size() > 1 && count <= inputhash::kShapeMemoCapacity)
+      parallel::For(byGeometry.size(), [&](size_t g) {
+        for (const CADShape* s : byGeometry[g]) {
+          try {
+            inputhash::Hasher warm;
+            warm.Shape(*s);
+          } catch (...) {
+          }
+        }
+      });
+  }
   inputhash::Hasher h;
   h.Str("assembly/1");
   HashAssembly(h, asmDoc);

@@ -36,7 +36,7 @@ struct ShapeMemo {
   std::mutex mutex;
   std::map<std::pair<const void*, uint64_t>, Entry> entries;
   std::deque<std::pair<const void*, uint64_t>> order;
-  static constexpr size_t kCapacity = 4096;
+  static constexpr size_t kCapacity = kShapeMemoCapacity;
 };
 
 ShapeMemo& Memo() {

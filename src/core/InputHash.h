@@ -65,6 +65,10 @@ private:
 // Costs the BinTools round trips every time; 0 for a null shape.
 uint64_t ShapeDigestOf(const TopoDS_Shape& shape);
 
+// How many shapes' digests Hasher::Shape remembers (oldest out first): a
+// caller warming the memo for a walk over more would push out its own.
+inline constexpr size_t kShapeMemoCapacity = 4096;
+
 // "0x" + 16 hex digits: how a hash goes on the wire and to disk (a JSON
 // number past 2^53 is not safe in every reader).
 std::string Hex(uint64_t hash);

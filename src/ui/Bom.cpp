@@ -28,6 +28,7 @@
 #include "core/Feature.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/Parallel.h"
 #include "core/drawing/DrawingCallout.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
@@ -248,6 +249,32 @@ assembly::LaidUpResolver LaidUpResolverFor(AppState& state) {
 BomTable ComputeBomOf(AppState& state,
                       const std::vector<assembly::FlatInstance>& leaves) {
   BomTable table;
+  // Every row weighs its part's bodies (Measure::MassOfBodies), one after
+  // another; the integrals are memoized by TShape, so they are taken first,
+  // each distinct body once, on every core: the rows below then read the
+  // memo, the same figures bit for bit. A car's first BOM integrated two
+  // thousand bodies on one thread (docs/performance/README.md#generator-rpcs).
+  {
+    std::vector<const CADShape*> shapes;
+    std::unordered_set<const void*> seen;
+    for (const assembly::FlatInstance& inst : leaves) {
+      if (!inst.visible || !inst.inBom || inst.part == nullptr)
+        continue;
+      for (const Body& b : inst.part->GetBodies())
+        if (!b.reference && !b.IsMesh() && b.shape.IsValid() &&
+            seen.insert(b.shape.GeometryId()).second)
+          shapes.push_back(&b.shape);
+    }
+    if (shapes.size() > 1)
+      parallel::For(shapes.size(), [&](size_t i) {
+        // what fails here fails again where the row asks, and says so there
+        try {
+          CADShape::MassProps mp;
+          (void)shapes[i]->ComputeMassProps(mp);
+        } catch (...) {
+        }
+      });
+  }
   // A5: aggregate over the LEAF parts of the whole tree, so a sub-assembly
   // placed twice doubles its parts' quantities. The per-unit BOM needs no
   // code of its own — it is this same function on that assembly's tab.

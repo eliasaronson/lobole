@@ -30,6 +30,7 @@ add_executable(designer_tests
     test_route_path.cpp
     test_route_live.cpp
     test_route_live_bench.cpp
+    test_warm_memos.cpp
     test_route_field.cpp
     test_route_motion.cpp
     test_harness_drawing.cpp
