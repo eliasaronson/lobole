@@ -1466,12 +1466,14 @@ UCA_Y_MAX = {"rear": 280.0}
 RACK_END_Y_MIN = 150.0
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
-TRO_DZ_RANGE = {"front": (-70.0, -35.0), "rear": (35.0, 60.0)}
+TRO_DZ_RANGE = {"front": (-45.0, -35.0), "rear": (35.0, 60.0)}
 # and its fore-aft offset behind the wheel centre (AXLE's tro_dx was a
 # fixed choice: a stage B variable since the motor's rear end is an
 # obstacle it must pass)
 TRO_DX_RANGE = {"front": (70.0, 110.0), "rear": (60.0, 80.0)}
-TRO_R_MAX = 100.0     # the outer point's radius from the wheel's axis
+TRO_R_MAX = 95.0      # the outer point's radius from the wheel's axis (the old
+#                       front sat at 92; at 100 and more the machined
+#                       upright's tie rod clevis did not build)
 # (the rear's toe link inner point's post stays inside the accumulator's
 # length, where the harness struts and the TSAC's rear mounts land on it:
 # fs_frame.tsac_mount_post)
