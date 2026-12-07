@@ -1497,6 +1497,9 @@ GROUND_PATHS = [
      "screw, onto the welded tab (EV 3.1.4: < 100 Ohm)"),
     (r"^Coolant|^Radiator|^Header tank|^Pump|^Hose clamps|^Motor coolant",
      "bolted or clamped on welded tabs"),
+    (r"^Inverter hose shroud|^Catch can guard", "the coolant shield's "
+     "parts: bolted on welded tabs or to the shield (bare aluminium, on "
+     "welded tabs)"),
     (r"^Phase cables|^HV DC|^TSMP|^HVD|^Data logger|^Discharge|^Cable "
      r"gland|^TSAL red|^Motor lead gland", "TS part"),
     (r"^Firewall stand-offs|^Firewall insulator", "welded to the main "

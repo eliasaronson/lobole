@@ -189,6 +189,22 @@ VIEWS = {
                             ("Bodywork (car)", "Aero (car)")),
     "frame_hoop_top": ((1650.0, 700.0, 1300.0), (1153.0, 0.0, 1050.0),
                        ("Bodywork (car)",)),
+    # the systems round: the TSAL ahead of the main hoop on its arm (from
+    # the rear left, the front right, the side); the cooling's covers
+    # from inside the cockpit (the driver hidden) and from above; the
+    # LV loom up the hoop to the lamp
+    "sys_tsal_rear": ((1750.0, 650.0, 1400.0), (1080.0, -80.0, 1050.0),
+                      ()),
+    "sys_tsal_front": ((450.0, -700.0, 1350.0), (1080.0, -100.0, 1040.0),
+                       ()),
+    "sys_tsal_side": ((1080.0, -1300.0, 1150.0), (1100.0, -100.0, 1040.0),
+                      ("Bodywork (car)",)),
+    "sys_cooling_inside": ((700.0, -120.0, 750.0), (750.0, 330.0, 250.0),
+                           ("Driver",)),
+    "sys_cooling_top": ((750.0, 0.0, 1900.0), (750.0, 250.0, 250.0),
+                        ("Driver",)),
+    "sys_cooling_low": ((600.0, -60.0, 450.0), (900.0, 260.0, 120.0),
+                        ("Driver", "Cockpit (car)")),
     # the front phase cable and the motor's coolant tails at the corner
     "front_corner_top": ((150.0, 300.0, 900.0), (0.0, 450.0, 240.0),
                          ("Bodywork (car)", "Aero (car)")),

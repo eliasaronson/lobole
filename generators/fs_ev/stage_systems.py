@@ -99,9 +99,22 @@ def build_body(d, b):
             ents += T._poly(lp)
         sk = add(d, {"type": "Sketch", "name": b["name"] + " sketch",
                      "plane": plane, "entities": ents})
-        return add(d, {"type": "Extrude", "name": b["name"],
-                       "sketch_id": sk, "distance": b["t"],
-                       "mode": "new_body", "end_mode": "blind"})
+        fid = add(d, {"type": "Extrude", "name": b["name"],
+                      "sketch_id": sk, "distance": b["t"],
+                      "mode": "new_body", "end_mode": "blind"})
+        # notches: openings that cross the outline, cut through it (a
+        # sketch's loop may not cross its outline)
+        for k_, cp in enumerate(b.get("cuts") or []):
+            o_ = np.asarray(b["o"], float) - n * 0.5
+            sk = add(d, {"type": "Sketch",
+                         "name": f"{b['name']} notch {k_ + 1}",
+                         "plane": {"origin": [float(c) for c in o_],
+                                   "normal": b["n"], "uAxis": b["u"]},
+                         "entities": T._poly(cp)})
+            add(d, {"type": "Extrude", "name": f"{b['name']} notch {k_ + 1}",
+                    "sketch_id": sk, "distance": float(b["t"]) + 1.0,
+                    "mode": "cut", "end_mode": "blind"})
+        return fid
     if k == "frustum":
         # a loft from its front rectangle to its base (both centred on
         # c = (y, z)), its holes along x through it and their
@@ -974,10 +987,12 @@ def zones(g, info):
          f"{0.8 * z_mid:.0f} mm (Percy's middle circle), about the "
          "shoulder's height (reading: +120 mm)"),
         ("Zone EV 4.10.7 TSAL", "EV 4.10.7",
-         {"x": (L["x_mh"] - 60.0, L["x_mh"] + 120.0), "y": (-160.0, 160.0),
+         {"x": (L["x_mh"] - 130.0, L["x_mh"] + 120.0), "y": (-160.0, 160.0),
           "z": (mh_top - 75.0, mh_top)},
          ["TSAL"], f"below the main hoop's top ({mh_top:.0f}) and no more "
-         "than 75 mm under it, inside the hoop's width (RPE)"),
+         "than 75 mm under it, inside the hoop's width; ahead of the hoop "
+         "as far as the RPE reaches at that height (the RPE itself: "
+         "tsal_visibility's ev_4_10_7, fs_hv.rpe_contains)"),
         ("Zone T 6.3.3 brake light", "T 6.3.3",
          {"x": (L["x_rear"], L["x_rear"] + 120.0), "y": (-120.0, 120.0),
           "z": (S.TIRE_LOADED_R_MM, pc["shoulder"][1])},
@@ -1047,20 +1062,55 @@ def _rear_wing_hit():
     solids.append((Path(np.asarray(rw["pylon"])),
                    [(py0, py1), (-py1, -py0)]))
     lo = min(float(np.asarray(P.vertices)[:, 1].min()) for P, _ in solids)
+    xlo = min(float(np.asarray(P.vertices)[:, 0].min()) for P, _ in solids)
+    xhi = max(float(np.asarray(P.vertices)[:, 0].max()) for P, _ in solids)
+
+    ylo = min(a for _, ys in solids for a, _ in ys)
+    yhi = max(b for _, ys in solids for _, b in ys)
+    zhi = max(float(np.asarray(P.vertices)[:, 1].max()) for P, _ in solids)
+    box_lo = np.array([xlo, ylo, lo]) - 1.0
+    box_hi = np.array([xhi, yhi, zhi]) + 1.0
 
     def hit(p, q):
-        n = max(2, int(np.linalg.norm(q - p) / 3.0))
-        t = np.linspace(0.0, 1.0, n)[:, None]
-        S = p + t * (q - p)
+        # the wing's box first (a slab test)
+        d0 = q - p
+        ta, tb = 0.0, 1.0
+        for k in range(3):
+            if abs(d0[k]) < 1e-12:
+                if not box_lo[k] <= p[k] <= box_hi[k]:
+                    return False
+                continue
+            a_ = (box_lo[k] - p[k]) / d0[k]
+            b_ = (box_hi[k] - p[k]) / d0[k]
+            ta, tb = max(ta, min(a_, b_)), min(tb, max(a_, b_))
+            if ta > tb:
+                return False
+        # only the stretch of the ray over the wing's x range and above
+        # its lowest point is sampled (every 3 mm)
+        d_ = q - p
+        t0, t1 = 0.0, 1.0
+        if abs(d_[0]) > 1e-9:
+            ta, tb = (xlo - p[0]) / d_[0], (xhi - p[0]) / d_[0]
+            t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+        if abs(d_[2]) > 1e-9:
+            tz = (lo - 1.0 - p[2]) / d_[2]
+            if d_[2] > 0:
+                t0 = max(t0, tz)
+            else:
+                t1 = min(t1, tz)
+        if t0 >= t1:
+            return False
+        n = max(2, int(np.linalg.norm(d_) * (t1 - t0) / 3.0))
+        t = np.linspace(t0, t1, n)[:, None]
+        S = p + t * d_
         S = S[S[:, 2] >= lo - 1.0]
         if not len(S):
             return False
         for P, ys in solids:
-            inside = P.contains_points(S[:, [0, 2]])
-            if not inside.any():
-                continue
-            yy = S[inside, 1]
-            if any(((yy >= a) & (yy <= b)).any() for a, b in ys):
+            iny = np.zeros(len(S), bool)
+            for a, b in ys:
+                iny |= (S[:, 1] >= a) & (S[:, 1] <= b)
+            if iny.any() and P.contains_points(S[iny][:, [0, 2]]).any():
                 return True
         return False
     return hit
@@ -1075,53 +1125,68 @@ def car_plan():
             max(AE.FRONT_OUTER_Y, AE.REAR_OUTER_Y))
 
 
-def tsal_visibility(g, info, n_az=72, radii=tuple(
-        500.0 + 250.0 * k for k in range(11))):
-    """EV 4.10.8 by rays (the app casts none): from points 1.6 m over the
-    ground at every 5 deg on circles of 0.5-3 m round the TSAL ("within 3
-    m horizontal radius"), a ray to each of 16 points on its lens (the
-    illuminated surface: a vertical cylinder, its top an opaque cap),
-    against every frame tube (cylinders), the head restraint (a box), the
-    driver's helmet (a sphere) and the rear wing (fs_aero's sections,
-    endplates and pylons). The rule allows angles of less than 10 deg
-    either side blocked by the main hoop: an azimuth within 10 deg of the
-    hoop's plane hidden by the main hoop alone is that allowance; any
-    other hidden azimuth fails."""
+# EV 4.10.8 (FS 2026), verbatim: "The entire illuminated surface of the TSAL
+# must be clearly visible: * Except for angles less than 10 deg on each side
+# which are blocked by the main hoop. * From a point 1.60 m vertically from
+# ground level, within 3 m horizontal radius from the TSAL. * In direct
+# sunlight." Read as: for every horizontal direction from the lamp, the whole
+# lit surface is seen from at least ONE point 1.6 m over the ground at a
+# horizontal distance up to 3 m in that direction (outside the car's plan:
+# nobody stands in the car); a direction within 10 deg of the hoop's plane
+# where only the main hoop itself (its top bar and legs) is in the way is
+# excused; anything else in the way (the braces, the plane V, the wing, the
+# helmet, the bodywork) never is.
+TSAL_AZ_STEP_DEG = 1.0
+TSAL_EYE_STEP_MM = 50.0
+TSAL_EYE_Z_MM = 1600.0
+TSAL_REACH_MM = 3000.0
+TSAL_HOOP_DEG = 10.0
+TSAL_HOOP_MEMBERS = ("Main hoop",)
+
+
+def tsal_scene(g, info, boxes=()):
+    """The TSAL's lit surface and what can stand between it and an eye.
+    Returns (targets, blockers): `targets` the points of the lens's side
+    (24 round it at four heights, the edges 0.5 mm in), `blockers(eye)`
+    the set of obstacle names on the lines from `eye` to the points that
+    face it. The obstacles: every frame
+    tube (a cylinder), the lamp's own cap (a box: it overhangs the lens),
+    the head restraint (a box), the driver's helmet (a sphere of 150 mm),
+    the rear wing (fs_aero's sections, endplates and pylons) and `boxes`
+    ((name, lo, hi): the other bodies of the car that reach above the
+    lens's lowest point, from the app; a ray only rises from the lamp to an
+    eye 1.6 m up, so nothing lower can be in the way)."""
     t = info["safety"]["tsal"]
     c = np.array(t["centre"], float)
     r = t["r"]
-    hh = t.get("half_h", 15.0) - 2.0
-    # points on the lamp's side, round it at two heights (a vertical lamp)
-    targets = [c + np.array([r * math.cos(a), r * math.sin(a), dz])
-               for dz in (-hh, hh) for a in np.linspace(0, 2 * math.pi, 9)
-               [:-1]]
+    lz = t.get("lens_z") or [c[2] - t.get("half_h", 11.0),
+                             c[2] + t.get("half_h", 11.0)]
+    zs = np.linspace(lz[0] + 0.5, lz[1] - 0.5, 4)
+    targets = np.array([c + np.array([r * math.cos(a), r * math.sin(a),
+                                      z - c[2]])
+                        for z in zs for a in np.linspace(
+                            0, 2 * math.pi, 25)[:-1]])
     segs = [(np.array(m["points"][i], float),
              np.array(m["points"][i + 1], float), m["od"] / 2.0, m["name"])
             for m in g.members for i in range(len(m["points"]) - 1)]
-    boxes = [("head restraint", np.array([1080.0, -181.0, 673.0]),
-              np.array([1140.0, 181.0, 873.0]))]
+    bx = [("head restraint", np.array([1080.0, -181.0, 673.0]),
+           np.array([1140.0, 181.0, 873.0]))]
+    if t.get("cap"):
+        bx.append(("TSAL's own cap", np.array(t["cap"][0], float),
+                   np.array(t["cap"][1], float)))
+    bx += [(n, np.asarray(lo, float), np.asarray(hi, float))
+           for n, lo, hi in boxes]
     import fs_controls as C
     hd = np.array([C.percy()["head"][0], 0.0, C.percy()["head"][1]])
     wing_hit = _rear_wing_hit()
-    # the main hoop and the members lying in its plane (the plane V): seen
-    # along that plane they are the hoop (EV 4.10.8's allowance) [AMBIG:
-    # read as the hoop's plane, not the one tube]
-    xm = g.lay["x_mh"]
-    in_plane = {m["name"] for m in g.members
-                if all(abs(p[0] - xm) < 1.0 for p in m["points"])}
+    SA = np.array([x[0] for x in segs])
+    SB = np.array([x[1] for x in segs])
+    SR = np.array([x[2] for x in segs])
+    SN = [x[3] for x in segs]
 
-    def seg_hit(p, q, a, b, rr):
-        # closest distance between segments pq and ab < rr
-        u, v, w = q - p, b - a, p - a
-        A, B, Cc, Dd, E = u @ u, u @ v, v @ v, u @ w, v @ w
-        den = A * Cc - B * B
-        sN = (B * E - Cc * Dd) / den if den > 1e-9 else 0.0
-        sN = min(max(sN, 0.0), 1.0)
-        tN = (B * sN + E) / Cc if Cc > 1e-9 else 0.0
-        tN = min(max(tN, 0.0), 1.0)
-        sN = min(max((tN * B - Dd) / A, 0.0), 1.0) if A > 1e-9 else 0.0
-        dd = w + sN * u - tN * v
-        return float(np.linalg.norm(dd)) < rr
+    V = SB - SA
+    Cc = np.einsum("ij,ij->i", V, V)
+    radial = targets - c
 
     def box_hit(p, q, lo, hi):
         d_ = q - p
@@ -1135,91 +1200,229 @@ def tsal_visibility(g, info, n_az=72, radii=tuple(
             t0, t1 = max(t0, min(a_, b_)), min(t1, max(a_, b_))
             if t0 > t1:
                 return False
-        return True
-    SA = np.array([x[0] for x in segs])
-    SB = np.array([x[1] for x in segs])
-    SR = np.array([x[2] for x in segs])
+        # a line that only grazes the box where it ends (the lamp's own
+        # cap on the lens's top edge) is not blocked by it
+        return t1 - t0 > 1e-6 and t0 < 1.0 - 1e-6
+    radial[:, 2] = 0.0
 
-    def segs_hit(p, q):
-        """seg_hit against every tube segment at once."""
-        u = q - p
-        v = SB - SA
-        w = p - SA
-        A = float(u @ u)
-        B = v @ u
-        Cc = np.einsum("ij,ij->i", v, v)
-        Dd = w @ u
-        E = np.einsum("ij,ij->i", v, w)
-        den = A * Cc - B * B
-        sN = np.where(den > 1e-9, (B * E - Cc * Dd) / np.where(
+    def blockers(eye):
+        """The set of obstacles on the lines from `eye` to the lens's
+        points that face it (empty: the whole lit surface is seen)."""
+        T = targets[np.einsum("ij,ij->i", radial, eye - targets) > 1e-9]
+        if not len(T):
+            return set()
+        by = set()
+        # every tube against every line (the segments' closest distance)
+        U = T - eye                                   # (t, 3)
+        Wv = eye - SA                                 # (s, 3)
+        A = np.einsum("ij,ij->i", U, U)[:, None]      # (t, 1)
+        B = U @ V.T                                   # (t, s)
+        Dd = U @ Wv.T                                 # (t, s)
+        E = np.einsum("ij,ij->i", V, Wv)[None, :]     # (1, s)
+        C2 = Cc[None, :]
+        den = A * C2 - B * B
+        sN = np.where(den > 1e-9, (B * E - C2 * Dd) / np.where(
             den > 1e-9, den, 1.0), 0.0)
         sN = np.clip(sN, 0.0, 1.0)
-        tN = np.where(Cc > 1e-9, (B * sN + E) / np.where(Cc > 1e-9, Cc,
-                                                           1.0), 0.0)
-        tN = np.clip(tN, 0.0, 1.0)
+        tN = np.clip(np.where(C2 > 1e-9, (B * sN + E) / np.where(
+            C2 > 1e-9, C2, 1.0), 0.0), 0.0, 1.0)
         sN = np.clip((tN * B - Dd) / A, 0.0, 1.0)
-        dd = w + sN[:, None] * u[None, :] - tN[:, None] * v
-        return np.linalg.norm(dd, axis=1) < SR
-    hidden = []
-    allowed = []
-    # a point of the lamp counts when its outward side faces the eye (the
-    # lamp's own body is not an obstacle)
+        P = (Wv[None, :, :] + sN[:, :, None] * U[:, None, :]
+             - tN[:, :, None] * V[None, :, :])
+        hit = np.linalg.norm(P, axis=2) < SR[None, :]
+        for k in np.nonzero(hit.any(axis=0))[0]:
+            by.add(SN[k])
+        for nm, lo, hi in bx:
+            if any(box_hit(eye, tp, lo, hi) for tp in T):
+                by.add(nm)
+        w = hd - eye
+        tt = np.clip((U @ w) / A[:, 0], 0.0, 1.0)
+        if (np.linalg.norm(eye + tt[:, None] * U - hd, axis=1)
+                < 150.0).any():
+            by.add("helmet")
+        if any(wing_hit(eye, tp) for tp in T):
+            by.add("rear wing")
+        return by
+    return c, targets, blockers
+
+
+def tsal_other_bodies(d, info):
+    """The car's bodies (from the app) that could stand between the TSAL
+    and an eye: every body of every leaf of `Car` whose box reaches above
+    the lens's lowest point (a line from the lamp to an eye 1.6 m up only
+    rises) within 3 m of it, as (name, lo, hi) world boxes, except what
+    tsal_scene models exactly: the frame's tubes, the driver (the helmet's
+    sphere), the rear wing (its sections), the lamp itself and its tab.
+    A body's box stands in for the body: conservative."""
+    import fs_mount as M
+    t = info["safety"]["tsal"]
+    c = np.array(t["centre"], float)
+    z0 = (t.get("lens_z") or [c[2] - 11.0])[0]
+    T = M.Tree(d, "Car")
+    cache, out = {}, []
+    skip = ("Frame (car)/Frame", "Driver")
+    for k, lf in T.leaves.items():
+        if k.startswith(skip) or "TSAL" in k or "Rear wing" in k:
+            continue
+        p = lf["part"]
+        if p not in cache:
+            try:
+                r = d.call("mass_properties", part=p)
+            except Exception:                  # noqa: BLE001
+                cache[p] = []
+                continue
+            cache[p] = [(b.get("name") or "", b["bbox_min"], b["bbox_max"])
+                        for b in r.get("bodies", []) if b.get("bbox_min")]
+        for bn, lo, hi in cache[p]:
+            C = np.array([[x, y, z] for x in (lo[0], hi[0])
+                          for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+            Wp = (lf["R"] @ C.T).T + lf["p"]
+            wlo, whi = Wp.min(axis=0), Wp.max(axis=0)
+            if whi[2] <= z0:
+                continue
+            gap = np.maximum(0.0, np.maximum(wlo[:2] - c[:2],
+                                             c[:2] - whi[:2]))
+            if float(np.linalg.norm(gap)) > TSAL_REACH_MM:
+                continue
+            out.append((f"{k} ({bn})" if bn else k, wlo.tolist(),
+                        whi.tolist()))
+    return out
+
+
+def tsal_visibility(g, info, boxes=()):
+    """EV 4.10.8 by rays (the app casts none), read per direction (the
+    reading above TSAL_AZ_STEP_DEG): every 1 deg of azimuth round the lamp,
+    eyes 1.6 m over the ground every 50 mm out to 3 m (those outside the
+    car's plan), each against the lens's points that face it. A direction
+    is SEEN when one eye sees every one of them; EXCUSED when it is within
+    10 deg of the main hoop's plane and one eye's only obstacle is the main
+    hoop itself; HIDDEN otherwise. Also reports the stricter reading the
+    rounds before used (the whole lens from every eye on circles of 0.5-3
+    m, every 5 deg) as information, not as the criterion."""
+    c, targets, blockers = tsal_scene(g, info, boxes)
     px0, px1, phalf = car_plan()
-    n = 0
-    for rad_ in radii:
-        for k in range(n_az):
-            az = 2 * math.pi * k / n_az
-            eye = np.array([c[0] + rad_ * math.cos(az),
-                            c[1] + rad_ * math.sin(az), 1600.0])
+    hoop = set(TSAL_HOOP_MEMBERS)
+    rows = []
+    n_az = int(round(360.0 / TSAL_AZ_STEP_DEG))
+    dists = np.arange(TSAL_EYE_STEP_MM, TSAL_REACH_MM + 0.1,
+                      TSAL_EYE_STEP_MM)
+    cache = {}
+
+    def eye_blocks(az, dist):
+        key = (round(az, 6), round(float(dist), 3))
+        if key not in cache:
+            eye = np.array([c[0] + dist * math.cos(az),
+                            c[1] + dist * math.sin(az), TSAL_EYE_Z_MM])
             if px0 <= eye[0] <= px1 and abs(eye[1]) <= phalf:
-                continue          # inside the car's plan: nobody stands
+                cache[key] = None             # inside the car's plan
+            else:
+                cache[key] = blockers(eye)
+        return cache[key]
+    for k in range(n_az):
+        deg = k * TSAL_AZ_STEP_DEG
+        az = math.radians(deg)
+        off = min(abs(deg - 90.0), abs(deg - 270.0))
+        best, excuse, by_all, eyes = None, None, set(), 0
+        for dist in dists:
+            by = eye_blocks(az, dist)
+            if by is None:
+                continue
+            eyes += 1
+            if not by:
+                best = float(dist)
+                break
+            by_all |= by
+            if excuse is None and off < TSAL_HOOP_DEG and by <= hoop:
+                excuse = float(dist)
+        status = ("seen" if best is not None else
+                  "excused" if excuse is not None else
+                  "hidden" if eyes else "no eye")
+        rows.append({"azimuth_deg": deg, "status": status,
+                     "best_mm": best if best is not None else excuse,
+                     "blocked_by": sorted(by_all), "eyes": eyes})
+
+    def sectors(st):
+        out, cur = [], None
+        for r_ in rows + [{"status": None, "azimuth_deg": 360.0}]:
+            if r_["status"] == st:
+                cur = [r_["azimuth_deg"], r_["azimuth_deg"]] if cur is None \
+                    else [cur[0], r_["azimuth_deg"]]
+            elif cur is not None:
+                out.append(cur)
+                cur = None
+        return out
+    hidden = [r_ for r_ in rows if r_["status"] in ("hidden", "no eye")]
+    # the stricter reading of the rounds before, kept as information
+    allp, n = {"hidden": 0, "allowed": 0}, 0
+    in_plane = {m["name"] for m in g.members
+                if all(abs(p[0] - g.lay["x_mh"]) < 1.0 for p in m["points"])}
+    for rad_ in (500.0 + 250.0 * k for k in range(11)):
+        for k in range(72):
+            az = 2 * math.pi * k / 72
+            by = eye_blocks(az, rad_)
+            if by is None:
+                continue
             n += 1
-            by = set()
-            for tp in targets:
-                rad = tp - c
-                rad[2] = 0.0
-                if float(rad @ (eye - tp)) <= 0:
-                    continue          # the far side of the lamp
-                for k_ in np.nonzero(segs_hit(eye, tp))[0]:
-                    by.add(segs[k_][3])
-                for nm, lo, hi in boxes:
-                    if box_hit(eye, tp, lo, hi):
-                        by.add(nm)
-                v = tp - eye
-                w = hd - eye
-                tt = max(0.0, min(1.0, (w @ v) / (v @ v)))
-                if np.linalg.norm(eye + tt * v - hd) < 150.0:
-                    by.add("helmet")
-                if wing_hit(eye, tp):
-                    by.add("rear wing")
             if not by:
                 continue
-            deg = math.degrees(az)
-            # the hoop's plane runs along y: azimuths 90 and 270
-            off = min(abs(deg - 90.0), abs(deg - 270.0))
-            row = {"radius_mm": rad_, "azimuth_deg": round(deg, 1),
-                   "by": sorted(by)}
-            if off < 10.0 and by <= in_plane:
-                allowed.append(row)
-            else:
-                hidden.append(row)
-    return {"method": "rays from 1.6 m on circles of 0.5-3 m every "
-            "0.25 m (every 5 deg) round the lamp, the points outside the "
-            "car's plan (where a person stands: the front wing's leading "
-            "edge to 250 mm behind the rear tires, the tires' outer "
-            "planes), to the points of the lens that face the eye (8 round "
-            "it at two heights), against the frame's tubes, the head "
-            "restraint, the helmet and the rear wing", "eyes": n,
-            "hidden": hidden,
-            "allowed_by_the_hoop": allowed,
-            "visible_fraction": round(1 - (len(hidden) + len(allowed)) / n,
-                                      3),
-            "pass": not hidden,
-            "in_the_hoops_plane": sorted(in_plane),
-            "note": "EV 4.10.8 allows angles under 10 deg either side "
-            "blocked by the main hoop: those azimuths (within 10 deg of "
-            "the hoop's plane, hidden only by the hoop and the members in "
-            "its plane) are listed apart and pass"}
+            off = min(abs(math.degrees(az) - 90.0),
+                      abs(math.degrees(az) - 270.0))
+            allp["allowed" if off < 10.0 and by <= in_plane
+                 else "hidden"] += 1
+    # EV 4.10.7 by the numbers: the lamp and its mounting in the RPE
+    # (fs_hv's hull of the frame's tubes), its foot no lower than 75 mm
+    # under the hoop's highest point, its top below it, the helmet clear
+    import fs_hv as HV
+    import fs_controls as C_
+    t = info["safety"]["tsal"]
+    tc = np.array(t["centre"], float)
+    hi = t.get("hoop_top", g.lay["z_mh_top"] + 15.0)
+    pts = [[tc[0] + 17.0 * math.cos(a_), tc[1] + 17.0 * math.sin(a_), z]
+           for a_ in np.linspace(0.0, 2 * math.pi, 17)[:-1]
+           for z in t["z"]]
+    if t.get("arm"):
+        a_ = t["arm"]
+        pts += [[x, y, z] for x in a_["x"] for y in a_["y"] for z in a_["z"]]
+    rpe = float(np.max(HV.rpe_contains(HV.rpe_planes(g), np.array(pts))))
+    hd_ = np.array([C_.percy()["head"][0], 0.0, C_.percy()["head"][1]])
+    lamp_pts = np.array(pts[:32])
+    helm = float(np.min(np.linalg.norm(lamp_pts - hd_, axis=1))) - 150.0
+    ev4107 = {"rpe_excess_mm": round(rpe, 1),
+              "top_below_hoop_mm": round(hi - t["z"][1], 1),
+              "foot_below_hoop_mm": round(hi - t["z"][0], 1),
+              "helmet_gap_mm": round(helm, 1),
+              "pass": rpe <= 0.0 and hi - t["z"][1] > 0.0
+              and hi - t["z"][0] <= 75.0 + 1e-6 and helm > 25.0}
+    return {
+        "ev_4_10_7": ev4107,
+        "reading": "per direction: the whole lit surface seen from at "
+        "least one point 1.6 m over the ground within 3 m in that "
+        "direction (outside the car's plan); within 10 deg of the main "
+        "hoop's plane, a direction the main hoop alone blocks is excused",
+        "method": f"every {TSAL_AZ_STEP_DEG:g} deg, eyes every "
+        f"{TSAL_EYE_STEP_MM:g} mm out to {TSAL_REACH_MM:g} mm at "
+        f"{TSAL_EYE_Z_MM:g} mm, each against the lens's {len(targets)} "
+        "points (24 round it at four heights) that face it; obstacles: "
+        "the frame's tubes, the lamp's own cap, the head restraint, the "
+        "helmet, the rear wing and every other body of the car reaching "
+        "above the lens's lowest point (its box)",
+        "directions": len(rows),
+        "seen": sum(r_["status"] == "seen" for r_ in rows),
+        "excused": sum(r_["status"] == "excused" for r_ in rows),
+        "hidden": hidden,
+        "excused_sectors_deg": sectors("excused"),
+        "hidden_sectors_deg": sectors("hidden"),
+        "by_azimuth": rows,
+        "other_bodies": [n_ for n_, _, _ in boxes],
+        "pass": not hidden,
+        "all_points": {
+            "reading": "the rounds before: the whole lens from EVERY eye on "
+            "circles of 0.5-3 m every 0.25 m, every 5 deg (stricter than "
+            "the rule's text; information only)",
+            "eyes": n, "hidden": allp["hidden"],
+            "allowed_by_the_hoop": allp["allowed"],
+            "visible_fraction": round(
+                1 - (allp["hidden"] + allp["allowed"]) / max(n, 1), 3)}}
 
 
 def harness_lengths(D, g):
@@ -1306,11 +1509,10 @@ ROUTE_CLEAR_MM = {
     # leaves the TS duct's end beside the footwell's tube (the duct's end
     # sits on it)
     "Phase cables front (motor lead)": 1.0,
-    # the LV loom states none yet: fs_loom is another round's (wtfscov2)
-    # and at 5 mm the solve finds it 1.7 mm into the firewall's FR4 at
-    # (1170, -70, 285): where it passes the firewall, which its owner
-    # checks
-    "LV harness": None,
+    # (the LV loom states the default: at 5 mm the VCU's right plug's leg,
+    # leaving the plug toward the firewall and turning up on its bend to
+    # the junction over the plugs, still reads 0.05 mm into the
+    # firewall's FR4 at (1170, -70, 285): README "Route clearance")
 }
 TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
 MOTION_SAMPLES = 9       # each study's samples over the travel
@@ -1795,7 +1997,8 @@ def main():
     with rec.step("rule zones as requirements (contained_in)"):
         rec.r["zones"] = zone_requirements(d, g, D)
     with rec.step("TSAL visibility (rays)"):
-        rec.r["tsal_visibility"] = tsal_visibility(g, D["info"])
+        others = tsal_other_bodies(d, D["info"])
+        rec.r["tsal_visibility"] = tsal_visibility(g, D["info"], others)
     rec.r["ev_4_4_3"] = harness_lengths(D, g)
     rec.r["requirements"] = rec.r["zones"].get("rows", [])
     # the routes' own checks as built (docs/assemblies/routing.md#checks):

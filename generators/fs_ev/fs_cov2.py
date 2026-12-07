@@ -112,11 +112,15 @@ def report(D, g, info, tsal, loom_wires):
         "one lamp (its housing: one red and one green LED board), "
         "nothing else in it"))
     rows.append(R.report("EV 4.10.8", tsal["pass"], {
-        "eyes": tsal["eyes"], "hidden": len(tsal["hidden"]),
-        "allowed_by_the_hoop": len(tsal["allowed_by_the_hoop"]),
-        "visible_fraction": tsal["visible_fraction"],
-        "hidden_by": sorted({b for h in tsal["hidden"] for b in h["by"]})},
-        tsal["method"] + ". " + tsal["note"]))
+        "directions": tsal["directions"], "seen": tsal["seen"],
+        "excused_by_the_hoop": tsal["excused"],
+        "hidden": len(tsal["hidden"]),
+        "hidden_sectors_deg": tsal["hidden_sectors_deg"],
+        "excused_sectors_deg": tsal["excused_sectors_deg"],
+        "hidden_by": sorted({b for h in tsal["hidden"]
+                             for b in h["blocked_by"]}),
+        "every_eye_reading": tsal["all_points"]},
+        tsal["reading"] + ". " + tsal["method"]))
     red = [w for w in loom_wires if w["to"] == "TSAL" or w["from"] == "TSAL"]
     hard = all(w["from"] in ("Junction box", "TSAC", "Fuse block")
                for w in red)
@@ -318,6 +322,37 @@ def report(D, g, info, tsal, loom_wires):
     return rec, rows
 
 
+def water_covers(D, g):
+    """T 7.2.3's covers as ray occluders ('poly', o, u, v, outline, name):
+    the aluminium shield, shrouds and guards (fs_systems.coolant_shield)
+    and the cockpit's CFRP side panels whose layup is rated past 100 C
+    (fs_bodywork.COOLANT_COVER_PANELS), both sides."""
+    import fs_bodywork as B
+    out = [("poly", np.asarray(o, float), np.asarray(u, float),
+            np.asarray(v, float), poly, nm)
+           for nm, o, u, v, poly in D.get("coolant_covers", [])]
+    P = B.panels(g)
+    M = np.array([1.0, -1.0, 1.0])
+    for nm in B.COOLANT_COVER_PANELS:
+        pl = P[nm]["plane"]
+        for s_ in (1.0, -1.0):
+            m = M if s_ < 0 else np.ones(3)
+            # both its faces (a line may pass into the sandwich at an
+            # edge where two panels meet)
+            for h_ in (0.0, B.PANEL_T):
+                out.append(("poly", (pl.o + pl.n * h_) * m, pl.u * m,
+                            pl.v * m, P[nm]["outline"],
+                            nm + (" R" if s_ < 0 else " L")))
+    return out
+
+
+# the plain water's parts (T 7.2.3): the radiators, the pumps, the header
+# tanks, the catch cans and the fittings in the hoses (the motors' own
+# fittings are the outboard wheel motors' exception)
+WATER_PARTS = ("Header tank", "Coolant pump", "Coolant catch can",
+               "Coolant bulkhead union", "Coolant tee", "Coolant return Y")
+
+
 def water_rays(D, g, info):
     """T 7.2.3: straight lines from the plain-water cooling's parts (not
     the outboard wheel motors' hoses) to the tallest driver below 100 mm
@@ -326,12 +361,11 @@ def water_rays(D, g, info):
     bay's lid, front plate and skirt): the cover T 7.2.3 asks for."""
     import fs_hv as HV
     drv, z_cut = HV.driver_samples(g, info["st"])
-    occ = HV.firewall_occluders(D, info)
+    occ = HV.firewall_occluders(D, info) + water_covers(D, g)
     src = {}
     for p in D["parts"].values():
         n = p["name"]
-        if not n.startswith(("Radiator (", "Header tank", "Coolant pump",
-                             "Catch can")):
+        if not (n == "Radiator" or n.startswith(WATER_PARTS)):
             continue
         pts = []
         for b in p["bodies"]:
@@ -371,6 +405,9 @@ def water_rays(D, g, info):
             "how": "generator rays from the radiators, header tanks, pumps "
             "and the hoses that are not the wheel motors' (T 7.2.3's "
             "exception) to the driver's points below 100 mm over the "
-            "helmet's bottom, against the two-layer firewalls; the "
-            "cockpit's side panels and the sidepods are not in the ray set "
-            "(their CFRP is not a cover rated at 100 C)"}
+            "helmet's bottom, against the two-layer firewalls, the coolant "
+            "shield, the inverter hoses' shrouds, the catch cans' guards "
+            "(fs_systems.coolant_shield) and the cockpit's side panels "
+            "whose layup is rated past 100 C (fs_bodywork."
+            "COOLANT_COVER_PANELS); the sidepods' 1.2 mm skins are not "
+            "covers"}

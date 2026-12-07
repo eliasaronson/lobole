@@ -1221,6 +1221,14 @@ def geometry_key(D):
 # / 2 against E t^3 / 12): it needs no ribs between its tabs.
 PANEL_T = 3.5
 PANEL_FACE = 0.3
+# T 7.2.3's cover ahead of the coolant shield (fs_systems.coolant_shield):
+# the footwell's side and slant panels and the side panel behind the front
+# hoop, between the radiators and the driver's legs. Their layup is
+# specified for it: faces of a 120 C-cure epoxy prepreg (Tg >= 120 C) on
+# Rohacell IG-F (processed at up to 180 C): permanently rated past 100 C,
+# rigid (the sandwich) and screwed to the frame's tabs. ASSUMED from the
+# makers' classes, to confirm on the chosen prepreg's sheet.
+COOLANT_COVER_PANELS = ("Side panel front", "Slant panel", "Side panel rear")
 PANEL_CORE_KG_M3 = 52.0   # Rohacell 51 IG-F (Evonik datasheet)
 PANEL_R = 3.2             # outer-face edges (T 2.4.1: >= 3 forward-facing;
 #                           a 3.0 round reads 2.9999999 in min_radius)

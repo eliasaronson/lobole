@@ -37,6 +37,7 @@ WELD_GAP = 0.08       # a tab's face off its tube: the weld bridges it
 #                       (add_joint holds a weld to 0.1)
 TAB_T = 3.0           # weld-on tab, steel, unless stated
 TAB_W = 24.0          # its width along the tube
+SHIELD_T = 1.0        # the coolant shield's sheet (T 7.2.3: coolant_shield)
 HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.5}   # ISO 273 medium
 # the lock nuts' heights (susp_hardware.lock_nut: ISO 7042 from M5, ISO
 # 7040 at M4; T 10.2.2), and the plain nut's where a fastener is not
@@ -1262,8 +1263,13 @@ def motor_ports(axle):
                     -lz)
     out["rear"] = (wc + lx * x2 + ly * y2 + lz * (u_f - CM.PORT_BOSS[1]),
                    -lz)
+    # (the lead out of the motor's own gland, in its rear cover's face)
+    import fs_corner as FC
     gx, gy = CM.gland_pt()
-    out["gland"] = (wc + lx * gx + ly * gy + lz * u_f, -lz)
+    # (past the rear cover's adapter plate: the gland's nut stands on it)
+    u_g = FC.LAYOUT["motor"][0] - FC.MOTOR["rear_cover"]["len_mm"] - \
+        FC.MOTOR["rear_plate"]["len_mm"]
+    out["gland"] = (wc + lx * gx + ly * gy + lz * u_g, -lz)
     return out
 
 
@@ -1465,10 +1471,13 @@ def cooling(D, g):
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
     PB = "Pump bracket"
-    D.part(PB, "aluminum_6061_t6", made("weldment", "a 6 mm 6061 foot "
-           "(tapped M5) and a 2 mm band round the pump's can, welded, a "
-           "rubber liner; drawing"), drawing=True, mirror=True)
-    FT_T = 6.0
+    D.part(PB, "aluminum_6061_t6", made("weldment", "an 18 mm 6061 foot "
+           "(tapped M5; it passes through the coolant shield's cut-out, "
+           "which closes round it) and a 2 mm band round the pump's can, "
+           "welded, a rubber liner; drawing"), drawing=True, mirror=True)
+    # (18 mm: the pump stands outboard of the coolant shield, T 7.2.3;
+    # the 6 mm foot put its can 5 mm through the shield's plane)
+    FT_T = 18.0
     zf0, zf1 = min(hz) - 10.0, max(hz) + 10.0
     za = 95.0                         # its axis low: the outlet tank's
     #                                   line passes under the fan (z 136),
@@ -1521,7 +1530,9 @@ def cooling(D, g):
     tb = tab(D, g, TP, "SIS upper L", (1000.0, 296.0, 372.0), (0, 1, 0),
              [28.0], hole_a=(-14.0, 14.0), name="header tank tab",
              b_hint=(0, 0, -1))
-    yf = float(tb["o"][1])
+    # (the coolant shield between the tab and the tank's plate, T 7.2.3:
+    # SHIELD["tab_gap"] off the tab, the plate on its outer face)
+    yf = float(tb["o"][1]) + SHIELD["tab_gap"] + SHIELD_T
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
     D.body(HT, SH.rplate("plate", (min(hx) - 10.0, yf, min(hz) - 35.0),
@@ -1556,9 +1567,11 @@ def cooling(D, g):
     D._header = (tcx, ty, tz0)
     D._header_top = tz1 + nh
     for h in tb["holes"]:
-        D.bolt((h[0], yf - tb["t"], h[2]), (0, 1, 0), tb["t"], nut=False,
-               length=8, both=True, why="header tank to its tab (tapped "
-               "plate)")
+        D.bolt((h[0], yf - SHIELD_T - SHIELD["tab_gap"] - tb["t"], h[2]),
+               (0, 1, 0), tb["t"] + SHIELD_T + SHIELD["tab_gap"], nut=False,
+               length=10, both=True,
+               why="header tank to its tab through the coolant shield "
+               "(tapped plate)")
     # catch can (T 7.2.6/7.2.8): behind the firewall, under the shoulder
     CC = "Coolant catch can (OBP 0.5 L)"
     D.part(CC, "aluminum_6061_t6", bought(
@@ -1572,34 +1585,37 @@ def cooling(D, g):
     # (40 mm higher than the first layout: the rear motor's return comes
     # down to its clip on the rear bay's diagonal under it)
     CZ = 40.0
+    # (10 mm further back than the first layout: the guard in the hoop's
+    # plane ahead of it, T 7.2.3)
+    CX = 10.0
     tb = tab(D, g, TP, "Main hoop", (1153.0, 300.0, 300.0 + CZ), (0, 1, 0),
-             [25.0], hole_a=(-15.0, 15.0), name="catch can tab",
+             [25.0 + CX], hole_a=(-15.0, 15.0), name="catch can tab",
              b_hint=(1, 0, 0))
     yf = float(tb["o"][1])
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
-    D.body(CC, SH.rplate("bracket", (1170.0, yf, min(hz) - 15.0),
+    D.body(CC, SH.rplate("bracket", (1170.0 + CX, yf, min(hz) - 15.0),
                          (0, 0, 1), (1, 0, 0),
                          rect(0, max(hz) - min(hz) + 30.0, 0, 105.0), 3.0,
-                         4.0, holes=[(z - min(hz) + 15.0, x - 1170.0,
+                         4.0, holes=[(z - min(hz) + 15.0, x - 1170.0 - CX,
                                       HOLE["M5"]) for x, z in zip(hx, hz)]))
     cy = yf + 3.0 + 45.0
-    D.body(CC, SH.rev("can", (1230.0, cy, 255.0 + CZ), (0, 0, 1),
+    D.body(CC, SH.rev("can", (1230.0 + CX, cy, 255.0 + CZ), (0, 0, 1),
                       [(0.0, 0.0), (45.0, 0.0, 4.0), (45.0, 86.0),
                        (43.5, 86.0), (43.5, 1.5, 3.0), (0.0, 1.5)],
                       look=SH.ALU))
-    D.body(CC, SH.rev("lid", (1230.0, cy, 341.0 + CZ), (0, 0, 1),
+    D.body(CC, SH.rev("lid", (1230.0 + CX, cy, 341.0 + CZ), (0, 0, 1),
                       [(0.0, 0.0), (46.5, 0.0), (46.5, 6.0, 1.5),
                        (0.0, 6.0)], look=SH.ANOD_BLACK))
-    D._cool["can_in"] = fitting(D, CC, "inlet", (1185.0, cy, 268.0 + CZ),
+    D._cool["can_in"] = fitting(D, CC, "inlet", (1185.0 + CX, cy, 268.0 + CZ),
                                 (-1, 0, 0), "1/4", spigot=True)
-    for b_ in SH.barb("breather", (1230.0, cy, 347.0 + CZ), (0, 0, 1), 6.35,
+    for b_ in SH.barb("breather", (1230.0 + CX, cy, 347.0 + CZ), (0, 0, 1), 6.35,
                       look=SH.ALU, spigot=True)[0]:
         D.body(CC, b_)
     for h in tb["holes"]:
         D.bolt((h[0], yf + 3.0, h[2]), (0, -1, 0), 3.0 + tb["t"],
                both=True, why="catch can bracket to its tab")
-    D._cool["can"] = (1185.0, cy, 268.0 + CZ)
+    D._cool["can"] = (1185.0 + CX, cy, 268.0 + CZ)
 
 
 # ---------------------------------------------------------------------------
@@ -1769,11 +1785,16 @@ def fin_clip(D, g, mname, P, d, cdir, side=1.0, name=None, part_tab=None,
 
 
 # ---------------------------------------------------------------------------
-# the TSAL's centre off the car's centre line: under the main hoop's top
-# bar, between the plane V's left leg (its surface at y ~37 at the lamp's
-# foot) and the top's left bend (which starts at y 77): its 32 mm lens 7 mm
-# clear of the leg, its 52 mm cap 2.6 mm under the bend
-TSAL_Y = 60.0
+# the TSAL's place (EV 4.10.7: lower than the main hoop's highest point and
+# no lower than 75 mm under it, in the RPE, clear of the helmet): its lens's
+# axis TSAL_DX ahead of the hoop's plane and at TSAL_Y, its foot
+# TSAL_BELOW_TOP under the hoop's highest point. Found by the EV 4.10.8
+# rays (stage_systems.tsal_visibility) over dx -40..-100, y 0..140 (and
+# in the plane, and behind it), 41-44 mm: the fewest hidden directions
+# with the lamp inside the RPE (README, "The TSAL")
+TSAL_DX = -87.0
+TSAL_Y = -115.0
+TSAL_BELOW_TOP = 75.0
 
 # the fans' finger guards (T 7.3.5: no 12 mm object through; the TSAC's
 # also keep EV 4.5.1's 6 mm probe off what is live under them): round
@@ -1795,6 +1816,539 @@ def perforation(c, r, hole, pitch):
             if math.hypot(u, v) + hole / 2.0 <= r:
                 out.append((c[0] + u, c[1] + v, hole))
     return out
+
+
+# ---------------------------------------------------------------------------
+# T 7.2.3: the plain water's cover. The radiators, pumps, header tanks and
+# their hoses lie in the sidepods outboard of the side impact structure, the
+# inverters' hoses run in under the seat, the catch cans stand behind the
+# main hoop outboard of the firewall: a straight line from each to the
+# tallest driver must meet a cover rated for 100 C, rigid and securely
+# mounted (fs_cov2.water_rays). The cover: a 1 mm aluminium shield along
+# each side of the cockpit (its wall on the faces of the side impact
+# tubes' tabs, from under the sidepod's front to the main hoop, its lid
+# under the sidepod's top, a recess at the elbow where the driver's arm
+# reaches over the SIS upper, a closing plate ahead of the sidepod's inner
+# edge), a shroud round the inverter hoses between the shield and the TS
+# bay, and a guard plate in the main hoop's plane ahead of each catch can.
+# The cockpit's CFRP side panels ahead of it (fs_bodywork:
+# COOLANT_COVER_PANELS, their layup rated past 100 C) close the footwell.
+SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 383.4,
+          # the elbow's recess: x from, x to, its ledge's z, its wall's y
+          "recess": (560.0, 830.0, 335.0, 305.0),
+          "lid_x1": 1166.0, "lid_out": 419.0, "front_out": 335.0,
+          "strip_z0": 362.0, "front_y_out": 305.0,
+          # the wall's inner face this far off a tab's face (a tab on a
+          # tube that runs out across it stands proud by up to 0.7 mm)
+          "tab_gap": 1.0,
+          # the inverter hoses' shroud: x from, x to, its top's z, its
+          # inner face's |y|, its bottom
+          "shroud": (748.0, 826.0, 165.0, 264.0, 60.0),
+          # the catch can's guard (y, z) outline
+          "guard": [(290.0, 270.0), (425.0, 270.0), (425.0, 520.0),
+                    (268.0, 520.0)]}
+
+
+def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None):
+    """Rectangular cut-outs (loops) in a sheet (o + a u + b v, thickness t
+    along n) wherever another part's body (or, with g, a frame tube)
+    passes through it: the tabs, brackets, feet and tubes the sheet closes
+    round. `skip`: part names that stand off it (its own, what bolts to
+    its face)."""
+    import fs_hv as HV
+    o, u, v, n = (np.asarray(x_, float) for x_ in (o, u, v, n))
+    A0, A1 = min(p[0] for p in poly), max(p[0] for p in poly)
+    B0, B1 = min(p[1] for p in poly), max(p[1] for p in poly)
+    out, who = [], []
+    parts = [p for p in D.parts.values() if p["name"] not in skip]
+    if g is not None:
+        parts.append({"name": "Frame", "bodies": [
+            {"k": "pipe", "name": m["name"], "od": m["od"],
+             "pts": m["points"][i:i + 2]}
+            for m in g.members for i in range(len(m["points"]) - 1)]})
+    for p in parts:
+        for b in p["bodies"]:
+            try:
+                P = _dense_samples(b)
+            except Exception:                  # noqa: BLE001
+                continue
+            if not len(P):
+                continue
+            h = (P - o) @ n
+            # (through it, or any of it inside its thickness)
+            if h.max() <= 0.05 or h.min() >= t - 0.05:
+                continue
+            # (what of it lies in the sheet's slab: its section there; a
+            # body sampled through it in steps wider than the slab, a
+            # plate lying across it, by all of it)
+            Ps = P[(h > -1.5) & (h < t + 1.5)]
+            P = Ps if len(Ps) else P
+            a, c = (P - o) @ u, (P - o) @ v
+            if a.max() < A0 or a.min() > A1 or c.max() < B0 or c.min() > B1:
+                continue
+            a0, a1 = max(A0 + 1.0, a.min() - margin), \
+                min(A1 - 1.0, a.max() + margin)
+            c0, c1 = max(B0 + 1.0, c.min() - margin), \
+                min(B1 - 1.0, c.max() + margin)
+            if a1 - a0 < 1.0 or c1 - c0 < 1.0:
+                continue
+            out.append((0.0, 0.0, 0.0, rect(a0, a1, c0, c1)))
+            who.append(f"{p['name']} ({b.get('name', '')})")
+    return out, who
+
+
+def _dense_samples(b, step=2.0):
+    """Points through one body of the layout (a plate's faces and middle
+    on a grid, a pipe's or cylinder's rings of 16, a revolve's by
+    fs_hv._samples): enough to take its section where a sheet cuts it."""
+    import fs_hv as HV
+    k = b["k"]
+    if k == "plate":
+        o, u, n = (np.asarray(b[x], float) for x in ("o", "u", "n"))
+        v = np.cross(n, u)
+        poly = np.asarray(b["poly"], float)
+        a0, c0 = poly.min(axis=0)
+        a1, c1 = poly.max(axis=0)
+        A, C = np.meshgrid(np.arange(a0, a1 + step, step),
+                           np.arange(c0, c1 + step, step))
+        A, C = A.ravel(), C.ravel()
+        inside = np.zeros(len(A), bool)
+        for i in range(len(poly)):
+            (xa, ya), (xb, yb) = poly[i], poly[(i + 1) % len(poly)]
+            cr = ((ya > C) != (yb > C)) & (
+                A < (xb - xa) * (C - ya) / np.where(yb != ya, yb - ya,
+                                                    1e-12) + xa)
+            inside ^= cr
+        A, C = np.r_[A[inside], poly[:, 0]], np.r_[C[inside], poly[:, 1]]
+        return np.vstack([o + A[:, None] * u + C[:, None] * v + n * s_
+                          for s_ in (0.0, b["t"] / 2.0, b["t"])])
+    if k in ("pipe", "cyl"):
+        pts = b["pts"] if k == "pipe" else [b["a"], b["b"]]
+        r = (b["od"] / 2.0) if k == "pipe" else b["r"]
+        out = []
+        for a_, c_ in zip(pts, pts[1:]):
+            a_, c_ = np.asarray(a_, float), np.asarray(c_, float)
+            L = float(np.linalg.norm(c_ - a_))
+            if L < 1e-9:
+                continue
+            w = (c_ - a_) / L
+            e1 = SH.any_perp(w)
+            e2 = np.cross(w, e1)
+            for t_ in np.linspace(0.0, 1.0, max(2, int(L / step) + 1)):
+                q = a_ + t_ * (c_ - a_)
+                for ang in np.linspace(0.0, 2 * math.pi, 17)[:-1]:
+                    out.append(q + r * (math.cos(ang) * e1
+                                        + math.sin(ang) * e2))
+        return np.asarray(out)
+    return np.asarray(HV._samples(b, step=step))
+
+
+def _split_openings(poly, holes):
+    """A sheet's disjoint openings (_merge_openings) parted into those
+    inside its outline (holes and loops) and those that cross it (cuts:
+    notches, cut through after the sheet is made)."""
+    P = np.asarray(poly, float)
+
+    def inside(a, c):
+        x, y = P[:, 0], P[:, 1]
+        x1, y1 = np.roll(x, -1), np.roll(y, -1)
+        cr = ((y > c) != (y1 > c)) & (
+            a < (x1 - x) * (c - y) / np.where(y1 != y, y1 - y, 1e-12) + x)
+        return bool(cr.sum() % 2)
+    keep, cuts = [], []
+    for h in _merge_openings(holes):
+        if len(h) == 4:
+            pts = h[3]
+        else:
+            r_ = h[2] / 2.0
+            pts = rect(h[0] - r_, h[0] + r_, h[1] - r_, h[1] + r_)
+        # (its corners and its edges' midpoints, 1 mm out from the outline)
+        tests = list(pts) + [((pts[i][0] + pts[(i + 1) % 4][0]) / 2,
+                              (pts[i][1] + pts[(i + 1) % 4][1]) / 2)
+                             for i in range(4)]
+        if all(inside(a, c) for a, c in tests):
+            keep.append(h)
+        else:
+            cuts.append([tuple(p) for p in pts])
+    return keep, cuts
+
+
+def _merge_openings(holes):
+    """A sheet's openings made disjoint: overlapping rectangular cut-outs
+    (loops) merged into their bounding rectangle, a circular hole that
+    meets a cut-out taken into it."""
+    rects = [[min(p[0] for p in h[3]), max(p[0] for p in h[3]),
+              min(p[1] for p in h[3]), max(p[1] for p in h[3])]
+             for h in holes if len(h) == 4]
+    circs = [h for h in holes if len(h) == 3]
+
+    def meet(a, b, gap=1.0):
+        return not (a[1] + gap < b[0] or b[1] + gap < a[0] or
+                    a[3] + gap < b[2] or b[3] + gap < a[2])
+    keep = []
+    # (circles that meet each other: one cut-out round them)
+    cb_ = [[c[0] - c[2] / 2, c[0] + c[2] / 2, c[1] - c[2] / 2,
+            c[1] + c[2] / 2] for c in circs]
+    for i in range(len(circs)):
+        for j in range(i + 1, len(circs)):
+            if meet(cb_[i], cb_[j], gap=0.5):
+                rects += [cb_[i], cb_[j]]
+    met = {i for i in range(len(circs)) for j in range(len(circs))
+           if i != j and meet(cb_[i], cb_[j], gap=0.5)}
+    circs = [c for i, c in enumerate(circs) if i not in met]
+    for c in circs:
+        cb = [c[0] - c[2] / 2, c[0] + c[2] / 2, c[1] - c[2] / 2,
+              c[1] + c[2] / 2]
+        hit = [r for r in rects if meet(r, cb)]
+        if hit:
+            r = hit[0]
+            r[:] = [min(r[0], cb[0]), max(r[1], cb[1]), min(r[2], cb[2]),
+                    max(r[3], cb[3])]
+        else:
+            keep.append(c)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(rects)):
+            for j in range(i + 1, len(rects)):
+                if meet(rects[i], rects[j]):
+                    a, b = rects[i], rects[j]
+                    rects[i] = [min(a[0], b[0]), max(a[1], b[1]),
+                                min(a[2], b[2]), max(a[3], b[3])]
+                    del rects[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return keep + [(0.0, 0.0, 0.0, rect(*r)) for r in rects]
+
+
+def _sheet_bolt_holes(D, o, u, v, n, t, poly):
+    """A clearance hole wherever a declared fastener's shank passes through
+    the sheet (o + a u + b v, t thick along n)."""
+    o, u, v, n = (np.asarray(x_, float) for x_ in (o, u, v, n))
+    A0, A1 = min(p[0] for p in poly), max(p[0] for p in poly)
+    B0, B1 = min(p[1] for p in poly), max(p[1] for p in poly)
+    out = []
+    for f in D.fasteners:
+        if f["why"].endswith(" (R)"):
+            continue
+        h, ax = np.asarray(f["head"], float), np.asarray(f["axis"], float)
+        den = float(ax @ n)
+        if abs(den) < 0.5:
+            continue
+        for s_ in (0.0, t):
+            tt = float((o + n * s_ - h) @ n) / den
+            if -0.01 <= tt <= f["length"] + 0.01:
+                q = h + tt * ax
+                a, b = float((q - o) @ u), float((q - o) @ v)
+                if A0 < a < A1 and B0 < b < B1:
+                    out.append((a, b, HOLE[f["size"]]))
+                break
+    return out
+
+
+def coolant_shield(D, g):
+    """The cover T 7.2.3 asks for (SHIELD above): the shield, its tabs and
+    spacers, the inverter hoses' shrouds and the catch cans' guards. Sets
+    D._coolant_covers: every cover's sheet as (name, o, u, v, outline) in
+    the car's frame, both sides, for the rays."""
+    import fs_bodywork as B
+    S = SHIELD
+    T = SHIELD_T
+    OFF = WELD_GAP + TAB_T + S["tab_gap"]   # the wall's inner face: off
+    #                                         the tabs' faces
+    zb, zt = S["z0"], S["z_top"]
+    rx0, rx1, rz, ry = S["recess"]
+    covers = []
+
+    def cover(name, o, u, v, poly, mirror=True):
+        o, u, v = (np.asarray(x_, float) for x_ in (o, u, v))
+        covers.append((name, o, u, v, [tuple(p) for p in poly]))
+        if mirror:
+            covers.append((name + " (R)", mir(o), mir(u), mir(v),
+                           [tuple(p) for p in poly]))
+
+    def yw(x):
+        return B.side_y(g, min(x, 1153.0)) + OFF
+    pr = B.panels(g)["Side panel rear"]["plane"]
+
+    def y_panel(x, z):
+        # the side panel's outer face at (x, z), and 1 mm off it
+        return float(B._at_xz(pr, x, z)[1]) + B.PANEL_T + 1.0
+    xs = [S["x0"], 450.0, rx0, 700.0, rx1, 950.0, 1050.0, 1135.0, 1166.0]
+    ys = [yw(x) for x in xs]
+    ys[0] = y_panel(S["x0"], zt)            # over the side panel's end
+    # (beside the main hoop's leg, to its rear face: the overflow hose to
+    # the catch can passes there)
+    hoop = member(g, "Main hoop")
+    ys[-1] = ys[-2] = abs(hoop["points"][0][1]) + hoop["od"] / 2.0 + 2.0
+    SH_ = "Coolant shield"
+    D.part(SH_, "aluminum_6061_t6", made("sheet", "1 mm 5052-H32 "
+           "(6061 stands in), laser-cut, bent and riveted: the wall, the "
+           "lid, the elbow's recess and the closing plate; its cut-outs "
+           "close round the tabs and brackets that pass through it; "
+           "drawing"), mirror=True, drawing=True,
+           sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
+    skip = {SH_, "Coolant shield tabs (frame weld-on)",
+            "Coolant shield spacers", "Header tank (0.2 L)",
+            "Inverter hose shroud L", "Inverter hose shroud R",
+            "Catch can guard"}
+    sh_x0, sh_x1, sh_z, sh_y, sh_zb = S["shroud"]
+    cut_log = []
+    # --- the elbow's recess: ledge, its wall, the ends --------------------
+    def ywl(x):
+        return float(np.interp(x, xs, ys))
+    ledge = [(rx0, ywl(rx0)), (rx1, ywl(rx1)), (rx1, ry + T), (rx0, ry + T)]
+    D.body(SH_, plate("recess ledge", (0.0, 0.0, rz - T), (1, 0, 0),
+                      (0, 1, 0), ledge, T))
+    cover("shield recess ledge", (0.0, 0.0, rz), (1, 0, 0), (0, 1, 0), ledge)
+    # (its wall at y ry .. ry + T; the ends at the recess's x0 and x1)
+    D.body(SH_, plate("recess wall", (rx0, ry + T, rz), (1, 0, 0),
+                      (0, 0, 1), rect(0.0, rx1 - rx0, 0.0, zt - rz), T))
+    cover("shield recess wall", (0.0, ry, 0.0), (1, 0, 0), (0, 0, 1),
+          rect(rx0, rx1, rz, zt + T))
+    for k, (xe, ox) in enumerate(((rx0, rx0 - T), (rx1, rx1))):
+        D.body(SH_, plate(f"recess end {k + 1}", (ox, 0.0, 0.0), (0, 1, 0),
+                          (0, 0, 1), rect(ywl(xe), ry + T, rz, zt), T))
+        cover("shield recess end", (xe, 0.0, 0.0), (0, 1, 0), (0, 0, 1),
+              rect(ywl(xe), ry + T, rz, zt + T))
+    # --- the strip over the side panel's top, ahead of the wall -----------
+    xf = S["x_front"]
+    sx = [xf + T, 280.0, S["x0"]]
+    sy = [y_panel(x, zt) for x in sx]
+    for i, ((xa, ya), (xb, yb)) in enumerate(zip(zip(sx, sy),
+                                                  zip(sx[1:], sy[1:]))):
+        d_ = np.array([xb - xa, yb - ya, 0.0])
+        Ln = float(np.linalg.norm(d_))
+        u = d_ / Ln
+        v = np.array([0.0, 0.0, 1.0])
+        n = np.cross(u, v)
+        o = np.array([xa, ya, 0.0]) - n * T
+        D.body(SH_, plate(f"strip {i + 1}", o, u, v,
+                          rect(0.0, Ln, S["strip_z0"], zt), T))
+        cover("shield strip", np.array([xa, ya, 0.0]), u, v,
+              rect(0.0, Ln, S["strip_z0"], zt + T))
+    # --- the lid under the sidepod's top ---------------------------------
+    inner = [(sx[0], sy[0]), (sx[1], sy[1]), (xs[0], ys[0])] + \
+        [(x, y) for x, y in zip(xs[1:], ys[1:]) if x <= rx0] + \
+        [(rx0, ry), (rx1, ry)] + \
+        [(x, y) for x, y in zip(xs, ys) if rx1 <= x <= S["lid_x1"]]
+    if inner[-1][0] < S["lid_x1"]:
+        inner.append((S["lid_x1"], ywl(S["lid_x1"])))
+    x_pod = B.POD_X0
+    outer = [(S["lid_x1"], S["lid_out"]), (x_pod, S["lid_out"]),
+             (x_pod, S["front_out"]), (sx[0], S["front_out"])]
+    lid = inner + outer
+    # (round the cockpit surround's tabs, screws and weld nuts, which come
+    # down to the SIS upper's side through it, and the sidepods' top
+    # screws into the surround: fs_bodywork.fasteners, fs_car_mount.
+    # sidepod_screws)
+    lid_h = []
+    PS = B.panel_set(g)[0]["Cockpit surround L"]
+    pl_s = PS["plane"]
+    for f in PS["fasteners"]:
+        tw = [pl_s.at(a_, b_) for a_, b_ in f["tab"]]
+        x0_, x1_ = min(q[0] for q in tw) - 2.0, max(q[0] for q in tw) + 2.0
+        y0_, y1_ = min(q[1] for q in tw) - 2.0, max(q[1] for q in tw) + 2.0
+        sc = pl_s.at(*f["screw_st"])
+        x0_, x1_ = min(x0_, sc[0] - 11.0), max(x1_, sc[0] + 11.0)
+        y0_, y1_ = min(y0_, sc[1] - 11.0), max(y1_, sc[1] + 11.0)
+        lid_h.append((0.0, 0.0, 0.0, rect(x0_, x1_, y0_, y1_)))
+    for xq in (450.0, 750.0, 1050.0):
+        lid_h.append((xq, B.side_y(g, xq) + B.POD_GAP + 12.0, 18.0))
+    lh, lc = _split_openings(lid, lid_h)
+    D.body(SH_, dict(plate("lid", (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0), lid,
+                           T, lh), cuts=lc))
+    cover("shield lid", (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
+          [(x, y - 2.0) for x, y in inner] + outer)
+    # --- the closing plate ahead of the sidepod's inner edge -------------
+    front = [(y_panel(xf, zb), zb), (S["front_y_out"], zb),
+             (S["front_y_out"], zt), (y_panel(xf, zt), zt)]
+    # (at x xf .. xf + T, behind the front hoop)
+    D.body(SH_, plate("front", (xf + T, 0.0, 0.0), (0, 0, 1), (0, 1, 0),
+                      [(z, y) for y, z in front], T))
+    cover("shield front", (xf + T, 0.0, 0.0), (0, 1, 0), (0, 0, 1), front)
+    # --- its tabs: on the SIS upper (the wall's top), on the SIS diagonal
+    # (its bottom, on spacers) -------------------------------------------
+    TB = "Coolant shield tabs (frame weld-on)"
+    D.part(TB, "steel", made("sheet", "3 mm steel"), mirror=True,
+           sheet={"material": "steel", "gauge": "3mm"})
+    SP = "Coolant shield spacers"
+    D.part(SP, "aluminum_6061_t6", made("turned", "6061 bushes, 10 OD "
+           "x 5.5 bore, cut to the gap between each lower tab and the "
+           "shield"), mirror=True)
+    # (x 437 between the radiator's tabs; x 1060: at 1090 the nut met the
+    # SIS diagonal under the upper)
+    mounts = [("SIS upper L", 437.0, -26.0), ("SIS upper L", 900.0, -26.0),
+              ("SIS upper L", 1060.0, -26.0),
+              ("SIS diagonal rear L", 640.0, 0.0),
+              ("SIS diagonal rear L", 905.0, 0.0)]
+    for k, (mn, xm_, hb) in enumerate(mounts):
+        m = member(g, mn)
+        Q, _ = closest_on(m, (xm_, 300.0, 200.0 if "diag" in mn else 372.0))
+        Q, _ = closest_on(m, (xm_, Q[1], Q[2]))
+        if "diag" in mn:
+            # holes beside the tube along it: the tab reaches up
+            tb = tab(D, g, TB, mn, Q, (0, 1, 0), [24.0], hole_a=(0.0,),
+                     name=f"shield tab {k + 1}", b_hint=(0, 0, 1))
+        else:
+            tb = tab(D, g, TB, mn, Q, (0, 1, 0), [26.0], hole_a=(0.0,),
+                     name=f"shield tab {k + 1}", b_hint=(0, 0, -1))
+        for h in tb["holes"]:
+            h = np.asarray(h, float)
+            gap = ywl(h[0]) - float(h[1])
+            if gap > 1.5:
+                # (0.5 short of the sheet: the wall runs out across it)
+                D.body(SP, SH.rev(f"spacer {k + 1}", h, (0, 1, 0),
+                                  [(2.9, 0.0), (5.0, 0.0), (5.0, gap - 0.5),
+                                   (2.9, gap - 0.5)]))
+            # (the head 0.5 off the sheet's face, which runs out across it)
+            D.bolt((h[0], ywl(h[0]) + T + 0.5, h[2]), (0, -1, 0),
+                   T + 0.5 + max(gap, 0.0) + tb["t"], both=True,
+                   why="coolant shield to its tab on the side impact "
+                   "structure" + (" (on a spacer)" if gap > 1.5 else ""))
+    # --- the inverter hoses' shrouds: L to the TS bay's skirt, R to its
+    # own inner face (the right side has no skirt) -----------------------
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        P_ = f"Inverter hose shroud {side}"
+        D.part(P_, "aluminum_6061_t6", made("sheet", "1 mm 5052-H32, "
+               "bent: front, rear and top round the inverter hoses from the "
+               "coolant shield's opening to the TS bay, its flanges riveted "
+               "to the shield; drawing"), drawing=True,
+               sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
+        y_in = sh_y
+        yo = ywl(sh_x0)
+        y_o1 = ywl(sh_x1)
+
+        def Y(y):
+            return sgn * y
+        # front and rear faces (y, z), to the wall's inner face: the front
+        # at x x0 - T .. x0, the rear at x1 - T .. x1 (a plate in (z, y)
+        # stands along -x from its origin)
+        for nm, x_, yo_ in (("front", sh_x0, yo), ("rear", sh_x1, y_o1)):
+            y0 = 255.0 if nm == "front" else y_in
+            pts = [(Y(y0), sh_zb), (Y(yo_), sh_zb), (Y(yo_), sh_z + T),
+                   (Y(y0), sh_z + T)]
+            fpoly = [(z, y) for y, z in pts]
+            fh, who = _sheet_cutouts(D, (x_, 0.0, 0.0), (0, 0, 1),
+                                     (0, 1, 0), (-1, 0, 0), T, fpoly, skip,
+                                     g=g)
+            cut_log += who
+            fh, fc = _split_openings(fpoly, fh)
+            D.body(P_, dict(plate(nm, (x_, 0.0, 0.0), (0, 0, 1), (0, 1, 0),
+                                  fpoly, T, fh), cuts=fc))
+            cover(f"shroud {nm} {side}", (x_, 0.0, 0.0), (0, 1, 0),
+                  (0, 0, 1), pts, mirror=False)
+        top = [(sh_x0 - T, Y(y_in)), (sh_x1, Y(y_in)), (sh_x1, Y(y_o1)),
+               (sh_x0 - T, Y(yo))]
+        th, who = _sheet_cutouts(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
+                                 (0, 0, 1), T, top, skip, g=g)
+        cut_log += who
+        th, tc = _split_openings(top, th)
+        D.body(P_, dict(plate("top", (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
+                              top, T, th), cuts=tc))
+        cover(f"shroud top {side}", (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
+              top, mirror=False)
+        # its inner face (y_in .. y_in + T out from the car's centre), on
+        # the right only (the left has the TS bay's skirt): up past the TS
+        # bay lid's top (under the lid's edge the hoses were in sight), the
+        # hoses through it in grommeted holes
+        zi1 = ENC["lid_z"] + ENC["lid"] + 30.0
+        # (on the right it reaches 15 mm ahead of the front face: a line
+        # from the hoses passed it there, over the front face, to the arm)
+        xi0 = sh_x0 - (15.0 if side == "R" else 0.0)
+        inn = [(xi0, sh_zb), (sh_x1 - T, sh_zb), (sh_x1 - T, zi1),
+               (xi0, zi1)]
+        ih = []
+        if side == "R":
+            for r in D.routes:
+                if not r["name"].startswith("hose") or not r.get("mirror"):
+                    continue
+                Pp = np.asarray(r["points"], float)
+                for pa, pb in zip(Pp, Pp[1:]):
+                    if (pa[1] - y_in) * (pb[1] - y_in) < 0:
+                        q = pa + (pb - pa) * (y_in - pa[1]) / (pb[1] - pa[1])
+                        if sh_x0 < q[0] < sh_x1 and sh_zb < q[2] < zi1:
+                            ih.append((float(q[0]), float(q[2]),
+                                       r["od"] + 20.0))
+        if side == "R":
+            ihh, ihc = _split_openings(inn, ih)
+            D.body(P_, dict(plate("inner", (0.0, -y_in, 0.0), (1, 0, 0),
+                                  (0, 0, 1), inn, T, ihh), cuts=ihc))
+            cover(f"shroud inner {side}", (0.0, Y(y_in), 0.0), (1, 0, 0),
+                  (0, 0, 1), inn, mirror=False)
+        # its flanges on the shield's wall (inboard of it), an M4 through
+        # each and the wall
+        for k, (xa_, xb_) in enumerate(((sh_x0 - T - 14.0, sh_x0 - T),
+                                        (sh_x1, sh_x1 + 14.0))):
+            xc = (xa_ + xb_) / 2.0
+            yf_ = ywl(xc)
+            D.body(P_, plate(f"flange {k + 1}",
+                             (xa_, yf_ if sgn > 0 else -yf_ + T, 70.0),
+                             (1, 0, 0), (0, 0, 1),
+                             rect(0.0, xb_ - xa_, 0.0, 70.0), T,
+                             [(7.0, 35.0, HOLE["M4"])]))
+            D.bolt((xc, Y(yf_ - T - 0.5), 105.0), (0, sgn, 0), 2 * T + 1.0,
+                   size="M4",
+                   why=f"inverter hose shroud {side} to the coolant shield")
+    # --- the wall, a sheet per stretch between the xs (built last: it
+    # takes a hole for every fastener through it) ------------------------
+    for i, ((xa, ya), (xb, yb)) in enumerate(zip(zip(xs, ys),
+                                                  zip(xs[1:], ys[1:]))):
+        d_ = np.array([xb - xa, yb - ya, 0.0])
+        Ln = float(np.linalg.norm(d_))
+        u = d_ / Ln
+        v = np.array([0.0, 0.0, 1.0])
+        n = np.cross(u, v)                    # inboard
+        top = rz if (xa >= rx0 - 1e-6 and xb <= rx1 + 1e-6) else zt
+        poly = rect(0.0, Ln, zb, top)
+        o = np.array([xa, ya, 0.0]) - n * T   # its outer face
+        holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g)
+        cut_log += who
+        holes += _sheet_bolt_holes(D, o, u, v, n, T, poly)
+        if xa <= sh_x0 < xb or xa < sh_x1 <= xb or (sh_x0 <= xa and
+                                                    xb <= sh_x1):
+            # the inverter hoses' way into the shroud
+            a0 = max(1.0, (sh_x0 + 1.0 - xa) / u[0])
+            a1 = min(Ln - 1.0, (sh_x1 - T - 1.0 - xa) / u[0])
+            holes.append((0.0, 0.0, 0.0, rect(a0, a1, sh_zb + 10.0,
+                                              sh_z - 5.0)))
+        wh, wc = _split_openings(poly, holes)
+        D.body(SH_, dict(plate(f"wall {i + 1}", o, u, v, poly, T, wh),
+                         cuts=wc))
+        cover("shield wall", np.array([xa, ya, 0.0]), u, v,
+              rect(0.0, Ln, zb, top + T))
+    # --- the catch cans' guards, in the hoop's plane ahead of them -------
+    GD = "Catch can guard"
+    D.part(GD, "aluminum_6061_t6", made("sheet", "1 mm 5052-H32 on a tab "
+           "on the main hoop's leg, behind it: the catch can's cover (T "
+           "7.2.3), a grommeted hole for the overflow hose"), mirror=True,
+           sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
+    tb = tab(D, g, "Coolant shield tabs (frame weld-on)", "Main hoop",
+             (1153.0, 300.0, 470.0), (1, 0, 0), [24.0, 44.0], hole_a=(0.0,),
+             name="catch can guard tab", b_hint=(0, 1, 0))
+    gx = float(tb["o"][0])
+    gpoly = [(z, y) for y, z in S["guard"]]
+    holes, who = _sheet_cutouts(D, (gx + T, 0.0, 0.0), (0, 0, 1),
+                                (0, 1, 0), (-1, 0, 0), T, gpoly,
+                                {GD, SH_, "Coolant shield tabs (frame "
+                                 "weld-on)"}, g=g)
+    cut_log += who
+    can_in = np.asarray(D._cool["can_in"][0], float)
+    holes.append((float(can_in[2]), float(can_in[1]), 26.0))
+    for h in tb["holes"]:
+        holes.append((float(h[2]), float(h[1]), HOLE["M5"]))
+        D.bolt((gx + T, h[1], h[2]), (-1, 0, 0), T + tb["t"], both=True,
+               why="catch can guard to its tab on the main hoop's leg")
+    gh, gc = _split_openings(gpoly, holes)
+    D.body(GD, dict(plate("guard", (gx + T, 0.0, 0.0), (0, 0, 1), (0, 1, 0),
+                          gpoly, T, gh), cuts=gc))
+    cover("catch can guard", (gx, 0.0, 0.0), (0, 1, 0), (0, 0, 1),
+          S["guard"])
+    D._coolant_covers = covers
+    D._shield_cutouts = cut_log
+    return {"cutouts": cut_log, "covers": len(covers)}
 
 
 def tsac_fan_guards(D):
@@ -2265,57 +2819,93 @@ def safety(D, g):
             "the button held in the panel by its M22-A adapter", mirror=True)
     out["side_buttons"] = [[bx, float(yp + 28.0), bz],
                            [bx, -float(yp + 28.0), bz]]
-    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, hung under the main
-    # hoop's top bar IN the hoop's plane, between the plane V's left leg
-    # and the top's left bend (the V and the braces leave from the top's
-    # centre: a lamp near that node, or behind or ahead of the plane, was
-    # hidden by them from 30-50 % of the azimuths). In the plane, only the
-    # hoop and the members in its plane are in line with it, and only
-    # along that plane (EV 4.10.8: angles under 10 deg either side blocked
-    # by the main hoop). A 3 mm steel plate welded flat under the bar
-    # (T 3.8.5: >= 2 mm), the lamp's cap screwed up to it; the lens a
-    # vertical cylinder (the illuminated surface: its side; its top an
-    # opaque cap), so the bar over it hides none of it.
+    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, AHEAD of the main
+    # hoop's plane on the right, at EV 4.10.7's lowest (its foot 75 mm
+    # under the hoop's highest point), carried from BELOW on an arm off the
+    # hoop's right leg. EV 4.10.8 read per direction (stage_systems,
+    # TSAL_*): under the top bar, in the hoop's plane (the rounds before),
+    # the bar hid the lens's top from 10-20 deg off the plane and the plane
+    # V and the braces hid it from the other side; ahead of the plane by
+    # TSAL_DX the rear diagonals are still hidden (the hoop's bend on the
+    # lamp's side, the V on the other: README, "The TSAL"), the fewest of
+    # any place EV 4.10.7 allows. Nothing over the lens is wider than it
+    # (the cap is the lens's diameter): a line from the lens to an eye
+    # 1.6 m up only rises, so what holds it stays under it.
     TL = "TSAL"
-    D.part(TL, "petg", made("printed", "PETG housing and cap, a "
-           "polycarbonate tube lens (40 OD); the LED board (red and green "
-           "LEDs, EV 4.10.2/4.10.3) bought to the team's drawing"),
-           print_process=("fdm", "petg"))
+    D.part(TL, "petg", made("printed", "PETG cap and a 4 mm foot (two M4 "
+           "heat-set inserts in bosses inside the lens), a 32 mm polycarbonate tube lens; the LED "
+           "board (red and green LEDs, EV 4.10.2/4.10.3) bought to the "
+           "team's drawing"), print_process=("fdm", "petg"))
     TT = "TSAL tab (frame weld-on)"
     D.part(TT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
+    TA = "TSAL arm"
+    D.part(TA, "aluminum_6061_t6", made("machined", "6061-T6: an angle, a "
+           "flange on the hoop leg's tab and a 5 mm shelf under the lamp "
+           "(a hole for its lead); drawing"), drawing=True)
     xm, ztop = g.lay["x_mh"], g.lay["z_mh_top"]
-    yl = TSAL_Y
-    tb = tab(D, g, TT, "Main hoop", (xm, yl, ztop - 20.0), (0, 0, -1),
-             [-21.0, 21.0], hole_a=(0.0,), size="M4", name="TSAL tab",
-             w=30.0)
-    zt = float(tb["o"][2])               # the plate's underside (its face)
-    lc = (xm, yl)
-    cap_h, lens_h, foot_h = 6.0, 22.0, 3.0
-    hs = [(float(h[0]), float(h[1])) for h in tb["holes"]]
-    # (the cap a flange past the lens: its two M4 heads under it, outside
-    # the lens, the nuts on the plate beside the bar)
-    D.body(TL, SH.rplate("cap", (lc[0] - 26.0, lc[1] - 26.0, zt - cap_h),
-                         (1, 0, 0), (0, 1, 0), rect(0, 52.0, 0, 52.0),
-                         cap_h, 26.0 - 0.01,
-                         holes=[(x_ - lc[0] + 26.0, y_ - lc[1] + 26.0,
-                                 HOLE["M4"]) for x_, y_ in hs],
+    hoop_hi = ztop + member(g, "Main hoop")["od"] / 2.0
+    cap_h, lens_h, foot_h, lens_r = 6.0, 22.0, 4.0, 16.0
+    z0 = hoop_hi - TSAL_BELOW_TOP              # the foot's underside
+    lc = (xm + TSAL_DX, TSAL_Y)
+    # the tab on the hoop's right leg, facing forward, reaching inboard
+    tb = tab(D, g, TT, "Main hoop", (xm, -180.0, z0 - 44.0), (-1, 0, 0),
+             [24.0, 44.0], hole_a=(0.0,), size="M5", name="TSAL tab",
+             b_hint=(0, 1, 0))
+    face = float(tb["o"][0])
+    hy = [float(h[1]) for h in tb["holes"]]
+    hz = [float(h[2]) for h in tb["holes"]]
+    ARM_T = 5.0
+    # the flange: on the tab's face, up to the shelf's underside
+    fy0, fy1 = min(hy) - 11.0, max(hy) + 11.0
+    fz0 = min(hz) - 11.0
+    D.body(TA, SH.rplate("flange", (face, fy0, fz0), (0, 0, 1), (0, 1, 0),
+                         rect(0, z0 - ARM_T - fz0, 0, fy1 - fy0), ARM_T,
+                         radii=[3.0, 0.0, 0.0, 3.0],
+                         holes=[(z_ - fz0, y_ - fy0, HOLE["M5"])
+                                for y_, z_ in zip(hy, hz)]))
+    # the shelf: from the flange's top forward under the lamp
+    sx0, sx1 = lc[0] - 18.0, face
+    sy0, sy1 = min(fy0, lc[1] - 18.0), max(fy1, lc[1] + 18.0)
+    scr = [(lc[0], lc[1] - 10.0), (lc[0], lc[1] + 10.0)]
+    D.body(TA, SH.rplate("shelf", (sx0, sy0, z0 - ARM_T), (1, 0, 0),
+                         (0, 1, 0), rect(0, sx1 - sx0, 0, sy1 - sy0), ARM_T,
+                         radii=[10.0, 0.0, 0.0, 10.0],
+                         holes=[(x_ - sx0, y_ - sy0, HOLE["M4"])
+                                for x_, y_ in scr]
+                         + [(lc[0] - sx0, lc[1] - sy0, 14.0)]))
+    for y_, z_ in zip(hy, hz):
+        D.bolt((face - ARM_T, y_, z_), (1, 0, 0), ARM_T + tb["t"],
+               why="TSAL arm's flange to its tab on the main hoop's leg")
+    # the lamp: foot, lens, cap, each the lens's diameter or less above it
+    # (the foot a disc, 34 dia, its two screws' holes and the lead's)
+    D.body(TL, SH.rplate("foot", (lc[0] - 17.0, lc[1] - 17.0, z0), (1, 0, 0),
+                         (0, 1, 0), rect(0.0, 34.0, 0.0, 34.0), foot_h,
+                         17.0 - 0.01,
+                         holes=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0, 4.0)
+                                for x_, y_ in scr] + [(17.0, 17.0, 9.0)],
                          look=SH.BLACK))
-    D.body(TL, SH.rev("lens", (lc[0], lc[1], zt - cap_h - lens_h),
-                      (0, 0, 1), [(0.0, 0.0), (16.0, 0.0), (16.0, lens_h),
-                                  (0.0, lens_h)], look=SH.LENS_CLEAR))
-    D.body(TL, SH.rev("foot", (lc[0], lc[1], zt - cap_h - lens_h - foot_h),
-                      (0, 0, 1), [(0.0, 0.0), (17.0, 0.0, 1.0),
-                                  (17.0, foot_h), (0.0, foot_h)],
-                      look=SH.BLACK))
-    for x_, y_ in hs:
-        D.bolt((x_, y_, zt - cap_h), (0, 0, 1), cap_h + tb["t"], size="M4",
-               why="TSAL's cap up to its tab under the main hoop's top")
-    zc = zt - cap_h - lens_h / 2.0
-    out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": 16.0, "axis": "z",
+    zl = z0 + foot_h
+    D.body(TL, SH.rev("lens", (lc[0], lc[1], zl), (0, 0, 1),
+                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, lens_h),
+                       (0.0, lens_h)], look=SH.LENS_CLEAR))
+    D.body(TL, SH.rev("cap", (lc[0], lc[1], zl + lens_h), (0, 0, 1),
+                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, cap_h - 1.5, 1.5),
+                       (0.0, cap_h)], look=SH.BLACK))
+    for x_, y_ in scr:
+        D.bolt((x_, y_, z0 - ARM_T), (0, 0, 1), ARM_T, nut=False, size="M4",
+               length=8, why="TSAL's foot on its arm (heat-set inserts in "
+               "the foot's two bosses inside the lens)")
+    zc = zl + lens_h / 2.0
+    out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": lens_r, "axis": "z",
                    "half_h": lens_h / 2.0,
-                   "z": [zt - cap_h - lens_h - foot_h, zt],
-                   "lens_z": [zt - cap_h - lens_h, zt - cap_h]}
+                   "z": [z0, zl + lens_h + cap_h],
+                   "lens_z": [zl, zl + lens_h],
+                   # the lead leaves down through the shelf's hole
+                   "lead": [lc[0], lc[1], z0 - ARM_T - 1.0],
+                   "hoop_top": hoop_hi,
+                   "arm": {"x": [sx0, face], "y": [sy0, sy1],
+                           "z": [fz0, z0]}}
     # --- brake light (T 6.3): rear, on the centre line --------------------
     BL = "Brake light (Hella 2DA 980 887-411, 24 V)"
     D.part(BL, "plastic_white", bought(
@@ -3189,11 +3779,12 @@ def harness(D, g, info):
     HV.tsmp_leads(D, D._jb_ends, info["safety"]["tsmp_backs"])
     # --- phase cables to the rear motor (left; the right mirrored) -------------
     ph = C["hv_phase"]
-    # each phase cable ends in an M20 gland in its motor's end cap
-    # (corner_mounting.GLAND: the lead's strain relief, EV 4.5.8)
-    GL = "Motor lead gland (M20 x 1.5)"
+    # each phase cable ends in an EMC gland in its motor's M16 power port
+    # (the rear cover's face: corner_mounting.GLAND, AMK's STEP; the lead's
+    # strain relief, EV 4.5.8)
+    GL = "Motor lead gland (M16 x 1.5)"
     D.part(GL, "plastic_black", bought(
-        "Lapp", "SKINTOP MS-M BRUSH 20x1.5 (EMC, nickel-plated brass) "
+        "Lapp", "SKINTOP MS-M BRUSH 16x1.5 (EMC, nickel-plated brass) "
         "with its lock nut, two a side: the screens contacted all round, "
         "the motor's housing grounded through them (EV 4.5.9, EV 3.1)",
         2 * 18.0, None, "AF 24 nut, a 20 mm dome (Lapp's drawing); "
@@ -3213,11 +3804,11 @@ def harness(D, g, info):
                           [(rc, 0.0), (13.0, 0.0, 1.0), (12.0, 9.0, 3.0),
                            (8.0, 17.0, 2.0), (rc, 17.0)], look=SH.ZINC))
         gl_end[ax] = G + dg * 22.0
-        cap = {"ext": [f"susp_{ax}", f"motor end cap {ax[0].upper()}L"],
-               "ext_r": [f"susp_{ax}", f"motor end cap {ax[0].upper()}R"]}
+        mot = {"ext": [f"susp_{ax}", f"motor_{ax[0].upper()}L"],
+               "ext_r": [f"susp_{ax}", f"motor_{ax[0].upper()}R"]}
         D.joint("clamp", (GL, tuple(G), "plane", None, None),
-                (cap, tuple(G), "plane", None, tuple(dg)),
-                f"the {ax} motor's lead gland in its end cap", mirror=True)
+                (mot, tuple(G), "plane", None, tuple(dg)),
+                f"the {ax} motor's lead gland in its power port", mirror=True)
     pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
@@ -4054,6 +4645,10 @@ def design(g=None):
     fs_safety.design(D, g, info)
     D.group = "Brake lines"
     info["brakes"] = fs_brakes.design(D, g, info, pd)
+    # the plain water's cover (T 7.2.3): last, its cut-outs close round
+    # every other part's tabs and brackets
+    D.group = "Cooling"
+    info["coolant_shield"] = coolant_shield(D, g)
     D.group = None
     D._firewall = firewall_crossings(D)
     if getattr(D, "_fw_screw", None):
@@ -4077,7 +4672,8 @@ def design(g=None):
             "duct_boxes": getattr(D, "_duct_boxes", []),
             "front_poly": D._front_poly, "front_x": D._front["x"],
             "enc": D._enc, "skirt": getattr(D, "_skirt", None),
-            "hv_passes": getattr(D, "_hv_passes", [])}
+            "hv_passes": getattr(D, "_hv_passes", []),
+            "coolant_covers": getattr(D, "_coolant_covers", [])}
     out["motion_hoses"] = motion_hoses(out)
     return out
 

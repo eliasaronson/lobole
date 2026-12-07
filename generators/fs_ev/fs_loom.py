@@ -425,9 +425,8 @@ def loom(D, g, info):
         # back on itself, 17 mm)
         "Master switches": ("Master switch panel", (1263.0, -240.0, 470.0),
                             (0, 1, 0), "isolator"),
-        # into the lamp's foot from under it
-        "TSAL": ("TSAL", (tsal["centre"][0], tsal["centre"][1],
-                          tsal["z"][0] - 1.0), (0, 0, -1), "lamp"),
+        # into the lamp's foot from under it, through its arm's shelf
+        "TSAL": ("TSAL", tuple(tsal["lead"]), (0, 0, -1), "lamp"),
         # the lamp's lead out of its body's right-hand end (HELLA's slim
         # lamp has its 2-core lead at an end of its body), so the loom
         # comes to it level from the front: entered from above, beside
@@ -512,13 +511,13 @@ def loom(D, g, info):
         # (aft from the master switches' junction over the TS cover to the
         # junction box's right wall, straight into its plug's backshell)
         ("junction box", "Switch junction", [], "Junction box"),
-        # (down the firewall's TS face, clipped to it, up behind the main
-        # hoop's V leg over the firewall's top, and in under the lamp,
-        # which hangs from the hoop's top bar on its centre)
+        # (up behind the main hoop's right leg over the firewall's top,
+        # forward through the hoop between its leg and the V's right leg,
+        # and up under the lamp's arm, ahead of the hoop)
         ("tsal", "Switch junction",
          [(1195.0, -205.0, 500.0), (1195.0, -195.0, 615.0),
-          (1186.0, -165.0, 800.0), (1210.0, -40.0, 985.0),
-          (1180.0, 40.0, 1012.0)], "TSAL"),
+          (1186.0, -175.0, 800.0), (1153.0, -150.0, 905.0),
+          (1095.0, -125.0, 985.0)], "TSAL"),
     ]
     names = [r[0] for r in runs]
     hard_runs = {names.index(n) for n in HARD_RUNS}
