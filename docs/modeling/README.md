@@ -480,14 +480,21 @@ interference checks: [holes-and-threads.md](holes-and-threads.md#thread).
   too. A rounded corner is a path with an arc in it (or a `bent_path`).
   `frame`: `corrected_frenet` (default; cannot self-twist
   on a helix), `frenet`, `fixed`. An optional `guide_id` reorients the section
-  along a second curve (`BRepFill_NoContact`).
+  along a second curve (`BRepFill_NoContact`). A profile with inner loops
+  (a ring, a duct's wall) sweeps each loop the same way and cuts it from
+  the outer sweep, so the ring stays a ring along the path as an Extrude
+  keeps it; a loop that does not sweep or cut refuses the feature, naming
+  which (`tests/test_sweep.cpp`).
 - **`Loft`** skins `sketch_ids` (two or more sections, in order) with
   `BRepOffsetAPI_ThruSections`. With `path_id` the sections are instead swept
   along that spine by `MakePipeShell` with several sections, and an optional
   `guide_id` scales them to keep contact with the guide
   (`BRepFill_ContactOnBorder`) — `ThruSections` has no guide support. A
   section whose sketch failed fails the loft, naming it ("loft section 'S'
-  failed: …"), rather than lofting what the sketch left behind.
+  failed: …"), rather than lofting what the sketch left behind, and a
+  section with an inner loop is refused ("has 1 inner loop"): a loft takes
+  each section's outer loop only, and lofting those alone would fill the
+  rings.
 - **`Pipe`** is a circle of `outer_diameter` (hollow when `wall_thickness` >
   0) swept along a path.
 

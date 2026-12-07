@@ -177,3 +177,24 @@ TEST_CASE("Loft round-trips through serialization", "[loft]") {
   CHECK_THAT(loaded->GetBodies()[0].shape.Volume(), WithinRel(v, 1e-9));
   std::filesystem::remove(path);
 }
+
+TEST_CASE("A loft section with an inner loop is refused, not filled",
+          "[loft]") {
+  Document doc;
+  std::vector<uint64_t> ids;
+  for (double z : {0.0, 30.0}) {
+    SketchPlane plane(glm::vec3(0, 0, z), glm::vec3(0, 0, 1),
+                      glm::vec3(1, 0, 0));
+    auto sk =
+        std::make_unique<SketchFeature>("S" + std::to_string(int(z)), plane);
+    sk->AddRectangle({-10, -10}, {10, 10});
+    if (z > 0.0)
+      sk->AddRectangle({-5, -5}, {5, 5});
+    doc.AddFeature(std::move(sk));
+    ids.push_back(doc.GetFeature(doc.FeatureCount() - 1)->GetId());
+  }
+  doc.AddFeature(std::make_unique<LoftFeature>("Loft", ids));
+  const Feature* loft = doc.GetFeature(doc.FeatureCount() - 1);
+  CHECK(doc.GetBodies().empty());
+  CHECK(loft->GetError().find("1 inner loop") != std::string::npos);
+}

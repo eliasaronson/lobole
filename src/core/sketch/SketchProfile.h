@@ -98,6 +98,11 @@ std::string OpenEndsWords(const OpenEndsResult& ends);
 // sketch has no single outer profile (empty, or several disjoint outers).
 TopoDS_Wire BuildProfileWire(const SketchPlane& plane,
                              const std::vector<Loop>& loops);
+// The inner loops (holes) of that single profile, each a world-space wire;
+// empty when it has none (or no single profile). A sweep sweeps each and
+// cuts it from the outer one; a loft section refuses them.
+std::vector<TopoDS_Wire> BuildProfileHoleWires(const SketchPlane& plane,
+                                               const std::vector<Loop>& loops);
 
 // An OPEN chain of a sketch's non-construction line/arc entities as a world-
 // space wire — the spine for a sweep (modeling M8). Chains edges by endpoint

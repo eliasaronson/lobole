@@ -11,6 +11,7 @@
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
 
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepFill_TypeOfContact.hxx>
@@ -187,6 +188,40 @@ bool SweepFeature::Execute(RegenContext& ctx) {
       return false;
     }
     SetError("sweep failed (profile not perpendicular to the path start?)");
+    return false;
+  }
+  // A profile with inner loops (a ring, a duct's wall): each hole swept the
+  // same way and cut from the outer sweep, as an Extrude makes the ring.
+  // Swept alone, the outer loop filled the hole: a square duct swept along
+  // its path came out solid.
+  const std::vector<TopoDS_Wire> holes =
+      sketch::BuildProfileHoleWires(prof->plane, loops);
+  for (size_t h = 0; h < holes.size(); h++) {
+    const CADShape hole = SweepProfileAlongSpine(holes[h], spine, frame, guide);
+    if (!hole.IsValid() || hole.Volume() < 1e-9) {
+      SetError("sweep: inner loop " + std::to_string(h + 1) + " of " +
+               std::to_string(holes.size()) +
+               " of the profile did not sweep along the path");
+      return false;
+    }
+    try {
+      BRepAlgoAPI_Cut cut(result.GetShape(), hole.GetShape());
+      cut.Build();
+      if (!cut.IsDone()) {
+        SetError("sweep: cutting inner loop " + std::to_string(h + 1) +
+                 " from the outer sweep failed");
+        return false;
+      }
+      result = CADShape(cut.Shape());
+    } catch (const Standard_Failure&) {
+      SetError("sweep: cutting inner loop " + std::to_string(h + 1) +
+               " from the outer sweep failed inside OpenCASCADE");
+      return false;
+    }
+  }
+  if (!holes.empty() && (!result.IsValid() || result.Volume() < 1e-9 ||
+                         !Measure::CheckGeometry(result).valid)) {
+    SetError("sweep: the profile's inner loops left no valid solid");
     return false;
   }
   ElementMap map;

@@ -2818,12 +2818,14 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "body_id:int>=0, thickness?:number, thickness_expr?:string, "
      "open_faces?:object[]"},
     {"Loft", 20,
-     "sketch_ids [id...] (section order), mode, path_id? (a spine the sections "
+     "sketch_ids [id...] (section order; each section's outer loop -- one "
+     "with an inner loop is refused), mode, path_id? (a spine the sections "
      "are carried along: a sketch or a curve), guide_id?",
      "sketch_ids:int[], mode?:'new_body'|'add'|'cut', path_id?:int>=0, "
      "guide_id?:int>=0"},
     {"Sweep", 20,
-     "profile_id (sketch), path_id (sketch or curve), mode, "
+     "profile_id (sketch; its inner loops are swept and cut, so a ring "
+     "sweeps as a ring), path_id (sketch or curve), mode, "
      "guide_id?, frame?",
      "profile_id:int>=0, path_id:int>=0, mode?:'new_body'|'add'|'cut', "
      "guide_id?:int>=0, frame?:string"},

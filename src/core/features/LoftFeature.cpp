@@ -51,6 +51,17 @@ bool LoftFeature::Execute(RegenContext& ctx) {
                "' has no single closed profile");
       return false;
     }
+    // A section's holes are not lofted: refused, not dropped (a loft of the
+    // outer loops alone is solid where the sections are rings).
+    if (const size_t nh =
+            sketch::BuildProfileHoleWires(sk->plane, loops).size();
+        nh > 0) {
+      SetError("loft section '" + sk->GetName() + "' has " +
+               std::to_string(nh) + " inner loop" + (nh == 1 ? "" : "s") +
+               ": a loft takes each section's outer loop only -- loft the "
+               "hole as its own body and cut it, or Shell the loft");
+      return false;
+    }
     wires.push_back(wire);
   }
 

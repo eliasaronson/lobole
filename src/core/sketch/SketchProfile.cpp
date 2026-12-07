@@ -970,6 +970,20 @@ TopoDS_Wire BuildProfileWire(const SketchPlane& plane,
   return MakeLoopWire(plane, loops[groups[0].outer]);
 }
 
+std::vector<TopoDS_Wire> BuildProfileHoleWires(const SketchPlane& plane,
+                                               const std::vector<Loop>& loops) {
+  std::vector<TopoDS_Wire> out;
+  const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
+  if (groups.size() != 1)
+    return out;
+  for (size_t i : groups[0].holes) {
+    TopoDS_Wire w = MakeLoopWire(plane, loops[i]);
+    if (!w.IsNull())
+      out.push_back(w);
+  }
+  return out;
+}
+
 TopoDS_Wire BuildOpenPathWire(const SketchPlane& plane,
                               const std::vector<Entity>& entities) {
   // Collect line/arc edges (circles/points/construction can't be a path).

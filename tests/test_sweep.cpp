@@ -196,3 +196,44 @@ TEST_CASE("Sweep on a degenerate path errors instead of aborting", "[sweep]") {
   CHECK_FALSE(doc.Regenerate());
   CHECK(!doc.GetFeature(2)->GetError().empty());
 }
+
+TEST_CASE("A profile with an inner loop sweeps as a ring, straight or bent",
+          "[sweep]") {
+  // A square ring, 20 outside and 12 inside, on XY at the origin.
+  const auto ring = [](Document& doc) {
+    auto sk = std::make_unique<SketchFeature>(
+        "Ring",
+        SketchPlane(glm::vec3(0), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0)));
+    sk->AddRectangle({-10, -10}, {10, 10});
+    sk->AddRectangle({-6, -6}, {6, 6});
+    doc.AddFeature(std::move(sk));
+    return doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  };
+  const double area = 20.0 * 20.0 - 12.0 * 12.0;
+  SECTION("straight") {
+    Document doc;
+    const uint64_t prof = ring(doc);
+    const uint64_t path = AddSketch(
+        doc, SketchPlane(glm::vec3(0), glm::vec3(0, 1, 0), glm::vec3(1, 0, 0)),
+        "Path", {sketch::Line{{0, 0}, {0, 50}}});
+    doc.AddFeature(std::make_unique<SweepFeature>("Duct", prof, path));
+    REQUIRE(doc.GetBodies().size() == 1);
+    CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(area * 50.0, 1e-3));
+  }
+  SECTION("bent: a line, a quarter turn on R30, a line") {
+    Document doc;
+    const uint64_t prof = ring(doc);
+    const uint64_t path = AddSketch(
+        doc, SketchPlane(glm::vec3(0), glm::vec3(0, 1, 0), glm::vec3(1, 0, 0)),
+        "Path",
+        {sketch::Line{{0, 0}, {0, 50}},
+         sketch::Arc{{30, 50}, 30.0, M_PI / 2.0, M_PI},
+         sketch::Line{{30, 80}, {80, 80}}});
+    doc.AddFeature(std::make_unique<SweepFeature>("Duct", prof, path));
+    INFO(doc.GetFeature(doc.FeatureCount() - 1)->GetError());
+    REQUIRE(doc.GetBodies().size() == 1);
+    const double len = 50.0 + 0.5 * M_PI * 30.0 + 50.0;
+    // Pappus: the ring's centroid is on the path
+    CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(area * len, 1e-2));
+  }
+}
