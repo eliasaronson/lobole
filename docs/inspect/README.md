@@ -379,6 +379,17 @@ occurrence. `part` names a part to read without switching to it, or an
 assembly (by name or slot id), which is weighed as its own tab would weigh
 it, from any tab.
 
+**An open body has no mass.** A body with a shell outside every solid, or
+a loose face (`CADShape::OpenPieces`) -- a surfaces-only STEP, an IGES that
+did not sew -- encloses no volume, so `mass_properties` refuses it, naming
+the body and how many pieces are open, as it refuses an open mesh body
+(`Measure::MassOfBodies`). It used to report the divergence theorem's
+number (190,183 mm^3 for a damper's open body) and a centre from it, and a
+mass override put a catalogue mass there; `set_mass_override` on an open
+body is refused too. Close it in the source, or model the part's solid and
+keep the import as a reference; an Import's `split_shells` makes each open
+shell a body ([importing into a part](../interchange/README.md#importing-into-a-part)).
+
 **Two inertias, and only one is a mass's.** A body's `inertia` is the
 VOLUME's second moment -- mm^5, unit density -- about the body's centre,
 world axes; dividing it by `mass_g` gives a number with no meaning. `inertia_g_mm2` is the

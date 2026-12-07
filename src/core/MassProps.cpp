@@ -63,6 +63,20 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
       for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++)
           mp.inertia[r][c] = m.inertia[r][c];
+    } else if (const int open = body.shape.OpenPieces(); open > 0) {
+      // An open B-Rep -- a surfaces-only STEP, an IGES that did not sew --
+      // encloses nothing: its divergence-theorem "volume" and the centre
+      // from it are numbers with no body behind them, and a mass override
+      // put the catalogue mass at that centre. Refused, as an open mesh is.
+      if (error)
+        *error = "body " + body.name + " is open (" + std::to_string(open) +
+                 " shell" + (open == 1 ? "" : "s") + " or face" +
+                 (open == 1 ? "" : "s") +
+                 " outside any solid), which encloses no volume, so it has "
+                 "no volume or centre of mass: close it in the source CAD, "
+                 "or model the part's solid and keep the import as a "
+                 "reference";
+      return std::nullopt;
     } else if (!body.shape.ComputeMassProps(mp)) {
       if (error)
         *error = "mass properties failed for body " + body.name;

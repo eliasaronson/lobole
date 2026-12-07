@@ -650,6 +650,34 @@ int CADShape::SolidCount() const {
   return count;
 }
 
+int CADShape::OpenPieces() const {
+  if (m_shape.IsNull())
+    return 0;
+  int count = 0;
+  for (TopExp_Explorer ex(m_shape, TopAbs_SHELL, TopAbs_SOLID); ex.More();
+       ex.Next())
+    count++;
+  for (TopExp_Explorer ex(m_shape, TopAbs_FACE, TopAbs_SHELL); ex.More();
+       ex.Next())
+    count++;
+  return count;
+}
+
+std::vector<CADShape> CADShape::SplitOpenPieces() const {
+  std::vector<CADShape> out;
+  if (m_shape.IsNull())
+    return out;
+  for (TopExp_Explorer ex(m_shape, TopAbs_SHELL, TopAbs_SOLID); ex.More();
+       ex.Next())
+    out.emplace_back(ex.Current());
+  for (TopExp_Explorer ex(m_shape, TopAbs_FACE, TopAbs_SHELL); ex.More();
+       ex.Next())
+    out.emplace_back(ex.Current());
+  for (TopExp_Explorer ex(m_shape, TopAbs_SOLID); ex.More(); ex.Next())
+    out.emplace_back(ex.Current());
+  return out;
+}
+
 int CADShape::FaceCount() const {
   if (m_shape.IsNull())
     return 0;

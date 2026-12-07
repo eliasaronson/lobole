@@ -962,6 +962,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "geometry cannot carry (a sandwich panel no material row is, the "
      "inside of a bought sealed unit modelled by its outside). Not the fix "
      "for a part modelled as its envelope: model its real shape. "
+     "Refused on an open body (shells outside any solid): it has no centre "
+     "to put a mass at. "
      "Addressed as set_material (feature_id | body | body_name, written on "
      "the creating feature). density_kg_m3: its stuff weighs this per "
      "volume (continued like the material through a Boolean, a body "
@@ -2967,6 +2969,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       o.massG = p.at("mass_g").get<double>();
     if (std::string why = MassOverrideRefusal(o); !why.empty())
       throw std::runtime_error(why);
+    // An open body has no volume and no centre: a mass put on it would sit
+    // at a centre nothing defines (docs/inspect/README.md#mass-overrides).
+    for (const Body& b : doc->GetBodies())
+      if (b.createdBy == f->GetId() && !b.IsMesh() && b.shape.OpenPieces() > 0)
+        throw std::runtime_error(
+            "set_mass_override: body '" + b.name + "' is open (" +
+            std::to_string(b.shape.OpenPieces()) +
+            " shells or faces outside any solid): it encloses no volume, so "
+            "there is no centre to put a mass at; close it, or weigh the "
+            "part by a solid modelled for it");
     const json preDigest = BodyDigestJson(*doc);
     json before = DocumentIO::FeatureToJson(*f);
     f->SetMassOverride(o);

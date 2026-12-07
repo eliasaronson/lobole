@@ -1470,6 +1470,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "summary:string}, reported:int, status:string, unverified:int, "
      "warned:int"},
     {"mass_properties",
+     "An open body (a shell or face outside any solid, an open mesh) is "
+     "REFUSED, named: it encloses no volume, so it has no mass or centre. "
      "Mass (`mass_g`), `volume_mm3`, `center_of_mass_mm`, bbox per body and "
      "`bbox_mm` {min, max, size} in mm of everything measured together "
      "(a body's `density` in kg/m^3, "

@@ -173,6 +173,13 @@ public:
   // Disjoint-lump count (V2 digest): a body that silently split into two
   // solids is invisible in a volume total but not in this.
   int SolidCount() const;
+  // Shells outside every solid, plus faces outside every shell: what of the
+  // shape encloses no volume. A body with any is open, and its volume and
+  // centre of mass mean nothing (docs/inspect/README.md#mass-properties).
+  int OpenPieces() const;
+  // Each open piece (OpenPieces) as a shape of its own, then every solid:
+  // what an Import's `split_shells` makes a body each.
+  [[nodiscard]] std::vector<CADShape> SplitOpenPieces() const;
 
   // How many faces the B-Rep has — the honest measure of what an exact
   // boolean against this shape will cost. A modelled part is tens; an
@@ -663,6 +670,8 @@ public:
   CADShape LocatedLike(const CADShape&) const { return CADShape(); }
   double Volume() const { return 0.0; }
   int SolidCount() const { return 0; }
+  int OpenPieces() const { return 0; }
+  std::vector<CADShape> SplitOpenPieces() const { return {}; }
   int FaceCount() const { return 0; }
   void GetBoundingBox(glm::dvec3& min, glm::dvec3& max) const {
     min = max = glm::dvec3(0);
