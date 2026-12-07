@@ -676,6 +676,13 @@ add_test(NAME http_on_rpc_port_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(http_on_rpc_port_smoke PROPERTIES TIMEOUT 120)
 
+# A sheet tangent to a tube touches it, level or inclined; 0.1 mm into it
+# is a clash.
+add_test(NAME tangent_tube_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tangent_tube_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(tangent_tube_smoke PROPERTIES TIMEOUT 120)
+
 # A side named by id chain is placed at its solved placement: a flexible
 # unit's crank turned by its parent, by interference, contact and clearance.
 add_test(NAME chain_solved_placement_smoke
