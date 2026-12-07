@@ -2139,7 +2139,11 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       request.placement = placement;
       request.allowLargeMesh = allowLarge;
       request.overrideName = "`allow_large_mesh: true`";
-      request.owner = state.rpcConnection;
+      // The import is the document's, not the caller's: a client that
+      // goes away (a timeout, an exit) does not cancel it, so it lands
+      // whole, as its timeout told the caller ("do not send it again").
+      // Only its answer is dropped (docs/ui/long-operations.md#import).
+      request.owner = 0;
       g_offFrameImport->bodiesBefore = doc->GetBodies().size();
       g_offFrameImport->preDigest = BodyDigestJson(*doc);
       std::string error;

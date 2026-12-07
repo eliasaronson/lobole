@@ -408,7 +408,9 @@ pipelining client still gets its answers in order while other connections
 (the MCP server, a second script) are served. While anything is parked the
 pump reports activity, which keeps the idle pacer at full rate. A parked
 request whose client disconnects is dropped, and the log says so; its passes
-land in the cache anyway. "Disconnected" and "held" are asked by the
+land in the cache anyway, and an `import_step`'s import lands in the
+document: a change the caller asked for completes whole or is refused,
+never half-applied, and the client's timeout says "do not send it again". "Disconnected" and "held" are asked by the
 connection's NUMBER (never reused), not its fd: a closing connection's fd was
 handed to the next client while the old one was still being forgotten, which
 dropped that client's parked answers and left it blocked on its socket

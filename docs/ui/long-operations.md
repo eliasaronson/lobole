@@ -320,8 +320,10 @@ File › Import of any STEP, IGES, STL, OBJ, PLY, glTF or BREP, the `import_step
 and `--file` at startup in all three modes. An `ImportRequest` carries the
 path, the unit, `keep_origin`, the up axis and turn, the mode (`Auto`: a STEP
 with several instances is an assembly; `Feature`; `Assembly`, which is
-`as_assembly`), `allowLargeMesh` and the RPC connection that owns it (a
-disconnect cancels it). Everything that can refuse is checked before the job
+`as_assembly`), `allowLargeMesh` and an owner (0 for every import: the import is the
+document's, so a client that disconnects -- a timeout, an exit -- does not
+cancel it; it lands whole, and only the reply is dropped, which is what
+the client's timeout told it: "do not send it again"). Everything that can refuse is checked before the job
 exists: another import running, no part, the feature limit, a mesh past the
 [triangle limit](../interchange/README.md#what-a-mesh-costs).
 
