@@ -278,10 +278,12 @@ REAR_PLANE = "N"       # the rear plane's pattern (rear_plane): "N", a post
 #                        either side and three diagonals, or "M" (four legs
 #                        to REAR_M_APEX), which passed T 3.15.5 at 240 only
 REAR_M_APEX = 100.0    # the M's heads on the top member, from the centre
-REAR_POST_FRAC = 1 / 3  # the N's posts this fraction of the half-width out
-#                        (equal bays: 1558 mm of post and diagonal, 7.75
-#                        mm a side to spare; 0.25-0.36 hold it too, 0.45
-#                        does not)
+REAR_POST_FRAC = 1 / 3  # the N's posts this fraction of the half-width
+#                        out: equal bays, 1558 mm of post and diagonal and
+#                        7.75 mm a side to spare under T 3.15.5 (0.25-0.36
+#                        hold it too, 0.45 does not; the M: 1.25 m)
+REAR_RUNG_BELOW = 25.0  # the outer bays' rung this far under the rear lower
+#                        wishbone's rear pivot (its tab's tube: rear_plane)
 MH_V_HALF = 45.0       # the firewall V's feet on the MH base, off the centre
 MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
 #                        centre, where the SES load is put (the braces are
@@ -675,7 +677,7 @@ def _design(pickups=None):
     # of the half-width out, a diagonal from each lower corner up to its
     # post's top, and one diagonal across the centre bay (rear_plane_n;
     # REAR_PLANE chooses, check_rear_ia proves it).
-    rear_plane(g, RL, RU)
+    rear_plane(g, RL, RU, pickups)
     g.rungs = [zf, REAR_TOP_Z]
     # The footwell's top: the front hoop braces and the two cross members
     # they land on make a flat four-bar bay; one diagonal over the legs
@@ -707,7 +709,7 @@ def _design(pickups=None):
 
 
 
-def rear_plane(g, RL, RU):
+def rear_plane(g, RL, RU, pickups=None):
     """The rear plane's members inside its uprights, bottom and top (T
     3.15.5): REAR_PLANE's pattern."""
     xr, zf = RL[0], RL[2]
@@ -720,10 +722,26 @@ def rear_plane(g, RL, RU):
     yp = REAR_POST_FRAC * REAR_HALF
     g.pair("Rear post", [(xr, yp, zf), (xr, yp, REAR_TOP_Z)], "impact",
            "rear impact")
-    g.pair("Rear diagonal outer", [RL, (xr, yp, REAR_TOP_Z)], "impact",
+    # the outer bays' diagonals from the post's foot up to the plane's top
+    # corner (from the lower corner up to the post's top it crossed the
+    # rear lower wishbone's rear pivot's bolt line at y 235)
+    g.pair("Rear diagonal outer", [(xr, yp, zf), RU], "impact",
            "rear impact")
     g.add("Rear diagonal centre", [(xr, -yp, zf), (xr, yp, REAR_TOP_Z)],
           "impact", "rear impact")
+    # A rung across each outer bay, from the post to the upright, under
+    # the rear lower wishbone's rear pivot: its tab's tube (the M's leg
+    # passed under that pivot at the plane's old 240; nothing of the N is
+    # within a tab's reach of it).
+    lr = (pickups or {}).get("rear", {}).get("lca_rear")
+    if lr is not None:
+        zr = lr[2] - REAR_RUNG_BELOW
+        # from the outer diagonal (a node on it) out to the upright: from
+        # the post, its end met the centre diagonal, which leaves the
+        # post's foot on the other side, tangent
+        yd = yp + (zr - zf) / (REAR_TOP_Z - zf) * (REAR_HALF - yp)
+        g.pair("Rear rung", [(xr, yd, zr), (xr, REAR_HALF, zr)], "impact",
+               "rear impact")
 
 def _panel_lines(g, which):
     pn = g.panels[which]
@@ -823,6 +841,42 @@ def _bolt_line_violation(q, other, m):
                         BOLT_LINE_REACH - (abs(a_q) - r)))
 
 
+def _ear_plane_miss(q, other, m, links, name):
+    """mm by which BOTH ears of the pivot's tab miss member m: an ear's
+    neck runs to where the tube's axis passes its plane within 0.8 of the
+    tube's radius (fs_suspension._to_tube), and one ear that reaches is
+    enough (the other is joined to it by a web). The tab's gap is the
+    leg's (fs_suspension.resolve_joints: the ears clear the leg where it
+    leaves the housing): a tube parallel to the planes and between them
+    (a post or a floor cross beside the rear lower wishbone's front pivot)
+    takes neither ear."""
+    u = unit(sub(other, q))
+    leg = [b for n_, a, b, r in links if n_ == name]
+    gap = 12.0
+    if leg:
+        dl = unit(sub(leg[0], q))
+        cs = min(abs(dot(dl, u)), 0.999)
+        sn = math.sqrt(1.0 - cs * cs)
+        a_ = 16.5 * cs / sn + (15.88 / 2 + 2.0) / sn
+        gap = max(gap, 2.0 * (a_ + 1.0))
+    r_t = m["od"] / 2.0
+    best = 1e9
+    pts = m["points"]
+    for sg in (1.0, -1.0):
+        o = add(q, mul(u, sg * (gap / 2.0 + 2.0)))
+        for i in range(len(pts) - 1):
+            n = max(2, int(norm(sub(pts[i + 1], pts[i])) / 2.0) + 1)
+            for k in range(n + 1):
+                p = lerp(pts[i], pts[i + 1], k / n)
+                w = sub(p, q)
+                rad = norm(sub(w, mul(u, dot(w, u))))
+                if rad >= 150.0:
+                    continue
+                f = abs(dot(sub(p, o), u))
+                best = min(best, max(0.0, f - 0.8 * r_t))
+    return 0.0 if best >= 1e9 else best
+
+
 def _fit_violation(g, links):
     """mm by which the pickups miss their tab window (STANDOFF_MIN ..
     TAB_REACH off the nearest welded tube) plus mm by which the links
@@ -837,6 +891,8 @@ def _fit_violation(g, links):
             v += max(0.0, STANDOFF_MIN - d) + max(0.0, d - TAB_REACH)
             if name in PIVOT_PAIR and PIVOT_PAIR[name] in pts and mem:
                 v += _bolt_line_violation(q, pts[PIVOT_PAIR[name]], mem)
+                v += _ear_plane_miss(q, pts[PIVOT_PAIR[name]], mem,
+                                     links.get(corner, []), name)
         for _, a, b, r in links.get(corner, []):
             lo = [min(a[i], b[i]) - 60.0 for i in range(3)]
             hi = [max(a[i], b[i]) + 60.0 for i in range(3)]

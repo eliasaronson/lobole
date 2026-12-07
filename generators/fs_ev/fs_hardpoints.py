@@ -1881,6 +1881,44 @@ def _bolt_seg_clear(p, u):
     return best
 
 
+def _ear_meets(g, k):
+    """One of the pivot's tab ears meets the tube its tab goes to (as
+    fs_frame._ear_plane_miss and fs_suspension._to_tube read it: the
+    tube's axis within 0.8 of its radius of an ear's plane, within 150 mm
+    of the bolt), the ears standing the leg's room apart."""
+    other = {"UIF": "UIR", "UIR": "UIF", "LIF": "LIR", "LIR": "LIF"}[k]
+    p = np.asarray(g[k], float)
+    u = unit(np.asarray(g[other], float) - p)
+    bj = np.asarray(g["UBJ" if k[0] == "U" else "LBJ"], float)
+    dl = unit(bj - p)
+    cs = min(abs(float(dl @ u)), 0.999)
+    sn = math.sqrt(1.0 - cs * cs)
+    gap = max(12.0, 2.0 * (16.5 * cs / sn + (15.88 / 2 + 2.0) / sn + 1.0))
+    best, mbest = 1e9, None
+    for m in FRAME_MEMBERS:
+        if m.get("bolted"):
+            continue
+        pts = np.asarray(m["points"], float)
+        dd = min(_seg_dist(p, pts[i], pts[i + 1])
+                 for i in range(len(pts) - 1)) - m["od"] / 2
+        if dd < best:
+            best, mbest = dd, m
+    if mbest is None:
+        return True
+    pts = np.asarray(mbest["points"], float)
+    samp = np.concatenate([pts[i] + (pts[i + 1] - pts[i]) * np.linspace(
+        0, 1, max(2, int(np.linalg.norm(pts[i + 1] - pts[i]) / 2) + 1))[
+        :, None] for i in range(len(pts) - 1)])
+    w = samp - p
+    rad = np.linalg.norm(w - np.outer(w @ u, u), axis=1)
+    near = rad < 150.0
+    for sg in (1.0, -1.0):
+        f = np.abs((samp - (p + u * sg * (gap / 2 + 2.0))) @ u)
+        if np.any(near & (f <= 0.8 * mbest["od"] / 2)):
+            return True
+    return False
+
+
 def stage_slide(axle, sol):
     """Stand each frame pickup the wishbones and the steering own off the
     tube it tabs to (STANDOFF_MM), by the smallest slide along its own line
@@ -1908,7 +1946,7 @@ def stage_slide(axle, sol):
             leg = _seg_clear(np.asarray(gg[k], float),
                              np.asarray(gg[bj], float), 15.88 / 2)
             if lo <= d <= hi and leg >= PART_GAP and _bolt_line_clear(
-                    gg, k):
+                    gg, k) and _ear_meets(gg, k):
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report
