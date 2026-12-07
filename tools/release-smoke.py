@@ -60,6 +60,8 @@ import os
 import pathlib
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -244,7 +246,21 @@ def check_calculix(port, launcher):
     return f"finds the bundled ccx {ccx['version']} ({ccx['path']}); {how}"
 
 
+def port_answers(port):
+    """Whether anything accepts a connection on the loopback `port`."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
 def start(cmd, port, env=None, mode=("--headless",)):
+    # A start on a port something already answers on would be checked
+    # against THAT: an instance a previous stop left running.
+    if port_answers(port):
+        sys.exit(f"FAIL: port {port} already answers before the app starts "
+                 "(an instance from before is still running)")
     # LOBOLE_SMOKE_LOG_DIR keeps the app's output, one file a start, for a CI
     # job to upload when the smoke fails (release.yml); without it the
     # output goes nowhere, as a smoke on a desk wants.
@@ -256,16 +272,94 @@ def start(cmd, port, env=None, mode=("--headless",)):
         name = f"release-smoke-{os.getpid()}-{start.count}.log"
         out = open(os.path.join(log_dir, name), "w")
         err = subprocess.STDOUT
-    return subprocess.Popen(cmd + [*mode, "--remote", str(port)],
-                            stdout=out, stderr=err, env=env)
+    # Its own process group: an AppImage run with APPIMAGE_EXTRACT_AND_RUN
+    # is a runtime that extracts and runs the app as ITS child, and a signal
+    # to the runtime alone left the app serving on the port.
+    proc = subprocess.Popen(cmd + [*mode, "--remote", str(port)],
+                            stdout=out, stderr=err, env=env,
+                            start_new_session=os.name == "posix")
+    proc.lobole_port = port
+    return proc
 
 
 def stop(proc):
-    proc.terminate()
-    try:
-        proc.wait(timeout=20)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    """End the app and everything it started (the process group start()
+    made), and check its port is free."""
+    group = os.name == "posix"
+
+    def signal_all(sig):
+        try:
+            if group:
+                os.killpg(proc.pid, sig)
+            else:
+                proc.send_signal(sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def group_gone():
+        if proc.poll() is None:
+            return False
+        if not group:
+            return True
+        try:
+            os.killpg(proc.pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+
+    signal_all(signal.SIGTERM)
+    end = time.monotonic() + 20
+    while not group_gone() and time.monotonic() < end:
+        time.sleep(0.1)
+    if not group_gone():
+        signal_all(signal.SIGKILL)
+        end = time.monotonic() + 10
+        while not group_gone() and time.monotonic() < end:
+            time.sleep(0.1)
+    port = getattr(proc, "lobole_port", None)
+    if port is not None and port_answers(port):
+        sys.exit(f"FAIL: port {port} still answers after the app was "
+                 "stopped")
+
+
+# A stand-in for an extract-and-run AppImage: a runtime that runs the app
+# as its child and dies of a SIGTERM without passing it on; the "app"
+# listens on the port it is given.
+_FAKE_APPIMAGE = r"""
+import socket, subprocess, sys, time
+if sys.argv[1] == "app":
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", int(sys.argv[2])))
+    s.listen()
+    while True:
+        time.sleep(1)
+port = sys.argv[sys.argv.index("--remote") + 1]
+subprocess.Popen([sys.executable, "-c", sys.argv[0] == "-c" and SRC or "",
+                  "app", port]).wait()
+"""
+
+
+def self_test_stop():
+    """stop() ends an app its launcher runs as a child, and frees the
+    port: without the process group, a second start on the port talked to
+    the first app."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    src = "SRC = " + repr(_FAKE_APPIMAGE) + "\n" + _FAKE_APPIMAGE
+    for attempt in range(2):
+        proc = start([sys.executable, "-c", src], port)
+        end = time.monotonic() + 30
+        while not port_answers(port):
+            if time.monotonic() > end:
+                sys.exit("FAIL: the stand-in app never listened")
+            time.sleep(0.1)
+        stop(proc)
+    print("release-smoke: self-test: stop() ends the launcher's child and "
+          "frees its port, twice on one port")
 
 
 def local_path(path):
@@ -412,8 +506,14 @@ def main():
                     help="no hardware device here: a window must render on "
                          "a software device and say so; its screenshot goes "
                          "to SHOT, instead of the modeling checks")
+    ap.add_argument("--self-test", action="store_true",
+                    help="check stop() against a stand-in launcher that "
+                         "runs the app as its child, and exit")
     ap.add_argument("cmd", nargs="*", help="the app's command line")
     args = ap.parse_args()
+    if args.self_test:
+        self_test_stop()
+        return
     if args.attach == bool(args.cmd):
         ap.error("give either a command after -- or --attach")
 

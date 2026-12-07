@@ -81,7 +81,12 @@ that `ping` finds that copy and it solves ([The bundled
 CalculiX](#the-bundled-calculix)). The app's own output goes nowhere
 unless `LOBOLE_SMOKE_LOG_DIR` names a directory, one log a start; the
 release workflow sets it, and a job whose smoke fails uploads it, with the
-container's log for the image. The two GUI builds also open a window and render one frame
+container's log for the image. Each start is its own process group, and
+a stop ends the group and checks the port is free: an AppImage run with
+`APPIMAGE_EXTRACT_AND_RUN` is a runtime with the app as its child, and
+stopping the runtime alone left the app serving, so the next start on that
+port was checked against the old instance (`--self-test`, the
+`release_smoke_stop_selftest` test). The two GUI builds also open a window and render one frame
 (`app/boots_and_renders`, on Xvfb with Mesa's lavapipe): the AppImage in
 fresh images (`packaging/appimage/smoke.sh`), the Windows zip under Wine
 from a folder named `Loböle`, as the installer names it

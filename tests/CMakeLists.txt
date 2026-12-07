@@ -1224,6 +1224,12 @@ add_test(NAME build_lock_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/build_lock_smoke.py)
 set_tests_properties(build_lock_smoke PROPERTIES TIMEOUT 120)
 
+# tools/release-smoke.py's stop() ends an app its launcher runs as a child
+# (an extract-and-run AppImage) and frees the port. A stand-in, no app.
+add_test(NAME release_smoke_stop_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/release-smoke.py --self-test)
+set_tests_properties(release_smoke_stop_selftest PROPERTIES TIMEOUT 120)
+
 # tools/fix-stale-nix-cache.sh reconfigures a tree from its own source, not
 # from the checkout it runs in. A scratch project and build dir, no app.
 add_test(NAME fix_stale_nix_cache_smoke
