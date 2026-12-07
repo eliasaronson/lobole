@@ -1746,7 +1746,14 @@ def place_hardware(d, axle, occ, J):
                 5.0 if j["a"] == "rack" else HW.TAB_T)
             out = axis
             head = c + axis * (j["gap_mm"] / 2 + ear)
-            length, n_wash, _ = HW.bolt_stack(j["gap_mm"] + 2 * ear, size)
+            grip = j["gap_mm"] + 2 * ear
+            if grip + HW.NUT_M[size] + 2 * HW.PITCH[size] > \
+                    HW.ISO4017_L[-1]:
+                # (a long pin: partly threaded, ISO 4014)
+                length, n_wash, _ = HW.long_bolt_stack(grip, size)
+                std = "iso4014"
+            else:
+                length, n_wash, _ = HW.bolt_stack(grip, size)
             nut = c - axis * (j["gap_mm"] / 2 + ear)
         b = d.call("add_fastener", standard=std,
                    size=size, length=length, position=L(head),

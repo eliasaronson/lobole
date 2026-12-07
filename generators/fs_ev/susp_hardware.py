@@ -75,6 +75,27 @@ MOUNT_FACE = ROCKER_GAP / 2 + ROCKER_PLATE_T + 2.0   # the pivot mount's face
 HOUSING_WALL = 3.0
 # ISO 4017 lengths (the table's series; a length nobody makes is refused)
 ISO4017_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)
+# ISO 4014 (partly threaded) past ISO 4017's 80: the damper eye's bolt
+# through the rocker's plate, the gap the damper stands beside it in and
+# the outrigger (fs_hardpoints DOFF) is longer than that; its thread b = 2 d
+# + 6 for l <= 125 (ISO 4014's table), so the nut is held on the thread
+ISO4014_L = (90, 100, 110, 120)
+
+
+def long_bolt_stack(grip, size):
+    """(length, washers under the nut, thread past the nut) of an ISO 4014
+    through `grip`: the nut on the thread (its plain shank ends inside
+    the grip and its washers), 2-6 threads past it."""
+    P, m, h = PITCH[size], NUT_M[size], WASHER_T[size]
+    d = float(size[1:])
+    for L in ISO4014_L:
+        b = 2 * d + 6
+        for nw in (1, 2, 3, 4):
+            pro = L - grip - nw * h - m
+            if L - b <= grip + nw * h and 2 * P - 1e-6 <= pro <= 6 * P \
+                    + 1e-6:
+                return L, nw, pro
+    raise SystemExit(f"no ISO 4014 {size} for a {grip:.1f} mm grip")
 # the nuts are lock nuts (T 10.2.1/10.2.2: positive locking): ISO 7042
 # (all-metal prevailing torque: good past 80 C, in the corners where the
 # brakes and the motors run hot, and no taller than a plain nut's style 2)
