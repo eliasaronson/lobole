@@ -258,7 +258,10 @@ piece built as biarcs within 0.1 mm of its span (a straight where both
 tangents are zero), swept by a Pipe (a cable's with no wall, solid). Arcs
 sweep into tori and cylinders, as fast to mesh, weigh and clash as a bent
 tube: the exact cubic swept into an approximated high-degree surface that
-cost about 2 s a hose downstream. The cut length is the spans' own.
+cost about 2 s a hose downstream. The cut length is the spans' own. So a
+hose is many faces meeting tangentially; the viewport draws none of their
+borders ([tangent edges](../rendering/README.md#tangent-edges)), only the
+tube's silhouette and its ends.
 
 ## Branching
 
