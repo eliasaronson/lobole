@@ -694,6 +694,11 @@ def dynamics(d, rec):
                    comment=f"fs_dynamics: {k} ({r['at']})")
             if tgt is None:              # the committed SETUP is the solve's
                 bound = {"kind": "within", "min": 0.5, "max": 1.5}
+            elif k == "arb_span_front_pct":  # the holes reach the band's ends
+                lo_, hi_ = tgt["target"]
+                bound = ({"kind": "at_least", "value": hi_}
+                         if "stiffest" in r["at"] else
+                         {"kind": "at_most", "value": lo_})
             else:
                 tv, tol = tgt["target"], tgt["tol"]
                 if tol is not None:
