@@ -128,6 +128,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the RPE and the surface envelope (T 1.1.18), the hoops' plates, the plain water's lines to the driver; stage_systems reports them |
+| `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); stage_car reports it ([Dynamics](#dynamics)) |
 | `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); stage_car reports it |
 | `corner_motion.py` | each corner held off what moves relative to its upright over the lock and the travel (T 2.6.4, T 2.8.3), in the corner stage, and in the car against the wings, the bodywork and the frame |
 | `fs_equipment.py`, `stage_equipment.py` | the team's equipment in its own project (`equipment.lob`): the push bar with the gloves, the meter and the HVD's dummy, the two lever jacks, the TSAC hand cart, the charger; fs_systems data from the car's numbers, built and checked by its stage ([team equipment](#team-equipment-t-13-ev-71-ev-81)) |
@@ -167,6 +168,10 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   `check_sources` on `Systems (car)`, `check_attachment` with the frame as
   the ground, the rules' zones as requirements, the TSAL's rays, EV 4.4.3's
   cable lengths, and the numbers (`cooling`, `lv`, `pump`).
+- `dynamics.json`: `fs_dynamics.check()`: the inputs and their sources,
+  the targets, the setup, every achieved number, the assumptions, the
+  tire's load sensitivity swept, `lat_grip` by speed (fs_laptime reads
+  it).
 - `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
   braking strategy x cooling), points and sensitivities, and the price of
   a kg in points against a held yardstick (`mass_price`).
@@ -2923,7 +2928,7 @@ its datasheet envelope and the stage's receipt says so.
 
 | part | vendor CAD (public, no account) | in the car |
 |---|---|---|
-| damper, Öhlins TTX25 MkII FSAE (GTTX25) | ohlins.com/motorsports/track/ttx25-mkii "CAD Models" (TTX25_stp.zip: 200 and 267 mm, extended and compressed) | **imported with `FS_EV_VENDOR_DAMPER=1`** (`vendor_step.py`; run the suspension stage with `--force suspension`, the build's key does not see the variable): the file's 47 open surface shells split into the body's (less the preload collar and the eye's bearing and pin) and the shaft's, each placed on its eye (`fs_suspension._ohlins_frame`), the preload collar drawn where the spring's 84 mm puts it (41.5 mm from the frame eye, on the 34-81 mm thread). **Not the default: it does not fit the layout** (below), so the car is built with the drawn damper |
+| damper, Öhlins TTX25 MkII FSAE (GTTX25) | ohlins.com/motorsports/track/ttx25-mkii "CAD Models" (TTX25_stp.zip: 200 and 267 mm, extended and compressed) | **imported** (`vendor_step.py`; drawn at its dimensions when the file is not in scratch): the file's 47 open surface shells split into the body's (less the preload collar and the eye's bearing and pin) and the shaft's, each placed on its eye with the reservoir where the rocker search turned it (`fs_suspension._ohlins_frame`), the preload collar where `fs_dynamics.SETUP` puts it (36 mm from the frame eye, on the 34-81 mm thread) |
 | rim shells, Keizer KA-08-07-8 / KA-08-08-9 | keizerwheels.com CAD zips | **imported** (`corner_wheel.build_rim`) |
 | tire, Hoosier 43075 | none published | drawn from Hoosier's catalogue section (its own part now) |
 | caliper, ISR 22-049 | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; its length and width stay ESTIMATED (80 x 46): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
@@ -2931,36 +2936,40 @@ its datasheet envelope and the stage's receipt says so.
 | inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | drawn; checked against the STEP: two units on one 339 x 180 x 20 cold plate (as drawn), one above and one below it, 341 x 186 x 244.5 over all; each unit 112.2 over the plate (drawn 111). The envelope holds it; placing the STEP is left (plan item 7) |
 | BSPD current sensor, LEM DHAB S/124 | lem.com 3d_drawing 90.B6.99.118.0 (STEP + IGES) | drawn (its mass corrected) |
 
-The Öhlins model against the drawn damper it replaces: eye to eye 199.63
-extended in the file (200 by the drawing), 171.5 static in the car; the
-eyes' bores dia 8 on dia 15.98 bearings, the GE 8 E the joints put there;
-the shaft **8 mm** (drawn 12); the body tube dia 33.9 and the collar 36.2
-(drawn 33 and 46); the **reservoir** beside the body, its axis 45 mm off
-the damper's, 59.5 mm from the frame eye's axis to its far side (the drawn
-damper had none: it stood inside a 50 mm envelope), placed on whichever
-side of the eye leaves it farther from the frame's tubes and the
-wishbones, pushrod and tie rod (up, in this layout); the spring seat's
-face 26.0 mm from the shaft eye (drawn 49).
-The mass stays Öhlins' 394 g without the spring (353 + 41, by override:
-the file is surfaces, so its "volume" is not one). The spherical bearings
-and pins in Öhlins' eyes are left out of the import (the joints' own GE 8
-E and bolts are them; Öhlins presses the bearings into its 15.97 / 15.98
-bores, so that overlap is a DESIGNED pair in `stage_car`), and the frame
-tab's clevis is opened to the eye's 12.7 mm lug plus 1 mm.
+Öhlins' model: eye to eye 199.63 extended in the file (200 by the
+drawing), **182 at ride height** in the car; the eyes' bores dia 8 on dia
+15.98 bearings, the GE 8 E the joints put there; the shaft 8 mm; the body
+tube dia 33.9 under the 36.2 thread; the **reservoir** beside the body,
+its axis 45 mm off the damper's; the spring seat's face 26.0 mm from the
+shaft eye. The mass stays Öhlins' 394 g without the spring (353 + 41, by
+override: the file is surfaces). The spherical bearings and pins in
+Öhlins' eyes are left out of the import (the joints' own GE 8 E and bolts
+are them; the overlap with Öhlins' 15.97 / 15.98 bores is a DESIGNED pair
+in `stage_car`), and the frame tab's clevis is opened to the eye's 12.7
+mm lug plus 1 mm.
 
-**The real damper does not fit the layout** (open, the suspension's
-packaging), the car's clash sweep with it in place (14 pairs to resolve,
-mm^3): its spring seat is 26 mm from the shaft's eye, where the layout
-planned 49 to let the pushrod pass 20-30 mm from the damper's axis, so the
-pushrod runs through the spring (front 12-14, rear 32-109) and at the rear
-through the seat (191); the reservoir, which the drawn damper did not
-have, finds no room at the front: on the eye's one side it is in the
-upper wishbone (395), on the other in the frame's top tube (573) and the
-front side panel (1650); the rear frame tab's ear meets the head (329)
-even with its clevis opened to the 12.7 mm lug. The fix is the rocker
-group's (the pushrod's line, the damper's arm and its frame eye's place,
-with the roll centres' round, plan item 13), not the damper.
-`renders/buy-round/ohlins_damper_front.png` and `_rear.png` show it.
+**The layout is cleared on it** (`fs_hardpoints.DAMPER_ENV`, its shells'
+extents): the head (r 25), the body (r 19.6), the collar and the spring
+(r 27.7, the spring's 53.5 OD inside it) from the thread's start to the
+seat, the seat (r 23) and the shaft's last 22 mm with the spring riding
+on them, the reservoir (r 15, 45 off the axis). The rocker search turns
+the reservoir about the damper's axis (20 deg steps, `choose_res`) and
+pitches the damper, holds every pair at full droop, ride height and full
+bump (the pushrod against the spring, the reservoir against the legs and
+the frame), and the frame eye's bolt is square to the reservoir (Öhlins'
+frame). The damper stands at **182 mm** at ride height, not the 171.5 of
+the droop's 30 mm: a Hyperco FS spring (4.4 in free) carrying a corner
+(~690-800 N at the damper) is ~99 mm long, and the thread puts the collar
+no higher than 34 mm from the frame eye, so the spring needs at least
+178.6. Its stroke is ended at 30 mm of jounce by a 13.5 mm packer on the
+shaft under the bump rubber (its own 143 would let the wheel rise 46 mm,
+through the motor's rear end): droop to full extension is ~21 mm, the
+travel 51 (T 2.5.1: 50, 25 of it jounce). The search's least over the
+travel: front 2.0 mm (the pushrod by the rocker's damper arm at bump),
+rear 0.2 / -0.3 (the pushrod by the rocker's damper arm, and the rocker's
+pushrod arm, at full bump, in the search's rod model of the rocker); the
+app's contact and clearance requirements and the car's clash sweep are
+the check.
 
 **The estimated envelopes against their datasheets** (each source in
 `systems.json` `design.sources`, the files in `vendor/`): confirmed --
@@ -3103,29 +3112,50 @@ over the study's poses, then clearance requirements check them: the wheel
 to 5 mm (T 2.6.4, T 2.8.3), the rest of the corner to 2 mm. The least
 wheel gap is 6.2 mm (front lower wishbone at bump and lock).
 
-**Open: the real motor does not fit the front corner's links.** The model's
-motor was a plain dia 95.9 x 102 cylinder; it is now AMK's own envelope
-(`fs_corner.MOTOR`, from the R25 STEP: the housing 95.9 x 115 in the
-sleeve, which grows 13 mm inboard with it, the rear cover 89.9 x 20 and
-its adapter plate standing 24.8 out of the housing on the axis). Its
-rear cover's rim is 0.82 mm into the tie rod at full rebound and lock and
-0.86 mm into the upper wishbone at full bump and lock (the rear: 0.02 into
-the pushrod over the travel); it is a bought part, and the corner's stack
-cannot move outboard (`fs_corner.STACK_SHIFT` is already at the rim's
-limit), so the fix is the links' (the tie rod's and the upper wishbone's
-inner points: a kinematics change for the suspension's own round, its
-targets re-checked) or a shorter motor. With the old cylinder the end cap
-was what met them, and a bevelled, relieved rim fixed it (2.9 / 3.4 mm,
-this round's first pass). The end cap is now a ring round the rear cover
-(its boss on the housing's rear shoulder, the coolant ports on two lobes
-at r 54, the brake union's ear as before) and the lead leaves from the
-motor's own M16 gland in the rear cover's face; the motor is held at its
-front (AMK's 4 x M4 on dia 80, not modelled). The ring's own fastening is
-open: three screws into lugs on the sleeve's end met the lower wishbone
-and the tie rod's end at full rebound and lock. In the car,
-`car_wheels_over_motion` does the same against the wings, bodywork and
-frame by posing the car, since a requirement does not follow a flexible
-placement's inner poses.
+**The motor's rear end is an obstacle of the search.** The motor is
+AMK's own envelope (`fs_corner.MOTOR`, from the R25 STEP: the housing
+95.9 x 115 in the sleeve, the rear cover 89.9 x 20 and its adapter plate
+standing 24.8 out of the housing on the axis), its end cap a ring round
+the rear cover (its boss on the housing's rear shoulder, the coolant ports
+on two lobes at r 54, the brake union's ear), and the lead leaves from the
+motor's own M16 gland in the rear cover's face. `fs_hardpoints.
+motor_clearance` holds every link off it over the travel (full droop to
+the packer) and the lock from stop to stop: the end cap's plate (its rim
+bevelled), the sleeve's end, the rear cover, the adapter plate, the ports'
+lobes, bosses and fittings, the ear and the union, the gland and the
+lead's first 25 mm, each a point cloud on its surface moving with the
+upright (`_motor_local`), against the tie rod (stage B, with its outer
+point's fore-aft offset free, held inside r 95 of the axis where the
+machined upright's clevis builds), the wishbones' legs (stage A, the
+upright turned by the lock's angle) and the pushrod (stage C; at the rear
+its mount 10 mm further in on the lower wishbone, `prl_in` 145); the
+rocker group (`rocker_corner_clearance`) off the motor, a proxy of the
+upright, the rim and the tire over the heave. The rim and the tire are
+held 6 mm (T 2.6.4's 5 and 1), the model of the rim credited the 6 mm it
+reads under the app's.
+
+| corner in motion (the app, `corner.json`) | least | bound |
+|---|---|---|
+| a wheel to anything (T 2.6.4) | 7.4 mm: the front rim and the lower wishbone at full bump and lock | 5 |
+| the front end cap and the tie rod | **1.5 mm** at full rebound and lock | 2 |
+| the rear motor and the damper's spring | **-0.5 mm** over the travel and the roll | 2 |
+| every other pair | passes | 2 |
+
+The search's model of the motor is not the app's: it read the front cap
+and the upper wishbone's front leg 0.6 mm over the app (the search held
+the leg 3.8 mm off; the app reads it clear) and the rear spring 3.5 mm
+over it, and it holds the rear in heave only (the app's roll study fails
+the same pair). Both open pairs are the plan's (docs/plans/fs-dynamics.md).
+
+The coolant ports moved to 20 / 160 deg (they were at 70 / 110, either
+side of the top, where the front upper wishbone's front leg swept their
+bosses and fittings at full bump and lock: a port swept round the ring
+showed 0-30 and 150-180 deg clear at both axles). The ring's own
+fastening is open: three screws into lugs on the sleeve's end met the
+lower wishbone and the tie rod's end at full rebound and lock.
+In the car, `car_wheels_over_motion` does the same against the wings,
+bodywork and frame by posing the car, since a requirement does not follow
+a flexible placement's inner poses.
 
 ### The right-hand corners are mirrored occurrences
 
@@ -3149,9 +3179,9 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | tie rod / toe link | SAKAC 8 M (RH) at the upright, SALKAC 8 M (LH) inboard | the upright's clevis; the rack's end clevis (front), a frame tab (rear) | threaded inserts in the tube |
 | pushrod | SAKAC 8 M at the LCA's clevis, SALKAC 8 M at the rocker | a clevis welded across the LCA's legs, square to the pushrod; the rocker's plates | inserts |
 | rocker | two 6001 in its hub on a 12.9 M12 socket-head pin | a single-shear pivot mount on the tube's side of the rocker (12 mm face, boxed to the tube), the pin tapped into it; 3.9 kN at 14 mm is 323 MPa of bending, 3.3 on its yield | the rocker (two 5 mm plates, a hub; an outrigger plate for the damper's eye) |
-| damper eyes | GE 8 E in each eye | a tab, its eye turned about the damper's axis until the tab's necks leave the body's side (front 10 deg; the eye swings under 2 deg, inside the bearing's 15); at the rocker a clevis of its side plate and an outrigger plate, the damper standing 30 mm (front) / 20 mm (rear) beside the rocker along its axis | the damper's eyes |
+| damper eyes | GE 8 E in each eye | a tab, its bolt square to the reservoir's direction (Öhlins' frame), which the rocker search turns about the damper's axis to its clearest; at the rocker a clevis of its side plate and an outrigger plate, the damper standing beside the rocker along its axis (`doff`, fs_hardpoints.json); a bolt past ISO 4017's 80 mm is an ISO 4014, its nut on the thread | the damper's eyes |
 | ARB drop link | SAKAC 6 M at the rocker (its bolt square to the link, through bosses proud of both plates), SALKAC 6 M at the arm | the rocker; a clevis on the ARB's arm | inserts |
-| ARB journal | 61802 | a plate housing on its tab | the bar's turned end |
+| ARB journal | 61802 | a plate housing on its tab | a sleeve on the solid bar's end (the bar's diameter `fs_dynamics.SETUP`'s) |
 
 - **The tabs' details** (the round after the routing round): a box
   bracket's or the rocker mount's hollow stops a tab's thickness (4 mm)
@@ -3174,9 +3204,9 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   needs a 4x longer arm for the motion ratio. So the rocker search
   (`fs_hardpoints.stage_c`, `DOFF_GRID`) moves the damper's two eyes along
   the rocker's axis -- which changes no kinematic number -- and holds the
-  pushrod 3 mm off the shaft, the body and the outrigger: 30 mm out at
-  the front, 20 mm (the other way) at the rear, motion ratio 0.850, the same 60 mm of
-  travel and 51 mm of damper stroke. The eye's clevis is the rocker's side
+  pushrod 3 mm off the spring, the body and the outrigger over the travel
+  (43 mm out at the front, 48 at the rear, the damper pitched -20 / +5
+  deg: fs_hardpoints.json `C`), motion ratio 0.850. The eye's clevis is the rocker's side
   plate and an outrigger plate on a rib along the damper's arm. The search
   also keeps every moving part off the wishbones' legs and their pivots'
   tabs (a 22 mm envelope round each pivot; the pushrod 8 mm more off the
@@ -3279,75 +3309,143 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | motion value | front | rear | target |
 |---|---|---|---|
 | camber at ride height | -1.00 deg | -1.00 deg | -1.0 +- 0.05 |
-| camber gain | -0.0485 deg/mm | -0.0514 deg/mm | -0.048 / -0.050 +- 0.004 deg/mm |
-| bump steer, toe min .. max | -0.002 .. +0.002 deg | -0.002 .. +0.002 deg | +-0.03 deg |
+| camber gain | -0.048 deg/mm | -0.052 deg/mm | -0.048 / -0.050 +- 0.004 deg/mm |
+| bump steer, toe min .. max | -0.003 .. +0.003 deg | -0.002 .. +0.002 deg | +-0.03 deg |
 | motion ratio | 0.850 | 0.850 | 0.85 +- 0.02 |
-| travel, jounce (T 2.5.1): over the `travel` study, damper full extension to full bump | 66.4 / +32.8 mm | 66.4 / +32.8 mm | >= 50 / >= 25 |
+| travel, jounce (T 2.5.1): over the `travel` study, damper full extension (199.8) to its packer (156.7) | 50.5 / +29.5 mm | 50.7 / +29.6 mm | >= 50 / >= 25 |
 
 ### The roll centres
 
 | roll centre | front | rear | target |
 |---|---|---|---|
-| height at ride height | 36.2 mm | 52.4 mm | 35 / 50 +- 4 |
-| lateral migration, per degree of roll | -33.8 mm | -50.3 mm | +- 15 |
-| height's slope in heave (over the road) | -1.19 | -1.43 | -1 +- 0.08 / 0.12 |
+| height at ride height | 35.2 mm | 50.3 mm | 35 / 50 +- 4 |
+| lateral migration, per degree of roll | **-16.2 mm** | -13.4 mm | +- 15 |
+| height's slope in heave (over the road) | **-1.09** | -1.11 | -1 +- 0.08 / 0.12 |
 
-**The two migration targets were one, and contradicted each other.** In
-roll one wheel rises and the other falls by h = half-track x tan 1 deg
-(10.7 mm at the front); each wheel's line to its instant centre turns as
-it would in heave, so the two lines meet off the centreline by
+(the app's motion studies, `suspension.json`; the search's own numbers
+agree to 0.1 mm.)
+
+**The two migration targets were one.** In roll one wheel rises and the
+other falls by h = half-track x tan 1 deg (10.7 mm at the front); each
+wheel's line to its instant centre turns as it would in heave, so the two
+lines meet off the centreline by
 
     lat = (1 + heave slope) x h x half-track / RC height
 
-(`fs_hardpoints.kin_metrics` reproduces it to 0.1 mm on both axles). The
-first round's heave target, 0 +- 0.6 (the RC holding its height over the
-road), is the condition for the largest migration: at a 35 mm RC it is 185
-mm per degree. Both rows could pass only with a RC over ~170 mm, which is
-why four rows failed for five rounds with a note that blamed the frame. The
-heave target is now the body's (-1: the RC moves with the body, so it does
-not run across in roll), its tolerance the migration's through the line
-above (`fs_hardpoints._heave_tol`: 0.08 front, 0.12 rear). The four rows
-still fail: the car's geometry is the first round's.
+(`fs_hardpoints.kin_metrics` reproduces it to 0.1 mm). A roll centre that
+holds its height over the road in heave (slope 0) runs across the car by
+185 mm per degree at 35 mm; the heave target is the body's (-1), its
+tolerance the migration's through the line above
+(`fs_hardpoints._heave_tol`: 0.08 front, 0.12 rear).
 
-**Front: found, checked in the suspension, not built.** Holding the RC in
-the body takes a short upper arm against a long lower one; the lower
-pivots cannot come inboard (the feet; y 185), so the upper ones go out.
-Stage A now bounds each pivot by what a tab on the side panel reaches
+**Holding the RC in the body takes a short upper arm against a long lower
+one**; the lower pivots cannot come inboard (the feet at the front, y 185;
+the accumulator at the rear, y 235), so the upper ones go out. Stage A
+bounds each pivot by what a tab on the side panel reaches
 (`reach_violation`: the panel's tube + 38 mm, from the panel lines in the
-frame snapshot, which `--frame-snapshot` writes since this round: without
-them the search falls back to the envelope; past the posts' zone, the
-member closing the panel), lets
-each pivot axis yaw in plan (`PLAN_SLOPE_MAX`) and starts from the stored
-solution. With the upper pivots at uca_dx -40 / 155 (the rear one on a tab
-on the front hoop's leg at y 295), the search and then the app's motion
-studies read migration -10.6 mm per degree, heave slope -1.06, RC 35.1,
-camber gain -0.048, KPI 7.1, scrub 29.9, caster 5.0, trail 18.2, anti-dive
-19.4, bump steer 0.004, Ackermann 50 %: 287 of the suspension stage's 289
-requirements passed, the two left the rear's (the upper legs on 1/2 in
-tube: the rear leg, swept back to the hoop, passed the rim in droop at 2.0
-mm on 5/8 in, 3.6 on 1/2). The frame followed (two footwell posts,
-`fs_frame.settle_posts` adding one for the triangulation alone, torsion
-3398 N m per degree for 3264) and so did the rocker (`stage_c`). **The
-whole car did not**: its clash sweep read 39 pairs to resolve, the
-damper's frame eye and the upper rear pivot's tab on the front hoop
-through each other, the pushrod through the damper's shaft, the upper
-front pivot's and the rocker's tabs through the front side panels, the
-frame's moved posts through the phase cables' run and the brake lines'
-clips (`fs_brakes` hangs them on "Footwell diagonal 1" at fixed points),
-and one front side panel's openings that its 3.2 mm round no longer fits
-(T 2.4.1). Each is a packaging round of its own across the rocker group,
-the body panels and the routing (another agent's), so the car keeps the
-first round's front, and the search's front solution
-(`fs_hardpoints_front_rc.json`) is the plan's item 13 with what it moves.
+frame snapshot; past the posts' zone, the member closing the panel), and
+lets each pivot axis yaw in plan (`PLAN_SLOPE_MAX`).
 
-**Rear: out inside the rear bay.** The rear lower pivots are held out by
-the accumulator (y 235); with them there the upper pivots must be at y
-~340 for the slope, and the rear bay's panel narrows to 240 at the rear
-plane, so a tab reaches 297 at the rear pivot. The best stage A finds
-inside that, the axis yawed, is -38 mm per degree (heave -1.33). Passing
-needs the rear plane widened to y >= ~290 (REAR_HALF 240): +0.8 kg of
-tube by `fs_frame`'s own count (0.55 points at `mass_price`), and the rear
-impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
+- **Front: no solution holds both the migration and the motor.** The upper
+  pivots at `uca_dx` -40 / 155 (the rear one on a tab on the front hoop's
+  leg). With the motor's rear end, the rim and the tire held off the legs
+  over the lock and the travel (`motor_clearance`, stage A) the migration
+  is -16.2 mm per degree against 15; without the motor it was -13.1, and
+  that geometry put the upper wishbone's front leg 0.6 mm INTO the end
+  cap's rim at full bump mid-lock (the corner stage's packaging row) and
+  the rear leg 3.2 mm from the rim (T 2.6.4 wants 5). The plan's levers,
+  in order: the reservoir's angle and the damper's pitch (the rocker's:
+  they do not touch the legs); the tie rod's outer point (free now in
+  stage B, inside r 95: it clears the motor and the lower leg); jounce
+  ended at 28 by the bump rubber (T 2.5.1's 50 mm of travel is then 49.2:
+  the damper stands at 182 for the spring, which leaves 21 mm of droop);
+  lock under 25 deg (at 23 the cap still meets the leg: it is at full bump
+  and 8 deg of steer, not at lock). So the car carries the -16.2: a
+  migration 1.2 mm per degree over, every other front target held, the
+  legs clear. What would close it is the end cap's rim (a smaller rim at
+  the sleeve's end, a chamfer on the sleeve) or a shorter motor.
+- **Rear**: the rear bay's plane widened from 240 to 290
+  (`fs_frame.REAR_HALF`) and the rear upper pivot at `uca_dx` 95, inside
+  the posts' zone (at 120 it stood 56 mm ahead of the rear plane, past
+  the zone, where no tab reaches out past the panel: -31 mm per degree
+  was the best). The upper axis reaches y ~320.
+
+The frame followed: the posts settle round the new pivots (every pivot's
+tab now reaches its tube with an ear: `fs_frame._ear_plane_miss`, held in
+`settle_posts` and in the search's slides, `fs_hardpoints._ear_meets`;
+the rear lower wishbone's front pivot sat between the two ears' planes of
+a post and its floor cross and the suspension stage refused it), the rail
+kink's post stands 35 mm ahead of the foremost front pickup (at its x the
+lower wishbone's front leg ran through it), and a post stays over the
+container's rear for the accumulator's rear mounts and the harness struts
+(with the rear upper pivot off its post they moved to mid-bay and EV
+5.5.8's 40 g lateral case bent the rear lower rail at 262 MPa).
+
+**The rear impact structure is an N** (T 3.15.5): the M of four legs
+held every IA position at 240 but at no apex at 280-300; posts a third
+of the half-width out (97 mm), a diagonal from each post's foot up to the
+plane's top corner, one across the centre bay: every position held with
+7.75 mm a side to spare (`fs_frame.rear_plane`, `check_rear_ia`). (From
+the lower corner up to the post's top, the plan's first form, the outer
+diagonal crossed the rear lower wishbone's rear pivot's bolt line at y
+235.) A rung across each outer bay, 25 mm under that pivot, is its tab's
+tube. The frame: 41.4 kg (40.8 before), torsion 3282 N m per degree; the
+beam study's sizing (`stage_frame.py --size`) put the rear lower rails and
+the MH base at 2.4 mm for EV 5.5.8's 40 g lateral case at the wider bay,
+and the front upper wishbone's front pivot's post at 25.4 x 1.2
+(`fs_frame_sizes.json`). (The sizes are keyed by the members' names, and
+a post's name is its index along the panel: a post added ahead of another
+renames it, and the size goes with the name, not the post. Re-size after
+the posts move.)
+
+## Dynamics
+
+`fs_dynamics.py` (no app) sets the springs, the anti-roll bars and the
+dampers' clicks against targets, and checks them on the car as measured;
+the car stage runs `check()` and writes `scratch/fs_ev/dynamics.json`, a
+rules row per target (`dyn ...` in the rules report) and each achieved
+value as a `dyn_*` project variable held by an `expression` requirement
+in the car (source `fs_dynamics.TARGETS`). `python3 fs_dynamics.py
+--solve` chooses the setup from the catalogues; `SETUP` is the committed
+choice the suspension stage builds from (it reads no receipt), and a row
+fails when the solve would choose another.
+
+**Inputs**: the car stage's mass, CoG and roll inertia with the driver
+(car.json), the corners' mass and 35 % of the suspension's as unsprung
+(`fs_tilt`), the suspension stage's motion ratios, roll centres, roll
+camber and bar twist (the app's motion studies, suspension.json), the
+CFD's ClA and front share (cfd/aero_cfd.json), the tire's 114 N/mm
+(Hoosier); each falls back to the design's own numbers where a receipt
+is missing, and the receipt says which it used.
+
+**The model**: each corner's sprung mass on its wheel rate (the spring
+through the motion ratio squared) in series with the tire; each axle's
+springs, bar (G J / L times its twist per degree of roll, squared) and
+tires in series in roll; the load transfer an axle in three parts
+(elastic, geometric through its roll centre, unsprung at the wheel
+centre); the tire's friction and cornering coefficient falling linearly
+with load, anchored at `fs_laptime.MU` at the static corner load (an
+ASSUMPTION: the TTC's data is members-only; the slope is swept, 6-20 %
+per static load); a linear bicycle at 0.5 g with the roll camber's thrust
+for the balance, and each axle's capacity after the transfer for the
+limit. The dampers are Öhlins' C12/R12 dyno plots, digitised
+(`vendor/ohlins_ttx25_fsae/damper_curves.json`, +-8 N or 3 %), the
+low-speed bleed and the high-speed valve as two paths in parallel
+(`damper_force`): each setting's force at the knee (0.05 m/s) and its
+slope from 0.10 to 0.25 m/s against the target damping at the wheel over
+the motion ratio squared. Which half of the plots is rebound is not
+labelled: the stiffer (upper) is read as rebound (ASSUMPTION).
+
+**The catalogues**: Hyperco's Formula SAE line (4.4 in free, 1.45 in ID,
+the 36 mm springs the TTX25 FSAE takes; 150-450 lbf/in; OD and solid
+height from the retailers' tables, the wire estimated from the rate:
+`vendor/hyperco/`); Öhlins' 18077 series is 120-130 mm free, longer than
+the body's thread can take at this damper's length. Solid 4130 bars 6-12.7
+mm with journal sleeves in the 61802s, three drop-link holes an arm (48 /
+60 / 72 mm). The adjusters in clicks from closed (low speed, 0-25) and
+turns from open (high speed, 0-4.3).
+
+DYNAMICS_TABLE
 
 ## What the app cannot do, and what the generator does instead
 
@@ -3411,7 +3509,7 @@ impact structure's M re-laid (T 3.15.5 fails at 300 as it stands).
   ([The accumulator](#cooling)). The endurance map is flat between 35 and
   45 kW once the derate governs (204.7-205.7 points): 35 kW keeps its
   margin.
-- **The roll centres' migration** (-33.8 / -50.3 mm per degree against
-  15): the front's solution is found (-10.6) and costs a packaging round
-  across the rocker group, the body panels and the routing; the rear's
-  needs the rear plane widened ([The roll centres](#the-roll-centres)).
+- **The front wing's clearance under braking**: at 1.5 g from top speed
+  the front wing would come within 3.6 mm of the ground on the springs the
+  ride targets choose ([Dynamics](#dynamics)): a stiffer spring than the
+  catalogue's, a packer, or the wing ~6.5 mm higher (aero's).

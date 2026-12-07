@@ -764,11 +764,11 @@ def cost(judged):
 # fs_dynamics.py --solve chose this (its print is the receipt's); the
 # suspension stage builds the springs and the bars from it.
 SETUP = {
-    "front": {"spring": "Hyperco 18FS350", "collar_mm": 36.0,
-              "bar_mm": 10.0, "hole_mm": 60.0,
+    "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
+              "bar_mm": 9.0, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
-    "rear": {"spring": "Hyperco 18FS350", "collar_mm": 36.0,
-             "bar_mm": 7.0, "hole_mm": 60.0,
+    "rear": {"spring": "Hyperco 18FS350", "collar_mm": 37.0,
+             "bar_mm": 6.0, "hole_mm": 60.0,
              "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.0},
 }
 
@@ -929,21 +929,24 @@ def _round(o):
 
 
 def rule_rows(d=None):
-    """The rows for the rules report's extra rules (fs_rules.report),
-    from dynamics.json (or `d`, check()'s)."""
-    import fs_rules as R
+    """The rows for the rules report's extra rules (a stage's
+    `extra_rules`: the rulebook carries no dynamics target), from
+    dynamics.json (or `d`, check()'s)."""
     d = d or _load("dynamics.json")
     if not d:
         return []
     out = []
     for k, vs in d["rows"].items():
         t = d["targets"].get(k, {"target": "the committed SETUP is what "
-                                 "--solve chooses", "tol": None})
-        out.append(R.report(f"dyn {k}", all(r["pass"] for r in vs),
-                            {r["at"]: r["value"] for r in vs},
-                            f"fs_dynamics: target {t['target']}"
-                            + (f" +- {t['tol']}" if t.get("tol") else ""),
-                            by="fs_dynamics"))
+                                 "--solve chooses", "tol": None,
+                                 "why": ""})
+        out.append({"id": f"dyn {k}",
+                    "summary": t.get("why") or k,
+                    "result": "pass" if all(r["pass"] for r in vs)
+                    else "FAIL",
+                    "value": {r["at"]: r["value"] for r in vs},
+                    "how": f"fs_dynamics: target {t['target']}"
+                    + (f" +- {t['tol']}" if t.get("tol") else "")})
     return out
 
 

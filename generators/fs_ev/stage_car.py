@@ -678,7 +678,7 @@ def dynamics(d, rec):
     import re
     import fs_dynamics as DY
     out = DY.check(car=rec.r)
-    rec.r.setdefault("rules", []).extend(DY.rule_rows(out))
+    rec.r.setdefault("extra_rules", []).extend(DY.rule_rows(out))
     d.call("set_active_part", part="Car")
     have = {r["name"]: r["id"] for r in
             d.call("list_requirements")["requirements"]
