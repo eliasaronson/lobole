@@ -368,17 +368,28 @@ void ConsumeSlotPick(AppState& state, const Candidate& c) {
   state.slotPick.hitPoint = glm::dvec3(c.hitPoint); // a point session reads it
   SlotPickClicked(state, c.item, c.meshId, c.index);
 }
+// Inside a sub-assembly a pick's occurrence is an assembly: the leaf the
+// mesh came from is what names the face (DocumentRenderMesh::innerPath).
+std::vector<uint64_t> MeasureLeafPath(const AppState& state, uint32_t meshId) {
+  if (state.assembly)
+    for (const DocumentRenderMesh& m : state.gpu.documentMeshes)
+      if (m.meshId == meshId)
+        return m.innerPath;
+  return {};
+}
 void ConsumeMeasure(AppState& state, const Candidate& c) {
   // On assemblies the Face/Edge item's id is the owning occurrence (0 on
   // part tabs) — part of the measured element's identity. A Body carries its
   // createdBy there instead, and an Occurrence its own id.
   MeasureState::Element e;
+  const auto leafPath = [&] { return MeasureLeafPath(state, c.meshId); };
   switch (c.item.kind) {
   case SelectionItem::Kind::Edge:
     e.kind = MeasureState::Element::Kind::Edge;
     e.ref = c.item.element;
     e.occurrenceId = c.item.id;
     e.jobPartId = c.item.jobPartId;
+    e.innerPath = leafPath();
     break;
   case SelectionItem::Kind::Body:
     e.kind = MeasureState::Element::Kind::Body;
@@ -396,12 +407,14 @@ void ConsumeMeasure(AppState& state, const Candidate& c) {
       return;
     e = MeasureState::Element::OfCorner(c.item.snapElement, c.item.snapElement2,
                                         c.item.id);
+    e.innerPath = c.item.innerPath;
     break;
   default:
     e.kind = MeasureState::Element::Kind::Face;
     e.ref = c.item.element;
     e.occurrenceId = c.item.id;
     e.jobPartId = c.item.jobPartId;
+    e.innerPath = leafPath();
     // A mesh body's one element is the whole mesh: what was clicked is the
     // point on it (docs/inspect/README.md#mesh-bodies).
     if (const Body* body = BodyOfMesh(state, c.meshId);
@@ -519,6 +532,32 @@ namespace {
 bool ResolveElementItem(const AppState& state, const SelectionItem& item,
                         bool edge, uint32_t& meshId, uint32_t& index) {
   const std::vector<Body>* bodies = nullptr;
+  if (item.id != 0 && state.assembly && !item.innerPath.empty()) {
+    // A leaf inside a sub-assembly: the mesh of that leaf, named through
+    // the part it came from (MeshPartDoc).
+    const Occurrence* occ = state.assembly->FindById(item.id);
+    if (!occ)
+      return false;
+    for (const DocumentRenderMesh& m : state.gpu.documentMeshes) {
+      if (m.occurrenceId != item.id || m.innerPath != item.innerPath)
+        continue;
+      const Document* part = MeshPartDoc(const_cast<AppState&>(state), m, *occ);
+      if (!part || m.bodyIndex >= part->GetBodies().size())
+        continue;
+      const Body& body = part->GetBodies()[m.bodyIndex];
+      if (item.element.featureId != 0 &&
+          body.createdBy != item.element.featureId)
+        continue;
+      const auto idx = edge ? body.elementMap.ResolveEdge(item.element.name)
+                            : body.elementMap.Resolve(item.element.name);
+      if (idx) {
+        meshId = m.meshId;
+        index = static_cast<uint32_t>(*idx);
+        return true;
+      }
+    }
+    return false;
+  }
   if (item.id != 0 && state.assembly) {
     const Occurrence* occ = state.assembly->FindById(item.id);
     const Document* part =
@@ -651,9 +690,11 @@ void HandleSelectionInput(AppState& state, bool overViewport,
       switch (top.item.kind) {
       case SelectionItem::Kind::Face:
         he = MeasureState::Element::OfFace(top.item.element, top.item.id);
+        he.innerPath = MeasureLeafPath(state, top.meshId);
         break;
       case SelectionItem::Kind::Edge:
         he = MeasureState::Element::OfEdge(top.item.element, top.item.id);
+        he.innerPath = MeasureLeafPath(state, top.meshId);
         break;
       case SelectionItem::Kind::Body:
         he = MeasureState::Element::OfBody(top.item.id);
@@ -668,6 +709,7 @@ void HandleSelectionInput(AppState& state, bool overViewport,
         }
         he = MeasureState::Element::OfCorner(
             top.item.snapElement, top.item.snapElement2, top.item.id);
+        he.innerPath = top.item.innerPath;
         break;
       default:
         measurable = false;
@@ -872,9 +914,9 @@ void SyncSelectionHighlights(AppState& state) {
         if (e.IsEdge())
           continue;
         uint32_t mesh = 0, index = 0, first = 0, count = 0;
-        if (ResolveFaceItem(state,
-                            {SelectionItem::Kind::Face, e.occurrenceId, e.ref},
-                            mesh, index) &&
+        SelectionItem face{SelectionItem::Kind::Face, e.occurrenceId, e.ref};
+        face.innerPath = e.innerPath;
+        if (ResolveFaceItem(state, face, mesh, index) &&
             state.faceSelector->GetFaceVertexRange(mesh, index, first, count))
           state.meshRenderer->SetFaceHighlight(mesh, first, count);
       }

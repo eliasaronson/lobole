@@ -64,6 +64,17 @@ measurement can span two parts or two occurrences.
 - `within_mm` (with `mode: mesh`) asks only whether the two
   [come within a distance](#within-a-distance).
 
+### Measuring inside a sub-assembly
+
+In the viewport's measure tool a face, edge or corner pick names the
+TOP-LEVEL occurrence it is under, which for a part inside a sub-assembly is
+an assembly: no bodies and no faces of its own. The pick also keeps the path
+below it to the leaf (`MeasureState::Element::innerPath`, from the picked
+mesh's `DocumentRenderMesh::innerPath`), and it is measured against that
+leaf's part where the tree places it. Without it the FS car listed a pick on
+"Aero (car)" as "edge (no longer in the model)" and could not measure from
+"Systems (car)" to it (`measure/between_sub_assemblies`).
+
 ### Within a distance
 
 `measure {a, b, mode: mesh, within_mm}` answers `within` and

@@ -192,6 +192,17 @@ ResolveMeasureSource(AppState& state, const MeasureState::Element& e) {
   const Occurrence* occ = state.assembly->FindById(e.occurrenceId);
   if (!occ)
     return std::nullopt;
+  if (!e.innerPath.empty()) {
+    // A leaf inside a sub-assembly: its part, in the configuration and hand
+    // it is placed in, where the tree puts it -- the placement the viewport
+    // draws and the pick was made on.
+    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
+      if (inst.rootOccurrenceId == e.occurrenceId &&
+          inst.innerIds == e.innerPath && inst.part != nullptr)
+        return MeasureSource{&inst.part->GetBodies(), inst.world,
+                             inst.path + ": "};
+    return std::nullopt;
+  }
   const Document* part = OccurrencePartDoc(state, *occ);
   if (!part)
     return std::nullopt;
@@ -598,17 +609,26 @@ MeasureOut MeasurePair(AppState& state, const MeasureState::Element& ea,
 // extrema call sixty times a second for a cursor that has not moved is pure
 // waste; recomputing it when the model changes under a still cursor is
 // required.
+// The path below the occurrence, as text for HoverCacheKey.
+std::string InnerPathKey(const MeasureState::Element& e) {
+  std::string out;
+  for (uint64_t id : e.innerPath)
+    out += "." + std::to_string(id);
+  return out;
+}
+
 std::string HoverCacheKey(AppState& state) {
   const MeasureState& m = state.measure;
   std::string key = std::to_string(m.hover.element.ref.featureId) + "/" +
                     m.hover.element.ref.name + "#" +
-                    std::to_string(m.hover.element.occurrenceId) + "/" +
+                    std::to_string(m.hover.element.occurrenceId) +
+                    InnerPathKey(m.hover.element) + "/" +
                     std::to_string(m.hover.element.jobPartId);
   if (!m.picked.empty()) {
-    key += "|" + std::to_string(m.picked[0].ref.featureId) + "/" +
-           m.picked[0].ref.name + "#" +
-           std::to_string(m.picked[0].occurrenceId) + "/" +
-           std::to_string(m.picked[0].jobPartId);
+    key +=
+        "|" + std::to_string(m.picked[0].ref.featureId) + "/" +
+        m.picked[0].ref.name + "#" + std::to_string(m.picked[0].occurrenceId) +
+        InnerPathKey(m.picked[0]) + "/" + std::to_string(m.picked[0].jobPartId);
   }
   key += "@" + std::to_string(m.picked.size()) + "@" +
          std::to_string(state.document ? state.document->Version() : 0) + "@" +
@@ -700,6 +720,7 @@ void UpdateMeasureHover(AppState& state) {
     if (p.ref.featureId == h.element.ref.featureId &&
         p.ref.name == h.element.ref.name &&
         p.occurrenceId == h.element.occurrenceId &&
+        p.innerPath == h.element.innerPath &&
         p.jobPartId == h.element.jobPartId) {
       h.readout.clear();
       h.dimension = MeasureState::Dimension{};

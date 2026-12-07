@@ -3208,6 +3208,102 @@ void RegisterViewportGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!s_App->measure.active);
   };
 
+  // Two picks inside two placed SUB-ASSEMBLIES. A pick's occurrence is the
+  // top-level one, an assembly there: no bodies, no faces. The measure
+  // resolved the face against it and listed each pick as "no longer in the
+  // model", then could not measure between them -- on the FS car, between
+  // "Systems (car)" and "Aero (car)". The leaf below it is what names the
+  // face (docs/inspect/README.md#measuring-inside-a-sub-assembly).
+  t = IM_REGISTER_TEST(engine, "measure", "between_sub_assemblies");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx); // 2x2x2 at the origin
+    glm::dvec3 min, max;
+    Doc()->GetBodies()[0].shape.GetBoundingBox(min, max);
+    const uint64_t partSlotId = s_App->parts[0].id;
+
+    const size_t subIdx = ui::AddAssembly(*s_App, "Unit");
+    ui::SetActivePart(*s_App, subIdx);
+    {
+      Occurrence o;
+      o.name = "Block";
+      o.partId = partSlotId;
+      o.fixed = true;
+      s_App->assembly->AddOccurrence(o);
+    }
+    const uint64_t subSlotId = s_App->parts[subIdx].id;
+    const size_t topIdx = ui::AddAssembly(*s_App, "Car");
+    ui::SetActivePart(*s_App, topIdx);
+    IM_CHECK(s_App->assembly != nullptr);
+    Occurrence u1;
+    u1.name = "Systems";
+    u1.partId = subSlotId;
+    u1.refKind = OccurrenceRef::Assembly;
+    u1.fixed = true;
+    const uint64_t occ1 = s_App->assembly->AddOccurrence(u1);
+    Occurrence u2 = u1;
+    u2.name = "Aero";
+    u2.position = glm::vec3(10.0f, 0.0f, 0.0f);
+    const uint64_t occ2 = s_App->assembly->AddOccurrence(u2);
+    ui::SolveActiveAssembly(*s_App);
+    s_App->assembly->BumpVersion();
+    ctx->Yield(3);
+
+    const glm::vec3 cA = (min + max) * 0.5;
+    const glm::vec3 mid = cA + glm::vec3(5.0f, 0.0f, 0.0f);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(mid);
+    s_App->camera->SetUp(glm::vec3(0.0f, 1.0f, 0.0f));
+    s_App->camera->SetPosition(mid +
+                               glm::normalize(glm::vec3(0.3f, 1.0f, 0.4f)) *
+                                   float(glm::length(max - min)) * 6.0f);
+    ctx->Yield();
+    s_App->measure = ui::MeasureState{};
+    s_App->measure.active = true;
+    ctx->Yield();
+
+    // A click just outside each block's far top edge: no face under the
+    // cursor, so no whole occurrence, and the edge is the pick -- the
+    // edge picks the car's measurement lost.
+    const auto nearEdge = [&](float dx) {
+      const glm::vec3 centre = cA + glm::vec3(dx, 0.0f, 0.0f);
+      const glm::vec3 edge(cA.x + dx, max.y, min.z);
+      const ImVec2 e = WorldToWindow(edge), c = WorldToWindow(centre);
+      const glm::vec2 out =
+          glm::normalize(glm::vec2(e.x - c.x, e.y - c.y)) * 3.0f;
+      return ImVec2(e.x + out.x, e.y + out.y);
+    };
+    ctx->MouseMoveToPos(nearEdge(0.0f));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->measure.picked.size(), (size_t)1);
+    ctx->MouseMoveToPos(nearEdge(10.0f));
+    ctx->Yield();
+    // The hover previews the pair before the click.
+    IM_CHECK(s_App->measure.hover.has);
+    IM_CHECK(s_App->measure.hover.readout.find("Could not") ==
+             std::string::npos);
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->measure.picked.size(), (size_t)2);
+    for (const auto& e : s_App->measure.picked) {
+      IM_CHECK_EQ((int)e.kind, (int)ui::MeasureState::Element::Kind::Edge);
+      IM_CHECK_EQ(e.innerPath.size(), (size_t)1);
+      IM_CHECK(ui::MeasureElementLabel(*s_App, e).find("no longer") ==
+               std::string::npos);
+    }
+    IM_CHECK_EQ(s_App->measure.picked[0].occurrenceId, occ1);
+    IM_CHECK_EQ(s_App->measure.picked[1].occurrenceId, occ2);
+    IM_CHECK(s_App->measure.readout.find("Could not") == std::string::npos);
+    IM_CHECK(s_App->measure.hasDistanceLine);
+    const float gap = glm::length(s_App->measure.distB - s_App->measure.distA);
+    IM_CHECK_LE(std::abs(gap - (10.0f - (max.x - min.x))), 1e-3f);
+
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield();
+  };
+
   t = IM_REGISTER_TEST(engine, "handles", "hover_highlights_the_arrow");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");

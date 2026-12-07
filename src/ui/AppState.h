@@ -591,7 +591,7 @@ struct MeasureState {
       return kind == o.kind && ref.featureId == o.ref.featureId &&
              ref.name == o.ref.name && ref2.name == o.ref2.name &&
              occurrenceId == o.occurrenceId && jobPartId == o.jobPartId &&
-             point == o.point;
+             point == o.point && innerPath == o.innerPath;
     }
 
     // Named constructors, because the four kinds fill different fields and a
@@ -620,6 +620,13 @@ struct MeasureState {
       return e;
     }
     glm::dvec3 point{0.0}; // Point only, world space
+    // Assembly tabs: the occurrence ids inside `occurrenceId` down to the
+    // leaf part the element is on (FlatInstance::innerIds). Empty when the
+    // occurrence places that part directly. `occurrenceId` is the TOP-LEVEL
+    // occurrence, which for a pick inside a sub-assembly is an assembly:
+    // no bodies, no faces, so without this the pick named nothing
+    // (docs/inspect/README.md#measuring-inside-a-sub-assembly).
+    std::vector<uint64_t> innerPath;
   };
   std::vector<Element> picked;
   std::string readout; // formatted result ("" = nothing measured yet)
