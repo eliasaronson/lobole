@@ -722,7 +722,12 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
 - Each clash carries `centroid_mm` and `bbox_min_mm` / `bbox_max_mm` of the
   overlap in world millimetres — where the solid-in-solid is, not just which
   two parts — in the named-pair check, the sweep and `contact_report` alike,
-  from the intersection solid the exact check already builds. A mesh-mode
+  from the intersection solid the exact check already builds. The centroid
+  of an overlap in several pieces apart lies between them, in neither, so
+  such a clash also lists its pieces as `sites` [{volume_mm3, centroid_mm,
+  bbox_min_mm, bbox_max_mm}], largest first, at most 16 of `site_count`
+  (`Measure::SetContact::sites`; `tests/test_measure.cpp`, "A clash in two
+  pieces apart names each piece where it is"). A mesh-mode
   sweep knows only that two sides overlap, so its entries carry
   `within_min_mm` / `within_max_mm` instead: the region the two sides' boxes
   share, which holds the overlap somewhere. Motion studies use the same names

@@ -1892,10 +1892,37 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
           weighted += v * m.centerOfMass;
           BRepBndLib::Add(overlap, overlapBox);
           out.overlaps = true;
+          // each piece apart: the centroid of all of them can sit in none
+          for (TopExp_Explorer sx(overlap, TopAbs_SOLID); sx.More();
+               sx.Next()) {
+            const cad::Integral ms = cad::Integrate(sx.Current(), volumeOnly);
+            if (!(ms.volume > 1e-9))
+              continue;
+            Bnd_Box pb;
+            BRepBndLib::Add(sx.Current(), pb);
+            if (pb.IsVoid())
+              continue;
+            SetContact::Site site;
+            site.volume = ms.volume;
+            site.centroid = ms.centerOfMass;
+            double lo[3], hi[3];
+            pb.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+            site.lo = {lo[0], lo[1], lo[2]};
+            site.hi = {hi[0], hi[1], hi[2]};
+            out.sites.push_back(site);
+          }
         }
       }
     if (out.volume > 0.0) {
       out.centroid = weighted / out.volume;
+      std::stable_sort(
+          out.sites.begin(), out.sites.end(),
+          [](const SetContact::Site& a, const SetContact::Site& b) {
+            return a.volume > b.volume;
+          });
+      out.siteCount = out.sites.size();
+      if (out.sites.size() > SetContact::kMaxSites)
+        out.sites.resize(SetContact::kMaxSites);
       if (out.overlaps && !overlapBox.IsVoid()) {
         double lo[3], hi[3];
         overlapBox.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);

@@ -850,6 +850,22 @@ void AddPressFits(json& j, const Measure::SetContact& c) {
   AddSnapHooks(j, c);
 }
 
+// The overlap's pieces, largest first, when there is more than one: the
+// centroid over pieces apart lies between them.
+void AddOverlapPieces(json& j, const Measure::SetContact& c) {
+  if (c.siteCount < 2)
+    return;
+  json sites = json::array();
+  for (const Measure::SetContact::Site& st : c.sites)
+    sites.push_back(
+        {{"volume_mm3", st.volume},
+         {"centroid_mm", {st.centroid.x, st.centroid.y, st.centroid.z}},
+         {"bbox_min_mm", {st.lo.x, st.lo.y, st.lo.z}},
+         {"bbox_max_mm", {st.hi.x, st.hi.y, st.hi.z}}});
+  j["sites"] = std::move(sites);
+  j["site_count"] = c.siteCount;
+}
+
 void AddOverlapSite(json& j, const Measure::SetContact& c) {
   j["engaged_thread_pairs"] = c.engagedThreadPairs;
   j["thread_engagement_volume_mm3"] = c.threadEngagementVolume;
@@ -860,6 +876,7 @@ void AddOverlapSite(json& j, const Measure::SetContact& c) {
   if (!c.overlaps)
     return;
   remote::AddOverlapSite(j, c.centroid, c.overlapMin, c.overlapMax);
+  AddOverlapPieces(j, c);
 }
 const char* ContactState(const Measure::SetContact& c, double touchTol) {
   if (c.volume > 1e-9)
@@ -1976,7 +1993,10 @@ static constexpr MethodDoc InspectionMethods[] = {
      "vocabulary run_motion_study and contact_report use. WHERE: an exact "
      "clash (named pair or sweep) carries `centroid_mm` and "
      "`bbox_min_mm`/`bbox_max_mm`, the overlap solid's centre and world "
-     "bounds in millimetres; a mesh check knows only THAT they overlap, so "
+     "bounds in millimetres, and where it is several pieces apart `sites` "
+     "[{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] (largest first, "
+     "at most 16 of `site_count`): the centroid of pieces apart lies "
+     "between them; a mesh check knows only THAT they overlap, so "
      "its sweep entries carry `within_min_mm`/`within_max_mm` instead — the "
      "region the two sides' boxes share, which holds the overlap somewhere. "
      "DESIGNED overlaps are relieved by the exact check and reported apart "
@@ -2019,7 +2039,9 @@ static constexpr MethodDoc InspectionMethods[] = {
      "the occurrence-level sweep cannot see. Each CLASH also carries "
      "`centroid_mm` and `bbox_min_mm`/`bbox_max_mm` (world millimetres): "
      "WHERE the solid-in-solid is, so a pair of names and a volume is not "
-     "the whole answer. A pair whose "
+     "the whole answer; an overlap in several pieces apart also carries "
+     "`sites` [{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] "
+     "(largest first, at most 16 of `site_count`). A pair whose "
      "two shapes carry more than `exact_face_budget` faces between them "
      "(default 20000 — an imported mesh is one face per TRIANGLE) is NOT "
      "checked and is listed in `not_checked` with its face count: the "
@@ -2049,7 +2071,8 @@ static constexpr MethodDoc InspectionMethods[] = {
      "engaged_thread_pairs:int, press_fit_pairs:int, "
      "press_fit_refused?:object[], snap_engagements?:object[], "
      "snap_volume_mm3?:number, snap_refused?:object[], ring_grip_pairs:int, "
-     "ring_grip_volume_mm3:number, thread_engagement_volume_mm3:number, "
+     "ring_grip_volume_mm3:number, site_count?:int, sites?:object[], "
+     "thread_engagement_volume_mm3:number, "
      "volume_mm3:number}[], components?:string[][], connected?:bool, "
      "elapsed_s?:number, mode?:string, near_misses?:{a:string, "
      "a_id:int, b:string, b_id:int, distance:number}[], "
@@ -5418,10 +5441,12 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                                     glm::min(maxs[h.a], maxs[h.b]));
                   } else {
                     leaf["volume_mm3"] = h.contact.volume;
-                    if (h.contact.overlaps)
+                    if (h.contact.overlaps) {
                       remote::AddOverlapSite(leaf, h.contact.centroid,
                                              h.contact.overlapMin,
                                              h.contact.overlapMax);
+                      AddOverlapPieces(leaf, h.contact);
+                    }
                   }
                   leaves.push_back(std::move(leaf));
                 }
@@ -5433,10 +5458,12 @@ std::optional<json> HandleInspectionRpc(ui::AppState& state, Document* docIn,
                                 glm::dvec3(glm::min(kx[ki], kx[kj])));
               } else {
                 hit["volume_mm3"] = a.contact.volume;
-                if (a.contact.overlaps)
+                if (a.contact.overlaps) {
                   remote::AddOverlapSite(hit, a.contact.centroid,
                                          a.contact.overlapMin,
                                          a.contact.overlapMax);
+                  AddOverlapPieces(hit, a.contact);
+                }
                 if (!a.contact.fitsRefused.empty())
                   hit["press_fit_refused"] = FitsRefusedJson(a.contact);
                 AddSnapHooks(hit, a.contact);

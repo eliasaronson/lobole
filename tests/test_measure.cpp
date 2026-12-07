@@ -2175,3 +2175,49 @@ TEST_CASE("A point snapped onto a solid says it was inside", "[measure]") {
   REQUIRE(on);
   CHECK_FALSE(on->inside);
 }
+
+TEST_CASE("A clash in two pieces apart names each piece where it is",
+          "[measure]") {
+  // A U (two posts on a base) and a bar through both posts' tops: two
+  // overlaps 100 apart. The centroid of both sits between them, in the
+  // air; each site is inside its own.
+  const TopoDS_Shape u =
+      BRepAlgoAPI_Fuse(
+          BRepAlgoAPI_Fuse(
+              BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 110, 10, 10).Shape(),
+              BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 50).Shape())
+              .Shape(),
+          BRepPrimAPI_MakeBox(gp_Pnt(100, 0, 0), 10, 10, 50).Shape())
+          .Shape();
+  // the bar crosses the left post by 4 x 10 x 4 and the right by 4 x 10 x 2
+  const TopoDS_Shape bar =
+      BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(gp_Pnt(6, 0, 46), 4, 10, 10).Shape(),
+                       BRepPrimAPI_MakeBox(gp_Pnt(6, 0, 52), 98, 10, 4).Shape())
+          .Shape();
+  const TopoDS_Shape bar2 =
+      BRepAlgoAPI_Fuse(
+          bar, BRepPrimAPI_MakeBox(gp_Pnt(100, 0, 48), 4, 10, 8).Shape())
+          .Shape();
+  std::vector<Body> a{BodyOf(u, 1)}, b{BodyOf(bar2, 2)};
+  const glm::dmat4 I(1.0);
+  const auto c = Measure::ContactBetween(a, I, b, I, false);
+  REQUIRE(c.has_value());
+  REQUIRE(c->overlaps);
+  REQUIRE(c->siteCount == 2);
+  REQUIRE(c->sites.size() == 2);
+  CHECK(c->sites[0].volume >= c->sites[1].volume);
+  CHECK_THAT(c->sites[0].volume + c->sites[1].volume,
+             WithinRel(c->volume, 1e-6));
+  // the overall centroid is between the posts, in neither
+  CHECK(c->centroid.x > 20.0);
+  CHECK(c->centroid.x < 90.0);
+  // each site's centroid lies in a post
+  for (const auto& s : c->sites) {
+    const bool left = s.centroid.x >= 0.0 && s.centroid.x <= 10.0;
+    const bool right = s.centroid.x >= 100.0 && s.centroid.x <= 110.0;
+    CHECK((left || right));
+    // (a box grown by the shapes' tolerance)
+    CHECK(s.lo.x >= -1e-2);
+    CHECK(s.hi.z <= 50.0 + 1e-2);
+  }
+}

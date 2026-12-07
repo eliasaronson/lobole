@@ -229,6 +229,17 @@ struct SetContact {
   bool distanceKnown = true;
   glm::dvec3 centroid{0.0};
   glm::dvec3 overlapMin{0.0}, overlapMax{0.0};
+  // The overlap's separate pieces (each solid of each pair's intersection),
+  // largest first, at most kMaxSites: one centroid over pieces far apart
+  // falls between them -- a loom against a frame read 60 mm from any of
+  // its overlap.
+  struct Site {
+    double volume = 0.0;
+    glm::dvec3 centroid{0.0}, lo{0.0}, hi{0.0};
+  };
+  static constexpr size_t kMaxSites = 16;
+  std::vector<Site> sites;
+  size_t siteCount = 0; // before the cap
 };
 // `wantDistance` false answers only "do these overlap, by how much, and
 // where" and skips the separation pass entirely. That pass is not the cheap
