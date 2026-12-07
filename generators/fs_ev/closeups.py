@@ -166,6 +166,24 @@ VIEWS = {
     "cov2_padding": ((850.0, 500.0, 1150.0), (1153.0, 0.0, 900.0),
                      ("Bodywork (car)",)),
     "cov2_wheel": ((600.0, 0.0, 700.0), (330.0, 0.0, 480.0), ()),
+    # the frame round: the harness's two-bolt brackets (the lap eye
+    # bracket on its pad, the shoulder fitting on its tab), the posts and
+    # the rail the design cases sized (the rear bay's first post with the
+    # damper's eye and the UCA's pivot; the front LCA's front pivot's tab
+    # on the lower rail); the main hoop's top with the TSAL
+    "frame_lap_anchor": ((760.0, 120.0, 240.0), (570.0, 233.0, 95.0),
+                         ("Bodywork (car)", "Cockpit (car)",
+                          "hose pump to inverter",
+                          "hose inverter to tee")),
+    "frame_shoulder_anchor": ((900.0, 330.0, 780.0),
+                              (1145.0, 100.0, 545.0),
+                              ("Bodywork (car)", "Cockpit (car)")),
+    "frame_rear_bay_post": ((1250.0, 950.0, 520.0), (1340.0, 285.0, 220.0),
+                            ("Bodywork (car)", "Aero (car)")),
+    "frame_front_lca_tab": ((-330.0, 620.0, 380.0), (-80.0, 210.0, 80.0),
+                            ("Bodywork (car)", "Aero (car)")),
+    "frame_hoop_top": ((1650.0, 700.0, 1300.0), (1153.0, 0.0, 1050.0),
+                       ("Bodywork (car)",)),
     # the front phase cable and the motor's coolant tails at the corner
     "front_corner_top": ((150.0, 300.0, 900.0), (0.0, 450.0, 240.0),
                          ("Bodywork (car)", "Aero (car)")),
