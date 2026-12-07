@@ -81,6 +81,13 @@ SLEEVE_IN = U.SLEEVE_IN
 SLEEVE_OUT = U.SLEEVE_IN + U.MACH["sleeve_wall"]
 SLEEVE_END = L["motor"][0] - 4.0                           # -151
 CAP_T = 4.0
+CAP_BEVEL = 5.5          # the plate's rim bevel, radial, over its thickness
+# the rim's two flats (deg from the corner's x, as PORT_ANG): where the tie
+# rod passes it at full rebound and lock (-149) and the upper wishbone at
+# full bump and lock (94), corner_motion's packaging rows; CAP_FLAT_R from
+# the axis (the rim is SLEEVE_OUT)
+CAP_FLATS = (-149.0, 94.0)
+CAP_FLAT_R = 46.0
 CAP_BOSS_R = C.MOTOR["od_mm"] / 2.0                        # on the face
 CAP_SCREW_R = 30.0
 CAP_SCREWS = 4
@@ -90,12 +97,13 @@ CAP_PART = "Motor end cap"
 # constructed by the user"): the 1.5 mm annulus between the motor's housing
 # and the sleeve (fs_corner.SHIELD_GAP), sealed by an O-ring at each end,
 # fed and drained through the end cap. Two bosses on the cap's inboard
-# face take the coolant fittings (G 1/8, tapped 8.8), at r 42 either side
+# face take the coolant fittings (G 1/8, tapped 8.8), at r 37 either side
 # of the top (70 / 110 deg from the corner's x, which is the car's -x: the
 # front port forward of the top, the rear one behind it), each drilled
 # through to a groove in the cap's boss that meets the annulus; the motor's
 # lead leaves through an M20 x 1.5 gland behind the centre (180 deg, r 24).
-PORT_R = 42.0
+PORT_R = 37.0           # (42 until the systems round: the rear port's
+#                         boss met the upper wishbone at full bump and lock)
 PORT_ANG = (70.0, 110.0)
 # The brake line's bulkhead (fs_brakes): the caliper sits deep in the rim,
 # its inlet ~25 mm under the rim, where a flexible hose cannot turn on its
@@ -196,8 +204,46 @@ def build_cap(d):
     """The motor's end cap (one part for all four corners): a plate on
     the sleeve's end face and a boss on the motor's face."""
     d.call("add_part", name=CAP_PART)
-    plate = _revolve_ring(d, CAP_PART, "plate", 0.0, SLEEVE_OUT,
-                          SLEEVE_END - CAP_T, SLEEVE_END)
+    # the plate: its rim bevelled on the inboard face (CAP_BEVEL in from
+    # the rim there, the full radius on the sleeve's end face): the tie
+    # rod at full rebound and lock passed over its square edge
+    d.call("set_active_part", part=CAP_PART)
+    u0, u1 = SLEEVE_END - CAP_T, SLEEVE_END
+    prof = [(0.0, u0), (SLEEVE_OUT - CAP_BEVEL, u0), (SLEEVE_OUT, u1),
+            (0.0, u1)]
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": "plate profile", "plane": {
+            "origin": [0.0, 0.0, 0.0], "normal": [0.0, -1.0, 0.0],
+            "uAxis": [1.0, 0.0, 0.0]},
+        "entities": [{"type": "line", "a": [float(a[0]), float(a[1])],
+                      "b": [float(b[0]), float(b[1])]}
+                     for a, b in zip(prof, prof[1:] + prof[:1])]}),
+        "plate profile")
+    plate = M.ok(d.call("add_feature", feature={
+        "type": "Revolve", "name": "plate", "sketch_id": sk["id"],
+        "axis": {"kind": "z"}, "angle_deg": 360.0, "mode": "new_body"}),
+        "plate")["id"]
+    # its rim relieved (a flat at CAP_FLAT_R) where the tie rod passes at
+    # full rebound and lock and the upper wishbone at full bump and lock
+    # (the rest of the rim still seats on the sleeve's end)
+    for k, ang in enumerate(CAP_FLATS):
+        a_ = math.radians(ang)
+        e, p = np.array([math.cos(a_), math.sin(a_)]), \
+            np.array([-math.sin(a_), math.cos(a_)])
+        q = [CAP_FLAT_R * e + 30.0 * p, 60.0 * e + 30.0 * p,
+             60.0 * e - 30.0 * p, CAP_FLAT_R * e - 30.0 * p]
+        sk = M.ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"rim flat {k + 1}", "plane": {
+                "origin": [0.0, 0.0, float(u0 - 1.0)],
+                "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]},
+            "entities": [{"type": "line", "a": [float(a[0]), float(a[1])],
+                          "b": [float(b[0]), float(b[1])]}
+                         for a, b in zip(q, q[1:] + q[:1])]}),
+            f"rim flat {k + 1}")
+        M.ok(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"rim flat {k + 1}",
+            "sketch_id": sk["id"], "distance": float(CAP_T + 2.0),
+            "mode": "cut"}), f"rim flat {k + 1}")
     _revolve_ring(d, CAP_PART, "boss", 0.0, SLEEVE_IN - 1.0, SLEEVE_END,
                   L["motor"][0])
     mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
