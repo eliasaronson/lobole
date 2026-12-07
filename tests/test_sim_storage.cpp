@@ -21,6 +21,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -507,3 +508,96 @@ TEST_CASE("A part's studies move into one simulation whose results stay "
 }
 
 #endif // HAVE_NETGEN && HAVE_FEM_SOLVER
+
+// A result whose `bodies` is gone (reader fuzz: delete_key) solved nothing
+// as far as a reader can tell. Read, it held its mesh keys, so the first
+// save kept the stored mesh but wrote no result for it, and the second
+// save pruned the mesh: two saves differed. It is dropped at the read,
+// naming the file, and the first save already writes what the second does.
+TEST_CASE("A result with no bodies is dropped at the read: two saves agree",
+          "[fem][simdoc][io]") {
+  fem::SimDocument sim;
+  sim.SetSubject({fem::SubjectKind::Part, 3, 0, "Bracket"});
+  fem::Study s;
+  s.id = 5;
+  s.name = "Load";
+  s.type = fem::AnalysisType::Topology;
+  sim.RestoreStudy(s);
+  auto mesh = std::make_shared<fem::FemMesh>();
+  for (int i = 0; i < 10; ++i)
+    mesh->nodes.push_back(glm::dvec3(i, 0.5 * i, 0.25 * i));
+  mesh->tets.push_back({0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+  mesh->boundary.push_back({{0, 1, 2, 4, 5, 6}, 0});
+  const uint64_t key = 0xabcdef0123456789ull;
+  sim.StoreMesh(key, {mesh, "Body"});
+  fem::StudyRuntime rt;
+  rt.topology = true;
+  rt.iterations = 3;
+  fem::StudyBodyResult b;
+  b.bodyIndex = 0;
+  b.bodyName = "Body";
+  b.mesh = *mesh;
+  b.density = {0.7};
+  rt.bodies.push_back(std::move(b));
+  rt.meshKeys = {key};
+  sim.StoreStudyResults(5, std::move(rt));
+  REQUIRE(sim.KeptMeshKeys() == std::vector<uint64_t>{key});
+
+  const fs::path dir = Scratch("nobodies");
+  const fs::path lob = dir / "s.lob";
+  REQUIRE(DocumentIO::SaveSimulation(sim, lob.string()));
+  const fs::path resultJson = lob / "results" / "5.result.json";
+  REQUIRE(fs::exists(resultJson));
+  REQUIRE(fs::exists(lob / "meshes"));
+  nlohmann::json rj = ReadJson(resultJson);
+  REQUIRE(rj.contains("bodies"));
+  rj.erase("bodies");
+  WriteJson(resultJson, rj);
+
+  readctx::CollectDrops collect;
+  auto back = DocumentIO::LoadSimulation(lob.string());
+  REQUIRE(back.has_value());
+  const readctx::LoadReport report = collect.Take();
+  CHECK((*back)->StudyResults(5) == nullptr);
+  CHECK_THAT(report.Summary(), ContainsSubstring("results/5.result.json"));
+  CHECK_THAT(report.Summary(), ContainsSubstring("has no bodies"));
+  // Nothing keeps the mesh now, and the read said so.
+  CHECK((*back)->KeptMeshKeys().empty());
+  CHECK_THAT(report.Summary(), ContainsSubstring("is not kept"));
+
+  // The first save writes what the second would: no result, no mesh.
+  const fs::path once = dir / "once.lob";
+  REQUIRE(DocumentIO::SaveSimulation(**back, once.string()));
+  CHECK_FALSE(fs::exists(once / "meshes"));
+  CHECK_FALSE(fs::exists(once / "results"));
+  auto again = DocumentIO::LoadSimulation(once.string());
+  REQUIRE(again.has_value());
+  const fs::path twice = dir / "twice.lob";
+  REQUIRE(DocumentIO::SaveSimulation(**again, twice.string()));
+  const auto listing = [](const fs::path& root) {
+    std::vector<std::string> out;
+    for (const auto& e : fs::recursive_directory_iterator(root))
+      out.push_back(fs::relative(e.path(), root).string());
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  CHECK(listing(once) == listing(twice));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("A stored result that solved nothing keeps no mesh",
+          "[fem][simdoc]") {
+  fem::SimDocument sim;
+  fem::Study s;
+  s.id = 5;
+  s.name = "Load";
+  sim.RestoreStudy(s);
+  auto mesh = std::make_shared<fem::FemMesh>();
+  mesh->nodes.resize(10);
+  mesh->tets.push_back({0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+  sim.StoreMesh(7, {mesh, "Body"});
+  fem::StudyRuntime rt; // no bodies: StudyResultToJson saves nothing for it
+  rt.meshKeys = {7};
+  sim.StoreStudyResults(5, std::move(rt));
+  CHECK(sim.KeptMeshKeys().empty());
+}

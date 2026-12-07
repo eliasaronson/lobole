@@ -280,8 +280,11 @@ const std::map<uint64_t, StoredMesh>& SimDocument::Meshes() const {
 
 std::vector<uint64_t> SimDocument::KeptMeshKeys() const {
   std::set<uint64_t> keys(m_documentMeshKeys.begin(), m_documentMeshKeys.end());
+  // A result that solved nothing is not saved (StudyResultToJson), so it
+  // keeps no mesh either: a save then writes what the next one would.
   for (const auto& [id, rt] : m_store->results)
-    keys.insert(rt.meshKeys.begin(), rt.meshKeys.end());
+    if (!rt.bodies.empty())
+      keys.insert(rt.meshKeys.begin(), rt.meshKeys.end());
   std::vector<uint64_t> out;
   for (uint64_t k : keys)
     if (m_store->meshes.contains(k))

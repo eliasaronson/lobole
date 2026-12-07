@@ -3247,7 +3247,13 @@ the document's; a full result keeps it with the result, a child of the
 mesh it started from ([a full result](#a-full-result)). A
 study on the document's mesh (`SimDocument::SharesMesh`) sets the document's
 mesh keys (`DocumentMeshKeys`) to the ones it solved on, which a save keeps
-even when no result reads it.
+even when no result reads it. A result that solved nothing (no bodies) is
+not saved, so it keeps no mesh either (`KeptMeshKeys`), and a saved result
+read back without its bodies is damage, dropped at the read naming its
+file: kept, it held its mesh through the first save, which wrote no result
+for it, and the second save pruned the mesh -- two saves differed
+(`tests/test_sim_storage.cpp`, "A result with no bodies is dropped at the
+read: two saves agree").
 
 The mesh is the simulation's setting: its size (`SimMesh::size`, 0 = auto)
 is set by `set_simulation {mesh_size_mm}` or the Size of the tree's one

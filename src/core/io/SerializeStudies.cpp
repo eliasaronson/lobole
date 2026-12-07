@@ -2208,6 +2208,14 @@ fem::StudyRuntime StudyResultFromJson(
                              "' (expected one of: static, modal, topology, "
                              "buckling, thermal)");
   const std::string what = kind + " result";
+  // The writer saves no result that solved nothing (StudyResultToJson), so
+  // one without bodies is damage. Read, it would hold its mesh keys and keep
+  // a stored mesh at the next save, which writes no result for it: the save
+  // after that would prune the mesh, and two saves would differ.
+  const json* bodies = j.contains("bodies") ? &j.at("bodies") : nullptr;
+  if (bodies == nullptr || !bodies->is_array() || bodies->empty())
+    throw std::runtime_error(what + ": has no bodies (a saved result always "
+                                    "names the bodies it solved)");
   const ResultArrayReader bin(j, what);
   const FieldReader f{bin};
   rt.topology = kind == "topology";
