@@ -298,7 +298,11 @@ def bolt_holes(part, body, pts):
     b = tro_bolt_axis(pts)
     slot = _rod(part, "TRO slot", c - b * 8.0, c + b * 8.0, 29.0)
     body = _bool(part, "TRO clevis", body, slot, "subtract")
-    body = bosses(part, "TRO", body, c, b, 8.0, TRO_BALL_W / 2, TRO_BOSS_D)
+    # (the bosses run 1 mm into the ears: ending on the slot's face + 0.5
+    # they ended where the thinned ears' (tro_ear_d 9, 13 off the bolt's
+    # middle) cylinders touch that plane, and the union was an invalid
+    # solid once the tie rod's end moved down 9 mm)
+    body = bosses(part, "TRO", body, c, b, 8.5, TRO_BALL_W / 2, TRO_BOSS_D)
     tool = _rod(part, "TRO bolt", c - b * 25.0, c + b * 25.0, TRO_BOLT_D)
     body = _bool(part, "TRO bore", body, tool, "subtract")
     # spot faces for the head and the nut (M8: 14.4 across corners): the
