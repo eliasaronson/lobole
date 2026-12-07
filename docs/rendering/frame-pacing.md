@@ -94,6 +94,17 @@ the refresh period. When it is, check the swapchain line: a `present` that is
 a multiple of the refresh period on a two-image swapchain is the FIFO cliff
 above.
 
+**Under Xvfb, `present` is the GPU's whole frame.** An X server without
+DRI3 cannot take the image by reference, so the driver waits for the
+frame's rendering and copies it over inside `vkQueuePresentKHR`: the FS car
+on Xvfb presents in ~99 ms against 75 ms of GPU time (shadow 19, SSAO 16,
+main 40, RTX 4060 laptop), where a real display would show that time as
+`wait` a frame later. A frame watchdog stall "presenting a frame" under
+Xvfb is therefore a frame whose GPU work was that long -- another process
+on the same GPU (a GUI test shard, the dev-watch instance) included -- not
+a present that hung. Two cold opens of the car under Xvfb with
+`LOBOLE_WATCHDOG_S=1` logged none; the 1.3 s one seen once did not recur.
+
 Beside the wall-clock phases each frame keeps its **work CPU**
 (`Stats::workCpuMs`): the main thread's CPU time over `update` + `ui`, read
 from the thread CPU clock. A phase is wall time, and on a loaded machine a
