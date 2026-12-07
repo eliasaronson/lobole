@@ -355,6 +355,55 @@ TEST_CASE("The software driver is found where the loader looks, by its "
   }
 }
 
+TEST_CASE("A package's own lavapipe is found after the host's, and its "
+          "addition to the loader is not blamed",
+          "[startup]") {
+  Scratch s;
+  EnvVar dataDir("LOBOLE_DATA_DIR", (s.dir / "data").c_str());
+  const fs::path bundled = startup::BundledDriverDir();
+  CHECK(bundled == s.dir / "data" / "vulkan" / "icd.d");
+  const fs::path ours = s.Write("data/vulkan/icd.d/lvp_icd.x86_64.json",
+                                Manifest("../../../../lib/libvulkan_lvp.so"));
+  // An empty host: the package's manifest.
+  CHECK(startup::FindSoftwareDriverIn({s.dir / "host", bundled}) == ours);
+  // A host lavapipe comes first: it matches the host's libraries.
+  const fs::path host = s.Write("host/lvp_icd.x86_64.json",
+                                Manifest("/usr/lib/libvulkan_lvp.so"));
+  CHECK(startup::FindSoftwareDriverIn({s.dir / "host", bundled}) == host);
+#if defined(__linux__)
+  {
+    // The automatic search ends at the package's directory.
+    EnvVar data("XDG_DATA_DIRS", (s.dir / "none").c_str());
+    EnvVar config("XDG_CONFIG_HOME", (s.dir / "none").c_str());
+    EnvVar home("XDG_DATA_HOME", (s.dir / "none").c_str());
+    const fs::path found =
+        startup::FindSoftwareDriver(startup::SoftwareDriverChoice{});
+    // /etc and /run/opengl-driver are the machine's: either theirs or ours.
+    CHECK_FALSE(found.empty());
+    if (found.parent_path() != fs::path("/etc/vulkan/icd.d") &&
+        found.parent_path() !=
+            fs::path("/run/opengl-driver/share/vulkan/icd.d"))
+      CHECK(found == ours);
+  }
+#endif
+
+  // VK_ADD_DRIVER_FILES naming only the package's manifest is the package's.
+  CHECK(startup::IsBundledDriverAddition(ours.string()));
+  CHECK(startup::IsBundledDriverAddition(ours.string() + ":"));
+  CHECK_FALSE(startup::IsBundledDriverAddition(""));
+  CHECK_FALSE(
+      startup::IsBundledDriverAddition(ours.string() + ":/etc/mine.json"));
+  CHECK_FALSE(startup::IsBundledDriverAddition("/etc/mine.json"));
+  startup::Failure f;
+  f.step = startup::step::kInstance;
+  f.result = "VK_ERROR_INCOMPATIBLE_DRIVER";
+  CHECK_FALSE(
+      Has(startup::FallbackAdvice(f, {"VK_ADD_DRIVER_FILES=" + ours.string()}),
+          "VK_ADD_DRIVER_FILES"));
+  CHECK(Has(startup::FallbackAdvice(f, {"VK_ADD_DRIVER_FILES=/etc/mine.json"}),
+            "VK_ADD_DRIVER_FILES=/etc/mine.json"));
+}
+
 TEST_CASE("A start restarts on software only when that can cure it, once",
           "[startup]") {
   using startup::RendererChoice;

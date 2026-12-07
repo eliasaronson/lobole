@@ -267,8 +267,17 @@ std::vector<std::filesystem::path> DriverSearchDirs();
 // lavapipe (`libvulkan_lvp`), or empty. Reads files; loads nothing.
 std::filesystem::path
 FindSoftwareDriverIn(const std::vector<std::filesystem::path>& dirs);
+// Where a package that carries its own lavapipe puts the manifest: the data
+// directory's vulkan/icd.d (the GUI AppImage's, whose AppRun also hands it
+// to the loader in VK_ADD_DRIVER_FILES;
+// docs/packaging/README.md#the-gui-appimage).
+std::filesystem::path BundledDriverDir();
+// Whether a VK_ADD_DRIVER_FILES value names only manifests in
+// BundledDriverDir(): the package's addition, not the user's.
+bool IsBundledDriverAddition(const std::string& value);
 // The manifest the restart would use: the override's, none for `none`, else
-// the search's. Always empty off Linux: nothing is bundled.
+// the search's: the loader's directories, then BundledDriverDir(). Always
+// empty off Linux, where nothing is bundled.
 std::filesystem::path FindSoftwareDriver(const SoftwareDriverChoice& choice);
 
 // Whether the steps' failure is one software rendering can cure: the

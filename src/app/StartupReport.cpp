@@ -887,6 +887,24 @@ fs::path FindSoftwareDriverIn(const std::vector<fs::path>& dirs) {
   return {};
 }
 
+fs::path BundledDriverDir() {
+  return RuntimePaths::DataDir() / "vulkan" / "icd.d";
+}
+
+bool IsBundledDriverAddition(const std::string& value) {
+  const fs::path dir = BundledDriverDir().lexically_normal();
+  std::istringstream parts(value);
+  bool any = false;
+  for (std::string f; std::getline(parts, f, ':');) {
+    if (f.empty())
+      continue;
+    if (fs::path(f).lexically_normal().parent_path() != dir)
+      return false;
+    any = true;
+  }
+  return any;
+}
+
 fs::path FindSoftwareDriver(const SoftwareDriverChoice& choice) {
 #if defined(__linux__)
   switch (choice.kind) {
@@ -897,7 +915,9 @@ fs::path FindSoftwareDriver(const SoftwareDriverChoice& choice) {
   case SoftwareDriverChoice::Kind::Automatic:
     break;
   }
-  return FindSoftwareDriverIn(DriverSearchDirs());
+  std::vector<fs::path> dirs = DriverSearchDirs();
+  dirs.push_back(BundledDriverDir());
+  return FindSoftwareDriverIn(dirs);
 #else
   (void)choice;
   return {};
@@ -1000,7 +1020,9 @@ std::string FallbackAdvice(const Failure& f,
   for (const std::string& v : environment)
     if (v.rfind("VK_ICD_FILENAMES=", 0) == 0 ||
         v.rfind("VK_DRIVER_FILES=", 0) == 0 ||
-        v.rfind("VK_ADD_DRIVER_FILES=", 0) == 0 ||
+        (v.rfind("VK_ADD_DRIVER_FILES=", 0) == 0 &&
+         !IsBundledDriverAddition(
+             v.substr(std::strlen("VK_ADD_DRIVER_FILES=")))) ||
         v.rfind("VK_INSTANCE_LAYERS=", 0) == 0 ||
         v.rfind("VK_LOADER_LAYERS_ENABLE=", 0) == 0)
       set += (set.empty() ? "" : " and ") + v;
