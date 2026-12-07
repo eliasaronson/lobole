@@ -851,8 +851,9 @@ panel `src/ui/RoutePanel.cpp`).
   dozen soft vias and each steering point tried are a relaxation scored
   against the field). Their lines follow some frames late; the frame does
   not wait for them.
-- **The car does not state its clearances yet**: its hoses are held off
-  their neighbours by hand-placed vias and clips
+- **The car's LV loom does not state a clearance yet**: its hoses and
+  cables do (5 mm by default, named exceptions); the loom is held off its
+  neighbours by hand-placed vias and clips
   ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md),
   step 6).
 - **Over a motion a via point holds its place** (a soft one relaxes again
