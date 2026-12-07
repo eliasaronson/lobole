@@ -1215,6 +1215,17 @@ File › Export goes through the same helper (`ui::ExportPartStl`) and says
 what it wrote in a viewport pill. BREP is OpenCASCADE's exact native form. STL has no unit and is
 millimetres by convention.
 
+### An assembly as STL
+
+On an assembly tab `export_stl` (and File › Export to `.stl`) writes every
+visible placed body at its solved placement, the walk `export_visual`
+takes, in the assembly's frame (`ui::ExportAssemblyStl`): what a mesher
+wants of a whole car. The bodies are not fused, each stays its own shell,
+and the chords are `stl_deflection_mm`, 0.1 mm left out: the print
+defaults above are a part's, since an assembly is not printed. `body`
+picks one of a part's bodies and is refused on an assembly. BREP stays a
+part's.
+
 ## Exporting visual meshes
 
 `export_visual {path, deflection_mm?}` and the Export dialog write glTF (`.glb`
@@ -1239,13 +1250,15 @@ OpenCASCADE's `RWGltf_CafWriter` / `RWObj_CafWriter` / `RWPly_CafWriter`).
 
 File > Export (`file.export`; `ui::ExportDialog` in `src/ui/FileDialogs.cpp`)
 offers STEP first. A part tab offers STEP, STL, BREP, glTF, OBJ and PLY; an
-assembly tab STEP and the visual formats; a drawing tab SVG and PDF. After
+assembly tab STEP, STL and the visual formats; a drawing tab SVG and PDF. After
 the dialog everything is `ui::ExportActiveDocument(state, path)`, which the
 tests drive directly because a native dialog cannot be driven -- except a
 drawing tab's, which goes through `ui::ExportActiveDrawingWhenProjected` and
 writes once its views have landed
-([drawings](../drawings/README.md#projection-off-the-frame)). STL and BREP
-on an assembly tab, and unknown extensions, are refused by name.
+([drawings](../drawings/README.md#projection-off-the-frame)). STL on an
+assembly tab writes its placed bodies ([an assembly as
+STL](#an-assembly-as-stl)); BREP there, and unknown extensions, are refused
+by name.
 
 ## The STEP bake-off
 
@@ -1269,7 +1282,7 @@ committed yet: which public corpora to pin is still to choose.
 | `import_step {path, as_assembly?, keep_origin?, units?, up_axis?, turn_deg?, allow_large_mesh?, representation?, min_sides?, placement?, scale?}` | RemoteProject | every 3D format, whatever the name says: STEP / IGES / STL / OBJ / PLY / glTF / BREP into the part, or a STEP or IGES as parts + an assembly, as the `import` job; a mesh as facets, recognised, a [mesh body](#mesh-bodies) or `auto` (`representation`); replies `up_axis`, `mesh` for a mesh, `representation` {chosen, why} and `recognition` for a recognised one |
 | `import_sketch {path, sketch_id? \| plane?, units?, layers?, construction_layers?, keep_origin?}` | RemoteModeling | a DXF or SVG into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) |
 | `export_step {path, part?, body?}` | RemoteProject | structured STEP of a part or the assembly |
-| `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part |
+| `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part; STL also every placed body of the assembly |
 | `export_visual {path, deflection_mm?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
 | `export_members {dir}` | RemoteTube | one STEP per tube member |
 | `export_dxf` | RemoteSheetMetal | a flat pattern as R12 DXF |
@@ -1281,7 +1294,7 @@ committed yet: which public corpora to pin is still to choose.
 
 | where | covers |
 |---|---|
-| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and refuses STL by name |
+| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name |
 | `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
@@ -1301,7 +1314,7 @@ committed yet: which public corpora to pin is still to choose.
 | `tests/test_mesh_import.cpp` `[interchange][import]` | counting a binary, an ASCII and a lying STL and an OBJ's polygons; the limit is where the law reaches the patient wait, and the refusal names the count, the time and the override; a mesh read reports its phases and stops on a cancel (STL and OBJ); a seeded import is the import of its file (bodies, names, volume, units) |
 | `tests/import_job_smoke.py` | `import_step` of a mesh as a job: listed with its triangles, its fraction moving, other calls answered; a cancel from another connection answers the call and leaves the part; a second import refused; past the limit refused naming the count, the time and `allow_large_mesh` (and `add_feature` naming `import_step`), with it started; `--file` cancellable, landing, and past the limit refused naming `--allow-large-mesh` |
 | GUI `import/a_mesh_import_runs_in_background`, `import/a_large_mesh_asks_first` | the modal says the triangles, lands, and its Cancel goes at once adding nothing; past the limit the ask's Cancel imports nothing and Import anyway starts the job |
-| `tests/visual_export_smoke.py` | parses the binary glTF: meshes, materials, instancing |
+| `tests/visual_export_smoke.py` | parses the binary glTF: meshes, materials, instancing; an assembly's STL read back: its triangle count and bounds, `body` refused |
 | `tests/part_configuration_smoke.py` | one part placed in two configurations and two materials exports as two products |
 
 `export_step` is an MCP tool, so a change to it is measured by the

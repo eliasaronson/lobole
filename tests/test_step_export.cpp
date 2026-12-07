@@ -355,7 +355,8 @@ TEST_CASE("a part exports as one named product of its bodies",
   std::filesystem::remove(path);
 }
 
-TEST_CASE("Export on an assembly tab writes STEP and refuses STL by name",
+TEST_CASE("Export on an assembly tab writes STEP and STL, refuses BREP by "
+          "name",
           "[step][export][assembly]") {
   Rig rig;
   const std::string step = TempPath("designer_step_export_active.step");
@@ -366,8 +367,15 @@ TEST_CASE("Export on an assembly tab writes STEP and refuses STL by name",
   CHECK(ReadStepTree(step)->name == "Rig");
   std::filesystem::remove(step);
 
+  // STL: every placed body, in the assembly's frame
+  // (docs/interchange/README.md#exporting-stl-and-brep).
+  const std::string stl = TempPath("designer_step_export_active.stl");
+  INFO("stl error: " << error);
+  CHECK(ui::ExportActiveDocument(rig.state, stl, &error));
+  CHECK(std::filesystem::file_size(stl) > 84);
+  std::filesystem::remove(stl);
   CHECK_FALSE(ui::ExportActiveDocument(
-      rig.state, TempPath("designer_step_export_active.stl"), &error));
+      rig.state, TempPath("designer_step_export_active.brep"), &error));
   CHECK_THAT(error, ContainsSubstring("part tab"));
   CHECK_FALSE(ui::ExportActiveDocument(
       rig.state, TempPath("designer_step_export_active.iges"), &error));

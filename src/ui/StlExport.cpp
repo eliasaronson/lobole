@@ -7,6 +7,7 @@
 #include "cad/MeshShape.h"
 #include "core/Document.h"
 #include "core/PrintAllowance.h"
+#include "ui/AssemblyActions.h" // FlattenActiveAssembly
 
 #include <cmath>
 #include <cstdio>
@@ -118,6 +119,44 @@ ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
   }
   if (!CADKernel::Instance().SaveSTL(path, shape, r.deflectionMm,
                                      kStlAngularDeflectionRad))
+    return std::unexpected("could not write " + path);
+  return r;
+}
+
+std::expected<StlExportResult, std::string>
+ExportAssemblyStl(AppState& state, const std::string& path,
+                  std::optional<double> deflectionMm) {
+  StlExportResult r;
+  r.deflectionMm = deflectionMm.value_or(kUnprintedDeflectionMm);
+  r.deflectionFrom = deflectionMm ? "asked" : "default";
+  // The walk export_visual takes (BuildVisualExportItems): visible leaves at
+  // their solved placements, never exploded, derived ghosts left out. In
+  // double, not the visual items' float matrices.
+  std::vector<CADShape> shapes, meshes;
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    if (!inst.visible || inst.part == nullptr)
+      continue;
+    for (const Body& b : inst.part->GetBodies()) {
+      if (b.reference || (!b.shape.IsValid() && !b.IsMesh()))
+        continue;
+      if (b.IsMesh())
+        meshes.push_back(
+            cad::TriangulationShape(*b.mesh).Transformed(inst.world));
+      else
+        shapes.push_back(b.shape.Transformed(inst.world));
+    }
+  }
+  r.bodies = shapes.size() + meshes.size();
+  r.meshBodies = meshes.size();
+  if (r.bodies == 0)
+    return std::unexpected("the assembly places no visible body: nothing to "
+                           "export");
+  if (!shapes.empty())
+    // Whether every placed solid is closed: the SOURCE B-Reps, as a part's.
+    r.shells = Measure::AnalyzeWatertight(CADShape::CompoundOf(shapes));
+  shapes.insert(shapes.end(), meshes.begin(), meshes.end());
+  if (!CADKernel::Instance().SaveSTL(path, CADShape::CompoundOf(shapes),
+                                     r.deflectionMm, kStlAngularDeflectionRad))
     return std::unexpected("could not write " + path);
   return r;
 }

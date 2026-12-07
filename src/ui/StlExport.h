@@ -18,6 +18,8 @@ class Document;
 
 namespace ui {
 
+struct AppState;
+
 // OCC's own angular deflection, now passed rather than assumed: a chord is
 // fine enough when it meets BOTH this and the linear deviation, so the
 // linear one is an upper bound on what a chord takes (printfit::ChordLossMm).
@@ -51,6 +53,15 @@ struct StlExportResult {
 std::expected<StlExportResult, std::string>
 ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
               std::optional<double> deflectionMm);
+
+// The active assembly's placed bodies -- every visible leaf body at its
+// solved placement, as export_visual places them -- as one binary STL in
+// the assembly's frame, at `deflectionMm` (0.1 mm left out). Not fused: each
+// part stays its own shell. The print-specific defaults are a part's
+// (docs/interchange/README.md#an-assembly-as-stl).
+std::expected<StlExportResult, std::string>
+ExportAssemblyStl(AppState& state, const std::string& path,
+                  std::optional<double> deflectionMm);
 
 // "chords 0.01 mm", plus the share of the smallest gap on a printed part:
 // the status line's words for a result.

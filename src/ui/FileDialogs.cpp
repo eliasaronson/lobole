@@ -977,9 +977,9 @@ void ExportDialog(AppState& state) {
   if (!haveAssembly && !havePart)
     return;
   // STEP first on both: it is the format another CAD system opens. An
-  // assembly has no single-solid formats (STL/BREP fuse ONE part).
+  // assembly writes STL as its placed bodies, but no BREP (one fused part).
   const nfdu8filteritem_t asmFilters[] = {{"STEP", "step,stp"},
-                                          {"Visual mesh", "glb,gltf,obj,ply"}};
+                                          {"Mesh", "stl,glb,gltf,obj,ply"}};
   const nfdu8filteritem_t partFilters[] = {
       {"CAD / mesh", "step,stp,stl,brep,glb,gltf,obj,ply"}};
   nfdu8char_t* outPath = nullptr;
@@ -1242,9 +1242,10 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
   if (ext != ".stl" && ext != ".brep")
     return fail("unknown export format \"" + ext +
                 "\" — use .step/.stp, .stl, .brep, .glb, .gltf, .obj or .ply");
-  // Single-solid formats: the part tab only, the document fused into one.
-  if (!state.document)
-    return fail("STL/BREP export needs a part tab; use STEP or glTF/OBJ/PLY "
+  // BREP is one fused part: the part tab only. STL is also every placed body
+  // of an assembly (docs/interchange/README.md#an-assembly-as-stl).
+  if (!state.document && !(ext == ".stl" && state.assembly))
+    return fail("BREP export needs a part tab; use STEP, STL or glTF/OBJ/PLY "
                 "for an assembly");
   // STL through the one helper export_stl uses: a printed part meshes at its
   // print profile's chord deviation, so there is nothing to ask
@@ -1252,8 +1253,12 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
   // passes a coarser one, so it never warns; it says what it did.
   if (ext == ".stl") {
     const std::string file = std::filesystem::path(path).filename().string();
-    const auto r = ExportPartStl(*state.document, path, -1, std::nullopt);
-    state.exportNoteUntil = ImGui::GetTime() + 6.0;
+    const auto r = state.document
+                       ? ExportPartStl(*state.document, path, -1, std::nullopt)
+                       : ExportAssemblyStl(state, path, std::nullopt);
+    // No ImGui context when a test drives this directly.
+    state.exportNoteUntil =
+        (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0) + 6.0;
     if (!r) {
       state.exportNote = "Export failed: " + r.error();
       state.exportNoteFailed = true;

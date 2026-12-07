@@ -8,7 +8,9 @@ Exports a part and an assembly to .glb and parses the binary-glTF container
 directly (no external deps): magic/version header + the JSON chunk, then
 asserts meshes/nodes/materials are present and that a body's assigned
 material carried through as PBR (metallic + baseColorFactor). Also exports
-.obj and .ply and checks the files are non-empty and well-formed at the head.
+.obj and .ply and checks the files are non-empty and well-formed at the head;
+the assembly's
+STL holds every placed body at its place.
 
 Usage: visual_export_smoke.py <path-to-designer-binary>
 """
@@ -140,6 +142,35 @@ def main():
         expect(len(gltf["meshes"]) <= len(placed),
                f"shared part instanced (meshes {len(gltf['meshes'])} <= placed "
                f"{len(placed)})")
+
+        # --- the assembly as STL: every placed body in its frame
+        # (docs/interchange/README.md#an-assembly-as-stl).
+        asm_stl = os.path.join(tmp, "rig.stl")
+        out = d.call("export_stl", path=asm_stl)
+        expect(out["bodies"] == 3 and out["deflection_from"] == "default"
+               and abs(out["deflection_mm"] - 0.1) < 1e-12,
+               f"three placed bodies at the default chords: {out}")
+        with open(asm_stl, "rb") as f:
+            data = f.read()
+        (count,) = struct.unpack_from("<I", data, 80)
+        expect(len(data) == 84 + 50 * count, f"binary STL of {count} facets")
+        # Three boxes, twelve triangles each.
+        expect(count == 36, f"36 triangles: {count}")
+        lo, hi = [float("inf")] * 3, [float("-inf")] * 3
+        for i in range(count):
+            vals = struct.unpack_from("<12f", data, 84 + 50 * i)
+            for v in range(3):
+                for k in range(3):
+                    c = vals[3 + 3 * v + k]
+                    lo[k], hi[k] = min(lo[k], c), max(hi[k], c)
+        # The widget at the origin, the pins at x 20 and 30, 8 tall.
+        for got, want in zip(lo + hi, [0, 0, 0, 32, 6, 8]):
+            expect(abs(got - want) < 1e-4, f"STL bounds {lo} {hi}")
+        try:
+            d.call("export_stl", path=asm_stl, body=0)
+            raise AssertionError("export_stl took `body` on an assembly")
+        except RuntimeError as e:
+            expect("PART's bodies" in str(e), f"body refused by name: {e}")
 
         print("visual_export_smoke: OK")
     finally:

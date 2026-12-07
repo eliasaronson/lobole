@@ -201,7 +201,12 @@ static constexpr MethodDoc ProjectMethods[] = {
      "No `deflection`: STEP is exact, so it is refused.",
      "path:string, part?:string|int, body?:int", remote::NotInBatch},
     {"export_stl",
-     "Export to STL {path, stl_deflection_mm?, body?}. `stl_deflection_mm` "
+     "Export to STL {path, stl_deflection_mm?, body?}. On an ASSEMBLY tab "
+     "it writes every visible placed body at its solved placement, as "
+     "export_visual places them, in the assembly's frame and millimetres, "
+     "one shell per body (not fused), at stl_deflection_mm (0.1 left out; "
+     "the print defaults below are a part's) -- `body` is refused there. "
+     "`stl_deflection_mm` "
      "is the tessellation chord tolerance (smaller = finer, more "
      "triangles); STEP and BREP are exact solids and refuse it. Left out, an "
      "unprinted part meshes at 0.1 mm and a PRINTED part (set_print_process) "
@@ -216,7 +221,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "naming it. A mesh body is written as its own triangles, not "
      "re-meshed: `mesh_bodies` and `mesh_note` say so "
      "(docs/interchange/README.md#mesh-bodies).",
-     "body, path, stl_deflection_mm", remote::NeedsPart | remote::NotInBatch,
+     "body, path, stl_deflection_mm", remote::NotInBatch,
      "bodies:int, deflection_from:string, deflection_mm:number, "
      "free_edges:int, path:string, shells:int, watertight:bool, "
      "chord_share?:number, smallest_gap_side_mm?:number, warning?:string, "
@@ -1823,8 +1828,23 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // the dispatcher refuses it on BREP before anything is written.
     if (m == "export_stl") {
       // rpc-params: body, path, stl_deflection_mm
-      const auto r = ui::ExportPartStl(*doc, path, bodyIndex,
-                                       DeflectionParam(p, "stl_deflection_mm"));
+      // On an assembly tab, every placed body in the assembly's frame
+      // (docs/interchange/README.md#an-assembly-as-stl); `body` picks one of
+      // a part's.
+      if (doc == nullptr && state.assembly == nullptr)
+        throw std::runtime_error("export_stl writes a part or an assembly; "
+                                 "the active document is neither -- switch "
+                                 "to a part or an assembly tab");
+      if (doc == nullptr && p.contains("body"))
+        throw std::runtime_error(
+            "export_stl: `body` picks one of a PART's bodies; on an assembly "
+            "every placed body is written -- leave it out, or export the "
+            "part from its own tab");
+      const std::optional<double> asked =
+          DeflectionParam(p, "stl_deflection_mm");
+      const auto r = doc != nullptr
+                         ? ui::ExportPartStl(*doc, path, bodyIndex, asked)
+                         : ui::ExportAssemblyStl(state, path, asked);
       if (!r)
         throw std::runtime_error(r.error());
       json out{{"path", path},
