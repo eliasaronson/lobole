@@ -387,8 +387,8 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
       mesh->m_planeFace = std::move(plane);
     }
     // a float's half ulp at the farthest vertex, three of them
-    const double far = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
-    mesh->m_planeEps = 3.0 * 6e-8 * far + 1e-9;
+    const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
+    mesh->m_planeEps = 3.0 * 6e-8 * farthest + 1e-9;
   }
 
   mesh->m_order.resize(mesh->m_tris.size());
