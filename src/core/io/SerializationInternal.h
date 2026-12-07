@@ -53,9 +53,9 @@ inline constexpr const char* kFormat = "designer-document";
 // (docs/versioning/format.md#a-bump-takes-its-number-when-it-lands). Keep a
 // line between the two: a landing that moves one and a branch that raises
 // the other then never conflict.
-inline constexpr int kVersionLanded = 267;
+inline constexpr int kVersionLanded = 268;
 
-inline constexpr int kVersionPending = 1;
+inline constexpr int kVersionPending = 0;
 inline constexpr int kVersion = kVersionLanded + kVersionPending;
 
 // What a branch's loader migration compares against, `if (version <
@@ -303,7 +303,7 @@ nlohmann::json ViewProjectionToJson(const drawing::ViewProjection& p);
 drawing::ViewProjection ViewProjectionFromJson(const nlohmann::json& j,
                                                const std::string& what);
 
-// A route's saved solution (vNEXT,
+// A route's saved solution (v268,
 // docs/assemblies/routing.md#a-saved-solution): the run its last build returned
 // and the keys it was built at, its arrays under kResultData, split by the save
 // into <id>-<slug>.solution.bin. FromJson throws on a malformed one (the loader

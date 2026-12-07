@@ -249,7 +249,7 @@ constexpr const char* kResultsExcluded =
     "hash names them)";
 // The study and motion results (v153), and the drawing views' saved
 // projections (v162), and a simulation's stored meshes (v223), and the
-// routes' saved solutions (vNEXT): derived, each named by its input hash
+// routes' saved solutions (v268): derived, each named by its input hash
 // or its key.
 constexpr const char* kDerivedPatterns[] = {
     "*.result.json", "*.result.bin", "*.projection.json", "*.projection.bin",

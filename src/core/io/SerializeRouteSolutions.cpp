@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// A route's saved solution (vNEXT,
+// A route's saved solution (v268,
 // docs/assemblies/routing.md#a-saved-solution): the route::Solved its last
 // build returned, with the keys it was built at, beside the route's file.
 // Derived: a reopened route whose keys still match reads its run from here

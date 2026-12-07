@@ -369,7 +369,7 @@ void ScanDuplicateIds(const std::string& projectDir,
       const std::string filename = entry.path().filename().string();
       // A study's ".result.json" sits beside its study and shares the id on
       // purpose — derived data, not a second study; so does a drawing view's
-      // ".projection.json" (v162), and a route's ".solution.json" (vNEXT).
+      // ".projection.json" (v162), and a route's ".solution.json" (v268).
       if (filename.find(".result.json") != std::string::npos ||
           filename.find(".projection.json") != std::string::npos ||
           filename.find(".solution.json") != std::string::npos ||

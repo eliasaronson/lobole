@@ -1607,7 +1607,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         return false;
       index["routes"].push_back(rt.id);
       wantedRoute.insert(file);
-      // Its last solution beside it (vNEXT), keyed, as a view keeps its
+      // Its last solution beside it (v268), keyed, as a view keeps its
       // projection: an unchanged one is not rewritten
       // (docs/assemblies/routing.md#a-saved-solution).
       if (rt.solved && rt.solvedKey != 0 &&
@@ -1788,7 +1788,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, jt.id);
       asmDoc->GetJoints().push_back(std::move(jt));
     });
-    // Routes (v260); a saved solution (vNEXT) beside its route, read back
+    // Routes (v260); a saved solution (v268) beside its route, read back
     // with its keys for the next solve to compare
     // (docs/assemblies/routing.md#a-saved-solution). One that does not
     // read is dropped and reported, and the route builds.
