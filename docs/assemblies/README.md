@@ -1570,6 +1570,17 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
     placed over 37-42 frames, 0.64-0.74 s of main thread in all and at most
     55-71 ms in one frame (one big part's upload and placements); `ping`
     answers within 0.16 s throughout, where it waited 1.9-2.6 s.
+  - The landing's own line says where its time went (`Assembly: N parts
+    (M instances) placed as they finished meshing ... [build, instances,
+    picking, upload flush, tree walk; on the CPU]`). On the car as it is
+    now (492 parts, 3570 placements, under Xvfb on the RTX 4060) it was
+    1.5-2.2 s: build 0.6-1.2 s, of which allocating and freeing each
+    frame's staging was most (now kept: [rendering](../rendering/README.md#buffer-memory)),
+    the upload wait 0.6-0.9 s, and the pick 0.33 s, a copy and a walk of
+    the triangles per placement (now one per body:
+    [rendering](../rendering/README.md#picking)). After both, 0.3 s over
+    57 frames, at most 37 ms in one: build 0.13 s, upload wait 0.12 s,
+    picking 3 ms.
   - **A worker meshes a deep copy** of its body (`BRepBuilderAPI_Copy`,
     no triangulation): the frames run meanwhile, and the document's shape
     may be meshed on the main thread too (a Derived copy on another tab)

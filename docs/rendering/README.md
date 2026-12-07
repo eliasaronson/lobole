@@ -526,10 +526,16 @@ blocks are mapped once, so an outline edge buffer is a pointer into one
 pool, freed in `Shutdown` after their assets -- and so rebuilt with the
 device.
 
-An upload batch (`vkutil::StagingBatch`) stages through one arena of
-mapped, host-visible chunks: the first the size of the first upload, each
-next one twice the last up to 32 MB. One submit and one wait land the
-batch, as before.
+An upload batch (`vkutil::StagingBatch`) stages through mapped,
+host-visible chunks: the first the size of the first upload, each next one
+twice the last up to 32 MB. One submit and one wait land the batch. The
+renderers' batches take their chunks from a `vkutil::StagingArena`, which
+keeps them from one batch to the next (up to 64 MB, the smallest freed
+first): a big assembly lands a batch a frame, and allocating, mapping and
+freeing each one's staging was 1.6 s of the FS car's 2.2 s landing; kept,
+the landing is 0.3 s (`assembly/an_upload_batch_reuses_the_last_ones_staging`
+holds a second batch to no allocation). A one-shot upload still allocates
+its own.
 
 The reason is cost, not a handle limit (no device here has one, see
 `TotalDeviceAllocations`). An allocation is a trip into the driver's kernel
@@ -803,15 +809,32 @@ as glass.
 
 ## Picking
 
-Picking is a CPU ray cast in `FaceSelector` (`src/cad/FaceSelector.cpp`), one
-geometry record per mesh.
+Picking is a CPU ray cast in `FaceSelector` (`src/cad/FaceSelector.cpp`).
 
-- Each mesh carries a **world AABB**, accumulated in `ExtractFaces` — the one
-  function that runs when either geometry or placement changes, so the box
-  cannot disagree with what a pick tests. It covers triangles **and** edge
-  polylines: a mesh can carry edges and no triangles, and a box over the
-  triangles alone would make its edges unpickable. A ray that misses the box
-  skips the mesh.
+- **One geometry per body, shared by every placement.** What a pick reads
+  of a mesh -- positions, indices, the triangles' B-Rep faces, edge
+  polylines, the BVH, each face's area-weighted normal and centre and its
+  vertex range, and a box -- is a `PickGeometry`, in the body's own space.
+  It is built with the mesh (`FaceSelector::BuildPickGeometry`, on the
+  tessellation job's workers when the open meshes there) and kept on the
+  `BodyTessellation`; a placement registers that pointer and its
+  transform. Built per placement, the FS car's open copied and walked the
+  triangles of 3570 placements of 492 parts on the frames they landed:
+  329 ms of them, now 3 ms. `tests/test_faceselector.cpp` holds a placement
+  to a fraction of a build, and the GUI test
+  `assembly/a_big_assemblys_parts_land_as_they_mesh` the placements of one
+  part to one geometry.
+- Each placement's **world AABB** is the local box's eight corners, placed
+  (`Place`, the one function that runs when the transform changes). The
+  local box covers triangles **and** edge polylines: a mesh can carry edges
+  and no triangles, and a box over the triangles alone would make its edges
+  unpickable. A ray that misses the box skips the mesh.
+- A **face's world normal and centre** are made when asked: the normal is
+  `normalToWorld` times the face's summed cross products, which is exactly
+  the sum over the placed triangles; the centre is the local one placed
+  under a similarity, and the placed triangles walked otherwise (a shear or
+  uneven scale reweights them). `GetSelectedFace` and `GetHoveredFace`
+  return a face made this way, valid until the next call.
 - The **ray goes into mesh space**, the vertices stay put. The local direction
   is deliberately not renormalised, so `t` stays the parameter along the
   world ray and distances compare across meshes of different scale. The hit

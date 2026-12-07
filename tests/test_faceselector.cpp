@@ -444,7 +444,7 @@ TEST_CASE("a pick reads the same under any placement", "[picking][placement]") {
     // -1, INWARD, and that is the answer this has always given: the hit
     // normal is the cross product of the placed triangle's edges, and a
     // mirror reverses winding — cross(Ma, Mb) = det(M) M^-T cross(a, b).
-    // ExtractFaces builds Face::normal the same way, so GetFaceNormal agrees
+    // WorldFace makes Face::normal the same way, so GetFaceNormal agrees
     // with it and the selector is at least self-consistent.
     //
     // Pinned rather than corrected: this is a placement bug, not a picking
