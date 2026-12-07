@@ -770,3 +770,47 @@ TEST_CASE("A blend nothing builds on names the edges that stop it",
               .empty());
   }
 }
+
+TEST_CASE("A blend whose edges each build alone names the few that do not "
+          "build together",
+          "[fillet][fit]") {
+  // Twelve edges, each fine alone; any set holding both 'E3' and 'E9' does
+  // not build (two walls meeting at a sliver of an angle, say).
+  std::vector<std::string> names;
+  for (int k = 0; k < 12; ++k)
+    names.push_back("E" + std::to_string(k));
+  const auto never = [] { return false; };
+  size_t builds = 0;
+  const auto together = [&](const std::vector<size_t>& ks) {
+    ++builds;
+    const bool a = std::find(ks.begin(), ks.end(), 3) != ks.end();
+    const bool b = std::find(ks.begin(), ks.end(), 9) != ks.end();
+    return !(a && b);
+  };
+  const std::string s = fit::StoppingEdges(
+      names, 0.002, [](size_t) { return true; }, never, 64, together);
+  CHECK(s == "; each edge builds alone at 0.002 mm, but 'E3' and 'E9' do "
+             "not build together: round them in separate blends");
+  CHECK(builds <= 48);
+  // two hundred edges, the pair far apart: found within the budget
+  names.clear();
+  for (int k = 0; k < 200; ++k)
+    names.push_back("E" + std::to_string(k));
+  builds = 0;
+  const auto far = [&](const std::vector<size_t>& ks) {
+    ++builds;
+    return !(std::find(ks.begin(), ks.end(), 37) != ks.end() &&
+             std::find(ks.begin(), ks.end(), 151) != ks.end());
+  };
+  CHECK(fit::StoppingEdges(
+            names, 0.1, [](size_t) { return true; }, never, 200, far) ==
+        "; each edge builds alone at 0.1 mm, but 'E37' and 'E151' do not "
+        "build together: round them in separate blends");
+  CHECK(builds <= 48);
+  names.resize(12);
+  // without the set predicate it says what it always said
+  CHECK(fit::StoppingEdges(
+            names, 0.002, [](size_t) { return true; }, never) ==
+        "; each edge builds alone at 0.002 mm, so it is the edges together "
+        "that do not");
+}

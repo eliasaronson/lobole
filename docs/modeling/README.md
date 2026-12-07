@@ -1770,11 +1770,17 @@ is past a bound that refuses.
 - nothing built: "… does not fit: no radius builds on these edges, down to
   <the least size tried> mm (<what the build at the asked size said>);
   fewer edges in one fillet usually builds", and, with several edges, which
-  of them stop it: each built alone at the least size tried, "alone at
-  0.002 mm, edge 'E' does not build either: leave it out", or "each edge
-  builds alone ..., so it is the edges together that do not"
+  of them stop it: each built alone at the least size tried, as the
+  search builds the whole set (the merged copy first, kept only valid and
+  of a volume its blends reach), "alone at 0.002 mm, edge 'E' does not
+  build either: leave it out". Where every edge builds alone, the set is
+  narrowed to a few that do not build together -- a chunk at a time left
+  out while the rest still fails, the chunks halving when none can go, at
+  most 48 builds -- and named: "each edge builds alone at 0.002 mm, but
+  'B' and 'C' do not build together: round them in separate blends"
   (`fit::StoppingEdges`; `[fit]`, `A blend nothing builds on names the
-  edges that stop it`).
+  edges that stop it`, `A blend whose edges each build alone names the few
+  that do not build together`).
 
 The answer is also a `FitHint` on the feature (`Feature::GetFitHint`, set
 and cleared with the error): `regen.failed[].fits`, the refusal's

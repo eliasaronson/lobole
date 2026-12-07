@@ -502,17 +502,38 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   // Nothing builds on several edges: which of them stop it, each blended
   // alone at the least size tried -- "these edges" names none, and one
   // edge of thirty is what to leave out.
+  // A subset is judged as the search judges the whole set: on the merged
+  // copy first, then on the body as it is, and kept only as the feature
+  // keeps a result (valid, of a volume its blends reach).
+  const auto subsetBuilds = [&](const std::vector<size_t>& ks, double size) {
+    std::vector<int> onB, asIs;
+    for (const size_t k : ks) {
+      if (k < onBase.size())
+        onB.push_back(onBase[k]);
+      asIs.push_back(indices[k]);
+    }
+    if (onB.size() == ks.size()) {
+      const CADShape built =
+          topo::EdgeBlendUnnamed(base.shape, onB, op, size, /*merge=*/false);
+      if (built.IsValid() && unkept(built, size).empty())
+        return true;
+    }
+    if (!merges && onB.size() == ks.size())
+      return false;
+    const CADShape built =
+        topo::EdgeBlendUnnamed(body->shape, asIs, op, size, /*merge=*/false);
+    return built.IsValid() && unkept(built, size).empty();
+  };
   std::string culprits;
   if (!answer->fits && !answer->alsoBuilds && !answer->stopped &&
       answer->fails < asked)
     culprits = fit::StoppingEdges(
         names, answer->fails,
-        [&](size_t k) {
-          const CADShape alone = topo::EdgeBlendUnnamed(
-              body->shape, {indices[k]}, op, answer->fails, /*merge=*/true);
-          return alone.IsValid() && Measure::InvalidReasons(alone).empty();
-        },
-        [] { return heavy::Cancelled(); });
+        [&](size_t k) { return subsetBuilds({k}, answer->fails); },
+        [] { return heavy::Cancelled(); }, 64,
+        [&](const std::vector<size_t>& ks) {
+          return subsetBuilds(ks, answer->fails);
+        });
   if (past)
     SetError(fit::BoundSentence(op, *answer, *past, failure.places) + culprits,
              fit::BoundHint(*answer));

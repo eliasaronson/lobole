@@ -1124,9 +1124,12 @@ std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
   return s + "; fewer edges in one " + what + " usually builds";
 }
 
-std::string StoppingEdges(const std::vector<std::string>& names, double size,
-                          const std::function<bool(size_t)>& buildsAlone,
-                          const std::function<bool()>& stop, size_t mostTried) {
+std::string StoppingEdges(
+    const std::vector<std::string>& names, double size,
+    const std::function<bool(size_t)>& buildsAlone,
+    const std::function<bool()>& stop, size_t mostTried,
+    const std::function<bool(const std::vector<size_t>&)>& buildsTogether,
+    size_t mostTogether) {
   if (names.size() < 2)
     return {};
   std::vector<std::string> stopping;
@@ -1139,6 +1142,58 @@ std::string StoppingEdges(const std::vector<std::string>& names, double size,
       stopping.push_back("'" + names[k] + "'");
   }
   const std::string at = Mm(size) + " mm";
+  if (stopping.empty() && tried == names.size() && buildsTogether) {
+    // Every edge builds alone: narrow the set that does not build together.
+    std::vector<size_t> set(names.size());
+    for (size_t k = 0; k < set.size(); ++k)
+      set[k] = k;
+    size_t builds = 0;
+    const auto fails = [&](const std::vector<size_t>& s) {
+      ++builds;
+      return !buildsTogether(s);
+    };
+    // Leave out a chunk at a time while what is left still fails, the
+    // chunks halving when none can go (delta debugging's complements).
+    size_t n = 2;
+    while (set.size() >= 2 && builds < mostTogether && !stop()) {
+      const size_t chunk = (set.size() + n - 1) / n;
+      bool reduced = false;
+      for (size_t i = 0; i * chunk < set.size(); ++i) {
+        if (builds >= mostTogether || stop())
+          break;
+        std::vector<size_t> rest;
+        for (size_t k = 0; k < set.size(); ++k)
+          if (k / chunk != i)
+            rest.push_back(set[k]);
+        if (rest.empty() || rest.size() == set.size())
+          continue;
+        if (fails(rest)) {
+          set = std::move(rest);
+          n = std::max<size_t>(n - 1, 2);
+          reduced = true;
+          break;
+        }
+      }
+      if (!reduced) {
+        if (n >= set.size())
+          break;
+        n = std::min(2 * n, set.size());
+      }
+    }
+    if (set.size() < names.size()) {
+      constexpr size_t kShown = 8;
+      std::string list;
+      for (size_t k = 0; k < set.size() && k < kShown; ++k)
+        list += std::string(k == 0                              ? ""
+                            : k + 1 == set.size() && k < kShown ? " and "
+                                                                : ", ") +
+                "'" + names[set[k]] + "'";
+      if (set.size() > kShown)
+        list += " and " + std::to_string(set.size() - kShown) + " more";
+      return "; each edge builds alone at " + at + ", but " + list +
+             " do not build together: round them in separate blends";
+    }
+  }
   if (stopping.empty())
     return tried == names.size()
                ? "; each edge builds alone at " + at +

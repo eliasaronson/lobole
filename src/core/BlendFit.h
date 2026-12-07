@@ -227,10 +227,21 @@ std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
 // "; each edge builds alone at 0.002 mm, so it is the edges together that
 // do not". Empty when there is one edge or the search was stopped before
 // it found anything.
-std::string StoppingEdges(const std::vector<std::string>& names, double size,
-                          const std::function<bool(size_t)>& buildsAlone,
-                          const std::function<bool()>& stop,
-                          size_t mostTried = 64);
+//
+// With `buildsTogether` (a set of indices builds at `size`), where every
+// edge builds alone the set is narrowed to a few that do not build
+// together -- halved while a half still fails, then one edge at a time left
+// out while the rest still fail, at most `mostTogether` builds (48: a few
+// minutes on a heavy body, where the search by hand took longer) -- and named:
+// "; each edge builds alone at 0.002 mm, but 'B' and 'C' do not build
+// together: round them in separate blends". A fillet over a walled diffuser
+// named nothing, and the generator bisected two hundred edges by hand.
+std::string StoppingEdges(
+    const std::vector<std::string>& names, double size,
+    const std::function<bool(size_t)>& buildsAlone,
+    const std::function<bool()>& stop, size_t mostTried = 64,
+    const std::function<bool(const std::vector<size_t>&)>& buildsTogether = {},
+    size_t mostTogether = 48);
 
 // The FitHint for the answer: param "radius" for both operations (the
 // feature's field), basis "built".
