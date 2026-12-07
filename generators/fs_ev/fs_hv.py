@@ -325,21 +325,28 @@ def junction_box(D, g, info):
     RD = "Discharge resistor (Arcol HS100 4K7 J)"
     D.part(RD, "aluminum_6061_t6", bought(
         "Arcol (Ohmite)", "HS100 4K7 J (100 W mounted, 4.7 kOhm, 1900 V "
-        "max working)", 62.0, "https://www.arcolresistors.com/",
-        "envelope ESTIMATED from the HS100's class: 72 x 48 x 27 over its "
-        "flanges; its mass the series' typical", verified=False),
-        mass_g=62.0)
+        "max working)", 115.0, "https://www.arcolresistors.com/ (HS "
+        "datasheet rev 12/14.08, vendor/arcol_hs/)",
+        "Arcol's HS datasheet: 88.0 long over the terminals (body 65.2), "
+        "47.5 wide, 24.1 high, holes on 35.0 x 37.0, 115 g. DRAWN STILL "
+        "as the old 72 x 48 x 27 envelope on two holes (the buy round "
+        "corrected the mass, not the drawing)", verified=True),
+        mass_g=115.0)
     items += _flange_item(D, RD, (1490.0, 1562.0), (44.0, 92.0), 25.0,
                           zf, [(1496.0, 68.0, "M4"), (1556.0, 68.0, "M4")],
                           look=SH.ALU)
     # discharge relay: normally closed, its coil held by the SDC
     RR = "Discharge relay (normally closed, 24 V coil)"
     D.part(RR, "plastic_black", bought(
-        "Gigavac", "GV200 series, form B (normally closed) contactor, "
-        "24 V coil", 120.0, "https://www.gigavac.com/", "a normally "
-        "closed HV contactor rated past 600 V DC; envelope and catalogue "
-        "designation ESTIMATED (to confirm with Gigavac/Sensata)",
-        verified=False), mass_g=120.0)
+        "Gigavac", "PNC113 MiniTACTOR, SPST-NC, 24 V coil (for HV "
+        "discharge)", 135.0, "https://res.cloudinary.com/fastron-"
+        "electronics/ (Gigavac PNC113 datasheet, vendor/gigavac_pnc113/)",
+        "the GV200 this row named is normally OPEN (its 'B'/'C' choose an "
+        "auxiliary contact): the PNC113 is Gigavac's normally closed one, "
+        "81.28 x 36.98 x 53.95 with M4 holes 71.9 apart, 135 g. DRAWN "
+        "STILL as the old 42 x 36 x 42 envelope (the buy round corrected "
+        "the designation and mass, not the drawing)", verified=True),
+        mass_g=135.0)
     items += _flange_item(D, RR, (1484.0, 1526.0), (4.0, 40.0), 42.0,
                           zf, [(1489.0, 22.0, "M4"), (1521.0, 22.0, "M4")])
     # the TSMP resistors: two Arcol HS10 15K J (10 W mounted), one per
@@ -347,10 +354,12 @@ def junction_box(D, g, info):
     # to the DC link through the HVD-side terminals)
     RT = "TSMP resistor (Arcol HS10 15K J)"
     D.part(RT, "aluminum_6061_t6", bought(
-        "Arcol (Ohmite)", "HS10 15K J (10 W mounted, 15 kOhm)", 2 * 6.0,
-        "https://www.arcolresistors.com/", "two, one per TSMP; envelope "
-        "ESTIMATED: 36 x 16 x 10 over the flanges", verified=False),
-        mass_g=12.0)
+        "Arcol (Ohmite)", "HS10 15K J (10 W mounted, 15 kOhm)", 2 * 4.0,
+        "https://www.arcolresistors.com/ (HS datasheet rev 12/14.08, "
+        "vendor/arcol_hs/)", "two, one per TSMP; Arcol's HS datasheet: "
+        "30.0 over the terminals (body 15.9), 16.5 wide, 8.8 high, 4 g "
+        "each; drawn 36 x 16 x 10 (6 mm longer)", verified=True),
+        mass_g=8.0)
     for k, yy in enumerate((-60.0, -40.0)):
         items += _flange_item(D, RT, (1404.0, 1440.0), (yy, yy + 16.0),
                               8.0, zf, [(1408.0, yy + 8.0, "M4"),
@@ -369,9 +378,13 @@ def junction_box(D, g, info):
     # the logger's TS+ sense fuse: 1 A 1000 V DC in an in-line holder
     SF = "Data logger sense fuse (Littelfuse SPXV001.T in an in-line holder)"
     D.part(SF, "plastic_black", bought(
-        "Littelfuse", "SPXV001.T (1 A, 1000 V DC, 10 x 38) in an in-line "
-        "holder", 20.0, None, "EV 4.6.5: the sense line's protection a "
-        "fuse; envelope ESTIMATED 20 x 56 x 15", verified=False),
+        "Littelfuse", "SPXV001.T (1 A, 1500 V DC, 10 x 85) in its LFPXV001 "
+        "holder", 20.0, "https://www.littelfuse.com/ (SPXV-S datasheet "
+        "rev 111022, vendor/littelfuse_spxv/)", "EV 4.6.5: the sense "
+        "line's protection a fuse. Littelfuse's datasheet: the SPXV is "
+        "dia 10.31 x 84.65 (1500 V DC; the 10 x 38 1000 V DC fuse is the "
+        "SPF, 0SPF001.T); the holder LFPXV001. DRAWN STILL as a 20 x 56 x "
+        "15 envelope: the fuse alone is 85 long", verified=False),
         mass_g=20.0)
     items += _flange_item(D, SF, (1384.0, 1400.0), (-60.0, -20.0), 12.0,
                           zf, [(1392.0, -56.0, "M4"), (1392.0, -24.0, "M4")])
@@ -547,10 +560,14 @@ def junction_box(D, g, info):
     # --- the glands: a hex nut inside, its dome under the floor ------------
     GL = "Cable gland (TS, nickel-plated brass)"
     D.part(GL, "aluminum_6061_t6", bought(
-        "Lapp", "SKINTOP MS-M BRUSH (EMC) M20 x 1.5 and M12 x 1.5 with "
-        "lock nuts: the shield contacted all round", 6 * 15.0, None,
-        "envelope ESTIMATED from Lapp's drawing (an M20's dome 24 dia, "
-        "22 long under the wall)", verified=False), mass_g=90.0)
+        "Lapp", "SKINTOP MS-M BRUSH (EMC) M20 x 1.5 (53112507) and, for "
+        "the M12s, SKINTOP MS-M M12 x 1.5 (53112000: the BRUSH starts at "
+        "M16), with lock nuts", 6 * 15.0, "https://products.lappgroup."
+        "com/ (DB53112680, vendor/lapp_skintop_ms_m_brush/)",
+        "Lapp's data sheets: M20 BRUSH AF 24 (26.4 over corners), 33 "
+        "overall, 8 of thread, clamps 7-13; M12 MS-M AF 16, 26.5 overall, "
+        "6.5 of thread, clamps 3.5-7; the domes' diameters and the masses "
+        "not given (15 g each ESTIMATED)", verified=False), mass_g=90.0)
     ends = {}
     for k, (ga, gb) in GLANDS.items():
         mm = GLAND_M[k]
@@ -1441,8 +1458,8 @@ GROUND_PATHS = [
      r"Push bar eyes|Rear jacking bar|Frame$|^Tab |Bodywork tabs|"
      r"Nose brackets|Undertray tabs|Wing mounts|^tab_|/tab_",
      "welded to the frame"),
-    (r"^susp_.*(wheel|hub|disc|bearings|wheelcentre)|^(wheel|hub|disc|"
-     r"bearings|wheelcentre)_", "turns with the wheel (EV 3.1.5: no "
+    (r"^susp_.*(rim|tire|hub|disc|bearings|wheelcentre)|^(rim|tire|hub|"
+     r"disc|bearings|wheelcentre)_", "turns with the wheel (EV 3.1.5: no "
      "ground needed)"),
     (r"^Accumulator/TSAC mounts|^Bracket |^Gusset ", "the TSAC's "
      "brackets: bolted on welded tabs"),
@@ -1523,9 +1540,13 @@ def bspd_sensor(D, runs):
     c = a + 0.5 * (b - a)
     D.part(BSPD_SENSOR, "plastic_black", bought(
         "LEM", "DHAB S/124 (2 channels: 75 A and 500 A, 5 V, open loop)",
-        35.0, "https://www.lem.com/", "a single pass-through for the "
-        "cable; envelope ESTIMATED 44 x 30 x 22 with an 11 mm aperture, "
-        "mass ESTIMATED", verified=False), mass_g=35.0)
+        82.0, "https://www.lem.com/sites/default/files/products_"
+        "datasheets/dhab_s124_v5.pdf", "a single pass-through for the "
+        "cable. LEM's datasheet (vendor/lem_dhab_s124/, with LEM's public "
+        "STEP 90.B6.99.118.0): 52.75 x 48.2 x 24, aperture dia 22.5, two "
+        "M4 holes, 82 g. DRAWN STILL as a 44 x 30 x 22 envelope with an "
+        "11 mm aperture (the buy round corrected the mass)",
+        verified=True), mass_g=82.0)
     od = SY.SC.CABLE["hv_dc_16"]["od_mm"]
     D.body(BSPD_SENSOR, dict(plate("housing", (c[0] - 14.0, c[1] - 22.0,
                                                c[2] - 11.0), (1, 0, 0),

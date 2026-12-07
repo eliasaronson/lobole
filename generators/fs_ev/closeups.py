@@ -28,6 +28,11 @@ OUT = os.path.join(ROOT, "scratch", "fs_ev")
 VIEWS = {
     "tyre": ((-650.0, 1250.0, 420.0), (0.0, 600.0, 190.0), ()),
     "tyre_section": ((0.0, 1500.0, 197.0), (0.0, 600.0, 197.0), ()),
+    # the dampers (Öhlins' STEP) on their rockers and frame tabs
+    "damper_front": ((-160.0, 700.0, 640.0), (15.0, 300.0, 300.0),
+                     ("Bodywork (car)",)),
+    "damper_rear": ((1300.0, 760.0, 620.0), (1420.0, 330.0, 270.0),
+                    ("Bodywork (car)", "Aero (car)")),
     "steering_wheel": ((760.0, 260.0, 760.0), (300.0, 0.0, 560.0),
                        ("Bodywork (car)",)),
     "steering_wheel_back": ((120.0, 420.0, 520.0), (300.0, 0.0, 560.0),

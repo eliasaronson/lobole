@@ -1523,7 +1523,8 @@ def routes_over_motion(d, D):
                d.call("list_occurrences")["occurrences"]}
         d.request("set_occurrence_flexible", {"id": occ[sub],
                                               "flexible": True})
-        wheels = [f"{sub}/wheel_{ax[0].upper()}{s}" for s in "LR"]
+        wheels = [f"{sub}/{wp}_{ax[0].upper()}{s}" for s in "LR"
+                  for wp in ("tire", "rim")]
         mine = [rn for rn, x in runs.items() if x["axle"] == ax]
         for rack, c in held:
             d.request("set_occurrence_configuration",

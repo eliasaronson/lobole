@@ -39,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import fs_hardpoints as H  # noqa: E402
+import vendor_step as VS  # noqa: E402
 import susp_hardware as HW  # noqa: E402
 from _lib import arc_through  # noqa: E402
 
@@ -834,6 +835,11 @@ def resolve_joints(d, axle, g):
                 gap = j.get("gap", row["B_mm"] + 3.0)
             else:
                 gap = j.get("gap", 0.0)
+            if OHLINS_BREP and j["key"] == "dmf":
+                # Öhlins' eyes are 12.7 wide over the lug (their drawing
+                # and STEP) round the 8 mm wide bearing: the clevis clears
+                # the lug by 0.5 mm a side
+                gap = max(gap, VS.OHLINS["eye_lug_w_mm"] + 1.0)
             j["gap_mm"] = float(gap)
             j["row"] = row
             j["side"] = s
@@ -909,6 +915,61 @@ def _twist_damper_eye(jd, jk):
             best = (r_, deg)
     jd["axis"] = H.unit(H.rodrigues(du * math.radians(best[1])) @ ax0)
     jd["eye_twist_deg"] = float(best[1])
+
+
+# Öhlins' model of the damper (vendor_step): set by the suspension stage
+# (stage_suspension.main) to the halves' BREP files, None to draw the
+# damper from DAMPER above
+OHLINS_BREP = None
+DAMPER_PLACED = {}
+
+
+def _ohlins_frame(toward, eye_axis, at, O, members=()):
+    """The rotation placing Öhlins' frame: its -y along `toward` (from this
+    eye to the other), its x (the eyes' axis) on the joint's axis made
+    square to it, and the reservoir (+z) on whichever side leaves it
+    farther from the frame's tubes and the suspension's members
+    (`members`: (a, b, radius) segments)."""
+    yv = -H.unit(np.asarray(toward, float))
+    ex = np.asarray(eye_axis, float)
+    ex = H.unit(ex - yv * (ex @ yv))
+    best = None
+    for sg in (1.0, -1.0):
+        x = ex * sg
+        z = np.cross(x, yv)
+        R = np.column_stack([x, yv, z])
+        # the reservoir's axis (y -55 to -105 at z 45) and the neck to it
+        pts = [np.asarray(at, float) + R @ np.asarray(q) for q in
+               O["reservoir_pts"]]
+        near = frame_members_near(pts, reach=200.0)
+        clear = min([_seg_near(rc, a, b)[0] - od / 2.0 for rc in pts
+                     for _, a, b, od, _ in near] +
+                    [_seg_near(rc, a, b)[0] - r for rc in pts
+                     for a, b, r in members] + [1e9])
+        if best is None or clear > best[0]:
+            best = (clear, R)
+    return best[1]
+
+
+def _euler_xyz_deg(R):
+    """import_step's rotate_deg: about the world X, then Y, then Z
+    (R = Rz Ry Rx)."""
+    ry = math.asin(max(-1.0, min(1.0, -R[2, 0])))
+    rx = math.atan2(R[2, 1], R[2, 2])
+    rz = math.atan2(R[1, 0], R[0, 0])
+    return [math.degrees(rx), math.degrees(ry), math.degrees(rz)]
+
+
+def _import_placed(B, path, R, t, name):
+    """Import a vendor file into the active part, turned by R and moved by
+    t (its own origin kept)."""
+    r = B.d.request("import_step", {
+        "path": path, "keep_origin": True, "up_axis": "none",
+        "placement": {"rotate_deg": _euler_xyz_deg(R),
+                      "translate_mm": [float(v) for v in t]}}, timeout=600)
+    if r.get("error") or (r.get("regen") or {}).get("failed"):
+        raise SystemExit(f"{name}: import_step: {r}")
+    return r
 
 
 def build_parts(B, axle, g, J):
@@ -1134,6 +1195,49 @@ def build_parts(B, axle, g, J):
                   j["c"] + dirn * (od / 2 + 3.0), DAMPER_EYE_LUG_D)
             s0 = od / 2 + 2.0
             Dm = DAMPER
+            e2e = float(np.linalg.norm(jt("rkd")["c"] - jt("dmf")["c"]))
+            if OHLINS_BREP:
+                # Öhlins' own model (vendor_step): this half placed on its
+                # eye, its eye's bore on the joint's axis
+                O = VS.OHLINS
+                seat_face = O["seat_face_from_shaft_eye_mm"]
+                if part == "damper_body":
+                    # the members that pass the damper: the wishbones'
+                    # legs, the pushrod, the tie rod (10 mm round each)
+                    segs = [(m(a_), m(b_), 10.0) for a_, b_ in (
+                        ("UIF", "UBJ"), ("UIR", "UBJ"), ("LIF", "LBJ"),
+                        ("LIR", "LBJ"), ("PRL", "RKP"), ("TRI", "TRO"))
+                        if g.get(a_) is not None and g.get(b_) is not None]
+                    R = _ohlins_frame(dirn, j["axis"], j["c"], O, segs)
+                    _import_placed(B, OHLINS_BREP["body"], R, j["c"],
+                                   "Öhlins TTX25 body")
+                    # the preload collar on the body's thread, drawn where
+                    # the spring's installed length puts it
+                    c_at = e2e - seat_face - Dm["spring_l"] - O["collar_l"]
+                    lo, hi = O["thread_from_frame_eye_mm"]
+                    if not lo <= c_at <= hi - O["collar_l"]:
+                        raise SystemExit(
+                            f"damper {ax}{s}: its collar at {c_at:.1f} mm "
+                            f"from the frame eye is off the thread "
+                            f"({lo}-{hi}): the spring does not fit")
+                    B.cyl("spring collar", j["c"] + dirn * c_at,
+                          j["c"] + dirn * (c_at + O["collar_l"]),
+                          O["collar_d"], Dm["body_d"])
+                    spring_at = (j["c"] + dirn * (c_at + O["collar_l"]),
+                                 dirn, Dm["spring_l"])
+                    DAMPER_PLACED[f"{ax}{s}"] = {
+                        "e2e_mm": round(e2e, 2), "collar_at_mm":
+                        round(c_at, 1), "reservoir_toward": [
+                            round(float(v), 3) for v in R[:, 2]]}
+                else:
+                    # the shaft's half: its eye on the rocker's, the file's
+                    # shaft eye (y = -e2e) at the origin of the placement
+                    R = _ohlins_frame(-dirn, j["axis"], j["c"], O)  # (no
+                    # reservoir on the shaft: either side)
+                    _import_placed(B, OHLINS_BREP["shaft"], R,
+                                   j["c"] + dirn * O["e2e_file_mm"],
+                                   "Öhlins TTX25 shaft")
+                continue
             if part == "damper_body":
                 e_rk = jt("rkd")["c"]
                 e2e = float(np.linalg.norm(e_rk - j["c"]))
@@ -1372,7 +1476,7 @@ def _hull(pts):
     return lo[:-1] + hi[:-1]
 
 
-def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
+def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
     """Place every part at identity (the wheels at their corners), mate
     the kinematics, relate the two sides; then the bought joints."""
     ax = axle[0].upper()
@@ -1405,6 +1509,8 @@ def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
         tr = {"position": L(wc), "orientation": q}
         for wp in wheel_parts:
             place(wp, nm=f"{wp}_{ax}{s}", transform=tr)
+        # the tire on the rim (its own purchase, mated on the bead seats)
+        place("tire", nm=f"tire_{ax}{s}", transform=tr)
     mates = {}
     calls = []
 
@@ -1429,6 +1535,8 @@ def build_assembly(d, axle, g, J, wheel_parts=("wheel", "wheelcentre")):
         for wp in wheel_parts:
             mate(f"{wp}_{s}", "fastened", (o("upright"), "spin"),
                  (o(wp), "spin"))
+        mate(f"tire_{s}", "fastened", (o("rim"), "bead seats"),
+             (o("tire"), "bead"))
         mate(f"rocker_{s}", "revolute", (ch, f"rocker_{s}"),
              (o("rocker"), "axis"))
         mate(f"damper_{s}", "slider", (o("damper_body"), "slide"),

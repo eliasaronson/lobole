@@ -5,20 +5,23 @@
 wheels.md, fs_spec TIRE_BOUGHT / RIM_BOUGHT).
 
 Modelled in the WHEEL's own frame: origin at the wheel centre, +Z the spin
-axis outboard (u in fs_corner.LAYOUT), so ONE part is placed at all four
+axis outboard (u in fs_corner.LAYOUT), so each part is placed at all four
 corners (the wheel is the same front and rear, and a rotation places it on
 either side: no mirror is needed for a body of revolution).
 
-- `wheel`: the Hoosier 43075 16.0x7.5-10 tire, a slick's carcass of
-  revolution (flat tread, square shoulders, the sidewall over the shells'
-  flange curls to the bead on their seats: TIRE_BOUGHT's OD, section and
-  tread widths; the carcass's walls typical, 9.5 under the tread and 6 at
-  the sidewall), weighed by its catalogue mass with a mass override; and the two Keizer spun shells, each revolved from the
-  section of Keizer's own STEP (KA-08-07-8 inner 10x6 "bc", KA-08-08-9 outer
-  10x1.25; scratch/fs_ev/vendor/keizer/step, traced through the axis by the
-  app's project_section at 0.05 mm), with the 12 x 0.281 in holes on the
-  6.750 in PCD. Their revolved volumes are 0.3 % over the STEP's (the holes
-  and the tracing): 1.33 + 0.52 kg of 3003 against Keizer's 1.31 + 0.51.
+The wheel is two purchases, so two parts and two BOM rows:
+
+- `tire`: the Hoosier 43075 16.0x7.5-10, a slick's carcass of revolution
+  (flat tread, square shoulders, the sidewall over the shells' flange curls
+  to the bead on their seats: TIRE_BOUGHT's OD, section and tread widths;
+  the carcass's walls typical, 9.5 under the tread and 6 at the sidewall),
+  weighed by its catalogue mass with a mass override; its `bead` frame is
+  mated on the rim's `bead seats`, and a press joint holds it there.
+- `rim`: the two Keizer spun shells (KA-08-07-8 inner 10x6 "bc", KA-08-08-9
+  outer 10x1.25), imported from Keizer's own STEP when it is in scratch
+  (vendor/keizer/step), turned onto our hole phase; else revolved from the
+  sections traced off that STEP (project_section at 0.05 mm) with the 12 x
+  0.281 in holes on the 6.750 in PCD (0.3 % over the STEP's volumes).
 - `wheelcentre`: ours, 7075-T6: a 0.25 in clamp ring between the shells'
   mounting flanges (the 12 holes), a tube out through the outer half's
   bore, and the face that bolts to the hub's flange (fs_corner LAYOUT
@@ -105,7 +108,8 @@ TIRE_R = TIRE["od_mm"] / 2.0                       # 205.75
 TIRE_HALF_W = TIRE["section_width_on_rim_mm"] / 2.0   # 105.5
 TIRE_SHOULDER_R = 13.0          # TIRE_HALF_W - 13 = 92.5 ~ the tread's 92.7
 TIRE_TREAD_T, TIRE_WALL_T = 9.5, 6.0
-_BEAD_R = 126.85                # on the seats (126.6-126.7), 0.15 over
+_BEAD_R = 126.75                # on the seats (126.63-126.72): the bead
+#                                 touches the seat (a press joint holds it)
 _FLANGE_U = 95.0                # the flanges' inner faces at 95.14-95.3
 _CURL_TOP = 140.3               # over the curl's 138.84
 _TIRE_OUTER = [((81.0, _BEAD_R), 0.0), ((89.4, _BEAD_R), 0.0),
@@ -169,7 +173,94 @@ def _thin(pts, tol):
     return a[:-1] + b[:-1]
 
 
-def build_wheel(app, name="wheel"):
+KEIZER_STEP = {          # Keizer's own STEPs (the CAD zips on the shell's
+    # product page, vendor/keizer/SOURCES.txt), unpacked into scratch: the
+    # shells are imported from them when they are there, revolved from the
+    # traced sections above when not (the build needs no network)
+    "inner": ("rim inner half", "Inner Half - 10x6.STEP", JOINT_U[0],
+              INNER_RZ),
+    "outer": ("rim outer half", "Outer Half - 10x1.25.STEP", JOINT_U[1],
+              OUTER_RZ)}
+KEIZER_DIR = None       # set by the caller: <scratch>/fs_ev/vendor/keizer/step
+
+
+def keizer_dir():
+    import os
+    if KEIZER_DIR:
+        return KEIZER_DIR
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.environ.get("LOBOLE_SCRATCH") or os.path.join(
+        here, "..", "..", "scratch")
+    return os.path.join(root, "fs_ev", "vendor", "keizer", "step")
+
+
+# The bead seats: where the tire's beads sit on the shells, u at the
+# seats' middle (the inner half's 81.8-89.6 inboard, the outer's 82.2-89.6
+# outboard): the tire's `bead` frame and the rim's `bead seats` frame are
+# both on the spin axis at the wheel's centre plane, the mate between them
+# the tire mounted (fs_suspension.build_assembly)
+BEAD_SEATS_U = (-85.7, 85.9)
+
+
+def build_rim(app, name="rim"):
+    """The two Keizer shells (one purchase: KA-08-07-8 + KA-08-08-9): from
+    Keizer's STEP when it is in scratch, else revolved from its traced
+    sections with the 12 bolt holes. Returns (part, how) -- how says which
+    for the receipt."""
+    import os
+    import corner_upright as U
+    from lobole.sdk import Plane
+    p = U.fresh_part(app, name)
+    xz = Plane.xz().json()
+    how = {}
+    sdir = keizer_dir()
+    for key, (body, fn, z0, rz) in KEIZER_STEP.items():
+        path = os.path.join(sdir, fn)
+        if os.path.exists(path):
+            app.call("set_active_part", part=name)
+            r = app.call("import_step", _timeout=600,
+                         path=os.path.abspath(path), keep_origin=True,
+                         up_axis="none",
+                         placement={"translate_mm": [0.0, 0.0, z0],
+                                    # its holes at 15 + 30 k deg: turned
+                                    # onto ours (0 + 30 k)
+                                    "rotate_deg": [0.0, 0.0, 15.0]})
+            if r.get("error"):
+                raise SystemExit(f"{body}: import_step: {r['error']}")
+            dg = r.get("digest") or {}
+            added = dg.get("delta", {}).get("added", [])
+            if len(added) != 1:
+                raise SystemExit(f"{body}: Keizer's STEP came in as "
+                                 f"{added}, not one body")
+            # (the body keeps the name of the file's product, Keizer's
+            # part number: renaming the Import feature does not rename it)
+            how[key] = {"from": "Keizer STEP " + fn, "body": added[0],
+                        "warning": r.get("warning")}
+        else:
+            U._revolve(p, body, _shell(rz, z0), xz)
+            how[key] = {"from": "revolved from the traced section (the "
+                        "STEP is not in " + sdir + ")", "body": body}
+    if any(v["from"].startswith("revolved") for v in how.values()):
+        holes(p, "rim bolt holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
+              RIM["bolt_pcd_mm"], RIM["bolts"], RIM["bolt_hole_mm"])
+    U._add(p, {"type": "Frame", "name": "spin", "kind": "explicit",
+               "origin": [0, 0, 0], "z_axis": [0, 0, 1],
+               "x_axis": [1, 0, 0]})
+    U._add(p, {"type": "Frame", "name": "bead seats", "kind": "explicit",
+               "origin": [0, 0, sum(BEAD_SEATS_U) / 2.0],
+               "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]})
+    # the shells: spun 3003 (2730 kg/m^3); no 3003 slug, 6061 is 2700
+    p.material("aluminum_6061_t6")
+    app.call("set_active_part", part=name)
+    for b in (v["body"] for v in how.values()):
+        app.call("set_appearance", body_name=b, color=[0.62, 0.62, 0.63],
+                 roughness=0.35, metallic=1.0)
+    return p, how
+
+
+def build_tire(app, name="tire"):
+    """The Hoosier 43075: the slick's section revolved, its beads on the
+    Keizer shells' seats; weighed by its catalogue mass (an override)."""
     import corner_upright as U
     from lobole.sdk import Plane
     p = U.fresh_part(app, name)
@@ -179,27 +270,16 @@ def build_wheel(app, name="wheel"):
     U._add(p, {"type": "Revolve", "name": "tire", "sketch_id": sk,
                "axis": {"kind": "z"}, "angle_deg": 360.0,
                "mode": "new_body"})
-    U._revolve(p, "rim inner half", _shell(INNER_RZ, JOINT_U[0]), xz)
-    U._revolve(p, "rim outer half", _shell(OUTER_RZ, JOINT_U[1]), xz)
-    holes(p, "rim bolt holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
-          RIM["bolt_pcd_mm"], RIM["bolts"], RIM["bolt_hole_mm"])
-    U._add(p, {"type": "Frame", "name": "spin", "kind": "explicit",
-               "origin": [0, 0, 0], "z_axis": [0, 0, 1],
-               "x_axis": [1, 0, 0]})
-    # the shells: spun 3003 (2730 kg/m^3); no 3003 slug, 6061 is 2700
-    p.material("aluminum_6061_t6")
+    U._add(p, {"type": "Frame", "name": "bead", "kind": "explicit",
+               "origin": [0, 0, sum(BEAD_SEATS_U) / 2.0],
+               "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]})
     app.call("set_active_part", part=name)
     app.call("set_material", body_name="tire", material="rubber")
-    app.call("set_active_part", part=name)
     app.call("set_mass_override", body_name="tire",
              mass_g=TIRE["mass_kg"] * 1000.0)
-    # how they look (no mass): the rubber near black and matt, the spun
-    # shells satin, not a mirror
+    # near black and matt
     app.call("set_appearance", body_name="tire", color=[0.018] * 3,
              roughness=0.85, metallic=0.0)
-    for b in ("rim inner half", "rim outer half"):
-        app.call("set_appearance", body_name=b, color=[0.62, 0.62, 0.63],
-                 roughness=0.35, metallic=1.0)
     return p
 
 

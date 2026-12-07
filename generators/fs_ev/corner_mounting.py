@@ -52,7 +52,7 @@ L = C.LAYOUT
 RIM = W.RIM
 
 # wheel to centre
-SHELL_FLANGE_T = 3.17           # each Keizer half's flange (their STEP)
+SHELL_FLANGE_T = 3.175          # each Keizer half's flange (0.125 in, their STEP)
 RIM_STACK = (W.JOINT_U[0] - SHELL_FLANGE_T, W.JOINT_U[1] + SHELL_FLANGE_T)
 RIM_BOLT = ("iso4762", "M6", 20.0)
 # centre to hub
@@ -411,5 +411,8 @@ def mount_axle(d, axle):
                             T2[f"bearings_{s}"], T2[f"{other}_{s}"])
         M.join_touching(d, "clamp", f"motor end cap {s} on the sleeve",
                         T2[f"motor end cap {s}"], T2[f"upright_mach_{s}"])
-        rows.append({"corner": s, "press": 2, "clamp": 1})
+        # the tire's beads seated on the shells' seats by its pressure
+        M.join_touching(d, "press", f"tire {s} on the rim's bead seats",
+                        T2[f"tire_{s}"], T2[f"rim_{s}"])
+        rows.append({"corner": s, "press": 3, "clamp": 1})
     return rows

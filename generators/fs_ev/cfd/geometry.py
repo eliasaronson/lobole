@@ -230,7 +230,7 @@ def patch_of(name):
         return "undertray"
     if name.startswith("Bodywork (car)/"):
         return "body"
-    if re.match(r"susp_(front|rear)/wheel_..-(tire|rim)|"
+    if re.match(r"susp_(front|rear)/(tire|rim)_..-|"
                 r"susp_(front|rear)/wheelcentre|susp_(front|rear)/hub_..-wheel", name):
         return "wheel_f" if name.startswith("susp_front") else "wheel_r"
     if name.startswith("susp_"):

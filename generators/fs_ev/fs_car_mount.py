@@ -1034,11 +1034,19 @@ SOURCES = [
                           "steel")),
     # corners
     ("wheelcentre", _m("machined", "7075-T6, ours (corner_wheel)")),
-    ("wheel", _b("Keizer Aluminum Wheels + Hoosier Tire",
-                 "Keizer 10 in 12-bolt shells KA-08-08-9 (10x1.25) + "
-                 "KA-08-07-8 (10x6 bc); Hoosier 43075 16.0x7.5-10 R20",
-                 why="the bought wheel: two vendors' parts in one modelled "
-                 "part (tire and shells)")),
+    ("rim", _b("Keizer Aluminum Wheels", "10 in 12-bolt spun shells "
+               "KA-08-08-9 (outer 10x1.25) + KA-08-07-8 (inner 10x6 bc)",
+               1822.0, url="https://keizerwheels.com/product/10-fsae-12-"
+               "bolt-shell/", why="the pair of halves one wheel takes "
+               "(1.310 + 0.512 kg, Keizer's drawings); modelled from "
+               "Keizer's own STEP (vendor/keizer/step) where it is in "
+               "scratch")),
+    ("tire", _b("Hoosier Racing Tire", "43075 16.0x7.5-10 R20 (LC0 "
+                "43075LC0 for cold events)", 3630.0,
+                url="https://www.hoosiertire.com/hubfs/2026%20Spec%20Tire"
+                "%20Catalog.pdf", why="8 lb (Hoosier's 2026 spec "
+                "catalogue, FSAE table); its beads pressed on the rim's "
+                "seats")),
     ("upright_mach_", _m("machined", "7075-T6 (corner_upright.machined)")),
     ("motor_", _b("AMK Arnold Müller", "DD5-14-10-POW-18600-B5", 3550.0)),
     ("bearings_", _b("SKF", "71816 CDGB/P4 + 61814-2RS1 (a pair a corner)",

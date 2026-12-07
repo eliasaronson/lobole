@@ -217,7 +217,8 @@ def system_of(lf):
         return "frame"
     if top.startswith("susp_"):
         if part.startswith(("upright_mach", "motor", "bearings", "hub",
-                            "disc", "caliper", "wheel", "Motor end cap")):
+                            "disc", "caliper", "rim", "tire", "wheelcentre",
+                            "Motor end cap")):
             return "corners"
         return "suspension"
     if top.startswith("Accumulator"):
@@ -316,7 +317,7 @@ def systems_group(part):
     return "fasteners" if part.startswith("ISO ") else "other"
 
 
-BOUGHT = ("motor_", "bearings_", "caliper_", "wheel", "ISO ",
+BOUGHT = ("motor_", "bearings_", "caliper_", "rim", "tire", "ISO ",
           "damper_", "Master cylinder", "Brake reservoir", "Balance bar",
           "Segment 2",
           "TSAC AIR (TE", "TSAC main fuse", "TSAC precharge", "TSAC IMD",

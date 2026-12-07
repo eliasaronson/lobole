@@ -28,7 +28,7 @@ RULES = [
     ("Wishbones and links", r"^(lca|uca|tierod|pushrod|droplink)_"),
     ("Rockers, dampers, ARB", r"^(rocker|damper_body|damper_shaft|"
      r"damper_spring|arb)_"),
-    ("Wheels", r"^wheel(centre)?$"),
+    ("Wheels", r"^(wheelcentre|rim|tire)$"),
     ("Uprights, hubs, motors", r"^(upright|upright_mach|hub|bearings|"
      r"motor)_|^Motor end cap|^Planetary|^planet|^sun_|^ring_"),
     ("Brakes", r"^(disc|caliper)_|^Brake pedal|^Master cylinder|"

@@ -461,7 +461,7 @@ def clearance(d, rec, rows):
     low = []
     for lf in rows:
         for z, bn in lf.get("low", []):
-            if lf["part"].startswith("wheel") and bn == "tire":
+            if lf["part"] == "tire":
                 continue
             if lf["system"] == "driver":
                 continue
@@ -516,6 +516,12 @@ def clearance(d, rec, rows):
 DESIGNED = [
     (("damper_body_", "damper_shaft_"), "the damper's shaft inside its body "
      "(telescopic)"),
+    # Öhlins' eyes (their STEP) are bored 15.97 / 15.98 for the spherical
+    # bearing Öhlins presses in: the joint's GE 8 E (16.00) is that bearing
+    (("damper_body_", "GE 8 E"), "the eye's spherical bearing pressed into "
+     "Öhlins' eye (bore 15.97 on the 16.00 ring)"),
+    (("damper_shaft_", "GE 8 E"), "the eye's spherical bearing pressed into "
+     "Öhlins' eye (bore 15.98 on the 16.00 ring)"),
     (("Pedal box", "Master cylinder"), "the master cylinders bolted through "
      "the pedal box's front plate (envelopes)"),
     # (the driver's own occurrence, by its whole name: "Driver" as a

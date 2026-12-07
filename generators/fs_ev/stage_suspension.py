@@ -472,12 +472,28 @@ def main():
     from lobole.sdk import App
     import corner_wheel as W
     t = time.time()
-    W.build_wheel(App(d))
+    _, rim_how = W.build_rim(App(d))
+    W.build_tire(App(d))
     W.build_centre(App(d))
     tm.step("wheel and centre", t)
+    # the dampers: Öhlins' own model (vendor_step) only when asked for
+    # (FS_EV_VENDOR_DAMPER=1): it does not fit the rocker layout yet (the
+    # pushrod through its spring, its reservoir in the frame or the upper
+    # wishbone: README "The bought parts from their vendors' CAD"), so the
+    # car is built with the drawn damper until the layout makes room
+    import vendor_step as VS
+    t = time.time()
+    FS.OHLINS_BREP = VS.ohlins_breps(d) if os.environ.get(
+        "FS_EV_VENDOR_DAMPER") == "1" else None
+    tm.step("Öhlins model (cache)", t)
     receipt = {"what": "FS EV suspension, phase 4", "axles": {},
                "hardpoints": "generators/fs_ev/fs_hardpoints.json",
-               "timing": tm.rows}
+               "timing": tm.rows, "rim_from": rim_how,
+               "damper_from": ("Öhlins' STEP (vendor_step.OHLINS: " +
+                               VS.OHLINS["url"] + ")") if FS.OHLINS_BREP
+               else "drawn (FS_EV_VENDOR_DAMPER=1 imports Öhlins' STEP "
+               "from vendor/ohlins_ttx25_fsae: it does not fit the rocker "
+               "layout yet)", "dampers": FS.DAMPER_PLACED}
     for axle in args.axles.split(","):
         ax = axle[0].upper()
         g = FS.corner_geometry(axle)
@@ -674,11 +690,13 @@ def main():
         for sname in (["steer_droop", "steer_static", "steer_bump"] if front
                       else ["heave"]):
             for s in FS.SIDES:
-                for other in ("uca", "lca", "tierod", "pushrod"):
+                for wp, other in ((wp, o) for wp in ("rim", "tire")
+                                  for o in ("uca", "lca", "tierod",
+                                            "pushrod")):
                     rr = d.call("add_requirement",
-                                name=f"{axle} wheel {s} clears {other} ({sname})",
+                                name=f"{axle} {wp} {s} clears {other} ({sname})",
                                 measure={"kind": "clearance", "document": doc,
-                                         "a": occ[f"wheel_{ax}{s}"],
+                                         "a": occ[f"{wp}_{ax}{s}"],
                                          "b": occ[f"{other}_{ax}{s}"],
                                          # mesh: the bought wheel's spun
                                          # shells and carcass are hundreds of

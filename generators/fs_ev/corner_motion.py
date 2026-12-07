@@ -43,7 +43,7 @@ STUDIES = {"front": ("lock_rebound", "lock_static", "lock_bump"),
 WHEEL_MIN_MM = 5.0      # T 2.6.4
 CORNER_MIN_MM = 2.0     # packaging (corner_assembly's members' bound)
 SCREEN_MM = 15.0        # boxes further apart than bound + this: not measured
-CORNER = ("wheel_{s}", "upright_mach_{s}", "motor_{s}", "motor end cap {s}",
+CORNER = ("rim_{s}", "tire_{s}", "upright_mach_{s}", "motor_{s}", "motor end cap {s}",
           "caliper_{s}", "disc_{s}")
 AT_BALL_JOINTS = ("lca", "uca", "tierod")
 
@@ -226,7 +226,7 @@ def run(d, axles=("front", "rear"), clock=None):
                 for (a, b), (g, i) in sorted(pairs.items()):
                     if a == up and (b in links or b in rings):
                         continue
-                    wheel = name_of[a].startswith("wheel_")
+                    wheel = name_of[a].startswith(("rim_", "tire_"))
                     bound = WHEEL_MIN_MM if wheel else CORNER_MIN_MM
                     if g >= bound + SCREEN_MM:
                         continue
@@ -459,7 +459,7 @@ def car_wheels_over_motion(d, rack_mm=None, samples=9, margin=25.0,
                     r = d.call("interference", a=f"{sid}/{cid}",
                                b=int(path) if path.isdigit() else path,
                                mode="exact")
-                    wheel = corner[cid]["name"].startswith("wheel_")
+                    wheel = corner[cid]["name"].startswith(("rim_", "tire_"))
                     pairs.append({
                         "axle": axle, "rack_mm": rack, "sample": k,
                         "corner": corner[cid]["name"],

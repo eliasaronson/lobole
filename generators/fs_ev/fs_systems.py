@@ -516,8 +516,15 @@ def ts_bay(D, g):
         "(PDK 205481)", INV["mass_g"],
         "https://www.amk-motion.com/amk-dokucd/dokucd/en/content/resources/"
         "pdf-dateien/pdk_205481_kw26-s5-fse-4q_en_.pdf",
-        "envelope from the data sheet's dimensional drawing (no STEP "
-        "published); the catalogue mass by override"), mirror=True,
+        "envelope from the data sheet's dimensional drawing; AMK's STEP "
+        "of the R25 4Q unit (amk-motion.com FSE R25 documentation, "
+        "step-file_inverter_47541_4q_r25.zip, vendor/amk_fse_r25/: 208 "
+        "solids, read for the check, not placed) is two units on one 339 x "
+        "180 x 20 cold plate (as drawn), one above and one below it: 341 x "
+        "186 x 244.5, each unit 112.2 over the plate (drawn 111, 131 with "
+        "the plate): the envelope holds it; the catalogue mass by "
+        "override"),
+        mirror=True,
         mass_g=INV["mass_g"])
     pl, pw, ph = INV["plate"]
     yc = 99.5
@@ -943,13 +950,21 @@ def lv_plate(D, g):
         "(product description); mass from a retailer's 1.2 lb"),
         (936.0, -200.0), (137.5, 210.0, 37.2), 540.0)
     DCDC = ("DC-DC 24-12 V (for the VCU and the dash)", bought(
-        "MEAN WELL", "SD-25B-12", None, None, "envelope ESTIMATED (78 x 51 "
-        "x 28 mm, not from the data sheet); the VCU200 and the AiM dash "
-        "take 9-16 V", verified=False), (948.0, 20.0), (78.0, 51.0, 28.0),
+        "MEAN WELL", "SD-25B-12", None, "https://www.meanwell.com/Upload/"
+        "PDF/SD-25/SD-25-SPEC.PDF", "MEAN WELL's spec: 99 x 97 x 36 "
+        "(case 905), holes 89 x 55.5; 0.38 kg packed. DRAWN STILL as the "
+        "estimated 78 x 51 x 28 (on the LV plate, which the LV loom's "
+        "round owns); the VCU200 and the AiM dash take 9-16 V",
+        verified=True), (948.0, 20.0), (78.0, 51.0, 28.0),
         200.0)
     FUSE = ("LV fuse and relay box", bought(
-        "Blue Sea Systems", "5045 (ST blade fuse block, 6 circuits)", None,
-        None, "envelope ESTIMATED (89 x 100 x 41 mm)", verified=False),
+        "Blue Sea Systems", "5045 (ST blade fuse block, 4 circuits; the "
+        "6-circuit blocks are 5025/5028/5033)", None,
+        "https://www.bluesea.com/ (dimensioned drawing 5045.pdf, "
+        "vendor/bluesea_5045/)", "Blue Sea's drawing: 92.5 x 43.8 x 32.5, "
+        "#8 screws on 65.1, a 10-32 stud; DRAWN STILL as the estimated "
+        "80 x 100 x 41 (a fuse and relay box, the LV loom's round's)",
+        verified=False),
         (1043.0, 20.0), (80.0, 100.0, 41.0), 200.0)
     BSPD = ("BSPD (standalone board)", made(
         "printed", "PETG housing for the team's BSPD board (T 11.6: "
@@ -1266,7 +1281,10 @@ def cooling(D, g):
         "https://www.setrab.com/products-overview/proline-std-cooler/",
         "the core block, the two end tanks (rounded ends), the hose tails "
         "and the lugs; the end tanks' size and the mass (1.1 kg dry + "
-        "0.35 L water) ESTIMATED", verified=False),
+        "0.35 L water) ESTIMATED. Setrab's catalogue (vendor/"
+        "setrab_proline/): series 6, 50 deep, the end tanks ~32.5 wide "
+        "(drawn 20), M22 ports; no 154 mm core height in the series (122: "
+        "50-616, 1.04 kg; 146: 50-619, 1.20 kg)", verified=False),
         mirror=True, mass_g=1450.0)
     D.body(R, box("core", RAD["core_x"], (ry0 + 3.0, ry1 - 3.0),
                   (rz0 + tk, rz1 - tk)))
@@ -1431,8 +1449,10 @@ def cooling(D, g):
         "12-28 V, 2.5 A, 37 L/min free, 0.85 bar shut-off: the motor's "
         "can, the pump's head with its axial inlet and radial outlet "
         "spigots (20 mm: Davies Craig's listing, not a drawing), its "
-        "2-pin plug; the sizes are from photographs, ESTIMATED",
-        verified=False), mirror=True, mass_g=570.0)
+        "2-pin plug; the sizes are from photographs, ESTIMATED (Davies "
+        "Craig publishes no dimensions; 570 g and barbs for 19 mm ID hose "
+        "confirmed by its spec table)", verified=True), mirror=True,
+        mass_g=570.0)
     TP = "Pump tabs (frame weld-on)"
     D.part(TP, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
@@ -1546,9 +1566,9 @@ def cooling(D, g):
         "(GT2i ref. 56062)", None, "https://www.vividracing.com/obp-"
         "motorsport-05l-round-bulkhead-mount-oil-catch-tank-p-154753734.html",
         "dia 90 x 90 mm, 13 mm push-on (retailer): the spun can (1.5 mm), "
-        "its lid with the inlet and the breather, the bracket; mass not "
-        "found (350 g ESTIMATED)", verified=False), mirror=True,
-        mass_g=350.0)
+        "its lid with the inlet and the breather, the bracket; 0.3 kg "
+        "(retailers' figure; OBP publishes none)", verified=False),
+        mirror=True, mass_g=300.0)
     # (40 mm higher than the first layout: the rear motor's return comes
     # down to its clip on the rear bay's diagonal under it)
     CZ = 40.0
@@ -2089,9 +2109,11 @@ def safety(D, g):
     SWP = "Battery isolator (Hella 6EK 002 843-052)"
     D.part(SWP, "plastic_white", bought(
         "HELLA", "6EK 002 843-052 (battery master switch, removable red "
-        "key)", None, "https://www.hella.co.nz/", "12/24 V, 150 A "
-        "continuous, 24 mm mounting hole; envelope ESTIMATED (no drawing): "
-        "front plate 64 x 50 x 4, the key 50 wide, the body dia 50 x 55",
+        "key)", None, "https://www.hella.co.nz/ (outline drawing, vendor/"
+        "hella_6ek002843052/)", "12/24 V, 150 A continuous; HELLA's "
+        "outline: a ROUND front dia 57, the key 66 proud, 40 deep behind "
+        "the panel, M10 studs, cut-out dia 24 with two holes on 38. DRAWN "
+        "STILL as the estimated 64 x 50 plate and dia 50 x 55 body",
         verified=False), mass_g=160.0)
     D.parts[SWP]["occurrences"] = [(0.0, 0.0, 0.0),
                                    (sw[1][1] - sw[0][1], 0.0, 0.0)]
@@ -2125,10 +2147,13 @@ def safety(D, g):
                    why=f"{nm} to the panel")
     TJ = "TS measuring point socket (4 mm, shrouded)"
     D.part(TJ, "plastic_white", bought(
-        "Staubli", "SLB4-F/N (4 mm shrouded panel socket)", None, None,
-        "envelope ESTIMATED: dia 12 through the panel, 30 long; EV 4.7: "
-        "two TSMPs and a GND socket next to the master switches",
-        verified=False), mass_g=36.0)
+        "Staubli", "SLB4-F/N-X (49.7044; was SLB4-F/N), 4 mm shrouded "
+        "panel socket", None, "https://www.staubli.com/content/dam/ecs/"
+        "technical-documentation/datasheets/TM/49.7044_en.pdf",
+        "Stäubli's datasheet: flange dia 14.5 x 2, 31 behind it, M12x0.75, "
+        "the panel's hole dia 12.1 with an 11 flat (drawn dia 12 x 30: "
+        "confirmed within 1 mm); EV 4.7: two TSMPs and a GND socket next "
+        "to the master switches", verified=True), mass_g=36.0)
     # EV 4.7.8: the GND socket black; the TSMPs red, marked "TS+" and
     # "TS-" on the panel's orange field (EV 4.7.4)
     jl = {"TSMP +": SH.RED, "TSMP -": SH.RED, "GND": SH.BLACK}
@@ -2294,9 +2319,13 @@ def safety(D, g):
     # --- brake light (T 6.3): rear, on the centre line --------------------
     BL = "Brake light (Hella 2DA 980 887-411, 24 V)"
     D.part(BL, "plastic_white", bought(
-        "HELLA", "2DA 980 887-411", None, None, "24 V slimline LED stop "
-        "lamp; envelope ESTIMATED 150 x 30 x 25 mm, lit area 140 x 18 "
-        "assumed (not confirmed >= 15 cm2)", verified=False), mass_g=120.0)
+        "HELLA", "2DA 980 887-411", None, "https://www.hella.co.nz/ "
+        "(drawings, vendor/hella_2da980887411/)", "24 V slimline LED "
+        "stop lamp, ECE R7 S3. HELLA's drawing: 283 x 25 x 11, two dia 2.8 "
+        "holes on 265 (DRAWN STILL as the estimated 150 x 30 x 25: the "
+        "TSAL/brake-light round's); lit area not published (140 x 18 "
+        "assumed, not confirmed >= 15 cm2)", verified=False),
+        mass_g=120.0)
     tb = tab(D, g, TT, "Rear top", (1716.0, 0.0, 330.0), (1, 0, 0), [-26.0],
              hole_a=(-40.0, 40.0), name="brake light tab")
     xp = float(tb["o"][0])
@@ -2995,8 +3024,10 @@ def accelerator(D, g, pd):
         "TE Connectivity", "XPM10 (M10x1, 0-200 bar)", 20.0,
         "https://www.mouser.com/datasheet/2/418/7/ENG_DS_XPM10_A5-2075561."
         "pdf", "flush-diaphragm M10x1; an inline amplifier in the harness; "
-        "envelope dia 19 x 45 (hex and connector) ESTIMATED; the part is "
-        "the pair"), mass_g=40.0)
+        "TE's datasheet (03/2020, vendor/te_xpm10/): hex 15 AF, the M10x1 "
+        "thread 14.5, 7-28 above the hex by version, < 20 g without "
+        "cable: the drawn dia 19 x 45 holds the larger versions; the part "
+        "is the pair"), mass_g=40.0)
     D.parts[BS]["source"].pop("catalogue_mass_g", None)
     for k, x in enumerate((mx0 + 10.0, mx0 + 30.0)):
         D.joint("clamp", (BS, (x, my0 + 17.5, mz1 - 5.0), "cylinder", 5.0,

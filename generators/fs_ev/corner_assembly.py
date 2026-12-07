@@ -282,7 +282,7 @@ def run_axle(app, d, g_gear, clock, axle):
         reqs.append(app.require(
             f"rim clears {part} T 2.6.4",
             {"kind": "clearance", "document": asm_id,
-             "a": occs[f"wheel_{sx}"], "b": new[part], "mode": "exact"},
+             "a": occs[f"rim_{sx}"], "b": new[part], "mode": "exact"},
             at_least=5.0, source="T 2.6.4"))
     # the caliper ends inside the wheel: >= 3 mm to the wheel's centre
     reqs.append(app.require(
