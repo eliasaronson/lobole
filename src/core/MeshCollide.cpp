@@ -14,7 +14,11 @@
 #include <mutex>
 #include <unordered_map>
 
+#include <BRepAdaptor_Surface.hxx>
+#include <GeomAbs_SurfaceType.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_TShape.hxx>
 
@@ -346,6 +350,46 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
   mesh->m_centre = 0.5 * (lo + hi);
   mesh->m_halfDiagonal = 0.5 * glm::length(hi - lo);
   mesh->m_deflection = stated ? deflectionMm : glm::length(hi - lo) * 0.002;
+  {
+    // Which faces are planes, by the explorer's order the triangles' face
+    // ids follow (CADShape::GenerateMesh).
+    std::vector<uint8_t> plane;
+    bool any = false;
+    for (TopExp_Explorer fx(shape.GetShape(), TopAbs_FACE); fx.More();
+         fx.Next()) {
+      const bool isPlane =
+          BRepAdaptor_Surface(TopoDS::Face(fx.Current())).GetType() ==
+          GeomAbs_Plane;
+      plane.push_back(isPlane ? 1 : 0);
+      any = any || isPlane;
+    }
+    if (any) {
+      // each plane triangle's edges another triangle of its face shares
+      std::map<std::pair<uint32_t, uint32_t>, int> uses;
+      const auto key = [](uint32_t a, uint32_t b) {
+        return std::pair<uint32_t, uint32_t>{std::min(a, b), std::max(a, b)};
+      };
+      const auto onPlane = [&](size_t t) {
+        const uint32_t f = mesh->m_tris[t].face;
+        return f < plane.size() && plane[f];
+      };
+      for (size_t t = 0; t < mesh->m_tris.size(); t++)
+        if (onPlane(t))
+          for (int k = 0; k < 3; k++)
+            uses[key(tess.indices[3 * t + k],
+                     tess.indices[3 * t + (k + 1) % 3])]++;
+      for (size_t t = 0; t < mesh->m_tris.size(); t++)
+        if (onPlane(t))
+          for (int k = 0; k < 3; k++)
+            if (uses[key(tess.indices[3 * t + k],
+                         tess.indices[3 * t + (k + 1) % 3])] >= 2)
+              mesh->m_tris[t].inner |= static_cast<uint8_t>(1u << k);
+      mesh->m_planeFace = std::move(plane);
+    }
+    // a float's half ulp at the farthest vertex, three of them
+    const double far = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
+    mesh->m_planeEps = 3.0 * 6e-8 * far + 1e-9;
+  }
 
   mesh->m_order.resize(mesh->m_tris.size());
   for (uint32_t i = 0; i < mesh->m_order.size(); i++)
@@ -1115,6 +1159,81 @@ double Mesh::DistanceTo(const glm::dvec3& point, double below) const {
   if (best2 >= start2)
     return std::numeric_limits<double>::infinity();
   return std::sqrt(best2);
+}
+
+double Mesh::DistanceLessDeflection(const glm::dvec3& point,
+                                    double upper) const {
+  if (m_planeFace.empty())
+    return DistanceTo(point) - m_deflection;
+  if (m_tris.empty() || m_nodes.empty())
+    return std::numeric_limits<double>::infinity();
+  double best = upper;
+  const auto boxD = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
+    const glm::dvec3 d = glm::max(glm::max(lo - point, point - hi), 0.0);
+    return std::sqrt(glm::dot(d, d));
+  };
+  std::vector<uint32_t> stack{0};
+  while (!stack.empty()) {
+    const Node& n = m_nodes[stack.back()];
+    stack.pop_back();
+    // no triangle in it is nearer, less the most any is off
+    if (boxD(n.lo, n.hi) - m_deflection >= best)
+      continue;
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& t = m_tris[m_order[n.start + i]];
+        if (boxD(t.lo, t.hi) - m_deflection >= best)
+          continue;
+        const glm::dvec3 q = ClosestOnTriangle(point, t.a, t.b, t.c);
+        const double d = glm::length(q - point);
+        double off = m_deflection;
+        if (t.face < m_planeFace.size() && m_planeFace[t.face]) {
+          // The point's foot on the plane inside the triangle (or on its
+          // edge): the true face holds it too -- a chord of a convex
+          // boundary cuts inside the face, and a hole's chord over it only
+          // makes the mesh nearer than the face. A foot outside the
+          // triangle, past a chord, may be nearer the true face's edge.
+          const glm::dvec3 e0 = t.b - t.a, e1 = t.c - t.a, w = point - t.a;
+          const double d00 = glm::dot(e0, e0), d01 = glm::dot(e0, e1),
+                       d11 = glm::dot(e1, e1), d20 = glm::dot(w, e0),
+                       d21 = glm::dot(w, e1);
+          const double den = d00 * d11 - d01 * d01;
+          if (den > 0.0) {
+            const double v = (d11 * d20 - d01 * d21) / den;
+            const double u = (d00 * d21 - d01 * d20) / den;
+            // (the dot products with e0, e1 are those of the foot: the
+            // normal component drops out)
+            if (v >= -1e-9 && u >= -1e-9 && 1.0 - u - v >= -1e-9) {
+              off = m_planeEps;
+            } else {
+              // Outside: its nearest point is on an edge. One shared with
+              // another triangle of the plane is no chord, and the plane
+              // there is as exact (a vertex is left at the deflection).
+              const glm::dvec3 vs[3] = {t.a, t.b, t.c};
+              for (int k = 0; k < 3; k++) {
+                if (!(t.inner & (1u << k)))
+                  continue;
+                const glm::dvec3 p0 = vs[k], p1 = vs[(k + 1) % 3];
+                const glm::dvec3 e = p1 - p0;
+                const double f = glm::dot(q - p0, e) / glm::dot(e, e);
+                if (f > 1e-9 && f < 1.0 - 1e-9 &&
+                    glm::length(q - (p0 + f * e)) <= 1e-9 * (1.0 + d))
+                  off = m_planeEps;
+              }
+            }
+          }
+        }
+        best = std::min(best, d - off);
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    const bool leftFirst = boxD(l.lo, l.hi) <= boxD(r.lo, r.hi);
+    stack.push_back(leftFirst ? n.right : n.left);
+    stack.push_back(leftFirst ? n.left : n.right);
+  }
+  return best;
 }
 
 Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {

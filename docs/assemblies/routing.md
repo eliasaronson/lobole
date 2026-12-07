@@ -383,8 +383,14 @@ meshes, ordered by path, immutable -- what a solve is handed and may ask
 from any thread. The run is measured as its branches' centrelines at
 2 mm at most, each point's distance to every body whose box is within
 reach (`collide::Mesh::DistanceTo` on the body's cached mesh, `Contains`
-for a point inside it), less the tube's radius and the mesh's deflection
--- so a gap it passes is a gap the part has. A stop's own part is not
+for a point inside it), less the tube's radius and what the mesh may be
+off the body there -- so a gap it passes is a gap the part has. That is
+the body's deflection, except where the nearest triangles are a plane's
+and the point's foot falls on them (or on an edge two of them share): a
+plane meshes exactly, so a hose under a 2 m flat panel is measured to the
+panel, not to the panel less the 4 mm its size lets its curved faces be
+meshed to (`collide::Mesh::DistanceLessDeflection`, asked only for a gap
+that would be the least so far; the row says "to a plane of it"). A stop's own part is not
 measured, nor anything within a stop's stub (and a diameter) of it along
 the run: the fitting it ends in, the clip it passes. The row names the
 nearest body and where; `route_report`'s `nearest` lists the five

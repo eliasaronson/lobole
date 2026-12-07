@@ -120,8 +120,17 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
         d = l.mesh->DistanceTo(local);
       if (!std::isfinite(d) && !inside)
         continue;
-      const double gap = inside ? -(std::isfinite(d) ? d : 0.0) - pt.radius
-                                : d - pt.radius - defl;
+      double gap = inside ? -(std::isfinite(d) ? d : 0.0) - pt.radius
+                          : d - pt.radius - defl;
+      // A gap that would be the least so far, to a body with planes: what
+      // the triangles it is nearest may be off their faces, which on a
+      // plane is nothing (collide::Mesh::DistanceLessDeflection).
+      double offHere = defl;
+      if (!inside && gap < bestHere && l.mesh->HasPlanes()) {
+        const double e = l.mesh->DistanceLessDeflection(local, d);
+        offHere = d - e;
+        gap = e - pt.radius;
+      }
       if (gap < bestHere) {
         bestHere = gap;
         g.any = true;
@@ -130,7 +139,7 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
         g.leaf = li;
         g.at = pt.p;
         g.inside = inside;
-        g.deflectionMm = defl;
+        g.deflectionMm = inside ? defl : offHere;
         if (gap < stopBelowMm && perLeaf == nullptr)
           return g;
       }
@@ -406,9 +415,12 @@ Check ClearanceCheck(const Route& r, const FieldGap& g, double limitMm,
   c.note = (g.inside ? "the run passes through '" + g.body + "'"
                      : "the run's surface is " + Fmt(g.gapMm) + " mm from '" +
                            g.body + "'") +
-           " (to its mesh, less its " + Fmt(g.deflectionMm) +
-           " mm deflection; without sag); the " + KindName(r.kind) + " keeps " +
-           Fmt(limitMm) + " mm clear";
+           (g.inside || g.deflectionMm > 0.01
+                ? " (to its mesh, less its " + Fmt(g.deflectionMm) +
+                      " mm deflection; without sag)"
+                : std::string(" (to a plane of it, which its mesh holds "
+                              "exactly; without sag)")) +
+           "; the " + KindName(r.kind) + " keeps " + Fmt(limitMm) + " mm clear";
   return c;
 }
 

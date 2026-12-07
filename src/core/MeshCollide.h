@@ -158,6 +158,19 @@ public:
   DistanceTo(const glm::dvec3& point,
              double below = std::numeric_limits<double>::infinity()) const;
 
+  // The least over the triangles of their distance to `point` less what
+  // each may be off its surface: a triangle of a PLANE whose nearest point
+  // is inside it lies on its face (to the floats the vertices are kept in),
+  // every other the mesh's deflection. What a clearance to a body can
+  // claim: a flat panel meshes exactly, and the whole body's deflection
+  // taken off a gap to it read a hose 0.7 mm over a 2 m undertray as 3 mm
+  // into it. `upper` bounds the answer from above (DistanceTo's, which it
+  // never exceeds); a body with no plane answers DistanceTo less the
+  // deflection.
+  [[nodiscard]] double DistanceLessDeflection(const glm::dvec3& point,
+                                              double upper) const;
+  [[nodiscard]] bool HasPlanes() const { return !m_planeFace.empty(); }
+
   // The nearest point of the triangles to `point` (in this mesh's local
   // frame) and how far it is: DistanceTo's walk, keeping where. Only a point
   // nearer than `below` is looked for; `found` false when none is. What a
@@ -182,6 +195,9 @@ private:
     glm::dvec3 a, b, c;
     glm::dvec3 lo, hi;
     uint32_t face = 0; // the B-Rep face it was tessellated from
+    // Bit k: edge k (ab, bc, ca) is shared with another triangle of its own
+    // face, so not a chord of the face's boundary. Set for planes only.
+    uint8_t inner = 0;
     // Its unit normal, rounded to float (zero for a sliver whose normal the
     // doubles do not fix): DistanceTo's plane bound, which skips a triangle
     // whose plane alone is further than the nearest so far.
@@ -256,6 +272,10 @@ private:
   glm::dvec3 m_centre{0.0};
   double m_halfDiagonal = 0.0;
   double m_deflection = 0.0;
+  // Per B-Rep face (Tri::face), whether it is a plane; empty when none is.
+  std::vector<uint8_t> m_planeFace;
+  // How far a plane's triangle may sit off it: its vertices are floats.
+  double m_planeEps = 0.0;
 };
 
 // The result of one pair test.

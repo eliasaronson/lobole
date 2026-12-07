@@ -576,3 +576,33 @@ TEST_CASE("A clear run that bends too tight is opened, not kept", "[route]") {
   s.sec = route::ResolveSection(s.r, {}, &why);
   CHECK(RunHash(*s.Build(field.get())) == RunHash(*s.Build(nullptr)));
 }
+
+TEST_CASE("A gap to a large flat panel is the gap, not less the body's "
+          "deflection",
+          "[route]") {
+  // The arch under a 2 m panel: its mesh deflection (0.2 % of its
+  // diagonal) is near 6 mm, and the run passes 3 mm under it. A plane
+  // meshes exactly, so the gap reads 3, not 3 less 6.
+  Arch s;
+  const double top = TopY(*s.Build(nullptr));
+  s.r.slackPct = 0.0;
+  const double tautTop = TopY(*s.Build(nullptr));
+  const double under = tautTop + 5.0 + 3.0;
+  s.SetBlock({-900, under, -1000}, {2000, 20, 2000});
+  (void)top;
+  s.r.clearanceMm = 2.0;
+  const auto field = s.Field();
+  REQUIRE(field->Leaves().size() == 1);
+  REQUIRE(field->Leaves()[0].mesh->Deflection() > 5.0);
+
+  const auto blind = s.Build(nullptr);
+  const auto kept = s.Build(field.get());
+  const route::Check* row = Row(*kept, "clearance");
+  REQUIRE(row);
+  INFO(row->note);
+  CHECK(row->status == "pass");
+  CHECK_THAT(row->value, WithinAbs(3.0, 0.01));
+  CHECK_THAT(row->note, ContainsSubstring("a plane of it"));
+  CHECK(kept->steered.empty());
+  CHECK(RunHash(*kept) == RunHash(*blind));
+}
