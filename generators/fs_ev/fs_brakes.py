@@ -292,7 +292,8 @@ def line_plan(pd, UF, UR, tee, g):
                      sis("SIS upper L", 190.0, -24.0, -4.0),
                      sis("SIS upper L", 1040.0, -24.0, -4.0),
                      (1110.0, tee["in"][1] + 12.0, 352.0)],
-            "clips": [(2, 220.0, 2, ("member", "Footwell post 1 L")),
+            "clips": [(2, 220.0, 2, ("member", FS.member(
+                g, "Footwell post @-105 L")["name"])),
                       (4, 40.0, 0, ("member", "Bulkhead support upper L")),
                       # (its ear up: below, the TS conduit runs under the
                       # rail from x 300 to 640; the others' ears down, the
@@ -601,10 +602,12 @@ def front_unions(D, g):
         # round the union, its tab and the hose: write_bodywork_snapshot;
         # pointed out and back, along the chord to the end cap, the hose
         # had no room to bow and folded)
-        m = FS.member(g, f"Footwell diagonal 1 {tag}")
+        dname = FS.member(g, f"Footwell diagonal @{UNION_FRONT_X:g} "
+                          f"{tag}")["name"]
+        m = FS.member(g, dname)
         near = tuple(float(v) for v in FS.y_on(m, UNION_FRONT_X))
         n = (0.0, s * 0.85, -0.53)
-        out[tag] = _union(D, g, f"front {tag}", f"Footwell diagonal 1 {tag}",
+        out[tag] = _union(D, g, f"front {tag}", dname,
                           near, n, (0, 0, -1.0))
     return out
 
@@ -620,7 +623,8 @@ def rear_unions(D, g):
         # line's first bend sat in the main hoop's leg)
         near = (1180.2, s * 297.2, 100.5)
         n = (0.45, s * 0.8, -0.4)
-        out[tag] = _union(D, g, f"rear {tag}", f"Rear bay diagonal 1 {tag}",
+        out[tag] = _union(D, g, f"rear {tag}", FS.member(
+            g, f"Rear bay diagonal @1180 {tag}")["name"],
                           near, n, (0, 0, -1.0), hole_b=22.0)
     return out
 

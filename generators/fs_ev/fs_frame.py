@@ -267,12 +267,21 @@ BULK_HALF = 185.0      # T 3.17.7: outside width 2 x 185 + 25.4 = 395.4 < 400
 BULK_TOP_Z = S.BULKHEAD_LOW_Z + 315.0   # outside height 315 + 25.4 = 340.4
 #                        < 350; the AIP (to the centrelines) 315 tall for
 #                        the standard IA's 304.8
-REAR_HALF = 240.0      # the TSAC's 200 + 12.5 (T 3.15.3) + r + 15
+REAR_HALF = 290.0      # the rear upper wishbones' pivots reach y ~340 on
+#                        tabs off the rear bay's panel only with its rear
+#                        plane this wide (fs_hardpoints: the rear roll
+#                        centre's migration); 240 was the TSAC's 200 + 12.5
+#                        (T 3.15.3) + r + 15
 REAR_TOP_Z = 330.0     # the TSAC protection's upper member: <= 320 mm above
 #                        the lowest inside point (T 3.15.2) to its top
-REAR_M_APEX = 100.0    # the rear plane M's heads on the top member, from the
-#                        centre (T 3.15.5; 60-120 pass with 3 mm to spare,
-#                        100 keeps the legs 40 deg apart at the bottom)
+REAR_PLANE = "N"       # the rear plane's pattern (rear_plane): "N", a post
+#                        either side and three diagonals, or "M" (four legs
+#                        to REAR_M_APEX), which passed T 3.15.5 at 240 only
+REAR_M_APEX = 100.0    # the M's heads on the top member, from the centre
+REAR_POST_FRAC = 1 / 3  # the N's posts this fraction of the half-width out
+#                        (equal bays: 1558 mm of post and diagonal, 7.75
+#                        mm a side to spare; 0.25-0.36 hold it too, 0.45
+#                        does not)
 MH_V_HALF = 45.0       # the firewall V's feet on the MH base, off the centre
 MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
 #                        centre, where the SES load is put (the braces are
@@ -281,6 +290,8 @@ MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
 HARNESS_DX = 300.0     # the harness struts land this far behind the main hoop
 BELT_DEG = 15.0        # the belt's slope from the shoulder to the bar's top
 #                        (T 5.5.5: -20 at most; the centreline reads -17.6)
+KINK_AHEAD = 35.0      # the rail kink's post this far ahead of the
+#                        foremost front pickup
 FLOOR_DIAGONALS = {"footwell": True, "cockpit": False, "rear": False}
 #                        the beam model: the footwell's floor diagonals are
 #                        worth 350 N.m/deg; the cockpit's and the rear bay's
@@ -467,8 +478,12 @@ def _design(pickups=None):
     M0 = g.node("MH foot", (xm, MH_HALF_FOOT, zf))
     BLf = (xb, BULK_HALF, zf)               # the plan line's front end
     F0 = g.node("FH foot", at_x(BLf, M0, xf))
+    # (the kink's post BESIDE the foremost pickup, ahead of it: at the
+    # pickup's own x the lower wishbone's front leg, leaving it rearward
+    # and out, ran through the post)
     x_k = min(q[0] for nm, q in pickups.get("front", {}).items()
-              if nm in POST_PICKUPS) if pickups.get("front") else xb + 470.0
+              if nm in POST_PICKUPS) - KINK_AHEAD if pickups.get("front") \
+        else xb + 470.0
     K = g.node("lower rail kink", at_x(BLf, M0, x_k))
     L["x_rail_kink"] = x_k
 
@@ -650,21 +665,17 @@ def _design(pickups=None):
            through=(True, True))
     g.add("Rear bottom", [mirror(RL), RL], "impact", "rear impact")
     g.add("Rear top", [mirror(RU), RU], "impact", "rear impact")
-    # T 3.15.5 with diagonals, not rungs: three rungs (1.44 m of tube)
-    # were what a 100 x 200 IA section at every height needed with nothing
-    # else in the plane; an M of four straight legs (1.20 m) -- from each
-    # lower corner up to the top member REAR_M_APEX off the centre, and
-    # down to the bottom member's middle -- gives every position a member's
-    # full section (check_rear_ia: in rear view, the chord square to each
-    # member) with 3.1 mm to spare a side, and triangulates the plane. An X
-    # is lighter (1.00 m) but holds the windows by a quarter of a
-    # millimetre at its crossing, which a tube's tolerance takes; a plate
-    # is heavier (1.5 mm steel over the plane, 1.6 kg) and an alternative
-    # structure (T 3.4.2 tests).
-    apex = (xr, REAR_M_APEX, REAR_TOP_Z)
-    g.pair("Rear diagonal outer", [RL, apex], "impact", "rear impact")
-    g.pair("Rear diagonal inner", [apex, (xr, 0.0, zf)], "impact",
-           "rear impact")
+    # T 3.15.5 with diagonals, not rungs. At the rear plane's 240 half
+    # width an M of four straight legs (from each lower corner up to the
+    # top member REAR_M_APEX off the centre, and down to the bottom
+    # member's middle) held every IA position with 3.1 mm a side; widened
+    # to 290 for the rear roll centre (the upper pivots out to ~340) the
+    # M holds them at no apex (its legs lie too flat across the wide outer
+    # windows). A three-bay N-truss does: a post either side REAR_POST_FRAC
+    # of the half-width out, a diagonal from each lower corner up to its
+    # post's top, and one diagonal across the centre bay (rear_plane_n;
+    # REAR_PLANE chooses, check_rear_ia proves it).
+    rear_plane(g, RL, RU)
     g.rungs = [zf, REAR_TOP_Z]
     # The footwell's top: the front hoop braces and the two cross members
     # they land on make a flat four-bar bay; one diagonal over the legs
@@ -694,6 +705,25 @@ def _design(pickups=None):
     finish_panels(g)
     return g
 
+
+
+def rear_plane(g, RL, RU):
+    """The rear plane's members inside its uprights, bottom and top (T
+    3.15.5): REAR_PLANE's pattern."""
+    xr, zf = RL[0], RL[2]
+    if REAR_PLANE == "M":
+        apex = (xr, REAR_M_APEX, REAR_TOP_Z)
+        g.pair("Rear diagonal outer", [RL, apex], "impact", "rear impact")
+        g.pair("Rear diagonal inner", [apex, (xr, 0.0, zf)], "impact",
+               "rear impact")
+        return
+    yp = REAR_POST_FRAC * REAR_HALF
+    g.pair("Rear post", [(xr, yp, zf), (xr, yp, REAR_TOP_Z)], "impact",
+           "rear impact")
+    g.pair("Rear diagonal outer", [RL, (xr, yp, REAR_TOP_Z)], "impact",
+           "rear impact")
+    g.add("Rear diagonal centre", [(xr, -yp, zf), (xr, yp, REAR_TOP_Z)],
+          "impact", "rear impact")
 
 def _panel_lines(g, which):
     pn = g.panels[which]
@@ -1542,7 +1572,10 @@ def check_rules(g):
     # T 3.15.5: rear view sweep of the IA section
     ok, slack = check_rear_ia(g)
     rep(R.report("T 3.15.5", ok, {"rear_plane": "uprights, bottom, top, an "
-                                  f"M (heads {REAR_M_APEX:g} mm off centre)",
+                                  + (f"M (heads {REAR_M_APEX:g} mm off centre)"
+                                  if REAR_PLANE == "M" else
+                                  f"N (posts {REAR_POST_FRAC * REAR_HALF:.0f}"
+                                  " mm off centre, three diagonals)"),
                                   "members_could_be_fatter_mm": slack},
                  "[AMBIG] read as: every 100 x 200 IA position, centre "
                  "within the rear structure's width, extent 30-350 mm, holds "

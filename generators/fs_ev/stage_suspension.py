@@ -59,7 +59,8 @@ def lca_deg_at(g, travel):
     return math.degrees(H.lca_angle(g, f(g["LBJ"])))
 
 
-DAMPER_CLOSED = H.DAMPER_EXT - H.DAMPER_STROKE   # 143: the TTX25 at bump
+DAMPER_CLOSED = H.DAMPER_CLOSED_MM   # 156.5: on its packer (the TTX25's
+#                                     own bump is 143)
 DAMPER_END_IN = 0.2    # the travel study stops this far (wheel mm) inside
 #                        each end of the damper's stroke
 
@@ -476,24 +477,21 @@ def main():
     W.build_tire(App(d))
     W.build_centre(App(d))
     tm.step("wheel and centre", t)
-    # the dampers: Öhlins' own model (vendor_step) only when asked for
-    # (FS_EV_VENDOR_DAMPER=1): it does not fit the rocker layout yet (the
-    # pushrod through its spring, its reservoir in the frame or the upper
-    # wishbone: README "The bought parts from their vendors' CAD"), so the
-    # car is built with the drawn damper until the layout makes room
+    # the dampers: Öhlins' own model (vendor_step) when its STEP is in
+    # scratch/fs_ev/vendor/ (the layout is cleared on its envelope,
+    # fs_hardpoints.DAMPER_ENV, either way); else drawn
     import vendor_step as VS
     t = time.time()
-    FS.OHLINS_BREP = VS.ohlins_breps(d) if os.environ.get(
-        "FS_EV_VENDOR_DAMPER") == "1" else None
+    FS.OHLINS_BREP = VS.ohlins_breps(d)
     tm.step("Öhlins model (cache)", t)
     receipt = {"what": "FS EV suspension, phase 4", "axles": {},
                "hardpoints": "generators/fs_ev/fs_hardpoints.json",
                "timing": tm.rows, "rim_from": rim_how,
                "damper_from": ("Öhlins' STEP (vendor_step.OHLINS: " +
                                VS.OHLINS["url"] + ")") if FS.OHLINS_BREP
-               else "drawn (FS_EV_VENDOR_DAMPER=1 imports Öhlins' STEP "
-               "from vendor/ohlins_ttx25_fsae: it does not fit the rocker "
-               "layout yet)", "dampers": FS.DAMPER_PLACED}
+               else "drawn (Öhlins' STEP is not in "
+               "scratch/fs_ev/vendor/ohlins_ttx25_fsae)",
+               "dampers": FS.DAMPER_PLACED}
     for axle in args.axles.split(","):
         ax = axle[0].upper()
         g = FS.corner_geometry(axle)

@@ -88,6 +88,23 @@ HALF_RIM_W = S.RIM_WIDTH_MM / 2                   # 88.9
 # extended, 57 mm stroke (Öhlins TTX25 MkII product sheet).
 DAMPER_EXT = 200.0
 DAMPER_STROKE = 57.0
+# Its length at ride height. 171.5 was the droop's 30 mm at the wheel and
+# 3 mm before full extension; but a Hyperco FS spring (4.4 in free, the
+# 36 mm ID line the TTX25 FSAE takes) carrying a corner (~690-800 N at
+# the damper) is ~97-99 mm long, and the body's thread puts the collar
+# no higher than 34 mm from the frame eye: the spring then needs
+# e2e >= 26 (seat) + 98.6 + 20 (collar) + 34 = 178.6 (fs_dynamics.
+# spring_fit). At 182 the wheel droops 21 mm to the damper's full
+# extension and rises 46 to its bump rubber (143): T 2.5.1's 25 / 50
+# held. The kinematic sweeps stay +-30 (DROOP_MM, JOUNCE_MM).
+DAMPER_STATIC_MM = 182.0
+# ...and its stroke ended at JOUNCE_MM of wheel travel by a packer on the
+# shaft under the bump rubber (13.5 mm): at 182 the damper would let the
+# wheel rise 46 mm to its own 143, through the motor's rear end and the
+# links. Droop is what is left to the damper's full extension (~21 mm):
+# 51 mm of travel, T 2.5.1's 50 with 25 of it jounce.
+DAMPER_CLOSED_MM = DAMPER_STATIC_MM - 30.0 * 0.85
+DROOP_REAL_MM = (DAMPER_EXT - DAMPER_STATIC_MM) / 0.85
 
 # --- targets ----------------------------------------------------------------
 # (value, tolerance): the search's residual is (achieved - value) / tol.
@@ -184,7 +201,10 @@ AXLE = {
               # that y; at 130, on a post, the pushrod ran through the
               # leg. The leg passes the rim in droop on a 1/2 in tube:
               # fs_suspension.UCA_TUBE.)
-              "uca_dx": (-100.0, 120.0), "lca_dx": (-110.0, 140.0),
+              # (-40, 155) since the roll centre's round: the front pivot
+              # 40 ahead of the axle, the rear on a tab on the front hoop's
+              # leg (README "The roll centres")
+              "uca_dx": (-40.0, 155.0), "lca_dx": (-110.0, 140.0),
               # tie rod outer at lower-wishbone level, behind the axle.
               # 85, not 70: the bought rim's shells put the brake 29 mm
               # further inboard and the motor with it (fs_corner.LAYOUT),
@@ -202,11 +222,23 @@ AXLE = {
               "rkp": (25.0, 225.0, 405.0), "damper_dir": (1.0, 0.0, 0.0),
               "arb_dir": -1.0},
     "rear": {"x": S.WHEELBASE_MM, "track": S.TRACK_R_MM,
-             "uca_dx": (-170.0, 120.0), "lca_dx": (-200.0, 140.0),
+             # the rear pivot at 95: at 120 it stood 56 mm ahead of the
+             # rear plane, past the posts' zone, where no tab reaches out
+             # past the panel, and the roll centre's migration could not
+             # pass (-31 mm/deg); inside the zone, on a post, with the
+             # plane widened to 290 it reaches y ~317 and the migration is
+             # -13 (README "The roll centres"). (On the rear plane's
+             # upright, at 175, the same axis held it too, but its post
+             # went and the harness struts' and the TSAC's rear mount post
+             # with it.)
+             "uca_dx": (-170.0, 95.0), "lca_dx": (-200.0, 140.0),
              # toe link at upper-wishbone level, behind the axle: clear of
              # the accumulator below
              "tro_dx": 75.0, "tro_dz": 60.0,
-             "prl_in": PRL_IN,
+             # 10 mm further in than the front's: at 135 the pushrod's
+             # lower end swung within 0.1 mm of the motor's adapter plate
+             # at full droop (motor_clearance)
+             "prl_in": PRL_IN + 10.0,
              "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
              "arb_dir": 1.0},
 }
@@ -263,7 +295,7 @@ def build_corner(axle, p):
     d_down = unit(np.array([0, 0, -1.0]) + a[2] * a)
     P = np.array([x0, half, 0.0])
     WC = P - WHEEL_R * d_down
-    g = {"axis": a, "WC": WC, "P": P}
+    g = {"axis": a, "WC": WC, "P": P, "AXLE": axle}
     yU, zU, yL, zL, sU, sL, dyU, dyL, dxU, dxL = p[:10]
     # the pivot axes' plan-view slopes (dy per dx): an axis yawed to follow
     # a side panel that tapers (the frame is wider at the front hoop than
@@ -285,12 +317,13 @@ def add_steer(axle, g, q):
     L = AXLE[axle]
     yI, zI, dyO = q[:3]
     dz = q[3] if len(q) > 3 else L["tro_dz"]
+    dx = q[4] if len(q) > 4 else L["tro_dx"]
     # outer point on the upright, behind the axle, offset from the kingpin
     # line's lateral position at that height
     zO = g["WC"][2] + dz
     t = (zO - g["LBJ"][2]) / (g["UBJ"][2] - g["LBJ"][2])
     ykp = g["LBJ"][1] + t * (g["UBJ"][1] - g["LBJ"][1])
-    g["TRO"] = np.array([g["WC"][0] + L["tro_dx"], ykp - dyO, zO])
+    g["TRO"] = np.array([g["WC"][0] + dx, ykp - dyO, zO])
     g["TRI"] = np.array([g["TRO"][0], yI, zI])
     return g
 
@@ -308,8 +341,10 @@ def add_rocker(axle, g, r2):
         r2 = c["r2"]
         L["rkp"] = tuple(c["rkp"])
         yaw = math.radians(c.get("yaw", 0.0))
+        pit = math.radians(c.get("pitch", 0.0))
         sx = L["damper_dir"][0]
-        L["damper_dir"] = (sx * math.cos(yaw), math.sin(yaw), 0.0)
+        L["damper_dir"] = (sx * math.cos(yaw) * math.cos(pit),
+                           math.sin(yaw) * math.cos(pit), math.sin(pit))
         arb_side = c.get("arb", "opposite")
     # pushrod lower end on the LCA, `prl_in` inboard of the LBJ along the
     # wishbone's centreline toward the pivots' midpoint, 12 mm above it
@@ -326,8 +361,9 @@ def add_rocker(axle, g, r2):
     g["RKA"] = Q - ROCKER_PUSH_ARM * n1
     g["RKU"] = u
     g["RKD"] = g["RKA"] + r2 * n2
-    # static damper length: droop travel and 3 mm left before full extension
-    L0 = DAMPER_EXT - 3.0 - DROOP_MM * TARGETS[axle]["motion_ratio"][0]
+    # static damper length (DAMPER_STATIC_MM: what leaves the spring room
+    # to carry the corner with its collar on the body's thread)
+    L0 = DAMPER_STATIC_MM
     g["DMF"] = g["RKD"] + ed * L0
     g["DAMPER_L0"] = L0
     # The damper beside the rocker, not in its plane: with both arms square
@@ -341,6 +377,11 @@ def add_rocker(axle, g, r2):
     g["RKD"] = g["RKD"] + u * doff
     g["DMF"] = g["DMF"] + u * doff
     g["DOFF"] = doff
+    # the reservoir's angle about the damper's axis (deg from the rocker's
+    # axis made square to the damper, toward ed x that): the frame eye's
+    # bolt is square to it (Öhlins' frame: x the eye, z the reservoir)
+    g["RES_DEG"] = float(c.get("res", 90.0)) if isinstance(c, dict) \
+        else 90.0
     # ARB drop link: from the rocker, opposite the damper arm, along the
     # damper's line to an arm hanging down from a bar across the car
     g["RKB"] = g["RKA"] + ROCKER_ARB_ARM * {
@@ -389,7 +430,8 @@ def solve_pose(g, travel=0.0, rack=0.0, x0=None):
         if hold:
             a = R @ a0
             r.append(100.0 * (math.atan2(-a[0], a[1])
-                              - math.atan2(-a0[0], a0[1])))
+                              - math.atan2(-a0[0], a0[1])
+                              - g.get("TOE_OFF", 0.0)))
         else:
             r.append(np.linalg.norm(f(g["TRO"]) - tri) - ltr)
         r.append(x[5] - travel)
@@ -644,6 +686,214 @@ def arb_twist(g, phi_deg=1.0):
     return math.degrees(arm(h) - arm(-h)) / phi_deg
 
 
+# --- the motor's rear end, an obstacle that moves with the upright ---------
+# AMK's DD5 in the upright's sleeve (fs_corner.MOTOR, LAYOUT; the end cap
+# and what stands on it, corner_mounting): the sleeve and the cap's plate
+# (r SLEEVE_OUT), the rear cover (89.9 x 20) and its adapter plate (56
+# square, 4.8) standing out of the housing on the axis, the coolant ports'
+# lobes and bosses with their fittings (r 54 at 70 / 110 deg from the
+# corner's x, which is the car's -x), the brake union's ear (r 85 at -17.5
+# deg) with the union through it, and the motor's M16 gland in the cover's
+# face (r 31.5 at 180 deg) with the lead leaving it. Each is a point cloud
+# on its surface (2 mm apart round its rims), so a link's clearance is the
+# least distance from its axis to a point, less its radius: convex parts,
+# read from outside, to ~0.3 mm.
+MOTOR_GAP = 3.0       # held off it, so the app's 2 mm (corner_motion) passes
+_MOTOR_LOCAL = None
+
+
+def _motor_local():
+    """The obstacles in the corner's frame: [(name, (N, 3) points as (u,
+    x, y): u along the spin axis outboard of the wheel-centre plane, x the
+    car's -x, y up)]."""
+    global _MOTOR_LOCAL
+    if _MOTOR_LOCAL is not None:
+        return _MOTOR_LOCAL
+    import corner_mounting as CMT
+    import fs_corner as FC
+    lay = FC.LAYOUT
+    u_h = lay["motor"][0]                     # the housing's inboard end
+    rc = FC.MOTOR["rear_cover"]
+    pl = FC.MOTOR["rear_plate"]
+    r_sl = CMT.SLEEVE_OUT
+    u_cap = CMT.SLEEVE_END - CMT.CAP_T
+
+    def cyl(r, u0, u1, ang=None, rr=None, r0=None):
+        """A cylinder about the axis (or about an axis parallel to it at
+        (rr, ang)), its two rims and its side, points 2 mm apart; a cone
+        from r0 at u0 to r at u1 when r0 is given."""
+        r0 = r if r0 is None else r0
+        n = max(12, int(2 * math.pi * r / 2.0))
+        th = np.linspace(0.0, 2 * math.pi, n, endpoint=False)
+        us = np.linspace(u0, u1, max(2, int(abs(u1 - u0) / 2.0) + 1))
+        cx, cy = (0.0, 0.0) if ang is None else (
+            rr * math.cos(math.radians(ang)), rr * math.sin(math.radians(ang)))
+        P = [(u, cx + ru * math.cos(t), cy + ru * math.sin(t))
+             for u in us
+             for ru in (r0 + (r - r0) * (u - u0) / ((u1 - u0) or 1.0),)
+             for t in th]
+        # the end faces' discs (a link can meet a face square on)
+        for u, re in ((u0, r0), (u1, r)):
+            for rk in np.arange(2.0, re, 2.0):
+                m = max(6, int(2 * math.pi * rk / 2.0))
+                for t in np.linspace(0, 2 * math.pi, m, endpoint=False):
+                    P.append((u, cx + rk * math.cos(t), cy + rk * math.sin(t)))
+        return np.array(P, float)
+
+    def slab(ang, r0, r1, hw, u0, u1):
+        """A lobe of the plate: from r0 out to r1 at `ang`, hw either side,
+        its end round."""
+        a = math.radians(ang)
+        e = np.array([math.cos(a), math.sin(a)])
+        p = np.array([-e[1], e[0]])
+        P = []
+        for u in np.linspace(u0, u1, max(2, int((u1 - u0) / 2.0) + 1)):
+            for r in np.arange(r0, r1 + 0.1, 2.0):
+                for w in np.arange(-hw, hw + 0.1, 2.0):
+                    q = r * e + w * p
+                    P.append((u, q[0], q[1]))
+            for t in np.linspace(-math.pi / 2, math.pi / 2, 16):
+                q = r1 * e + hw * (math.cos(t) * e + math.sin(t) * p)
+                P.append((u, q[0], q[1]))
+        return np.array(P, float)
+
+    out = [
+        # the cap's plate, its rim bevelled CAP_BEVEL on the inboard face
+        ("cap", cyl(r_sl, u_cap, CMT.SLEEVE_END, r0=r_sl - CMT.CAP_BEVEL)),
+        ("sleeve", cyl(r_sl, CMT.SLEEVE_END, u_h + 25.0)),
+        ("rear cover", cyl(rc["od_mm"] / 2.0, u_h - rc["len_mm"], u_cap)),
+        ("adapter plate", cyl(pl["w_mm"] / 2.0 * math.sqrt(2.0),
+                              u_h - rc["len_mm"] - pl["len_mm"],
+                              u_h - rc["len_mm"])),
+    ]
+    for k, ang in enumerate(CMT.PORT_ANG):
+        out.append((f"port lobe {k + 1}",
+                    slab(ang, r_sl - 6.0, CMT.PORT_R,
+                         CMT.PORT_BOSS[0] + 1.0, u_cap, CMT.SLEEVE_END)))
+        # the boss and the fitting with its hose tail (G 1/8 x 8 mm barb:
+        # a 14 mm hex, ~25 mm proud of the boss)
+        out.append((f"coolant port {k + 1}",
+                    cyl(CMT.PORT_BOSS[0], u_cap - CMT.PORT_BOSS[1] - 25.0,
+                        u_cap, ang=ang, rr=CMT.PORT_R)))
+    out.append(("brake union's ear",
+                slab(CMT.EAR_ANG, r_sl - 6.0, CMT.EAR_R, CMT.EAR_W / 2.0,
+                     CMT.SLEEVE_END - CMT.EAR_T, CMT.SLEEVE_END)))
+    # the -3AN bulkhead's nut and the hose's end fitting inboard of the ear
+    out.append(("brake union", cyl(8.0, CMT.SLEEVE_END - CMT.EAR_T - 22.0,
+                                   CMT.SLEEVE_END - CMT.EAR_T,
+                                   ang=CMT.EAR_ANG, rr=CMT.EAR_R)))
+    # the M16 gland and the lead's first 20 mm, straight out of the face
+    u_f = u_h - rc["len_mm"] - pl["len_mm"]
+    out.append(("motor gland", cyl(10.0, u_f - 25.0, u_f,
+                                   ang=CMT.GLAND["ang"],
+                                   rr=CMT.GLAND["r"])))
+    _MOTOR_LOCAL = out
+    return out
+
+
+def motor_points(g):
+    """The obstacles at the static pose, in the car's frame: [(name, (N, 3))]."""
+    ea = unit(np.asarray(g["axis"], float))
+    ex = np.array([-1.0, 0.0, 0.0])
+    ex = unit(ex - (ex @ ea) * ea)
+    ey = np.cross(ea, ex)
+    wc = np.asarray(g["WC"], float)
+    return [(n, wc + P[:, :1] * ea + P[:, 1:2] * ex + P[:, 2:3] * ey)
+            for n, P in _motor_local()]
+
+
+def _seg_cloud(a, b, P):
+    """Least distance from the points P to segment a-b."""
+    ab = b - a
+    t = np.clip((P - a) @ ab / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+    return float(np.min(np.linalg.norm(P - (a + t[:, None] * ab), axis=1)))
+
+
+# the links that pass the motor's rear end: (name, inner, outer, radius,
+# mm of the outer end left out: the joint's housing / rod end is the
+# upright's own)
+MOTOR_LINKS = (("tie rod", "TRI", "TRO", 6.35 + 0.0, 18.0),
+               ("uca f", "UIF", "UBJ", 6.35, 14.0),
+               ("uca r", "UIR", "UBJ", 6.35, 14.0),
+               ("lca f", "LIF", "LBJ", 7.94, 14.0),
+               ("lca r", "LIR", "LBJ", 7.94, 14.0),
+               ("pushrod", "RKP", "PRL", 7.94, 14.0))
+
+
+def motor_poses(axle, g, n_travel=5, n_rack=5):
+    """The poses the corner is held over: (label, upright pose x, rack mm or
+    a toe offset). Front: the lock from stop to stop (the rack's, or with
+    no tie rod yet a toe offset of the lock's angle either way) at full
+    rebound to full bump; rear: the travel."""
+    out = []
+    travels = np.linspace(-DROOP_REAL_MM, JOUNCE_MM, n_travel)
+    xs0 = None
+    if axle != "front":
+        for tz in travels:
+            xs0 = solve_pose(g, tz, 0.0, xs0)
+            out.append((f"travel {tz:+.0f}", xs0, 0.0))
+        return out
+    if "TRO" in g and not g.get("HOLD_TOE"):
+        lock = g.get("RACK_LOCK") or abs(rack_for_inner(g, STEER_LOCK_DEG))
+        racks = np.linspace(-(lock + 1.0), lock + 1.0, n_rack)
+        for tz in travels:
+            for rk in racks:
+                x = solve_pose(g, tz, rk)
+                out.append((f"travel {tz:+.0f} rack {rk:+.1f}", x, rk))
+        return out
+    hold = dict(g)
+    for tz in travels:
+        for off in np.linspace(-STEER_LOCK_DEG, STEER_LOCK_DEG, n_rack):
+            hold["TOE_OFF"] = math.radians(off)
+            x = solve_pose(hold, tz, 0.0)
+            out.append((f"travel {tz:+.0f} steer {off:+.0f}", x, 0.0))
+    return out
+
+
+def motor_clearance(axle, g, links=None, poses=None):
+    """{link: (least mm to the motor's rear end over the poses, the pose,
+    the obstacle)}: each link's axis against the obstacles' points, less
+    its radius. The links that turn with nothing (the wishbones' legs from
+    their pivots to the posed ball joints, the pushrod from the rocker to
+    its posed mount, the tie rod from the rack's end to its posed outer
+    point) are posed with the upright."""
+    links = links or [l_ for l_ in MOTOR_LINKS if l_[1] in g and
+                      l_[2] in g]
+    clouds = motor_points(g)
+    poses = poses if poses is not None else motor_poses(axle, g)
+    best = {n: (1e9, None, None) for n, *_ in links}
+    u_lca = unit(g["LIR"] - g["LIF"])
+    for label, x, rk in poses:
+        R, f = pose_points(g, x)
+        wc = np.asarray(g["WC"], float)
+        tt = np.asarray(x[3:], float)
+        moved = [(n, (P - wc) @ R.T + wc + tt) for n, P in clouds]
+        for name, ki, ko, rad, skip in links:
+            if ki == "RKP":
+                th = lca_angle(g, f(g["LBJ"]))
+                b = rot_axis(g["PRL"], g["LIF"], u_lca, th)
+                a = np.asarray(g["RKP"], float)
+            elif ki == "TRI":
+                a = np.asarray(g["TRI"], float) + np.array([0.0, rk, 0.0])
+                b = f(g["TRO"])
+            else:
+                a = np.asarray(g[ki], float)
+                b = f(g[ko])
+            e = b - a
+            L = float(np.linalg.norm(e))
+            b = a + e * (L - skip) / L
+            for n, P in moved:
+                c = _seg_cloud(a, b, P) - rad
+                if c < best[name][0]:
+                    best[name] = (round(c, 2), label, n)
+    return best
+
+
+def motor_violation(axle, g, poses=None):
+    return sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
+               motor_clearance(axle, g, poses=poses).values())
+
+
 # --- the search --------------------------------------------------------------
 
 def lm(fun, p0, lo, hi, iters=60, verbose=False):
@@ -876,10 +1126,83 @@ def _seg_clear(p0, p1, rad, n=16):
     return float(d.min())
 
 
-def moving_parts(g):
+# The damper as Öhlins draws it (vendor_step.OHLINS, their STEP's shells
+# measured): s mm from the frame eye toward the shaft eye. The head with
+# its adjusters (r 25, to s 48), the body tube (r 19.6, to s 126), the
+# preload collar and the spring (r the larger of the collar's 27.7 and the
+# chosen spring's outside radius) from the thread's start (s 34, the
+# collar's highest) to the spring seat, 26 mm from the shaft eye (a plate
+# dia 46, 4 thick), the shaft's 8 mm and its eye's lug (r 12) the last 22
+# mm; the reservoir (r 15, its axis 45 off the damper's toward RES_DEG,
+# from s 15 to 108 with its neck). The spring and the seat ride on the
+# shaft: over the travel they move with the rocker's eye.
+DAMPER_ENV = {"head": (8.0, 48.0, 25.0), "body": (48.0, 126.0, 19.6),
+              "collar_from": 34.0, "collar_r": 27.7,
+              "seat_from_shaft_eye": 26.0, "seat_r": 23.0, "seat_t": 4.0,
+              "shaft_r": 12.0, "res_off": 45.0, "res_r": 15.0,
+              "res_s": (15.0, 108.0)}
+SPRING_OD_MM = None    # the chosen spring's (fs_dynamics.SETUP); None: 52
+
+
+def spring_od(axle=None):
+    """The spring's outside diameter the layout clears (fs_dynamics.SETUP's
+    spring), 52 where it has none."""
+    if SPRING_OD_MM is not None:
+        return float(SPRING_OD_MM)
+    try:
+        import fs_dynamics as DY
+        return float(DY.spring_envelope(axle)["od_mm"])
+    except Exception:
+        return 52.0
+
+
+def damper_frame(g):
+    """(ed: frame eye toward the shaft eye... inverted: the unit from the
+    shaft eye to the frame eye, n_res: toward the reservoir, the frame
+    eye's bolt axis)."""
+    ed = unit(np.asarray(g["DMF"], float) - np.asarray(g["RKD"], float))
+    ru = np.asarray(g["RKU"], float)
+    e1 = ru - (ru @ ed) * ed
+    if np.linalg.norm(e1) < 1e-6:
+        e1 = np.array([0.0, 0.0, 1.0]) - ed[2] * ed
+    e1 = unit(e1)
+    e2 = np.cross(ed, e1)
+    a = math.radians(g.get("RES_DEG", 90.0))
+    n_res = math.cos(a) * e1 + math.sin(a) * e2
+    return ed, n_res, unit(np.cross(ed, n_res))
+
+
+def damper_parts(g, axle=None):
+    """The damper's pieces as rods (name, a, b, radius)."""
+    E = DAMPER_ENV
+    ed, n_res, _ = damper_frame(g)
+    F = np.asarray(g["DMF"], float)
+    K = np.asarray(g["RKD"], float)
+    down = -ed                          # from the frame eye toward the shaft
+    r_sp = max(E["collar_r"], spring_od(axle) / 2.0)
+    seat = K + ed * E["seat_from_shaft_eye"]
+    out = [("damper head", F + down * E["head"][0], F + down * E["head"][1],
+            E["head"][2]),
+           ("damper body", F + down * E["body"][0], F + down * E["body"][1],
+            E["body"][2]),
+           ("damper spring", F + down * E["collar_from"], seat, r_sp),
+           ("damper seat", seat, seat - ed * E["seat_t"], E["seat_r"]),
+           ("damper shaft", seat - ed * E["seat_t"], K + ed * 8.0,
+            E["shaft_r"]),
+           ("damper reservoir", F + down * E["res_s"][0] + n_res
+            * E["res_off"], F + down * E["res_s"][1] + n_res * E["res_off"],
+            E["res_r"])]
+    return out
+
+
+DAMPER_PIECES = ("damper head", "damper body", "damper spring",
+                 "damper seat", "damper shaft", "damper reservoir")
+
+
+def moving_parts(g, axle=None):
     """(name, a, b, radius) of the parts the rocker search places, left
-    side, at static: fs_suspension's rods."""
-    ed = unit(g["DMF"] - g["RKD"])
+    side, at the pose g holds: fs_suspension's rods, the damper as
+    Öhlins draws it."""
     ep = unit(g["RKP"] - g["PRL"])
     cbar = g["ARBC"].copy()
     cbar[1] = 2.0
@@ -889,18 +1212,34 @@ def moving_parts(g):
             ("rocker arm p", g["RKA"], g["RKP"], 13.0),
             ("rocker arm d", g["RKA"], g.get("RKD0", g["RKD"]), 13.0),
             ("rocker arm b", g["RKA"], g["RKB"], 13.0),
-            ("damper body", g["DMF"] - ed * 12, g["DMF"] - ed * 117, 25.0),
             # the outrigger plate that makes the damper eye's clevis
             # (fs_suspension: ROCKER_PLATE_T beyond the eye's gap)
             ("rocker outrigger", g["RKA"] + 0.58 * (g.get("RKD0", g["RKD"])
                                                     - g["RKA"])
              + unit(g["RKU"]) * _outrigger_u(g),
              g.get("RKD0", g["RKD"]) + unit(g["RKU"]) * _outrigger_u(g),
-             9.0),
-            ("damper shaft", g["RKD"] + ed * 10, g["RKD"] + ed * 70, 6.0),
+             9.0)] + damper_parts(g, axle) + [
             ("drop link", g["RKB"], g["ARBE"], 4.0),
             ("arb arm", g["ARBC"], g["ARBE"], 6.0),
             ("arb bar", g["ARBC"], cbar, 15.88 / 2)]
+
+
+def posed(g, travel, x0=None):
+    """A copy of g with what moves in heave at `travel` (both wheels):
+    the ball joints, the pushrod's lower end, the rocker's points. The
+    ARB's arm does not turn in heave; the drop link follows the rocker."""
+    rs = rocker_state(g, travel, x0)
+    _, f = pose_points(g, rs["x"])
+    out = dict(g)
+    b = rs["rocker"]
+    for k in ("RKP", "RKD", "RKD0", "RKB"):
+        if k in g:
+            out[k] = rot_axis(g[k], g["RKA"], g["RKU"], b)
+    out["PRL"] = rs["PRL"]
+    for k in ("UBJ", "LBJ", "TRO", "WC"):
+        if k in g:
+            out[k] = f(g[k])
+    return out
 
 
 def _outrigger_u(g):
@@ -977,19 +1316,22 @@ def _pair_clear(a0, a1, ra, b0, b1, rb, n=48):
 # The pushrod and the damper's shaft lie in the rocker's plane when the
 # damper is in it, and cross there (both arms square to their links): the
 # damper stands beside the rocker (DOFF) so this pair can be held.
-PART_PAIRS = (("pushrod", "damper body"), ("pushrod", "damper shaft"),
-              ("pushrod", "rocker outrigger"), ("drop link",
-                                                 "rocker outrigger"),
-              ("pushrod", "drop link"), ("pushrod", "arb arm"),
-              ("pushrod", "arb bar"), ("pushrod", "rocker arm d"),
-              ("pushrod", "rocker arm b"),
-              ("damper body", "rocker arm p"), ("damper body", "rocker arm b"),
-              ("damper body", "drop link"), ("damper body", "arb arm"),
-              ("damper body", "arb bar"),
-              ("drop link", "damper shaft"), ("drop link", "rocker arm p"),
-              ("drop link", "rocker arm d"),
-              ("arb bar", "rocker arm p"), ("arb bar", "rocker arm d"),
-              ("arb bar", "rocker arm b"), ("arb bar", "damper shaft"))
+_PARTNERS = ("pushrod", "rocker arm p", "rocker arm b", "drop link",
+             "arb arm", "arb bar")
+PART_PAIRS = tuple(
+    [(x, y) for x in _PARTNERS for y in DAMPER_PIECES
+     if not (x == "rocker arm p" and y == "damper shaft")] +
+    [("rocker arm d", "damper reservoir"), ("rocker arm d", "damper body"),
+     ("rocker arm d", "damper head"), ("rocker outrigger", "damper body"),
+     ("rocker outrigger", "damper head"),
+     ("rocker outrigger", "damper reservoir"),
+     ("pushrod", "rocker outrigger"), ("drop link", "rocker outrigger"),
+     ("pushrod", "drop link"), ("pushrod", "arb arm"),
+     ("pushrod", "arb bar"), ("pushrod", "rocker arm d"),
+     ("pushrod", "rocker arm b"),
+     ("drop link", "rocker arm p"), ("drop link", "rocker arm d"),
+     ("arb bar", "rocker arm p"), ("arb bar", "rocker arm d"),
+     ("arb bar", "rocker arm b")])
 
 
 # The wishbones' legs are obstacles too (the whole car's clash sweep found
@@ -1003,11 +1345,19 @@ PIVOT_R = 22.0
 LEG_SWING = 8.0
 
 
-def part_clearance(g):
+def part_clearance(g, skip=(), only=None):
     """{part: mm clear of the nearest frame tube, pylon or wishbone leg,
-    and pair: mm between two moving parts} (negative: into it)."""
+    and pair: mm between two moving parts} (negative: into it). `skip`:
+    parts left out; `only`: just these parts and the pairs they are in."""
     mp = {n: (np.asarray(a, float), np.asarray(b, float), r)
-          for n, a, b, r in moving_parts(g)}
+          for n, a, b, r in moving_parts(g, g.get("AXLE"))
+          if n not in skip}
+    if only is not None:
+        keep = set(only)
+        for x, y in PART_PAIRS:
+            if x in keep or y in keep:
+                keep |= {x, y}
+        mp = {n: v for n, v in mp.items() if n in keep}
     out = {n: round(min(_seg_clear(a, b, r), _box_clear(a, b, r)), 1)
            for n, (a, b, r) in mp.items()}
     # the wishbones' pivots carry a tab and a housing: ~22 mm round each
@@ -1035,12 +1385,50 @@ def part_clearance(g):
             out[n] = min(out[n], round(_pair_clear(a, b, r, q0, q1, LEG_R)
                                        - extra, 1))
     for x, y in PART_PAIRS:
-        out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
+        if x in mp and y in mp and (only is None or x in only
+                                    or y in only):
+            out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
+    if only is not None:
+        out = {k: v for k, v in out.items()
+               if k in only or " / " in k or k.startswith("tab")}
     return out
 
 
-def clearance_violation(g):
-    return sum(max(0.0, PART_GAP - c) for c in part_clearance(g).values())
+def clearance_violation(g, skip=(), only=None):
+    return sum(max(0.0, PART_GAP - c)
+               for c in part_clearance(g, skip, only).values())
+
+
+RES_GRID = tuple(range(0, 360, 20))
+
+
+def choose_res(g):
+    """The reservoir's angle about the damper's axis (RES_GRID) that leaves
+    it farthest from everything: (deg, violation)."""
+    best = None
+    for a in RES_GRID:
+        gg = dict(g, RES_DEG=float(a))
+        cl = part_clearance(gg, only=("damper reservoir",))
+        v = sum(max(0.0, PART_GAP - c) for c in cl.values())
+        lo = min(cl.values())
+        if best is None or (round(v, 1), -lo) < (round(best[1], 1),
+                                                   -best[2]):
+            best = (a, v, lo)
+    return best[0], best[1]
+
+
+TRAVEL_POSES = (-DROOP_REAL_MM, 0.0, JOUNCE_MM)
+
+
+def travel_violation(g, skip=()):
+    """clearance_violation at full droop, ride height and full bump (the
+    pushrod against the spring, the reservoir against the legs over the
+    travel)."""
+    v = 0.0
+    for tz in TRAVEL_POSES:
+        gp = g if tz == 0.0 else posed(g, tz)
+        v += clearance_violation(gp, skip)
+    return v
 
 
 def standoff_violation(pts):
@@ -1059,6 +1447,13 @@ RACK_END_Y_MIN = 150.0
 # the tie rod's / toe link's outer point, mm from the wheel centre's height:
 # inside the upright's reach (its ears <= R_OUT - 6 from the axis)
 TRO_DZ_RANGE = {"front": (-70.0, -35.0), "rear": (35.0, 60.0)}
+# and its fore-aft offset behind the wheel centre (AXLE's tro_dx was a
+# fixed choice: a stage B variable since the motor's rear end is an
+# obstacle it must pass)
+TRO_DX_RANGE = {"front": (70.0, 110.0), "rear": (60.0, 80.0)}
+# (the rear's toe link inner point's post stays inside the accumulator's
+# length, where the harness struts and the TSAC's rear mounts land on it:
+# fs_frame.tsac_mount_post)
 # The rear toe link at +70 came within 1 mm of the rim over the heave study
 # (the suspension stage's clearance requirement). The front tie rod at -15
 # (bump steer 0.011 deg) went through the motor at full lock in bump and
@@ -1069,6 +1464,9 @@ A_BOUNDS = {a: _a_bounds(a) for a in ("front", "rear")}
 A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
           "rc_lat_mm_per_deg", "kpi_deg", "scrub_mm", "caster_deg",
           "trail_mm", "anti_pct")
+
+
+MOTOR_IN_A = True
 
 
 def stage_a(axle, starts=10, seed=7):
@@ -1095,6 +1493,14 @@ def stage_a(axle, starts=10, seed=7):
         r.append(max(0.0, PIVOT_Z_MIN - min(zs)) / 1.0)
         r.append(max(0.0, max(zs) - PIVOT_Z_MAX) / 1.0)
         r.append(reach_violation(axle, g) / 0.5)
+        # the legs off the motor's rear end over the travel and the lock
+        # (the upright turned by the lock's angle: no tie rod yet)
+        if MOTOR_IN_A:
+            mc = motor_clearance(axle, g, links=[
+                l_ for l_ in MOTOR_LINKS if l_[0][:3] in ("uca", "lca")],
+                poses=motor_poses(axle, g, 3, 7))
+            r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
+                         mc.values()) / 0.5)
         return np.array(r)
     rng = np.random.default_rng(seed)
     best = None
@@ -1129,8 +1535,9 @@ def stage_b(axle, pa, starts=4, seed=11):
     # at the rear) is the fourth: with the rack's ends held to the frame's
     # envelope it is what can still zero the bump steer
     dz = TRO_DZ_RANGE[axle]
-    lo = np.array([150.0, 60.0, -10.0, dz[0]])
-    hi = np.array([340.0, 360.0, 60.0, dz[1]])
+    dxr = TRO_DX_RANGE[axle]
+    lo = np.array([150.0, 60.0, -10.0, dz[0], dxr[0]])
+    hi = np.array([340.0, 360.0, 60.0, dz[1], dxr[1]])
     # the rack's ends (front) and the toe link's inner end (rear) are
     # frame pickups too (fs_frame mounts the rack there): inside the
     # envelope
@@ -1155,11 +1562,28 @@ def stage_b(axle, pa, starts=4, seed=11):
             ak = ackermann(g)
             r.append((ak["ackermann_pct"] - T["ackermann_pct"][0])
                      / T["ackermann_pct"][1])
+        # the tie rod / toe link off the motor's rear end (the rack from
+        # stop to stop at full rebound, ride height and full bump)
+        mc = motor_clearance(axle, g, links=[MOTOR_LINKS[0]],
+                             poses=motor_poses(axle, g, 3, 7))
+        r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in mc.values())
+                 / 0.5)
         return np.array(r)
     rng = np.random.default_rng(seed)
     best = None
-    for k in range(starts):
-        q0 = lo + (hi - lo) * (0.5 if k == 0 else rng.random(len(lo)))
+    q_prev = None
+    if os.path.exists(JSON):
+        q_prev = list(load()["solution"][axle]["B"])
+        q_prev = (q_prev + [AXLE[axle]["tro_dz"],
+                            AXLE[axle]["tro_dx"]][len(q_prev) - 3:])[:5]
+        q_prev = np.clip(np.asarray(q_prev, float), lo, hi)
+    for k in range(starts + (q_prev is not None)):
+        if q_prev is not None and k == 0:
+            q0 = q_prev
+        else:
+            q0 = lo + (hi - lo) * (0.5 if k == 0 or (q_prev is not None
+                                                    and k == 1)
+                                   else rng.random(len(lo)))
         try:
             q, c = lm(fun, q0, lo, hi)
         except (RuntimeError, np.linalg.LinAlgError):
@@ -1190,8 +1614,10 @@ def _solve_r2(axle, pa, qb, c):
 # clash sweep: 7000 mm^3 of damper in a tube); outboard of it, it is clear.
 ROCKER_ENVELOPE = {a: {"x": ENVELOPE[a]["x"], "y": (150.0, 330.0),
                        "z": (70.0, 480.0)} for a in ENVELOPE}
+# the rear bay's panel is 50 mm wider since the roll centres' round
+# (fs_frame.REAR_HALF 290): its rocker group may stand 50 mm further out
+ROCKER_ENVELOPE["rear"]["y"] = (150.0, 380.0)
 ROCKER_DX = (-60.0, -30.0, 0.0, 30.0, 60.0)
-DOFF_GRID = (20.0, -20.0, 28.0, -28.0)   # the damper beside the rocker   # the pushrod point's x moves
 
 
 def _nearest_welded(p):
@@ -1250,8 +1676,12 @@ def rocker_tab_violation(g):
     return v
 
 
-def _c_cost(axle, pa, qb, c):
-    """(violation mm, the rocker solved, its geometry) for one choice."""
+def _c_cost(axle, pa, qb, c, full=True):
+    """(violation mm, the rocker solved, its geometry) for one choice.
+    `full`: the reservoir turned to its best angle (choose_res), every
+    pair held over the travel (travel_violation) and the pushrod off the
+    motor's rear end (motor_clearance); else (the grid's screen) the
+    static pose without the reservoir."""
     L = AXLE[axle]
     c, g = _solve_r2(axle, pa, qb, c)
     E = ROCKER_ENVELOPE[axle]
@@ -1261,7 +1691,17 @@ def _c_cost(axle, pa, qb, c):
         for k, i in (("x", 0), ("y", 1), ("z", 2)):
             lo, hi = E[k]
             v += max(0.0, lo - p[i]) + max(0.0, p[i] - hi)
-    v += standoff_violation(pts) + clearance_violation(g)
+    v += standoff_violation(pts)
+    if full:
+        res, _ = choose_res(g)
+        c["res"] = float(res)
+        g["RES_DEG"] = float(res)
+        v += travel_violation(g)
+        mc = motor_clearance(axle, g, links=[l_ for l_ in MOTOR_LINKS
+                                             if l_[0] == "pushrod"])
+        v += sum(max(0.0, MOTOR_GAP - cc) for cc, _, _ in mc.values())
+    else:
+        v += clearance_violation(g, skip=("damper reservoir",))
     v += rocker_tab_violation(g)
     if not 25.0 < c["r2"] < 90.0:
         v += 100.0
@@ -1273,64 +1713,113 @@ def _c_cost(axle, pa, qb, c):
     return v, c, g
 
 
+_GRID_ARGS = None
+
+
+def _grid_init(args):
+    global _GRID_ARGS
+    _GRID_ARGS = args
+
+
+def _grid_eval(c):
+    axle, pa, qb = _GRID_ARGS
+    try:
+        v, c, _ = _c_cost(axle, pa, qb, c, full=False)
+    except (RuntimeError, np.linalg.LinAlgError):
+        return None
+    return (round(v, 1), c)
+
+
+PITCH_GRID = (0.0, 15.0, -15.0)
+DOFF_GRID = (20.0, -20.0, 30.0, -30.0, 40.0, -40.0, 50.0, -50.0)
+C_WORKERS = int(os.environ.get("FS_EV_SEARCH_JOBS", "12"))
+
+
 def stage_c(axle, pa, qb, prev=None):
     """The rocker: a grid over its pushrod point (x, y, z), the damper's
-    yaw and the ARB link's side, the damper arm solved for the motion ratio
-    at each; then a pattern search from the best few. The choice puts the
-    rocker pivot, the damper's frame eye and the ARB bearing on tabs
-    (STANDOFF_MM) inside ROCKER_ENVELOPE with every moving part PART_GAP
-    clear of the frame, nearest the packaging choice in AXLE."""
+    yaw and pitch, the ARB link's side and the damper's offset beside the
+    rocker (DOFF_GRID), the damper arm solved for the motion ratio at
+    each and screened at ride height without the reservoir; then from the
+    best few a pattern search on the full cost (_c_cost: the reservoir
+    turned to its best angle, every pair over the travel, the pushrod off
+    the motor). The choice puts the rocker pivot, the damper's frame eye
+    and the ARB bearing on tabs (STANDOFF_MM) inside ROCKER_ENVELOPE with
+    every moving part PART_GAP clear, nearest the packaging choice in
+    AXLE (or the rocker it had)."""
     L = AXLE[axle]
     E = ROCKER_ENVELOPE[axle]
     x0 = L["rkp"][0]
-
-    # nearest the packaging choice; on a re-derive, nearest the rocker it
-    # had (the frame was routed to it: a far jump moves posts, which moves
-    # the next choice -- the two would chase each other)
     home = tuple(prev["rkp"]) if prev else (x0, L["rkp"][1], L["rkp"][2])
     home_yaw = prev["yaw"] if prev else 0.0
     home_arb = prev["arb"] if prev else "opposite"
 
     def dist(c):
         return math.dist(c["rkp"], home) + abs(c["yaw"] - home_yaw) \
-            + (0 if c["arb"] == home_arb else 5)
+            + abs(c.get("pitch", 0.0)) + (0 if c["arb"] == home_arb else 5)
 
-    cands = []
+    grid = []
     for dx in ROCKER_DX:
-        for y in np.linspace(E["y"][0], E["y"][1], 13):
-            for z in np.linspace(280.0, 500.0, 12):
+        for y in np.linspace(E["y"][0], E["y"][1], 10):
+            for z in np.linspace(280.0, 500.0, 9):
                 for yaw in (0.0, 15.0, -15.0, 30.0, -30.0):
-                    for arb, doff in [(a_, d_) for a_ in ("opposite",
-                                                          "pushrod")
-                                      for d_ in DOFF_GRID]:
-                        c = {"rkp": (x0 + dx, float(y), float(z)),
-                             "yaw": yaw, "arb": arb, "doff": doff}
-                        try:
-                            v, c, _ = _c_cost(axle, pa, qb, c)
-                        except (RuntimeError, np.linalg.LinAlgError):
-                            continue
-                        cands.append(((round(v, 1), dist(c)), c))
-    cands.sort(key=lambda kc: kc[0])
+                    for pit in PITCH_GRID:
+                        for arb in ("opposite", "pushrod"):
+                            for doff in DOFF_GRID:
+                                grid.append({"rkp": (x0 + dx, float(y),
+                                                     float(z)),
+                                             "yaw": yaw, "pitch": pit,
+                                             "arb": arb, "doff": doff})
+    if prev:
+        grid.append({k: (tuple(v) if k == "rkp" else v)
+                     for k, v in prev.items()
+                     if k in ("rkp", "yaw", "pitch", "arb", "doff")})
+    import multiprocessing as mp_
+    with mp_.get_context("fork").Pool(C_WORKERS, _grid_init,
+                                      ((axle, pa, qb),)) as pool:
+        got = pool.map(_grid_eval, grid, chunksize=200)
+    print(f"  {axle} C: {len(grid)} screened", flush=True)
+    cands = sorted((((v, dist(c)), c) for v, c in
+                    (x for x in got if x is not None)),
+                   key=lambda kc: kc[0])
+    # the full cost on the best screened, then a pattern search from the
+    # best few (the pushrod point, the yaw, the pitch, the offset)
+    head = []
+    for key, c in cands[:24]:
+        try:
+            v, c, _ = _c_cost(axle, pa, qb, dict(c))
+        except (RuntimeError, np.linalg.LinAlgError):
+            continue
+        head.append(((round(v, 1), dist(c)), c))
+    head.sort(key=lambda kc: kc[0])
     best = None
-    for key, c in cands[:6]:
-        # pattern search on the pushrod point, the yaw and ARB side held
+    for key, c in head[:5]:
         cur, vk = dict(c), key
-        for h in (10.0, 5.0, 2.0, 1.0):
+        for h in (10.0, 5.0, 2.0):
             moved = True
             while moved:
                 moved = False
-                for i in range(3):
-                    for sg in (1.0, -1.0):
+                steps = [("rkp", i, sg * h) for i in range(3)
+                         for sg in (1.0, -1.0)] + \
+                    [(k, None, sg * h) for k in ("yaw", "pitch", "doff")
+                     for sg in (1.0, -1.0)]
+                for k, i, dv in steps:
+                    t = dict(cur)
+                    if k == "rkp":
                         q = list(cur["rkp"])
-                        q[i] += sg * h
-                        t = dict(cur, rkp=tuple(q))
-                        try:
-                            v, t, _ = _c_cost(axle, pa, qb, t)
-                        except (RuntimeError, np.linalg.LinAlgError):
+                        q[i] += dv
+                        t["rkp"] = tuple(q)
+                    else:
+                        t[k] = cur.get(k, 0.0) + dv
+                        if k == "doff" and abs(t[k]) < 15.0:
                             continue
-                        k2 = (round(v, 1), dist(t))
-                        if k2 < vk:
-                            cur, vk, moved = t, k2, True
+                    try:
+                        v, t, _ = _c_cost(axle, pa, qb, t)
+                    except (RuntimeError, np.linalg.LinAlgError):
+                        continue
+                    k2 = (round(v, 1), dist(t))
+                    if k2 < vk:
+                        cur, vk, moved = t, k2, True
+        print(f"  {axle} C: start {key[0]} -> {vk[0]}", flush=True)
         if best is None or vk < best[0]:
             best = (vk, cur)
     c = dict(best[1])
@@ -1448,6 +1937,20 @@ def report(axle, g):
     m["damper_stroke_used_mm"] = (rocker_state(g, -DROOP_MM)["damper_L"]
                                   - rocker_state(g, JOUNCE_MM)["damper_L"])
     m["arb_twist_deg_per_deg_roll"] = arb_twist(g)
+    # what the search holds, re-read: the motor's rear end against each
+    # link over the travel and the lock, every moving part over the travel
+    m["motor_clearance_mm"] = {k: list(v) for k, v in
+                               motor_clearance(axle, g).items()}
+    pc = {}
+    for tz in TRAVEL_POSES:
+        gp = g if tz == 0.0 else posed(g, tz)
+        for k, v in part_clearance(gp).items():
+            if k not in pc or v < pc[k][0]:
+                pc[k] = (v, tz)
+    m["part_clearance_mm"] = {k: v for k, v in sorted(pc.items())}
+    m["part_clearance_least_mm"] = min(v[0] for v in pc.values())
+    m["damper_reservoir_deg"] = g.get("RES_DEG")
+    m["spring_od_mm"] = spring_od(axle)
     if axle == "front":
         ak = ackermann(g)
         m.update({"ackermann_pct": ak["ackermann_pct"],
@@ -1462,10 +1965,14 @@ def report(axle, g):
     return out, {k: (T[k][0], T[k][1], m.get(k)) for k in T}
 
 
-def search(verbose=True):
-    sols = {}
-    for axle in ("front", "rear"):
-        pa, ca = stage_a(axle)
+def search(verbose=True, axles=("front", "rear"), sols=None):
+    sols = dict(sols or {})
+    for axle in axles:
+        if "--keep-a" in sys.argv:          # the wishbones as stored
+            pa = np.asarray(sols[axle]["A"], float)
+            ca = float(sols[axle].get("cost_A", 0.0))
+        else:
+            pa, ca = stage_a(axle)
         if verbose:
             print(axle, "A cost", round(ca, 4), np.round(pa, 2))
         qb, cb = stage_b(axle, pa)
@@ -1582,7 +2089,10 @@ def main():
         # solution (a change to the packaging code, not to the search)
         import time
         t0 = time.time()
-        sols = search() if "--search" in sys.argv else load()["solution"]
+        axles = tuple(sys.argv[sys.argv.index("--axle") + 1].split(",")) \
+            if "--axle" in sys.argv else ("front", "rear")
+        sols = search(axles=axles, sols=load()["solution"]) \
+            if "--search" in sys.argv else load()["solution"]
         if "--stage-bc" in sys.argv:
             # the steering re-searched (its bounds moved), wishbones kept
             for axle, sol in sols.items():
@@ -1607,7 +2117,8 @@ def main():
         if "--stage-c" in sys.argv:
             # the rocker re-derived (a pushrod mount moved), the wishbones
             # and the steering kept
-            for axle, sol in sols.items():
+            for axle in axles:
+                sol = sols[axle]
                 sol["C"] = stage_c(axle, sol["A"], sol["B"],
                                    None if "--fresh-c" in sys.argv
                                    else sol.get("C"))

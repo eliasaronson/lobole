@@ -38,7 +38,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-import fs_hardpoints as H  # noqa: E402
+import fs_hardpoints as H
+import fs_dynamics as DY  # noqa: E402
 import vendor_step as VS  # noqa: E402
 import susp_hardware as HW  # noqa: E402
 from _lib import arc_through  # noqa: E402
@@ -58,7 +59,8 @@ UCA_TUBE = (12.7, 0.89)           # 1/2" x 0.035", the upper wishbones'
 PUSHROD_TUBE = (15.88, 1.24)      # 5/8" x 0.049": the pushrod buckles first
 TIE_ROD_TUBE = (12.7, 1.24)       # 1/2" x 0.049"
 DROP_LINK_TUBE = (10.0, 1.5)      # the M6 drop link: a 10 x 1.5 tube
-ARB_BAR = (15.88, 1.65)           # 5/8" x 0.065" torsion tube
+# the bars: solid 4130 rounds, their diameter per axle fs_dynamics.SETUP's
+# (a 5/8 x 0.065 tube was 4-9x what the balance needs)
 ARB_JOURNAL_D = 15.0              # the bar's end, turned to the 61802's bore
 ARB_ARM_D = 12.0
 RACK_D = 20.0                     # the rack bar
@@ -869,7 +871,8 @@ def resolve_joints(d, axle, g):
         half = (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T) / cosb + 1.0 \
             + 7.0 * math.tan(math.acos(cosb))
         jr["gap_mm"] = max(jr["gap_mm"], 2.0 * (half + 4.5 + 1.0))
-        _twist_damper_eye(out[("dmf", s)], out[("rkd", s)])
+        if not out[("dmf", s)].get("eye_from_search"):
+            _twist_damper_eye(out[("dmf", s)], out[("rkd", s)])
     return out
 
 
@@ -924,15 +927,21 @@ OHLINS_BREP = None
 DAMPER_PLACED = {}
 
 
-def _ohlins_frame(toward, eye_axis, at, O, members=()):
+def _ohlins_frame(toward, eye_axis, at, O, members=(), reservoir=None):
     """The rotation placing Öhlins' frame: its -y along `toward` (from this
     eye to the other), its x (the eyes' axis) on the joint's axis made
-    square to it, and the reservoir (+z) on whichever side leaves it
-    farther from the frame's tubes and the suspension's members
-    (`members`: (a, b, radius) segments)."""
+    square to it, and the reservoir (+z) toward `reservoir` (the rocker
+    search's choice, fs_hardpoints.damper_frame) or, without one, on
+    whichever side leaves it farther from the frame's tubes and the
+    suspension's members (`members`: (a, b, radius) segments)."""
     yv = -H.unit(np.asarray(toward, float))
     ex = np.asarray(eye_axis, float)
     ex = H.unit(ex - yv * (ex @ yv))
+    if reservoir is not None:
+        sg = 1.0 if float(np.cross(ex, yv) @ np.asarray(reservoir, float)) \
+            >= 0 else -1.0
+        x = ex * sg
+        return np.column_stack([x, yv, np.cross(x, yv)])
     best = None
     for sg in (1.0, -1.0):
         x = ex * sg
@@ -1208,26 +1217,34 @@ def build_parts(B, axle, g, J):
                         ("UIF", "UBJ"), ("UIR", "UBJ"), ("LIF", "LBJ"),
                         ("LIR", "LBJ"), ("PRL", "RKP"), ("TRI", "TRO"))
                         if g.get(a_) is not None and g.get(b_) is not None]
-                    R = _ohlins_frame(dirn, j["axis"], j["c"], O, segs)
+                    R = _ohlins_frame(dirn, j["axis"], j["c"], O, segs,
+                                      reservoir=mir(H.damper_frame(g)[1], s)
+                                      if "RES_DEG" in g else None)
                     _import_placed(B, OHLINS_BREP["body"], R, j["c"],
                                    "Öhlins TTX25 body")
                     # the preload collar on the body's thread, drawn where
                     # the spring's installed length puts it
-                    c_at = e2e - seat_face - Dm["spring_l"] - O["collar_l"]
+                    # the preload collar where SETUP puts it
+                    # (fs_dynamics: the static load on the spring's rate)
+                    c_at = DY.SETUP[axle]["collar_mm"]
                     lo, hi = O["thread_from_frame_eye_mm"]
                     if not lo <= c_at <= hi - O["collar_l"]:
                         raise SystemExit(
                             f"damper {ax}{s}: its collar at {c_at:.1f} mm "
                             f"from the frame eye is off the thread "
                             f"({lo}-{hi}): the spring does not fit")
+                    sp_len = e2e - seat_face - c_at - O["collar_l"]
                     B.cyl("spring collar", j["c"] + dirn * c_at,
                           j["c"] + dirn * (c_at + O["collar_l"]),
                           O["collar_d"], Dm["body_d"])
                     spring_at = (j["c"] + dirn * (c_at + O["collar_l"]),
-                                 dirn, Dm["spring_l"])
+                                 dirn, sp_len)
                     DAMPER_PLACED[f"{ax}{s}"] = {
                         "e2e_mm": round(e2e, 2), "collar_at_mm":
-                        round(c_at, 1), "reservoir_toward": [
+                        round(c_at, 1), "spring_installed_mm":
+                        round(sp_len, 1),
+                        "spring": DY.SETUP[axle]["spring"],
+                        "reservoir_toward": [
                             round(float(v), 3) for v in R[:, 2]]}
                 else:
                     # the shaft's half: its eye on the rocker's, the file's
@@ -1280,9 +1297,12 @@ def build_parts(B, axle, g, J):
         B.part(f"damper_spring_{ax}{s}")
         sp_o, sp_ax, sp_len = spring_at
         B.frame("slide", m("DMF"), mir(-ed, s))
-        rr = (DAMPER["spring_id"] + DAMPER["spring_wire"]) / 2.0
-        w_ = DAMPER["spring_wire"]
-        turns = 6.5
+        spr = DY.SPRING[DY.SETUP[axle]["spring"]]
+        w_ = spr["wire_mm"]
+        rr = (spr["id_mm"] + w_) / 2.0
+        # its turns from its solid height (closed, ground ends: one dead
+        # coil each end)
+        turns = spr["solid_mm"] / w_ - 1.0
         hx = B._add({"type": "Curve3D", "name": "spring path",
                      "kind": "helix",
                      "origin": L(sp_o + sp_ax * w_ / 2.0),
@@ -1300,13 +1320,32 @@ def build_parts(B, axle, g, J):
         B.rod("arm", m("ARBC"), top, ARB_ARM_D)
         clevis(B, "arm end", je, je["row"], HW.CLEVIS_T, top - je["c"],
                float(np.linalg.norm(top - je["c"])) + 2.0)
+        # the arm's two other holes (fs_dynamics.ARM_HOLES_MM: the drop
+        # link's bolt moved to one shifts the balance, the bar's twist
+        # going as the hole's radius): the clevis's ears carried on along
+        # the arm and drilled there, without bosses (the rod end's head
+        # in the middle hole stands between them)
+        ua = H.unit(m("ARBE") - m("ARBC"))
+        for hmm in DY.ARM_HOLES_MM:
+            if abs(hmm - H.ARB_ARM) < 1e-6:
+                continue
+            jh = dict(je, c=m("ARBC") + ua * hmm)
+            row_h = dict(je["row"], B_mm=je["gap_mm"])
+            top_h = jh["c"] - ua * (je["row"]["d2_mm"] / 2 + 3.0)
+            clevis(B, f"arm hole {hmm:g}", jh, row_h, HW.CLEVIS_T,
+                   top_h - jh["c"], float(np.linalg.norm(top_h - jh["c"]))
+                   + 2.0)
         jc = jt("arbc")
         yin = mir([0, -1.0, 0], s)             # inboard
         jr = jc["c"] + yin * 6.0
-        B.rod("journal", m("ARBC") - yin * ARB_ARM_D / 2, jr, ARB_JOURNAL_D)
+        bar_d = DY.SETUP[axle]["bar_mm"]
+        # the solid bar (fs_dynamics.SETUP) from the arm to the middle, a
+        # sleeve over it in the 61802's bore (15 mm)
+        B.rod("journal sleeve", m("ARBC") - yin * ARB_ARM_D / 2, jr,
+              ARB_JOURNAL_D, (ARB_JOURNAL_D - bar_d) / 2.0)
         cbar = m("ARBC").copy()
         cbar[1] = 2.0 if s == "L" else -2.0   # the halves meet at y = 0
-        B.rod("bar", jr, cbar, *ARB_BAR)
+        B.rod("bar", m("ARBC") - yin * ARB_ARM_D / 2, cbar, bar_d)
     return names
 
 

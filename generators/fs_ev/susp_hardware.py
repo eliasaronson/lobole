@@ -203,8 +203,12 @@ def joints(axle, g):
     j("rka", g["RKA"], ru, "tab", "rocker", ROCKER_BEARING, bearing=2,
       gap=ROCKER_GAP, single=True)
     # the damper's eyes: GE 8 E, frame end on a tab, shaft end in the rocker
-    j("dmf", g["DMF"], perp(ru, ed), "tab", "damper_body", GE_DAMPER,
-      gap=10.0)
+    # its bolt square to the reservoir's direction (Öhlins' frame: x the
+    # eye, z the reservoir), which fs_hardpoints' rocker search turned
+    # about the damper's axis (RES_DEG) to its clearest
+    j("dmf", g["DMF"], H.damper_frame(g)[2] if "RES_DEG" in g
+      else perp(ru, ed), "tab", "damper_body", GE_DAMPER, gap=10.0,
+      eye_from_search="RES_DEG" in g)
     # beside the rocker (fs_hardpoints DOFF): the rocker's side plate is
     # the inner ear, an outrigger plate the outer, the eye between them
     doff = float(g.get("DOFF", 0.0))

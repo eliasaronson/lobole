@@ -113,6 +113,44 @@ CLA, CDA, AERO_FRONT, AERO_SOURCE = aero_cla()
 CRR = 0.015           # ASSUMPTION: rolling resistance of a warm slick
 MU = 1.60             # ASSUMPTION: a warm Hoosier-class slick, peak; FS TTC
 #                       data put it at 1.5-1.7 at FS loads (sensitivity below)
+# MU is the tire's at its static corner load; the four tires' lateral
+# capacity after the load transfer, over the point mass's MU x load, is
+# fs_dynamics' lat_grip by speed (scratch/fs_ev/dynamics.json, from the
+# springs, bars and roll centres as built), which scales MU in the lateral
+# limit and the friction ellipse; 1.0 where the file is missing.
+
+
+def _lat_grip_table():
+    try:
+        with open(os.path.join(OUT, "dynamics.json")) as f:
+            d = json.load(f)
+        return sorted((float(k), float(v)) for k, v in d["lat_grip"].items())
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+LAT_GRIP = _lat_grip_table()
+USE_LAT_GRIP = LAT_GRIP is not None
+LAT_GRIP_SCALE = 1.0      # the sensitivity's distribution +-2 % moves it
+
+
+def lat_grip(v):
+    """The lateral capacity over the point mass's at speed v (m/s)."""
+    if not USE_LAT_GRIP or not LAT_GRIP:
+        return 1.0
+    t = LAT_GRIP
+    if v <= t[0][0]:
+        f = t[0][1]
+    elif v >= t[-1][0]:
+        f = t[-1][1]
+    else:
+        for (v0, f0), (v1, f1) in zip(t, t[1:]):
+            if v0 <= v <= v1:
+                f = f0 + (f1 - f0) * (v - v0) / (v1 - v0)
+                break
+    return f * LAT_GRIP_SCALE
+
+
 MU_ENDURANCE = 0.92   # ASSUMPTION: endurance runs at this share of the grip
 #                       limit (driver margin over 22 km, tire wear, traffic)
 def _cog_front():
@@ -303,15 +341,22 @@ class Car:
         k = abs(k)
         if k < 1e-6:
             return V_TOP
-        den = self.m * k - self.mu * 0.5 * RHO * CLA
-        if den <= 0:
-            return V_TOP
-        return min(V_TOP, math.sqrt(self.mu * self.m * G / den))
+        v = V_TOP
+        for _ in range(30):         # the grip's factor depends on the speed
+            mu = self.mu * lat_grip(v)
+            den = self.m * k - mu * 0.5 * RHO * CLA
+            if den <= 0:
+                return V_TOP
+            vn = min(V_TOP, math.sqrt(mu * self.m * G / den))
+            if abs(vn - v) < 1e-4:
+                break
+            v = vn
+        return vn
 
     def ellipse(self, v, k):
         fz = self.m * G + self.downforce(v)
         fy = self.m * v * v * abs(k)
-        fmax = self.mu * fz
+        fmax = self.mu * lat_grip(v) * fz
         return math.sqrt(max(0.0, 1 - (fy / fmax) ** 2)) if fmax > 0 else 0.0
 
     def motor_force(self, v):
@@ -573,14 +618,18 @@ def autocross(pk, p_limit):
 def sensitivity(p_kw, brake_frac):
     """Pack A's endurance at the chosen map, against mu, the cells' DC
     resistance and the drag."""
-    global MU, CDA
+    global MU, CDA, LAT_GRIP_SCALE
     sens = []
+    lg = _lltd_grip()
     for label, kw in (("as modelled", {}), ("mu 1.5", {"mu": 1.5}),
                       ("mu 1.7", {"mu": 1.7}),
                       ("R_dc 9 mOhm", {"r": 0.009}),
                       ("R_dc 16 mOhm", {"r": 0.016}),
-                      ("CdA x 1.3", {"cda": CDA * 1.3})):
+                      ("CdA x 1.3", {"cda": CDA * 1.3}),
+                      ("LLTD front +2 %", {"lg": lg.get("+2", 1.0)}),
+                      ("LLTD front -2 %", {"lg": lg.get("-2", 1.0)})):
         mu0, r0, c0 = MU, CELLS["P45B"]["r_dc"], CDA
+        LAT_GRIP_SCALE = kw.get("lg", 1.0)
         MU = kw.get("mu", mu0)
         CDA = kw.get("cda", c0)
         CELLS["P45B"]["r_dc"] = kw.get("r", r0)
@@ -592,7 +641,38 @@ def sensitivity(p_kw, brake_frac):
                      "t_cell_max_c": e["t_cell_max_c"],
                      "soc_end": e["soc_end"]})
         MU, CELLS["P45B"]["r_dc"], CDA = mu0, r0, c0
+        LAT_GRIP_SCALE = 1.0
     return sens
+
+
+def _lltd_grip():
+    """lat_grip with the front's share of the load transfer +-2 % over
+    lat_grip as built, at 20 m/s (dynamics.json), as a scale."""
+    try:
+        with open(os.path.join(OUT, "dynamics.json")) as f:
+            d = json.load(f)
+        return d.get("lat_grip_lltd_scale", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def with_and_without_lat_grip():
+    """Skidpad and an endurance lap with fs_dynamics' lat_grip and with the
+    point mass's MU alone."""
+    global USE_LAT_GRIP
+    out = {}
+    keep = USE_LAT_GRIP
+    for lab, use in (("with lat_grip", True), ("point mass (MU)", False)):
+        USE_LAT_GRIP = use and LAT_GRIP is not None
+        pk = PACKS[0]
+        e = endurance(pk, 35e3, 0.6)
+        out[lab] = {"skidpad_s": skidpad(pk)["time_s"],
+                    "autocross_s": autocross(pk, 80e3)["time_s"],
+                    "endurance_s": e["time_s"],
+                    "endurance_lap_s": e["lap_s_mean"]}
+    USE_LAT_GRIP = keep
+    out["lat_grip"] = {f"{v:g}": f for v, f in (LAT_GRIP or [])}
+    return out
 
 
 def mass_price(tmin, ef_min, dm=(-10.0, 10.0),
@@ -791,6 +871,8 @@ def main():
     out["aero_price"] = aero_price(tmin, ef_min)
     print("aero price", out["aero_price"])
     out["sensitivity"] = sensitivity(35, 0.6)
+    out["lat_grip"] = with_and_without_lat_grip()
+    print("lat_grip", out["lat_grip"])
     out["lap_trace_pack_A_35kw"] = endurance(PACKS[0], 35e3, 0.6,
                                              record=True)["laps_rows"][0]
     os.makedirs(OUT, exist_ok=True)

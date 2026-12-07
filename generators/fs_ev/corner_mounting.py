@@ -108,7 +108,13 @@ CAP_PART = "Motor end cap"
 # lead leaves through an M20 x 1.5 gland behind the centre (180 deg, r 24).
 PORT_R = 54.0           # on lobes of the ring, outside the sleeve (the
 #                         motor's rear cover fills the ring)
-PORT_ANG = (70.0, 110.0)
+# At 70 / 110 deg (either side of the top) the front upper wishbone's
+# front leg ran through the rear port's boss and fitting at full bump and
+# lock (6 mm, fs_hardpoints.motor_clearance; the app's packaging row read
+# the cap 1 mm into it): the ports go where no link sweeps, ahead (20 deg:
+# forward and a little up, the supply) and behind (160: the return), at
+# both axles (fs_hardpoints' sweep of a port round the ring).
+PORT_ANG = (20.0, 160.0)
 # The brake line's bulkhead (fs_brakes): the caliper sits deep in the rim,
 # its inlet ~25 mm under the rim, where a flexible hose cannot turn on its
 # 2 in radius. So a hard line runs from the caliper through the channel

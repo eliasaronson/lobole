@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import fs_mount as M            # noqa: E402
+import fs_dynamics as _DY       # noqa: E402
 
 FRAME = "Frame (car)/Frame"
 WITH_DRIVER = "Car with driver"     # the car and its driver (stage_car)
@@ -1013,7 +1014,11 @@ SOURCES = [
     ("tierod_", _m("weldment", "4130 tube and its threaded inserts")),
     ("pushrod_", _m("weldment", "4130 tube and its threaded inserts")),
     ("droplink_", _m("weldment", "tube and its threaded inserts")),
-    ("arb_", _m("weldment", "the anti-roll bar's torsion bar and arms")),
+    ("arb_", _m("weldment", "the anti-roll bar: a solid 4130 bar (front "
+                f"{_DY.SETUP['front']['bar_mm']:g} mm, rear "
+                f"{_DY.SETUP['rear']['bar_mm']:g} mm: fs_dynamics.SETUP), "
+                "its journal sleeves and arms, three drop-link holes in "
+                "each")),
     ("rocker_", _m("machined", "7075-T6 plates")),
     ("damper_body_", _b("Öhlins Racing", "GTTX25 (TTX 25 MkII FSAE 200/57)",
                         353.0, url="https://www.ohlins.eu/en/products/"
@@ -1025,13 +1030,15 @@ SOURCES = [
                          "200/57), its shaft and eye", 41.0, url="https://"
                          "www.ohlins.eu/en/products/automotive/ttx-25-mkii-"
                          "fsae-200--6682")),
-    ("damper_spring_", _b("Hyperco (Essex Parts)", "09.03.FS300 (the "
-                          "FSAE TTX25 MkII's spring, 300 lbf/in)",
-                          url="https://www.essexparts.com/hyperco-fsae-"
-                          "coil-spring-300lbsin", why="its ID 36, wire 5 "
-                          "mm and 70 mm installed are ESTIMATES (the "
-                          "vendor lists the rate); weighed as modelled, "
-                          "steel")),
+    ("damper_spring_", _b("Hyperco (Essex Parts)", " / ".join(sorted({
+        f"{_DY.SETUP[a]['spring']} ({a}, "
+        f"{_DY.SPRING[_DY.SETUP[a]['spring']]['lbf_in']} lbf/in)"
+        for a in ("front", "rear")})) + " (Essex's 09.03.FSxxx, the "
+        "FSAE TTX25 MkII's 36 mm ID line; fs_dynamics.SETUP)",
+        url="https://www.essexparts.com/hyperco-fsae-coil-spring-300lbsin",
+        why="rate, free length, OD and solid height from the catalogue and "
+        "the retailers' tables (vendor/hyperco/SOURCES.txt); the wire "
+        "ESTIMATED from the rate; weighed as modelled, steel")),
     # corners
     ("wheelcentre", _m("machined", "7075-T6, ours (corner_wheel)")),
     ("rim", _b("Keizer Aluminum Wheels", "10 in 12-bolt spun shells "

@@ -28,8 +28,8 @@ car:
   planetaries' oil are added here, each at its part's centre of mass.
 - the roll the springs and tires allow (`roll_model`): the table is a
   lateral acceleration of tan 60 = 1.73 g on a car loaded by cos 60 =
-  0.5 g. The body rolls about its roll axis against the springs (Hyperco
-  300 lbf/in through the 0.85 motion ratio) and the ARBs (each bar's
+  0.5 g. The body rolls about its roll axis against the springs (fs_dynamics.SETUP's
+  springs through the motion ratio) and the ARBs (each bar's
   torsion stiffness times the square of its twist per degree of roll, the
   app's, suspension.json), the normal load acting on the rolled body
   (the m g d phi term); the tires compress (Hoosier's 114 N/mm, fs_spec)
@@ -76,8 +76,15 @@ JACKET_L = 0.1                # each motor's water jacket (fs_systems_calc
 COLD_PLATE_L = 0.1            # each circuit's inverter cold plate (the same)
 GEAR_OIL_L = 0.05             # each planetary's oil (ESTIMATE)
 
-# rates
-SPRING_N_MM = 300.0 * 4.44822 / 25.4   # Hyperco 09.03.FS300: 52.5 N/mm
+# rates: the springs and bars are fs_dynamics.SETUP's (spring_n_mm,
+# arb_roll_stiffness)
+
+
+def spring_n_mm(axle):
+    import fs_dynamics as DY
+    return DY.SPRING[DY.SETUP[axle]["spring"]]["k_n_mm"]
+
+
 TIRE_K_N_MM = 114.0           # Hoosier 43075 at 10 psi (fs_spec TIRE_BOUGHT)
 TIRE_LAT_N_MM = 100.0         # lateral, a 10 in FS slick (ESTIMATE)
 STEEL_G_MPA = 80000.0         # 4130's shear modulus
@@ -136,26 +143,17 @@ def fluids(rows, mass):
 
 
 def arb_roll_stiffness(axle):
-    """N mm / rad of body roll from the ARB: the bar's torsion stiffness
-    G J / L (fs_suspension.ARB_BAR, the length between its arms) times the
-    square of its twist per radian of roll (the app's, suspension.json)."""
-    import fs_hardpoints as H
-    import fs_suspension as FS
-    od, wall = FS.ARB_BAR
-    J = math.pi / 32 * (od ** 4 - (od - 2 * wall) ** 4)
-    g = H.corner(axle, H.load()["solution"][axle])
-    L = 2.0 * abs(float(g["ARBC"][1]))
-    twist = None
-    p = os.path.join(OUT, "suspension.json")
-    if os.path.exists(p):
-        m = json.load(open(p))["axles"].get(axle, {}).get("metrics", {})
-        twist = (m.get("arb_twist_deg_per_deg_roll") or {}).get("app")
-    if twist is None:
-        twist = H.load()["ACHIEVED"][axle]["detail"][
-            "arb_twist_deg_per_deg_roll"]
-    return STEEL_G_MPA * J / L * twist ** 2, {
-        "bar_od_wall_mm": [od, wall], "J_mm4": round(J, 0),
-        "length_mm": round(L, 1), "twist_deg_per_deg_roll": round(twist, 3)}
+    """N mm / rad of body roll from the ARB: fs_dynamics' (the solid bar
+    of SETUP, G J / L times the square of its twist per radian of roll at
+    the arm's hole, the twist the app's, suspension.json)."""
+    import fs_dynamics as DY
+    I = DY.inputs()
+    st = DY.SETUP[axle]
+    k, tw = DY.bar_roll_stiffness(I, axle, st["bar_mm"], st["hole_mm"])
+    return k, {"bar_d_mm": st["bar_mm"], "hole_mm": st["hole_mm"],
+               "length_mm": round(I["ax"][axle]["bar_length_mm"], 1),
+               "twist_deg_per_deg_roll": round(tw, 3),
+               "source": "fs_dynamics.SETUP"}
 
 
 def axle_data(mass):
@@ -171,7 +169,7 @@ def axle_data(mass):
             H.TARGETS[axle]["motion_ratio"][0]
         rc = (met.get("rc_height_mm") or {}).get("app") or \
             H.load()["ACHIEVED"][axle]["detail"]["rc_height_mm"]
-        kw = SPRING_N_MM * mr ** 2
+        kw = spring_n_mm(axle) * mr ** 2
         k_spring = kw * t ** 2 / 2.0
         k_arb, arb = arb_roll_stiffness(axle)
         out[axle] = {"track_mm": t, "rc_height_mm": rc,

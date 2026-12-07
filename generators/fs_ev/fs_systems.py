@@ -69,6 +69,30 @@ def mir(p):
 
 # --- the frame -----------------------------------------------------------------
 def member(g, name):
+    """The frame's member by its name, or by its place: "Footwell post @16
+    L" is the footwell post (of the left side) nearest x 16, a diagonal the
+    one whose span holds x (then the nearest middle), so a post that
+    fs_frame.settle_posts adds or moves does not hand a part the wrong
+    tube by its index."""
+    import re
+    mt = re.match(r"^(.*?) @(-?[0-9.]+)(?: ([LR]))?$", name)
+    if mt:
+        base, x, side = mt.group(1), float(mt.group(2)), mt.group(3)
+        pat = re.compile(re.escape(base) + r" \d+" + (
+            f" {side}" if side else "") + "$")
+        best = None
+        for m in g.members:
+            if not pat.match(m["name"]):
+                continue
+            xs = [q[0] for q in m["points"]]
+            lo, hi = min(xs), max(xs)
+            key = (0.0 if lo - 1.0 <= x <= hi + 1.0 else 1.0,
+                   abs((lo + hi) / 2.0 - x))
+            if best is None or key < best[0]:
+                best = (key, m)
+        if best is None:
+            raise KeyError(name)
+        return best[1]
     for m in g.members:
         if m["name"] == name:
             return m

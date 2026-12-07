@@ -669,6 +669,62 @@ def bom(d, rec):
         by="stage_car"))
 
 
+def dynamics(d, rec):
+    """fs_dynamics.check() on the car as measured (its mass, CoG and roll
+    inertia, the suspension's receipt): dynamics.json, a rules row per
+    target, and each achieved value a `dyn_*` project variable held by an
+    `expression` requirement in the car (source fs_dynamics.TARGETS), as
+    stage_suspension does for the roll centres."""
+    import re
+    import fs_dynamics as DY
+    out = DY.check(car=rec.r)
+    rec.r.setdefault("rules", []).extend(DY.rule_rows(out))
+    d.call("set_active_part", part="Car")
+    have = {r["name"]: r["id"] for r in
+            d.call("list_requirements")["requirements"]
+            if r.get("source") == "fs_dynamics.TARGETS"}
+    ids = []
+    for k, rows in out["rows"].items():
+        tgt = out["targets"].get(k)
+        for r in rows:
+            vname = "dyn_" + re.sub(r"[^a-z0-9]+", "_",
+                                    f"{k}_{r['at']}".lower()).strip("_")
+            d.call("set_variable", name=vname,
+                   expression=f"{r['value']:.6g}", scope="project",
+                   comment=f"fs_dynamics: {k} ({r['at']})")
+            if tgt is None:              # the committed SETUP is the solve's
+                bound = {"kind": "within", "min": 0.5, "max": 1.5}
+            else:
+                tv, tol = tgt["target"], tgt["tol"]
+                if tol is not None:
+                    bound = {"kind": "within", "min": tv - tol,
+                             "max": tv + tol}
+                elif isinstance(tv[0], str):
+                    bound = {"kind": "at_least" if tv[0] == ">=" else "at_most",
+                             "value": tv[1]}
+                else:
+                    bound = {"kind": "within", "min": tv[0], "max": tv[1]}
+            name = f"dynamics: {k} ({r['at']})"
+            meas = {"kind": "expression", "expression": vname}
+            if name in have:         # a cached car: its bound may move
+                d.call("set_requirement", id=have[name], measure=meas,
+                       bound=bound)
+                ids.append(have[name])
+            else:
+                rq = d.call("add_requirement", name=name, measure=meas,
+                            bound=bound, source="fs_dynamics.TARGETS")
+                ids.append(rq.get("id"))
+    chk = d.request("check_requirements", {"ids": ids}, timeout=600)
+    states = {}
+    for r in chk.get("requirements", []):
+        states[r.get("state")] = states.get(r.get("state"), 0) + 1
+    rec.r["dynamics"] = {"pass": out["pass"], "setup": out["setup"],
+                         "requirements": states,
+                         "failing": {k: v for k, v in out["rows"].items()
+                                     if not all(x["pass"] for x in v)},
+                         "lat_grip": out["lat_grip"]}
+
+
 def held(d, rec, key):
     """The mounting round's requirements (fs_car_mount.requirements): the
     car's `attached` (the frame the ground, the driver aside) and a
@@ -901,6 +957,8 @@ def main():
         import fs_tilt
         rec.r["tilt"] = fs_tilt.tilt(rec.r["mass"], rows)
         rec.r.setdefault("rules", []).append(rec.r["tilt"].pop("rule_row"))
+    with rec.step("dynamics (fs_dynamics: ride, roll, damping, balance)"):
+        dynamics(d, rec)
     with rec.step("ground clearance"):
         clearance(d, rec, rows)
     targets(rec)

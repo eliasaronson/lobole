@@ -1376,7 +1376,8 @@ def grounding(D, g, info):
                  "a stud on the left rear lower rail", "conductor_a":
                  STRAP_A})
     # 4. the TSAC: its left wall to a stud on the left rear bay post
-    st = SY.tab(D, g, STUD_PART, "Rear bay post 2 L", (1587.0, 230.0, 110.0),
+    st = SY.tab(D, g, STUD_PART, SY.member(g, "Rear bay post @1590 L")[
+        "name"], (1587.0, 230.0, 110.0),
                 (0, -1, 0), [22.0], t=4.0, size="M6",
                 name="ground stud TSAC", b_hint=(-1, 0, 0))
     hp = np.array(st["holes"][0], float)
@@ -1660,7 +1661,8 @@ FW_COVER_IN = FW_COVER_AL
 # top and bottom clamped round it); open only outboard, against the side
 # panel's grommeted opening
 FW_COVER = {"x": (-66.0, 58.0), "y": (184.0, 242.0), "z": (166.0, 212.0),
-            "post": "Footwell post 2 L"}
+            # (by its place: fs_systems.member)
+            "post": "Footwell post @0 L"}
 
 
 def footwell_cover(D, g):
@@ -1679,7 +1681,9 @@ def footwell_cover(D, g):
         "grommeted; drawing"), mirror=True, drawing=True)
     # the footwell's second diagonal passes its top and bottom too: an
     # oblique slot round it in each
-    dg = SY.member(g, "Footwell diagonal 2 L")
+    # the diagonal ahead of that post
+    dg = SY.member(g, "Footwell diagonal @"
+                   f"{m['points'][0][0] - 30.0:g} L")
     da, db = (np.asarray(dg["points"][0], float),
               np.asarray(dg["points"][-1], float))
 
@@ -1747,7 +1751,7 @@ def footwell_cover(D, g):
         D._duct_boxes.append(("obb", c * mm, np.eye(3), hf,
                               "footwell cover" + ("" if s > 0 else " (R)")))
     return {"box": {"x": [x0, x1], "y": [y0, y1], "z": [z0, z1]},
-            "post": FW_COVER["post"]}
+            "post": m["name"]}
 
 
 SKIRT_AL = "TS bay side skirt (aluminium 0.5)"
