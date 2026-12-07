@@ -1614,7 +1614,7 @@ def round4_rules(D, g, rr=None, motion=None):
              if k.startswith("Brake hose")}
     L = g.lay
     bulk_out = (2 * F.BULK_HALF + 2 * F.R_TUBE,
-                F.BULK_TOP_Z - L["z_floor"] + 2 * F.R_TUBE)
+                F.BULK_TOP_Z - L["z_bulk_low"] + 2 * F.R_TUBE)
     import fs_safety as SF
     f_ = 1.0 - 200.0 / SF.IA_L
     sec200 = [SF.IA_FRONT[i] + (SF.IA_BASE[i] - SF.IA_FRONT[i]) * f_

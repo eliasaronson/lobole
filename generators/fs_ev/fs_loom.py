@@ -458,7 +458,8 @@ def loom(D, g, info):
         "Switch junction": (1265.0, -150.0, 432.0),
         # over the pedal box's right side: the APPS down, the BOTS across
         # over the master cylinders
-        "Pedal junction": (-400.0, -150.0, 350.0)}
+        "Pedal junction": (-400.0 + C.PEDAL_DX, -150.0,
+                           350.0 + C.PEDAL_DZ)}
     runs = [
         # the trunk forward, along the right of the cockpit: under the
         # seat's back, outboard of the seat's side and of the TS conduit
@@ -485,11 +486,13 @@ def loom(D, g, info):
         ("apps", "Dash junction",
          [(100.0, -195.0, 390.0), (-100.0, -200.0, 400.0),
           (-300.0, -200.0, 415.0)], "Pedal junction"),
-        ("apps leg", "Pedal junction", [(-398.0, -140.0, 235.0)], "APPS"),
+        ("apps leg", "Pedal junction", [(-398.0 + C.PEDAL_DX, -140.0,
+                                         235.0 + C.PEDAL_DZ)], "APPS"),
         # (along under the footwell's top diagonal, over the master
         # cylinders, down the bulkhead to the switch's back)
         ("bots", "Pedal junction",
-         [(-470.0, -70.0, 365.0), (-545.0, 15.0, 320.0)], "BOTS"),
+         [(-470.0 + C.PEDAL_DX, -70.0, 350.0 + C.PEDAL_DZ),
+          (-545.0 + C.PEDAL_DX, 15.0, 320.0 + C.PEDAL_DZ)], "BOTS"),
         # rear: aft to the brake light (the trunk), up the hoop to the
         # switches and the TSAL, across to the TSAC
         # (along the rear upper rail, inboard of it and under: its fins)

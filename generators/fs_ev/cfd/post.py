@@ -62,7 +62,11 @@ def case_result(name):
     wb = man["wheelbase_mm"] * 1e-3
     q = 0.5 * meta["rho"] * meta["speed_m_s"] ** 2
     groups = ["car"] + meta["patches"]
-    res = {"case": name, "variant": meta["variant"], "mesh": meta["mesh"],
+    # (the variant as the case is named: a finished case kept under a
+    # new name, a link in runs/, reports as its new variant)
+    parts = name.split("_")
+    variant = parts[1] if len(parts) == 3 else meta["variant"]
+    res = {"case": name, "variant": variant, "mesh": meta["mesh"],
            "speed_m_s": meta["speed_m_s"], "q_pa": q, "groups": {}}
     for g in groups:
         F = _latest(case, f"forces_{g}", "force.dat")

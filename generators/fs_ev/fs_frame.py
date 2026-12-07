@@ -46,7 +46,12 @@ MATERIAL = "steel_4130_normalized"   # T 3.2.2: an alloyed steel (T 3.4.3
 # the rocker's pivot mount is a boxed block (fs_suspension.rocker_mount,
 # its pin tapped into a 12 mm face, the box closed on the tube), not a
 # sheet tab: it reaches further
-REACH = {"rocker_pivot": 45.0}
+REACH = {"rocker_pivot": 45.0,
+         # the front ARB's journal housing hangs 49 mm under the upper
+         # bulkhead support's front tube: its bar crosses the footwell's
+         # first bay between that tube and the bay's diagonal, which no
+         # tube may cross nearer (fs_frame._design, "first_bay_down")
+         "arb_bearing": 50.0}
 TAB_REACH = 40.0              # a pickup on a tab: its bolt no further than
 #                               this from the tube's surface (a double-shear
 #                               clevis tab of 4 mm plate; FS tabs run 25-45)
@@ -112,6 +117,16 @@ def at_x(a, b, x):
     return lerp(a, b, (x - a[0]) / (b[0] - a[0]))
 
 
+def at_x_path(path, x):
+    """The point on a polyline (corners in x order, either way) at this x."""
+    for a, b in zip(path, path[1:]):
+        if min(a[0], b[0]) - 1e-9 <= x <= max(a[0], b[0]) + 1e-9:
+            return at_x(a, b, x)
+    a, b = (path[0], path[1]) if x < min(path[0][0], path[-1][0]) else \
+        (path[-2], path[-1])
+    return at_x(a, b, x)
+
+
 def at_z(a, b, z):
     return lerp(a, b, (z - a[2]) / (b[2] - a[2]))
 
@@ -175,8 +190,11 @@ def layout():
     # top (T 2.8.8). Vertical in side view (T 3.10.3 <= 20 deg).
     L["x_fh"] = w["front_x"] - S.WHEEL_BEHIND_FRONT_HOOP_MM - RH
     L["z_fh_top"] = w["top_z"] + S.FRONT_HOOP_OVER_WHEEL_MM - RH
-    # Bulkhead: ahead of the pedal face by the pedal box (fs_spec).
+    # Bulkhead: ahead of the pedal face by the pedal box (fs_spec); its
+    # bottom member over the front wing's main element in front view
+    # (fs_spec.BULKHEAD_LOW_Z, T 3.19.4), the lower front rails rising to it.
     L["x_bulkhead"] = S.PEDAL_FACE_X - S.PEDAL_TO_BULKHEAD_MM
+    L["z_bulk_low"] = S.BULKHEAD_LOW_Z
     # Accumulator: behind the main hoop's rear surface by the firewall and
     # its stand-off (30 mm), on the rear bay floor (5 mm of mounts over the
     # floor tubes' tops), centred across; sized in fs_spec from the cells.
@@ -246,7 +264,9 @@ FH_HALF_TOP = 150.0    # leaves the 30 mm hoop 70 mm of straight between its
 #                        knee and top bends (the clamp die needs 2 x OD = 60)
 FH_BRACE_HALF = 60.0   # T 3.12.1: braces >= 100 mm apart at the hoop: 120
 BULK_HALF = 185.0      # T 3.17.7: outside width 2 x 185 + 25.4 = 395.4 < 400
-BULK_TOP_Z = 370.0     # outside height 370 - 55 + 25.4 = 340.4 < 350
+BULK_TOP_Z = S.BULKHEAD_LOW_Z + 315.0   # outside height 315 + 25.4 = 340.4
+#                        < 350; the AIP (to the centrelines) 315 tall for
+#                        the standard IA's 304.8
 REAR_HALF = 240.0      # the TSAC's 200 + 12.5 (T 3.15.3) + r + 15
 REAR_TOP_Z = 330.0     # the TSAC protection's upper member: <= 320 mm above
 #                        the lowest inside point (T 3.15.2) to its top
@@ -321,6 +341,30 @@ def _normalise_pickups(got):
                 p = mirror(p)
             out.setdefault(c, {})[name] = p
     return out
+
+
+def lower_rail_name(g, x, side="L"):
+    """The lower rail's member at x: the lower front rail ahead of the
+    kink, the lower rail behind it (their plan line is one)."""
+    xk = g.lay.get("x_rail_kink")
+    front = xk is not None and x < xk
+    return f"Lower {'front ' if front else ''}rail {side}"
+
+
+def lower_rail_z(x):
+    """The lower rail's centreline z at x (left or right): level on the
+    floor behind the kink, rising to the bulkhead's bottom ahead of it
+    (_design). From the layout and the pickups alone, without designing
+    the frame (the wings' pylon tabs read it)."""
+    L = layout()
+    pk, _ = load_pickups()
+    xk = min(q[0] for nm, q in pk.get("front", {}).items()
+             if nm in POST_PICKUPS)
+    if x >= xk:
+        return S.FRAME_FLOOR_Z
+    xb = L["x_bulkhead"]
+    return S.FRAME_FLOOR_Z + (S.BULKHEAD_LOW_Z - S.FRAME_FLOOR_Z) * \
+        (xk - x) / (xk - xb)
 
 
 # ---------------------------------------------------------------------------
@@ -403,15 +447,30 @@ def _design(pickups=None):
     p = L["percy"]
     zf, zs = L["z_floor"], L["z_sis"]
     xb, xf, xm, xr = L["x_bulkhead"], L["x_fh"], L["x_mh"], L["x_rear"]
+    zb = L["z_bulk_low"]
+    pickups, source = (pickups, "given") if pickups else load_pickups()
 
-    # --- the lower rail: bulkhead bottom corner to the main hoop's foot,
-    # straight; the front hoop's foot lands on it. It is the front bulkhead
-    # support's lower member (T 3.14.1) and the SIS lower member (T 3.15.1)
-    # in one tube, at the stronger (impact) row.
-    BL = g.node("bulkhead low", (xb, BULK_HALF, zf))
+    # --- the lower rail: in plan one straight line from the bulkhead's
+    # bottom corner to the main hoop's foot; in side view level on the
+    # floor from the main hoop's foot to the footwell's first post (the
+    # front upper wishbone's front pivot's station, where the first floor
+    # cross is), then rising to the bulkhead's bottom (fs_spec.
+    # BULKHEAD_LOW_Z: the AIP over the front wing's main element in front
+    # view, T 3.19.4) as the lower front rail. The front hoop's foot lands
+    # on the level part. Kinked at a post's node and a floor cross, so the
+    # kink is a truss node: every pickup and floor cross behind it stays
+    # where it was. Both are the front bulkhead support's lower member (T
+    # 3.14.1); the level part the SIS lower member too (T 3.15.1); both at
+    # the stronger (impact) row.
+    BL = g.node("bulkhead low", (xb, BULK_HALF, zb))
     BU = g.node("bulkhead top", (xb, BULK_HALF, BULK_TOP_Z))
     M0 = g.node("MH foot", (xm, MH_HALF_FOOT, zf))
-    F0 = g.node("FH foot", at_x(BL, M0, xf))
+    BLf = (xb, BULK_HALF, zf)               # the plan line's front end
+    F0 = g.node("FH foot", at_x(BLf, M0, xf))
+    x_k = min(q[0] for nm, q in pickups.get("front", {}).items()
+              if nm in POST_PICKUPS) if pickups.get("front") else xb + 470.0
+    K = g.node("lower rail kink", at_x(BLf, M0, x_k))
+    L["x_rail_kink"] = x_k
 
     # --- front hoop: foot on the rail -> knee -> top corner; vertical in
     # side view. The SIS upper node on its lower straight.
@@ -455,8 +514,11 @@ def _design(pickups=None):
            through=(True, True))
 
     # --- lower rail, SIS, bulkhead support upper member
-    g.pair("Lower rail", [BL, M0], "impact", "SIS lower / bulkhead support "
-           "lower")
+    g.pair("Lower front rail", [BL, K], "impact", "bulkhead support lower")
+    # the level rail runs THROUGH the kink (the front rail, the post, the
+    # floor cross and the footwell's diagonals end on it)
+    g.pair("Lower rail", [K, M0], "impact", "SIS lower / bulkhead support "
+           "lower", through=(True, False))
     g.pair("SIS upper", [FS, MS], "impact", "SIS upper")
     # The lap belt node (T 5.4.5, reclined seat: 60-80 deg): the belt from
     # the hip centre down to the lower rail at 70 deg. The anti-submarine
@@ -469,7 +531,7 @@ def _design(pickups=None):
     # diagonal either side of it (one member a side fewer).
     lap_z = L["lowest_inside"]
     x_lap = p["hip"][0] + (p["hip"][1] - lap_z) / math.tan(math.radians(70.0))
-    LP = g.node("lap", at_x(BL, M0, x_lap))
+    LP = g.node("lap", at_x(K, M0, x_lap))
     g.pair("SIS diagonal front", [FS, LP], "impact", "SIS diagonal / "
            "harness attachment")
     g.pair("SIS diagonal rear", [LP, MS], "impact", "SIS diagonal / "
@@ -484,8 +546,20 @@ def _design(pickups=None):
     # bend; 28 mm below, its end and the SIS diagonal's met tangent at the
     # hoop (a cope that removes nothing).
     FU = g.node("FH bulkhead support", at_z(F0, Fk, zs - FU_BELOW_SIS))
-    g.pair("Bulkhead support upper", [BU, FU], "support",
+    # ...kinked at the footwell's first post: behind it the member lies
+    # where it ran to a bulkhead on the floor (the front rocker group, the
+    # damper and the ARB were packaged round it, fs_hardpoints' rocker
+    # search: the raised bulkhead's straight member ran through the rocker
+    # and the ARB), ahead of it it rises to the raised bulkhead's top
+    # corner (T 3.14.1: within 50 mm of its top). Two straight tubes
+    # meeting at the post's top node, the bay ahead triangulated.
+    U1 = g.node("bulkhead support kink", at_x(
+        (xb, BULK_HALF, S.FRAME_FLOOR_Z + BULK_TOP_Z - S.BULKHEAD_LOW_Z),
+        FU, x_k))
+    g.pair("Bulkhead support upper front", [BU, U1], "support",
            "bulkhead support upper")
+    g.pair("Bulkhead support upper", [U1, FU], "support",
+           "bulkhead support upper", through=(True, False))
     # FH bracing: from the hoop's top straight to the bulkhead's top member
     # (forward of the feet), straight. Lands on the top member's straight,
     # clear of its corners.
@@ -508,7 +582,7 @@ def _design(pickups=None):
               "structural", "main hoop plane (firewall) V: the "
               "accumulator's front mounts at its feet (EV 5.5.8)")
     g.add("Bulkhead diagonal",
-          [(xb, -BULK_HALF + 40.0, zf), at_z(BL, BU, BULK_TOP_Z - 40.0)],
+          [(xb, -BULK_HALF + 40.0, zb), at_z(BL, BU, BULK_TOP_Z - 40.0)],
           "free", "front bulkhead diagonal (torsion; T 3.17.7 asks none)")
     # --- floors: the hoops' bases and the seat cross member at the lap
     # node (the harness's floor member)
@@ -599,7 +673,13 @@ def _design(pickups=None):
           "front hoop bracing triangulation")
     g.panels = {
         "footwell": {"low": (BL, F0), "up": (BU, FU), "role": "support",
-                     "kind": "bulkhead support"},
+                     "kind": "bulkhead support", "low_path": [BL, K, F0],
+                     "up_path": [BU, U1, FU],
+                     # the bay ahead of the kinks: its diagonal from the
+                     # bulkhead's top corner down to the rail's kink (the
+                     # front ARB's bar crosses the bay at z ~313: from
+                     # the raised bottom corner up it ran through it)
+                     "first_bay_down": True},
         "rear": {"low": (M0, RL), "up": (MS, RU), "role": "impact",
                  "kind": "TSAC impact / MH bracing support"},
     }
@@ -607,7 +687,6 @@ def _design(pickups=None):
         "footwell": [xb, xf],
         "rear": [xm, xr],
     }
-    pickups, source = (pickups, "given") if pickups else load_pickups()
     g.pickup_source = source
     route_pickups(g, pickups)
     settle_posts(g)
@@ -825,7 +904,11 @@ def route_pickups(g, pickups):
     other are one; settle_posts moves them) -- and what still cannot be
     reached is a CONFLICT for scratch/fs_ev/coordination.md."""
     g.pickups = pickups
-    g.posts = {"footwell": [], "rear": []}
+    # the lower rail's kink stands on a post of its own, fixed (a kink in
+    # the panel's lower chord is a truss node only with a post on it); a
+    # pickup within 40 mm of it uses it
+    xk = g.lay.get("x_rail_kink")
+    g.posts = {"footwell": [] if xk is None else [xk], "rear": []}
     g.post_for = {}
     for corner, pts in pickups.items():
         panel = "footwell" if corner == "front" else "rear"
@@ -973,8 +1056,10 @@ def finish_panels(g):
     for panel, pn in g.panels.items():
         (lo_a, lo_b), (up_a, up_b) = pn["low"], pn["up"]
         xs = [lo_a[0]] + g.posts[panel] + [lo_b[0]]
-        low = [lo_a] + [at_x(lo_a, lo_b, x) for x in g.posts[panel]] + [lo_b]
-        up = [up_a] + [at_x(up_a, up_b, x) for x in g.posts[panel]] + [up_b]
+        lp = pn.get("low_path", [lo_a, lo_b])
+        low = [lo_a] + [at_x_path(lp, x) for x in g.posts[panel]] + [lo_b]
+        upp = pn.get("up_path", [up_a, up_b])
+        up = [up_a] + [at_x_path(upp, x) for x in g.posts[panel]] + [up_b]
         tag = "Footwell" if panel == "footwell" else "Rear bay"
         mount = tsac_mount_post(g) if panel == "rear" else None
         for i, x in enumerate(g.posts[panel]):
@@ -997,6 +1082,8 @@ def finish_panels(g):
         for i in range(len(xs) - 1):
             a, b = (low[i], up[i + 1]) if (i + flip) % 2 == 0 else \
                 (up[i], low[i + 1])
+            if i == 0 and pn.get("first_bay_down"):
+                a, b = up[0], low[1]
             g.pair(f"{tag} diagonal {i + 1}", [a, b], pn["role"],
                    pn["kind"] + " diagonal")
         # floor: a cross member where a LOWER wishbone's pivot is (its
@@ -1023,8 +1110,13 @@ def finish_panels(g):
                 keep.append(x)
         if mount is not None and g.posts[panel][mount] not in keep:
             keep.append(g.posts[panel][mount])
+        # the lower rail's kink: a floor cross ties it across
+        xk = L.get("x_rail_kink")
+        if panel == "footwell" and xk is not None and \
+                all(abs(xk - k_) > 1.0 for k_ in keep):
+            keep.append(xk)
         keep.sort()
-        fl = [lo_a] + [at_x(lo_a, lo_b, x) for x in keep] + [lo_b]
+        fl = [lo_a] + [at_x_path(lp, x) for x in keep] + [lo_b]
         for i in range(1, len(fl) - 1):
             x = fl[i][0]
             if mount is not None and abs(x - g.posts[panel][mount]) < 1.0:
@@ -1252,17 +1344,33 @@ def place_templates(g):
     L["opening_x"] = L["x_mh"] - RM - 5.0 - 600.0
     L["opening_z_bottom"] = L["z_sis"] - r - 1.0
     L["xs_x_start"] = L["x_mh"] - RM - 5.0
-    z = L["lowest_inside"] + 1.0
-    best = None
-    while z < L["lowest_inside"] + 120.0:
-        gap = template_gap_cross_section(g, T.cross_section_x_end(),
-                                         L["xs_x_start"], z)
-        if best is None or gap[0] > best[1][0]:
-            best = (z, gap)
-        if gap[0] > 1.0:
-            break
-        z += 5.0
+    # over the level floor one straight sweep; ahead of the lower rail's
+    # kink the floor rises with the lower front rails, and the template
+    # rises with it (T 4.2.1 lets it move up and down: the path below
+    # checks it can) as a second straight sweep to 100 mm behind the
+    # pedals
+    x_end = T.cross_section_x_end()
+    xk = L.get("x_rail_kink")
+    x_split = xk if xk is not None and xk > x_end else x_end
+
+    def lowest(x0, x1, z):
+        best = None
+        while z < L["lowest_inside"] + 160.0:
+            gap = template_gap_cross_section(g, x0, x1, z)
+            if best is None or gap[0] > best[1][0]:
+                best = (z, gap)
+            if gap[0] > 1.0:
+                break
+            z += 5.0
+        return best
+    best = lowest(x_split, L["xs_x_start"], L["lowest_inside"] + 1.0)
     L["xs_z_bottom"] = best[0]
+    L["xs_split_x"] = x_split
+    if x_split > x_end:
+        fr = lowest(x_end, x_split, best[0])
+        L["xs_z_bottom_front"], L["xs_gap_front"] = fr
+    else:
+        L["xs_z_bottom_front"], L["xs_gap_front"] = None, None
     L["opening_gap"] = template_gap_opening(g, L["opening_x"],
                                             L["opening_z_bottom"])
     L["xs_gap"] = best[1]
@@ -1442,16 +1550,17 @@ def check_rules(g):
                  "member), at 1 mm steps"))
     # T 3.17.2 / 3.17.7: bulkhead size and IA height
     width = 2 * BULK_HALF + 2 * r
-    height = BULK_TOP_Z - L["z_floor"] + 2 * r
+    height = BULK_TOP_Z - L["z_bulk_low"] + 2 * r
     rep(R.report("T 3.17.7", width <= 400.0 and height <= 350.0,
                  {"outside_w_mm": width, "outside_h_mm": height},
                  "no diagonal needed with a standard IA"))
-    ia_top = L["z_floor"] - r + height   # IA no taller than the AIP
-    rep(R.report("T 3.17.2", ia_top <= 350.0 + 60.0,
-                 {"aip_top_mm": ia_top},
-                 "the AIP covers the bulkhead; a 100 x 200 IA centred on it "
-                 "has its top at %.0f mm (< 350)" %
-                 ((L["z_floor"] + BULK_TOP_Z) / 2.0 + 50.0)))
+    ia_vol_top = (L["z_bulk_low"] + BULK_TOP_Z) / 2.0 + 50.0
+    rep(R.report("T 3.17.2", ia_vol_top <= 350.0,
+                 {"aip_bottom_mm": L["z_bulk_low"], "aip_top_mm": BULK_TOP_Z,
+                  "ia_volume_top_mm": ia_vol_top},
+                 "the AIP covers the bulkhead (to the tubes' centrelines); "
+                 "the 100 x 200 x 200 volume of the IA centred on it has its "
+                 "top at %.1f mm (<= 350)" % ia_vol_top))
     # T 2.8.6 / 2.8.8: the steering wheel against the front hoop
     w = L["wheel"]
     behind = w["front_x"] - (L["x_fh"] + RH)
@@ -1511,9 +1620,16 @@ def check_rules(g):
     ok_path, path = cross_section_path(g, [rb] if rb else [])
     over = [r for r in path if rb and r[1] is not None
             and rb["x"][0] - 4 <= r[0] <= rb["x"][1] + 4]
-    rep(R.report("T 4.2.1", xg[0] > 0.0 and ok_path,
+    xf = L.get("xs_gap_front")
+    rep(R.report("T 4.2.1", xg[0] > 0.0 and ok_path and
+                 (xf is None or xf[0] > 0.0),
                  {"straight_sweep_gap_mm": round(xg[0], 1),
                   "nearest": xg[1], "z_bottom": L["xs_z_bottom"],
+                  "footwell_sweep": None if xf is None else {
+                      "x_mm": [round(T.cross_section_x_end(), 1),
+                               round(L["xs_split_x"], 1)],
+                      "z_bottom": L["xs_z_bottom_front"],
+                      "gap_mm": round(xf[0], 1), "nearest": xf[1]},
                   "path_with_rack": ok_path,
                   "over_the_rack_z_bottom": over[0][1] if over else None},
                  "the straight sweep is the frame alone (the app checks it);"

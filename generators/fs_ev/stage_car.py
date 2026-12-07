@@ -842,11 +842,19 @@ def targets(rec):
         f">= {T_['ride_height_mm']}", gc["ride_height_target_met"],
         gc["part"])
     fr = json.load(open(os.path.join(OUT, "frame.json")))
-    tor = fr["torsion"]["stiffness_nm_per_deg"]
-    row("torsional stiffness (Nm/deg, frame receipt, app beam study)",
-        round(tor), f">= {T_['torsional_stiffness_nm_per_deg']}",
-        tor >= T_["torsional_stiffness_nm_per_deg"],
-        fr["torsion"].get("source", ""))
+    tor = fr["torsion"].get("stiffness_nm_per_deg")
+    if tor is None:
+        # the frame's beam study not run on this frame (studies off)
+        rows.append({"what": "torsional stiffness (Nm/deg, frame receipt, "
+                     "app beam study)", "value": None,
+                     "target": f">= {T_['torsional_stiffness_nm_per_deg']}",
+                     "result": fr["torsion"].get("state", "unchecked"),
+                     "note": "the frame's beam study was not run"})
+    else:
+        row("torsional stiffness (Nm/deg, frame receipt, app beam study)",
+            round(tor), f">= {T_['torsional_stiffness_nm_per_deg']}",
+            tor >= T_["torsional_stiffness_nm_per_deg"],
+            fr["torsion"].get("source", ""))
     fk = fr["mass"]["frame_with_tabs_kg"]
     row("frame mass (kg, frame receipt)", fk, f"<= {T_['frame_mass_kg']}",
         fk <= T_["frame_mass_kg"])

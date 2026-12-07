@@ -111,7 +111,7 @@ def _wing_variants():
     import fs_aero as A
     half = A.FRONT_OUTER_Y - A.VAR_KOZ_W - A.MARGIN
     le_x = A.FRONT_TIRE_LE_X - 700.0 + A.MARGIN + 8.0
-    yc = A.FW_MAIN_GAP_Y
+    yc = 225.0      # round 2: the main element split there
     out_ = (half - A.PLATE + 1.0)
 
     def main(ch, al):
@@ -163,6 +163,53 @@ def _add_wing_variants():
 
 
 _add_wing_variants()
+
+
+def _balance_variants():
+    """The balance round on the raised bulkhead (README "Aero (CFD)",
+    round 3): the front wing's main element continuous again (under the
+    AIP in front view), its flap steeper; the rear wing's main flatter or
+    its second flap gone. Each a whole wing in fs_aero's terms."""
+    import copy
+    import fs_aero as A
+    fw, rw = A.front_wing()["elements"], A.rear_wing()["elements"]
+
+    def front(flap_deg, main_deg=None, flap_chord=None):
+        e = copy.deepcopy(fw)
+        e[1]["alpha"] = flap_deg
+        if main_deg is not None:
+            e[0]["alpha"] = main_deg
+        if flap_chord is not None:
+            e[1]["chord"] = flap_chord
+        return e
+
+    def rear(main_deg=None, two=False, flaps=None):
+        e = copy.deepcopy(rw)
+        if main_deg is not None:
+            e[0]["alpha"] = main_deg
+        if flaps is not None:
+            e[1]["alpha"], e[2]["alpha"] = flaps
+        return e[:2] if two else e
+    # (k1-k4 asked for more front, as the split wing had too little: the
+    # continuous wing under the raised bulkhead made far more, 70 % front
+    # on COARSE, so the m's take the front down and the rear back up to
+    # round 1's flaps)
+    return {"k1": {"front": front(40.0), "rear": rear(main_deg=3.0)},
+            "k2": {"front": front(40.0), "rear": rear(two=True)},
+            "k3": {"rear": rear(two=True)},
+            "k4": {"front": front(40.0)},
+            # (the main element stays at 5 deg: at 3 its pylon's top edge
+            # left it at the trailing edge and the wing's fuse was refused)
+            "m1": {"front": front(22.0), "rear": rear(flaps=(25.0, 45.0))},
+            "m2": {"front": front(28.0), "rear": rear(flaps=(25.0, 45.0))},
+            "m4": {"front": front(25.0), "rear": rear(flaps=(25.0, 45.0))}}
+
+
+for _n, _w in _balance_variants().items():
+    VARIANTS[_n] = {"wings": _w}
+# the car as built in round 3 (the raised bulkhead, the continuous front
+# wing): its own name, so the cases of the round before stay apart
+VARIANTS["b3"] = {}
 
 HELMET_D = T.PERCY_HEAD_D          # T 4.3.2: the head WITH helmet
 SHOULDER_W = 440.0                 # a 95th-percentile male's shoulder

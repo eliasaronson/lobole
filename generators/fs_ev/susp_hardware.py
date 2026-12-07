@@ -228,12 +228,16 @@ def joints(axle, g):
       ROD_M6[1], shank=-el)
     # the ARB's journal in a 61802, in a housing on its tab: inboard of the
     # arm, which stands on the bar at ARBC
-    j("arbc", g["ARBC"] - np.array([0, ARB_BEARING_IN, 0]), [0, 1.0, 0],
+    j("arbc", g["ARBC"] - np.array([0, ARB_BEARING_IN[axle], 0]),
+      [0, 1.0, 0],
       "tab", "arb", ARB_BEARING, bearing=1)
     return out
 
 
-ARB_BEARING_IN = 12.0     # the bearing's centre inboard of the arm
+# the bearing's centre inboard of the arm. The front's 20: its housing
+# plate hangs from the upper bulkhead support's front tube above it since
+# the bulkhead rose, and at 12 the plate's top met the arm's upper end
+ARB_BEARING_IN = {"front": 20.0, "rear": 12.0}
 
 
 def mirror_joint(jt):

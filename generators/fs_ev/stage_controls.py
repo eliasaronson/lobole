@@ -56,7 +56,8 @@ CACHE = os.path.join(OUT, "cache", "controls_studies.json")
 PEDAL_MESH = 2.0     # the pedal's 16 mm arm takes 8 quadratic tets across
 HR_MESH = 3.0        # the 3 mm plate: one tet through it
 FOOTWELL = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
-            "Bulkhead top", "Lower rail L", "Lower rail R",
+            "Bulkhead top", "Lower front rail L", "Lower front rail R",
+            "Lower rail L", "Lower rail R",
             "Bulkhead diagonal", "Footwell floor diagonal 1",
             "Footwell floor cross 1", "Footwell post 1 L",
             "Footwell post 1 R", "Footwell diagonal 1 L",
@@ -928,7 +929,7 @@ def build_refs(d, g, pd, rec, rm=None):
     box(d, "AIP 1.5 mm steel (on the bulkhead's front face)",
         {"x": (pd["aip_x"] - 1.5, pd["aip_x"]),
          "y": (-F.BULK_HALF - r, F.BULK_HALF + r),
-         "z": (L["z_floor"] - r, F.BULK_TOP_Z + r)})
+         "z": (L["z_bulk_low"] - r, F.BULK_TOP_Z + r)})
     made["aip"] = "AIP"
     part(d, "TSAC box (reserved)")
     box(d, "TSAC", S.ACCUMULATOR_BOX)
@@ -1207,21 +1208,9 @@ def structural_reads(d, sid, at, t):
 
 def tray_bolts(g, pd):
     """The tray's four M6 (fs_car_mount.mount_cockpit's): on tabs inboard
-    of the lower rails at x0 + 75 and x1 - 25, each bolt in its tab's
-    middle (fs_mount.tube_tab: 22 mm out from the tube's side)."""
-    x0, x1 = pd["tray"]["x"]
-    out = []
-    for side, sg in (("L", 1.0), ("R", -1.0)):
-        m = [mm for mm in g.members if mm["name"] == f"Lower rail {side}"][0]
-        a, b = m["points"][0], m["points"][-1]
-        r = m["od"] / 2.0
-        for x in (x0 + 75.0, x1 - 25.0):
-            t = (x - a[0]) / (b[0] - a[0])
-            y, zc = a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
-            dz = pd["tray"]["z"][0] - 4.0 - zc
-            e = math.sqrt(max(r * r - dz * dz, 0.0)) + 0.25
-            out.append((x, y - sg * (e + 11.0)))
-    return out
+    of the lower front rails (fs_controls.tray_tabs), each bolt in its
+    tab's middle (fs_mount.tube_tab: 22 mm out from the tube's side)."""
+    return [tb["bolt"] for tb in C.tray_tabs(pd, g)]
 
 
 def pedal_box_study(d, pd, g, cache, recompute):

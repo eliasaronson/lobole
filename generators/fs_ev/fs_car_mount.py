@@ -482,13 +482,14 @@ def mount_cockpit(d, T, fr):
     z_top = pd["tray"]["z"][0]
     x0, x1 = pd["tray"]["x"]
     pedal_bolts = []
-    for side, s in (("L", 1.0), ("R", -1.0)):
-        for x in (x0 + 75.0, x1 - 25.0):
-            xy, _ = add_tab(d, g, tabs, f"pedal box tab {side} {x:.0f}",
-                            f"Lower rail {side}", (x, s * rail_y(g, side, x),
-                                                   55.0),
-                            (0.0, -s, 0.0), z_top, +1)
-            pedal_bolts.append(xy)
+    pedal_grip = []
+    for tb in C.tray_tabs(pd, g):
+        s = 1.0 if tb["side"] == "L" else -1.0
+        xy, _ = add_tab(d, g, tabs, f"pedal box tab {tb['side']} "
+                        f"{tb['x']:.0f}", tb["member"], tb["axis"],
+                        (0.0, -s, 0.0), z_top, +1, t=tb["t"])
+        pedal_bolts.append(xy)
+        pedal_grip.append(tb["t"])
     # and two on the bulkhead's bottom tube under the tray's front edge,
     # each under an MC bracket brace's foot (fs_controls.MC_BRACE): the
     # brace's push goes into the bulkhead there, not through the tray; the
@@ -533,9 +534,9 @@ def mount_cockpit(d, T, fr):
         _cut_box(d, "Seat", nm, xs, ys, zs)
     # bolts, in the cockpit's assembly
     d.call("set_active_part", part="Cockpit (car)")
-    for x, y in pedal_bolts:
+    for (x, y), t in zip(pedal_bolts, pedal_grip):
         M.bolt(d, (x, y, z_top + C.TRAY_T), (0, 0, 1.0), "M6",
-               C.TRAY_T + 4.0)
+               C.TRAY_T + t)
     pad = C.BRACE_PAD[2]                # the front ones through the pads
     for x, y in front_bolts:
         M.bolt(d, (x, y, z_top + C.TRAY_T + pad), (0, 0, 1.0), "M6",

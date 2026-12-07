@@ -801,7 +801,8 @@ def main():
         rules = F.check_rules(g)
         L = g.lay
         rec.r["layout"] = {k: L[k] for k in (
-            "x_bulkhead", "x_fh", "x_mh", "x_rear", "z_floor", "z_sis",
+            "x_bulkhead", "z_bulk_low", "x_rail_kink", "x_fh", "x_mh",
+            "x_rear", "z_floor", "z_sis",
             "z_fh_top", "z_mh_top", "lowest_inside", "accumulator",
             "opening_x", "xs_z_bottom")}
         rec.r["layout"]["percy"] = {k: L["percy"][k] for k in

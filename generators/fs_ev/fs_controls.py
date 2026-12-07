@@ -221,6 +221,15 @@ def body_materials(d, part):
 # behind the braces' feet (fs_brakes.FR_X), not along its front edge
 # where they stand. False builds the unbraced box.
 PEDAL_BOX_BRACED = True
+# the whole pedal box stands this much higher than on a level footwell
+# floor: the lower front rails rise to the raised bulkhead (fs_frame), and
+# the tray sits on their tops where it is wide (pedals() checks it); every
+# absolute height of the box below is a level floor's plus this
+PEDAL_DZ = S.PEDAL_FLOOR_RISE_MM
+# ...and this much further back than the level floor's (fs_spec keeps
+# Percy's hip where it was): the points the systems lay by hand round the
+# box (the loom's vias, fs_loom) follow it by both
+PEDAL_DX = S.PEDAL_FACE_X + 394.3
 TRAY_T = 4.0 if PEDAL_BOX_BRACED else 6.0   # pedal tray, 6061-T6 plate on
 #                              its tabs inboard of the lower rails
 TRAY_TOP = 6.0               # its top this far over the rails' tops (the
@@ -236,11 +245,11 @@ TRAY_TOP = 6.0               # its top this far over the rails' tops (the
 # corner nodes. The forward push then goes down the braces, not through
 # the tray, and the tray can be 4 mm.
 MC_BRACE = {"od": 16.0, "wall": 1.5}     # 6061-T6 tube
-MC_BRACE_TOP_Z = 157.0       # where the braces meet the bracket: lower than
+MC_BRACE_TOP_Z = 157.0 + PEDAL_DZ       # where the braces meet the bracket: lower than
 #                              its top, so they lean further forward (46
 #                              deg off level, not 58): more of their force
 #                              holds the push, less lifts the box
-MC_BRACKET_TOP = 165.0       # the MC bracket's top: over the cylinders'
+MC_BRACKET_TOP = 165.0 + PEDAL_DZ       # the MC bracket's top: over the cylinders'
 #                              flanges (to z 162), under the brake pad's
 #                              sweep (its lowest edge, z 170, rises as it
 #                              turns): at z 245 the pad met it at ~15 deg,
@@ -274,6 +283,14 @@ MC_GUSSET_T = 6.0            # (unused unless MC_GUSSET_L: the bracket's
 MC_GUSSET_L = 0.0            # gussets ahead of it, tried before the braces)
 MC_GUSSET_H = 70.0
 TRAY_HALF = 190.0            # on the rails (y 186-199 there)
+TRAY_TAB_X = (50.0, -25.0)   # the tray's bolts on tabs inboard of the lower
+#                              front rails: this far behind its front edge
+#                              and ahead of its rear edge. The rails rise
+#                              forward: the front tab is a 4 mm plate just
+#                              behind where the tray first reaches over the
+#                              rails; under the rear one the rail is ~30 mm
+#                              lower, so its tab is a block from the rail's
+#                              axis up to the tray (tray_tabs)
 TRAY_FRONT_HALF = 160.0      # its first 40 mm: inside the diagonals that
 #                              leave the bulkhead's bottom corners
 PIVOT_ABOVE_TRAY = 22.0      # the pivot's axis over the tray (its clevis)
@@ -338,7 +355,7 @@ def reservoir_dy():
     return (-MC_SPACING / 2.0 - RES_DY, MC_SPACING / 2.0 + RES_DY)
 
 
-SHELF_Z = (162.0, 165.0)     # the reservoirs' shelf on the MC bracket's
+SHELF_Z = (162.0 + PEDAL_DZ, 165.0 + PEDAL_DZ)    # the reservoirs' shelf on the MC bracket's
 #                              front face, flush with its top (its top:
 #                              the reservoirs' feet)
 PEDAL_FORCE_TARGET = 450.0   # N, the most a driver should push for the
@@ -377,9 +394,21 @@ def pedals(L):
     aip_x = L["x_bulkhead"] - r                  # the AIP: on the bulkhead
     #                                              tubes' front face
     bulk_rear = L["x_bulkhead"] + r              # T 3.20.1: rearward of it
-    tray_top = L["lowest_inside"] + TRAY_TOP     # over the lower rails' tops
+    tray_top = L["lowest_inside"] + PEDAL_DZ + TRAY_TOP   # over the lower
+    #                                              front rails' tops
     tray = {"x": (bulk_rear + 2.0, S.PEDAL_FACE_X + 20.0),
             "z": (tray_top - TRAY_T, tray_top)}
+    # it rests on the rails where it is wide (it reaches over them from
+    # ~x0 + 49, its taper crossing their inner faces), the rails
+    # falling away behind (its rear tabs reach up to it)
+    import fs_frame as F
+    rail_top = F.lower_rail_z(tray["x"][0] + 45.0) + r
+    if rail_top > tray["z"][0] + 0.5:
+        raise SystemExit(f"fs_controls: the pedal tray (its underside "
+                         f"{tray['z'][0]:.1f}) is below the lower front "
+                         f"rails' tops ({rail_top:.1f}): raise fs_spec."
+                         f"PEDAL_FLOOR_RISE_MM")
+    tray["rail_gap_mm"] = round(tray["z"][0] - rail_top, 1)
     # in plan: narrow at the front, where the footwell's first diagonals
     # rise off the bulkhead's bottom corners (they cross the rails' tops
     # there), full width on the rails behind
@@ -494,12 +523,12 @@ BAR_COCK_MAX_DEG = 10.0
 # pad folds the flap forward over the shelf instead of crushing the switch
 # (a failed circuit's pedal travels ~15 deg further). Out of the driver's
 # reach, ahead of the pedal: the driver cannot reset it (T 6.2.2).
-BOTS_Z = 232.0               # the mushroom's centre (over the hinge's leaf)
+BOTS_Z = 232.0 + PEDAL_DZ               # the mushroom's centre (over the hinge's leaf)
 BOTS_LATCH = 4.5             # the M22-PV's travel to latch (ESTIMATED from
 #                              Eaton's M22 data: ~5.5 mm full travel)
 BOTS_LATCH_N = 30.0          # the force to latch it (ESTIMATED)
 BOTS_MARGIN_DEG = 0.2        # contact this far past the full travel
-BOTS_FLAP = {"t": 3.0, "y": (25.0, 65.0), "z_top": 257.0}
+BOTS_FLAP = {"t": 3.0, "y": (25.0, 65.0), "z_top": 257.0 + PEDAL_DZ}
 BOTS_HINGE = {"leaf": 25.0, "w": 40.0, "t": 2.0, "knuckle_r": 4.0,
               "torque_nm": 3.0,
               "vendor": "Ganter", "pn": "GN 337-40-B (stainless spring "
@@ -1109,6 +1138,34 @@ def head_restraint(L, v_legs, leg_od=None):
     return {"pad": pad, "plate": plate, "brackets": brackets,
             "gap_mm": pad["x"][0] - helmet_back,
             "contact_edge_mm": edge, "hoop_front_x": hoop_front}
+
+
+def tray_tabs(pd, g):
+    """The tray's four bolts' tabs (fs_car_mount builds them,
+    stage_controls' tray study holds the tray there): per side and
+    station, the rail member, the axis point, the tab's thickness (from
+    its top, the tray's underside, down) and its bolt's (x, y)."""
+    import fs_frame as F
+    x0, x1 = pd["tray"]["x"]
+    z_face = pd["tray"]["z"][0]
+    out = []
+    for side, sg in (("L", 1.0), ("R", -1.0)):
+        for x in (x0 + TRAY_TAB_X[0], x1 + TRAY_TAB_X[1]):
+            nm = F.lower_rail_name(g, x, side)
+            m = [mm for mm in g.members if mm["name"] == nm][0]
+            a, b = m["points"][0], m["points"][-1]
+            r = m["od"] / 2.0
+            t_ = (x - a[0]) / (b[0] - a[0])
+            y, zc = a[1] + t_ * (b[1] - a[1]), a[2] + t_ * (b[2] - a[2])
+            # a 4 mm plate where it reaches the tube from the tray's
+            # underside, else a block down to the axis
+            t = TRAY_T if z_face - TRAY_T - zc < r - 2.0 else z_face - zc
+            dz = max(z_face - t - zc, 0.0)
+            e = math.sqrt(max(r * r - dz * dz, 0.0)) + 0.25
+            out.append({"side": side, "x": x, "member": nm,
+                        "axis": (x, y, zc), "t": round(t, 2),
+                        "bolt": (x, y - sg * (e + 11.0))})
+    return out
 
 
 # --- the rack's mount ---------------------------------------------------------

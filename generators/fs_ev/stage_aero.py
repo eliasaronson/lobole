@@ -56,7 +56,11 @@ STUDY_CAP_S = 1200.0   # a study's wall-clock cap (the GPU is shared with
 MESH_MM = 10.0     # the FEM model's solid sections (10-40 mm deep):
 #                    ~130 elements along the rear wing's span
 FRONT_MEMBERS = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
+                 "Lower front rail L", "Lower front rail R",
                  "Lower rail L", "Lower rail R", "Bulkhead diagonal"]
+AIP_WING_MARGIN = 10.0   # T 3.19.4: the AIP's bottom edge this far over the
+#                          front wing's main element in front view (it
+#                          passes under it: fs_spec.BULKHEAD_LOW_Z)
 REAR_MEMBERS = ["Rear top", "Rear top V rear (bolted) L",
                 "Rear top V rear (bolted) R", "MH brace L", "MH brace R",
                 "Rear upper rail L", "Rear upper rail R", "Rear upright L",
@@ -129,7 +133,7 @@ def ia_envelope(L):
     """The standard IA (fs_safety.ia_aip: Type 12 on the AIP's face,
     centred on it): its front and base rectangles (y, z) and x span."""
     x_front = L["x_bulkhead"] - F.R_TUBE - 1.5
-    zc = (L["z_floor"] + F.BULK_TOP_Z) / 2.0
+    zc = (L["z_bulk_low"] + F.BULK_TOP_Z) / 2.0
     return {"x": (x_front - B.IA_L, x_front), "c": (0.0, zc),
             "front": B.IA_FRONT, "base": B.IA_BASE}
 
@@ -1091,7 +1095,7 @@ def main():
               f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
               flush=True)
     aip_yz = [[-F.BULK_HALF, F.BULK_HALF],
-              [g.lay["z_floor"], F.BULK_TOP_Z]]
+              [g.lay["z_bulk_low"], F.BULK_TOP_Z]]
     fv = A.front_view_clear(aip_yz)
     mounts_n = round(2 * 0.6 * 800.0 * 20.1)
     nose_half = DB["nose"]["rear"]["half"]
@@ -1101,15 +1105,17 @@ def main():
         "and the standard IA peak 95 kN + the wing mounts' failure load "
         "<= 120 kN",
         "result": "pass" if fv["clear"] and 95000 + mounts_n <= 120000
-        and A.FW_MAIN_GAP_Y >= nose_half + B.NOSE_WING_GAP else "FAIL",
+        and fv["nearest"]["gap_mm"] >= AIP_WING_MARGIN else "FAIL",
         "value": {
             "front_view": fv, "aip_yz": aip_yz,
-            "main_element_inner_y_mm": A.FW_MAIN_GAP_Y,
+            "aip_over_the_wing_mm": fv["nearest"]["gap_mm"],
+            "margin_asked_mm": AIP_WING_MARGIN,
             "nose_rear_half_mm": nose_half,
             "mount": "one M6 8.8 a pylon in single shear (2 bolts)",
             "failure_n": mounts_n, "ia_plus_mounts_n": 95000 + mounts_n},
         "how": "generator: the front wing's elements (their spans and "
-        "heights) against the AIP's rectangle in front view; hand calc: "
+        "heights) against the AIP's rectangle in front view (the main "
+        "element passes under the AIP, the flaps outboard of it); hand calc: "
         "shear capacity 0.6 x 800 MPa x 20.1 mm^2 (M6 stress area) a bolt; "
         "the pylons' CFRP is not counted as a load path past the bolts "
         "(conservative)"})

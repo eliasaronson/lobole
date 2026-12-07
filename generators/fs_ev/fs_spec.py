@@ -153,12 +153,35 @@ SEAT_BACK_DEG = 50.0
 # hoop and everything behind it stay where they were (the rear bay, the
 # accumulator, the rear pickups), and the driver's mass goes forward, not
 # back (front share 45-49 %).
-PEDAL_FACE_X = -300.0 - 490.0 * (math.sin(math.radians(SEAT_BACK_DEG)) -
-                                 math.sin(math.radians(35.0)))
-PEDAL_FACE_Z = 220.0
 # Percy's hip centre is this much further than T 4.3.4's 915 mm from that
 # face, so a pedal box built 10 mm long still passes.
 HIP_TO_PEDAL_MARGIN_MM = 10.0
+# The front bulkhead's bottom member's centreline, so the AIP's bottom edge
+# (it is welded out to the tubes' centrelines, T 3.17.3): over the front
+# wing's continuous main element in front view, its top 106.3 mm at 5 deg
+# (fs_aero), with 18.7 mm to spare, so nothing non-crushable is in front
+# view of the AIP (T 3.19.4) and no physical test is asked. The lower
+# front rails rise to it from the front hoop's feet (fs_frame), the usual
+# FS layout; the standard IA, centred on the AIP, rises with it: its
+# required volume's top at 332.5 (T 3.17.2: <= 350).
+BULKHEAD_LOW_Z = 125.0
+# The pedal box rides on the footwell's floor, which rises with the lower
+# front rails: the tray, wide on the rails from 75 mm behind the bulkhead's
+# centreline (fs_controls.TRAY_HALF), sits that much higher, and the pedals
+# with it; the ball of the foot rises with them (the driver's heel is on
+# the same raised floor). fs_controls checks the tray clears the rails.
+PEDAL_FLOOR_RISE_MM = 60.0
+PEDAL_FACE_Z = 220.0 + PEDAL_FLOOR_RISE_MM
+# ...and rearward by what the raised foot takes out of T 4.3.4's reach in
+# plan (5 mm), so Percy's hip (fs_templates.percy: on the seat, 100 over its
+# shell, the shell on the floor tubes' tops) and everything behind it stay
+# where they were.
+_HIP_Z = FRAME_FLOOR_Z + 12.7 + SEAT_SHELL_MM + 100.0
+_REACH = 915.0 + HIP_TO_PEDAL_MARGIN_MM
+PEDAL_FACE_X = -300.0 - 490.0 * (math.sin(math.radians(SEAT_BACK_DEG)) -
+                                 math.sin(math.radians(35.0))) + (
+    math.sqrt(_REACH ** 2 - (_HIP_Z - 220.0) ** 2)
+    - math.sqrt(_REACH ** 2 - (_HIP_Z - PEDAL_FACE_Z) ** 2))
 # Pedal face to the front bulkhead's rear face: the pedal pivots, the master
 # cylinders and T 3.20.1's 25 mm behind the AIP (a design choice; FS pedal
 # boxes are 150-200 mm long ahead of the pad).

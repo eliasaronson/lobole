@@ -124,7 +124,8 @@ IA_FRONT = (8.0 * IN, 4.0 * IN)           # y, z at its front
 IA_L = 10.0 * IN                          # x
 NOSE_IA_GAP = 3.0         # the nose's inside off the IA
 NOSE_TIP_AHEAD = 42.0     # the tip ahead of the IA's front
-NOSE_TIP = {"half": 125.0, "z": (145.0, 290.0)}
+NOSE_TIP = {"half": 125.0, "z": (-67.5, 77.5)}   # z from the IA's centre
+#                           (nose_tip): round its 4 in high front
 NOSE_WING_GAP = 5.0       # its underside over the front wing's main element
 NOSE_CORNER_R = 45.0      # the sections' corners
 NOSE_EDGE_R = 40.0        # the tip's perimeter fillet (T 2.3.4: >= 38)
@@ -182,6 +183,41 @@ def step_y(g, x):
 
 def F_R(g, name):
     return _member(g, name)["od"] / 2.0
+
+
+def under_z(g, x):
+    """The lower rails' underside at x, as the floor under them lies: the
+    plane tangent to the level rails' bottoms, and ahead of the kink the
+    plane tangent to the lower front rails' (an inclined tube's tangent
+    plane stands r / cos(slope) under its axis), whichever is higher (the
+    floor's sheet is bent where they meet, floor_bend_x)."""
+    lv = _member(g, "Lower rail L")
+    z = lv["points"][0][2] - lv["od"] / 2.0
+    if g.lay.get("x_rail_kink") is None:
+        return z
+    m = _member(g, "Lower front rail L")
+    a, b = m["points"][0], m["points"][-1]
+    t = (x - a[0]) / (b[0] - a[0])
+    cos = abs(b[0] - a[0]) / math.hypot(b[0] - a[0], b[2] - a[2])
+    # (FLOOR_FRONT_AIR under the inclined tubes: tangent to them, and
+    # 0.15 under, the car's exact interference read the sheet into both
+    # along their length, 136 and 121 mm^3: friction-front.md)
+    return max(z, a[2] + t * (b[2] - a[2]) - m["od"] / 2.0 / cos
+               - FLOOR_FRONT_AIR)
+
+
+def floor_bend_x(g):
+    """Where the floor's two planes meet (just ahead of the rail's kink)."""
+    xk = g.lay["x_rail_kink"]
+    lo, hi = g.lay["x_bulkhead"], xk
+    z0 = under_z(g, xk + 10.0)
+    for _ in range(60):
+        m = (lo + hi) / 2.0
+        if under_z(g, m) > z0 + 1e-9:
+            lo = m
+        else:
+            hi = m
+    return lo
 
 
 def side_y(g, x):
@@ -492,7 +528,7 @@ def ia_front_x(g):
 
 def ia_centre_z(g):
     import fs_frame as F
-    return (g.lay["z_floor"] + F.BULK_TOP_Z) / 2.0
+    return (g.lay["z_bulk_low"] + F.BULK_TOP_Z) / 2.0
 
 
 def nose_rear_x(g):
@@ -500,13 +536,20 @@ def nose_rear_x(g):
     return g.lay["x_bulkhead"] - F.R_TUBE - 1.5 - NOSE_GAP
 
 
+def nose_tip(g):
+    """The nose's front station: NOSE_TIP's heights from the IA's
+    centre (it rose with the bulkhead)."""
+    zc = ia_centre_z(g)
+    return {"half": NOSE_TIP["half"],
+            "z": (zc + NOSE_TIP["z"][0], zc + NOSE_TIP["z"][1])}
+
+
 def nose_rear_z0(g, half):
     """The highest the nose's rear station's bottom may be for the IA's
     base (NOSE_IA_GAP inside the skin) to lie inside it, the station
     `half` wide with NOSE_CORNER_R corners; and, where the front wing's
     main element is under the nose in plan, no lower than NOSE_WING_GAP
-    over it (since the standard IA the main element is split outboard of
-    the nose: fs_aero.FW_MAIN_GAP_Y; the aero stage checks it)."""
+    over it (it runs under the nose since the bulkhead was raised)."""
     import fs_aero as A
     r, s_ = NOSE_CORNER_R, SHELL
     hy = IA_BASE[0] / 2.0 + NOSE_IA_GAP
@@ -524,7 +567,7 @@ def nose_rear_z0(g, half):
            sec["element"]["span"]):
         o = np.asarray(sec["outline"])
         x0, x1 = ia_front_x(g) - NOSE_TIP_AHEAD, nose_rear_x(g)
-        zt = NOSE_TIP["z"][0]
+        zt = nose_tip(g)["z"][0]
         need = -1e9
         for x, z in o:
             if x0 < x <= x1:
@@ -559,7 +602,7 @@ def nose(g, P=None):
               math.ceil(ia_centre_z(g) + IA_BASE[1] / 2.0 + NOSE_IA_GAP
                         + SHELL + NOSE_CORNER_R * (1 - math.sqrt(0.5))))
     rear = {"half": half, "z": (float(z0), top)}
-    a, b = NOSE_TIP, rear
+    a, b = nose_tip(g), rear
     L = x1 - x0
     slopes = {
         "sides_deg": math.degrees(math.atan((b["half"] - a["half"]) / L)),
@@ -1209,6 +1252,8 @@ INCLINE_DEG = 45.0        # a side panel's front edge below the nose: at
 # x X_FLOOR0 back the undertray's 5 mm sandwich lies 0.3 mm under it, so
 # the thinnest sheet stocked is the choice: 1.34 kg/m^2.
 FLOOR_T = 0.5
+FLOOR_FRONT_AIR = 2.5     # the footwell's inclined part this far under the
+#                           lower front rails (under_z)
 FLOOR_KG_M3 = 2680.0      # 5052-H32
 TAB_T_MIN = STANDOFF      # a tab fills the gap from its tube to the panel
 WELD_GAP = 0.05           # a tab's face short of its tube
@@ -1650,7 +1695,8 @@ def panels(g):
     hoop_mid = [s for s in fhL if min(s[1][2], s[2][2]) >= 100.0 and
                 abs(s[1][2] - s[2][2]) > 1.0]
     hoop_top = [s for s in fh if abs(s[1][2] - s[2][2]) < 1.0]
-    B_ = _node(g, "Bulkhead support upper L", 0)       # bulkhead top corner
+    B_ = _node(g, "Bulkhead support upper front L", 0)   # bulkhead top
+    #                                                      corner
     H_ = np.asarray(hoop_mid[0][1], float)              # hoop's bend
     K_ = np.asarray(hoop_mid[0][2], float)              # hoop top corner
     E_ = _node(g, "FH brace L", 0)
@@ -1658,7 +1704,8 @@ def panels(g):
     out = {}
 
     # side front: on the footwell's side tubes and the hoop up to its bend
-    names = ["Bulkhead side L", "Lower rail L", "Bulkhead support upper L",
+    names = ["Bulkhead side L", "Lower front rail L", "Lower rail L",
+             "Bulkhead support upper front L", "Bulkhead support upper L",
              "Footwell post 1 L", "Footwell post 2 L",
              "Footwell diagonal 1 L", "Footwell diagonal 2 L",
              "Footwell diagonal 3 L"]
@@ -1668,7 +1715,8 @@ def panels(g):
     # slant: through the bulkhead's top corner, the hoop's bend and top
     n_sl = np.cross(H_ - B_, K_ - B_)
     segs_sl = hoop_mid + [s for s in member_segs(
-        g, ["Bulkhead top", "Bulkhead support upper L", "Bulkhead side L"])]
+        g, ["Bulkhead top", "Bulkhead support upper front L",
+            "Bulkhead support upper L", "Bulkhead side L"])]
     ps_s, gap_s = fit_plane(segs_sl, (0, 1, 1), (1, 0, 0),
                             lambda p: np.linalg.norm(p - B_) < 80.0
                             or p[0] > xfh - 1, n=n_sl, extra=NODE_EXTRA)
@@ -1687,10 +1735,25 @@ def panels(g):
     # comes down round the IA's base, nose_rear_z0)
     zn = math.floor(ia_centre_z(g) - IA_BASE[1] / 2.0 - NOSE_IA_GAP - SHELL)
     a_top = _at_xz(ps_f, x_front, zn)
-    drop = (zn - z_bot) * math.tan(math.radians(INCLINE_DEG))
-    a_low = _at_xz(ps_f, x_front + drop, z_bot)
+    # its bottom edge on the rails' underside: level behind the lower
+    # rail's kink, rising with the lower front rail ahead of it
+    xk = floor_bend_x(g) if L.get("x_rail_kink") is not None else x_front
+
+    def zu(x):
+        return under_z(g, x) + 0.1
+    tn = math.tan(math.radians(INCLINE_DEG))
+    lo_, hi_ = x_front, xk
+    for _ in range(60):                   # the front edge meets the bottom
+        m_ = (lo_ + hi_) / 2.0
+        if zn - (m_ - x_front) / tn > zu(m_):
+            lo_ = m_
+        else:
+            hi_ = m_
+    a_low = _at_xz(ps_f, hi_, zu(hi_))
+    k_low = _at_xz(ps_f, xk, z_bot)
     d_low = _at_xz(ps_f, xfh, z_bot)
-    side_f3 = [pB, pH, d_low, a_low, a_top]
+    side_f3 = [pB, pH, d_low] + ([k_low] if xk > hi_ + 1.0 else []) + \
+        [a_low, a_top]
     out["Side panel front"] = {"plane": ps_f, "gaps": gap_f,
                                "corners": side_f3, "outward": (0, 1, 0)}
     out["Slant panel"] = {"plane": ps_s, "gaps": gap_s,
@@ -1826,21 +1889,29 @@ def wing_mount_boxes(g):
     fw = D["Front wing"]["wing"]
     fx, fz = fw["pylon_fix"]
     py0, py1 = fw["pylon_y"]
-    lo = _member(g, "Lower rail L")
+    import fs_frame as F
+    lo = _member(g, F.lower_rail_name(g, fx))
     r = lo["od"] / 2.0
+    # the rail's axis under the web's front end (the lower front rail
+    # rises forward: there it is highest)
+    zw = F.lower_rail_z(fx - 16.0)
     for side, s in (("L", 1.0), ("R", -1.0)):
         # (the rail widens rearward: its widest under the web is at the
         # web's rear end, where the edge meets it)
         ry = abs(_y_on(lo, fx - 8.0))
-        # the web 7-12 mm over the rail's axis: its edge on the rail's side
+        # the web 7-12 mm over the rail's axis at its front end: its edge
+        # on the rail's side there
         e = math.sqrt(r * r - 7.0 ** 2) + WELD_GAP
         yw = sorted((s * (ry + e), s * (py0 - t)))
         out["front"].append((f"front wing mount {side} web",
-                             (fx - 26.0, fx - 8.0), yw, (fz + 7.0, fz + 12.0),
+                             (fx - 16.0, fx - 4.0), yw, (zw + 7.0, zw + 12.0),
                              False))
+        # (the flange under the flap's lower surface, which crosses the
+        # pylon's inner face just above it: 16 mm ahead of the bolt to
+        # 20 behind, 18 under it to 9 over)
         yf = sorted((s * (py0 - t), s * py0))
         out["front"].append((f"front wing mount {side} flange",
-                             (fx - 26.0, fx + 20.0), yf, (fz - 13.0, fz + 15.0),
+                             (fx - 16.0, fx + 20.0), yf, (fz - 18.0, fz + 9.0),
                              True))
         out["bolts"].append(("Front wing", (fx, s * py1, fz), (0.0, s, 0.0),
                              t + (py1 - py0)))
@@ -2006,6 +2077,8 @@ def fasteners(g, P, floor=None):
                          np.asarray(q[i + 1], float), m["od"] / 2.0))
     out = {}
     items = list(P.items()) + ([("Floor closeout", floor)] if floor else [])
+    if floor and floor.get("front"):
+        items.append((FLOOR_FRONT, floor["front"]))
     nodes = [np.asarray(m["points"][k], float) for m in g.members
              for k in (0, -1)]
     # a bent member's arcs: its polyline's corner is not on the tube (the
@@ -2033,7 +2106,8 @@ def fasteners(g, P, floor=None):
             L = float(np.linalg.norm(b - a))
             if abs(float((b - a) @ pl.n)) / max(L, 1e-9) > 0.3:
                 continue            # a tube end-on to the panel: no tab
-            if nm == "Floor closeout" and min(a[0], b[0]) > X_FLOOR0:
+            if nm.startswith("Floor closeout") and min(a[0], b[0]) > \
+                    X_FLOOR0:
                 continue
             for t in np.arange(0.0, 1.0, min(1.0, 10.0 / max(L, 1.0))):
                 q = a + t * (b - a)
@@ -2064,7 +2138,7 @@ def fasteners(g, P, floor=None):
                        _outline_dist(tuple(screw), h["poly"]) < SCREW_OPEN
                        for h in p.get("openings", [])):
                     continue
-                if nm == "Floor closeout" and pl.at(*screw)[0] > \
+                if nm.startswith("Floor closeout") and pl.at(*screw)[0] > \
                         X_FLOOR0 - SCREW_EDGE:
                     continue
                 # the tab's far corners inside the outline (its near edge
@@ -2110,7 +2184,7 @@ def fasteners(g, P, floor=None):
                          / 2.0),
                    tuple(c + lat * l0 - d2 * TAB_W / 2.0)]
             # the screw grips the panel and the tab's 2 mm plate
-            grip = (FLOOR_T if nm == "Floor closeout" else PANEL_T) \
+            grip = (FLOOR_T if nm.startswith("Floor closeout") else PANEL_T) \
                 + TAB_T_MIN
             need = grip + 4.7 + 1.0          # through the M5 nut (m 4.7)
             length = min((x for x in ISO7380_M5_L if x >= need),
@@ -2133,7 +2207,11 @@ def floor_closeout(g, P=None):
     r = F_R(g, "Lower rail L")
     z_top = L["z_floor"] - r
     pl = Plane((0.0, 0.0, -1.0), -z_top, (1.0, 0.0, 0.0))
-    x0 = L["x_bulkhead"] - r
+    x_aip = L["x_bulkhead"] - r
+    # level from the lower rail's kink back; ahead of it the footwell's
+    # floor rises with the lower front rails (footwell_floor), the sheet
+    # bent along the kink's line
+    x0 = floor_bend_x(g) if L.get("x_rail_kink") is not None else x_aip
     x1 = L["x_mh"] + S.TUBE["main_hoop"][0] / 2.0 + C.FW_STANDOFF
     # out to the rails' outer faces; under the side panels, where they
     # come down to it, out to their outer faces (the standoff's gap
@@ -2147,7 +2225,9 @@ def floor_closeout(g, P=None):
         def under(x):
             p = sf if x <= L["x_fh"] else sr
             return float(_at_xz(p["plane"], x, z_top)[1]) + PANEL_T - 0.5
-        half = [(x0, rail_y(g, x0) + r), (xa, rail_y(g, xa) + r),
+        xa = max(xa, x0)
+        half = ([(x0, rail_y(g, x0) + r)] if xa > x0 + 1.0 else []) + [
+                (xa, rail_y(g, xa) + r),
                 (xa, under(xa)), (L["x_fh"], under(L["x_fh"] - 0.01)),
                 (L["x_fh"], under(L["x_fh"] + 0.01)),
                 (xs_step, under(xs_step)), (xs_step, rail_y(g, xs_step) + r)]
@@ -2161,6 +2241,61 @@ def floor_closeout(g, P=None):
     out = {"plane": pl, "corners": poly3, "outline": [pl.st(q) for q in
                                                       poly3],
            "openings": [], "z_top": z_top, "x": (x0, x1)}
+    out["area_m2"] = round(poly_area(out["outline"]) * 1e-6, 4)
+    out["mass_kg"] = round(out["area_m2"] * FLOOR_T * 1e-3 * FLOOR_KG_M3, 3)
+    out["front"] = footwell_floor(g, P) if x0 > x_aip + 1.0 else None
+    if out["front"]:
+        out["x"] = (out["front"]["x"][0], x1)
+        out["area_m2"] = round(out["area_m2"] + out["front"]["area_m2"], 4)
+        out["mass_kg"] = round(out["mass_kg"] + out["front"]["mass_kg"], 3)
+    return out
+
+
+def footwell_floor(g, P=None):
+    """The floor closeout's front part (T 4.7): the same sheet under the
+    lower front rails, from the bulkhead's front face to the lower rail's
+    kink, in their underside's plane (it rises to the bulkhead with them),
+    out to the rails' outer faces and, where the front side panel comes
+    down to it, to its outer face."""
+    L = g.lay
+    r = F_R(g, "Lower front rail L")
+    x0 = L["x_bulkhead"] - r
+    xk = floor_bend_x(g)
+    za, zk = under_z(g, x0), under_z(g, xk)
+    # the plane through the rails' underside line: n outward (down and
+    # forward), its inner face on the rails
+    t = np.array([xk - x0, 0.0, zk - za])
+    n = np.cross(t, np.array([0.0, 1.0, 0.0]))
+    if n[2] > 0:
+        n = -n
+    n = n / np.linalg.norm(n)
+    q0 = np.array([x0, 0.0, za])
+    pl = Plane(n, float(q0 @ n), (1.0, 0.0, 0.0))
+
+    def zt(x):
+        return za + (zk - za) * (x - x0) / (xk - x0)
+    half = [(x0, rail_y(g, x0) + r)]
+    if P is not None:
+        sf = P["Side panel front"]
+        low = [q for q in sf["corners"]
+               if abs(q[2] - zt(q[0])) < 1.0 and q[0] < xk - 1.0]
+        if low:
+            xa = min(q[0] for q in low)
+
+            def under(x):
+                return float(_at_xz(sf["plane"], x, zt(x))[1]) + \
+                    PANEL_T - 0.5
+            half += [(xa, rail_y(g, xa) + r), (xa, under(xa)),
+                     (xk, under(xk))]
+        else:
+            half += [(xk, rail_y(g, xk) + r)]
+    else:
+        half += [(xk, rail_y(g, xk) + r)]
+    poly3 = [np.array([x, y, zt(x)]) for x, y in half] + \
+        [np.array([x, -y, zt(x)]) for x, y in reversed(half)]
+    out = {"plane": pl, "corners": poly3,
+           "outline": [pl.st(q) for q in poly3], "openings": [],
+           "z_top": (round(za, 2), round(zk, 2)), "x": (x0, xk)}
     out["area_m2"] = round(poly_area(out["outline"]) * 1e-6, 4)
     out["mass_kg"] = round(out["area_m2"] * FLOOR_T * 1e-3 * FLOOR_KG_M3, 3)
     return out
@@ -2207,6 +2342,8 @@ def panel_set(g):
     for nm, p in P.items():
         p["fasteners"] = fs.get(nm, [])
     fl["fasteners"] = fs.get("Floor closeout", [])
+    if fl.get("front"):
+        fl["front"]["fasteners"] = fs.get(FLOOR_FRONT, [])
     out = {}
     for nm, p in P.items():
         if p.get("symmetric"):
@@ -2421,7 +2558,17 @@ def fastener_poses(p, floor=False):
 PANEL_PREFIX = ("Side panel", "Slant panel", "Top panel", "Cockpit surround",
                 "TS cover")
 FLOOR_PART = "Floor closeout"
+FLOOR_FRONT = "Floor closeout (footwell)"   # its front part: a body of
+#                                             FLOOR_PART, the sheet bent
 TABS_PART = "Bodywork tabs"
+
+
+def floor_items(DB):
+    """The floor closeout's sheets as (name, panel): the level one and,
+    with the raised bulkhead, the footwell's."""
+    fl = DB["floor"]
+    return [(FLOOR_PART, fl)] + ([(FLOOR_FRONT, fl["front"])]
+                                 if fl.get("front") else [])
 PANEL_MATERIAL = "carbon_fibre"   # the app weighs it solid; the car
 #                                   weighs it by its layup (fs_car_mass)
 FLOOR_MATERIAL = "aluminum_6061_t6"   # stands in for 5052 (2700 against
@@ -2450,9 +2597,12 @@ def build_body_panels(d, DB, set_material=None):
     d.call("set_active_part", part=FLOOR_PART)
     _, rep[FLOOR_PART] = build_panel(d, FLOOR_PART, DB["floor"], FLOOR_T,
                                      rounds=False)
+    if DB["floor"].get("front"):
+        build_panel(d, FLOOR_FRONT, DB["floor"]["front"], FLOOR_T,
+                    rounds=False)
     d.call("add_part", name=TABS_PART)
     d.call("set_active_part", part=TABS_PART)
-    for nm, p in list(DB["panels"].items()) + [(FLOOR_PART, DB["floor"])]:
+    for nm, p in list(DB["panels"].items()) + floor_items(DB):
         build_tabs(d, p, nm)
     if set_material:
         for nm in DB["panels"]:
@@ -2467,10 +2617,10 @@ def place_fasteners(d, DB):
     M5 button heads, ISO 4032 M5 nuts). Returns how many of each."""
     import susp_hardware as HW
     n = 0
-    items = list(DB["panels"].items()) + [(FLOOR_PART, DB["floor"])]
+    items = list(DB["panels"].items()) + floor_items(DB)
     for nm, p in items:
         for head, out, nut, length in fastener_poses(
-                p, floor=(nm == FLOOR_PART)):
+                p, floor=nm.startswith(FLOOR_PART)):
             r = d.call("add_fastener", standard="iso7380", size="M5",
                        length=float(length),
                        position=[float(v) for v in head],
@@ -2530,7 +2680,7 @@ def cockpit_rays(g, DB, n_dir=96):
         half = rail_y(g, min(x, xmh)) - r - 15.0
         top = L["z_sis"] - 20.0 if x > xfh else 330.0
         for y in np.linspace(-half + 10.0, half - 10.0, 5):
-            for z in np.arange(L["z_floor"] + 30.0, top, 60.0):
+            for z in np.arange(under_z(g, x) + r + 30.0, top, 60.0):
                 p = np.array([x, y, z])
                 if all(_seg_pt_dist2(p, a, b) > rr + 15.0
                        for a, b, rr in segs):
@@ -2546,8 +2696,8 @@ def cockpit_rays(g, DB, n_dir=96):
     # each panel at its inner face (where two meet at a fold, they meet)
     for nm, p in DB["panels"].items():
         slabs.append((nm, p["plane"], 0.0, p["outline"], p["openings"]))
-    fl = DB["floor"]
-    slabs.append((FLOOR_PART, fl["plane"], 0.0, fl["outline"], []))
+    for nm_, fl in floor_items(DB):
+        slabs.append((nm_, fl["plane"], 0.0, fl["outline"], []))
     # the nose's rear rim, just ahead of the AIP
     N = DB["nose"]
     pn = Plane((-1, 0, 0), -(N["x"][1] - 1.0), (0, 1, 0))
@@ -2563,9 +2713,11 @@ def cockpit_rays(g, DB, n_dir=96):
         slabs.append((f"Undertray ({tag})", pu, 0.0,
                       [pu.st((x, y, 0)) for x, y in poly], []))
     pa = Plane((-1, 0, 0), -(xb - r), (0, 1, 0))
+    import fs_frame as F
+    zb0, zb1 = L["z_bulk_low"] - r, F.BULK_TOP_Z + r
+    hb = F.BULK_HALF + r
     aip = [pa.st((xb, y, z)) for y, z in (
-        (-185.0 - r, L["z_floor"] - r), (185.0 + r, L["z_floor"] - r),
-        (185.0 + r, 370.0 + r), (-185.0 - r, 370.0 + r))]
+        (-hb, zb0), (hb, zb0), (hb, zb1), (-hb, zb1))]
     slabs.append(("AIP", pa, 0.0, aip, []))
     pf = Plane((1, 0, 0), x_fw, (0, 1, 0))
     fpoly = [pf.st((x_fw, y, z)) for y, z in fw["outline"]]

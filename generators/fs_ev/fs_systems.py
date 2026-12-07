@@ -2973,7 +2973,8 @@ def accelerator(D, g, pd):
     MB = "BSE manifold block"
     D.part(MB, "aluminum_6061_t6", made("machined", "6061, ported for "
            "-3AN and M10x1; drawing"), drawing=True)
-    mx0, mx1, my0, my1 = -505.0, -465.0, 115.0, 150.0   # fs_brakes.MANIFOLD
+    import fs_brakes as FB
+    mx0, mx1, my0, my1 = FB.MANIFOLD
     mz1 = tz + 30.0
     D.body(MB, plate("block", (mx0, my0, tz), (1, 0, 0), (0, 1, 0),
                      rect(0, mx1 - mx0, 0, my1 - my0), 30.0,
@@ -4035,6 +4036,7 @@ def design(g=None):
             "joints": D.joints,
             "joints_driver": getattr(D, "joints_driver", []),
             "brake_passes": getattr(D, "_brake_passes", []),
+            "brake_tab_passes": getattr(D, "_brake_tab_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None),
             "motor_ports": D._motor_ports,
             "motor_tails": D._motor_tails,
@@ -4090,6 +4092,12 @@ def write_bodywork_snapshot(D):
         passes.append({"name": f"brake hose front L (pose {k + 1})",
                        "points": [[round(v, 1) for v in q] for q in pts],
                        "r": fs_brakes.HOSE["od"] / 2.0, "mirror": True})
+    # and round the front unions' tabs, which stand closer to the
+    # footwell's side panel than their own thickness
+    for k, pts in enumerate(D.get("brake_tab_passes", [])):
+        passes.append({"name": f"brake union tab front L ({k + 1})",
+                       "points": [[round(v, 1) for v in q] for q in pts],
+                       "r": TAB_W / 2.0 + 2.0, "mirror": True})
     tray = [[round(f["head"][0], 2), round(f["head"][1], 2), 5.5]
             for f in D["fasteners"] if "tray" in f["why"]]
     out = {"what": "fs_systems.write_bodywork_snapshot: read by "

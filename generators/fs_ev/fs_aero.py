@@ -290,16 +290,19 @@ N_POLES = 30        # the section spline (fit_open: 0.3-0.7 mm from the
 #                     coordinate file at these chords, and a smooth LE)
 MARGIN = 5.0        # every T 8.2 limit is met with this to spare (build
 #                     tolerance, T 8.2.4's setups)
-FW_MAIN_GAP_Y = 225.0   # the front main element's inner ends: outboard of
-#                     the AIP's edge (fs_frame.BULK_HALF 185), so no part
-#                     of the wing is in front view of the AIP (T 3.19.4:
-#                     else a physical test with the wing), and outboard of
-#                     the nose (its rear station 217 + NOSE_WING_GAP), which
-#                     comes down round the standard IA's base
+FW_PYLON_X = -500.0     # the front pylons' bolts: on a tab beside each
+#                     lower front rail, behind the AIP (T 3.20.2); the
+#                     pylon's foot ends 25 mm behind it, ahead of where
+#                     the front brake hose leaves the footwell (x -430)
 GROUND_MIN = 45.0   # the front wing's lowest point at static ride height:
 #                     T 2.2.1's 30 mm plus 15 mm for pitch under braking
 #                     (a design choice; the suspension's heave is the
 #                     corner agent's)
+
+
+def _rail_z(x):
+    import fs_frame as F
+    return round(F.lower_rail_z(x), 1)
 
 
 def front_wing(elements=None):
@@ -317,18 +320,20 @@ def front_wing(elements=None):
     half = FRONT_OUTER_Y - VAR_KOZ_W - MARGIN              # 630.25
     if elements is None:
         elements = [
-            # main: chord sized to the 700 mm zone less the flap;
-            # split at FW_MAIN_GAP_Y, clear of the AIP and the nose in
-            # front view (T 3.19.4), each half carried by its pylon
-            # (5 deg and the flap 225 mm at 34: the CFD round 2's, to win
-            # back some of what the split costs; 3 and 200 at 28 before)
+            # main: chord sized to the 700 mm zone less the flap; one
+            # piece across the car, under the nose and under the AIP in
+            # front view (its top below the bulkhead's bottom member,
+            # fs_spec.BULKHEAD_LOW_Z: T 3.19.4), tying the two pylons
+            # (5 deg; the flap 225 mm at 28: the CFD round 3's balance,
+            # README "Aero (CFD)": at 34 the continuous wing under the
+            # raised bulkhead put 70 % of the car's downforce on the front
+            # axle)
             {"name": "FW main", "chord": 300.0, "alpha": 5.0,
              "le": (le_x, None),
-             # (its outer ends 1.5 mm into the endplates: at 1.0 the right
-             # half's end left a sliver of its cap on the endplate's face,
+             # (its ends 1.5 mm into the endplates: at 1.0 the right
+             # end left a sliver of its cap on the endplate's face,
              # which cut the endplate's shell off the wing's)
-             "span": [(FW_MAIN_GAP_Y, half - PLATE + 1.5),
-                      (-half + PLATE - 1.5, -FW_MAIN_GAP_Y)],
+             "span": [(-half + PLATE - 1.5, half - PLATE + 1.5)],
              "open_ends": []},
             # flap: its LE 10 mm under the main's TE in x and a
             # 12 mm slot gap above it (inverted wing: the flap sits above
@@ -336,7 +341,7 @@ def front_wing(elements=None):
             # reaches behind the AIP's plane, so it stays outboard of the
             # footwell's side panels (fs_bodywork: their outer face at
             # |y| <= 221 there), 6 mm inboard of the pylon
-            {"name": "FW flap", "chord": 225.0, "alpha": 34.0,
+            {"name": "FW flap", "chord": 225.0, "alpha": 28.0,
              "after": ("FW main", 10.0, 12.0),
              "span": [(226.0, half - PLATE + 1.0),
                       (-half + PLATE - 1.0, -226.0)],
@@ -364,7 +369,8 @@ def front_wing(elements=None):
         "pylon_y": (232.0, 232.0 + PYLON),
         "pylon_t": PYLON, "pylon_round": PYLON_ROUND, "pylon_bead": False,
         "stay_t": STAY,
-        "pylon_fix": (-440.0, 55.0),
+        # the bolt on the lower front rail's axis height there
+        "pylon_fix": (FW_PYLON_X, _rail_z(FW_PYLON_X)),
     }
 
 
@@ -385,17 +391,17 @@ def rear_wing(elements=None):
              "le": (1475.0, None),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
-            # the flaps trimmed for the balance (README "Aero (CFD)", the
-            # round 2: 25 / 45 deg put 65 % of the car's downforce on the
-            # rear wing). Flatter does not fit: flap 2 at 165 mm (its LE
-            # radius 3.1 mm, T 2.4.1's 3; 140 read 2.7) reaches past T
-            # 8.2.3a's 250 mm below 41 deg, and with a shorter main the
-            # flap brackets' fuse turned the wing inside out
-            {"name": "RW flap 1", "chord": 175.0, "alpha": 22.0,
+            # the flaps at 25 / 45 deg (README "Aero (CFD)", round 3: the
+            # balance; round 2 had trimmed them to 22 / 42 while the split
+            # front wing made too little). Flap 2 at 165 mm (its LE radius
+            # 3.1 mm, T 2.4.1's 3; 140 read 2.7) reaches past T 8.2.3a's
+            # 250 mm below 41 deg, and with a shorter main the flap
+            # brackets' fuse turned the wing inside out
+            {"name": "RW flap 1", "chord": 175.0, "alpha": 25.0,
              "after": ("RW main", 8.0, 10.0),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
-            {"name": "RW flap 2", "chord": 165.0, "alpha": 42.0,
+            {"name": "RW flap 2", "chord": 165.0, "alpha": 45.0,
              "after": ("RW flap 1", 8.0, 9.0),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
@@ -595,9 +601,13 @@ def pylon_outline(wing, secs):
     if wing["name"] == "Front wing":
         x_a, x_b = -790.0, -650.0
         fx, fz = wing["pylon_fix"]
+        # from the main element back and up to the lower front rail's tab:
+        # its top edge 5 mm under the flap at 28 deg (at fz + 33 the flap's
+        # skin crossed it, and the shell study found no pylon under its
+        # bolted patch), its foot round the bolt
         return [(x_a, _mid_z(m, x_a)), (x_b, _mid_z(m, x_b)),
-                (-600.0, 88.0), (fx + 25.0, 88.0), (fx + 25.0, 40.0),
-                (-620.0, 50.0)]
+                (-600.0, 88.0), (fx + 25.0, fz + 24.0),
+                (fx + 25.0, fz - 15.0), (-620.0, 50.0)]
     zf = wing["pylon_foot_z"]
     x_a, x_b = 1560.0, 1700.0
     return [(1575.0, zf), (1700.0, zf), (x_b, _mid_z(m, x_b)),
@@ -652,6 +662,17 @@ def front_view_clear(aip_yz):
 
 
 # --- building it in the app ---------------------------------------------------
+def plane_face_on(faces, normal, near):
+    """fs_shapes.plane_face among the faces whose plane passes within
+    0.5 mm of `near` (by the nearest centroid alone a small face nearby,
+    the flap's inner end cap, was picked over the pylon's own face)."""
+    c = [f for f in faces if f.get("kind") == "plane" and f.get("normal")
+         and sum(a * b for a, b in zip(f["normal"], normal)) > 0.999
+         and abs(sum(a * (b - q) for a, b, q in zip(
+             f["normal"], f["centroid"], near))) < 0.5]
+    return plane_face(c, normal, near)
+
+
 def _ok(r, what):
     failed = r.get("regen", {}).get("failed", []) if isinstance(r, dict) \
         else []
@@ -1114,11 +1135,14 @@ def load_cases(dw, ids, faces, te_frac=0.97, point_r=None):
     xr = max(q[0] for q in ep)
     zt = max(q[1] for q in ep)
     half = w["endplate_y"]
-    corner = [xr - 20.0, half, zt - 20.0]
+    # (6 mm under the top edge, 30 ahead of the rear: 20 under it the
+    # patch reached the last flap's end, which is fused into the plate,
+    # and the shell study found no plate there)
+    corner = [xr - 30.0, half, zt - 6.0]
     out.append(("T 8.3.2 50 N inboard at the endplate's top rear corner",
                 "T 8.3.2", {"type": "force",
-                            "face": plane_face(faces, [0.0, 1.0, 0.0],
-                                               corner),
+                            "face": plane_face_on(faces, [0.0, 1.0, 0.0],
+                                                  corner),
                             "magnitude": T832_N,
                             "direction": [0.0, -1.0, 0.0],
                             "region": {"center_mm": corner,
@@ -1139,7 +1163,7 @@ def supports(dw, faces):
             yi = side * y0               # the inner face, on the rail's tab
             p = [fx, yi, fz]
             out.append({"type": "fixed",
-                        "face": plane_face(faces, [0.0, -side, 0.0], p),
+                        "face": plane_face_on(faces, [0.0, -side, 0.0], p),
                         "region": {"center_mm": p, "radius_mm": 12.0}})
         else:
             for fx, fz in w["pylon_fix"]:

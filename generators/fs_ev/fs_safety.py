@@ -34,9 +34,9 @@ G = 9.81
 # steel bulkhead (ours), a bulkhead no wider than 400 / higher than 350
 # (ours: 395 x 340 outside; it has a diagonal besides), and no
 # non-crushable object in front view of the AIP (T 3.19.4: the front
-# wing's main element is split clear of it, fs_aero.FW_MAIN_GAP_Y).
-# It stood in the front wing until that split: the round before it was a
-# tested honeycomb block (README "The impact attenuator and the AIP").
+# wing's main element passes under it, fs_spec.BULKHEAD_LOW_Z).
+# It replaced a tested honeycomb block (README "The impact attenuator and
+# the AIP").
 # (its dimensions are fs_bodywork's: the nose is drawn round it)
 from fs_bodywork import IA_BASE, IA_FRONT, IA_L, IN   # noqa: E402
 IA_KG = 0.70                              # SAE's Type 12 (Impaxx 700)
@@ -99,7 +99,7 @@ def ia_aip(D, g):
     L = g.lay
     r = F.R_TUBE
     xb = L["x_bulkhead"]
-    zf = L["z_floor"]
+    zf = L["z_bulk_low"]                    # the bulkhead's bottom member
     half = F.BULK_HALF
     x_face = xb - r - FS.WELD_GAP           # the AIP's back on the tubes
     zc = (zf + F.BULK_TOP_Z) / 2.0          # the IA centred on the AIP

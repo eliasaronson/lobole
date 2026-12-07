@@ -346,19 +346,27 @@ def build(d, layout, part_prefix=""):
     # behind the pedal face, at the height the frame chose.
     part("Cross-section template", "T 4.2.1 internal cross section, swept "
          "to 100 mm behind the pedals")
-    x0, x1 = cross_section_x_end(), layout["xs_x_start"]
-    zb = layout["xs_z_bottom"]
+    # (ahead of the lower rail's kink a second sweep, as high as the
+    # rising floor asks: fs_frame.place_templates)
+    x_end = cross_section_x_end()
+    xs = layout.get("xs_split_x", x_end)
+    runs = [("Cross-section sweep", xs, layout["xs_x_start"],
+             layout["xs_z_bottom"])]
+    if layout.get("xs_z_bottom_front") is not None:
+        runs.append(("Cross-section sweep (footwell)", x_end, xs,
+                     layout["xs_z_bottom_front"]))
     h, c, rn = XS_SIZE / 2.0, XS_CHAMFER, XS_NOTCH_R
-    zt = zb + XS_SIZE
-    ents = _poly([(rn, zb), (h - c, zb), (h, zb + c), (h, zt - c),
-                  (h - c, zt), (rn, zt)])[:-1]
-    ents += _poly([(-rn, zt), (-h + c, zt), (-h, zt - c), (-h, zb + c),
-                   (-h + c, zb), (-rn, zb)])[:-1]
-    ents.append({"type": "arc", "center": [0.0, zt], "radius": rn,
-                 "start_angle": math.pi, "end_angle": 2.0 * math.pi})
-    ents.append({"type": "arc", "center": [0.0, zb], "radius": rn,
-                 "start_angle": 0.0, "end_angle": math.pi})
-    _extrude(d, "Cross-section sweep", _plane_yz(x0), ents, x1 - x0)
+    for nm, x0, x1, zb in runs:
+        zt = zb + XS_SIZE
+        ents = _poly([(rn, zb), (h - c, zb), (h, zb + c), (h, zt - c),
+                      (h - c, zt), (rn, zt)])[:-1]
+        ents += _poly([(-rn, zt), (-h + c, zt), (-h, zt - c), (-h, zb + c),
+                       (-h + c, zb), (-rn, zb)])[:-1]
+        ents.append({"type": "arc", "center": [0.0, zt], "radius": rn,
+                     "start_angle": math.pi, "end_angle": 2.0 * math.pi})
+        ents.append({"type": "arc", "center": [0.0, zb], "radius": rn,
+                     "start_angle": 0.0, "end_angle": math.pi})
+        _extrude(d, nm, _plane_yz(x0), ents, x1 - x0)
 
     part("Tire keep-out", "T 2.1.3 b/c tire keep-out zones")
     for i, bx in enumerate(tire_koz()):

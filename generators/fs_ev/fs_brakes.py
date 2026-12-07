@@ -50,7 +50,12 @@ HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
 HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
-HOSE_LEN = {"front": 485.0, "rear": 305.0}   # rear: 320 lay on the
+HOSE_LEN = {"front": 400.0, "rear": 305.0}   # front: 485 until the
+#   union moved onto the footwell's first diagonal behind the pedal tray
+#   (the raised bulkhead): 388 mm at most to reach there, its tightest
+#   bend over the travel and the lock 56.5 mm (at x -250 the reach varied
+#   too much over the poses: 305 did not reach, 316 bent to 48.5); rear:
+#   320 lay on the
 #   undertray at static (the route clearance round); 305 still reaches over
 #   the travel with 4 % to spare (292.7 mm at most)
 #   each flex hose's cut length (fixed: a made-up hose assembly), chosen
@@ -67,13 +72,19 @@ HOSE_END_TURN = {"front": (-1.0, 0.0, 0.0), "rear": (-0.3, 0.0, -0.5)}
 #   which way (square to the spin axis) each 45 deg end turns the hose:
 #   toward its frame union (forward at the front, forward and down at
 #   the rear)
+UNION_FRONT_X = -330.0   # the front unions on the footwell's first
+#                          diagonal (front_unions)
 UNION = {"r": 4.5, "flange_r": 8.0, "flange_t": 3.0, "in": 12.0,
          "out": 15.0}          # -3AN bulkhead union through a 9 mm hole
-MANIFOLD = (-505.0, -465.0, 115.0, 150.0)    # fs_systems.accelerator's
+import fs_spec as S                   # noqa: E402
+# x from the pedal face, which the pedal box is laid out from (it moved
+# 4.7 mm back when the footwell's floor rose: fs_spec.PEDAL_FACE_X)
+_PX = S.PEDAL_FACE_X
+MANIFOLD = (_PX - 110.7, _PX - 70.7, 115.0, 150.0)  # fs_systems.accelerator's
 MC_PART = "Master cylinder"            # fs_controls.MC_PART
 MC_FRAME = "brake outlet"              # its -3AN top outlet's frame
 MANIFOLD_PART = "BSE manifold block"
-FR_X = -517.0    # the front right line's run across the tray: behind the
+FR_X = _PX - 122.7   # the front right line's run across the tray: behind the
 #                  braces' feet (x <= -525.6) and ahead of the accelerator
 #                  stop's foot (x >= -512.3), under the braces' tubes
 CLIP_PART = "Brake line clips (P-clip 3/16 in)"
@@ -217,7 +228,7 @@ def line_plan(pd, UF, UR, tee, g):
              "front left": ((mx0 + 10.0, my1, tz + 22.0), (0, 1.0, 0)),
              # (low on the right face, out under the braced pedal box's
              # left brace: FR_X)
-             "front right": ((mx0 + 3.0, my0, tz + 8.0), (0, -1.0, 0)),
+             "front right": ((mx0 + 3.0, my0, tz + 7.5), (0, -1.0, 0)),
              # (out of the rear face, inside: out of the left face the
              # trunk climbed across the front left line's union)
              "rear out": ((mx1, my0 + 25.0, tz + 22.0), (1.0, 0, 0))}
@@ -245,8 +256,8 @@ def line_plan(pd, UF, UR, tee, g):
         "rear circuit in": {
             "a": (MC2, (x2, y2, z2), up), "b": mp("rear in"),
             "vias": [(x2, ports["rear in"][0][1], zc)]},
-        # out of the manifold's left face and forward-out to the union on
-        # the footwell's first diagonal
+        # out of the manifold's left face, up over the tray's edge and back
+        # to the union on the footwell's first diagonal
         "front left": {
             "a": mp("front left"), "b": un(UF["L"], "front L"),
             "vias": [(mx0 + 10.0, my1 + off, tz + 75.0)]},
@@ -257,11 +268,13 @@ def line_plan(pd, UF, UR, tee, g):
         # (fs_controls.PEDAL_BOX_BRACED), where it ran before
         "front right": {
             "a": mp("front right"), "b": un(UF["R"], "front R"),
-            "vias": [(FR_X, my0 - off - 25.0, tz + 8.0),
-                     (FR_X, -150.0, tz + 8.0)],
+            # (7.5 mm over the tray: at 8 it touched the braced box's
+            # right brace where it crosses under it)
+            "vias": [(FR_X, my0 - off - 25.0, tz + 7.5),
+                     (FR_X, -150.0, tz + 7.5)],
             "clips": [(2, -40.0, 1, ("plate", "tray"))]},
         # the rear circuit, along the frame's tubes so that it is clipped
-        # to them: up the footwell's first left diagonal, along the upper
+        # to them: up the footwell's first left post, along the upper
         # side rails (the bulkhead's support, then the side impact
         # structure's upper tube) inboard of them and over the TS
         # conduit, down through the main hoop's plane under its cross
@@ -269,23 +282,24 @@ def line_plan(pd, UF, UR, tee, g):
         "rear trunk": {
             "a": mp("rear out"), "b": ((TEE_PART, "in"), tee["in"],
                                        (0, 0, 1.0)),
-            "vias": [(-160.0, 190.0, 290.0),
+            # (back over the tray to the footwell's first post, up beside
+            # it to the bulkhead's support: since the bulkhead rose, the
+            # first diagonal it ran up came down across it)
+            "vias": [(-130.0, 194.0, 150.0),
+                     (-125.0, 197.0, 300.0),
                      sis("Bulkhead support upper L", -60.0, -24.0),
                      sis("Bulkhead support upper L", 140.0, -24.0),
                      sis("SIS upper L", 190.0, -24.0, -4.0),
                      sis("SIS upper L", 1040.0, -24.0, -4.0),
                      (1110.0, tee["in"][1] + 12.0, 352.0)],
-            "clips": [(1, -330.0, 0, ("member", "Footwell diagonal 1 L",
-                                      -1.0)),
-                      (1, -200.0, 0, ("member", "Footwell diagonal 1 L",
-                                      -1.0)),
-                      (3, 40.0, 0, ("member", "Bulkhead support upper L")),
+            "clips": [(2, 220.0, 2, ("member", "Footwell post 1 L")),
+                      (4, 40.0, 0, ("member", "Bulkhead support upper L")),
                       # (its ear up: below, the TS conduit runs under the
                       # rail from x 300 to 640; the others' ears down, the
                       # cockpit surround's flange above)
-                      (5, 330.0, 0, ("member", "SIS upper L")),
-                      (5, 690.0, 0, ("member", "SIS upper L", -1.0)),
-                      (5, 990.0, 0, ("member", "SIS upper L", -1.0))]},
+                      (6, 330.0, 0, ("member", "SIS upper L")),
+                      (6, 690.0, 0, ("member", "SIS upper L", -1.0)),
+                      (6, 990.0, 0, ("member", "SIS upper L", -1.0))]},
         # back out of the tee, round and down the gap between the
         # firewall and the HV DC cables to the union under them
         "rear left": {
@@ -464,7 +478,12 @@ def design(D, g, info, pd):
             "axle": axle}
         if axle == "front":
             # the bodywork opens round the front hose (the footwell's side)
-            passes = poses
+            # and the union it leaves from (the union through the panel)
+            passes = [[tuple(float(v) for v in U["L"]["line_end"])]
+                      + [tuple(float(v) for v in q) for q in p_]
+                      for p_ in poses]
+            D._brake_tab_passes = [[tuple(float(v) for v in q)
+                                    for q in U["L"]["tab"]]]
     D._brake_passes = passes
     return out
 
@@ -550,12 +569,18 @@ def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
             ("Brake union tabs (frame weld-on)", tuple(h + SH.any_perp(nn)
                                                        * 6.0), "plane",
              None, tuple(nn)), f"the union's jam nut on its tab ({tag})")
-    return {"line_end": a, "out": b, "dir": nn, "hole": h}
+    # the tab's extent from the tube's line past the hole (the bodywork
+    # opens round it where the panel stands closer than the tab: the
+    # front unions')
+    tab_ext = [np.asarray(t["o"], float),
+               np.asarray(t["o"], float) + np.asarray(t["b"], float)
+               * (hole_b + 8.0)]
+    return {"line_end": a, "out": b, "dir": nn, "hole": h, "tab": tab_ext}
 
 
 def front_unions(D, g):
-    """A union through a tab on each footwell's first diagonal, 30 % of
-    the way up from the bulkhead, pointing out of the frame toward the
+    """A union through a tab on each footwell's first diagonal, behind
+    the pedal tray, pointing out of the frame toward the
     hose's other end on the motor's end cap. Placed where the hose's
     length changes least over the travel and the steering's lock: on the
     footwell's first post (as it was) the end cap's swing to either lock
@@ -567,8 +592,18 @@ def front_unions(D, g):
         # (the tab's hole on the tube's lower, inboard side: the union and
         # its tab inside the footwell's side panel, only the hose through
         # it; on the upper side they stood through the panel)
-        near = (-428.3, s * 196.4, 141.1)
-        n = (0.23, s * 0.84, -0.49)
+        # (since the bulkhead rose the footwell's first diagonal runs down
+        # from its top corner to the rail's kink: the union on it behind
+        # the pedal tray, x UNION_FRONT_X; at x -428, where it was, the
+        # tray stands over the rail now, and the lines came down through
+        # it)
+        # (out and down through the footwell's side panel, which is opened
+        # round the union, its tab and the hose: write_bodywork_snapshot;
+        # pointed out and back, along the chord to the end cap, the hose
+        # had no room to bow and folded)
+        m = FS.member(g, f"Footwell diagonal 1 {tag}")
+        near = tuple(float(v) for v in FS.y_on(m, UNION_FRONT_X))
+        n = (0.0, s * 0.85, -0.53)
         out[tag] = _union(D, g, f"front {tag}", f"Footwell diagonal 1 {tag}",
                           near, n, (0, 0, -1.0))
     return out

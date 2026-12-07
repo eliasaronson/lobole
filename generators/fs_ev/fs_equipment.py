@@ -133,7 +133,11 @@ def car_inputs(g=None):
     eye = {"hole": (x0 + 20.0, yu, 200.0), "hole_d": 12.5, "t": 6.0,
            "x": (x0, x0 + 32.0), "z": (175.0, 225.0),
            "y": (yu - 3.0, yu + 3.0), "upright_x": xu, "upright_r": ru}
-    bb = FS.member(g, "Bulkhead bottom")
+    # the front jacking point: the floor cross at the lower rail's kink
+    # (the bulkhead's bottom tube, raised over the front wing's continuous
+    # main element, is out of reach of a jack slid in under the wing)
+    bb = FS.member(g, "Footwell floor cross 1" if g.lay.get("x_rail_kink")
+                   is not None else "Bulkhead bottom")
     rb = FS.member(g, "Rear bottom")
     front_tube = {"x": bb["points"][0][0], "z": bb["points"][0][2],
                   "r": bb["od"] / 2.0,
@@ -172,7 +176,8 @@ def car_inputs(g=None):
                  "bolts": [m["bolt_car_mm"] for m in acc["mounts"]]},
         "sources": {
             "eye": "fs_safety.jack_and_tow on fs_frame's Rear upright L",
-            "jacking": "fs_frame Bulkhead bottom; fs_safety.JACK",
+            "jacking": "fs_frame Footwell floor cross 1 (at the lower "
+                       "rail's kink); fs_safety.JACK",
             "mass": "car.json mass.with_driver / without_driver",
             "plan": "aero.json wings.*.bbox_mm, bodywork_design; the "
                     "frame graph's members",
@@ -513,10 +518,15 @@ def jack_geometry(C):
     # FRONT: the pivot ahead under the wing's leading edge, on two 50 mm
     # rollers (pivot z 25); the arm runs back under the wing (lowest 45.5
     # mm at x -800 on the centreline: measured in aero.lob, the stage
-    # re-measures the lowered jack against it) to the bulkhead tube
+    # re-measures the lowered jack against it) and under the footwell's
+    # rising floor to the floor cross at the lower rail's kink
     under_f = ft["z"] - ft["r"]                      # 42.3
     S0 = (ft["x"], under_f - UNDER)                  # the saddle's top
-    P = (-885.0, 25.0)
+    # (13 mm behind the wing's leading edge: with the arm reaching back
+    # to the floor cross it swings through a smaller angle, the lifted
+    # jack shifts back less, and at -885 its hub stood 4 mm ahead of the
+    # car's plan; the roller's top keeps 6 mm under the main element)
+    P = (-872.0, 25.0)
     hf = 25.0
     e = saddle_e(hf)                     # the saddle's top over its pin
     pin0 = (S0[0], S0[1] - e)
@@ -524,7 +534,10 @@ def jack_geometry(C):
     pin1 = rot_xz(pin0, P, phi)
     S1 = (pin1[0], pin1[1] + e)
     out["front"] = {"P": P, "S0": S0, "S1": S1, "phi": phi,
-                    "dx": ft["x"] - S1[0], "arm_h": 25.0, "arm_w": 30.0,
+                    # (70 wide: the arm reaches back to x -100 now, 772
+                    # mm, and at 30 it read 397 MPa at the pivot, FoS 0.9
+                    # on S355; its height is the wing's: 8 mm under it)
+                    "dx": ft["x"] - S1[0], "arm_h": 25.0, "arm_w": 70.0,
                     "hub_r": 20.0, "roller_r": 25.0, "under": under_f,
                     "tube": ft, "socket_deg": 35.0}
     # REAR: the pivot behind the diffuser's trailing edge, the arm along
@@ -842,14 +855,15 @@ def jacks(D, C, JG):
 
 def jack_refs(D, C, JG):
     """The car's jacking points and its tires at the lifted height
-    (references, not in the BOM): the bulkhead's bottom tube, the rear
+    (references, not in the BOM): the front floor cross, the rear
     jacking bar with its stubs, the four tires hanging in droop."""
     L = JG["lift_mm"]
     ft, rb = C["front_tube"], C["rear_bar"]
     R = "Car: jacking points, lifted (reference)"
     D.part(R, "steel", {"source": "reference"}, group=REF_GROUP)
     D.parts[R]["ref"] = True
-    D.body(R, looked(cyl("bulkhead bottom", (ft["x"], ft["y"][0], ft["z"] + L),
+    D.body(R, looked(cyl("front jacking tube", (ft["x"], ft["y"][0],
+                                              ft["z"] + L),
                          (ft["x"], ft["y"][1], ft["z"] + L), ft["r"],
                          ft["r"] - 1.65), SH.STEEL))
     D.body(R, looked(cyl("rear jacking bar", (rb["x"], rb["y"][0], rb["z"] + L),

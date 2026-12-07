@@ -64,7 +64,11 @@ def wing_regions(d, fused):
     # the filled trailing edge there; docs/simulation/README.md, the FS
     # front wing)
     end_rounds = [k for k, v in fn.items() if v.endswith(" end round")]
-    fw_py = A.front_wing()["pylon_y"][0]
+    fw = A.front_wing()
+    fw_py = fw["pylon_y"][0]
+    # (a SPLIT main element's stubs inboard of the pylons are left out,
+    # below; the continuous one's centre section is the wing's middle)
+    fw_split = len(fw["elements"][0]["span"]) > 1
     for f in fused["faces"]:
         n = fn.get(f["name"].split("/")[0], "")
         nm = f.get("normal") or [0.0, 0.0, 0.0]
@@ -98,7 +102,8 @@ def wing_regions(d, fused):
             head = f["name"].split("[")[0].split(";")
             if any(f"G{k}" in head for k in end_rounds):
                 continue
-            if n.startswith("FW ") and abs(f["centroid"][1]) < fw_py:
+            if fw_split and n.startswith("FW ") and \
+                    abs(f["centroid"][1]) < fw_py:
                 # a split main element's stub inboard of its pylon: the
                 # pylon's inner face (not a shell) cuts it off the rest
                 # (it hangs on the pylon; 7 mm of span)
@@ -327,8 +332,11 @@ def wing_study(d, wn, dw, part, ids, studies, wing_kg, braced):
         fx, fz = dw["wing"]["pylon_fix"]
         y1 = dw["wing"]["pylon_y"][1]
         sup = [{"type": "fixed",
-                "face": A.plane_face(faces, [0.0, sd, 0.0],
-                                     [fx, sd * y1, fz]),
+                # (on the pylon's face's plane: by the nearest centroid
+                # alone the flap's inner end cap, nearer the bolt than the
+                # pylon's own face's middle, was picked)
+                "face": A.plane_face_on(faces, [0.0, sd, 0.0],
+                                        [fx, sd * y1, fz]),
                 "region": {"center_mm": [fx, sd * y1, fz],
                            "radius_mm": 12.0}} for sd in (1.0, -1.0)]
     lat = WB.lateral_load(dw, wing_kg)
