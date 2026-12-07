@@ -4,6 +4,9 @@
 #include "render/OutlineEdges.h"
 
 #include <algorithm>
+#include <array>
+#include <limits>
+#include <map>
 
 namespace outline {
 
@@ -17,7 +20,7 @@ struct EdgeRef {
 EdgeAdjacency BuildEdgeAdjacency(const glm::vec3* positions,
                                  size_t positionCount, size_t positionStride,
                                  const uint32_t* indices, size_t indexCount,
-                                 float featureCos) {
+                                 float featureCos, const glm::vec3* normals) {
   EdgeAdjacency adj;
   const size_t triCount = indexCount / 3;
   if (triCount == 0 || positionCount == 0)
@@ -69,6 +72,7 @@ EdgeAdjacency BuildEdgeAdjacency(const glm::vec3* positions,
   };
   std::vector<InternalEdge> internal;
   std::vector<std::pair<uint32_t, uint32_t>> boundary;
+  std::vector<EdgeAdjacency::SmoothEdge> seams;
 
   for (size_t i = 0; i < refs.size();) {
     size_t j = i;
@@ -92,13 +96,85 @@ EdgeAdjacency BuildEdgeAdjacency(const glm::vec3* positions,
     i = j;
   }
 
+  // A B-Rep face is tessellated on its own, so a border between two faces
+  // is two boundary edges, one each side, at the same place. Where the
+  // faces meet tangentially -- the vertex normals agree across it, as along
+  // a bent tube's arcs or round a fillet -- it is no edge a person sees: it
+  // goes to the smooth edges (a silhouette candidate) instead of the static
+  // ones, as most CAD hides tangent edges. Matched by position, rounded to
+  // a grid far finer than any feature; one that finds no partner stays.
+  std::vector<char> tangentSeam(boundary.size(), 0);
+  if (normals != nullptr && !boundary.empty()) {
+    auto nrm = [&](uint32_t i) -> const glm::vec3& {
+      return *reinterpret_cast<const glm::vec3*>(
+          reinterpret_cast<const char*>(normals) + i * positionStride);
+    };
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(-lo);
+    for (const auto& [a, b] : boundary)
+      for (const uint32_t v : {a, b}) {
+        lo = glm::min(lo, pos(v));
+        hi = glm::max(hi, pos(v));
+      }
+    const float cell = std::max(glm::length(hi - lo), 1e-6f) * 1e-6f;
+    const auto snap = [&](uint32_t v) {
+      const glm::vec3 q = glm::round((pos(v) - lo) / cell);
+      return std::array<int64_t, 3>{static_cast<int64_t>(q.x),
+                                    static_cast<int64_t>(q.y),
+                                    static_cast<int64_t>(q.z)};
+    };
+    using Key = std::array<int64_t, 6>;
+    std::map<Key, std::vector<size_t>> byPlace;
+    for (size_t k = 0; k < boundary.size(); ++k) {
+      auto pa = snap(boundary[k].first), pb = snap(boundary[k].second);
+      if (pb < pa)
+        std::swap(pa, pb);
+      byPlace[{pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]}].push_back(k);
+    }
+    constexpr float kTangentCos = 0.9990f; // about 2.5 degrees
+    const auto sameAt = [&](uint32_t u, uint32_t w) {
+      return snap(u) == snap(w) && glm::dot(nrm(u), nrm(w)) > kTangentCos;
+    };
+    for (const auto& [key, ks] : byPlace) {
+      (void)key;
+      if (ks.size() != 2)
+        continue;
+      const auto [a, b] = boundary[ks[0]];
+      const auto [c, d] = boundary[ks[1]];
+      const bool tangent =
+          (sameAt(a, c) && sameAt(b, d)) || (sameAt(a, d) && sameAt(b, c));
+      if (!tangent)
+        continue;
+      tangentSeam[ks[0]] = 1;
+      tangentSeam[ks[1]] = 2; // the pair's second: drawn by the first
+    }
+    // Each seam's two sides' triangles, for the silhouette test.
+    std::map<uint64_t, uint32_t> triOf;
+    for (const EdgeRef& r : refs)
+      triOf.emplace(r.key, r.tri);
+    for (const auto& [key, ks] : byPlace) {
+      (void)key;
+      if (ks.size() != 2 || tangentSeam[ks[0]] != 1)
+        continue;
+      const auto keyOf = [](std::pair<uint32_t, uint32_t> e) {
+        return (uint64_t(std::min(e.first, e.second)) << 32) |
+               std::max(e.first, e.second);
+      };
+      seams.push_back({boundary[ks[0]].first, boundary[ks[0]].second,
+                       triOf.at(keyOf(boundary[ks[0]])),
+                       triOf.at(keyOf(boundary[ks[1]]))});
+    }
+  }
+
   auto classify = [&](float cosThreshold) {
     adj.staticIndices.clear();
     adj.smoothEdges.clear();
-    for (const auto& [a, b] : boundary) {
-      adj.staticIndices.push_back(a);
-      adj.staticIndices.push_back(b);
+    for (size_t k = 0; k < boundary.size(); ++k) {
+      if (tangentSeam[k] != 0)
+        continue;
+      adj.staticIndices.push_back(boundary[k].first);
+      adj.staticIndices.push_back(boundary[k].second);
     }
+    adj.smoothEdges.insert(adj.smoothEdges.end(), seams.begin(), seams.end());
     for (const auto& e : internal) {
       if (e.degenerate) {
         // The old extractor computed NaN normals for zero-area triangles, so

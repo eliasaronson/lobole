@@ -562,7 +562,8 @@ visibility toggle is a full resync through this cache.
 `OutlineRenderer` draws edges over the solids. The default mode (set in its row
 of the owner table, `app/GpuOwners.cpp`) is WIREFRAME: static edges plus view-dependent silhouettes.
 
-- **Static edges** — boundary edges and feature edges (adjacent-face normal
+- **Static edges** — boundary edges (but not a [tangent](#tangent-edges)
+  border between two faces) and feature edges (adjacent-face normal
   dot below 0.5, i.e. a dihedral over 60°) — come from
   `BuildEdgeAdjacency` in `render/OutlineEdges.{h,cpp}`, computed once per
   mesh at load. Internal edges of zero-area triangles are excluded.
@@ -588,6 +589,22 @@ of the owner table, `app/GpuOwners.cpp`) is WIREFRAME: static edges plus view-de
 
 `tests/test_outline_edges.cpp` covers the adjacency and classification; a
 hidden `[.outline-perf]` case is the benchmark.
+
+### Tangent edges
+
+A B-Rep face is tessellated on its own, so every border between two faces is
+a boundary edge of the mesh, one on each side, and used to draw as a static
+edge -- including a border nobody sees on the part: a bent tube swept along
+arcs and straights showed a ring at every join, a fillet a line where it
+runs out. `BuildEdgeAdjacency` is handed the vertex normals and pairs the
+boundary edges that lie at the same place; where the normals agree across
+the pair (within about 2.5 degrees, so the faces meet tangentially) the
+border is a smooth edge instead -- drawn only where it is a silhouette --
+as most CAD hides tangent edges. A border at an angle, however shallow,
+stays. A traced still finds edges from its G-buffer's normals, which do not
+break at a tangent border, so it never drew them. There is no option to
+show them. `tests/test_outline_edges.cpp`, "A tangent border between faces
+is not a static edge; a crease is".
 
 ### Outline adjacency is built with the mesh
 

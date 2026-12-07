@@ -447,7 +447,7 @@ void MeshBodyInto(const CADShape& shape, bool withOutline, CpuBody& dst) {
   if (withOutline)
     dst.adjacency = outline::BuildEdgeAdjacency(
         &dst.vertices[0].position, dst.vertices.size(), sizeof(Vertex3D),
-        dst.indices.data(), dst.indices.size());
+        dst.indices.data(), dst.indices.size(), 0.5f, &dst.vertices[0].normal);
 }
 
 } // namespace

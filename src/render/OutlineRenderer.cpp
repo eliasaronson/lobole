@@ -671,7 +671,8 @@ uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
                      outline::BuildEdgeAdjacency(
                          vertices.empty() ? nullptr : &vertices[0].position,
                          vertices.size(), sizeof(Vertex3D), indices.data(),
-                         indices.size()));
+                         indices.size(), 0.5f,
+                         vertices.empty() ? nullptr : &vertices[0].normal));
 }
 
 uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,

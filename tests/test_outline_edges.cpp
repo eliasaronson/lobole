@@ -421,3 +421,55 @@ TEST_CASE("Silhouette classification perf: old per-frame vs new",
   CHECK(newEdges == kMeshes * expected);
   CHECK(newMs < oldMs);
 }
+
+// docs/rendering/README.md#tangent-edges: a border between two B-Rep faces
+// is two boundary edges, one per face (no shared vertices). Given the vertex
+// normals, one where the faces meet tangentially is no static edge -- it is a
+// silhouette candidate -- and one where they meet at an angle still is.
+TEST_CASE("A tangent border between faces is not a static edge; a crease is",
+          "[outline]") {
+  // Two quads sharing the edge x = 1 (each with its own copies of its two
+  // vertices), the second turned by `deg` about it.
+  const auto build = [](float deg, bool normals) {
+    const float a = glm::radians(deg);
+    const glm::vec3 n1(0, 0, 1);
+    const glm::vec3 n2(-std::sin(a), 0, std::cos(a));
+    const glm::vec3 dir(std::cos(a), 0, std::sin(a));
+    std::vector<glm::vec3> pos = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0},
+                                  {0, 1, 0}, {1, 0, 0}, {1, 1, 0}};
+    pos.push_back(glm::vec3(1, 0, 0) + dir);
+    pos.push_back(glm::vec3(1, 1, 0) + dir);
+    std::vector<glm::vec3> nrm = {n1, n1, n1, n1, n2, n2, n2, n2};
+    const std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3, 4, 6, 7, 4, 7, 5};
+    return BuildEdgeAdjacency(pos.data(), pos.size(), sizeof(glm::vec3),
+                              idx.data(), idx.size(), 0.5f,
+                              normals ? nrm.data() : nullptr);
+  };
+  const auto hasStatic = [](const EdgeAdjacency& adj, uint32_t u, uint32_t v) {
+    for (size_t i = 0; i + 1 < adj.staticIndices.size(); i += 2) {
+      const uint32_t a = adj.staticIndices[i], b = adj.staticIndices[i + 1];
+      if ((a == u && b == v) || (a == v && b == u))
+        return true;
+    }
+    return false;
+  };
+  // Without normals, every face border draws, as before.
+  const EdgeAdjacency plain = build(0.0f, false);
+  CHECK(hasStatic(plain, 1, 2));
+  CHECK(hasStatic(plain, 4, 5));
+  // Tangent (flat across the border): neither side draws, and the border is
+  // a smooth edge between one triangle of each face.
+  const EdgeAdjacency flat = build(0.0f, true);
+  CHECK_FALSE(hasStatic(flat, 1, 2));
+  CHECK_FALSE(hasStatic(flat, 4, 5));
+  bool smooth = false;
+  for (const auto& e : flat.smoothEdges)
+    smooth |= (e.triA < 2) != (e.triB < 2);
+  CHECK(smooth);
+  // The outer borders still draw.
+  CHECK(hasStatic(flat, 0, 3));
+  // A 30 degree crease is under the 60 degree feature angle a shared edge
+  // would need, but it is a real edge between faces: it stays.
+  const EdgeAdjacency crease = build(30.0f, true);
+  CHECK((hasStatic(crease, 1, 2) || hasStatic(crease, 4, 5)));
+}

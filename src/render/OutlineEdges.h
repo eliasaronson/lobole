@@ -14,10 +14,11 @@
 // the GPU side.
 //
 // The wireframe a view sees is [static prefix | silhouette suffix]:
-//  - static: boundary edges (one adjacent triangle — includes all B-Rep face
-//    borders, since tessellation doesn't share vertices across faces) plus
-//    feature edges (dihedral sharper than the threshold). View-independent,
-//    computed once per mesh here.
+//  - static: boundary edges (one adjacent triangle — includes the B-Rep face
+//    borders, since tessellation doesn't share vertices across faces, but
+//    not a tangent one when the normals are given) plus feature edges
+//    (dihedral sharper than the threshold). View-independent, computed once
+//    per mesh here.
 //  - silhouette: smooth internal edges whose two triangles face the camera
 //    differently. Reclassified per view by AppendSilhouetteIndices as one
 //    flat pass over precomputed per-triangle data — no maps, no allocations.
@@ -52,10 +53,18 @@ struct EdgeAdjacency {
 // that leaves almost nothing, a lenient 0.8 pass is retried (the old
 // extractor's fallback so simple smooth meshes still show structure). Edges
 // with >2 adjacent triangles (non-manifold) are ignored, as before.
+//
+// `normals`, when given (vertex normals, `positionStride` apart: pass
+// &vertices[0].normal for a Vertex3D array), hides TANGENT edges: a border
+// between two B-Rep faces whose vertex normals agree across it (a bent
+// tube's arcs, a fillet's run-out) is a smooth edge -- drawn only as a
+// silhouette -- rather than a static one
+// (docs/rendering/README.md#tangent-edges).
 EdgeAdjacency BuildEdgeAdjacency(const glm::vec3* positions,
                                  size_t positionCount, size_t positionStride,
                                  const uint32_t* indices, size_t indexCount,
-                                 float featureCos = 0.5f);
+                                 float featureCos = 0.5f,
+                                 const glm::vec3* normals = nullptr);
 
 // Reused across calls so steady-state classification allocates nothing.
 struct SilhouetteScratch {
