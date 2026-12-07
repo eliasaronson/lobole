@@ -81,17 +81,21 @@ SLEEVE_IN = U.SLEEVE_IN
 SLEEVE_OUT = U.SLEEVE_IN + U.MACH["sleeve_wall"]
 SLEEVE_END = L["motor"][0] - 4.0                           # -151
 CAP_T = 4.0
-CAP_BEVEL = 5.5          # the plate's rim bevel, radial, over its thickness
+CAP_BEVEL = 2.5          # the plate's rim bevel, radial, over its thickness
 # the rim's two flats (deg from the corner's x, as PORT_ANG): where the tie
 # rod passes it at full rebound and lock (-149) and the upper wishbone at
 # full bump and lock (94), corner_motion's packaging rows; CAP_FLAT_R from
 # the axis (the rim is SLEEVE_OUT)
-CAP_FLATS = (-149.0, 94.0)
+CAP_FLATS = ()
 CAP_FLAT_R = 46.0
 CAP_BOSS_R = C.MOTOR["od_mm"] / 2.0                        # on the face
-CAP_SCREW_R = 30.0
-CAP_SCREWS = 4
-CAP_BOLT = ("iso4762", "M5", 16.0)
+# the cap is a ring round the motor's rear cover (fs_corner.MOTOR: 89.9 mm,
+# standing 20 mm out of the housing on its axis), its boss on the housing's
+# rear shoulder (r 45-48), the cooling jacket's closure: the motor itself is
+# held by its front face (AMK's 4 x M4 on dia 80 into the web, not
+# modelled). OPEN: what holds the ring (a sleeve lug's screws met the
+# lower wishbone and the tie rod's end at full rebound and lock)
+CAP_RI = C.MOTOR["rear_cover"]["od_mm"] / 2.0 + 1.0
 CAP_PART = "Motor end cap"
 # The cooling jacket (AMK: "the liquid cooling jacket must be designed and
 # constructed by the user"): the 1.5 mm annulus between the motor's housing
@@ -102,8 +106,8 @@ CAP_PART = "Motor end cap"
 # front port forward of the top, the rear one behind it), each drilled
 # through to a groove in the cap's boss that meets the annulus; the motor's
 # lead leaves through an M20 x 1.5 gland behind the centre (180 deg, r 24).
-PORT_R = 37.0           # (42 until the systems round: the rear port's
-#                         boss met the upper wishbone at full bump and lock)
+PORT_R = 54.0           # on lobes of the ring, outside the sleeve (the
+#                         motor's rear cover fills the ring)
 PORT_ANG = (70.0, 110.0)
 # The brake line's bulkhead (fs_brakes): the caliper sits deep in the rim,
 # its inlet ~25 mm under the rim, where a flexible hose cannot turn on its
@@ -119,9 +123,11 @@ EAR_R = 85.0
 EAR_W = 22.0
 EAR_T = 6.0
 EAR_HOLE = 9.8                  # -3AN bulkhead: 3/8-24 UNF
-PORT_BOSS = (8.0, 8.0)          # its radius, its height off the cap's face
+PORT_BOSS = (7.0, 8.0)          # its radius, its height off the cap's face
 PORT_TAP = 8.8                  # G 1/8 tapping
-GLAND = {"r": 24.0, "ang": 180.0, "hole": 20.5}
+# the motor's own M16 power gland in its rear cover's face (AMK's STEP: at
+# r 31.5), where the lead leaves
+GLAND = {"r": 31.5, "ang": 180.0}
 
 
 def ang_pts(n, r, phase=0.0):
@@ -193,11 +199,6 @@ def build_geometry(d, sx, hub_holes_local):
     M.drill(d, f"caliper_{sx}", axial_holes(cp, LUG_U[1] - 0.5,
                                             LUG_U[1] + CAL_TAP, 8.0),
             "caliper thread (M8)")
-    # the motor's inboard face: four M5 threads for the end cap
-    mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
-    M.drill(d, f"motor_{sx}", axial_holes(mp, L["motor"][0] - 0.5,
-                                          L["motor"][0] + 10.0, 5.0),
-            "end cap thread (M5)")
 
 
 def build_cap(d):
@@ -209,8 +210,8 @@ def build_cap(d):
     # rod at full rebound and lock passed over its square edge
     d.call("set_active_part", part=CAP_PART)
     u0, u1 = SLEEVE_END - CAP_T, SLEEVE_END
-    prof = [(0.0, u0), (SLEEVE_OUT - CAP_BEVEL, u0), (SLEEVE_OUT, u1),
-            (0.0, u1)]
+    prof = [(CAP_RI, u0), (SLEEVE_OUT - CAP_BEVEL, u0), (SLEEVE_OUT, u1),
+            (CAP_RI, u1)]
     sk = M.ok(d.call("add_feature", feature={
         "type": "Sketch", "name": "plate profile", "plane": {
             "origin": [0.0, 0.0, 0.0], "normal": [0.0, -1.0, 0.0],
@@ -244,12 +245,15 @@ def build_cap(d):
             "type": "Extrude", "name": f"rim flat {k + 1}",
             "sketch_id": sk["id"], "distance": float(CAP_T + 2.0),
             "mode": "cut"}), f"rim flat {k + 1}")
-    _revolve_ring(d, CAP_PART, "boss", 0.0, SLEEVE_IN - 1.0, SLEEVE_END,
-                  L["motor"][0])
-    mp = ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4)
-    M.drill(d, CAP_PART, axial_holes(mp, SLEEVE_END - CAP_T - 0.5,
-                                     L["motor"][0] + 0.5,
-                                     M.clearance_d("M5")), "screw hole")
+    boss = _revolve_ring(d, CAP_PART, "boss", CAP_RI, SLEEVE_IN - 1.0,
+                         SLEEVE_END, L["motor"][0])
+    plate = M.ok(d.call("add_feature", feature={
+        "type": "Boolean", "name": "boss on the plate", "target_id": plate,
+        "tool_id": boss, "op": "union"}), "boss")["id"]
+    # a lobe under each coolant port (the ring is too narrow for them)
+    for k, ang in enumerate(PORT_ANG):
+        plate = _lobe(d, f"port lobe {k + 1}", plate, ang, SLEEVE_OUT - 6.0,
+                      PORT_R, PORT_BOSS[0] + 1.0, SLEEVE_END - CAP_T, CAP_T)
     # the coolant ports' bosses and their tapped holes, the lead's gland
     u_f = SLEEVE_END - CAP_T
     br, bh = PORT_BOSS
@@ -273,9 +277,6 @@ def build_cap(d):
             "port boss")["id"]
     M.drill(d, CAP_PART, axial_holes(pp, u_f - bh - 0.5, SLEEVE_END + 0.5,
                                      PORT_TAP), "coolant port (G 1/8)")
-    M.drill(d, CAP_PART, axial_holes([gland_pt()], u_f - 0.5,
-                                     L["motor"][0] + 0.5, GLAND["hole"]),
-            "lead gland (M20 x 1.5)")
     # the brake bulkhead's ear: a lobe of the plate from inside its rim
     # out past the union's hole, its end round, fused to the plate
     d.call("set_active_part", part=CAP_PART)
@@ -315,6 +316,37 @@ def build_cap(d):
         d.call("set_material", body=b, material="aluminum_7075_t6")
 
 
+def _lobe(d, name, plate, ang, r0, r1, hw, u, t):
+    """A lobe of the cap's plate at `ang` (deg) from r0 out to r1, its end
+    round (hw), t thick from u outboard, fused to the plate."""
+    d.call("set_active_part", part=CAP_PART)
+    a = math.radians(ang)
+    ex, ey = math.cos(a), math.sin(a)
+    nx, ny = -ey, ex
+    p = [(r0 * ex + hw * nx, r0 * ey + hw * ny),
+         (r1 * ex + hw * nx, r1 * ey + hw * ny),
+         (r1 * ex - hw * nx, r1 * ey - hw * ny),
+         (r0 * ex - hw * nx, r0 * ey - hw * ny)]
+
+    def ln(q0, q1):
+        return {"type": "line", "a": [float(v) for v in q0],
+                "b": [float(v) for v in q1]}
+    ents = [ln(p[0], p[1]),
+            {"type": "arc", "center": [r1 * ex, r1 * ey], "radius": hw,
+             "start_angle_deg": ang - 90.0, "end_angle_deg": ang + 90.0},
+            ln(p[2], p[3]), ln(p[3], p[0])]
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": name, "plane": {
+            "origin": [0.0, 0.0, float(u)], "normal": [0.0, 0.0, 1.0],
+            "uAxis": [1.0, 0.0, 0.0]}, "entities": ents}), name)
+    f = M.ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": name, "sketch_id": sk["id"],
+        "distance": float(t), "mode": "new_body"}), name)["id"]
+    return M.ok(d.call("add_feature", feature={
+        "type": "Boolean", "name": f"{name} on the plate", "target_id": plate,
+        "tool_id": f, "op": "union"}), name)["id"]
+
+
 def port_pts():
     """The coolant ports' centres in the cap's frame (x, y)."""
     return [(PORT_R * math.cos(math.radians(a)),
@@ -352,10 +384,6 @@ def fasteners_local():
     for x, y in caliper_pts():
         out.append(("caliper bolt", *CAL_BOLT, (x, y, LUG_U[0]),
                     (0, 0, -1.0), None, "upright_mach", "upright"))
-    for x, y in ang_pts(CAP_SCREWS, CAP_SCREW_R, math.pi / 4):
-        out.append(("end cap screw", *CAP_BOLT,
-                    (x, y, SLEEVE_END - CAP_T), (0, 0, -1.0), None,
-                    "motor", "upright"))
     return out
 
 

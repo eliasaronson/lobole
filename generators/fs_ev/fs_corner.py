@@ -40,14 +40,22 @@ G = S.G
 # rated power 12.3 kW; mass 3.55 kg; inertia 2.74 kg cm^2; bearings 6005 /
 # 6003. Peak power 35 kW at 600 VDC (arXiv 2211.10476, text). Housing OD
 # 95.9 mm (IST Lisbon MSc thesis, Fernandes, Table 3.2). Shaft spline
-# W11x0.8x30x12 (DIN 5480; Waikato FS gearbox thesis). LENGTH is not
-# published in anything readable. ESTIMATE: 3.55 kg in a 95.9 mm cylinder
-# at a motor's 4.5-6 kg/L (copper, steel, an aluminium jacket) is 82-109
-# mm; 102 mm with the shaft's spigot, marked as an estimate.
+# W11x0.8x30x12 (DIN 5480; Waikato FS gearbox thesis). The envelope from
+# AMK's own STEP (a2370dd_DD5-14-10-POW.stp, the FSE R25 kit's download:
+# scratch/fs_ev/vendor/amk_fse_r25/; drawing PDK 205481 p. 19): the stator
+# housing 95.9 x 115 mm, behind it the rear (B-side) cover 89.9 x 20 mm
+# (the M12 signal connector and the M16 power gland in its end face,
+# inside its diameter) and a 2 mm adapter plate with four M4 heads (4.8
+# mm in all past the housing's end: 24.8), the splined shaft 26.5 mm
+# proud of the A-side face; 166.3 mm overall.
 MOTOR = {"name": "AMK DD5-14-10-POW-18600-B5", "T_max_nm": 21.0,
          "T_rated_nm": 9.8, "n_max_rpm": 20000.0, "n_rated_rpm": 12000.0,
          "P_rated_kw": 12.3, "P_peak_kw": 35.0, "mass_kg": 3.55,
-         "od_mm": 95.9, "length_mm_est": 130.0, "spline_d_mm": 11.0}
+         "housing_len_mm": 115.0, "rear_cover": {"od_mm": 89.9,
+                                                  "len_mm": 20.0},
+         "rear_plate": {"w_mm": 56.0, "len_mm": 4.8},
+         "shaft_proud_mm": 26.5, "length_mm": 166.3,
+         "od_mm": 95.9, "spline_d_mm": 11.0}
 
 # --- the ratio ----------------------------------------------------------
 TOP_SPEED_KMH = S.TOP_SPEED_KMH
@@ -381,7 +389,7 @@ def brake_check():
 # the outboard bearing), before the bought wheel moved it: STACK_SHIFT
 # (brake_layout) moves all of it inboard together.
 _STACK = {
-    "motor": (-118.0, -16.0),        # MOTOR length (est.), inside the sleeve
+    "motor": (-131.0, -16.0),        # the stator housing (MOTOR), in the sleeve
     "web": (-16.0, -2.0),            # the inboard bearing's seat
     "bearing_in": (-14.0, -4.0),
     "stage1": (-1.0, 15.0),          # b1 = 16 (choose_gears)

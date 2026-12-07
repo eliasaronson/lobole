@@ -80,11 +80,18 @@ def build_parts(app, pts, sx):
     p = U.machined(app, pts, name=f"upright_mach_{sx}")
     spin_frame(p, pts["axle"])
     made[f"upright_mach_{sx}"] = p
-    # motor (envelope: OD from the thesis, LENGTH ESTIMATED), in the
-    # upright's sleeve, which is its scatter shield (T 7.3.4)
+    # motor (its envelope from AMK's STEP: the housing in the upright's
+    # sleeve, which is its scatter shield (T 7.3.4), the rear cover and
+    # its adapter plate standing out of the sleeve's end)
     p = U.fresh_part(app, f"motor_{sx}")
     r_m = C.MOTOR["od_mm"] / 2
     _ann(p, "motor housing", L["motor"][0], L["motor"][1], r_m, 0.0)
+    rc = C.MOTOR["rear_cover"]
+    z_rc = L["motor"][0] - rc["len_mm"]
+    _ann(p, "rear cover", z_rc, L["motor"][0], rc["od_mm"] / 2, 0.0)
+    rp = C.MOTOR["rear_plate"]
+    _ann(p, "rear plate and screw heads", z_rc - rp["len_mm"], z_rc,
+         rp["w_mm"] / 2, 0.0)
     spin_frame(p, pts["axle"])
     made[f"motor_{sx}"] = p
     # bearings: SKF 61814-2RS1 inboard, 71816 CDGB/P4 outboard (envelopes)
