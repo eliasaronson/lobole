@@ -833,6 +833,61 @@ std::string LoopKey(const Loop& loop) {
   return key;
 }
 
+// A loop as a refusal names it: its index among the profile's loops and the
+// sketch entities that make it ("loop 2 (entities 7, 8, 9, 10)"), the ids
+// get_sketch and the sketch editor show. A text glyph's contour is one entity
+// (the label) and its glyph and contour.
+std::string LoopText(size_t index, const Loop& loop) {
+  std::vector<uint32_t> ids;
+  if (loop.circle)
+    ids.push_back(loop.circle->id);
+  else if (loop.ellipse)
+    ids.push_back(loop.ellipse->id);
+  for (const LoopEdge& e : loop.edges)
+    if (std::find(ids.begin(), ids.end(), e.entityId) == ids.end())
+      ids.push_back(e.entityId);
+  std::string out = "loop " + std::to_string(index) + " (entit" +
+                    (ids.size() == 1 ? "y " : "ies ");
+  constexpr size_t kShown = 8;
+  for (size_t k = 0; k < ids.size() && k < kShown; ++k)
+    out += (k ? ", " : "") + std::to_string(ids[k]);
+  if (ids.size() > kShown)
+    out += ", ... " + std::to_string(ids.size()) + " in all";
+  if (!loop.edges.empty() && loop.edges.front().glyph >= 0)
+    out += ", glyph " + std::to_string(loop.edges.front().glyph) + " contour " +
+           std::to_string(loop.edges.front().contour);
+  return out + ")";
+}
+
+std::string PointText(const glm::dvec2& p) {
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "(%.3f, %.3f)", p.x, p.y);
+  return buf;
+}
+
+// Where two closed polygons' boundaries cross, if they do: the first
+// crossing of a segment of `a` with one of `b`. Only for a refusal's
+// message, so quadratic is fine.
+std::optional<glm::dvec2> FirstCrossing(const std::vector<glm::dvec2>& a,
+                                        const std::vector<glm::dvec2>& b) {
+  const auto cross = [](const glm::dvec2& u, const glm::dvec2& v) {
+    return u.x * v.y - u.y * v.x;
+  };
+  for (size_t i = 0; i < a.size(); ++i) {
+    const glm::dvec2 p = a[i], r = a[(i + 1) % a.size()] - p;
+    for (size_t j = 0; j < b.size(); ++j) {
+      const glm::dvec2 q = b[j], s = b[(j + 1) % b.size()] - q;
+      const double d = cross(r, s);
+      if (std::abs(d) < 1e-18)
+        continue;
+      const double t = cross(q - p, s) / d, u = cross(q - p, r) / d;
+      if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0)
+        return p + t * r;
+    }
+  }
+  return std::nullopt;
+}
+
 // Groups loops into outers-with-holes by containment depth: even depth =
 // outer boundary, odd depth = hole of its immediate (deepest) container;
 // islands inside holes become outers again (the mainstream CAD behavior).
@@ -878,11 +933,24 @@ std::vector<ProfileGroup> ClassifyLoops(const std::vector<Loop>& loops) {
         LOG_ERROR("Sketch profile: loops {} and {} overlap — profiles must "
                   "be disjoint or fully nested",
                   a, b);
+        // Where: a point of a's outline inside b, and where the two
+        // outlines cross when that can be found.
+        glm::dvec2 in{0.0};
+        for (const glm::dvec2& v : polys[a])
+          if (PolygonContains(polys[b], v)) {
+            in = v;
+            break;
+          }
+        const std::optional<glm::dvec2> at = FirstCrossing(polys[a], polys[b]);
         tlClassifyWhy =
             "the loop of entity " + LoopKey(loops[a]).substr(1) +
             " crosses the loop of entity " + LoopKey(loops[b]).substr(1) +
-            " (" + std::to_string(inside) + " of its " +
-            std::to_string(polys[a].size()) + " outline points inside it)";
+            ": " + LoopText(a, loops[a]) + " and " + LoopText(b, loops[b]) +
+            (at ? " cross at " + PointText(*at) : std::string()) + "; " +
+            std::to_string(inside) + " of the first's " +
+            std::to_string(polys[a].size()) +
+            " outline points are inside the second, one at " + PointText(in) +
+            " (sketch coordinates, mm)";
         return {};
       }
     }
@@ -916,6 +984,35 @@ std::vector<ProfileGroup> ClassifyLoops(const std::vector<Loop>& loops) {
         owner = j;
     if (depth[owner] != depth[i] - 1 || groupOf[owner] < 0) {
       LOG_ERROR("Sketch profile: inconsistent loop nesting at loop {}", i);
+      // Every loop it lies inside, and the two of those that are not one
+      // inside the other: they cross without a corner of either inside the
+      // other (a plus sign), which only the loop inside both shows.
+      std::string within;
+      for (size_t k = 0; k < containers[i].size(); ++k)
+        within += (k ? ", " : "") +
+                  LoopText(containers[i][k], loops[containers[i][k]]);
+      std::string crossing;
+      for (size_t x = 0; x < containers[i].size() && crossing.empty(); ++x)
+        for (size_t y = x + 1; y < containers[i].size(); ++y) {
+          const size_t j = containers[i][x], k = containers[i][y];
+          const auto& cj = containers[j];
+          const auto& ck = containers[k];
+          if (std::find(cj.begin(), cj.end(), k) != cj.end() ||
+              std::find(ck.begin(), ck.end(), j) != ck.end())
+            continue;
+          const std::optional<glm::dvec2> at =
+              FirstCrossing(polys[j], polys[k]);
+          crossing = "; loops " + std::to_string(j) + " and " +
+                     std::to_string(k) + " hold it and neither holds the " +
+                     "other, so they cross" +
+                     (at ? " (at " + PointText(*at) + ")" : std::string());
+          break;
+        }
+      tlClassifyWhy = LoopText(i, loops[i]) + ", a point of it at " +
+                      PointText(polys[i].front()) + ", lies inside " + within +
+                      crossing +
+                      " -- profiles must be disjoint or fully nested "
+                      "(sketch coordinates, mm)";
       return {};
     }
     groups[groupOf[owner]].holes.push_back(i);
@@ -1663,7 +1760,7 @@ CADShape BuildPrismNamed(const SketchPlane& plane,
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
       ProfileFail(error, "profile loops overlap or nest inconsistently" +
-                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                             (tlClassifyWhy.empty() ? std::string()
                                                     : ": " + tlClassifyWhy));
       return CADShape();
     }
@@ -1764,7 +1861,7 @@ CADShape BuildTwistedPrismNamed(const SketchPlane& plane,
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
       ProfileFail(error, "profile loops overlap or nest inconsistently" +
-                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                             (tlClassifyWhy.empty() ? std::string()
                                                     : ": " + tlClassifyWhy));
       return CADShape();
     }
@@ -1933,7 +2030,7 @@ CADShape BuildRevolveNamed(const SketchPlane& plane,
     const std::vector<ProfileGroup> groups = ClassifyLoops(loops);
     if (groups.empty()) {
       ProfileFail(error, "profile loops overlap or nest inconsistently" +
-                             (tlClassifyWhy.empty() ? std::string(" (see log)")
+                             (tlClassifyWhy.empty() ? std::string()
                                                     : ": " + tlClassifyWhy));
       return CADShape();
     }

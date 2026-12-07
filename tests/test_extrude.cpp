@@ -980,4 +980,41 @@ TEST_CASE("Crossing loops are refused naming the loops", "[extrude][profile]") {
   INFO(err);
   CHECK(err.find("crosses the loop of entity") != std::string::npos);
   CHECK(err.find("see log") == std::string::npos);
+  // Which loops, by index and entities, and where: the circle's outline
+  // crosses the square's right side at x = 20, 4 mm above and below 10.
+  CHECK(err.find(" (entities ") != std::string::npos); // the square
+  CHECK(err.find(" (entity ") != std::string::npos);   // the circle
+  CHECK((err.find("cross at (20.000, ") != std::string::npos));
+}
+
+TEST_CASE("Loops that cross corner-free are refused naming them and where",
+          "[extrude][profile]") {
+  // A plus sign -- two bars, neither with a corner inside the other -- in a
+  // frame, with a square at the crossing: the square lies inside the frame
+  // and both bars, which nest in neither order. Said with the loops, their
+  // entities and points, in the refusal itself (it was "profile loops
+  // overlap or nest inconsistently (see log)", the log being the app's).
+  Document doc;
+  auto sk = std::make_unique<SketchFeature>("Sketch", kXY);
+  sk->AddRectangle({0, 0}, {100, 100});
+  sk->AddRectangle({10, 40}, {90, 60});
+  sk->AddRectangle({40, 10}, {60, 90});
+  sk->AddRectangle({48, 48}, {52, 52});
+  doc.AddFeature(std::move(sk));
+  const uint64_t sid = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  doc.AddFeature(
+      std::make_unique<ExtrudeFeature>("Pad", sid, 3.0, ExtrudeMode::NewBody));
+  const std::string err = doc.GetFeature(doc.FeatureCount() - 1)->GetError();
+  INFO(err);
+  REQUIRE(doc.GetBodies().empty());
+  CHECK(err.find("see log") == std::string::npos);
+  CHECK(err.find("lies inside loop") != std::string::npos);
+  CHECK(err.find("(entities ") != std::string::npos);
+  // The two bars cross at a corner of the plus: (40, 40) is the first.
+  CHECK(err.find("neither holds the other, so they cross (at (") !=
+        std::string::npos);
+  CHECK((err.find("(40.000, 40.000)") != std::string::npos ||
+         err.find("(60.000, 40.000)") != std::string::npos ||
+         err.find("(40.000, 60.000)") != std::string::npos ||
+         err.find("(60.000, 60.000)") != std::string::npos));
 }

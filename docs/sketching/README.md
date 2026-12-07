@@ -1508,7 +1508,12 @@ faces named from their cap edges. Every wire goes through `ShapeFix_Wire`
 (`ClassifyLoops`): a loop inside an even number of others is an outer
 boundary, inside an odd number a hole of its innermost container, so a
 letter's counter is a hole and an island inside a hole is an outer again.
-Partially overlapping loops are refused, naming the two. The test runs on
+Partially overlapping loops are refused, and so is a loop inside two that
+are not nested (they cross without a corner of either inside the other, a
+plus sign). The refusal is the feature's error, so it reaches the calling
+response's `regen`: it names each loop by its index and its entities, and
+says where in sketch coordinates -- where the two outlines cross, and a
+point of the loop inside the others. The test runs on
 outlines whose chords lie within a micrometre of each arc (`LoopPolygon`;
 the drawing's 32 a turn cut 1 mm inside a R200 arc, and a hole there read
 as crossing it). Side faces are named
