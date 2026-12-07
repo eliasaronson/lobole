@@ -898,7 +898,13 @@ def check(write=True, car=None):
                                      else x) for k, x in limit(
                 I, SETUP, v, s_).items()} for v in SPEEDS_M_S}}
     chosen = solve(I, verbose=False)
-    same = all(chosen[a] == SETUP[a] for a in AXLES)
+    # the same choice: the parts and clicks equal, the preload collar
+    # within the 0.5 mm the solve rounds it to (a measured car a kilogram
+    # heavier moves it by a few tenths)
+    same = all(all(chosen[a][k] == SETUP[a][k] for k in SETUP[a]
+                   if k != "collar_mm")
+               and abs(chosen[a]["collar_mm"] - SETUP[a]["collar_mm"])
+               <= 0.5 for a in AXLES)
     judged["setup_is_the_solve"] = [("both", 1.0 if same else 0.0, same)]
     lat_grip = {f"{v:g}": round(limit(I, SETUP, v)["lat_grip"], 4)
                 for v in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0)}

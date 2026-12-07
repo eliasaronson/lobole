@@ -90,6 +90,14 @@ VIEWS = {
     "pickups_rear": ((1150.0, 750.0, 700.0), (1520.0, 270.0, 200.0),
                      ("Bodywork (car)", "Aero (car)")),
     # the rear wing's pylons and flap brackets
+    # the rear impact structure from behind (the N, the rungs, the rear
+    # lower wishbones' rear pivots' tabs on them)
+    "rear_plane": ((2700.0, 250.0, 450.0), (1716.0, 0.0, 190.0),
+                   ("Bodywork (car)", "Aero (car)")),
+    # the front motor's rear end among the links (the end cap, its ports,
+    # the tie rod, the wishbones' legs)
+    "front_corner_inboard": ((-60.0, 80.0, 520.0), (0.0, 460.0, 200.0),
+                             ("Bodywork (car)",)),
     "rear_pylons": ((1350.0, -900.0, 900.0), (1640.0, 0.0, 560.0),
                     ("Bodywork (car)",)),
     "tsac_plugs": ((1700.0, -700.0, 900.0), (1450.0, 0.0, 300.0),
