@@ -130,11 +130,17 @@ void DrawRequirementsPanel(AppState& state) {
                           "building or meeting them. Changes nothing.");
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%d pass, %d fail, %d stale, %d unresolved, %d "
-                        "unchecked",
-                        sum.value("pass", 0), sum.value("fail", 0),
-                        sum.value("stale", 0), sum.value("unresolved", 0),
-                        sum.value("unchecked", 0));
+    // The rows' input hashes wait for the bodies' digests, taken off the
+    // frame (docs/requirements/README.md#the-panel): every row "checking".
+    if (sum.value("checking", 0) > 0)
+      ImGui::TextDisabled("checking %d: reading the model…",
+                          sum.value("checking", 0));
+    else
+      ImGui::TextDisabled("%d pass, %d fail, %d stale, %d unresolved, %d "
+                          "unchecked",
+                          sum.value("pass", 0), sum.value("fail", 0),
+                          sum.value("stale", 0), sum.value("unresolved", 0),
+                          sum.value("unchecked", 0));
   }
   ImGui::Spacing();
 

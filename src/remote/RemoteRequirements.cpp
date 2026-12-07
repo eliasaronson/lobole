@@ -1084,10 +1084,13 @@ std::string NoteFor(const req::Requirement& r, const std::string& st,
   return "";
 }
 
-json Row(ui::AppState& state, const req::Requirement& r) {
+// `checking`: the row's state while its input hash is not taken yet (the
+// panel's digests off the frame); null, the state it has.
+json Row(ui::AppState& state, const req::Requirement& r,
+         const char* checking = nullptr) {
   std::string why;
-  const uint64_t hash = CurrentHash(state, r, why);
-  const std::string st = req::StateOf(r, why, hash);
+  const uint64_t hash = checking ? 0 : CurrentHash(state, r, why);
+  const std::string st = checking ? checking : req::StateOf(r, why, hash);
   json j{{"id", r.id},
          {"name", r.name},
          {"revision", r.revision},
@@ -1127,9 +1130,10 @@ json Summary(const json& rows) {
          {"stale", 0},
          {"unresolved", 0},
          {"unchecked", 0}};
-  for (const json& r : rows)
-    s[r.at("state").get<std::string>()] =
-        s[r.at("state").get<std::string>()].get<int>() + 1; // checked: ours
+  for (const json& r : rows) {
+    const std::string st = r.at("state").get<std::string>();
+    s[st] = s.value(st, 0) + 1; // "checking" only while the panel waits
+  }
   return s;
 }
 
@@ -4935,12 +4939,121 @@ uint64_t ContentStamp(ui::AppState& state) {
   return h ^ static_cast<uint64_t>(state.activePart + 7);
 }
 
+// The panel's rows take their input hashes on the frame, and the first of a
+// session reads every placed body's digest (inputhash::ShapeDigest, a few
+// BinTools round trips each): 2.2 s on the FS car. So the panel first takes
+// the digests it has not got on a worker -- each on a deep copy, as the
+// tessellation and the fit take theirs, the frame running meanwhile -- and
+// draws its rows "checking" until they land
+// (docs/requirements/README.md#the-panel).
+constexpr const char* kDigestJobKind = "requirements-digests";
+size_t g_panelWarmMin = 16; // fewer missing: taken on the frame, as before
+uint64_t g_panelDigestsLanded = 0; // moves the panel's cache when they land
+
+// Every body the rows can read: each part document's, and each assembly's
+// placed parts in the configurations it places them in.
+std::vector<CADShape> ShapesWithoutDigest(ui::AppState& state) {
+  std::vector<CADShape> out;
+  std::set<std::pair<const void*, uint64_t>> seen;
+  const auto add = [&](const Document* d) {
+    if (d == nullptr)
+      return;
+    for (const Body& b : d->GetBodies())
+      if (b.shape.IsValid() &&
+          seen.insert({b.shape.GeometryId(), b.shape.PlacementId()}).second &&
+          !inputhash::KnowsShapeDigest(b.shape))
+        out.push_back(b.shape);
+  };
+  const auto parts = ui::PartResolverFor(state);
+  const auto assemblies = ui::AssemblyResolverFor(state);
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    add(ui::SlotDoc(state, i));
+    if (const AssemblyDocument* a = ui::SlotAssembly(state, i))
+      for (const auto& [part, configuration] :
+           assembly::SubtreePartConfigurations(*a, assemblies))
+        add(parts(part, configuration));
+  }
+  return out;
+}
+
+bool StartPanelDigests(ui::AppState& state) {
+  if (ui::BackgroundJobRunning(state, kDigestJobKind))
+    return true;
+  std::vector<CADShape> missing = ShapesWithoutDigest(state);
+  if (missing.size() < g_panelWarmMin ||
+      missing.size() > inputhash::kShapeMemoCapacity)
+    return false; // a few, or more than the memo keeps: on the frame
+  struct Item {
+    CADShape shape;
+    uint64_t digest = 0;
+    bool ok = false;
+  };
+  auto items = std::make_shared<std::vector<Item>>();
+  for (CADShape& s : missing)
+    items->push_back({std::move(s)});
+  auto job = std::make_unique<ui::BackgroundJob>();
+  job->kind = kDigestJobKind;
+  job->label = "Reading the model for the requirements";
+  job->cancellable = false;
+  ui::BackgroundJob* raw = job.get();
+  job->thread = std::thread([items, raw] {
+    std::atomic<size_t> done{0};
+    parallel::For(items->size(), [&](size_t k) {
+      ArmOccSignalHandlers();
+      Item& it = (*items)[k];
+      try {
+        const CADShape copy =
+            it.shape.DetachedUnlocated().LocatedLike(it.shape);
+        if (copy.IsValid()) {
+          it.digest = inputhash::ShapeDigestOf(copy.GetShape());
+          it.ok = true;
+        }
+      } catch (...) {
+        it.ok = false; // left to the frame, which takes it as before
+      }
+      raw->fraction.store(static_cast<double>(done.fetch_add(1) + 1) /
+                          static_cast<double>(items->size()));
+    });
+    raw->done.store(true); // last
+  });
+  job->finish = [items, raw](ui::AppState&) -> bool {
+    size_t n = 0;
+    for (const Item& it : *items)
+      if (it.ok) {
+        inputhash::RememberShapeDigest(it.shape, it.digest);
+        n++;
+      }
+    g_panelDigestsLanded++;
+    LOG_INFO("requirements: {} body digests taken off the frame in {:.2f} s", n,
+             std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                           raw->started)
+                 .count());
+    return true;
+  };
+  ui::StartBackgroundJob(state, std::move(job));
+  return true;
+}
+
+// Each requirement's row while the digests are taken: its last evidence as
+// it stands, state "checking".
+json CheckingRows(ui::AppState& state) {
+  json rows = json::array();
+  for (const req::Requirement& r : state.requirements) {
+    json j = Row(state, r, "checking");
+    rows.push_back(std::move(j));
+  }
+  return {{"requirements", rows}, {"summary", Summary(rows)}};
+}
+
 json PanelRows(ui::AppState& state) {
-  static uint64_t stamp = ~0ull;
+  static uint64_t stamp = ~0ull, landed = ~0ull;
   static json cached;
   const uint64_t now = ContentStamp(state);
-  if (now != stamp) {
+  if (now != stamp || landed != g_panelDigestsLanded) {
+    if (StartPanelDigests(state))
+      return CheckingRows(state); // asked again each frame until they land
     stamp = now;
+    landed = g_panelDigestsLanded;
     cached = RowsJson(state, nullptr);
   }
   return cached;
@@ -5196,6 +5309,8 @@ bool IsRequirementsMethod(const std::string& method) {
 json RequirementRows(ui::AppState& state) { return RowsJson(state, nullptr); }
 
 namespace testing {
+nlohmann::json PanelRowsNow(ui::AppState& state) { return PanelRows(state); }
+void SetPanelDigestMinimum(size_t n) { g_panelWarmMin = n == 0 ? 16 : n; }
 uint64_t AssemblyKeysTaken() { return g_assemblyKeysTaken.load(); }
 uint64_t RequirementInputHash(ui::AppState& state, uint64_t id) {
   for (const req::Requirement& r : state.requirements)

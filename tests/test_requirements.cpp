@@ -17,6 +17,8 @@
 #include "core/io/Serialization.h"
 #include "remote/RemoteRequirements.h"
 #include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/ProjectActions.h"
 #include "ui/VariableActions.h"
@@ -24,6 +26,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -707,4 +710,60 @@ TEST_CASE("A requirements table keys its assembly once per change, and still "
   CHECK(remote::testing::AssemblyKeysTaken() - once == 1);
   for (const json& row : rows.at("requirements"))
     CHECK(row.at("state") == "stale");
+}
+
+// The panel's rows read every placed body's digest for their input hashes,
+// and the first of a session took them on the frame (2.2 s on the FS car).
+// They are taken on a worker, from deep copies, while the rows read
+// "checking"; then the rows are what list_requirements says. A COST check:
+// the main thread computes no digest (docs/requirements/README.md#the-panel).
+TEST_CASE("The requirements panel takes the bodies' digests off the frame",
+          "[requirements][assembly]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(0, 0, 0), 10.0, 20.0, 30.0));
+  state.document->Regenerate();
+  const uint64_t part = app.PartId();
+  ui::AddAssembly(state, "Rig");
+  const uint64_t asmId = state.parts[state.activePart].id;
+  Occurrence o;
+  o.name = "Block";
+  o.partId = part;
+  o.fixed = true;
+  state.assembly->AddOccurrence(o);
+  const uint64_t id = app.Add("light", {{"kind", "mass"}, {"document", asmId}},
+                              {{"kind", "at_most"}, {"value", 1e6}});
+  // Stating it took its hash once; a new body is one no hash has read.
+  state.parts[0].doc->AddFeature(std::make_unique<BoxFeature>(
+      "Second", glm::dvec3(40, 0, 0), 5.0, 5.0, 5.0));
+  REQUIRE(state.parts[0].doc->Regenerate());
+  const CADShape fresh = state.parts[0].doc->GetBodies().back().shape;
+  REQUIRE_FALSE(inputhash::KnowsShapeDigest(fresh));
+  remote::testing::SetPanelDigestMinimum(1);
+  const size_t computed = inputhash::ShapeDigestsComputedOnThisThread();
+
+  json rows = remote::testing::PanelRowsNow(state);
+  REQUIRE(rows.at("requirements").size() == 1);
+  CHECK(rows.at("requirements")[0].at("state") == "checking");
+  CHECK(ui::BackgroundJobRunning(state, "requirements-digests"));
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (ui::BackgroundJobRunning(state, "requirements-digests") &&
+         std::chrono::steady_clock::now() < deadline)
+    ui::ReapBackgroundJobs(state);
+  REQUIRE_FALSE(ui::BackgroundJobRunning(state, "requirements-digests"));
+  CHECK(inputhash::KnowsShapeDigest(fresh));
+
+  rows = remote::testing::PanelRowsNow(state);
+  CHECK(rows.at("requirements")[0].at("state") == "unchecked");
+  // No digest was computed here: the worker's are read.
+  CHECK(inputhash::ShapeDigestsComputedOnThisThread() == computed);
+  // The digest of the worker's deep copy is the shape's own.
+  inputhash::Hasher memo, own;
+  memo.Shape(fresh);
+  own.U64(inputhash::ShapeDigestOf(fresh.GetShape()));
+  CHECK(memo.Digest() == own.Digest());
+  CHECK(remote::testing::RequirementInputHash(state, id) != 0);
+  remote::testing::SetPanelDigestMinimum(0);
 }

@@ -86,6 +86,12 @@ namespace testing {
 // How many times an assembly's whole key has been taken in this process:
 // what a test counts to show that a table of rows takes it once per change.
 uint64_t AssemblyKeysTaken();
+// The Requirements panel's rows as a frame asks them: "checking" while the
+// bodies' digests are taken off the frame (a `requirements-digests` job).
+nlohmann::json PanelRowsNow(ui::AppState& state);
+// How many bodies without a digest send the panel's digests to a worker (0:
+// the default, 16); a test lowers it.
+void SetPanelDigestMinimum(size_t n);
 // Requirement `id`'s input hash as the model stands (0: unresolved).
 uint64_t RequirementInputHash(ui::AppState& state, uint64_t id);
 } // namespace testing

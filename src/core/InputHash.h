@@ -65,6 +65,17 @@ private:
 // Costs the BinTools round trips every time; 0 for a null shape.
 uint64_t ShapeDigestOf(const TopoDS_Shape& shape);
 
+// The memo Hasher::Shape reads, for a caller that takes the digests off the
+// main thread: whether `shape` has one, and `digest` (ShapeDigestOf of a
+// deep copy of it, which is the same bytes) put under its identity. The
+// caller vouches that it is `shape`'s.
+[[nodiscard]] bool KnowsShapeDigest(const CADShape& shape);
+void RememberShapeDigest(const CADShape& shape, uint64_t digest);
+// How many shapes' digests have been COMPUTED (not read from the memo) on
+// the calling thread: what a test counts to show a panel takes none on the
+// frame.
+[[nodiscard]] size_t ShapeDigestsComputedOnThisThread();
+
 // How many shapes' digests Hasher::Shape remembers (oldest out first): a
 // caller warming the memo for a walk over more would push out its own.
 inline constexpr size_t kShapeMemoCapacity = 4096;

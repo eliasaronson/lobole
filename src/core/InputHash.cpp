@@ -63,6 +63,22 @@ void NeutralFlags(const TopoDS_Shape& shape) {
   }
 }
 
+thread_local size_t t_digestsComputed = 0;
+
+void Remember(const std::pair<const void*, uint64_t>& key,
+              const CADShape& shape, uint64_t digest) {
+  ShapeMemo& memo = Memo();
+  std::lock_guard lock(memo.mutex);
+  if (!memo.entries.contains(key)) {
+    while (memo.entries.size() >= ShapeMemo::kCapacity) {
+      memo.entries.erase(memo.order.front());
+      memo.order.pop_front();
+    }
+    memo.order.push_back(key);
+  }
+  memo.entries[key] = {shape, digest};
+}
+
 uint64_t ShapeDigest(const CADShape& shape) {
   if (!shape.IsValid())
     return 0;
@@ -112,15 +128,8 @@ uint64_t ShapeDigest(const CADShape& shape) {
   // Most shapes settle in two or three reads; the bound only costs the
   // ones that drift.
   const uint64_t digest = inputhash::ShapeDigestOf(shape.GetShape());
-  std::lock_guard lock(memo.mutex);
-  if (!memo.entries.contains(key)) {
-    while (memo.entries.size() >= ShapeMemo::kCapacity) {
-      memo.entries.erase(memo.order.front());
-      memo.order.pop_front();
-    }
-    memo.order.push_back(key);
-  }
-  memo.entries[key] = {shape, digest};
+  t_digestsComputed++;
+  Remember(key, shape, digest);
   return digest;
 }
 
@@ -148,6 +157,22 @@ void Hasher::Str(std::string_view s) {
 void Hasher::Json(const nlohmann::json& j) { Str(j.dump()); }
 
 void Hasher::Shape(const CADShape& shape) { U64(ShapeDigest(shape)); }
+
+bool KnowsShapeDigest(const CADShape& shape) {
+  if (!shape.IsValid())
+    return true; // 0, without asking
+  ShapeMemo& memo = Memo();
+  std::lock_guard lock(memo.mutex);
+  const auto it = memo.entries.find({shape.GeometryId(), shape.PlacementId()});
+  return it != memo.entries.end() && it->second.shape.SameGeometryAs(shape);
+}
+
+void RememberShapeDigest(const CADShape& shape, uint64_t digest) {
+  if (shape.IsValid())
+    Remember({shape.GeometryId(), shape.PlacementId()}, shape, digest);
+}
+
+size_t ShapeDigestsComputedOnThisThread() { return t_digestsComputed; }
 
 uint64_t ShapeDigestOf(const TopoDS_Shape& shape) {
   if (shape.IsNull())

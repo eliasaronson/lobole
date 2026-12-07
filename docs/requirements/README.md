@@ -737,11 +737,27 @@ motion study's; both are kept for the content they were taken from (the
 same save stamps the rows are cached on) and handed to every row that asks,
 so a table of rows on one assembly takes it once per change of the model
 rather than once a row. On the FS car (854 rows) a `list_requirements` --
-and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s; the
-first one of a session still takes about 3 s, most of it the bodies'
-digests (1.75 s), on the main thread. `tests/test_requirements.cpp`, "A
-requirements table keys its assembly once per change, and still goes stale
-after an edit", counts the keys taken.
+and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s.
+`tests/test_requirements.cpp`, "A requirements table keys its assembly
+once per change, and still goes stale after an edit", counts the keys
+taken.
+
+**The panel takes the bodies' digests off the frame.** The first key of a
+session reads every placed body's digest (`inputhash::ShapeDigest`, a few
+BinTools round trips each), which held the frame about 2 s on the FS car
+the first time the panel came forward. Before it takes its rows, the panel
+looks for the bodies the rows can read (every part document's, and each
+assembly's placed parts in their configurations) whose digest the memo
+does not hold; 16 or more go to a `requirements-digests` job, each taken
+from a deep copy (`DetachedUnlocated`, the same bytes) on every core while
+the frames run, and remembered under the original
+(`inputhash::RememberShapeDigest`) when it lands. Meanwhile every row reads
+`checking`, with its last evidence, and the summary says the model is
+being read; then the rows are taken from the warm memo. `list_requirements`
+still answers from the model as it stands, on its own call.
+`tests/test_requirements.cpp`, "The requirements panel takes the bodies'
+digests off the frame", counts the digests the main thread computed
+(`inputhash::ShapeDigestsComputedOnThisThread`): none.
 
 ## Design sweep
 
