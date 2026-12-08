@@ -111,8 +111,9 @@ constexpr MethodDoc MotionMethods[] = {
      "Every study, with whether it has a result and whether one is running.",
      "", remote::NoFlags,
      "studies:{check_clash:bool, clash_mode:string, driver_dof:string, "
-     "driver_mate:int, from:number, has_result:bool, id:int, "
-     "max_refine:int, name:string, running:bool, samples:int, to:number, "
+     "driver_mate:int, driver_path?:int[], from:number, has_result:bool, "
+     "id:int, max_refine:int, name:string, running:bool, samples:int, "
+     "to:number, "
      "type:string, "
      "unit:string, clean?:bool, collision_checked?:bool, stale?:bool, "
      "clash_deflection_mm?:number, configuration?:int, "

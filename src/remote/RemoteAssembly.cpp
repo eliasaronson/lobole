@@ -307,8 +307,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string"},
     {"remove_mate", "Remove a mate by id.", "id:int>=0"},
     {"list_mates",
-     "List mates with `status` (satisfied | redundant | error) and the "
-     "error text when there is one. `type` is the mate's KIND — fastened, "
+     "List mates with `status` (satisfied | error | suppressed) and the "
+     "error text when there is one; it does not solve, so a redundant "
+     "mate reads satisfied (solve_assembly names those). `type` is the mate's "
+     "KIND — fastened, "
      "revolute, slider, cylindrical, planar or ball, the word add_mate "
      "takes. Each carries `rotation` in radians and "
      "`rotation_deg` beside it. A mate that closes a loop which did not "
@@ -573,10 +575,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "placed_by_mates, placed_by_transform, mates[]{path, id, name, status, "
      "error?, residual_mm?, rotation_deg?, offset?}} or its `error` when it "
      "could not move. `errored_routes` [{id, name, error}] when the "
-     "assembly has routes: those this solve left errored "
-     "(docs/assemblies/routing.md#errors).",
+     "assembly has routes: those this solve left errored; `failing_routes` "
+     "[{id, name, checks}] those whose solve fails a check, each with its "
+     "failing rows (docs/assemblies/routing.md#errors).",
      "", remote::NoFlags,
-     "errored_mates:int, errored_routes?:object[], mates:{id:int, "
+     "errored_mates:int, errored_routes?:object[], "
+     "failing_routes?:{id:int, name:string, checks:object[]}[], "
+     "mates:{id:int, "
      "name:string, status:string, "
      "error?:string, residual_mm?:number}[], occurrences:int, "
      "placed:int, placed_by_mates:int, placed_by_transform:int, "

@@ -562,6 +562,14 @@ def main():
         expect(rows and rows[0]["status"] == "fail" and
                "'Wall'" in rows[0]["note"],
                f"the move names the hose its wall blocks: {moved}")
+        # And solve_assembly, whose answer is closed-typed, carries the
+        # same `failing_routes` inside its contract: a strict client took
+        # the key as a broken contract (docs/scripting/rpc.md#typed-results).
+        d.strict = True
+        solved = d.call("solve_assembly")
+        expect([f["id"] for f in solved.get("failing_routes", [])] ==
+               [hose["id"]],
+               f"solve_assembly names the failing hose: {solved}")
 
         print("regen_honesty_smoke: OK")
     finally:

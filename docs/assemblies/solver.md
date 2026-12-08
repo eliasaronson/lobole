@@ -375,7 +375,9 @@ are reported, not solved" rather than placing something plausible.
 `occurrences`,
 `placed_by_mates` / `placed_by_transform`, and — only when there are loops —
 `loop_mates`, `dof`, `loops_closed`, `residual_mm` (the worst),
-`redundant_mates`. A mate whose loop did not close carries its own
+`redundant_mates`. Beside them, as beside every `errored_mates`, an assembly
+with routes adds `errored_routes` and `failing_routes`
+([routing.md#errors](routing.md#errors)). A mate whose loop did not close carries its own
 `residual_mm`, in `solve_assembly`'s `mates[]` and in `list_mates` (the value
 from the last solve). When a loop did not close, `suspects[]` lists the
 diagnosis's suspects as `{mate, name, tilt_deg, connector?, closes, sole}`:

@@ -120,6 +120,11 @@ def main():
                            check_clash=True, clash_mode="mesh")
         expect(study.get("driver_path") == [unit.id],
                "a study's driver is named by path")
+        # ...and listed by it, inside list_motion_studies' contract.
+        listed = next(s for s in app.list_motion_studies()["studies"]
+                      if s["id"] == study["id"])
+        expect(listed.get("driver_path") == [unit.id],
+               "list_motion_studies names the driver by path")
         res = app.run_motion_study(study=study["id"], include_poses=True)
         last = res["samples"][-1]
         expect(any(p.get("path") == [unit.id, co.id] for p in last["poses"]),
