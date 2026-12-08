@@ -34,11 +34,12 @@ What it builds and checks (the receipt holds every number):
   drop_rpm, both studies clean, the sequence, the blade's clearance over
   the log;
 - the camshaft, the crank, the handle's pin and the left bushing as static
-  studies on pin supports: the camshaft at work, its loads read from
-  check_followers, must hold with its factor; leaned on, the handle's pin
-  must hold the lean with its factor and every part behind it the pin's
-  breaking load with its own, none buckling; and every study's pins must
-  answer its loads' force and moment (woodcutter_fem.py);
+  studies, each part held where it is pressed: the camshaft at work, its
+  loads read from check_followers, must hold with its factor; leaned on,
+  the handle's pin must hold the lean with its factor and every part
+  behind it the pin's breaking load with its own, none buckling; and every
+  study's supports must answer its loads' force and moment
+  (woodcutter_fem.py);
 - negative controls: the axe's landing dwell shortened under its fall
   fails drop_rpm, the bird's cam on too small a base fails the pressure
   angle, and a guide tilted off the cam's plane or moved off its width is
@@ -1115,13 +1116,14 @@ def main():
         fail(f"after the controls, requirements fail: {bad}")
 
     stage("negative controls")
-    # The parts under load, on pins, every load from check_followers.
+    # The parts under load, held where pressed, every load from
+    # check_followers.
     fem = F.studies(d, s, fr_turn_all, rel)
     if not fem["camshaft"]["pass"]:
         fail(f"FEM: the camshaft does not hold its working load with "
              f"{S.WORK_NEED:g} to spare: {fem['camshaft']['factor']}")
     if fem["unbalanced"]:
-        fail(f"FEM: the pins of {fem['unbalanced']} do not answer their "
+        fail(f"FEM: the supports of {fem['unbalanced']} do not answer their "
              f"loads' statics within {100 * F.STATICS_TOL:g} %")
     if fem["lean_breaks"] or fem["buckles"]:
         fail(f"FEM: leaned on, {fem['lean_breaks']} do not hold and "
@@ -1130,7 +1132,7 @@ def main():
              f"behind it the pin's breaking load with {S.OUTLAST:g})")
     pin = fem["handle_pin"]
     print(f"  FEM: the camshaft holds its working load, and every study's "
-          f"pins answer its loads' force and moment within "
+          f"supports answer its loads' force and moment within "
           f"{100 * F.STATICS_TOL:g} %; a child's lean of "
           f"{fem['lean']['push_n']:g} N: the handle's pin holds it with "
           f"{pin['factor']:.2f} and breaks at {fem['pin_breaks_n']:.0f} N, "

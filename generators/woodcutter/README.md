@@ -252,80 +252,94 @@ At W = 120 on K5 PLA on the P1S:
     (a barrel or face cam is not built; the two never meet).
   Each modifies the design and puts it back, so the last requirement check
   is on the design as saved.
-- **The loaded parts on pins** (`woodcutter_fem.py`): static studies of
-  the parts as they print, each on `pin` supports
-  ([pin supports](../../docs/simulation/README.md#pin-supports)), every
-  load read from `check_followers` at 120 rpm
+- **The loaded parts** (`woodcutter_fem.py`): static studies of the parts
+  as they print, every load read from `check_followers` at 120 rpm
   ([contact forces](../../docs/assemblies/relations.md#contact-forces)),
   none estimated but the lean. The worst sample of the crank turn is the
   one where the crank needs the most torque, both followers' summed:
   67.5°, 0.471 N·mm (the axe's rod pushing its cam with 0.051 N at 23.5°
-  of pressure angle, the bird's with 0.021 N at 29.5°). Each study's factor against yield is
-  its receipt's claim; the stress across the printed layers
-  (`layer_normal` the part's print direction) is read beside it against
-  PLA's interlayer 17 MPa, and the smaller governs. Where a peak sits on
-  a pin's edge, a singularity that grows as the mesh refines
-  ([a peak on a support's edge](../../docs/simulation/README.md#a-peak-on-a-supports-edge)),
-  the factor sized to is the one away from it, and the headline is
-  recorded beside it.
-  - *The camshaft at work*: on a pin over each bushing's bore (the left
-    one held from turning), loaded by each follower's push on its cam
-    (`in_cam_part`, a remote load at the contact spread over the cam's
-    width) and by the hand's push at the grip that balances their torque
-    (the followers' moment about the axis is check_followers' torque to
-    1 %, or the run stops). Factor 1488 against yield, 4562 across the
-    layers: turning it takes almost nothing.
+  of pressure angle, the bird's with 0.021 N at 29.5°). Each study's
+  factor against yield is its receipt's claim; the stress across the
+  printed layers (`layer_normal` the part's print direction) is read
+  beside it against PLA's interlayer 17 MPa, and the smaller governs.
+  - *How each part is held.* Every joint a study holds a part by is a
+    press, held bonded (`fixed`) over the pressed band: the handle's pin
+    in the crank, the crank's hub on the shaft's D, the bushings on the
+    shaft. A press is held all round by its interference; a frictionless
+    `pin` support would let it lift off one side and slide along the
+    shaft, and the crank and the bushing, tilted on their short hubs,
+    read 2.8 and 2.3 on pins where the press holds them at 4.6 and 16.
+    Nothing a study holds turns on what holds it: the grip turns on the
+    handle's pin and the bushings in their walls, outside these studies.
+    A bonded seat's rim is a clamp's edge, a singularity that grows as
+    the mesh refines
+    ([a peak on a support's edge](../../docs/simulation/README.md#a-peak-on-a-supports-edge)):
+    the factor sized to is the one away from it, and the headline is
+    recorded beside it.
+  - *How each settles.* Each study states its convergence (`SETTLE` in
+    `woodcutter_fem.py`), so the verdict does not hang on the machine's
+    speed: on `auto` a refinement runs only while a solve takes under 10
+    s, and when a faster stiffness assembly took the handle pin's first
+    solve from 13 s to 9.8 s one started running and the run's answer
+    changed. The handle's pin and the crank refine until their peaks off
+    the seats settle (`always`); the camshaft at work, its crank end and
+    the left bushing are solved at the meshes in the file (`never`): the
+    camshaft at work carries a thousandth of what it holds, and the
+    others' peaks off the seats sit where a load comes in over a band
+    (the crank's hub on the shaft, the wall on the bushing's sleeve) and
+    grow 15-20 % with every refinement (the shaft 7.6, 9.1, 10.6, 12.0
+    MPa; the bushing 1.7, 1.9, 2.2, 2.6), a load's edge rather than the
+    part's stress. The shaft's crank end is held to the beam sum where it
+    leaves the left bushing as well -- the section that governs it, a
+    tenth of a millimetre from the hub's band and inside the seat's edge
+    zone, where no study reading settles -- and the smaller of the two is
+    its factor.
+  - *The camshaft at work*: held in each bushing's bore, loaded by each
+    follower's push on its cam (`in_cam_part`, a remote load at the
+    contact spread over the cam's width) and by the hand's push at the
+    grip that balances their torque (the followers' moment about the axis
+    is check_followers' torque to 1 %, or the run stops). Factor 1895
+    against yield, 2073 across the layers: turning it takes almost
+    nothing.
   - *A child leaning on the crank*: 35 N straight down the crank at the
     top of its turn ([sized for a child's lean](#sized-for-a-childs-lean)),
-    on the handle's pin (in the crank over its thickness, held from
-    turning; the grip pushing along its length), the crank (its hub on the
-    shaft, held from turning: the D keys it; pushed through its handle's
-    bore), the camshaft's crank end (the shaft on its bushings, each a pin
-    over the bushing's whole bore, since each is pressed on over flange
-    and sleeve) and the left bushing (held on its bore, the wall's answer
-    on its sleeve: the other way round, chosen while a pin over its
-    sleeve did not settle under the tilt; it does now,
-    [pin supports](../../docs/simulation/README.md#pin-supports)).
-    With `--converge never` at the generator's meshes:
+    on the handle's pin (in the crank over its thickness; the grip pushing
+    along its length), the crank (its hub on the shaft; pushed through its
+    handle's bore), the camshaft's crank end (the shaft in its bushings,
+    each pressed on over flange and sleeve) and the left bushing (held by
+    its bore on the shaft, the wall's answer on its sleeve):
 
-    | part | yield (headline) | across the layers | factor, away from the pins' edges | breaks at | at the pin's breaking load |
-    |---|---|---|---|---|---|
-    | handle's pin | 0.63 | 4.19 | 2.33 | 81 N | -- |
-    | crank | 2.85 | 9.29 | 4.37 | 153 N | 1.88 |
-    | camshaft's crank end | 2.48 | 7.71 | 3.91 | 137 N | 1.68 |
-    | left bushing | 2.67 | 6.45 | 4.42 | 155 N | 1.90 |
+    | part | settles | yield (headline) | across the layers | factor, away from the seats' edges | breaks at | at the pin's breaking load |
+    |---|---|---|---|---|---|---|
+    | handle's pin | `always`, 0.4 % on its 4th step | 0.41 | 0.36 | 2.46 | 86 N | -- |
+    | crank | `always`, 1.3 % on its 3rd step | 4.65 | 3.02 | 4.64 | 162 N | 1.89 |
+    | camshaft's crank end | `never`; beam where it leaves the bushing | 3.33 | 3.04 | 6.33; beam 4.02 | 141 N | 1.63 |
+    | left bushing | `never` | 5.55 | 3.29 | 16.2 | 567 N | 6.58 |
 
-    The pin holds the lean with 2.33 to spare (its beam sum says 2.09) and
-    breaks at 81 N, the larger of the two readings; each part behind it
-    holds that with at least 1.68. The run stops if the pin is under
-    `LEAN_NEED` or a part behind it under `OUTLAST`. Every headline under
-    the pin's is a peak on a pin's edge: the pin's own, 76.6 MPa where it
-    enters the crank, is the seat's rim (20.6 MPa a quarter of its radius
-    inside, and the beam sum at the crank's face 23.0). The camshaft's
-    across-the-layers peak sits at the end of the hand's load band, the
-    shaft's end inside the crank's hub, where a remote load spread over a
-    band ends (docs/simulation/README.md#a-peak-that-has-settled): 2.2 MPa
-    here, a factor of 7.7, read and not sized to.
+    The pin holds the lean with 2.46 to spare and breaks at 86 N, the
+    larger of its study's reading and its beam sum (2.09); each part
+    behind it holds that with at least 1.63. The run stops if the pin is
+    under `LEAN_NEED` or a part behind it under `OUTLAST`. Every headline
+    is a peak on a seat's rim. The pin's settled peak off its seat, 19.5
+    MPa 1.6 mm out of the crank's face (18.3, 19.1, 19.5, 19.5 over the
+    refinements), is the beam sum there, 19.7.
   - *Buckling*: the crank and the handle's pin leaned on, each also as a
     [buckling](../../docs/simulation/README.md#buckling) study of the same
     loads, its base state solved once (`converge: never`; the static study
     beside it settles the stress). **Neither is buckling-limited**: the
-    crank buckles at 58.4 times the lean and the pin at 23.6 (flat, no
-    knockdown), both far over `LEAN_NEED`, which the run holds them to;
-    each first mode is flagged local where a load enters (crippling at the
-    load's edge, not the member buckling); 3 s and 19 s (2 449 and 7 126
-    nodes).
-  - *The statics*: in every study what the pins carry together, force and
-    moment (`moment_n_mm`), answers the loads' within 1 % (0.000 % on the
-    shaft, the crank and the bushing, 0.49 % of moment on the handle's
+    crank buckles at 126 times the lean and the pin at 60 (no knockdown),
+    both far over `LEAN_NEED`, which the run holds them to; 1 s and 4 s
+    (2 449 and 8 070 nodes).
+  - *The statics*: in every study what the supports carry together, force
+    and moment (`moment_n_mm`), answers the loads' within 1 % (0.000 % on
+    the shaft, the crank and the bushing, 0.08 % of moment on the handle's
     pin, whose grip's push is taken at its band's middle). The two
-    bushings do not share by the lever rule: the FEM's pin has no
-    clearance, so a pin along a bore takes moment, and leaned on, the left
-    bushing carries the whole 35 N and the overhang's 791 N·mm about its
-    middle (F × 22.6 mm), the right one nothing where the lever rule says
-    6.2 N. A printed bushing in its bore tilts instead; the bending moment
-    where the shaft leaves the left bushing, which governs its crank end,
-    is the overhang's either way.
+    bushings do not share by the lever rule: each is bonded along its
+    bore, so it takes moment, and leaned on, the left bushing carries the
+    whole 35 N, the right one 0.3 N where the lever rule says 6.1 N. A
+    printed bushing in its wall tilts instead; the bending moment where
+    the shaft leaves the left bushing, which governs its crank end, is the
+    overhang's either way.
 - **The print plate**: all 44 pieces on one P1S plate, packed with W / 30
   between them clear of the bed's keep-out corner, 247.9 x 247.0 x 30 mm
   in the 256 x 256 bed (the top, standing on its stage with its bosses up,
@@ -511,28 +525,15 @@ holds the app to each.
   but a pivot's load turns with the lever, and a printed pin is not
   measured yet. The fits are the profile's gap and press; phase 7 measures
   them.
-- The leaned-on studies' peaks are not settled: the generator's run
-  solves each once (`converge` left at each study's own, `auto`, which at
-  the 10 s default stops after the first step or two), and the factors
-  above are at `--converge never`. Run again with `converge: auto` and
-  `converge_auto_s` at 300 s: the crank settles (4.61 away from its pins,
-  1.0 % on its third step, 233 s); the bushing stops for time after one
-  refinement (4.66, its peak moving 5 %; 729 s); the camshaft's crank end
-  fails its first refinement (its pins' contact does not settle; 3.91 at
-  the first step); and the handle's pin stops for time after one (383 s)
-  with its peak away from the seat's rim at 28.6 MPa, 1.68, where the
-  first step read 20.6. That peak, like the shaft's, sits where the
-  compression-only pin's contact ends inside its seat, 2.3 mm from the
-  crank's inner face, not where the pin's moment peaks at the crank's
-  face, where beam bending reads 23.0 MPa, 2.09
-  ([a peak that has settled](../../docs/simulation/README.md#a-peak-that-has-settled)).
-  A pressed pin is held all round by its press, which the pin support
-  does not model; were the 1.68 the pin's, it would still be the weak
-  link, breaking at 59 N, and Ø6.6 would hold the lean with 2.
+- The shaft's crank end and the left bushing are read at one mesh: their
+  peaks off the seats are where a load comes in over a band, and grow with
+  every refinement ([how each settles](#what-is-checked-every-run)).
+  A press is held as bonded; its interference's own stress, and a press
+  that slips, are not modelled.
 - Not studied leaned on: the end wall round the left bushing (its bore
   takes the bushing's tilt), the grip (a sleeve on the pin, pushed by the
   hand), and the crank's hub on the shaft's flat beyond the crank study's
-  pin.
+  seat.
 - No lift diagram: the app draws no graph or generated table of a
   CamProfile's motion, so a cam's sheet carries the motion and the lift as
   tables the generator writes from the feature's own segments

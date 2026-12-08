@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The woodcutter's loaded parts on pins: static studies of the camshaft, the
-crank and the handle's pin, each part on `pin` supports where it turns or is
-pressed (docs/simulation/README.md#pin-supports), with every load read from
+"""The woodcutter's loaded parts: static studies of the camshaft, the crank,
+the handle's pin and the left bushing, each held where it is pressed onto
+or into the next part, as bonded (`fixed`) seats (`pressed`, below, says
+why: no part here turns on what holds it), with every load read from
 `check_followers` (docs/assemblies/relations.md#contact-forces), never
 estimated.
 
-- **The camshaft at work**: on a pin at each bushing, loaded by both
+- **The camshaft at work**: held in each bushing's bore, loaded by both
   followers' pushes on their cams at the sample where the crank needs the
   most torque, and by the hand's push at the grip that balances them.
 - **A child leaning on the crank**: the design lean `S.LEAN_N`, straight
@@ -26,15 +27,15 @@ estimated.
 
 Each study's factor of safety against yield is the receipt's claim; the
 stress across the printed layers (`layer_normal`, the part's print
-direction) is read beside it against PLA's interlayer strength. The pins'
-reactions are held to the loads' statics: what they carry together, force
-and moment, against the loads' to 1 %, and a study's one pin on its own.
-The shaft's two bushings share as the FEM's stiffness says (a pin with no
-clearance takes moment along its band): each one's share against the
-lever rule is recorded beside it, not held to.
+direction) is read beside it against PLA's interlayer strength. The
+supports' reactions are held to the loads' statics: what they carry
+together, force and moment, against the loads' to 1 %, and a study's one
+seat on its own. The shaft's two bushings share as the FEM's stiffness
+says (a seat bonded along a band takes moment): each one's share against
+the lever rule is recorded beside it, not held to.
 
-A part's factor is the smaller of the two; where its peak sits on a pin's
-edge, a singularity that grows as the mesh refines
+A part's factor is the smaller of the two; where its peak sits on a seat's
+edge, a clamp's singularity that grows as the mesh refines
 (docs/simulation/README.md#a-peak-on-a-supports-edge), the factor away
 from that edge is the one sized to, and the headline is recorded beside it.
 
@@ -60,9 +61,33 @@ from _lib import _run_static  # noqa: E402
 X = [1.0, 0.0, 0.0]
 STATICS_TOL = 0.01
 # How a static study settles its peak
-# (docs/simulation/README.md#a-peak-that-has-settled): None leaves each study's own (`auto`); build.py's
-# --converge sets it, and --fem-timeout bounds each study's run.
+# (docs/simulation/README.md#a-peak-that-has-settled). Each study states
+# its own (SETTLE): `auto` refines only while a solve takes under the
+# converge_auto_s preference, so whether it refined -- and the verdict --
+# hung on how fast the machine was (the handle pin's first solve fell
+# from 13 s to 9.8 s and a refinement started running). None keeps each
+# study's; build.py's --converge overrides every one, and --fem-timeout
+# bounds each study's run.
 CONVERGE = None
+# Each study's mode, and why:
+# - the handle's pin and the crank: `always`. Their peaks off the seats'
+#   edges settle (the pin 18.3, 19.1, 19.5, 19.5 MPa, where the beam sum
+#   1.6 mm off the crank's face is 19.7; the crank 10.9, 10.4, 10.3).
+# - the camshaft at work: `never`. Its load is a thousandth of what it
+#   holds; refining it settles nothing the run needs.
+# - the camshaft's crank end and the left bushing: `never`, at the meshes
+#   below. Their peaks away from the seats sit where a load comes in over
+#   a band -- the crank's hub on the shaft, the wall on the bushing's
+#   sleeve -- and grow 15-20 % with every refinement (the shaft 7.6, 9.1,
+#   10.6, 12.0 MPa; the bushing 1.7, 1.9, 2.2, 2.6), a load's edge and no
+#   part's stress. The shaft end is held to the beam sum where it leaves
+#   the left bushing as well (shaft_end_by_bending), the section that
+#   governs it, which lies inside the seat's edge zone the study reads
+#   around.
+SETTLE = {"camshaft at work": "never", "handle pin, leaned on": "always",
+          "crank, leaned on": "always",
+          "camshaft's crank end, leaned on": "never",
+          "left bushing, leaned on": "never"}
 TIMEOUT_S = 900.0
 
 
@@ -122,16 +147,23 @@ def spread(key, faces, kw, magnitude):
     return out
 
 
-def pins(key, faces, region, fix_rotation=False):
-    """A pin over a band of each face: one support, as several faces. One
-    of them held from turning holds the whole round."""
+def pressed(key, faces, region):
+    """A press fit over a band of each face, held as bonded (`fixed`): one
+    support, as several faces. Every joint these studies hold a part by is
+    a press -- the handle's pin in the crank, the crank's hub on the shaft,
+    the bushings on the shaft -- and a press is held all round by its
+    interference: it neither lifts off one side nor slides along the shaft,
+    which a frictionless `pin` support would let it do (the woodcutter's
+    crank and bushing tilted on their short hubs read 2.8 and 2.3 where the
+    press holds them). Nothing here turns on what holds it: the grip turns
+    on the handle's pin and the bushings in their walls, both outside these
+    studies. A bonded seat's rim is a clamp's edge; its factor is read away
+    from it (docs/simulation/README.md#a-peak-on-a-supports-edge)."""
     out = []
     for i, (face, _) in enumerate(faces):
-        kw = {"type": "pin", "face": face}
+        kw = {"type": "fixed", "face": face}
         if region:
             kw["region"] = region
-        if fix_rotation and i == 0:
-            kw["fix_rotation"] = True
         out.append((f"{key}#{i}", kw))
     return out
 
@@ -187,7 +219,7 @@ def run(d, part, name, loads, layer_normal, mesh_mm):
     st = d.call("add_study", type="static", name=name)
     sid = st.get("id", st.get("study"))
     ids = {k: d.call("add_load", study=sid, **kw)["id"] for k, kw in loads}
-    kw = {} if CONVERGE is None else {"converge": CONVERGE}
+    kw = {"converge": CONVERGE or SETTLE[name]}
     d.call("set_study", study=sid, mesh_size=float(mesh_mm), **kw)
     _run_static(d, sid, TIMEOUT_S)
     r = d.call("study_results", study=sid, layer_normal=list(layer_normal))
@@ -212,12 +244,11 @@ def reactions(r):
 
 
 def statics(r, ids, applied, lever=None):
-    """The pins' reactions against the loads `applied` [(force N, point
-    mm)]: what the pins carry together, force and moment about the part's
-    origin, is minus the loads' to STATICS_TOL of theirs; a study on one pin
-    holds that pin to it. Two pins share it as their stiffness says, since
-    a pin along a band takes moment (the FEM's pin has no clearance): each
-    one's share against the lever rule over the bands' middles (`lever`
+    """The supports' reactions against the loads `applied` [(force N,
+    point mm)]: what they carry together, force and moment about the part's
+    origin, is minus the loads' to STATICS_TOL of theirs; a study on one
+    seat holds that seat to it. Two seats share it as their stiffness says,
+    since a seat bonded along a band takes moment: each one's share against the lever rule over the bands' middles (`lever`
     {key: (force, centre)}) and the moment it takes about its middle are
     recorded, not held to."""
     rs = reactions(r)
@@ -279,7 +310,7 @@ def peak(r, key):
 def verdict(r, name, need):
     """What the study says. The headline is the receipt's factor of safety
     against yield and the factor across the layers beside it; the governing
-    one is the smaller. A peak on a pin's edge is recorded with the stress
+    one is the smaller. A peak on a seat's edge is recorded with the stress
     away from it, never as the headline."""
     fos = receipt_fos(r)
     if r.get("factor_of_safety") is not None and \
@@ -306,10 +337,10 @@ def verdict(r, name, need):
                         else "yield (von Mises)")
     out["governing_at"] = ac_at if il < fos else vm_at
     out["governing_factor"] = min(fos, il)
-    # The factor sized to: away from a pin's edge where the peak is on one.
+    # The factor sized to: away from a seat's edge where the peak is on one.
     away = (edge or {}).get("factor_of_safety_away")
     out["factor"] = away if away is not None else out["governing_factor"]
-    out["factor_reads"] = ("away from a pin's edge" if away is not None
+    out["factor_reads"] = ("away from a seat's edge" if away is not None
                            else "the peak")
     cv = r.get("convergence") or {}
     out["convergence"] = {k: cv.get(k) for k in (
@@ -322,7 +353,7 @@ def verdict(r, name, need):
 
 def report(name, v, st):
     edge = v.get("peak_at_support_edge")
-    note = (f"; the yield peak sits on pin {edge['support']}'s edge, "
+    note = (f"; the yield peak sits on seat {edge['support']}'s edge, "
             f"{edge.get('factor_of_safety_away', 0):.3g} away from it"
             if edge else "")
     at = v["governing_at"]
@@ -338,7 +369,7 @@ def report(name, v, st):
           f"{v['interlayer_factor_of_safety']:.1f} across the layers "
           f"({v['max_across_layers_mpa']:.3g} MPa); governs: "
           f"{v['governing']}{where}; factor {v['factor']:.2f} "
-          f"({v['factor_reads']}); the pins answer the loads' force to "
+          f"({v['factor_reads']}); the supports answer the loads' force to "
           f"{100 * st['force_error']:.3f} % and moment to "
           f"{100 * st['moment_error']:.3f} %" +
           "".join(f"; {k} carries {norm(p['force_n']):.3g} N, the lever "
@@ -356,24 +387,21 @@ def studies(d, s, fr_turn, rel):
     r_shaft = s["d_shaft"] / 2.0
     shaft = round_faces(d, "camshaft", r_shaft)
     # Each bushing is pressed on the shaft over its whole bore, flange and
-    # sleeve, and turns in its wall: the shaft is held there, a pin over
-    # the bushing's bore. (Over the sleeve alone, the shaft's peak was the
-    # pin contact's end inside the band, a reading that moved 3.1, 3.4, 2.8
-    # with the mesh halved twice, not the shaft's bending.) The FEM's pin
-    # has no clearance, so each takes moment along its band as well as
-    # force, and the two share the load as their stiffness says rather than
-    # by the lever rule over their middles (recorded beside the reactions).
-    # A bushing with the print's gap tilts in its bore instead; the bending
-    # moment where the shaft leaves the left bushing, which governs the
-    # crank end, is the overhang's either way.
+    # sleeve, and turns in its wall: the shaft is held there, bonded over
+    # the bushing's bore (the press). Each takes moment along its band as
+    # well as force, and the two share the load as their stiffness says
+    # rather than by the lever rule over their middles (recorded beside the
+    # reactions). A bushing with the print's gap tilts in its wall
+    # instead; the bending moment where the shaft leaves the left bushing,
+    # which governs the crank end, is the overhang's either way.
     mesh_shaft = s["d_shaft"] / 4.0
     bush_l = (s["x_bush_l"] - s["flange"], -s["g"])
     bush_r = (s["width"] + s["g"], s["x_bush_r"] + s["flange"])
     xl, xr = sum(bush_l) / 2.0, sum(bush_r) / 2.0
     crank_end = (s["x_crank0"], s["x_crank1"])
     layers_shaft = print_up("camshaft")
-    bushings = (pins("bushing L", shaft, band(*bush_l), fix_rotation=True) +
-                pins("bushing R", shaft, band(*bush_r)))
+    bushings = (pressed("bushing L", shaft, band(*bush_l)) +
+                pressed("bushing R", shaft, band(*bush_r)))
     out = {"sample": idx, "speed_rpm": fr_turn["speed_rpm"],
            "driver_torque_n_mm": t_worst, "followers": fl,
            "need": {"at_work": S.WORK_NEED, "leaned_on": S.LEAN_NEED}}
@@ -431,8 +459,9 @@ def studies(d, s, fr_turn, rel):
           f"of {lean:g} N ({lean / S.G:.1f} kg), {lean / push:.0f} times "
           f"that")
 
-    # The handle's pin: pressed in the crank (a pin over the crank's
-    # thickness, held from turning), the grip pushing on it over its length.
+    # The handle's pin: pressed in the crank (held over the crank's
+    # thickness), the grip pushing on it over its length. The grip turns
+    # on it, but outside this study: the grip's push is a load.
     x1 = s["x_crank0"] - s["g"]
     loads, mesh_pin = pin_loads(d, s, lean)
     sid, ids, r = run(d, "handle pin", "handle pin, leaned on", loads,
@@ -453,8 +482,8 @@ def studies(d, s, fr_turn, rel):
     out["handle_pin"]["factor_by_bending"] = s["pin_break_n"] / lean
     behind = S.OUTLAST * out["pin_breaks_n"] / lean
 
-    # The crank: on the shaft (its hub's bore a pin that cannot turn: the
-    # D keys it), pushed through its handle's bore by the pin.
+    # The crank: pressed on the shaft's D by its hub's bore, pushed through
+    # its handle's bore by the pin.
     loads, mesh_crank = crank_loads(d, s, lean, grip)
     sid, ids, r = run(d, "crank", "crank, leaned on", loads,
                       print_up("crank"), mesh_crank)
@@ -474,15 +503,29 @@ def studies(d, s, fr_turn, rel):
     st = statics(r, ids, [(down, grip)],
                  lever_rule([(down, grip)], xl, xr, s["zc"]))
     v = verdict(r, "camshaft's crank end", behind)
+    # Where the shaft leaves the left bushing its moment peaks, inside the
+    # seat's edge zone the study reads around, and a hair from the end of
+    # the band the crank's hub loads it over: no study reading settles
+    # there (SETTLE). The beam sum there (its D, the overhang from the
+    # grip; yield, since the layers lie along it) holds it too, and the
+    # smaller of the two is the factor.
+    z = S.d_section_modulus(s["d_shaft"], s["d_shaft"] / 3.0)
+    beam = (s["strength"]["yield_mpa"] * z
+            / (lean * s["lean_arm_mm"]["camshaft"]))
+    v["factor_by_bending"] = beam
+    if beam < v["factor"]:
+        v["factor"] = beam
+        v["factor_reads"] = "beam bending where it leaves the left bushing"
+        v["pass"] = beam >= behind
     report("camshaft's crank end, leaned on", v, st)
     out["shaft_end"] = {"study": sid, **v, "statics": st}
 
     # The left bushing: the shaft study puts the whole lean and its
     # overhang's moment on it (a bushing tilting in its bore would hand
     # some of the moment to the far one for a little more force). It is
-    # held as the shaft study holds the shaft: on a pin over its bore (the
-    # shaft, compression only, held from turning: no torque comes through),
-    # with the wall's answer to the lean on its sleeve.
+    # held as the shaft study holds the shaft, by its bore pressed on the
+    # shaft, with the wall's answer to the lean on its sleeve (it turns in
+    # the wall, outside this study).
     loads, mesh_bush = bushing_loads(d, s, lean, grip)
     sid, ids, r = run(d, "bushing", "left bushing, leaned on", loads,
                       print_up("bushing"), mesh_bush)
@@ -518,7 +561,7 @@ def studies(d, s, fr_turn, rel):
                       * v["knockdown"]["value"] < S.LEAN_NEED]
     # The gate: the camshaft holds its working load, the pin the lean and
     # everything behind it the pin's breaking load, nothing buckles under
-    # twice the lean, and every study's pins answer its loads.
+    # twice the lean, and every study's supports answer its loads.
     out["pass"] = (out["camshaft"]["pass"] and not out["unbalanced"]
                    and not out["lean_breaks"] and not out["buckles"])
     return out
@@ -528,24 +571,22 @@ LEANED = ("handle_pin", "crank", "shaft_end", "bushing")
 
 
 def bushing_loads(d, s, lean, grip):
-    """The left bushing leaned on: held on a pin over its bore (the shaft,
-    held from turning), the wall's answer to the lean -- up, at the grip --
-    on its sleeve. A pin on the sleeve with the lean through the bore is
-    the same statics, but its contact does not settle under the tilt
-    (README, what the app needed). Meshed at half the flange's thickness.
+    """The left bushing leaned on: held by its bore, pressed on the shaft,
+    the wall's answer to the lean -- up, at the grip -- on its sleeve.
+    Meshed at half the flange's thickness.
     Returns (loads, mesh size)."""
     bore = round_faces(d, "bushing", (s["d_shaft"] + s["press"]) / 2.0)
     sleeve = round_faces(d, "bushing", s["r_bush"])
     loads = spread("wall", sleeve, {"type": "remote",
                                     "direction": [0.0, 0.0, 1.0],
                                     "point_mm": grip}, lean)
-    loads += pins("shaft", bore, None, fix_rotation=True)
+    loads += pressed("shaft", bore, None)
     return loads, s["flange"] / 2.0
 
 
 def crank_loads(d, s, lean, grip):
-    """The crank leaned on: on the shaft (its hub's bore a pin that cannot
-    turn: the D keys it), pushed through its handle's bore by the pin.
+    """The crank leaned on: held by its hub's bore, pressed on the
+    shaft's D, pushed through its handle's bore by the pin.
     Returns (loads, mesh size)."""
     r_shaft = s["d_shaft"] / 2.0
     hub = round_faces(d, "crank", r_shaft + s["press"] / 2.0)
@@ -553,21 +594,19 @@ def crank_loads(d, s, lean, grip):
     loads = spread("hand", bore, {"type": "remote",
                                   "direction": [0.0, 0.0, -1.0],
                                   "point_mm": grip}, lean)
-    loads += pins("shaft", hub, None, fix_rotation=True)
+    loads += pressed("shaft", hub, None)
     return loads, s["crank_t"] / 3.0
 
 
 def pin_loads(d, s, lean):
-    """The handle's pin leaned on: pressed in the crank (a pin over the
-    crank's thickness, held from turning), the grip pushing on it over its
-    length. Returns (loads, mesh size)."""
+    """The handle's pin leaned on: pressed in the crank (held over the
+    crank's thickness), the grip pushing on it over its length. Returns (loads, mesh size)."""
     shank = round_faces(d, "handle pin", s["d_handle"] / 2.0)
     x1 = s["x_crank0"] - s["g"]
     loads = spread("hand", shank,
                    {"type": "force", "direction": [0.0, 0.0, -1.0],
                     "region": band(x1 - s["grip_len"], x1)}, lean)
-    loads += pins("crank", shank, band(s["x_crank0"], s["x_crank1"]),
-                  fix_rotation=True)
+    loads += pressed("crank", shank, band(s["x_crank0"], s["x_crank1"]))
     return loads, s["d_handle"] / 4.0
 
 
