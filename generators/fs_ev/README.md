@@ -14,8 +14,8 @@ measures is the app's; what the generator computes itself is labelled so.
 What is not built yet (the inverter's vendor STEP, the envelopes the
 datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
 what the dynamics round left (the front roll centre's migration, the roll
-damping and the bars' span, the front coolant tails, motor lead and brake
-hose over the motion) in [its own](../../docs/plans/fs-dynamics.md).
+damping and the bars' span, the front coolant tails and motor lead over
+the motion) in [its own](../../docs/plans/fs-dynamics.md).
 
 ## Running it
 
@@ -53,11 +53,17 @@ backs, in the receipt and the rules report: never pass.
   studies.
 - `build.py --port P --studies`: the same, solving the studies; a stage
   last run without them runs again with them.
-- `build.py --port P --check`: no rebuild: each stage that holds studies
-  (frame, corner, accumulator, controls, aero) runs its studies and
-  checks against its saved project (`--studies --check`; frame and aero
-  open their saved project, the others rebuild theirs, which is cheap
-  next to their studies).
+- `build.py --port P --check`: each stage that holds studies (frame,
+  corner, accumulator, controls, aero) SOLVES every study again, no
+  cached result reused, and runs its checks (`--studies --check`, which
+  implies `--recompute`; frame and aero open their saved project, the
+  others rebuild theirs, which is cheap next to their studies).
+- A cached result is never silent: a stage that reuses one prints its
+  numbers (each case's stress, FoS, displacement) and says it was not
+  solved in this run; the receipt marks the row `cached`.
+- `build.py --port P --studies --recompute --force all`: the clean
+  build, every stage run and every study solved again (`--recompute`
+  forces the study stages by itself; `--force all` the rest).
 - `--only car,report` runs some stages; `--only report` rebuilds the
   rules report from the receipts without an instance.
 - `--force frame` runs a stage whose inputs did not change.
@@ -944,15 +950,35 @@ N of downforce (52.7 % front) and 288 N of drag; ClA 1.551, CdA 1.198**,
 against round 3's 1.757 / 1.197 at 48.7 %. The front wing, 7 mm higher
 for the braking case (`fs_aero.GROUND_MIN` 52), makes 247 N against 255
 (-3 %); the rest of the change is the car since round 3, which this case
-does not separate from the wing: the rear wing 203 N against 222, the
-floor 32 against 47, the rear wheels' lift 24 N against 15 (the dynamics
-round's rear plane, 50 mm wider, its suspension and rockers). In
+separates from the wing in one more case (below): the rear wing 203 N
+against 222, the floor 32 against 47, the rear wheels' lift 24 N against
+15 (the dynamics round's rear plane, 50 mm wider, its suspension and
+rockers). In
 `fs_dynamics` the braking case's front wing keeps 10.2 mm with these
 numbers (it reads the CFD's ClA and front share), and the setup is the
 solve's again. (The first FINE case of
 this round sent the one-body tires to the suspension's patch, a fixed
 wall: `cfd/geometry.py` now refuses a wheel patch that does not reach
 the tire's top.)
+
+**The drop split** (FINE, 20 m/s, the same export: `cfd/geometry.py`
+variant `fol45`, the car's own front wing patch moved 7 mm down to round
+3's `GROUND_MIN` 45, its pylons and stays with it; not the design):
+
+| case | front wing N | rear wing N | floor + diffuser N | rear wheels N | car ClA / CdA | front % |
+|---|---|---|---|---|---|---|
+| round 3 (`m2`) | 255.4 | 221.6 | 53.0 | -15.1 | 1.757 / 1.197 | 48.7 |
+| this car, the wing at 45 (`fol45`) | 255.1 | 205.5 | 38.3 | -21.7 | 1.607 / 1.189 | 53.0 |
+| this car as built, at 52 (`fol`) | 247.3 | 203.2 | 35.5 | -24.3 | 1.551 / 1.198 | 52.7 |
+
+Of the 0.206 m^2 of ClA lost, **0.150 (73 %) is the car's** (the front
+wing at 45 makes what it made in round 3: the dynamics round's rear
+plane, suspension and rockers take 16 N off the rear wing, 15 off the
+floor and the diffuser and add 7 N of rear wheel lift) and **0.056 (27 %)
+the wing's 7 mm** (8 N off the front wing, 3 off the floor, 3 more rear
+wheel lift; the balance 0.3 points rearward, CdA +0.009). One FINE case
+answered it against the two FINE cases there were; COARSE would have
+needed its own `fol` case beside it, the same cost.
 
 ### Cockpit and controls on the new frame
 
@@ -1920,11 +1946,17 @@ stage's routes step, 34 runs stating a clearance among them, takes
 ### What is checked, and where
 
 - **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
-  part among the car's: **0 pairs to resolve** (68 designed, 1106
-  touching, 3634 leaf pairs checked).
-- **Sources** (`systems.json` `sources`): 167 rows, 0 failing.
-- **Attachment** (`systems.json` `attachment`): 455 checked, 455 held
-  (44 tab welds, 152 joints, the rest by fasteners and seats); the
+  part among the car's: **0 pairs to resolve** (79 designed, 1019
+  touching; 2026-12-08).
+- **Sources** (`systems.json` `sources`): 222 rows, 0 failing; the car's
+  486, 0 failing.
+- **Attachment** (`systems.json` `attachment`): 767 checked, 765 held
+  (102 welds, 102 clamps, 12 clips, 12 bonds, 124 route ends, the rest
+  by fasteners and seats). **Not held: the two TS duct footwell covers**:
+  their rear end plate does not build (the duct's mouth hole, 6 mm of
+  grommet round the duct, crosses the plate's 40 mm height) and their
+  strap to the footwell's post is refused (the faces 131 mm apart as the
+  app finds them): `fs_hv.footwell_cover`, open. The
   accelerator pedal turns on an M12 8.8 pivot bolt through the pedal box's
   throttle clevises (`stage_systems.accelerator_pivot`, after the mounting
   round drills the brake pedal's), the steering wheel is held by the quick
@@ -3630,6 +3662,39 @@ with 2 % to spare), T 7.2 (the coolant tails, "Cooling") and the front
 motor leads over the motion (265 mm against a reach of 259; a fold of
 31 mm against 43 at a pose, its vias close for its bend). Renders of the
 changed areas: `renders/fol-round/`.
+
+### The final verification round (2026-12-08)
+
+A clean build (`build.py --studies --recompute --force all`, then the
+stages the round's edits made stale again, every study solved again):
+
+- **The front brake hoses pass T 6.1.8**: the frame union turned to 53
+  deg below level and a little aft (`fs_brakes.front_unions`), the hose
+  keeps 53.7 mm over the travel and the lock against 50.8 at 396.5 mm,
+  reaching with 3.8 % to spare; the footwell's side panel opened 2 mm
+  wider round its poses (the app's solve lies up to 1.5 mm off the
+  generator's own).
+- **The rear motor tails pass**: the supply free from its clip to the
+  elbow under the brake hose (one point, 56 mm under it), cut to 258 mm:
+  35.0 mm over the travel, 5 % to spare; the return free, cut to 375 mm:
+  36.7 mm (taut through its three points it bent on 27.9 as built).
+- **Still failing, and why** ([the plan](../../docs/plans/fs-dynamics.md)):
+  the front tails (the steering swings their fittings 60 mm along their
+  400 mm chord to the shroud's clips: the supply bends on 19.8 mm, the
+  return on 15.7, against 33; as built 15.3 / 19.3, the return 1.6 mm
+  off the sidepod), the front motor lead (30.8 mm against 43: its gland
+  points along its chord) and the rear phase cable's own check (its
+  temporary route passes TSAC segment 4 on the other side between two
+  samples; 47.7 mm, it bends gently enough). The front hoses still twist
+  round each other between the shroud and the motor
+  (`renders/final/fin_brake_front_hose.png`).
+- The car: **254.5 kg** (255.2 with the allowance), 329.5 with the
+  driver, CoG z 260.9, 46.7 % front; tilt 63.8 deg. Rules: 137 of 141
+  pass, EV 4.10.8 fails, three not checkable. Extra rows: 57 pass, the
+  two dynamics rows, T 7.2 and the phase cables' fail, T 2.8.4 and T
+  6.1.13 not checked. The suspension's requirements 323 of 325 (the
+  front roll centre's two). Clash sweep: nothing to resolve. Renders:
+  `renders/final/`.
 
 ## What the app cannot do, and what the generator does instead
 
