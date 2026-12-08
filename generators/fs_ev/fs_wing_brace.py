@@ -50,7 +50,13 @@ FOS_MIN = 2.0
 
 STAY_TUBE = (12.7, 0.89)          # 4130, 1/2 x 0.035 in
 STAY_X = (1620.0, 1660.0)         # the two stays' planes
-Z_UP, Z_LO = 660.0, 405.0         # the clevises' pins on the pylons
+Z_UP, Z_LO = 660.0, 415.0         # the clevises' pins on the pylons
+#                                   (the lower ones' bases clear of the
+#                                   pylons' frame clevises' ears, z <=
+#                                   380.5: at 405 the front stay's met the
+#                                   ears on the rear top cross, which the
+#                                   dynamics round's frame moved back to
+#                                   x 1592)
 EYE_IN = 18.0                     # the pin's axis inboard of the pylon's
 #                                   inner face
 ROD = {"name": "SKF SAKAC 6 M", "eye_r": 10.0, "ball_r": 5.0, "B": 6.0,

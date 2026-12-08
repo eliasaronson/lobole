@@ -50,7 +50,7 @@ HOSE_TYPE = "brake_hose_3_ptfe"      # the app's route-type library
 HOSE = {"od": 7.2, "kg_m": 0.075, "bend_r_min": 50.8}
 #   -3 PTFE stainless braided (Goodridge 600 series): OD 7.2, minimum bend
 #   radius 2 in; 0.06 kg/m and fluid (ESTIMATE)
-HOSE_LEN = {"front": 415.0, "rear": 305.0}   # front: 485 until the
+HOSE_LEN = {"front": 396.5, "rear": 248.0}   # front: 485 until the
 #   union moved onto the footwell's first diagonal behind the pedal tray
 #   (the raised bulkhead): 388 mm at most to reach there, its tightest
 #   bend over the travel and the lock 56.5 mm (at x -250 the reach varied
@@ -306,8 +306,8 @@ def line_plan(pd, UF, UR, tee, g):
         "rear left": {
             "a": ((TEE_PART, "left"), tee["left"], (1.0, 0, 0)),
             "b": un(UR["L"], "rear L"),
-            "vias": [(1215.0, 262.0, 265.0), (1183.0, 265.0, 225.0),
-                     (1183.0, 265.0, 125.0)]},
+            "vias": [(1215.0, 262.0, 265.0), (1186.0, 265.0, 225.0),
+                     (1195.0, 268.0, 160.0)]},
         # across the firewall's TS face to the right union, clipped to it
         "rear right": {
             "a": ((TEE_PART, "right"), tee["right"], (0, -1.0, 0)),
@@ -613,19 +613,21 @@ def front_unions(D, g):
 
 
 def rear_unions(D, g):
-    """The rear unions on the rear bay's first diagonal, low, pointing
-    out and back toward the end cap (the same search as the front's: the
-    taut hose there varies by 5 mm over the travel)."""
+    """The rear unions on the rear bay's first post, low, pointing out
+    and back toward the end cap. (They were on the bay's first diagonal;
+    on the frame the dynamics round settled, that diagonal leaves the
+    main hoop's foot, so low down it stands ahead of the firewall and the
+    hard lines to it crossed the firewall's panel.)"""
     out = {}
     for s, tag in ((1.0, "L"), (-1.0, "R")):
-        # (the tab's hole on the diagonal's inboard and rear side, the
-        # union's line side facing in and up: on its outboard side the
-        # line's first bend sat in the main hoop's leg)
-        near = (1180.2, s * 297.2, 100.5)
-        n = (0.45, s * 0.8, -0.4)
-        out[tag] = _union(D, g, f"rear {tag}", FS.member(
-            g, f"Rear bay diagonal @1180 {tag}")["name"],
-                          near, n, (0, 0, -1.0), hole_b=22.0)
+        m = FS.member(g, f"Rear bay post @1213 {tag}")
+        near = (m["points"][0][0], s * abs(m["points"][0][1]), 150.0)
+        # (the tab on the post's rear, the hole aft of it, the union
+        # pointing out and back: its line side inside the panel, behind
+        # the firewall)
+        n = (0.6, s * 0.8, 0.0)
+        out[tag] = _union(D, g, f"rear {tag}", m["name"], near, n,
+                          (1.0, 0, 0), hole_b=22.0)
     return out
 
 

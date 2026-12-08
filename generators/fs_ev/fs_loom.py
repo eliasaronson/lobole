@@ -351,6 +351,32 @@ def _candidates(D, g, poly, arc, s0, s1, d, fw_face=None):
     return out
 
 
+FIN_TUBE_GAP = 4.0
+
+
+def _fin_meets_tube(g, mname, P):
+    """A fin from member mname out to the cable at P passes within
+    FIN_TUBE_GAP of another tube (the plate, TAB_W wide, round its middle
+    line from the tube's axis to P): on the rear plane widened to 290 a
+    fin on the rear upper rail stood in the harness strut over it."""
+    m = SY.member(g, mname)
+    Q, _ = SY.closest_on(m, P)
+    Q, P = np.asarray(Q, float), np.asarray(P, float)
+    for k in np.linspace(0.0, 1.0, 9):
+        X = Q + k * (P - Q)
+        for o in g.members:
+            if o["name"] == m["name"]:
+                continue
+            q, _ = SY.closest_on(o, X)
+            if float(np.linalg.norm(X - q)) - o["od"] / 2.0 < \
+                    FIN_TUBE_GAP + SY.TAB_W / 2.0:
+                # (a tube the fin's root shares a node with is its own
+                # joint: only past the root's first quarter)
+                if k > 0.25:
+                    return True
+    return False
+
+
 def clip_part(D, d):
     """The harness's P-clip set for a d mm bundle (fs_systems.clip's)."""
     CP = f"P-clip {d:.0f} mm"
@@ -494,7 +520,8 @@ def loom(D, g, info):
           (-545.0 + C.PEDAL_DX, 15.0, 320.0 + C.PEDAL_DZ)], "BOTS"),
         # rear: aft to the brake light (the trunk), up the hoop to the
         # switches and the TSAL, across to the TSAC
-        # (along the rear upper rail, inboard of it and under: its fins)
+        # (inboard of the rear upper rail and under it; its clips on the
+        # tubes near it, not on the rail, which the TS cover lies on)
         ("brake light", "Firewall junction",
          [(1460.0, -228.0, 320.0), (1600.0, -215.0, 282.0),
           (1675.0, -165.0, 270.0), (1738.0, -150.0, 265.0)],
@@ -509,8 +536,11 @@ def loom(D, g, info):
         # (on up and out to the switches' backs: the trunk)
         ("master", "Switch junction", [], "Master switches"),
         # (aft from the master switches' junction over the TS cover to the
-        # junction box's right wall, straight into its plug's backshell)
-        ("junction box", "Switch junction", [], "Junction box"),
+        # junction box's right wall, into its plug's backshell: over the
+        # harness plane's right V, which on the rear plane widened to 290
+        # crosses the straight run at z 425)
+        ("junction box", "Switch junction", [(1355.0, -147.0, 455.0)],
+         "Junction box"),
         # (up behind the main hoop's right leg over the firewall's top,
         # forward through the hoop between its leg and the V's right leg,
         # and up under the lamp's arm, ahead of the hoop)
@@ -647,6 +677,19 @@ def loom(D, g, info):
             for s, P, c, mname, kind, side, L in _candidates(
                     D, g, P_, arc, lo, hi, d, fw_face):
                 fname = f"loom clip {len(clips) + 1}"
+                if kind in ("fin", "tab") and mname.startswith(
+                        "Rear upper rail"):
+                    # (the TS cover lies on the rear upper rails: a clip's
+                    # screw there came up through it)
+                    skipped.append({"at": [round(float(v), 1) for v in P],
+                                    "member": mname,
+                                    "why": "the TS cover lies on it"})
+                    continue
+                if kind == "fin" and _fin_meets_tube(g, mname, P):
+                    skipped.append({"at": [round(float(v), 1) for v in P],
+                                    "member": mname,
+                                    "why": "its fin meets another tube"})
+                    continue
                 try:
                     if kind == "fin":
                         P2, c2 = SY.fin_clip(D, g, mname, P, d, c, side=side,

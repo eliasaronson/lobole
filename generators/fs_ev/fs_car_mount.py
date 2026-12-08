@@ -764,7 +764,10 @@ def build_mount_parts(d, rows):
     xb = base["points"][0][0] + base["od"] / 2.0 + M.WELD_GAP
     for s in (1.0, -1.0):
         yl = abs(hoop["points"][0][1])
-        for z in (150.0, 250.0):
+        # (one, at z 245: below, the rear bay's first diagonal, leaving
+        # the hoop's foot aft and up, stands behind the leg; above z 270 the
+        # catch can's guard lies on the leg's rear face)
+        for z in (245.0,):
             blocks.append(((xh, xf), (s * (yl - 18.0), s * (yl + 0.5)),
                            (z - 10.0, z + 10.0)))
         blocks.append(((xb, xf), (s * 140.0, s * 160.0),

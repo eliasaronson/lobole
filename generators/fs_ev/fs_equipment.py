@@ -198,7 +198,10 @@ PB = {
     "handle": (2350.0, 950.0),   # x, z: hands at 950 mm, standing erect
     "handle_half": 450.0,        # two people side by side
     "rb": 60.0,                  # the bender's former
-    "board": {"t": 3.0, "y": (-255.0, 255.0), "z": (250.0, 700.0)},
+    # the board: its sides 18 mm outboard of its tabs' holes, which are
+    # 32 mm inboard of the eyes (it was +-255 for eyes at 240: on the
+    # rear plane widened to 290 its tabs' bolts missed it)
+    "board": {"t": 3.0, "edge": 18.0, "z": (250.0, 700.0)},
 }
 # the bought kit on the push bar (T 13.1.6, EV 4.8.3)
 CASE = {"name": "HV glove case (Peli 1400)", "size": (152.0, 340.0, 295.0),
@@ -287,7 +290,8 @@ def push_bar(D, C):
     for y, z in hc + hm + hd + hp:
         holes.append((y, z, HOLE["M5"] if (y, z) in hm + hd + hp
                       else HOLE["M6"]))
-    D.body(B, front("board", rect(bd["y"][0], bd["y"][1], bd["z"][0],
+    by = yu - 32.0 + bd["edge"]
+    D.body(B, front("board", rect(-by, by, bd["z"][0],
                                   bd["z"][1]), xb, bd["t"], holes,
                     look=RED))
     xbb = xb + bd["t"]

@@ -1320,7 +1320,7 @@ def grounding(D, g, info):
     enclosure, the TSAC, the firewall's aluminium (EV 3.1.1-3.1.3) on
     weld-on stud tabs (the junction box on its own tab's second hole);
     the LVS ground (T 11.1.7) to the LV battery's foot; the IMD's second
-    chassis line to a stud on the main hoop (EV 6.3.6)."""
+    chassis line to a stud on the rear bay's first post (EV 6.3.6)."""
     if STUD_PART not in D.parts:
         D.part(STUD_PART, "steel", made("sheet", "4 mm steel, laser-cut, "
                "welded on; a ground stud's tab"),
@@ -1363,7 +1363,11 @@ def grounding(D, g, info):
     # 3. the firewall's aluminium (EV 3.1.2): its TS face's foot to a stud
     #    on the left rear lower rail behind it
     x_al = info["firewall"]["x"] + 1.5 + 0.5
-    st = SY.tab(D, g, STUD_PART, "Rear lower rail L", (1232.0, 292.0, 80.0),
+    # (behind the rear bay's first post, the tab's width clear of it: at a
+    # fixed x 1232 it met the post the dyn round's frame stands at 1213)
+    p1 = SY.member(g, "Rear bay post @1213 L")
+    x_st = p1["points"][0][0] + p1["od"] / 2.0 + SY.TAB_W / 2.0 + 6.0
+    st = SY.tab(D, g, STUD_PART, "Rear lower rail L", (x_st, 292.0, 80.0),
                 (0, 0, 1), [-22.0], t=4.0, size="M6",
                 name="ground stud firewall")
     hp = np.array(st["holes"][0], float)
@@ -1376,8 +1380,9 @@ def grounding(D, g, info):
                  "a stud on the left rear lower rail", "conductor_a":
                  STRAP_A})
     # 4. the TSAC: its left wall to a stud on the left rear bay post
+    # (at z 165: lower, its bolt met the diagonal leaving the post's foot)
     st = SY.tab(D, g, STUD_PART, SY.member(g, "Rear bay post @1590 L")[
-        "name"], (1587.0, 230.0, 110.0),
+        "name"], (1587.0, 230.0, 165.0),
                 (0, -1, 0), [22.0], t=4.0, size="M6",
                 name="ground stud TSAC", b_hint=(-1, 0, 0))
     hp = np.array(st["holes"][0], float)
@@ -1386,7 +1391,7 @@ def grounding(D, g, info):
          ((float(hp[0]), A.YO, 175.0), (0, 1.0, 0), up,
           {"ext": ["Accumulator", "TSAC box", "TSAC open",
                    "TSAC wall left"]}),
-         via=[(float(hp[0]), 222.0, 158.0)])
+         via=[(float(hp[0]), 222.0, 190.0)])
     rows.append({"part": "TSAC (container; its IMD's first chassis line "
                  "inside, EV 6.3.6)", "path": "strap to a stud on the "
                  "left rear bay post", "conductor_a": STRAP_A})
@@ -1423,13 +1428,18 @@ def grounding(D, g, info):
                  "battery's negative to its foot on its welded tab",
                  "conductor_a": 30.0})
     # 6. the IMD's second chassis line (EV 6.3.6): out of the TSAC's left
-    #    wall in its own gland, to a stud on the main hoop, rated 750 V
-    st = SY.tab(D, g, STUD_PART, "Main hoop", (1153.0, 300.0, 250.0),
-                (0, 1, 0), [24.0], t=4.0, size="M6",
-                name="ground stud IMD (main hoop)", b_hint=(1, 0, 0))
+    #    wall in its own gland, to a stud on the rear bay's first post,
+    #    rated 750 V
+    # (on the rear bay's first post: on the main hoop's leg the bay's
+    # first diagonal, leaving the hoop's foot aft and up, and the catch
+    # can's guard and tabs above it left no room for the stud's bolt)
+    st = SY.tab(D, g, STUD_PART, SY.member(g, "Rear bay post @1213 L")[
+        "name"], (1213.0, 300.0, 200.0), (0, 1, 0), [24.0], t=4.0,
+                size="M6", name="ground stud IMD (rear bay post)",
+                b_hint=(1, 0, 0))
     hp = np.array(st["holes"][0], float)
     imd = "IMD chassis line (H07V-K 1.5 mm2, green-yellow)"
-    lead(D, "IMD chassis line to the main hoop", imd, bought(
+    lead(D, "IMD chassis line to the frame", imd, bought(
         "LAPP", "H07V-K 1.5 mm2 green-yellow (450/750 V) with an M6 eye",
         None, None, "EV 6.3.6: a separate conductor rated for at least "
         "the maximum TS voltage (750 >= 588 V); OD 3.6 (LAPP's sheet: "
@@ -1438,14 +1448,14 @@ def grounding(D, g, info):
         ((A.XW0 + 81.0, A.YO, A.Z_FLOOR + 122.0), (0, 1.0, 0), dn,
          {"ext": ["Accumulator", "TSAC box", "TSAC open",
                   "TSAC wall left"]}),
-        # (inboard over the rear bay's first diagonal where it is low,
-        # by the main hoop, then aft over the HV plug and under the LV
-        # plug to its gland)
-        via=[(1198.0, 300.0, 205.0), (1215.0, 268.0, 178.0),
+        # (inboard between the hoop's leg and the rear bay's first
+        # diagonal, down inside the panel behind the firewall's TS face,
+        # then aft over the HV plug and under the LV plug to its gland)
+        via=[(1255.0, 305.0, 195.0), (1250.0, 268.0, 180.0),
              (A.XW0 + 86.0, 232.0, 172.0)])
     rows.append({"part": "IMD chassis line 2 (EV 6.3.6)", "path": "from "
                  "the TSAC's left wall (its own gland) to a stud on the "
-                 "main hoop", "conductor_a": 16.0})
+                 "rear bay's first post", "conductor_a": 16.0})
     info["grounding"] = rows
     return rows
 
@@ -1657,10 +1667,12 @@ def front_duct(D, pts):
 FW_COVER_AL = "TS duct footwell cover (0.5 aluminium in 1.5 FR4)"
 FW_COVER_IN = FW_COVER_AL
 # the cover over the motor lead's first stretch in the footwell: from the
-# duct's mouth to the side panel, round the footwell's second post (its
-# top and bottom clamped round it); open only outboard, against the side
-# panel's grommeted opening
-FW_COVER = {"x": (-66.0, 58.0), "y": (184.0, 242.0), "z": (166.0, 212.0),
+# duct's mouth to the side panel, behind the footwell's second post
+# (strapped to it); open only outboard, against the side panel's
+# grommeted opening
+# (its rear end ahead of the footwell's third diagonal, its top under the
+# upper wishbone's front pivot tab: fs_systems.DUCT_END)
+FW_COVER = {"x": (-66.0, 16.0), "y": (176.0, 242.0), "z": (160.0, 200.0),
             # (by its place: fs_systems.member)
             "post": "Footwell post @0 L"}
 
@@ -1668,62 +1680,35 @@ FW_COVER = {"x": (-66.0, 58.0), "y": (184.0, 242.0), "z": (166.0, 212.0),
 def footwell_cover(D, g):
     """T 4.8.2 for the lead's stretch inside the RPE: a five-sided box of
     0.5 mm aluminium inside 1.5 mm FR4 (its outboard side the side panel),
-    the footwell's post through its top and bottom in clamped holes."""
+    its front end against the footwell's post, strapped to it. (Round the
+    post, its top and bottom holed for it, it met the diagonal ahead of
+    the post once the dynamics round's frame moved the post forward to the
+    upper wishbone's front pivot: the box stands behind the post now,
+    between it and the third diagonal.)"""
     (x0, x1), (y0, y1), (z0, z1) = FW_COVER["x"], FW_COVER["y"], \
         FW_COVER["z"]
     m = SY.member(g, FW_COVER["post"])
-    Qt, _ = SY.closest_on(m, (16.0, 228.0, z1))
-    Qb, _ = SY.closest_on(m, (16.0, 228.0, z0))
-    rp = m["od"] / 2.0 + 0.09
+    t_al, t_in = DUCT_AL_T, DUCT_FR4_T
+    rp = m["od"] / 2.0
+    zc = (z0 + z1) / 2.0
+    Qc, _ = SY.closest_on(m, (x1, (y0 + y1) / 2.0, zc))
+    x0 = max(x0, float(Qc[0]) + rp + t_al + t_in + 0.3)
     D.part(FW_COVER_AL, "aluminum_6061_t6", made(
         "weldment", "0.5 mm 5052 folded and riveted inside 1.5 mm FR4 "
-        "panels routed and bonded; the post's and the diagonal's holes "
-        "grommeted; drawing"), mirror=True, drawing=True)
-    # the footwell's second diagonal passes its top and bottom too: an
-    # oblique slot round it in each
-    # the diagonal ahead of that post
-    dg = SY.member(g, "Footwell diagonal @"
-                   f"{m['points'][0][0] - 30.0:g} L")
-    da, db = (np.asarray(dg["points"][0], float),
-              np.asarray(dg["points"][-1], float))
-
-    def at_z(z):
-        return da + (db - da) * (z - da[2]) / (db[2] - da[2])
-    rd = dg["od"] / 2.0 + 0.6
-    # where the diagonal crosses the top and the bottom: through them (a
-    # slot), or, where its slot would cross the front end (the post moved
-    # back toward it: settle_posts), the front end moved behind it and no
-    # slot
-    xs = [float(at_z(z1)[0]), float(at_z(z0)[0])]
-    slots = True
-    if min(xs) - rd - 4.0 < x0 + 2.0:
-        x0 = max(x0, max(xs) + rd + 6.0)
-        slots = False
-    t_al, t_in = DUCT_AL_T, DUCT_FR4_T
+        "panels routed and bonded, strapped to the footwell's post; "
+        "drawing"), mirror=True, drawing=True)
     # the duct's mouth through the rear end: the duct passes it, the
     # cover's aluminium folded onto the duct and riveted through to the
     # duct's (one grounded layer)
-    a_out = DUCT_IN_W / 2.0 + t_al + t_in + 3.0     # (and a grommet
-    #                                                  strip round it)
+    a_out = DUCT_IN_W / 2.0 + t_al + t_in + 6.0     # (and a grommet
+    #                     strip round it; the duct crosses it obliquely)
     mouth = SY.DUCT_END
-    bodies = []
     for part, off, t in ((FW_COVER_AL, 0.0, t_al), (FW_COVER_IN, t_al, t_in)):
         n0 = len(D.parts[part]["bodies"])
-        # top and bottom (normal +z / -z), the post's holes and the
-        # diagonal's slots
-        dt, dbm = at_z(z1 + off + t / 2), at_z(z0 - off - t / 2)
         D.body(part, plate("top", (x0, y0, z1 + off), (1, 0, 0), (0, 1, 0),
-                           rect(0, x1 - x0, 0, y1 - y0), t,
-                           [(float(Qt[0]) - x0, float(Qt[1]) - y0,
-                             2 * rp)] + ([
-                            SY.slot(float(dt[0]) - x0, float(dt[1]) - y0,
-                                    2 * rd + 8.0, 2 * rd)] if slots else [])))
+                           rect(0, x1 - x0, 0, y1 - y0), t))
         D.body(part, plate("bottom", (x0, y1, z0 - off), (1, 0, 0),
-                           (0, -1, 0), rect(0, x1 - x0, 0, y1 - y0), t,
-                           [(float(Qb[0]) - x0, y1 - float(Qb[1]),
-                             2 * rp)] + ([
-                            SY.slot(float(dbm[0]) - x0, y1 - float(dbm[1]),
-                                    2 * rd + 8.0, 2 * rd)] if slots else [])))
+                           (0, -1, 0), rect(0, x1 - x0, 0, y1 - y0), t))
         # the inboard side (normal -y)
         D.body(part, plate("inboard", (x0, y0 - off, z0), (1, 0, 0),
                            (0, 0, 1), rect(0, x1 - x0, 0, z1 - z0), t))
@@ -1744,13 +1729,14 @@ def footwell_cover(D, g):
                 b_["name"] += " FR4"
     # (its aluminium bonded to the duct's by a riveted copper jumper
     # through the grommet: not modelled)
-    for Q, zz in ((Qt, z1 + 0.25), (Qb, z0 - 0.25)):
-        p = (float(Q[0]) + rp, float(Q[1]), zz)
-        D.joint("clamp", (FW_COVER_AL, p, "cylinder", rp, None),
-                ({"ext": ["Frame (car)", "Frame"]}, (p[0] - 0.09, p[1], zz),
-                 "cylinder", m["od"] / 2.0, None),
-                "the footwell cover clamped round the footwell's post (its "
-                "grommeted hole)", mirror=True)
+    # its front end strapped to the post (a P-clip round the post through
+    # the end): the end's outer face on the post's rear
+    p = (float(Qc[0]) + rp, float(Qc[1]), zc)
+    D.joint("clamp", (FW_COVER_IN, (x0 - t_al - t_in, p[1], zc), "plane",
+                      None, (-1.0, 0.0, 0.0)),
+            ({"ext": ["Frame (car)", "Frame"]}, p, "cylinder", rp, None),
+            "the footwell cover strapped to the footwell's post (its front "
+            "end on the post's rear)", mirror=True)
     c = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0])
     hf = np.array([(x1 - x0) / 2.0 + t_al + t_in,
                    (y1 - y0) / 2.0 + t_al + t_in,
@@ -2031,7 +2017,8 @@ def report(D, g, ground=None):
                          gr.get("IMD chassis line 2 (EV 6.3.6)"),
                          "line 1 inside the TSAC to its wall (the TSAC "
                          "strapped); line 2 a 750 V H07V-K from the TSAC's "
-                         "LV connector to a stud on the main hoop"))
+                         "LV connector to a stud on the rear bay's "
+                         "first post"))
     if ground is None:
         rows.append(R.report("EV 3.1.4", None, None, "the app's proximity "
                              "not run"))

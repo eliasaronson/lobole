@@ -631,7 +631,12 @@ def seat_cuts(g):
 # a bar behind the rear impact structure, 33 mm over the diffuser's top
 # (its saddle slides in there); the pickup points carry T 13.2.4's orange
 # triangles. The push bar's pins go through an eye on each rear upright.
-JACK = {"x": 1770.0, "z": 100.0, "half": 150.0, "stub_y": 130.0}
+# The stubs stand outboard of the jack's saddle (fs_equipment.SADDLE_W,
+# +-100) and of the rear plane's outer diagonals' feet: on the plane
+# widened to 290 those leave the posts' feet (|y| 97) up and outward, and
+# met the stubs at 130; at 150 the stubs pass under them and under the
+# rungs (|y| >= 123, z 92) with 3 mm to spare.
+JACK = {"x": 1770.0, "z": 100.0, "half": 175.0, "stub_y": 150.0}
 
 
 def jack_and_tow(D, g):

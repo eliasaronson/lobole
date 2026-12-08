@@ -3869,7 +3869,10 @@ def harness(D, g, info):
     pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
-           (1420.0, 262.0, 118.0), (1462.0, 320.0, 135.0),
+           # (out through the rear bay's side between its third post and
+           # the diagonal behind it: on the panel widened to |y| 295 the
+           # cable crossed it at the post)
+           (1445.0, 262.0, 118.0), (1475.0, 322.0, 136.0),
            (1478.0, 380.0, 160.0), (1492.0, 388.0, 126.0),
            (1552.0, 385.0, 130.0), (1564.0, 385.0, 175.0),
            (gl_end["rear"][0], gl_end["rear"][1] - 18.0, gl_end["rear"][2]),
@@ -3893,9 +3896,12 @@ def harness(D, g, info):
            (800.0, 240.0, 180.0), (xf + 10.0, 246.0, 180.0),
            (xf - 30.0, 246.0, 180.0), (690.0, 251.0, 240.0),
            (640.0, 246.0, 337.0), (300.0, 237.0, 338.0),
-           (250.0, 219.0, 327.0), (195.0, 210.0, 298.0),
-           (190.0, 208.0, 200.0), (130.0, 203.0, 188.0),
-           (45.0, 203.0, 186.0), (36.0, 250.0, 186.0),
+           # (4 mm up and out at x 250: the LV loom's trunk passes under
+           # the right duct there, 2 mm off it)
+           (252.0, 223.0, 331.0), (195.0, 210.0, 298.0),
+           (190.0, 208.0, 200.0), (130.0, 199.0, 182.0),
+           (30.0, 199.0, 180.0), (12.0, 212.0, 180.0),
+           (0.0, 250.0, 183.0),
            (28.0, 320.0, 188.0),
            (gl_end["front"][0], gl_end["front"][1] - 25.0, 194.0),
            tuple(gl_end["front"])]
@@ -3904,11 +3910,12 @@ def harness(D, g, info):
     # with the corner, the car's cable route (its section the trefoil's,
     # its bend the moving one, its cut length checked over the travel and
     # the lock by stage_systems.routes_over_motion)
-    k_end = pts.index((130.0, 203.0, 188.0)) + 1
+    k_end = pts.index((30.0, 199.0, 180.0)) + 1
     # (its corners on the duct's 30 mm former: the trefoil on the duct's
     # axis)
     D.route("phase cable front L", "hv",
-            pts[:k_end] + [tuple(np.add(PHASE_FRONT_OUT, (1.0, 0, 0)))],
+            pts[:k_end] + [tuple(np.add(PHASE_FRONT_OUT,
+                                        (0.83, -0.55, 0.0)))],
             ph["od_mm"], part=PHASE_PART, mirror=True,
             material="copper", kg_m=ph["kg_m"], bend_r=30.0)
     D._enc_wall_holes["left"].append((830.0, 180.0, ph["od_mm"] + 2.0))
@@ -3925,14 +3932,14 @@ def harness(D, g, info):
     # (fs_hv.front_duct)
     xg = ENC["x"][0] - 2.5            # the front plate's FR4 face
     q, _ = on_route(pts, xg + 1e-6)
-    cpts = [tuple(q)] + [p for p in pts[4:12]] + [DUCT_END]
+    cpts = [tuple(q)] + [p for p in pts[4:13]] + [DUCT_END]
     info["duct"] = HV.front_duct(D, cpts)
     info["footwell_cover"] = HV.footwell_cover(D, g)
     # the front phase cables' motor leads: the car's route (from the
     # conduit's end to the gland)
     tail = [PHASE_FRONT_OUT] + PHASE_FRONT_LAY + [pts[-1]]
     CO = HV.DUCT_AL
-    zo = unit((-20.0, 0.0, -0.5))       # out of the duct, along it
+    zo = unit((-0.83, 0.55, 0.0))       # out of the duct, along it
     for tag, o, z in (("", tail[0], zo), (" (R)", mir(tail[0]), mir(zo))):
         D.frame(CO, f"phase cable out{tag}", o, z, ph["od_mm"] + 1.0,
                 stub_mm=0.01)
@@ -3951,9 +3958,10 @@ def harness(D, g, info):
                  "sheets' unfixed laying; LAPP gives 4 x fixed only)")
     D.app_route(PHASE_FRONT, "cable", PHASE_TYPE,
                 [{"stop": (CO, "phase cable out"),
-                  "r": (CO, "phase cable out (R)"), "name": "duct end"},
-                 {"stop": (GL, "front lead"), "r": (GL, "front lead (R)"),
-                  "name": "gland"}],
+                  "r": (CO, "phase cable out (R)"), "name": "duct end"}]
+                + [{"via": tuple(map(float, v))} for v in PHASE_FRONT_VIAS]
+                + [{"stop": (GL, "front lead"), "r": (GL, "front lead (R)"),
+                    "name": "gland"}],
                 tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
                 fixed_length_mm=PHASE_FRONT_LEN)
     # --- the LV loom: one route, a tree with its wire list (fs_loom) ------
@@ -3974,25 +3982,30 @@ PHASE_SOURCE = bought("LAPP", "OLFLEX HV EV T6 FHLR2GCB2G 1x4 mm2 "
 PHASE_TYPE = "fs_hv_phase_trefoil_3x4"
 # the front ones from the conduit's end to the gland: the car's route
 PHASE_FRONT = "Phase cables front (motor lead)"
-PHASE_FRONT_OUT = (65.0, 203.0, 186.5)       # where the lead leaves
+PHASE_FRONT_OUT = (8.0, 215.0, 180.0)       # where the lead leaves
 #                                              the duct's fixed run (the
 #                                              duct goes on 10 mm into its
 #                                              footwell cover)
-DUCT_END = (55.0, 203.0, 186.4)
-# where the app lays it at static (its 300 mm free between the conduit's
-# end and the gland: the route part's Curve3D sampled, the harness round):
-# the generator's copy of its path, for the side panel's opening and EV
-# 4.4.3's length (both read it from `points`)
-PHASE_FRONT_LAY = [(13.3, 212.2, 185.5), (-14.8, 231.9, 185.7),
-                   (-24.5, 260.8, 186.7), (-20.8, 295.8, 188.2),
-                   (-8.9, 333.8, 190.0), (5.9, 371.7, 191.8),
-                   (18.6, 406.4, 193.3)]
+# (the duct's end ahead of the footwell's third diagonal, inboard of it
+# and low under the upper wishbone's front pivot tab: on the frame the
+# dynamics round settled, that diagonal ran through the cover's rear end
+# and touched the duct)
+DUCT_END = (12.0, 212.0, 180.0)
+# The points it is laid through (vias): out of the duct forward and
+# outboard through the cover's open side behind the footwell's second post,
+# aft, and down behind the pushrod to the gland (laid free, its slack
+# crossed the pushrod, which runs down across its line to the lower
+# wishbone)
+PHASE_FRONT_VIAS = [(0.0, 300.0, 186.0), (45.0, 345.0, 191.0)]
+# (the generator's copy of its path, for the side panel's opening and EV
+# 4.4.3's length: both read it from `points`)
+PHASE_FRONT_LAY = list(PHASE_FRONT_VIAS)
 # its cut length: over the travel and the lock (routes_over_motion) the
 # shortest run keeping its 43 mm bend was 284 mm at worst from x 65 (at
 # 300 it kept 44.9 mm, 5 % to spare; at 330 its slack bent it on 30). (A
 # duct ending 20 mm further aft, the lead leaving it along -x, needed
 # 283-293 mm and bent on 39-41 mm: it ends where the conduit did.)
-PHASE_FRONT_LEN = 275.0
+PHASE_FRONT_LEN = 265.0
 
 
 def on_route(pts, x):
@@ -4016,11 +4029,13 @@ def clips(D, g):
     for rn, mname, xs, mirror, d, nz, side in (
             ("TS duct front L", "SIS upper L", (600.0, 520.0), True,
              40.0, None, 1.0),
-            ("phase cable rear L", "Rear lower rail L", (1262.0,), True,
+            # (at 1262 its screw met an undertray tab under the rail, at
+            # 1300 its tab the rear floor's front diagonal)
+            ("phase cable rear L", "Rear lower rail L", (1275.0,), True,
              12.0, None, 1.0),
-            ("hose to the rear motor", "Rear bay diagonal 1 L", (1210.0,),
+            ("hose to the rear motor", "Rear lower rail L", (1290.0,),
              True, 16.5, None, 1.0),
-            ("hose from the rear motor", "Rear bay diagonal 1 L", (1240.0,),
+            ("hose from the rear motor", "Rear upper rail L", (1250.0,),
              True, 16.5, None, -1.0)):
         r = R[rn]
         for x in xs:
@@ -4299,13 +4314,23 @@ def plumbing(D, g):
     # straight up through the wishbone's triangle)
     D.part(MF, "aluminum_6061_t6", bought(
         "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised): "
-        "straight at the front motor, 90 deg at the rear, four a side",
+        "90 deg elbows, four a side",
         4 * 15.0, None, "15 g each ESTIMATED", verified=False),
         mirror=True,
         mass_g=4 * 15.0)
     ELBOW = {"stem": 10.0, "r": 7.0, "od": 12.0}
-    ELBOW_TO = {("rear", "front"): (-1.0, 0.0, -1.0),
-                ("rear", "rear"): (0.0, 0.0, 1.0)}
+    # (the supply's turned forward and a little down: forward and down at
+    # 45 deg it ran onto the brake union's hose end in the cap's ear)
+    # (the rear return's turned up and a little aft, away from the upper
+    # wishbone's rear leg over it; the front motor's turned aft, the
+    # supply's in the rear port low and the return's out of the front
+    # port high over it and under the upper wishbone's front leg: straight
+    # fittings pointing inboard made each hose turn back on itself, and
+    # their slack lay in the damper)
+    ELBOW_TO = {("rear", "front"): (-1.0, 0.0, -0.3),
+                ("rear", "rear"): (0.3, 0.0, 1.0),
+                ("front", "front"): (1.0, 0.0, 0.35),
+                ("front", "rear"): (1.0, 0.0, -0.5)}
     mp = {ax: motor_ports(ax) for ax in ("front", "rear")}
     mfit = {}
     tails = {}
@@ -4370,16 +4395,40 @@ def plumbing(D, g):
          (-1, 0, 0), [(XU + 7.0, 290.0, ZU[0])], rtype=M34,
          joint_a=(BU, un[ZU[0]][0]),
          joint_b=(TE, t_in[0]))
-    # the tee -> each motor (supply into the end cap's front port; the
-    # rear port is the return)
-    pf_s = mfit[("front", "front")]
-    pf_r = mfit[("front", "rear")]
+    # the tee -> each motor: at the rear the supply into the end cap's
+    # front port, the return out of its rear one; at the front the other
+    # way round. Both front hoses come from behind, the supply low and the
+    # return high: with the ports either side of the axis (20 / 160 deg,
+    # corner_mounting.PORT_ANG) the low hose takes the rear port and the
+    # high one passes over it to the front port (the supply into the front
+    # port crossed the return out of the rear one).
+    FS_PORT = {"supply": "rear", "return": "front"}
+    pf_s = mfit[("front", FS_PORT["supply"])]
+    pf_r = mfit[("front", FS_PORT["return"])]
     pr_s = mfit[("rear", "front")]
     pr_r = mfit[("rear", "rear")]
     ys = 454.05                     # along the shroud's outboard wall
-    m_ = member(g, "Rear bay diagonal 1 L")
-    DIAG = tuple(float(v) for v in unit(np.subtract(m_["points"][-1],
-                                                    m_["points"][0])))
+    # the rear hoses' last clips: on the rear bay's lower rail (the supply,
+    # low, out of the sidepod's rear port) and its upper rail (the return,
+    # high, into the sidepod toward the Y): each where its hose runs along
+    # the tube, behind the first post (on the bay widened to 290 the clips
+    # on its first diagonal, at fixed points, stood in that post)
+    p1 = member(g, "Rear bay post @1213 L")
+    x_p1 = p1["points"][0][0] + p1["od"] / 2.0
+    rl = member(g, "Rear lower rail L")
+    ru = member(g, "Rear upper rail L")
+    RAIL_LO = tuple(float(v) for v in unit(np.subtract(rl["points"][-1],
+                                                       rl["points"][0])))
+    RAIL_UP = tuple(float(v) for v in unit(np.subtract(ru["points"][0],
+                                                       ru["points"][-1])))
+    q_lo, _ = closest_on(rl, (x_p1 + 64.0, 300.0, 55.0))
+    # (the return's clip behind the bay's second post; its run passes
+    # outboard of the catch can, x 1195-1285, |y| 306-396)
+    q_up, _ = closest_on(ru, (x_p1 + 165.0, 300.0, 360.0))
+    P_TO = (float(q_lo[0]), float(q_lo[1]) + 27.0, float(q_lo[2]) + 33.0)
+    # (the return beside the rail, outboard: under it the damper's
+    # reservoir stands up to z 339, over it the TS cover lies on the rail)
+    P_FROM = (float(q_up[0]), float(q_up[1]) + 35.0, float(q_up[2]) + 3.0)
     # Each motor's hoses: few points, each a place the hose must pass
     # (a point on a straight between two of them is no bend), and two
     # P-clips on the fan shroud's outboard wall at the front, one on the
@@ -4397,29 +4446,32 @@ def plumbing(D, g):
           # (the rear ones along the diagonal they are clipped to: a
           # clip's ear stands out square to its hose, so a hose across the
           # tube put the ear's screw in it)
-          "hose to the rear motor": [(1, (1210.0, 325.0, 150.0), DIAG)],
-          "hose from the rear motor": [(2, (1240.0, 328.0, 210.0),
-                                        tuple(-v for v in DIAG))]}
+          "hose to the rear motor": [(1, P_TO, RAIL_LO)],
+          "hose from the rear motor": [(0, P_FROM, RAIL_UP)]}
     D._hose_clips = SC
 
     def ca(rn):
         return [(k, P) for k, P, _ in SC[rn]]
     hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
-         dm[("front", "front")], [(800.0, 435.0, 125.0), (230.0, 395.0, 205.0)],
+         dm[("front", FS_PORT["supply"])],
+         [(800.0, 435.0, 125.0), (230.0, 395.0, 205.0)],
          joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]),
          clips_at=ca("hose to the front motor"))
+    # (out through the sidepod's rear port, low: its port is y 328-380)
     hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
-         dm[("rear", "front")], [],
+         dm[("rear", "front")], [(1137.0, 350.0, 105.0)],
          joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]),
          clips_at=ca("hose to the rear motor"))
     # each motor -> the return Y
-    hose(D, "hose from the front motor", H38, pf_r, dm[("front", "rear")],
+    hose(D, "hose from the front motor", H38, pf_r,
+         dm[("front", FS_PORT["return"])],
          y_f, (0, 0, -1), [(220.0, 395.0, 262.0)],
          joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]),
          clips_at=ca("hose from the front motor"))
     hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
-         y_r, (1, 0, 0), [(1500.0, 410.0, 315.0), (1380.0, 395.0, 280.0),
-                          (1100.0, 350.0, 200.0)],
+         y_r, (1, 0, 0), [(1300.0, 415.0, 360.0), (1210.0, 412.0, 265.0),
+                          (1137.0, 362.0, 240.0), (1060.0, 330.0, 200.0),
+                          (900.0, 328.0, 190.0)],
          joint_a=(MF, pr_r[0]), joint_b=(YR, y_r[0]),
          clips_at=ca("hose from the rear motor"))
     # the Y -> the radiator's top tank: in line, straight
@@ -4461,8 +4513,8 @@ def plumbing(D, g):
     # the set of clamps, held on a hose they close (the hose is the car's
     # route: its part, placed in the car itself)
     cc = (np.asarray(pf_s[0]) + np.asarray(pf_s[1])) / 2.0
-    q = cc + SH.any_perp(dm[("front", "front")]) * (HOSE[H38]["od"] / 2.0
-                                                    + 0.02)
+    q = cc + SH.any_perp(dm[("front", FS_PORT["supply"])]) * (
+        HOSE[H38]["od"] / 2.0 + 0.02)
     D.joint("clamp", ("Hose clamps (worm drive)", tuple(q), "cylinder",
                       HOSE[H38]["od"] / 2.0 + 0.05, None),
             ({"ext": ["hose to the front motor (tail)"],
@@ -4487,11 +4539,18 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
                                          (230.0, 395.0, 205.0)],
              "hose from the front motor": [(400.0, 454.05, 247.0),
                                            (220.0, 395.0, 262.0)],
-             "hose to the rear motor": [(1300.0, 400.0, 205.0)],
-             "hose from the rear motor": [(1300.0, 390.0, 300.0),
-                                          (1360.0, 400.0, 360.0),
-                                          (1470.0, 410.0, 380.0),
-                                          (1552.0, 408.0, 365.0)]}
+             # (from its clip on the lower rail aft and low, under the
+             # brake hose, then up over the lower wishbone's front leg and
+             # under the upper one's into the elbow)
+             "hose to the rear motor": [(1375.0, 335.0, 92.0),
+                                        (1415.0, 397.0, 186.0)],
+             # (from its clip on the upper rail aft over the damper, then
+             # outboard of the rocker down behind the upper wishbone's
+             # rear leg and ahead of the toe link to the rear port's
+             # elbow: the port at 160 deg, behind the axis, under that leg)
+             "hose from the rear motor": [(1450.0, 405.0, 372.0),
+                                          (1540.0, 445.0, 345.0),
+                                          (1602.0, 432.0, 300.0)]}
 
 
 # a motor tail cut to a length (fixed_length_mm) instead of taut through
@@ -4502,8 +4561,8 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
 # beside the radiator, held off it and off the sidepod's wall by the app's
 # clearance (TAIL_CLEAR_MM): the sidepod's front is out to |y| 480 for it
 # (it was 465, 21 mm between radiator and wall: README "Cooling").
-TAIL_LEN = {"hose to the front motor": 660.0,
-            "hose from the front motor": 607.0}
+TAIL_LEN = {"hose to the front motor": 502.0,
+            "hose from the front motor": 587.0}
 # what each keeps off its neighbours at static: its P-clip on the shroud's
 # outboard wall holds it 1.8 mm off the radiator's side plate, and from
 # there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of
