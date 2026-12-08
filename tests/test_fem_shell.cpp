@@ -462,6 +462,9 @@ TEST_CASE("shell: twisted beam", "[fem][shells]") {
 }
 
 TEST_CASE("shell: a cantilever strip's first frequencies", "[fem][shells]") {
+#ifndef HAVE_SPECTRA
+  SKIP("built without Spectra: no modal solve");
+#endif
   // nu 0: the strip is an Euler-Bernoulli beam, f = (1.8751^2 / 2 pi)
   // sqrt(E I / (rho A L^4)) (Blevins, ch. 8).
   const double L = 100.0, b = 10.0, t = 1.0, E = 200000.0, rho = 7.85e-9;
@@ -574,6 +577,9 @@ PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
 
 TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
           "[fem][shells]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // Clamped on its four rims, a pressure on its top: 0.00126 q a^4 / D
   // down at the middle, and the clamps carry the whole load.
   const double q = 0.01, a = 100.0, D = 210000.0 / (12.0 * (1 - 0.09));
@@ -688,6 +694,9 @@ int FaceNear(const TopoDS_Shape& s, const glm::dvec3& n,
 // and with Timoshenko's simply supported beam.
 TEST_CASE("shell study: a rim support holds the rim's own nodes",
           "[fem][shells]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   const double L = 200.0, b = 20.0, t = 12.0, q = 0.1, E = 210000.0, nu = 0.3;
   const auto run = [&](double size) {
     const TopoDS_Shape box = BRepPrimAPI_MakeBox(L, b, t).Shape();
@@ -756,6 +765,9 @@ TEST_CASE("shell study: a rim support holds the rim's own nodes",
 TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
           "shut, and matches its solid",
           "[fem][shells][slow]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // A wedge-section tube, 1 mm walls, its trailing 4 mm filled and ending
   // in a 2 mm blunt face: the shell is the outer upper and lower walls and
   // the nose, the blunt face a rim of neither. Untied, the shell's section
@@ -841,6 +853,9 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
 TEST_CASE("shell study: a web standing on a flange's far side is tied to "
           "it, and the T matches its solid",
           "[fem][shells][slow]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // A T-beam: a 40 x 1 flange and a 1.5 mm web 19 tall standing on it,
   // one solid, 150 long, clamped at its root and pushed down at the
   // web's tip. The shell is the flange's bottom (outer) face and one side
@@ -1383,6 +1398,9 @@ TEST_CASE("laminate: a core's strength is a core's, stated whole",
 // tied to its tip rings as Rayleigh's beam with a tip mass,
 // f = (1/2 pi) sqrt(3 E I / L^3 / (M + 33/140 m)).
 TEST_CASE("shell: a tied solid's mass rings with the shell", "[fem][shells]") {
+#ifndef HAVE_SPECTRA
+  SKIP("built without Spectra: no modal solve");
+#endif
   const double L = 100.0, b = 10.0, t = 1.0, E = 200000.0, rho = 7.85e-9;
   Grid g = MakeGrid(
       40, 4, [&](double u, double v) { return glm::dvec3(L * u, b * v, 0.0); },

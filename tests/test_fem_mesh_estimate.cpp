@@ -220,6 +220,9 @@ TEST_CASE("check_study lists a mesh the instance cannot hold",
 
 TEST_CASE("A static solve that will not fit is refused before it assembles",
           "[fem][meshestimate]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   Document doc;
   fem::Study s = SkinStudy(doc, 60.0, 20.0, 5.0, 4.0);
   fem::StudyJobInput input;
@@ -245,6 +248,9 @@ TEST_CASE("A static solve that will not fit is refused before it assembles",
 
 TEST_CASE("A part that fits is meshed, with its estimate beside its counts",
           "[fem][meshestimate]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   CADShape box = CADKernel::Instance().CreateBox(40, 20, 10);
   fem::MeshSettings ms;
   ms.maxSize = 3.0;
@@ -267,6 +273,9 @@ TEST_CASE("A part that fits is meshed, with its estimate beside its counts",
 TEST_CASE("The volume phase is not started past the limit the surface "
           "mesh gives",
           "[fem][meshestimate]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // Mesh() itself, handed the walls and a limit the surface estimate is
   // past: Netgen meshes the surface, and stops there.
   CADShape skin = Skin(1.0);
@@ -287,6 +296,9 @@ TEST_CASE("The volume phase is not started past the limit the surface "
 
 TEST_CASE("The estimate holds against Netgen on walls it was fitted on",
           "[fem][meshestimate]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // A few of the calibration set, small enough for the suite: every
   // predicted tet count within a factor of 1.5 of Netgen's, before the
   // surface phase and after it, and the peak bytes within 2.

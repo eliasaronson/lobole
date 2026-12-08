@@ -383,6 +383,9 @@ TEST_CASE("check_study is empty for a study that runs, and finds a region "
 TEST_CASE("A thin curved wall meshed one tet10 through and long is named "
           "coarse; a flat one and a fine one are not",
           "[fem][meshreport][mesher]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
   // The docs' tube (docs/simulation/README.md#coarse-tet10-on-a-thin-wall):
   // R 20, a 1.2 mm wall, 200 long. tet10 read it half as soft as it is at
   // 10 and 20 mm elements and within 3 % at 4 mm.

@@ -321,44 +321,51 @@ def main():
                f"modify_feature reports: {m}")
         rep = m["report"]
 
-        # The feature's root strain against a study of the hook it built:
-        # one newton on the nose's flat, the root fillet's strain over how
-        # far the flat moved. The feature leaves out what the root and
-        # shear give, so it reads the same or a little more, never less.
-        faces = {f["name"].split(";")[0].split("/")[-1]: f["name"]
-                 for f in d.call("list_elements")["bodies"][0]["faces"]}
-        d.call("set_material", feature_id=body["created_by"], material="pla")
-        st = d.call("add_study", type="static", name="one newton")
-        sid = st.get("id", st.get("study"))
-        d.call("add_load", study=sid, type="fixed", face=faces["cap0"])
-        d.call("add_load", study=sid, type="force", face=faces["land"],
-               magnitude=1.0, direction=[-1, 0, 0])
-        d.call("set_study", study=sid, mesh_size=2.0)
-        d.call("add_refinement", study=sid,
-               face=faces["root_fillet_front"],
-               size=rep["root_radius_mm"] / 4)
-        d.call("run_study", study=sid, **{"async": True})
-        deadline = time.time() + 120
-        while d.call("study_status", study=sid).get("running"):
-            expect(time.time() < deadline, "the study did not finish")
-            time.sleep(0.2)
-        root = d.call("probe_study", study=sid,
-                      face=faces["root_fillet_front"])
-        moved = abs(d.call("probe_study", study=sid,
-                           face=faces["land"])["translation_mm"][0])
-        study = root["principal_strain_max_pct"] / moved
-        feature = rep["root_strain_pct"] / rep["undercut_mm"]
-        expect(1.0 <= feature / study <= 1.25,
-               f"the feature's {feature:.3f} % per mm against the study's "
-               f"{study:.3f}")
-        force = rep["deflection_force_n"] / rep["undercut_mm"]
-        expect(0.9 <= force * moved <= 1.15,
-               f"the feature's {force:.2f} N per mm against the study's "
-               f"{1 / moved:.2f}")
-        flexure(d, sid, body["created_by"], faces, rep, study)
+        # The study comparison needs a mesher; a build without Netgen
+        # still checks the feature and the designed overlap.
+        meshed = d.call("ping").get("features", {}).get("mesher")
+        if meshed:
+            # The feature's root strain against a study of the hook it built:
+            # one newton on the nose's flat, the root fillet's strain over how
+            # far the flat moved. The feature leaves out what the root and
+            # shear give, so it reads the same or a little more, never less.
+            faces = {f["name"].split(";")[0].split("/")[-1]: f["name"]
+                     for f in d.call("list_elements")["bodies"][0]["faces"]}
+            d.call("set_material", feature_id=body["created_by"], material="pla")
+            st = d.call("add_study", type="static", name="one newton")
+            sid = st.get("id", st.get("study"))
+            d.call("add_load", study=sid, type="fixed", face=faces["cap0"])
+            d.call("add_load", study=sid, type="force", face=faces["land"],
+                   magnitude=1.0, direction=[-1, 0, 0])
+            d.call("set_study", study=sid, mesh_size=2.0)
+            d.call("add_refinement", study=sid,
+                   face=faces["root_fillet_front"],
+                   size=rep["root_radius_mm"] / 4)
+            d.call("run_study", study=sid, **{"async": True})
+            deadline = time.time() + 120
+            while d.call("study_status", study=sid).get("running"):
+                expect(time.time() < deadline, "the study did not finish")
+                time.sleep(0.2)
+            root = d.call("probe_study", study=sid,
+                          face=faces["root_fillet_front"])
+            moved = abs(d.call("probe_study", study=sid,
+                               face=faces["land"])["translation_mm"][0])
+            study = root["principal_strain_max_pct"] / moved
+            feature = rep["root_strain_pct"] / rep["undercut_mm"]
+            expect(1.0 <= feature / study <= 1.25,
+                   f"the feature's {feature:.3f} % per mm against the study's "
+                   f"{study:.3f}")
+            force = rep["deflection_force_n"] / rep["undercut_mm"]
+            expect(0.9 <= force * moved <= 1.15,
+                   f"the feature's {force:.2f} N per mm against the study's "
+                   f"{1 / moved:.2f}")
+            flexure(d, sid, body["created_by"], faces, rep, study)
         designed_overlap(d)
-        print(f"snap hook smoke OK (the feature's root strain is "
-              f"{feature / study:.2f} of the study's)")
+        if meshed:
+            print(f"snap hook smoke OK (the feature's root strain is "
+                  f"{feature / study:.2f} of the study's)")
+        else:
+            print("snap hook smoke OK (no mesher: the study comparison skipped)")
     finally:
         app.terminate()
         app.wait(timeout=10)
