@@ -63,7 +63,7 @@ COLUMNS: dict[str, str] = {
     'conflict_list': '',
     'crash_reports': '',
     'create_drawing': 'name?:string, sheet?:object',
-    'debug_crash': "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'",
+    'debug_crash': "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|'heap_corruption'",
     'debug_fault': "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
     'delete_feature': 'feature_id?:int>=0, id?:int>=0, index?:int>=0, expect_revision?:revision',
     'delete_part': 'part?:string|int, index?:int>=0',
@@ -341,7 +341,7 @@ class CreateDrawingParams(TypedDict):
     sheet: NotRequired[Mapping[str, Any]]
 
 class DebugCrashParams(TypedDict):
-    kind: Literal['segv', 'abort', 'exception', 'system_fault', 'system_probe']
+    kind: Literal['segv', 'abort', 'exception', 'system_fault', 'system_probe', 'heap_corruption']
 
 class DebugFaultParams(TypedDict):
     kind: Literal['out_of_range', 'json_out_of_range', 'bad_optional_access', 'standard_failure', 'refusal', 'type_error', 'edit_then_out_of_range', 'nonfinite', 'write_then_refuse', 'occ_fault', 'device_lost']

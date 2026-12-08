@@ -38,6 +38,8 @@
 #include <cxxabi.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 #if defined(__APPLE__)
@@ -305,16 +307,100 @@ const char* SignalName(int sig) {
 // sigaltstack is per thread; static, so it costs nothing until it is used.
 alignas(16) unsigned char g_altStack[1 << 20];
 
+// The handler never hangs (docs/architecture.md#crashes-and-stalls). A
+// corrupt heap can leave the allocator's lock held — by the very thread that
+// crashed, when malloc itself noticed the corruption and aborted — and then
+// anything that allocates waits for good. So the handler allocates nothing:
+// symbolizing, which must, runs in a CHILD process with a deadline, and the
+// whole handler runs under an alarm that ends the process if any of it
+// stalls anyway (the unwinder in a lock, a write to a full pipe).
+constexpr unsigned kHandlerDeadlineS = 20;
+constexpr int kSymbolizeDeadlineMs = 5000;
+volatile sig_atomic_t g_fatalSignal = 0;
+volatile sig_atomic_t g_crashFd = -1;
+
+void OnHandlerStalled(int) {
+  static const char kMsg[] = "\n=== the crash handler itself stalled; "
+                             "ending the process (the raw frames above are "
+                             "the report)\n";
+  WriteStderr(kMsg, sizeof kMsg - 1);
+  if (g_crashFd >= 0) {
+    Out file;
+    file.fd = g_crashFd;
+    file.Put("handler stalled: ended by its deadline\n");
+  }
+  // Die of the original signal, as the handler would have: its default
+  // action was restored on entry; it is blocked on the thread that is
+  // handling it, so unblock it here first.
+  const int sig = g_fatalSignal != 0 ? g_fatalSignal : SIGABRT;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, sig);
+  pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+  signal(sig, SIG_DFL);
+  raise(sig);
+  _exit(128 + sig);
+}
+
+// fork() runs the atfork handlers, and glibc's own takes the allocator's
+// locks: the deadlock this avoids. _Fork (glibc 2.34) is the
+// async-signal-safe fork that runs none of them.
+pid_t ForkForSymbols() {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
+  return _Fork();
+#else
+  return fork();
+#endif
+}
+
+int64_t NowMs() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return int64_t{t.tv_sec} * 1000 + t.tv_nsec / 1000000;
+}
+
+// Wait for the symbolizing child; kill it at the deadline. False when it did
+// not finish (it was killed, or died itself).
+bool AwaitSymbols(pid_t child) {
+  const int64_t deadline = NowMs() + kSymbolizeDeadlineMs;
+  for (;;) {
+    int status = 0;
+    const pid_t r = waitpid(child, &status, WNOHANG);
+    if (r == child)
+      return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (r < 0 && errno != EINTR)
+      return false;
+    if (NowMs() >= deadline) {
+      kill(child, SIGKILL);
+      while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+      }
+      return false;
+    }
+    const timespec step{0, 10 * 1000 * 1000};
+    nanosleep(&step, nullptr);
+  }
+}
+
 void OnFatalSignal(int sig, siginfo_t* info, void*) {
   // Default disposition first, so a second fault anywhere below dies the
   // way it always did, core dump included.
   signal(sig, SIG_DFL);
   const char* name = SignalName(sig);
+  // 0: the deadline over everything below.
+  g_fatalSignal = sig;
+  {
+    struct sigaction sa{};
+    sa.sa_handler = OnHandlerStalled;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGALRM, &sa, nullptr);
+    alarm(kHandlerDeadlineS);
+  }
 
   // 1-2: the crash file and its raw frames — nothing here allocates.
   Out file;
   if (g_crashPath[0])
     file.fd = open(g_crashPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  g_crashFd = file.fd;
   PutHeader(file, name, nullptr);
   if (info && (sig == SIGSEGV || sig == SIGBUS)) {
     file.Put("address: ");
@@ -327,30 +413,49 @@ void OnFatalSignal(int sig, siginfo_t* info, void*) {
   for (int i = 1; i < n; ++i) // frame 0 is this handler
     PutFrame(file, i - 1, reinterpret_cast<uintptr_t>(frames[i]));
 
-  // 3: best effort from here — symbolizing allocates (not strictly
-  // async-signal-safe), and in a corrupt heap it may hang; what is needed is
-  // already in the file. The same stack goes to stderr, as it always has.
+  // 3: the symbolized stack, best effort, in a child: symbolizing allocates,
+  // and in a corrupt heap that can wait for good. The child is a copy of
+  // this thread alone with this stack; it writes to the same stderr and the
+  // same crash file (a shared offset, so its lines land in order) and is
+  // killed at the deadline. The parent only waits.
   WriteStderr("\n=== fatal signal ");
   WriteStderr(name);
   WriteStderr(" — backtrace:\n");
   file.Put("symbolized:\n");
+  const pid_t child = ForkForSymbols();
+  if (child == 0) {
+    // A fault here is the child's: it dies of it, unreported. Its own
+    // alarm ends it should the parent be killed before it can.
+    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGALRM})
+      signal(s, SIG_DFL);
+    alarm(kSymbolizeDeadlineMs / 1000 + 5);
 #if defined(HAVE_STDCXX_STACKTRACE)
-  const std::string trace = std::to_string(std::stacktrace::current(
-      /*skip=*/1)); // skip this handler frame
-  WriteStderr(trace.c_str(), trace.size());
-  file.Put(trace.c_str(), trace.size());
-  file.Put("\n");
+    const std::string trace = std::to_string(std::stacktrace::current(
+        /*skip=*/1)); // skip this handler frame
+    WriteStderr(trace.c_str(), trace.size());
+    file.Put(trace.c_str(), trace.size());
+    file.Put("\n");
 #else
-  // Fallback: glibc backtrace(). backtrace_symbols_fd writes straight to the fd
-  // without heap allocation, and frame 0 (this handler) is skipped.
-  if (n > 1) {
-    backtrace_symbols_fd(frames + 1, n - 1, STDERR_FILENO);
-    if (file.fd >= 0)
-      backtrace_symbols_fd(frames + 1, n - 1, file.fd);
-  }
+    // Fallback: glibc backtrace(); frame 0 (this handler) is skipped.
+    if (n > 1) {
+      backtrace_symbols_fd(frames + 1, n - 1, STDERR_FILENO);
+      if (file.fd >= 0)
+        backtrace_symbols_fd(frames + 1, n - 1, file.fd);
+    }
 #endif
+    _exit(0);
+  }
+  if (child < 0 || !AwaitSymbols(child)) {
+    static const char kNone[] =
+        "(not symbolized: it did not finish in time -- the heap may be "
+        "corrupt; the raw frames above are the report, and "
+        "tools/symbolize-crash.py names them)\n";
+    WriteStderr(kNone, sizeof kNone - 1);
+    file.Put(kNone, sizeof kNone - 1);
+  }
   WriteStderr("\n=== end backtrace\n");
   if (file.fd >= 0) {
+    g_crashFd = -1;
     close(file.fd);
     WriteStderr("=== crash report: ");
     WriteStderr(g_crashPath);

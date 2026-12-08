@@ -466,10 +466,15 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "unmapped source: a fault in system code, on a worker), or "
      "system_probe (a new thread asks the system whether an unmapped "
      "address is readable -- IsBadReadPtr, which faults and catches its own "
-     "fault; Windows only -- and answers {unreadable}: the process lives). "
+     "fault; Windows only -- and answers {unreadable}: the process lives), "
+     "or heap_corruption (corrupts the C library's heap so its allocator "
+     "aborts holding its own lock, where anything the crash handler "
+     "allocated would wait for good; glibc builds without a sanitizer only, "
+     "refused elsewhere). "
      "Otherwise there is no answer. Refused unless the app was started with "
      "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
-     "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'",
+     "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|"
+     "'heap_corruption'",
      remote::NotInBatch, "unreadable:bool"},
     {"debug_fault",
      "Fail on purpose, the ways a handler can, so the tests that judge a "
@@ -1210,7 +1215,13 @@ namespace {
 
 // debug_crash's payload. Its own function, never inlined, so a report's
 // stack names it (tests/crash_report_smoke.py looks for it).
-enum class DebugCrashKind { Segv, Abort, Exception, SystemFault };
+enum class DebugCrashKind {
+  Segv,
+  Abort,
+  Exception,
+  SystemFault,
+  HeapCorruption
+};
 [[gnu::noinline]] [[noreturn]] void DebugCrash(DebugCrashKind kind) {
   LOG_WARN("debug_crash: crashing on purpose");
   if (kind == DebugCrashKind::Segv) {
@@ -1222,6 +1233,8 @@ enum class DebugCrashKind { Segv, Abort, Exception, SystemFault };
     // On a thread of its own: on Windows a worker's next frame up is
     // mcfgthread's, which is what lost this kind of crash's report.
     std::thread(platform::FaultInSystemCopy).join();
+  } else if (kind == DebugCrashKind::HeapCorruption) {
+    platform::CorruptHeapUnderLock();
   }
   std::abort();
 }
@@ -2133,15 +2146,17 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "debug_crash") {
     const std::string kind = p.at("kind").get<std::string>();
     const bool probe = kind == "system_probe";
+    const bool heap = kind == "heap_corruption";
     const remote::DebugCrashKind how =
         kind == "segv"        ? remote::DebugCrashKind::Segv
         : kind == "abort"     ? remote::DebugCrashKind::Abort
         : kind == "exception" ? remote::DebugCrashKind::Exception
+        : heap                ? remote::DebugCrashKind::HeapCorruption
         : kind == "system_fault" || probe
             ? remote::DebugCrashKind::SystemFault
             : throw std::runtime_error(
                   "debug_crash: kind is segv, abort, exception, "
-                  "system_fault or system_probe");
+                  "system_fault, system_probe or heap_corruption");
     const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
     if (allow == nullptr || std::string(allow) != "1")
       throw std::runtime_error(
@@ -2158,6 +2173,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error("debug_crash: system_probe is refused: " +
                                  why + ". Nothing was done.");
       return json{{"unreadable", unreadable}};
+    }
+    if (heap) {
+      std::string why;
+      if (!platform::CanCorruptHeap(&why))
+        throw std::runtime_error("debug_crash: heap_corruption is refused: " +
+                                 why + ". Nothing was done.");
     }
     remote::DebugCrash(how);
   }

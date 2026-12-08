@@ -280,4 +280,55 @@ bool ProbeWithSystem(bool*, std::string* error) {
 
 #endif
 
+// glibc's allocator only: a chunk in its unsorted bin is given a size no
+// chunk can have, and the next allocations walk that bin until one of them
+// meets it. malloc then aborts ("malloc(): invalid size (unsorted)") while it
+// HOLDS the arena's lock, which is the state a real heap corruption left the
+// crash handler in: anything there that allocates waits on that lock for
+// good. The volatiles keep the compiler from eliding pairs of
+// allocations nothing reads.
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) &&                    \
+    !defined(__SANITIZE_THREAD__)
+bool CanCorruptHeap(std::string*) { return true; }
+[[gnu::noinline]] void CorruptHeapUnderLock() {
+  constexpr size_t kSize = 4000; // past the fast bins
+  // The tcache bin for kSize filled, so the chunk below goes to the
+  // unsorted bin rather than the thread's cache.
+  void* volatile fill[128];
+  char* volatile chunk = nullptr;
+  for (int tries = 0; tries < 64 && chunk == nullptr; ++tries) {
+    char* c = static_cast<char*>(std::malloc(kSize));
+    // Its predecessor in use (PREV_INUSE), so freeing it cannot merge it
+    // backwards and move its header.
+    if (reinterpret_cast<volatile size_t*>(c - sizeof(size_t))[0] & 1)
+      chunk = c;
+  }
+  void* volatile guard = std::malloc(64);
+  (void)guard;
+  for (void* volatile& f : fill)
+    f = std::malloc(kSize);
+  for (void* volatile& f : fill)
+    std::free(f);
+  if (chunk == nullptr)
+    return;
+  std::free(chunk);
+  reinterpret_cast<volatile size_t*>(chunk - sizeof(size_t))[0] = 0x11;
+  // A request no cache can answer walks the unsorted bin; the cap only
+  // bounds a glibc that keeps more than this many chunks of a size cached.
+  for (int i = 0; i < 4096; ++i) {
+    void* volatile p = std::malloc(3000);
+    (void)p;
+  }
+  // The allocator did not notice: the caller aborts instead.
+}
+#else
+bool CanCorruptHeap(std::string* error) {
+  if (error)
+    *error = "it corrupts glibc's own allocator, and this build allocates "
+             "through another (another C library, or a sanitizer's)";
+  return false;
+}
+void CorruptHeapUnderLock() {}
+#endif
+
 } // namespace platform

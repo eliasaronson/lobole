@@ -21,6 +21,9 @@ else, so no planted session or report reaches the developer's real one:
   7. `debug_crash system_fault` (libc's memcpy faulting on a worker thread)
      is reported naming its caller; `system_probe`, Windows-only, is refused.
      (Windows: packaging/windows/smoke.sh runs both under Wine.)
+  8. `debug_crash heap_corruption` (glibc's malloc aborting with its lock
+     held) still ends the process by SIGABRT within a deadline, and is
+     reported: the handler allocates nothing itself.
 
 Usage: crash_report_smoke.py <path-to-designer-binary>
 """
@@ -202,6 +205,40 @@ def main():
                "reported, naming memcpy's caller")
         app.terminate()
         wait_exit(app)
+
+        # 8 -------------------------------------------------------------
+        # A corrupt heap: malloc aborts HOLDING its lock, and a handler
+        # that allocates waits on it for good (it did: std::stacktrace's
+        # demangler). The process must still die, by its signal, in time,
+        # with the raw frames written.
+        app, d = launch()
+        try:
+            d.call("debug_crash", kind="heap_corruption")
+            refused = ""
+        except Exception as e:
+            refused = str(e)
+        if "is refused" in refused:
+            expect(d.call("ping")["ok"],
+                   "heap_corruption is refused in this build (" +
+                   refused.split("refused: ")[-1][:80] + "), and it lives")
+            app.terminate()
+            wait_exit(app)
+        else:
+            started = time.time()
+            code = wait_exit(app, timeout=60)
+            took = time.time() - started
+            expect(code == -signal.SIGABRT,
+                   f"a corrupt heap still ends the process by SIGABRT "
+                   f"({code}, {took:.1f} s; None is a hung handler)")
+            app, d = launch()
+            reports = d.call("crash_reports")["reports"]
+            text = read(os.path.join(reports[0]["path"], "report.txt"))
+            raw = text.split("raw frames (module+offset):")[1]
+            expect(reports[0]["reason"] == "crashed: SIGABRT" and
+                   re.search(r"#\d+ \S+\+0x[0-9a-f]+", raw),
+                   "reported, with its raw frames")
+            app.terminate()
+            wait_exit(app)
 
         # 5 -------------------------------------------------------------
         if shutil.which("addr2line"):

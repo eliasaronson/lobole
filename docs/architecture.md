@@ -581,7 +581,7 @@ second's.
   the **raw frames as module + offset**, from a module table recorded at
   start-up and again once the Vulkan driver is loaded. Nothing up to there
   allocates, because symbolizing can hang in a corrupt heap. Only then, best
-  effort, the symbolized `std::stacktrace`, to the file and to stderr as it
+  effort, the symbolized `std::stacktrace` (from a child process, below), to the file and to stderr as it
   always went, and on Windows a minidump (`MiniDumpNormal`: threads,
   registers, stacks, no heap) beside the crash file. The default action is
   restored first and the signal re-raised last, so the process still dies
@@ -589,7 +589,7 @@ second's.
   alternate stack. `lobole --crash-test` crashes once the session marker
   exists and before there are any edits (or, windowed, a first frame: it is
   how a test makes a start that dies starting up); the
-  `debug_crash {kind: segv|abort|exception|system_fault}` RPC crashes after
+  `debug_crash {kind: segv|abort|exception|system_fault|heap_corruption}` RPC crashes after
   them, and is refused unless the app was started with
   `LOBOLE_ALLOW_DEBUG_CRASH=1`; so is `debug_fault {kind}`, which fails the
   ways a handler can without crashing, for the hostile sweep's self-test
@@ -597,6 +597,22 @@ second's.
   handler does not replace this one: `ArmOccSignalHandlers` puts it back
   after `OSD::SetSignal` and defers to OCC's only for a fault inside an OCC
   catch scope ([modeling](modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid)).
+- **The handler never hangs** (POSIX). A corrupt heap can leave the
+  allocator's lock HELD -- by the crashing thread itself, when malloc
+  noticed the corruption and aborted -- and then anything that allocates
+  waits for good: the symbolizer's demangler did, and the instance served
+  nothing until it was killed. So the handler process allocates nothing.
+  The symbolized stack is written by a CHILD (`_Fork`, the
+  async-signal-safe fork that runs no atfork handler, since glibc's takes
+  the allocator's locks), a copy of the crashing thread with its stack,
+  into the same stderr and crash file; the handler waits for it 5 s and
+  kills it, and then says "not symbolized" beside the raw frames, which
+  `tools/symbolize-crash.py` names. Over the whole handler an `alarm`
+  (20 s) ends the process by its own signal if anything else stalls (the
+  unwinder, a full pipe). `debug_crash {kind: "heap_corruption"}` (glibc
+  builds without a sanitizer; refused elsewhere) makes malloc abort holding
+  its lock, and `crash_report_smoke` requires the process to die of SIGABRT
+  in time with its report.
 - **On Windows none of what `OSD::SetSignal` installs stays**
   (`src/cad/OccSignals.cpp`). Its `signal()` handlers go back to the
   default: mingw's start-up code runs `main` under an `__except` whose filter

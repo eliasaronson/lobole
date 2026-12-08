@@ -73,5 +73,13 @@ int CurrentPid();
 // its own fault, into `unreadable`; Windows only, false with `error` elsewhere.
 [[noreturn]] void FaultInSystemCopy();
 bool ProbeWithSystem(bool* unreadable, std::string* error);
+// debug_crash heap_corruption: CorruptHeapUnderLock corrupts the C library's
+// heap so that the allocator aborts while it holds its own lock — what a
+// real corruption did to the crash handler, which then waited on that lock
+// for good. It returns only if the allocator did not notice. glibc only, and
+// not under a sanitizer, which brings its own allocator: CanCorruptHeap says
+// whether this build can, and why not.
+bool CanCorruptHeap(std::string* error);
+void CorruptHeapUnderLock();
 
 } // namespace platform
