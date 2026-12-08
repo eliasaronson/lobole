@@ -793,6 +793,17 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
 void FitCameraOnOpen(AppState& state) {
   if (!state.camera)
     return;
+  // Under --headless nothing draws (no renderer installs a capture), so no
+  // framing is ever looked at: the cheap boxes do. Bounding every body
+  // exactly held the FS car's open 4-8 s on the frame for nobody
+  // (docs/assemblies/README.md#opening-a-big-assembly).
+  if (state.window == nullptr && !state.captureRaster &&
+      !state.beginFrameCapture) {
+    glm::vec3 lo, hi;
+    if (VisibleSceneBounds(state, lo, hi, /*tight=*/false))
+      FitCameraToBox(state, lo, hi);
+    return;
+  }
   // Windowed only: a frame there waits on the fit, while an offscreen
   // capture or a script reads the framing the open left, which must be the
   // exact one (render_pixel_smoke, a still's framing).
