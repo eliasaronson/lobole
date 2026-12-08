@@ -395,6 +395,16 @@ SolveReport Solve(AssemblyDocument& asmDoc, const PartResolver& partById,
 // `leave_at` poses with one solve rather than a walk.
 uint64_t SolveCount();
 
+// The rigid-cluster solve, a prototype behind LOBOLE_SOLVER_CLUSTERS=1,
+// default off (docs/plans/joints-as-mates.md#the-solver-first-rigid-clusters):
+// fastened mates and the fixed occurrences form rigid clusters before the
+// loop problem is built, a fastened mate inside one cluster is judged once in
+// closed form and never enters the loop problem, and the loop pass splits at
+// anchored clusters. `SetSolverClusters` overrides the environment for a test
+// (nullopt = back to the environment).
+bool SolverClusters();
+void SetSolverClusters(std::optional<bool> on);
+
 // ---- Flexible sub-assemblies (v129) ----------------------------------------
 // (docs/assemblies/README.md#flexible-sub-assemblies)
 //

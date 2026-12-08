@@ -9,9 +9,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <unordered_set>
 
 #ifdef HAVE_EIGEN
 #include <Eigen/Dense>
@@ -963,7 +965,21 @@ struct Component {
 };
 
 std::vector<Component> SplitIntoComponents(const LoopProblem& p) {
-  // Union-find over occurrence ids; every mate joins its two sides.
+  // Union-find over occurrence ids; every mate joins its two sides. With
+  // `splitAtAnchors` an anchor joins nothing: it stands still in the loop
+  // pass, so what meets only there is independent. A mate is keyed by a side
+  // that moves; one with both sides anchored by its own side, and anchors
+  // unite only through such mates, so the two kinds of root never mix.
+  std::unordered_set<uint64_t> anchored;
+  if (p.splitAtAnchors)
+    for (const auto& [occ, at] : p.anchor)
+      anchored.insert(occ);
+  const auto isAnchored = [&](uint64_t occ) {
+    return anchored.count(occ) != 0;
+  };
+  const auto keyOf = [&](const LoopMate& m) {
+    return isAnchored(m.aOcc) && !isAnchored(m.bOcc) ? m.bOcc : m.aOcc;
+  };
   std::unordered_map<uint64_t, uint64_t> parent;
   const std::function<uint64_t(uint64_t)> find = [&](uint64_t x) -> uint64_t {
     auto it = parent.find(x);
@@ -981,7 +997,8 @@ std::vector<Component> SplitIntoComponents(const LoopProblem& p) {
       parent[ra] = rb;
   };
   for (const LoopMate& m : p.mates)
-    unite(m.aOcc, m.bOcc);
+    if (isAnchored(m.aOcc) == isAnchored(m.bOcc))
+      unite(m.aOcc, m.bOcc);
   // A relation joins its mates' components too. Two fixed occurrences no
   // mate joins are two anchors, so a cam turning in one and its follower's
   // loop grounded on the other were two problems: the relation was a row in
@@ -992,11 +1009,11 @@ std::vector<Component> SplitIntoComponents(const LoopProblem& p) {
     if (!r.terms.empty()) {
       for (const LoopRelation::Term& t : r.terms)
         if (t.mate < p.mates.size())
-          unite(p.mates[r.terms.front().mate].aOcc, p.mates[t.mate].aOcc);
+          unite(keyOf(p.mates[r.terms.front().mate]), keyOf(p.mates[t.mate]));
       continue;
     }
     if (r.mateA < p.mates.size() && r.mateB < p.mates.size())
-      unite(p.mates[r.mateA].aOcc, p.mates[r.mateB].aOcc);
+      unite(keyOf(p.mates[r.mateA]), keyOf(p.mates[r.mateB]));
   }
 
   std::unordered_map<uint64_t, size_t> slot; // component root -> index
@@ -1013,33 +1030,58 @@ std::vector<Component> SplitIntoComponents(const LoopProblem& p) {
 
   std::vector<size_t> subIndexOf(p.mates.size(), 0);
   for (size_t i = 0; i < p.mates.size(); i++) {
-    Component& c = out[slotFor(p.mates[i].aOcc)];
+    Component& c = out[slotFor(keyOf(p.mates[i]))];
     subIndexOf[i] = c.sub.mates.size();
     c.sub.mates.push_back(p.mates[i]);
     c.mateIndex.push_back(i);
   }
+  // Split at anchors, each component carries the anchors it reaches from.
+  std::vector<std::unordered_set<uint64_t>> anchorsOf;
+  const auto needAnchor = [&](size_t slot, uint64_t occ) {
+    if (!isAnchored(occ))
+      return;
+    if (anchorsOf.size() < out.size())
+      anchorsOf.resize(out.size());
+    anchorsOf[slot].insert(occ);
+  };
   for (const LoopTreeEdge& e : p.tree) {
-    Component& c = out[slotFor(e.from)];
-    c.sub.tree.push_back({subIndexOf[e.mate], e.from, e.to, e.reversed});
+    if (isAnchored(e.to))
+      continue; // inside an anchored cluster: it stands as an anchor
+    const size_t slot = slotFor(keyOf(p.mates[e.mate]));
+    needAnchor(slot, e.from);
+    out[slot].sub.tree.push_back(
+        {subIndexOf[e.mate], e.from, e.to, e.reversed});
   }
-  for (size_t i : p.cut)
-    out[slotFor(p.mates[i].aOcc)].sub.cut.push_back(subIndexOf[i]);
-  for (const auto& [occ, at] : p.anchor)
-    out[slotFor(occ)].sub.anchor.emplace_back(occ, at);
+  for (size_t i : p.cut) {
+    const size_t slot = slotFor(keyOf(p.mates[i]));
+    needAnchor(slot, p.mates[i].aOcc);
+    needAnchor(slot, p.mates[i].bOcc);
+    out[slot].sub.cut.push_back(subIndexOf[i]);
+  }
+  if (p.splitAtAnchors) {
+    anchorsOf.resize(out.size());
+    for (size_t k = 0; k < out.size(); k++)
+      for (const auto& [occ, at] : p.anchor)
+        if (anchorsOf[k].count(occ) != 0)
+          out[k].sub.anchor.emplace_back(occ, at);
+  } else {
+    for (const auto& [occ, at] : p.anchor)
+      out[slotFor(occ)].sub.anchor.emplace_back(occ, at);
+  }
   for (const LoopPin& pin : p.pinned) {
     if (pin.mate >= p.mates.size())
       continue;
-    Component& c = out[slotFor(p.mates[pin.mate].aOcc)];
+    Component& c = out[slotFor(keyOf(p.mates[pin.mate]))];
     c.sub.pinned.push_back({subIndexOf[pin.mate], pin.dof, pin.value});
   }
   // Every relation's mates are in one component now (above); the checks
   // stay so a relation naming a mate out of range is skipped, not a row.
   for (const LoopRelation& r : p.relations) {
     if (!r.terms.empty()) {
-      const size_t s0 = slotFor(p.mates[r.terms.front().mate].aOcc);
+      const size_t s0 = slotFor(keyOf(p.mates[r.terms.front().mate]));
       bool one = true;
       for (const LoopRelation::Term& t : r.terms)
-        one = one && slotFor(p.mates[t.mate].aOcc) == s0;
+        one = one && slotFor(keyOf(p.mates[t.mate])) == s0;
       if (!one)
         continue;
       LoopRelation sub = r;
@@ -1048,8 +1090,8 @@ std::vector<Component> SplitIntoComponents(const LoopProblem& p) {
       out[s0].sub.relations.push_back(std::move(sub));
       continue;
     }
-    const size_t sa = slotFor(p.mates[r.mateA].aOcc);
-    const size_t sb = slotFor(p.mates[r.mateB].aOcc);
+    const size_t sa = slotFor(keyOf(p.mates[r.mateA]));
+    const size_t sb = slotFor(keyOf(p.mates[r.mateB]));
     if (sa != sb)
       continue;
     LoopRelation sub = r;
@@ -1135,6 +1177,7 @@ LoopSolution SolveLoops(const LoopProblem& problem) {
   for (const Component& c : SplitIntoComponents(problem)) {
     if (c.sub.cut.empty())
       continue; // a mate TREE: the caller's closed-form placement stands
+    const auto t0 = std::chrono::steady_clock::now();
     const LoopSolution part = SolveComponent(c.sub);
     if (!part.unavailable.empty())
       return part;
@@ -1158,6 +1201,22 @@ LoopSolution SolveLoops(const LoopProblem& problem) {
       sol.solved[c.mateIndex[i]] = part.solved[i];
     for (const auto& [id, m] : part.world)
       sol.world[id] = m;
+    LoopComponentStat st;
+    st.ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0)
+                .count();
+    st.occurrences = static_cast<int>(part.world.size());
+    st.anchors = static_cast<int>(c.sub.anchor.size());
+    st.mates = static_cast<int>(c.sub.mates.size());
+    st.cols = PackDofs(c.sub.mates).cols;
+    st.cuts = static_cast<int>(c.sub.cut.size());
+    st.rows = st.cuts * 6 + static_cast<int>(c.sub.relations.size()) +
+              static_cast<int>(c.sub.pinned.size());
+    st.iterations = part.iterations;
+    st.residualMm = part.residualMm;
+    for (size_t k = 0; k < c.sub.cut.size() && k < 3; k++)
+      st.cutMates.push_back(c.sub.mates[c.sub.cut[k]].id);
+    sol.stats.push_back(std::move(st));
   }
   sol.converged = sol.conflicting.empty() && sol.residualMm < kCloseTolMm;
   return sol;

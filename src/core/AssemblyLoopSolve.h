@@ -151,6 +151,11 @@ struct LoopProblem {
   std::vector<std::pair<uint64_t, glm::dmat4>> anchor; // pinned occ -> world
   std::vector<LoopRelation> relations;
   std::vector<LoopPin> pinned;
+  // Split components at anchors (the rigid-cluster solve, behind
+  // LOBOLE_SOLVER_CLUSTERS): every occurrence in `anchor` stands still in the
+  // loop pass, so two mechanisms that meet only there are two problems. The
+  // caller lists every member of an anchored rigid cluster as an anchor.
+  bool splitAtAnchors = false;
   // Run the tilted-axis diagnosis (DiagnoseLoop) on every component that
   // fails to close. Off by default: it costs one extra solve per
   // axis-carrying mate of a failing component, which a motion study's
@@ -200,6 +205,20 @@ struct LoopLimit {
   bool upper = true;  // the range's max (or the cone), else its min
 };
 
+// What one component's solve cost, for LOBOLE_SOLVER_TRACE.
+struct LoopComponentStat {
+  int occurrences = 0; // placed by its walk, anchors included
+  int anchors = 0;
+  int mates = 0;
+  int cols = 0; // unknowns
+  int rows = 0; // 6 per cut, one per relation and pin
+  int cuts = 0;
+  int iterations = 0;
+  double residualMm = 0.0;
+  double ms = 0.0;
+  std::vector<uint64_t> cutMates; // the first few, to name the component
+};
+
 struct LoopSolution {
   bool ran = false;       // false when there was nothing to close
   bool converged = false; // residual fell under tolerance
@@ -218,6 +237,7 @@ struct LoopSolution {
   std::vector<LoopDiagnosis> diagnoses;
   std::vector<LoopMate> solved;      // `mates` with their DOF updated
   std::unordered_map<uint64_t, glm::dmat4> world; // solved placements
+  std::vector<LoopComponentStat> stats; // one per component with a cut
   // Non-empty when this build has no Eigen: the caller keeps A3 behaviour and
   // says so rather than silently placing something plausible.
   std::string unavailable;
