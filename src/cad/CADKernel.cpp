@@ -8,8 +8,10 @@
 #include "core/Parallel.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -521,6 +523,109 @@ FaceBoxCache& TheFaceBoxCache() {
   return cache;
 }
 
+// FacePlane / FaceAxis by the body's TShape, its location and the face's
+// index (CADKernel.h, SetFaceFrameMemo). The frame is a function of the
+// geometry alone, so the key is the geometry's identity and nothing has to
+// invalidate it: a regen that changes the body hands back a new TShape. The
+// handle keeps the TShape alive, so an address is never recycled under an
+// entry; the ring bounds it, ForgetUnheldShapes empties it with the rest.
+struct FaceFrameCache {
+  struct Key {
+    const TopoDS_TShape* tshape = nullptr;
+    std::array<double, 12> trsf{};
+    int face = -1;
+    int kind = 0; // 0 FacePlane, 1 FaceAxis
+    bool operator==(const Key&) const = default;
+  };
+  struct KeyHash {
+    size_t operator()(const Key& k) const {
+      size_t h = std::hash<const void*>{}(k.tshape);
+      const auto mix = [&h](size_t v) { h = (h ^ v) * 1099511628211ull; };
+      for (const double v : k.trsf)
+        mix(std::hash<double>{}(v));
+      mix(static_cast<size_t>(k.face));
+      mix(static_cast<size_t>(k.kind));
+      return h;
+    }
+  };
+  struct Entry {
+    Handle(TopoDS_TShape) keepAlive;
+    bool ok = false;
+    glm::dvec3 a{0.0}, b{0.0}, c{0.0};
+  };
+  static constexpr size_t kCapacity = 16384;
+  std::mutex mutex;
+  std::unordered_map<Key, Entry, KeyHash> entries;
+  std::deque<Key> order;
+
+  static Key KeyOf(const TopoDS_Shape& shape, int face, int kind) {
+    Key k;
+    k.tshape = shape.TShape().get();
+    const gp_Trsf t = shape.Location().Transformation();
+    for (int r = 1; r <= 3; r++)
+      for (int c = 1; c <= 4; c++)
+        k.trsf[(r - 1) * 4 + (c - 1)] = t.Value(r, c);
+    k.face = face;
+    k.kind = kind;
+    return k;
+  }
+  bool Find(const Key& k, Entry& out) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = entries.find(k);
+    if (it == entries.end())
+      return false;
+    out = it->second;
+    return true;
+  }
+  void Store(const Key& k, Entry e) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (entries.find(k) == entries.end()) {
+      order.push_back(k);
+      while (order.size() > kCapacity) {
+        entries.erase(order.front());
+        order.pop_front();
+      }
+    }
+    entries[k] = std::move(e);
+  }
+  size_t Size() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return entries.size();
+  }
+};
+
+FaceFrameCache& TheFaceFrameCache() {
+  static FaceFrameCache cache;
+  return cache;
+}
+
+std::atomic<int> g_faceFrameMemo{-1};
+thread_local size_t t_faceFramesComputed = 0;
+
+// The frame `compute` makes, from the memo when it is on and has it.
+template <class Compute>
+bool MemoFaceFrame(const TopoDS_Shape& shape, int face, int kind, glm::dvec3& a,
+                   glm::dvec3& b, glm::dvec3& c, Compute&& compute) {
+  const bool memo = CADShape::FaceFrameMemo();
+  FaceFrameCache::Key key;
+  if (memo) {
+    key = FaceFrameCache::KeyOf(shape, face, kind);
+    if (FaceFrameCache::Entry e; TheFaceFrameCache().Find(key, e)) {
+      if (e.ok) {
+        a = e.a;
+        b = e.b;
+        c = e.c;
+      }
+      return e.ok;
+    }
+  }
+  ++t_faceFramesComputed;
+  const bool ok = compute();
+  if (memo)
+    TheFaceFrameCache().Store(key, {shape.TShape(), ok, a, b, c});
+  return ok;
+}
+
 } // namespace
 
 void CADShape::RememberTightBox(const CADShape& shape, const glm::dvec3& min,
@@ -562,6 +667,26 @@ void CADShape::ForgetSharedTightBoxes() {
 
 size_t CADShape::SharedFaceBoxCount() { return TheFaceBoxCache().Size(); }
 
+void CADShape::SetFaceFrameMemo(std::optional<bool> on) {
+  g_faceFrameMemo.store(on ? (*on ? 1 : 0) : -1);
+}
+
+bool CADShape::FaceFrameMemo() {
+  if (const int o = g_faceFrameMemo.load(); o >= 0)
+    return o == 1;
+  static const bool env = [] {
+    const char* v = std::getenv("LOBOLE_FACE_FRAME_MEMO");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return env;
+}
+
+size_t CADShape::FaceFramesComputedOnThisThread() {
+  return t_faceFramesComputed;
+}
+
+size_t CADShape::SharedFaceFrameCount() { return TheFaceFrameCache().Size(); }
+
 CADShape::HeldCounts CADShape::MemoHeldShapes() {
   HeldCounts n;
   {
@@ -576,6 +701,12 @@ CADShape::HeldCounts CADShape::MemoHeldShapes() {
     for (const auto& [key, entry] : b.entries)
       n[key.tshape]++;
   }
+  {
+    FaceFrameCache& r = TheFaceFrameCache();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    for (const auto& [key, entry] : r.entries)
+      n[key.tshape]++;
+  }
   FaceBoxCache& f = TheFaceBoxCache();
   std::lock_guard<std::mutex> lock(f.mutex);
   for (const auto& [key, entry] : f.entries)
@@ -587,7 +718,8 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   VolumeCache& v = TheVolumeCache();
   LocatedBoxCache& b = TheLocatedBoxCache();
   FaceBoxCache& f = TheFaceBoxCache();
-  std::scoped_lock lock(v.mutex, b.mutex, f.mutex);
+  FaceFrameCache& r = TheFaceFrameCache();
+  std::scoped_lock lock(v.mutex, b.mutex, f.mutex, r.mutex);
   // How many handles the three memos hold on each TShape: an entry goes
   // when those, and what `alsoHeld` counts, are all the handles there are.
   std::unordered_map<const TopoDS_TShape*, size_t> ours;
@@ -597,6 +729,8 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
     ours[key.tshape]++;
   for (const auto& [key, entry] : f.entries)
     ours[entry.keepAlive.TShape().get()]++;
+  for (const auto& [key, entry] : r.entries)
+    ours[key.tshape]++;
   std::unordered_set<const TopoDS_TShape*> gone;
   for (const auto& [t, n] : ours) {
     const Standard_Transient* h = t;
@@ -622,6 +756,10 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   std::erase_if(f.entries, [&](const auto& e) {
     return gone.contains(e.second.keepAlive.TShape().get());
   });
+  std::erase_if(r.entries,
+                [&](const auto& e) { return gone.contains(e.first.tshape); });
+  std::erase_if(r.order,
+                [&](const auto& k) { return gone.contains(k.tshape); });
   return gone.size();
 }
 
@@ -1346,6 +1484,15 @@ bool CADShape::FacePlane(int faceIndex, glm::dvec3& center, glm::dvec3& normal,
                          glm::dvec3& uAxis) const {
   if (!IsValid() || faceIndex < 0)
     return false;
+  return MemoFaceFrame(m_shape, faceIndex, 0, center, normal, uAxis, [&] {
+    return FacePlaneComputed(faceIndex, center, normal, uAxis);
+  });
+}
+
+bool CADShape::FacePlaneComputed(int faceIndex, glm::dvec3& center,
+                                 glm::dvec3& normal, glm::dvec3& uAxis) const {
+  if (!IsValid() || faceIndex < 0)
+    return false;
 
   // Walk to the face in the same order GenerateMesh / the ElementMap use.
   int i = 0;
@@ -1430,6 +1577,15 @@ bool CADShape::FaceExtent(int faceIndex, const glm::dvec3& origin,
 
 bool CADShape::FaceAxis(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
                         glm::dvec3& xAxis) const {
+  if (!IsValid() || faceIndex < 0)
+    return false;
+  return MemoFaceFrame(m_shape, faceIndex, 1, origin, axis, xAxis, [&] {
+    return FaceAxisComputed(faceIndex, origin, axis, xAxis);
+  });
+}
+
+bool CADShape::FaceAxisComputed(int faceIndex, glm::dvec3& origin,
+                                glm::dvec3& axis, glm::dvec3& xAxis) const {
   if (!IsValid() || faceIndex < 0)
     return false;
 

@@ -2041,3 +2041,60 @@ TEST_CASE("a copy made before the box was paid for reads it",
                    "not measured again is the shared memo's count");
   CADShape::ForgetSharedTightBoxes();
 }
+
+TEST_CASE("a face frame is remembered by the body's identity, to the bit",
+          "[kernel][face_frame]") {
+  // PROTOTYPE (CADShape::SetFaceFrameMemo): a mate connector on a face asks
+  // for its frame -- the face centroid, an area integral -- on every solve.
+  const CADShape cyl = CADKernel::Instance().CreateCylinder(
+      glm::dvec3(3, -2, 7), glm::dvec3(1, 0.2, 0), 4.0, 25.0);
+  const int faces = cyl.FaceCount();
+  REQUIRE(faces == 3);
+  struct Frame {
+    bool plane = false, axis = false;
+    glm::dvec3 p[3], a[3];
+  };
+  const auto read = [&](const CADShape& s) {
+    std::vector<Frame> out(static_cast<size_t>(faces));
+    for (int f = 0; f < faces; f++) {
+      Frame& r = out[static_cast<size_t>(f)];
+      r.plane = s.FacePlane(f, r.p[0], r.p[1], r.p[2]);
+      r.axis = s.FaceAxis(f, r.a[0], r.a[1], r.a[2]);
+    }
+    return out;
+  };
+  const auto same = [](const std::vector<Frame>& x,
+                       const std::vector<Frame>& y) {
+    for (size_t f = 0; f < x.size(); f++) {
+      if (x[f].plane != y[f].plane || x[f].axis != y[f].axis)
+        return false;
+      for (int k = 0; k < 3; k++)
+        if ((x[f].plane && x[f].p[k] != y[f].p[k]) ||
+            (x[f].axis && x[f].a[k] != y[f].a[k]))
+          return false;
+    }
+    return true;
+  };
+  CADShape::SetFaceFrameMemo(false);
+  const std::vector<Frame> cold = read(cyl);
+  CADShape::SetFaceFrameMemo(true);
+  const size_t before = CADShape::FaceFramesComputedOnThisThread();
+  const std::vector<Frame> first = read(cyl);
+  CHECK(CADShape::FaceFramesComputedOnThisThread() - before ==
+        static_cast<size_t>(2 * faces));
+  CHECK(same(cold, first));
+  // Another CADShape holding the same TShape at the same place: no frame is
+  // computed again, and the answer is the same bits.
+  const CADShape copy = cyl;
+  const size_t mid = CADShape::FaceFramesComputedOnThisThread();
+  CHECK(same(read(copy), cold));
+  CHECK(CADShape::FaceFramesComputedOnThisThread() == mid);
+  // Placed elsewhere it is another key, and another answer.
+  const CADShape moved =
+      cyl.Transformed(glm::translate(glm::dmat4(1.0), glm::dvec3(0, 0, 5)));
+  const std::vector<Frame> there = read(moved);
+  CHECK(CADShape::FaceFramesComputedOnThisThread() - mid ==
+        static_cast<size_t>(2 * faces));
+  CHECK_FALSE(same(there, cold));
+  CADShape::SetFaceFrameMemo(std::nullopt);
+}
