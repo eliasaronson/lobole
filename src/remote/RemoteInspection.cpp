@@ -3598,7 +3598,8 @@ InsertionCall ReadInsertionCall(ui::AppState& state, const json& p,
                              "' has no axis to slide along (accepted: "
                              "revolute, cylindrical, slider, fastened -- "
                              "the axis is its frame's Z)");
-  const auto frame = ui::ConnectorWorldFrame(state, mate->a);
+  const auto frame =
+      ui::ConnectorWorldFrame(state, mate->a, mate->joint.has_value());
   if (!frame)
     throw std::runtime_error("check_insertion: mate '" + mate->name +
                              "' has no frame to read its axis from");

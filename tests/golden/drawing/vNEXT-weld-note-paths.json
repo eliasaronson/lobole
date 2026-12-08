@@ -1,0 +1,64 @@
+{
+  "format": "designer-document",
+  "version": 269,
+  "kind": "drawing",
+  "sheet": {
+    "size": "a3",
+    "landscape": true,
+    "title_block": {
+      "project": "Bracket",
+      "document": "Weldment"
+    }
+  },
+  "views": [
+    {
+      "id": 1,
+      "name": "front",
+      "source": 4,
+      "orientation": "front",
+      "scale": 1.0,
+      "position": [
+        200.0,
+        150.0
+      ],
+      "show_hidden": false,
+      "quality": "exact",
+      "hidden": [],
+      "hidden_welds": [
+        [
+          3,
+          8
+        ],
+        [
+          6
+        ]
+      ]
+    }
+  ],
+  "dims": [],
+  "notes": [
+    {
+      "id": 2,
+      "text": "",
+      "pos": [
+        240.0,
+        190.0
+      ],
+      "view": 1,
+      "leader": {
+        "view": 1,
+        "end": 0,
+        "occurrence": 2,
+        "edge": {
+          "feature_id": 1,
+          "element": "1/edge4"
+        }
+      },
+      "style": "weld",
+      "joint": [
+        3,
+        7
+      ]
+    }
+  ]
+}

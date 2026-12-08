@@ -9,15 +9,19 @@ A tab on a tube, placed where it belongs and held by nothing:
 
 - check_attachment lists it floating, touching the tube, and the `attached`
   requirement fails naming it;
-- add_joint refuses an unknown kind (naming the six), a side that names no
-  face, and two faces a millimetre apart (naming the gap);
-- a weld whose faces touch holds it: the check passes, the requirement
-  passes, list_joints reads the gap, `bom` lists the weldment;
-- remove_joint, and it floats again; a second fixed part held by nothing
+- add_mate {joint} refuses an unknown kind (naming the six), a side that
+  names no face, two faces a millimetre apart (naming the gap), and a
+  number its pose is read for;
+- a weld mate whose faces touch holds it: the check passes, the
+  requirement passes, list_mates reads the joint, `bom` lists the weldment;
+  fixed and lifted a millimetre, the weld is held apart -- said by the move
+  and by solve_assembly, not an error -- and the check refuses it with its
+  gap; set_mate changes its weld;
+- remove_mate, and it floats again; a second fixed part held by nothing
   makes the default ground refuse, and `ground` names it;
-- add_joint with no faces joins the two where they touch: found, refused
-  with the gap when they are apart, refused naming the candidates when a
-  bar lies across two rails alike, and `all` joins each;
+- add_mate {joint} with no faces joins the two where they touch: found,
+  refused with the gap when they are apart, refused naming the candidates
+  when a bar lies across two rails alike, and `all` joins each;
 - check_attachment runs as an `attachment` job (held here by
   LOBOLE_TEST_ATTACHMENT_MS, so the smoke sees it): background_jobs lists
   it while the call waits, and a cancel refuses the call, saying so.
@@ -102,52 +106,81 @@ def main():
         expect(any("'Tab'" in f for f in row.get("findings", [])) or
                "'Tab'" in str(row), row)
 
-        # ---- add_joint's refusals ----------------------------------------
+        # ---- add_mate {joint}'s refusals ----------------------------------
         side_a = {"occurrence": t.id, "face": top}
         side_b = {"occurrence": b.id, "face": under}
-        refused(a, "add_joint", "weld, braze, bond, press, clamp, clip",
-                kind="glue", a=side_a, b=side_b)
-        refused(a, "add_joint", "`face` is {feature_id, element}",
-                kind="weld", a=side_a, b={"occurrence": b.id, "face": 7})
-        refused(a, "add_joint", "names nothing", kind="weld", a=side_a,
-                b={"occurrence": 999, "face": under})
+
+        def weld(**kw):
+            return dict(joint={"kind": kw.pop("kind", "weld")}, **kw)
+
+        refused(a, "add_mate", "weld, braze, bond, press, clamp, clip",
+                **weld(kind="glue", a=side_a, b=side_b))
+        refused(a, "add_mate", "`face` is {feature_id, element}",
+                **weld(a=side_a, b={"occurrence": b.id, "face": 7}))
+        refused(a, "add_mate", "names nothing",
+                **weld(a=side_a, b={"occurrence": 999, "face": under}))
+        refused(a, "add_mate", "not taken with a joint",
+                **weld(a=side_a, b=side_b, offset=2.0))
         a.call("set_occurrence_transform", id=b.id,
                transform={"position": [40, 0, 21]})
-        why = refused(a, "add_joint", "1.000 mm apart", kind="weld",
-                      a=side_a, b=side_b)
+        why = refused(a, "add_mate", "1.000 mm apart",
+                      **weld(a=side_a, b=side_b))
         expect("touch" in why, why)
         # Where they touch, asked of parts a millimetre apart: the gap.
-        refused(a, "add_joint", "1.000 mm apart", kind="weld",
-                a={"occurrence": t.id}, b={"occurrence": b.id})
+        refused(a, "add_mate", "1.000 mm apart",
+                **weld(a={"occurrence": t.id}, b={"occurrence": b.id}))
         a.call("set_occurrence_transform", id=b.id,
                transform={"position": [40, 0, 20]})
+        expect(len(a.call("list_mates")["mates"]) == 0, "nothing added")
 
         # ---- The weld holds it -------------------------------------------
-        j = a.call("add_joint", kind="weld", a=side_a, b=side_b,
-                   name="Tab weld")
+        j = a.call("add_mate", name="Tab weld", **weld(a=side_a, b=side_b))
         expect(j["gap_mm"] < 1e-6 and j["kind"] == "weld", j)
+        expect(j["joint"] == {"kind": "weld"} and j["type"] == "fastened", j)
         r = a.call("check_attachment")
         expect(r["ok"] and r["credited"] == {"weld": 1}, r)
         row = requirement_state(a, "held")
         expect(row["state"] == "pass", f"now held: {row}")
-        joints = a.call("list_joints")["joints"]
-        expect(len(joints) == 1 and joints[0]["name"] == "Tab weld", joints)
+        mates = a.call("list_mates")["mates"]
+        expect(len(mates) == 1 and mates[0]["name"] == "Tab weld" and
+               mates[0]["joint"]["kind"] == "weld" and
+               mates[0]["status"] == "holding", mates)
         bom = a.call("bom")
         expect(bom.get("weldments") == [{"parts": ["Tube", "Tab"]}], bom)
+        # Its weld, stated and unstated.
+        s1 = a.call("set_mate", id=j["id"],
+                    joint={"kind": "weld", "weld": {"form": "fillet",
+                                                    "a_mm": 3}})
+        expect(s1["joint"]["weld"] == {"form": "fillet", "a_mm": 3.0}, s1)
+        refused(a, "set_mate", "only a weld carries",
+                id=j["id"], joint={"kind": "bond", "weld": {"form": "butt"}})
+        a.call("set_mate", id=j["id"], joint={"kind": "weld"})
 
-        # A millimetre off the tube, the weld is refused with its gap.
-        a.call("set_occurrence_transform", id=b.id,
-               transform={"position": [40, 0, 21]})
-        r = a.call("check_attachment")
+        # Fixed and lifted a millimetre off the tube: the weld is held
+        # apart -- said by the move and by solve_assembly, and not an error
+        # -- and the check refuses it with its gap.
+        a.call("set_occurrence_fixed", id=b.id, fixed=True)
+        moved = a.call("set_occurrence_transform", id=b.id,
+                       transform={"position": [40, 0, 21]})
+        expect(moved["solve"]["errored_mates"] == 0 and
+               moved["solve"]["held_apart"] == [j["id"]], moved)
+        solved = a.call("solve_assembly")
+        expect(solved["errored_mates"] == 0 and
+               solved["held_apart_mates"] == [j["id"]] and
+               solved["mates"][0]["status"] == "held_apart" and
+               "'Tube'" in solved["mates"][0]["error"] and
+               "'Tab'" in solved["mates"][0]["error"], solved)
+        r = a.call("check_attachment", ground=["Tube"])
         expect(not r["ok"], r)
         expect(r["refused"][0]["kind"] == "weld" and
                abs(r["refused"][0]["gap_mm"] - 1.0) < 1e-6, r["refused"])
         a.call("set_occurrence_transform", id=b.id,
                transform={"position": [40, 0, 20]})
+        a.call("set_occurrence_fixed", id=b.id, fixed=False)
 
         # ---- Removed, it floats again; two fixed pieces need a ground ------
-        a.call("remove_joint", id=j["id"])
-        refused(a, "remove_joint", "no joint", id=j["id"])
+        a.call("remove_mate", id=j["id"])
+        refused(a, "remove_mate", "no such mate", id=j["id"])
         expect(not a.call("check_attachment")["ok"], "floats again")
         a.call("set_occurrence_fixed", id=b.id, fixed=True)
         refused(a, "check_attachment", "Name the ground")
@@ -159,12 +192,12 @@ def main():
 
         # ---- Joined where they touch -------------------------------------
         a.call("set_occurrence_fixed", id=b.id, fixed=False)
-        j = a.call("add_joint", kind="weld", a={"occurrence": t.id},
-                   b={"occurrence": b.id})
+        j = a.call("add_mate", **weld(a={"occurrence": t.id},
+                                      b={"occurrence": b.id}))
         expect(j["faces"]["a"] == top and j["faces"]["b"] == under, j)
         expect(abs(j["faces"]["contact_mm2"] - 400.0) < 5.0, j)
         expect(a.call("check_attachment")["ok"], "held by the found weld")
-        a.call("remove_joint", id=j["id"])
+        a.call("remove_mate", id=j["id"])
         rails = a.part("Rails")
         rails.box("Top", width=20, depth=20, height=20, at=(0, 0),
                   centered=False, name="Left")
@@ -176,13 +209,17 @@ def main():
         rig2 = a.assembly("Rail rig")
         on = rig2.place(rails, fixed=True)
         across = rig2.place(bar, at=(5, 0, 20))
-        why = refused(a, "add_joint", "face pairs alike", kind="bond",
-                      a={"occurrence": on.id}, b={"occurrence": across.id})
+        why = refused(a, "add_mate", "face pairs alike",
+                      **weld(kind="bond", a={"occurrence": on.id},
+                             b={"occurrence": across.id}))
         expect("all: true" in why, why)
-        j = a.call("add_joint", kind="bond", a={"occurrence": on.id},
-                   b={"occurrence": across.id}, all=True)
+        j = a.call("add_mate", all=True,
+                   **weld(kind="bond", a={"occurrence": on.id},
+                          b={"occurrence": across.id}))
         expect(len(j["joints"]) == 2, j)
-        expect(len(a.call("list_joints")["joints"]) == 2, "two bonds")
+        mates = a.call("list_mates")["mates"]
+        expect(len(mates) == 2 and
+               all(m["joint"]["kind"] == "bond" for m in mates), mates)
 
         # ---- A job: listed while the call waits, and cancelled -------------
         r = a.call("check_attachment")

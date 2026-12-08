@@ -10,6 +10,7 @@
 #include "ui/DrawingActions.h"
 #include "ui/DrawingAnnotate.h"
 #include "ui/DrawingSheet.h"
+#include "ui/JointTool.h" // AddJointMates
 #include "ui/VariableActions.h"
 
 #include <chrono>
@@ -677,9 +678,8 @@ void RegisterDrawingGuiTests(ImGuiTestEngine* engine) {
     const attach::Touching touch =
         attach::TouchingFaces(leaves[*la], leaves[*lb]);
     IM_CHECK(!touch.pairs.empty());
-    Joint j;
+    Mate j;
     j.name = "Fillet";
-    j.kind = JointKind::Weld;
     j.a.occurrenceId = up;
     j.a.anchor.face = touch.pairs.front().a;
     j.b.occurrenceId = base;
@@ -687,8 +687,9 @@ void RegisterDrawingGuiTests(ImGuiTestEngine* engine) {
     WeldSpec w;
     w.form = WeldForm::Fillet;
     w.aMm = 4.0;
-    j.weld = w;
-    s_App->assembly->AddJoint(j);
+    j.joint = MateJoint{JointKind::Weld, w};
+    std::string why;
+    IM_CHECK(!ui::AddJointMates(*s_App, {j}, &why).empty());
     ctx->Yield(2);
     ui::SetActivePart(*s_App, ui::AddDrawing(*s_App, "Sheet"));
     ctx->Yield(3);

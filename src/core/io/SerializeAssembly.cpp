@@ -459,6 +459,29 @@ Connector ConnectorFromJson(const json& j) {
 
 Connector ParseConnector(const json& j) { return ConnectorFromJson(j); }
 
+MateType MateTypeNamed(const std::string& s) { return MateTypeFromString(s); }
+
+// What a joint mate's sides and type must be, read or made: a face on each
+// side (a joint joins material), and a weld, a braze or a bond does not
+// move.
+void CheckJointMate(const Mate& m) {
+  if (!m.joint)
+    return;
+  for (const Connector* c : {&m.a, &m.b})
+    if (c->anchor.origin || c->anchor.frameId != 0 || !c->anchor.face.IsSet())
+      throw std::runtime_error(
+          "joint mate " + std::to_string(m.id) +
+          ": each side names a FACE (a joint joins material), not an origin "
+          "or a frame");
+  if (m.type != MateType::Fastened &&
+      (m.joint->kind == JointKind::Weld || m.joint->kind == JointKind::Braze ||
+       m.joint->kind == JointKind::Bond))
+    throw std::runtime_error(
+        std::string("a ") + JointKindToString(m.joint->kind) +
+        " does not move: its mate is fastened (a press fit or a clip may "
+        "turn or slide)");
+}
+
 json MateToJson(const Mate& m) {
   json j;
   j["type"] = "Mate";
@@ -498,6 +521,8 @@ json MateToJson(const Mate& m) {
     WriteExprRadians(limits, "cone", *m.coneRad);
   if (!limits.empty())
     j["limits"] = std::move(limits);
+  if (m.joint) // vNEXT
+    j["joint"] = MateJointToJson(*m.joint);
   return j;
 }
 
@@ -507,7 +532,7 @@ Mate MateFromJson(const json& j) {
                              {"type", "id", "name", "mate_type", "a", "b",
                               "flipped", "rotation", "rotation_expr", "offset",
                               "offset_expr", "dx", "dx_expr", "dy", "dy_expr",
-                              "ball_rotation", "limits"},
+                              "ball_rotation", "limits", "joint"},
                              "mate");
   Mate m;
   m.id = j.at("id").get<uint64_t>();
@@ -569,6 +594,10 @@ Mate MateFromJson(const json& j) {
     // set_mate refuses it: loaded quietly it would hold the wrong value.
     if (std::string why = assembly::MateRangeProblem(m); !why.empty())
       throw std::runtime_error(why);
+  }
+  if (j.contains("joint")) { // vNEXT
+    m.joint = MateJointFromJson(j.at("joint"));
+    CheckJointMate(m);
   }
   return m;
 }
@@ -1201,43 +1230,57 @@ WeldSpec WeldSpecFromJson(const json& j) {
   return w;
 }
 
-json JointToJson(const Joint& joint) {
-  json j;
-  j["type"] = "Joint";
-  j["id"] = joint.id;
-  j["name"] = joint.name;
-  j["kind"] = JointKindToString(joint.kind);
-  j["a"] = ConnectorToJson(joint.a);
-  j["b"] = ConnectorToJson(joint.b);
+json MateJointToJson(const MateJoint& joint) {
+  json j{{"kind", JointKindToString(joint.kind)}};
   if (joint.weld) // v254
     j["weld"] = WeldSpecToJson(*joint.weld);
   return j;
 }
 
-Joint JointFromJson(const json& j) {
+MateJoint MateJointFromJson(const json& j) {
+  if (!j.is_object())
+    throw std::runtime_error("a mate's joint is an object {kind, weld?}, not " +
+                             j.dump());
+  readctx::RefuseUnknownKeys(j, {"kind", "weld"}, "mate joint");
+  if (!j.contains("kind") || !j.at("kind").is_string())
+    throw std::runtime_error("a mate's joint needs `kind`: one of " +
+                             NameList(kJointKinds));
+  MateJoint out;
+  out.kind = JointKindFromString(j.at("kind").get<std::string>());
+  if (j.contains("weld") && !j.at("weld").is_null()) {
+    if (out.kind != JointKind::Weld)
+      throw std::runtime_error(
+          std::string("only a weld carries `weld`, and this joint is a ") +
+          JointKindToString(out.kind));
+    out.weld = WeldSpecFromJson(j.at("weld"));
+  }
+  return out;
+}
+
+Mate JointMateFromOldJson(const json& j) {
   readctx::RequireTag(j, "Joint", "joint");
   readctx::RefuseUnknownKeys(
       j, {"type", "id", "name", "kind", "a", "b", "weld"}, "joint");
-  Joint joint;
-  joint.id = j.at("id").get<uint64_t>();
-  joint.name = j.value("name", std::string{});
+  Mate m;
+  m.id = j.at("id").get<uint64_t>();
+  m.name = j.value("name", std::string{});
+  m.type = MateType::Fastened;
+  MateJoint joint;
   joint.kind = JointKindFromString(j.at("kind").get<std::string>());
-  joint.a = ConnectorFromJson(j.at("a"));
-  joint.b = ConnectorFromJson(j.at("b"));
+  m.a = ConnectorFromJson(j.at("a"));
+  m.b = ConnectorFromJson(j.at("b"));
   if (j.contains("weld")) { // v254
     if (joint.kind != JointKind::Weld)
-      throw std::runtime_error("joint " + std::to_string(joint.id) +
+      throw std::runtime_error("joint " + std::to_string(m.id) +
                                ": only a weld carries `weld`, and this is a " +
                                JointKindToString(joint.kind));
     joint.weld = WeldSpecFromJson(j.at("weld"));
   }
-  for (const Connector* c : {&joint.a, &joint.b})
-    if (c->anchor.origin || c->anchor.frameId != 0 || !c->anchor.face.IsSet())
-      throw std::runtime_error(
-          "joint " + std::to_string(joint.id) +
-          ": each side names a FACE (a joint joins material), not an origin "
-          "or a frame");
-  return joint;
+  m.joint = joint;
+  CheckJointMate(m);
+  // It placed nothing: where its parts stand is the pose it holds.
+  m.derivePose = true;
+  return m;
 }
 
 // A route (v260, docs/assemblies/routing.md#saved-form): its kind, its

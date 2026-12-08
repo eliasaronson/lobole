@@ -200,8 +200,9 @@ struct DrawingView {
   uint64_t explodedView = 0;
   // The weld joints of an assembly source this view leaves without a weld
   // note (v254): layout_weld_notes skips them, set_weld_note shows one
-  // again (docs/drawings/README.md#weld-notes).
-  std::vector<uint64_t> hiddenWelds;
+  // again (docs/drawings/README.md#weld-notes). Each a joint mate's PATH
+  // (vNEXT): the placement ids down to the document holding it, then its id.
+  std::vector<std::vector<uint64_t>> hiddenWelds;
   // A flattened harness of one of the source assembly's routes (v264).
   HarnessSpec harness;
 };
@@ -298,9 +299,11 @@ struct DrawingNote {
   // A frame stacked with this dimension's value instead of standing at
   // `pos` with a leader (v151). 0 = not attached.
   uint64_t attachDim = 0;
-  // Style Weld only (v254): the joint of the view's assembly it is the
-  // symbol of. `pos` is the middle of its reference line.
-  uint64_t joint = 0;
+  // Style Weld only (v254): the joint mate of the view's assembly it is the
+  // symbol of, by path (vNEXT): the placement ids down to the document that
+  // holds it, then the mate's id -- [id] for one of the assembly's own.
+  // `pos` is the middle of its reference line.
+  std::vector<uint64_t> joint;
 };
 
 // An owner whose expressions do not stand after an evaluation: its label

@@ -202,7 +202,7 @@ bool PickAssemblyFace(AppState& state, const Ray& ray, AssemblyFacePick& out) {
 }
 
 std::optional<glm::dmat4> ConnectorWorldFrame(AppState& state,
-                                              const Connector& c) {
+                                              const Connector& c, bool joint) {
   if (!state.assembly)
     return std::nullopt;
   const assembly::PartResolver resolve = PartResolverFor(state);
@@ -210,7 +210,8 @@ std::optional<glm::dmat4> ConnectorWorldFrame(AppState& state,
   // sub-assembly (innerPath) resolves here as it does in the solve: without
   // it `derive` refused every such connector.
   const auto local = assembly::ConnectorLocalFrame(
-      c, *state.assembly, resolve, nullptr, AssemblyResolverFor(state));
+      c, *state.assembly, resolve, nullptr, AssemblyResolverFor(state),
+      /*followModified=*/false, /*prints=*/nullptr, joint);
   if (!local)
     return std::nullopt;
   const Occurrence* occ = state.assembly->FindById(c.occurrenceId);
@@ -221,8 +222,10 @@ std::optional<glm::dmat4> ConnectorWorldFrame(AppState& state,
 
 bool DeriveMateFromPlacement(AppState& state, Mate& mate,
                              assembly::MateDerive how) {
-  const auto wa = ConnectorWorldFrame(state, mate.a);
-  const auto wb = ConnectorWorldFrame(state, mate.b);
+  // A joint mate's frames stand on its faces' surfaces (MateConnectorFrame).
+  const bool joint = mate.joint.has_value();
+  const auto wa = ConnectorWorldFrame(state, mate.a, joint);
+  const auto wb = ConnectorWorldFrame(state, mate.b, joint);
   if (!wa || !wb)
     return false;
   // What the solver will compose: world(b's frame) = world(a's frame) *
@@ -247,8 +250,8 @@ std::vector<uint64_t> KeepFreeDofsOfPlacement(AppState& state,
       continue;
     if (m.type == MateType::Fastened)
       continue;
-    const auto wa = ConnectorWorldFrame(state, m.a);
-    const auto wb = ConnectorWorldFrame(state, m.b);
+    const auto wa = ConnectorWorldFrame(state, m.a, m.joint.has_value());
+    const auto wb = ConnectorWorldFrame(state, m.b, m.joint.has_value());
     if (!wa || !wb)
       continue;
     // world(b) = world(a) * T(dx, dy, offset) * Rz(rotation) * B * Flip

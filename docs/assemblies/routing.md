@@ -20,8 +20,8 @@ drawn [flat on a sheet](#the-harness-drawing) with its wire table.
 
 ## The route
 
-`Route` (`src/core/Occurrence.h`) sits in `AssemblyDocument` beside `Joint`
-and `Mate`, in the same id space, and assembly undo snapshots it with
+`Route` (`src/core/Occurrence.h`) sits in `AssemblyDocument` beside `Mate`,
+in the same id space, and assembly undo snapshots it with
 everything else. It holds:
 
 - `kind`: `rigid`, `hose` or `cable`. Anything else is refused naming the
@@ -597,8 +597,9 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
     every call of a batch);
   - a mate to it is refused, as is moving, unfixing or removing its
     occurrence (`remove_route` removes the route, its occurrence and its
-    part). A joint to it is taken: it places nothing, and says what holds
-    a part the run carries (a clamp on a hose).
+    part). A joint mate to it is taken: it holds, never drives
+    ([holding mates](solver.md#holding-mates)), so a clamp on a hose that
+    nothing else places follows the run.
 - `check_attachment` reads a built route as a hold
   ([joints and attachment](README.md#joints-and-attachment)): its part is
   held by the parts its stops are frames of, and holds them to each other,

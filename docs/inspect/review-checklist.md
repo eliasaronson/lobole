@@ -50,7 +50,8 @@ look at a picture. The MCP `modeling-workflow` prompt (also
 - [ ] `contact_report`: `connected` is true. Anything in its own component
       is floating.
 - [ ] `check_attachment`: `ok`, nothing `floating`. Touching is not
-      holding: every part reaches the ground through a joint (`add_joint`),
+      holding: every part reaches the ground through a joint mate
+      (`add_mate {joint}`),
       a screw or a seat
       ([joints and attachment](../assemblies/README.md#joints-and-attachment)).
 - [ ] `contact_report`: `clashes` and `near_misses` empty. A 0.1–1 mm gap is

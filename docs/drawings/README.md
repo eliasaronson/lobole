@@ -752,9 +752,11 @@ every row of the sheet's parts list, round the views it is given:
 
 An assembly's weld joints ([joints](../assemblies/README.md#joints-and-attachment))
 go on its drawing as weld symbols, ISO 2553 style (system A): a note of
-style `weld` naming its `joint`. Everything it says is read from the joint
-whenever it is resolved, as a balloon's number is from the parts list, so
-`set_joint_weld` redraws it with no new layout:
+style `weld` naming its `joint` mate by PATH -- the placement ids down to
+the document that holds it, then the mate's id (`[id]` for the assembly's
+own). Everything it says is read from the joint whenever it is resolved, as
+a balloon's number is from the parts list, so `set_mate {joint}` redraws it
+with no new layout:
 
 - **What it draws.** An arrow line to the weld's toe, a reference line, and
   on it the elementary symbol of the joint's
@@ -782,23 +784,26 @@ whenever it is resolved, as a balloon's number is from the parts list, so
   that side's own offset: the arrow lands on an upright's foot where the
   upright stands, or on the plate's top where the foot was.
 - **Placing them.** `layout_weld_notes {views}`
-  (`ui::LayoutDrawingWeldNotes`) puts one on every weld joint of the views'
-  assembly, on the view that draws the most of its toe visibly, on the same
+  (`ui::LayoutDrawingWeldNotes`) puts one on every weld joint mate of the
+  views' assembly -- its own and every placed sub-assembly's, once per
+  placement (`attach::JointMates`) -- on the view that draws the most of its toe visibly, on the same
   rings round the view as balloons (`drawing::LayoutBalloons`, each note a
   balloon as wide as it is). The weld notes on those views are replaced; a
   joint no view shows a toe of is `unplaced`, saying so (hidden by the
   view, behind another part, or seen end on). In the GUI, **Lay out weld
   notes** in a view row's menu.
-- **Hiding one.** `set_weld_note {view, joint, shown: false}` removes it and
-  lists the joint in the view's `hidden_welds`, so a later layout leaves it
+- **Hiding one.** `set_weld_note {view, joint, shown: false}` (`joint` an
+  id, or a path) removes it and lists the joint's path in the view's
+  `hidden_welds`, so a later layout leaves it
   off; `shown: true` places it again. `add_drawing_note` refuses the style:
   a weld note is a joint's.
 - **Listing them.** `list_drawing_notes` gives each with its `joint` and
   its words as `resolved_text` ("a4 fillet, 60 long, both sides").
 
-Only the joints of the view's own assembly: a placed sub-assembly is drawn
-as one unit, and a leader cannot name a leaf inside it. A weldment's welds
-go on its own drawing, as they usually do. Joints of other
+A weld inside a placed sub-assembly is noted by its path, but its leader
+is read through the placement's own lines, which do not tell its leaves
+apart: a leader cannot name a leaf inside it, so such a weld may be
+`unplaced`. A weldment's welds go on its own drawing, as they usually do. Joints of other
 kinds (braze, bond, press, clamp, clip) draw no symbol.
 
 ### Feature control frames
@@ -945,9 +950,9 @@ which writes once the views have landed); the format is chosen by extension and 
   block, and a reopen.
 - `tests/weld_notes_smoke.py`: two uprights welded to a plate, a weld
   note on each from the front with its leader on the toe and its words the
-  joint's, a `set_joint_weld` read with no new layout, one hidden and kept
+  joint's, a `set_mate {joint}` read with no new layout, one hidden and kept
   off and shown again, the top view that cannot see a toe saying so, the
-  SVG's numbers.
+  SVG's numbers, and the frame placed in a machine noted by path.
 - `tests/drawing_sheet_smoke.py`: a section view, its Ø across the walls
   with class and limits, a datum, the title block, a parts list numbered
   for its balloons with a hidden occurrence left out, export, a reopen

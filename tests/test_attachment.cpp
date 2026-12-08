@@ -24,6 +24,7 @@
 
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 
@@ -99,11 +100,12 @@ ElementRef Facing(const Document& doc, const glm::dvec3& dir) {
   return {};
 }
 
-Joint Weld(uint64_t occA, ElementRef faceA, uint64_t occB, ElementRef faceB,
-           JointKind kind = JointKind::Weld) {
-  Joint j;
+// A joint mate (docs/assemblies/README.md#joints-and-attachment).
+Mate Weld(uint64_t occA, ElementRef faceA, uint64_t occB, ElementRef faceB,
+          JointKind kind = JointKind::Weld) {
+  Mate j;
   j.name = "Weld";
-  j.kind = kind;
+  j.joint = MateJoint{kind, std::nullopt};
   j.a.occurrenceId = occA;
   j.a.anchor.face = faceA;
   j.b.occurrenceId = occB;
@@ -113,6 +115,15 @@ Joint Weld(uint64_t occA, ElementRef faceA, uint64_t occB, ElementRef faceB,
 
 // A screw pointing down -Z: its local +Z (the shank) turned onto world -Z.
 const glm::dquat kDown = glm::angleAxis(glm::pi<double>(), glm::dvec3(1, 0, 0));
+
+// A document's joint mates.
+std::vector<const Mate*> JointsOf(const AssemblyDocument& a) {
+  std::vector<const Mate*> out;
+  for (const Mate& m : a.GetMates())
+    if (m.joint)
+      out.push_back(&m);
+  return out;
+}
 
 bool Floats(const attach::Report& r, const std::string& path) {
   for (const auto& piece : r.floating)
@@ -177,8 +188,8 @@ TEST_CASE("A welded tab is held while its faces touch",
   AssemblyDocument a;
   const uint64_t t = Place(a, "Tube", tube, {0, 0, 0}, true);
   const uint64_t b = Place(a, "Tab", tab, {40, 0, 20}, true);
-  a.AddJoint(Weld(t, Facing(*w.parts[tube], {0, 0, 1}), b,
-                  Facing(*w.parts[tab], {0, 0, -1})));
+  a.AddMate(Weld(t, Facing(*w.parts[tube], {0, 0, 1}), b,
+                 Facing(*w.parts[tab], {0, 0, -1})));
 
   // Both are fixed, and the weld makes them one piece: the default ground
   // is unambiguous.
@@ -245,7 +256,7 @@ TEST_CASE("A wishbone through a spherical bearing on a bolt in a welded tab "
 
   const ElementRef tabSide = Facing(*w.parts[tabPart], {1, 0, 0});
   const ElementRef frameSide = Facing(*w.parts[framePart], {-1, 0, 0});
-  const uint64_t weld = a.AddJoint(Weld(tab, tabSide, frame, frameSide));
+  const uint64_t weld = a.AddMate(Weld(tab, tabSide, frame, frameSide));
 
   const attach::Report r = w.Check(a);
   INFO((r.floating.empty() ? std::string() : r.pieceLines.front()));
@@ -259,7 +270,7 @@ TEST_CASE("A wishbone through a spherical bearing on a bolt in a welded tab "
 
   // Without the weld the tab, the bolt, the bearing and the wishbone are
   // one piece held to nothing.
-  a.RemoveJoint(weld);
+  a.RemoveMate(weld);
   const attach::Report loose = w.Check(a);
   REQUIRE(loose.floating.size() == 1);
   CHECK(Floats(loose, "Wishbone"));
@@ -280,8 +291,8 @@ TEST_CASE("Ground and the parts that must reach it are named by id or path",
   auto sub = std::make_unique<AssemblyDocument>();
   const uint64_t t = Place(*sub, "Tube", tube, {0, 0, 0}, true);
   const uint64_t b = Place(*sub, "Tab", tab, {40, 0, 20}, true);
-  sub->AddJoint(Weld(t, Facing(*w.parts[tube], {0, 0, 1}), b,
-                     Facing(*w.parts[tab], {0, 0, -1})));
+  sub->AddMate(Weld(t, Facing(*w.parts[tube], {0, 0, 1}), b,
+                    Facing(*w.parts[tab], {0, 0, -1})));
   w.assemblies[7] = std::move(sub);
 
   AssemblyDocument top;
@@ -309,28 +320,49 @@ TEST_CASE("Ground and the parts that must reach it are named by id or path",
       Catch::Matchers::ContainsSubstring("Top-level occurrences"));
 }
 
-TEST_CASE("Joints round-trip and refuse what they cannot be",
+TEST_CASE("Joint mates round-trip and refuse what they cannot be",
           "[assembly][attachment][io]") {
-  Joint j = Weld(1, ElementRef{1, "1/face5"}, 2, ElementRef{1, "1/face4"},
-                 JointKind::Clamp);
+  Mate j = Weld(1, ElementRef{1, "1/face5"}, 2, ElementRef{1, "1/face4"},
+                JointKind::Clamp);
   j.id = 9;
   j.b.innerPath = {4, 5};
-  const nlohmann::json json = DocumentIO::JointToJson(j);
-  CHECK(json.at("kind") == "clamp");
-  const Joint back = DocumentIO::JointFromJson(json);
-  CHECK(back.kind == JointKind::Clamp);
+  const nlohmann::json json = DocumentIO::MateToJson(j);
+  CHECK(json.at("joint").at("kind") == "clamp");
+  const Mate back = DocumentIO::MateFromJson(json);
+  REQUIRE(back.joint);
+  CHECK(back.joint->kind == JointKind::Clamp);
   CHECK(back.b.innerPath == std::vector<uint64_t>{4, 5});
   CHECK(back.a.anchor.face.name == "1/face5");
 
   nlohmann::json bad = json;
-  bad["kind"] = "glue";
-  CHECK_THROWS_WITH(DocumentIO::JointFromJson(bad),
+  bad["joint"]["kind"] = "glue";
+  CHECK_THROWS_WITH(DocumentIO::MateFromJson(bad),
                     Catch::Matchers::ContainsSubstring(
                         "weld, braze, bond, press, clamp, clip"));
   bad = json;
   bad["a"]["anchor"] = {{"origin", true}};
-  CHECK_THROWS_WITH(DocumentIO::JointFromJson(bad),
+  CHECK_THROWS_WITH(DocumentIO::MateFromJson(bad),
                     Catch::Matchers::ContainsSubstring("names a FACE"));
+  // A weld does not turn; a press fit may.
+  bad = json;
+  bad["joint"]["kind"] = "weld";
+  bad["mate_type"] = "revolute";
+  CHECK_THROWS_WITH(DocumentIO::MateFromJson(bad),
+                    Catch::Matchers::ContainsSubstring("does not move"));
+  bad["joint"]["kind"] = "press";
+  CHECK(DocumentIO::MateFromJson(bad).type == MateType::Revolute);
+
+  // A joint as files before joint mates held it reads as a joint mate,
+  // its id kept, its pose to be read at the first solve.
+  const nlohmann::json old{{"type", "Joint"},   {"id", 12},
+                           {"name", "Old"},     {"kind", "bond"},
+                           {"a", json.at("a")}, {"b", json.at("b")}};
+  const Mate migrated = DocumentIO::JointMateFromOldJson(old);
+  CHECK(migrated.id == 12);
+  REQUIRE(migrated.joint);
+  CHECK(migrated.joint->kind == JointKind::Bond);
+  CHECK(migrated.type == MateType::Fastened);
+  CHECK(migrated.derivePose);
 
   // The golden carries both kinds of side.
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
@@ -338,10 +370,11 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
                                        "v250-joints.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc);
-  REQUIRE(doc->GetJoints().size() == 2);
-  CHECK(doc->GetJoints()[0].kind == JointKind::Weld);
-  CHECK(doc->GetJoints()[1].kind == JointKind::Bond);
-  CHECK(doc->GetJoints()[1].b.innerPath == std::vector<uint64_t>{7});
+  const std::vector<const Mate*> joints = JointsOf(*doc);
+  REQUIRE(joints.size() == 2);
+  CHECK(joints[0]->joint->kind == JointKind::Weld);
+  CHECK(joints[1]->joint->kind == JointKind::Bond);
+  CHECK(joints[1]->b.innerPath == std::vector<uint64_t>{7});
   // A later id is never reused.
   CHECK(doc->AllocateId() >= 5);
 }
@@ -349,53 +382,49 @@ TEST_CASE("Joints round-trip and refuse what they cannot be",
 TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
           "[attachment][io]") {
   // v254 (docs/assemblies/README.md#a-welds-size).
-  Joint j;
+  Mate j = Weld(1, ElementRef{1, "1/face5"}, 2, ElementRef{1, "1/face4"});
   j.id = 3;
-  j.kind = JointKind::Weld;
-  j.a.occurrenceId = 1;
-  j.a.anchor.face = ElementRef{1, "1/face5"};
-  j.b.occurrenceId = 2;
-  j.b.anchor.face = ElementRef{1, "1/face4"};
-  CHECK_FALSE(DocumentIO::JointToJson(j).contains("weld"));
+  CHECK_FALSE(DocumentIO::MateToJson(j).at("joint").contains("weld"));
   WeldSpec w;
   w.form = WeldForm::Fillet;
   w.aMm = 4.0;
   w.lengthMm = 60.0;
   w.bothSides = true;
-  j.weld = w;
-  const nlohmann::json json = DocumentIO::JointToJson(j);
-  CHECK(json.at("weld") == nlohmann::json{{"form", "fillet"},
-                                          {"a_mm", 4.0},
-                                          {"length_mm", 60.0},
-                                          {"both_sides", true}});
-  const Joint back = DocumentIO::JointFromJson(json);
-  REQUIRE(back.weld);
-  CHECK(back.weld->form == WeldForm::Fillet);
-  CHECK(*back.weld->aMm == 4.0);
-  CHECK(*back.weld->lengthMm == 60.0);
-  CHECK(back.weld->bothSides);
+  j.joint->weld = w;
+  const nlohmann::json json = DocumentIO::MateToJson(j);
+  CHECK(json.at("joint").at("weld") == nlohmann::json{{"form", "fillet"},
+                                                      {"a_mm", 4.0},
+                                                      {"length_mm", 60.0},
+                                                      {"both_sides", true}});
+  const Mate back = DocumentIO::MateFromJson(json);
+  REQUIRE(back.joint);
+  REQUIRE(back.joint->weld);
+  CHECK(back.joint->weld->form == WeldForm::Fillet);
+  CHECK(*back.joint->weld->aMm == 4.0);
+  CHECK(*back.joint->weld->lengthMm == 60.0);
+  CHECK(back.joint->weld->bothSides);
 
   const auto refused = [&](nlohmann::json bad, const char* needle) {
-    CHECK_THROWS_WITH(DocumentIO::JointFromJson(bad),
+    CHECK_THROWS_WITH(DocumentIO::MateFromJson(bad),
                       Catch::Matchers::ContainsSubstring(needle));
   };
   nlohmann::json bad = json;
-  bad["kind"] = "bond";
+  bad["joint"]["kind"] = "bond";
   refused(bad, "only a weld carries");
   bad = json;
-  bad["weld"]["form"] = "u"; // ISO 2553's U butt is not built
+  bad["joint"]["weld"]["form"] = "u"; // ISO 2553's U butt is not built
   refused(bad, "fillet, butt, v, bevel, plug, spot");
   bad = json;
-  bad["weld"]["form"] = "plug"; // a plug has no throat
+  bad["joint"]["weld"]["form"] = "plug"; // a plug has no throat
   refused(bad, "plug weld has none");
   bad = json;
-  bad["weld"]["a_mm"] = 0.0;
+  bad["joint"]["weld"]["a_mm"] = 0.0;
   refused(bad, "positive");
   bad = json;
-  bad["weld"]["throat"] = 4.0;
+  bad["joint"]["weld"]["throat"] = 4.0;
   refused(bad, "throat");
   bad = json;
-  bad["weld"]["form"] = "butt";
+  bad["joint"]["weld"]["form"] = "butt";
   refused(bad, "butt weld has none");
 
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
@@ -403,10 +432,50 @@ TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
                                        "v254-joint-weld.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc);
-  REQUIRE(doc->GetJoints().size() == 2);
-  REQUIRE(doc->GetJoints()[0].weld);
-  CHECK(doc->GetJoints()[0].weld->bothSides);
-  CHECK_FALSE(doc->GetJoints()[1].weld);
+  const std::vector<const Mate*> joints = JointsOf(*doc);
+  REQUIRE(joints.size() == 2);
+  REQUIRE(joints[0]->joint->weld);
+  CHECK(joints[0]->joint->weld->bothSides);
+  CHECK_FALSE(joints[1]->joint->weld);
+}
+
+TEST_CASE("Joint mates golden (vNEXT) round-trips, and `joints` is refused",
+          "[attachment][io][golden]") {
+  const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
+                                       "tests" / "golden" / "assembly" /
+                                       "vNEXT-joint-mates.json";
+  auto doc = testio::LoadAssembly(golden.string());
+  REQUIRE(doc);
+  REQUIRE(doc->GetMates().size() == 3);
+  const std::vector<const Mate*> joints = JointsOf(*doc);
+  REQUIRE(joints.size() == 2);
+  CHECK(joints[0]->joint->kind == JointKind::Weld);
+  REQUIRE(joints[0]->joint->weld);
+  CHECK(joints[0]->joint->weld->form == WeldForm::Fillet);
+  CHECK(*joints[0]->joint->weld->aMm == 3.0);
+  CHECK(joints[1]->joint->kind == JointKind::Clamp);
+  CHECK(joints[1]->b.innerPath == std::vector<uint64_t>{7});
+  CHECK_FALSE(joints[0]->derivePose); // a joint mate keeps its own pose
+  CHECK_FALSE(doc->GetMates()[2].joint);
+  const std::filesystem::path tmp =
+      std::filesystem::temp_directory_path() / "joint_mates_rt.json";
+  REQUIRE(testio::SaveAssembly(*doc, tmp.string()));
+  auto back = testio::LoadAssembly(tmp.string());
+  REQUIRE(back);
+  CHECK(back->GetMates()[0].joint == doc->GetMates()[0].joint);
+  CHECK(back->GetMates()[1].joint == doc->GetMates()[1].joint);
+  std::filesystem::remove(tmp);
+
+  // A file of this version with a `joints` list: refused, not read.
+  std::ifstream in(golden);
+  nlohmann::json j;
+  in >> j;
+  j["joints"] = nlohmann::json::array();
+  const std::filesystem::path bad =
+      std::filesystem::temp_directory_path() / "joint_mates_bad.json";
+  std::ofstream(bad) << j.dump(2);
+  CHECK_FALSE(testio::LoadAssembly(bad.string()));
+  std::filesystem::remove(bad);
 }
 
 namespace {
@@ -455,7 +524,7 @@ TEST_CASE("A weld's face survives a hole drilled through it afterwards",
   const uint64_t t = Place(a, "Wall", tab, {5, 5, 10});
   const ElementRef top = Facing(*w.parts[1], {0, 0, 1});
   REQUIRE(top.IsSet());
-  a.AddJoint(Weld(f, top, t, Facing(*w.parts[tab], {0, 0, -1})));
+  a.AddMate(Weld(f, top, t, Facing(*w.parts[tab], {0, 0, -1})));
   REQUIRE(w.Check(a).Ok());
 
   // The hole renames the top it goes through: the name the weld holds no
@@ -470,7 +539,7 @@ TEST_CASE("A weld's face survives a hole drilled through it afterwards",
   CHECK(r.Ok());
   CHECK(r.refused.empty());
   CHECK(EdgeOf(r, "weld") != nullptr);
-  const attach::FaceGap g = attach::JointGap(a.GetJoints().front(), w.Flat(a));
+  const attach::FaceGap g = attach::JointGap(*JointsOf(a).front(), w.Flat(a));
   REQUIRE(g.mm);
   CHECK_THAT(*g.mm, WithinAbs(0.0, 1e-6));
 }
@@ -744,7 +813,7 @@ TEST_CASE("A joint face named by another feature's id says the id to use",
   ElementRef top = Facing(*w.parts[tube], {0, 0, 1});
   const uint64_t creator = top.featureId;
   top.featureId = creator + 77; // a face's maker, not its body's creator
-  a.AddJoint(Weld(t, top, b, Facing(*w.parts[tab], {0, 0, -1})));
+  a.AddMate(Weld(t, top, b, Facing(*w.parts[tab], {0, 0, -1})));
   const attach::Report r = w.Check(a, {{t, ""}});
   REQUIRE(r.refused.size() == 1);
   INFO(r.refused[0].why);

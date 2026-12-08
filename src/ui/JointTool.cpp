@@ -83,10 +83,11 @@ const char* KindLabel(JointKind k) {
   return "Weld";
 }
 
-Joint ToolJoint(const AppState& state) {
-  Joint j;
-  j.kind = state.jointTool.kind;
-  j.name = KindLabel(j.kind);
+// The joint mate the tool's picks make.
+Mate ToolJoint(const AppState& state) {
+  Mate j;
+  j.joint = MateJoint{state.jointTool.kind, std::nullopt};
+  j.name = KindLabel(state.jointTool.kind);
   j.a = state.jointTool.a;
   j.b = state.jointTool.b;
   return j;
@@ -254,7 +255,7 @@ std::string TouchingPairText(const attach::Touching::Pair& pr) {
               : std::string(" (along a line)"));
 }
 
-TouchingPlan PlanJointWhereTouching(AppState& state, const Joint& asked,
+TouchingPlan PlanJointWhereTouching(AppState& state, const Mate& asked,
                                     bool all) {
   TouchingPlan plan;
   if (!state.assembly) {
@@ -342,20 +343,65 @@ TouchingPlan PlanJointWhereTouching(AppState& state, const Joint& asked,
   return plan;
 }
 
-std::vector<uint64_t> AddJointsWhereTouching(AppState& state,
-                                             const Joint& asked,
-                                             const TouchingPlan& plan) {
+std::string SamePlacementRefusal(const AppState& state, const Connector& a,
+                                 const Connector& b) {
+  if (a.occurrenceId != b.occurrenceId || !state.assembly)
+    return {};
+  const Occurrence* o = state.assembly->FindById(a.occurrenceId);
+  const std::string name =
+      o != nullptr ? o->name : std::to_string(a.occurrenceId);
+  return "both sides lie in one placement, '" + name +
+         "', which is placed whole here, so a mate between them can place "
+         "nothing; author it in the lowest sub-assembly that holds both "
+         "parts, in its own document (open it in its tab)";
+}
+
+std::vector<uint64_t> AddJointMates(AppState& state, std::vector<Mate> asked,
+                                    std::string* why) {
   std::vector<uint64_t> ids;
-  if (!state.assembly || plan.chosen.empty())
-    return ids;
+  const auto fail = [&](std::string text) {
+    if (why != nullptr)
+      *why = std::move(text);
+    return std::vector<uint64_t>{};
+  };
+  if (!state.assembly)
+    return fail("the active document is not an assembly");
+  if (asked.empty())
+    return fail("nothing to add");
+  // Everything checked, and every pose read, before the first is added: a
+  // refused call changes nothing.
+  for (Mate& m : asked) {
+    if (!m.joint)
+      return fail("a joint mate carries a joint");
+    if (std::string w = SamePlacementRefusal(state, m.a, m.b); !w.empty())
+      return fail(std::move(w));
+    try {
+      DocumentIO::CheckJointMate(m);
+    } catch (const std::exception& e) {
+      return fail(e.what());
+    }
+    if (m.type == MateType::Fastened &&
+        !DeriveMateFromPlacement(state, m, assembly::MateDerive::Pose))
+      return fail("a side's face does not resolve to a connector frame");
+  }
   SnapshotAssembly(state);
+  for (Mate& m : asked)
+    ids.push_back(state.assembly->AddMate(std::move(m)));
+  SolveActiveAssembly(state);
+  return ids;
+}
+
+std::vector<uint64_t> AddJointsWhereTouching(AppState& state, const Mate& asked,
+                                             const TouchingPlan& plan,
+                                             std::string* why) {
+  std::vector<Mate> mates;
   for (const attach::Touching::Pair& pr : plan.chosen) {
-    Joint j = asked;
+    Mate j = asked;
     j.a.anchor.face = pr.a;
     j.b.anchor.face = pr.b;
-    ids.push_back(state.assembly->AddJoint(j));
+    mates.push_back(std::move(j));
   }
-  return ids;
+  return AddJointMates(state, std::move(mates), why);
 }
 
 void ArmJointFace(AppState& state, bool second) {
@@ -410,6 +456,11 @@ void JointFacePicked(AppState& state, const SelectionItem& item) {
                         "the part it is joined to";
     return;
   }
+  if ((second ? tool.haveA : tool.haveB))
+    if (std::string why = SamePlacementRefusal(state, other, c); !why.empty()) {
+      state.slotPick.miss = why;
+      return;
+    }
   (second ? tool.b : tool.a) = c;
   (second ? tool.haveB : tool.haveA) = true;
   state.slotPick = {};
@@ -430,13 +481,16 @@ bool AddJointFromTool(AppState& state, bool all) {
         PlanJointWhereTouching(state, ToolJoint(state), all);
     if (plan.chosen.empty())
       return false;
-    tool.added += static_cast<int>(
-        AddJointsWhereTouching(state, ToolJoint(state), plan).size());
+    const size_t n =
+        AddJointsWhereTouching(state, ToolJoint(state), plan, &tool.why).size();
+    if (n == 0)
+      return false;
+    tool.added += static_cast<int>(n);
   } else {
     if (!tool.why.empty())
       return false;
-    SnapshotAssembly(state);
-    state.assembly->AddJoint(ToolJoint(state));
+    if (AddJointMates(state, {ToolJoint(state)}, &tool.why).empty())
+      return false;
     tool.added++;
   }
   // Back to picking: a tab is welded along more than one face, and a frame

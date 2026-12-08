@@ -34,11 +34,10 @@ an error):
 | list | what it is |
 |---|---|
 | occurrences | placed parts or sub-assemblies |
-| mates | joints between two occurrences ([solver.md](solver.md)) |
+| mates | joints between two occurrences ([solver.md](solver.md)); a mate carrying a `joint` says what holds them ([below](#joints-and-attachment)) |
 | relations | couplings between mates' DOFs ([relations.md](relations.md)) |
 | exploded views | named display offsets |
 | motion studies | one mate DOF driven over a range, clash-checked |
-| joints | what holds two occurrences where no fastener does: a weld, a bond, a clamp ([below](#joints-and-attachment)) |
 | routes | hard lines, hoses, cables and looms run between parts, each writing a part of its own ([routing.md](routing.md)) |
 | configurations | occurrence/mate/relation suppression and held mate DOFs ([../configurations/README.md](../configurations/README.md)) |
 | FEM studies | studies on the assembly ([../simulation/README.md](../simulation/README.md)) |
@@ -51,7 +50,7 @@ references another document. So an assembly regenerates by a placement pass
 On disk it shares the one `designer-document` format and `kVersion` with parts
 (discriminated by `kind: "assembly"`), one file per item under
 `occurrences/`, `mates/`, `exploded/`, `relations/`, `motion/`,
-`joints/`, `routes/` and `studies/`, so disjoint edits merge without conflict. Field-level detail
+`routes/` and `studies/`, so disjoint edits merge without conflict. Field-level detail
 is in [../versioning/format.md](../versioning/format.md).
 
 ## Occurrences
@@ -681,6 +680,12 @@ together in order.
   its seed is re-solved finer ([branch jumps](#branch-jumps)). A sample
   that does not solve is reported unsolved with its residual, never drawn
   in the last good pose.
+- A joint mate the motion pulls apart -- a weld between a part the
+  mechanism moves and one it does not -- is reported per sample as a clash
+  is: `joints_held_apart` and `held_apart` (the mate ids), with
+  `samples_with_joints_held_apart` over the run. It is a check, not a
+  failed solve ([holding mates](solver.md#holding-mates)): the sample is
+  solved, and the study's `clean` does not count it.
 - Pairs rigid to each other over the whole study — fastened, or carried by
   the same moving part — cannot be made to collide by the motion, so they are
   checked once, at the first sample, and skipped at every later one. The
@@ -1329,24 +1334,54 @@ of it — a seat with no bolts, a firewall that only touches the frame — and
 The attachment check is the question that is left: what holds each part to
 the ground?
 
-**Joints.** A `Joint` (`src/core/Occurrence.h`, v250) holds two
-occurrences where no fastener does: `weld`, `braze`, `bond`, `press`,
-`clamp` or `clip`. Each side is a mate connector anchored on a FACE (an
+**Joints are mates.** A mate carrying a `joint` (`Mate::joint`,
+`src/core/Occurrence.h`) says what holds its two parts where no fastener
+does: `weld`, `braze`, `bond`, `press`, `clamp` or `clip` (an unknown kind
+is refused naming the six). Each side is a connector anchored on a FACE (an
 origin or a frame is refused: a joint joins material), with `inner_path`
-reaching a part inside a placed sub-assembly. It places nothing and no
-solver sees it. `add_joint` refuses one whose faces are more than 0.1 mm
-apart, naming the gap. A face a later feature MODIFIES -- a hole drilled
+reaching a part inside a placed sub-assembly. `add_mate {joint: {kind,
+weld?}, a, b}` adds one: fastened (a press fit or a clip may take a moving
+type; a weld, a braze or a bond does not move), its pose read off where the
+parts stand (`derive: pose`), so adding it moves nothing; the numbers and
+limits a mate otherwise takes are refused with it. It refuses faces more
+than 0.1 mm apart, naming the gap. `set_mate {joint}` changes a joint (its
+weld included) or makes a mate one, and `joint: null` makes it a plain mate
+again; a fastened mate reads its pose again then, since a joint's connector
+frame differs. `list_mates` reports `joint`; `remove_mate` removes one. A
+weld across three parts is pairwise joint mates.
+
+A joint mate HOLDS rather than drives ([holding
+mates](solver.md#holding-mates)): it places a side only when nothing else
+does -- the held part follows the part it is held on -- and is taken after
+every other mate, so it never anchors a mechanism; with both sides placed by
+something else it is a check, `holding` or `held_apart` (its faces more than
+0.1 mm apart, both sides named; not an error). Fasteners stay as they are:
+`fit_fastener` makes plain fastened mates, which sit beside joint mates on
+the same parts.
+
+**Where a joint lives.** A mate whose two sides lie in the same top-level
+placement -- one occurrence, two inner paths -- can place nothing there:
+that placement is placed whole. `add_mate` (and the Joint tool) refuse it,
+saying to author it in the lowest sub-assembly that holds both parts, in its
+own document. So a joint lives in that document, and every reader reads it
+through every placement of it (`attach::JointMates`): its path is the
+placement ids down to that document, then the mate's id, which is how a
+drawing's weld note names it.
+
+A face a later feature MODIFIES -- a hole drilled
 through a welded floor, a chamfer on its edge -- is followed to the one
 face its name became through whole, unsplit `;M<tag>` steps, as a
 fastener's seat is (`assembly::FollowedFace`,
 [toponaming](../modeling/toponaming.md#resolution-and-failure)); a face
 split in pieces names no one face, and the joint is refused naming the
-feature that split it. A face named with the id of the feature that MADE
+feature that split it. A joint mate's connector frame stands on its face's
+surface, not at its centroid, so the hole moves nothing the weld holds. A
+face named with the id of the feature that MADE
 it (`list_elements`' `made_by`) where its body was created by another is
 refused naming the id to use ("reference it as {feature_id: N}"), as a
 Fillet's and a Shell's references are.
 
-**Joined where they touch.** `add_joint` with no `face` on a side finds
+**Joined where they touch.** `add_mate {joint}` with no `face` on a side finds
 the faces itself (`attach::TouchingFaces`): every pair of NAMED faces of
 the two parts within 0.1 mm whose normals face each other where they meet
 -- a box's side standing on a plate along its bottom edge is not a pair --
@@ -1356,23 +1391,25 @@ end on a tube). A face named on one side keeps the pairs on it. One pair,
 or one holding four times the contact of the next, is joined; `all: true`
 joins each pair; several alike (a bar across two rails) are refused
 naming them, and two parts apart are refused with the gap. The answer
-carries the `faces` found. `ui::PlanJointWhereTouching` is the one rule:
+carries the `faces` found (and, with `all`, `joints`: one mate a pair).
+`ui::PlanJointWhereTouching` is the one rule:
 the RPC and the Joint tool's **Where they touch** mode both read it.
 Body pair by body pair, each pair's meshes give the face pairs to ask
 exactly; once one exact distance is in hand, a body pair whose meshes are
 further than it by both deflections has no face pair to ask, and its walk
 stops at the top of the trees. A tab welded to the car's frame, 82 tube
 bodies, walked every tube to its nearest point and collected every face
-pair of the far ones: 2-4 s an `add_joint`, the car's five such welds 13.6
+pair of the far ones: 2-4 s a joint, the car's five such welds 13.6
 s, now 2.4 s with the same answers.
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that
 holds two of them, each credited only when the geometry agrees:
 
-- a **joint** whose two faces, placed, are within 0.1 mm — read from every
-  document of the tree, each side's path prefixed by the placement it is
-  read through, so a weld inside a placed frame holds there;
+- a **joint** mate whose two faces, placed, are within 0.1 mm — read from
+  every document of the tree, each side's path prefixed by the placement it
+  is read through, so a weld inside a placed frame holds there (a mate the
+  configuration suppresses is not there);
 - a **screw** (a fastener whose profile is a screw) and every leaf its shank
   passes through or into, from under the head to its length, probed at the
   widest clearance radius as `check_fasteners` probes — nuts and washers
@@ -1398,7 +1435,7 @@ of them is the ground is the question `fixed` cannot answer.
 form (a panel and its screws, held together and not to anything), each
 with its mates by kind, the parts it touches, its nearest neighbour and
 the gap, and one line to read. `refused` lists what would hold if its
-geometry agreed: a joint whose faces are apart, a screw that holds one part
+geometry agreed: a joint mate whose faces are apart, a screw that holds one part
 to nothing (with the next part past its end and the gap), a mate through a
 seat whose sides are apart. `occurrences` limits which parts must reach the
 ground, and the work: the graph is built out from those parts, a round
@@ -1455,26 +1492,29 @@ window: the kind as buttons, a face on each part, the gap, and Add
 (disabled, with the reason, while the faces are apart). **Where they
 touch** (`###joint_mode_touch`, beside **Picked faces**) picks a PART on
 each side instead -- a click anywhere on it -- and finds the faces as
-`add_joint` without faces does: the window says which pair Add joins, or
+`add_mate {joint}` without faces does: the window says which pair Add joins, or
 why none (the gap, no named faces touching), and when several pairs touch
 alike it lists them and offers **Join each pair**. The mode stays chosen
 for the next joint. The BOM window's
 Check attachment runs the check with the default ground, as a job (the
 bar and a Cancel in its place while it runs); the Model panel
 then marks each top-level occurrence holding a floating part with a dot
-and `floating`, its tooltip saying why, until the assembly changes. Joints
-are listed in the Model panel, Remove on a row's menu.
+and `floating`, its tooltip saying why, until the assembly changes. The
+tool adds joint mates (one undo step, one solve), refuses a second side in
+the first side's placement, and they are listed among the Model panel's
+mates: a flame glyph and the kind in the row's tail, a broken-link glyph
+while held apart, and the verdict in the tooltip; Delete on a row's menu.
 
 ### A weld's size
 
-A weld joint may say its weld (`Joint::weld`, a `WeldSpec`): its `form`
+A weld joint may say its weld (`MateJoint::weld`, a `WeldSpec`): its `form`
 (`fillet`, `butt` -- a square butt --, `v` and `bevel` -- the single-V and
 single-bevel butts --, `plug` or `spot`, ISO 2553's elementary welds), a
 fillet's throat `a_mm` (ISO 2553's `a`), its
 `length_mm` (none: all along the joint) and `both_sides`. All optional: a
-weld nobody has sized is still a weld. `add_joint {weld}` states it,
-`set_joint_weld {joint, weld}` changes it (null unstates it), `list_joints`
-reports it. Refused on any other kind, for a size that is not positive and
+weld nobody has sized is still a weld. `add_mate {joint: {kind: weld,
+weld}}` states it, `set_mate {joint: {kind: weld, weld}}` changes it (no
+`weld` unstates it), `list_mates` reports it. Refused on any other kind, for a size that is not positive and
 for a throat on any form but a fillet. Nothing in the attachment check reads it; a
 drawing's [weld notes](../drawings/README.md#weld-notes) write it.
 
@@ -1773,7 +1813,7 @@ step.
   relation makes a gear, internal gear, linear, epicyclic, Geneva carry or
   cam contact), right-click a row to open what it references.
 - **Joint tool** (`src/ui/JointTool.cpp`): a weld, braze, bond, press
-  fit, clamp or clip by picking a face on each part
+  fit, clamp or clip joint mate by picking a face on each part
   ([joints and attachment](#joints-and-attachment)).
 - **Gizmo** (`src/ui/GizmoInput.cpp`): on a selected, non-fixed, non-riding
   occurrence. A free occurrence gets world translate arrows and rotate arcs; a
@@ -1812,7 +1852,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `configuration` and `material` too, and `mirror_of`; `transform.mirror`
   and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers
-  off the current placement), `set_mate`, `remove_mate`, `list_mates`,
+  off the current placement; `joint` makes a joint mate), `set_mate`,
+  `remove_mate`, `list_mates`,
   `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
   (`revolute`, `slider`, …), the word `add_mate` takes; the file stores the
   same kind as `mate_type` ([format](../versioning/format.md)).
@@ -1831,8 +1872,7 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `check_fasteners`.
 - Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
   `src/remote/RemoteSources.cpp`.
-- Joints and attachment: `add_joint`, `remove_joint`, `list_joints`,
-  `set_joint_weld`, `check_attachment`.
+- Attachment: `check_attachment` (joints are mates: `add_mate {joint}`).
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in
   `src/remote/RemoteRequirements.cpp`).
@@ -1854,7 +1894,7 @@ one.
 | `src/core/AssemblySolve.{h,cpp}` | connector frames, relation propagation, the placement pass, attachments, `Flatten`, `ResolvePath`, `WouldCycle`, `SubtreeVersions`, `MassProperties` |
 | `src/core/AssemblyFlexible.cpp` | flexible sub-assemblies: `ExpandFlexible`, `CollapseFlexible`, `FlexibleRefusal`, mates named `{path, mate}` |
 | `src/core/AssemblyLoopSolve.{h,cpp}` | the loop solve (its bounded step); `MateAdjustFor`, `DeriveMateDofs` |
-| `src/core/Attachment.{h,cpp}` | the attachment graph: joints, screws, seats and seated mates credited against the geometry; ground; `Weldments` |
+| `src/core/Attachment.{h,cpp}` | the attachment graph: joint mates, screws, seats and seated mates credited against the geometry; ground; `Weldments`; `JointMates` (every joint mate of the tree, by path) |
 | `src/core/MateLimits.cpp` | mate limits: what a type takes, `MateRangeProblem`, `RangeRefusal`, `ClampToRange`, `ClampToCone` |
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/ContactFollower.{h,cpp}` | the contact relation: sections, the first touch, the table and its cache |
@@ -1863,7 +1903,7 @@ one.
 | `src/core/io/SerializeAssembly.cpp`, `Serialization.cpp` | JSON and the directory layout |
 | `src/ui/AssemblyActions.{h,cpp}` | solve/undo/selection glue, staleness, in-context entry, explode |
 | `src/ui/MateActions.cpp`, `GizmoInput.cpp`, `OccurrencePanel.cpp`, `Bom.cpp`, `MotionActions.cpp`, `MotionVideo.cpp`, `FastenerActions.cpp` | GUI tools |
-| `src/ui/JointTool.{h,cpp}` | the Joint tool window, the panel's attachment check and its marks, the BOM's weldments |
+| `src/ui/JointTool.{h,cpp}` | the Joint tool window, `AddJointMates` (what the RPC and the tool add through), the panel's attachment check and its marks, the BOM's weldments |
 | `src/ui/SequencePlayback.{h,cpp}` | a sequence's timeline resolved from its check, played (the Motion window's section) and filmed |
 | `src/ui/FlexibleActions.{h,cpp}` | flexible placements from the panel and the RPC alike: Flexible, the configuration, inner mates as choices, a moving part as a selection |
 | `src/ui/RendererSync.cpp` | instanced assembly render sync, in-context ghosts |
@@ -1890,12 +1930,20 @@ one.
   a bolt short of a plate refused with the gap, a weld held and refused a
   millimetre off, a wishbone through a spherical bearing on a bolt in a
   welded tab reaching the frame, ground by id and path through a
-  sub-assembly's weld, joints' file form, a weld's face followed through
+  sub-assembly's weld, joint mates' file form and an old file's joints read
+  as joint mates, a weld's face followed through
   a hole drilled after it, the faces two parts touch on found (and the
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
-  the cost on 402 bolted leaves, a weld's weld and its refusals; goldens
-  `assembly/v250-joints.json`, `assembly/v254-joint-weld.json`),
+  the cost on 402 bolted leaves, a weld's weld and its refusals, a vNEXT
+  file with `joints` refused; goldens `assembly/v250-joints.json`,
+  `assembly/v254-joint-weld.json`, `assembly/vNEXT-joint-mates.json`),
+  `test_solver_clusters.cpp` (`-L clusters`: rigid clusters against the
+  plain loop pass, and joint mates: one places the part nothing else does,
+  one on a fixed part held apart as the mechanism moves, judged by its
+  faces and not its connectors, a hole through a welded face moving
+  nothing, welds closing a loop never loop or redundant mates, the part
+  inside a sub-assembly named),
   `test_flexible_subassembly.cpp` (a parent relation into an inner mate,
   two placements posed apart, a configuration per placement, clashes per
   leaf, the refusals), `test_assembly_mirror.cpp` (`-L mirror`: a
@@ -1931,8 +1979,9 @@ one.
   the `sourced` requirement failing then passing, undo), `exploded_smoke.py`, `motion_smoke.py`,
   `study_jobs_smoke.py` (job ids, a run cancelled with its client, reuse,
   `leave_at` in one solve, and a later `leave_at` reused),
-  `fastener_stack_smoke.py`, `attachment_smoke.py` (add_joint's refusals,
-  a weld holding a tab, the `attached` requirement, `weldments`, the ground
+  `fastener_stack_smoke.py`, `attachment_smoke.py` (add_mate {joint}'s
+  refusals, a weld mate holding a tab, the `attached` requirement,
+  `weldments`, a weld held apart said by the move and the solve, the ground
   refused and named, joined where they touch -- found, apart, two alike,
   `all` -- and the check as a job, listed while it waits and cancelled),
   `drawing_assembly_smoke.py`,
@@ -1951,8 +2000,9 @@ one.
   insert/open/drag, relation and mate rows, BOM through a sub-assembly, motion
   scrub, a sequence played and stopped, `add_relation_cam_contact`,
   `a_weld_is_added_by_picking_two_faces` (Check attachment marks the tab,
-  the Joint tool refuses a face in the air and adds the weld, the mark
-  goes, Ctrl+Z takes it back),
+  the Joint tool refuses a face in the air and adds the weld mate, listed in
+  the panel, placing the tab where it stands, holding and held apart once
+  the tab is fixed, the mark goes, Ctrl+Z takes it back),
   `in_bom_unticked_keeps_a_stand_in_out` (the occurrence editor's In BOM
   takes the row's quantity down in one undo step),
   `a_weld_is_added_where_two_parts_touch` (the touch mode refuses a part

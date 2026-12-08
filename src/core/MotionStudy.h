@@ -115,6 +115,10 @@ struct Sample {
   bool solved = true; // every mate placed, every loop closed
   int erroredMates = 0;
   double residualMm = 0.0;
+  // Joint mates the motion held apart at this sample
+  // (docs/assemblies/solver.md#holding-mates): a check, like a clash, not a
+  // failed solve. Their ids.
+  std::vector<uint64_t> heldApart;
   // Placement of every top-level occurrence at this sample, by id. The
   // export and the scrub read these; nothing else in the document does.
   std::vector<std::pair<uint64_t, glm::dmat4>> worlds;

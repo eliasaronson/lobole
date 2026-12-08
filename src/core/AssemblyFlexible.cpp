@@ -382,6 +382,8 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       ApplyDof(m, DofOf(e));
       m.error = e.error;
       m.residualMm = e.residualMm;
+      m.hold = e.hold;
+      m.derivePose = e.derivePose;
     }
   for (Relation& r : parent.GetRelations())
     if (const auto it = rel.find(r.id); it != rel.end()) {

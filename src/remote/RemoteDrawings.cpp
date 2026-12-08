@@ -336,22 +336,29 @@ static constexpr MethodDoc DrawingMethods[] = {
      "side's part lying on the other side's face -- its arrow on that edge, "
      "the notes on a ring round the view as balloons are. What a note says "
      "(the weld's form, its throat `a`, its length, one side or both) is "
-     "read from the joint whenever it is drawn (set_joint_weld). The weld "
+     "read from the joint mate whenever it is drawn (set_mate {joint: "
+     "{weld}}). Every weld of the tree is noted -- the assembly's own and "
+     "each placed sub-assembly's, once per placement -- and `joint` names "
+     "it by PATH: the placement ids down to the document that holds it, "
+     "then the mate's id ([id] for the assembly's own). The weld "
      "notes already on those views are replaced; a joint a view hides "
      "(set_weld_note shown: false) is left off. One undo step; the views "
      "are brought up to date first.",
      "views", remote::NoFlags,
-     "placed:{joint:int, note:int, position:number[], text:string, "
+     "placed:{joint:int[], note:int, position:number[], text:string, "
      "view:int}[], unplaced:string[]"},
     {"set_weld_note",
      "Hide or show one joint's weld note on a view {view, joint, shown} "
-     "(docs/drawings/README.md#weld-notes): shown false removes it and the "
+     "(docs/drawings/README.md#weld-notes); `joint` is the joint mate's id, "
+     "or its path [placement ids..., mate id] for one inside a placed "
+     "sub-assembly, as layout_weld_notes answers it. shown false removes it "
+     "and the "
      "view keeps it off (a later layout_weld_notes leaves it out); shown "
      "true places it as the layout would. Refused when the joint is not a "
      "weld of the view's assembly, or, shown, when the view draws none of "
      "its toe line. One undo step.",
      "joint, shown, view", remote::NoFlags,
-     "placed:object[], hidden_welds:int[]"},
+     "placed:object[], hidden_welds:int[][]"},
     {"remove_drawing_note",
      "Remove a note by id. A datum a feature control frame names is refused, "
      "naming the frame: remove or change the frame first.",
@@ -360,7 +367,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      remote::NoFlags,
      "notes:{error:string, id:int, leader_resolved:bool, pos:number[], "
      "resolved:bool, resolved_text:string, style:string, table:string, "
-     "text:string, view:int, fcf?:object, dim?:int, joint?:int}[]"},
+     "text:string, view:int, fcf?:object, dim?:int, joint?:int[]}[]"},
 };
 std::span<const MethodDoc> DrawingMethodDocs() { return DrawingMethods; }
 
@@ -1881,17 +1888,27 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "set_weld_note") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    for (const char* key : {"view", "joint"})
-      if (!p.contains(key) || !p.at(key).is_number_unsigned())
-        throw std::runtime_error(std::string("set_weld_note needs `") + key +
-                                 "`, an id");
+    if (!p.contains("view") || !p.at("view").is_number_unsigned())
+      throw std::runtime_error("set_weld_note needs `view`, an id");
+    std::vector<uint64_t> joint;
+    if (p.contains("joint") && p.at("joint").is_number_unsigned())
+      joint = {p.at("joint").get<uint64_t>()};
+    else if (p.contains("joint") && p.at("joint").is_array() &&
+             !p.at("joint").empty() &&
+             std::all_of(p.at("joint").begin(), p.at("joint").end(),
+                         [](const json& x) { return x.is_number_unsigned(); }))
+      joint = p.at("joint").get<std::vector<uint64_t>>();
+    else
+      throw std::runtime_error("set_weld_note needs `joint`: the joint "
+                               "mate's id, or its path [placement ids..., "
+                               "mate id]");
     if (!p.contains("shown") || !p.at("shown").is_boolean())
       throw std::runtime_error("set_weld_note needs `shown`: true or false");
     const uint64_t view = p.at("view").get<uint64_t>();
     ui::WeldNoteLayoutReport report;
     std::string why;
-    if (!ui::SetWeldNoteShown(state, view, p.at("joint").get<uint64_t>(),
-                              p.at("shown").get<bool>(), &report, &why))
+    if (!ui::SetWeldNoteShown(state, view, joint, p.at("shown").get<bool>(),
+                              &report, &why))
       throw std::runtime_error(why);
     json placed = json::array();
     for (const auto& w : report.placed)
@@ -1900,9 +1917,9 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
                         {"text", w.text},
                         {"position", {w.position.x, w.position.y}}});
     const DrawingView* dv = state.drawing->FindView(view);
-    return json{
-        {"placed", placed},
-        {"hidden_welds", dv ? dv->hiddenWelds : std::vector<uint64_t>{}}};
+    return json{{"placed", placed},
+                {"hidden_welds",
+                 dv ? dv->hiddenWelds : std::vector<std::vector<uint64_t>>{}}};
   }
   if (m == "layout_balloons") {
     if (!state.drawing)

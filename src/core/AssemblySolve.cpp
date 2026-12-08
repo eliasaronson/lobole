@@ -756,7 +756,9 @@ std::optional<glm::dmat4>
 ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     const PartResolver& partById, std::string* whyNot,
                     const AssemblyResolver& asmById, bool followModified,
-                    ConnectorPrints* prints) {
+                    ConnectorPrints* prints, bool jointFrame) {
+  // A joint's face is followed through later modifications, as a seat's.
+  followModified = followModified || jointFrame;
   const auto fail = [&](std::string why) {
     if (whyNot)
       *whyNot = std::move(why);
@@ -916,12 +918,32 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     faceIdx = faceAt;
 
     glm::dvec3 origin, primary, xHint;
-    bool ok = on->shape.FacePlane(*faceIdx, origin, primary, xHint) ||
-              on->shape.FaceAxis(*faceIdx, origin, primary, xHint);
+    const bool plane = on->shape.FacePlane(*faceIdx, origin, primary, xHint);
+    const bool ok =
+        plane || on->shape.FaceAxis(*faceIdx, origin, primary, xHint);
+    // A joint holds on any face -- a tyre's bead on a toroidal seat -- and
+    // one with no frame of its own holds by its part's origin: its pose is
+    // read off where the parts stand, and its check is the faces' gap.
+    if (!ok && jointFrame)
+      return placed(glm::dmat4(1.0));
     if (!ok)
       return fail("face '" + ref.name +
                   "' has no connector frame (planar, cylindrical, conical, "
                   "and spherical faces do)");
+    if (jointFrame) {
+      // A joint's frame stands on the face's SURFACE, not at its centroid
+      // (docs/assemblies/solver.md#holding-mates): the part origin
+      // projected onto the plane, or onto a cylinder's axis. Trimming the
+      // face -- a hole through a welded plate, a cope on a tube -- moves the
+      // centroid and leaves this where it was. A cone's apex and a
+      // sphere's centre are on the surface's own terms already.
+      const glm::dvec3 z = glm::normalize(primary);
+      if (plane)
+        origin = glm::dot(origin, z) * z;
+      else if (on->shape.FaceIsCylinder(*faceIdx))
+        origin = origin - glm::dot(origin, z) * z;
+      return placed(FrameMatrix(origin, xHint, /*z=*/primary));
+    }
 
     // Inference snap (A2.5 phase 4): override the origin with the snapped
     // edge's characteristic point (a hole center, etc.), keeping the face's Z
@@ -984,6 +1006,14 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     return fail(why);
   return fail("no body created by feature " + std::to_string(ref.featureId) +
               " on its part (feature deleted or contributing nothing?)");
+}
+
+std::optional<glm::dmat4>
+MateConnectorFrame(const Mate& mate, bool b, const AssemblyDocument& asmDoc,
+                   const PartResolver& partById, std::string* whyNot,
+                   const AssemblyResolver& asmById, ConnectorPrints* prints) {
+  return ConnectorLocalFrame(b ? mate.b : mate.a, asmDoc, partById, whyNot,
+                             asmById, false, prints, mate.joint.has_value());
 }
 
 namespace {
@@ -2097,35 +2127,16 @@ bool SolverClusters() {
   const int o = g_clustersOverride.load();
   if (o >= 0)
     return o == 1;
-  static const bool env = EnvFlag("LOBOLE_SOLVER_CLUSTERS");
+  // On unless LOBOLE_SOLVER_CLUSTERS=0 (the shadow pass compares the two).
+  static const bool env = [] {
+    const char* v = std::getenv("LOBOLE_SOLVER_CLUSTERS");
+    return v == nullptr || std::string(v) != "0";
+  }();
   return env;
 }
 
 void SetSolverClusters(std::optional<bool> on) {
   g_clustersOverride.store(on ? (*on ? 1 : 0) : -1);
-}
-
-namespace {
-std::mutex g_holdingMutex;
-std::optional<std::string> g_holdingOverride;
-} // namespace
-
-std::string SolverHoldingPrefix() {
-  {
-    std::scoped_lock lock(g_holdingMutex);
-    if (g_holdingOverride)
-      return *g_holdingOverride;
-  }
-  static const std::string env = [] {
-    const char* v = std::getenv("LOBOLE_SOLVER_HOLDING_PREFIX");
-    return v != nullptr ? std::string(v) : std::string();
-  }();
-  return env;
-}
-
-void SetSolverHoldingPrefix(std::optional<std::string> prefix) {
-  std::scoped_lock lock(g_holdingMutex);
-  g_holdingOverride = std::move(prefix);
 }
 
 static SolveReport SolveCore(AssemblyDocument& asmDoc,
@@ -2192,11 +2203,11 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     std::string whyA, whyB;
     ConnectorPrints printsA, printsB;
     const auto fa =
-        ConnectorLocalFrame(mate.a, asmDoc, partById, &whyA, asmById, false,
-                            mate.a.anchor.takePrints ? &printsA : nullptr);
+        MateConnectorFrame(mate, false, asmDoc, partById, &whyA, asmById,
+                           mate.a.anchor.takePrints ? &printsA : nullptr);
     const auto fb =
-        ConnectorLocalFrame(mate.b, asmDoc, partById, &whyB, asmById, false,
-                            mate.b.anchor.takePrints ? &printsB : nullptr);
+        MateConnectorFrame(mate, true, asmDoc, partById, &whyB, asmById,
+                           mate.b.anchor.takePrints ? &printsB : nullptr);
     // A connector made now takes the prints of the imported elements it
     // names, as they are when it is first solved (v201).
     if (fa)
@@ -2227,16 +2238,29 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       continue;
     }
     frames[i] = {true, *fa, *fb};
+    // A joint read from a file older than joint mates holds its parts where
+    // they stand: its pose is read off them now, once.
+    if (mate.derivePose) {
+      const Occurrence* oa = asmDoc.FindById(mate.a.occurrenceId);
+      const Occurrence* ob = asmDoc.FindById(mate.b.occurrenceId);
+      if (oa != nullptr && ob != nullptr &&
+          DeriveMateDofs(glm::inverse(oa->Rigid() * *fa) * (ob->Rigid() * *fb),
+                         MateDerive::Pose, mate.flipped, mate.rotation.value,
+                         mate.dx.value, mate.dy.value, mate.offset.value,
+                         mate.ballRotation))
+        mate.derivePose = false;
+    }
   }
 
   const double framesMs = MsSince(tStart);
-  // Holding mates (SolverHoldingPrefix): a joint's, taken last.
+  // Joint mates HOLD (docs/assemblies/solver.md#holding-mates): taken after
+  // every other mate, never a cut.
   std::vector<bool> holds(asmDoc.GetMates().size(), false);
-  if (const std::string prefix = SolverHoldingPrefix(); !prefix.empty())
-    for (size_t i = 0; i < asmDoc.GetMates().size(); i++) {
-      const Mate& m = asmDoc.GetMates()[i];
-      holds[i] = m.type == MateType::Fastened && m.name.starts_with(prefix);
-    }
+  for (size_t i = 0; i < asmDoc.GetMates().size(); i++) {
+    Mate& m = asmDoc.GetMates()[i];
+    holds[i] = m.joint.has_value();
+    m.hold = HoldState::None;
+  }
   std::vector<size_t> holdChecks;
   // Placement state: an occurrence's solved world transform, once known.
   std::unordered_map<uint64_t, glm::dmat4> world;
@@ -2477,6 +2501,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
         continue;
       }
       classified[i] = true;
+      asmDoc.GetMates()[i].hold = HoldState::Placed;
       cunite(aId, bId);
       heldPlaced = true;
     }
@@ -2682,30 +2707,93 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       report.residualMm = std::max(report.residualMm, mm);
     }
   }
-  // Holding mates with both sides placed by something else: together to
-  // the joint rule's 0.1 mm, or held apart -- said on the mate, naming both
-  // sides, and not a solve error.
-  for (size_t i : holdChecks) {
-    Mate& m = asmDoc.GetMates()[i];
-    const double mm =
-        ClosureMm(world[m.a.occurrenceId], frames[i].fa, MateAdjust(m),
-                  world[m.b.occurrenceId], frames[i].fb, 1.0);
-    if (mm <= attach::kJointTouchMm) {
-      report.holdingMates.push_back(m.id);
-      continue;
-    }
+  // Joint mates with both sides placed by something else: judged by the
+  // joint rule -- their two FACES within attach::kJointTouchMm, placed --
+  // not by connector closure, which a hole through a welded face moves
+  // while the faces still touch. A closure under the loop tolerance needs
+  // no measuring; anything else is measured, on the leaves as this solve
+  // placed them. Held apart is said on the mate, naming both sides down to
+  // the part, and is not a solve error.
+  if (!holdChecks.empty()) {
+    std::optional<std::vector<FlatInstance>> flat;
+    bool flatTried = false;
+    const auto leafAt = [&](const Connector& c) -> std::optional<FlatInstance> {
+      if (!flatTried) {
+        flatTried = true;
+        auto f = Flatten(asmDoc, partById, asmById);
+        if (f)
+          flat = std::move(*f);
+      }
+      if (!flat)
+        return std::nullopt;
+      std::vector<uint64_t> path{c.occurrenceId};
+      path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
+      const std::optional<size_t> at = attach::LeafOf(*flat, path);
+      if (!at)
+        return std::nullopt;
+      FlatInstance leaf = (*flat)[*at];
+      // Flatten placed it under the occurrence's stored transform; this
+      // solve may have moved the occurrence.
+      const auto w = world.find(c.occurrenceId);
+      if (w != world.end()) {
+        const glm::dmat4 rootLocal =
+            leaf.levels.empty() ? leaf.local : leaf.levels.front().local;
+        leaf.world = w->second * glm::inverse(rootLocal) * leaf.world;
+      }
+      return leaf;
+    };
     const auto named = [&](const Connector& c) {
       const Occurrence* o = asmDoc.FindById(c.occurrenceId);
-      return "'" + (o ? o->name : std::to_string(c.occurrenceId)) + "'" +
-             (c.innerPath.empty() ? "" : " (a part inside it)");
+      std::string out = o ? o->name : std::to_string(c.occurrenceId);
+      const AssemblyDocument* doc =
+          o != nullptr && o->refKind == OccurrenceRef::Assembly && asmById
+              ? asmById(o->partId)
+              : nullptr;
+      for (uint64_t id : c.innerPath) {
+        const Occurrence* in = doc != nullptr ? doc->FindById(id) : nullptr;
+        out += "/" + (in != nullptr ? in->name : std::to_string(id));
+        doc = in != nullptr && in->refKind == OccurrenceRef::Assembly && asmById
+                  ? asmById(in->partId)
+                  : nullptr;
+      }
+      return "'" + out + "'";
     };
-    m.residualMm = mm;
-    m.error = "held apart by " + FormatMm(mm) + " mm: " + named(m.a) + " and " +
-              named(m.b) +
-              " are each placed by something else (fixed, or moved by a "
-              "mechanism), and a joint places neither -- the held part "
-              "must be free to follow, or live in the moving sub-assembly";
-    report.heldApartMates.push_back(m.id);
+    for (size_t i : holdChecks) {
+      Mate& m = asmDoc.GetMates()[i];
+      const double closure =
+          ClosureMm(world[m.a.occurrenceId], frames[i].fa, MateAdjust(m),
+                    world[m.b.occurrenceId], frames[i].fb, 1.0);
+      std::optional<double> gap;
+      std::string why;
+      if (closure < 1e-3) {
+        gap = 0.0;
+      } else {
+        const std::optional<FlatInstance> la = leafAt(m.a), lb = leafAt(m.b);
+        if (la && lb) {
+          const attach::FaceGap g =
+              attach::GapBetween(*la, m.a.anchor.face, *lb, m.b.anchor.face);
+          gap = g.mm;
+          why = g.why;
+        } else {
+          why = "a side names no part";
+        }
+      }
+      if (gap && *gap <= attach::kJointTouchMm) {
+        m.hold = HoldState::Holding;
+        report.holdingMates.push_back(m.id);
+        continue;
+      }
+      m.hold = HoldState::HeldApart;
+      m.residualMm = gap.value_or(closure);
+      m.error =
+          (gap ? "held apart by " + FormatMm(*gap) + " mm"
+               : "held apart (" + why + ")") +
+          ": " + named(m.a) + " and " + named(m.b) +
+          " are each placed by something else (fixed, or moved by a "
+          "mechanism), and a joint places neither -- the held part must be "
+          "free to follow, or live in the moving sub-assembly";
+      report.heldApartMates.push_back(m.id);
+    }
   }
   if (!t_inShadow && (!loop.cut.empty() || !inCluster.empty())) {
     std::string line =

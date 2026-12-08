@@ -2418,14 +2418,14 @@ TEST_CASE("a welded neighbour is refused as a contact participant",
   fem::Study study = world.StudyWithContactSupport();
   study.participants[1].role = fem::ParticipantRole::Contact;
   study.loads.erase(study.loads.begin()); // the contact anchor, not a weld's
-  Joint weld;
+  Mate weld;                              // a joint mate
   weld.name = "Seam";
-  weld.kind = JointKind::Weld;
+  weld.joint = MateJoint{JointKind::Weld, std::nullopt};
   weld.a.occurrenceId = world.lowerOcc;
   weld.a.anchor.face = ElementRef{0, world.LowerBottomFace()};
   weld.b.occurrenceId = world.upperOcc;
   weld.b.anchor.face = ElementRef{0, world.UpperTopFace()};
-  world.asmDoc.AddJoint(weld);
+  world.asmDoc.AddMate(weld);
   std::string err;
   fem::StudyPlan plan;
   CHECK_FALSE(

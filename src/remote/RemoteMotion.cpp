@@ -176,6 +176,12 @@ constexpr MethodDoc MotionMethods[] = {
      "expected_deg|expected_mm (what its rate gave), at_deg|at_mm, "
      "step_deg|step_mm}: the linkage passes a singular pose there, "
      "`branch_jumps` counts them, and the study is not clean. "
+     "A JOINT mate the motion pulls apart (docs/assemblies/solver.md"
+     "#holding-mates: a weld between a part the mechanism moves and one it "
+     "does not) is reported per sample as clashes are: "
+     "`joints_held_apart` (how many) and `held_apart` (their mate ids), "
+     "with `samples_with_joints_held_apart` over the run; a check, not a "
+     "failed solve, and not counted against `clean`. "
      "A follower that reaches its LIMIT (docs/assemblies/README.md"
      "#mate-limits) stops the run at that sample: `stopped_by` {reason: "
      "'limit', mate, name, path?, value, limit_deg|limit_mm, at_deg|at_mm "
@@ -645,7 +651,11 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
             {"solved", sm.solved},
             {"errored_mates", sm.erroredMates},
             {"residual_mm", sm.residualMm},
-            {"clashes", clashes}};
+            {"clashes", clashes},
+            // Joint mates the motion pulled apart: a check, like a clash
+            // (docs/assemblies/solver.md#holding-mates).
+            {"joints_held_apart", sm.heldApart.size()},
+            {"held_apart", sm.heldApart}};
     if (sm.refined)
       sj["refined"] = true;
     if (const auto& b = sm.branchJump) {
@@ -786,6 +796,10 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
       {"seconds", r.seconds},
       {"refined_samples", r.refinedSamples},
       {"branch_jumps", r.branchJumps},
+      {"samples_with_joints_held_apart",
+       std::count_if(
+           r.samples.begin(), r.samples.end(),
+           [](const motion::Sample& sm) { return !sm.heldApart.empty(); })},
       {"unit", rot ? "deg" : "mm"},
       {"table", motion::Table(r, s)}};
   if (s.clashMode == "mesh" && s.checkClash)
@@ -1926,7 +1940,7 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
              {"unit", rot ? "deg" : "mm"}};
     int errored = 0;
     for (const Mate& mm : asmDoc.GetMates())
-      if (!mm.error.empty())
+      if (MateErrored(mm))
         errored++;
     out["errored_mates"] = errored;
     return out;

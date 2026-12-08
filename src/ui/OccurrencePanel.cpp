@@ -382,45 +382,6 @@ void DrawFlexibleChildren(AppState& state, const Occurrence& F) {
   ImGui::Unindent();
 }
 
-// The joints (docs/assemblies/README.md#joints-and-attachment): what holds
-// two parts where no fastener does. Each row names its kind and its two
-// parts; Remove is one undo step.
-void DrawJointsSection(AppState& state) {
-  AssemblyDocument& asmDoc = *state.assembly;
-  if (!SectionHeader("Joints###joint_section",
-                     static_cast<int>(asmDoc.GetJoints().size()), true))
-    return;
-  if (asmDoc.GetJoints().empty()) {
-    TextDisabledWrapped("None. A weld, a bond or a clamp: Joint on the "
-                        "toolbar.");
-    return;
-  }
-  uint64_t doomed = 0;
-  const auto nameOf = [&](const Connector& c) {
-    const Occurrence* o = asmDoc.FindById(c.occurrenceId);
-    return o != nullptr ? o->name : std::string("(gone)");
-  };
-  for (const Joint& j : asmDoc.GetJoints()) {
-    const std::string id = std::to_string(j.id);
-    ListRowSpec row;
-    row.glyph = ICON_FA_FIRE_FLAME_SIMPLE;
-    row.label = j.name + "###joint_" + id;
-    row.tail = nameOf(j.a) + " + " + nameOf(j.b);
-    row.tooltip = std::string(DocumentIO::JointKindToString(j.kind)) +
-                  " joint between " + nameOf(j.a) + " and " + nameOf(j.b);
-    row.menuId = "###joint_ctx_" + id;
-    row.menu = [&, jid = j.id]() {
-      if (ImGui::MenuItem("Remove###joint_remove"))
-        doomed = jid;
-    };
-    (void)ListRow(row);
-  }
-  if (doomed != 0) {
-    SnapshotAssembly(state);
-    asmDoc.RemoveJoint(doomed);
-  }
-}
-
 void DrawMatesSection(AppState& state) {
   AssemblyDocument& asmDoc = *state.assembly;
 
@@ -442,10 +403,19 @@ void DrawMatesSection(AppState& state) {
   for (const Mate& mate : asmDoc.GetMates()) {
     const std::string mid = std::to_string(mate.id);
     ListRowSpec row;
-    const bool failed = !mate.error.empty();
-    row.glyph = failed ? ICON_FA_TRIANGLE_EXCLAMATION : MateGlyph(mate.type);
+    // A joint mate (docs/assemblies/README.md#joints-and-attachment) shows
+    // what it is -- its kind -- and what the last solve said of it: holding,
+    // or held apart (its faces pulled off each other: a check, not an error).
+    const bool apart = mate.hold == HoldState::HeldApart;
+    const bool failed = MateErrored(mate);
+    row.glyph = failed       ? ICON_FA_TRIANGLE_EXCLAMATION
+                : apart      ? ICON_FA_LINK_SLASH
+                : mate.joint ? ICON_FA_FIRE_FLAME_SIMPLE
+                             : MateGlyph(mate.type);
     if (failed)
       row.glyphColor = ImVec4(0.95f, 0.5f, 0.4f, 1.0f);
+    else if (apart)
+      row.glyphColor = ImVec4(0.95f, 0.75f, 0.25f, 1.0f);
     // WHICH two occurrences: a column of "Mate [revolute]" said nothing
     // until each one was clicked.
     const std::string joins =
@@ -453,9 +423,23 @@ void DrawMatesSection(AppState& state) {
         OccurrenceLabel(state, asmDoc, mate.b.occurrenceId);
     row.label = (mate.name.empty() ? joins : mate.name) + "###mate_row_" + mid;
     row.selected = IsSelected(state, SelectionItem::Kind::Mate, mate.id);
-    row.tail = MateTypeLabel(mate.type);
-    row.tooltip = joins + " (" + MateTypeLabel(mate.type) + ")" +
-                  (failed ? "\n" + mate.error : std::string()) +
+    const std::string kind =
+        mate.joint
+            ? std::string(DocumentIO::JointKindToString(mate.joint->kind)) +
+                  (mate.type == MateType::Fastened
+                       ? std::string()
+                       : std::string(", ") + MateTypeLabel(mate.type))
+            : std::string(MateTypeLabel(mate.type));
+    row.tail = kind;
+    const char* verdict =
+        !mate.joint ? ""
+        : apart     ? "\nheld apart"
+        : mate.hold == HoldState::Holding || mate.hold == HoldState::Placed
+            ? "\nholding"
+            : "";
+    row.tooltip = joins + " (" + kind + (mate.joint ? " joint" : "") + ")" +
+                  verdict +
+                  (!mate.error.empty() ? "\n" + mate.error : std::string()) +
                   "\nDouble-click to edit";
     row.menuId = "###mate_ctx_" + mid;
     row.menu = [&state, &wantDelete, id = mate.id]() {
@@ -1807,7 +1791,6 @@ void DrawOccurrencePanel(AppState& state) {
   }
 
   DrawMatesSection(state);
-  DrawJointsSection(state);
   DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
   DrawRelationsSection(state);
 

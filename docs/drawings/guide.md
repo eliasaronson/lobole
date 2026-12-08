@@ -80,7 +80,7 @@ as a cache ([saved projections](README.md#saved-projections)).
   ([harness views](README.md#harness-views)).
 - **Weld notes**: `layout_weld_notes` puts an ISO 2553 weld symbol on every
   weld joint of the assembly the views show, its arrow on the weld's toe,
-  its size and length read from the joint (`set_joint_weld`); see
+  its size and length read from the joint mate (`set_mate {joint}`); see
   [weld notes](README.md#weld-notes).
 - **Datum**: a `datum` note — the letter in a box, a triangle on the
   feature. It is a datum FEATURE: a feature control frame names it by its

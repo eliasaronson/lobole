@@ -299,6 +299,44 @@ struct MateRange {
 // Which of a mate's values a range (or a cone) bounds.
 enum class RangedValue { Rotation, Offset, Dx, Dy, Cone };
 
+// A JOINT (docs/assemblies/README.md#joints-and-attachment): what holds two
+// parts together where no fastener does -- a weld, a braze, an adhesive
+// bond, a press fit, a clamp, a clip. A joint is a MATE carrying one
+// (`Mate::joint`): each side names a FACE (an origin or a frame is refused,
+// since a joint joins material), and the attachment check credits it only
+// when its two faces touch. A joint mate HOLDS rather than drives
+// (docs/assemblies/solver.md#holding-mates): it places a side only when
+// nothing else does, and with both sides placed it is a check.
+enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
+
+// What a WELD joint says of its weld (v254,
+// docs/assemblies/README.md#a-welds-size): what a drawing's weld note writes
+// (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
+// whose size nobody has stated is still a weld.
+// Fillet and square butt (v254); single-V, single-bevel, plug and spot
+// (v257), ISO 2553's elementary symbols for them.
+enum class WeldForm { Unstated, Fillet, Butt, V, Bevel, Plug, Spot };
+struct WeldSpec {
+  WeldForm form = WeldForm::Unstated;
+  std::optional<double> aMm;      // a fillet's throat (ISO 2553 `a`), mm
+  std::optional<double> lengthMm; // unset: all along the joint
+  bool bothSides = false;         // welded on both sides of the joint
+  bool operator==(const WeldSpec&) const = default;
+};
+
+// A mate's joint (vNEXT): its kind, and a weld's form and size.
+struct MateJoint {
+  JointKind kind = JointKind::Weld;
+  std::optional<WeldSpec> weld; // a weld only
+  bool operator==(const MateJoint&) const = default;
+};
+
+// What the last solve said of a joint mate
+// (docs/assemblies/solver.md#holding-mates): it placed a side, its faces
+// were found together (`Holding`), or apart (`HeldApart`, its `error`
+// saying so -- not a solve error).
+enum class HoldState { None, Placed, Holding, HeldApart };
+
 // A mate: one connection between two connector frames, with one type. The
 // solve places `b`'s occurrence so that b's world frame equals a's world
 // frame composed with Flip?·Rz(rotation)·Tz(offset). Every mate carries the
@@ -345,9 +383,20 @@ struct Mate {
   std::optional<MateRange> dyRange;
   std::optional<ExprAngle> coneRad;
 
+  // A JOINT (vNEXT, docs/assemblies/README.md#joints-and-attachment): set,
+  // the mate says what holds its two parts -- a weld, a bond, a clamp -- and
+  // HOLDS rather than drives (docs/assemblies/solver.md#holding-mates).
+  std::optional<MateJoint> joint;
+
   // Transient solve status (mirrors Feature::m_error): stamped by the
   // placement pass, cleared on every solve, never serialized. Empty = ok.
   std::string error;
+  // Transient: a joint mate's verdict from the last solve.
+  HoldState hold = HoldState::None;
+  // Transient: a joint read from a file older than joint mates, whose DOFs
+  // the first solve derives from where its parts stand (as a new connector
+  // takes its prints then); cleared once it has.
+  bool derivePose = false;
   // Transient too: why its expressions do not stand (one did not evaluate,
   // or the values they gave cannot: min above max, a value outside its
   // range), set by assembly::EvaluateExprs, which kept the mate's last good
@@ -358,38 +407,12 @@ struct Mate {
   double residualMm = 0.0;
 };
 
-// A JOINT (docs/assemblies/README.md#joints-and-attachment): what holds two
-// occurrences together where no fastener does -- a weld, a braze, an
-// adhesive bond, a press fit, a clamp, a clip. A mate PLACES a part; a joint
-// says what HOLDS it, and the attachment check (core/Attachment.h) credits
-// one only when its two faces touch. Each side names a FACE, through the
-// same Connector a mate uses (`innerPath` reaches a part inside a placed
-// sub-assembly); an origin or frame anchor is refused, since a joint joins
-// material. It places nothing: no solver sees it.
-enum class JointKind { Weld, Braze, Bond, Press, Clamp, Clip };
-
-// What a WELD joint says of its weld (v254,
-// docs/assemblies/README.md#a-welds-size): what a drawing's weld note writes
-// (docs/drawings/README.md#weld-notes). Every field may be unknown: a weld
-// whose size nobody has stated is still a weld.
-// Fillet and square butt (v254); single-V, single-bevel, plug and spot
-// (v257), ISO 2553's elementary symbols for them.
-enum class WeldForm { Unstated, Fillet, Butt, V, Bevel, Plug, Spot };
-struct WeldSpec {
-  WeldForm form = WeldForm::Unstated;
-  std::optional<double> aMm;      // a fillet's throat (ISO 2553 `a`), mm
-  std::optional<double> lengthMm; // unset: all along the joint
-  bool bothSides = false;         // welded on both sides of the joint
-};
-
-struct Joint {
-  uint64_t id = 0;  // stable, shares the assembly's id counter
-  std::string name; // display label (cosmetic)
-  JointKind kind = JointKind::Weld;
-  Connector a;
-  Connector b;
-  std::optional<WeldSpec> weld; // a weld only
-};
+// Whether a mate's last solve left it in error. A joint held apart carries
+// its `error` too, saying so, and is a check that failed rather than a
+// solve that did (docs/assemblies/solver.md#holding-mates).
+[[nodiscard]] inline bool MateErrored(const Mate& m) {
+  return !m.error.empty() && m.hold != HoldState::HeldApart;
+}
 
 // A ROUTE (docs/assemblies/routing.md): a hose, a cable or a hard line run
 // between parts. Like a mate it is an object of the assembly, reached through
@@ -1028,13 +1051,6 @@ public:
   bool RemoveAssertion(uint64_t id);
   ClearanceAssertion* FindAssertionById(uint64_t id);
 
-  // Joints (docs/assemblies/README.md#joints-and-attachment).
-  const std::vector<Joint>& GetJoints() const { return m_joints; }
-  std::vector<Joint>& GetJoints() { return m_joints; }
-  uint64_t AddJoint(Joint joint);
-  bool RemoveJoint(uint64_t id);
-  const Joint* FindJointById(uint64_t id) const;
-
   // Routes (docs/assemblies/routing.md): the same id space and discipline.
   const std::vector<Route>& GetRoutes() const { return m_routes; }
   std::vector<Route>& GetRoutes() { return m_routes; }
@@ -1170,7 +1186,6 @@ private:
   std::vector<Relation> m_relations;
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
-  std::vector<Joint> m_joints;
   std::vector<Route> m_routes;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies

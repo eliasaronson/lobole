@@ -1570,10 +1570,12 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
         view ? AssemblyDocById(state, view->sourceDocId) : nullptr;
     if (asmDoc == nullptr)
       return unresolved("weld", "a weld note stands on a view of an assembly");
-    const Joint* joint = asmDoc->FindJointById(note.joint);
-    if (joint == nullptr || joint->kind != JointKind::Weld)
-      return unresolved("weld", "joint " + std::to_string(note.joint) +
+    const std::optional<attach::JointMateAt> at =
+        attach::FindJointMate(*asmDoc, AssemblyResolverFor(state), note.joint);
+    if (!at || at->mate->joint->kind != JointKind::Weld)
+      return unresolved("weld", "joint " + attach::JointPathText(note.joint) +
                                     " is no longer a weld of that assembly");
+    const MateJoint* joint = &*at->mate->joint;
     DrawingNote shown = note;
     shown.text = WeldNoteText(*joint);
     drawing::ResolvedNote rn = drawing::ResolveNote(shown, sheetView, symbols);
@@ -3165,7 +3167,7 @@ bool LayoutDrawingBalloons(AppState& state,
   return true;
 }
 
-std::string WeldNoteText(const Joint& joint) {
+std::string WeldNoteText(const MateJoint& joint) {
   std::string out;
   char buf[48];
   const WeldSpec w = joint.weld.value_or(WeldSpec{});
@@ -3208,7 +3210,8 @@ std::string WeldNoteText(const Joint& joint) {
 bool LayoutDrawingWeldNotes(AppState& state,
                             const std::vector<uint64_t>& viewIds,
                             WeldNoteLayoutReport& report, std::string* error,
-                            bool update, const std::vector<uint64_t>& joints) {
+                            bool update,
+                            const std::vector<std::vector<uint64_t>>& joints) {
   const auto fail = [&](std::string why) {
     if (error)
       *error = std::move(why);
@@ -3231,11 +3234,14 @@ bool LayoutDrawingWeldNotes(AppState& state,
     source = v->sourceDocId;
   }
   const AssemblyDocument* asmDoc = AssemblyDocById(state, source);
-  for (uint64_t j : joints) {
-    const Joint* joint = asmDoc->FindJointById(j);
-    if (joint == nullptr || joint->kind != JointKind::Weld)
-      return fail("joint " + std::to_string(j) +
-                  " is not a weld of that assembly (list_joints names them)");
+  for (const std::vector<uint64_t>& j : joints) {
+    const std::optional<attach::JointMateAt> at =
+        attach::FindJointMate(*asmDoc, AssemblyResolverFor(state), j);
+    if (!at || at->mate->joint->kind != JointKind::Weld)
+      return fail("joint " + attach::JointPathText(j) +
+                  " is not a weld of that assembly (list_mates names its "
+                  "joint mates; one inside a placed sub-assembly is named "
+                  "by its path, the placement ids then its id)");
   }
   if (update)
     UpdateDrawingRendersNow(state);
@@ -3258,26 +3264,26 @@ bool LayoutDrawingWeldNotes(AppState& state,
 
   // Each weld on the view that shows the most of its toe lines.
   struct Item {
-    uint64_t joint = 0;
+    std::vector<uint64_t> joint;
     std::string text;
     std::vector<AnchorRef> anchors;
   };
   std::map<uint64_t, std::vector<Item>> byView;
   size_t found = 0;
-  for (const Joint& joint : asmDoc->GetJoints()) {
-    if (joint.kind != JointKind::Weld)
+  // Every weld joint mate of the tree, once per placement, by its path.
+  for (const attach::JointMateAt& at :
+       attach::JointMates(*asmDoc, AssemblyResolverFor(state))) {
+    const Mate& joint = *at.mate;
+    if (joint.joint->kind != JointKind::Weld)
       continue;
+    const std::vector<uint64_t> path = at.Path();
     if (!joints.empty() &&
-        std::find(joints.begin(), joints.end(), joint.id) == joints.end())
+        std::find(joints.begin(), joints.end(), path) == joints.end())
       continue;
     const std::string label =
-        "joint " + std::to_string(joint.id) + " '" + joint.name + "'";
-    const auto leafOf = [&](const Connector& c) {
-      std::vector<uint64_t> path{c.occurrenceId};
-      path.insert(path.end(), c.innerPath.begin(), c.innerPath.end());
-      return attach::LeafOf(*flat, path);
-    };
-    const auto la = leafOf(joint.a), lb = leafOf(joint.b);
+        "joint " + attach::JointPathText(path) + " '" + joint.name + "'";
+    const auto la = attach::LeafOf(*flat, at.SidePath(false));
+    const auto lb = attach::LeafOf(*flat, at.SidePath(true));
     if (!la || !lb) {
       report.unplaced.push_back(label + ": a side names no part");
       continue;
@@ -3294,9 +3300,9 @@ bool LayoutDrawingWeldNotes(AppState& state,
     for (uint64_t v : viewIds) {
       const DrawingView* dv = state.drawing->FindView(v);
       const bool listed =
-          std::find(joints.begin(), joints.end(), joint.id) != joints.end();
+          std::find(joints.begin(), joints.end(), path) != joints.end();
       if (!listed && std::find(dv->hiddenWelds.begin(), dv->hiddenWelds.end(),
-                               joint.id) != dv->hiddenWelds.end())
+                               path) != dv->hiddenWelds.end())
         continue;
       // An exploded view stands the parts apart: the toe is drawn where
       // each side's part stands, so a side's edge is read against the toe
@@ -3384,7 +3390,7 @@ bool LayoutDrawingWeldNotes(AppState& state,
     }
     ++found;
     byView[bestView].push_back(
-        {joint.id, WeldNoteText(joint), std::move(best)});
+        {path, WeldNoteText(*joint.joint), std::move(best)});
   }
   if (!joints.empty() && found == 0)
     return fail(report.unplaced.empty() ? std::string("nothing to place")
@@ -3395,7 +3401,7 @@ bool LayoutDrawingWeldNotes(AppState& state,
   // `joints` names some -- and a named joint is shown again.
   {
     auto& notes = state.drawing->GetNotes();
-    const auto named = [&](uint64_t j) {
+    const auto named = [&](const std::vector<uint64_t>& j) {
       return joints.empty() ||
              std::find(joints.begin(), joints.end(), j) != joints.end();
     };
@@ -3410,7 +3416,7 @@ bool LayoutDrawingWeldNotes(AppState& state,
                 notes.end());
     for (uint64_t v : viewIds) {
       DrawingView* dv = state.drawing->FindView(v);
-      for (uint64_t j : joints)
+      for (const std::vector<uint64_t>& j : joints)
         std::erase(dv->hiddenWelds, j);
     }
     state.drawing->BumpVersion();
@@ -3488,9 +3494,9 @@ bool LayoutDrawingWeldNotes(AppState& state,
   return true;
 }
 
-bool SetWeldNoteShown(AppState& state, uint64_t viewId, uint64_t jointId,
-                      bool shown, WeldNoteLayoutReport* report,
-                      std::string* why) {
+bool SetWeldNoteShown(AppState& state, uint64_t viewId,
+                      const std::vector<uint64_t>& jointId, bool shown,
+                      WeldNoteLayoutReport* report, std::string* why) {
   const auto fail = [&](std::string w) {
     if (why)
       *why = std::move(w);
@@ -3505,10 +3511,13 @@ bool SetWeldNoteShown(AppState& state, uint64_t viewId, uint64_t jointId,
   if (asmDoc == nullptr)
     return fail("view '" + view->name +
                 "' draws a part; weld notes are an assembly's joints");
-  const Joint* joint = asmDoc->FindJointById(jointId);
-  if (joint == nullptr || joint->kind != JointKind::Weld)
-    return fail("joint " + std::to_string(jointId) +
-                " is not a weld of that assembly (list_joints names them)");
+  const std::optional<attach::JointMateAt> at =
+      attach::FindJointMate(*asmDoc, AssemblyResolverFor(state), jointId);
+  if (!at || at->mate->joint->kind != JointKind::Weld)
+    return fail("joint " + attach::JointPathText(jointId) +
+                " is not a weld of that assembly (list_mates names its joint "
+                "mates; one inside a placed sub-assembly is named by its "
+                "path, the placement ids then its id)");
   if (shown) {
     WeldNoteLayoutReport local;
     return LayoutDrawingWeldNotes(state, {viewId}, report ? *report : local,

@@ -147,7 +147,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "back only what they hold; a value an expression or the active "
      "configuration drives is left to them. `solve.kept_in_mates` lists the "
      "mates that took it "
-     "(docs/assemblies/README.md#a-placement-keeps-its-free-dofs).",
+     "(docs/assemblies/README.md#a-placement-keeps-its-free-dofs), and "
+     "`solve.held_apart` the joint mates the move pulled apart "
+     "(docs/assemblies/solver.md#holding-mates).",
      "id?:int>=0, occurrence?:int>=0, transform:object"},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
@@ -255,7 +257,30 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "-- rotation_deg_expr (degrees), offset_expr, dx_expr, dy_expr, "
      "rotation_range_deg_expr etc. as [min, max] texts (\"\" for an end "
      "the range's number gives), cone_deg_expr -- evaluated now, refused "
-     "naming a variable the project lacks; a number alone unbinds.",
+     "naming a variable the project lacks; a number alone unbinds. "
+     "A mate whose two sides lie in the SAME top-level placement (one "
+     "occurrence, two inner paths) can place nothing there and is refused: "
+     "author it in the lowest common sub-assembly's own document. "
+     "JOINTS (docs/assemblies/README.md#joints-and-attachment): `joint` "
+     "{kind: weld|braze|bond|press|clamp|clip (anything else refused naming "
+     "them), weld?: {form?: fillet|butt|v|bevel|plug|spot, a_mm? (a "
+     "fillet's throat), length_mm? (absent: all along), both_sides?}} makes "
+     "the mate say what HOLDS its two parts where no fastener does. Each "
+     "side is {occurrence, face?, inner_path?}: the face of each part "
+     "where they meet, refused more than 0.1 mm apart (the gap named); "
+     "leave `face` out to join the parts WHERE THEY TOUCH -- one face "
+     "pair, or one holding most of the contact, is joined, `all: true` "
+     "joins each (one mate per pair, answered in `joints`), several alike "
+     "are refused naming them. A joint mate is fastened (a press fit or a "
+     "clip may take a moving type) and its pose is read off where the "
+     "parts stand (derive: pose), so adding it moves nothing; the numbers "
+     "and limits above are not taken with it. It HOLDS rather than drives "
+     "(docs/assemblies/solver.md#holding-mates): it places a side only "
+     "when nothing else does, and with both sides placed it is a check, "
+     "`holding` or `held_apart` (its faces apart, both sides named: not an "
+     "error, answered in `held_apart`). A weld or a braze makes the pair a "
+     "weldment in `bom`, and check_attachment credits every joint whose "
+     "faces touch.",
      "type?:@mate_types, a:object, b:object, name?:string, flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', "
@@ -264,7 +289,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, "
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
-     "dy_range_mm_expr?:string[2], cone_deg_expr?:string"},
+     "dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, "
+     "all?:bool"},
     {"set_mate",
      "Edit a mate's parameters, and the way to POSE a mechanism: turn a "
      "revolute or cylindrical mate with `rotation_deg` (degrees), slide it "
@@ -295,7 +321,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the range's number gives), cone_deg_expr -- evaluated now, refused "
      "naming a variable the project lacks; a number alone unbinds. "
      "With a path, rotation_deg_expr and offset_expr bind this "
-     "placement's pose of the inner mate.",
+     "placement's pose of the inner mate. "
+     "`joint` {kind, weld?} makes the mate a joint or changes its joint "
+     "(a weld's form and size included: weld null unstates it), and null "
+     "makes it a plain mate again "
+     "(docs/assemblies/README.md#joints-and-attachment); a fastened mate's "
+     "pose is read again off where the parts stand, so nothing moves. Made "
+     "a joint, its sides must be faces within 0.1 mm.",
      "id:int>=0, path?:int[]|null, name?:string, flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], "
@@ -304,12 +336,16 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, "
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
-     "dy_range_mm_expr?:string[2], cone_deg_expr?:string"},
+     "dy_range_mm_expr?:string[2], cone_deg_expr?:string, "
+     "joint?:object|null"},
     {"remove_mate", "Remove a mate by id.", "id:int>=0"},
     {"list_mates",
-     "List mates with `status` (satisfied | error | suppressed) and the "
+     "List mates with `status` (satisfied | error | suppressed, and for a "
+     "JOINT mate holding | held_apart) and the "
      "error text when there is one; it does not solve, so a redundant "
-     "mate reads satisfied (solve_assembly names those). `type` is the mate's "
+     "mate reads satisfied (solve_assembly names those). A joint mate "
+     "carries `joint` {kind, weld?} "
+     "(docs/assemblies/README.md#joints-and-attachment). `type` is the mate's "
      "KIND — fastened, "
      "revolute, slider, cylindrical, planar or ball, the word add_mate "
      "takes. Each carries `rotation` in radians and "
@@ -327,7 +363,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "residual_mm?:number, dx?:number, dy?:number, "
      "ball_rotation?:number[], suppressed?:bool, limits?:object, "
      "rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, "
-     "dy_expr?:string}[]"},
+     "dy_expr?:string, joint?:object}[]"},
     {"add_relation",
      "Couple two mates' degrees of freedom {type: "
      "gear|chain|rack|screw|linear|cam|freewheel|click|worm|intermittent|"
@@ -549,7 +585,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"select_mate", "Select a mate in the UI.", "id"},
     {"solve_assembly",
      "Run the mate solver. Returns every mate with a `status` (satisfied | "
-     "redundant | error) and its error text when there is one; how many "
+     "redundant | error, and for a JOINT mate holding | held_apart: "
+     "docs/assemblies/solver.md#holding-mates) and its error text when "
+     "there is one -- a joint held apart names both sides and is listed in "
+     "`held_apart_mates`, not counted in errored_mates; how many "
      "occurrences the mates DETERMINE (`placed_by_mates`) against how many "
      "hold the transform they were given (`placed_by_transform` — legitimate "
      "for a nut or a camera, and the number to read before trusting `dof`); "
@@ -586,7 +625,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "error?:string, residual_mm?:number}[], occurrences:int, "
      "placed:int, placed_by_mates:int, placed_by_transform:int, "
      "dof?:int, loop_mates?:int, loops_closed?:bool, "
-     "redundant_mates?:int[], residual_mm?:number, "
+     "redundant_mates?:int[], residual_mm?:number, held_apart_mates?:int[], "
      "flexible?:{configuration_id:int, mates:object[], name:string, "
      "occurrence:int, placed_by_mates:int, placed_by_transform:int}[], "
      "errored_attachments?:int, attachment_errors?:object[], "
@@ -736,60 +775,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "examined:int, findings:{occurrence:int, part:string, "
      "why:string}[], ok:bool, receipt:{claims:object[], schema:string, "
      "standing:string, summary:string}, skipped:int"},
-    {"add_joint",
-     "Join two parts where no fastener does: a weld, a braze, a bond, a "
-     "press fit, a clamp or a clip "
-     "(docs/assemblies/README.md#joints-and-attachment). A mate PLACES a "
-     "part; a joint says what HOLDS it, and check_attachment credits it. "
-     "`kind` is weld|braze|bond|press|clamp|clip (anything else is refused "
-     "naming them); `a` and `b` are {occurrence: id|name, face?: "
-     "{feature_id, element}, inner_path?} -- the face of each part where "
-     "they meet, inner_path reaching a part inside a placed sub-assembly "
-     "as a mate's does. Refused when the two faces are more than 0.1 mm "
-     "apart (the gap named): a joint joins material that touches. A face "
-     "later modified (a hole drilled through it) is followed to the face "
-     "it became. Leave `face` out to join the parts WHERE THEY TOUCH: the "
-     "named face pairs within 0.1 mm that face each other are found (a "
-     "face named on one side keeps those on it); one pair, or one holding "
-     "most of the contact, is joined, `all: true` joins each, several "
-     "alike are refused naming them, and parts apart are refused with the "
-     "gap. It places nothing. A weld or a braze also makes the pair one "
-     "piece: a weldment in `bom`, and an assembly study refuses it as a "
-     "contact. Returns {id, name, kind, gap_mm}, with `faces` {a, b, "
-     "contact_mm2} when they were found, and `joints` [{id, gap_mm, a, "
-     "b}] with `all`. A weld may say its weld, `weld` {form?: "
-     "fillet|butt|v|bevel|plug|spot, a_mm? (a fillet's throat), "
-     "length_mm? (absent: all "
-     "along), both_sides?} (docs/assemblies/README.md#a-welds-size): what "
-     "a drawing's weld note writes.",
-     "a, all, b, kind, name, weld", remote::NoFlags,
-     "id:int, name:string, kind:string, gap_mm:number, faces?:{a:object, "
-     "b:object, contact_mm2:number}, joints?:object[]"},
-    {"remove_joint", "Remove a joint by `id` (list_joints names them).", "id",
-     remote::NoFlags, "removed:int"},
-    {"set_joint_weld",
-     "Say (or change) a weld joint's weld: {joint: id, weld: {form?: "
-     "fillet|butt|v|bevel|plug|spot (ISO 2553's fillet, square butt, "
-     "single-V butt, single-bevel butt, plug and spot), a_mm?, length_mm?, "
-     "both_sides?}}, or weld: null to "
-     "unstate it (docs/assemblies/README.md#a-welds-size). a_mm is a "
-     "fillet's throat (ISO 2553 `a`), length_mm the weld's length (absent: "
-     "all along the joint). Refused on a joint that is not a weld, for a "
-     "size that is not positive and for a throat on any but a fillet. A "
-     "drawing's "
-     "weld notes read it when they are drawn, so they change with it.",
-     "joint, weld", remote::NoFlags, "id:int, weld:object|null"},
-    {"list_joints",
-     "The active assembly's joints, each {id, name, kind, a, b, gap_mm, "
-     "weld?} (the faces' distance now, mm; null with `why` when a side no "
-     "longer resolves; `weld` when a weld's form or size is stated).",
-     "", remote::NoFlags, "joints:object[]"},
     {"check_attachment",
      "What HOLDS each part to the ground "
      "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
      "part and does not hold it, and touching is not holding: the check "
      "builds a graph over every visible leaf part with an edge for each "
-     "joint whose faces touch (add_joint), each screw through what its "
+     "joint mate whose faces touch (add_mate {joint}), each screw through what "
+     "its "
      "shank passes through or into from under its head to its length (nut "
      "and washers included), each bearing, rod end or swivel ball "
      "touching what it is seated in, and each revolute, slider, "
@@ -1723,6 +1715,19 @@ json LimitsJson(const assembly::SolveReport& rep) {
   return out;
 }
 
+// A mate's status in words, from its last solve: a joint mate's verdict
+// (docs/assemblies/solver.md#holding-mates) -- holding, or held apart --
+// before an error's, a redundant one's when the solve named it.
+const char* MateStatus(const Mate& m, const std::set<uint64_t>& redundant) {
+  if (m.hold == HoldState::HeldApart)
+    return "held_apart";
+  if (!m.error.empty())
+    return "error";
+  if (m.hold == HoldState::Holding || m.hold == HoldState::Placed)
+    return "holding";
+  return redundant.count(m.id) ? "redundant" : "satisfied";
+}
+
 json MateJson(const Mate& m) {
   json j = DocumentIO::MateToJson(m);
   j.erase("limits");
@@ -2058,20 +2063,8 @@ AssemblyDocument* LiteralsAssembly(ui::AppState& state, const RpcParams& p,
 namespace {
 // Joints and the attachment check (docs/assemblies/README.md
 // #joints-and-attachment).
-json JointSideJson(const AssemblyDocument& a, const Connector& c) {
-  json j{{"occurrence", c.occurrenceId},
-         {"face",
-          {{"feature_id", c.anchor.face.featureId},
-           {"element", c.anchor.face.name}}}};
-  if (const Occurrence* o = a.FindById(c.occurrenceId))
-    j["occurrence_name"] = o->name;
-  if (!c.innerPath.empty())
-    j["inner_path"] = c.innerPath;
-  return j;
-}
-
 Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
-  const std::string side = std::string("add_joint `") + key + "`";
+  const std::string side = std::string("add_mate `") + key + "` (a joint's)";
   if (!c.is_object())
     throw std::runtime_error(side +
                              " is {occurrence: id|name, face: {feature_id, "
@@ -2098,7 +2091,7 @@ Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
                              c.at("occurrence").dump() +
                              " names nothing in this assembly. Occurrences: " +
                              OccurrenceCandidates(a));
-  // No face: the faces are found where the two parts touch (add_joint).
+  // No face: the faces are found where the two parts touch.
   if (c.contains("face") &&
       (!c.at("face").is_object() || !c.at("face").contains("feature_id") ||
        !c.at("face").contains("element")))
@@ -2215,176 +2208,159 @@ json FaceJson(const ElementRef& f) {
   return json{{"feature_id", f.featureId}, {"element", f.name}};
 }
 
-// add_joint without a face on a side: the faces are found where the two
-// parts touch (ui::PlanJointWhereTouching, which the Joint tool's "Where
-// they touch" mode is too). One pair, or one with most of the contact, is
-// joined; `all` joins each; several alike are refused naming them, and
-// parts apart are refused with the gap.
-json JointWhereTouching(ui::AppState& state, const Joint& asked, bool all) {
-  const ui::TouchingPlan plan = ui::PlanJointWhereTouching(state, asked, all);
-  if (plan.chosen.empty())
-    throw std::runtime_error(
-        "add_joint: " + plan.why +
-        (plan.alike ? ". Name the face on one side (a: {occurrence, face}), "
-                      "or pass all: true to join each pair"
-                    : ""));
-  const std::vector<attach::Touching::Pair>& chosen = plan.chosen;
-  const std::vector<uint64_t> ids =
-      ui::AddJointsWhereTouching(state, asked, plan);
-  json joints = json::array();
-  const uint64_t firstId = ids.front();
-  for (size_t k = 0; k < chosen.size(); k++)
-    joints.push_back(json{{"id", ids[k]},
-                          {"gap_mm", chosen[k].gapMm},
-                          {"a", FaceJson(chosen[k].a)},
-                          {"b", FaceJson(chosen[k].b)}});
-  const attach::Touching::Pair& first = chosen.front();
-  json out{{"id", firstId},
-           {"name", asked.name},
-           {"kind", DocumentIO::JointKindToString(asked.kind)},
-           {"gap_mm", first.gapMm},
-           {"faces",
-            {{"a", FaceJson(first.a)},
-             {"b", FaceJson(first.b)},
-             {"contact_mm2", first.contactMm2}}}};
-  if (all)
-    out["joints"] = joints;
+// The mates the last solve left errored, and the joints it found held
+// apart: what a mutating call answers about the assembly it changed.
+void SolveNews(const AssemblyDocument& a, int errored, json& out) {
+  out["errored_mates"] = errored;
+  if (errored > 0) {
+    json list = json::array();
+    for (const Mate& mm : a.GetMates())
+      if (MateErrored(mm))
+        list.push_back({{"id", mm.id}, {"name", mm.name}, {"error", mm.error}});
+    out["errored"] = std::move(list);
+  }
+  json apart = json::array();
+  for (const Mate& mm : a.GetMates())
+    if (mm.hold == HoldState::HeldApart)
+      apart.push_back({{"id", mm.id}, {"name", mm.name}, {"error", mm.error}});
+  if (!apart.empty())
+    out["held_apart"] = std::move(apart);
+}
+
+// add_mate {joint} (docs/assemblies/README.md#joints-and-attachment): a face
+// on each side, or none to join where the parts touch; the pose read off
+// where they stand. Everything is checked before the first mate is added.
+json AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
+  // A joint mate's numbers are where its parts stand.
+  for (const char* key : {"rotation_deg",
+                          "offset",
+                          "dx",
+                          "dy",
+                          "ball_rotation",
+                          "flipped",
+                          "rotation_range_deg",
+                          "offset_range_mm",
+                          "dx_range_mm",
+                          "dy_range_mm",
+                          "cone_deg",
+                          "rotation_deg_expr",
+                          "offset_expr",
+                          "dx_expr",
+                          "dy_expr",
+                          "rotation_range_deg_expr",
+                          "offset_range_mm_expr",
+                          "dx_range_mm_expr",
+                          "dy_range_mm_expr",
+                          "cone_deg_expr"})
+    if (p.contains(key))
+      throw std::runtime_error(
+          std::string("add_mate {joint}: `") + key +
+          "` is not taken with a joint -- its pose is read off where the "
+          "parts stand (derive: pose), so adding it moves nothing");
+  if (p.contains("derive") &&
+      !(p.at("derive").is_string() && p.at("derive") == "pose"))
+    throw std::runtime_error("add_mate {joint}: a joint's pose is read off "
+                             "where the parts stand (derive: 'pose', the "
+                             "default); got derive " +
+                             p.at("derive").dump());
+  if (p.contains("all") && !p.at("all").is_boolean())
+    throw std::runtime_error("add_mate `all` is true or false");
+  if (p.contains("name") && !p.at("name").is_string())
+    throw std::runtime_error("add_mate `name` is a string");
+  Mate asked;
+  asked.joint = DocumentIO::MateJointFromJson(p.at("joint"));
+  asked.type =
+      DocumentIO::MateTypeNamed(p.value("type", std::string("fastened")));
+  asked.a = JointSideFrom(state, p.at("a"), "a");
+  asked.b = JointSideFrom(state, p.at("b"), "b");
+  asked.name = p.value("name", std::string{});
+  if (asked.name.empty()) {
+    asked.name = DocumentIO::JointKindToString(asked.joint->kind);
+    asked.name[0] = static_cast<char>(std::toupper(asked.name[0]));
+  }
+  if (const std::string why = ui::SamePlacementRefusal(state, asked.a, asked.b);
+      !why.empty())
+    throw std::runtime_error("add_mate: " + why);
+  const bool all = p.value("all", false);
+  std::vector<Mate> mates;
+  std::vector<double> gaps;
+  std::optional<attach::Touching::Pair> found;
+  if (!asked.a.anchor.face.IsSet() || !asked.b.anchor.face.IsSet()) {
+    const ui::TouchingPlan plan = ui::PlanJointWhereTouching(state, asked, all);
+    if (plan.chosen.empty())
+      throw std::runtime_error(
+          "add_mate {joint}: " + plan.why +
+          (plan.alike ? ". Name the face on one side (a: {occurrence, "
+                        "face}), or pass all: true to join each pair"
+                      : ""));
+    for (const attach::Touching::Pair& pr : plan.chosen) {
+      Mate m = asked;
+      m.a.anchor.face = pr.a;
+      m.b.anchor.face = pr.b;
+      mates.push_back(std::move(m));
+      gaps.push_back(pr.gapMm);
+    }
+    found = plan.chosen.front();
+  } else {
+    if (all)
+      throw std::runtime_error("add_mate `all` joins every pair of faces "
+                               "where the parts touch; with a face named on "
+                               "each side there is one pair. Leave a face "
+                               "out, or `all`");
+    const attach::FaceGap g =
+        attach::JointGap(asked, ui::FlattenActiveAssembly(state));
+    if (!g.mm)
+      throw std::runtime_error("add_mate {joint}: " + g.why);
+    if (*g.mm > attach::kJointTouchMm)
+      throw std::runtime_error(
+          "add_mate {joint}: the two faces are " +
+          std::format("{:.3f}", *g.mm) +
+          " mm apart; a joint joins faces that touch (within " +
+          std::format("{:.2f}", attach::kJointTouchMm) +
+          " mm). Place the part on the face first, or name the face it is "
+          "on");
+    mates.push_back(asked);
+    gaps.push_back(*g.mm);
+  }
+  for (const Mate& m : mates)
+    DocumentIO::CheckJointMate(m);
+  std::string why;
+  const std::vector<uint64_t> ids = ui::AddJointMates(state, mates, &why);
+  if (ids.empty())
+    throw std::runtime_error("add_mate {joint}: " + why);
+  const AssemblyDocument& a = *state.assembly;
+  json out = MateJson(*a.FindMateById(ids.front()));
+  out["kind"] = DocumentIO::JointKindToString(asked.joint->kind);
+  out["gap_mm"] = gaps.front();
+  if (found)
+    out["faces"] = {{"a", FaceJson(found->a)},
+                    {"b", FaceJson(found->b)},
+                    {"contact_mm2", found->contactMm2}};
+  if (all) {
+    json joints = json::array();
+    for (size_t k = 0; k < ids.size(); k++)
+      joints.push_back(json{{"id", ids[k]},
+                            {"gap_mm", gaps[k]},
+                            {"a", FaceJson(mates[k].a.anchor.face)},
+                            {"b", FaceJson(mates[k].b.anchor.face)}});
+    out["joints"] = std::move(joints);
+  }
+  int errored = 0;
+  for (const Mate& mm : a.GetMates())
+    errored += MateErrored(mm) ? 1 : 0;
+  SolveNews(a, errored, out);
+  if (const Mate* mm = a.FindMateById(ids.front()); mm && !mm->error.empty())
+    out["error"] = mm->error;
   return out;
 }
 
 json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
-  AssemblyDocument& a = *state.assembly;
   if (m == "check_attachment") {
     // rpc-params: ground, occurrences
     return AttachmentJson(ui::CheckActiveAttachment(
         state, LeafRefs(p, "ground"), LeafRefs(p, "occurrences")));
   }
-  if (m == "list_joints") {
-    const std::vector<assembly::FlatInstance> leaves =
-        ui::FlattenActiveAssembly(state);
-    json rows = json::array();
-    for (const Joint& j : a.GetJoints()) {
-      const attach::FaceGap g = attach::JointGap(j, leaves);
-      json row{{"id", j.id},
-               {"name", j.name},
-               {"kind", DocumentIO::JointKindToString(j.kind)},
-               {"a", JointSideJson(a, j.a)},
-               {"b", JointSideJson(a, j.b)},
-               {"gap_mm", g.mm ? json(*g.mm) : json(nullptr)}};
-      if (j.weld)
-        row["weld"] = DocumentIO::WeldSpecToJson(*j.weld);
-      if (!g.mm)
-        row["why"] = g.why;
-      rows.push_back(std::move(row));
-    }
-    return json{{"joints", rows}};
-  }
-  if (m == "remove_joint") {
-    if (!p.contains("id") || !p.at("id").is_number_unsigned())
-      throw std::runtime_error("remove_joint needs `id` (list_joints)");
-    const uint64_t id = p.at("id").get<uint64_t>();
-    if (a.FindJointById(id) == nullptr) {
-      std::string ids;
-      for (const Joint& j : a.GetJoints())
-        ids += (ids.empty() ? "" : ", ") + std::to_string(j.id) + " '" +
-               j.name + "'";
-      throw std::runtime_error(
-          "no joint " + std::to_string(id) +
-          " here. Joints: " + (ids.empty() ? std::string("none") : ids));
-    }
-    ui::SnapshotAssembly(state);
-    a.RemoveJoint(id);
-    return json{{"removed", id}};
-  }
-  if (m == "set_joint_weld") {
-    // rpc-params: joint, weld
-    if (!p.contains("joint") || !p.at("joint").is_number_unsigned())
-      throw std::runtime_error("set_joint_weld needs `joint`, a joint id "
-                               "(list_joints)");
-    Joint* j = nullptr;
-    for (Joint& cand : a.GetJoints())
-      if (cand.id == p.at("joint").get<uint64_t>())
-        j = &cand;
-    if (j == nullptr)
-      throw std::runtime_error("no joint " + p.at("joint").dump() +
-                               " here (list_joints names them)");
-    if (!p.contains("weld"))
-      throw std::runtime_error("set_joint_weld needs `weld`: {form?, a_mm?, "
-                               "length_mm?, both_sides?}, or null to unstate "
-                               "it");
-    std::optional<WeldSpec> weld;
-    if (!p.at("weld").is_null()) {
-      if (j->kind != JointKind::Weld)
-        throw std::runtime_error(
-            "joint '" + j->name + "' is a " +
-            DocumentIO::JointKindToString(j->kind) +
-            "; only a weld carries a weld's form and size");
-      weld = DocumentIO::WeldSpecFromJson(p.at("weld"));
-    }
-    ui::SnapshotAssembly(state);
-    j->weld = weld;
-    a.BumpVersion();
-    return json{
-        {"id", j->id},
-        {"weld", weld ? DocumentIO::WeldSpecToJson(*weld) : json(nullptr)}};
-  }
-  // add_joint
-  // rpc-params: a, all, b, kind, name, weld
-  if (!p.contains("kind") || !p.at("kind").is_string())
-    throw std::runtime_error("add_joint needs `kind`: one of " + [] {
-      std::string s;
-      for (const std::string& k : DocumentIO::JointKindNames())
-        s += (s.empty() ? "" : ", ") + k;
-      return s;
-    }());
-  Joint joint;
-  joint.kind = DocumentIO::JointKindFromString(p.at("kind").get<std::string>());
-  if (!p.contains("a") || !p.contains("b"))
-    throw std::runtime_error("add_joint needs `a` and `b`, a face on each "
-                             "part: {occurrence, face: {feature_id, "
-                             "element}, inner_path?}");
-  joint.a = JointSideFrom(state, p.at("a"), "a");
-  joint.b = JointSideFrom(state, p.at("b"), "b");
-  if (p.contains("weld") && !p.at("weld").is_null()) {
-    if (joint.kind != JointKind::Weld)
-      throw std::runtime_error(
-          std::string("add_joint `weld` is a weld's form and size; a ") +
-          DocumentIO::JointKindToString(joint.kind) + " has none");
-    joint.weld = DocumentIO::WeldSpecFromJson(p.at("weld"));
-  }
-  if (p.contains("name") && !p.at("name").is_string())
-    throw std::runtime_error("add_joint `name` is a string");
-  if (p.contains("all") && !p.at("all").is_boolean())
-    throw std::runtime_error("add_joint `all` is true or false");
-  const bool all = p.value("all", false);
-  joint.name = p.value("name", std::string{});
-  if (joint.name.empty()) {
-    joint.name = DocumentIO::JointKindToString(joint.kind);
-    joint.name[0] = static_cast<char>(std::toupper(joint.name[0]));
-  }
-  if (!joint.a.anchor.face.IsSet() || !joint.b.anchor.face.IsSet())
-    return JointWhereTouching(state, joint, all);
-  if (all)
-    throw std::runtime_error("add_joint `all` joins every pair of faces "
-                             "where the parts touch; with a face named on "
-                             "each side there is one pair. Leave a face "
-                             "out, or `all`");
-  const attach::FaceGap g =
-      attach::JointGap(joint, ui::FlattenActiveAssembly(state));
-  if (!g.mm)
-    throw std::runtime_error("add_joint: " + g.why);
-  if (*g.mm > attach::kJointTouchMm)
-    throw std::runtime_error(
-        "add_joint: the two faces are " + std::format("{:.3f}", *g.mm) +
-        " mm apart; a joint joins faces that touch (within " +
-        std::format("{:.2f}", attach::kJointTouchMm) +
-        " mm). Place the part on the face first, or name the face it is on");
-  ui::SnapshotAssembly(state);
-  const uint64_t id = a.AddJoint(joint);
-  return json{{"id", id},
-              {"name", joint.name},
-              {"kind", DocumentIO::JointKindToString(joint.kind)},
-              {"gap_mm", *g.mm}};
+  throw std::runtime_error("unknown joint method " + m);
 }
 } // namespace
 
@@ -3500,6 +3476,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (m == "set_occurrence_transform" || m == "set_occurrence_fixed") {
       const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(state);
       regen = json{{"errored_mates", rep.erroredMates}};
+      // A joint the move pulled apart (docs/assemblies/solver.md
+      // #holding-mates): said here, not left for a solve to find.
+      if (!rep.heldApartMates.empty())
+        regen["held_apart"] = rep.heldApartMates;
       if (m == "set_occurrence_transform")
         regen["kept_in_mates"] = kept;
       if (occ->flexible)
@@ -3525,6 +3505,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // rpc-params: rotation_deg_expr, offset_expr, dx_expr, dy_expr
     // rpc-params: rotation_range_deg_expr, offset_range_mm_expr
     // rpc-params: dx_range_mm_expr, dy_range_mm_expr, cone_deg_expr
+    // rpc-params: joint, all
+    if (p.contains("joint") && !p.at("joint").is_null())
+      return AddJointMateRpc(state, p);
+    if (p.contains("all"))
+      throw std::runtime_error("add_mate `all` joins each touching face pair "
+                               "of a JOINT: it goes with `joint`");
     const ExprArgs ex(p, kMateExprKeys, state.projectSymbols);
     const RpcParams& p = ex.Params();
     auto connToJson = [&state](const json& c) -> json {
@@ -3691,6 +3677,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (!state.assembly->FindById(mate.a.occurrenceId) ||
         !state.assembly->FindById(mate.b.occurrenceId))
       throw std::runtime_error("mate references a missing occurrence");
+    if (const std::string why = ui::SamePlacementRefusal(state, mate.a, mate.b);
+        !why.empty())
+      throw std::runtime_error("add_mate: " + why);
     // `derive` reads the numbers off where the two parts already lie, which
     // only the app can do: it can see both frames, and the caller is
     // otherwise reduced to trying the eight ways round and testing the
@@ -3736,15 +3725,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // errored_mates is the GLOBAL count after the re-solve (an earlier
     // broken mate keeps it non-zero even when THIS mate is fine) — name the
     // actual offenders so a script never has to guess which one failed.
-    out["errored_mates"] = errored;
-    if (errored > 0) {
-      json list = json::array();
-      for (const Mate& mm : state.assembly->GetMates())
-        if (!mm.error.empty())
-          list.push_back(
-              {{"id", mm.id}, {"name", mm.name}, {"error", mm.error}});
-      out["errored"] = std::move(list);
-    }
+    SolveNews(*state.assembly, errored, out);
     if (const Mate* mm = state.assembly->FindMateById(id);
         mm && !mm->error.empty())
       out["error"] = mm->error;
@@ -3908,6 +3889,39 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     });
     CheckMateRanges(edited, named);
     BindMate(ex, edited);
+    // rpc-params: joint
+    // A joint made, changed or cleared
+    // (docs/assemblies/README.md#joints-and-attachment). Made or cleared,
+    // the connector frames change (a joint's stands on its face's surface),
+    // so a fastened mate reads its pose again off where the parts stand.
+    if (p.contains("joint")) {
+      const bool was = edited.joint.has_value();
+      if (p.at("joint").is_null()) {
+        edited.joint.reset();
+      } else {
+        edited.joint = DocumentIO::MateJointFromJson(p.at("joint"));
+        DocumentIO::CheckJointMate(edited);
+        if (!was) {
+          const attach::FaceGap g =
+              attach::JointGap(edited, ui::FlattenActiveAssembly(state));
+          if (!g.mm)
+            throw std::runtime_error("set_mate {joint}: " + g.why);
+          if (*g.mm > attach::kJointTouchMm)
+            throw std::runtime_error(
+                "set_mate {joint}: the two faces are " +
+                std::format("{:.3f}", *g.mm) +
+                " mm apart; a joint joins faces that touch (within " +
+                std::format("{:.2f}", attach::kJointTouchMm) + " mm)");
+        }
+      }
+      if (was != edited.joint.has_value() &&
+          edited.type == MateType::Fastened) {
+        if (!ui::DeriveMateFromPlacement(state, edited,
+                                         assembly::MateDerive::Pose))
+          throw std::runtime_error("set_mate {joint}: a connector does not "
+                                   "resolve to a frame");
+      }
+    }
     CheckRelationsInRange(*state.assembly, edited, ui::PartResolverFor(state));
     ui::SnapshotAssembly(state);
     *mate = edited;
@@ -3926,6 +3940,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     json out = MateJson(*mate);
     if (!mate->error.empty())
       out["error"] = mate->error;
+    if (mate->hold == HoldState::HeldApart)
+      out["status"] = "held_apart";
     // A loop held against a limit says so here, in the call that moved it:
     // which mate, which limit, and where it stands.
     if (!rep.limits.empty())
@@ -3956,7 +3972,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // Same word as solve_assembly's. list_mates does not re-solve, so
       // "redundant" is not knowable here: a mate is either carrying an
       // error from the last solve, or it is satisfied.
-      mj["status"] = mate.error.empty() ? "satisfied" : "error";
+      mj["status"] = MateStatus(mate, {});
       if (!mate.error.empty())
         mj["error"] = mate.error;
       if (mate.residualMm > 0.0) // a loop this mate closes did not close
@@ -5178,23 +5194,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     json arr = json::array();
     const std::set<uint64_t> redundant(rep.redundantMates.begin(),
                                        rep.redundantMates.end());
-    // PROTOTYPE (assembly::SolverHoldingPrefix, off by default): a joint's
-    // holding mate says `holding` or `held_apart`.
-    const std::set<uint64_t> holding(rep.holdingMates.begin(),
-                                     rep.holdingMates.end());
-    const std::set<uint64_t> heldApart(rep.heldApartMates.begin(),
-                                       rep.heldApartMates.end());
     for (const Mate& mate : state.assembly->GetMates()) {
       // `status` in words, because the absence of an `error` key is not a
       // statement: a caller filtering on a field that is only sometimes
       // there reads "no news" as "not satisfied" (or the reverse) and
       // reports every mate as broken.
-      const char* status = heldApart.count(mate.id)   ? "held_apart"
-                           : !mate.error.empty()      ? "error"
-                           : holding.count(mate.id)   ? "holding"
-                           : redundant.count(mate.id) ? "redundant"
-                                                      : "satisfied";
-      json mj = {{"id", mate.id}, {"name", mate.name}, {"status", status}};
+      json mj = {{"id", mate.id},
+                 {"name", mate.name},
+                 {"status", MateStatus(mate, redundant)}};
       if (!mate.error.empty())
         mj["error"] = mate.error;
       if (mate.residualMm > 0.0) // its OWN miss, not the document's worst
@@ -5231,6 +5238,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               state.assembly->GetOccurrences().size() - byTransform},
              {"placed_by_transform", byTransform},
              {"mates", arr}};
+    // Joint mates held apart (docs/assemblies/solver.md#holding-mates): a
+    // check that failed, not a solve that did, so not in errored_mates.
+    if (!rep.heldApartMates.empty())
+      out["held_apart_mates"] = rep.heldApartMates;
     // v129: every flexible placement, per path — its mates are the
     // sub-assembly's and are not in `mates` above.
     if (json rows = FlexibleRows(state, rep); !rows.empty())
@@ -5467,26 +5478,6 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "set_active_part (see list_parts)");
     return JointRpc(state, m, p);
   };
-  if (m == "add_joint") {
-    // rpc-params: a, all, b, kind, name, weld
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
-    return joints();
-  }
-  if (m == "set_joint_weld") {
-    // rpc-params: joint, weld
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
-    return joints();
-  }
-  if (m == "remove_joint") {
-    // rpc-params: id
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
-    return joints();
-  }
-  if (m == "list_joints") {
-    // rpc-params: none
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
-    return joints();
-  }
   if (m == "check_attachment") {
     // rpc-params: ground, occurrences
     // rpc-returns-from: src/remote/RemoteAssembly.cpp

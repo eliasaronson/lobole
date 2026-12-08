@@ -63,8 +63,9 @@ uint64_t InputKey(const AssemblyDocument& asmDoc,
   // rule, the walk to the start) bumps it, so no answer stored before is
   // handed out as one from after.
   // 2: refined steps and branch jumps (v179); 3: a mesh check's touching
-  // pairs, and no branch watched on a coordinate a relation sets (v180).
-  h.Str("motion/3");
+  // pairs, and no branch watched on a coordinate a relation sets (v180);
+  // 4: joint mates held apart per sample, and rigid clusters (vNEXT).
+  h.Str("motion/4");
   nlohmann::json definition = DocumentIO::MotionStudyToJson(study);
   definition.erase("name"); // a label: two studies alike share an answer
   definition.erase("id");
@@ -1424,6 +1425,7 @@ Result Run(const AssemblyDocument& asmDocIn,
     const AssemblyDocument& solved = collapse ? asmDoc : ex.doc;
     s.erroredMates = rep.erroredMates;
     s.residualMm = rep.residualMm;
+    s.heldApart = rep.heldApartMates;
     s.solved = rep.erroredMates == 0 && rep.loopsClosed;
     // A follower that reached its limit stops the run HERE
     // (docs/assemblies/README.md#mate-limits): past it the mechanism the

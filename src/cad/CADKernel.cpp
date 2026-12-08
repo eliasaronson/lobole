@@ -599,30 +599,24 @@ FaceFrameCache& TheFaceFrameCache() {
   return cache;
 }
 
-std::atomic<int> g_faceFrameMemo{-1};
 thread_local size_t t_faceFramesComputed = 0;
 
-// The frame `compute` makes, from the memo when it is on and has it.
+// The frame `compute` makes, from the memo when it has it.
 template <class Compute>
 bool MemoFaceFrame(const TopoDS_Shape& shape, int face, int kind, glm::dvec3& a,
                    glm::dvec3& b, glm::dvec3& c, Compute&& compute) {
-  const bool memo = CADShape::FaceFrameMemo();
-  FaceFrameCache::Key key;
-  if (memo) {
-    key = FaceFrameCache::KeyOf(shape, face, kind);
-    if (FaceFrameCache::Entry e; TheFaceFrameCache().Find(key, e)) {
-      if (e.ok) {
-        a = e.a;
-        b = e.b;
-        c = e.c;
-      }
-      return e.ok;
+  const FaceFrameCache::Key key = FaceFrameCache::KeyOf(shape, face, kind);
+  if (FaceFrameCache::Entry e; TheFaceFrameCache().Find(key, e)) {
+    if (e.ok) {
+      a = e.a;
+      b = e.b;
+      c = e.c;
     }
+    return e.ok;
   }
   ++t_faceFramesComputed;
   const bool ok = compute();
-  if (memo)
-    TheFaceFrameCache().Store(key, {shape.TShape(), ok, a, b, c});
+  TheFaceFrameCache().Store(key, {shape.TShape(), ok, a, b, c});
   return ok;
 }
 
@@ -666,20 +660,6 @@ void CADShape::ForgetSharedTightBoxes() {
 }
 
 size_t CADShape::SharedFaceBoxCount() { return TheFaceBoxCache().Size(); }
-
-void CADShape::SetFaceFrameMemo(std::optional<bool> on) {
-  g_faceFrameMemo.store(on ? (*on ? 1 : 0) : -1);
-}
-
-bool CADShape::FaceFrameMemo() {
-  if (const int o = g_faceFrameMemo.load(); o >= 0)
-    return o == 1;
-  static const bool env = [] {
-    const char* v = std::getenv("LOBOLE_FACE_FRAME_MEMO");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }();
-  return env;
-}
 
 size_t CADShape::FaceFramesComputedOnThisThread() {
   return t_faceFramesComputed;
@@ -1582,6 +1562,17 @@ bool CADShape::FaceAxis(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
   return MemoFaceFrame(m_shape, faceIndex, 1, origin, axis, xAxis, [&] {
     return FaceAxisComputed(faceIndex, origin, axis, xAxis);
   });
+}
+
+bool CADShape::FaceIsCylinder(int faceIndex) const {
+  if (!IsValid() || faceIndex < 0)
+    return false;
+  int i = 0;
+  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++)
+    if (i == faceIndex)
+      return BRepAdaptor_Surface(TopoDS::Face(exp.Current())).GetType() ==
+             GeomAbs_Cylinder;
+  return false;
 }
 
 bool CADShape::FaceAxisComputed(int faceIndex, glm::dvec3& origin,

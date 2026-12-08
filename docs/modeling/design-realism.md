@@ -61,7 +61,8 @@ through a tank or hose shows the wall.
 Every part is held by something you could make or buy: a bracket, a bolt
 through both, a clip, a weld, a bonded joint. A mate places a part; it does
 not hold it, and touching is not holding. Model the bracket and the bolts,
-or the weld or the clip as a joint (`add_joint`), for every part.
+or the weld or the clip as a joint mate (`add_mate {joint}`), for every
+part.
 
 Checked by: `check_attachment` answers `ok` with nothing `floating` (every
 part has a path to the ground through joints, screws or seats);

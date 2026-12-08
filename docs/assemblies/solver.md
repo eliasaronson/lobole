@@ -30,6 +30,7 @@ stored, so a part edit moves the connector with the geometry.
 | … spherical | origin the centre, Z world +Z |
 | `snap_edge` (with a face) | origin moved to that edge's characteristic point — a circular edge's centre, else its midpoint; the face still gives Z. An edge that no longer resolves errors the connector rather than leaving the origin at the face's centroid, a different point |
 | `snap_edge` + `snap_edge2` | origin at the vertex the two edges share (a corner). A corner has no persistent name of its own, but two named edges do; when they share none or more than one vertex, the origin falls back to `snap_edge`'s own point rather than guess. |
+| a **joint** mate's face | Z and X as above, the origin on the face's SURFACE rather than at its centroid: the part origin projected onto a plane, or onto a cylinder's axis (a cone's apex and a sphere's centre already are), and a face with no frame of its own (a torus, a B-spline) the part's origin; the face followed through later modifications as a seat's is ([holding mates](#holding-mates)) |
 
 Faces and edges are toponaming `ElementRef`s
 ([../modeling/README.md](../modeling/README.md)). A face that no
@@ -121,18 +122,79 @@ turn there would be a guess. `fit_fastener` builds its mates the same way.
 3. **Anchors.** Every `fixed`, unsuppressed occurrence is placed at its stored
    transform.
 4. **Propagate.** Mates are scanned in list order; a mate with exactly one side
-   placed places the other by the alignment above. Repeat to a fixpoint. If a
-   mate still has an unplaced side, the **lowest-id** unplaced occurrence among
-   usable mates is anchored at its stored transform (a floating component
-   stays where it was left) and propagation resumes.
+   placed places the other by the alignment above. The fastened mates go
+   first, to a fixpoint, before each mate that moves places anything, so a
+   [rigid cluster](#rigid-clusters) is as large as the fastenings make it.
+   Repeat to a fixpoint. Then the [holding mates](#holding-mates) (joints)
+   place what nothing else did, and propagation resumes. If a mate still
+   has an unplaced side, the **lowest-id** unplaced occurrence among usable
+   mates is anchored at its stored transform (a floating component stays
+   where it was left) and propagation resumes.
 5. **Cut mates.** A mate that finds both sides already placed closes a loop
-   and goes into the cut set. With no cut mates nothing numeric runs, so a
+   and goes into the cut set -- unless it is fastened and both sides are in
+   one rigid cluster, when it is judged in closed form, or it is a joint,
+   when it is a check. With no cut mates nothing numeric runs, so a
    loop-free assembly is placed purely in closed form.
 6. **Close loops** (below) if there are cut mates.
 7. **Write back** solved transforms to non-fixed occurrences; unmated
    occurrences keep theirs. Then `ApplyAttachments` re-seats riders.
 8. **Check relations**: every equality relation must now hold (see
    [relations.md](relations.md#when-relations-disagree)).
+
+### Rigid clusters
+
+The fixed occurrences are one **ground cluster**, and every fastened mate
+that places a side joins its two sides' clusters (union-find over the
+occurrences). A fastened mate that then finds both sides in ONE cluster
+cannot move anything: it never enters the loop problem, and is judged once,
+after the loop pass, in closed form -- its six closure numbers as a cut's
+residual rows hold them (the rotation weighed by the cluster's own spread),
+`redundant` under 1e-3 mm, else `loop does not close (off by N mm)`. Every
+member of an anchored cluster is an anchor of the loop pass, and the
+components split at anchors instead of uniting through them, so two
+mechanisms hung on one welded frame are two small problems
+(`test_solver_clusters.cpp`).
+
+Before this a bolt pattern's every extra bolt was a cut whose six rows and
+all-tree-walk columns entered one Jacobian with every mechanism on the same
+frame; a 20 x 20 welded frame with eight four-bars (`[slow]`, "A big welded
+frame: what the clusters save") is the measure.
+
+### Holding mates
+
+A mate carrying a `joint` ([joints and
+attachment](README.md#joints-and-attachment)) says what HOLDS two parts --
+a weld, a bond, a clamp -- and holds rather than drives:
+
+- it never places a part another mate already places: holding mates are
+  taken after every other mate has propagated, so a weld never anchors a
+  mechanism or decides which way a loop closes;
+- it places a side only when nothing else does: the held part follows the
+  part it is held on (a bracket welded to a frame goes where the frame goes),
+  and the two join one rigid cluster (status `Placed`, reported `holding`);
+- with both sides placed by something else it is a **check**, never a cut:
+  it enters neither the loop problem nor `redundant_mates`/`loop_mates`.
+  It is judged by the joint rule -- its two FACES within
+  `attach::kJointTouchMm` (0.1 mm), placed as the solve placed them -- not by
+  connector closure: a hole drilled through a welded face moves the face's
+  centroid and leaves the weld holding. A closure under the loop tolerance
+  needs no measuring; anything else is measured
+  (`attach::GapBetween`, on the leaves `Flatten` gives, moved to where the
+  solve put their top-level occurrences). Together it is `holding`; apart it
+  is `held_apart`, its `error` naming both sides down to the part inside a
+  sub-assembly ("held apart by 1.000 mm: 'Unit/Plate' and 'Fitting' are each
+  placed by something else ...") and its `residual_mm` the gap.
+
+Held apart is a check that failed, not a solve that failed: it is not in
+`errored_mates`, so a mechanism a joint cannot follow still moves, and says
+so -- in `solve_assembly`'s `held_apart_mates`, in the answer of the call
+that moved it, and in a motion study's per sample (`joints_held_apart`, as
+clashes are). `MateErrored` is the one test of an errored mate that knows it.
+
+A joint's connector frame stands on its face's surface (the table above),
+so trimming the face leaves the held part where it was. An older file's
+joints, read as joint mates, take their pose from where their parts stand at
+the first solve (`Mate::derivePose`), as a new connector takes its prints.
 
 `Solve` does not bump the assembly version; the caller does, so a no-op solve
 does not churn the renderer. A solve that knows what was just driven (a drag,
@@ -196,6 +258,11 @@ runs over the rows of J):
 | ≤ 1e-3 mm | — | closed; `dof = columns − rank` |
 | ≤ 1e-3 mm | all six rows of a cut mate dependent | that mate is **redundant but consistent** — named in `redundant_mates`, status `redundant`, not an error (the extra bolts through a flange) |
 | > 1e-3 mm | — | the cut mate errors: `loop does not close (off by N mm)`, N being that mate's own residual, followed by the diagnosis below when it names a suspect |
+
+A fastened mate inside one [rigid cluster](#rigid-clusters) never reaches
+this table: it is `redundant` or "loop does not close" by its own closure,
+in closed form. A [joint](#holding-mates) never reaches it either: it is
+`holding` or `held_apart` by its faces' gap.
 
 A mate is redundant only when **all six** of its rows are dependent: a planar
 four-bar's closing joint has three structurally-zero rows (a loop of parallel
@@ -371,11 +438,14 @@ are reported, not solved" rather than placing something plausible.
 ## Reports
 
 `solve_assembly` returns every mate with a `status` (`satisfied`,
-`redundant`, `error`) and its error text, `errored_mates`, `placed`,
+`redundant`, `error`, and for a joint mate `holding` or `held_apart`) and
+its error text, `errored_mates` (never a joint held apart: those are
+`held_apart_mates`), `placed`,
 `occurrences`,
 `placed_by_mates` / `placed_by_transform`, and — only when there are loops —
 `loop_mates`, `dof`, `loops_closed`, `residual_mm` (the worst),
-`redundant_mates`. Beside them, as beside every `errored_mates`, an assembly
+`redundant_mates` -- the cuts and the fastened mates judged inside a rigid
+cluster; a joint is never one of them. Beside them, as beside every `errored_mates`, an assembly
 with routes adds `errored_routes` and `failing_routes`
 ([routing.md#errors](routing.md#errors)). A mate whose loop did not close carries its own
 `residual_mm`, in `solve_assembly`'s `mates[]` and in `list_mates` (the value

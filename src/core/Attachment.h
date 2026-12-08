@@ -203,10 +203,35 @@ std::vector<std::vector<glm::dvec3>> WeldToes(const assembly::FlatInstance& a,
                                               const ElementRef& faceB,
                                               double tolMm);
 
-// A joint's sides in `top` as leaves, and their faces' gap: what add_joint
-// and the joint tool check before adding one, and the check credits.
-FaceGap JointGap(const Joint& joint,
+// A joint mate's sides in `top` as leaves, and their faces' gap: what
+// add_mate {joint} and the joint tool check before adding one, and the
+// check credits.
+FaceGap JointGap(const Mate& joint,
                  const std::vector<assembly::FlatInstance>& leaves);
+
+// Every joint mate of the tree
+// (docs/assemblies/README.md#joints-and-attachment): each document's, read
+// through every placement of it. `prefix` is the placement ids from `top` down
+// to the document that holds it, so a side's leaf is prefix + [occurrence] +
+// innerPath and the joint's own path is prefix + [mate id] (what a weld note
+// names). Mates the active configuration suppresses there are left out.
+struct JointMateAt {
+  const AssemblyDocument* doc = nullptr;
+  const Mate* mate = nullptr;
+  std::vector<uint64_t> prefix;
+  std::vector<uint64_t> Path() const; // prefix + [mate->id]
+  std::vector<uint64_t> SidePath(bool b) const;
+};
+std::vector<JointMateAt> JointMates(const AssemblyDocument& top,
+                                    const assembly::AssemblyResolver& asmById);
+// The joint mate at `path` (prefix + mate id), or nullopt.
+std::optional<JointMateAt>
+FindJointMate(const AssemblyDocument& top,
+              const assembly::AssemblyResolver& asmById,
+              const std::vector<uint64_t>& path);
+// "12" for a top-level joint, "3/7/12" for one inside placements: how an
+// answer or a refusal writes a joint's path.
+std::string JointPathText(const std::vector<uint64_t>& path);
 
 // The touching face pairs of two placed leaves: what add_joint without
 // faces joins (docs/assemblies/README.md#joints-and-attachment). Each pair

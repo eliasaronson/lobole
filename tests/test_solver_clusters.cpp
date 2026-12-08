@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The rigid-cluster solve, a prototype behind LOBOLE_SOLVER_CLUSTERS
-// (docs/plans/joints-as-mates.md#the-solver-first-rigid-clusters): the same
+// Rigid clusters (docs/assemblies/solver.md#rigid-clusters): the same
 // assembly solved with the clusters off and on must place every occurrence
 // alike and give every mate the same status, while the loop pass sees only
-// what can move.
+// what can move. And joint mates, which hold rather than drive
+// (docs/assemblies/solver.md#holding-mates).
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -15,6 +15,7 @@
 #include "core/Document.h"
 #include "core/Occurrence.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/HoleFeature.h"
 #include "core/features/SketchFeature.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -24,7 +25,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 namespace {
@@ -317,37 +320,112 @@ TEST_CASE("A big welded frame: what the clusters save",
   NOT_A_COST_CHECK("a measurement for the pre-study; the times are printed");
 }
 
-// ---- Holding mates (SolverHoldingPrefix): a joint holds, it does not drive.
-// An arm turns on a revolute off a fixed ground; a fitting is held on the
-// arm by a fastened mate named as a joint's.
+// ---- Joint mates hold; they do not drive
+// (docs/assemblies/solver.md#holding-mates). An arm (a 40 x 4 x 3 plate)
+// turns on a revolute off a fixed ground; a fitting (a 4 x 4 x 3 block) is
+// welded on the arm's top, 30 mm out.
 
 namespace {
+
+std::unique_ptr<Document> Block(double x, double y, double z,
+                                std::optional<glm::dvec2> holeAt = {}) {
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), x, y, z));
+  if (holeAt) {
+    auto at = std::make_unique<SketchFeature>(
+        "At", SketchPlane(glm::vec3(0, 0, static_cast<float>(z)),
+                          glm::vec3(0, 0, 1), glm::vec3(1, 0, 0)));
+    at->AddEntity(sketch::Point{*holeAt, 1});
+    doc->AddFeature(std::move(at));
+    auto hole = std::make_unique<HoleFeature>(
+        "Drill", doc->GetFeature(1)->GetId(), HoleKind::Simple, 1.5, z);
+    hole->through = true;
+    doc->AddFeature(std::move(hole));
+  }
+  doc->Regenerate();
+  return doc;
+}
+
+// The planar face of a part's one body whose outward normal is `dir`.
+ElementRef Facing(const Document& doc, const glm::dvec3& dir) {
+  const Body& b = doc.GetBodies().front();
+  for (const auto& [index, name] : b.elementMap.names) {
+    glm::dvec3 c(0.0), n(0.0), u(0.0);
+    if (b.shape.FacePlane(index, c, n, u) && glm::dot(n, dir) > 0.999)
+      return ElementRef{b.createdBy, name};
+  }
+  return {};
+}
+
+enum : uint64_t { kArmPart = 1, kFittingPart = 2, kGroundPart = 3 };
+
+struct Parts {
+  std::map<uint64_t, std::unique_ptr<Document>> docs;
+  std::map<uint64_t, std::unique_ptr<AssemblyDocument>> assemblies;
+  Parts() {
+    docs[kArmPart] = Block(40, 4, 3);
+    docs[kFittingPart] = Block(4, 4, 3);
+    docs[kGroundPart] = Block(4, 4, 3);
+  }
+  assembly::PartResolver Resolve() const {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      const auto it = docs.find(id);
+      return it == docs.end() ? nullptr : it->second.get();
+    };
+  }
+  assembly::AssemblyResolver Assemblies() const {
+    return [this](uint64_t id) -> const AssemblyDocument* {
+      const auto it = assemblies.find(id);
+      return it == assemblies.end() ? nullptr : it->second.get();
+    };
+  }
+};
+
+uint64_t Named(AssemblyDocument& doc, const std::string& name, uint64_t part,
+               glm::dvec3 at, bool fixed = false) {
+  Occurrence o;
+  o.name = name;
+  o.partId = part;
+  o.position = at;
+  o.fixed = fixed;
+  return doc.AddOccurrence(o);
+}
+
+// A weld between a's face facing `da` and b's facing `db`, its pose read
+// off where the parts stand at the first solve.
+Mate WeldMate(const Parts& parts, uint64_t a, uint64_t aPart, glm::dvec3 da,
+              uint64_t b, uint64_t bPart, glm::dvec3 db) {
+  Mate m;
+  m.name = "Weld";
+  m.joint = MateJoint{JointKind::Weld, std::nullopt};
+  m.a.occurrenceId = a;
+  m.a.anchor.face = Facing(*parts.docs.at(aPart), da);
+  m.b.occurrenceId = b;
+  m.b.anchor.face = Facing(*parts.docs.at(bPart), db);
+  m.derivePose = true;
+  return m;
+}
 
 struct HeldRig {
   AssemblyDocument doc;
   uint64_t ground = 0, arm = 0, fitting = 0, pivot = 0, joint = 0;
 };
 
-HeldRig ArmWithFitting(bool fittingFixed, double theta) {
+// Solved once at the arm's stored pose (the weld reads its pose there),
+// then turned to `theta`.
+HeldRig ArmWithFitting(const Parts& parts, double theta) {
   HeldRig r;
-  r.ground = Add(r.doc, {}, true);
-  r.arm = Add(r.doc, {});
-  r.fitting = Add(r.doc, {});
-  r.pivot = r.doc.AddMate(
-      Between(MateType::Revolute, r.ground, r.arm, 0, 0, 0, theta));
-  Mate j = Between(MateType::Fastened, r.arm, r.fitting, 40, 0);
-  j.name = "J clamp the fitting";
-  r.joint = r.doc.AddMate(j);
-  if (fittingFixed) {
-    // Where the arm at `theta` holds it: the design pose.
-    HeldRig at = ArmWithFitting(false, theta);
-    auto box = Box();
-    assembly::Solve(at.doc, [&](uint64_t, uint64_t) { return box.get(); });
-    Occurrence* f = r.doc.FindById(r.fitting);
-    f->position = at.doc.FindById(at.fitting)->position;
-    f->orientation = at.doc.FindById(at.fitting)->orientation;
-    f->fixed = true;
-  }
+  r.ground = Named(r.doc, "Ground", kGroundPart, {}, true);
+  r.arm = Named(r.doc, "Arm", kArmPart, {});
+  r.fitting = Named(r.doc, "Fitting", kFittingPart, {30, 0, 3});
+  r.pivot =
+      r.doc.AddMate(Between(MateType::Revolute, r.ground, r.arm, 0, 0, 0, 0.0));
+  r.joint = r.doc.AddMate(WeldMate(parts, r.arm, kArmPart, {0, 0, 1}, r.fitting,
+                                   kFittingPart, {0, 0, -1}));
+  assembly::Solve(r.doc, parts.Resolve());
+  r.doc.FindMateById(r.pivot)->rotation = theta;
+  assembly::Solve(r.doc, parts.Resolve());
   return r;
 }
 
@@ -356,36 +434,27 @@ double ArmAngle(const AssemblyDocument& doc, uint64_t arm) {
   return std::atan2(x.y, x.x);
 }
 
-struct HoldingPrefix {
-  explicit HoldingPrefix(std::string p) {
-    assembly::SetSolverHoldingPrefix(std::move(p));
-  }
-  ~HoldingPrefix() { assembly::SetSolverHoldingPrefix(std::nullopt); }
-};
-
 } // namespace
 
-TEST_CASE("A holding mate places the part nothing else places: it follows",
+TEST_CASE("A joint mate places the part nothing else places: it follows",
           "[assembly][solve][clusters][holding]") {
-  auto box = Box();
-  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
-    return box.get();
-  };
-  const HoldingPrefix on("J ");
+  const Parts parts;
   for (const bool clusters : {false, true}) {
     for (const double theta : {0.3, 0.9}) {
-      HeldRig r = ArmWithFitting(false, theta);
-      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      HeldRig r = ArmWithFitting(parts, 0.0);
+      r.doc.FindMateById(r.pivot)->rotation = theta;
+      const Outcome o = SolveWith(r.doc, clusters, parts.Resolve());
       INFO("clusters " << clusters << ", theta " << theta);
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.loopMates == 0); // it placed: no loop, no check
       CHECK(o.report.holdingMates.empty());
       CHECK(o.report.heldApartMates.empty());
+      CHECK(o.doc.FindMateById(r.joint)->hold == HoldState::Placed);
       CHECK(std::abs(ArmAngle(o.doc, r.arm) - theta) < 1e-9);
-      // 40 mm out along the turned arm.
+      // 30 mm out along the turned arm, on its top.
       const glm::dvec3 at = o.doc.FindById(r.fitting)->position;
-      CHECK(glm::length(at - glm::dvec3(40 * std::cos(theta),
-                                        40 * std::sin(theta), 0)) < 1e-9);
+      CHECK(glm::length(at - glm::dvec3(30 * std::cos(theta),
+                                        30 * std::sin(theta), 3)) < 1e-9);
     }
   }
 }
@@ -393,44 +462,158 @@ TEST_CASE("A holding mate places the part nothing else places: it follows",
 TEST_CASE("A fixed part held on a moving one is held apart, and the "
           "mechanism still moves",
           "[assembly][solve][clusters][holding]") {
-  auto box = Box();
-  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
-    return box.get();
-  };
+  const Parts parts;
   for (const bool clusters : {false, true}) {
     INFO("clusters " << clusters);
-    // As an ordinary fastened mate, the fixed fitting LOCKS the arm: the
-    // revolute closes a loop and the turn asked of it is undone.
-    {
-      HeldRig r = ArmWithFitting(true, 0.3);
-      r.doc.FindMateById(r.pivot)->rotation = 0.9;
-      const Outcome o = SolveWith(r.doc, clusters, resolve);
-      CHECK(std::abs(ArmAngle(o.doc, r.arm) - 0.3) < 1e-6);
-    }
-    const HoldingPrefix on("J ");
     // At the design pose it holds.
+    HeldRig r = ArmWithFitting(parts, 0.3);
+    r.doc.FindById(r.fitting)->fixed = true;
     {
-      HeldRig r = ArmWithFitting(true, 0.3);
-      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      const Outcome o = SolveWith(r.doc, clusters, parts.Resolve());
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.holdingMates == std::vector<uint64_t>{r.joint});
       CHECK(o.report.heldApartMates.empty());
       CHECK(o.doc.FindMateById(r.joint)->error.empty());
+      CHECK(o.doc.FindMateById(r.joint)->hold == HoldState::Holding);
     }
-    // Turned, the arm goes where it is driven; the joint is held apart,
-    // naming both sides, and the solve is not failed by it.
+    // Turned, the arm goes where it is driven -- a weld does not lock it,
+    // as an ordinary fastened mate to the fixed fitting would -- and the
+    // joint is held apart, naming both sides, without failing the solve.
     {
-      HeldRig r = ArmWithFitting(true, 0.3);
-      r.doc.FindMateById(r.pivot)->rotation = 0.9;
-      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      AssemblyDocument turned = r.doc;
+      turned.FindMateById(r.pivot)->rotation = 0.9;
+      const Outcome o = SolveWith(turned, clusters, parts.Resolve());
       CHECK(std::abs(ArmAngle(o.doc, r.arm) - 0.9) < 1e-9);
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.loopsClosed);
+      CHECK(o.report.loopMates == 0);
       CHECK(o.report.holdingMates.empty());
       CHECK(o.report.heldApartMates == std::vector<uint64_t>{r.joint});
       const Mate& j = *o.doc.FindMateById(r.joint);
+      CHECK(j.hold == HoldState::HeldApart);
+      CHECK_FALSE(MateErrored(j));
+      INFO(j.error);
       CHECK(j.error.starts_with("held apart by "));
-      CHECK(j.residualMm > 10.0);
+      CHECK(j.error.find("'Arm'") != std::string::npos);
+      CHECK(j.error.find("'Fitting'") != std::string::npos);
+      CHECK(j.residualMm > 1.0);
     }
   }
+}
+
+TEST_CASE("A joint with both sides placed is judged by its faces, not its "
+          "connectors",
+          "[assembly][solve][clusters][holding]") {
+  const Parts parts;
+  HeldRig r = ArmWithFitting(parts, 0.0);
+  Occurrence& f = *r.doc.FindById(r.fitting);
+  f.fixed = true;
+  // Slid 2 mm along the arm's top: the connectors are 2 mm apart, the
+  // faces still touch -- a weld that holds.
+  f.position.x += 2.0;
+  {
+    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Mate& j = *o.doc.FindMateById(r.joint);
+    INFO(j.error);
+    CHECK(j.hold == HoldState::Holding);
+    CHECK(o.report.holdingMates == std::vector<uint64_t>{r.joint});
+  }
+  // Lifted 0.2 mm off it: apart, by the faces' gap.
+  f.position.z += 0.2;
+  {
+    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Mate& j = *o.doc.FindMateById(r.joint);
+    INFO(j.error);
+    CHECK(j.hold == HoldState::HeldApart);
+    CHECK(j.error.starts_with("held apart by 0.2"));
+    CHECK(std::abs(j.residualMm - 0.2) < 1e-6);
+  }
+}
+
+TEST_CASE("A hole drilled through a welded face moves nothing it holds",
+          "[assembly][solve][clusters][holding]") {
+  Parts parts;
+  HeldRig r = ArmWithFitting(parts, 0.0);
+  const glm::dvec3 before = r.doc.FindById(r.fitting)->position;
+  CHECK(glm::length(before - glm::dvec3(30, 0, 3)) < 1e-9);
+  // The arm's top drilled at x = 10 after the weld: its face is renamed
+  // (followed) and its centroid moves; the weld's frame stands on the face's
+  // plane, not at its centroid, so the fitting stays where it is.
+  parts.docs[kArmPart] = Block(40, 4, 3, glm::dvec2(10, 2));
+  {
+    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Mate& j = *o.doc.FindMateById(r.joint);
+    INFO(j.error);
+    CHECK(j.error.empty());
+    CHECK(j.hold == HoldState::Placed);
+    CHECK(glm::length(o.doc.FindById(r.fitting)->position - before) < 1e-9);
+  }
+  // Fixed where it stands, the weld through the drilled face holds.
+  r.doc.FindById(r.fitting)->fixed = true;
+  {
+    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Mate& j = *o.doc.FindMateById(r.joint);
+    INFO(j.error);
+    CHECK(j.hold == HoldState::Holding);
+  }
+}
+
+TEST_CASE("Welds that close a loop are checks, not loop or redundant mates",
+          "[assembly][solve][clusters][holding]") {
+  const Parts parts;
+  // Two blocks on a fixed plate, side by side, each welded to the plate and
+  // to each other: a closed triangle of welds.
+  AssemblyDocument d;
+  const uint64_t plate = Named(d, "Plate", kArmPart, {}, true);
+  const uint64_t b1 = Named(d, "B1", kFittingPart, {0, 0, 3});
+  const uint64_t b2 = Named(d, "B2", kFittingPart, {4, 0, 3});
+  d.AddMate(WeldMate(parts, plate, kArmPart, {0, 0, 1}, b1, kFittingPart,
+                     {0, 0, -1}));
+  d.AddMate(WeldMate(parts, plate, kArmPart, {0, 0, 1}, b2, kFittingPart,
+                     {0, 0, -1}));
+  const uint64_t closing = d.AddMate(WeldMate(
+      parts, b1, kFittingPart, {1, 0, 0}, b2, kFittingPart, {-1, 0, 0}));
+  for (const bool clusters : {false, true}) {
+    INFO("clusters " << clusters);
+    const Outcome o = SolveWith(d, clusters, parts.Resolve());
+    CHECK(o.report.erroredMates == 0);
+    CHECK(o.report.loopMates == 0);
+    CHECK(o.report.redundantMates.empty());
+    CHECK(o.report.holdingMates == std::vector<uint64_t>{closing});
+    CHECK(glm::length(o.doc.FindById(b2)->position - glm::dvec3(4, 0, 3)) <
+          1e-9);
+  }
+}
+
+TEST_CASE("A joint held apart names the part inside a sub-assembly",
+          "[assembly][solve][clusters][holding]") {
+  Parts parts;
+  // The arm inside a placed unit that turns on the ground.
+  auto unit = std::make_unique<AssemblyDocument>();
+  const uint64_t inner = Named(*unit, "Plate", kArmPart, {}, true);
+  parts.assemblies[50] = std::move(unit);
+  AssemblyDocument d;
+  const uint64_t ground = Named(d, "Ground", kGroundPart, {}, true);
+  Occurrence u;
+  u.name = "Unit";
+  u.partId = 50;
+  u.refKind = OccurrenceRef::Assembly;
+  const uint64_t unitOcc = d.AddOccurrence(u);
+  const uint64_t fitting = Named(d, "Fitting", kFittingPart, {30, 0, 3}, true);
+  const uint64_t pivot =
+      d.AddMate(Between(MateType::Revolute, ground, unitOcc, 0, 0, 0, 0.0));
+  Mate w = WeldMate(parts, unitOcc, kArmPart, {0, 0, 1}, fitting, kFittingPart,
+                    {0, 0, -1});
+  w.a.innerPath = {inner};
+  const uint64_t joint = d.AddMate(w);
+  assembly::Solve(d, parts.Resolve(), parts.Assemblies());
+  CHECK(d.FindMateById(joint)->hold == HoldState::Holding);
+  d.FindMateById(pivot)->rotation = 0.5;
+  const assembly::SolveReport rep =
+      assembly::Solve(d, parts.Resolve(), parts.Assemblies());
+  const Mate& j = *d.FindMateById(joint);
+  INFO(j.error);
+  CHECK(rep.heldApartMates == std::vector<uint64_t>{joint});
+  CHECK(j.error.find("'Unit/Plate'") != std::string::npos);
+  CHECK(j.error.find("'Fitting'") != std::string::npos);
 }

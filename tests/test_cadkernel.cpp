@@ -2044,8 +2044,8 @@ TEST_CASE("a copy made before the box was paid for reads it",
 
 TEST_CASE("a face frame is remembered by the body's identity, to the bit",
           "[kernel][face_frame]") {
-  // PROTOTYPE (CADShape::SetFaceFrameMemo): a mate connector on a face asks
-  // for its frame -- the face centroid, an area integral -- on every solve.
+  // A mate connector on a face asks for its frame -- the face centroid, an
+  // area integral -- on every solve.
   const CADShape cyl = CADKernel::Instance().CreateCylinder(
       glm::dvec3(3, -2, 7), glm::dvec3(1, 0.2, 0), 4.0, 25.0);
   const int faces = cyl.FaceCount();
@@ -2075,9 +2075,12 @@ TEST_CASE("a face frame is remembered by the body's identity, to the bit",
     }
     return true;
   };
-  CADShape::SetFaceFrameMemo(false);
-  const std::vector<Frame> cold = read(cyl);
-  CADShape::SetFaceFrameMemo(true);
+  std::vector<Frame> cold(static_cast<size_t>(faces));
+  for (int f = 0; f < faces; f++) {
+    Frame& r = cold[static_cast<size_t>(f)];
+    r.plane = cyl.FacePlaneComputed(f, r.p[0], r.p[1], r.p[2]);
+    r.axis = cyl.FaceAxisComputed(f, r.a[0], r.a[1], r.a[2]);
+  }
   const size_t before = CADShape::FaceFramesComputedOnThisThread();
   const std::vector<Frame> first = read(cyl);
   CHECK(CADShape::FaceFramesComputedOnThisThread() - before ==
@@ -2096,5 +2099,4 @@ TEST_CASE("a face frame is remembered by the body's identity, to the bit",
   CHECK(CADShape::FaceFramesComputedOnThisThread() - mid ==
         static_cast<size_t>(2 * faces));
   CHECK_FALSE(same(there, cold));
-  CADShape::SetFaceFrameMemo(std::nullopt);
 }

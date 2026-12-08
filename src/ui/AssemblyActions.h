@@ -280,8 +280,9 @@ void ArmMateConnector(AppState& state, bool second);
 
 // The world frame of a connector (occurrence placement ∘ its part-local frame),
 // or nullopt if it doesn't resolve. For drawing the connector triad.
-std::optional<glm::dmat4> ConnectorWorldFrame(AppState& state,
-                                              const Connector& c);
+// `joint` resolves it as a joint mate's (assembly::MateConnectorFrame).
+std::optional<glm::dmat4>
+ConnectorWorldFrame(AppState& state, const Connector& c, bool joint = false);
 
 // Appends the mate tool's connector triads (picked connectors) to `lines`.
 void BuildMateToolOverlay(AppState& state, std::vector<LineVertex3D>& lines);

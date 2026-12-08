@@ -211,10 +211,6 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // docs/assemblies/README.md#motion-studies). The definition only: driver mate +
 // DOF, range in the DOF's own unit, sample count, and the clash check's mode.
 // An unknown DOF or mode is refused naming the accepted ones.
-// A joint (v250, docs/assemblies/README.md#joints-and-attachment): its kind
-// and two face connectors. An unknown kind, and a side that is not a face,
-// are refused naming what is accepted.
-nlohmann::json JointToJson(const Joint& joint);
 // A route (v260, docs/assemblies/routing.md#saved-form): kind, nodes (a
 // stop a Frame connector, a via an occurrence and a point), its library type
 // or its section in full, and the part it writes. An unknown kind, a stop
@@ -222,7 +218,22 @@ nlohmann::json JointToJson(const Joint& joint);
 // refused.
 nlohmann::json RouteToJson(const Route& route);
 Route RouteFromJson(const nlohmann::json& j);
-Joint JointFromJson(const nlohmann::json& j);
+// A joint as files before vNEXT held it (v250,
+// docs/assemblies/README.md#joints-and-attachment): a `Joint` object, read
+// as the joint MATE it is now -- fastened, its id kept, its pose derived at
+// the first solve (Mate::derivePose). An unknown kind, and a side that is
+// not a face, are refused naming what is accepted.
+Mate JointMateFromOldJson(const nlohmann::json& j);
+// A mate's joint (vNEXT): {kind, weld?}. An unknown kind is refused naming
+// the six; a weld on any other kind is refused.
+nlohmann::json MateJointToJson(const MateJoint& joint);
+MateJoint MateJointFromJson(const nlohmann::json& j);
+// A joint mate's sides and type: a face on each side, and a weld, a braze
+// or a bond fastened. Throws naming what is wrong; a mate with no joint
+// passes.
+void CheckJointMate(const Mate& m);
+// A mate type by its word; an unknown one is refused naming the six.
+MateType MateTypeNamed(const std::string& s);
 const char* JointKindToString(JointKind kind);
 JointKind JointKindFromString(const std::string& s);
 std::vector<std::string> JointKindNames();

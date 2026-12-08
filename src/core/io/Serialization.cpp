@@ -1566,31 +1566,11 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
-    // Joints (v250) mirror assertions: file-per-joint under joints/, the id
-    // list in the index; both absent when there are none.
-    const fs::path jointDir = dir / "joints";
-    if (!asmDoc.GetJoints().empty()) {
-      index["joints"] = json::array();
-      fs::create_directories(jointDir);
-    }
-    std::set<std::string> wantedJoint;
-    for (const Joint& jt : asmDoc.GetJoints()) {
-      const std::string file =
-          std::to_string(IdForFile(jt.id, "joint", jt.name)) + "-" +
-          LabelSlug(jt.name) + ".json";
-      if (!WriteTextAtomic(jointDir / file, JointToJson(jt).dump(2) + "\n",
-                           error))
-        return false;
-      index["joints"].push_back(jt.id);
-      wantedJoint.insert(file);
-    }
-    for (const auto& entry : fs::directory_iterator(jointDir, ec)) {
-      if (entry.path().extension() == ".json" &&
-          !wantedJoint.contains(entry.path().filename().string()))
-        fs::remove(entry.path(), ec);
-    }
+    // Joints (v250 to before vNEXT) were files under joints/; they are
+    // joint mates now, written with the mates, and the directory goes.
+    fs::remove_all(dir / "joints", ec);
 
-    // Routes (v260) as joints: file-per-route under routes/.
+    // Routes (v260): file-per-route under routes/.
     const fs::path routeDir = dir / "routes";
     if (!asmDoc.GetRoutes().empty()) {
       index["routes"] = json::array();
@@ -1783,10 +1763,16 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, a.id);
       asmDoc->GetAssertions().push_back(std::move(a));
     });
+    // Joints (v250 to before vNEXT): joint mates now, read as such
+    // (docs/assemblies/README.md#joints-and-attachment).
+    if (index.contains("joints") && index.value("version", 0) >= kVersionNEXT)
+      readctx::Refuse("a joint is a mate carrying `joint` since this "
+                      "version; `joints` is not read",
+                      "index.json");
     convertAll("joints", "joints", "joint", [&](const json& j) { // v250
-      Joint jt = JointFromJson(j);
-      maxId = std::max(maxId, jt.id);
-      asmDoc->GetJoints().push_back(std::move(jt));
+      Mate m = JointMateFromOldJson(j);
+      maxId = std::max(maxId, m.id);
+      asmDoc->GetMates().push_back(std::move(m));
     });
     // Routes (v260); a saved solution (v268) beside its route, read back
     // with its keys for the next solve to compare
@@ -2148,11 +2134,6 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const ClearanceAssertion& a : asmDoc.GetAssertions())
         j["assertions"].push_back(ClearanceAssertionToJson(a));
     }
-    if (!asmDoc.GetJoints().empty()) { // absent when none (v250)
-      j["joints"] = json::array();
-      for (const Joint& jt : asmDoc.GetJoints())
-        j["joints"].push_back(JointToJson(jt));
-    }
     if (!asmDoc.GetRoutes().empty()) { // absent when none (v260)
       j["routes"] = json::array();
       for (const Route& rt : asmDoc.GetRoutes())
@@ -2245,10 +2226,15 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, a.id);
             asmDoc->GetAssertions().push_back(std::move(a));
           });
+          // Joints (v250 to before vNEXT): joint mates now.
+          if (j.contains("joints") && j.value("version", 0) >= kVersionNEXT)
+            throw std::runtime_error("a joint is a mate carrying `joint` "
+                                     "since this version; `joints` is not "
+                                     "read");
           each("joints", [&](const json& x) { // v250
-            Joint jt = JointFromJson(x);
-            maxId = std::max(maxId, jt.id);
-            asmDoc->GetJoints().push_back(std::move(jt));
+            Mate m = JointMateFromOldJson(x);
+            maxId = std::max(maxId, m.id);
+            asmDoc->GetMates().push_back(std::move(m));
           });
           each("routes", [&](const json& x) { // v260
             Route rt = RouteFromJson(x);
@@ -2387,6 +2373,24 @@ json DrawingEnvelope() {
 
 } // namespace
 
+namespace {
+// A joint mate's path (vNEXT): the placement ids down to the document that
+// holds it, then the mate's id. A bare id (v254 to before vNEXT) is a joint
+// of the assembly itself, and the mate kept its id.
+std::vector<uint64_t> JointPathFromJson(const json& x, const char* what) {
+  const auto whole = [](const json& v) {
+    return readctx::IsWhole(v) && v.get<uint64_t>() != 0;
+  };
+  if (whole(x))
+    return {x.get<uint64_t>()};
+  if (x.is_array() && !x.empty() && std::all_of(x.begin(), x.end(), whole))
+    return x.get<std::vector<uint64_t>>();
+  throw std::runtime_error(std::string(what) + " " + x.dump() +
+                           " is not a joint's path (placement ids, then the "
+                           "joint mate's id)");
+}
+} // namespace
+
 json DrawingViewToJson(const DrawingView& v) {
   json j = {{"id", v.id},
             {"name", v.name},
@@ -2480,13 +2484,12 @@ DrawingView DrawingViewFromJson(const json& j) {
     throw std::runtime_error("exploded_view " + j.at("exploded_view").dump() +
                              " is not an exploded view's id");
   v.explodedView = j.value("exploded_view", uint64_t{0});
-  if (j.contains("hidden_welds")) { // v254: joint ids
+  if (j.contains("hidden_welds")) { // v254: joint ids; vNEXT: their paths
     const json& hw = j.at("hidden_welds");
-    if (!hw.is_array() || !std::all_of(hw.begin(), hw.end(), [](const json& x) {
-          return readctx::IsWhole(x);
-        }))
-      throw std::runtime_error("hidden_welds is a list of joint ids");
-    v.hiddenWelds = hw.get<std::vector<uint64_t>>();
+    if (!hw.is_array())
+      throw std::runtime_error("hidden_welds is a list of joint paths");
+    for (const json& x : hw)
+      v.hiddenWelds.push_back(JointPathFromJson(x, "hidden_welds"));
   }
   if (j.contains("harness")) { // v264: a route of the source assembly
     const json& hj = j.at("harness");
@@ -2631,12 +2634,9 @@ DrawingNote DrawingNoteFromJson(const json& j) {
             : "`joint` is a weld note's; this note's style is " +
                   std::string(NoteStyleToString(n.style)));
   if (n.style == NoteStyle::Weld) {
-    if (!readctx::IsWhole(j.at("joint")) || j.at("joint").get<uint64_t>() == 0)
-      throw std::runtime_error("a weld note's joint " + j.at("joint").dump() +
-                               " is not a joint's id");
     if (n.viewId == 0)
       throw std::runtime_error("a weld note stands on a view (`view`)");
-    n.joint = j.at("joint").get<uint64_t>();
+    n.joint = JointPathFromJson(j.at("joint"), "a weld note's joint");
   }
   drawing::VisitNoteExprs(n,
                           [&](const ExprSlot& slot) { ReadSlotText(j, slot); });

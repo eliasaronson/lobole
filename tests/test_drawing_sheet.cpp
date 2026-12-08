@@ -288,6 +288,29 @@ TEST_CASE("A weld note draws its ISO 2553 symbol from what its joint says",
   CHECK(plain.texts.empty());
 }
 
+TEST_CASE("Drawing golden loads and round-trips (vNEXT weld note paths)",
+          "[drawing][serialization][golden][weld]") {
+  // A weld note names its joint mate by path: the placement ids down to the
+  // document holding it, then the mate's id.
+  const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
+                                       "tests" / "golden" / "drawing" /
+                                       "vNEXT-weld-note-paths.json";
+  auto dwg = testio::LoadDrawing(golden.string());
+  REQUIRE(dwg != nullptr);
+  REQUIRE(dwg->GetNotes().size() == 1);
+  CHECK(dwg->GetNotes()[0].joint == std::vector<uint64_t>{3, 7});
+  CHECK(dwg->GetViews()[0].hiddenWelds ==
+        std::vector<std::vector<uint64_t>>{{3, 8}, {6}});
+  const std::filesystem::path tmp =
+      std::filesystem::temp_directory_path() / "dwg_weld_paths_rt.json";
+  REQUIRE(testio::SaveDrawing(*dwg, tmp.string()));
+  auto back = testio::LoadDrawing(tmp.string());
+  REQUIRE(back != nullptr);
+  CHECK(back->GetNotes()[0].joint == std::vector<uint64_t>{3, 7});
+  CHECK(back->GetViews()[0].hiddenWelds == dwg->GetViews()[0].hiddenWelds);
+  std::filesystem::remove(tmp);
+}
+
 TEST_CASE("Drawing golden loads and round-trips (v254 weld notes)",
           "[drawing][serialization][golden][weld]") {
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
@@ -298,15 +321,18 @@ TEST_CASE("Drawing golden loads and round-trips (v254 weld notes)",
   REQUIRE(dwg->GetNotes().size() == 1);
   const DrawingNote& n = dwg->GetNotes()[0];
   CHECK(n.style == NoteStyle::Weld);
-  CHECK(n.joint == 5);
-  CHECK(dwg->GetViews()[0].hiddenWelds == std::vector<uint64_t>{6});
+  // A bare id (before vNEXT) is the path of a joint of the assembly itself.
+  CHECK(n.joint == std::vector<uint64_t>{5});
+  CHECK(dwg->GetViews()[0].hiddenWelds ==
+        std::vector<std::vector<uint64_t>>{{6}});
   const std::filesystem::path tmp =
       std::filesystem::temp_directory_path() / "dwg_weld_rt.json";
   REQUIRE(testio::SaveDrawing(*dwg, tmp.string()));
   auto back = testio::LoadDrawing(tmp.string());
   REQUIRE(back != nullptr);
-  CHECK(back->GetNotes()[0].joint == 5);
-  CHECK(back->GetViews()[0].hiddenWelds == std::vector<uint64_t>{6});
+  CHECK(back->GetNotes()[0].joint == std::vector<uint64_t>{5});
+  CHECK(back->GetViews()[0].hiddenWelds ==
+        std::vector<std::vector<uint64_t>>{{6}});
   std::filesystem::remove(tmp);
 
   std::ifstream in(golden);

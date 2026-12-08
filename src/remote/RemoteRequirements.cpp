@@ -725,22 +725,8 @@ uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc) {
     if (const Document* d = parts(part, configuration))
       HashPartExtras(h, *d);
   }
-  // The joints, which hold without placing, so no solve key reads them
-  // (docs/assemblies/README.md#joints-and-attachment): this document's and
-  // every placed sub-assembly's.
-  const auto asmById = ui::AssemblyResolverFor(state);
-  const std::function<void(const AssemblyDocument&, int)> joints =
-      [&](const AssemblyDocument& doc, int depth) {
-        for (const Joint& j : doc.GetJoints())
-          h.Json(DocumentIO::JointToJson(j));
-        if (depth >= 8)
-          return;
-        for (const Occurrence& o : doc.GetOccurrences())
-          if (o.refKind == OccurrenceRef::Assembly)
-            if (const AssemblyDocument* sub = asmById(o.partId))
-              joints(*sub, depth + 1);
-      };
-  joints(asmDoc, 0);
+  // The joints are mates (docs/assemblies/README.md#joints-and-attachment),
+  // in the key above with every document of the tree's.
   return h.Digest();
 }
 

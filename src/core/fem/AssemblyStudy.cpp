@@ -387,10 +387,14 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   // A weld or a braze makes the pair one piece
   // (docs/assemblies/README.md#joints-and-attachment): it does not lift off
   // or slide, so a contact across it would solve a joint that is not there.
+  // A joint mate's sides are read by their top-level placements, through
+  // any inner path: a weld onto a part inside a placed frame welds to it.
+  // One inside a sub-assembly's own document joins two parts of ONE
+  // placement, never two participants.
   for (const RigidSet& c : touching)
-    for (const Joint& j : asmDoc.GetJoints())
-      if (JointFuses(j.kind) && j.a.innerPath.empty() &&
-          j.b.innerPath.empty() &&
+    for (const Mate& j : asmDoc.GetMates())
+      if (j.joint && JointFuses(j.joint->kind) &&
+          !asmDoc.MateSuppressed(j.id) &&
           ((j.a.occurrenceId == meshed->occurrenceId &&
             j.b.occurrenceId == c.p->occurrenceId) ||
            (j.b.occurrenceId == meshed->occurrenceId &&

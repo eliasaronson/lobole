@@ -1886,6 +1886,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         // DOFs -- gears, rack and pinion, a screw -- are not supported.
         {"mate_types", ContractVocabulary("mate_types")->values},
         {"relation_kinds", ContractVocabulary("relation_kinds")->values},
+        // What add_mate {joint: {kind}} takes
+        // (docs/assemblies/README.md#joints-and-attachment).
+        {"joint_kinds", DocumentIO::JointKindNames()},
         {"route_kinds", ContractVocabulary("route_kinds")->values},
         {"route_type_kinds", ContractVocabulary("route_type_kinds")->values},
         {"constraint_value_units",

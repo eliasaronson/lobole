@@ -810,11 +810,14 @@ std::shared_ptr<const Input> Prepare(const AssemblyDocument& top,
     if (const auto it = fixedAll.find(in->leaves[i].key); it != fixedAll.end())
       in->leaves[i].fixed = it->second;
 
-  // Joints: their sides and faces resolved here, where the element maps are.
+  // Joint mates: their sides and faces resolved here, where the element
+  // maps are.
   for (const DocVisit& v : docs)
-    for (const Joint& j : v.doc->GetJoints()) {
+    for (const Mate& j : v.doc->GetMates()) {
+      if (!j.joint || MateSuppressedHere(v, j.id))
+        continue;
       JointIn ji;
-      ji.kind = DocumentIO::JointKindToString(j.kind);
+      ji.kind = DocumentIO::JointKindToString(j.joint->kind);
       ji.name = j.name.empty() ? ji.kind : j.name;
       ji.id = j.id;
       ji.la = leafAt(SidePath(v.prefix, j.a));
@@ -844,7 +847,8 @@ std::shared_ptr<const Input> Prepare(const AssemblyDocument& top,
   // Mates: listed against the parts they name, and judged through a seat.
   for (const DocVisit& v : docs)
     for (const Mate& m : v.doc->GetMates()) {
-      if (MateSuppressedHere(v, m.id))
+      // A joint mate is credited as a joint, above.
+      if (m.joint || MateSuppressedHere(v, m.id))
         continue;
       MateIn mi;
       mi.name = m.name.empty() ? "mate" : m.name;
@@ -1950,7 +1954,7 @@ WeldToes(const FlatInstance& a, const ElementRef& faceA, const FlatInstance& b,
   return out;
 }
 
-FaceGap JointGap(const Joint& joint, const std::vector<FlatInstance>& leaves) {
+FaceGap JointGap(const Mate& joint, const std::vector<FlatInstance>& leaves) {
   const std::optional<size_t> la = LeafOf(leaves, SidePath({}, joint.a));
   const std::optional<size_t> lb = LeafOf(leaves, SidePath({}, joint.b));
   if (!la || !lb) {
@@ -1967,6 +1971,57 @@ FaceGap JointGap(const Joint& joint, const std::vector<FlatInstance>& leaves) {
   }
   return GapBetween(leaves[*la], joint.a.anchor.face, leaves[*lb],
                     joint.b.anchor.face);
+}
+
+std::vector<uint64_t> JointMateAt::Path() const {
+  std::vector<uint64_t> p = prefix;
+  p.push_back(mate->id);
+  return p;
+}
+
+std::vector<uint64_t> JointMateAt::SidePath(bool b) const {
+  return attach::SidePath(prefix, b ? mate->b : mate->a);
+}
+
+std::vector<JointMateAt> JointMates(const AssemblyDocument& top,
+                                    const assembly::AssemblyResolver& asmById) {
+  std::vector<DocVisit> docs;
+  std::map<IdPath, bool> fixedAll;
+  Walk(top, {}, 0, true, true, asmById, 0, docs, fixedAll);
+  std::vector<JointMateAt> out;
+  for (const DocVisit& v : docs)
+    for (const Mate& m : v.doc->GetMates())
+      if (m.joint && !MateSuppressedHere(v, m.id))
+        out.push_back({v.doc, &m, v.prefix});
+  return out;
+}
+
+std::optional<JointMateAt>
+FindJointMate(const AssemblyDocument& top,
+              const assembly::AssemblyResolver& asmById,
+              const std::vector<uint64_t>& path) {
+  if (path.empty())
+    return std::nullopt;
+  const AssemblyDocument* doc = &top;
+  for (size_t i = 0; i + 1 < path.size(); i++) {
+    const Occurrence* o = doc->FindById(path[i]);
+    if (o == nullptr || o->refKind != OccurrenceRef::Assembly || !asmById)
+      return std::nullopt;
+    doc = asmById(o->partId);
+    if (doc == nullptr)
+      return std::nullopt;
+  }
+  const Mate* m = doc->FindMateById(path.back());
+  if (m == nullptr || !m->joint)
+    return std::nullopt;
+  return JointMateAt{doc, m, IdPath(path.begin(), path.end() - 1)};
+}
+
+std::string JointPathText(const std::vector<uint64_t>& path) {
+  std::string out;
+  for (uint64_t id : path)
+    out += (out.empty() ? "" : "/") + std::to_string(id);
+  return out;
 }
 
 namespace {
@@ -2141,8 +2196,8 @@ Weldments(const AssemblyDocument& top, const std::vector<FlatInstance>& leaves,
   UnionFind uf(leaves.size());
   std::set<size_t> joined;
   for (const DocVisit& v : docs)
-    for (const Joint& j : v.doc->GetJoints()) {
-      if (!JointFuses(j.kind))
+    for (const Mate& j : v.doc->GetMates()) {
+      if (!j.joint || !JointFuses(j.joint->kind) || MateSuppressedHere(v, j.id))
         continue;
       const auto a = leafByPath.find(SidePath(v.prefix, j.a));
       const auto b = leafByPath.find(SidePath(v.prefix, j.b));

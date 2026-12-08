@@ -171,20 +171,22 @@ public:
   // How many handles these memos hold on each TShape, for the other memo's
   // prune.
   [[nodiscard]] static HeldCounts MemoHeldShapes();
-  // PROTOTYPE (LOBOLE_FACE_FRAME_MEMO=1, or SetFaceFrameMemo): FacePlane and
-  // FaceAxis remembered by the body's identity -- its TShape and location --
-  // and the face's index. The frame is the face's centroid, an area
-  // integral, and a mate connector on a face asked for it on every solve:
-  // with the FS car's joints as mates, 99% of a Car solve. A regen that
-  // changes the body makes a new TShape, so a changed body is a new key and
-  // a moved occurrence (the shape's location is the part's, not the
-  // placement's) is the same one. Entries hold their TShape, like the
+  // FacePlane and FaceAxis are remembered by the body's identity -- its
+  // TShape and location -- and the face's index. The frame is the face's
+  // centroid, an area integral, and a mate connector on a face asks for it
+  // on every solve: with the FS car's joints as mates, 99% of a Car solve. A
+  // regen that changes the body makes a new TShape, so a changed body is a
+  // new key and a moved occurrence (the shape's location is the part's, not
+  // the placement's) is the same one. Entries hold their TShape, like the
   // tight boxes, and ForgetUnheldShapes lets them go.
-  static void SetFaceFrameMemo(std::optional<bool> on);
-  [[nodiscard]] static bool FaceFrameMemo();
   // Face frames COMPUTED on the calling thread (a memo read is not one).
   [[nodiscard]] static size_t FaceFramesComputedOnThisThread();
   [[nodiscard]] static size_t SharedFaceFrameCount();
+  // FacePlane / FaceAxis without the memo: what it remembers.
+  bool FacePlaneComputed(int faceIndex, glm::dvec3& center, glm::dvec3& normal,
+                         glm::dvec3& uAxis) const;
+  bool FaceAxisComputed(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
+                        glm::dvec3& xAxis) const;
   // A deep copy (BRepBuilderAPI_Copy) at NO location: it shares no TShape
   // with this one, so a worker may evaluate it while the frame meshes the
   // original. `LocatedLike` puts a shape at another's location without
@@ -306,6 +308,9 @@ public:
   // A3 mate connectors (assemblies A3).
   bool FaceAxis(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
                 glm::dvec3& xAxis) const;
+  // Whether the face at `faceIndex` is a cylinder: the one FaceAxis frame
+  // whose origin is the face's (centroid), not its surface's.
+  bool FaceIsCylinder(int faceIndex) const;
 
   // Is this point inside the solid (on the boundary counts)? A direct
   // classification, not a ray cast: nothing about it depends on where the
@@ -456,12 +461,6 @@ private:
   mutable bool m_boxValid[2] = {false, false};
   mutable glm::dvec3 m_boxMin[2] = {glm::dvec3(0.0), glm::dvec3(0.0)};
   mutable glm::dvec3 m_boxMax[2] = {glm::dvec3(0.0), glm::dvec3(0.0)};
-
-  // FacePlane / FaceAxis without the face-frame memo.
-  bool FacePlaneComputed(int faceIndex, glm::dvec3& center, glm::dvec3& normal,
-                         glm::dvec3& uAxis) const;
-  bool FaceAxisComputed(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
-                        glm::dvec3& xAxis) const;
 };
 
 class CADKernel {
@@ -694,8 +693,6 @@ public:
   using HeldCounts = std::unordered_map<const void*, size_t>;
   static size_t ForgetUnheldShapes(const HeldCounts&) { return 0; }
   static HeldCounts MemoHeldShapes() { return {}; }
-  static void SetFaceFrameMemo(std::optional<bool>) {}
-  static bool FaceFrameMemo() { return false; }
   static size_t FaceFramesComputedOnThisThread() { return 0; }
   static size_t SharedFaceFrameCount() { return 0; }
   CADShape DetachedUnlocated() const { return CADShape(); }
@@ -737,6 +734,7 @@ public:
   bool FaceAxis(int, glm::dvec3&, glm::dvec3&, glm::dvec3&) const {
     return false;
   }
+  bool FaceIsCylinder(int) const { return false; }
   struct FaceSnap {
     int edgeIndex = -1;
     glm::dvec3 point{0.0};

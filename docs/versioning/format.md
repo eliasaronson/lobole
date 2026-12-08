@@ -408,6 +408,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A joint is a mate carrying `joint: {kind, weld?}` ([joints and attachment](../assemblies/README.md#joints-and-attachment)); `joints` is no longer written, and is refused in a file of this version. An older file's joints load as joint mates, their ids kept and their pose read off where the parts stand at the first solve. A drawing's weld note `joint` and a view's `hidden_welds` name a joint mate by its path (placement ids, then the mate's id); an older bare id is the path of the assembly's own joint. Goldens `assembly/vNEXT-joint-mates`, `drawing/vNEXT-weld-note-paths`. |
 
 ## Paths in a project
 

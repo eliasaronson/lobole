@@ -256,7 +256,7 @@ bool BuildGizmoSpec(AppState& state, Occurrence* occ, uint64_t inner,
     }
     return true;
   }
-  const auto Wa = ConnectorWorldFrame(state, mate->a);
+  const auto Wa = ConnectorWorldFrame(state, mate->a, mate->joint.has_value());
   if (!Wa)
     return false; // dangling connector → no meaningful DOF gizmo
   for (int i = 0; i < 3; i++)

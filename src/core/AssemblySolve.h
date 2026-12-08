@@ -67,10 +67,10 @@ struct SolveReport {
   // just say nothing new. Named rather than counted, because the point is to
   // let a human see WHICH.
   std::vector<uint64_t> redundantMates;
-  // PROTOTYPE (SolverHoldingPrefix): holding mates -- a joint's -- that
-  // placed nothing and found their two sides together (`holdingMates`), or
-  // apart (`heldApartMates`, each with its error). Held apart is a check
-  // that failed, not a solve that failed: it is not in erroredMates, so a
+  // Joint mates (docs/assemblies/solver.md#holding-mates) that placed
+  // nothing and found their two faces together (`holdingMates`), or apart
+  // (`heldApartMates`, each with its error). Held apart is a check that
+  // failed, not a solve that failed: it is not in erroredMates, so a
   // mechanism a joint cannot follow still moves, and says so.
   std::vector<uint64_t> holdingMates;
   std::vector<uint64_t> heldApartMates;
@@ -168,7 +168,17 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     const PartResolver& partById, std::string* whyNot = nullptr,
                     const AssemblyResolver& asmById = nullptr,
                     bool followModified = false,
-                    ConnectorPrints* prints = nullptr);
+                    ConnectorPrints* prints = nullptr, bool jointFrame = false);
+// A mate's connector frame on side `b` or a: ConnectorLocalFrame with what
+// the mate is -- a JOINT mate's face is followed through later
+// modifications and its frame stands on the face's surface rather than at
+// its centroid (docs/assemblies/solver.md#holding-mates), so a hole drilled
+// through a welded face leaves the held part where it was.
+std::optional<glm::dmat4>
+MateConnectorFrame(const Mate& mate, bool b, const AssemblyDocument& asmDoc,
+                   const PartResolver& partById, std::string* whyNot = nullptr,
+                   const AssemblyResolver& asmById = nullptr,
+                   ConnectorPrints* prints = nullptr);
 
 // The document an occurrence of a part is MADE of: its part in the
 // configuration it asks for and, when it is mirrored, that part's opposite
@@ -411,17 +421,6 @@ uint64_t SolveCount();
 // (nullopt = back to the environment).
 bool SolverClusters();
 void SetSolverClusters(std::optional<bool> on);
-
-// PROTOTYPE for joints as mates (LOBOLE_SOLVER_HOLDING_PREFIX, default
-// empty = off): a fastened mate whose name starts with the prefix stands for
-// a joint, and HOLDS rather than places. It places a side only when nothing
-// else does -- the held part follows the part it is held on -- and is taken
-// after every other mate, so it never anchors a mechanism. With both sides
-// placed by something else it is a check: holding when its connectors agree
-// to attach::kJointTouchMm, held apart (naming both sides) when not.
-// `SetSolverHoldingPrefix` overrides the environment for a test.
-std::string SolverHoldingPrefix();
-void SetSolverHoldingPrefix(std::optional<std::string> prefix);
 
 // ---- Flexible sub-assemblies (v129) ----------------------------------------
 // (docs/assemblies/README.md#flexible-sub-assemblies)

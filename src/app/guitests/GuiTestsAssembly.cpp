@@ -37,6 +37,16 @@
 // listed test ran, so a case renamed or lost in the split fails the runner
 // loudly instead of silently disappearing.
 namespace {
+// The active assembly's joint mates
+// (docs/assemblies/README.md#joints-and-attachment).
+std::vector<const Mate*> JointMates() {
+  std::vector<const Mate*> out;
+  for (const Mate& m : s_App->assembly->GetMates())
+    if (m.joint)
+      out.push_back(&m);
+  return out;
+}
+
 // An assembly with a fixed housing and `n` occurrences each on a revolute
 // to it, plus (when `planet`) one more on a revolute to the third — the
 // carrier. Returns the mate ids, in order (the planet's last).
@@ -3572,9 +3582,19 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->jointTool.gapMm.has_value());
     ctx->ItemClick("//Joint###ToolWindow/###joint_add");
     ctx->Yield(2);
-    IM_CHECK_EQ(s_App->assembly->GetJoints().size(), (size_t)1);
-    IM_CHECK(s_App->assembly->GetJoints()[0].kind == JointKind::Weld);
+    // A joint MATE (docs/assemblies/README.md#joints-and-attachment): the
+    // tab, which nothing else places, is placed by it where it stands.
+    IM_CHECK_EQ(JointMates().size(), (size_t)1);
+    const Mate weld = *JointMates()[0];
+    IM_CHECK(weld.joint->kind == JointKind::Weld);
+    IM_CHECK(weld.hold == HoldState::Placed);
+    IM_CHECK(weld.error.empty());
+    IM_CHECK(glm::length(s_App->assembly->FindById(tab)->position -
+                         glm::dvec3(10.0, 0.0, 20.0)) < 1e-9);
     IM_CHECK_EQ(s_App->jointTool.added, 1);
+    // The Model panel lists it among the mates, with its kind.
+    IM_CHECK(ctx->ItemExists(
+        ("//###Model/###mate_row_" + std::to_string(weld.id)).c_str()));
     // The marks were for the assembly before the weld.
     IM_CHECK(!ui::AttachmentMarksCurrent(*s_App));
     ctx->ItemClick("//Joint###ToolWindow/###joint_done");
@@ -3591,10 +3611,22 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->floatingOccurrences.empty());
     s_App->bomWindowOpen = false;
 
+    // Fixed where it stands, the weld is a check: holding; the tab lifted
+    // off the tube, held apart -- not an error.
+    s_App->assembly->FindById(tab)->fixed = true;
+    ui::SolveActiveAssembly(*s_App);
+    IM_CHECK(JointMates()[0]->hold == HoldState::Holding);
+    s_App->assembly->FindById(tab)->position.z += 1.0;
+    IM_CHECK_EQ(ui::SolveActiveAssembly(*s_App), 0);
+    IM_CHECK(JointMates()[0]->hold == HoldState::HeldApart);
+    s_App->assembly->FindById(tab)->position.z -= 1.0;
+    s_App->assembly->FindById(tab)->fixed = false;
+    ui::SolveActiveAssembly(*s_App);
+
     // One undo step takes the weld back.
     ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
     ctx->Yield(3);
-    IM_CHECK(s_App->assembly->GetJoints().empty());
+    IM_CHECK(JointMates().empty());
   };
 
   // Out of the BOM (docs/assemblies/README.md#not-in-the-bom): the
@@ -3732,9 +3764,9 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!s_App->jointTool.found.empty());
     ctx->ItemClick("//Joint###ToolWindow/###joint_add");
     ctx->Yield(2);
-    IM_CHECK_EQ(s_App->assembly->GetJoints().size(), (size_t)1);
-    const Joint j = s_App->assembly->GetJoints()[0];
-    IM_CHECK(j.kind == JointKind::Weld);
+    IM_CHECK_EQ(JointMates().size(), (size_t)1);
+    const Mate j = *JointMates()[0];
+    IM_CHECK(j.joint->kind == JointKind::Weld);
     IM_CHECK(j.a.anchor.face.IsSet() && j.b.anchor.face.IsSet());
     // What it joined touches: the same gap the face mode checks.
     const attach::FaceGap g =
@@ -3747,7 +3779,7 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     // One undo step takes it back.
     ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
     ctx->Yield(3);
-    IM_CHECK(s_App->assembly->GetJoints().empty());
+    IM_CHECK(JointMates().empty());
     s_App->jointTool.touching = false; // the next test opens in face mode
   };
 

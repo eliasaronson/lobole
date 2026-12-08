@@ -84,13 +84,28 @@ struct TouchingPlan {
   size_t pairs = 0;   // the touching pairs found (on the faces given)
   std::string aPath, bPath;
 };
-TouchingPlan PlanJointWhereTouching(AppState& state, const Joint& asked,
+TouchingPlan PlanJointWhereTouching(AppState& state, const Mate& asked,
                                     bool all);
-// The plan's joints added, one undo step: `asked` with each chosen pair's
-// faces. Returns their ids.
-std::vector<uint64_t> AddJointsWhereTouching(AppState& state,
-                                             const Joint& asked,
-                                             const TouchingPlan& plan);
+// The plan's joint mates added, one undo step: `asked` with each chosen
+// pair's faces, each AddJointMates'. Returns their ids, or empty with `why`.
+std::vector<uint64_t> AddJointsWhereTouching(AppState& state, const Mate& asked,
+                                             const TouchingPlan& plan,
+                                             std::string* why = nullptr);
+// Joint mates added (docs/assemblies/README.md#joints-and-attachment), one
+// undo step and one solve: each `asked` (a mate with a joint and a face on
+// each side) checked -- its sides in two top-level placements, its type one
+// its kind may take -- and its pose derived from where the parts stand, so
+// adding it moves nothing. The caller has checked its faces touch (the gap
+// costs a flatten). Refused whole, with `why`, when one is refused.
+// Returns their ids.
+std::vector<uint64_t> AddJointMates(AppState& state, std::vector<Mate> asked,
+                                    std::string* why);
+// Why a mate cannot join `a` and `b` of the active assembly, or "": two
+// sides in one top-level placement can place nothing there, and are
+// authored in the sub-assembly's own document
+// (docs/assemblies/README.md#joints-and-attachment).
+std::string SamePlacementRefusal(const AppState& state, const Connector& a,
+                                 const Connector& b);
 // "a 3 'face2' with b 7 'face5' (about 120 mm2 in contact)".
 std::string TouchingPairText(const attach::Touching::Pair& pair);
 
