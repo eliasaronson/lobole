@@ -210,6 +210,9 @@ for _n, _w in _balance_variants().items():
 # the car as built in round 3 (the raised bulkhead, the continuous front
 # wing): its own name, so the cases of the round before stay apart
 VARIANTS["b3"] = {}
+# the car after the followers round: the front wing 7 mm higher
+# (fs_aero.GROUND_MIN 52) for fs_dynamics' braking case
+VARIANTS["fol"] = {}
 
 HELMET_D = T.PERCY_HEAD_D          # T 4.3.2: the head WITH helmet
 SHOULDER_W = 440.0                 # a 95th-percentile male's shoulder
@@ -230,7 +233,10 @@ def patch_of(name):
         return "undertray"
     if name.startswith("Bodywork (car)/"):
         return "body"
-    if re.match(r"susp_(front|rear)/(tire|rim)_..-|"
+    # (a one-body tire's name ends at its corner, "tire_FL [2/30]": the
+    # round after the dynamics round's sent it to the suspension's patch,
+    # a fixed wall)
+    if re.match(r"susp_(front|rear)/(tire|rim)_..([- ]|$)|"
                 r"susp_(front|rear)/wheelcentre|susp_(front|rear)/hub_..-wheel", name):
         return "wheel_f" if name.startswith("susp_front") else "wheel_r"
     if name.startswith("susp_"):
@@ -486,6 +492,15 @@ def main():
                                    .tolist(),
                                    np.round(Va[np.unique(Fa)].max(0), 1)
                                    .tolist()]}
+        # each wheel patch holds its tires (a tire sorted elsewhere is a
+        # fixed wall, not a rolling one: the patch's top is then the
+        # rim's, 140 mm off the axle, not the tire's)
+        for p in ("wheel_f", "wheel_r"):
+            top = info.get(p, {}).get("bbox_mm", [[0, 0, 0], [0, 0, 0]])[1][2]
+            if top < S.TIRE_OD_MM * 0.95:
+                raise SystemExit(f"{vn}: the {p} patch reaches z {top}, "
+                                 "short of the tire's top: a tire's name "
+                                 "missed the wheel patch (patch())")
         manifest["variants"][vn] = {
             "undertray": U["cfg"], "x_diff0_mm": round(U["x_diff0"], 1),
             "x_te_mm": round(U["x_te"], 1), "z_te_mm": round(U["z_te"], 1),

@@ -1,13 +1,13 @@
 {
  "label": "CFD: OpenFOAM v2512 (external), not the app; generators/fs_ev/cfd/README.md",
  "method": "half car, symmetry plane, moving ground, rotating wheels, steady RANS k-omega SST with wall functions, snappyHexMesh; whole-car numbers (the half doubled)",
- "built": "m2",
+ "built": "fol",
  "reference": {
   "mesh": "fine",
   "speed_m_s": 20.0
  },
  "rho": 1.2,
- "geometry_obj_sha256_16": "5866b6288356f6f0",
+ "geometry_obj_sha256_16": "845dc565031b61e6",
  "configs": {
   "diff12": {
    "cla_m2": 1.7608,
@@ -379,6 +379,108 @@
     "diffuser_deg": 12.0
    },
    "wings": "round 2 (the car before the bulkhead rose): the front wing main element split at |y| 225, main 5 deg, flap 225 mm at 34 deg; the rear flaps at 22 / 42 deg",
+   "d_mass_kg": 0.0
+  },
+  "fol": {
+   "cla_m2": 1.5509,
+   "cda_m2": 1.1982,
+   "front_pct": 52.7,
+   "downforce_n": 372.2,
+   "drag_n": 287.6,
+   "speed_m_s": 20.0,
+   "mesh": "fine",
+   "cells_half": 2612448,
+   "flat": true,
+   "case": "f_fol_20",
+   "components": {
+    "front_wing": {
+     "cla_m2": 1.0303,
+     "cda_m2": 0.1205,
+     "front_pct": 146.5,
+     "downforce_n": 247.3,
+     "drag_n": 28.9
+    },
+    "rear_wing": {
+     "cla_m2": 0.8466,
+     "cda_m2": 0.3188,
+     "front_pct": -31.8,
+     "downforce_n": 203.2,
+     "drag_n": 76.5
+    },
+    "floor": {
+     "cla_m2": 0.1315,
+     "cda_m2": 0.0049,
+     "front_pct": 36.8,
+     "downforce_n": 31.6,
+     "drag_n": 1.2
+    },
+    "diffuser": {
+     "cla_m2": 0.0162,
+     "cda_m2": 0.0087,
+     "front_pct": -13.9,
+     "downforce_n": 3.9,
+     "drag_n": 2.1
+    },
+    "body": {
+     "cla_m2": -0.2355,
+     "cda_m2": 0.1207,
+     "front_pct": 83.2,
+     "downforce_n": -56.5,
+     "drag_n": 29.0
+    },
+    "wheel_f": {
+     "cla_m2": -0.0937,
+     "cda_m2": 0.0907,
+     "front_pct": 113.1,
+     "downforce_n": -22.5,
+     "drag_n": 21.8
+    },
+    "wheel_r": {
+     "cla_m2": -0.1014,
+     "cda_m2": 0.0936,
+     "front_pct": 12.5,
+     "downforce_n": -24.3,
+     "drag_n": 22.5
+    },
+    "suspension": {
+     "cla_m2": 0.0019,
+     "cda_m2": 0.0588,
+     "front_pct": null,
+     "downforce_n": 0.5,
+     "drag_n": 14.1
+    },
+    "chassis": {
+     "cla_m2": -0.0195,
+     "cda_m2": 0.409,
+     "front_pct": 712.9,
+     "downforce_n": -4.7,
+     "drag_n": 98.2
+    },
+    "driver": {
+     "cla_m2": -0.0256,
+     "cda_m2": -0.0276,
+     "front_pct": 11.5,
+     "downforce_n": -6.1,
+     "drag_n": -6.6
+    }
+   },
+   "undertray": {
+    "tunnel_x0": 1200.0,
+    "tunnel_y_in": 335.0,
+    "a1_deg": 2.0,
+    "x_a1_end": null,
+    "x_kink": 1650.0,
+    "a2_deg": 16.0,
+    "centre_deg": 12.0,
+    "strakes_side": 2,
+    "strakes_centre": 0,
+    "walls": true,
+    "wall_top_te": 170.0,
+    "wall_over_roof": 5.0,
+    "tunnels": false,
+    "wall_x0": 1620.0,
+    "wall_top0": 120.0
+   },
    "d_mass_kg": 0.0
   }
  },
