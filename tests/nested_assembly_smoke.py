@@ -213,6 +213,24 @@ def main(binary):
                    f"the refusal names the fix: {str(e)[:70]}")
         for m in mates:
             d.call("remove_mate", id=m["id"])
+        # derive reads a connector inside the unit as the solve does: it was
+        # refused ("does not resolve to a frame") for every inner_path.
+        def where(occ_id):
+            o = [o for o in d.call("list_occurrences")["occurrences"]
+                 if o["id"] == occ_id][0]
+            return o.get("transform", o)["position"]
+        before = where(loose["id"])
+        d.call("add_mate", type="fastened", name="derived inside",
+               a={"occurrence": gangs[0]["id"], "inner_path": [inner_ids[0]],
+                  "face": {"feature_id": int(top_face["name"].split("/")[0]),
+                           "element": top_face["name"]}},
+               b={"occurrence": loose["id"], "origin": True}, derive="pose")
+        after = where(loose["id"])
+        expect(max(abs(a - b) for a, b in zip(before, after)) < 1e-6,
+               f"derive: pose through inner_path holds the part where it was "
+               f"({before} -> {after})")
+        for m in d.call("list_mates")["mates"]:
+            d.call("remove_mate", id=m["id"])
 
         # --- one document, two placements, different configurations --------
         # What makes a sub-assembly reusable rather than merely tidy.

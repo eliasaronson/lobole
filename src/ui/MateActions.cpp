@@ -206,7 +206,11 @@ std::optional<glm::dmat4> ConnectorWorldFrame(AppState& state,
   if (!state.assembly)
     return std::nullopt;
   const assembly::PartResolver resolve = PartResolverFor(state);
-  const auto local = assembly::ConnectorLocalFrame(c, *state.assembly, resolve);
+  // With the assembly resolver, so a connector reaching into a placed
+  // sub-assembly (innerPath) resolves here as it does in the solve: without
+  // it `derive` refused every such connector.
+  const auto local = assembly::ConnectorLocalFrame(
+      c, *state.assembly, resolve, nullptr, AssemblyResolverFor(state));
   if (!local)
     return std::nullopt;
   const Occurrence* occ = state.assembly->FindById(c.occurrenceId);
