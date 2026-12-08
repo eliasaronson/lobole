@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "mutate/ReaderFuzz.h"
+
 #include "mutate/Mutate.h"
+#include <cstring>
 
 #include "TestPaths.h"
 
@@ -146,6 +148,27 @@ struct Leaf {
 };
 using Leaves = std::map<std::string, Leaf>;
 
+// A collection a later format reads into another: a joint (v250 to before
+// v269) is read as a mate carrying `joint`, and saved with the mates. Its
+// leaves move to the other collection's keys, so a round trip "loses" each
+// one under the old shape and writes it under the new; counted by the new
+// shape, an array grown in an old joint is kept, as it is.
+std::string Migrated(std::string shape) {
+  static const std::pair<const char*, const char*> kRenamed[] = {
+      {"joints", "mates"}};
+  for (const auto& [from, to] : kRenamed) {
+    for (const std::string sep : {"/", "#/"}) {
+      const std::string old = sep + from + "/", now = sep + to + "/";
+      for (size_t at = shape.find(old); at != std::string::npos;
+           at = shape.find(old, at + now.size()))
+        shape.replace(at, old.size(), now);
+    }
+    if (shape.starts_with(std::string(from) + "/"))
+      shape = std::string(to) + shape.substr(std::strlen(from));
+  }
+  return shape;
+}
+
 // A sketch's projected entities -- the ones an `external` reference's
 // `gen_ids` names -- and those ids are derived: every regeneration projects
 // them again from the model, so damage that changes the model (a sketch
@@ -235,7 +258,8 @@ void AddLeaves(const json& j, const std::string& file, const std::string& rel,
         slash != std::string::npos && slash + 1 < file.size() &&
         std::isdigit(static_cast<unsigned char>(file[slash + 1])))
       fileShape = file.substr(0, slash) + "/*";
-    out[file + "#" + ptr] = {fileShape + "#" + shape, rel, concrete, j};
+    out[file + "#" + ptr] = {Migrated(fileShape + "#" + shape), rel, concrete,
+                             j};
   }
 }
 
