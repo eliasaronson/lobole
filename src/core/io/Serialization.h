@@ -218,13 +218,13 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // refused.
 nlohmann::json RouteToJson(const Route& route);
 Route RouteFromJson(const nlohmann::json& j);
-// A joint as files before vNEXT held it (v250,
+// A joint as files before v269 held it (v250,
 // docs/assemblies/README.md#joints-and-attachment): a `Joint` object, read
 // as the joint MATE it is now -- fastened, its id kept, its pose derived at
 // the first solve (Mate::derivePose). An unknown kind, and a side that is
 // not a face, are refused naming what is accepted.
 Mate JointMateFromOldJson(const nlohmann::json& j);
-// A mate's joint (vNEXT): {kind, weld?}. An unknown kind is refused naming
+// A mate's joint (v269): {kind, weld?}. An unknown kind is refused naming
 // the six; a weld on any other kind is refused.
 nlohmann::json MateJointToJson(const MateJoint& joint);
 MateJoint MateJointFromJson(const nlohmann::json& j);

@@ -439,11 +439,11 @@ TEST_CASE("A weld joint's weld round-trips, and a bad one is refused",
   CHECK_FALSE(joints[1]->joint->weld);
 }
 
-TEST_CASE("Joint mates golden (vNEXT) round-trips, and `joints` is refused",
+TEST_CASE("Joint mates golden (v269) round-trips, and `joints` is refused",
           "[attachment][io][golden]") {
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "assembly" /
-                                       "vNEXT-joint-mates.json";
+                                       "v269-joint-mates.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc);
   REQUIRE(doc->GetMates().size() == 3);

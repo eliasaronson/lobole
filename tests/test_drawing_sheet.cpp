@@ -288,13 +288,13 @@ TEST_CASE("A weld note draws its ISO 2553 symbol from what its joint says",
   CHECK(plain.texts.empty());
 }
 
-TEST_CASE("Drawing golden loads and round-trips (vNEXT weld note paths)",
+TEST_CASE("Drawing golden loads and round-trips (v269 weld note paths)",
           "[drawing][serialization][golden][weld]") {
   // A weld note names its joint mate by path: the placement ids down to the
   // document holding it, then the mate's id.
   const std::filesystem::path golden = std::filesystem::path(TestSourceDir()) /
                                        "tests" / "golden" / "drawing" /
-                                       "vNEXT-weld-note-paths.json";
+                                       "v269-weld-note-paths.json";
   auto dwg = testio::LoadDrawing(golden.string());
   REQUIRE(dwg != nullptr);
   REQUIRE(dwg->GetNotes().size() == 1);
@@ -321,7 +321,7 @@ TEST_CASE("Drawing golden loads and round-trips (v254 weld notes)",
   REQUIRE(dwg->GetNotes().size() == 1);
   const DrawingNote& n = dwg->GetNotes()[0];
   CHECK(n.style == NoteStyle::Weld);
-  // A bare id (before vNEXT) is the path of a joint of the assembly itself.
+  // A bare id (before v269) is the path of a joint of the assembly itself.
   CHECK(n.joint == std::vector<uint64_t>{5});
   CHECK(dwg->GetViews()[0].hiddenWelds ==
         std::vector<std::vector<uint64_t>>{{6}});

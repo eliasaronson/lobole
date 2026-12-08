@@ -1566,7 +1566,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
         fs::remove(entry.path(), ec);
     }
 
-    // Joints (v250 to before vNEXT) were files under joints/; they are
+    // Joints (v250 to before v269) were files under joints/; they are
     // joint mates now, written with the mates, and the directory goes.
     fs::remove_all(dir / "joints", ec);
 
@@ -1763,9 +1763,9 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, a.id);
       asmDoc->GetAssertions().push_back(std::move(a));
     });
-    // Joints (v250 to before vNEXT): joint mates now, read as such
+    // Joints (v250 to before v269): joint mates now, read as such
     // (docs/assemblies/README.md#joints-and-attachment).
-    if (index.contains("joints") && index.value("version", 0) >= kVersionNEXT)
+    if (index.contains("joints") && index.value("version", 0) >= 269)
       readctx::Refuse("a joint is a mate carrying `joint` since this "
                       "version; `joints` is not read",
                       "index.json");
@@ -2226,8 +2226,8 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, a.id);
             asmDoc->GetAssertions().push_back(std::move(a));
           });
-          // Joints (v250 to before vNEXT): joint mates now.
-          if (j.contains("joints") && j.value("version", 0) >= kVersionNEXT)
+          // Joints (v250 to before v269): joint mates now.
+          if (j.contains("joints") && j.value("version", 0) >= 269)
             throw std::runtime_error("a joint is a mate carrying `joint` "
                                      "since this version; `joints` is not "
                                      "read");
@@ -2374,8 +2374,8 @@ json DrawingEnvelope() {
 } // namespace
 
 namespace {
-// A joint mate's path (vNEXT): the placement ids down to the document that
-// holds it, then the mate's id. A bare id (v254 to before vNEXT) is a joint
+// A joint mate's path (v269): the placement ids down to the document that
+// holds it, then the mate's id. A bare id (v254 to before v269) is a joint
 // of the assembly itself, and the mate kept its id.
 std::vector<uint64_t> JointPathFromJson(const json& x, const char* what) {
   const auto whole = [](const json& v) {
@@ -2484,7 +2484,7 @@ DrawingView DrawingViewFromJson(const json& j) {
     throw std::runtime_error("exploded_view " + j.at("exploded_view").dump() +
                              " is not an exploded view's id");
   v.explodedView = j.value("exploded_view", uint64_t{0});
-  if (j.contains("hidden_welds")) { // v254: joint ids; vNEXT: their paths
+  if (j.contains("hidden_welds")) { // v254: joint ids; v269: their paths
     const json& hw = j.at("hidden_welds");
     if (!hw.is_array())
       throw std::runtime_error("hidden_welds is a list of joint paths");

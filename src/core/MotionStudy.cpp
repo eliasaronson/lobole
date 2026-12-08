@@ -64,7 +64,7 @@ uint64_t InputKey(const AssemblyDocument& asmDoc,
   // handed out as one from after.
   // 2: refined steps and branch jumps (v179); 3: a mesh check's touching
   // pairs, and no branch watched on a coordinate a relation sets (v180);
-  // 4: joint mates held apart per sample, and rigid clusters (vNEXT).
+  // 4: joint mates held apart per sample, and rigid clusters (v269).
   h.Str("motion/4");
   nlohmann::json definition = DocumentIO::MotionStudyToJson(study);
   definition.erase("name"); // a label: two studies alike share an answer

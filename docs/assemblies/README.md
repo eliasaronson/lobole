@@ -1938,9 +1938,9 @@ one.
   a hole drilled after it, the faces two parts touch on found (and the
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
-  the cost on 402 bolted leaves, a weld's weld and its refusals, a vNEXT
+  the cost on 402 bolted leaves, a weld's weld and its refusals, a v269
   file with `joints` refused; goldens `assembly/v250-joints.json`,
-  `assembly/v254-joint-weld.json`, `assembly/vNEXT-joint-mates.json`),
+  `assembly/v254-joint-weld.json`, `assembly/v269-joint-mates.json`),
   `test_solver_clusters.cpp` (`-L clusters`: rigid clusters -- a bolted
   frame's closing mates judged in closed form, the mechanisms on it
   closing, the split at anchors, the big frame's time -- and joint mates: one places the part nothing else does,

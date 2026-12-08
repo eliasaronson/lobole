@@ -324,7 +324,7 @@ struct WeldSpec {
   bool operator==(const WeldSpec&) const = default;
 };
 
-// A mate's joint (vNEXT): its kind, and a weld's form and size.
+// A mate's joint (v269): its kind, and a weld's form and size.
 struct MateJoint {
   JointKind kind = JointKind::Weld;
   std::optional<WeldSpec> weld; // a weld only
@@ -383,7 +383,7 @@ struct Mate {
   std::optional<MateRange> dyRange;
   std::optional<ExprAngle> coneRad;
 
-  // A JOINT (vNEXT, docs/assemblies/README.md#joints-and-attachment): set,
+  // A JOINT (v269, docs/assemblies/README.md#joints-and-attachment): set,
   // the mate says what holds its two parts -- a weld, a bond, a clamp -- and
   // HOLDS rather than drives (docs/assemblies/solver.md#holding-mates).
   std::optional<MateJoint> joint;

@@ -521,7 +521,7 @@ json MateToJson(const Mate& m) {
     WriteExprRadians(limits, "cone", *m.coneRad);
   if (!limits.empty())
     j["limits"] = std::move(limits);
-  if (m.joint) // vNEXT
+  if (m.joint) // v269
     j["joint"] = MateJointToJson(*m.joint);
   return j;
 }
@@ -595,7 +595,7 @@ Mate MateFromJson(const json& j) {
     if (std::string why = assembly::MateRangeProblem(m); !why.empty())
       throw std::runtime_error(why);
   }
-  if (j.contains("joint")) { // vNEXT
+  if (j.contains("joint")) { // v269
     m.joint = MateJointFromJson(j.at("joint"));
     CheckJointMate(m);
   }
