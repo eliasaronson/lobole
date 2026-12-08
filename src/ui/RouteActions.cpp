@@ -168,18 +168,35 @@ bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
     if (same)
       return false;
   }
+  // A re-solved route keeps its part's feature ids: a joint, a measurement
+  // or a seat that names the hose's faces ('2/face62') still resolves after
+  // set_route moves it. Only a change in the number of branches rebuilds.
+  bool inPlace = part.FeatureCount() == 2 * specs.size();
+  for (size_t k = 0; k < specs.size() && inPlace; k++)
+    inPlace =
+        dynamic_cast<const CurveFeature*>(part.GetFeature(2 * k)) != nullptr &&
+        dynamic_cast<const PipeFeature*>(part.GetFeature(2 * k + 1)) != nullptr;
   Document::BulkEdit bulk(part);
-  while (part.FeatureCount() > 0)
-    (void)part.RemoveFeature(part.FeatureCount() - 1);
-  for (PipeSpec& p : specs) {
+  if (!inPlace)
+    while (part.FeatureCount() > 0)
+      (void)part.RemoveFeature(part.FeatureCount() - 1);
+  for (size_t k = 0; k < specs.size(); k++) {
+    PipeSpec& p = specs[k];
     auto cv = std::make_unique<CurveFeature>(p.pathName, p.kind);
     cv->points = p.points;
     if (p.kind == Curve3DKind::Hermite)
       cv->tangents = p.tangents;
     else
       cv->radius = p.radius;
-    part.AddFeature(std::move(cv));
-    const uint64_t pathId = part.GetFeature(part.FeatureCount() - 1)->GetId();
+    uint64_t pathId = 0;
+    if (inPlace) {
+      pathId = part.GetFeature(2 * k)->GetId();
+      cv->SetId(pathId);
+      (void)part.ReplaceFeature(2 * k, std::move(cv));
+    } else {
+      part.AddFeature(std::move(cv));
+      pathId = part.GetFeature(part.FeatureCount() - 1)->GetId();
+    }
     auto pipe = std::make_unique<PipeFeature>(p.pipeName, pathId, p.od, p.wall);
     if (!s.section.material.empty())
       pipe->SetMaterial(s.section.material);
@@ -187,7 +204,12 @@ bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
       pipe->SetMassOverride(p.mass);
     if (look.color)
       pipe->SetAppearance(look);
-    part.AddFeature(std::move(pipe));
+    if (inPlace) {
+      pipe->SetId(part.GetFeature(2 * k + 1)->GetId());
+      (void)part.ReplaceFeature(2 * k + 1, std::move(pipe));
+    } else {
+      part.AddFeature(std::move(pipe));
+    }
   }
   return true;
 }

@@ -1094,6 +1094,15 @@ set_tests_properties(press_fit_smoke PROPERTIES TIMEOUT 120)
 # an unchanged design measures nothing, the async check is a job, the
 # refusals name the vocabulary, and both project forms carry the evidence.
 # Headless.
+# A re-solved route keeps its part's feature ids, so a joint on the hose's
+# face still holds after set_route (docs/assemblies/routing.md#the-route-part).
+# Headless.
+add_test(NAME route_part_ids_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_part_ids_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_part_ids_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 120)
+
 add_test(NAME requirements_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/requirements_smoke.py
                  $<TARGET_FILE:designer>)

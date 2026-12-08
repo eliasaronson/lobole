@@ -610,6 +610,11 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
   which `test_route.cpp` counts.
 - A write that would put exactly what the part holds writes nothing, so a
   project opened and solved reads clean.
+- A write that changes the run replaces each `Curve3D` and `Pipe` in
+  place, keeping their ids, so a joint mate, a measurement or anything
+  else naming the hose's faces still resolves after `set_route`
+  (`tests/route_part_ids_smoke.py`). Only a change in the number of
+  branches rebuilds the part with new ids.
 
 ## Where the solve runs
 
