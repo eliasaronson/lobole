@@ -2076,9 +2076,7 @@ public:
   uint64_t Analyze() {
     solver.analyzePattern(k);
     analyzed = solver.info() == Eigen::Success;
-    return analyzed ? static_cast<uint64_t>(
-                          solver.matrixL().nestedExpression().nonZeros())
-                    : 0;
+    return analyzed ? solver.PlannedNonZeros() : 0;
   }
   void set_shift(const Scalar& sigma) {
     if (sigma == 0.0) {
@@ -2102,7 +2100,16 @@ public:
 private:
   const Eigen::SparseMatrix<double>& k;
   const Eigen::SparseMatrix<double>& m;
-  Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> solver;
+  // analyzePattern sizes the factor's storage, but matrixL() asserts until
+  // a factorization has run (a Debug or sanitizer build aborts there), so
+  // the planned size is read off the storage the analysis allocated.
+  struct Ldlt
+      : Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> {
+    uint64_t PlannedNonZeros() const {
+      return static_cast<uint64_t>(this->m_matrix.nonZeros());
+    }
+  };
+  Ldlt solver;
   bool factored = false;
   bool analyzed = false;
 };
