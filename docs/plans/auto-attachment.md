@@ -1,6 +1,6 @@
 # Attaching parts where they stand
 
-Builds on [joints-as-mates.md](joints-as-mates.md): a joint is a mate
+Builds on [joints and attachment](../assemblies/README.md#joints-and-attachment): a joint is a mate
 carrying `joint: {kind, weld?}`, and `add_mate {joint}` with no face on a
 side joins the two parts where they touch (`ui::PlanJointWhereTouching`).
 
@@ -84,7 +84,7 @@ add_mate {joint: {kind: "weld"}, a: ["Systems (car)/Clip tabs"],
   (each leaf or body of `a` that touched nothing, with its nearest
   neighbour in `b` and the gap), `alike`, and the job's `work`.
 - A pair whose two leaves lie in one top-level placement cannot be joined
-  from this document (joints-as-mates, "Where a joint lives"). The call is
+  from this document (docs/assemblies/README.md, "Where a joint lives"). The call is
   refused before anything is made, naming the document those pairs belong
   to; `dry_run` gives the whole plan, including those.
 - One undo step.

@@ -113,7 +113,7 @@ Two ways a part outside a flexible placement follows a part inside it:
   occurrence of a flexible sub-assembly that is neither fixed there nor
   placed by a mate of that sub-assembly, and that a parent mate names by
   `inner_path`, is lifted by `ExpandFlexible` as a moving occurrence. With
-  a joint mate (joints-as-mates.md) it joins the rigid cluster of the part
+  a joint mate (docs/assemblies/solver.md#holding-mates) it joins the rigid cluster of the part
   it is held on, so a fitting in one sub-assembly bolted to an upright in
   another goes where the upright goes. Both sub-assemblies must be
   flexible; one that is not is refused, naming it.

@@ -36,7 +36,7 @@ goes stale without saying so when a pickup moves.
 `src/core/MateReactions.{h,cpp}`, pure: an assembly at a pose, loads in,
 a wrench per mate out.
 
-- **Bodies** are the solver's rigid clusters (joints-as-mates.md): parts
+- **Bodies** are the solver's rigid clusters (docs/assemblies/solver.md#rigid-clusters): parts
   held together by fastened and joint mates are one body; the fixed
   cluster is ground. **Mates between clusters** carry what their type
   does not leave free (docs/assemblies/solver.md#mate-types): a ball

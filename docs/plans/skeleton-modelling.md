@@ -46,7 +46,7 @@ depends on it and the app says what no longer holds.
 - **Tubes.** A member's bent path is corner points with expressions; the
   joint graph is found on the paths and the Copes (src/core/tube/Frame.h:57),
   so it follows a moved corner.
-- **Holding mates** (joints-as-mates.md): a joint mate places a part nothing
+- **Holding mates** (docs/assemblies/solver.md#holding-mates): a joint mate places a part nothing
   else places, and with both sides placed is a check that answers
   `held_apart`.
 
