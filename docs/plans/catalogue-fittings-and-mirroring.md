@@ -111,33 +111,58 @@ belong to the project that read the datasheet.
 a part's opposite hand, and the car uses them: the right corners are the
 left ones placed again (`corner_assembly`), and every `mirror=True` part
 of `fs_systems` is placed a second time with `transform.mirror`
-(`stage_systems`). Yet four modules still reflect geometry in Python.
-They were all written after mirrored occurrences existed, so the feature's
-absence is not the reason. Reading them, the reasons are three, and none
-is the placement itself:
+(`stage_systems`). Yet the generator still reflects geometry in Python in
+four modules and routes 21 right-hand runs a second time. Mirrored
+occurrences existed when all of it was written, so their absence is not
+the reason. There are four:
 
 1. **The checks do not read the app's bodies.** `stage_equipment._mirror_body`
    and `group_bbox`, `fs_bodywork.systems_obstacles`, `fs_systems`' `cover`
    and the `hands` loops of the firewall and water rays reflect body
    DESCRIPTORS, because the clash lists, boxes and rays they feed are
    computed in numpy from the descriptors. The right-hand occurrence is in
-   the app; the check never asks it.
-2. **One part spans the centre plane.** The driver's harness is one
-   purchase with a strap each side (`fs_safety._mirror_body`); the
-   bodywork's tabs are one part for both sides; a set of clamps is one
-   part. A mirrored occurrence is the wrong tool: the part itself needs
-   its other half. The app's mirror is a
-   [Pattern](../modeling/README.md#patterns) of ONE source feature, so a
-   harness of twenty bodies would need twenty, and a body's `mass_g`
-   override does not survive it
-   ([mass overrides](../inspect/README.md#mass-overrides)).
-3. **A part's fasteners do not come with its mirror copy.**
-   `add_occurrence {mirror_of}` copies the part, its configuration and
-   material; the screws riding on the source stay single. So
-   `fs_systems.bolt(both=True)` computes each mirrored screw's pose, and
-   `fs_bodywork.mirror_panel` builds the right panel as a second part
-   from mirrored outlines, openings and fastener positions, each panel
-   paying its own regeneration (the fillet search is seconds a trial).
+   the app; the check never asks it. The box it would ask for,
+   `list_occurrences {bounds}`, is about 0.47 mm loose on each side for a
+   mirrored occurrence, although its mass properties are exact.
+2. **One part spans the centre plane, and a mirror Pattern damages it.**
+   The driver's harness is one purchase with a strap each side (39 bodies,
+   each with a `mass_g` share of 1.5 kg); the bodywork's tabs are one part
+   for both sides, welded to the frame by `{feature_id, element}`
+   references. The app's mirror is a [Pattern](../modeling/README.md#patterns)
+   of ONE source feature, so the harness needs nineteen. Worse, a mirror
+   Pattern takes over its seed's body:
+   - every reference to the seed's faces stops resolving. A clip joint on
+     the left snap hook is refused with "face '4/g17' is on the body
+     feature 79 created, not feature 4's", and `check_attachment` stays
+     `ok` because other screws hold the harness, so nothing says so;
+   - the seed's `mass_g` is dropped, not only the copy's: the harness fell
+     from 1500 g to 678 g. `set_mass_override` on the consumed seed is
+     accepted and changes nothing, and one on the Pattern weighs each hand
+     at that mass;
+   - the bodies are renamed "<pattern> 1" and "<pattern> 2", so the hand
+     that `overridden` lists and body-name lookups relied on is gone.
+3. **A mirrored assembly is the way a part's fasteners come along, and
+   nothing says so.** The car places every screw with
+   `add_fastener {position, orientation}`: no occurrence is `attached_to`
+   a panel, the panels have no holes (the tab has them), and each nut
+   seats on the shared tab part. So `fs_systems.bolt(both=True)` and
+   `fs_bodywork.mirror_panel` compute the right hand in Python, the panel
+   as a second part. A panel with its screws and nuts gathered in one
+   sub-assembly and that assembly mirror-copied places every screw and
+   nut on the generator's right-hand one exactly (0.0 mm, 0°), with the
+   BOM and both checks unchanged. Two things spoil it: paths inside the
+   mirrored unit keep the as-modelled leaf name
+   ("…/Side panel rear R/Side panel rear L", since `hand_names` reaches
+   the BOM and not paths), and the SDK has neither `mirror_of` nor a
+   mirror Pattern.
+4. **A route has no other hand.** `mirror_of` on a route's part gives a
+   BOM row with its length, but `route_report` never checks the copy: no
+   stops, no clearance, no bend radius. So the car routes its 21
+   right-hand runs a second time (`fs_brakes`, `fs_systems`), and they are
+   not exact mirrors of the left (0.3 mm apart).
+
+The right panels cost about 7 s of the 40 s bodywork stage; the fillet
+search a panel can pay for never ran on this car.
 
 ### The shape of the fix
 
@@ -146,60 +171,70 @@ is the placement itself:
   `interference` / `mass_properties` boxes for the equipment's clash and
   bounding boxes, each check names occurrences and gets both hands
   because both are placed. The descriptor mirrors are deleted with the
-  checks. Nothing to build here.
-- **B. A mirror of many bodies.** `Pattern {kind: "mirror"}` takes
-  `sources: [feature ids]` or `all_bodies: true` beside `source`: each
-  body is reflected about the plane and kept beside its original (fused
-  where they touch, as now), names suffixed `#m`. One feature gives a
-  part its other half. Mass needs nothing new once a part can state its
-  whole mass ([mass budgets](mass-budgets.md#a-parts-mass)): the
-  harness weighs its catalogue mass over all its bodies, mirrored or
-  not. Format: vNEXT (`sources`, `all_bodies`).
-- **C. A mirror copy brings its riders.** `add_occurrence {mirror_of:
-  {occurrence, plane, riders: true}}` also places, for every occurrence
-  attached to the source
-  ([attached, and mated](../parts/README.md#attached-and-mated)),
-  the same standard part on the same seat of the copy: the reflected
-  hole, the part unmirrored, as "riders keep their hand" already says a
-  rider on a mirrored plate sits. One undo step; the answer lists them.
-  The GUI's **Mirror copy** asks the same with a checkbox. Then a panel
-  is built once and its right hand is one call, and `both=True` goes.
-  Each hand's name for the BOM and the drawing is `set_hand_names`,
-  which exists.
-
-A pre-study converts one panel pair and the harness on a copy of the car
-and records every refusal and every number that moves (the BOM rows,
-`check_attachment`, `check_fasteners`, the laid-up mass of the mirrored
-hand, the panel stage's time). Anything it finds beyond B and C is added
-here before they are built.
+  checks. A mirrored occurrence's `bounds` becomes exact (reflect the
+  part's exact box, not the box of a reflected box). The rest is counted
+  in that plan.
+- **B. A mirror of many bodies that keeps its seed.**
+  `Pattern {kind: "mirror"}` takes `sources: [feature ids]` or
+  `all_bodies: true` beside `source`. Each body is reflected about the
+  plane and kept beside its original (fused where they touch, as now).
+  The seed's body stays the seed's: its `created_by`, its element names
+  and every reference to them are unchanged, and only the copies belong
+  to the Pattern, named "<seed body name> #m" with faces suffixed `#m`.
+  A seed's `mass_g` stays on the seed and the copy weighs the same, as a
+  density already carries over; a fused pair weighs both shares. An
+  override on a feature whose body a later feature consumed is refused,
+  naming the feature that owns the body. The same rules apply to the
+  single-source mirror that exists today. The SDK gains the mirror
+  Pattern. Format: vNEXT (`sources`, `all_bodies`).
+- **C. A part and its fasteners mirror as a unit.** No new placement:
+  the recipe is a sub-assembly holding the part and what fastens it,
+  mirror-copied, and docs/assemblies/README.md says so. What it needs:
+  `set_hand_names` names the leaf inside a mirrored unit in every path
+  (findings, `list_occurrences`, the drawing), not only in the BOM; the
+  SDK gains `mirror_of`; and `check_fasteners` takes `occurrences` so a
+  unit can be checked without the whole car (about 3 minutes now).
+- **D. A route's other hand.** `add_route {mirror_of: {route, plane}}`
+  reflects the route's nodes, re-resolves each stop and end on the
+  reflected Frame or port (refused, naming it, where none is there), and
+  is a route like any other: `route_report` checks it and a change to the
+  source's type or nodes regenerates it.
 
 ### Files
 
-- `src/core/features/PatternFeature.{h,cpp}`,
+- `src/core/features/PatternFeature.{h,cpp}`, the mass overrides
+  (`src/core/Measure.cpp`, `RemoteInspection.cpp`'s `set_mass_override`),
   `src/core/io/SerializeFeatures.cpp`, `src/remote/RemoteModeling.cpp`,
   the Pattern tool in `src/ui/`.
-- `src/remote/RemoteAssembly.cpp` and the assembly actions behind
-  `mirror_of` (riders), the occurrence context menu.
+- `src/core/assembly/` occurrence paths and hand names,
+  `src/remote/RemoteAssembly.cpp` (`list_occurrences` bounds,
+  `check_fasteners {occurrences}`, `add_route {mirror_of}`),
+  `src/core/Route*.{h,cpp}` and the route report.
+- `python/lobole/sdk.py` (the mirror Pattern, `mirror_of`).
 - `generators/fs_ev/`: `fs_safety.py`, `fs_bodywork.py`, `fs_systems.py`,
-  `stage_systems.py`, `stage_equipment.py`, `fs_car_mount.py`.
-- Docs: `docs/modeling/README.md` (Patterns), `docs/assemblies/README.md`
-  (mirrored occurrences: placing one), `docs/versioning/format.md`.
+  `fs_brakes.py`, `stage_systems.py`, `stage_equipment.py`,
+  `fs_car_mount.py`.
+- Docs: `docs/modeling/README.md` (Patterns),
+  `docs/assemblies/README.md` (mirrored occurrences; mirroring a unit),
+  `docs/assemblies/routing.md`, `docs/scripting/`, and
+  `docs/versioning/format.md`.
 
 ## Stages
 
 | # | what | agent-days |
 |---|---|---|
-| 1 | Pre-study: one panel pair and the harness converted on a copy; the refusals listed | 0.5 |
-| 2 | Pattern mirror of many bodies (B) | 1 |
-| 3 | `mirror_of` with riders (C) | 1.5 |
+| 1 | Pattern mirror of many bodies that keeps its seed, its mass and its names (B) | 2 |
+| 2 | Mirrored units: hand names in paths, `check_fasteners {occurrences}`, the SDK, the recipe (C) | 0.75 |
+| 3 | A route's other hand (D) | 1.5 |
 | 4 | The three standard fittings: tables, generated parts, `fit_*`, the route report's findings | 3 |
 | 5 | Templates publish Frames; the generator's vendor devices as a template file | 2 |
-| 6 | The generator: panels built once, the harness mirrored in its part, `both=True` and the hand-drawn fittings removed | 2 |
+| 6 | The generator: each panel and its fasteners a unit mirrored once, the tab part split by hand or one B feature, the harness one B feature, the right-hand runs mirrored, `both=True` and the hand-drawn fittings removed | 2 |
 
-2-3 and 4-5 are file-disjoint. A waits on the line-of-sight plan and is
+1-3 and 4-5 are file-disjoint. A waits on the line-of-sight plan and is
 counted there.
 
 ## Verification
+
 
 - Fittings, `tests/test_parts.cpp`: each table's rows against the
   generated geometry (a clamp's band over its range, an adapter's hex and
@@ -215,15 +250,22 @@ counted there.
   `update_template_instances`; an export and import round-trips it
   (`tests/templates_smoke.py`).
 - Pattern: a mirror of three bodies and of `all_bodies` doubles the
-  volume, names every copy's faces with `#m`, and with a part mass set
-  the part weighs that mass with its centre on the plane; golden
+  volume and names every copy and its faces with `#m`; a joint on a
+  seed's face still holds after the mirror is added; a seed with a
+  `mass_g` keeps it and its copy weighs the same, a fused pair both
+  shares; `set_mass_override` on a consumed feature is refused naming its
+  owner. The same three on today's single-source mirror. Golden
   `vNEXT-pattern-mirror-sources`.
-- Riders: a plate with two screws mirror-copied with `riders` has four
-  screws, the two new ones seated in the reflected holes with right-hand
-  threads, `check_fasteners` clean, one undo removes all three
-  occurrences; refused, naming it, when a rider's seat does not resolve
-  on the copy.
+- Units: a plate with two screws and their nuts in a sub-assembly,
+  mirror-copied, has four screws on the reflected seats with right-hand
+  threads, `check_fasteners {occurrences: [the copy]}` clean, and every
+  path and finding inside the copy names the mirrored hand.
+- Routes: a hose between two ports mirror-copied across the plane ends on
+  the reflected ports, `route_report` checks it, a change to the source's
+  type changes both, and a mirror with no port on the other side is
+  refused naming the end.
 - The car: the BOM's rows and total mass, `check_attachment` and
   `check_fasteners` are unchanged by stage 6 except that each panel pair
-  is one part with two hands, and the bodywork stage's time drops by
-  about the right panels' share.
+  is one part with two hands and the right-hand runs are mirrors; the
+  harness weighs 1500 g with its centre where it was, and the bodywork
+  stage loses about the right panels' 7 s.
