@@ -2054,7 +2054,7 @@ and load case:
 | force, pressure, torque, remote load, bearing load, region, gravity | the nodal forces the in-house solve applies (`fem::NodalForces`: the same Gauss rules), as `*CLOAD`; every load kind and `region` maps identically |
 | fixed (and a rigid participant's clamp) | `*BOUNDARY n, 1, 3` |
 | pin: a node held radially in its own frame | the pin's nodes in a cylindrical `*TRANSFORM` about its axis, the held directions as `*BOUNDARY` in it, and those nodes' loads given in it |
-| a pin's face held along its axis, and `fix_rotation` (each a `fem::Tie`) | one `*EQUATION` each, over the axial or the tangential directions, the tie's own coefficients, its largest first |
+| a pin's face held along its axis, and `fix_rotation` (each a `fem::Tie`, `sum c_i u_i = 0`) | up to three terms one `*EQUATION`; a longer tie a chain of them through nodes of the deck's own (no element's) holding its running sums, `c_i u_i + s_(i-1) - s_i = 0` with the first and last sums zero, each eliminating its own `u_i`. One equation over a pin's every node made ccx couple each of its nodes' elements to all the others: a snap-through arch on two pins took 1059 s, against 217 s as a chain |
 | output | `*NODE PRINT, GLOBAL=YES` U to the `.dat`, and `*NODE FILE` U to the `.frd` for a person to look at |
 
 A pin pushes and never pulls, so which of its facets it holds is found by the

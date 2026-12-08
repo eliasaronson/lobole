@@ -492,7 +492,7 @@ bool WriteNonlinearSteps(std::ostream& out, const FemMesh& mesh,
                          const std::vector<std::array<glm::dvec3, 3>>& ccxFrame,
                          const std::vector<glm::dvec3>& nodalForces,
                          const DeckNonlinear& nl, std::string* error,
-                         const NodalTemperature* thermal) {
+                         const NodalTemperature* thermal, int firstFreeNode) {
   const auto fail = [&](const std::string& m) {
     if (error)
       *error = m;
@@ -519,7 +519,7 @@ bool WriteNonlinearSteps(std::ostream& out, const FemMesh& mesh,
   const auto& contacts = nl.contacts ? *nl.contacts : kNoContacts;
   const auto& partners = nl.partners ? *nl.partners : kNoPartners;
   const auto& springs = nl.stabilized ? *nl.stabilized : kNoSprings;
-  int nextNode = nNodes + 1;
+  int nextNode = std::max(nNodes + 1, firstFreeNode);
   int nextElem = static_cast<int>(mesh.tets.size()) + 1;
   std::vector<int> partnerNode(partners.size()), partnerElem(partners.size());
   if (!partners.empty()) {
@@ -1012,6 +1012,9 @@ bool WriteDeck(std::ostream& out, const FemMesh& mesh,
   // term the largest (ccx eliminates the first). An entry on a held
   // direction is zero already and drops out; a tie left with one term holds
   // it, as SolveCases does.
+  // Nodes of the deck's own past the mesh's (a long tie's running sums;
+  // a nonlinear deck's partners and reference nodes after them).
+  int nextAux = nNodes + 1;
   for (const Tie& tie : supports.ties) {
     std::vector<std::pair<int, double>> terms; // (node, coef) in ccx dofs
     std::vector<int> dofs;
@@ -1039,11 +1042,39 @@ bool WriteDeck(std::ostream& out, const FemMesh& mesh,
     std::swap(dofs[0], dofs[lead]);
     // An *EQUATION has to follow the boundaries' block as its own keyword.
     boundaryOpen = false;
-    out << "*EQUATION\n" << terms.size() << "\n";
-    for (size_t i = 0; i < terms.size(); ++i) {
-      out << terms[i].first + 1 << ", " << dofs[i] << ", "
+    if (terms.size() <= 3) {
+      out << "*EQUATION\n" << terms.size() << "\n";
+      for (size_t i = 0; i < terms.size(); ++i) {
+        out << terms[i].first + 1 << ", " << dofs[i] << ", "
+            << Num(terms[i].second);
+        out << ((i + 1) % 4 == 0 || i + 1 == terms.size() ? "\n" : ", ");
+      }
+      continue;
+    }
+    // A long tie as a chain through nodes of its own (no element's): the
+    // running sums s_i = s_(i-1) + c_i u_i, the last one zero. Each
+    // equation eliminates its u_i in terms of two sums, where one equation
+    // over every term made ccx couple each of its nodes' elements to all
+    // the others (a pin's axial tie took a snap-through arch from 3 to 18
+    // minutes). The same constraint: sum c_i u_i = 0.
+    const size_t m = terms.size();
+    const int first = nextAux;
+    nextAux += static_cast<int>(m - 1);
+    out << "*NODE\n";
+    for (size_t i = 0; i + 1 < m; ++i)
+      out << first + static_cast<int>(i) << ", 0, 0, 0\n";
+    for (size_t i = 0; i < m; ++i) {
+      const int prev = i > 0 ? first + static_cast<int>(i) - 1 : 0;
+      const int cur = i + 1 < m ? first + static_cast<int>(i) : 0;
+      out << "*EQUATION\n"
+          << 1 + (prev ? 1 : 0) + (cur ? 1 : 0) << "\n"
+          << terms[i].first + 1 << ", " << dofs[i] << ", "
           << Num(terms[i].second);
-      out << ((i + 1) % 4 == 0 || i + 1 == terms.size() ? "\n" : ", ");
+      if (prev)
+        out << ", " << prev << ", 1, 1";
+      if (cur)
+        out << ", " << cur << ", 1, -1";
+      out << "\n";
     }
   }
 
@@ -1054,7 +1085,8 @@ bool WriteDeck(std::ostream& out, const FemMesh& mesh,
         << Num(thermal->stressFreeC) << "\n";
   if (nonlinear)
     return WriteNonlinearSteps(out, mesh, byDomain, fixed, frameOf, ccxFrame,
-                               nodalForces, *nonlinear, error, thermal);
+                               nodalForces, *nonlinear, error, thermal,
+                               nextAux);
   // A buckling run's step: its factors to the accuracy the in-house
   // eigensolve holds (ccx's default is 1 %).
   if (buckleFactors > 0)
