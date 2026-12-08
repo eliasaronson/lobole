@@ -392,7 +392,7 @@ set(LOBOLE_TEST_ENV
 # (a pin study that could not mesh, hidden in that job's green).
 set(CATCH_SKIPPED "test cases: +1 [|] +1 skipped")
 catch_discover_tests(designer_tests ADD_TAGS_AS_LABELS
-                     TEST_SPEC "~[reader_fuzz]~[occ]"
+                     TEST_SPEC "~[reader_fuzz]~[occ],[occ][determinism]"
                      PROPERTIES SKIP_REGULAR_EXPRESSION "${CATCH_SKIPPED}" ${LOBOLE_TEST_ENV})
 # The reader-fuzz families (docs/versioning/README.md#reader-fuzzing) with a
 # TIMEOUT of their own: a reader that never returns is stopped here, and
@@ -467,9 +467,12 @@ endif()
 
 # The kernel's own failures (tests/test_occ_patches.cpp): a call that used to
 # never return (the fuzz/30 fillet) is stopped in a minute, not the default
-# 25, where a kernel without the patch still has it.
+# 25, where a kernel without the patch still has it. The determinism case is
+# not a hang guard but work (every face of a screw shelled 24 times, 12-16 s
+# alone): it ran past the minute under the full suite's load, so it is
+# registered with the rest above.
 catch_discover_tests(designer_tests ADD_TAGS_AS_LABELS
-                     TEST_SPEC "[occ]"
+                     TEST_SPEC "[occ]~[determinism]"
                      PROPERTIES TIMEOUT 60 SKIP_REGULAR_EXPRESSION "${CATCH_SKIPPED}" ${LOBOLE_TEST_ENV})
 
 # Release metadata smoke: --version must exit before GLFW/Vulkan initialization,

@@ -211,7 +211,7 @@ TEST_CASE("The modelled thread's end-cap fillet fails without a fault",
 // opened by the action matrix's wall, on copies at new addresses with a
 // different amount of heap held before each: one answer per face.
 TEST_CASE("A shell of the clamp's screw answers alike on every copy",
-          "[occ][shell][determinism]") {
+          "[occ][shell][determinism][slow]") {
   REQUIRE_PATCH("occt-offset-arc-bind-order");
   const Body base = Fixture("shell-arc-bind-order.brep");
   const TopoDS_Shape& shape = base.shape.GetShape();
