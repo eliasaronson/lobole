@@ -249,6 +249,7 @@ def main():
         d.call("set_camera", eye=list(eye), target=list(tgt),
                up=[0.0, 0.0, 1.0])
         path = os.path.join(OUT, f"{a.prefix}_{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         args = {"path": path, "width": 1400, "height": 1000, "fit": False}
         if a.path:
             args.update(mode="path", samples=96)

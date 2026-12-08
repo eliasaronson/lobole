@@ -601,12 +601,15 @@ def front_unions(D, g):
         # (out and down through the footwell's side panel, which is opened
         # round the union, its tab and the hose: write_bodywork_snapshot;
         # pointed out and back, along the chord to the end cap, the hose
-        # had no room to bow and folded)
+        # had no room to bow and folded; out at 32 deg below level, it bent
+        # on 50.2 mm at full bump on the far lock against its 50.8: out at
+        # 53 deg down and a little aft it keeps 54.1 there, reaching with
+        # 2.7 % to spare: stage_systems.routes_over_motion)
         dname = FS.member(g, f"Footwell diagonal @{UNION_FRONT_X:g} "
                           f"{tag}")["name"]
         m = FS.member(g, dname)
         near = tuple(float(v) for v in FS.y_on(m, UNION_FRONT_X))
-        n = (0.0, s * 0.85, -0.53)
+        n = tuple(FS.unit((0.1, s * 0.6, -0.8)))
         out[tag] = _union(D, g, f"front {tag}", dname,
                           near, n, (0, 0, -1.0))
     return out

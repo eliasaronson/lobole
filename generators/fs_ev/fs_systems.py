@@ -4539,18 +4539,19 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
                                          (230.0, 395.0, 205.0)],
              "hose from the front motor": [(400.0, 454.05, 247.0),
                                            (220.0, 395.0, 262.0)],
-             # (from its clip on the lower rail aft and low, under the
-             # brake hose, then up over the lower wishbone's front leg and
-             # under the upper one's into the elbow)
-             "hose to the rear motor": [(1375.0, 335.0, 92.0),
-                                        (1415.0, 397.0, 186.0)],
-             # (from its clip on the upper rail aft over the damper, then
-             # outboard of the rocker down behind the upper wishbone's
-             # rear leg and ahead of the toe link to the rear port's
-             # elbow: the port at 160 deg, behind the axis, under that leg)
-             "hose from the rear motor": [(1450.0, 405.0, 372.0),
-                                          (1540.0, 445.0, 345.0),
-                                          (1602.0, 432.0, 300.0)]}
+             # (from its clip on the lower rail low under the brake hose
+             # (56 mm under it there) to the elbow, at its cut length
+             # (TAIL_LEN): taut through two points under the brake hose and
+             # over the lower wishbone's front leg it was 279 mm against a
+             # reach of 246 at most, and its slack bent it on 26 mm at
+             # full droop; free, it crossed the brake hose)
+             "hose to the rear motor": [(1360.0, 338.0, 100.0)],
+             # (from its clip beside the upper rail free to the rear
+             # port's elbow at its cut length: taut through three points
+             # outboard of the rocker and behind the upper wishbone's rear
+             # leg it bent on 27.9 mm against 33; free it keeps 53.6 mm,
+             # 5.3 mm off the upper wishbone)
+             "hose from the rear motor": []}
 
 
 # a motor tail cut to a length (fixed_length_mm) instead of taut through
@@ -4562,14 +4563,24 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
 # clearance (TAIL_CLEAR_MM): the sidepod's front is out to |y| 480 for it
 # (it was 465, 21 mm between radiator and wall: README "Cooling").
 TAIL_LEN = {"hose to the front motor": 502.0,
-            "hose from the front motor": 587.0}
+            "hose from the front motor": 587.0,
+            # the rear supply: 5 % over its longest reach over the
+            # travel (245.8 mm); it keeps 35 mm there, 8.5 mm off the
+            # frame at static
+            "hose to the rear motor": 258.0,
+            # the rear return: its run as built through its old points,
+            # 1.21 x its longest reach (310 mm); it keeps 36.6 mm over the
+            # travel
+            "hose from the rear motor": 375.0}
 # what each keeps off its neighbours at static: its P-clip on the shroud's
 # outboard wall holds it 1.8 mm off the radiator's side plate, and from
 # there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of
 # set_route, 1.5-6 mm: at 1.5-2.5 the "from" tail's blind run is clear but
 # bends on 15 mm, friction-aero2.md)
 TAIL_CLEAR_MM = {"hose to the front motor": 2.5,
-                 "hose from the front motor": 3.5}
+                 "hose from the front motor": 3.5,
+                 "hose to the rear motor": 3.0,
+                 "hose from the rear motor": 3.0}
 
 
 def split_motor_hoses(D):
@@ -4834,7 +4845,11 @@ def write_bodywork_snapshot(D):
     for k, pts in enumerate(D.get("brake_passes", [])):
         passes.append({"name": f"brake hose front L (pose {k + 1})",
                        "points": [[round(v, 1) for v in q] for q in pts],
-                       "r": fs_brakes.HOSE["od"] / 2.0, "mirror": True})
+                       # (2 mm over the hose: the app's solve lies up to
+                       # ~1.5 mm off fs_brakes' own poses, and its route
+                       # keeps 5 mm off the panel, the opening OPEN_GAP)
+                       "r": fs_brakes.HOSE["od"] / 2.0 + 2.0,
+                       "mirror": True})
     # and round the front unions' tabs, which stand closer to the
     # footwell's side panel than their own thickness
     for k, pts in enumerate(D.get("brake_tab_passes", [])):
