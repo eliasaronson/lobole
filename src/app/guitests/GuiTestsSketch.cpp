@@ -3908,7 +3908,11 @@ void RegisterSketchGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(ui::ImportAsFeature(
         *s_App, stl.string(), nullptr, &error, units::Length::Millimetre, false,
         interchange::UpAxis::None, 0.0, mesh::Representation::Mesh));
-    IM_CHECK(!Doc()->GetBodies().empty() && Doc()->GetBodies().back().IsMesh());
+    // At 0.02 s a megabyte this read is priced past the frame's share, so
+    // it builds off the frame: wait for its body.
+    IM_CHECK(WaitFor(ctx, "the mesh body", [] {
+      return !Doc()->GetBodies().empty() && Doc()->GetBodies().back().IsMesh();
+    }));
     const size_t triangles = Doc()->GetBodies().back().mesh->triangles.size();
     ctx->LogInfo("a mesh body of %zu triangles", triangles);
     IM_CHECK(triangles >= FaceSelector::kPickBvhTriangles);

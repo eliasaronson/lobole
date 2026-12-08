@@ -320,7 +320,16 @@ bool ImportAsFeature(AppState& state, const std::string& filename,
       std::make_unique<AddFeatureCommand>(std::move(feature)), *state.document);
   StoreImportFiles(*state.document);
 
-  if (state.document->GetBodies().size() <= before) {
+  // A read priced past the frame's share builds off it (the feature is
+  // Building): its bodies arrive with the job, so that is not a failure.
+  const Feature* added =
+      state.document->FeatureCount() > 0
+          ? state.document->GetFeature(state.document->FeatureCount() - 1)
+          : nullptr;
+  const bool building =
+      added != nullptr && state.document->BuildStateOf(added->GetId()) ==
+                              Document::BuildState::Building;
+  if (!building && state.document->GetBodies().size() <= before) {
     // The feature carries the specific reason (bad read, empty file, …).
     std::string why = "produced no bodies";
     if (const size_t n = state.document->FeatureCount())
