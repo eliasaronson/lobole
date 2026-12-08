@@ -213,6 +213,12 @@ VARIANTS["b3"] = {}
 # the car after the followers round: the front wing 7 mm higher
 # (fs_aero.GROUND_MIN 52) for fs_dynamics' braking case
 VARIANTS["fol"] = {}
+# the same car with the front wing at round 3's height (GROUND_MIN 45,
+# its endplates' bottoms 3 mm under): which of the drop from round 3 is
+# the wing's 7 mm and which the car's (README "Aero (CFD)")
+# (the car's own front wing patch moved down, pylons and stays with it:
+# the same tessellation as "fol", only the height differs)
+VARIANTS["fol45"] = {"move": {"front_wing": [0.0, 0.0, -7.0]}}
 
 HELMET_D = T.PERCY_HEAD_D          # T 4.3.2: the head WITH helmet
 SHOULDER_W = 440.0                 # a 95th-percentile male's shoulder
@@ -474,6 +480,10 @@ def main():
         for wp, (Vw, Fw) in wing_sets.get(vn, {}).items():
             sets[wp] = [(wp, Vw, Fw)]
         sets["driver"] = drv
+        # a patch moved as a whole (mm): the same surfaces at another place
+        for wp, dv in VARIANTS[vn].get("move", {}).items():
+            sets[wp] = [(n_, Vi + np.asarray(dv, float), Fi)
+                        for n_, Vi, Fi in sets[wp]]
         for stale in os.listdir(d):
             if stale.endswith(".stl"):
                 os.remove(os.path.join(d, stale))
@@ -505,7 +515,8 @@ def main():
             "undertray": U["cfg"], "x_diff0_mm": round(U["x_diff0"], 1),
             "x_te_mm": round(U["x_te"], 1), "z_te_mm": round(U["z_te"], 1),
             "expansion": U["expansion"],
-            "wings": VARIANTS[vn].get("wings"), "patches": info,
+            "wings": VARIANTS[vn].get("wings"),
+            "move": VARIANTS[vn].get("move"), "patches": info,
             "undertray_layup_kg": round(B.undertray_layup_kg(U), 3)}
         print(f"   {vn}: " + ", ".join(f"{p} {v['triangles']}"
                                        for p, v in info.items()), flush=True)
