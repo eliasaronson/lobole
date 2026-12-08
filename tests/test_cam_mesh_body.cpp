@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#ifdef HAVE_CAM
+
 // CAM on a mesh body (docs/cam/setup.md#mesh-bodies): the surface passes cut
 // a part that is only triangles -- a relief, a sculpt, a scan -- and every
 // op that follows a face or an edge refuses it by name.
@@ -474,3 +476,5 @@ TEST_CASE("a rough's link between passes does not cut a corner off the part",
       CHECK(v.maxGouge <= 0.25 * 1.5);
     }
 }
+
+#endif // HAVE_CAM
