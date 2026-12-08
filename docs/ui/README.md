@@ -93,10 +93,34 @@ that size. The window title is the project name, `*` when dirty.
   (`FaceSelector::PickFace`, so a section cut is honoured) or, over empty
   space, where the cursor's ray meets the plane through the pivot facing the
   camera. `Camera::ZoomAbout` scales the whole rig (position and pivot) about
-  that point, so it holds at any depth and the orbit pivot moves with the
-  zoom; at a distance limit nothing moves rather than the view sliding.
+  that point, so it holds at any depth; at a distance limit nothing moves
+  rather than the view sliding. When the point is a surface,
+  `Camera::ReseatPivot` then slides the pivot along the line of sight onto
+  its depth, which leaves the eye and the view as they were: scaled alone,
+  the pivot kept its old proportional depth, every zoom off-centre pushed it
+  further sideways, and on a car it ended up 120 m from the model with the
+  distance (and so the pan rate) pinned at its limit.
   Preferences > Navigation > Zoom to cursor (off) zooms at the centre
   instead (`ZoomAnchor` in `ViewportInput.cpp`).
+- **Rotate turns about what the cursor is on.** A rotate drag picks its
+  centre once, where it starts (`OrbitCentreAt` in `ViewportInput.cpp`), and
+  `Camera::OrbitAbout` turns the eye, the orientation and the pivot about it
+  together: the point keeps its pixel and the distance is unchanged.
+  Preferences > Navigation > Rotation centre (`nav_orbit_centre`) chooses
+  it: `cursor` (default) is the surface under the pointer, picked as zoom
+  picks it (section cuts honoured, any tab), or the centre of the visible
+  model (`VisibleSceneBounds`) over empty space; `model` is always that
+  centre; `screen` is the camera's own pivot, the point at the centre of the
+  view. The arrow keys use the same rule at the viewport's centre. While the
+  drag is held a ring marks the centre (`DrawOrbitCentreMarker`, sized from
+  the font); it exists only for the drag (`AppState::orbitCentre`), so no
+  capture or still shows it.
+- **N and Shift+click face the point you are on.** Both look along the
+  face's normal at the hit point under the cursor (`AlignToSurfacePoint`:
+  the face's own normal when the hit triangle agrees, so a flat face is
+  faced exactly), and that point becomes the pivot. N with a selected face
+  the cursor is not over uses its centroid; on a section cap it looks
+  straight at the cut.
 - The right button navigates when dragged (when anything is bound to it)
   and is a click when it is not: on an
   assembly tab a right click on a part opens its menu

@@ -109,6 +109,7 @@ rebuilds the device in place ([the GPU choice](#the-gpu-choice)), and
 | Navigation | `nav_orbit`, `nav_pan`, `nav_zoom`, `nav_roll` | Live | each a list of gestures (`middle`, `ctrl+right`, `shift+alt+left`, ...); a bare left and a gesture on two rows are refused |
 | Navigation | `nav_orbit_speed`, `nav_pan_speed`, `nav_zoom_speed` | Live | multipliers on the camera's rates, 0.25-4 |
 | Navigation | `nav_invert_wheel` | Live | on: the wheel zooms out when rolled away from you (viewport and sheet) |
+| Navigation | `nav_orbit_centre` | Live | what a rotate turns about: `cursor` (the surface under the pointer, else the model's centre), `model` or `screen` ([viewport](README.md#viewport)) |
 | Performance | `gpu_device` | Live | `""` = automatic (prefers discrete); a change that moves the first rung rebuilds the device in place |
 | Performance | `shadows` | Live | |
 | Performance | `ssao` | Live | `off`, `half`, `full` |

@@ -172,7 +172,7 @@ several keys held, Ctrl wins, then Shift, then Alt. A press starts a drag on
 any button something is bound to, and a held combination that is bound to
 nothing moves nothing. What is not navigation stays fixed and wins where it
 did: a right RELEASE short of the drag threshold is a click (the occurrence
-menu, the sketch dimension menu), Shift+click aligns to a face, Ctrl+click
+menu, the sketch dimension menu), Shift+click aligns to a face at the point clicked ([viewport](README.md#viewport)), Ctrl+click
 multi-selects. The drawing sheet asks the same table and pans on EVERY
 navigation drag: it has nothing to rotate or roll and zooms on the wheel, so
 under the defaults a middle drag pans with any keys held, as it always did. The cheat-sheet (View > Viewport Controls) is
@@ -181,7 +181,8 @@ written from the table and the keymap.
 Beside the gestures: `nav_orbit_speed`, `nav_pan_speed`, `nav_zoom_speed`
 (multipliers on `Camera`'s rates, 0.25-4, refused outside) and
 `nav_invert_wheel` (the wheel zooms out away from you, in the viewport and
-on the sheet). The remote `viewport_drag` takes `ctrl`/`shift`/`alt` and
+on the sheet) and `nav_orbit_centre` (what a rotate turns about:
+[viewport](README.md#viewport)). The remote `viewport_drag` takes `ctrl`/`shift`/`alt` and
 `scroll` `ctrl`/`shift`, so a script can make every gesture.
 
 Tests: `tests/test_mousenav.cpp` (every gesture round-trips; **the
