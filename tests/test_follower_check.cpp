@@ -65,9 +65,15 @@ struct Rig {
       return it == parts.end() ? nullptr : it->second.get();
     };
   }
+  // Kept alive here: every solve hands the relation a NEW model (a cache hit
+  // is a copy), so a reference into the relation's own dangled as soon as
+  // the samples below solved again -- read by luck while the allocator
+  // reused the block, and a crash once anything else allocated between.
   const contact::Model& Model() const {
-    return *asmDoc.FindRelationById(rel)->contactModel;
+    kept.push_back(asmDoc.FindRelationById(rel)->contactModel);
+    return *kept.back();
   }
+  mutable std::vector<std::shared_ptr<const contact::Model>> kept;
 };
 
 Rig MakeRig(const cammech::MotionSpec& motion, double roller, bool bump = false,
