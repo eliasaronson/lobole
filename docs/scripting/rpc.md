@@ -349,6 +349,49 @@ the other's. Study ids are kept from before a simulation held them, so a
 requirement's `{document, study}` still names its study, found in the
 document's simulation that holds it (`fem::SimulationHoldingStudy`).
 
+### Input hashes
+
+`input_hashes {documents?, studies?, motion_studies?, variables?}` answers
+the input hash of each thing named, as `inputhash::Hex`, and `project`, the
+hash over every document and every project variable; with no argument, every
+document. It is read-only, and it is what a script keys a result it keeps on
+("is this still the model that answer was for"): the hashes read the model
+and never the session, so a project saved and reopened answers every one
+unchanged, where `validation_revision`
+(instance numbers and version counters) does not.
+
+```
+input_hashes {documents: [3], studies: [{document: 3, study: "Pull"}],
+              motion_studies: [{document: 7, study: 2}], variables: ["load_n"]}
+-> {documents: [{id, name, type, input_hash}],
+    studies: [{document, simulation, study, name, input_hash, error?}],
+    motion_studies: [{document, study, name, input_hash}],
+    variables: [{name, input_hash}], project}
+```
+
+The hashes are the ones the app already keeps results and requirements by,
+one definition in `src/remote/InputKeys.{h,cpp}` that the
+[requirements](../requirements/README.md#evidence) read too:
+
+| what | its hash |
+|---|---|
+| a part | `PartKey`: its bodies' exact B-Rep, names and materials, its tolerances and print process |
+| an assembly | `AssemblyKey`: every occurrence and placement, mate, relation and configuration through every sub-assembly (`motion::AssemblyInputKey`), and each placed part's bodies, tolerances and print process |
+| a CAM job | `JobKey`: each part it machines (its `PartKey`) and its setups as saved |
+| a drawing | its sheet, views, dimensions and notes as saved, and the hash of each document a view shows |
+| a simulation | its studies' hashes |
+| a FEM study | its input hash as `run_study` computes and stores it (`ui::SimStudyInputHash`: `fem::StudyInputKey` with the run's convergence), nothing meshed or solved; `null` with `error` for a study a run would refuse. `study_status`'s `input_hash` after a run is the same string |
+| a motion study | `motion::InputKey`, as `run_motion_study` takes it |
+| a variable | its name and value |
+
+A study's `document` is its simulation tab or the part or assembly it
+analyses (found in whichever of that subject's simulations holds it, as a
+requirement's is), and `study` its id or its name; a motion study's
+`document` is its assembly. A document, study or variable that does not
+exist is refused naming those that do, and so is a name two studies answer
+to; nothing is hashed until every name has resolved.
+`tests/input_hashes_smoke.py` holds it to all of this.
+
 ### A name names one thing
 
 A parameter that names an occurrence, a mate, a configuration, an exploded

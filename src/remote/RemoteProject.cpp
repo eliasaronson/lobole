@@ -17,7 +17,9 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/ImportAlign.h"
+#include "core/InputHash.h"
 #include "core/Measure.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/Units.h"
 #include "core/cam/JobDocument.h"
@@ -32,6 +34,7 @@
 #include "core/io/ProjectMerge.h"
 #include "core/io/RecognitionJson.h"
 #include "core/io/Serialization.h"
+#include "remote/InputKeys.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
 #include "ui/AppState.h"
@@ -43,6 +46,7 @@
 #include "ui/ImportActions.h"
 #include "ui/ImportJob.h"
 #include "ui/ProjectActions.h"
+#include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 
@@ -115,6 +119,34 @@ static constexpr MethodDoc ProjectMethods[] = {
      "references. "
      "Use before/after staged validation; any mismatch makes the report stale.",
      ""},
+    {"input_hashes",
+     "The input hash of each document, FEM study, motion study and project "
+     "variable named -- {documents?: [id], studies?: [{document, study}], "
+     "motion_studies?: [{document, study}], variables?: [name]} -- and "
+     "`project`, the hash over every document and every project variable. "
+     "No argument: every document. The hashes are the ones the app keeps "
+     "results and requirements by (remote/InputKeys.h): a part's bodies, "
+     "tolerances and print process; an assembly's placements, mates, "
+     "relations, configurations and every placed part; a job's parts and "
+     "setups; a drawing's sheet, views, dimensions and notes with what each "
+     "view shows; a simulation's studies. A study's is its input hash as "
+     "run_study computes it (nothing is meshed or solved; null, with "
+     "`error`, for one a run would refuse), a motion study's as "
+     "run_motion_study does. A study's `document` is its simulation tab or "
+     "the part or assembly it analyses, `study` an id or a name; a motion "
+     "study's `document` is its assembly. They read the model, never the "
+     "session, so a project saved and reopened answers the same hashes "
+     "(validation_revision does not). A document, study or variable that "
+     "does not exist is refused, naming those that do.",
+     "documents?:int[], studies?:object[], motion_studies?:object[], "
+     "variables?:string[]",
+     NoFlags,
+     "documents:{id:int, name:string, type:string, input_hash:string}[], "
+     "studies:{document:int, simulation:int, study:int, name:string, "
+     "input_hash:string|null, error?:string}[], "
+     "motion_studies:{document:int, study:int, name:string, "
+     "input_hash:string}[], variables:{name:string, input_hash:string}[], "
+     "project:string"},
     {"component_status",
      "Read generated component ownership and a guarded revision by stable "
      "part_id, or find it by namespace/key. Modified means human edits "
@@ -780,6 +812,223 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                           : generated::Modified(part) ? "modified"
                                                       : "owned"}};
   };
+  if (m == "input_hashes") {
+    ui::EnsureParts(state);
+    const auto typeOf = [](ui::DocKind k) {
+      return k == ui::DocKind::Assembly     ? "assembly"
+             : k == ui::DocKind::Drawing    ? "drawing"
+             : k == ui::DocKind::Job        ? "job"
+             : k == ui::DocKind::Simulation ? "simulation"
+                                            : "part";
+    };
+    const auto docList = [&](auto keep) {
+      std::vector<std::string> out;
+      for (const ui::PartSlot& ps : state.parts)
+        if (keep(ps))
+          out.push_back("'" + ps.name + "' (" + std::to_string(ps.id) + ")");
+      return KnownList(out, out.size());
+    };
+    const auto all = [](const ui::PartSlot&) { return true; };
+    const auto slotOf = [&](uint64_t id, const std::string& what) -> size_t {
+      for (size_t i = 0; i < state.parts.size(); i++)
+        if (state.parts[i].id == id)
+          return i;
+      throw std::runtime_error("input_hashes: " + what + " " +
+                               std::to_string(id) +
+                               " names no document; the project's documents "
+                               "(id in brackets): " +
+                               docList(all));
+    };
+    // {document:int, study:int|string}, the keys a study is named by.
+    const auto studyRef = [](const json& v, const char* key) {
+      const std::string where = std::string("input_hashes: ") + key;
+      if (!v.is_object())
+        throw std::runtime_error(
+            where + " takes objects {document, study}; got " + v.dump());
+      for (const auto& [k, x] : v.items())
+        if (k != "document" && k != "study")
+          throw std::runtime_error(where + ": unknown key '" + k +
+                                   "' (a study is {document, study})");
+      if (!v.contains("document") || !v.at("document").is_number_unsigned())
+        throw std::runtime_error(where +
+                                 ": `document` is the stable id of a "
+                                 "document (list_parts' `id`); got " +
+                                 v.dump());
+      if (!v.contains("study") ||
+          !(v.at("study").is_number_unsigned() || v.at("study").is_string()))
+        throw std::runtime_error(
+            where + ": `study` is a study's id or name; got " + v.dump());
+      return std::make_pair(v.at("document").get<uint64_t>(), v.at("study"));
+    };
+
+    // Everything named is resolved before anything is hashed.
+    std::vector<size_t> docs;
+    const bool none = !p.contains("documents") && !p.contains("studies") &&
+                      !p.contains("motion_studies") && !p.contains("variables");
+    if (p.contains("documents")) {
+      for (const json& id : p.at("documents"))
+        docs.push_back(slotOf(id.get<uint64_t>(), "document"));
+    } else if (none) {
+      for (size_t i = 0; i < state.parts.size(); i++)
+        docs.push_back(i);
+    }
+    struct FemRef {
+      size_t subject = 0, sim = 0;
+      uint64_t study = 0;
+    };
+    std::vector<FemRef> fems;
+    if (p.contains("studies"))
+      for (const json& v : p.at("studies")) {
+        const auto [docId, which] = studyRef(v, "studies");
+        const size_t slot = slotOf(docId, "studies: document");
+        std::vector<size_t> sims;
+        if (state.parts[slot].kind == ui::DocKind::Simulation)
+          sims.push_back(slot);
+        else if (state.parts[slot].kind == ui::DocKind::Part ||
+                 state.parts[slot].kind == ui::DocKind::Assembly)
+          sims = ui::SimulationSlotsFor(state, docId);
+        else
+          throw std::runtime_error(
+              "input_hashes: studies: document " + std::to_string(docId) +
+              " is a " + typeOf(state.parts[slot].kind) +
+              "; a study's document is its simulation or the part or "
+              "assembly it analyses: " +
+              docList([](const ui::PartSlot& ps) {
+                return ps.kind == ui::DocKind::Simulation ||
+                       ps.kind == ui::DocKind::Part ||
+                       ps.kind == ui::DocKind::Assembly;
+              }));
+        std::vector<std::string> known;
+        std::optional<FemRef> found;
+        for (size_t k : sims) {
+          const fem::SimDocument* sim = ui::SlotSim(state, k);
+          if (sim == nullptr)
+            continue;
+          for (const fem::Study& st : sim->GetStudies()) {
+            known.push_back("'" + st.name + "' (" + std::to_string(st.id) +
+                            ")");
+            const bool hit = which.is_string()
+                                 ? st.name == which.get<std::string>()
+                                 : st.id == which.get<uint64_t>();
+            if (!hit)
+              continue;
+            if (found)
+              throw std::runtime_error(
+                  "input_hashes: studies: more than one study of '" +
+                  state.parts[slot].name + "' answers to " + which.dump() +
+                  ", so it does not say which: name its simulation as the "
+                  "`document` (" +
+                  docList([&](const ui::PartSlot& ps) {
+                    for (size_t k : sims)
+                      if (state.parts[k].id == ps.id)
+                        return true;
+                    return false;
+                  }) +
+                  ")" + (which.is_string() ? ", or pass the study's id" : ""));
+            found = FemRef{slot, k, st.id};
+          }
+        }
+        if (!found)
+          throw std::runtime_error(
+              "input_hashes: studies: no study " + which.dump() + " in '" +
+              state.parts[slot].name + "'; its studies (id in brackets): " +
+              KnownList(known, known.size()));
+        fems.push_back(*found);
+      }
+    struct MotionRef {
+      size_t slot = 0;
+      uint64_t study = 0;
+    };
+    std::vector<MotionRef> motions;
+    if (p.contains("motion_studies"))
+      for (const json& v : p.at("motion_studies")) {
+        const auto [docId, which] = studyRef(v, "motion_studies");
+        const size_t slot = slotOf(docId, "motion_studies: document");
+        const AssemblyDocument* a = ui::SlotAssembly(state, slot);
+        if (state.parts[slot].kind != ui::DocKind::Assembly || a == nullptr)
+          throw std::runtime_error("input_hashes: motion_studies: document " +
+                                   std::to_string(docId) + " is a " +
+                                   typeOf(state.parts[slot].kind) +
+                                   "; motion studies live on assemblies: " +
+                                   docList([](const ui::PartSlot& ps) {
+                                     return ps.kind == ui::DocKind::Assembly;
+                                   }));
+        const MotionStudy* found = nullptr;
+        std::vector<std::string> known;
+        for (const MotionStudy& ms : a->GetMotionStudies()) {
+          known.push_back("'" + ms.name + "' (" + std::to_string(ms.id) + ")");
+          if (which.is_number_unsigned() && ms.id == which.get<uint64_t>())
+            found = &ms;
+        }
+        if (which.is_string())
+          found = UniqueNamed(
+              a->GetMotionStudies(), which.get<std::string>(), "motion_studies",
+              [](const MotionStudy& ms) { return ms.name; },
+              [](const MotionStudy& ms) { return ms.id; });
+        if (found == nullptr)
+          throw std::runtime_error(
+              "input_hashes: motion_studies: no motion study " + which.dump() +
+              " in '" + state.parts[slot].name +
+              "'; its motion studies (id in brackets): " +
+              KnownList(known, known.size()));
+        motions.push_back({slot, found->id});
+      }
+    std::vector<std::string> vars;
+    if (p.contains("variables"))
+      for (const json& v : p.at("variables")) {
+        const std::string name = v.get<std::string>();
+        if (!state.projectSymbols.contains(name)) {
+          std::vector<std::string> known;
+          for (const Parameter& par : state.projectParameters)
+            known.push_back(par.name);
+          throw std::runtime_error(
+              "input_hashes: no project variable '" + name +
+              "'; the project's variables: " + KnownList(known, known.size()));
+        }
+        vars.push_back(name);
+      }
+
+    json out{{"documents", json::array()},
+             {"studies", json::array()},
+             {"motion_studies", json::array()},
+             {"variables", json::array()}};
+    for (size_t slot : docs)
+      out["documents"].push_back(
+          {{"id", state.parts[slot].id},
+           {"name", state.parts[slot].name},
+           {"type", typeOf(state.parts[slot].kind)},
+           {"input_hash", inputhash::Hex(DocumentKey(state, slot))}});
+    for (const FemRef& f : fems) {
+      const fem::SimDocument* sim = ui::SlotSim(state, f.sim);
+      const fem::Study* st = sim->FindStudy(f.study);
+      const uint64_t key = ui::SimStudyInputHash(state, *sim, f.study);
+      json row{
+          {"document", state.parts[f.subject].id},
+          {"simulation", state.parts[f.sim].id},
+          {"study", f.study},
+          {"name", st->name},
+          {"input_hash", key == 0 ? json(nullptr) : json(inputhash::Hex(key))}};
+      if (key == 0)
+        row["error"] = "a run of it would be refused, so it has no input "
+                       "hash (run_study says why)";
+      out["studies"].push_back(std::move(row));
+    }
+    for (const MotionRef& r : motions) {
+      const AssemblyDocument& a = *ui::SlotAssembly(state, r.slot);
+      const MotionStudy& ms = *a.FindMotionStudyById(r.study);
+      out["motion_studies"].push_back(
+          {{"document", state.parts[r.slot].id},
+           {"study", ms.id},
+           {"name", ms.name},
+           {"input_hash", inputhash::Hex(MotionStudyKey(state, a, ms))}});
+    }
+    for (const std::string& name : vars)
+      out["variables"].push_back(
+          {{"name", name},
+           {"input_hash", inputhash::Hex(VariableKey(state, name))}});
+    out["project"] = inputhash::Hex(ProjectKey(state));
+    return out;
+  }
   if (m == "validation_revision") {
     ui::EnsureParts(state);
     json rows = json::array(), missing = json::array();

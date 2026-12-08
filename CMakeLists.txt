@@ -1199,6 +1199,7 @@ set(app_sources
     src/remote/RemoteSources.cpp
     src/remote/RemotePrint.cpp
     src/remote/RemoteRequirements.cpp
+    src/remote/InputKeys.cpp
     src/remote/RemoteSimulation.cpp
     src/remote/RemoteBeam.cpp
     src/remote/RemoteShell.cpp

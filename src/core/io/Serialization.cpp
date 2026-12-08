@@ -4,6 +4,7 @@
 #include "core/io/Serialization.h"
 #include "core/PartSource.h"
 #include "core/drawing/ViewProjection.h"
+#include "core/io/DrawingFingerprint.h"
 #include "core/io/SerializePrintSettings.h"
 
 #include "core/MotionStudy.h"
@@ -3179,6 +3180,21 @@ void RequireLists(const json& j,
 
 std::string JobFingerprint(const cam::JobDocument& job) {
   return JobBodyJson(job).dump();
+}
+
+std::string DrawingFingerprint(const DrawingDocument& dwg) {
+  json j;
+  j["sheet"] = SheetJson(dwg.GetSheet());
+  j["views"] = json::array();
+  for (const DrawingView& v : dwg.GetViews())
+    j["views"].push_back(DrawingViewToJson(v));
+  j["dims"] = json::array();
+  for (const DrawingDim& d : dwg.GetDims())
+    j["dims"].push_back(DrawingDimToJson(d));
+  j["notes"] = json::array();
+  for (const DrawingNote& n : dwg.GetNotes())
+    j["notes"].push_back(DrawingNoteToJson(n));
+  return j.dump();
 }
 
 std::expected<void, std::string> SaveJob(const cam::JobDocument& job,

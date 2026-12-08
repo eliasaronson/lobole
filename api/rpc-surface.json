@@ -175,6 +175,7 @@
   "import_sketch": ["construction_layers", "keep_origin", "layers", "path", "plane", "sketch_id", "units"],
   "import_step": ["allow_large_mesh", "as_assembly", "keep_origin", "min_sides", "path", "placement", "representation", "scale", "turn_deg", "units", "up_axis"],
   "import_templates": ["path", "replace"],
+  "input_hashes": ["documents", "motion_studies", "studies", "variables"],
   "insert_route_node": ["after", "node", "route"],
   "interference": ["a", "b", "confirm", "deadline_s", "leaves", "max_pairs", "mode", "touch_tol"],
   "item_click": ["button", "id", "ref"],

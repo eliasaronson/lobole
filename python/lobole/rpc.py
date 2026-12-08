@@ -81,6 +81,7 @@ COLUMNS: dict[str, str] = {
     'get_state': 'part?:string|int',
     'get_units': '',
     'import_sketch': 'path:string, sketch_id?:int>=0, plane?:any, units?:string, layers?:string[], construction_layers?:string[], keep_origin?:bool',
+    'input_hashes': 'documents?:int[], studies?:object[], motion_studies?:object[], variables?:string[]',
     'insert_route_node': 'route:int|string, node:object, after?:int',
     'interference': "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, deadline_s?:number, touch_tol?:number, leaves?:bool, confirm?:'exact'",
     'list_assertions': '',
@@ -412,6 +413,12 @@ class ImportSketchParams(TypedDict):
     layers: NotRequired[Sequence[str]]
     construction_layers: NotRequired[Sequence[str]]
     keep_origin: NotRequired[bool]
+
+class InputHashesParams(TypedDict):
+    documents: NotRequired[Sequence[int]]
+    studies: NotRequired[Sequence[Mapping[str, Any]]]
+    motion_studies: NotRequired[Sequence[Mapping[str, Any]]]
+    variables: NotRequired[Sequence[str]]
 
 class InsertRouteNodeParams(TypedDict):
     route: int | str
@@ -1773,6 +1780,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'get_units': {'type': 'object', 'properties': {'angle': {'type': 'string'}, 'length': {'type': 'string'}, 'mass': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['angle', 'length', 'mass'], 'additionalProperties': False},
     'grow_faces': {'type': 'object', 'properties': {'faces': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'host_normal': {'anyOf': [{'type': 'array', 'items': {'type': 'number'}}, {'type': 'null'}]}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['faces', 'added', 'host_normal'], 'additionalProperties': False},
     'import_sketch': {'type': 'object', 'properties': {'sketch_id': {'type': 'integer'}, 'entity_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'imported': {'type': 'object'}, 'not_imported': {'type': 'object'}, 'units': {'type': 'object', 'properties': {'unit': {'type': 'string'}, 'source': {'type': 'string'}}, 'required': ['unit', 'source'], 'additionalProperties': False}, 'recentred_by': {'type': 'array', 'items': {'type': 'number'}}, 'open_ends': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'notes': {'type': 'array', 'items': {'type': 'string'}}, 'regen': {'type': 'object'}, 'digest': {'type': 'object'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['sketch_id', 'entity_ids', 'imported', 'not_imported', 'units', 'open_ends', 'regen', 'digest'], 'additionalProperties': False},
+    'input_hashes': {'type': 'object', 'properties': {'documents': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'type': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['id', 'name', 'type', 'input_hash'], 'additionalProperties': False}}, 'studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'simulation': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'error': {'type': 'string'}}, 'required': ['document', 'simulation', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'motion_studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['document', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['name', 'input_hash'], 'additionalProperties': False}}, 'project': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['documents', 'studies', 'motion_studies', 'variables', 'project'], 'additionalProperties': False},
     'insert_route_node': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'node': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'length_mode': {'type': 'string'}, 'error': {'type': 'string'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'node', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'layout_balloons': {'type': 'object', 'properties': {'crossings': {'type': 'integer'}, 'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'item': {'type': 'integer'}, 'note': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'view': {'type': 'integer'}}, 'required': ['item', 'note', 'occurrence', 'part', 'position', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['crossings', 'placed', 'unplaced'], 'additionalProperties': False},
     'layout_weld_notes': {'type': 'object', 'properties': {'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'joint': {'type': 'array', 'items': {'type': 'integer'}}, 'note': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'text': {'type': 'string'}, 'view': {'type': 'integer'}}, 'required': ['joint', 'note', 'position', 'text', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['placed', 'unplaced'], 'additionalProperties': False},
@@ -3343,6 +3351,42 @@ ImportSketchResult = TypedDict('ImportSketchResult', {
     'notes': NotRequired[list[str]],
     'regen': dict[str, Any],
     'digest': dict[str, Any],
+})
+
+InputHashesResultDocuments = TypedDict('InputHashesResultDocuments', {
+    'id': int,
+    'name': str,
+    'type': str,
+    'input_hash': str,
+})
+
+InputHashesResultStudies = TypedDict('InputHashesResultStudies', {
+    'document': int,
+    'simulation': int,
+    'study': int,
+    'name': str,
+    'input_hash': str | None,
+    'error': NotRequired[str],
+})
+
+InputHashesResultMotionStudies = TypedDict('InputHashesResultMotionStudies', {
+    'document': int,
+    'study': int,
+    'name': str,
+    'input_hash': str,
+})
+
+InputHashesResultVariables = TypedDict('InputHashesResultVariables', {
+    'name': str,
+    'input_hash': str,
+})
+
+InputHashesResult = TypedDict('InputHashesResult', {
+    'documents': list[InputHashesResultDocuments],
+    'studies': list[InputHashesResultStudies],
+    'motion_studies': list[InputHashesResultMotionStudies],
+    'variables': list[InputHashesResultVariables],
+    'project': str,
 })
 
 InsertRouteNodeResult = TypedDict('InsertRouteNodeResult', {
@@ -5214,6 +5258,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def import_sketch(self, _timeout: float | None = None, **params: Unpack[ImportSketchParams]) -> ImportSketchResult:
+        raise NotImplementedError
+
+    def input_hashes(self, _timeout: float | None = None, **params: Unpack[InputHashesParams]) -> InputHashesResult:
         raise NotImplementedError
 
     def insert_route_node(self, _timeout: float | None = None, **params: Unpack[InsertRouteNodeParams]) -> InsertRouteNodeResult:

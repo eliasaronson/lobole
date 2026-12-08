@@ -1266,6 +1266,15 @@ add_test(NAME regen_honesty_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(regen_honesty_smoke PROPERTIES TIMEOUT 120)
 
+# input_hashes (docs/scripting/rpc.md#input-hashes): every hash the same
+# after a save and a reopen, moving with what it hashes and only with it, a
+# study's the one its run stores, and an unknown name refused naming what
+# exists, changing nothing. Headless.
+add_test(NAME input_hashes_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/input_hashes_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(input_hashes_smoke PROPERTIES TIMEOUT 180)
+
 # An uncertain volume says so in the reply that reports it: with the
 # integrator's halvings capped at zero (LOBOLE_TEST_INTEGRATE_HALVINGS), a
 # body trimmed by intersection curves carries its uncertainty and a warning

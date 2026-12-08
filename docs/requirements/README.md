@@ -8,7 +8,10 @@ which no longer do, and which say nothing about the model as it is now.
 
 The code is `src/core/Requirements.{h,cpp}` (the model and its saved form)
 and `src/remote/RemoteRequirements.cpp` (measuring, the RPCs, the check
-job).
+job). The documents' input keys a requirement goes stale by (`PartKey`,
+`AssemblyKey`, a motion study's, a job's, a variable's) are
+`src/remote/InputKeys.{h,cpp}`, the same ones
+[`input_hashes`](../scripting/rpc.md#input-hashes) answers.
 
 ## The model
 
@@ -732,7 +735,7 @@ SDK or MCP; the panel shows and checks them.
 
 **A table keys its assembly once.** A row's input hash reads its
 assembly's whole key (every placement, every placed body's digest, the
-tolerances; `AssemblyKey` in `src/remote/RemoteRequirements.cpp`) or a
+tolerances; `AssemblyKey` in `src/remote/InputKeys.cpp`) or a
 motion study's; both are kept for the content they were taken from (the
 same save stamps the rows are cached on) and handed to every row that asks,
 so a table of rows on one assembly takes it once per change of the model

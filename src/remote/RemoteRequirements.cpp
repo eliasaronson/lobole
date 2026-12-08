@@ -11,6 +11,7 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
+#include "remote/InputKeys.h"
 #include "remote/RemoteRouting.h"
 #include "remote/RemoteSources.h"
 #include "ui/JointTool.h"   // PrepareActiveAttachment (an attached requirement)
@@ -611,36 +612,8 @@ std::string MissingName(const req::Requirement& r, const ExprScope& s) {
 
 // ---- Input hashes
 // ------------------------------------------------------------
-
-void HashPartExtras(inputhash::Hasher& h, const Document& doc) {
-  h.U64(doc.GetTolerances().size());
-  for (const Tolerance& t : doc.GetTolerances()) {
-    h.U64(t.ref.featureId);
-    h.Str(t.ref.name);
-    h.U64(t.ref2.featureId);
-    h.Str(t.ref2.name);
-    h.Str(t.isoClass);
-    h.F64(t.lower);
-    h.F64(t.upper);
-    if (t.printedPress) // v179; only when set, so others keep their hash
-      h.Str("printed_press");
-  }
-  if (const auto& pp = doc.PrintProcess()) {
-    // The rows' content (v169): a profile edited under the same name
-    // changes what a printed fit is judged at.
-    h.Str(printfit::Fingerprint(*pp));
-  } else {
-    h.Str("-");
-  }
-}
-
-uint64_t PartKey(const Document& doc) {
-  inputhash::Hasher h;
-  h.Str("requirement-part/1");
-  h.Bodies(doc.GetBodies());
-  HashPartExtras(h, doc);
-  return h.Digest();
-}
+// The documents' keys (PartKey, AssemblyKey, ...) are remote/InputKeys.h's,
+// which input_hashes answers too.
 
 // What check_literals reads: the features as saved, the part's variables
 // and the project's, beside the geometry.
@@ -660,76 +633,6 @@ void HashLiteralsInputs(inputhash::Hasher& h, const ui::AppState& state,
   }
 }
 
-uint64_t ContentStamp(ui::AppState& state);
-
-// AssemblyKey's answers for the content they were taken from
-// (ContentStamp: every document's save stamp, the project's values): a
-// table of requirements reads one assembly's key once per change, not once
-// a row. On the FS car one key is a walk of 2000 placements and every
-// body's digest; a panel of rows each taking it stalled the frame 6 s.
-struct AssemblyKeyMemo {
-  uint64_t stamp = ~0ull;
-  std::map<std::pair<const AssemblyDocument*, uint64_t>, uint64_t> keys;
-};
-AssemblyKeyMemo& KeyMemo(ui::AppState& state) {
-  static AssemblyKeyMemo memo;
-  const uint64_t now = ContentStamp(state);
-  if (memo.stamp != now) {
-    memo.stamp = now;
-    memo.keys.clear();
-  }
-  return memo;
-}
-
-uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc);
-
-uint64_t AssemblyKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
-  AssemblyKeyMemo& memo = KeyMemo(state);
-  const auto at = std::make_pair(&asmDoc, asmDoc.SaveStamp());
-  if (const auto it = memo.keys.find(at); it != memo.keys.end())
-    return it->second;
-  const uint64_t key = AssemblyKeyNow(state, asmDoc);
-  memo.keys[at] = key;
-  return key;
-}
-
-// A motion study's input key, through the same memo.
-uint64_t StudyKey(ui::AppState& state, const AssemblyDocument& asmDoc,
-                  const MotionStudy& study) {
-  AssemblyKeyMemo& memo = KeyMemo(state);
-  inputhash::Hasher which;
-  which.Str("motion");
-  which.Json(DocumentIO::MotionStudyToJson(study));
-  const auto at = std::make_pair(&asmDoc, which.Digest() ^ asmDoc.SaveStamp());
-  if (const auto it = memo.keys.find(at); it != memo.keys.end())
-    return it->second;
-  const uint64_t key = motion::InputKey(asmDoc, ui::PartResolverFor(state),
-                                        ui::AssemblyResolverFor(state), study);
-  memo.keys[at] = key;
-  return key;
-}
-
-std::atomic<uint64_t> g_assemblyKeysTaken{0};
-
-uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc) {
-  g_assemblyKeysTaken++;
-  inputhash::Hasher h;
-  h.U64(motion::AssemblyInputKey(asmDoc, ui::PartResolverFor(state),
-                                 ui::AssemblyResolverFor(state)));
-  // What a fit, a seat or a fastener check reads beyond the bodies: the
-  // tolerances on the placed parts' faces and how each is made.
-  const auto parts = ui::PartResolverFor(state);
-  for (const auto& [part, configuration] : assembly::SubtreePartConfigurations(
-           asmDoc, ui::AssemblyResolverFor(state))) {
-    h.U64(part);
-    if (const Document* d = parts(part, configuration))
-      HashPartExtras(h, *d);
-  }
-  // The joints are mates (docs/assemblies/README.md#joints-and-attachment),
-  // in the key above with every document of the tree's.
-  return h.Digest();
-}
-
 } // namespace
 
 uint64_t SequenceInputKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
@@ -744,28 +647,6 @@ uint64_t SequenceInputKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
 }
 
 namespace {
-
-uint64_t JobKey(ui::AppState& state, const cam::JobDocument& job) {
-  inputhash::Hasher h;
-  h.Str("requirement-job/1");
-  const auto parts = ui::PartResolverFor(state);
-  for (const cam::JobPart& jp : job.GetParts()) {
-    h.U64(jp.id);
-    h.U64(jp.sourceDocId);
-    h.U64(jp.configuration);
-    if (const Document* d = parts(jp.sourceDocId, jp.configuration))
-      h.U64(PartKey(*d));
-    else
-      h.U64(0);
-  }
-  // Each setup as it reads back: a field the loader fills in (an
-  // operation's side) is written once the job has been saved, so the
-  // session that built the job and one that reopened it hash the same job.
-  for (const cam::Setup& s : job.GetSetups())
-    h.Json(DocumentIO::CamSetupToJson(
-        DocumentIO::CamSetupFromJson(DocumentIO::CamSetupToJson(s))));
-  return h.Digest();
-}
 
 // Whether the requirement's references resolve now, and the input hash of
 // what it would measure. `why` non-empty: unresolved.
@@ -826,13 +707,8 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
     }
     return h.Digest();
   }
-  for (const std::string& name : ExpressionNames(r)) {
-    h.Str(name);
-    const auto it = state.projectSymbols.find(name);
-    h.F64(it == state.projectSymbols.end()
-              ? std::numeric_limits<double>::quiet_NaN()
-              : it->second);
-  }
+  for (const std::string& name : ExpressionNames(r))
+    HashVariable(h, state, name);
   if (kind == "check_literals" && m.contains("documents")) {
     for (const json& id : m.at("documents")) {
       const auto slot = DocSlot(state, id.get<uint64_t>(), "part", &why);
@@ -995,10 +871,10 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
         study = needStudy("study");
         if (!study)
           return 0;
-        h.U64(StudyKey(state, *a, *study));
+        h.U64(MotionStudyKey(state, *a, *study));
       }
     } else if (study) {
-      h.U64(StudyKey(state, *a, *study));
+      h.U64(MotionStudyKey(state, *a, *study));
     } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
                kind == "insertion" || kind == "contained_in") {
       // Only what the gap is between: each side's placement and what it
@@ -4899,32 +4775,6 @@ void EngineRefresh(ui::AppState& state) {
     }
 }
 
-// The dirty-free sum the panel caches its rows on: every document's save
-// stamp and the requirements' own edits.
-uint64_t ContentStamp(ui::AppState& state) {
-  uint64_t h = state.requirementsEdits * 1000003ull;
-  for (size_t i = 0; i < state.parts.size(); i++) {
-    uint64_t s = 0;
-    if (const Document* d = ui::SlotDoc(state, i))
-      s = d->SaveStamp() * 31 + d->InstanceId();
-    else if (const AssemblyDocument* a = ui::SlotAssembly(state, i))
-      s = a->SaveStamp() * 37 + 1;
-    else if (const cam::JobDocument* j = ui::SlotJob(state, i))
-      s = j->SaveStamp() * 41 + 2;
-    h = h * 1099511628211ull ^ (s + state.parts[i].id);
-  }
-  // The project's values: a variable no part reads still moves a bound.
-  inputhash::Hasher values;
-  std::map<std::string, double> sorted(state.projectSymbols.begin(),
-                                       state.projectSymbols.end());
-  for (const auto& [name, v] : sorted) {
-    values.Str(name);
-    values.F64(v);
-  }
-  h ^= values.Digest();
-  return h ^ static_cast<uint64_t>(state.activePart + 7);
-}
-
 // The panel's rows take their input hashes on the frame, and the first of a
 // session reads every placed body's digest (inputhash::ShapeDigest, a few
 // BinTools round trips each): 2.2 s on the FS car. So the panel first takes
@@ -5297,7 +5147,6 @@ json RequirementRows(ui::AppState& state) { return RowsJson(state, nullptr); }
 namespace testing {
 nlohmann::json PanelRowsNow(ui::AppState& state) { return PanelRows(state); }
 void SetPanelDigestMinimum(size_t n) { g_panelWarmMin = n == 0 ? 16 : n; }
-uint64_t AssemblyKeysTaken() { return g_assemblyKeysTaken.load(); }
 uint64_t RequirementInputHash(ui::AppState& state, uint64_t id) {
   for (const req::Requirement& r : state.requirements)
     if (r.id == id) {
