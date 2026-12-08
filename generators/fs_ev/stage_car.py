@@ -174,8 +174,12 @@ def build(d, rec):
                                 fixed=True), n)["id"]
                  for n in ("Car", "Driver")}
         d.call("set_active_part", part="Car")
-    with rec.step("systems: weld the tabs to the frame"):
+    with rec.step("systems: the parts the motors carry"):
         import stage_systems as SS
+        out["systems"]["on_motors"] = SS.place_on_motors(d, D_sys, built,
+                                                         top)
+        d.call("set_active_part", part="Car")
+    with rec.step("systems: weld the tabs to the frame"):
         d.call("set_active_part", part="Frame (car)")
         fo = [o["id"] for o in d.call("list_occurrences")["occurrences"]
               if o["name"] == "Frame"][0]

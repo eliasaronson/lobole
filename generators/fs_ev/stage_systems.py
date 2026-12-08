@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S                  # noqa: E402
+import fs_mount as FM                # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_systems as SY              # noqa: E402
 import fs_shapes as SH               # noqa: E402
@@ -409,8 +410,8 @@ def build_systems(d, D, log=print):
         d.call("add_assembly", name=an)
         d.call("set_active_part", part=an)
         for p in D["parts"].values():
-            if p["group"] != gname:
-                continue
+            if p["group"] != gname or p.get("on_motor"):
+                continue            # (on a motor: place_on_motors)
             r = ok(d.call("add_occurrence", part=p["name"], name=p["name"],
                           fixed=True), p["name"])
             occ[p["name"]] = [gname, r["id"]]
@@ -443,7 +444,82 @@ def build_systems(d, D, log=print):
     occ = {k: [sub[v[0]], v[1]] for k, v in occ.items()}
     log(f"   systems: {len(groups)} sub-assemblies, {len(D['fasteners'])} "
         f"screws in {time.time() - t0:.0f} s")
-    return {"fids": fids, "occ": occ}
+    return {"fids": fids, "occ": occ, "car": {}}
+
+
+def on_motor_parts(D):
+    """The systems' parts each axle's motors carry (Design.part on_motor):
+    [(part, axle, mirrored)]."""
+    return [(p["name"], p["on_motor"], bool(p["mirror"]))
+            for p in D["parts"].values() if p.get("on_motor")]
+
+
+def place_on_motors(d, D, built, car_ids):
+    """Each part a motor carries (its coolant fittings, its lead's gland,
+    the brake union in its end cap's ear and the hose end on it) placed
+    in its suspension's assembly, where it stands (the car's frame: the
+    suspension is placed at the identity), fastened to its motor's end
+    cap (derive: pose), the right one mirrored on the right cap, so the
+    suspension's studies carry it with its corner and its joints to the
+    cap are the suspension's own. Records each one's id chain from `Car`
+    in built['car'] (car_ids: the car's occurrence ids by name)."""
+    rows = []
+    for pn, ax, mirr in on_motor_parts(D):
+        asm = f"susp_{ax}"
+        d.call("set_active_part", part=asm)
+        occs = {o["name"]: o for o in
+                d.call("list_occurrences")["occurrences"]}
+        for hand, right in (("L", False), ("R", True)):
+            if right and not mirr:
+                continue
+            name = pn + (" (R)" if right else "")
+            tr = {"position": [0.0, 0.0, 0.0],
+                  "orientation": [0, 0, 0, 1]}
+            if right:
+                tr["mirror"] = True
+            oid = ok(d.call("add_occurrence", part=pn, name=name,
+                            transform=tr), name)["id"]
+            cap = occs[f"motor end cap {ax[0].upper()}{hand}"]["id"]
+            ok(d.call("add_mate", type="fastened", name=f"{name} on its "
+                      "motor", a={"occurrence": cap, "origin": True},
+                      b={"occurrence": oid, "origin": True},
+                      derive="pose"), name + " mate")
+            built["car"][name] = [car_ids[asm], oid]
+            rows.append({"part": name, "in": asm, "on": f"motor end cap "
+                         f"{ax[0].upper()}{hand}"})
+    # the fastened mates placed nothing: each part stands where it was
+    solves = []
+    for asm in sorted({r["in"] for r in rows}):
+        d.call("set_active_part", part=asm)
+        before = {o["name"]: o["transform"] for o in
+                  d.call("list_occurrences")["occurrences"]}
+        sol = d.call("solve_assembly")
+        now = {o["name"]: o["transform"] for o in
+               d.call("list_occurrences")["occurrences"]}
+        for r in rows:
+            if r["in"] != asm:
+                continue
+            a = np.array(before[r["part"]]["position"], float)
+            b = np.array(now[r["part"]]["position"], float)
+            r["moved_mm"] = round(float(np.linalg.norm(a - b)), 4)
+            if r["moved_mm"] > 0.01:
+                raise SystemExit(f"{r['part']}: its mate moved it "
+                                 f"{r['moved_mm']} mm")
+        solves.append({"solve": asm, "errored_mates": sol.get(
+            "errored_mates")})
+    return rows + solves
+
+
+def part_chain(built, systems_path, name):
+    """A systems part's occurrence id chain from the assembly
+    systems_path starts in: under `Systems (car)`, or (a part on a motor)
+    in its suspension's assembly, the Car's own child (systems_path less
+    its last id is the path to the Car). None when not placed."""
+    if name in built.get("car", {}):
+        return list(systems_path[:-1]) + list(built["car"][name])
+    if name in built["occ"]:
+        return list(systems_path) + list(built["occ"][name])
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -565,12 +641,13 @@ def make_joints(d, D, built, top, systems_path):
                                             nn)
                     side = {"occurrence": ids[0], "inner_path": ids[1:]}
                 else:
-                    oid = built["occ"].get(part + (" (R)" if mirr else ""))
+                    oid = part_chain(built, systems_path,
+                                     part + (" (R)" if mirr else ""))
                     q, nn = pt, nrm
                     if oid is None and mirr:
                         # a centred part (not mirrored): the right side's
                         # joint is on its own right-hand face
-                        oid = built["occ"].get(part)
+                        oid = part_chain(built, systems_path, part)
                         q = np.array(pt, float) * np.array([1, -1, 1.0])
                         nn = (None if nrm is None else np.array(nrm)
                               * np.array([1, -1, 1.0]))
@@ -579,8 +656,7 @@ def make_joints(d, D, built, top, systems_path):
                         break
                     cands = face_candidates(part_faces(d, part), q, kind,
                                             rad, nn)
-                    side = {"occurrence": systems_path[0],
-                            "inner_path": systems_path[1:] + list(oid)}
+                    side = {"occurrence": oid[0], "inner_path": oid[1:]}
                 if not cands:
                     err = f"no face of {part} near {pt}"
                     break
@@ -600,9 +676,9 @@ def make_joints(d, D, built, top, systems_path):
                         "feature_id": fb.get("body_fid") or fb["made_by"],
                         "element": fb["name"]})
                     try:
-                        done = d.request("add_joint", {
-                            "kind": j["kind"], "a": a, "b": b,
-                            "name": f"{j['kind']} {j['why'][:40]} {hand}"})
+                        done = FM.add_joint(
+                            d, top, j["kind"],
+                            f"{j['kind']} {j['why'][:40]} {hand}", a, b)
                         break
                     except Exception as e:      # noqa: BLE001
                         last = str(e)[:200]
@@ -677,8 +753,11 @@ def make_routes(d, D, built, top, systems_path):
         if isinstance(ref, dict):
             return resolve_path(d, top, ref["ext_r"] if right
                                 else ref["ext"])[0]
-        return systems_path + list(built["occ"][ref + (" (R)" if right
-                                                       else "")])
+        ids = part_chain(built, systems_path,
+                         ref + (" (R)" if right else ""))
+        if ids is None:
+            raise KeyError(ref + (" (R)" if right else ""))
+        return ids
 
     for r in D["routes"]:
         if not r.get("app"):
@@ -723,7 +802,7 @@ def make_routes(d, D, built, top, systems_path):
                 seq.append((at, k, node))
             for c in r.get("clips", []):
                 ref, frame = c["R" if right else "L"]
-                ids = systems_path + list(built["occ"][ref])
+                ids = part_chain(built, systems_path, ref)
                 seq.append((_along(pts, c["at"]), 1e6, {
                     "stop": {"occurrence": ids[0], "inner_path": ids[1:],
                              "frame": frame}, "name": frame}))
@@ -885,9 +964,8 @@ def weld_tabs(d, D, g, top, frame_path, systems_path, built):
             res = None
             for fa_ in tries:
                 try:
-                    r = d.request("add_joint", {
-                        "kind": "weld", "a": fa_, "b": bb,
-                        "name": f"weld {pn} {i} {hand}"})
+                    r = FM.add_joint(d, top, "weld", f"weld {pn} {i} {hand}",
+                                    fa_, bb)
                     res = {"tab": pn, "body": i, "hand": hand,
                            "tube": fa_["face"]["element"],
                            "gap_mm": r.get("gap_mm")}
@@ -1571,8 +1649,10 @@ def routes_over_motion(d, D):
     wishbone, each run checked at every sample at its cut length.
 
     The hub's parts the runs end on (the coolant fittings, the brake hose
-    ends) sit in the systems at static, not on the upright, so each run's
-    moving end is re-anchored first on a Frame of the upright where its
+    ends, the front leads' glands) are the motors' (place_on_motors: in
+    the suspension's assembly, fastened to the end cap), so each run ends
+    on its fitting at every pose; a run whose end stood still in the car
+    would be re-anchored first on a Frame of the upright where its
     fitting is, the run unchanged at static (said in the row). The phase
     cables are the generator's bodies, not routes: each is checked as a
     temporary cable route from where it leaves the chassis (its last clip,
@@ -1584,6 +1664,8 @@ def routes_over_motion(d, D):
     t0 = time.time()
     d.call("set_active_part", part="Car")
     lr = {r["name"]: r for r in d.call("list_routes")["routes"]}
+    car_occ = {o["name"]: o["id"] for o in
+               d.call("list_occurrences")["occurrences"]}
     out = {"runs": {}, "studies": {}}
     runs = {}        # route name -> (axle, kind, side, row info)
     # --- the moving ends on the uprights ---------------------------------
@@ -1604,16 +1686,23 @@ def routes_over_motion(d, D):
                 np.asarray(r["nodes"][i].get("at_mm", [1e9] * 3)) - o))
             end = r["nodes"][k]
             moved = float(np.linalg.norm(np.asarray(end["at_mm"]) - o))
-            # the run's end frame as it is: where it is and its Z
-            zo = np.asarray(end.get("z", z), float)
-            up = [f"susp_{ax}", f"upright_{ax[0].upper()}{'R' if right else 'L'}"]
-            ids = _frame_on(d, "Car", up, f"route end {rn}", end["at_mm"],
-                            zo, sp["od"] + 1.0, sp["end"]["stub"])
             nodes = [_node_spec(n) for n in r["nodes"]]
-            nodes[k] = {"stop": {"occurrence": ids[0],
-                                 "inner_path": ids[1:],
-                                 "frame": f"route end {rn}"},
-                        "name": end.get("name") or "end"}
+            on_motor = end.get("kind") == "stop" and \
+                end.get("occurrence") == car_occ.get(f"susp_{ax}")
+            if not on_motor:
+                # an end on a part that stands still in the car: the
+                # run's end frame as it is (where it is and its Z) on the
+                # upright, so the study carries it
+                zo = np.asarray(end.get("z", z), float)
+                up = [f"susp_{ax}",
+                      f"upright_{ax[0].upper()}{'R' if right else 'L'}"]
+                ids = _frame_on(d, "Car", up, f"route end {rn}",
+                                end["at_mm"], zo, sp["od"] + 1.0,
+                                sp["end"]["stub"])
+                nodes[k] = {"stop": {"occurrence": ids[0],
+                                     "inner_path": ids[1:],
+                                     "frame": f"route end {rn}"},
+                            "name": end.get("name") or "end"}
             if sp["kind"] in ("coolant", "phase"):
                 # a tail's via points are where it lies at static, not what
                 # holds it: from its clip to the fitting it is free, so over
@@ -1637,7 +1726,12 @@ def routes_over_motion(d, D):
                         "length_mm": a.get("fixed_length_mm"),
                         "static_length_before_mm": round(r["length_mm"], 2),
                         "static_length_after_mm": round(a["length_mm"], 2),
-                        "end_found_mm": round(moved, 2)}
+                        "end_found_mm": round(moved, 2),
+                        # its fitting is on the motor (place_on_motors):
+                        # the run ends on it at every pose
+                        "end_on": "its fitting, carried by the motor"
+                        if on_motor else "a frame on the upright at its "
+                        "fitting"}
     # --- the phase cables, as temporary routes ---------------------------
     d.call("add_part", name=MARKERS)
     d.call("set_active_part", part="Car")
@@ -1984,9 +2078,12 @@ def main():
                                 "by_source": rc["by_source"]}
     with rec.step("check_attachment (ground: the frame; the systems)"):
         d.call("set_active_part", part="Car")
+        # (and the systems' parts the motors carry, in the suspensions)
+        motors = [f"susp_{ax}/{pn}{tag}" for pn, ax, mirr in
+                  on_motor_parts(D) for tag in ("", " (R)")[:1 + mirr]]
         r = d.request("check_attachment", {
-            "ground": ["Frame (car)/Frame"], "occurrences": [ASM]},
-            timeout=1200)
+            "ground": ["Frame (car)/Frame"],
+            "occurrences": [ASM] + motors}, timeout=1200)
         rec.r["attachment"] = {
             "ok": r["ok"], "checked": r["checked"], "held": r["held"],
             "credited": r.get("credited"),

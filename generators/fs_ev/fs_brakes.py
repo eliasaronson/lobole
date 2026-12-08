@@ -94,6 +94,16 @@ HOSE_R = "Brake hose rear (Goodridge -3)"
 UNION_PART = "Brake union (-3AN bulkhead)"
 UP_UNION_PART = "Brake union (-3AN bulkhead, end cap)"
 HOSE_END_PART = "Brake hose end (-3AN 45 deg)"
+
+
+def up_union_part(axle):
+    """The end cap's union and the hose end on it: one part per axle's
+    motors (fs_systems.motor_part), each moving with its corner."""
+    return f"{UP_UNION_PART}, {axle}"
+
+
+def hose_end_part(axle):
+    return f"{HOSE_END_PART}, {axle}"
 TEE_PART = "Brake tee (-3AN)"
 SLACK = 1.08                  # a hose's length over its longest span
 
@@ -430,7 +440,7 @@ def design(D, g, info, pd):
                    "ext_r": [f"susp_{axle}", f"caliper_{axle[0].upper()}R"]}
         D.ext_frame(cal_ext["ext"], cal_ext["ext_r"], "brake inlet",
                     c["inlet"], c["normal"], LINE["port_bore"])
-        D.frame(UP_UNION_PART, f"line {axle}", bk["line_end"],
+        D.frame(up_union_part(axle), f"line {axle}", bk["line_end"],
                 bk["line_dir"], LINE["port_bore"])
         pts = corners(c["inlet"], c["normal"], vias, bk["line_end"],
                       bk["line_dir"])
@@ -439,7 +449,8 @@ def design(D, g, info, pd):
         # union's cone
         nodes = [{"stop": (cal_ext, "brake inlet"), "name": "caliper"}] + \
             [{"via": tuple(map(float, v)), "on": cal_ext} for v in vias] + \
-            [{"stop": (UP_UNION_PART, f"line {axle}"), "name": "union"}]
+            [{"stop": (up_union_part(axle), f"line {axle}"),
+              "name": "union"}]
         D.app_route(f"Brake line {axle} upright", "rigid", LINE_TYPE, nodes,
                     pts, LINE["od"], mirror=True,
                     max_unsupported_mm=LINE["max_unsupported_mm"],
@@ -454,12 +465,12 @@ def design(D, g, info, pd):
         for tag in ("L", "R"):
             D.frame(UNION_PART, f"hose {axle} {tag}", U[tag]["out"],
                     U[tag]["dir"], HOSE["od"] + 0.4)
-        D.frame(HOSE_END_PART, f"hose {axle}", bk["hose_end"],
+        D.frame(hose_end_part(axle), f"hose {axle}", bk["hose_end"],
                 bk["hose_dir"], HOSE["od"] + 0.4, stub_mm=HOSE_END["stub"])
         L = HOSE_LEN[axle]
         nodes = [{"stop": (UNION_PART, f"hose {axle} L"),
                   "r": (UNION_PART, f"hose {axle} R"), "name": "union"},
-                 {"stop": (HOSE_END_PART, f"hose {axle}"),
+                 {"stop": (hose_end_part(axle), f"hose {axle}"),
                   "name": "hose end"}]
         hp = [tuple(U["L"]["out"]), tuple(bk["hose_end"])]
         D.app_route(f"Brake hose {axle}", "hose", HOSE_TYPE, nodes, hp,
@@ -649,25 +660,25 @@ def upright_bulkhead(D, axle):
     u_out = CM.SLEEVE_END                     # its outboard face
     a = c + lz * (u_out + UNION["in"])        # the line's cone
     m = c + lz * (u_in - UNION["flange_t"] - UNION["out"])  # the hose's
-    if UP_UNION_PART not in D.parts:
-        D.part(UP_UNION_PART, "steel", FS.bought(
-            "Goodridge", "-3AN bulkhead union with its jam nut "
-            "(3/8-24 UNF), through the end cap's ear", None, None,
-            "envelope ESTIMATED", verified=False), mirror=True)
-        D.part(HOSE_END_PART, "steel", FS.bought(
-            "Goodridge", "600 series -3 45 deg female swivel hose end "
-            "(on the hose assembly)", None, None, "envelope ESTIMATED",
-            verified=False), mirror=True)
+    UPU, HEP = up_union_part(axle), hose_end_part(axle)
+    D.part(UPU, "steel", FS.bought(
+        "Goodridge", "-3AN bulkhead union with its jam nut "
+        "(3/8-24 UNF), through the end cap's ear", None, None,
+        "envelope ESTIMATED", verified=False), mirror=True, on_motor=axle)
+    D.part(HEP, "steel", FS.bought(
+        "Goodridge", "600 series -3 45 deg female swivel hose end "
+        "(on the hose assembly)", None, None, "envelope ESTIMATED",
+        verified=False), mirror=True, on_motor=axle)
     r = UNION["r"]
     L = float(np.linalg.norm(a - m))
-    D.body(UP_UNION_PART, SH.rev(f"union {axle}", m, lz,
+    D.body(UPU, SH.rev(f"union {axle}", m, lz,
                                  [(1.0, 0.0), (r - 1.2, 0.0), (r, 2.0),
                                   (r, L - 2.0), (r - 1.2, L), (1.0, L)],
                                  look=SH.ANOD_BLUE))
     # its body's hex on the ear's outboard face, the jam nut on the inboard
     for nm, u0 in (("hex", u_out), ("jam nut", u_in - UNION["flange_t"])):
         o = c + lz * u0
-        D.body(UP_UNION_PART, {
+        D.body(UPU, {
             "k": "plate", "name": f"union {nm} {axle}",
             "o": [float(v) for v in o], "u": [float(v) for v in lx],
             "n": [float(v) for v in lz], "poly": SH.hexagon(
@@ -676,7 +687,7 @@ def upright_bulkhead(D, axle):
     cap = {"ext": [f"susp_{axle}", f"motor end cap {axle[0].upper()}L"],
            "ext_r": [f"susp_{axle}", f"motor end cap {axle[0].upper()}R"]}
     q = c + lz * u_in + ly * 7.0
-    D.joint("clamp", (UP_UNION_PART, tuple(q), "plane", None, tuple(lz)),
+    D.joint("clamp", (UPU, tuple(q), "plane", None, tuple(lz)),
             (cap, tuple(q), "plane", None, tuple(-lz)),
             f"the {axle} upright union's jam nut on the end cap's ear",
             mirror=True)
@@ -687,7 +698,7 @@ def upright_bulkhead(D, axle):
     t = unit(t - (t @ lz) * lz)
     e45 = unit(-lz + t)
     n0 = m + lz * (HE["nut_l"] / 2.0)
-    D.body(HOSE_END_PART, SH.rev(f"nut {axle}", n0, -lz,
+    D.body(HEP, SH.rev(f"nut {axle}", n0, -lz,
                                  [(r, 0.0), (HE["nut_af"] / 2.0, 0.0),
                                   (HE["nut_af"] / 2.0, HE["nut_l"], 1.0),
                                   (r, HE["nut_l"])], look=SH.ANOD_BLUE))
@@ -695,20 +706,20 @@ def upright_bulkhead(D, axle):
         math.radians(22.5)))                   # the stem's corner
     end = k + e45 * (HE["bend_r"] * math.tan(math.radians(22.5)) +
                      HE["tail"])
-    D.body(HOSE_END_PART, {"k": "pipe", "name": f"stem {axle}",
+    D.body(HEP, {"k": "pipe", "name": f"stem {axle}",
                            "pts": [[float(v) for v in
                                     m - lz * (HE["nut_l"] / 2.0 - 1.0)],
                                    [float(v) for v in k],
                                    [float(v) for v in end - e45 * 8.0]],
                            "od": 6.0, "wall": 1.5, "rb": HE["bend_r"],
                            "look": SH.STEEL})
-    D.body(HOSE_END_PART, SH.rev(f"socket {axle}", end - e45 * 12.0, e45,
+    D.body(HEP, SH.rev(f"socket {axle}", end - e45 * 12.0, e45,
                                  [(1.6, 0.0), (HE["socket_r"], 0.0),
                                   (HE["socket_r"], 12.0, 0.8), (1.6, 12.0)],
                                  look=SH.STEEL))
-    D.joint("clamp", (HOSE_END_PART, tuple(m + any_x(lz) * r), "cylinder",
+    D.joint("clamp", (HEP, tuple(m + any_x(lz) * r), "cylinder",
                       r, None),
-            (UP_UNION_PART, tuple(m + any_x(lz) * r), "cylinder", r, None),
+            (UPU, tuple(m + any_x(lz) * r), "cylinder", r, None),
             f"the {axle} hose's swivel nut on the upright union's cone",
             mirror=True)
     return {"line_end": a, "line_dir": lz, "hose_end": end, "hose_dir": e45,

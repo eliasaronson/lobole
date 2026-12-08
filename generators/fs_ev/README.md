@@ -206,9 +206,36 @@ floor and screws; the undertray, nose and sidepods with theirs) and
 bought or made): `Car with driver` places `Car` and `Driver`, and the
 harness's joint to the driver is made there. Once they are placed, every
 weld-on tab of the systems is welded to its frame tube and the systems'
-other joints are made (`add_joint`, in `Car`). The
+other joints are made. The
 suspension's frame and upright stand-ins are hidden, which also takes them
 out of the mass.
+
+- **A joint lives in the lowest assembly that holds both its parts.**
+  Every joint the generator makes goes through one helper,
+  `fs_mount.add_joint`: given the two sides as id chains from the
+  assembly it was asked in (the `Car`, `Car with driver`, a suspension,
+  `Team equipment`), it authors the joint in the deepest sub-assembly
+  both chains pass through, in that sub-assembly's own document, the
+  chains shortened to start there. Two walls of the TSAC box are welded
+  in `TSAC box`, a tab of the frame to its tube in `Frame (car)`, a hose
+  on its barb in its system's sub-assembly; only a joint between two of
+  the `Car`'s placements (a suspension tab on the frame, a system's part
+  on a frame tube) stays in the `Car`. A sub-assembly placed twice keeps
+  none (the joint would hold in both placements). The kinds and the faces
+  are the same wherever a joint lives; `check_attachment`, the BOM's
+  weldments and the studies read them through the placements.
+- **What a motor carries moves with it.** The coolant fittings in each
+  motor's end cap, the lead's gland in its power port, the brake union in
+  the cap's ear and the flex hose's end on it are each one part per axle
+  (`fs_systems.motor_part`: `..., front`, `..., rear`; `Design.part
+  on_motor`), placed in that axle's suspension assembly where they stand
+  and fastened to the motor's end cap (`stage_systems.place_on_motors`,
+  `derive: pose`; the right one mirrored on the right cap), so their
+  joints to the cap are the suspension's own and the suspension's studies
+  carry them. They stay in their systems' rows of the mass budget and the
+  BOM (by name: `fs_car_mass.system_of`) and in the systems'
+  `check_attachment`. A part clamped to both motors on its side could
+  follow neither.
 
 - **The right corners are mirrored occurrences** of the left corner parts,
   placed by the corner stage ([The corners](#the-right-hand-corners-are-mirrored-occurrences)),
@@ -1137,18 +1164,20 @@ no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
 the worm-drive clip), a cable's end on its terminal, a button in its panel
 (the M22 fixing adapter), the cell block in its case (`bond`), a sensor in
 its manifold. `check_attachment` with the frame as the ground, restricted
-to `Systems (car)`: **455 of 455 parts reach the frame**, and the car's
+to `Systems (car)` and the systems' parts the motors carry: **773 of 775
+leaves reach the frame** (the two TS duct footwell covers float: their
+strap joint is refused, 131 mm off the post), and the car's
 `attached` requirement (in `Car with driver`: every system and the
-driver) passes.
+driver) holds 1758 of 1762.
 
 **Every part has a source** (`set_part_source`): bought with the vendor's
 part number (and its catalogue mass where the vendor gives one, the
 envelope's mass overridden to it), or made with the process and what makes
 it: a laser-cut part is a flat sheet part (its own blank, with sheet rules),
 a weldment, layup, machined or turned part has a drawing, the TSAL's housing
-a print process. `check_sources` on `Systems (car)`: **167 rows (109 bought,
-58 made), all passing**, and its `sourced` requirement passes, as does
-the whole car's (377 rows: 187 bought, 190 made). Part numbers that are
+a print process. `check_sources` on `Systems (car)`: **214 rows, all
+passing** (the parts the motors carry are the suspensions' rows), and its
+`sourced` requirement passes, as does the whole car's (494 rows). Part numbers that are
 a catalogue designation not yet confirmed with the vendor are marked so in
 `systems.json` `design.sources` (`_verified`).
 
@@ -1331,8 +1360,8 @@ run as built. The app checks it over a motion study
 (docs/assemblies/routing.md#over-a-motion): the suspension placed flexible
 in the car, a study per rack position (either lock and straight ahead)
 driving the lower wishbone over T 2.5.1's +-30 mm, nine samples each; the
-tail's end re-anchored on a Frame of the upright where its fitting is (the
-fittings sit in the systems at static, not on the upright), free from its
+tail ending on its fitting, which the motor carries
+([what a motor carries](#how-the-car-is-put-together)), free from its
 clip to the fitting (its via points are where it lies at static, not what
 holds it) at its cut length. It must reach with 2 % to spare over the
 shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
@@ -1342,7 +1371,12 @@ mm against a reach of 310 at most, its tightest bend 36.6 mm); the rear
 supply reaches (279 against 246) but bends on 26 mm at a pose; the front
 tails are cut to 502 / 587 mm from the shroud's clip (the shortest run
 keeping 33 mm is 490 / 574 at most over the travel and the lock) and fold
-at static (19.8 / 15.7 mm) where the length the lock needs lies. At static
+at static (19.8 / 10.5 mm) where the length the lock needs lies; ending
+on its own fitting rather than a frame rebuilt on the upright, the
+return's solve also folds at one lock (rack -35 mm, the left tail;
++35, the right) low in the travel, 6.4 mm into the left tire there and
+7.0 mm off the right (the same reach at every pose: the end moves as
+before, the hose settles another way). At static
 the route reports also read the rear supply's tightest bend 18 mm and the
 front return 1.6 mm off the sidepod (a 5 mm row), so T 7.2 fails; the
 front tails' slack still lies in the sidepod's nose beside the radiator
@@ -2245,8 +2279,9 @@ below are in `systems.json` `round4` (and its `extra_rules`).
 - **Over travel and lock** (`stage_systems.routes_over_motion`, the
   app's route_report over a motion study,
   docs/assemblies/routing.md#over-a-motion): the suspension flexible in the
-  car, a study per rack position over +-30 mm of travel, each hose's end
-  re-anchored on the upright where its hose end is, at its cut length: it
+  car, a study per rack position over +-30 mm of travel, each hose ending
+  on its hose end on the cap's union (both the motor's), at its cut
+  length: it
   must reach with 2 % to spare over the shortest run keeping 2 in, bend no
   tighter than 2 in and keep 10 mm off the wheel. Front 400 mm against a
   reach of 388 at most, tightest bend 56.5 mm; rear 305 against 293, 60 mm.

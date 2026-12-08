@@ -221,6 +221,10 @@ def system_of(lf):
     if top.startswith("Frame"):
         return "frame"
     if top.startswith("susp_"):
+        if systems_group(part) not in ("other", "fasteners"):
+            # a systems part its motor carries (fs_systems on_motor):
+            # its system's row, where it is placed notwithstanding
+            return "systems: " + systems_group(part)
         if part.startswith(("upright_mach", "motor", "bearings", "hub",
                             "disc", "caliper", "rim", "tire", "wheelcentre",
                             "Motor end cap")):
@@ -258,7 +262,7 @@ SYSTEMS_GROUPS = [
                    "Discharge", "TSMP resistor", "Cable gland", "TSAL red",
                    "Spacer 12 (TS junction box)")),
     ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs", "hose ",
-                 "Spacer 10 (radiator)")),
+                 "Spacer 10 (radiator)", "Motor coolant fittings")),
     ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
                          "Inertia switch", "Spacer 10 x 5", "Master switch",
                          "Spacer 10 (master switch",
@@ -271,7 +275,8 @@ SYSTEMS_GROUPS = [
     ("harness", ("HV ", "Phase cables", "TS duct", "TSMP lead",
                  "LV harness", "Ground strap", "Ground stud", "LVS ground",
                  "IMD chassis", "GND measuring", "BSPD current sensor",
-                 "P-clip", "Harness clip", "Spacer 10 (harness")),
+                 "P-clip", "Harness clip", "Spacer 10 (harness",
+                 "Motor lead gland")),
     ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
                      "Spacer 10 (brake")),
     ("safety (IA, AIP, harness, jacking)", ("AIP", "Impact attenuator",

@@ -15,6 +15,9 @@ project, after fs_car has assembled it (fs_car_mount.mount_car):
   on the part, in the part's own frame);
 - `joint`: a weld / bond / press / clamp / clip between two faces that
   touch, refused by the app over 0.1 mm;
+- `add_joint`: the one place a joint is authored (every caller's
+  add_joint goes through it), in the lowest sub-assembly holding both
+  sides;
 - `bolt`: a screw and its nut (ISO 4017/4762/7380 + 4032) on an axis;
 - `drill`: a through hole in a part, in the part's own frame.
 """
@@ -53,6 +56,7 @@ class Tree:
         for lf in KM.leaves(d, asm, self.by_id, self.kinds):
             key = "/".join(lf["path"] + (lf["occurrence"],))
             lf["key"] = key
+            lf["top"] = asm         # the assembly `ids` start from
             # a repeated name (a bolt) keeps the first; nothing here
             # addresses fasteners by name
             self.leaves.setdefault(key, lf)
@@ -141,15 +145,127 @@ def side(lf, face):
     return s
 
 
+class _Docs:
+    """The project's assemblies as add_joint needs them: each assembly's
+    occurrences by id (the part each places and whether that part is an
+    assembly) and how many times each assembly is placed. Read once per
+    project and again when a chain names an occurrence not yet seen (a
+    fastener added since). Loading leaves another assembly active: the
+    caller (add_joint) sets the one it needs."""
+
+    def __init__(self):
+        self.key = None
+        self.occ = {}
+        self.kinds = {}
+        self.placed = {}
+
+    def load(self, d, parts=None):
+        parts = parts or d.call("list_parts")["parts"]
+        by_id = {p["id"]: p["name"] for p in parts}
+        self.kinds = {p["name"]: p["type"] for p in parts}
+        self.occ, self.placed = {}, {}
+        for n, k in self.kinds.items():
+            if k != "assembly":
+                continue
+            d.call("set_active_part", part=n)
+            self.occ[n] = {o["id"]: by_id[o["part_id"]] for o in
+                           d.call("list_occurrences")["occurrences"]}
+        for occ in self.occ.values():
+            for pn in occ.values():
+                if self.kinds.get(pn) == "assembly":
+                    self.placed[pn] = self.placed.get(pn, 0) + 1
+        self.key = self._key(d, parts)
+
+    @staticmethod
+    def _key(d, parts):
+        return (id(d), tuple(sorted((p["id"], p["name"], p["type"])
+                                    for p in parts)))
+
+    def fresh(self, d):
+        """Read again when the project's documents changed."""
+        parts = d.call("list_parts")["parts"]
+        if self._key(d, parts) != self.key:
+            self.load(d, parts)
+
+    def part_of(self, d, asm, oid):
+        if oid not in self.occ.get(asm, {}):
+            self.load(d)
+        return self.occ.get(asm, {}).get(oid)
+
+
+_DOCS = _Docs()
+
+
+def _chain(s):
+    return [s["occurrence"]] + list(s.get("inner_path") or [])
+
+
+def _rebased(s, k):
+    """Side `s` with its id chain started k ids further in."""
+    c = _chain(s)[k:]
+    out = {kk: v for kk, v in s.items()
+           if kk not in ("occurrence", "inner_path")}
+    out["occurrence"] = c[0]
+    if len(c) > 1:
+        out["inner_path"] = c[1:]
+    return out
+
+
+def joint_home(d, top, a, b):
+    """Where a joint between sides a and b (id chains from assembly `top`)
+    belongs: the lowest sub-assembly both chains pass through, placed once
+    in the project (a sub-assembly placed twice would carry the joint into
+    both placements). Returns (that assembly's name, ids to drop)."""
+    ca, cb = _chain(a), _chain(b)
+    _DOCS.fresh(d)
+    home, k = top, 0
+    while k < min(len(ca), len(cb)) - 1 and ca[k] == cb[k]:
+        if not isinstance(ca[k], int):
+            break                       # a name, not an id: stay
+        pn = _DOCS.part_of(d, home, ca[k])
+        if pn is None or _DOCS.kinds.get(pn) != "assembly" or \
+                _DOCS.placed.get(pn, 0) != 1:
+            break
+        home, k = pn, k + 1
+    return home, k
+
+
+def add_joint(d, top, kind, name, a, b, **extra):
+    """The one place the car's joints are authored: `add_joint` between
+    sides a and b ({occurrence, inner_path?, face?}, ids from assembly
+    `top`) in the lowest common sub-assembly's own document
+    (`joint_home`), not in `top`, when both sides lie in one placement:
+    a joint inside a rigid placement belongs to what is placed. Raises
+    the app's refusal (lobole's error). Returns the app's answer with
+    `home`, the assembly it went into. `extra` (all, weld) passes on."""
+    home, k = joint_home(d, top, a, b)
+    d.call("set_active_part", part=home)
+    try:
+        r = d.request("add_joint", dict({"kind": kind, "name": name,
+                                         "a": _rebased(a, k),
+                                         "b": _rebased(b, k)}, **extra))
+    finally:
+        d.call("set_active_part", part=top)
+    if isinstance(r, dict):
+        r["home"] = home
+    return r
+
+
 def joint(d, kind, name, la, pa, lb, pb):
     """A joint between leaf la at world point pa and leaf lb at pb (the
-    two points where they touch, from `contact`), in the active assembly
-    (the one both leaves' id chains start from)."""
+    two points where they touch, from `contact`), authored where both
+    leaves are placed (`add_joint`; their id chains start from the
+    Tree's assembly)."""
     n = np.asarray(pb, float) - np.asarray(pa, float)
     fa = face_at(d, la, pa, toward=n if np.linalg.norm(n) > 1e-9 else None)
     fb = face_at(d, lb, pb, toward=-n if np.linalg.norm(n) > 1e-9 else None)
-    return ok(d.call("add_joint", kind=kind, name=name, a=side(la, fa),
-                     b=side(lb, fb)), f"joint {name}")
+    try:
+        return add_joint(d, la["top"], kind, name, side(la, fa),
+                         side(lb, fb))
+    except SystemExit:
+        raise
+    except Exception as e:      # noqa: BLE001 - a refusal, as before
+        raise SystemExit(f"joint {name}: {e}")
 
 
 def join_touching(d, kind, name, la, lb, a_body=None, b_body=None):

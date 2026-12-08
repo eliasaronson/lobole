@@ -172,12 +172,17 @@ class Design:
 
     def part(self, name, material, source, mirror=False, mass_g=None,
              sheet=None, drawing=False, print_process=None, group=None,
-             occurrences=None):
+             occurrences=None, on_motor=None):
+        """on_motor: the axle ('front', 'rear') whose motors carry the
+        part: it is placed in that suspension's assembly, fastened to the
+        motor's end cap (the right one mirrored), not in `Systems (car)`,
+        so it moves with its corner (stage_systems.place_on_motors)."""
         p = self.parts.setdefault(name, {
             "name": name, "material": material, "source": source,
             "mirror": mirror, "mass_g": mass_g, "sheet": sheet,
             "drawing": drawing, "print": print_process, "bodies": [],
-            "group": group or self.group, "occurrences": occurrences})
+            "group": group or self.group, "occurrences": occurrences,
+            "on_motor": on_motor})
         return p
 
     def body(self, part, b):
@@ -450,6 +455,12 @@ def seat_outer_z(x):
     """The seat shell's outer (lowest) face under its back at x
     (fs_controls.seat: (569.76, 67.7) -> (1168.08, 569.75))."""
     return 67.7 + (569.75 - 67.7) / (1168.08 - 569.76) * (x - 569.76)
+
+
+def motor_part(name, axle):
+    """The name of the part of `name` that one axle's motors carry (each
+    motor's own, so it can move with its corner): 'name, front'."""
+    return f"{name}, {axle}"
 
 
 def bought(vendor, pn, mass_g=None, url=None, note=None, verified=True):
@@ -3839,16 +3850,19 @@ def harness(D, g, info):
     # each phase cable ends in an EMC gland in its motor's M16 power port
     # (the rear cover's face: corner_mounting.GLAND, AMK's STEP; the lead's
     # strain relief, EV 4.5.8)
-    GL = "Motor lead gland (M16 x 1.5)"
-    D.part(GL, "plastic_black", bought(
-        "Lapp", "SKINTOP MS-M BRUSH 16x1.5 (EMC, nickel-plated brass) "
-        "with its lock nut, two a side: the screens contacted all round, "
-        "the motor's housing grounded through them (EV 4.5.9, EV 3.1)",
-        2 * 18.0, None, "AF 24 nut, a 20 mm dome (Lapp's drawing); "
-        "ESTIMATED", verified=False), mirror=True,
-        mass_g=2 * 18.0)
+    # (one part per motor, on its motor: each moves with its corner)
+    gl_part = {ax: motor_part("Motor lead gland (M16 x 1.5)", ax)
+               for ax in ("front", "rear")}
     gl_end = {}
     for ax in ("front", "rear"):
+        GL = gl_part[ax]
+        D.part(GL, "plastic_black", bought(
+            "Lapp", "SKINTOP MS-M BRUSH 16x1.5 (EMC, nickel-plated brass) "
+            "with its lock nut, one a motor: the screens contacted all "
+            "round, the motor's housing grounded through them (EV 4.5.9, "
+            "EV 3.1)", 18.0, None, "AF 24 nut, a 20 mm dome (Lapp's "
+            "drawing); ESTIMATED", verified=False), mirror=True,
+            mass_g=18.0, on_motor=ax)
         G, dg = D._motor_ports[ax]["gland"]
         # (its seal closed on the cable: the bore the cable's)
         rc = ph["od_mm"] / 2.0
@@ -3887,7 +3901,7 @@ def harness(D, g, info):
             ("AMK 2WD inverter", pts[0], "plane", None, (1, 0, 0)),
             "the rear phase cable on its inverter's terminals", mirror=True)
     D.joint("clamp", (PC, pts[-1], None, None, None),
-            (GL, pts[-1], None, None, None),
+            (gl_part["rear"], pts[-1], None, None, None),
             "the rear phase cable through its gland", mirror=True)
     # --- front phase cables: out of the enclosure's side, through the
     # front plate into a conduit along the cockpit's side (left; mirrored)
@@ -3945,9 +3959,10 @@ def harness(D, g, info):
                 stub_mm=0.01)
     ge = np.asarray(gl_end["front"], float)
     dgf = unit(D._motor_ports["front"]["gland"][1])
-    for tag, o, z in (("", ge, dgf), (" (R)", mir(ge), mir(dgf))):
-        D.frame(GL, f"front lead{tag}", o, z, ph["od_mm"] + 1.0,
-                stub_mm=0.01)
+    # (on the gland, which moves with its motor: the right run ends on the
+    # right gland's mirrored frame)
+    GL = gl_part["front"]
+    D.frame(GL, "front lead", ge, dgf, ph["od_mm"] + 1.0, stub_mm=0.01)
     D.route_type(name=PHASE_TYPE, kind="cable", od_mm=ph["od_mm"],
                  kg_per_m=ph["kg_m"], material="copper", colour="#e8761b",
                  min_bend_radius_mm=ph["bend_moving_mm"],
@@ -3960,8 +3975,7 @@ def harness(D, g, info):
                 [{"stop": (CO, "phase cable out"),
                   "r": (CO, "phase cable out (R)"), "name": "duct end"}]
                 + [{"via": tuple(map(float, v))} for v in PHASE_FRONT_VIAS]
-                + [{"stop": (GL, "front lead"), "r": (GL, "front lead (R)"),
-                    "name": "gland"}],
+                + [{"stop": (GL, "front lead"), "name": "gland"}],
                 tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
                 fixed_length_mm=PHASE_FRONT_LEN)
     # --- the LV loom: one route, a tree with its wire list (fs_loom) ------
@@ -4224,7 +4238,9 @@ def plumbing(D, g):
     BU = "Coolant bulkhead union (3/4 in)"
     TE = "Coolant tee (3/4 in to 2 x 3/8 in)"
     YR = "Coolant return Y (2 x 3/8 in to 1/2 in)"
-    MF = "Motor coolant fittings (3/8 in x G 1/8)"
+    # (one part per motor, on its motor: each moves with its corner)
+    MFX = {ax: motor_part("Motor coolant fittings (3/8 in x G 1/8)", ax)
+           for ax in ("front", "rear")}
     ZU = (90.0, 130.0)                 # the bulkhead unions: out, in
     XU = 772.0                         # its tail's hex (25 AF) clear of
     #                                    the TS bay's front plate, its
@@ -4312,12 +4328,12 @@ def plumbing(D, g):
     # no room to turn a hose on its 33 mm radius, so the supply's elbow
     # turns it forward and down under the upper wishbone, the return's
     # straight up through the wishbone's triangle)
-    D.part(MF, "aluminum_6061_t6", bought(
-        "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised): "
-        "90 deg elbows, four a side",
-        4 * 15.0, None, "15 g each ESTIMATED", verified=False),
-        mirror=True,
-        mass_g=4 * 15.0)
+    for ax in ("front", "rear"):
+        D.part(MFX[ax], "aluminum_6061_t6", bought(
+            "Goodridge", "3/8 in hose tail, G 1/8 male (6061, anodised): "
+            "90 deg elbows, two a motor",
+            2 * 15.0, None, "15 g each ESTIMATED", verified=False),
+            mirror=True, mass_g=2 * 15.0, on_motor=ax)
     ELBOW = {"stem": 10.0, "r": 7.0, "od": 12.0}
     # (the supply's turned forward and a little down: forward and down at
     # 45 deg it ran onto the brake union's hose end in the cap's ear)
@@ -4335,6 +4351,7 @@ def plumbing(D, g):
     mfit = {}
     tails = {}
     for ax in ("front", "rear"):
+        MF = MFX[ax]
         for k in ("front", "rear"):
             p, d_ = mp[ax][k]
             p, d_ = np.asarray(p, float), unit(d_)
@@ -4455,24 +4472,24 @@ def plumbing(D, g):
     hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
          dm[("front", FS_PORT["supply"])],
          [(800.0, 435.0, 125.0), (230.0, 395.0, 205.0)],
-         joint_a=(TE, t_f[0]), joint_b=(MF, pf_s[0]),
+         joint_a=(TE, t_f[0]), joint_b=(MFX["front"], pf_s[0]),
          clips_at=ca("hose to the front motor"))
     # (out through the sidepod's rear port, low: its port is y 328-380)
     hose(D, "hose to the rear motor", H38, t_r, (1, 0, 0), pr_s,
          dm[("rear", "front")], [(1137.0, 350.0, 105.0)],
-         joint_a=(TE, t_r[0]), joint_b=(MF, pr_s[0]),
+         joint_a=(TE, t_r[0]), joint_b=(MFX["rear"], pr_s[0]),
          clips_at=ca("hose to the rear motor"))
     # each motor -> the return Y
     hose(D, "hose from the front motor", H38, pf_r,
          dm[("front", FS_PORT["return"])],
          y_f, (0, 0, -1), [(220.0, 395.0, 262.0)],
-         joint_a=(MF, pf_r[0]), joint_b=(YR, y_f[0]),
+         joint_a=(MFX["front"], pf_r[0]), joint_b=(YR, y_f[0]),
          clips_at=ca("hose from the front motor"))
     hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
          y_r, (1, 0, 0), [(1300.0, 415.0, 360.0), (1210.0, 412.0, 265.0),
                           (1137.0, 362.0, 240.0), (1060.0, 330.0, 200.0),
                           (900.0, 328.0, 190.0)],
-         joint_a=(MF, pr_r[0]), joint_b=(YR, y_r[0]),
+         joint_a=(MFX["rear"], pr_r[0]), joint_b=(YR, y_r[0]),
          clips_at=ca("hose from the rear motor"))
     # the Y -> the radiator's top tank: in line, straight
     ri = c["rad_in"]

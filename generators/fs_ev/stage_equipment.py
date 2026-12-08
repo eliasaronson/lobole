@@ -45,6 +45,7 @@ import fs_rules as R                 # noqa: E402
 import fs_equipment as EQ            # noqa: E402
 import fs_systems as FS              # noqa: E402
 import stage_systems as SY           # noqa: E402
+import fs_mount as M                 # noqa: E402
 from stage_frame import Receipt      # noqa: E402
 from lobole.client import Client     # noqa: E402
 
@@ -287,9 +288,9 @@ def make_joints(d, EQD, built):
                         "feature_id": fb.get("body_fid") or fb["made_by"],
                         "element": fb["name"]})
                     try:
-                        done = d.request("add_joint", {
-                            "kind": j["kind"], "a": a, "b": b,
-                            "name": f"{j['kind']} {j['why'][:40]} {hand}"})
+                        done = M.add_joint(
+                            d, TOP, j["kind"],
+                            f"{j['kind']} {j['why'][:40]} {hand}", a, b)
                         break
                     except Exception as e:          # noqa: BLE001
                         last = str(e)[:200]
@@ -298,10 +299,10 @@ def make_joints(d, EQD, built):
             if not done:
                 # where they touch (the app finds the faces)
                 try:
-                    done = d.request("add_joint", {
-                        "kind": j["kind"], "a": sides[0][0],
-                        "b": sides[1][0],
-                        "name": f"{j['kind']} {j['why'][:40]} {hand}"})
+                    done = M.add_joint(
+                        d, TOP, j["kind"],
+                        f"{j['kind']} {j['why'][:40]} {hand}", sides[0][0],
+                        sides[1][0])
                 except Exception as e:              # noqa: BLE001
                     last = (last or "") + " | touch: " + str(e)[:200]
             rows.append({"why": j["why"], "kind": j["kind"], "hand": hand,
