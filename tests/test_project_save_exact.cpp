@@ -152,6 +152,30 @@ TEST_CASE("A save leaves a folder a person put in the project alone",
   RemoveTree(root);
 }
 
+TEST_CASE("A save removes a document folder left with no file in it",
+          "[io][save]") {
+  // A document's folders with their files moved out (by hand: git tracks
+  // no directory, so no checkout or clean removes them) stayed through
+  // every save: they hold no index.json, so they were not the format's.
+  const fs::path root = Scratch("shells");
+  const fs::path lob = root / "p.lob";
+  ui::AppState state = Fresh();
+  AddBox(state, "Box");
+  ui::AddPart(state, "Second");
+  Save(state, lob);
+  fs::create_directories(lob / "assemblies" / "document-1195" / "occurrences");
+  fs::create_directories(lob / "parts" / "document-7" / "features");
+  fs::create_directories(lob / "parts" / "notes");
+  std::ofstream(lob / "parts" / "notes" / "todo.txt") << "mine\n";
+  Save(state, lob, /*overwriteExternal=*/true);
+  CHECK_FALSE(fs::exists(lob / "assemblies" / "document-1195"));
+  CHECK_FALSE(fs::exists(lob / "assemblies")); // nothing else was in it
+  CHECK_FALSE(fs::exists(lob / "parts" / "document-7"));
+  CHECK(fs::exists(lob / "parts" / "notes" / "todo.txt"));
+  CHECK(fs::exists(lob / "parts" / "Second" / "index.json"));
+  RemoveTree(root);
+}
+
 TEST_CASE("A save switching between the two forms leaves only the new one",
           "[io][save]") {
   const fs::path root = Scratch("forms");

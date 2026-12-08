@@ -251,8 +251,10 @@ next commit records what went:
 
 Only what the format owns is removed: a folder under `parts/` (or
 `assemblies/`, `drawings/`, `jobs/`, `simulations/`) that holds a
-document's `index.json`, never a symlink, never anything else a person put
-there. `project.json` is written temp + rename like every other file.
+document's `index.json`, or one that holds no file at all however deep (a
+document's folders whose files were moved out by hand: git tracks no
+directory, so no checkout or clean removes them), never a symlink, never
+anything else a person put there. `project.json` is written temp + rename like every other file.
 Tests: `tests/test_project_save_exact.cpp`.
 
 ### A file no save wrote

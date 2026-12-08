@@ -164,12 +164,27 @@ bool WriteRequirements(const AppState& state, const std::filesystem::path& dir,
 constexpr const char* kDocumentKindDirs[] = {"parts", "assemblies", "drawings",
                                              "jobs", "simulations"};
 
+// A folder that holds no file at all, however deep: a document's folders
+// with their files moved out of them by hand. Git tracks no directory, so
+// no checkout or clean removes it; RemoveUnlistedDocuments does, as there is
+// nothing in it to lose.
+bool HoldsNoFile(const std::filesystem::path& p) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end;
+       it.increment(ec))
+    if (it->is_symlink(ec) || !it->is_directory(ec))
+      return false;
+  return !ec;
+}
+
 // A save writes exactly the project
 // (docs/versioning/README.md#a-save-writes-exactly-the-project): a document
 // folder the new project.json does not list -- a document closed, renamed
 // (its folder is its name) or deleted -- is removed. Only what the format
 // owns goes: a folder under a kind directory that holds a document
-// (`index.json`), never a symlink, never anything else a person put there.
+// (`index.json`) or no file at all (HoldsNoFile), never a symlink, never
+// anything else a person put there.
 // Runs after project.json is written, so a torn save leaves a folder the
 // index does not list, never an index naming a folder that is gone.
 void RemoveUnlistedDocuments(const std::filesystem::path& dir,
@@ -186,7 +201,8 @@ void RemoveUnlistedDocuments(const std::filesystem::path& dir,
           std::string(kind) + "/" + entry.path().filename().string();
       if (listed.contains(rel) || entry.is_symlink(ec) ||
           !entry.is_directory(ec) ||
-          !fs::is_regular_file(entry.path() / "index.json", ec))
+          (!fs::is_regular_file(entry.path() / "index.json", ec) &&
+           !HoldsNoFile(entry.path())))
         continue;
       gone.push_back(entry.path());
     }
