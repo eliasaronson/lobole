@@ -126,10 +126,14 @@ the 241 `object` and 19 `any` fields of today's typed rows become types.
 Where the shape differs by kind (a clearance finding, a bend-radius one
 and a clip-spacing one; a sample of a motion study and of a static one),
 it is a `std::variant` of structs, each with its `kind`, or one struct of
-optional fields where the kinds mostly share them. `remote::FreeObject`
-and `remote::AnyValue` are kept for data that is open by nature (a
-user's key/value map, a generator's stamp, a settings blob echoed back),
-and each such field is named, with why, in the gate's baseline.
+optional fields where the kinds mostly share them. No field of today's typed rows is open
+by nature: each `object` is a fixed shape nobody wrote down (a mate's
+`limits`, a requirement's `bound`, a fit's `hole`, a component's
+generator stamp, `get_settings`' keys, which follow the settings table).
+A `batch` call's answer is typed by the method it called. So the gate's
+list of `remote::FreeObject` and `remote::AnyValue` fields starts empty,
+and a field joins it only for data a caller supplied and gets back as
+given, named with why.
 
 ### The generator reads the structs from the source
 
