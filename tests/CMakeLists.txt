@@ -344,7 +344,8 @@ set_source_files_properties(TestPaths.cpp PROPERTIES COMPILE_DEFINITIONS
 include(CTest)
 include(Catch)
 # Discovered cases are individually registered with ctest, so the suite can
-# run parallel (`ctest -j$(nproc)`): every case uses distinct temp filenames
+# run parallel (`ctest -j$(nproc)`): every case uses distinct temp filenames,
+# under its own build tree (TMPDIR, set in TestPaths.cpp),
 # and the golden corpus is read-only.
 #
 # ADD_TAGS_AS_LABELS turns each case's Catch2 tags into ctest LABELS, which is

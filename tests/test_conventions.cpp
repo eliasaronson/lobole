@@ -2863,6 +2863,18 @@ TEST_CASE("a test process sees neither the developer's config nor state",
   CHECK(state != h / ".local" / "state" / "lobole");
 }
 
+TEST_CASE("a test process writes its temp files in its own build tree",
+          "[convention]") {
+  // Two trees running suites at once shared /tmp/<name>.lob, and one
+  // deleted the other's project mid-case (tests/TestPaths.cpp).
+  REQUIRE(TestTempIsOwn());
+  const fs::path tmp = fs::weakly_canonical(fs::temp_directory_path());
+  const fs::path tree =
+      fs::weakly_canonical(fs::path(TestBinaryPath()).parent_path());
+  INFO("temp " << tmp << ", tree " << tree);
+  CHECK(tmp == tree / "test-home" / "tmp");
+}
+
 namespace {
 // Where `open` (an opening bracket) closes in `code`, or npos.
 size_t Closing(const std::string& code, size_t open) {

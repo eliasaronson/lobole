@@ -10,3 +10,6 @@
 // (docs/architecture.md#precompiled-headers).
 const char* TestSourceDir();
 const char* TestBinaryPath();
+// Whether this process moved its temp directory into its build tree
+// (TestPaths.cpp); false only when that directory could not be made.
+bool TestTempIsOwn();
