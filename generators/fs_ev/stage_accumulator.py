@@ -492,7 +492,16 @@ def run_fem(d, rec, ms, masses, cache, recompute, run=True):
     if not recompute and cache.get("key") == key:
         rec.r["studies"] = [dict(x, cached=True) for x in cache["studies"]]
         rec.r["fem_setup"] = cache["setup"]
-        print("   studies: cached")
+        print("   studies: cached (not solved in this run; --recompute or "
+              "--check solves them)")
+        for row in rec.r["studies"]:
+            print(f"   {row['case']}: cached ({row.get('solver')}, solved "
+                  f"in {row.get('wall_s')} s), vm {_vm(row)} MPa (away "
+                  f"from supports "
+                  f"{row.get('max_von_mises_away_from_supports_mpa')}), "
+                  f"structural {row.get('structural_stress_mpa')} MPa FoS "
+                  f"welded {row.get('fos_welded_structural')}, disp "
+                  f"{(row.get('max_displacement_mm') or {}).get('value')}")
         return rec.r["studies"]
     if not run:
         # studies off (fs_studies) and no cache that matches
@@ -1094,8 +1103,9 @@ def main():
 
     with rec.step("FEM: EV 5.5.8 at 40/40/20 g (assembly studies)"):
         run = args.studies or args.check
+        # (--check solves them again: it proves the project, not the cache)
         studies = run_fem(d, rec, ms, rec.r["masses"], cache,
-                          args.recompute and run, run)
+                          (args.recompute or args.check) and run, run)
         rec.r["studies_mode"] = {"solved": run, "cached": any(
             x.get("cached") for x in studies)}
         if any(x.get("state") == FSS.UNCHECKED for x in studies):

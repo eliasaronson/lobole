@@ -528,8 +528,12 @@ def main():
                     "the rest unchecked); a stage last run without them "
                     "runs again with them")
     ap.add_argument("--check", action="store_true",
-                    help="no rebuild: run the studies and checks of each "
-                    "stage that holds studies against its saved project")
+                    help="each stage that holds studies solves every "
+                    "study again (no cached result) and runs its checks "
+                    "against its project")
+    ap.add_argument("--recompute", action="store_true",
+                    help="with --studies: every study stage runs and solves "
+                    "each study again, no cached result reused")
     ap.add_argument("--dry-run", action="store_true",
                     help="run nothing: say which stages are fresh and which "
                     "would run, and write the report from the receipts")
@@ -540,6 +544,13 @@ def main():
             raise SystemExit(f"no stage {s!r}; the stages: "
                              + ", ".join(NAMES) + ", report")
     force = [s for s in args.force.split(",") if s]
+    if force == ["all"]:
+        force = list(NAMES)
+    if args.recompute and not args.studies:
+        raise SystemExit("--recompute solves the studies again: with "
+                         "--studies")
+    if args.recompute:
+        force += [s for s in STUDY_STAGES if s not in force]
     keys = json.load(open(KEYS)) if os.path.exists(KEYS) else {}
     summary = {"stages": [], "rules_edition": "FS Rules 2027 v1.1"}
     t0 = time.time()
@@ -558,6 +569,8 @@ def main():
         stage_extra = list(extra)
         if want_studies and name in STUDY_STAGES:
             stage_extra.append("--studies")
+            if args.recompute:
+                stage_extra.append("--recompute")
         if args.check:
             if name not in STUDY_STAGES:
                 row["ran"] = False

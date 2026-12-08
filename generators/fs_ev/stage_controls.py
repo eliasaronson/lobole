@@ -977,8 +977,12 @@ def run_static(d, name, partname, mesh, material, supports, loads, cache,
     key = hashlib.sha1(json.dumps(setup, sort_keys=True,
                                   default=str).encode()).hexdigest()
     if not recompute and key in cache:
-        print(f"   {name}: cached")
-        return dict(cache[key], cached=True)
+        c = cache[key]
+        print(f"   {name}: cached (not solved in this run), vm "
+              f"{c.get('max_von_mises_mpa')} MPa, FoS "
+              f"{c.get('factor_of_safety')}, disp "
+              f"{c.get('max_displacement_mm')} mm")
+        return dict(c, cached=True)
     if not RUN_STUDIES[0]:
         # studies off (fs_studies) and no cache that matches
         return {"state": FSS.UNCHECKED, "study": name, "cached": False,
@@ -1658,7 +1662,8 @@ def main():
                 "state"] == "fail" else "DID NOT FAIL"}]
 
     RUN_STUDIES[0] = args.studies or args.check
-    args.recompute = args.recompute and RUN_STUDIES[0]
+    # (--check solves them again: it proves the project, not the cache)
+    args.recompute = (args.recompute or args.check) and RUN_STUDIES[0]
     if True:
         with rec.step("T 6.1.10 brake pedal 2 kN, T 5.7.3 head restraint "
                       "890 N (static FEM)"):

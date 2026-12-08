@@ -8,9 +8,13 @@ geometry is iterated builds and checks the geometry and skips them.
 
     --studies     solve every study whose cached result does not match
     --recompute   (with --studies) solve them all again
-    --check       open the stage's saved project instead of building it,
-                  and run its studies and checks against it (build.py
+    --check       open the stage's saved project instead of building it
+                  (frame, aero; the others rebuild theirs) and SOLVE every
+                  study again against it, no cached result reused (build.py
                   --check runs each stage so)
+
+A cached result a stage reports is printed with its numbers and marked
+`cached`, so a run that solved nothing says so and what it reused.
 
 With studies off, a study whose cache key still matches the geometry and
 set-up is reported as its cached result, marked `cached`; one that does
@@ -31,8 +35,9 @@ def add_args(ap):
     ap.add_argument("--recompute", action="store_true",
                     help="with --studies: solve every study again")
     ap.add_argument("--check", action="store_true",
-                    help="open the saved project, run the studies and "
-                    "checks against it; no rebuild (implies --studies)")
+                    help="the saved project, its studies solved again (no "
+                    "cached result) and its checks run against it "
+                    "(implies --studies --recompute)")
     # kept so an old command line still reads; studies are off anyway
     ap.add_argument("--no-studies", action="store_true",
                     help=argparse.SUPPRESS)
@@ -46,7 +51,9 @@ class Studies:
         self.path = path
         self.run = bool(getattr(args, "studies", False) or
                         getattr(args, "check", False))
-        self.recompute = bool(getattr(args, "recompute", False)) and self.run
+        # --check proves the saved project: every study solved again
+        self.recompute = bool(getattr(args, "recompute", False) or
+                              getattr(args, "check", False)) and self.run
         self.cache = {}
         if os.path.exists(path):
             try:
@@ -61,6 +68,9 @@ class Studies:
         r = self.cache.get(section, {}).get(key)
         if r is not None:
             self.reused.append(key)
+            print(f"   {section} study: cached (not solved in this run; "
+                  f"--recompute or --check solves it): "
+                  + (", ".join(_numbers(r)) or "no numbers"), flush=True)
             return dict(r, cached=True)
         return None
 
@@ -94,6 +104,35 @@ def result_of(rows, ok):
     if any(r.get("state") == UNCHECKED for r in rows) or not rows:
         return UNCHECKED
     return "pass"
+
+
+_READS = ("fos", "factor_of_safety", "von_mises", "displacement",
+          "stress", "deflection")
+
+
+def _numbers(row, path="", out=None, limit=16):
+    """The strength numbers a cached row holds (its FoS, stresses and
+    displacements, by their path in the row), for the line that says it
+    was reused."""
+    out = [] if out is None else out
+    if isinstance(row, dict):
+        for k, v in row.items():
+            if len(out) >= limit:
+                break
+            p = f"{path}.{k}" if path else str(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and \
+                    any(r in str(k).lower() for r in _READS):
+                out.append(f"{p} {round(v, 3)}")
+            elif isinstance(v, dict) and set(v) >= {"value"} and any(
+                    r in str(k).lower() for r in _READS) and isinstance(
+                        v["value"], (int, float)):
+                out.append(f"{p} {round(v['value'], 3)}")
+            elif isinstance(v, (dict, list)):
+                _numbers(v, p, out, limit)
+    elif isinstance(row, list):
+        for i, v in enumerate(row[:8]):
+            _numbers(v, f"{path}[{i}]", out, limit)
+    return out
 
 
 def _jsonable(o):
