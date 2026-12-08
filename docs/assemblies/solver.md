@@ -200,7 +200,12 @@ runs over the rows of J):
 A mate is redundant only when **all six** of its rows are dependent: a planar
 four-bar's closing joint has three structurally-zero rows (a loop of parallel
 axes says nothing about z or tilt) while being the joint that makes it a
-linkage.
+linkage. Only a cut mate's own rows count toward it: J also has a row per
+relation inside the loop and per pinned DOF, below the cut rows, and those
+can be dependent too — two relations over the same pair of mates that
+disagree, as a suspension's heave and roll gears both kept by its base
+configuration. Counting one of them against a mate indexed past the
+per-mate table and corrupted the heap.
 
 DOF comes from the rank, not from a Grübler/Kutzbach count: a planar
 four-bar in 3D scores 6·3 − 5·4 = −2 ("over-constrained") by Grübler, while

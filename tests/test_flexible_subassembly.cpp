@@ -558,3 +558,51 @@ TEST_CASE("Relations over several mates cross into a flexible unit and move "
   REQUIRE(r.top.SetActiveConfiguration(cfg.id));
   CHECK(r.top.RelationSuppressed(rel));
 }
+
+// Regression: the car's rear suspension, placed flexible under its base
+// configuration, aborted the app in the motion study's first solve (heap
+// corruption). Its two configurations each suppress one of two gear
+// relations over the same pair of mates (heave, roll); the base keeps both,
+// and inside a mate LOOP a relation is a row of the loop solve. The two
+// disagree, so a relation row was rank-dependent, and the rank count
+// indexed its per-cut-mate table by that row: past its end. The smallest
+// such unit: a crank held by two revolutes on one axis (one of them the
+// loop's cut) and both relations between them.
+TEST_CASE("A flexible unit whose base keeps two disagreeing relations in a "
+          "loop runs its study",
+          "[assembly][motion][solver]") {
+  Rig r = MakeRig(false, /*withChain=*/false);
+  Mate second;
+  second.type = MateType::Revolute;
+  second.name = "crank, again";
+  second.a = Origin(r.housingOcc);
+  second.b = Origin(r.crankOcc);
+  second.flipped = false;
+  const uint64_t again = r.sub.AddMate(second);
+  std::vector<uint64_t> rels;
+  for (const double ratio : {-1.0, 1.0}) {
+    Relation g;
+    g.kind = RelationKind::Gear;
+    g.name = ratio < 0 ? "heave" : "roll";
+    g.mateA = r.crankMate;
+    g.mateB = again;
+    g.ratio = ratio;
+    rels.push_back(r.sub.AddRelation(g));
+  }
+  // Each configuration keeps one; the base, which the placement runs
+  // under, keeps both.
+  r.sub.AddConfiguration("heave").suppressedRelations.push_back(rels[1]);
+  r.sub.AddConfiguration("roll").suppressedRelations.push_back(rels[0]);
+  REQUIRE(r.Unit().configurationId == 0);
+
+  MotionStudy s;
+  s.driverMate = r.crankMate;
+  s.driverPath = {r.unitOcc};
+  s.from = -0.09;
+  s.to = 0.09;
+  s.samples = 9;
+  s.checkClash = false;
+  const motion::Result res = motion::Run(r.top, r.Parts(), r.Subs(), s);
+  REQUIRE(res.error.empty());
+  REQUIRE(res.samples.size() == 9);
+}

@@ -908,9 +908,15 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     const Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(jac.transpose());
     const int rank = static_cast<int>(qr.rank());
     sol.dof = cols - rank;
+    // Only a cut mate's own six rows count toward its redundancy. The
+    // relation and pin rows below them can be dependent too (two relations
+    // over the same pair of mates that disagree), and indexing by one of
+    // them ran past the table: the heap corruption a car's suspension,
+    // placed flexible under a base keeping two such relations, aborted on.
     const auto& perm = qr.colsPermutation().indices();
     for (int i = rank; i < static_cast<int>(perm.size()); i++)
-      dependentRows[static_cast<size_t>(perm[i]) / 6]++;
+      if (perm[i] < cutRows)
+        dependentRows[static_cast<size_t>(perm[i]) / 6]++;
     if (tilting) {
       // The mobility of the mechanism the tilt made, with the tilt HELD:
       // only the joint columns count.
