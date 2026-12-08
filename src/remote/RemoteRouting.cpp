@@ -237,11 +237,16 @@ static constexpr MethodDoc RoutingMethods[] = {
      "stand (its part keeps the last good run).",
      "", Deferrable,
      "routes:{id:int, name:string, kind:string, nodes:object[], "
-     "length_mm?:number, checks?:object[], part_id:int, occurrence:int, "
-     "configuration:string, error?:string, type?:string, "
-     "section?:object, bends?:object[], diameter_mm:number, "
-     "wall_mm:number, former_radius_mm?:number, min_radius_mm?:number, "
-     "min_bend_radius_mm:number}[], errored_routes:object[]"},
+     "part_id:int, occurrence:int, configuration:string, "
+     "diameter_mm:number, wall_mm:number, min_bend_radius_mm:number, "
+     "length_mm?:number, former_radius_mm?:number, min_radius_mm?:number, "
+     "bends?:object[], checks?:object[], type?:string, section?:object, "
+     "error?:string, length_mode?:string, segments?:object[], "
+     "slack_pct?:number, fixed_length_mm?:number, "
+     "max_unsupported_mm?:number, clearance_mm?:number, taut_mm?:number, "
+     "reach_mm?:number, branches?:object[], wires?:object[], "
+     "sleeve?:string, fill?:number, mass_g?:number, "
+     "steered?:object[]}[], errored_routes:object[]"},
     {"list_route_types",
      "The route-type library (docs/assemblies/routing.md#route-types): the "
      "built-in entries, each with the datasheet it came from (`source`, "
