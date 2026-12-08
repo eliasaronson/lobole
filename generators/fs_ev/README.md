@@ -13,9 +13,10 @@ measures is the app's; what the generator computes itself is labelled so.
 
 What is not built yet (the inverter's vendor STEP, the envelopes the
 datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
-what the dynamics round left (the front roll centre's migration, the
-motor's rear end against two links, the wing under braking, the
-followers of the moved parts) in [its own](../../docs/plans/fs-dynamics.md).
+what the dynamics round left (the front roll centre's migration, the roll
+damping and the bars' span, the setup the solve would now choose, the
+front coolant tails, motor lead and brake hose over the motion) in [its
+own](../../docs/plans/fs-dynamics.md).
 
 ## Running it
 
@@ -1025,7 +1026,9 @@ bolt, every bolt in its clevis, every tab on the frame) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
 
-**No pair is left to resolve** (`car.json` `clash.to_resolve` 0). The
+**No pair is left to resolve** (`car.json` `clash.to_resolve` 0; the
+followers round cleared the 78 the dynamics round left: "The followers
+round in the car"). The
 bodywork round's eight (the rear wing's pylons and the nose and the
 undertray in the new frame, the undertray in both rear tires, the master
 cylinders in the nose, the seat in the firewall's two layers) went with
@@ -1066,6 +1069,10 @@ suspension's own study; a study cannot be driven from the car's assembly).
 `renders/dyn-round/` (`closeups.py --prefix renders/dyn-round/dyn`): the
 dampers front and rear on their rockers, the pickups, the rear plane from
 behind, the front corner's inboard end, the front motor's coolant.
+`renders/fol-round/` (`closeups.py --prefix renders/fol-round/fol`, and
+`fol_rocker_tab`, `fol_rear_bay_side`, `fol_front_hoses`): the followers
+round's areas (the front rocker and its pivot's notched tab, the motors'
+hoses, the rear bay's clips, the footwell cover, the rear plane).
 
 ## The systems
 
@@ -1256,14 +1263,21 @@ run outboard of the radiator through two P-clips each on the shroud's
 outboard wall (holding them straight along it: one clip let the run
 swing into the radiator), out through the sidepod's inlet and between
 the tie rod and the upper wishbone's rear leg to the cap; the supply
-low, the return high, so they do not cross at the ports. The rear pair
-are clipped to the rear bay's first diagonal, each clip's hose along the
-tube (a P-clip's ear stands square to its hose: a hose across the tube
-put the ear's screw in it), out of the sidepod's rear port; at the rear
-motor the fittings are 90 deg elbows (the supply's turned forward and
-down, under the upper wishbone; the return's straight up through its
-triangle), because inboard of the cap the pushrod, the rocker and the
-damper leave no room to turn a hose on 33 mm.
+low into the cap's rear port, the return high out of its front port over
+it (the ports at 20 / 160 deg), so they do not cross. The rear pair are
+clipped along the rear bay's rails, each clip's hose along the tube (a
+P-clip's ear stands square to its hose: a hose across the tube put the
+ear's screw in it): the supply on the lower rail behind the first post,
+out of the sidepod's rear port low, under the brake hose and up over the
+lower wishbone's front leg; the return beside the upper rail behind the
+second post, aft over the damper and its reservoir, down outboard of the
+rocker and behind the upper wishbone's rear leg, and forward outboard of
+the catch can and under its guard into the sidepod. Every motor fitting
+is a 90 deg elbow (the front ones turned aft, the rear supply's forward
+and a little down, over the brake union in the cap's ear, the rear
+return's up and a little aft, off the upper wishbone's rear leg over
+it): a straight fitting pointing inboard turned each hose back on
+itself.
 
 **Over travel and lock** (`stage_systems.routes_over_motion`,
 `systems.json` `cooling_hoses`): each motor hose is two routes at its last
@@ -1280,21 +1294,19 @@ fittings sit in the systems at static, not on the upright), free from its
 clip to the fitting (its via points are where it lies at static, not what
 holds it) at its cut length. It must reach with 2 % to spare over the
 shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
-tighter than 33 mm and keep 10 mm off the wheel. The rear tails pass (the
-supply 367 mm against a reach of 340 at most, its tightest bend 61 mm; the
-return 532 against 390, 70 mm), as they did by the generator's own loop.
-**The front tails are cut to length** (`fs_systems.TAIL_LEN`: 660 and
-620 mm from the shroud's clip; taut through their points they were 560
-and 525, and the shortest run keeping 33 mm is 589-617 mm over the
-motion). Over the travel and the lock they reach with 7 / 5 % to spare,
-bend no tighter than 33.3 mm and stay 23-26 mm off the wheel. At static
-the 100-130 mm more lies in the sidepod's nose beside the radiator: the
-sidepod's front is out at |y| 480 (it was 465, which left 21 mm between
-the radiator's side and the wall), and the app's solve holds each tail
-off its neighbours (`clearance_mm` 2.5 / 3.5, `fs_systems.TAIL_CLEAR_MM`:
-the P-clip holds it 1.8 mm off the radiator's side plate, and the solve
-takes it 2.6 / 4.0 mm clear from there). Their via points stay: without
-them the runs fold into the radiator (-9 mm). The harness round's tries,
+tighter than 33 mm and keep 10 mm off the wheel. **As the followers round
+left them** (`systems.json`, the T 7.2 row): the rear return passes (375
+mm against a reach of 310 at most, its tightest bend 36.6 mm); the rear
+supply reaches (279 against 246) but bends on 26 mm at a pose; the front
+tails are cut to 502 / 587 mm from the shroud's clip (the shortest run
+keeping 33 mm is 490 / 574 at most over the travel and the lock) and fold
+at static (19.8 / 15.7 mm) where the length the lock needs lies. At static
+the route reports also read the rear supply's tightest bend 18 mm and the
+front return 1.6 mm off the sidepod (a 5 mm row), so T 7.2 fails; the
+front tails' slack still lies in the sidepod's nose beside the radiator
+(`fs_systems.TAIL_CLEAR_MM` holds them off it), their vias by the shroud
+stay (without them the runs fold into the radiator, -16 mm). What is left
+is the plan's (docs/plans/fs-dynamics.md). The harness round's tries,
 before the sidepod moved (`scratch/fs_ev/friction-harness.md`):
 
 - **clipped along the upper wishbone** (a clip on its rear or front leg
@@ -3142,15 +3154,26 @@ reads under the app's.
 | corner in motion (the app, `corner.json`) | least | bound |
 |---|---|---|
 | a wheel to anything (T 2.6.4) | 7.4 mm: the front rim and the lower wishbone at full bump and lock | 5 |
-| the front end cap and the tie rod | **1.5 mm** at full rebound and lock | 2 |
-| the rear motor and the damper's spring | **-0.5 mm** over the travel and the roll | 2 |
+| the rear motor and the damper's spring | 2.2 mm over the travel (2.4 to the front's 7.5 on the left: the spring's helix is one hand on both sides) | 2 |
+| the front motor and end cap and the upper wishbone | 2.4 mm at full bump and lock | 2 |
+| the front motor and end cap and the tie rod | 2.8 mm at full rebound and lock | 2 |
 | every other pair | passes | 2 |
 
-The search's model of the motor is not the app's: it read the front cap
-and the upper wishbone's front leg 0.6 mm over the app (the search held
-the leg 3.8 mm off; the app reads it clear) and the rear spring 3.5 mm
-over it, and it holds the rear in heave only (the app's roll study fails
-the same pair). Both open pairs are the plan's (docs/plans/fs-dynamics.md).
+**The end cap's rim and the sleeve's end** (the followers round): the cap
+seats on the last millimetre of the sleeve's end face (`corner_mounting.
+CAP_RO`, r 50 against the sleeve's 51.5), its rim bevelled 2 mm, and the
+sleeve's outer edge is chamfered 1.5 x 6 mm (`corner_upright.MACH
+"sleeve_end_chamfer"`): the tie rod at full rebound and lock went from
+1.5 to 2.8 mm and the upper wishbone's front leg, its front pivot slid 4
+mm forward along its axis (below), keeps 2.4.
+
+**The search's model against the app's**: the search read the front leg
+and the cap ~1 mm over the app and the rear spring 3.6 mm over it (the
+spring's coils and the rear cover's rim as built); the rocker search
+holds the spring that much further off the motor
+(`fs_hardpoints.SPRING_MODEL_OVER`), and the rear damper stands 8 mm
+further inboard along the rocker's axis (`doff` -40, no kinematic number
+changes), which took the pair from -0.5 to 2.2.
 
 The coolant ports moved to 20 / 160 deg (they were at 70 / 110, either
 side of the top, where the front upper wishbone's front leg swept their
@@ -3368,7 +3391,9 @@ lets each pivot axis yaw in plan (`PLAN_SLOPE_MAX`).
   and 8 deg of steer, not at lock). So the car carries the -16.2: a
   migration 1.2 mm per degree over, every other front target held, the
   legs clear. What would close it is the end cap's rim (a smaller rim at
-  the sleeve's end, a chamfer on the sleeve) or a shorter motor.
+  the sleeve's end, a chamfer on the sleeve: built in the followers round,
+  "The corner in motion", ~1 mm more for the leg) with stage A searched
+  again, which has not been run, or a shorter motor.
 - **Rear**: the rear bay's plane widened from 240 to 290
   (`fs_frame.REAR_HALF`) and the rear upper pivot at `uca_dx` 95, inside
   the posts' zone (at 120 it stood 56 mm ahead of the rear plane, past
@@ -3469,14 +3494,15 @@ app's):
 |---|---|---|---|
 | ride frequency | 3.67 Hz front, 3.42 rear | 3.5 / 3.25 +- 0.2 | pass |
 | front jounce, 1.5 g braking at top speed with its downforce | 13.9 mm | <= 25 | pass |
-| front wing's clearance in that case | **3.6 mm** (static 35.5, the axle 20.0 down with the tires, the pitch 0.82 deg) | >= 10 | **fail** |
+| front wing's clearance in that case | 10.5 mm (static 42.5, the axle 20.1 down with the tires, the pitch 0.82 deg) | >= 10 | pass |
 | roll gradient at the suspension | 0.48 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.4 % (neutral 48.7) | neutral + 2 +- 1.5 | pass |
 | its span over the arms' holes | **49.7 - 51.5 %** | reaches 46 and 54 | **fail** |
 | low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.83 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
 | high-speed damping, past the knee | 0.32-0.39 | 0.35 +- 0.05 | pass |
 | wheel hop's damping (15.4 Hz) | 0.29 / 0.33 | >= 0.25 | pass |
-| roll damping at the low-speed setting | **1.00** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
+| roll damping at the low-speed setting | **0.99** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
+| the setup is the solve's | **no**: the solve now takes an 18FS300 at the rear (collar 40) and bars of 8.5 / 9.0 mm | the same | **fail** |
 | understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.005 / +0.006 / +0.008 deg/g | 0 to +1 | pass |
 | the limit: front first by | 1.4 / 1.6 / 1.9 % at 10 / 20 / 30 m/s | 0-3 % | pass |
 | the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.8 mm; 1.5 / 3.2 mm; 141 / 68 MPa | | pass |
@@ -3492,16 +3518,31 @@ and reports it). The sensitivity to the tire's load sensitivity (6 / 12 / 20 % p
 static load): the limit stays front-first, 0.8-2.6 %; the understeer
 gradient stays under 0.01 deg/g.
 
-**What fails, and why**: the front wing's clearance under braking wants
-the front's wheel rate ~62 N/mm (a spring of ~86 N/mm at 0.85): Hyperco's
-FS line ends at 78.8, and the longer 36 mm springs (Öhlins' 18077,
-Cane Creek's) do not fit the body's thread at this damper's length; the
-lever is the wing's height (~6.4 mm) or a custom spring. The roll's
-damping ratio with the ride's low-speed ratios on their targets is ~1.0:
-the sprung roll inertia is light for the stiffness (the corners hold 25 of
-the car's 42 kg m^2 about its CoG); the solve takes the clicks that miss
-the damping rows least (`solve`, the low-speed aims lowered up to the
-tolerance). Both are in `docs/plans/fs-dynamics.md`.
+**The front wing's clearance under braking** is held by the wing's
+height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
+spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
+36 mm springs do not fit the body's thread at this damper's length. The
+wing went up 7 mm (`fs_aero.GROUND_MIN` 52): its lowest point is 42.5 mm
+at static and 10.5 mm over the road at 1.5 g from top speed. (The braking
+case read `fs_dynamics`' 35.5 mm fallback until the followers round: the
+car stage ran it before it measured the ground clearance; it reads the
+front wing's own lowest point now, `ground_clearance.front_wing_lowest_mm`.)
+
+**What fails, and why** (they stay failing rows, the targets unmoved):
+- **The roll's damping ratio, ~0.99 against 0.6-0.9**: with the ride's
+  low-speed ratios on their targets the sprung roll inertia about the roll
+  axis (~31 kg m^2: the corners hold 25 of the car's 42 about its CoG) is
+  light for the roll stiffness the gradient asks. Damping that suits the
+  ride over-damps the roll; only the targets, or the inertia, can move.
+- **The bars' span, 49.7-51.5 % against reaching 46 and 54**: bars as small
+  as the gradient and the distribution want (the springs carry 585 / 547 N
+  m/deg of the axles' roll stiffness, the bars ~100 / 14) cannot move the
+  distribution far from any hole; stiffer bars run softer would, at the
+  gradient's cost.
+- **The setup is not the solve's any more**: on the car after the
+  followers round the solve takes an 18FS300 at the rear (collar 40), the
+  front bar 8.5 and the rear 9.0 mm; `SETUP` keeps the 350s and 9.0 / 6.0
+  (the springs are the car owner's call, `docs/plans/fs-dynamics.md`).
 
 **Readers**: `fs_tilt` takes its spring rates and bars from `SETUP`
 (`fs_dynamics.bar_roll_stiffness`); `fs_laptime` scales its MU in the
@@ -3511,39 +3552,69 @@ at 5 m/s, 0.92 at 20, 0.88 at 35), and its sensitivity table has the
 distribution +-2 %; `laptime.json` `lat_grip` gives skidpad, autocross and
 endurance with it and without.
 
-### The dynamics round in the car (2026-12-07)
+### The followers round in the car (2026-12-08)
 
-The car with this round's suspension, frame and springs: **254.5 kg**
-(255.2 with the allowance; 251.4 before: the frame +1.9 with its rung,
-posts and thicker rear rails, the solid bars and the springs), **329.5
-with the driver, CoG z 260.7, 46.7 % front**; the tilt's front lifts at
-63.9 deg. The rules report: 135 of 141 pass; EV 4.10.8 as before, and T
-13.1.6 / EV 4.8.3 newly, the push bar's board no longer held by its
-eyes on the wider rear plane (`equipment.json` `app.attachment`); of the
-extra rows the brake hoses (T 6.1.8), the coolant hoses (T 7.2), the front
-motor leads, the corner in motion and three dynamics rows fail.
+The dynamics round moved the corners, the rockers, the dampers and the
+rear plane (290 wide, an N-truss) and left 78 pairs in the car's clash
+sweep, each a follower still at its old place; this round re-laid or
+re-anchored them by position, each on its member (`fs_systems.member`
+"@x") or derived from what it follows:
 
-**The clash sweep reads 78 pairs to resolve**, each the follower of a
-moved part (`car.json` `clash.exact`, class TO RESOLVE):
+- **The front rocker and the upper front pivot's tab**: the rocker search
+  held the moving parts 22 mm off each pivot, not off its tab: the damper
+  eye's bolt, its outrigger and the rocker's damper arm stood in the
+  tab's ear. Stage C now holds each pivot's tab as built (its ears, each
+  ear's plate to its tube, the bolt with its head and nut:
+  `fs_hardpoints.pivot_tab_rods`) off every moving part with the eye's
+  bolt over the travel; the front rocker re-searched (its pushrod point
+  at (57, 270, 335)), the upper front pivot slid 4 mm forward along its
+  axis (no kinematic number moves) and the tab notched round the bolt,
+  the outrigger and the arm (`fs_suspension.eye_bolt_notch`). The front
+  ARB's bearing sits 40 mm inboard of its arm (it stood 4 mm into the
+  bulkhead's upper support at 20).
+- **The motor's rear end**: the end cap on the sleeve's last millimetre,
+  the sleeve's edge chamfered ("The corner in motion"); the rear damper 8
+  mm further inboard along the rocker's axis, its frame tab notched round
+  its head.
+- **The coolant hoses**: 90 deg elbows on all four motors (the straight
+  front fittings turned each hose back on itself); at the front the supply
+  takes the rear port and the return the front one over it; at the rear
+  the hoses' last clips are on the bay's lower rail (the supply) and
+  beside its upper rail (the return, outboard of the catch can and over
+  the damper's reservoir), not at fixed points on the bay's first
+  diagonal, which now stands at the first post.
+- **The brakes**: the rear unions on the bay's first post behind the
+  firewall (on the diagonal they stood ahead of it and the hard lines
+  crossed the firewall's panel), the rear hose cut to 248 mm, the front
+  to 396.5.
+- **The harness and the TS**: the front duct ends ahead of the footwell's
+  third diagonal and the motor lead leaves it outboard through vias behind
+  the pushrod; the footwell cover stands behind the moved post, strapped
+  to it; the rear phase cable crosses the bay between its third post and
+  the next diagonal; the IMD's and the firewall's ground studs, the TSAC's
+  strap and the firewall's stand-offs off the bay's first diagonal and the
+  catch can's guard; the LV loom over the harness plane's V to the
+  junction box, no clips on the rear upper rails (the TS cover lies on
+  them) and no fin into another tube (`fs_loom._fin_meets_tube`).
+- **The rest**: the push bar's board as wide as its tabs (T 13.1.6, EV
+  4.8.3 pass again); the rear jacking bar's stubs at |y| 150, outboard of
+  the outer diagonals' feet (the "centre diagonal" the sweep named was the
+  outer pair's, the two blobs' mean at y 0); the rear wing stays' lower
+  clevises at z 415, over the pylons' frame clevises; the suspension's
+  tabs cut round bolted tubes too.
 
-- the front motor's coolant tails, laid through their old points to the
-  ports' new places (20 / 160 deg), cross each other and the front
-  damper's body and spring; the rear tails meet the rear upper wishbone
-  and a brake hose's end (`fs_systems.TAIL_VIAS`);
-- the front rocker and the damper eye's long bolt against the front upper
-  wishbone's front pivot's tab and its bolt (the rocker's damper arm,
-  pitched 20 deg down, passes the tab: the search held the moving parts
-  22 mm off each pivot, not off its tab's ears);
-- the front motor lead (phase cables) against the pushrod;
-- the footwell cover against the frame and the upper front pivot's tab
-  (the post it is clamped to moved back 47 mm);
-- the rear bay's harness clips, stud tabs, P-clips, spacers and the LV
-  harness at their old fixed points against the panel's members, which
-  moved out 50 mm, and the firewall's stand-offs against the new rear
-  floor post;
-- the rear jacking bar against the N's centre diagonal, a rear wing
-  stay's clevis against its mount, the ARB journals' 61802 against the
-  frame (0.03 cm^3), two M12 heads in the front side panels.
+The car: **254.5 kg** (255.2 with the allowance), **329.5 with the driver,
+CoG z 260.8, 46.7 % front**; the tilt's front lifts at 63.8 deg. The rules
+report: 137 of 141 pass (135 + T 13.1.6 and EV 4.8.3), EV 4.10.8 fails as
+before, three are not checkable. **The clash sweep has nothing to
+resolve** (`car.json` `clash.to_resolve` 0; 81 designed overlaps, 1019
+touching pairs). Of the extra rows, the corner in motion passes again;
+failing: three dynamics rows (above), T 6.1.8's front brake hose (it
+bends on 50.2 mm against 50.8 at 396.5 mm, the length it needs to reach
+with 2 % to spare), T 7.2 (the coolant tails, "Cooling") and the front
+motor leads over the motion (265 mm against a reach of 259; a fold of
+31 mm against 43 at a pose, its vias close for its bend). Renders of the
+changed areas: `renders/fol-round/`.
 
 ## What the app cannot do, and what the generator does instead
 
@@ -3607,7 +3678,3 @@ moved part (`car.json` `clash.exact`, class TO RESOLVE):
   ([The accumulator](#cooling)). The endurance map is flat between 35 and
   45 kW once the derate governs (204.7-205.7 points): 35 kW keeps its
   margin.
-- **The front wing's clearance under braking**: at 1.5 g from top speed
-  the front wing would come within 3.6 mm of the ground on the springs the
-  ride targets choose ([Dynamics](#dynamics)): a stiffer spring than the
-  catalogue's, a packer, or the wing ~6.5 mm higher (aero's).
