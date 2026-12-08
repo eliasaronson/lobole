@@ -6,8 +6,8 @@
 #include "cad/CADMaterials.h"
 #ifdef HAVE_CAM
 #include "core/cam/CamFeeds.h"
-#include "core/tube/Rules.h"
 #endif
+#include "core/tube/Rules.h"
 
 #include <algorithm>
 #include <cmath>
