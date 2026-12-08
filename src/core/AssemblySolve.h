@@ -58,7 +58,8 @@ struct SolveReport {
 
   // ---- A6: what the numeric loop pass found -------------------------------
   // All zero/empty on a loop-free assembly, which never enters that pass.
-  int loopMates = 0;       // mates that closed a loop (the cut set)
+  int loopMates = 0;       // the cut set, and the fastened mates judged inside
+                           // a rigid cluster; never a joint
   int dof = 0;             // degrees of freedom left in the looped components
   bool loopsClosed = true; // every loop reached its tolerance
   double residualMm = 0.0; // worst remaining closure error, mm
@@ -411,16 +412,6 @@ SolveReport Solve(AssemblyDocument& asmDoc, const PartResolver& partById,
 // How many times Solve has run in this process: what a test counts to show
 // `leave_at` poses with one solve rather than a walk.
 uint64_t SolveCount();
-
-// The rigid-cluster solve, a prototype behind LOBOLE_SOLVER_CLUSTERS=1,
-// default off (docs/plans/joints-as-mates.md#the-solver-first-rigid-clusters):
-// fastened mates and the fixed occurrences form rigid clusters before the
-// loop problem is built, a fastened mate inside one cluster is judged once in
-// closed form and never enters the loop problem, and the loop pass splits at
-// anchored clusters. `SetSolverClusters` overrides the environment for a test
-// (nullopt = back to the environment).
-bool SolverClusters();
-void SetSolverClusters(std::optional<bool> on);
 
 // ---- Flexible sub-assemblies (v129) ----------------------------------------
 // (docs/assemblies/README.md#flexible-sub-assemblies)

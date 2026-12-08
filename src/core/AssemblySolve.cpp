@@ -2045,18 +2045,7 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
 }
 
 namespace {
-// ---- The rigid-cluster prototype and the solver trace ----------------------
-// LOBOLE_SOLVER_CLUSTERS=1 turns the rigid-cluster solve on
-// (SolverClusters in AssemblySolve.h). A test overrides it per process, and
-// the shadow comparison (LOBOLE_SOLVER_SHADOW) per thread.
-std::atomic<int> g_clustersOverride{-1};
-thread_local int t_clusters = -1;
-thread_local bool t_inShadow = false;
-
-bool EnvFlag(const char* name) {
-  const char* v = std::getenv(name);
-  return v != nullptr && *v != '\0' && std::string(v) != "0";
-}
+// ---- The solver trace ----------------------------------------------------
 
 // LOBOLE_SOLVER_TRACE: one JSON line per solve that had a loop to close,
 // to stderr ("1") or appended to the file it names.
@@ -2121,31 +2110,12 @@ double ClosureMm(const glm::dmat4& wa, const glm::dmat4& fa,
 }
 } // namespace
 
-bool SolverClusters() {
-  if (t_clusters >= 0)
-    return t_clusters == 1;
-  const int o = g_clustersOverride.load();
-  if (o >= 0)
-    return o == 1;
-  // On unless LOBOLE_SOLVER_CLUSTERS=0 (the shadow pass compares the two).
-  static const bool env = [] {
-    const char* v = std::getenv("LOBOLE_SOLVER_CLUSTERS");
-    return v == nullptr || std::string(v) != "0";
-  }();
-  return env;
-}
-
-void SetSolverClusters(std::optional<bool> on) {
-  g_clustersOverride.store(on ? (*on ? 1 : 0) : -1);
-}
-
 static SolveReport SolveCore(AssemblyDocument& asmDoc,
                              const PartResolver& partById,
                              const AssemblyResolver& asmById,
                              const Driven& driven, bool diagnose) {
   SolveReport report;
   const auto tStart = std::chrono::steady_clock::now();
-  const bool clusters = SolverClusters();
   // The active configuration's held DOFs (v101) stand in for the mates' own
   // values for the whole solve — placement, relations, the loop pass — and
   // the authored values go back at the end. An overlay, never an edit: the
@@ -2379,11 +2349,11 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     loop.anchor.emplace_back(occId, at);
   };
 
-  // Rigid clusters (SolverClusters): union-find over occurrences, joined by
-  // every fixed occurrence (one ground cluster, root 0) and by every fastened
-  // mate that PLACES a side. A fastened mate that then finds both sides in
-  // one cluster cannot move anything: it is judged in closed form after the
-  // loop pass and never enters the loop problem.
+  // Rigid clusters (docs/assemblies/solver.md#rigid-clusters): union-find over
+  // occurrences, joined by every fixed occurrence (one ground cluster, root 0)
+  // and by every fastened mate that PLACES a side. A fastened mate that then
+  // finds both sides in one cluster cannot move anything: it is judged in
+  // closed form after the loop pass and never enters the loop problem.
   std::unordered_map<uint64_t, uint64_t> cparent;
   const std::function<uint64_t(uint64_t)> cfind = [&](uint64_t x) {
     auto it = cparent.find(x);
@@ -2411,9 +2381,9 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     }
 
   // Propagate to a fixpoint, anchoring the lowest-id occurrence of each
-  // still-unplaced floating component in between. With clusters on, the
+  // still-unplaced floating component in between. The
   // fastened mates go first, to a fixpoint, before each mate that moves
-  // places anything: a cluster is then as large as the welds make it.
+  // places anything: a cluster is then as large as the fastened mates make it.
   while (true) {
     bool progress = true;
     while (progress) {
@@ -2427,7 +2397,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
           const bool fastened = mate.type == MateType::Fastened;
           if (fastenedOnly && !fastened)
             continue;
-          if (clusters && !fastenedOnly && placed)
+          if (!fastenedOnly && placed)
             break; // back to the fastened mates first
           const uint64_t aId = mate.a.occurrenceId;
           const uint64_t bId = mate.b.occurrenceId;
@@ -2457,7 +2427,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
             // ever say "over-constrained", which cannot tell three consistent
             // bolts through a flange from a mechanism that genuinely conflicts.
             classified[i] = true;
-            if (clusters && fastened && cfind(aId) == cfind(bId))
+            if (fastened && cfind(aId) == cfind(bId))
               inCluster.push_back(i);
             else
               loop.cut.push_back(i);
@@ -2465,9 +2435,8 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
         }
         return placed;
       };
-      if (clusters)
-        while (sweep(true))
-          progress = true;
+      while (sweep(true))
+        progress = true;
       if (sweep(false))
         progress = true;
     }
@@ -2531,7 +2500,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
 
   // Every member of an anchored rigid cluster stands still in the loop pass:
   // it is an anchor there, and the components split at it.
-  if (clusters) {
+  {
     std::unordered_set<uint64_t> anchoredRoots, listed;
     for (const auto& [occ, at] : loop.anchor) {
       anchoredRoots.insert(cfind(occ));
@@ -2795,9 +2764,9 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       report.heldApartMates.push_back(m.id);
     }
   }
-  if (!t_inShadow && (!loop.cut.empty() || !inCluster.empty())) {
+  if (!loop.cut.empty() || !inCluster.empty()) {
     std::string line =
-        "{\"solve_trace\":1,\"clusters\":" + std::string(clusters ? "1" : "0") +
+        std::string("{\"solve_trace\":1") +
         ",\"occurrences\":" + std::to_string(asmDoc.GetOccurrences().size()) +
         ",\"mates\":" + std::to_string(asmDoc.GetMates().size()) +
         ",\"tree\":" + std::to_string(loop.tree.size()) +
@@ -3038,123 +3007,12 @@ SolveReport SolveOnce(AssemblyDocument& asmDoc, const PartResolver& partById,
   return WithExprErrors(asmDoc, std::move(report));
 }
 
-// LOBOLE_SOLVER_SHADOW: every solve is run twice more first, on copies, with
-// the rigid clusters off and on, and the two answers are compared — every
-// occurrence's placement, every mate's status and values, every inner mate
-// of a flexible placement — one JSON line per solve to the file it names
-// (tools/solver_clusters_diff.py reads them). The real solve then runs as
-// configured, so a test under it still tests what it always did.
-void ShadowCompare(const AssemblyDocument& asmDoc, const PartResolver& partById,
-                   const AssemblyResolver& asmById, const Driven& driven,
-                   bool diagnose) {
-  AssemblyDocument off = asmDoc, on = asmDoc;
-  t_inShadow = true;
-  t_clusters = 0;
-  auto t0 = std::chrono::steady_clock::now();
-  const SolveReport ro = SolveOnce(off, partById, asmById, driven, diagnose);
-  const double msOff = MsSince(t0);
-  t_clusters = 1;
-  t0 = std::chrono::steady_clock::now();
-  const SolveReport rn = SolveOnce(on, partById, asmById, driven, diagnose);
-  const double msOn = MsSince(t0);
-  t_clusters = -1;
-  t_inShadow = false;
-
-  double dt = 0.0, dr = 0.0;
-  std::string worstT, worstR;
-  const auto& oo = off.GetOccurrences();
-  const auto& no = on.GetOccurrences();
-  for (size_t i = 0; i < oo.size() && i < no.size(); i++) {
-    const double t = glm::length(oo[i].position - no[i].position);
-    const glm::dquat q = glm::inverse(oo[i].orientation) * no[i].orientation;
-    const double r =
-        2.0 * std::atan2(glm::length(glm::dvec3(q.x, q.y, q.z)), std::abs(q.w));
-    if (t > dt) {
-      dt = t;
-      worstT = oo[i].name;
-    }
-    if (r > dr) {
-      dr = r;
-      worstR = oo[i].name;
-    }
-  }
-  const std::set<uint64_t> redOff(ro.redundantMates.begin(),
-                                  ro.redundantMates.end());
-  const std::set<uint64_t> redOn(rn.redundantMates.begin(),
-                                 rn.redundantMates.end());
-  const auto status = [](const Mate& m, const std::set<uint64_t>& red) {
-    return !m.error.empty()  ? "error: " + m.error
-           : red.count(m.id) ? std::string("redundant")
-                             : std::string("satisfied");
-  };
-  std::string diffs;
-  int nDiffs = 0;
-  double dv = 0.0; // mate values (rad or mm)
-  const auto& mo = off.GetMates();
-  const auto& mn = on.GetMates();
-  for (size_t i = 0; i < mo.size() && i < mn.size(); i++) {
-    dv = std::max({dv, std::abs(mo[i].rotation - mn[i].rotation),
-                   std::abs(mo[i].offset - mn[i].offset),
-                   std::abs(mo[i].dx - mn[i].dx),
-                   std::abs(mo[i].dy - mn[i].dy)});
-    const std::string a = status(mo[i], redOff), b = status(mn[i], redOn);
-    if (a == b)
-      continue;
-    if (nDiffs++ < 12)
-      diffs += std::string(diffs.empty() ? "" : ",") +
-               "{\"mate\":" + JsonStr(mo[i].name) + ",\"off\":" + JsonStr(a) +
-               ",\"on\":" + JsonStr(b) + "}";
-  }
-  const auto innerKey = [](const SolveReport::InnerMate& m) {
-    return std::to_string(m.occurrence) + "/" + std::to_string(m.mate);
-  };
-  const auto innerStatus = [](const SolveReport::InnerMate& m) {
-    return !m.error.empty() ? "error: " + m.error
-           : m.redundant    ? std::string("redundant")
-                            : std::string("satisfied");
-  };
-  std::map<std::string, std::pair<std::string, std::string>> inner;
-  for (const auto& m : ro.innerMates)
-    inner[innerKey(m)].first = innerStatus(m);
-  for (const auto& m : rn.innerMates)
-    inner[innerKey(m)].second = innerStatus(m);
-  for (auto& [k, v] : inner) {
-    if (v.first.empty())
-      v.first = "satisfied";
-    if (v.second.empty())
-      v.second = "satisfied";
-    if (v.first == v.second)
-      continue;
-    if (nDiffs++ < 12)
-      diffs += std::string(diffs.empty() ? "" : ",") +
-               "{\"inner\":" + JsonStr(k) + ",\"off\":" + JsonStr(v.first) +
-               ",\"on\":" + JsonStr(v.second) + "}";
-  }
-  char buf[512];
-  std::snprintf(
-      buf, sizeof(buf),
-      "{\"shadow\":1,\"occurrences\":%zu,\"mates\":%zu,\"driven\":%d,"
-      "\"max_dt_mm\":%.3g,\"max_dr_rad\":%.3g,\"max_dvalue\":%.3g,"
-      "\"loop_mates\":[%d,%d],\"dof\":[%d,%d],\"loops_closed\":[%d,%d],"
-      "\"errored\":[%d,%d],\"redundant\":[%zu,%zu],\"ms\":[%.3f,%.3f],"
-      "\"status_diffs\":%d,",
-      oo.size(), mo.size(), driven.mate != 0 ? 1 : 0, dt, dr, dv, ro.loopMates,
-      rn.loopMates, ro.dof, rn.dof, ro.loopsClosed ? 1 : 0,
-      rn.loopsClosed ? 1 : 0, ro.erroredMates, rn.erroredMates,
-      ro.redundantMates.size(), rn.redundantMates.size(), msOff, msOn, nDiffs);
-  WriteDiagLine("LOBOLE_SOLVER_SHADOW", std::string(buf) +
-                                            "\"worst_dt\":" + JsonStr(worstT) +
-                                            ",\"worst_dr\":" + JsonStr(worstR) +
-                                            ",\"diffs\":[" + diffs + "]}");
-}
 } // namespace
 
 SolveReport Solve(AssemblyDocument& asmDoc, const PartResolver& partById,
                   const AssemblyResolver& asmById, const Driven& driven,
                   bool diagnose) {
   g_solveCount.fetch_add(1, std::memory_order_relaxed);
-  if (!t_inShadow && EnvFlag("LOBOLE_SOLVER_SHADOW"))
-    ShadowCompare(asmDoc, partById, asmById, driven, diagnose);
   return SolveOnce(asmDoc, partById, asmById, driven, diagnose);
 }
 

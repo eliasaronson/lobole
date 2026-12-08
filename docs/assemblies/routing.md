@@ -916,7 +916,7 @@ panel `src/ui/RoutePanel.cpp`).
   release (`set_route`, one step, refused naming why). A soft via's ball is
   drawn as a faint ring of its radius.
 - **The panel** ([panels](../ui/panels.md#assembly-tab-the-model-panel)):
-  a Routes section beside Joints. A route that does not build is red with
+  a Routes section beside Mates. A route that does not build is red with
   its reason, and the section header says some do not; the Route window
   lists them too. A route's details hold its type, its length mode (taut,
   slack, a cut length, which starts at the length it has), its length, taut

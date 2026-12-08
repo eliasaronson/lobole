@@ -1941,8 +1941,9 @@ one.
   the cost on 402 bolted leaves, a weld's weld and its refusals, a vNEXT
   file with `joints` refused; goldens `assembly/v250-joints.json`,
   `assembly/v254-joint-weld.json`, `assembly/vNEXT-joint-mates.json`),
-  `test_solver_clusters.cpp` (`-L clusters`: rigid clusters against the
-  plain loop pass, and joint mates: one places the part nothing else does,
+  `test_solver_clusters.cpp` (`-L clusters`: rigid clusters -- a bolted
+  frame's closing mates judged in closed form, the mechanisms on it
+  closing, the split at anchors, the big frame's time -- and joint mates: one places the part nothing else does,
   one on a fixed part held apart as the mechanism moves, judged by its
   faces and not its connectors, a hole through a welded face moving
   nothing, welds closing a loop never loop or redundant mates, the part

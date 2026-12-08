@@ -3685,7 +3685,8 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
 
   // Where they touch (docs/assemblies/README.md#joints-and-attachment):
   // the Joint tool's second mode takes a PART on each side, wherever it is
-  // clicked, and finds the faces -- add_joint without a face, in the GUI.
+  // clicked, and finds the faces -- add_mate {joint} without a face, in the
+  // GUI.
   t = IM_REGISTER_TEST(engine, "assembly",
                        "a_weld_is_added_where_two_parts_touch");
   t->TestFunc = [](ImGuiTestContext* ctx) {

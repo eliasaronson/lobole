@@ -151,10 +151,11 @@ struct LoopProblem {
   std::vector<std::pair<uint64_t, glm::dmat4>> anchor; // pinned occ -> world
   std::vector<LoopRelation> relations;
   std::vector<LoopPin> pinned;
-  // Split components at anchors (the rigid-cluster solve, behind
-  // LOBOLE_SOLVER_CLUSTERS): every occurrence in `anchor` stands still in the
-  // loop pass, so two mechanisms that meet only there are two problems. The
-  // caller lists every member of an anchored rigid cluster as an anchor.
+  // Split components at anchors (the rigid-cluster solve,
+  // docs/assemblies/solver.md#rigid-clusters): every occurrence in `anchor`
+  // stands still in the loop pass, so two mechanisms that meet only there are
+  // two problems. The caller lists every member of an anchored rigid cluster as
+  // an anchor.
   bool splitAtAnchors = false;
   // Run the tilted-axis diagnosis (DiagnoseLoop) on every component that
   // fails to close. Off by default: it costs one extra solve per

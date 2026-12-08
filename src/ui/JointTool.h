@@ -74,8 +74,8 @@ std::vector<std::vector<std::string>> ActiveWeldments(AppState& state);
 // face given on a side keeps the pairs on it, followed through later
 // modifications). One pair, or one with most of the contact (four times the
 // next's area), is chosen; `all` chooses each; several alike are refused
-// with `alike` set, listing them in `why`. add_joint without a face and the
-// Joint tool's "Where they touch" mode are this
+// with `alike` set, listing them in `why`. add_mate {joint} without a face and
+// the Joint tool's "Where they touch" mode are this
 // (docs/assemblies/README.md#joints-and-attachment).
 struct TouchingPlan {
   std::vector<attach::Touching::Pair> chosen; // empty when refused

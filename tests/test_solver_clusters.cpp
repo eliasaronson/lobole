@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Rigid clusters (docs/assemblies/solver.md#rigid-clusters): the same
-// assembly solved with the clusters off and on must place every occurrence
-// alike and give every mate the same status, while the loop pass sees only
-// what can move. And joint mates, which hold rather than drive
+// Rigid clusters (docs/assemblies/solver.md#rigid-clusters): a fastened
+// mate inside one cluster is judged in closed form and never reaches the
+// loop problem, and the loop pass splits at anchored clusters, so it sees
+// only what can move. And joint mates, which hold rather than drive
 // (docs/assemblies/solver.md#holding-mates).
 
 #include <catch2/catch_test_macros.hpp>
@@ -74,16 +74,17 @@ uint64_t Add(AssemblyDocument& doc, glm::dvec3 at, bool fixed = false) {
 struct Rig {
   AssemblyDocument doc;
   std::vector<uint64_t> cranks; // one per mechanism
-  uint64_t badWeld = 0;
+  uint64_t badBolt = 0;
 };
 
-// An n x n welded grid of tubes 100 mm apart, every cell a closed loop of
-// fastened mates, with `mechanisms` parallelogram four-bars hung on its
-// first row: crank 40, coupler 100, rocker 40, the closing revolute at the
-// coupler's tip. Pins (origins fastened off a link) put each joint where
-// the linkage needs it. The first mechanism's coupler is seeded `kink` rad
-// off, so its loop has work to do; the others are seeded closed.
-Rig WeldedFrame(int n, int mechanisms, double kink, double weldError = 0.0,
+// An n x n bolted grid (plain fastened mates, not joints) of tubes 100 mm
+// apart, every cell a closed loop of fastened mates, with `mechanisms`
+// parallelogram four-bars hung on its first row: crank 40, coupler 100, rocker
+// 40, the closing revolute at the coupler's tip. Pins (origins fastened off a
+// link) put each joint where the linkage needs it. The first mechanism's
+// coupler is seeded `kink` rad off, so its loop has work to do; the others are
+// seeded closed.
+Rig BoltedFrame(int n, int mechanisms, double kink, double boltError = 0.0,
                 double zFault = 0.0) {
   Rig r;
   AssemblyDocument& d = r.doc;
@@ -102,9 +103,9 @@ Rig WeldedFrame(int n, int mechanisms, double kink, double weldError = 0.0,
     for (int j = 0; j + 1 < n; j++) {
       const uint64_t id = d.AddMate(
           Between(MateType::Fastened, at(i, j), at(i, j + 1), 0,
-                  100 + (i == n - 1 && j == n - 2 ? weldError : 0.0)));
+                  100 + (i == n - 1 && j == n - 2 ? boltError : 0.0)));
       if (i == n - 1 && j == n - 2)
-        r.badWeld = id;
+        r.badBolt = id;
     }
   const double theta = 0.6;
   for (int k = 0; k < mechanisms; k++) {
@@ -137,102 +138,70 @@ struct Outcome {
   double ms = 0.0;
 };
 
-Outcome SolveWith(const AssemblyDocument& doc, bool clusters,
+Outcome SolveWith(const AssemblyDocument& doc,
                   const assembly::PartResolver& resolve,
                   const assembly::Driven& driven = {}) {
   Outcome o{{}, doc, 0.0};
-  assembly::SetSolverClusters(clusters);
   const auto t0 = std::chrono::steady_clock::now();
   o.report = assembly::Solve(o.doc, resolve, nullptr, driven);
   o.ms = std::chrono::duration<double, std::milli>(
              std::chrono::steady_clock::now() - t0)
              .count();
-  assembly::SetSolverClusters(std::nullopt);
   return o;
 }
 
-// Every occurrence placed alike, every mate's status the same.
-void CheckSame(const Outcome& off, const Outcome& on, double tolMm) {
-  const auto& a = off.doc.GetOccurrences();
-  const auto& b = on.doc.GetOccurrences();
-  REQUIRE(a.size() == b.size());
-  double dt = 0.0, dr = 0.0;
-  for (size_t i = 0; i < a.size(); i++) {
-    dt = std::max(dt, glm::length(a[i].position - b[i].position));
-    const glm::dquat q = glm::inverse(a[i].orientation) * b[i].orientation;
-    dr = std::max(dr, 2.0 * std::atan2(glm::length(glm::dvec3(q.x, q.y, q.z)),
-                                       std::abs(q.w)));
-  }
-  INFO("max translation " << dt << " mm, rotation " << dr << " rad");
-  // The loops close to the solver's own tolerance both ways, by different
-  // paths (each component weighs a rotation by its own spread), so the two
-  // agree to that tolerance and not to the last bit.
-  CHECK(dt < tolMm);
-  CHECK(dr < tolMm * 0.1);
-  const std::set<uint64_t> ra(off.report.redundantMates.begin(),
-                              off.report.redundantMates.end());
-  const std::set<uint64_t> rb(on.report.redundantMates.begin(),
-                              on.report.redundantMates.end());
-  CHECK(ra == rb);
-  for (size_t i = 0; i < off.doc.GetMates().size(); i++) {
-    const Mate& ma = off.doc.GetMates()[i];
-    const Mate& mb = on.doc.GetMates()[i];
-    INFO("mate " << ma.id << ": off '" << ma.error << "', on '" << mb.error
-                 << "'");
-    CHECK(ma.error.empty() == mb.error.empty());
-  }
-  CHECK(off.report.erroredMates == on.report.erroredMates);
-  CHECK(off.report.loopsClosed == on.report.loopsClosed);
+// The mates of a mechanism (revolutes) all stand: a frame the bolts cannot
+// close moves no linkage hung on it.
+bool MechanismsStand(const AssemblyDocument& doc) {
+  for (const Mate& m : doc.GetMates())
+    if (m.type == MateType::Revolute && !m.error.empty())
+      return false;
+  return true;
 }
 
 } // namespace
 
-TEST_CASE("Clusters off or on, a welded frame with mechanisms solves alike",
+TEST_CASE("A bolted frame's closing mates never reach the loop problem",
           "[assembly][solve][loops][clusters]") {
   auto box = Box();
   const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
     return box.get();
   };
   const int n = 6, mechanisms = 3;
-  Rig rig = WeldedFrame(n, mechanisms, 0.1);
+  Rig rig = BoltedFrame(n, mechanisms, 0.1);
   const assembly::Driven drive{rig.cranks[0], MateDof::Rotation, {}};
-  const Outcome off = SolveWith(rig.doc, false, resolve, drive);
-  const Outcome on = SolveWith(rig.doc, true, resolve, drive);
+  const Outcome o = SolveWith(rig.doc, resolve, drive);
   const int frameLoops = (n - 1) * (n - 1);
-  // Every weld that closes a frame cell is redundant and consistent, both
-  // ways; with clusters on it never reached the loop problem.
-  CHECK(off.report.loopsClosed);
-  CHECK(off.report.loopMates == frameLoops + mechanisms);
-  CHECK(on.report.loopMates == frameLoops + mechanisms);
-  CHECK(static_cast<int>(on.report.redundantMates.size()) == frameLoops);
-  CHECK(off.report.dof == on.report.dof);
-  CheckSame(off, on, 1e-4);
+  // Every fastened mate that closes a frame cell is redundant and consistent,
+  // judged in closed form; the mechanisms close their own loops.
+  CHECK(o.report.loopsClosed);
+  CHECK(o.report.erroredMates == 0);
+  CHECK(o.report.loopMates == frameLoops + mechanisms);
+  CHECK(static_cast<int>(o.report.redundantMates.size()) == frameLoops);
+  CHECK(o.report.dof == mechanisms - 1); // the driven crank is held
+  CHECK(MechanismsStand(o.doc));
 }
 
-TEST_CASE("Clusters off or on, a weld that does not close is named alike",
-          "[assembly][solve][loops][clusters]") {
+TEST_CASE(
+    "A fastened mate that does not close is named, and the mechanisms still "
+    "close",
+    "[assembly][solve][loops][clusters]") {
   auto box = Box();
   const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
     return box.get();
   };
-  Rig rig = WeldedFrame(4, 2, 0.05, 0.5);
+  Rig rig = BoltedFrame(4, 2, 0.05, 0.5);
   const assembly::Driven drive{rig.cranks[0], MateDof::Rotation, {}};
-  const Outcome off = SolveWith(rig.doc, false, resolve, drive);
-  const Outcome on = SolveWith(rig.doc, true, resolve, drive);
-  CHECK_FALSE(off.report.loopsClosed);
-  CHECK_FALSE(on.report.loopsClosed);
-  // The weld seeded 0.5 mm long is a tree edge; the weld that then closes
-  // its cell says so, both ways.
-  for (const Outcome* o : {&off, &on}) {
-    int named = 0;
-    for (const Mate& m : o->doc.GetMates())
-      named += m.error.find("does not close (off by 0.5") != std::string::npos;
-    CHECK(named == 1);
-    CHECK(o->report.erroredMates == 1);
-  }
-  // The mechanisms close regardless: a weld the frame cannot close moves
-  // no linkage hung on it.
-  CheckSame(off, on, 1e-4);
+  const Outcome o = SolveWith(rig.doc, resolve, drive);
+  CHECK_FALSE(o.report.loopsClosed);
+  // The bolt seeded 0.5 mm long is a tree edge; the bolt that then closes
+  // its cell says so.
+  int named = 0;
+  for (const Mate& m : o.doc.GetMates())
+    named += m.error.find("does not close (off by 0.5") != std::string::npos;
+  CHECK(named == 1);
+  CHECK(o.report.erroredMates == 1);
+  CHECK(MechanismsStand(o.doc));
 }
 
 TEST_CASE("Split at anchors, two mechanisms on one ground are two problems",
@@ -291,33 +260,30 @@ TEST_CASE("Split at anchors, two mechanisms on one ground are two problems",
   }
 }
 
-TEST_CASE("A big welded frame: what the clusters save",
+TEST_CASE("A big bolted frame: what the clusters save",
           "[assembly][solve][loops][clusters][slow]") {
   auto box = Box();
   const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
     return box.get();
   };
   const int n = 20, mechanisms = 8;
-  Rig rig = WeldedFrame(n, mechanisms, 0.1);
+  Rig rig = BoltedFrame(n, mechanisms, 0.1);
   const assembly::Driven drive{rig.cranks[0], MateDof::Rotation, {}};
-  const Outcome off = SolveWith(rig.doc, false, resolve, drive);
-  const Outcome on = SolveWith(rig.doc, true, resolve, drive);
-  std::printf("welded frame %dx%d (%d loops) + %d four-bars: clusters off "
-              "%.1f ms, on %.1f ms\n",
-              n, n, (n - 1) * (n - 1), mechanisms, off.ms, on.ms);
-  CheckSame(off, on, 1e-4);
+  const Outcome on = SolveWith(rig.doc, resolve, drive);
+  std::printf("bolted frame %dx%d (%d loops) + %d four-bars: %.1f ms\n", n, n,
+              (n - 1) * (n - 1), mechanisms, on.ms);
+  CHECK(on.report.loopsClosed);
 
   // One linkage that cannot close (its rocker's pivot 1 mm off its plane):
   // the solve diagnoses it, re-solving its component twice per axis mate.
-  Rig bad = WeldedFrame(n, mechanisms, 0.1, 0.0, 1.0);
-  const Outcome badOff = SolveWith(bad.doc, false, resolve, drive);
-  const Outcome badOn = SolveWith(bad.doc, true, resolve, drive);
+  Rig bad = BoltedFrame(n, mechanisms, 0.1, 0.0, 1.0);
+  const Outcome badOn = SolveWith(bad.doc, resolve, drive);
   std::printf("the same with one linkage that cannot close (diagnosed): "
-              "clusters off %.1f ms, on %.1f ms\n",
-              badOff.ms, badOn.ms);
-  CHECK_FALSE(badOff.report.loopsClosed);
-  CheckSame(badOff, badOn, 1e-3);
-  NOT_A_COST_CHECK("a measurement for the pre-study; the times are printed");
+              "%.1f ms\n",
+              badOn.ms);
+  CHECK_FALSE(badOn.report.loopsClosed);
+  NOT_A_COST_CHECK(
+      "a measurement of what the clusters save; the times are printed");
 }
 
 // ---- Joint mates hold; they do not drive
@@ -439,12 +405,12 @@ double ArmAngle(const AssemblyDocument& doc, uint64_t arm) {
 TEST_CASE("A joint mate places the part nothing else places: it follows",
           "[assembly][solve][clusters][holding]") {
   const Parts parts;
-  for (const bool clusters : {false, true}) {
+  {
     for (const double theta : {0.3, 0.9}) {
       HeldRig r = ArmWithFitting(parts, 0.0);
       r.doc.FindMateById(r.pivot)->rotation = theta;
-      const Outcome o = SolveWith(r.doc, clusters, parts.Resolve());
-      INFO("clusters " << clusters << ", theta " << theta);
+      const Outcome o = SolveWith(r.doc, parts.Resolve());
+      INFO("theta " << theta);
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.loopMates == 0); // it placed: no loop, no check
       CHECK(o.report.holdingMates.empty());
@@ -463,13 +429,12 @@ TEST_CASE("A fixed part held on a moving one is held apart, and the "
           "mechanism still moves",
           "[assembly][solve][clusters][holding]") {
   const Parts parts;
-  for (const bool clusters : {false, true}) {
-    INFO("clusters " << clusters);
+  {
     // At the design pose it holds.
     HeldRig r = ArmWithFitting(parts, 0.3);
     r.doc.FindById(r.fitting)->fixed = true;
     {
-      const Outcome o = SolveWith(r.doc, clusters, parts.Resolve());
+      const Outcome o = SolveWith(r.doc, parts.Resolve());
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.holdingMates == std::vector<uint64_t>{r.joint});
       CHECK(o.report.heldApartMates.empty());
@@ -482,7 +447,7 @@ TEST_CASE("A fixed part held on a moving one is held apart, and the "
     {
       AssemblyDocument turned = r.doc;
       turned.FindMateById(r.pivot)->rotation = 0.9;
-      const Outcome o = SolveWith(turned, clusters, parts.Resolve());
+      const Outcome o = SolveWith(turned, parts.Resolve());
       CHECK(std::abs(ArmAngle(o.doc, r.arm) - 0.9) < 1e-9);
       CHECK(o.report.erroredMates == 0);
       CHECK(o.report.loopsClosed);
@@ -512,7 +477,7 @@ TEST_CASE("A joint with both sides placed is judged by its faces, not its "
   // faces still touch -- a weld that holds.
   f.position.x += 2.0;
   {
-    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Outcome o = SolveWith(r.doc, parts.Resolve());
     const Mate& j = *o.doc.FindMateById(r.joint);
     INFO(j.error);
     CHECK(j.hold == HoldState::Holding);
@@ -521,7 +486,7 @@ TEST_CASE("A joint with both sides placed is judged by its faces, not its "
   // Lifted 0.2 mm off it: apart, by the faces' gap.
   f.position.z += 0.2;
   {
-    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Outcome o = SolveWith(r.doc, parts.Resolve());
     const Mate& j = *o.doc.FindMateById(r.joint);
     INFO(j.error);
     CHECK(j.hold == HoldState::HeldApart);
@@ -541,7 +506,7 @@ TEST_CASE("A hole drilled through a welded face moves nothing it holds",
   // plane, not at its centroid, so the fitting stays where it is.
   parts.docs[kArmPart] = Block(40, 4, 3, glm::dvec2(10, 2));
   {
-    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Outcome o = SolveWith(r.doc, parts.Resolve());
     const Mate& j = *o.doc.FindMateById(r.joint);
     INFO(j.error);
     CHECK(j.error.empty());
@@ -551,7 +516,7 @@ TEST_CASE("A hole drilled through a welded face moves nothing it holds",
   // Fixed where it stands, the weld through the drilled face holds.
   r.doc.FindById(r.fitting)->fixed = true;
   {
-    const Outcome o = SolveWith(r.doc, true, parts.Resolve());
+    const Outcome o = SolveWith(r.doc, parts.Resolve());
     const Mate& j = *o.doc.FindMateById(r.joint);
     INFO(j.error);
     CHECK(j.hold == HoldState::Holding);
@@ -573,9 +538,8 @@ TEST_CASE("Welds that close a loop are checks, not loop or redundant mates",
                      {0, 0, -1}));
   const uint64_t closing = d.AddMate(WeldMate(
       parts, b1, kFittingPart, {1, 0, 0}, b2, kFittingPart, {-1, 0, 0}));
-  for (const bool clusters : {false, true}) {
-    INFO("clusters " << clusters);
-    const Outcome o = SolveWith(d, clusters, parts.Resolve());
+  {
+    const Outcome o = SolveWith(d, parts.Resolve());
     CHECK(o.report.erroredMates == 0);
     CHECK(o.report.loopMates == 0);
     CHECK(o.report.redundantMates.empty());

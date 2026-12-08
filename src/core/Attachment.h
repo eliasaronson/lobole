@@ -233,7 +233,7 @@ FindJointMate(const AssemblyDocument& top,
 // answer or a refusal writes a joint's path.
 std::string JointPathText(const std::vector<uint64_t>& path);
 
-// The touching face pairs of two placed leaves: what add_joint without
+// The touching face pairs of two placed leaves: what add_mate {joint} without
 // faces joins (docs/assemblies/README.md#joints-and-attachment). Each pair
 // is two NAMED faces within kJointTouchMm whose normals face each other
 // there (a box's side meeting a plate along its bottom edge is not a pair),

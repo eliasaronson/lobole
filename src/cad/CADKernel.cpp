@@ -524,9 +524,9 @@ FaceBoxCache& TheFaceBoxCache() {
 }
 
 // FacePlane / FaceAxis by the body's TShape, its location and the face's
-// index (CADKernel.h, SetFaceFrameMemo). The frame is a function of the
-// geometry alone, so the key is the geometry's identity and nothing has to
-// invalidate it: a regen that changes the body hands back a new TShape. The
+// index (CADKernel.h, FaceFramesComputedOnThisThread). The frame is a function
+// of the geometry alone, so the key is the geometry's identity and nothing has
+// to invalidate it: a regen that changes the body hands back a new TShape. The
 // handle keeps the TShape alive, so an address is never recycled under an
 // entry; the ring bounds it, ForgetUnheldShapes empties it with the rest.
 struct FaceFrameCache {

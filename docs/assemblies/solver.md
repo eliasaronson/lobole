@@ -152,12 +152,12 @@ residual rows hold them (the rotation weighed by the cluster's own spread),
 `redundant` under 1e-3 mm, else `loop does not close (off by N mm)`. Every
 member of an anchored cluster is an anchor of the loop pass, and the
 components split at anchors instead of uniting through them, so two
-mechanisms hung on one welded frame are two small problems
+mechanisms hung on one bolted frame are two small problems
 (`test_solver_clusters.cpp`).
 
 Before this a bolt pattern's every extra bolt was a cut whose six rows and
 all-tree-walk columns entered one Jacobian with every mechanism on the same
-frame; a 20 x 20 welded frame with eight four-bars (`[slow]`, "A big welded
+frame; a 20 x 20 bolted frame with eight four-bars (`[slow]`, "A big bolted
 frame: what the clusters save") is the measure.
 
 ### Holding mates

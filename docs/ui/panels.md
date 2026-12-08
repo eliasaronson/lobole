@@ -119,7 +119,9 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
 - **Mates** — a glyph per type, then the mate's name or "A – B" (the two
   occurrences it joins), the type as a dim tail; red with the reason in the
   tooltip when it failed to solve. The mate list uses `clickClears`.
-- **Joints**.
+- Joint mates are listed among the **Mates**: a flame glyph and the kind
+  in the row's tail, a broken-link glyph while held apart, the verdict in
+  the tooltip ([joints](../assemblies/README.md#joints-and-attachment)).
 - **Routes** (`src/ui/RoutePanel.cpp`, `###route_section`; its header says
   "some do not build" when one does not) — a row per route
   (`###route_row_<id>`): the kind and length as its tail, red with a

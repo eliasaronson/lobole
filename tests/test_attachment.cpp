@@ -599,7 +599,7 @@ TEST_CASE("Two parts are joined where they touch", "[assembly][attachment]") {
 // distance is in hand, a body pair whose meshes are further than it by both
 // deflections is passed over at the top of its walk. A frame of 82 tubes
 // against a tab walked every tube to its nearest point and collected every
-// face pair of the far ones (2-4 s an add_joint in the car's weld step).
+// face pair of the far ones (2-4 s a joint added in the car's weld step).
 TEST_CASE("A tab on one body of many is joined without walking the far ones",
           "[assembly][attachment]") {
   World w;
