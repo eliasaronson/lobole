@@ -5178,12 +5178,20 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     json arr = json::array();
     const std::set<uint64_t> redundant(rep.redundantMates.begin(),
                                        rep.redundantMates.end());
+    // PROTOTYPE (assembly::SolverHoldingPrefix, off by default): a joint's
+    // holding mate says `holding` or `held_apart`.
+    const std::set<uint64_t> holding(rep.holdingMates.begin(),
+                                     rep.holdingMates.end());
+    const std::set<uint64_t> heldApart(rep.heldApartMates.begin(),
+                                       rep.heldApartMates.end());
     for (const Mate& mate : state.assembly->GetMates()) {
       // `status` in words, because the absence of an `error` key is not a
       // statement: a caller filtering on a field that is only sometimes
       // there reads "no news" as "not satisfied" (or the reverse) and
       // reports every mate as broken.
-      const char* status = !mate.error.empty()        ? "error"
+      const char* status = heldApart.count(mate.id)   ? "held_apart"
+                           : !mate.error.empty()      ? "error"
+                           : holding.count(mate.id)   ? "holding"
                            : redundant.count(mate.id) ? "redundant"
                                                       : "satisfied";
       json mj = {{"id", mate.id}, {"name", mate.name}, {"status", status}};

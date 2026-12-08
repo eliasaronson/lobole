@@ -22,6 +22,7 @@
 #include "core/features/FrameFeature.h"
 
 #include "cad/CADKernel.h"
+#include "core/Attachment.h"
 #include "core/Document.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
@@ -2104,6 +2105,29 @@ void SetSolverClusters(std::optional<bool> on) {
   g_clustersOverride.store(on ? (*on ? 1 : 0) : -1);
 }
 
+namespace {
+std::mutex g_holdingMutex;
+std::optional<std::string> g_holdingOverride;
+} // namespace
+
+std::string SolverHoldingPrefix() {
+  {
+    std::scoped_lock lock(g_holdingMutex);
+    if (g_holdingOverride)
+      return *g_holdingOverride;
+  }
+  static const std::string env = [] {
+    const char* v = std::getenv("LOBOLE_SOLVER_HOLDING_PREFIX");
+    return v != nullptr ? std::string(v) : std::string();
+  }();
+  return env;
+}
+
+void SetSolverHoldingPrefix(std::optional<std::string> prefix) {
+  std::scoped_lock lock(g_holdingMutex);
+  g_holdingOverride = std::move(prefix);
+}
+
 static SolveReport SolveCore(AssemblyDocument& asmDoc,
                              const PartResolver& partById,
                              const AssemblyResolver& asmById,
@@ -2206,6 +2230,14 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
   }
 
   const double framesMs = MsSince(tStart);
+  // Holding mates (SolverHoldingPrefix): a joint's, taken last.
+  std::vector<bool> holds(asmDoc.GetMates().size(), false);
+  if (const std::string prefix = SolverHoldingPrefix(); !prefix.empty())
+    for (size_t i = 0; i < asmDoc.GetMates().size(); i++) {
+      const Mate& m = asmDoc.GetMates()[i];
+      holds[i] = m.type == MateType::Fastened && m.name.starts_with(prefix);
+    }
+  std::vector<size_t> holdChecks;
   // Placement state: an occurrence's solved world transform, once known.
   std::unordered_map<uint64_t, glm::dmat4> world;
   const auto isPlaced = [&](uint64_t occId) { return world.count(occId) != 0; };
@@ -2366,7 +2398,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
         bool placed = false;
         for (size_t i = 0; i < asmDoc.GetMates().size(); i++) {
           const Mate& mate = asmDoc.GetMates()[i];
-          if (!frames[i].usable)
+          if (!frames[i].usable || holds[i])
             continue;
           const bool fastened = mate.type == MateType::Fastened;
           if (fastenedOnly && !fastened)
@@ -2415,6 +2447,41 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       if (sweep(false))
         progress = true;
     }
+
+    // Holding mates, once nothing else places anything: one places the
+    // side nothing else placed (the held part follows the part it is held
+    // on), and one with both sides placed is a check, judged after the loop
+    // pass. Never a cut: a joint does not drive a mechanism.
+    bool heldPlaced = false;
+    for (size_t i = 0; i < asmDoc.GetMates().size(); i++) {
+      if (!holds[i] || !frames[i].usable || classified[i])
+        continue;
+      const Mate& mate = asmDoc.GetMates()[i];
+      const uint64_t aId = mate.a.occurrenceId;
+      const uint64_t bId = mate.b.occurrenceId;
+      const bool aP = isPlaced(aId), bP = isPlaced(bId);
+      const glm::dmat4 adjust = MateAdjust(mate);
+      if (aP && !bP) {
+        const glm::dmat4 wa = world[aId] * frames[i].fa;
+        world[bId] = wa * adjust * glm::inverse(frames[i].fb);
+        loop.tree.push_back({i, aId, bId, false});
+      } else if (bP && !aP) {
+        const glm::dmat4 wb = world[bId] * frames[i].fb;
+        world[aId] = wb * glm::inverse(adjust) * glm::inverse(frames[i].fa);
+        loop.tree.push_back({i, bId, aId, true});
+      } else if (aP && bP) {
+        classified[i] = true;
+        holdChecks.push_back(i);
+        continue;
+      } else {
+        continue;
+      }
+      classified[i] = true;
+      cunite(aId, bId);
+      heldPlaced = true;
+    }
+    if (heldPlaced)
+      continue;
 
     // Any usable mate with an unplaced occurrence? Anchor the lowest-id such
     // occurrence at its stored transform (a floating component with no fixed
@@ -2614,6 +2681,31 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       report.loopsClosed = false;
       report.residualMm = std::max(report.residualMm, mm);
     }
+  }
+  // Holding mates with both sides placed by something else: together to
+  // the joint rule's 0.1 mm, or held apart -- said on the mate, naming both
+  // sides, and not a solve error.
+  for (size_t i : holdChecks) {
+    Mate& m = asmDoc.GetMates()[i];
+    const double mm =
+        ClosureMm(world[m.a.occurrenceId], frames[i].fa, MateAdjust(m),
+                  world[m.b.occurrenceId], frames[i].fb, 1.0);
+    if (mm <= attach::kJointTouchMm) {
+      report.holdingMates.push_back(m.id);
+      continue;
+    }
+    const auto named = [&](const Connector& c) {
+      const Occurrence* o = asmDoc.FindById(c.occurrenceId);
+      return "'" + (o ? o->name : std::to_string(c.occurrenceId)) + "'" +
+             (c.innerPath.empty() ? "" : " (a part inside it)");
+    };
+    m.residualMm = mm;
+    m.error = "held apart by " + FormatMm(mm) + " mm: " + named(m.a) + " and " +
+              named(m.b) +
+              " are each placed by something else (fixed, or moved by a "
+              "mechanism), and a joint places neither -- the held part "
+              "must be free to follow, or live in the moving sub-assembly";
+    report.heldApartMates.push_back(m.id);
   }
   if (!t_inShadow && (!loop.cut.empty() || !inCluster.empty())) {
     std::string line =

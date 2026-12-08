@@ -316,3 +316,121 @@ TEST_CASE("A big welded frame: what the clusters save",
   CheckSame(badOff, badOn, 1e-3);
   NOT_A_COST_CHECK("a measurement for the pre-study; the times are printed");
 }
+
+// ---- Holding mates (SolverHoldingPrefix): a joint holds, it does not drive.
+// An arm turns on a revolute off a fixed ground; a fitting is held on the
+// arm by a fastened mate named as a joint's.
+
+namespace {
+
+struct HeldRig {
+  AssemblyDocument doc;
+  uint64_t ground = 0, arm = 0, fitting = 0, pivot = 0, joint = 0;
+};
+
+HeldRig ArmWithFitting(bool fittingFixed, double theta) {
+  HeldRig r;
+  r.ground = Add(r.doc, {}, true);
+  r.arm = Add(r.doc, {});
+  r.fitting = Add(r.doc, {});
+  r.pivot = r.doc.AddMate(
+      Between(MateType::Revolute, r.ground, r.arm, 0, 0, 0, theta));
+  Mate j = Between(MateType::Fastened, r.arm, r.fitting, 40, 0);
+  j.name = "J clamp the fitting";
+  r.joint = r.doc.AddMate(j);
+  if (fittingFixed) {
+    // Where the arm at `theta` holds it: the design pose.
+    HeldRig at = ArmWithFitting(false, theta);
+    auto box = Box();
+    assembly::Solve(at.doc, [&](uint64_t, uint64_t) { return box.get(); });
+    Occurrence* f = r.doc.FindById(r.fitting);
+    f->position = at.doc.FindById(at.fitting)->position;
+    f->orientation = at.doc.FindById(at.fitting)->orientation;
+    f->fixed = true;
+  }
+  return r;
+}
+
+double ArmAngle(const AssemblyDocument& doc, uint64_t arm) {
+  const glm::dvec3 x = glm::dmat3(doc.FindById(arm)->Rigid())[0];
+  return std::atan2(x.y, x.x);
+}
+
+struct HoldingPrefix {
+  explicit HoldingPrefix(std::string p) {
+    assembly::SetSolverHoldingPrefix(std::move(p));
+  }
+  ~HoldingPrefix() { assembly::SetSolverHoldingPrefix(std::nullopt); }
+};
+
+} // namespace
+
+TEST_CASE("A holding mate places the part nothing else places: it follows",
+          "[assembly][solve][clusters][holding]") {
+  auto box = Box();
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return box.get();
+  };
+  const HoldingPrefix on("J ");
+  for (const bool clusters : {false, true}) {
+    for (const double theta : {0.3, 0.9}) {
+      HeldRig r = ArmWithFitting(false, theta);
+      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      INFO("clusters " << clusters << ", theta " << theta);
+      CHECK(o.report.erroredMates == 0);
+      CHECK(o.report.loopMates == 0); // it placed: no loop, no check
+      CHECK(o.report.holdingMates.empty());
+      CHECK(o.report.heldApartMates.empty());
+      CHECK(std::abs(ArmAngle(o.doc, r.arm) - theta) < 1e-9);
+      // 40 mm out along the turned arm.
+      const glm::dvec3 at = o.doc.FindById(r.fitting)->position;
+      CHECK(glm::length(at - glm::dvec3(40 * std::cos(theta),
+                                        40 * std::sin(theta), 0)) < 1e-9);
+    }
+  }
+}
+
+TEST_CASE("A fixed part held on a moving one is held apart, and the "
+          "mechanism still moves",
+          "[assembly][solve][clusters][holding]") {
+  auto box = Box();
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return box.get();
+  };
+  for (const bool clusters : {false, true}) {
+    INFO("clusters " << clusters);
+    // As an ordinary fastened mate, the fixed fitting LOCKS the arm: the
+    // revolute closes a loop and the turn asked of it is undone.
+    {
+      HeldRig r = ArmWithFitting(true, 0.3);
+      r.doc.FindMateById(r.pivot)->rotation = 0.9;
+      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      CHECK(std::abs(ArmAngle(o.doc, r.arm) - 0.3) < 1e-6);
+    }
+    const HoldingPrefix on("J ");
+    // At the design pose it holds.
+    {
+      HeldRig r = ArmWithFitting(true, 0.3);
+      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      CHECK(o.report.erroredMates == 0);
+      CHECK(o.report.holdingMates == std::vector<uint64_t>{r.joint});
+      CHECK(o.report.heldApartMates.empty());
+      CHECK(o.doc.FindMateById(r.joint)->error.empty());
+    }
+    // Turned, the arm goes where it is driven; the joint is held apart,
+    // naming both sides, and the solve is not failed by it.
+    {
+      HeldRig r = ArmWithFitting(true, 0.3);
+      r.doc.FindMateById(r.pivot)->rotation = 0.9;
+      const Outcome o = SolveWith(r.doc, clusters, resolve);
+      CHECK(std::abs(ArmAngle(o.doc, r.arm) - 0.9) < 1e-9);
+      CHECK(o.report.erroredMates == 0);
+      CHECK(o.report.loopsClosed);
+      CHECK(o.report.holdingMates.empty());
+      CHECK(o.report.heldApartMates == std::vector<uint64_t>{r.joint});
+      const Mate& j = *o.doc.FindMateById(r.joint);
+      CHECK(j.error.starts_with("held apart by "));
+      CHECK(j.residualMm > 10.0);
+    }
+  }
+}

@@ -453,6 +453,10 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
     // Synthetic ids mean nothing to the caller: the inner rows above say it.
     std::erase_if(report->redundantMates,
                   [&](uint64_t id) { return ex.mateOf.count(id) != 0; });
+    std::erase_if(report->holdingMates,
+                  [&](uint64_t id) { return ex.mateOf.count(id) != 0; });
+    std::erase_if(report->heldApartMates,
+                  [&](uint64_t id) { return ex.mateOf.count(id) != 0; });
     std::erase_if(report->diagnoses, [&](const LoopDiagnosis& d) {
       for (uint64_t id : d.conflicting)
         if (ex.mateOf.count(id))

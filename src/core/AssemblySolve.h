@@ -67,6 +67,13 @@ struct SolveReport {
   // just say nothing new. Named rather than counted, because the point is to
   // let a human see WHICH.
   std::vector<uint64_t> redundantMates;
+  // PROTOTYPE (SolverHoldingPrefix): holding mates -- a joint's -- that
+  // placed nothing and found their two sides together (`holdingMates`), or
+  // apart (`heldApartMates`, each with its error). Held apart is a check
+  // that failed, not a solve that failed: it is not in erroredMates, so a
+  // mechanism a joint cannot follow still moves, and says so.
+  std::vector<uint64_t> holdingMates;
+  std::vector<uint64_t> heldApartMates;
   // One per looped component that did not close, when the solve ran the
   // diagnosis: which single tilted connector would let it close
   // (docs/assemblies/solver.md#naming-the-mate-that-keeps-a-loop-open).
@@ -405,6 +412,17 @@ uint64_t SolveCount();
 bool SolverClusters();
 void SetSolverClusters(std::optional<bool> on);
 
+// PROTOTYPE for joints as mates (LOBOLE_SOLVER_HOLDING_PREFIX, default
+// empty = off): a fastened mate whose name starts with the prefix stands for
+// a joint, and HOLDS rather than places. It places a side only when nothing
+// else does -- the held part follows the part it is held on -- and is taken
+// after every other mate, so it never anchors a mechanism. With both sides
+// placed by something else it is a check: holding when its connectors agree
+// to attach::kJointTouchMm, held apart (naming both sides) when not.
+// `SetSolverHoldingPrefix` overrides the environment for a test.
+std::string SolverHoldingPrefix();
+void SetSolverHoldingPrefix(std::optional<std::string> prefix);
+
 // ---- Flexible sub-assemblies (v129) ----------------------------------------
 // (docs/assemblies/README.md#flexible-sub-assemblies)
 //
@@ -530,7 +548,7 @@ bool RelationTermHasTeeth(const Relation& r, size_t index);
 // for its sub-assembly's occurrences place them instead. Flatten never
 // solves.
 struct FlatInstance {
-  uint64_t partId = 0;            // always a PART: the leaves of the tree
+  uint64_t partId = 0; // always a PART: the leaves of the tree
   // The part configuration the placement asked for; 0 = the part's active
   // one. `part` is the document evaluated in it, so two placements of one
   // part in two configurations are two different documents here.
@@ -546,8 +564,8 @@ struct FlatInstance {
   // that keys anything by `partId` keys by this too: the two hands are two
   // shapes.
   bool mirrored = false;
-  std::string path;               // "Gangway/Board 03" — display, not a key
-  uint64_t rootOccurrenceId = 0;  // the TOP-LEVEL occurrence this belongs to
+  std::string path;              // "Gangway/Board 03" — display, not a key
+  uint64_t rootOccurrenceId = 0; // the TOP-LEVEL occurrence this belongs to
   // The occurrence ids BELOW the root, down to this leaf — the key form of
   // `path`, and exactly what a mate connector's innerPath needs. Empty when
   // the root places this part directly.
