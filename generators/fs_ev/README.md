@@ -14,9 +14,8 @@ measures is the app's; what the generator computes itself is labelled so.
 What is not built yet (the inverter's vendor STEP, the envelopes the
 datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
 what the dynamics round left (the front roll centre's migration, the roll
-damping and the bars' span, the setup the solve would now choose, the
-front coolant tails, motor lead and brake hose over the motion) in [its
-own](../../docs/plans/fs-dynamics.md).
+damping and the bars' span, the front coolant tails, motor lead and brake
+hose over the motion) in [its own](../../docs/plans/fs-dynamics.md).
 
 ## Running it
 
@@ -937,6 +936,23 @@ flaps:
 - **The pylons' top edge** is 9 mm lower in the car than in the CFD's
   geometry (under the flap at 28 deg; the shell study needed it, the
   CFD ran the round before): a few cm^2 of an 8 mm plate's side.
+
+#### The car after the dynamics and followers rounds
+
+The car as built now (`aero_cfd.json` config `fol`, FINE, 20 m/s): **372
+N of downforce (52.7 % front) and 288 N of drag; ClA 1.551, CdA 1.198**,
+against round 3's 1.757 / 1.197 at 48.7 %. The front wing, 7 mm higher
+for the braking case (`fs_aero.GROUND_MIN` 52), makes 247 N against 255
+(-3 %); the rest of the change is the car since round 3, which this case
+does not separate from the wing: the rear wing 203 N against 222, the
+floor 32 against 47, the rear wheels' lift 24 N against 15 (the dynamics
+round's rear plane, 50 mm wider, its suspension and rockers). In
+`fs_dynamics` the braking case's front wing keeps 10.2 mm with these
+numbers (it reads the CFD's ClA and front share), and the setup is the
+solve's again. (The first FINE case of
+this round sent the one-body tires to the suspension's patch, a fixed
+wall: `cfd/geometry.py` now refuses a wheel patch that does not reach
+the tire's top.)
 
 ### Cockpit and controls on the new frame
 
@@ -3494,7 +3510,7 @@ app's):
 |---|---|---|---|
 | ride frequency | 3.67 Hz front, 3.42 rear | 3.5 / 3.25 +- 0.2 | pass |
 | front jounce, 1.5 g braking at top speed with its downforce | 13.9 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.5 mm (static 42.5, the axle 20.1 down with the tires, the pitch 0.82 deg) | >= 10 | pass |
+| front wing's clearance in that case | 10.2 mm (static 42.5; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
 | roll gradient at the suspension | 0.48 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.4 % (neutral 48.7) | neutral + 2 +- 1.5 | pass |
 | its span over the arms' holes | **49.7 - 51.5 %** | reaches 46 and 54 | **fail** |
@@ -3502,7 +3518,6 @@ app's):
 | high-speed damping, past the knee | 0.32-0.39 | 0.35 +- 0.05 | pass |
 | wheel hop's damping (15.4 Hz) | 0.29 / 0.33 | >= 0.25 | pass |
 | roll damping at the low-speed setting | **0.99** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
-| the setup is the solve's | **no**: the solve now takes an 18FS300 at the rear (collar 40) and bars of 8.5 / 9.0 mm | the same | **fail** |
 | understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.005 / +0.006 / +0.008 deg/g | 0 to +1 | pass |
 | the limit: front first by | 1.4 / 1.6 / 1.9 % at 10 / 20 / 30 m/s | 0-3 % | pass |
 | the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.8 mm; 1.5 / 3.2 mm; 141 / 68 MPa | | pass |
@@ -3523,7 +3538,7 @@ height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
 36 mm springs do not fit the body's thread at this damper's length. The
 wing went up 7 mm (`fs_aero.GROUND_MIN` 52): its lowest point is 42.5 mm
-at static and 10.5 mm over the road at 1.5 g from top speed. (The braking
+at static and 10.2 mm over the road at 1.5 g from top speed. (The braking
 case read `fs_dynamics`' 35.5 mm fallback until the followers round: the
 car stage ran it before it measured the ground clearance; it reads the
 front wing's own lowest point now, `ground_clearance.front_wing_lowest_mm`.)
@@ -3539,10 +3554,10 @@ front wing's own lowest point now, `ground_clearance.front_wing_lowest_mm`.)
   m/deg of the axles' roll stiffness, the bars ~100 / 14) cannot move the
   distribution far from any hole; stiffer bars run softer would, at the
   gradient's cost.
-- **The setup is not the solve's any more**: on the car after the
-  followers round the solve takes an 18FS300 at the rear (collar 40), the
-  front bar 8.5 and the rear 9.0 mm; `SETUP` keeps the 350s and 9.0 / 6.0
-  (the springs are the car owner's call, `docs/plans/fs-dynamics.md`).
+
+(On the car before the CFD was run again, with round 3's ClA and front
+share, the solve chose an 18FS300 at the rear and other bars; with the
+car's own numbers it chooses `SETUP` again.)
 
 **Readers**: `fs_tilt` takes its spring rates and bars from `SETUP`
 (`fs_dynamics.bar_roll_stiffness`); `fs_laptime` scales its MU in the
@@ -3609,7 +3624,7 @@ report: 137 of 141 pass (135 + T 13.1.6 and EV 4.8.3), EV 4.10.8 fails as
 before, three are not checkable. **The clash sweep has nothing to
 resolve** (`car.json` `clash.to_resolve` 0; 81 designed overlaps, 1019
 touching pairs). Of the extra rows, the corner in motion passes again;
-failing: three dynamics rows (above), T 6.1.8's front brake hose (it
+failing: two dynamics rows (above), T 6.1.8's front brake hose (it
 bends on 50.2 mm against 50.8 at 396.5 mm, the length it needs to reach
 with 2 % to spare), T 7.2 (the coolant tails, "Cooling") and the front
 motor leads over the motion (265 mm against a reach of 259; a fold of

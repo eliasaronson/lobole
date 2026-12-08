@@ -23,13 +23,6 @@ did not close.
   small as the gradient and the distribution want cannot move the
   distribution far; the hole spacing, or a stiffer bar run softer, is the
   choice.
-- **The committed setup is not the solve's any more**
-  (`dyn setup_is_the_solve`): on the car as built after the followers
-  round (the front wing 7 mm higher, the rear rocker re-searched) the
-  solve takes a Hyperco 18FS300 at the rear (collar 40), bars of 8.5 /
-  9.0 mm and the rear high-speed compression 4.0 turns; `SETUP` keeps
-  18FS350 front and rear and 9.0 / 6.0 bars. Taking the solve's changes
-  the springs, which is a decision for the car's owner.
 - **The coolant tails, the front motor lead and the front brake hose
   over the motion** (`T 7.2`, `phase cables over the motion`, `T 6.1.8`):
   the front tails' cut lengths fold at static where they are long enough
@@ -48,20 +41,17 @@ did not close.
    rim's; then stage C (the front rocker) and the frame's posts.
 2. **The damping and bar targets** restated for this inertia and these
    bars, or a hole spacing the gradient's bars can reach.
-3. **The setup**: take the solve's springs and bars (the suspension stage
-   builds them; the corner's spring-to-motor row read again with the
-   300's coil) or hold the 350s and state why.
-4. **The front tails, the lead and the front brake hose**: lengths and
+3. **The front tails, the lead and the front brake hose**: lengths and
    vias from the app's `route_report` segments (each segment's tightest
    bend and where it is), one at a time against `routes_over_motion`.
-5. **Öhlins' damper as a reference**: an app way to keep an open import
+4. **Öhlins' damper as a reference**: an app way to keep an open import
    beside the weighed solid (a reference body, as a Derived ghost is).
 
 ## Files
 
 `fs_hardpoints.py` (+ `.json`), `fs_dynamics.py`, `fs_systems.py`
 (`TAIL_VIAS`, `TAIL_LEN`, `PHASE_FRONT_*`), `fs_brakes.py` (`HOSE_LEN`);
-the app for item 5.
+the app for item 4.
 
 ## Verification
 
