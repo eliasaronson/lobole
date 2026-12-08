@@ -251,10 +251,27 @@ side in tension and puts a clamp's edge on the bore's rims. A `pin` support
   `add_load`, by the panel's click and by the run. A pin takes a `region`
   like any support ([loads on part of a face](#loads-on-part-of-a-face)).
 - **What it holds.** The pin is rigid and does not move. At each node of
-  the face it holds the RADIAL displacement (from the axis) and the AXIAL
-  one, and leaves the slide ROUND the axis free: the part turns on it
-  without friction. `fixRotation` (`fix_rotation: true`) stops the face
-  turning as a whole -- the sum of its nodes' slides round the axis, each
+  the face it presses on it holds the RADIAL displacement (from the axis),
+  and leaves the slides ROUND the axis and ALONG it free: the part turns on
+  it without friction. Along the axis the face is held as a whole -- the
+  sum of its nodes' axial slides, each weighted by its share of the face's
+  area, is tied to zero -- so the part cannot slide off, while each node may
+  still slide as the part bends. Held node by node along the axis, a pin
+  bent in its seat had its surface stuck where the contact ran and free
+  where it ended, and that edge inside the seat was a peak that grew as the
+  mesh refined: the woodcutter's handle pin read 21.8 MPa 2.4 mm inside
+  its seat, then 33.5 on one refinement. Held as a whole, it reads 18.6
+  MPa just outside the seat, where the beam sum is 19.5; a test pin's
+  peak off its seat's rim is the beam's to 6 % at 1 mm and 1 % at 0.75,
+  where the per-node hold put it inside the seat, 20 % higher at the
+  finer mesh (`[pin]`, "a pin pressed in a seat and bent outside it
+  ..."). A short sleeve or hub leaned on off its end is no longer held
+  from tilting by its surface sticking along the pin: only the pressure
+  at its two ends holds the tilt, as on a frictionless pin, and it reads
+  more stress there (the woodcutter's crank 4.6 -> 2.8, its left bushing
+  4.4 -> 2.3).
+  `fixRotation` (`fix_rotation: true`) stops the face turning as a whole
+  the same way -- the sum of its nodes' slides round the axis, each
   weighted by its share of the face's area and its radius, is tied to zero
   -- while each node may still slide. On a whole bore that is a pure turn;
   on part of one (a region) it holds some slide across the axis too.
@@ -2036,8 +2053,8 @@ and load case:
 | material per domain | `*MATERIAL` / `*ELASTIC` (MPa) / `*DENSITY` (t/mm³) / `*SOLID SECTION` |
 | force, pressure, torque, remote load, bearing load, region, gravity | the nodal forces the in-house solve applies (`fem::NodalForces`: the same Gauss rules), as `*CLOAD`; every load kind and `region` maps identically |
 | fixed (and a rigid participant's clamp) | `*BOUNDARY n, 1, 3` |
-| pin: a node held radially and axially in its own frame | the pin's nodes in a cylindrical `*TRANSFORM` about its axis, the held directions as `*BOUNDARY` in it, and those nodes' loads given in it |
-| pin `fix_rotation` (`fem::Tie`) | one `*EQUATION` over the tangential directions, the tie's own coefficients, its largest first |
+| pin: a node held radially in its own frame | the pin's nodes in a cylindrical `*TRANSFORM` about its axis, the held directions as `*BOUNDARY` in it, and those nodes' loads given in it |
+| a pin's face held along its axis, and `fix_rotation` (each a `fem::Tie`) | one `*EQUATION` each, over the axial or the tangential directions, the tie's own coefficients, its largest first |
 | output | `*NODE PRINT, GLOBAL=YES` U to the `.dat`, and `*NODE FILE` U to the `.frd` for a person to look at |
 
 A pin pushes and never pulls, so which of its facets it holds is found by the

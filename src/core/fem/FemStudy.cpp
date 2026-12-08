@@ -3067,6 +3067,7 @@ struct PinState {
   std::vector<std::array<glm::dvec3, 3>> frame; // per node
   std::vector<char> active;                     // per facet (pin->tris)
   std::vector<double> nodeWeight;               // area share x radius, per node
+  std::vector<double> areaShare;                // area share, per node
   double faceArea = 0.0;
 };
 
@@ -3133,6 +3134,7 @@ SolveWithPins(const StudyJobBody& jb, const std::vector<Material>& mats,
       for (int v : tri.nodes)
         ps.nodeWeight[ps.slot.at(v)] += area / 6.0;
     }
+    ps.areaShare = ps.nodeWeight;
     for (size_t i = 0; i < ps.nodes.size(); ++i) {
       const glm::dvec3 x = mesh.nodes[ps.nodes[i]];
       ps.nodeWeight[i] *= glm::length((x - o) - glm::dot(x - o, a) * a);
@@ -3226,23 +3228,29 @@ SolveWithPins(const StudyJobBody& jb, const std::vector<Material>& mats,
           if (ps.active[f])
             for (int v : mesh.boundary[ps.pin->tris[f]].nodes)
               held[ps.slot.at(v)] = 1;
-        // Radially and axially where the facets press on the pin. A pin
-        // held from turning ties its face's slides round the axis, weighted
-        // by the area each node stands for and its radius: the face as a
-        // whole does not turn, while each node may still slide.
-        Tie tie;
-        for (size_t i = 0; i < ps.nodes.size(); ++i)
-          if (held[i] || ps.pin->fixRotation) {
-            HeldNode h;
-            h.node = ps.nodes[i];
-            h.frame = ps.frame[i];
-            h.held = {bool(held[i]), false, bool(held[i])};
-            sup.held.push_back(h);
-            if (ps.pin->fixRotation)
-              tie.entries.push_back({ps.nodes[i], 1, ps.nodeWeight[i]});
-          }
+        // Radially where the facets press on the pin. Along the axis the
+        // face is held as a whole: its nodes' axial slides, weighted by the
+        // area each stands for, are tied to zero, so the part cannot slide
+        // off while each node slides as the part bends. (Held node by node,
+        // the surface was stuck where the contact ran and free where it
+        // ended, and that edge inside a seat was a peak that grew as the
+        // mesh refined: docs/simulation/README.md#pin-supports.) A pin held
+        // from turning ties its face's slides round the axis the same way,
+        // weighted by its radius too: the face as a whole does not turn.
+        Tie tie, along;
+        for (size_t i = 0; i < ps.nodes.size(); ++i) {
+          HeldNode h;
+          h.node = ps.nodes[i];
+          h.frame = ps.frame[i];
+          h.held = {bool(held[i]), false, false};
+          sup.held.push_back(h);
+          if (ps.pin->fixRotation)
+            tie.entries.push_back({ps.nodes[i], 1, ps.nodeWeight[i]});
+          along.entries.push_back({ps.nodes[i], 2, ps.areaShare[i]});
+        }
         if (!tie.entries.empty())
           sup.ties.push_back(std::move(tie));
+        sup.ties.push_back(std::move(along));
       }
       glm::dvec3 dir(0.0), pt(0.0);
       bool turns = false;

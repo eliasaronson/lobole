@@ -585,6 +585,88 @@ TEST_CASE("a short sleeve on a pin, leaned on off its end, settles on its "
     CHECK(sr->contactAreaMm2 < 0.5 * sr->faceAreaMm2);
   }
 }
+
+TEST_CASE("a pin pressed in a seat and bent outside it peaks where its "
+          "moment does, not where its contact ends",
+          "[fem][pin][slow]") {
+  // The woodcutter's handle pin: a round pin held by a pin support over the
+  // length of its seat, pushed down along its free length. Bending
+  // stretches its surface along the axis; a pin that held every node it
+  // pressed on along the axis as well as into it held that stretch where
+  // the contact ran, so where the contact ended inside the seat the surface
+  // went from stuck to free -- a stress that grew as the mesh refined
+  // (21.8 -> 33.5 MPa on the woodcutter's pin, its factor 2.2 -> 1.4;
+  // here 8.2 -> 9.9 MPa, 2.5 mm inside the seat) and that no frictionless
+  // pin makes. Held along the axis only as a whole, the peak off the
+  // seat's rim is the beam's bending where the pin leaves the seat (6.1
+  // and 6.5 MPa against the beam's 6.5 and 6.6), and it settles.
+  constexpr double r = 3.0, seat = 6.0, len = 20.0, F = 20.0;
+  constexpr double from = 8.0; // the load's band: from..len
+  Document doc;
+  auto cyl = std::make_unique<CylinderFeature>("Pin", glm::dvec3(0),
+                                               glm::dvec3(1, 0, 0), r, len);
+  cyl->SetMaterial("pla");
+  doc.AddFeature(std::move(cyl));
+  REQUIRE(doc.GetBodies().size() == 1);
+  const Body& body = doc.GetBodies()[0];
+  ElementRef shank;
+  for (const auto& [index, name] : body.elementMap.names) {
+    const auto info = Measure::DescribeFaceAt(body, index);
+    REQUIRE(info.has_value());
+    if (info->kind == "cylinder")
+      shank = {body.createdBy, name};
+  }
+  REQUIRE_FALSE(shank.name.empty());
+  const auto band = [](double a, double b) {
+    fem::LoadRegion g;
+    g.kind = fem::LoadRegion::Kind::Band;
+    g.normal = glm::dvec3(1, 0, 0);
+    g.fromMm = a;
+    g.toMm = b;
+    return g;
+  };
+  // M c / I of the push about x, on the pin's round section.
+  const double arm = 0.5 * (from + len);
+  const auto beam = [&](double x) {
+    return F * (arm - x) * r / (std::numbers::pi * std::pow(r, 4) / 4.0);
+  };
+  std::vector<double> away;
+  for (const double h : {1.0, 0.75}) {
+    fem::Study s = NewStudy(doc, "Pin");
+    s.meshSize = h;
+    s.converge = fem::ConvergeMode::Never;
+    fem::Load pin = Support(doc, fem::LoadType::Pin, shank, true);
+    pin.region = band(0.0, seat);
+    s.loads.push_back(pin);
+    fem::Load push = Force(doc, shank, F, glm::dvec3(0, 0, -1));
+    push.region = band(from, len);
+    s.loads.push_back(push);
+    fem::StudyRuntime rt;
+    std::string err;
+    const bool ok = fem::RunStudy(doc, s, rt, &err);
+    INFO("mesh " << h << " mm: " << err);
+    REQUIRE(ok);
+    const fem::FemResults& res = rt.bodies[0].results;
+    const auto& e = res.supportEdgePeak;
+    std::printf("pin in a seat at %.2f mm: headline %.2f MPa; away %.2f MPa "
+                "at x %.2f (the beam there %.2f)\n",
+                h, res.maxVonMises, e.awayMPa, e.awayAt.x, beam(e.awayAt.x));
+    // The seat's rim is the singular edge; off it, the peak is the pin's
+    // bending on its free length, as the beam reads it there.
+    REQUIRE(e.flagged);
+    CHECK(e.awayAt.x > seat);
+    CHECK_THAT(e.awayMPa, WithinRel(beam(e.awayAt.x), 0.15));
+    // The pin answers the push, and holds it along the axis as a whole.
+    const fem::FemResults::SupportReaction* sr = ReactionOf(res, pin.id);
+    REQUIRE(sr != nullptr);
+    CHECK_THAT(sr->forceN.z, WithinRel(F, 1e-3));
+    CHECK(std::abs(sr->forceN.x) < 1e-3 * F);
+    away.push_back(e.awayMPa);
+  }
+  // And it settles: a finer mesh moves it a few percent, not half again.
+  REQUIRE(away.size() == 2);
+  CHECK_THAT(away[1], WithinRel(away[0], 0.1));
+}
 #endif
 
 #ifdef HAVE_NETGEN
