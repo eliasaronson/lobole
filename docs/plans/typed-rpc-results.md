@@ -120,9 +120,16 @@ study, print-profile and clearance rows likewise. `RouteJson`,
 `CheckJson`, `ReceiptJson` and `RegenSummaryJson` become functions
 returning those structs.
 
-A deep free-form part (a study's per-sample tables, a report's checks) may
-stay `remote::FreeObject` when its row is converted. Each one left is
-listed by the gate below, so the remainder is a number that goes down.
+A row is converted with its nested parts: a route's nodes and segments, a
+check's findings, a study's samples become structs in the same stage, so
+the 241 `object` and 19 `any` fields of today's typed rows become types.
+Where the shape differs by kind (a clearance finding, a bend-radius one
+and a clip-spacing one; a sample of a motion study and of a static one),
+it is a `std::variant` of structs, each with its `kind`, or one struct of
+optional fields where the kinds mostly share them. `remote::FreeObject`
+and `remote::AnyValue` are kept for data that is open by nature (a
+user's key/value map, a generator's stamp, a settings blob echoed back),
+and each such field is named, with why, in the gate's baseline.
 
 ### The generator reads the structs from the source
 
@@ -143,8 +150,9 @@ The two readings (the macro's, in the binary; the scanner's) are held equal
 by `rpc_contracts_smoke`, which already does this for request schemas:
 `describe`'s `returns` for every struct-backed row equals the scanner's.
 
-`rpc.py` keeps one TypedDict tree per method, named from the method, so
-converting a row changes no generated line. Naming shared TypedDicts after
+`rpc.py` keeps one TypedDict tree per method, named from the method. A
+converted row's tree nests as its structs do, so the lines that change are
+the `object` fields that became types; nothing else in the tree moves. Naming shared TypedDicts after
 their struct is a deliberate SDK change, made once at the end.
 
 ### The server checks its own answers
@@ -188,8 +196,9 @@ catch every run, as `batch_rollback_gate` has:
 - a row may not go from `Returns<T>()` back to a string, and the count of
   string and empty rows may only fall (the number is in the gate's own
   baseline file, lowered by the commit that converts);
-- every `FreeObject` field is listed with its struct, against the same kind
-  of baseline.
+- every `FreeObject` or `AnyValue` field is listed with its struct and the
+  reason its data is open; a field not in the list fails, and the list
+  only shrinks.
 
 `tests/test_conventions.cpp` holds the header rule: a file under
 `src/remote/results/` contains only result structs and their macros.
@@ -223,12 +232,12 @@ catch every run, as `batch_rollback_gate` has:
 | # | what | agent-days |
 |---|---|---|
 | 0 | The server checks its answers: the result grammar in C++, the check at each place an answer leaves, the log and `rpc-returns-coverage.py`, on in the smokes and the generator tests; the drifts it finds corrected in the rows | 2 |
-| 1 | The macro, `Returns<T>`, the scanner and its smoke, the gate; `RemoteRouting.cpp` converted whole (10 rows, all typed) with `CommonResults.h` | 2 |
-| 2a | `RemoteInspection.cpp`: 28 typed rows holding a third of all typed fields (`check_print`, `contact_report`, `mass_properties`, the print profiles) | 2 |
+| 1 | The macro, `Returns<T>`, the scanner and its smoke, the gate; `RemoteRouting.cpp` converted whole (10 rows, all typed, nodes, segments and checks as structs) with `CommonResults.h` | 2.5 |
+| 2a | `RemoteInspection.cpp`: 28 typed rows holding a third of all typed fields (`check_print`, `contact_report`, `mass_properties`, the print profiles; the check findings as a variant by kind) | 3 |
 | 2b | `RemoteAssembly.cpp` (21) and `RemoteRequirements.cpp` (11): mates, relations, `Receipt`, `RequirementRow` | 1.5 |
-| 2c | `RemoteSimulation.cpp` (8), `RemoteMotion.cpp` (3), `RemoteCam.cpp` (6) | 1 |
+| 2c | `RemoteSimulation.cpp` (8), `RemoteMotion.cpp` (3), `RemoteCam.cpp` (6); a study's samples as a variant by study kind | 1.5 |
 | 2d | `RemoteModeling.cpp` (10), `RemoteDrawings.cpp` (10), `RemoteDispatch.cpp` (6, with `get_state` and `get_settings`), `RemoteProject.cpp` (5), the seven small modules (12) | 1.5 |
-| 3 | The 5 prose rows and the 252 empty ones, module by module, each struct drafted from the stage 0 log: mostly `RegenSummary` plus an id or a path (45 `set_*`, 26 `add_*`, 20 `remove_*`, 18 `export_*`), and the UI-action answers | 4 |
+| 3 | The 5 prose rows and the 252 empty ones, module by module, each struct drafted from the stage 0 log: mostly `RegenSummary` plus an id or a path (45 `set_*`, 26 `add_*`, 20 `remove_*`, 18 `export_*`), and the UI-action answers | 4.5 |
 | 4 | Every row struct-backed: the string form of `returns`, `ParseResultColumn` and `rpc_returns_gate`'s truthfulness half go; shared TypedDicts in `rpc.py` | 1 |
 
 Stage 0 stands alone and pays first: it covers batches and generator runs
@@ -239,8 +248,9 @@ are converted in stage 1 for that reason. A header under
 `src/remote/results/` is included by its module alone, so a field edit
 rebuilds one `.cpp`.
 
-Converting the typed rows is 6 agent-days, the rest 4, and 5 more are the
-check, the foundation and the removal of the string form: 15 in all.
+Converting the typed rows, nested parts included, is 8 agent-days, the
+rest 4.5, and 5 more are the check, the foundation and the removal of the
+string form: about 17.5 in all.
 
 ## Verification
 
@@ -268,7 +278,12 @@ check, the foundation and the removal of the string form: 15 in all.
   equals the scanner's text for every struct-backed row;
   `rpc_results_scan.py` refuses a planted header outside the subset.
 - **The gate.** `rpc_results_gate.py` fails its planted ad-hoc handler, a
-  row turned back into a string, and a new `FreeObject` field.
+  row turned back into a string, and a new `FreeObject` field not in its
+  list. After stage 4 the list holds only open data, each with its reason.
+- **Nested types reach the SDK.** For a converted row, `rpc.py`'s tree has
+  no `object` left where the struct has a type, and a type checker flags a
+  misspelt nested key (`route["segments"][0]["lenght_mm"]`) in a test
+  script.
 - **Coverage.** `rpc-returns-coverage.py` over the headless suite, the
   `pygui` smokes and one generator run names the rows and optional fields
   nothing answered; after stage 3 a typed row no test answers is a failing
