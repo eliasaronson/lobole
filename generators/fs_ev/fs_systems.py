@@ -4528,14 +4528,16 @@ def plumbing(D, g):
         [(x - so["x"][0], z - so["z"][0], HOLE["M5"])
          for x, z in so["holes"]]))
     # the set of clamps, held on a hose they close (the hose is the car's
-    # route: its part, placed in the car itself)
-    cc = (np.asarray(pf_s[0]) + np.asarray(pf_s[1])) / 2.0
-    q = cc + SH.any_perp(dm[("front", FS_PORT["supply"])]) * (
-        HOSE[H38]["od"] / 2.0 + 0.02)
+    # route: its part, placed in the car itself). The set stands still in
+    # the car, so it is held where the hose does too: the clamp on the
+    # tee's tail, on the run, not the motor's end of the tail, which moves
+    # with the upright and is solved again at every pose
+    cc = (np.asarray(t_f[0]) + np.asarray(t_f[1])) / 2.0
+    q = cc + SH.any_perp((0.0, 1.0, 0.0)) * (HOSE[H38]["od"] / 2.0 + 0.02)
     D.joint("clamp", ("Hose clamps (worm drive)", tuple(q), "cylinder",
                       HOSE[H38]["od"] / 2.0 + 0.05, None),
-            ({"ext": ["hose to the front motor (tail)"],
-              "ext_r": ["hose to the front motor (tail) (R)"]}, tuple(q),
+            ({"ext": ["hose to the front motor"],
+              "ext_r": ["hose to the front motor (R)"]}, tuple(q),
              "cylinder", HOSE[H38]["od"] / 2.0, None),
             "the clamps tight on their hoses", mirror=True)
     # the sidepod's rear cap is crossed by the rear hoses: a port in it

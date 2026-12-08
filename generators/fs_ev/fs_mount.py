@@ -231,7 +231,7 @@ def joint_home(d, top, a, b):
 
 
 def add_joint(d, top, kind, name, a, b, **extra):
-    """The one place the car's joints are authored: `add_joint` between
+    """The one place the car's joints are authored: a joint mate between
     sides a and b ({occurrence, inner_path?, face?}, ids from assembly
     `top`) in the lowest common sub-assembly's own document
     (`joint_home`), not in `top`, when both sides lie in one placement:
@@ -241,9 +241,11 @@ def add_joint(d, top, kind, name, a, b, **extra):
     home, k = joint_home(d, top, a, b)
     d.call("set_active_part", part=home)
     try:
-        r = d.request("add_joint", dict({"kind": kind, "name": name,
-                                         "a": _rebased(a, k),
-                                         "b": _rebased(b, k)}, **extra))
+        weld = extra.pop("weld", None)
+        r = d.request("add_mate", dict(
+            {"name": name, "a": _rebased(a, k), "b": _rebased(b, k),
+             "joint": dict({"kind": kind},
+                           **({"weld": weld} if weld else {}))}, **extra))
     finally:
         d.call("set_active_part", part=top)
     if isinstance(r, dict):
