@@ -7,6 +7,7 @@
 #include "render/Camera.h"
 
 #include <cmath>
+#include <utility>
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
@@ -197,4 +198,92 @@ TEST_CASE("ZoomAbout the pivot is a plain Zoom", "[camera]") {
   b.Zoom(-3.0);
   CHECK(glm::length(a.GetPosition() - b.GetPosition()) < 1e-4f);
   CHECK(glm::length(a.GetTarget() - b.GetTarget()) < 1e-5f);
+}
+
+TEST_CASE("OrbitAbout turns about the point, wherever it is", "[camera]") {
+  Camera cam;
+  cam.SetAspectRatio(1.6f);
+  // Off-centre and nearer than the pivot, as a surface under the cursor is.
+  const glm::vec3 p = cam.GetTarget() + cam.GetRight() * 4.0f +
+                      cam.GetUp() * 1.5f - cam.GetForward() * 6.0f;
+  const float d0 = cam.GetDistance();
+  const float r0 = glm::length(cam.GetPosition() - p);
+  const glm::vec3 f0 = cam.GetForward();
+  for (int i = 0; i < 20; i++) {
+    cam.OrbitAbout(p, 23.0, -11.0);
+    // The eye keeps its distance from the point, and from its pivot, which
+    // stays where the view's axis puts it.
+    CHECK_THAT(glm::length(cam.GetPosition() - p), WithinRel(r0, 1e-3f));
+    CHECK_THAT(cam.GetDistance(), WithinRel(d0, 1e-6f));
+    CHECK(glm::length(cam.GetPosition() + cam.GetForward() * cam.GetDistance() -
+                      cam.GetTarget()) < 1e-3f * d0);
+  }
+  CHECK(glm::dot(cam.GetForward(), f0) < 0.99f); // it did turn
+}
+
+TEST_CASE("OrbitAbout keeps the point on its pixel", "[camera]") {
+  Camera cam;
+  cam.SetAspectRatio(1.6f);
+  const glm::vec3 p = cam.GetTarget() + cam.GetRight() * -3.0f +
+                      cam.GetUp() * 2.0f + cam.GetForward() * 2.0f;
+  const glm::vec2 before = Pixel(cam, p);
+  // The eye and the orientation turn together about p, so p is where it was
+  // in the camera's own frame: the same pixel after any drag.
+  for (const auto& [dx, dy] :
+       {std::pair{40.0, 25.0}, {-90.0, 10.0}, {0.0, -60.0}}) {
+    cam.OrbitAbout(p, dx, dy);
+    CHECK_THAT(Pixel(cam, p).x, WithinAbs(before.x, 1e-4f));
+    CHECK_THAT(Pixel(cam, p).y, WithinAbs(before.y, 1e-4f));
+  }
+}
+
+TEST_CASE("OrbitAbout the pivot is a plain Orbit", "[camera]") {
+  Camera a, b;
+  a.OrbitAbout(a.GetTarget(), 37.0, -21.0);
+  b.Orbit(37.0, -21.0);
+  CHECK(glm::length(a.GetPosition() - b.GetPosition()) < 1e-4f);
+  CHECK(glm::length(a.GetTarget() - b.GetTarget()) < 1e-5f);
+  CHECK(glm::length(a.GetForward() - b.GetForward()) < 1e-5f);
+}
+
+TEST_CASE("ReseatPivot moves the pivot onto the point, not the view",
+          "[camera]") {
+  Camera cam;
+  cam.SetAspectRatio(1.6f);
+  // A surface point off-centre and nearer than the pivot.
+  const glm::vec3 p =
+      cam.GetTarget() + cam.GetRight() * 2.0f - cam.GetForward() * 7.0f;
+  const glm::mat4 view = cam.GetViewMatrix();
+  const glm::vec3 eye = cam.GetPosition();
+  cam.ReseatPivot(p);
+  for (int c = 0; c < 4; c++)
+    for (int r = 0; r < 4; r++)
+      CHECK_THAT(cam.GetViewMatrix()[c][r], WithinAbs(view[c][r], 1e-4f));
+  CHECK(glm::length(cam.GetPosition() - eye) < 1e-4f);
+  // The pivot is at the point's depth, on the line of sight.
+  CHECK_THAT(glm::dot(cam.GetTarget() - p, cam.GetForward()),
+             WithinAbs(0.0f, 1e-4f));
+  CHECK_THAT(cam.GetDistance(),
+             WithinRel(glm::dot(p - eye, cam.GetForward()), 1e-5f));
+
+  // Behind the eye there is no depth to take: nothing changes.
+  const glm::vec3 pivot = cam.GetTarget();
+  cam.ReseatPivot(eye - cam.GetForward() * 3.0f);
+  CHECK(glm::length(cam.GetTarget() - pivot) < 1e-6f);
+}
+
+TEST_CASE("A zoom onto a surface then a re-seat leaves the pivot on it",
+          "[camera]") {
+  // The reported drift: zoom-outs off-centre push the pivot sideways, and a
+  // zoom-in on the model leaves it at its old proportional depth. Re-seated
+  // after each surface-anchored zoom, it ends on the surface's depth.
+  Camera cam;
+  cam.SetAspectRatio(1.6f);
+  const glm::vec3 surface = cam.GetTarget() - cam.GetForward() * 3.0f;
+  for (int i = 0; i < 6; i++) // empty space far to the side, zooming out
+    cam.ZoomAbout(2.0, cam.GetTarget() + cam.GetRight() * 40.0f);
+  cam.ZoomAbout(-2.0, surface);
+  cam.ReseatPivot(surface);
+  CHECK_THAT(glm::dot(cam.GetTarget() - surface, cam.GetForward()),
+             WithinAbs(0.0f, 1e-3f * cam.GetDistance()));
 }

@@ -59,4 +59,8 @@ void DrawDatumLabels(AppState& state);
 // hovered edge's, at the cursor.
 void DrawElementNameOverlay(AppState& state);
 
+// A ring and a dot where the held orbit drag turns (AppState::orbitCentre);
+// nothing when no orbit drag is held.
+void DrawOrbitCentreMarker(AppState& state);
+
 } // namespace ui

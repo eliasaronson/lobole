@@ -24,6 +24,7 @@
 #include "ui/SelectionPipeline.h"
 #include "ui/SketchInteraction.h"
 #include "ui/TerminalPanel.h"
+#include "ui/ViewActions.h" // VisibleSceneBounds
 
 #include "imgui.h"
 
@@ -85,37 +86,96 @@ void UpdateHandleHover(AppState& state, bool overViewport) {
       hit >= 0 ? state.viewportHandles[static_cast<size_t>(hit)].id : 0;
 }
 
+Ray ViewportRay(const AppState& state, glm::vec2 mouse) {
+  return state.faceSelector->ScreenToWorldRay(
+      mouse.x - state.viewportPos.x, mouse.y - state.viewportPos.y,
+      static_cast<int>(state.viewportSize.x),
+      static_cast<int>(state.viewportSize.y), *state.camera);
+}
+
 // The world point a zoom at screen position `mouse` should hold still
 // (docs/ui/README.md#viewport): the surface under it, or, over empty space,
 // where its ray meets the plane through the pivot facing the camera. nullopt
 // when zoom-to-cursor is off or there is no picker, and the zoom heads for the
-// pivot as it always did.
-std::optional<glm::vec3> ZoomAnchor(const AppState& state, ImVec2 mouse) {
+// pivot as it always did. `onSurface` says which of the two it is.
+struct ZoomAnchorPoint {
+  glm::vec3 point;
+  bool onSurface = false;
+};
+std::optional<ZoomAnchorPoint> ZoomAnchor(const AppState& state, ImVec2 mouse) {
   if (!state.settings.zoomToCursor || !state.faceSelector)
     return std::nullopt;
   const Camera& cam = *state.camera;
-  const Ray ray = state.faceSelector->ScreenToWorldRay(
-      mouse.x - state.viewportPos.x, mouse.y - state.viewportPos.y,
-      static_cast<int>(state.viewportSize.x),
-      static_cast<int>(state.viewportSize.y), cam);
+  const Ray ray = ViewportRay(state, glm::vec2(mouse.x, mouse.y));
   if (const RayHit hit = state.faceSelector->PickFace(ray); hit.hit)
-    return hit.point;
+    return ZoomAnchorPoint{hit.point, true};
   const glm::vec3 f = cam.GetForward();
   const float along = glm::dot(ray.direction, f);
   if (along <= 1e-6f)
     return std::nullopt;
   const float t = glm::dot(cam.GetTarget() - ray.origin, f) / along;
-  return ray.origin + ray.direction * t;
+  return ZoomAnchorPoint{ray.origin + ray.direction * t, false};
 }
 
 void ZoomAt(AppState& state, double delta, ImVec2 mouse) {
-  if (const auto p = ZoomAnchor(state, mouse))
-    state.camera->ZoomAbout(delta, *p);
-  else
+  const auto anchor = ZoomAnchor(state, mouse);
+  if (!anchor) {
     state.camera->Zoom(delta);
+    return;
+  }
+  state.camera->ZoomAbout(delta, anchor->point);
+  // On a surface, the pivot goes onto it too (the view does not move): the
+  // proportional scaling alone left it at its old depth, wherever that was,
+  // and every zoom away from the centre slid it further off the model.
+  if (anchor->onSurface)
+    state.camera->ReseatPivot(anchor->point);
 }
 
 } // namespace
+
+glm::vec3 OrbitCentreAt(AppState& state, glm::vec2 at) {
+  const glm::vec3 pivot = state.camera->GetTarget();
+  const std::string& mode = state.settings.navOrbitCentre;
+  if (mode == "screen")
+    return pivot;
+  if (mode == "cursor" && state.faceSelector)
+    if (const RayHit hit = state.faceSelector->PickFace(ViewportRay(state, at));
+        hit.hit)
+      return hit.point;
+  // `model`, or `cursor` over empty space. settings::ApplyJson and Load
+  // refuse any other value, so there is nothing else to meet here.
+  glm::vec3 lo, hi;
+  if (VisibleSceneBounds(state, lo, hi))
+    return (lo + hi) * 0.5f;
+  return pivot; // an empty tab has no model to turn about
+}
+
+RayHit SurfaceUnderCursor(const AppState& state) {
+  const ImGuiIO& io = ImGui::GetIO();
+  if (!state.faceSelector || !state.camera || io.WantCaptureMouse)
+    return {};
+  return state.faceSelector->PickFace(
+      ViewportRay(state, glm::vec2(io.MousePos.x, io.MousePos.y)));
+}
+
+void AlignToSurfacePoint(AppState& state, const RayHit& hit) {
+  if (!hit.hit || !state.camera)
+    return;
+  glm::vec3 n = glm::normalize(hit.normal);
+  if (state.faceSelector) {
+    // The face's own normal, when the triangle hit says the face is flat
+    // there: the triangle's is the same to float noise, and a flat face is
+    // faced exactly, as the centroid alignment did.
+    const glm::vec3 faceN =
+        state.faceSelector->GetFaceNormal(hit.meshId, hit.faceIndex);
+    if (glm::dot(faceN, n) > 0.9999f)
+      n = glm::normalize(faceN);
+  }
+  // Seen from behind (from inside a bore, say), look from where we are.
+  if (glm::dot(n, state.camera->GetPosition() - hit.point) < 0.0f)
+    n = -n;
+  state.camera->AlignToFace(hit.point, n);
+}
 
 const mousenav::NavMap& CurrentNavMap(const AppState& state) {
   // The rows are validated together wherever they are set (settings::
@@ -213,6 +273,17 @@ void HandleViewportInput(AppState& state) {
                 static_cast<mousenav::Button>(state.viewportDragButton),
                 io.KeyCtrl, io.KeyShift, state.viewportDragLeft || io.KeyAlt)
           : ViewportDrag::None;
+  // The orbit's centre is chosen once, where the drag starts orbiting (the
+  // press, unless a key held at the press made it something else first),
+  // and held until it stops: re-picking under a moving cursor would make the
+  // model swim.
+  if (state.viewportDrag == ViewportDrag::Orbit) {
+    if (!state.orbitCentre)
+      state.orbitCentre =
+          OrbitCentreAt(state, glm::vec2(io.MousePos.x, io.MousePos.y));
+  } else {
+    state.orbitCentre.reset();
+  }
 
   // The right button is also a click (an occurrence's menu, the sketch
   // dimension menu), so its drag moves nothing until it passes the drag
@@ -225,7 +296,8 @@ void HandleViewportInput(AppState& state) {
       !rightClickSoFar) {
     switch (state.viewportDrag) {
     case ViewportDrag::Orbit:
-      state.camera->Orbit(io.MouseDelta.x, io.MouseDelta.y);
+      state.camera->OrbitAbout(*state.orbitCentre, io.MouseDelta.x,
+                               io.MouseDelta.y);
       break;
     case ViewportDrag::Pan:
       state.camera->Pan(io.MouseDelta.x, io.MouseDelta.y);
@@ -268,7 +340,13 @@ void HandleViewportInput(AppState& state) {
         if (dx != 0.0)
           state.camera->Roll(dx * 26.0);
       } else {
-        state.camera->Orbit(dx * step, dy * step);
+        // About what the preference names, taken at the viewport's centre:
+        // the keyboard has no cursor to point with.
+        const glm::vec3 centre = OrbitCentreAt(
+            state,
+            glm::vec2(state.viewportPos.x + 0.5f * state.viewportSize.x,
+                      state.viewportPos.y + 0.5f * state.viewportSize.y));
+        state.camera->OrbitAbout(centre, dx * step, dy * step);
       }
     };
     arrow(ImGuiKey_LeftArrow, -1.0, 0.0);

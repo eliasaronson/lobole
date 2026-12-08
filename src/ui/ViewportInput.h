@@ -5,6 +5,10 @@
 
 #include "ui/AppState.h"
 
+#include <glm/glm.hpp>
+
+struct RayHit; // cad/FaceSelector.h
+
 namespace ui {
 
 // 3D-viewport interaction, read from ImGui input state once per frame:
@@ -25,5 +29,21 @@ void HandleViewportInput(AppState& state);
 // when the rows change). The viewport, the drawing sheet and the controls
 // cheat-sheet all ask this one.
 const mousenav::NavMap& CurrentNavMap(const AppState& state);
+
+// What a rotate begun at screen position `at` (absolute, as ImGui's mouse)
+// turns about, by Preferences > Navigation > Rotation centre
+// (docs/ui/README.md#viewport): the surface there, else the visible model's
+// centre (`cursor`); the model's centre (`model`); the camera's pivot
+// (`screen`, and whenever there is no model to take a centre from).
+glm::vec3 OrbitCentreAt(AppState& state, glm::vec2 at);
+
+// The surface under the cursor, through the face selector (section cuts
+// honoured); a miss when the cursor is off the viewport or over nothing.
+RayHit SurfaceUnderCursor(const AppState& state);
+
+// N and Shift+click: look straight at `hit` along its face's normal there,
+// keeping the zoom. A planar face's own normal when the hit triangle agrees
+// with it, so a flat face is faced exactly; the triangle's on a curved one.
+void AlignToSurfacePoint(AppState& state, const RayHit& hit);
 
 } // namespace ui

@@ -23,6 +23,7 @@
 #include "ui/SequencePlayback.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
 #include "ui/SketchOverlay.h"     // EdgeElementRef, AppendPrimLine
+#include "ui/ViewportInput.h"     // AlignToSurfacePoint
 
 #include "core/Occurrence.h" // AssemblyDocument, Occurrence
 #include "core/features/ExtrudeFeature.h"
@@ -130,6 +131,7 @@ struct Candidate {
   // Face candidates: where the ray met it. On a MESH body this is what the
   // measure tool keeps (a point; the mesh has no faces to name).
   glm::vec3 hitPoint{0.0f};
+  glm::vec3 hitNormal{0.0f}; // and the hit triangle's normal there
 };
 
 // Candidates under the cursor, best first, restricted to `kinds`. Edges
@@ -249,11 +251,14 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
       if ((kinds & KindBit(SelectionItem::Kind::Face)) && !face.cap) {
         if (state.assembly) {
           if (auto af = AssemblyElementAt(state, face.meshId, face.faceIndex,
-                                          /*edge=*/false))
-            out.push_back(
-                {{SelectionItem::Kind::Face, af->occurrenceId, af->ref},
-                 face.meshId,
-                 face.faceIndex});
+                                          /*edge=*/false)) {
+            Candidate fc{{SelectionItem::Kind::Face, af->occurrenceId, af->ref},
+                         face.meshId,
+                         face.faceIndex};
+            fc.hitPoint = face.point;
+            fc.hitNormal = face.normal;
+            out.push_back(std::move(fc));
+          }
         } else if (auto ref =
                        FaceElementRef(state, face.meshId, face.faceIndex)) {
           SelectionItem item{SelectionItem::Kind::Face, 0, *ref};
@@ -271,6 +276,7 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
             item.jobPartId = body->jobPartId;
           Candidate fc{std::move(item), face.meshId, face.faceIndex};
           fc.hitPoint = face.point;
+          fc.hitNormal = face.normal;
           out.push_back(std::move(fc));
         }
       }
@@ -862,9 +868,15 @@ void HandleSelectionInput(AppState& state, bool overViewport,
   if (io.KeyShift) {
     for (const Candidate& c : candidates) {
       if (c.item.kind == SelectionItem::Kind::Face) {
-        state.camera->AlignToFace(
-            state.faceSelector->GetFaceCenter(c.meshId, c.index),
-            state.faceSelector->GetFaceNormal(c.meshId, c.index));
+        // At the point clicked, not the face's centroid: the camera then
+        // pivots about what you pointed at (docs/ui/README.md#viewport).
+        RayHit at;
+        at.hit = true;
+        at.point = c.hitPoint;
+        at.normal = c.hitNormal;
+        at.meshId = c.meshId;
+        at.faceIndex = c.index;
+        AlignToSurfacePoint(state, at);
         break;
       }
     }

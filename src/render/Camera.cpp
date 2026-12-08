@@ -144,6 +144,31 @@ void Camera::Orbit(double deltaX, double deltaY) {
   UpdateViewMatrix();
 }
 
+void Camera::OrbitAbout(const glm::vec3& point, double deltaX, double deltaY) {
+  // Orbit's rotation, about the camera's live up and right, but carried
+  // through `point`: the eye and the pivot turn about it as the orientation
+  // turns, so both keep their places relative to the point and the distance
+  // between them is unchanged.
+  const float yaw = -static_cast<float>(deltaX) * m_orbitSensitivity;
+  const float pitch = -static_cast<float>(deltaY) * m_orbitSensitivity;
+  const glm::quat q = glm::normalize(glm::angleAxis(yaw, GetUp()) *
+                                     glm::angleAxis(pitch, GetRight()));
+  m_orientation = glm::normalize(q * m_orientation);
+  m_pivot = point + q * (m_pivot - point);
+  UpdateViewMatrix();
+}
+
+void Camera::ReseatPivot(const glm::vec3& point) {
+  const glm::vec3 eye = GetPosition();
+  const glm::vec3 f = GetForward();
+  const float depth = glm::dot(point - eye, f);
+  if (!(depth > 0.0f))
+    return; // behind the eye (or NaN): there is no depth to take
+  m_distance = std::clamp(depth, m_minDistance, m_maxDistance);
+  m_pivot = eye + f * m_distance;
+  UpdateViewMatrix();
+}
+
 void Camera::Pan(double deltaX, double deltaY) {
   const glm::vec3 right = GetRight();
   const glm::vec3 up = GetUp();

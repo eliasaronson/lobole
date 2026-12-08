@@ -4,6 +4,7 @@
 #include "app/GuiTests.h" // GuiTestCaptureDir
 #include "app/guitests/GuiTestsCommon.h"
 #include "cad/CADKernel.h"
+#include "cad/FaceSelector.h"
 #include "common/ChildProcess.h" // CurrentPid
 #include "core/Angles.h"
 #include "core/Command.h"
@@ -24,6 +25,7 @@
 #include "ui/VariableActions.h" // GlobalUndo
 #include "ui/ViewActions.h"
 #include "ui/ViewportHandleDraw.h"
+#include "ui/ViewportInput.h" // SurfaceUnderCursor
 
 #include "core/io/MouseNav.h"
 #include "core/io/Settings.h"
@@ -35,6 +37,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
 
 // Viewport GUI tests, carved out of the single 8,036-line RegisterGuiTests.
@@ -113,6 +116,52 @@ mousenav::Action WhatChanged(const CameraPose& a, const CameraPose& b) {
   if (!turned && !moved && !zoomed && !rolled)
     return mousenav::Action::None;
   return static_cast<mousenav::Action>(99); // a mixture: a bug either way
+}
+
+// A plate modelled away from the origin, framed, with its box: what the
+// rotation-centre tests turn about.
+struct FramedPlate {
+  glm::vec3 lo, hi;
+  glm::vec3 Centre() const { return 0.5f * (lo + hi); }
+  float Size() const { return glm::length(hi - lo); }
+  bool Holds(const glm::vec3& p, float slack) const {
+    return glm::all(glm::greaterThanEqual(p, lo - slack)) &&
+           glm::all(glm::lessThanEqual(p, hi + slack));
+  }
+};
+FramedPlate FramePlate(ImGuiTestContext* ctx) {
+  ctx->SetRef("//##MainMenuBar");
+  Doc()->AddFeature(std::make_unique<BoxFeature>(
+      "Plate", glm::vec3(200, 100, 50), 60, 40, 12));
+  ctx->Yield(2);
+  ui::FitCameraToDocument(*s_App);
+  s_App->camera->FinishAnimation();
+  ctx->Yield(4);
+  FramedPlate plate;
+  IM_CHECK_NO_RET(ui::VisibleSceneBounds(*s_App, plate.lo, plate.hi));
+  return plate;
+}
+
+// Presses the default rotate button at `at`, moves by (dx, dy), and reports
+// the orbit centre the app held while the drag was on.
+std::optional<glm::vec3> OrbitDrag(ImGuiTestContext* ctx, ImVec2 at,
+                                   float dx = 60.0f, float dy = 30.0f) {
+  ctx->MouseMoveToPos(at);
+  ctx->MouseDown(ImGuiMouseButton_Middle);
+  ctx->MouseMoveToPos(ImVec2(at.x + dx * 0.5f, at.y + dy * 0.5f));
+  const std::optional<glm::vec3> centre = s_App->orbitCentre;
+  ctx->MouseMoveToPos(ImVec2(at.x + dx, at.y + dy));
+  ctx->MouseUp(ImGuiMouseButton_Middle);
+  ctx->Yield(2);
+  return centre;
+}
+
+bool OnScreen(const glm::vec3& p) {
+  const ImVec2 w = WorldToWindow(p);
+  const glm::vec2 vp = s_App->viewportPos, vs = s_App->viewportSize;
+  return glm::dot(p - s_App->camera->GetPosition(),
+                  s_App->camera->GetForward()) > 0.0f &&
+         w.x >= vp.x && w.y >= vp.y && w.x <= vp.x + vs.x && w.y <= vp.y + vs.y;
 }
 
 } // namespace
@@ -365,6 +414,134 @@ void RegisterViewportGuiTests(ImGuiTestEngine* engine) {
     // twice the log of the distance.
     IM_CHECK(std::abs(zoom2 / zoom1 - 2.0f) < 0.2f);
     *s_App->camera = home;
+  };
+
+  // The rotation centre (Preferences > Navigation, docs/ui/README.md
+  // #viewport). The reported sequence: zoom out off-centre a few notches,
+  // rotate, zoom back in on the model, rotate. The pivot used to be scaled
+  // about every zoom anchor and left wherever that put it -- 120 m from a
+  // car, so the next rotation threw the model off screen.
+  t = IM_REGISTER_TEST(engine, "viewport", "orbit_turns_about_the_model");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const FramedPlate plate = FramePlate(ctx);
+    const glm::vec2 vp = s_App->viewportPos, vs = s_App->viewportSize;
+    // The left edge, half way down: clear of the toolbar, the tool window
+    // and the view cube.
+    const ImVec2 side(vp.x + 0.06f * vs.x, vp.y + 0.5f * vs.y);
+    ctx->MouseMoveToPos(side);
+    for (int i = 0; i < 6; i++) {
+      ctx->MouseWheelY(-1.0f); // toward you: out
+      ctx->Yield();
+    }
+    IM_CHECK(!ui::SurfaceUnderCursor(*s_App).hit); // empty space there now
+
+    // Over empty space it turns about the model's centre...
+    const std::optional<glm::vec3> first = OrbitDrag(ctx, side);
+    IM_CHECK_SILENT(first.has_value());
+    IM_CHECK(glm::length(*first - plate.Centre()) < 1e-3f * plate.Size());
+    IM_CHECK(OnScreen(plate.Centre()));
+    IM_CHECK(!s_App->orbitCentre); // let go: no centre, so no marker
+
+    // ...zoomed back in on the plate, about the point on it under the cursor.
+    const ImVec2 onPlate = WorldToWindow(plate.Centre());
+    ctx->MouseMoveToPos(onPlate);
+    const RayHit hit = ui::SurfaceUnderCursor(*s_App);
+    IM_CHECK_SILENT(hit.hit);
+    for (int i = 0; i < 6; i++) {
+      ctx->MouseWheelY(1.0f);
+      ctx->Yield();
+    }
+    const std::optional<glm::vec3> second = OrbitDrag(ctx, onPlate);
+    IM_CHECK_SILENT(second.has_value());
+    ctx->LogInfo("centre %.2f %.2f %.2f, box %.1f %.1f %.1f .. %.1f %.1f %.1f",
+                 second->x, second->y, second->z, plate.lo.x, plate.lo.y,
+                 plate.lo.z, plate.hi.x, plate.hi.y, plate.hi.z);
+    IM_CHECK(plate.Holds(*second, 1e-3f * plate.Size()));
+    IM_CHECK(glm::length(*second - hit.point) < 1e-2f * plate.Size());
+    IM_CHECK(OnScreen(*second));
+    IM_CHECK(OnScreen(plate.Centre()));
+    // The camera's own pivot came onto the plate's depth with the zoom, so
+    // it is near the model rather than stranded beside it.
+    IM_CHECK(glm::length(s_App->camera->GetTarget() - plate.Centre()) <
+             plate.Size());
+  };
+
+  // `model`: always the centre of what the tab shows, even with the cursor
+  // on a face.
+  t = IM_REGISTER_TEST(engine, "viewport", "orbit_centre_model_mode");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const FramedPlate plate = FramePlate(ctx);
+    SetNav({{"nav_orbit_centre", "model"}});
+    const ImVec2 onPlate = WorldToWindow(
+        glm::mix(plate.Centre(), plate.hi, 0.6f)); // off-centre, on the plate
+    ctx->MouseMoveToPos(onPlate);
+    IM_CHECK(ui::SurfaceUnderCursor(*s_App).hit);
+    const std::optional<glm::vec3> c = OrbitDrag(ctx, onPlate);
+    IM_CHECK_SILENT(c.has_value());
+    IM_CHECK(glm::length(*c - plate.Centre()) < 1e-3f * plate.Size());
+    IM_CHECK(OnScreen(plate.Centre()));
+  };
+
+  // `screen`: the camera's own pivot, as before -- which a zoom anchored on
+  // the plate now puts at the plate's depth without moving the view.
+  t = IM_REGISTER_TEST(engine, "viewport", "orbit_centre_screen_mode");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const FramedPlate plate = FramePlate(ctx);
+    SetNav({{"nav_orbit_centre", "screen"}});
+    const ImVec2 onPlate =
+        WorldToWindow(glm::mix(plate.Centre(), plate.lo, 0.5f));
+    ctx->MouseMoveToPos(onPlate);
+    const RayHit hit = ui::SurfaceUnderCursor(*s_App);
+    IM_CHECK_SILENT(hit.hit);
+    ctx->MouseWheelY(1.0f);
+    ctx->Yield();
+    const Camera& cam = *s_App->camera;
+    IM_CHECK(std::abs(glm::dot(cam.GetTarget() - hit.point, cam.GetForward())) <
+             1e-3f * plate.Size());
+    const glm::vec3 pivot = cam.GetTarget();
+    const glm::vec2 vp = s_App->viewportPos, vs = s_App->viewportSize;
+    const std::optional<glm::vec3> c =
+        OrbitDrag(ctx, ImVec2(vp.x + 0.06f * vs.x, vp.y + 0.5f * vs.y));
+    IM_CHECK_SILENT(c.has_value());
+    IM_CHECK(glm::length(*c - pivot) < 1e-4f * plate.Size());
+  };
+
+  // The preference through set_settings' path: each value kept, a wrong one
+  // refused by name with the old value left in place.
+  t = IM_REGISTER_TEST(engine, "viewport", "orbit_centre_preference");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->settings.navOrbitCentre, std::string("cursor"));
+    SetNav({{"nav_orbit_centre", "model"}});
+    settings::Settings copy;
+    std::string error;
+    IM_CHECK(
+        settings::ApplyJson(copy, settings::ToJson(s_App->settings), &error));
+    IM_CHECK_EQ(copy.navOrbitCentre, std::string("model"));
+    IM_CHECK(!settings::ApplyJson(s_App->settings,
+                                  {{"nav_orbit_centre", "middle"}}, &error));
+    IM_CHECK(error.find("nav_orbit_centre") != std::string::npos);
+    IM_CHECK_EQ(s_App->settings.navOrbitCentre, std::string("model"));
+  };
+
+  // Shift+click faces the face AT THE POINT clicked, so the pivot is that
+  // point, not the face's centroid.
+  t = IM_REGISTER_TEST(engine, "view", "shift_click_aligns_at_the_point");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const FramedPlate plate = FramePlate(ctx);
+    const ImVec2 at = WorldToWindow(glm::mix(plate.Centre(), plate.hi, 0.5f));
+    ctx->MouseMoveToPos(at);
+    const RayHit hit = ui::SurfaceUnderCursor(*s_App);
+    IM_CHECK_SILENT(hit.hit);
+    ctx->KeyDown(ImGuiMod_Shift);
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->KeyUp(ImGuiMod_Shift);
+    s_App->camera->FinishAnimation();
+    ctx->Yield(2);
+    const Camera& cam = *s_App->camera;
+    IM_CHECK(glm::length(cam.GetTarget() - hit.point) < 1e-3f * plate.Size());
+    // Looking straight down the face's normal.
+    IM_CHECK(glm::dot(cam.GetForward(), -glm::normalize(hit.normal)) > 0.999f);
   };
 
   // Entering simulation or sketch mode drops an armed measure tool — it owns

@@ -11,6 +11,7 @@
 #include "ui/RouteTool.h"
 #include "ui/SimRunActions.h"
 
+#include "cad/FaceSelector.h"
 #include "common/Logger.h"
 #include "core/Conventions.h"
 #include "core/Document.h"
@@ -43,6 +44,7 @@
 #include "ui/TerminalPanel.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
+#include "ui/ViewportInput.h" // AlignToSurfacePoint
 
 #include "imgui.h"
 
@@ -337,9 +339,20 @@ void AlignToPickedFace(AppState& s) {
       have = true;
     }
   }
-  if (have)
-    s.camera->AlignToFace(s.faceSelector->GetFaceCenter(mesh, index),
-                          s.faceSelector->GetFaceNormal(mesh, index));
+  if (!have)
+    return;
+  // At the point on the face the cursor is over, when it is over this face:
+  // the camera then pivots about what you pointed at. The centroid is only
+  // for a selected face the cursor is elsewhere than, and of a curved or
+  // L-shaped face it can lie off the face entirely.
+  const RayHit under = SurfaceUnderCursor(s);
+  if (under.hit && !under.cap && under.meshId == mesh &&
+      under.faceIndex == index) {
+    AlignToSurfacePoint(s, under);
+    return;
+  }
+  s.camera->AlignToFace(s.faceSelector->GetFaceCenter(mesh, index),
+                        s.faceSelector->GetFaceNormal(mesh, index));
 }
 
 void RunActiveStudy(AppState& s) {

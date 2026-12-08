@@ -1995,6 +1995,11 @@ struct AppState {
   // is detected on the same button). Meaningful only while viewportNavHeld.
   // 0 = Left (Alt+left), 1 = Right, 2 = Middle.
   int viewportDragButton = 2;
+  // The world point the held orbit drag turns about, chosen when it began
+  // (Preferences > Navigation > Rotation centre, docs/ui/README.md#viewport)
+  // and drawn as a marker while it is set. nullopt whenever no orbit drag is
+  // held, so nothing of it reaches a capture.
+  std::optional<glm::vec3> orbitCentre;
   bool showPlanes = true; // visible by default; auto-hidden once bodies exist
   // The grid on the plane of the sketch being edited (View > Show Sketch Grid).
   bool showSketchGrid = true;

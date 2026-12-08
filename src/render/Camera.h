@@ -55,6 +55,18 @@ public:
   // factor is the one left after the distance limits, so at a limit nothing
   // moves rather than the view sliding sideways (docs/ui/README.md#viewport).
   void ZoomAbout(double delta, const glm::vec3& point);
+  // Orbit about the world `point` rather than the pivot: the same yaw/pitch a
+  // drag of (deltaX, deltaY) gives Orbit, applied to the orientation, with
+  // the eye AND the pivot rotated about `point`. The point stays where it is
+  // in the world and on screen, the distance is unchanged, and the pivot
+  // remains position + forward * distance (docs/ui/README.md#viewport).
+  void OrbitAbout(const glm::vec3& point, double deltaX, double deltaY);
+  // Slide the pivot along the line of sight to the depth of `point`, keeping
+  // the eye and the orientation -- so the view does not change. What a zoom
+  // anchored on a surface does afterwards, so the pivot sits on the surface
+  // rather than wherever proportional scaling left it. A point behind the eye
+  // changes nothing; the depth is held inside the distance limits.
+  void ReseatPivot(const glm::vec3& point);
   void Roll(double delta); // rotate around the view axis
 
   // The rates a pixel of drag turns into: orbit radians per pixel, pan

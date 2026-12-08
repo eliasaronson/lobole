@@ -8,6 +8,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/FrameFeature.h"
+#include "render/Camera.h"
 #include "ui/AppActionsInternal.h" // DatumPlanesVisible
 #include "ui/SceneOverlays.h"
 #include "ui/SketchInteraction.h" // WorldToScreen / SketchUVToScreen
@@ -170,6 +171,28 @@ void DrawElementNameOverlay(AppState& state) {
                     IM_COL32(20, 24, 30, 220), 3.0f);
   dl->AddText(ImVec2(s.x - sz.x * 0.5f, s.y), IM_COL32(120, 230, 170, 255),
               text);
+}
+
+void DrawOrbitCentreMarker(AppState& state) {
+  if (!state.orbitCentre || !state.camera)
+    return;
+  const glm::vec3 p = *state.orbitCentre;
+  const Camera& cam = *state.camera;
+  if (glm::dot(p - cam.GetPosition(), cam.GetForward()) <= 0.0f)
+    return; // behind the eye: no pixel to mark
+  const glm::vec2 s = WorldToScreen(state, p);
+  // Sized from the interface's own scale (the font follows Preferences >
+  // Appearance > Font size), so it reads the same at any zoom or model size.
+  const float r = 0.5f * ImGui::GetFontSize();
+  const float w = std::max(1.0f, 0.12f * r);
+  ImDrawList* dl = ViewportDrawList();
+  const ImVec2 c(s.x, s.y);
+  // A dark halo under a light ring, so it shows on a pale part and on the
+  // dark background alike.
+  dl->AddCircle(c, r, IM_COL32(20, 20, 20, 200), 0, w * 3.0f);
+  dl->AddCircle(c, r, IM_COL32(255, 210, 80, 255), 0, w);
+  dl->AddCircleFilled(c, w * 1.6f, IM_COL32(20, 20, 20, 200));
+  dl->AddCircleFilled(c, w, IM_COL32(255, 210, 80, 255));
 }
 
 } // namespace ui

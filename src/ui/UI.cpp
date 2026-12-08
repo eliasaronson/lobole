@@ -1210,6 +1210,7 @@ void DrawUI(AppState& state) {
     // 2D annotations. DrawMeasureLabels is outside the part-tab gate for the
     // same reason the overlay above is.
     DrawMeasureLabels(state);
+    DrawOrbitCentreMarker(state); // where a held rotate drag turns, any tab
     if (state.document) {
       // Auto-constraint snap indicator + ghost glyphs, and dimension
       // annotations (2D overlays).

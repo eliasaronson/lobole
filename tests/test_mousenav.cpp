@@ -223,6 +223,7 @@ TEST_CASE("the navigation rows survive a settings round trip",
   s.navPanSpeed = 0.5f;
   s.navZoomSpeed = 3.0f;
   s.navInvertWheel = true;
+  s.navOrbitCentre = "model";
   REQUIRE(settings::Save(s));
   const settings::Settings loaded = settings::Load();
   CHECK(loaded.navOrbit == s.navOrbit);
@@ -234,7 +235,26 @@ TEST_CASE("the navigation rows survive a settings round trip",
   CHECK(loaded.navPanSpeed == 0.5f);
   CHECK(loaded.navZoomSpeed == 3.0f);
   CHECK(loaded.navInvertWheel);
+  CHECK(loaded.navOrbitCentre == "model");
   CHECK(loaded == s);
+}
+
+TEST_CASE("the rotation centre takes its three values and refuses others",
+          "[mousenav][settings]") {
+  settings::Settings s;
+  CHECK(s.navOrbitCentre == "cursor"); // the default
+  std::string error;
+  for (const char* v : {"model", "screen", "cursor"}) {
+    CHECK(settings::ApplyJson(s, {{"nav_orbit_centre", v}}, &error));
+    CHECK(s.navOrbitCentre == v);
+  }
+  // A near miss is refused by name and changes nothing: never quietly the
+  // default, which would orbit somewhere the user did not choose.
+  s.navOrbitCentre = "model";
+  CHECK_FALSE(settings::ApplyJson(s, {{"nav_orbit_centre", "centre"}}, &error));
+  CHECK(error.find("nav_orbit_centre") != std::string::npos);
+  CHECK(s.navOrbitCentre == "model");
+  CHECK(settings::ToJson(s)["nav_orbit_centre"] == "model");
 }
 
 TEST_CASE("a bad navigation row in the file is refused, not substituted",

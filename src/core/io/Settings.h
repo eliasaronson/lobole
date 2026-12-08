@@ -63,6 +63,10 @@ struct Settings {
   float navZoomSpeed = 1.0f;
   // Scrolling toward you zooms in; on, it zooms out (viewport and sheet).
   bool navInvertWheel = false;
+  // What a rotate drag turns about (docs/ui/README.md#viewport): "cursor",
+  // the surface under the pointer (the model's centre over empty space);
+  // "model", the visible model's centre; "screen", the camera's own pivot.
+  std::string navOrbitCentre = "cursor";
 
   mousenav::Rows NavRows() const {
     return {navOrbit, navPan, navZoom, navRoll};

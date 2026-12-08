@@ -91,6 +91,9 @@ WindowGeometry WindowFromJson(const nlohmann::json& j,
 constexpr std::array<float, 4> kFontScales{0.85f, 1.0f, 1.2f, 1.4f};
 constexpr std::array<float, 2> kShadowMaps{1024.0f, 2048.0f};
 constexpr std::array<const char* const, 3> kSsao{"off", "half", "full"};
+// What a rotate drag turns about (Settings::navOrbitCentre).
+constexpr std::array<const char* const, 3> kOrbitCentres{"cursor", "model",
+                                                         "screen"};
 // mesh::Representation's names (core/mesh/Representation.h), in its order.
 constexpr std::array<const char* const, 4> kMeshRepresentations{
     "auto", "mesh", "recognize", "facets"};
@@ -153,8 +156,8 @@ const Field kFields[] = {
     {"nav_orbit",
      "Navigation",
      "Rotate",
-     "The drags that rotate the view about the pivot. The left button "
-     "navigates only with Alt held: alone it selects.",
+     "The drags that rotate the view, about the rotation centre below. The "
+     "left button navigates only with Alt held: alone it selects.",
      Tier::Live,
      &Settings::navOrbit,
      {},
@@ -238,6 +241,19 @@ const Field kFields[] = {
      &Settings::navInvertWheel,
      {},
      {},
+     0.0f,
+     0.0f},
+    {"nav_orbit_centre",
+     "Navigation",
+     "Rotation centre",
+     "What a rotate drag turns about. cursor: the surface under the pointer "
+     "when the drag starts, or the model's centre over empty space. model: "
+     "always the centre of the visible model. screen: the point at the "
+     "centre of the view.",
+     Tier::Live,
+     &Settings::navOrbitCentre,
+     {},
+     kOrbitCentres,
      0.0f,
      0.0f},
     {"gpu_device",
@@ -575,6 +591,7 @@ bool Settings::operator==(const Settings& other) const {
          navPanSpeed == other.navPanSpeed &&
          navZoomSpeed == other.navZoomSpeed &&
          navInvertWheel == other.navInvertWheel &&
+         navOrbitCentre == other.navOrbitCentre &&
          gpuDevice == other.gpuDevice && shadows == other.shadows &&
          ssao == other.ssao && shadowMap == other.shadowMap &&
          idleThrottle == other.idleThrottle &&
