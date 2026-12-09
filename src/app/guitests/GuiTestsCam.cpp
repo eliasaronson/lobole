@@ -3758,16 +3758,19 @@ void RegisterCamGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(4); // each frame buffer catches up once
     const size_t bytes = s_App->sketchRenderer->CachedBytesUploaded();
     const size_t at = s_App->camCursor.seg;
-    ctx->Yield(10);
+    // Until the cursor crosses a move, not for a number of frames: how far
+    // ten frames play is the frame time, and alone, at a millisecond a
+    // frame, they never left the first rapid.
+    IM_CHECK(WaitFor(ctx, "the cursor crossed a move",
+                     [at] { return s_App->camCursor.seg > at; }));
+    s_App->camPlaying = false; // what it crossed, then reaching the renderer
+    ctx->Yield(4);
     const size_t moved = s_App->sketchRenderer->CachedBytesUploaded() - bytes;
-    ctx->LogInfo("10 playing frames: cursor %zu -> %zu, %zu of a %zu-byte "
-                 "list uploaded",
+    ctx->LogInfo("playing: cursor %zu -> %zu, %zu of a %zu-byte list uploaded",
                  at, s_App->camCursor.seg, moved, listBytes);
-    IM_CHECK(s_App->camCursor.seg > at); // it played
     // The same list, recoloured in place -- not rebuilt, not re-sent whole.
     IM_CHECK(s_App->sketchRenderer->CachedPrimitives() == played.verts.get());
-    IM_CHECK(moved < listBytes);
-    s_App->camPlaying = false;
+    IM_CHECK(moved > 0 && moved < listBytes);
     ui::EndCamPlayback(*s_App);
     ctx->Yield(2);
   };
