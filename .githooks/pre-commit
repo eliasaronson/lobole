@@ -18,8 +18,12 @@ else
   exit 0
 fi
 
-# Our sources only (skip vendored trees).
-mapfile -t files < <(git diff --cached --name-only --diff-filter=ACM \
+# Our sources only (skip vendored trees). A read loop, not mapfile: macOS
+# ships bash 3.2, which has no mapfile, and the hook runs there too.
+files=()
+while IFS= read -r f; do
+  files+=("$f")
+done < <(git diff --cached --name-only --diff-filter=ACM \
   -- '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hpp' '*.hxx' \
   | grep -vE '^(deps/|src/thirdparty/)' || true)
 [ ${#files[@]} -eq 0 ] && exit 0
