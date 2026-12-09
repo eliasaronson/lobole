@@ -136,9 +136,8 @@ def ia_aip(D, g):
         D.bolt((x_front - IA_CB, hy, zc + hz), (1, 0, 0), IA_CB + AIP_T,
                size="M8", std="iso4017", why="the standard IA to the AIP "
                "(T 3.17.5: M8 8.8, critical: T 10)")
-    D.joint("contact", (IA, (x_front, 0.0, zc), "plane", None, (1, 0, 0)),
-            (AIP, (x_front, 0.0, zc), "plane", None, (-1, 0, 0)),
-            "the IA's base on the AIP, held by its eight M8 bolts")
+    # (the IA's base on the AIP is held by those eight bolts: fasteners,
+    # not a joint -- a `contact` joint was refused, there is no such kind)
     return {"aip_x": [round(x_front, 2), round(x_face, 2)],
             "aip_yz": [[-half, half], [zf, F.BULK_TOP_Z]],
             "ia_x": [round(x_front - IA_L, 2), round(x_front, 2)],

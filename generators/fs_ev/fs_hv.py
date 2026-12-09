@@ -247,6 +247,9 @@ WALL_GLANDS = ("TSMP+", "TSMP-")
 GLAND_M = {"DC+ in": "M20", "DC+ out": "M20", "DC- in": "M20",
            "DC- out": "M20", "TSMP+": "M12", "TSMP-": "M12"}
 GLAND_D = {"M20": 20.5, "M12": 12.5}
+# what passes each gland: its seal closes on that (the TSMP leads' OD is
+# TSMP_OD, the DC runs' fs_systems_calc.CABLE["hv_dc_16"])
+TSMP_OD = 4.8
 GLAND_AF = {"M20": 24.0, "M12": 15.0}
 # the box's three mounting points (bolts through its floor, spacers through
 # the TS cover, tabs on the bolted V's front legs)
@@ -595,6 +598,18 @@ def junction_box(D, g, info):
                            (af / 2.0, 6.0, 1.0), (dm / 2.0, 10.0),
                            (dm / 2.0 - 2.0, L), (dm / 2.0 - 3.0, L)],
                           look=SH.ZINC))
+        # its seal, closed on the cable at the dome's mouth: what holds the
+        # cable (EV 4.5.8), and the face the cable's joint is on. Without
+        # it the mouth stood 2 mm clear of the cable and the joint held
+        # nothing.
+        cable_od = TSMP_OD if k.startswith("TSMP") else \
+            SY.SC.CABLE["hv_dc_16"]["od_mm"]
+        D.body(GL, {"k": "plate", "name": f"{k} seal",
+                    "o": [float(v) for v in outer + out_d * (L - 1.5)],
+                    "u": list(nu), "n": [float(v) for v in out_d],
+                    "poly": SH.circle_poly(dm / 2.0 - 3.0), "t": 1.5,
+                    "holes": [(0.0, 0.0, cable_od)], "loops": [],
+                    "look": SH.BLACK})
         D.joint("clamp", (GL, tuple(inner), "plane", None, tuple(out_d)),
                 (JB_BOX, tuple(inner), "plane", None, tuple(-out_d)),
                 f"the {k} gland's lock nut on the box")
@@ -762,7 +777,7 @@ def tsmp_leads(D, ends, sockets):
     """Two leads from the box's TSMP glands in its front wall, over the
     TS cover (inside the RPE) to the sockets' backs on the master switch
     panel."""
-    od = 4.8
+    od = TSMP_OD
     src = bought("LAPP", "OLFLEX HV EV T6 FHLR2GCB2G 1x2.5 mm2, screened, "
                  "orange", None, "https://lappmobility.lappgroup.com/",
                  "OD ESTIMATED 4.8 from the series (1x4 is 5.4)",
@@ -1692,7 +1707,9 @@ def footwell_cover(D, g):
     rp = m["od"] / 2.0
     zc = (z0 + z1) / 2.0
     Qc, _ = SY.closest_on(m, (x1, (y0 + y1) / 2.0, zc))
-    x0 = max(x0, float(Qc[0]) + rp + t_al + t_in + 0.3)
+    # (its front end ON the post: the strap is a joint, and a joint joins
+    # faces that touch -- 0.3 mm clear of it, the strap held nothing)
+    x0 = max(x0, float(Qc[0]) + rp + t_al + t_in)
     D.part(FW_COVER_AL, "aluminum_6061_t6", made(
         "weldment", "0.5 mm 5052 folded and riveted inside 1.5 mm FR4 "
         "panels routed and bonded, strapped to the footwell's post; "
@@ -1700,8 +1717,11 @@ def footwell_cover(D, g):
     # the duct's mouth through the rear end: the duct passes it, the
     # cover's aluminium folded onto the duct and riveted through to the
     # duct's (one grounded layer)
-    a_out = DUCT_IN_W / 2.0 + t_al + t_in + 6.0     # (and a grommet
-    #                     strip round it; the duct crosses it obliquely)
+    # (and a 3 mm grommet strip round it; the duct crosses it obliquely).
+    # The end is 40 mm tall, under the upper wishbone's pivot tab: a 6 mm
+    # strip made the opening the end's whole height, its edges on the
+    # end's, and the end did not build.
+    a_out = DUCT_IN_W / 2.0 + t_al + t_in + 3.0
     mouth = SY.DUCT_END
     for part, off, t in ((FW_COVER_AL, 0.0, t_al), (FW_COVER_IN, t_al, t_in)):
         n0 = len(D.parts[part]["bodies"])
