@@ -297,6 +297,9 @@ TEST_CASE("Routes an open found stale are solved off the frame, and land "
   // No route is built on this thread: the frame's (a COST check by count,
   // not by clock).
   const uint64_t onFrame = route::ThreadBuildCount();
+  // Held until released, so it is still running when looked at however
+  // fast the machine solves (a CI Mac finished it before the check).
+  ui::SetTestRouteHold(60000);
   OpenOffFrame(state, path);
   CHECK(route::ThreadBuildCount() == onFrame);
   CHECK(ui::RouteSolvesRunning(state));
@@ -306,6 +309,7 @@ TEST_CASE("Routes an open found stale are solved off the frame, and land "
 
   // Landed (what any RPC does first), every route is current: the runs an
   // in-place solve gives, and nothing is left to build.
+  ui::SetTestRouteHold(0);
   ui::LandRouteSolves(state);
   for (const Route& r : state.assembly->GetRoutes()) {
     INFO(r.name);

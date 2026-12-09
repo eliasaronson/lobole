@@ -335,12 +335,14 @@ int TestRouteHoldMs() {
 }
 
 void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
-  // A test's hold, which a cancel ends: the job is then still running
-  // whenever the test looks, however fast this machine solves.
+  // A test's hold, which a cancel or SetTestRouteHold(0) ends: the job is
+  // then still running whenever the test looks, however fast this machine
+  // solves.
   if (const int hold = TestRouteHoldMs(); hold > 0) {
     const auto until =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(hold);
-    while (!bg.cancel.load() && std::chrono::steady_clock::now() < until)
+    while (!bg.cancel.load() && g_testRouteHoldMs.load() > 0 &&
+           std::chrono::steady_clock::now() < until)
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   const size_t n = job.inputs.size();
