@@ -11,8 +11,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-import cv2
-import numpy as np
+import cv2  # type: ignore[import-not-found,unused-ignore]
+import numpy as np  # type: ignore[import-not-found,unused-ignore]
 
 from . import sheet
 from .errors import PhotoError

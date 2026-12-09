@@ -9,7 +9,7 @@ voxels, the surface is smooth to well under a voxel.
 """
 from __future__ import annotations
 
-import numpy as np
+import numpy as np  # type: ignore[import-not-found,unused-ignore]
 
 # A cell's 8 corners as (k, j, i) offsets, and its 12 edges as corner pairs.
 _CORNERS = np.array([[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1],

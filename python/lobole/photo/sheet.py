@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import cv2
-import numpy as np
+import cv2  # type: ignore[import-not-found,unused-ignore]
+import numpy as np  # type: ignore[import-not-found,unused-ignore]
 
 MARGIN = 12.0  # tags start here; the instruction sits in the margin above
 TAG = 16.0  # 8 cells of 2 mm: 6 data cells inside a black border
