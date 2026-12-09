@@ -159,6 +159,23 @@ a define (`LOBOLE_SOURCE_DIR`).
 **Headers include what they use.** Turning the PCH off found two sources that
 compiled only because it supplied their includes.
 
+**A wide header declares what it only names.** Without a PCH an edit
+rebuilds every source that reaches the header, so a header hundreds of
+sources include (`core/Feature.h`, `core/Document.h`, `cad/CADKernel.h`,
+`ui/AppState.h`, `core/io/Serialization.h`) forward-declares a type it holds
+by pointer or names in a declaration, and includes only what it holds by
+value. A class only some sources use gets its own header
+(`core/features/ImportFeature.h`), and a few small types a wide header holds
+by value move out of a heavy one into their own (`core/fem/FemSolverTypes.h`,
+`ui/MeshReport.h`). Doing that for the import feature, the recognition an
+import carries and the old studies a document keeps took the sources
+reaching `core/fem/FemSolver.h` from 425 to 90, `core/mesh/Segment.h` from
+578 to 116, and `core/mesh/TriMesh.h` from 597 to 190, of 754. What a
+source parses barely moved (`core/Document.h` 147.6k preprocessed lines to
+146.0k): OpenCASCADE, the standard library and `nlohmann/json.hpp` (118k
+lines alone, held by value in `Document`, `catalog::Json` and `Template`)
+dominate it, so the gain is in what an edit rebuilds, not in each compile.
+
 ## The development loop
 
 What builds and tests here run on, and why each piece is the shape it is.
