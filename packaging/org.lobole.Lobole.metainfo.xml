@@ -24,6 +24,50 @@
   <url type="homepage">https://github.com/eliasaronson/lobole</url>
   <url type="bugtracker">https://github.com/eliasaronson/lobole/issues</url>
   <releases>
+    <release version="0.4.0" date="2026-12-09">
+      <description>
+        <p>Tube frames with beam studies, shell studies, and hoses and cables routed between parts. Snap-fit hooks sized from what the print allows. Parts that know whether they are bought or made, and what holds each one in an assembly.</p>
+        <ul>
+          <li>Snap hooks: a SnapHook feature sized from its catch and the strain its print allows, with a Snap hook tool. A printed coupon measures the strain a hook survives and keeps it in the print profile. A hook's nose through the part it catches is a designed overlap, relieved and listed, and check_print judges what is meant to bend by how it lies to the layers</li>
+          <li>Tube frames: copes and paths make a joint graph that check_frame reads, reporting a crowded node with no member running through it and a coped end past its node. Two tube ends that meet on a tube running through the node are each coped to it</li>
+          <li>Beam studies of tube frames: point loads, supports per load case, signed axial forces and each member's true combined stress, drawn on the tubes, solved in the app or on CalculiX's beams, and written as VTU</li>
+          <li>Shell studies on real parts: walls measured across, shells tied to each other and to solids, laminated shells, and sandwich cores with their shear and their faces' wrinkling. A factor of safety and a failure index say where they are read</li>
+          <li>A study estimates its mesh and its solve before meshing and refuses what the machine cannot hold. A static result reads strain, which a requirement can hold, and each mode states its effective mass</li>
+          <li>Routes: hoses and cables run between parts, rigid or flexible, branching as a tree. A cable carries its wires, sized, bent and weighed as their bundle, and the BOM reads their lengths. A route can be kept clear of its neighbours, also over a motion study, and is checked for reach and bend radius</li>
+          <li>The Route command: drag from port to port, drop clips, move via points and watch the run re-route live, with a routes panel. A harness is drawn flat at true length with its wire table</li>
+          <li>Mirrored occurrences and sub-assemblies: the part's opposite hand, placed, drawn, picked, listed and exported</li>
+          <li>Joints are mates that hold rather than drive. The Joint tool joins two parts where they touch, and Check attachment says what holds each part to the ground</li>
+          <li>Every part says whether it is bought or made, saved with the part and shown on every BOM row. An occurrence can stay out of the BOM while it still weighs, a body's mass override is honoured by every mass report, and a laid-up part is weighed by its laminate</li>
+          <li>Standard parts: rod ends, spherical plain bearings, bearings up to 100 mm bore, ISO 7040 and ISO 7042 lock nuts, and ISO 4014 bolts threaded over their last length only. A thread engages only a thread of its own hand</li>
+          <li>Materials: 7075-T6 aluminium, AISI 4130 steel tube, Ti-6Al-4V, polycarbonate, FR4 and EPP foam, with stock sheet of 3.2 mm and plate from 6 to 12 mm. Generic titanium is now CP Grade 2 throughout</li>
+          <li>Drawings: weld notes from an assembly's weld joints, also on exploded views, and four more ISO 2553 welds</li>
+          <li>Phone photos of an object on a printed sheet become a reference mesh at its true size</li>
+          <li>CAM: the surface passes cut a mesh body</li>
+          <li>Sketch: the grid thins as it crowds, projecting a curved face draws its outline, a dragged point snaps and keeps what it snapped to, and a spline whose end lies on a circle, arc or line can be tangent to it</li>
+          <li>A face picked into a fillet or chamfer stands for its edges, and a blend nothing builds names the edges that stop it</li>
+          <li>The part toolbar groups its less used tools into flyouts. The Model tab, and a CAM job's tree, are leftmost in the side panel and in front when opened</li>
+          <li>Requirements: flexure, motion, minimum radius and containment measures, an insertion along an axis for parts no mate joins, and sides named inside sub-assemblies</li>
+          <li>A section says how big the cut is, mass_properties gives a box along the body's own axes and the mass inertia, and the clash sweep looks inside sub-assemblies and lists each piece of a clash</li>
+          <li>export_stl writes an assembly's placed bodies, an import can be turned about an axis or placed onto a frame, and an OBJ's groups are named by their occurrence path</li>
+          <li>The AppImage carries Mesa's lavapipe, so it starts on a machine with no Vulkan driver</li>
+          <li>For agents and scripts: help('modeling-workflow') and a design guide, and a measure that only asks whether two shapes come within a distance</li>
+          <li>Fixed: an assembly's centre of mass is weighted by mass</li>
+          <li>Fixed: an inside corner's edge can be picked, and a cursor off the window picks nothing</li>
+          <li>Fixed: a tangent border between two faces is no longer drawn as an edge</li>
+          <li>Fixed: a Sweep of a profile with holes cuts them along its path</li>
+          <li>Fixed: a placement set by hand keeps the freedom its mates leave</li>
+          <li>Fixed: a closed project's memory is released</li>
+          <li>Fixed: a solve that moves nothing leaves the project saved</li>
+          <li>Fixed: starting a new project while dragging a part no longer leaves the viewport's handles unusable</li>
+          <li>Fixed: a pick inside a sub-assembly measures against its own part</li>
+          <li>Fixed: an open body is refused a mass instead of given a wrong one</li>
+          <li>Fixed: a static or buckling study refuses a piece of its body no support holds</li>
+          <li>Fixed: CalculiX no longer gives a wrong answer from a race in its multithreaded solver</li>
+          <li>Fixed: exporting glTF, OBJ or PLY no longer leaks memory</li>
+          <li>Fixed: the crash handler no longer hangs on a damaged heap</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-11-24">
       <description>
         <p>A macOS app. Simulations are documents of their own, with new supports and loads. Scans can be compared, aligned and traced into sketches. Fillets and chamfers that do not fit say the size that does.</p>
