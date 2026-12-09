@@ -129,7 +129,7 @@ def _exif_focal_px(path: str, size) -> float | None:
     """From the 35 mm-equivalent focal length a phone writes, if it did.
     Read with Pillow where that is installed; none is an ordinary photo."""
     try:
-        from PIL import Image
+        from PIL import Image  # type: ignore[import-not-found,unused-ignore]
         f35 = Image.open(path).getexif().get_ifd(0x8769).get(0xA405)
         if f35:
             return float(f35) * math.hypot(*size) / 43.27
