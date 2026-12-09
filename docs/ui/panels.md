@@ -93,7 +93,9 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
 - The rollback bar (`##RollbackBar`) is a draggable divider where
   regeneration stops.
 - Body rows: an eye toggles visibility; the context menu has Hide/Show,
-  Material and Appearance.
+  Material and Appearance. Hiding is view state, not part of the document: it
+  ends with a tab switch or a new or opened project (whose features reuse the
+  old ones' ids, so a kept hide would hide an unrelated body).
 - Sections below: Mass properties (with a centre-of-gravity marker),
   and, while a sketch is edited, its Operations and Constraints.
 

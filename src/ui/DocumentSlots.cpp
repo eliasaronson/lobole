@@ -138,8 +138,17 @@ void ForgetProjectSessions(AppState& state) {
   state.camToolpathsFor = {};
   state.camActiveSetup = 0;
   state.camGhostOp = 0;
-  if (state.slotPick.featureId == kCamToolSlot)
-    state.slotPick = {};
+  // Every armed slot, not only the job's: the feature or session it fills
+  // belonged to the document that went, and a fresh document numbers its
+  // features from 1 again, so a slot left armed for feature 2 routed the next
+  // project's picks into whatever feature 2 was there.
+  state.slotPick = {};
+  // Hidden bodies are keyed on the feature that made them, and those ids are
+  // reused the same way: hiding the first body and then starting a new
+  // project left the new project's first body undrawn and unpickable. A tab
+  // switch already cleared them (ResetActiveTabUiState); a replaced project
+  // did not.
+  state.hiddenBodies.clear();
   // Every other TOOL SESSION goes with the document too, as the assembly and
   // drawing state ReplaceDocument drops does: a session left open is editing
   // something that no longer exists. `editFeatureId` is the sharp one — it

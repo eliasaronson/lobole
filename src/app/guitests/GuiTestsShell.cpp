@@ -500,10 +500,25 @@ void RegisterShellGuiTests(ImGuiTestEngine* engine) {
     s_App->drawingNoteTool.kind = ui::AppState::DrawingNoteTool::Kind::Fcf;
     s_App->detailTool.active = true;
     s_App->mateTool.active = true;
+    // State keyed on the old document's feature ids, which a new document
+    // hands out again from 1: a body hidden from the tree, and a slot armed
+    // for a feature. Kept, the new project's first body was undrawn and
+    // unpickable, and the slot routed its picks into an unrelated feature.
+    const uint64_t plateId = Doc()->GetFeature(0)->GetId();
+    s_App->hiddenBodies.insert(plateId);
+    s_App->slotPick.featureId = plateId;
+    s_App->slotPick.slot = 0;
     ctx->Yield(2);
 
     ctx->MenuClick("File/New");
     ctx->Yield(3);
+    IM_CHECK(s_App->hiddenBodies.empty());
+    IM_CHECK(!s_App->slotPick.Active());
+    Doc()->AddFeature(
+        std::make_unique<BoxFeature>("Block", glm::vec3(0, 0, 0), 20, 20, 20));
+    ctx->Yield(2);
+    IM_CHECK_EQ(Doc()->GetFeature(0)->GetId(), plateId); // the id came back
+    IM_CHECK(s_App->hiddenBodies.count(plateId) == 0);
     IM_CHECK_EQ(s_App->editFeatureId, (uint64_t)0);
     IM_CHECK(!s_App->camToolOpen);
     IM_CHECK(!s_App->measure.active);
