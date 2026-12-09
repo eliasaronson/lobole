@@ -21,14 +21,20 @@ std::string Trim(std::string_view s) {
 }
 
 std::vector<std::string> SplitTop(std::string_view s, char sep) {
-  // Literals may hold anything but a quote, so split outside them only.
+  // Literals may hold anything but a quote, and a result's object literal
+  // holds separators of its own, so split outside both only.
   std::vector<std::string> out;
   std::string cur;
   bool quoted = false;
+  int depth = 0;
   for (char c : s) {
     if (c == '\'')
       quoted = !quoted;
-    if (c == sep && !quoted) {
+    else if (!quoted && c == '{')
+      depth++;
+    else if (!quoted && c == '}')
+      depth--;
+    if (c == sep && !quoted && depth == 0) {
       out.push_back(cur);
       cur.clear();
       continue;
@@ -329,6 +335,203 @@ nlohmann::json RequestSchema(const Contract& contract,
   if (!oneOf.empty())
     out["oneOf"] = std::move(oneOf);
   out["additionalProperties"] = false;
+  return out;
+}
+
+namespace {
+
+// `[N]` levels from `at` to the end of `a`: -1 for `[]`.
+std::vector<int> ArrayDims(const std::string& key, const std::string& a,
+                           size_t at) {
+  std::vector<int> dims;
+  while (at < a.size()) {
+    if (a[at] != '[')
+      Fail(key, "unexpected '" + a.substr(at) + "' in '" + a + "'");
+    const size_t close = a.find(']', at);
+    if (close == std::string::npos)
+      Fail(key, "unterminated '[' in '" + a + "'");
+    const std::string n = a.substr(at + 1, close - at - 1);
+    for (char c : n)
+      if (!std::isdigit(static_cast<unsigned char>(c)))
+        Fail(key, "an array length is a count, not '" + n + "'");
+    dims.push_back(n.empty() ? -1 : std::atoi(n.c_str()));
+    at = close + 1;
+  }
+  return dims;
+}
+
+std::vector<ResultField> ResultEntries(std::string_view column, bool& open);
+
+ResultAlt ParseResultAlt(const std::string& key, const std::string& a) {
+  ResultAlt alt;
+  if (a.empty())
+    Fail(key, "an empty type in a union");
+  std::vector<int> dims;
+  if (a.front() == '{') {
+    const size_t close = a.rfind('}');
+    if (close == std::string::npos)
+      Fail(key, "bad object literal " + a);
+    alt.literal = true;
+    alt.base.kind = Kind::Object;
+    alt.fields = ResultEntries(a.substr(1, close - 1), alt.open);
+    dims = ArrayDims(key, a, close + 1);
+  } else if (a.front() == '\'' || a.front() == '@') {
+    alt.base = ParseAlt(key, a);
+    return alt;
+  } else {
+    const size_t bracket = a.find('[');
+    alt.base = ParseAlt(key, a.substr(0, bracket));
+    if (bracket != std::string::npos)
+      dims = ArrayDims(key, a, bracket);
+  }
+  if (!dims.empty()) {
+    alt.base.array = true;
+    alt.base.length = dims.front();
+    alt.outer.assign(dims.begin() + 1, dims.end());
+  }
+  return alt;
+}
+
+std::vector<ResultField> ResultEntries(std::string_view column, bool& open) {
+  std::vector<std::string> entries = SplitTop(column, ',');
+  for (std::string& e : entries)
+    e = Trim(e);
+  open = !entries.empty() && entries.back() == "*";
+  if (open)
+    entries.pop_back();
+  std::vector<ResultField> out;
+  for (const std::string& e : entries) {
+    const size_t colon = e.find(':');
+    std::string name = Trim(e.substr(0, colon));
+    bool required = true;
+    if (!name.empty() && name.back() == '?') {
+      required = false;
+      name = Trim(name.substr(0, name.size() - 1));
+    }
+    if (name.empty())
+      throw std::invalid_argument("contract entry '" + e + "' names no key");
+    if (colon == std::string::npos)
+      Fail(name, "untyped in a typed row");
+    for (const ResultField& f : out)
+      if (f.name == name)
+        Fail(name, "listed twice");
+    ResultField f;
+    f.name = name;
+    f.required = required;
+    f.type = Trim(e.substr(colon + 1));
+    for (const std::string& a : SplitTop(f.type, '|'))
+      f.alts.push_back(ParseResultAlt(name, Trim(a)));
+    out.push_back(std::move(f));
+  }
+  return out;
+}
+
+// `key:` or `key?:` at the start of an entry: what makes a column typed.
+bool TypedEntry(const std::string& e) {
+  size_t i = 0;
+  if (e.empty() ||
+      !(std::isalpha(static_cast<unsigned char>(e[0])) || e[0] == '_'))
+    return false;
+  while (i < e.size() &&
+         (std::isalnum(static_cast<unsigned char>(e[i])) || e[i] == '_'))
+    i++;
+  if (i < e.size() && e[i] == '?')
+    i++;
+  while (i < e.size() && std::isspace(static_cast<unsigned char>(e[i])))
+    i++;
+  return i < e.size() && e[i] == ':';
+}
+
+nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
+                                  bool open);
+
+nlohmann::json ResultAltSchema(const ResultAlt& alt) {
+  nlohmann::json s;
+  if (alt.literal) {
+    s = ResultObjectSchema(alt.fields, alt.open);
+    if (alt.base.array) {
+      s = {{"type", "array"}, {"items", s}};
+      if (alt.base.length >= 0)
+        s["minItems"] = s["maxItems"] = alt.base.length;
+    }
+  } else {
+    s = AltSchema(alt.base, nullptr);
+  }
+  for (int n : alt.outer) {
+    s = {{"type", "array"}, {"items", s}};
+    if (n >= 0)
+      s["minItems"] = s["maxItems"] = n;
+  }
+  return s;
+}
+
+nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
+                                  bool open) {
+  nlohmann::json props = nlohmann::json::object();
+  nlohmann::json required = nlohmann::json::array();
+  for (const ResultField& f : fields) {
+    std::vector<nlohmann::json> alts;
+    nlohmann::json literals = nlohmann::json::array();
+    for (const ResultAlt& a : f.alts) {
+      if (!a.literal && a.base.kind == Kind::Literal) {
+        literals.push_back(a.base.text);
+        continue;
+      }
+      if (!literals.empty())
+        alts.push_back({{"type", "string"}, {"enum", literals}});
+      literals = nlohmann::json::array();
+      alts.push_back(ResultAltSchema(a));
+    }
+    if (!literals.empty())
+      alts.push_back({{"type", "string"}, {"enum", literals}});
+    props[f.name] =
+        alts.size() == 1 ? alts.front() : nlohmann::json{{"anyOf", alts}};
+    if (f.required)
+      required.push_back(f.name);
+  }
+  nlohmann::json out = {
+      {"type", "object"}, {"properties", props}, {"required", required}};
+  if (!open)
+    out["additionalProperties"] = false;
+  return out;
+}
+
+} // namespace
+
+std::optional<ResultContract> ParseResultColumn(std::string_view column) {
+  const std::string all = Trim(column);
+  if (all.empty())
+    return std::nullopt;
+  // Typed only when EVERY entry is `key:type` (or the closing `*`): a prose
+  // column may hold a colon of its own.
+  for (std::string e : SplitTop(all, ',')) {
+    e = Trim(e);
+    if (e != "*" && !TypedEntry(e))
+      return std::nullopt;
+  }
+  ResultContract c;
+  c.fields = ResultEntries(all, c.open);
+  return c;
+}
+
+nlohmann::json LinksUpdatedSchema() {
+  return {
+      {"type", "array"},
+      {"items",
+       {{"type", "object"},
+        {"properties",
+         {{"part", {{"type", "string"}}},
+          {"part_id", {{"type", "integer"}}},
+          {"features", {{"type", "array"}, {"items", {{"type", "integer"}}}}},
+          {"broken", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
+        {"required", {"part", "part_id", "features", "broken"}},
+        {"additionalProperties", false}}}};
+}
+
+nlohmann::json ResultSchema(const ResultContract& contract) {
+  nlohmann::json out = ResultObjectSchema(contract.fields, contract.open);
+  if (!out["properties"].contains("links_updated"))
+    out["properties"]["links_updated"] = LinksUpdatedSchema();
   return out;
 }
 

@@ -37,6 +37,7 @@
 #include "remote/RemoteMotion.h"
 #include "remote/RemoteProject.h"
 #include "remote/RemoteSimulation.h"
+#include "remote/ReturnsCheck.h"
 #include "remote/RpcErrors.h"
 #include "remote/RpcParams.h"
 
@@ -300,6 +301,7 @@ void RemoteServer::Stop() {
   if (!m_running)
     return;
   m_running = false;
+  remote::returns::FlushLog();
   if (m_port != 0) {
     remote::WithdrawInstance(
         m_port); // a crash leaves it; readers check the pid
@@ -493,6 +495,18 @@ void RemoteServer::Respond(int client, const json& id, const json& result) {
   Send(client, {{"id", id}, {"result", result}});
 }
 
+void RemoteServer::RespondAnswer(const std::string& method, int client,
+                                 const json& id, const json& result) {
+  if (remote::returns::Active())
+    if (auto drift = remote::returns::Check(method, result)) {
+      Send(client, {{"id", id},
+                    {"error", drift->what()},
+                    {"diagnostic", drift->diagnostic}});
+      return;
+    }
+  Respond(client, id, result);
+}
+
 void RemoteServer::RespondError(int client, const json& id,
                                 const std::string& error) {
   Send(client, {{"id", id}, {"error", error}});
@@ -585,7 +599,7 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
     }
     if (!warnings.empty())
       resp["warnings"] = warnings;
-    Respond(m_screenshotClient, m_screenshotId, resp);
+    RespondAnswer("screenshot", m_screenshotClient, m_screenshotId, resp);
   } else {
     RespondError(m_screenshotClient, m_screenshotId, error);
   }

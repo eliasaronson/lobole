@@ -599,6 +599,13 @@ kind is broken.
 - `tests/render_pixel_smoke.py` re-renders a fixed scene and diffs it byte
   for byte against a per-GPU baseline; run it after touching the renderers or
   `RendererSync.cpp`.
+- Every app a smoke launches (`tests/smoke_app.py`) and every generator test
+  checks its own answers against their rows' typed `returns`
+  (`LOBOLE_STRICT_RETURNS=1`), a batch's calls and parked answers included,
+  so a drift fails the test that reached it. `LOBOLE_RETURNS_LOG=<dir>` on
+  any suite, then `tools/rpc-returns-coverage.py <dir>`, says how much of
+  the surface the suite answered and which optional fields nothing carried
+  ([rpc.md](../scripting/rpc.md#the-server-checks-its-answers)).
 - `--offscreen` instances have no panels and build no overlays, so anything
   drawn over the viewport by the UI (handles, glyphs, sketch annotations)
   needs a windowed instance (`tools/headless-preview.sh --gui`) or a GUI

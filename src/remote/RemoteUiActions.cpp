@@ -740,6 +740,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
 
   m_uiActionId = request.id;
   m_uiActionClient = request.client;
+  m_uiActionMethod = request.method;
   m_uiActionResult = json::object();
   m_uiActionInFlight = true;
 #ifdef HAVE_TEST_ENGINE
@@ -991,7 +992,8 @@ void RemoteServer::PollParked(ui::AppState& state) {
                     << "\n";
         m_recording.flush();
       }
-      Respond(parked.request.client, parked.request.id, answer);
+      RespondAnswer(parked.request.method, parked.request.client,
+                    parked.request.id, answer);
     }
     it = m_parked.erase(it);
   }
@@ -1110,7 +1112,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     m_uiActionInFlight = false;
     m_uiAction = nullptr;
     if (s_UiActionTest->Output.Status == ImGuiTestStatus_Success) {
-      Respond(m_uiActionClient, m_uiActionId, m_uiActionResult);
+      RespondAnswer(m_uiActionMethod, m_uiActionClient, m_uiActionId,
+                    m_uiActionResult);
     } else {
       const std::string why = UiActionFailureReason(s_UiActionTest);
       LOG_ERROR("Remote UI action failed: {}",
@@ -1159,7 +1162,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                      {"footer", m_sheet.footer}};
         if (!m_sheet.warnings.empty())
           resp["warnings"] = m_sheet.warnings;
-        Respond(m_sheet.client, m_sheet.id, resp);
+        RespondAnswer("render_sheet", m_sheet.client, m_sheet.id, resp);
       } else {
         RespondError(m_sheet.client, m_sheet.id, err);
       }
@@ -1575,7 +1578,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           m_parked.push_back(std::move(parked));
           continue;
         }
-        Respond(request.client, request.id, result);
+        RespondAnswer(request.method, request.client, request.id, result);
         continue;
       }
       if (request.method == "screenshot") {

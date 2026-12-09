@@ -954,14 +954,66 @@ nested arrays, `string[][]`.
   `remote::MayAttachRequirements`), so a closed answer stays closed.
 
 `tools/rpc_contract.py` reads the column (`parse_result_column`,
-`result_schema`); the server publishes it as written, in `returns`. From it
+`result_schema`), and `remote::contract::ParseResultColumn` and
+`ResultSchema` (`src/remote/RpcContract.cpp`) read it in the server; the
+server publishes it as written, in `returns`, and `describe {method}` adds
+the schema it holds answers to as `returns_schema`. From the Python reading
 `tools/generate_rpc_contracts.py` writes each method's result `TypedDict`
 and its JSON Schema (`lobole.rpc.RESULT_SCHEMAS`), and a **strict**
 `lobole.client.Client` — every smoke test's, through `smoke_app` — holds
-every typed answer to its schema, so a handler that adds, drops or retypes a
-key without its row fails the test that saw it rather than reaching a caller
-as a KeyError three calls later. `rpc_returns_gate` reads a typed column's
-keys, and `rpc_units_gate` holds every dimensional result key to its unit.
+every typed answer to its schema. `rpc_contracts_smoke` holds the two
+readings equal row by row. `rpc_returns_gate` reads a typed column's keys,
+and `rpc_units_gate` holds every dimensional result key to its unit.
+
+### The server checks its answers
+
+A client sees only the calls it makes, so a row that drifted from its
+handler used to be found only on a path a strict smoke happened to call: not
+inside a `batch` (the client checks the batch's answer, not its calls'), not
+in a generator run, not on an optional key written under a condition no
+smoke reached. So the app checks too, where every answer passes
+(`src/remote/ReturnsCheck.h`): with **`LOBOLE_STRICT_RETURNS=1`** each answer
+is held to its row's typed `returns` before it is sent — a call's (after
+`requirements`, `revision` and `links_updated` are attached), a batch's call
+(without the `regen` and `digest` the batch strips and answers once), a
+parked call's when it lands, a UI action's, a capture's. An answer that
+breaks its row is answered instead with
+
+```
+{operation, code: "returns_contract", path: "/result/…", expected, observed,
+ violation: "unknown_argument" | "missing_argument" | "invalid_argument"}
+```
+
+and a sentence naming the key: `debug_returns: the answer breaks its row's
+returns: it carries '/result/undeclared', which the row does not declare`.
+The call ran (a batch's call fails the batch, which rolls back), so this is
+not a refusal of the caller: `lobole.errors.ReturnsContract` is not a
+`Refused`. It is a bug in the row or in the handler, and the fix is one of
+the two, decided case by case under [refuse, don't
+substitute](#refusals): a handler that answers what it did not do is the
+one to change. A row with no typed column is not checked. `tests/smoke_app.py`
+sets the switch for every app a smoke launches and `tests/CMakeLists.txt`
+for the generator tests; it is read once, so an app without it pays one
+load of a static per answer. `debug_returns` (behind
+`LOBOLE_ALLOW_DEBUG_CRASH=1`, as `debug_fault` is) answers a key its row
+lacks, which is how `rpc_contracts_smoke` shows the check catches one.
+
+With **`LOBOLE_RETURNS_LOG=<dir>`** the app also writes
+`<dir>/returns-<pid>.json`: per method, the answers it sent and checked,
+every key path they carried (`segments[].slack_pct`) with its JSON types and
+how often, and every drift by path, whether or not the check is strict. A
+suite's apps inherit the variable, and `tools/rpc-returns-coverage.py
+<dir>…` merges a run's files into how many rows any answer reached, the
+drifts, the typed rows nothing answered, the optional fields no answer
+carried (the branches nothing exercised) and, with `--drafts`, a draft
+column for each untyped row answered, from the shapes observed:
+
+```
+LOBOLE_STRICT_RETURNS=0 LOBOLE_RETURNS_LOG=/tmp/rl tools/ctest -L pygui -j1
+tools/rpc-returns-coverage.py /tmp/rl --drafts
+```
+
+`--check` exits 1 on any drift.
 
 ### Typed feature specs
 
@@ -1011,7 +1063,9 @@ it in fields, a `diagnostic`:
 ```
 
 `code` is `missing_argument`, `unknown_argument`, `invalid_argument` (a
-type, an enum, a range or a shape), `stale_revision` or **`does_not_fit`**,
+type, an enum, a range or a shape), `stale_revision`, **`does_not_fit`** or
+`returns_contract` (not a refusal: an app checking its own answers found
+one breaking its row, [above](#the-server-checks-its-answers)),
 plus the inspection
 methods' own (`stale_snapshot`, `budget_exceeded`, …), `device_lost` (a
 method that draws, once the graphics device is lost and a rebuild in place

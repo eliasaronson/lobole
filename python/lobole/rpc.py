@@ -65,6 +65,7 @@ COLUMNS: dict[str, str] = {
     'create_drawing': 'name?:string, sheet?:object',
     'debug_crash': "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|'heap_corruption'",
     'debug_fault': "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
+    'debug_returns': '',
     'delete_feature': 'feature_id?:int>=0, id?:int>=0, index?:int>=0, expect_revision?:revision',
     'delete_part': 'part?:string|int, index?:int>=0',
     'describe': 'method?:string',
@@ -1758,6 +1759,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'crash_reports': {'type': 'object', 'properties': {'folder': {'type': 'string'}, 'last_startup_failure': {'anyOf': [{'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text'], 'additionalProperties': False}, {'type': 'null'}]}, 'renderer_fallback': {'anyOf': [{'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text'], 'additionalProperties': False}, {'type': 'null'}]}, 'reports': {'type': 'array', 'items': {'type': 'object', 'properties': {'autosaves': {'type': 'array', 'items': {'type': 'string'}}, 'build': {'type': 'string'}, 'crashed': {'type': 'boolean'}, 'mode': {'type': 'string'}, 'os': {'type': 'string'}, 'path': {'type': 'string'}, 'project': {'type': 'string'}, 'reason': {'type': 'string'}, 'started': {'type': 'string'}, 'stem': {'type': 'string'}, 'version': {'type': 'string'}}, 'required': ['autosaves', 'build', 'crashed', 'mode', 'os', 'path', 'project', 'reason', 'started', 'stem', 'version'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['folder', 'last_startup_failure', 'renderer_fallback', 'reports'], 'additionalProperties': False},
     'curve_points': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}}, 'curve': {'type': 'integer'}, 'kind': {'type': 'string'}, 'length_mm': {'type': 'number'}, 'name': {'type': 'string'}, 'points': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['at_mm', 'curve', 'kind', 'length_mm', 'name', 'points'], 'additionalProperties': False},
     'debug_crash': {'type': 'object', 'properties': {'unreadable': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['unreadable'], 'additionalProperties': False},
+    'debug_returns': {'type': 'object', 'properties': {'declared': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['declared'], 'additionalProperties': False},
     'design_sweep': {'type': 'object', 'properties': {'base': {'type': 'object'}, 'cancelled': {'type': 'boolean'}, 'cap': {'type': 'integer'}, 'first_failure': {'type': 'object'}, 'job': {'type': 'integer'}, 'kind': {'type': 'string'}, 'not_swept': {'type': 'array', 'items': {'type': 'object'}}, 'planned': {'type': 'integer'}, 'points': {'type': 'array', 'items': {'type': 'object'}}, 'seconds': {'type': 'number'}, 'started': {'type': 'boolean'}, 'estimate_s': {'type': 'number'}, 'studies': {'type': 'object'}, 'study_budget_s': {'type': 'number'}, 'study_requirements': {'type': 'array', 'items': {'type': 'object'}}, 'variables': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['cap', 'job', 'planned', 'variables'], 'additionalProperties': False},
     'design_sweep_result': {'type': 'object', 'properties': {'base': {'type': 'object'}, 'cancelled': {'type': 'boolean'}, 'cap': {'type': 'integer'}, 'first_failure': {'type': 'object'}, 'fraction': {'type': 'number'}, 'job': {'type': 'integer'}, 'label': {'type': 'string'}, 'not_swept': {'type': 'array', 'items': {'type': 'object'}}, 'planned': {'type': 'integer'}, 'points': {'type': 'array', 'items': {'type': 'object'}}, 'running': {'type': 'boolean'}, 'seconds': {'type': 'number'}, 'studies': {'type': 'object'}, 'variables': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['job'], 'additionalProperties': False},
     'export_route_cut_list': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'rows': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['path', 'rows'], 'additionalProperties': False},
@@ -2882,6 +2884,10 @@ CurvePointsResult = TypedDict('CurvePointsResult', {
 
 DebugCrashResult = TypedDict('DebugCrashResult', {
     'unreadable': bool,
+})
+
+DebugReturnsResult = TypedDict('DebugReturnsResult', {
+    'declared': bool,
 })
 
 DesignSweepResult = TypedDict('DesignSweepResult', {
@@ -5168,6 +5174,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def debug_fault(self, _timeout: float | None = None, **params: Unpack[DebugFaultParams]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def debug_returns(self, _timeout: float | None = None) -> DebugReturnsResult:
         raise NotImplementedError
 
     def delete_feature(self, _timeout: float | None = None, **params: Unpack[DeleteFeatureParams]) -> dict[str, Any]:

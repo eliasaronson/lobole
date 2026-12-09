@@ -107,6 +107,7 @@
   "curve_points": ["curve", "deflection_mm", "part"],
   "debug_crash": ["kind"],
   "debug_fault": ["kind"],
+  "debug_returns": [],
   "delete_entity": ["entity_id", "sketch_id"],
   "delete_feature": ["expect_revision", "feature_id", "id", "index"],
   "delete_machine": ["name"],

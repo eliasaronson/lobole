@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteServerInternal.h"
+#include "remote/ReturnsCheck.h"
 #include "remote/RpcContract.h"
 
 #include <nlohmann/json.hpp>
@@ -220,4 +222,87 @@ TEST_CASE("every published schema writes alternatives as anyOf",
   CHECK(planted ==
         std::vector<std::string>{"planted/properties/a",
                                  "planted/properties/b (beside an enum)"});
+}
+
+// The `returns` column (docs/scripting/rpc.md#typed-results), which the
+// server holds its own answers to
+// (docs/scripting/rpc.md#the-server-checks-its-answers). rpc_contracts_smoke
+// holds every row's schema equal to tools/rpc_contract.py's.
+TEST_CASE("the returns grammar nests objects and arrays",
+          "[remote][contract]") {
+  CHECK_FALSE(contract::ParseResultColumn("").has_value());
+  // Prose: not every entry is `key:type`.
+  CHECK_FALSE(
+      contract::ParseResultColumn("{ok, port}: see the doc").has_value());
+  const auto c = contract::ParseResultColumn(
+      "id:int, bodies?:{name:string, volume_mm3:number|null}[], "
+      "frame:number[3][], extra:{k:int, *}, at:number[2]");
+  REQUIRE(c.has_value());
+  const json s = contract::ResultSchema(*c);
+  CHECK(s["required"] == json{"id", "frame", "extra", "at"});
+  CHECK(s["additionalProperties"] == false);
+  // What the dispatcher adds to any answer is beside the row's keys.
+  CHECK(s["properties"]["links_updated"] == contract::LinksUpdatedSchema());
+  const json& bodies = s["properties"]["bodies"];
+  CHECK(bodies["type"] == "array");
+  CHECK(bodies["items"]["required"] == json{"name", "volume_mm3"});
+  CHECK(bodies["items"]["properties"]["volume_mm3"]["anyOf"].size() == 2);
+  const json& frame = s["properties"]["frame"];
+  CHECK(frame["type"] == "array");
+  CHECK_FALSE(frame.contains("minItems"));
+  CHECK(frame["items"]["minItems"] == 3);
+  CHECK(frame["items"]["items"]["type"] == "number");
+  // `*` leaves the object open.
+  CHECK_FALSE(s["properties"]["extra"].contains("additionalProperties"));
+  CHECK(s["properties"]["at"]["maxItems"] == 2);
+
+  // An answer is validated by the one validator, at /result paths.
+  const auto drift = [&](const json& answer) -> json {
+    try {
+      remote::ValidateInspectionValue(s, answer, "m", "/result");
+    } catch (const remote::ContractError& e) {
+      return e.diagnostic;
+    }
+    return nullptr;
+  };
+  const json good = {{"id", 1},
+                     {"frame", {{1, 2, 3}}},
+                     {"extra", {{"k", 1}, {"more", true}}},
+                     {"at", {0.5, 1}}};
+  CHECK(drift(good).is_null());
+  json extra = good;
+  extra["surplus"] = 1;
+  CHECK(drift(extra)["path"] == "/result/surplus");
+  json nested = good;
+  nested["bodies"] = {{{"name", "a"}, {"volume_mm3", "big"}}};
+  CHECK(drift(nested)["path"] == "/result/bodies/0/volume_mm3");
+  json missing = good;
+  missing.erase("frame");
+  CHECK(drift(missing)["code"] == "missing_argument");
+}
+
+TEST_CASE("a malformed returns column is refused naming the key",
+          "[remote][contract]") {
+  CHECK_THROWS_WITH(contract::ParseResultColumn("a:int, b:{c}"),
+                    Catch::Matchers::ContainsSubstring("'c'"));
+  CHECK_THROWS_WITH(contract::ParseResultColumn("a:int, a:string"),
+                    Catch::Matchers::ContainsSubstring("listed twice"));
+  CHECK_THROWS_WITH(contract::ParseResultColumn("a:widget"),
+                    Catch::Matchers::ContainsSubstring("unknown type"));
+}
+
+TEST_CASE("every typed returns row parses, and the check holds it",
+          "[remote][contract]") {
+  size_t typed = 0;
+  for (const auto& table : AllMethodTables())
+    for (const remote::MethodDoc& d : table) {
+      INFO(d.name);
+      std::optional<contract::ResultContract> c;
+      REQUIRE_NOTHROW(c = contract::ParseResultColumn(d.returns));
+      if (!c)
+        continue;
+      typed++;
+      CHECK(remote::returns::ReturnsSchemaOf(d.name) != nullptr);
+    }
+  CHECK(typed > 100);
 }

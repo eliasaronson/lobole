@@ -384,6 +384,11 @@ RPC handlers keep their own poll so they answer from a finished result.
   `tests/rpc_contracts_smoke.py`; the shared row parser is
   `tools/method_doc_scan.py`, and `tools/rpc_contract.py` reads a typed
   row's grammar as `src/remote/RpcContract.cpp` does.
+- Every answer leaves through `RemoteServer::RespondAnswer` (a batch's calls
+  through the batch loop), where `remote/ReturnsCheck.h` holds it to its
+  row's typed `returns` under `LOBOLE_STRICT_RETURNS=1` and logs its shape
+  under `LOBOLE_RETURNS_LOG`
+  ([rpc.md](scripting/rpc.md#the-server-checks-its-answers)).
 - Changing a method's name, a refusal message, a `describe` row or `help()`
   text changes what `benchmarks/` measures; the benchmark is unfinished and
   gates nothing yet ([scripting/benchmark.md](scripting/benchmark.md#status)).

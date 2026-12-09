@@ -16,7 +16,17 @@
 - The revision guard: a current revision passes and is answered with the new
   one, a stale or foreign one is refused and changes nothing, and `batch`
   guards the whole transaction.
+- The server's check of its own answers
+  (docs/scripting/rpc.md#the-server-checks-its-answers): `describe {method}`'s
+  `returns_schema` for every typed `returns` row equals the Python reading
+  (result_schema, which RESULT_SCHEMAS in rpc.py is), and `debug_returns`,
+  which answers a key its row lacks, is refused as returns_contract naming
+  /result/undeclared with LOBOLE_STRICT_RETURNS=1, alone and as a batch's
+  call (the batch rolled back), and sent as it is without it -- while
+  LOBOLE_RETURNS_LOG records the drift and the shape it saw.
 """
+import glob
+import json
 import os
 from pathlib import Path
 import sys
@@ -32,7 +42,8 @@ from lobole.errors import (InvalidArgument, MissingArgument,  # noqa: E402
 from lobole.rpc import COLUMNS  # noqa: E402
 from lobole.sdk import App  # noqa: E402
 from method_doc_scan import method_docs  # noqa: E402
-from rpc_contract import parse_column, request_schema  # noqa: E402
+from rpc_contract import (parse_column, parse_result_column,  # noqa: E402
+                          request_schema, result_schema)
 from smoke_app import launch  # noqa: E402
 
 PROBES = [True, 'text', 1.5, -1, [], {}, None, [True]]
@@ -281,6 +292,10 @@ def check_error_classes():
         assert type(e) is cls and isinstance(e, errors.LoboleError), cls
     for diagnostic in ({'code': 'a_code_from_a_newer_app'}, {}, None):
         assert type(errors.refusal('x', diagnostic)) is Refused, diagnostic
+    # An answer that broke its row is the app's bug, and the call ran.
+    e = errors.refusal('x', {'code': 'returns_contract', 'path': '/result/k'})
+    assert type(e) is errors.ReturnsContract and e.path == '/result/k'
+    assert not isinstance(e, Refused)
     # A dropped connection is ours AND the builtin a retry loop catches.
     assert issubclass(errors.ConnectionLost, ConnectionError)
     assert not issubclass(errors.NonFiniteError, Refused)  # the call RAN
@@ -368,6 +383,81 @@ def check_feature_contracts(raw):
           "alike by the server and the SDK, nothing built")
 
 
+def check_returns_schemas(raw):
+    """The server's schema for every typed `returns` row is the one the
+    SDK's strict client holds answers to."""
+    docs = method_docs(sorted(str(p) for p in (ROOT / 'src/remote').glob(
+        'Remote*.cpp')))
+    cam = raw.call('ping').get('features', {}).get('cam', True)
+    typed = 0
+    for name, row in docs.items():
+        if not cam and row['file'].endswith('RemoteCam.cpp'):
+            continue
+        parsed = parse_result_column(row['returns'])
+        entry = raw.call('describe', method=name)['methods'][0]
+        if parsed is None:
+            assert 'returns_schema' not in entry, name
+            continue
+        mine = result_schema(parsed, None)
+        assert entry.get('returns_schema') == mine, (name, mine, entry)
+        assert rpc.RESULT_SCHEMAS[name] == mine, name
+        typed += 1
+    print(f'returns: {typed} typed rows read alike by the server and Python')
+
+
+def check_returns_check(binary, tmp):
+    """debug_returns answers a key its row lacks."""
+    base = dict(os.environ, XDG_STATE_HOME=tmp, XDG_CONFIG_HOME=tmp + '/config',
+                LOBOLE_ALLOW_DEBUG_CRASH='1')
+    strict = dict(base, LOBOLE_STRICT_RETURNS='1')
+    with launch(binary, env=strict) as running:
+        raw = running.client
+        try:
+            raw.call('debug_returns')
+            raise AssertionError('a strict app sent an answer its row lacks')
+        except errors.ReturnsContract as e:
+            assert e.path == '/result/undeclared', e.diagnostic
+            assert e.diagnostic['violation'] == 'unknown_argument', e.diagnostic
+            assert e.diagnostic['operation'] == 'debug_returns', e.diagnostic
+            assert 'does not declare' in str(e), str(e)
+        raw.call('new_project')
+        raw.call('add_part', name='batch')
+        try:
+            raw.call('batch', calls=[
+                {'method': 'set_variable', 'params': {'name': 'gone',
+                                                      'expression': '1'}},
+                {'method': 'debug_returns'}])
+            raise AssertionError('a strict batch sent a call its row lacks')
+        except Refused as caught:
+            e = caught
+        assert e.code == 'batch_failed', e.diagnostic
+        failure = e.diagnostic['failures'][0]
+        assert failure['call'] == 2, failure
+        assert failure['diagnostic']['code'] == 'returns_contract', failure
+        assert failure['diagnostic']['path'] == '/result/undeclared', failure
+        assert 'gone' not in [v['name'] for v in
+                              raw.call('list_variables')['variables']], \
+            'the batch was not rolled back'
+    log = os.path.join(tmp, 'returns-log')
+    loose = {k: v for k, v in base.items() if k != 'LOBOLE_STRICT_RETURNS'}
+    loose['LOBOLE_RETURNS_LOG'] = log
+    with launch(binary, env=loose) as running:
+        from lobole.client import Client
+        raw = Client(running.port, strict=False)
+        out = raw.call('debug_returns')
+        assert out == {'declared': True, 'undeclared': True}, out
+        pid = raw.call('ping')['pid']
+    [path] = glob.glob(os.path.join(log, f'returns-{pid}.json'))
+    with open(path) as f:
+        logged = json.load(f)['methods']
+    row = logged['debug_returns']
+    assert row['answers'] == 1 and row['typed'], row
+    assert [d['path'] for d in row['drifts']] == ['/result/undeclared'], row
+    assert set(row['paths']) == {'declared', 'undeclared'}, row
+    print('returns check: strict refuses a drift alone and in a batch '
+          '(rolled back); without it the answer goes, and the log has it')
+
+
 def main():
     check_error_classes()
     with tempfile.TemporaryDirectory(prefix='rpc-contracts-') as tmp:
@@ -384,6 +474,9 @@ def main():
             check_sdk(raw)
             check_feature_contracts(raw)
             check_revision_guard(raw)
+            check_returns_schemas(raw)
+    with tempfile.TemporaryDirectory(prefix='rpc-returns-') as tmp:
+        check_returns_check(sys.argv[1], tmp)
     print('rpc contracts smoke: OK')
 
 

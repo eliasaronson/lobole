@@ -90,6 +90,11 @@ from lobole.client import Client  # noqa: E402
 # (sent as null, listed under `nonfinite`) fails the smoke instead of reading
 # as a missing value (docs/scripting/rpc.md#what-a-response-carries).
 os.environ.setdefault("LOBOLE_REMOTE_STRICT", "1")
+# ...and every app a smoke launches checks its own answers against their
+# rows before it sends them, so a drift is found on every path, a batch's
+# calls and a parked answer included, whatever client asked
+# (docs/scripting/rpc.md#the-server-checks-its-answers).
+os.environ.setdefault("LOBOLE_STRICT_RETURNS", "1")
 # Every app a smoke launches audits the link gates: a part handed to another
 # document with a stale following link it never brought up to date aborts
 # the app, naming it (docs/modeling/derived.md#nothing-may-miss-a-gate).

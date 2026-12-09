@@ -17,6 +17,9 @@
     │   ├── BudgetExceeded      code budget_exceeded
     │   └── InternalError       code internal: the handler fell over
     ├── NonFiniteError      the call ran, and its answer held NaN/inf
+    ├── ReturnsContract     the call ran, and its answer broke its row's
+    │                       `returns` (code returns_contract: an app started
+    │                       with LOBOLE_STRICT_RETURNS=1 checks its answers)
     ├── ExpectationFailed   the call ran, and missed what it was said to make
     └── SdkError            misuse the SDK caught without asking the app
 
@@ -158,6 +161,26 @@ class NonFiniteError(LoboleError):
         self.result = result
 
 
+class ReturnsContract(LoboleError):
+    """The app checked its own answer against the method's typed `returns`
+    row and the answer broke it (LOBOLE_STRICT_RETURNS=1,
+    docs/scripting/rpc.md#the-server-checks-its-answers). The call itself
+    ran -- a batch's call that broke it failed the batch, which rolled
+    back -- so this is a bug in the app, its row or its handler, not a
+    refusal of the caller. `diagnostic` is {operation, code:
+    returns_contract, path (/result/...), expected, observed, violation};
+    `path` and `observed` read it."""
+    CODE = "returns_contract"
+
+    def __init__(self, message, diagnostic=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic
+
+    code = property(lambda self: (self.diagnostic or {}).get("code"))
+    path = property(lambda self: (self.diagnostic or {}).get("path"))
+    observed = property(lambda self: (self.diagnostic or {}).get("observed"))
+
+
 class ExpectationFailed(LoboleError):
     """A batch's (or check_expect's) `expect` missed
     (docs/scripting/rpc.md#expect): `checks` are the judged numbers, each
@@ -214,8 +237,13 @@ _BY_CODE: dict[str, type[Refused]] = {
     if cls.CODE}
 
 
-def refusal(message: str, diagnostic: dict | None = None) -> Refused:
-    """The Refused subclass for `diagnostic`'s code, built."""
+def refusal(message: str,
+            diagnostic: dict | None = None) -> Refused | ReturnsContract:
+    """The Refused subclass for `diagnostic`'s code, built -- or the
+    ReturnsContract an app checking its own answers sent, which is not a
+    refusal: the call ran."""
     code = (diagnostic or {}).get("code")
+    if code == ReturnsContract.CODE:
+        return ReturnsContract(message, diagnostic)
     cls = _BY_CODE.get(code, Refused) if isinstance(code, str) else Refused
     return cls(message, diagnostic)

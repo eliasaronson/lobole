@@ -179,6 +179,10 @@ private:
                const nlohmann::json& result);
   void RespondError(int client, const nlohmann::json& id,
                     const std::string& error);
+  // Respond, after holding `result` to `method`'s returns row
+  // (remote/ReturnsCheck.h): the one way a call's answer leaves.
+  void RespondAnswer(const std::string& method, int client,
+                     const nlohmann::json& id, const nlohmann::json& result);
 
   nlohmann::json HandleSemantic(const Request& request, ui::AppState& state,
                                 bool& handled, remote::RpcParams& p);
@@ -223,6 +227,7 @@ private:
   // One in-flight UI action at a time (runs across frames in the engine)
   nlohmann::json m_uiActionId;
   int m_uiActionClient = -1;
+  std::string m_uiActionMethod;
   // True while a `batch` is running its calls, so a nested one is refused
   // rather than opening a second transaction inside the first.
   bool m_inBatch = false;

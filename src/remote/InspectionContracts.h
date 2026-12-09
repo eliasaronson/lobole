@@ -227,8 +227,11 @@ inline void ValidateInspectionValue(const nlohmann::json& schema,
     const auto& props = schema["properties"];
     // A key the method does not take first: it is the likelier typo, and
     // "missing" for the key it was meant to be would hide it.
+    // An open object (a result's `{..., *}`) carries keys it does not list;
+    // every request schema closes its objects.
+    const bool closed = schema.value("additionalProperties", true) == false;
     for (auto it = value.begin(); it != value.end(); ++it) {
-      if (!props.contains(it.key())) {
+      if (closed && !props.contains(it.key())) {
         const std::string at = path + "/" + it.key();
         nlohmann::json keys = nlohmann::json::array();
         std::string list;
@@ -283,8 +286,9 @@ inline void ValidateInspectionValue(const nlohmann::json& schema,
       }
     }
     for (auto it = value.begin(); it != value.end(); ++it)
-      ValidateInspectionValue(props[it.key()], it.value(), operation,
-                              path + "/" + it.key());
+      if (props.contains(it.key()))
+        ValidateInspectionValue(props[it.key()], it.value(), operation,
+                                path + "/" + it.key());
   }
   if (value.is_array()) {
     if (schema.contains("minItems") &&

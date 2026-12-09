@@ -1992,8 +1992,11 @@ foreach(gen_test ${gen_tests})
   add_test(NAME generator_${gen} CONFIGURATIONS generators
            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/generator_runs.py
                    $<TARGET_FILE:designer> ${gen} ${budget})
+  # The app checks its own answers (docs/scripting/rpc.md#the-server-checks-its-answers):
+  # a generator calls more of the surface than any smoke.
   set_tests_properties(generator_${gen} PROPERTIES
-                       LABELS "generators;slow" TIMEOUT ${gen_timeout})
+                       LABELS "generators;slow" TIMEOUT ${gen_timeout}
+                       ENVIRONMENT "LOBOLE_STRICT_RETURNS=1")
 endforeach()
 
 # The FEM reference cases (docs/simulation/README.md#reference-cases):

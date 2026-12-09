@@ -62,6 +62,7 @@
 #include "remote/RemoteSources.h"
 #include "remote/RemoteTemplates.h"
 #include "remote/RemoteTube.h"
+#include "remote/ReturnsCheck.h"
 #include "remote/RpcContract.h"
 #include "remote/RpcErrors.h"
 #include "remote/RpcParams.h"
@@ -502,6 +503,16 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|"
      "'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|"
      "'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'"},
+    {"debug_returns",
+     "Answer a key this row does not declare, on purpose, so the server's "
+     "check of its own answers can be shown to catch it "
+     "(tests/rpc_contracts_smoke.py): answers {declared, undeclared} where "
+     "the row declares `declared` alone. An app started with "
+     "LOBOLE_STRICT_RETURNS=1 refuses the answer as returns_contract naming "
+     "/result/undeclared, alone or as a batch's call; any other sends it. "
+     "Refused unless the app was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in "
+     "its environment.",
+     "", remote::NoFlags, "declared:bool"},
     {"background_jobs",
      "Every long operation running off the frame, as {jobs: [{id, kind, label, "
      "fraction, cancellable, elapsed_seconds}]}. `fraction` is -1 when the "
@@ -1709,6 +1720,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           r.erase("regen");
           r.erase("digest");
         }
+        // Held to its row as the same call made alone is
+        // (remote/ReturnsCheck.h); a drift fails the call, and so rolls the
+        // batch back.
+        if (remote::returns::Active())
+          if (auto drift = remote::returns::Check(sub, r, true))
+            throw *drift;
         byIndex[i] = r;
         json entry{{"call", i + 1}, {"method", sub}, {"result", r}};
         // The id the call created, beside its number, as the same call made
@@ -1835,6 +1852,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         // method's result schema too.
         if (const json* schema = RequestSchemaOf(d.name))
           entry["request_schema"] = *schema;
+        // Narrowed to the method, the schema its answer is held to
+        // (remote/ReturnsCheck.h): rpc_contracts_smoke holds it equal to
+        // the Python reading the SDK is generated from.
+        if (!only.empty())
+          if (const json* schema = remote::returns::ReturnsSchemaOf(d.name))
+            entry["returns_schema"] = *schema;
         const auto& contracts = remote::InspectionContracts().at("methods");
         if (contracts.contains(d.name))
           entry["result_schema"] = contracts[d.name]["result"];
@@ -2248,6 +2271,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                                "debug_fault.txt");
     }
     throw std::runtime_error("debug_fault: no kind '" + kind + "'");
+  }
+  if (m == "debug_returns") {
+    const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
+    if (allow == nullptr || std::string(allow) != "1")
+      throw std::runtime_error(
+          "debug_returns is refused: it breaks its own row on purpose, so it "
+          "runs only when the app was started with "
+          "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment. Nothing was done.");
+    return json{{"declared", true}, {"undeclared", true}};
   }
   if (m == "background_jobs") {
     json jobs = json::array();

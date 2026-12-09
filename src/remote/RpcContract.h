@@ -93,4 +93,42 @@ nlohmann::json RequestSchema(const Contract& contract,
 // The schema of `expect_revision` (Kind::Revision).
 nlohmann::json RevisionSchema();
 
+// A method's typed `returns` column (docs/scripting/rpc.md#typed-results):
+// the request grammar plus what an answer nests and a request does not --
+// object literals `{name:string, volume_mm3:number}[]`, nested arrays
+// `number[3][]`, and `{..., *}` for an object carrying more keys than it
+// lists. tools/rpc_contract.py (parse_result_column, result_schema) is the
+// same reading in Python; rpc_contracts_smoke holds the two equal.
+struct ResultField;
+struct ResultAlt {
+  Alt base; // the scalar, or Kind::Object for a literal; its first [] level
+  std::vector<int> outer; // further array levels, innermost first; -1 = []
+  bool literal = false;   // an object literal {...}
+  std::vector<ResultField> fields;
+  bool open = false; // the literal ends in `*`
+};
+struct ResultField {
+  std::string name;
+  bool required = true;
+  std::string type; // as written, after the ':'
+  std::vector<ResultAlt> alts;
+};
+struct ResultContract {
+  std::vector<ResultField> fields;
+  bool open = false;
+};
+
+// The contract of a typed `returns` column; nullopt for an empty one or one
+// still in prose (not every entry is `key:type`). Throws
+// std::invalid_argument naming the key for a malformed typed one.
+std::optional<ResultContract> ParseResultColumn(std::string_view column);
+
+// The JSON Schema an answer is held to: the contract's object, closed unless
+// it ends in `*`, with `links_updated` beside its keys -- what the
+// dispatcher adds to any answer (docs/modeling/derived.md#reporting).
+nlohmann::json ResultSchema(const ResultContract& contract);
+
+// The schema of `links_updated`, as ResultSchema adds it.
+nlohmann::json LinksUpdatedSchema();
+
 } // namespace remote::contract
