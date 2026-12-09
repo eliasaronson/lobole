@@ -386,22 +386,3 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** run it in that container with each RPC's wall time and
   the app's CPU logged (a `sitecustomize` wrapping `Client.request` did
   that) until it happens again, and find which call waited.
-
-## GUI suite
-
-### Viewport picks resolve nothing after some neighbours in a shuffled run
-
-- **Symptom:** `thread/face_pick_fills_the_slot` fails in some shuffled
-  orders at `!th->face.name.empty()`: the click lands on the cylinder and
-  resolves no face. `assembly/a_fastener_is_placed_by_picking_a_rim` fails the
-  same way (`rimElement.IsSet()`). Both pass alone and in most orders.
-- **Cause:** unknown. The shape — a viewport pick that resolves nothing
-  after some other test has run — points at state the per-test reset does not
-  cover (the viewport rectangle or projection), not at threads or fasteners.
-- **Where:** `src/app/guitests/GuiTestsModeling.cpp`,
-  `src/app/guitests/GuiTestsAssembly.cpp`; the per-test reset
-  (`ResetAppForTest`).
-- **Likely fix:** replay an archived failing order
-  (`$XDG_STATE_HOME/lobole/gui-failures/<run>/reproduce.sh`, or a worktree's
-  `build/gui-failures/<run>/`) and bisect
-  it; the test that precedes the failure is the suspect.
