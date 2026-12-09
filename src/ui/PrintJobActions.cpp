@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/PrintJobActions.h"
+#include "core/mesh/TriMesh.h"
 #include "ui/DerivedActions.h"
 
 #include "core/Document.h"

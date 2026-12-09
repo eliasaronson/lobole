@@ -9,6 +9,7 @@
 // within its tolerance.
 
 #include "TestIO.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_organic.h"
 
 #include "core/Angles.h"

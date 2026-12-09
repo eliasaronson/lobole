@@ -5,6 +5,7 @@
 
 #include "core/Angles.h"
 #include "core/Feature.h"
+#include "core/features/ImportFeature.h"
 
 #include <cmath>
 

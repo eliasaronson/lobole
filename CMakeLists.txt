@@ -445,6 +445,7 @@ set(core_sources
     src/core/ToleranceStack.cpp
     src/core/MassProps.cpp
     src/core/Feature.cpp
+    src/core/features/ImportFeature.cpp
     src/core/Document.cpp
     src/core/Units.cpp
     src/core/Occurrence.cpp

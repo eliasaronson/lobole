@@ -7,6 +7,7 @@
 // (docs/interchange/README.md#recognising-a-faceted-mesh).
 
 #include "CostCheck.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_fixtures.h"
 
 #include "core/Document.h"
@@ -291,7 +292,7 @@ TEST_CASE("A mesh recognition cannot rebuild is kept as facets, and says why",
   o.representation = mesh::Representation::Recognize;
   REQUIRE(ImportFeature::ReadModel(stl.string(), o, model, why));
   REQUIRE(model.products.size() == 1);
-  REQUIRE(model.products[0].recognition.has_value());
+  REQUIRE(model.products[0].recognition != nullptr);
   CHECK(model.products[0].recognition->fellBack.find("not a closed solid") !=
         std::string::npos);
   REQUIRE(!model.notes.empty());

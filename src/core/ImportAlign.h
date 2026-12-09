@@ -28,6 +28,7 @@
 #include <vector>
 
 class Document;
+class ImportFeature; // core/features/ImportFeature.h
 
 namespace mesh {
 struct TriMesh;

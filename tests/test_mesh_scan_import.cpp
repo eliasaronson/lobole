@@ -7,6 +7,7 @@
 // and stood on our Z, every representation, and each refusal naming the
 // file. The files are written by tests/scan_files.cpp, byte for byte.
 
+#include "core/features/ImportFeature.h"
 #include "mesh_organic.h"
 #include "scan_files.h"
 

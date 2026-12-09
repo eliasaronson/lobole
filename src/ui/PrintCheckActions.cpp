@@ -8,6 +8,7 @@
 #include "core/PrintAllowance.h"
 #include "core/PrintSettings.h"
 #include "core/features/SnapHookFeature.h"
+#include "core/mesh/TriMesh.h"
 #include "ui/PrintJobActions.h"
 
 #include <cstdio>

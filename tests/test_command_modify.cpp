@@ -7,6 +7,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/Serialization.h"
 
 #include <filesystem>

@@ -11,6 +11,7 @@
 #include "core/features/CradleFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/RetainingRingGrooveFeature.h"
 #include "core/features/SketchFeature.h"

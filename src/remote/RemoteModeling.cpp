@@ -3,6 +3,7 @@
 
 #include "remote/RemoteModeling.h"
 
+#include "core/features/ImportFeature.h"
 #include "remote/ExprArgs.h"
 #include "ui/SelectionPipeline.h"
 

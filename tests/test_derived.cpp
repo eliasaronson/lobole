@@ -28,6 +28,7 @@
 #include "core/features/DerivedFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 #include "core/sketch/SketchProfile.h"

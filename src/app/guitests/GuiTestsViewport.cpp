@@ -8,6 +8,7 @@
 #include "common/ChildProcess.h" // CurrentPid
 #include "core/Angles.h"
 #include "core/Command.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/sketch/SectionTrace.h"
 #include "core/sketch/SketchCandidates.h"

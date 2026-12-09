@@ -2539,7 +2539,7 @@ pieces interfere fails outright.
 | where | what |
 |---|---|
 | `src/core/Document.{h,cpp}` | feature list, parameters, `Regenerate`, cache, rollback |
-| `src/core/Feature.h` | `Feature`, `Body`, `RegenContext`, the stored (legacy) primitives, `ImportFeature` |
+| `src/core/Feature.h` | `Feature`, `Body`, `RegenContext`, the stored (legacy) primitives |
 | `src/core/Primitives.{h,cpp}` | the Box/Cylinder/Sphere tool: `on`, defaults, the sketch and solid it expands to |
 | `src/core/features/` | one file pair per feature type |
 | `src/core/DirectEdit.{h,cpp}` | what the direct edits share: resolving and fingerprinting faces, the checks, naming, Add the feature |

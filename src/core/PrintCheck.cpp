@@ -6,6 +6,7 @@
 #include "cad/CurveSample.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
+#include "core/mesh/TriMesh.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>

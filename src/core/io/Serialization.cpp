@@ -4,6 +4,7 @@
 #include "core/io/Serialization.h"
 #include "core/PartSource.h"
 #include "core/drawing/ViewProjection.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/DrawingFingerprint.h"
 #include "core/io/SerializePrintSettings.h"
 

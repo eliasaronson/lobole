@@ -3,6 +3,7 @@
 
 #include "ui/AssemblyActions.h"
 #include "cad/MeshShape.h"
+#include "core/features/ImportFeature.h"
 #include "ui/BodyAppearance.h"
 #include "ui/DerivedActions.h" // AuditPartRead
 #include "ui/MotionActions.h"

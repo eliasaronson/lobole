@@ -17,6 +17,7 @@
 #include "core/Measure.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/RefineFeature.h"
 #include "core/features/SketchFeature.h"
 

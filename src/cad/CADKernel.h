@@ -5,8 +5,6 @@
 
 #ifdef HAVE_OPENCASCADE
 
-#include "core/mesh/Segment.h"
-
 #include <OSD.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Solid.hxx>
@@ -21,6 +19,11 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace mesh {
+struct Recognition; // core/mesh/Segment.h
+struct TriMesh;     // core/mesh/TriMesh.h
+} // namespace mesh
 
 // Turn OCC's SIGSEGV and friends into catchable Standard_Failure exceptions.
 // Floating-point traps stay unarmed. Call it on every thread that runs such an
@@ -503,8 +506,10 @@ public:
     // already: the import job's worker does, off the frame.
     std::optional<std::string> problem;
     // What a recognised mesh was found to be, in the file's coordinates
-    // (docs/interchange/README.md#recognising-a-faceted-mesh).
-    std::optional<mesh::Recognition> recognition;
+    // (docs/interchange/README.md#recognising-a-faceted-mesh); null for
+    // anything else. Shared like `mesh`, so this header needs only the name
+    // (core/mesh/Segment.h).
+    std::shared_ptr<const mesh::Recognition> recognition;
     // A mesh body's triangles (representation mesh or auto), in the file's
     // coordinates; `shape` is then empty
     // (docs/interchange/README.md#mesh-bodies).

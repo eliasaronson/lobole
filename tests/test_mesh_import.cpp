@@ -10,6 +10,7 @@
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/MeshImportCost.h"
 
 #include <unistd.h>

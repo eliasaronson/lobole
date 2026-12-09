@@ -33,6 +33,7 @@
 // See docs/architecture.md#the-ui-actions-layer.
 
 #include "core/cam/CamToolpath.h"
+#include "core/features/ImportFeature.h"
 #include "core/fem/SimDocument.h"
 #include "render/Camera.h"
 #include "study_fixtures.h"

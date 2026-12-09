@@ -9,6 +9,7 @@
 
 #include "TestIO.h"
 #include "TestPaths.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_organic.h"
 
 #include "core/Document.h"

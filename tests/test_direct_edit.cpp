@@ -21,6 +21,7 @@
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DraftFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/ReplaceFaceFeature.h"

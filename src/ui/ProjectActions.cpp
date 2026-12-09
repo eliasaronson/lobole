@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/ProjectActions.h"
+#include "core/features/ImportFeature.h"
 #include "render/ClipPlanes.h" // kMaxClipPlanes: the sections a project holds
 #include "ui/DerivedActions.h" // RefreshLinks (the open and save gates)
 #include "ui/DocumentSlots.h"

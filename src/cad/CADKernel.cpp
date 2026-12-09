@@ -6,6 +6,8 @@
 #include "cad/Integrate.h"
 #include "common/DesignerVersion.h"
 #include "core/Parallel.h"
+#include "core/mesh/Segment.h"
+#include "core/mesh/TriMesh.h"
 
 #include <array>
 #include <atomic>

@@ -8,6 +8,7 @@
 
 #include "CostCheck.h"
 #include "TestPaths.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_fixtures.h"
 
 #include "core/AssemblySolve.h"

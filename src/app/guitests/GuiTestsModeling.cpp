@@ -25,6 +25,7 @@
 #include "core/features/FlatPatternFeature.h"
 #include "core/features/FoldFeature.h"
 #include "core/features/HemFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/JogFeature.h"
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/OffsetFaceFeature.h"

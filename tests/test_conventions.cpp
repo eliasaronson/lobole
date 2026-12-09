@@ -1091,9 +1091,9 @@ TEST_CASE("conventions: this binary is not older than the source",
 // like the rollback does not work rather than like a reference was dropped.
 //
 // Narrow on purpose: only src/core/features/*.h, only members whose TYPE is
-// one of the three that carry a feature id. The four primitives in Feature.h
-// (Box/Sphere/Cylinder/Import) are built from numbers and a file path and
-// have no such member for this to check.
+// one of the three that carry a feature id. The three primitives in Feature.h
+// (Box/Sphere/Cylinder) and the Import are built from numbers and a file path
+// and have no such member for this to check.
 TEST_CASE("every feature reference is reported by VisitFeatureRefs",
           "[convention]") {
   // Fields that hold an id naming something OUTSIDE this feature list, which
@@ -1437,7 +1437,7 @@ TEST_CASE("the model is double: no float type in a model header",
        "appearance override, not geometry"},
       {"src/core/Feature.h", "glm::vec3 displayColor{0.0f};",
        "an imported body's viewport colour"},
-      {"src/core/Feature.h", "glm::vec3 color{0.0f};",
+      {"src/core/features/ImportFeature.h", "glm::vec3 color{0.0f};",
        "an import's display colour"},
       {"src/core/features/DerivedFeature.h", "glm::vec3 displayColor{0.0f};",
        "a derived body's viewport colour"},

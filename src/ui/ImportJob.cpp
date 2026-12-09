@@ -4,6 +4,7 @@
 #include "ui/ImportJob.h"
 
 #include "common/Logger.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/Autosaver.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"

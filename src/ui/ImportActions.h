@@ -23,6 +23,7 @@ class SketchPlane;
 class SketchFeature;
 class SplitFeature;
 class FilletFeature; // defined in core/features/FilletFeature.h
+class ImportFeature; // core/features/ImportFeature.h
 struct RTStillDesc;  // defined in RayTracingRenderer.h
 struct Ray;          // defined in FaceSelector.h
 

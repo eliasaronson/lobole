@@ -13,6 +13,7 @@
 #include "core/Feature.h"
 #include "core/ImportAlign.h"
 #include "core/ImportPlacement.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/Serialization.h"
 #include "core/mesh/Align.h"
 #include "core/mesh/TriMesh.h"

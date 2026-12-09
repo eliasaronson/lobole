@@ -6,6 +6,7 @@
 #include "common/Logger.h"
 #include "core/Command.h"
 #include "core/ImportAlign.h"
+#include "core/features/ImportFeature.h"
 #include "core/io/Serialization.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/ExprInput.h"

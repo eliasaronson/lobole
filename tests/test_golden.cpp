@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "TestPaths.h"
+#include "core/features/ImportFeature.h"
 #include "core/mesh/TriMesh.h"
 
 #include <catch2/catch_test_macros.hpp>

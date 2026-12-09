@@ -36,7 +36,7 @@ writer, the XCAF document) runs under one process-wide lock,
 ## Importing into a part
 
 An import into a part is an `Import` feature (`ImportFeature` in
-`src/core/Feature.h`, executed in `src/core/Feature.cpp`): the file is the
+`src/core/features/ImportFeature.{h,cpp}`): the file is the
 recipe, the document keeps a copy of it, and a regeneration copies the
 session's read of it rather than reading it again (both below).
 

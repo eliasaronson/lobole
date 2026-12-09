@@ -8,6 +8,7 @@
 // closed solid.
 
 #include "CostCheck.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_organic.h"
 
 #include "core/Document.h"

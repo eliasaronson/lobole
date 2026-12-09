@@ -5,6 +5,7 @@
 #include "app/guitests/GuiTestsCommon.h"
 #include "common/ChildProcess.h"
 #include "core/Units.h"
+#include "core/features/ImportFeature.h"
 #include "core/sketch/SketchOrientation.h"
 #include "core/sketch/SketchSpline.h" // CutSpline
 #include "core/sketch/SketchSplit.h"

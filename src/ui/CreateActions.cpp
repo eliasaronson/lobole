@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/CreateActions.h"
+#include "core/features/ImportFeature.h"
 #include "ui/RendererSync.h"
 #include "ui/SketchToolbar.h" // ClosedProfileSketch (a base flange takes one)
 

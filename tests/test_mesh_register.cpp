@@ -10,6 +10,7 @@
 // fixture is tilted off the axes.
 
 #include "CostCheck.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_organic.h"
 
 #include "core/Angles.h"

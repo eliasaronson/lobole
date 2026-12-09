@@ -5,6 +5,7 @@
 
 #include "core/Document.h"
 #include "core/Feature.h" // BoxFeature, ImportFeature
+#include "core/features/ImportFeature.h"
 #include "core/io/GitVault.h"
 #include "core/io/ProjectPaths.h"
 #include "ui/AppState.h"

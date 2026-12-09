@@ -8,6 +8,7 @@
 #include "core/Document.h"
 #include "core/PartMeasures.h"
 #include "core/Receipt.h"
+#include "core/mesh/TriMesh.h"
 #include "remote/RpcParams.h"
 
 #include <glm/glm.hpp>

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "core/features/ImportFeature.h"
 #include "remote/ApiVersion.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteCatalog.h"

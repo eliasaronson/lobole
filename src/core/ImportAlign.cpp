@@ -6,6 +6,7 @@
 #include "core/Angles.h"
 #include "core/Document.h"
 #include "core/MeshOperand.h"
+#include "core/features/ImportFeature.h"
 #include "core/mesh/Align.h"
 #include "core/mesh/MeshBvh.h"
 #include "core/mesh/Register.h"

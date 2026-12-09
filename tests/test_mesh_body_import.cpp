@@ -7,6 +7,7 @@
 // what it exports, and every B-Rep feature refusing it by name.
 
 #include "CostCheck.h"
+#include "core/features/ImportFeature.h"
 #include "mesh_fixtures.h"
 #include "mesh_organic.h"
 

@@ -4,6 +4,7 @@
 #include "remote/RemoteProject.h"
 #include "core/GeneratedComponent.h"
 #include "core/Measure.h"
+#include "core/features/ImportFeature.h"
 #include "remote/InspectionContracts.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AssemblyActions.h"

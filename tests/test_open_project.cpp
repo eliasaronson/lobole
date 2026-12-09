@@ -8,6 +8,7 @@
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h" // BoxFeature
+#include "core/features/ImportFeature.h"
 #include "ui/ProjectActions.h"
 
 #include <cstdlib>
