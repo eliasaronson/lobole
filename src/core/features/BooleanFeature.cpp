@@ -84,7 +84,7 @@ bool BooleanFeature::Execute(RegenContext& ctx) {
   // both (docs/modeling/README.md#a-refused-boolean-gets-one-fuzzy-retry).
   CheckedBoolean checked = CheckedBooleanNamed(
       m_name, op, target->name, target->shape, target->elementMap, tool->shape,
-      tool->elementMap, GetId(), wellFormed);
+      tool->elementMap, GetId(), wellFormed, {}, /*extraChecksWhole=*/true);
   if (!checked.refusal.empty()) {
     SetError(checked.refusal);
     return false;

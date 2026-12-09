@@ -238,7 +238,8 @@ bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
 
 std::string BooleanRefusal(const std::string& feature, BooleanOp op,
                            const std::string& body, const CADShape& target,
-                           const CADShape& tool, const CADShape& result) {
+                           const CADShape& tool, const CADShape& result,
+                           bool wholeChecked) {
   if (!result.IsValid())
     return {}; // a failed boolean is the caller's to report
   const double before = target.Volume();
@@ -328,8 +329,9 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
       // which check_geometry then called invalid (tools/fuzz.py). Not the
       // target's kept faces: each was checked when it was made, and asking
       // BRepCheck about a whole part of hundreds of faces per boolean is not
-      // cheap.
-      if (!fromTarget.Contains(face) && !BRepCheck_Analyzer(face).IsValid()) {
+      // cheap. Nor when the caller checked the whole result (`wholeChecked`).
+      if (!wholeChecked && !fromTarget.Contains(face) &&
+          !BRepCheck_Analyzer(face).IsValid()) {
         gp_Pnt2d cuv;
         j.at = BOPTools_AlgoTools3D::PointInFace(face, j.p, cuv, ctx) == 0;
         j.verdict = Verdict::Invalid;
@@ -447,7 +449,7 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
                     const ElementMap& targetMap, const CADShape& tool,
                     const ElementMap& toolMap, uint64_t featureTag,
                     const std::function<std::string(const CADShape&)>& extra,
-                    const topo::RefineResult& refine) {
+                    const topo::RefineResult& refine, bool extraChecksWhole) {
   CheckedBoolean out;
   // The caller's check and BooleanRefusal side by side: both only READ the
   // result (and BooleanRefusal the operands), and neither waits on the
@@ -464,9 +466,9 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
     std::exception_ptr thrown[2];
     parallel::For(2, [&](size_t k) {
       try {
-        why[k] = k == 0
-                     ? extra(result)
-                     : BooleanRefusal(feature, op, body, target, tool, result);
+        why[k] = k == 0 ? extra(result)
+                        : BooleanRefusal(feature, op, body, target, tool,
+                                         result, extraChecksWhole);
       } catch (...) {
         thrown[k] = std::current_exception(); // a worker must not throw
       }

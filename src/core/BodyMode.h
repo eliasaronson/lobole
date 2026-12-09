@@ -66,11 +66,18 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 // OM615's build about 2%. Tolerances are relative to the sizes compared.
 // Returns the refusal in user-grade prose naming `feature`, the operation,
 // `body` and both volumes; empty when the result is sound.
+//
+// `wholeChecked`: the caller already ran BRepCheck over the WHOLE result and
+// refuses it when that fails, so the per-face BRepCheck of the faces the
+// boolean made is skipped -- a valid whole has only valid faces, and an
+// invalid one is the caller's refusal. It was half of this check's time on a
+// plate's 400 cuts.
 [[nodiscard]] std::string BooleanRefusal(const std::string& feature,
                                          BooleanOp op, const std::string& body,
                                          const CADShape& target,
                                          const CADShape& tool,
-                                         const CADShape& result);
+                                         const CADShape& result,
+                                         bool wholeChecked = false);
 
 // A body boolean run through BooleanRefusal, with ONE retry when it is
 // refused (docs/modeling/README.md#a-refused-boolean-gets-one-fuzzy-retry).
@@ -92,13 +99,15 @@ struct CheckedBoolean {
 // BooleanRefusal on another thread, on either attempt, so it must only read
 // the result, and its reason is reported before the refusal's. `refine`
 // (optional) cleans each attempt's result up before it is named and checked
-// (topo::RefineResult).
+// (topo::RefineResult). `extraChecksWhole`: `extra` refuses any result
+// BRepCheck finds invalid as a whole, so BooleanRefusal need not check the
+// faces again (its `wholeChecked`).
 CheckedBoolean CheckedBooleanNamed(
     const std::string& feature, BooleanOp op, const std::string& body,
     const CADShape& target, const ElementMap& targetMap, const CADShape& tool,
     const ElementMap& toolMap, uint64_t featureTag,
     const std::function<std::string(const CADShape&)>& extra = {},
-    const topo::RefineResult& refine = {});
+    const topo::RefineResult& refine = {}, bool extraChecksWhole = false);
 
 // The fuzzy retry's tolerance: 1e-5 of the SMALLER operand's (tight)
 // bounding-box diagonal, so it scales with the feature and never swallows a

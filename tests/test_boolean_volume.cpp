@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "CostCheck.h"
 #include "cad/CADKernel.h"
 #include "core/BodyMode.h"
 #include "core/Document.h"
@@ -33,6 +34,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <ctime>
 #include <string>
 
 using Catch::Matchers::WithinRel;
@@ -420,6 +422,55 @@ TEST_CASE("A boolean result the wrong size or the wrong way out is refused",
   CHECK(BooleanRefusal("Drill", BooleanOp::Subtract, "Block", block,
                        CADShape(drill), drilled)
             .empty());
+}
+
+// A Boolean feature's well-formedness check runs BRepCheck over the whole
+// result, so its refusal check skips the per-face BRepCheck
+// (docs/modeling/README.md#a-boolean-is-checked-before-it-is-kept). One more
+// hole in a plate of 400: the faces the cut made are the plate's two faces,
+// each bounded by 401 wires, and checking them again was nearly all of the
+// refusal's time here (0.34 s against 0.005 s). The verdict is the same
+// either way.
+TEST_CASE("A refusal check told the whole result was checked skips the faces",
+          "[boolean]") {
+  const CADShape blank = Box(0, 0, 0, 210, 210, 5);
+  TopoDS_Compound holes;
+  BRep_Builder builder;
+  builder.MakeCompound(holes);
+  for (int i = 0; i < 20; i++)
+    for (int j = 0; j < 20; j++)
+      builder.Add(holes,
+                  BRepPrimAPI_MakeCylinder(
+                      gp_Ax2(gp_Pnt(10.0 + 10.0 * i, 10.0 + 10.0 * j, -1),
+                             gp_Dir(0, 0, 1)),
+                      3.0, 7.0)
+                      .Shape());
+  const CADShape plate(BRepAlgoAPI_Cut(blank.GetShape(), holes).Shape());
+  REQUIRE(plate.IsValid());
+  const CADShape drill(
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(205, 205, -1), gp_Dir(0, 0, 1)),
+                               2.0, 7.0)
+          .Shape());
+  const CADShape drilled(
+      BRepAlgoAPI_Cut(plate.GetShape(), drill.GetShape()).Shape());
+  REQUIRE(drilled.IsValid());
+  drilled.Volume(); // the cached integrals both runs read
+  plate.Volume();
+
+  const auto cpu = [&](bool wholeChecked, std::string& verdict) {
+    const std::clock_t start = std::clock();
+    verdict = BooleanRefusal("Drill", BooleanOp::Subtract, "Plate", plate,
+                             drill, drilled, wholeChecked);
+    return static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+  };
+  std::string full, skipped;
+  const double fullCpu = cpu(false, full);
+  const double skippedCpu = cpu(true, skipped);
+  INFO("per-face BRepCheck " << fullCpu << " s, skipped " << skippedCpu
+                             << " s");
+  CHECK(full.empty());
+  CHECK(skipped.empty());
+  CHECK_COST(skippedCpu < 0.5 * fullCpu);
 }
 
 // An added solid that bridges two bodies makes ONE of them. It used to fuse
