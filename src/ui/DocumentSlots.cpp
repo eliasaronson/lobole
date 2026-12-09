@@ -242,6 +242,14 @@ void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
   state.motionToolOpen = false;
   // The Route command, its drag and the panel's route (ui/RouteTool.h).
   state.routeSession.reset();
+  // A drag in flight holds an occurrence or a handle of the document that
+  // just went: the gizmo's own mouse-up is never seen once the document is
+  // gone, and a drag left active switches handle hover off for good
+  // (UpdateHandleHover), so a project started mid-drag could not highlight
+  // or grab a handle again.
+  state.gizmoDrag = AppState::GizmoDrag{};
+  state.handleDrag = {};
+  state.hoveredHandle = 0;
   // Force a resync even if the version counters happen to collide
   state.gpu.syncedDocumentVersion = UINT64_MAX;
 }

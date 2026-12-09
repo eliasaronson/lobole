@@ -889,6 +889,9 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
                      [] { return g_gate.entered.load() >= 1; }));
     IM_CHECK(ui::RunCommand(*s_App, "file.new"));
     IM_CHECK(s_App->routeSession == nullptr);
+    // The gizmo drag went with the document: one left active switched
+    // handle hover off for the rest of the session.
+    IM_CHECK(!s_App->gizmoDrag.active);
     IM_CHECK_EQ(ui::RouteLiveSolver::WorkersAlive(), 0);
     IM_CHECK(g_gate.stopped.load() >= 1);
     ctx->MouseUp(ImGuiMouseButton_Left);

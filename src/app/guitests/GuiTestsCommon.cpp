@@ -200,6 +200,7 @@ void ResetAppForTest() {
   s_App->camPassBatchTotal = 0;
   s_App->camVerifyWhenSettled = false;
   s_App->handleDrag = {};
+  s_App->gizmoDrag = {};
   s_App->hoveredHandle = 0;
   s_App->pick = {};
   s_App->viewportDrag = ui::ViewportDrag::None;
