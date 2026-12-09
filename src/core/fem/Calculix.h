@@ -101,7 +101,8 @@ uint64_t CalculixHeatMemoryEstimate(size_t nodes);
 // The memory this instance has, in bytes: the lower of the machine's
 // MemAvailable and, for every cgroup the process is in up to the root, its
 // memory.max (or memory.high) less what it uses (memory.current, less its
-// inactive file cache). 0 when the platform does not say.
+// inactive file cache). On macOS, the free, inactive and speculative pages.
+// 0 when the platform does not say.
 uint64_t AvailableMemoryBytes();
 // The same, read from a /proc and a /sys/fs/cgroup at the given roots (a
 // test's fake tree; /proc/self/cgroup is read from `procRoot`/self/cgroup).

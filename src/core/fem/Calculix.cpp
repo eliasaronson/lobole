@@ -30,6 +30,10 @@
 #include <sstream>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace fem {
@@ -289,6 +293,24 @@ uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
 uint64_t AvailableMemoryBytes() {
 #if defined(__linux__)
   return AvailableMemoryBytesUnder("/proc", "/sys/fs/cgroup");
+#elif defined(__APPLE__)
+  // What Activity Monitor counts as available: the free pages, the inactive
+  // ones the kernel takes back first, and the speculative ones it read
+  // ahead. macOS has no cgroups, so the machine's figure is the instance's.
+  mach_port_t host = mach_host_self();
+  vm_size_t page = 0;
+  vm_statistics64_data_t vm{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  const bool ok = host_page_size(host, &page) == KERN_SUCCESS &&
+                  host_statistics64(host, HOST_VM_INFO64,
+                                    reinterpret_cast<host_info64_t>(&vm),
+                                    &count) == KERN_SUCCESS;
+  mach_port_deallocate(mach_task_self(), host);
+  if (!ok)
+    return 0;
+  return (static_cast<uint64_t>(vm.free_count) + vm.inactive_count +
+          vm.speculative_count) *
+         static_cast<uint64_t>(page);
 #else
   return 0;
 #endif

@@ -335,11 +335,14 @@ TEST_CASE("The estimate holds against Netgen on walls it was fitted on",
     CHECK(st.surfaceEstimate.tets < made * 1.5);
     // The peak bytes within a factor of two, where the mesh and not the
     // process's base sets them. A budget of the build that ships: ASan's
-    // redzones and quarantine double a sanitized one's peak.
+    // redzones and quarantine double a sanitized one's peak. Read from
+    // /proc (VmHWM, reset through clear_refs), so only Linux measures it.
+#if defined(__linux__)
     if (made > 6000) {
       CHECK_COST(static_cast<double>(st.estimate.bytes) > m.peakBytes / 2.0);
       CHECK_COST(static_cast<double>(st.estimate.bytes) < m.peakBytes * 2.0);
     }
+#endif
   }
 }
 
