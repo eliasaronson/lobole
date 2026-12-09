@@ -293,7 +293,7 @@ study is built on the same graph.
 `PipeFeature`, `CurveFeature`. RPCs in `src/remote/RemoteTube.cpp`
 (`set_tube_rules`, `get_tube_rules`, `check_tube`, `check_frame`,
 `export_cut_list`, `export_bend_schedule`, `export_members`) and
-`src/remote/RemoteInspection.cpp` (`tube_schedule`, `curve_points`).
+`src/remote/RemoteMeasure.cpp` (`tube_schedule`, `curve_points`).
 
 GUI: the 3D Curve and Pipe toolbar tools make members. There is no GUI for
 `Cope` or the tube rules; both are reached through `add_feature` and the RPCs.

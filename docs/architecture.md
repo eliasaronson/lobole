@@ -358,6 +358,13 @@ RPC handlers keep their own poll so they answer from a finished result.
   and threading; `RemoteUiActions.cpp` the queue that runs `ui_action`s inside
   the ImGui frame; `RemoteDispatch.cpp` decides what a call means and routes
   it to the domain modules.
+- The inspection RPCs are three modules: `RemoteMeasure.cpp` (measure,
+  frame, mass, elements, geometry queries and snapshots, sections, scan
+  readings, `check_geometry`), `RemoteContact.cpp` (interference, contact,
+  insertion, assembly sequence, seal, containment, and the parking of the
+  exact ones) and `RemotePrintFit.cpp` (print profiles, process and checks,
+  tolerances, fits, `stack_up`); the helpers they share are
+  `RemoteInspectionInternal.h`.
 - Each domain module keeps a `MethodDoc` table next to its handler: `name`,
   `doc` (what `describe` and `help` serve), `params` (the accepted keys —
   typed, on the most-used methods, which makes the row the method's

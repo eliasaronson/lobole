@@ -156,7 +156,7 @@ source, checked with everything else and stale when a part changes.
   (`MassItem`, groups, `MassProperties`), `src/core/io/SerializeAssembly.cpp`,
   `src/core/io/SerializeFeatures.cpp`, `src/core/io/SerializationInternal.h`
   (`kVersionPending`).
-- `src/remote/RemoteInspection.cpp` (`mass_properties`),
+- `src/remote/RemoteMeasure.cpp` (`mass_properties`),
   `src/remote/RemoteModeling.cpp` (`set_part_mass`, `basis`),
   `src/remote/RemoteAssembly.cpp` (items, groups), each with its
   `MethodDoc` row.

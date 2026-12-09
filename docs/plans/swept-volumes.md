@@ -118,7 +118,7 @@ box and stays.
 3. src/core/MotionValue.{h,cpp} (`extent`), src/remote/RemoteMotion.cpp,
    RemoteRequirements.cpp, RemoteModeling.cpp; `MethodDoc` rows; the
    regenerated RPC surface.
-4. src/core/MeshCollide.{h,cpp} / src/remote/RemoteInspection.cpp (a mesh
+4. src/core/MeshCollide.{h,cpp} / src/remote/RemoteContact.cpp (a mesh
    body as a clearance side).
 5. src/core/drawing/ and src/ui/DrawingActions.cpp (a mesh body's
    silhouette and section).

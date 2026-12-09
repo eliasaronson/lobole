@@ -1677,7 +1677,7 @@ reader's sync finishes it, and leaving the tab lets it go.
 - A distance test cannot replace the boolean: one solid entirely inside
   another has its boundaries far apart.
 - Parallelism is across pairs: `motion::Run` uses `parallel::For`; `RunSweep`
-  (`RemoteInspection.cpp`) runs its own pool sized by `parallel::Workers()`.
+  (`RemoteContact.cpp`) runs its own pool sized by `parallel::Workers()`.
   Both run exact checks on `cad::BooleanWorkers` threads: half the machine
   where the kernel queues its booleans on one lock
   ([performance](../performance/README.md#the-kernels-error-handler-lock)).
@@ -1869,7 +1869,7 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 - Exploded views: `add_exploded_view`, `remove_exploded_view`,
   `list_exploded_views`, `set_explode_step`, `auto_explode`, `set_explode`.
 - Sequences: `set_assembly_sequence`, `get_assembly_sequence`;
-  `check_assembly_sequence` is in `src/remote/RemoteInspection.cpp`;
+  `check_assembly_sequence` is in `src/remote/RemoteContact.cpp`;
   `export_assembly_video` in `src/remote/RemoteMotion.cpp`.
 - BOM and hardware: `bom`, `export_bom`, `add_fastener`, `fit_fastener`,
   `check_fasteners`.

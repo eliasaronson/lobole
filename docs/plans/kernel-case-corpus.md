@@ -115,7 +115,7 @@ Each merges on its own with the suites green and its failures rowed.
 ## Files
 
 - `tools/fuzz_design.py`, `tools/fuzz.py`, `tests/fuzz_seeds_smoke.py`.
-- `src/core/Measure.{h,cpp}`, `src/remote/RemoteInspection.cpp`
+- `src/core/Measure.{h,cpp}`, `src/remote/RemoteMeasure.cpp`
   (`check_geometry`, `query_geometry` and their `MethodDoc` rows; the
   regenerated `rpc.py` and `rpc-surface.json`), `src/remote/RemoteHelpers.h`
   (the `regen` warning).

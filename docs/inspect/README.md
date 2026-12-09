@@ -14,7 +14,10 @@ count and measured box, `partmeasure::BodyCount` and `partmeasure::BoxSize`), on
 `const Document&`: `mass_properties` on a part and `section` answer with
 them, and a [requirement](../requirements/README.md#measures) and a
 [design sweep](../requirements/README.md#design-sweep)'s point read them,
-so the three agree. The RPCs are in `src/remote/RemoteInspection.cpp`; the measure
+so the three agree. The RPCs are in `src/remote/RemoteMeasure.cpp` (measure,
+mass and geometry queries, sections), `src/remote/RemoteContact.cpp`
+(interference, contact, insertion, seals, containment) and
+`src/remote/RemotePrintFit.cpp` (print checks, tolerances and fits); the measure
 tool's GUI in `src/ui/MeasureActions.cpp` and `src/ui/MeasureOverlay.{h,cpp}`.
 `describe {method}` is the authority for any RPC's parameters and response
 shape; this page is what they mean.
@@ -353,7 +356,7 @@ A scan is measured through the datums fitted to it
 ([datums on a scan](../modeling/README.md#datums-on-a-scan)): a side of
 `measure` may be `{datum: <id or name>}`, a DatumPlane or DatumAxis of the
 part (on its tab, or with `part`), measured exactly as the plane or line it
-is (`MeasureDatums`, `src/remote/RemoteInspection.cpp`).
+is (`MeasureDatums`, `src/remote/RemoteMeasure.cpp`).
 
 - **On its own**: its `kind` (plane or axis), `origin_mm` and `normal` or
   `direction`.
@@ -1732,7 +1735,7 @@ A pair whose cached meshes prove every body pair apart (each pair's
 tessellations further apart than both deflections and the contact fuzz) is
 answered on the frame, with no job: no boolean would run on it, and the job
 spent its time tessellating its deep copies again and waiting a frame for
-the answer (`MeshesProveApart`, `src/remote/RemoteInspection.cpp`). The
+the answer (`MeshesProveApart`, `src/remote/RemoteContact.cpp`). The
 proof asks only whether any triangle pair comes within reach
 (`collide::WithinTolerance`) and stops at the first, so a pair that is not
 apart -- most of what a caller who screens with mesh mode first still asks

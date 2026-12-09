@@ -393,7 +393,7 @@ Grep directly when you know the file, or the symbol, or are checking one fact.
 ## Architecture pointers (edit the domain module, not the monolith)
 
 docs/architecture.md#the-ui-actions-layer describes how the code is organised.
-- RPC handlers: `src/remote/Remote{Modeling,Assembly,Inspection,…}.cpp`,
+- RPC handlers: `src/remote/Remote{Modeling,Assembly,Measure,Contact,…}.cpp`,
   dispatched by `RemoteDispatch.cpp` (the socket is `RemoteSession.cpp`, the
   GUI-action queue `RemoteUiActions.cpp`; `RemoteServer.cpp` is just the
   class). Add new RPCs to the domain module — and a row in its `MethodDoc`

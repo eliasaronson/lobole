@@ -2577,7 +2577,7 @@ step; a Boolean, pattern or Split's body continues its source's material:
 `fit_primitive` ([fitting a primitive to a mesh](#fitting-a-primitive-to-a-mesh)),
 `read_round` and `read_thread` ([reading a round](#reading-a-round-off-a-scan)
 and [a thread](#reading-a-thread-off-a-scan) off a scan)
-(`src/remote/RemoteInspection.cpp`). A direct edit that would not build is
+(`src/remote/RemoteMeasure.cpp`). A direct edit that would not build is
 refused by `add_feature` and `modify_feature` ([Direct edit](#direct-edit)). `get_state` lists each
 feature with its error, warning, `suppressed` and, for a Derived, `stale`.
 

@@ -203,7 +203,7 @@ search a panel can pay for never ran on this car.
 ### Files
 
 - `src/core/features/PatternFeature.{h,cpp}`, the mass overrides
-  (`src/core/Measure.cpp`, `RemoteInspection.cpp`'s `set_mass_override`),
+  (`src/core/Measure.cpp`, `RemoteMeasure.cpp`'s `set_mass_override`),
   `src/core/io/SerializeFeatures.cpp`, `src/remote/RemoteModeling.cpp`,
   the Pattern tool in `src/ui/`.
 - `src/core/assembly/` occurrence paths and hand names,

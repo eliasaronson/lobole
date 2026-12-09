@@ -104,7 +104,7 @@ The refusal follows `DeviceLostMessage`/`DeviceLostDiagnostic` in
 message says what to install (`startup::FallbackAdvice`). Every "unavailable
 in --headless", "this instance is --headless" and "start lobole without
 --headless" text in `RemoteDispatch.cpp`, `RemoteUiActions.cpp`,
-`RemoteInspection.cpp`, `RemoteCam.cpp`, `ui/CamSetupSheet.cpp`,
+`RemoteMeasure.cpp`, `RemoteCam.cpp`, `ui/CamSetupSheet.cpp`,
 `ui/MotionVideo.cpp`, `ui/RendererSync.cpp` and `main.cpp` becomes that
 refusal. `ui_action` keeps its own: it needs a window.
 
@@ -152,7 +152,7 @@ refusal. `ui_action` keeps its own: it needs a window.
   environment), `src/app/HeadlessMain.*` (deleted), `CMakeLists.txt`.
 - **RPC:** `src/remote/RemoteServer.h`, `RemoteSession.cpp`,
   `RemoteDispatch.cpp`, `RemoteUiActions.cpp`, `RemoteHelpers.h`,
-  `RemoteInspection.cpp`, `RemoteCam.cpp`, `InstanceRegistry.*`,
+  `RemoteMeasure.cpp`, `RemoteCam.cpp`, `InstanceRegistry.*`,
   `src/ui/AppState.h` (`RendererStatus::state`).
 - **Conventions:** `tests/test_conventions.cpp`: `EnsureStarted` is the only
   caller of `gpuowners::Build` outside `RunWindowed`, no source says

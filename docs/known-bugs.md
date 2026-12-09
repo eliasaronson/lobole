@@ -23,7 +23,7 @@ the heading if it is not here yet.
   `ContactState` calls any common volume above 1e-9 a clash, and `touch_tol`
   is compared only against distances, never against the common solid.
 - **Where:** `InterferenceVolume` and `ContactBetween` in
-  `src/core/Measure.cpp`; `ContactState` in `src/remote/RemoteInspection.cpp`.
+  `src/core/Measure.cpp`; `ContactState` in `src/remote/RemoteContact.cpp`.
 - **Likely fix:** before calling a common solid a clash, check it is real:
   every face of it within `touch_tol` of a face of both inputs is a touch; or
   re-run with the pose nudged by ±ε and treat a volume that vanishes as

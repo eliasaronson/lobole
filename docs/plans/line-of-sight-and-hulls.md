@@ -60,7 +60,7 @@ the path tracer runs only on hardware that has ray tracing.
   [the exact refinement](../inspect/README.md#exact-refinement-on-private-copies)
   does) and the answer says how many were (`refined`).
 
-Two RPCs on an assembly tab, rows in `RemoteInspection.cpp`:
+Two RPCs on an assembly tab, rows in `RemoteContact.cpp`:
 
 **`ray_cast {origin_mm, direction | to_mm, max_mm?, all?, ignore?}`**, or
 `rays: [...]` of them, or `origins_mm` with `directions: {sphere: n}` (n
@@ -178,7 +178,7 @@ deleted, after one run that prints both answers side by side:
 - `src/core/mesh/Hull.{h,cpp}` (new), `src/core/features/ConvexHullFeature.{h,cpp}`
   (new), `src/core/io/SerializeFeatures.cpp`, `src/core/MeasureContainment.cpp`.
 - `src/ui/SketchOps.cpp` and `src/remote/RemoteModeling.cpp`: `sketch_hull`.
-- `src/remote/RemoteInspection.cpp` (`ray_cast`, `line_of_sight` and their
+- `src/remote/RemoteContact.cpp` (`ray_cast`, `line_of_sight` and their
   `MethodDoc` rows), `src/remote/RemoteModeling.cpp` (the feature),
   `src/core/Requirements.{h,cpp}` and `src/remote/RemoteRequirements.cpp`
   (the kind).

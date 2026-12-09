@@ -1165,7 +1165,7 @@ part?}`, `list_tolerances {part?}`, `clear_tolerance {id, part?}`,
 `list_print_profiles`, `save_print_profile {profile | from_part, part?}`,
 `delete_print_profile {name}`, `check_print {part?, bodies?, direction?,
 max_overhang_deg?, overhang_allowance_mm2?, max_bridge_mm?, min_gap_mm?,
-stl_deflection_mm?, min_air_mm?}` ([checking a print](#checking-a-print)) — all in `src/remote/RemoteInspection.cpp`;
+stl_deflection_mm?, min_air_mm?}` ([checking a print](#checking-a-print)) — all in `src/remote/RemotePrintFit.cpp`;
 `set_print_settings {part?, body?, clear?, walls?, top_layers?,
 bottom_layers?, infill_pct?, infill_pattern?, supports?, brim?,
 direction?}` (each key set, `null` unsetting it), `get_print_settings

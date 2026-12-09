@@ -211,7 +211,7 @@ catch every run, as `batch_rollback_gate` has:
 | # | what | agent-days |
 |---|---|---|
 | 1 | The macro, `Returns<T>`, the scanner and its smoke, the gate; `RemoteRouting.cpp` converted whole (10 rows, all typed, nodes, segments and checks as structs) with `CommonResults.h` | 2.5 |
-| 2a | `RemoteInspection.cpp`: 28 typed rows holding a third of all typed fields (`check_print`, `contact_report`, `mass_properties`, the print profiles; the check findings as a variant by kind) | 3 |
+| 2a | The inspection modules, 28 typed rows holding a third of all typed fields, one file at a time: `RemotePrintFit.cpp` (9: `check_print`, the print profiles and process, the fits and tolerances; the check findings as a variant by kind), `RemoteContact.cpp` (6: `contact_report`, `contact_status`, the insertion, sequence, seal and containment checks), `RemoteMeasure.cpp` (13: `mass_properties`, `check_geometry`, `list_elements`, the scan readings, `list_sections`, `curve_points`, `tube_schedule`, `min_radius`, `grow_faces`) | 3 |
 | 2b | `RemoteAssembly.cpp` (21) and `RemoteRequirements.cpp` (11): mates, relations, `Receipt`, `RequirementRow` | 1.5 |
 | 2c | `RemoteSimulation.cpp` (8), `RemoteMotion.cpp` (3), `RemoteCam.cpp` (6); a study's samples as a variant by study kind | 1.5 |
 | 2d | `RemoteModeling.cpp` (10), `RemoteDrawings.cpp` (10), `RemoteDispatch.cpp` (6, with `get_state` and `get_settings`), `RemoteProject.cpp` (5), the seven small modules (12) | 1.5 |
