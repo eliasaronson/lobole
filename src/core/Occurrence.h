@@ -8,7 +8,6 @@
 #include "core/ExprValue.h"
 #include "core/Route.h"
 #include "core/Units.h"
-#include "core/fem/FemStudy.h"
 #include "core/sketch/ExternalPrint.h"
 
 #include <glm/glm.hpp>

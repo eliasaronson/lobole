@@ -973,7 +973,7 @@ with Delete Face ([modeling](../modeling/README.md#delete-face)).
 
 Mesh is an action whose result is drawn. `mesh_study`, and **Mesh** on the
 simulation toolbar, mesh the study's bodies and keep the mesh for the session
-(`ui::MeshReport`, `src/ui/TopoJob.h`, by tab and study: its elements and
+(`ui::MeshReport`, `src/ui/MeshReport.h`, by tab and study: its elements and
 its [report](#the-mesh-report)). A part meshes off the frame as a `mesh`
 job; an assembly study's plan is made of its placed parts on the main
 thread, and its mesh with it. A run does not need it: it meshes for itself

@@ -6,6 +6,7 @@
 
 #include "cad/CADMaterials.h"
 #include "core/Literals.h"
+#include "core/fem/FemSolver.h"
 #include "core/io/GitVault.h"
 #include "imgui_te_utils.h" // ImOsPOpen
 #include "ui/AssemblyActions.h"

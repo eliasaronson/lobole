@@ -13,6 +13,10 @@
 #include <string>
 #include <string_view>
 
+namespace fem {
+struct ConvergeOptions; // core/fem/FemSolver.h
+} // namespace fem
+
 // FEM/topology study runs — arming, starting, polling and
 // cancelling them, plus the simulation display mode.
 //

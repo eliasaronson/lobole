@@ -34,6 +34,7 @@
 #endif
 
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
+#include "ui/TopoJob.h"
 #include <glm/glm.hpp>
 
 #include <algorithm>

@@ -26,7 +26,7 @@
 #include "core/drawing/DrawingRender.h"
 #include "core/drawing/ViewProjection.h"
 #include "core/features/SketchFeature.h"
-#include "core/fem/FemSolver.h" // ContactPatch (assembly studies)
+#include "core/fem/FemSolverTypes.h" // ContactPatch, ShellSurface
 #include "core/fem/SimDocument.h"
 #include "core/io/GitVault.h"
 #include "core/io/MouseNav.h"
@@ -40,8 +40,8 @@
 #include "render/FrameTimer.h"
 #include "ui/BackgroundJob.h"
 #include "ui/ImportJob.h"
+#include "ui/MeshReport.h"
 #include "ui/PrintCheckActions.h"
-#include "ui/TopoJob.h"
 #include "ui/ViewportHandle.h"
 
 #include <glm/glm.hpp>
@@ -84,6 +84,9 @@ struct GLFWwindow;
 namespace ui {
 
 struct OpenJob;   // ui/OpenJob.h
+struct TopoJob;   // ui/TopoJob.h
+struct StudyJob;  // ui/TopoJob.h
+struct MeshJob;   // ui/TopoJob.h
 struct RouteSession; // ui/RouteTool.h
 class DiskPoller; // ui/DiskPoller.h
 

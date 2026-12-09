@@ -19,6 +19,16 @@
 #include <string>
 #include <vector>
 
+// Declared, not included: the study (de)serializers below only name these, and
+// this header reaches a hundred sources that never touch a study.
+namespace fem {
+struct FemMesh;
+struct LoadRegion;
+struct Study;
+struct StudyMaterial;
+struct StudyRuntime;
+} // namespace fem
+
 // Saves/loads the feature list as pretty-printed JSON. This is the on-disk
 // project format: human-readable and line-oriented so documents diff and
 // merge well under git.

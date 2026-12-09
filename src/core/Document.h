@@ -15,8 +15,6 @@
 #include "core/SheetMetal.h"
 #include "core/Template.h"
 #include "core/Units.h"
-#include "core/fem/FemSolver.h"
-#include "core/fem/FemStudy.h"
 #include "core/tube/Rules.h"
 
 #include <nlohmann/json.hpp>
@@ -33,6 +31,10 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace fem {
+struct OldStudies; // core/fem/FemSolver.h
+} // namespace fem
 
 // A permitted variation of one measured feature of the part: "this bore is
 // H7". Design intent, not geometry — see docs/tolerances/README.md.
