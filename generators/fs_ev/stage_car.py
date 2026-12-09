@@ -222,6 +222,25 @@ def build(d, rec):
         K.ok(d.call("save_project", path=PROJECT), "save")
 
 
+def build_failures(build):
+    """What the app refused while the car was built: a body that did not
+    build, a weld or a joint that did not attach, a route that did not
+    solve. Each was a `!!` line and a receipt row that nothing read, so a
+    car missing a part passed its stage; now any one fails it."""
+    s = build.get("systems") or {}
+    out = [f"body {e['part']} / {e['body']}: {str(e['error'])[:160]}"
+           for e in s.get("build_errors") or []]
+    for key, what in (("weld_errors", "weld"), ("joint_errors", "joint")):
+        out += [f"{what} '{e.get('why', '?')}' ({e.get('hand', '')}): "
+                f"{str(e.get('error'))[:160]}" for e in s.get(key) or []]
+    for rows in (s.get("routes"), s.get("driver_joints")):
+        if isinstance(rows, list):
+            out += [f"{'route ' + str(r['route']) if 'route' in r else 'joint ' + repr(r.get('why'))}: "
+                    f"{str(r['error'])[:160]}"
+                    for r in rows if isinstance(r, dict) and r.get("error")]
+    return out
+
+
 # ---------------------------------------------------------------------------
 def _about(M, cg, I_cg):
     """An inertia about the centre of mass moved to the car's origin."""
@@ -1003,7 +1022,15 @@ def main():
             renders(d, rec, key, args.rerender)
         with rec.step("film"):
             film(d, rec, key, args.rerender)
+    failures = build_failures(rec.r.get("build", {}))
+    rec.r["build_failures"] = failures
     rec.write(os.path.join(OUT, "car.json"))
+    if failures:
+        for f in failures:
+            print(f"   !! {f}", flush=True)
+        raise SystemExit(f"the car built with {len(failures)} refusal(s): "
+                         "a body, weld, joint or route the app refused "
+                         "(car.json build_failures)")
 
 
 if __name__ == "__main__":
