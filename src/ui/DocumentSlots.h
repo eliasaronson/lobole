@@ -39,6 +39,10 @@ namespace ui {
 // Swaps in a new document (File > New / Open) with a fresh undo stack and
 // forces the renderers to resync.
 void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc);
+// What a project's replacement drops, however it is replaced: the measure,
+// the CAM job's results and playback, every tool session and drag.
+// ReplaceDocument calls it; so does the open of a multi-document project.
+void ForgetProjectSessions(AppState& state);
 
 // Multi-document projects (assemblies A1/A2). EnsureParts makes the parts list
 // non-empty (one slot for the active document) — call once after the initial

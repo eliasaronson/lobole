@@ -1250,6 +1250,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     // projections, whose run in flight would land on a reused slot id.
     ReleasePartRenderCache(state);
     ForgetDrawingProjections(state);
+    ForgetProjectSessions(state);
     state.document = nullptr;
     state.assembly = nullptr;
     state.drawing = nullptr;

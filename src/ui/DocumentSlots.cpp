@@ -110,6 +110,69 @@
 
 namespace ui {
 
+// What a project's replacement drops whichever way it is replaced: the
+// measure, the CAM job's results and playback, and every tool session and
+// drag. ReplaceDocument (File > New, a single-part open) and the open of a
+// saved project of several documents both call it; the latter did not, and
+// the old project's toolpaths stayed in state, where the backplot drew them
+// over the new project's part.
+void ForgetProjectSessions(AppState& state) {
+  // A playback is a picture of the job going away: its stock and cutter
+  // stay drawn otherwise.
+  if (state.camPlaybackOpen)
+    EndCamPlayback(state);
+  state.measure = MeasureState{};
+  // The CAM job belonged to the document that just went away. Leaving this
+  // behind made the panel claim "Z zero at 17.000" and offer to Save G-code
+  // for a part that no longer existed — and an armed face pick survived into
+  // the new document, where the button that would re-arm it is disabled
+  // while a pick is live, so the panel was simply stuck.
+  state.camToolpaths.clear();
+  state.camVerdict.clear();
+  state.camLeftover.clear();
+  state.camFixtureHit.reset();
+  state.camLastPost.clear();
+  state.camVerdictSettled = false;
+  state.camSetupResults.clear();
+  state.camResultOwner = {};
+  state.camToolpathsFor = {};
+  state.camActiveSetup = 0;
+  state.camGhostOp = 0;
+  if (state.slotPick.featureId == kCamToolSlot)
+    state.slotPick = {};
+  // Every other TOOL SESSION goes with the document too, as the assembly and
+  // drawing state ReplaceDocument drops does: a session left open is editing
+  // something that no longer exists. `editFeatureId` is the sharp one — it
+  // names a feature in the document that was just discarded — and camToolOpen
+  // is the one that bit: it is a toggle, so a stale one turned OFF at the next
+  // click on the toolbar button meant to turn it on.
+  state.editFeatureId = 0;
+  state.dimTool = AppState::DimTool{};
+  state.drawingNoteTool = AppState::DrawingNoteTool{};
+  state.detailTool = AppState::DetailTool{};
+  state.mateTool = AppState::MateToolState{};
+  state.camToolOpen = false;
+  state.camVerb = AppState::CamVerb::None;
+  state.camVerbOp = 0;
+  state.camNote.clear();
+  // The assembly's two viewport modes, for the same reason and with the same
+  // sharp edge: both are toggles, so a stale one turns OFF at the next click
+  // on the toolbar button meant to turn it on — and until then its window
+  // floats over the viewport of a document it knows nothing about.
+  state.explodeToolOpen = false;
+  state.motionToolOpen = false;
+  // The Route command, its drag and the panel's route (ui/RouteTool.h).
+  state.routeSession.reset();
+  // A drag in flight holds an occurrence or a handle of the document that
+  // just went: the gizmo's own mouse-up is never seen once the document is
+  // gone, and a drag left active switches handle hover off for good
+  // (UpdateHandleHover), so a project started mid-drag could not highlight
+  // or grab a handle again.
+  state.gizmoDrag = AppState::GizmoDrag{};
+  state.handleDrag = {};
+  state.hoveredHandle = 0;
+}
+
 void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
   // A wholesale replacement is followed by state.parts.clear() and a reset of
   // nextPartId, so slot ids get REUSED. A cache entry keyed on an old id
@@ -200,56 +263,7 @@ void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
     ResetSimulationDisplay(state);
     state.simulationToolOpen = false;
   }
-  state.measure = MeasureState{};
-  // The CAM job belonged to the document that just went away. Leaving this
-  // behind made the panel claim "Z zero at 17.000" and offer to Save G-code
-  // for a part that no longer existed — and an armed face pick survived into
-  // the new document, where the button that would re-arm it is disabled
-  // while a pick is live, so the panel was simply stuck.
-  state.camToolpaths.clear();
-  state.camVerdict.clear();
-  state.camLeftover.clear();
-  state.camFixtureHit.reset();
-  state.camLastPost.clear();
-  state.camVerdictSettled = false;
-  state.camSetupResults.clear();
-  state.camResultOwner = {};
-  state.camToolpathsFor = {};
-  state.camActiveSetup = 0;
-  state.camGhostOp = 0;
-  if (state.slotPick.featureId == kCamToolSlot)
-    state.slotPick = {};
-  // Every other TOOL SESSION goes with the document too, for the same reason
-  // the assembly/drawing state above does: a session left open is editing
-  // something that no longer exists. `editFeatureId` is the sharp one — it
-  // names a feature in the document that was just discarded — and camToolOpen
-  // is the one that bit: it is a toggle, so a stale one turned OFF at the next
-  // click on the toolbar button meant to turn it on.
-  state.editFeatureId = 0;
-  state.dimTool = AppState::DimTool{};
-  state.drawingNoteTool = AppState::DrawingNoteTool{};
-  state.detailTool = AppState::DetailTool{};
-  state.mateTool = AppState::MateToolState{};
-  state.camToolOpen = false;
-  state.camVerb = AppState::CamVerb::None;
-  state.camVerbOp = 0;
-  state.camNote.clear();
-  // The assembly's two viewport modes, for the same reason and with the same
-  // sharp edge: both are toggles, so a stale one turns OFF at the next click
-  // on the toolbar button meant to turn it on — and until then its window
-  // floats over the viewport of a document it knows nothing about.
-  state.explodeToolOpen = false;
-  state.motionToolOpen = false;
-  // The Route command, its drag and the panel's route (ui/RouteTool.h).
-  state.routeSession.reset();
-  // A drag in flight holds an occurrence or a handle of the document that
-  // just went: the gizmo's own mouse-up is never seen once the document is
-  // gone, and a drag left active switches handle hover off for good
-  // (UpdateHandleHover), so a project started mid-drag could not highlight
-  // or grab a handle again.
-  state.gizmoDrag = AppState::GizmoDrag{};
-  state.handleDrag = {};
-  state.hoveredHandle = 0;
+  ForgetProjectSessions(state);
   // Force a resync even if the version counters happen to collide
   state.gpu.syncedDocumentVersion = UINT64_MAX;
 }

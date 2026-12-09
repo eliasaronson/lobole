@@ -8,6 +8,7 @@
 #include "ui/ViewActions.h"
 
 #include "cad/FaceSelector.h" // Ray
+#include "common/ChildProcess.h" // proc::CurrentPid (a temp dir of its own)
 #include "core/cam/CamMachine.h"
 #include "core/cam/CamToolpath.h"
 #include "core/features/HoleFeature.h"
@@ -15,6 +16,7 @@
 #include "ui/AssemblyActions.h" // the placement gizmo
 #include "ui/BackgroundJobs.h"
 #include "ui/CamJobs.h"
+#include "ui/CamPanel.h" // CamBackplot
 #include "ui/CamTool.h" // CamStockBox
 #include "ui/DragMath.h" // GizmoScale
 #include "ui/JobActions.h"
@@ -166,6 +168,67 @@ void RegisterCamGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->camVerdict.empty());
     IM_CHECK_EQ(s_App->camActiveSetup, (uint64_t)0);
     IM_CHECK_EQ(s_App->slotPick.featureId, (uint64_t)0);
+  };
+
+  // The same for opening a saved project of several documents, which does
+  // not go through ReplaceDocument: the old project's toolpaths stayed in
+  // state and the backplot drew them over the new project's part.
+  t = IM_REGISTER_TEST(engine, "cam",
+                       "open_project_takes_the_toolpaths_with_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    // A project of two parts to open, saved in the container form.
+    ctx->MenuClick("File/New");
+    ctx->Yield(2);
+    CamPart()->AddFeature(
+        std::make_unique<BoxFeature>("Tall", glm::vec3(0, 0, 0), 10, 10, 50));
+    ui::AddPart(*s_App, "Other");
+    ctx->Yield(2);
+    const std::string other =
+        (std::filesystem::temp_directory_path() /
+         ("lobole_test_open_cam_" + std::to_string(proc::CurrentPid())))
+            .string();
+    std::filesystem::remove_all(other);
+    std::string err;
+    IM_CHECK(ui::SaveProject(*s_App, other, &err));
+
+    ctx->MenuClick("File/New");
+    ctx->Yield(2);
+    CamPart()->AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::vec3(0, 0, 0), 60, 40, 12));
+    ctx->Yield(2);
+    cam::Setup& setup = MakeJob()->AddSetup("Job");
+    s_App->camActiveSetup = setup.id;
+    cam::Operation op;
+    op.id = Job()->AllocateId();
+    op.type = cam::OpType::Profile;
+    op.topZ = 13.0;
+    op.bottomZ = -1.0;
+    Job()->FindSetup(setup.id)->operations.push_back(op);
+    ctx->Yield(2);
+    for (const Body& b : CamPart()->GetBodies())
+      for (const auto& [index, name] : b.elementMap.names) {
+        glm::dvec3 o(0.0), n(0.0), u(0.0);
+        if (b.shape.FacePlane(index, o, n, u) && n.z > 0.99f) {
+          ui::SelectionItem top;
+          top.kind = ui::SelectionItem::Kind::Face;
+          top.element = ElementRef{b.createdBy, name};
+          ui::ArmCamPick(*s_App, ui::PickSlot::CamTopFace, "Click the top");
+          ui::CamFacePicked(*s_App, top);
+        }
+      }
+    ctx->Yield(2);
+    IM_CHECK(!s_App->camToolpaths.empty());
+    IM_CHECK(ui::CamBackplot(*s_App).verts != nullptr);
+
+    IM_CHECK(ui::OpenProject(*s_App, other, &err));
+    ctx->Yield(3);
+    IM_CHECK(Job() == nullptr);
+    IM_CHECK(s_App->camToolpaths.empty());
+    IM_CHECK(s_App->camVerdict.empty());
+    IM_CHECK_EQ(s_App->camActiveSetup, (uint64_t)0);
+    IM_CHECK(ui::CamBackplot(*s_App).verts == nullptr);
+    std::filesystem::remove_all(other);
   };
 
   t = IM_REGISTER_TEST(engine, "cam", "pick_top_face_sets_z_zero");
