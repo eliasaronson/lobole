@@ -26,6 +26,12 @@ from smoke_app import launch  # noqa: E402
 
 CHECKERS = 3
 CHURNERS = 2
+# Connections each churner opens at most. Every one it closes holds its port
+# in TIME_WAIT (30 s on macOS, whose ephemeral range is 16 384 ports), so an
+# unbounded loop for 10 s took every port on the CI Mac and the smokes beside
+# it could neither bind nor connect. A few hundred still interleave with the
+# checkers' requests throughout.
+CHURN_EACH = 400
 
 
 def main():
@@ -68,12 +74,18 @@ def main():
                     s.close()
 
         def churner():
-            while time.time() < deadline and not lost:
+            # Spread over the run, so a closing connection still lands
+            # between the checkers' requests to the end.
+            pause = seconds / CHURN_EACH
+            for _ in range(CHURN_EACH):
+                if time.time() >= deadline or lost:
+                    break
                 try:
                     socket.create_connection(("127.0.0.1", app.port),
                                              5).close()
                 except OSError:
                     pass
+                time.sleep(pause)
 
         threads = ([threading.Thread(target=checker, args=(k,))
                     for k in range(CHECKERS)] +
