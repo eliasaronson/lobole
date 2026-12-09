@@ -192,6 +192,10 @@ fem::SolveOptions JobSolveOptions(const AppState& state, BackgroundJob* raw,
   if (job != nullptr) {
     o.solving = [job](const char* name) { job->solverNow.store(name); };
     o.iterated = [job](int n) { job->iterations.store(n); };
+    o.gpuDeclined = [job](const std::string& why) {
+      std::lock_guard<std::mutex> lock(job->gpuDeclinedMutex);
+      job->gpuDeclined = why;
+    };
   }
   OfferGpuSolver(state, o);
   return o;
@@ -345,6 +349,10 @@ StudyRunStatus GetStudyRunStatus(const AppState& state, uint64_t studyId,
   st.memoryEstimateBytes = job->memoryEstimate.load();
   st.loadFraction = job->loadFraction.load();
   st.iterations = job->iterations.load();
+  {
+    std::lock_guard<std::mutex> lock(job->gpuDeclinedMutex);
+    st.gpuDeclined = job->gpuDeclined;
+  }
   return st;
 }
 

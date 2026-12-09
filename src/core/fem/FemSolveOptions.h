@@ -59,6 +59,12 @@ struct SolveOptions {
   // GPU's inner iterations over every refinement step), summed over the
   // cases solved, as they run: what a running job's status reports.
   std::function<void(int)> iterated;
+  // Told why the offered external (GPU) solver is not solving, when an
+  // iterative solve runs on the CPU instead: declined before it started (too
+  // little device memory, no device) or given up during the solve. So a
+  // running job says it, not only the result at the end of a CPU solve that
+  // can take minutes.
+  std::function<void(const std::string&)> gpuDeclined;
   // Makes the external (GPU) solver an iterative solve tries first; null, or
   // a null answer with `why` set, solves on the CPU. Called on the solving
   // thread, only once the solve is known to be iterative, so a small study

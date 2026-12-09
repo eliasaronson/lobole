@@ -1943,7 +1943,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "increment lands). A running in-house static study says `iterations`: "
      "its iterative solve's so far, on the CPU or the GPU (0 for a direct "
      "one), and `solver` only once it has chosen one (from its mesh's size: "
-     "absent while it meshes and assembles).",
+     "absent while it meshes and assembles); `gpu_declined`, once a GPU "
+     "that was offered is not solving it, says why (too little device "
+     "memory, or the GPU solve gave up) while it runs on the CPU instead.",
      "id, job, study, simulation"},
     {"study_results",
      "Result summary: {type, elements, nodes, stale} plus a `bodies` "
@@ -4649,6 +4651,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           out["load_fraction"] = srs.loadFraction;
         // An iterative solve's iterations so far, on the CPU or the GPU.
         out["iterations"] = srs.iterations;
+        // Why an offered GPU is not solving, once it runs on the CPU
+        // instead: said while it runs, not only in the result.
+        if (!srs.gpuDeclined.empty())
+          out["gpu_declined"] = srs.gpuDeclined;
         return out;
       }
       const ui::TopoRunStatus st =

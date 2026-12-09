@@ -698,12 +698,17 @@ TEST_CASE("Solver: a GPU solve that falls short is finished on the CPU from "
   };
   std::vector<int> seen;
   warm.iterated = [&](int n) { seen.push_back(n); };
+  // The running job is told the GPU gave up, as it happens.
+  std::vector<std::string> told;
+  warm.gpuDeclined = [&](const std::string& why) { told.push_back(why); };
   fem::SolveReport report;
   const auto finished = beam.Solve(warm, &report, &err);
   INFO(err);
   REQUIRE(finished);
   CHECK(report.solver == fem::kIterativeSolverName);
   CHECK(report.externalDeclined == "fell short of its tolerance (a test's)");
+  CHECK(told ==
+        std::vector<std::string>{"fell short of its tolerance (a test's)"});
   // The first case starts from the GPU's answer: fewer iterations than
   // from nothing (the second, on the CPU from the start, the same).
   INFO("cold " << coldReport.iterations << ", warm " << report.iterations);

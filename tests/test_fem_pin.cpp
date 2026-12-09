@@ -472,12 +472,17 @@ TEST_CASE("a pinned study solves iteratively as it does directly, and the "
     offered = true;
     return nullptr;
   };
+  // ...and a running job is told why, not only the result at the end.
+  std::vector<std::string> told;
+  opts.gpuDeclined = [&](const std::string& why) { told.push_back(why); };
   {
     const bool ok = fem::SolvePreparedStudy(again, iterative, &err, opts);
     INFO(err);
     REQUIRE(ok);
   }
   CHECK_FALSE(offered);
+  REQUIRE_FALSE(told.empty());
+  CHECK_THAT(told.front(), ContainsSubstring("pin support"));
   CHECK_THAT(iterative.solver, ContainsSubstring("GPU declined") &&
                                    ContainsSubstring("pin support"));
   const auto& u0 = direct.bodies[0].results.displacement;

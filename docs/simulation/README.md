@@ -1565,6 +1565,12 @@ buckling).
       run, "the GPU was lost during the solve; run it again", rather than
       starting over on the CPU
       ([../topopt/README.md](../topopt/README.md#the-gpu-solver)).
+    - A GPU offered and not used says why, as it happens: the log line
+      `fem: solving on the CPU, not the GPU: ...`, a running job's
+      `gpu_declined` in `study_status` (too little device memory, or the
+      GPU solve gave up), and the result's `solver`, `...; GPU declined:
+      ...`. A CPU solve of a big mesh takes minutes, and a caller polling
+      the job learned the reason only once it had finished.
     - Otherwise, or when the GPU declines or falls short, on the CPU:
       preconditioned conjugate gradients with an incomplete-Cholesky
       preconditioner, in the factor's order

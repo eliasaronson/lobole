@@ -55,6 +55,9 @@ struct StudyRunStatus {
   // An in-house iterative solve's iterations so far, CPU or GPU; 0 before
   // one starts (and for a direct one).
   int iterations = 0;
+  // Why an offered GPU is not solving, once the run solves on the CPU
+  // instead; empty otherwise (docs/simulation/README.md#the-solver).
+  std::string gpuDeclined;
 };
 
 // Enter/exit the FEM simulation workspace (a mode, like sketch mode). Enter

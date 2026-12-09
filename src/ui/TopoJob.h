@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,6 +76,11 @@ struct StudyJob {
   std::atomic<const char*> solverNow{nullptr};
   // An iterative solve's iterations so far (CPU or GPU), for its status.
   std::atomic<int> iterations{0};
+  // Why the offered GPU is not solving, once an iterative solve runs on the
+  // CPU instead (fem::SolveOptions::gpuDeclined); empty otherwise. Written
+  // by the worker, read by the status, under the mutex.
+  mutable std::mutex gpuDeclinedMutex;
+  std::string gpuDeclined;
   // A CalculiX run's memory estimate (bytes), once its mesh said how big
   // it is (docs/simulation/README.md#calculix); 0 until then, and in-house.
   std::atomic<uint64_t> memoryEstimate{0};

@@ -1324,8 +1324,11 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
   }
   // Said in the log as it happens, not only in the result: a CPU solve of a
   // big mesh takes minutes, and a run stopped before it ends has no result.
-  if (iterative && !external && options.makeExternal && !declined.empty())
+  if (iterative && !external && options.makeExternal && !declined.empty()) {
     LOG_INFO("fem: solving on the CPU, not the GPU: {}", declined);
+    if (options.gpuDeclined && !given)
+      options.gpuDeclined(declined);
+  }
   if (options.cancelled && options.cancelled())
     return fail("cancelled");
   constexpr const char* kSingular =
@@ -1531,6 +1534,8 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
           report->externalDeclined = why;
         }
         gpuWhy = "; the GPU solve before it: " + why;
+        if (options.gpuDeclined)
+          options.gpuDeclined(why);
         LOG_WARN("fem: the GPU solve gave no answer ({}); finishing on the "
                  "CPU",
                  why);
