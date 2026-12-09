@@ -105,7 +105,7 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
     // the OBJ writer names a group by the labels it passes through, not by
     // the instance (docs/interchange/README.md#exporting-visual-meshes).
     const TDF_Label root = shapes->NewShape();
-    std::vector<TDF_Label> placed, protos;
+    std::vector<TDF_Label> placed, inners, protos;
     for (const Item* item : valid) {
       // The prototype is the UNLOCATED shape, its location the inner
       // component's: XCAF makes a located shape a reference, which takes no
@@ -123,9 +123,15 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
                                    : item->name + " [" + item->occurrence + "]";
       if (!ownName.empty())
         TDataStd_Name::Set(own, TCollection_ExtendedString(ownName.c_str()));
-      shapes->AddComponent(own, proto, placedShape.Location());
-      placed.push_back(shapes->AddComponent(
-          root, own, TopLoc_Location(ToTrsf(item->transform))));
+      // The placement and the styles go on the INNER component, never the
+      // outer one: OpenCASCADE 7.9's document explorer overwrites a stack
+      // slot without destroying it (NCollection_DynamicArray::SetValue), so
+      // a location or a style on a node it pushes -- the outer component --
+      // leaks with every export. The inner one is a leaf, never pushed.
+      inners.push_back(shapes->AddComponent(
+          own, proto,
+          TopLoc_Location(ToTrsf(item->transform)) * placedShape.Location()));
+      placed.push_back(shapes->AddComponent(root, own, TopLoc_Location()));
       protos.push_back(proto);
     }
     shapes->UpdateAssemblies();
@@ -147,7 +153,8 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
     for (size_t i = 0; i < valid.size(); i++) {
       const Item& item = *valid[i];
       const TDF_Label component = placed[i];
-      if (component.IsNull())
+      const TDF_Label styled = inners[i];
+      if (component.IsNull() || styled.IsNull())
         continue;
       if (!item.name.empty())
         TDataStd_Name::Set(component,
@@ -155,9 +162,9 @@ bool SaveVisual(const std::string& path, const std::vector<Item>& items,
 
       const Quantity_Color color(item.baseColor.r, item.baseColor.g,
                                  item.baseColor.b, Quantity_TOC_RGB);
-      colors->SetColor(component, color, XCAFDoc_ColorSurf);
+      colors->SetColor(styled, color, XCAFDoc_ColorSurf);
 
-      materials->SetShapeMaterial(component,
+      materials->SetShapeMaterial(styled,
                                   pbrMaterial(item.baseColor, item.metallic,
                                               item.roughness, item.name));
 
