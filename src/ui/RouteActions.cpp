@@ -335,8 +335,14 @@ int TestRouteHoldMs() {
 }
 
 void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
-  if (const int hold = TestRouteHoldMs(); hold > 0)
-    std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+  // A test's hold, which a cancel ends: the job is then still running
+  // whenever the test looks, however fast this machine solves.
+  if (const int hold = TestRouteHoldMs(); hold > 0) {
+    const auto until =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(hold);
+    while (!bg.cancel.load() && std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
   const size_t n = job.inputs.size();
   // Each clearance route's region (its blind run) and the bodies in it.
   parallel::For(n, [&](size_t i) {

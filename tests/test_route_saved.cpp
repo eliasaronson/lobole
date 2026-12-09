@@ -342,11 +342,16 @@ TEST_CASE("A route solve off the frame that is cancelled keeps the runs the "
     o["transform"]["position"] = {300.0, 140.0, 500.0};
     std::ofstream(e.path()) << o.dump(2) << "\n";
   }
+  // Held until the cancel, so it is running when cancelled however fast
+  // the machine solves (a CI Mac finished it before the check).
+  ui::SetTestRouteHold(60000);
   ui::AppState state;
   OpenOffFrame(state, path);
-  REQUIRE(ui::RouteSolvesRunning(state));
+  const bool running = ui::RouteSolvesRunning(state);
   CHECK(ui::CancelBackgroundJobs(state, "route") == 1);
   ui::LandRouteSolves(state);
+  ui::SetTestRouteHold(0);
+  REQUIRE(running);
   CHECK_FALSE(ui::RouteSolvesRunning(state));
   // Both keep the run they were opened with: the plain one its stale one.
   for (const Route& r : state.assembly->GetRoutes()) {
