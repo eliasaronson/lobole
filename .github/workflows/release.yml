@@ -193,8 +193,9 @@ jobs:
       # A bare image has no CA roots, and checkout needs them.
       - name: Container prerequisites
         run: |
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; sleep 30; apt-get update || true; done; }  # tools/apt-retry, before checkout
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          DEBIAN_FRONTEND=noninteractive retry apt-get install -y \
             --no-install-recommends ca-certificates git
       - uses: actions/checkout@v7
         with:
@@ -206,7 +207,7 @@ jobs:
       # and stops configure without them; the package links libnglib alone.
       - name: Build dependencies
         run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          tools/apt-retry apt-get install -y --no-install-recommends \
             cmake ninja-build build-essential python3 \
             libvulkan-dev glslc libglfw3-dev libglm-dev \
             libspdlog-dev libgtk-3-dev nlohmann-json3-dev libeigen3-dev libboost-dev \
@@ -252,15 +253,16 @@ jobs:
     steps:
       - name: Container prerequisites
         run: |
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; sleep 30; apt-get update || true; done; }  # tools/apt-retry, before checkout
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          DEBIAN_FRONTEND=noninteractive retry apt-get install -y \
             --no-install-recommends ca-certificates python3
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: deb
       - name: Install it
-        run: DEBIAN_FRONTEND=noninteractive apt-get install -y ./lobole_*.deb
+        run: tools/apt-retry apt-get install -y ./lobole_*.deb
       - name: Smoke it
         run: |
           python3 tools/release-smoke.py --port 8437 \
@@ -286,8 +288,9 @@ jobs:
     steps:
       - name: Container prerequisites
         run: |
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; sleep 30; apt-get update || true; done; }  # tools/apt-retry, before checkout
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          DEBIAN_FRONTEND=noninteractive retry apt-get install -y \
             --no-install-recommends ca-certificates git zstd
       - uses: actions/checkout@v7
         with:

@@ -48,7 +48,7 @@ if command -v apt-get > /dev/null; then
   [ "$lane" = loader ] && vulkan=libvulkan1
   apt-get update
   # shellcheck disable=SC2086 # $vulkan is a list, or nothing
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  "$repo/tools/apt-retry" apt-get install -y --no-install-recommends \
     python3 $vulkan xvfb libx11-6 libx11-xcb1 \
     libxcursor1 libxrandr2 libxinerama1 libxi6 libfontconfig1 libdbus-1-3 \
     libxcb-dri3-0 libdrm2 libwayland-client0
@@ -84,7 +84,7 @@ fi
 # python3 is 3.10. The app itself needs no Python.
 python=python3
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  "$repo/tools/apt-retry" apt-get install -y --no-install-recommends \
     python3.11
   python=python3.11
 fi

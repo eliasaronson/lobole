@@ -41,13 +41,13 @@ work="${LOBOLE_APPIMAGE_WORK:-$(mktemp -d)}"
 # terminal uses (deps.sh builds those), and its gcc 11 is too old.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends software-properties-common gpg-agent
+"$repo/tools/apt-retry" apt-get install -y --no-install-recommends software-properties-common gpg-agent
 add-apt-repository -y ppa:ubuntu-toolchain-r/test
 # ccx's source from 24.04 (noble), sources only: nothing binary comes from it.
 echo 'deb-src http://archive.ubuntu.com/ubuntu noble main universe' \
   > /etc/apt/sources.list.d/noble-src.list
 apt-get update
-apt-get install -y --no-install-recommends \
+"$repo/tools/apt-retry" apt-get install -y --no-install-recommends \
   ca-certificates git curl file python3 desktop-file-utils appstream \
   cmake ninja-build build-essential g++-13 \
   libvulkan-dev libglfw3-dev libglm-dev \
@@ -83,7 +83,7 @@ rm -rf "$work/ccx-src" "$work/ccx-build" && mkdir -p "$work/ccx-src" "$work/ccx-
 (cd "$work/ccx-build" && dpkg-source -x "$work"/ccx-src/calculix-ccx_*.dsc src \
   && mk-build-deps -i -r -t 'apt-get -y --no-install-recommends' src/debian/control \
   && cd src && dpkg-buildpackage -b -uc -us -j"$jobs")
-apt-get install -y --no-install-recommends "$work"/ccx-build/calculix-ccx_*.deb
+"$repo/tools/apt-retry" apt-get install -y --no-install-recommends "$work"/ccx-build/calculix-ccx_*.deb
 install -D -m755 "$(readlink -f /usr/bin/ccx)" "$work/AppDir/usr/bin/ccx"
 install -D -m644 /usr/share/doc/calculix-ccx/copyright \
   "$work/AppDir/usr/share/doc/calculix-ccx/copyright"

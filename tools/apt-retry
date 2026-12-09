@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# apt-retry CMD...  -- runs an apt command (as given, sudo included), and when
+# it fails refreshes the package lists and tries again: three tries, 30 s
+# apart.
+#
+# Ubuntu's archive is several servers behind one name, and one that is behind
+# serves package lists naming versions its pool does not have yet: the
+# install fails with "404 Not Found" for a package that exists everywhere
+# else. That failed a release job twice in one day (docs/packaging/README.md#ci-and-the-package-archive).
+# A fresh `apt-get update` a little later reads lists that match.
+#
+#   tools/apt-retry sudo apt-get install -y --no-install-recommends cmake
+#   tools/apt-retry apt-get install -y ./lobole_*.deb
+set -u
+[ $# -gt 0 ] || { echo "usage: apt-retry CMD..." >&2; exit 2; }
+sudo=()
+[ "$1" = sudo ] && sudo=(sudo)
+export DEBIAN_FRONTEND=noninteractive
+for try in 1 2 3; do
+  "$@" && exit 0
+  status=$?
+  [ "$try" = 3 ] && break
+  echo "apt-retry: try $try failed ($status); refreshing the lists in 30 s" >&2
+  sleep 30
+  "${sudo[@]}" apt-get update || true
+done
+echo "apt-retry: gave up after 3 tries" >&2
+exit "$status"

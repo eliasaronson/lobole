@@ -101,6 +101,17 @@ trusted publishing (configured once on pypi.org for project `lobole`,
 workflow `release.yml`, environment `pypi`; no token is stored); the image
 to GHCR as `lobole-headless:<version>` and `:latest`.
 
+### CI and the package archive
+
+Ubuntu's archive is several servers behind one name, and one that is behind
+serves package lists naming versions its pool does not have yet: an install
+then fails with `404 Not Found` for a package every other server has. Every
+`apt-get install` in the workflows and in `packaging/appimage/` therefore
+goes through `tools/apt-retry`, which on a failure waits 30 s, runs
+`apt-get update` again and retries, three tries in all. The container steps
+that run before checkout, when the script is not there yet, define the same
+loop inline as `retry`.
+
 **Cachix.** With the repository variable `CACHIX_CACHE` (the cache's name)
 and the secret `CACHIX_AUTH_TOKEN` set, every nix job in the workflow pulls
 from and pushes to that cache. Without them it builds OpenCASCADE and
