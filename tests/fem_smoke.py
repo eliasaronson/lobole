@@ -53,6 +53,9 @@ def build_bar(d):
 
     Returns (study_id, created_by, fixed_face, load_face)."""
     d.call("new_project")
+    # Nothing analysed the part yet: no studies, in the shape the row says.
+    expect(d.call("list_studies") == {"studies": []},
+           "list_studies before any simulation")
     d.call("set_variable", name="load_n", expression="10000")
     fid = shapes.box(d, (0, 0, 0), (100, 10, 10), "Bar")["id"]
     d.call("set_material", feature_id=fid, material="steel")

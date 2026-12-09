@@ -2924,7 +2924,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                        m == "set_mesh_display";
   uint64_t simSlot = ResolveSimulationSlot(state, p);
   if (simSlot == 0 && m == "list_studies")
-    return json::array(); // nothing analysed it yet
+    return json{{"studies", json::array()}}; // nothing analysed it yet
   // add_study makes the part's or the assembly's first simulation, behind
   // the tab in front; enter_simulation, like the GUI's Simulation button,
   // makes it and brings it forward. Only once the call is known to be
