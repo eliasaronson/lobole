@@ -1206,7 +1206,9 @@ set(app_sources
     src/remote/RemoteBeam.cpp
     src/remote/RemoteShell.cpp
     src/remote/RemoteCam.cpp
-    src/remote/RemoteInspection.cpp
+    src/remote/RemoteMeasure.cpp
+    src/remote/RemoteContact.cpp
+    src/remote/RemotePrintFit.cpp
     src/remote/RemoteScanCompare.cpp
     src/remote/RemoteCatalog.cpp
     src/remote/RemoteModeling.cpp

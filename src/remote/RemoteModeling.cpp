@@ -47,9 +47,9 @@
 #include "core/sketch/SketchSplit.h"
 #include "remote/InspectionContracts.h" // ContractError
 #include "remote/RemoteHelpers.h"
-#include "remote/RemoteInspection.h" // PrintedThreadJson
 #include "remote/RemoteParking.h"
-#include "remote/RemoteProject.h" // RequireFreshTabName
+#include "remote/RemotePrintFit.h" // PrintedThreadJson
+#include "remote/RemoteProject.h"  // RequireFreshTabName
 #include "remote/RemoteTemplates.h"
 #include "remote/RpcContract.h"
 #include "ui/AppState.h"

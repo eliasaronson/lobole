@@ -106,7 +106,7 @@ public:
   // the parallel clash sweep already set — OpenCASCADE fills its own caches
   // lazily on the shape too, so shapes are warmed SINGLE-THREADED before any
   // worker touches them (`Measure::WorldBounds` over every entity in
-  // RemoteInspection.cpp, `MeshFor` over every candidate in MotionStudy.cpp).
+  // RemoteContact.cpp, `MeshFor` over every candidate in MotionStudy.cpp).
   // A worker asking about a shape only it holds — the per-thread copies both
   // sweeps make — is safe either way.
   //

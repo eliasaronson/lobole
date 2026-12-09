@@ -19,7 +19,7 @@ struct AppState;
 // A printed part's slicer settings and its print job
 // (docs/tolerances/README.md#slicer-settings, #print-jobs): set_print_settings,
 // get_print_settings and export_print_job. A domain module of its own,
-// beside the print process's verbs in RemoteInspection.
+// beside the print process's verbs in RemotePrintFit.
 namespace remote {
 
 // Returns true and fills `out` if `method` is one of this module's.

@@ -1624,11 +1624,11 @@ TEST_CASE("every verdict RPC attaches a receipt", "[convention][receipt]") {
     bool wired;
   };
   const std::vector<Verdict> kVerdictRpcs = {
-      {"interference", "src/remote/RemoteInspection.cpp", true},
-      {"clash", "src/remote/RemoteInspection.cpp", true},
-      {"check_geometry", "src/remote/RemoteInspection.cpp", true},
+      {"interference", "src/remote/RemoteContact.cpp", true},
+      {"clash", "src/remote/RemoteContact.cpp", true},
+      {"check_geometry", "src/remote/RemoteMeasure.cpp", true},
       {"study_results", "src/remote/RemoteSimulation.cpp", true},
-      {"contact_report", "src/remote/RemoteInspection.cpp", true},
+      {"contact_report", "src/remote/RemoteContact.cpp", true},
       {"check_fasteners", "src/remote/RemoteAssembly.cpp", true},
       {"check_drawing", "src/remote/RemoteDrawings.cpp", true},
       {"check_layout", "src/remote/RemoteCam.cpp", true},
@@ -1639,14 +1639,14 @@ TEST_CASE("every verdict RPC attaches a receipt", "[convention][receipt]") {
       // The verdict over the same simulation is cam_verify's, and that one
       // carries the receipt. A receipt manufactured here would be a claim
       // nobody made.
-      {"compare_geometry", "src/remote/RemoteInspection.cpp", true},
+      {"compare_geometry", "src/remote/RemoteMeasure.cpp", true},
       {"run_motion_study", "src/remote/RemoteMotion.cpp", true},
       // Arrived with the tolerances round, and this list is why it did not
       // arrive unnoticed. Its own doc row had already reached the rule —
       // "anything not fully answerable is `unverified` WITH the reason and
       // never a pass" — in its own words; the receipt makes it the common
       // ones.
-      {"check_fits", "src/remote/RemoteInspection.cpp", true},
+      {"check_fits", "src/remote/RemotePrintFit.cpp", true},
       // A requirement that is stale, unresolved or unchecked is an
       // unverifiable claim, never a pass (docs/requirements/README.md).
       {"check_requirements", "src/remote/RemoteRequirements.cpp", true},

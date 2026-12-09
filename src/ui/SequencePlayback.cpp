@@ -21,7 +21,7 @@
 #include "core/Feature.h" // Body, ThreadMark
 #include "core/Measure.h"
 #include "core/Occurrence.h"
-#include "remote/RemoteInspection.h" // the sequence check
+#include "remote/RemoteContact.h" // the sequence check
 #include "render/MeshRenderer.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"

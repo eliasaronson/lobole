@@ -48,12 +48,14 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteConfigurations.h"
+#include "remote/RemoteContact.h"
 #include "remote/RemoteDrawings.h"
 #include "remote/RemoteHelpers.h"
-#include "remote/RemoteInspection.h"
+#include "remote/RemoteMeasure.h"
 #include "remote/RemoteModeling.h"
 #include "remote/RemoteMotion.h"
 #include "remote/RemotePrint.h"
+#include "remote/RemotePrintFit.h"
 #include "remote/RemoteProject.h"
 #include "remote/RemoteRequirements.h"
 #include "remote/RemoteRouting.h"
@@ -865,7 +867,9 @@ std::span<const std::span<const remote::MethodDoc>> AllMethodTables() {
       remote::AssemblyMethodDocs(),
       remote::MotionMethodDocs(),
       remote::RoutingMethodDocs(),
-      remote::InspectionMethodDocs(),
+      remote::MeasureMethodDocs(),
+      remote::ContactMethodDocs(),
+      remote::PrintFitMethodDocs(),
       remote::CatalogMethodDocs(),
       remote::CamMethodDocs(),
       remote::DrawingMethodDocs(),
@@ -2826,7 +2830,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     return *r;
   if (auto r = remote::HandleCatalogRpc(state, m, p))
     return *r;
-  if (auto r = remote::HandleInspectionRpc(state, doc, m, p))
+  if (auto r = remote::HandleMeasureRpc(state, doc, m, p))
+    return *r;
+  if (auto r = remote::HandleContactRpc(state, doc, m, p))
+    return *r;
+  if (auto r = remote::HandlePrintFitRpc(state, doc, m, p))
     return *r;
   if (m == "undo") {
     // Global undo (Phase V): the active tab's stack OR the cross-tab

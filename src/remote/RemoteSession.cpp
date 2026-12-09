@@ -32,7 +32,6 @@
 #include "remote/RemoteConfigurations.h"
 #include "remote/RemoteDrawings.h"
 #include "remote/RemoteHelpers.h"
-#include "remote/RemoteInspection.h"
 #include "remote/RemoteModeling.h"
 #include "remote/RemoteMotion.h"
 #include "remote/RemoteProject.h"

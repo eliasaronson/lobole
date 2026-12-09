@@ -39,9 +39,11 @@
 #include "core/io/Serialization.h"
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
-#include "remote/RemoteInspection.h"
+#include "remote/RemoteContact.h"
+#include "remote/RemoteMeasure.h"
 #include "remote/RemoteModeling.h"
 #include "remote/RemoteMotion.h"
+#include "remote/RemotePrintFit.h"
 #include "remote/RemoteSimulation.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -1135,7 +1137,11 @@ json Call(ui::AppState& state, const std::string& method,
     return *r;
   if (auto r = HandleCamRpc(state, doc, method, p))
     return *r;
-  if (auto r = HandleInspectionRpc(state, doc, method, p))
+  if (auto r = HandleMeasureRpc(state, doc, method, p))
+    return *r;
+  if (auto r = HandleContactRpc(state, doc, method, p))
+    return *r;
+  if (auto r = HandlePrintFitRpc(state, doc, method, p))
     return *r;
   if (auto r = HandleMotionRpc(state, method, p))
     return *r;

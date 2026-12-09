@@ -27,7 +27,7 @@
 #include <vector>
 
 // Small helpers shared by the RemoteServer RPC domain modules (RemoteModeling,
-// RemoteInspection, RemoteView, ...). Each module is
+// RemoteMeasure, RemoteView, ...). Each module is
 // `remote::HandleXxxRpc(AppState&, [Document&], method, params, out&) -> bool`,
 // carved out of RemoteServer::HandleSemantic (the RemoteConfigurations
 // pattern).

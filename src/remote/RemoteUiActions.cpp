@@ -34,9 +34,10 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteConfigurations.h"
+#include "remote/RemoteContact.h"
 #include "remote/RemoteDrawings.h"
 #include "remote/RemoteHelpers.h"
-#include "remote/RemoteInspection.h"
+#include "remote/RemoteMeasure.h"
 #include "remote/RemoteModeling.h"
 #include "remote/RemoteMotion.h"
 #include "remote/RemoteProject.h"
@@ -394,8 +395,7 @@ std::vector<std::string> BuildSheetFooter(ui::AppState& state, Document* doc) {
     double massG = 0.0;
     {
       remote::RpcParams p{empty};
-      if (auto r =
-              remote::HandleInspectionRpc(state, doc, "mass_properties", p)) {
+      if (auto r = remote::HandleMeasureRpc(state, doc, "mass_properties", p)) {
         const nlohmann::json& total = r->at("total");
         volume = total.value("volume_mm3", 0.0);
         if (total.contains("mass_g") && !total.at("mass_g").is_null()) {
@@ -450,8 +450,7 @@ std::vector<std::string> BuildSheetFooter(ui::AppState& state, Document* doc) {
     }
     if (doc == nullptr && state.assembly) {
       remote::RpcParams p{empty};
-      if (auto r =
-              remote::HandleInspectionRpc(state, doc, "contact_report", p)) {
+      if (auto r = remote::HandleContactRpc(state, doc, "contact_report", p)) {
         snprintf(buf, sizeof buf,
                  "CONTACT: %zu COMPONENTS, %zu CLASHES, %zu NEAR-MISSES",
                  r->at("components").size(), r->at("clashes").size(),

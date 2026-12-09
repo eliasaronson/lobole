@@ -1,0 +1,3236 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "remote/RemoteContact.h"
+#include "remote/InspectionContracts.h"
+
+#include "cad/CADKernel.h"
+#include "cad/KernelThreads.h"
+#include "core/AssemblySolve.h"
+#include "core/Command.h"
+#include "core/Configuration.h"
+#include "core/Document.h"
+#include "core/InputHash.h"
+#include "core/MassProps.h"
+#include "core/Measure.h"
+#include "core/MeasureContainment.h"
+#include "core/MeasureSeal.h"
+#include "core/MeasureSections.h"
+#include "core/MeshCollide.h"
+#include "core/MeshMeasure.h"
+#include "core/Occurrence.h"
+#include "core/Parallel.h"
+#include "core/Requirements.h" // OccurrenceChainText
+#include "core/ThreadStandards.h"
+#include "core/features/FrameFeature.h"
+#include "core/tube/Rules.h"
+#include "remote/RemoteHelpers.h"
+#include "remote/RemoteInspectionInternal.h"
+#include "remote/RemoteRequirements.h"
+#include "remote/RemoteScanCompare.h"
+#include "render/ClipPlanes.h"
+#include "ui/AppState.h"
+
+#include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
+#include "ui/PrintCheckActions.h"
+#include <BRepAdaptor_Surface.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Trsf.hxx>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+using nlohmann::json;
+
+namespace {
+std::string ChainText(const std::vector<uint64_t>& chain) {
+  return req::OccurrenceChainText(chain);
+}
+
+// One side of a pairwise check (check_insertion, check_seal,
+// check_containment): a top-level occurrence id or name, or a path into a
+// sub-assembly -- an id chain "2/17" or names "Unit/Pod", as interference
+// reads one (docs/requirements/README.md#pairs-of-occurrences). Answers the
+// id chain it names; one id for a top-level occurrence.
+template <class Params>
+std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
+                                const char* key, const char* method) {
+  const std::string what = std::string(method) + ": " + key;
+  if (!p.contains(key))
+    throw std::runtime_error(what + " is missing: an occurrence id, name, "
+                                    "or a path into a sub-assembly");
+  const json& v = p.at(key);
+  if (v.is_number_integer()) {
+    if (v.get<int64_t>() < 0 ||
+        state.assembly->FindById(v.get<uint64_t>()) == nullptr)
+      throw std::runtime_error(what + ": occurrence id " + v.dump() +
+                               " not found (see list_occurrences)");
+    return {v.get<uint64_t>()};
+  }
+  if (!v.is_string())
+    throw std::runtime_error(what +
+                             " is an occurrence id or name, or a path into a "
+                             "sub-assembly (\"2/17\" or \"Unit/Pod\"), not " +
+                             v.dump());
+  const std::string name = v.get<std::string>();
+  if (const Occurrence* o = remote::UniqueNamed(
+          state.assembly->GetOccurrences(), name, what,
+          [](const Occurrence& x) -> const std::string& { return x.name; },
+          [](const Occurrence& x) { return x.id; }))
+    return {o->id};
+  if (name.find('/') == std::string::npos)
+    throw std::runtime_error(what + ": no top-level occurrence is called " +
+                             v.dump() +
+                             " (see list_occurrences; one inside a "
+                             "sub-assembly is named by its path, \"2/17\")");
+  auto hit =
+      assembly::ResolvePath(*state.assembly, name, ui::PartResolverFor(state),
+                            ui::AssemblyResolverFor(state));
+  if (!hit)
+    throw std::runtime_error(what + ": " + hit.error());
+  std::vector<uint64_t> chain;
+  size_t at = 0;
+  while (true) {
+    const size_t slash = hit->path.find('/', at);
+    chain.push_back(std::stoull(hit->path.substr(
+        at, slash == std::string::npos ? std::string::npos : slash - at)));
+    if (slash == std::string::npos)
+      break;
+    at = slash + 1;
+  }
+  return chain;
+}
+// A pair of sides that are one thing: the same occurrence, or one inside
+// the other (a part and the sub-assembly that holds it).
+void RefuseSameSide(const std::vector<uint64_t>& a,
+                    const std::vector<uint64_t>& b) {
+  if (a == b)
+    throw std::runtime_error("a and b are the same occurrence");
+  const auto& shorter = a.size() < b.size() ? a : b;
+  const auto& longer = a.size() < b.size() ? b : a;
+  if (std::equal(shorter.begin(), shorter.end(), longer.begin()))
+    throw std::runtime_error("a and b overlap: " + ChainText(longer) +
+                             " is inside " + ChainText(shorter));
+}
+} // namespace
+
+namespace remote {
+
+namespace {
+
+// V1 contact classification: a pair either overlaps (clash), sits within the
+// touch tolerance (touching — a boltable joint), or is clear by `distance`.
+// An assembly-wide pairwise sweep, bounded.
+//
+// Both sweeps below are O(occurrences^2) in EXACT geometry checks, and an
+// exact check is an OpenCASCADE boolean or extrema. On the SO-101 arm (253
+// occurrences, 31,878 pairs — a hundred of them PCB parts sharing one 25 mm
+// board) `interference` with no pair named ran for 48 minutes without
+// answering and blocked every other RPC, `ping` included, because it did a
+// boolean for every pair and reported all of them.
+//
+// Two rules make it bounded. A pair whose world boxes are further apart
+// than the tolerance cannot touch, so one box test settles it. What is left
+// is checked CLOSEST FIRST — the pairs most likely to clash — until the
+// budget is spent, and whatever is left over is REPORTED rather than
+// quietly dropped.
+//
+// A pair cap alone is NOT a time bound: an exact check between two large
+// solids is an OpenCASCADE boolean, and 4000 of them on this arm still ran
+// past ten minutes. The sweep therefore also stops at a deadline, and says
+// how far it got. An answer that arrives with its coverage stated is worth
+// more than one that never arrives.
+struct SweepPlan {
+  std::vector<std::pair<size_t, size_t>> exact; // closest box gap first
+  std::vector<double> gap;                      // box gap, same order
+  size_t boxCleared = 0;                        // settled by the box test alone
+  size_t overBudget = 0;      // needed an exact check, did not get one
+  double overBudgetGap = 0.0; // the smallest box gap left unchecked
+  double elapsed = 0.0;       // seconds spent on the exact checks
+};
+
+// Runs the plan's exact pairs, IN PARALLEL, then hands each result to
+// `record(i, j, result)` on the calling thread in PLAN ORDER.
+//
+// The split into `compute` and `record` is not a style choice. `record`
+// touches shared json, a union-find and a set; `compute` touches nothing but
+// its own two shapes. Only the second of those can run on twenty-two threads
+// at once, and a contact check is 161 ms of OpenCASCADE boolean — a
+// 49-sample motion study on this engine is 20,403 of them, 3292 s on one
+// core. Recording in plan order is what keeps the response byte-identical to
+// a serial sweep, so the two can be diffed (`sweep_parallel_smoke.py`).
+//
+// Pairs are DISPATCHED in plan order — closest box gap first — and the
+// deadline stops new dispatches rather than cancelling running ones, so the
+// set that gets checked is still a PREFIX of the plan and `truncation` still
+// means "the closest N". A boolean already running cannot be preempted; the
+// reported `elapsed_s` is the honest number either way.
+//
+// OpenCASCADE fills caches lazily ON the shape, and one body appears in many
+// pairs, so shapes must be warm before the workers start. They are:
+// `Measure::WorldBounds` runs over every entity, single-threaded, while the
+// plan is being built.
+//
+// `cancel` (an async contact_report's job) stops new dispatches the way the
+// deadline does, and `fraction` is written with the share of pairs done.
+//
+// The workers run under parallel::For, so a pair whose own check is
+// parallel inside (ExactDistance's face pairs) gets this worker's share of
+// the machine rather than a machine's worth of threads per worker.
+//
+// `booleans` says the pairs are exact checks, OpenCASCADE booleans, which a
+// kernel with a shared error-handler stack makes slower the more threads
+// run them (cad/KernelThreads.h).
+template <typename C, typename R>
+size_t RunSweep(SweepPlan& plan, double deadlineSeconds, C&& compute,
+                R&& record, const std::atomic<bool>* cancel = nullptr,
+                std::atomic<double>* fraction = nullptr, bool booleans = true) {
+  using Result = decltype(compute(size_t{0}, size_t{0}));
+  const auto start = std::chrono::steady_clock::now();
+  const bool timed = deadlineSeconds > 0.0;
+  const size_t n = plan.exact.size();
+  const auto elapsedNow = [&start] {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                         start)
+        .count();
+  };
+
+  std::vector<Result> results(n);
+  std::atomic<size_t> next{0};
+  std::atomic<size_t> stopAt{n}; // first pair the deadline turned away
+  std::atomic<size_t> done{0};
+  const auto worker = [&] {
+    for (;;) {
+      const size_t k = next.fetch_add(1, std::memory_order_relaxed);
+      if (k >= stopAt.load(std::memory_order_relaxed))
+        return;
+      // Every pair, not every eighth: one contact check between two imported
+      // servos is seconds, so sampling the clock in batches overran a 20 s
+      // deadline by 100 s. Reading a steady_clock is nanoseconds.
+      if ((timed && elapsedNow() > deadlineSeconds) ||
+          (cancel != nullptr && cancel->load(std::memory_order_relaxed))) {
+        size_t seen = stopAt.load(std::memory_order_relaxed);
+        while (k < seen && !stopAt.compare_exchange_weak(
+                               seen, k, std::memory_order_relaxed))
+          ;
+        return;
+      }
+      results[k] = compute(plan.exact[k].first, plan.exact[k].second);
+      const size_t finished = done.fetch_add(1) + 1;
+      if (fraction != nullptr)
+        fraction->store(static_cast<double>(finished) / static_cast<double>(n));
+    }
+  };
+
+  // One slot per worker thread, each pulling from the shared counter.
+  //
+  // Each worker hands a check that is parallel inside (ExactDistance's face
+  // pairs) the WHOLE machine, not parallel::For's even share of it. A
+  // sweep's pairs are uneven: in a planetary gear set the sun against the
+  // ring it sits inside asks 2000 face pairs while every meshing pair asks
+  // about 100, so a share of 22 / 7 left the long one on three threads for a
+  // minute while the rest sat idle. Oversubscribing while several long ones
+  // overlap is the cheaper error; the scheduler time-slices them.
+  const size_t whole = parallel::Workers();
+  const size_t threads =
+      std::min<size_t>(n, booleans ? cad::BooleanWorkers(whole) : whole);
+  parallel::For(threads, [&](size_t) {
+    const size_t was = parallel::detail::tlShare;
+    parallel::detail::tlShare = whole;
+    worker();
+    parallel::detail::tlShare = was;
+  });
+
+  const size_t checked = std::min(stopAt.load(), n);
+  for (size_t k = 0; k < checked; ++k)
+    record(plan.exact[k].first, plan.exact[k].second, results[k]);
+
+  plan.elapsed = elapsedNow();
+  if (checked < n) {
+    plan.overBudgetGap = plan.gap[checked];
+    plan.overBudget += n - checked;
+    plan.exact.resize(checked);
+    plan.gap.resize(checked);
+  }
+  return checked;
+}
+
+// `group`, when given, pairs only entities of the same group: a sweep over
+// a tree pairs the units of one level (one assembly's occurrences), not a
+// unit with what is inside it.
+SweepPlan PlanSweep(const std::vector<glm::dvec3>& mins,
+                    const std::vector<glm::dvec3>& maxs, double gapTol,
+                    size_t maxPairs,
+                    const std::vector<size_t>* group = nullptr) {
+  struct Cand {
+    double gap;
+    size_t i, j;
+  };
+  std::vector<Cand> cands;
+  SweepPlan plan;
+  for (size_t i = 0; i < mins.size(); ++i)
+    for (size_t j = i + 1; j < mins.size(); ++j) {
+      if (group != nullptr && (*group)[i] != (*group)[j])
+        continue;
+      const glm::dvec3 d = glm::max(
+          glm::max(mins[i] - maxs[j], mins[j] - maxs[i]), glm::dvec3(0.0));
+      const double gap = static_cast<double>(glm::length(d));
+      if (gap > gapTol) {
+        plan.boxCleared++;
+        continue;
+      }
+      cands.push_back({gap, i, j});
+    }
+  std::stable_sort(cands.begin(), cands.end(),
+                   [](const Cand& a, const Cand& b) { return a.gap < b.gap; });
+  for (size_t k = 0; k < cands.size(); ++k) {
+    if (plan.exact.size() >= maxPairs) {
+      plan.overBudget = cands.size() - k;
+      plan.overBudgetGap = cands[k].gap;
+      break;
+    }
+    plan.exact.push_back({cands[k].i, cands[k].j});
+    plan.gap.push_back(cands[k].gap);
+  }
+  return plan;
+}
+
+// What the sweep did, always in the response: a bounded answer that does
+// not say it was bounded is the "correct-looking wrong answer" again.
+// `notChecked` is the pairs the sweep DECLINED to start — since the face-budget
+// fix, a pair of imported meshes whose exact boolean would be unbounded. It has
+// to reach the receipt: a sweep that skipped two 54k-face bodies and reports
+// `verified` is the false pass this receipt exists to make impossible, and the
+// list is built by the caller AFTER this function used to run.
+void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
+                         size_t entities, size_t maxPairs,
+                         double deadlineSeconds, size_t notChecked = 0) {
+  out["occurrences"] = entities;
+  out["pairs_checked"] = plan.exact.size();
+  out["pairs_box_cleared"] = plan.boxCleared;
+  out["elapsed_s"] = plan.elapsed;
+  std::string truncation;
+  if (notChecked != 0)
+    truncation = std::to_string(notChecked) +
+                 " pair(s) were too heavy to check exactly and were NOT "
+                 "started (see not_checked). ";
+  if (plan.overBudget != 0) {
+    truncation +=
+        "checked the " + std::to_string(plan.exact.size()) +
+        " closest pairs, then stopped (max_pairs " + std::to_string(maxPairs) +
+        ", deadline_s " + std::to_string(deadlineSeconds) + "); " +
+        std::to_string(plan.overBudget) +
+        " more have overlapping or near boxes and were NOT checked exactly, "
+        "the closest of them " +
+        std::to_string(plan.overBudgetGap) +
+        " mm apart. Raise the limits, name a pair {a, b}, or sweep a smaller "
+        "assembly.";
+    out["truncated"] = true;
+    out["pairs_unchecked"] = plan.overBudget;
+    out["truncation"] = truncation;
+  }
+
+  // The same facts as a RECEIPT (core/Receipt.h). The fields above have been
+  // honest for a long time, but a caller has to know to read `truncated`
+  // before believing `clash: false` — and the drone round's "EMPTY exact
+  // clash sweep" is what that costs. `standing` makes it unmissable: a
+  // truncated sweep is UNVERIFIED, not clean.
+  receipt::Receipt r;
+  const receipt::Oracle oracle{"designer/exact-clash", "1"};
+  const bool foundClash = out.value("clash", false);
+  if (plan.overBudget != 0 || notChecked != 0) {
+    r.Unverifiable(foundClash ? "no pair interferes (a clash was already "
+                                "found, and the sweep did not finish)"
+                              : "no pair interferes",
+                   oracle, truncation);
+  } else {
+    receipt::Claim c("no pair interferes", oracle,
+                     foundClash ? receipt::Verdict::Fail
+                                : receipt::Verdict::Pass);
+    c.basis = receipt::Basis::Verified; // a real boolean on the real B-Rep
+    c.value = static_cast<double>(plan.exact.size());
+    c.unit = "pairs";
+    c.note = "every candidate pair was checked exactly; " +
+             std::to_string(plan.boxCleared) +
+             " more were cleared by bounding box";
+    r.Add(std::move(c));
+  }
+  AttachReceipt(out, r);
+}
+
+// WHERE an overlap is, for anything that reports one. A pair name and a
+// volume identify the two parts and nothing about which of their features
+// are in each other; on two plates carrying three bosses and a pin apiece
+// that is a guessing game, and it cost four build-and-look cycles on the
+// carburettor round. Omitted entirely when the pair merely touches or is
+// clear, so its presence means "there is solid in solid, here".
+// What a MESH check relieves of a designed overlap: nothing. Triangles carry
+// no threads, grips or bands, so an engaged thread, a ring in its groove and
+// a press fit all read as the overlap they are, and only the exact check
+// tells them from a clash.
+constexpr const char* kMeshRelievesNothing =
+    "nothing: an engaged thread, a ring in its groove, a press fit and a "
+    "snap hook's nose read as the overlap they are; mode exact relieves "
+    "them";
+
+// The press fits a contact check relieved, and the round overlaps it would
+// not (docs/tolerances/README.md#press-fits): a fit is not a clash, and a
+// clash next to a banded face says why it is not a fit.
+json PressFitsJson(const Measure::SetContact& c) {
+  json out = json::array();
+  for (const Measure::SetContact::PressFit& f : c.pressFits)
+    out.push_back({{"fit", f.fit},
+                   {"diameter_mm", f.diameter},
+                   {"interference_mm", f.interference},
+                   {"max_interference_mm", f.maxInterference},
+                   {"engaged_length_mm", f.length},
+                   {"volume_mm3", f.volume}});
+  return out;
+}
+json FitsRefusedJson(const Measure::SetContact& c) {
+  json out = json::array();
+  for (const Measure::SetContact::FitRefused& f : c.fitsRefused) {
+    json r{{"fit", f.fit}, {"reason", f.reason}};
+    if (f.maxInterference != 0.0 || f.interference != 0.0) {
+      r["interference_mm"] = f.interference;
+      r["max_interference_mm"] = f.maxInterference;
+    }
+    if (f.excess > 0.0)
+      r["excess_mm"] = f.excess;
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+// A snap hook's nose through the other part
+// (docs/inspect/README.md#designed-overlaps): relieved and listed, and why
+// an overlap left beside one is not. Omitted when there is neither.
+void AddSnapHooks(json& j, const Measure::SetContact& c) {
+  if (!c.snapEngagements.empty()) {
+    json snaps = json::array();
+    for (const Measure::SetContact::SnapEngagement& e : c.snapEngagements)
+      snaps.push_back({{"hook", e.hook},
+                       {"hook_id", e.hookId},
+                       {"depth_mm", e.depth},
+                       {"undercut_mm", e.undercut},
+                       {"volume_mm3", e.volume},
+                       {"at_mm", {e.at.x, e.at.y, e.at.z}}});
+    j["snap_engagements"] = std::move(snaps);
+    j["snap_volume_mm3"] = c.snapVolume;
+  }
+  if (!c.snapsRefused.empty()) {
+    json refused = json::array();
+    for (const Measure::SetContact::SnapRefused& r : c.snapsRefused)
+      refused.push_back({{"hook", r.hook},
+                         {"hook_id", r.hookId},
+                         {"reason", r.reason},
+                         {"volume_mm3", r.volume}});
+    j["snap_refused"] = std::move(refused);
+  }
+}
+
+// Onto a pair's entry: what was relieved as a press fit, and why a round
+// overlap was not. Omitted when there is neither.
+void AddPressFits(json& j, const Measure::SetContact& c) {
+  if (!c.pressFits.empty()) {
+    j["press_fits"] = PressFitsJson(c);
+    j["press_fit_volume_mm3"] = c.pressFitVolume;
+  }
+  if (!c.fitsRefused.empty())
+    j["press_fit_refused"] = FitsRefusedJson(c);
+  AddSnapHooks(j, c);
+}
+
+// The overlap's pieces, largest first, when there is more than one: the
+// centroid over pieces apart lies between them.
+void AddOverlapPieces(json& j, const Measure::SetContact& c) {
+  if (c.siteCount < 2)
+    return;
+  json sites = json::array();
+  for (const Measure::SetContact::Site& st : c.sites)
+    sites.push_back(
+        {{"volume_mm3", st.volume},
+         {"centroid_mm", {st.centroid.x, st.centroid.y, st.centroid.z}},
+         {"bbox_min_mm", {st.lo.x, st.lo.y, st.lo.z}},
+         {"bbox_max_mm", {st.hi.x, st.hi.y, st.hi.z}}});
+  j["sites"] = std::move(sites);
+  j["site_count"] = c.siteCount;
+}
+
+void AddOverlapSite(json& j, const Measure::SetContact& c) {
+  j["engaged_thread_pairs"] = c.engagedThreadPairs;
+  j["thread_engagement_volume_mm3"] = c.threadEngagementVolume;
+  j["ring_grip_pairs"] = c.ringGripPairs;
+  j["ring_grip_volume_mm3"] = c.ringGripVolume;
+  j["press_fit_pairs"] = c.pressFits.size();
+  AddPressFits(j, c);
+  if (!c.overlaps)
+    return;
+  remote::AddOverlapSite(j, c.centroid, c.overlapMin, c.overlapMax);
+  AddOverlapPieces(j, c);
+}
+const char* ContactState(const Measure::SetContact& c, double touchTol) {
+  if (c.volume > 1e-9)
+    return "clash";
+  return c.distance <= touchTol ? "touching" : "clear";
+}
+
+} // namespace
+
+// describe: one row per `m ==` branch in HandleContactRpc below --
+// extend together.
+static constexpr MethodDoc ContactMethods[] = {
+    {"check_insertion",
+     "Whether occurrence `a` can be slid onto occurrence `b` to where it is "
+     "placed (docs/inspect/README.md#insertion) {a, b: occurrence ids or "
+     "names, or paths into a sub-assembly (\"2/17\", \"Unit/Pod\"); entry: "
+     "positive|negative|either, the side "
+     "of the axis `a` goes on from (positive: from the axis direction's "
+     "side); mate?: the mate whose frame's Z is the axis (id or name; "
+     "revolute, cylindrical, slider or fastened), else axis?: {origin_mm, "
+     "direction} in the assembly's frame, else the one mate joining a and "
+     "b; allowance_mm?: how much nearer the faces come as made -- a "
+     "printed bore prints under its model, print_allowance's hole "
+     "allowance a side -- a gap under it counts as interference (default "
+     "0, the model as modelled); samples?: the travel's resolution, "
+     "travel over samples is step_mm (default 64); rotations?: "
+     "orientations about the axis tried when the "
+     "placed one fails (default 12); lead_in_mm?: the excess allowed "
+     "(default one step)}. Read by SECTIONS: each side cut into bands "
+     "along the axis over which its cross-section does not change (sliced "
+     "slice_mm thick where a face is not along the axis), two bands' "
+     "outlines tested once in 2D (with an allowance, nearer than it "
+     "counts), the slides at which their spans overlap an interval from "
+     "the band ends -- exact for prismatic matter, no step; faces meeting "
+     "end to end are a contact, not a press. One exact boolean at the "
+     "worst offset (the seat when nothing interferes on the way) confirms "
+     "it: `confirm` {at_mm, expected_overlap, expected_gap, overlaps, "
+     "volume_mm3, gap_mm, agrees}; a pass it contradicts (matter where "
+     "the sections read none) is not a pass. FAILS when the "
+     "travel spent interfering is longer than the press at the seat (the "
+     "axial length the seated pair interferes over) plus the lead-in: "
+     "something forced through on the way, a round pivot through a D "
+     "bore -- and fails travel spent interfering deeper than the seat "
+     "does (by more than half the allowance) past the lead-in too: forced "
+     "harder than its own press. Answers {pass, entry, rotation_deg (the "
+     "orientation reported, "
+     "from the placed one), travel_mm, interfering_mm, press_mm, "
+     "excess_mm, deeper_mm, lead_in_mm, from_mm (where interference "
+     "begins, from the "
+     "seat), worst_depth_mm (the most the faces must give, allowance "
+     "included), worst_volume_mm3, step_mm, samples, allowance_mm, "
+     "axis_point_mm, axis_dir, axis_from, tries[]{entry, rotation_deg, "
+     "seats, complete, pass, interfering_mm, excess_mm, deeper_mm}}. An "
+     "orientation "
+     "either side is symmetric under is skipped; one that does not seat "
+     "is reported, never chosen. Refused when both sides carry modelled "
+     "threads: a screw goes on by turning. Runs as a job, off the frame "
+     "(seconds even on a herringbone pair); the requirement kind "
+     "`insertion` states it once.",
+     "a:int|string, b:int|string, entry:'positive'|'negative'|'either', "
+     "mate?:int|string, axis?:object, allowance_mm?:number, samples?:int, "
+     "rotations?:int, lead_in_mm?:number",
+     remote::NoFlags,
+     "pass:bool, entry:string, rotation_deg:number, travel_mm:number, "
+     "interfering_mm:number, press_mm:number, excess_mm:number, "
+     "lead_in_mm:number, from_mm:number, deeper_mm:number, "
+     "worst_depth_mm:number, "
+     "worst_volume_mm3:number, step_mm:number, samples:int, "
+     "allowance_mm:number, axis_point_mm:number[], axis_dir:number[], "
+     "axis_from:string, tries:object[], slice_mm:number, "
+     "bands:{moving:int, fixed:int}, pairs_read:int, seconds:{sections:"
+     "number, pairs:number, confirm:number}, confirm:object"},
+    {"check_assembly_sequence",
+     "Check the active assembly's sequence "
+     "(docs/assemblies/README.md#assembly-sequences; set_assembly_sequence "
+     "states it): each step's occurrence (or group, as one) slid home "
+     "along its path -- a "
+     "step's `direction`, else the axis of its own cylinder that its mate "
+     "seats, both ways -- against EVERY occurrence placed before it, not "
+     "only its mate partner, as check_insertion slides one pair (by "
+     "sections, one exact boolean confirming each step), at the pose the "
+     "pose steps before it set (a step's `at_pose`; a pose step's row says "
+     "what it `moved`). The first placing step is "
+     "the base. A step that cannot be checked (gone, no matter, no mate to "
+     "a placed part and no direction, no cylinder at its mate, a group "
+     "with no common seat axis, a pose that does not solve) is refused "
+     "naming it; an occurrence with matter that no step places is listed "
+     "in `missing` and fails the sequence. A placed part's sections are cut "
+     "once per direction and moved to each later step's path (`sections`: "
+     "{reused, cut, evicted} solids; a step's `solids`). The answer is "
+     "kept under everything it reads -- the assembly, every placed part's "
+     "bodies and threads and tolerances, the sequence and its allowance -- "
+     "and a check of the same again (this RPC, the assembly_sequence "
+     "requirement, Play) is answered from it, `reused: true` and the "
+     "timings those of the run it kept. Runs as an assembly_sequence job, "
+     "off the frame.",
+     "", remote::NoFlags,
+     "pass:bool, allowance_mm:number, steps:object[], missing:string[], "
+     "seconds:number, sections:object, reused?:bool"},
+    {"check_seal",
+     "Whether two occurrences' contact SEALS (docs/inspect/README.md#seals) "
+     "{a, b: occurrence ids or names, or paths into a sub-assembly "
+     "(\"2/17\", \"Unit/Pod\")}: where they overlap (a "
+     "gasket pressed) and where analytic faces lie on each other within "
+     "1 µm (a skirt on a shoulder), cut by a half-plane through the "
+     "contact's axis every half degree; a RING is a path of those traces, "
+     "each touching the next, that comes back to the trace it left -- a "
+     "thread's flanks go round but come back a pitch along, and are no "
+     "ring. Answers {sealed, least_width_mm (the widest closed ring's "
+     "narrowest trace, mm; 0 when none closes), rings[]{least_width_mm, "
+     "at_deg, least_interference_mm (0 = touching), radius_mm, centre_mm "
+     "(on the axis, level with it)}, angles about the axis from world X "
+     "(world Y for an axis near X), "
+     "open[]{from_deg, to_deg} (arcs with no contact at all: a notch), "
+     "axis_point_mm, axis_dir, axis_from, samples, touch_tol_mm, "
+     "contact_area_mm2, overlap_volume_mm3, note?}. Refused when the two "
+     "do not touch. Runs on the frame: seconds on modelled threads. The "
+     "requirement kind `seal` bounds least_width_mm.",
+     "a:int|string, b:int|string", remote::NoFlags,
+     "sealed:bool, least_width_mm:number, rings:object[], open:object[], "
+     "axis_point_mm:number[], axis_dir:number[], axis_from:string, "
+     "samples:int, touch_tol_mm:number, contact_area_mm2:number, "
+     "overlap_volume_mm3:number, note?:string"},
+    {"check_containment",
+     "Whether occurrence a lies inside occurrence b, an ALLOWED volume "
+     "(docs/inspect/README.md#containment) {a, b: occurrence ids or names, "
+     "or paths into a sub-assembly (\"2/17\", \"Unit/Pod\")}: an aero package "
+     "inside the box the rules allow it. What "
+     "lies outside is the cut a - b (non-destructive); answers {inside, "
+     "protrusion_mm (how far the outside piece reaches from b: the largest "
+     "distance over its vertices and samples along its edges and inside its "
+     "faces, exact where that is a vertex; 0 inside), outside_volume_mm3, "
+     "worst_at_mm (where), points (how many were measured)}. Flush with a "
+     "wall is inside. Refused when b has no solid. Runs on the frame. The "
+     "requirement kind `contained_in` bounds protrusion_mm.",
+     "a:int|string, b:int|string", remote::NoFlags,
+     "inside:bool, protrusion_mm:number, outside_volume_mm3:number, "
+     "worst_at_mm?:number[], points:int"},
+    {"interference",
+     "Pairwise check between bodies or occurrences: {clash, volume_mm3, "
+     "distance, "
+     "state: clash|touching|clear}. touch_tol (mm, default 0.001) splits "
+     "touching from clear; the no-pair assembly sweep stays clash-only — use "
+     "contact_report for the full picture. The no-pair sweep reports its "
+     "findings under BOTH `pairs` and `clashes` — they are the same list, "
+     "because it only ever reports clashes, and contact_report spells the "
+     "same thing `clashes`. That sweep is BOUNDED: pairs whose "
+     "boxes do not overlap cannot clash and cost one box test, the rest are "
+     "checked closest-first up to max_pairs (4000) or deadline_s (20 s, "
+     "checked between pairs — a single boolean can overrun it) and the "
+     "response "
+     "says what it checked, box-cleared and left unchecked. It sweeps every "
+     "level of the tree: the top-level occurrences against each other (a "
+     "sub-assembly as one unit), and inside each placed sub-assembly its "
+     "own occurrences against each other, named by path (\"Box/Lid\"), so "
+     "every two parts are paired once, where their branches part; "
+     "`occurrences` counts the units swept. A clashing pair of units of "
+     "which one is a sub-assembly is resolved to its LEAVES: every leaf "
+     "pair under it whose boxes meet is checked the same way (on the "
+     "sweep's workers) and the entry lists the ones that clash as "
+     "`leaf_pairs` [{a, b (path labels), a_ref, b_ref (what a named "
+     "{a, b} call takes: a top-level occurrence's id, or the id chain "
+     "\"2/17\" into a sub-assembly), and the mode's site}] with "
+     "`leaf_pairs_checked`; every entry carries `a_ref`/`b_ref` too, and "
+     "the top-level `leaf_clashes` [{a, b, a_ref, b_ref}] is every clashing "
+     "leaf pair of the sweep in one list (a flagged pair of two parts as "
+     "it is, a sub-assembly's as its leaf_pairs), so confirming a mesh "
+     "sweep exactly is one named exact call per entry -- or none: with "
+     "mode mesh, confirm: 'exact' checks every leaf_clashes entry exactly "
+     "on the sweep's workers (meshes built first, the booleans "
+     "non-destructive) and puts the named exact pair's answer under its "
+     "`exact` {clash, volume_mm3, distance, state, site; error on a failed "
+     "boolean}, with `confirm` {pairs, checked, states, elapsed_s, "
+     "unchecked? (past deadline_s, which this pass gets afresh)}; touch_tol "
+     "splits its touching from clear. leaves: false skips the resolution. "
+     "A part "
+     "INSIDE a "
+     "sub-assembly is "
+     "addressed by path — \"Gangway/Board 19\", or the id chain \"2/17\" "
+     "when a name repeats — which is the only way to ask a question that "
+     "spans the boundary (read-only; a sub-assembly is edited on its tab). "
+     "mode: exact (default — a real boolean, and the clash VOLUME) or "
+     "mesh (triangles + an AABB tree: ~10x faster, a yes/no and no "
+     "volume, decided to the reported deflection_mm; re-run exact on "
+     "anything that must be certain). Mesh mode calls a pair that meets "
+     "only on a surface -- a face seated on a face, no triangle piercing "
+     "another -- `touching`, not a clash, as exact mode does; its sweep "
+     "lists clashes only. An EXACT named pair waits off the frame: its "
+     "boolean and distance run on an `interference` background job on "
+     "copies of the two sides, and the call answers when it lands, so a "
+     "pair of modelled threads (seconds of helicoids) holds neither the "
+     "window nor other clients; a pair whose surfaces the meshes prove "
+     "apart is weighed with no boolean. On an assembly every pair names its "
+     "sides `a_name`/`b_name` (and `a`/`b`, the same labels) plus "
+     "`a_id`/`b_id` when both are occurrences of this assembly — the "
+     "vocabulary run_motion_study and contact_report use. WHERE: an exact "
+     "clash (named pair or sweep) carries `centroid_mm` and "
+     "`bbox_min_mm`/`bbox_max_mm`, the overlap solid's centre and world "
+     "bounds in millimetres, and where it is several pieces apart `sites` "
+     "[{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] (largest first, "
+     "at most 16 of `site_count`): the centroid of pieces apart lies "
+     "between them; a named mesh pair that is apart gives the meshes' "
+     "`distance_mm`, good to `tolerance_mm` (both deflections), as a "
+     "mesh-mode clearance requirement reads it; a mesh check knows only "
+     "THAT they overlap, so "
+     "its sweep entries carry `within_min_mm`/`within_max_mm` instead — the "
+     "region the two sides' boxes share, which holds the overlap somewhere. "
+     "DESIGNED overlaps are relieved by the exact check and reported apart "
+     "(docs/inspect/README.md#designed-overlaps): an engaged thread "
+     "(`engaged_thread_pairs`), a ring in its groove (`ring_grip_pairs`) "
+     "and a PRESS FIT — two coaxial round faces, one inside the other, whose "
+     "size bands (a tolerance, a bearing's ISO 492 band, read at the printed "
+     "size on a printed part) allow the interference: a named pair gives "
+     "`press_fit_pairs` and `press_fits` [{fit, diameter_mm, "
+     "interference_mm, max_interference_mm, engaged_length_mm, "
+     "volume_mm3}], the exact sweep a top-level `press_fits` [{a, b, fits, "
+     "volume_mm3}]. A round overlap beside a banded face that is NOT a fit "
+     "(past the band, a clearance fit, no band on one side, off-axis) stays "
+     "a clash with `press_fit_refused` [{fit, reason, excess_mm?}]. A SNAP "
+     "HOOK's nose (a SnapHook feature's) through the other part is relieved "
+     "too, since the hook bends out of the way by exactly its depth: "
+     "`snap_engagements` [{hook, hook_id, depth_mm (how far the other part "
+     "reaches into the nose, at most undercut_mm), volume_mm3, at_mm}] and "
+     "`snap_volume_mm3`; what is left past the nose, deeper than the hook "
+     "bends or on its beam, stays a clash with `snap_refused` [{hook, "
+     "reason, volume_mm3}]. Mesh "
+     "mode relieves none of these, and says so in `relieves`. On a part, a "
+     "MESH body's pair is intersected off the triangles by manifold, exact "
+     "to the mesh (`mode` mesh, `tolerance_mm` the B-Rep side's "
+     "tessellation); an open mesh is refused.",
+     "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, "
+     "deadline_s?:number, touch_tol?:number, leaves?:bool, "
+     "confirm?:'exact'"},
+    {"contact_report",
+     "Contact graph: connected components (len 1 = one connected "
+     "structure), per-pair state/distance, near_misses (gap <= near_tol, "
+     "default 1.0 mm), clashes. near_tol and touch_tol are both MILLIMETRES "
+     "(touch_tol defaults to 0.001, and splits touching from clear). Bounded "
+     "like the interference sweep "
+     "(closest-first up to max_pairs 4000 / deadline_s 20 s, with the coverage "
+     "in the "
+     "response). Assembly tab: over occurrences, plus "
+     "intended-vs-realized mate diffs when mates exist. Part tab: over the "
+     "part's BODIES — catches a bracket floating inside one part, which "
+     "the occurrence-level sweep cannot see. Each CLASH also carries "
+     "`centroid_mm` and `bbox_min_mm`/`bbox_max_mm` (world millimetres): "
+     "WHERE the solid-in-solid is, so a pair of names and a volume is not "
+     "the whole answer; an overlap in several pieces apart also carries "
+     "`sites` [{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] "
+     "(largest first, at most 16 of `site_count`). A pair whose "
+     "two shapes carry more than `exact_face_budget` faces between them "
+     "(default 20000 — an imported mesh is one face per TRIANGLE) is NOT "
+     "checked and is listed in `not_checked` with its face count: the "
+     "deadline stops new dispatches and cannot preempt a boolean already "
+     "running, so one such pair does not slow the sweep down, it hangs it. "
+     "A PRESS FIT the bands allow is relieved, not a clash: its pair is "
+     "`touching` and carries `press_fits`, and `press_fits` lists every one "
+     "(docs/tolerances/README.md#press-fits); a clash beside a banded round "
+     "face carries `press_fit_refused` saying why it is not a fit. "
+     "mode 'mesh' screens every pair on the tessellation first: a pair "
+     "whose triangles cross goes to the exact boolean, and one whose "
+     "triangles do not has its exact distance measured, which settles it "
+     "without a boolean when it is positive and neither side is inside "
+     "the other (`checked`: distance | boolean per pair, `mesh_cleared` "
+     "the count settled by distance). The answer is the exact one either "
+     "way: same states, distances, clashes and press fits. {async: true} runs "
+     "it as a background job (`contact` in "
+     "background_jobs, one at a time) and answers `job`: contact_status "
+     "{job} reports progress and then the report, cancel_background_job "
+     "{kind: 'contact'} stops it. The job is cancelled when the connection "
+     "that started it closes, unless `outlive_client: true`.",
+     "async, deadline_s, exact_face_budget, max_pairs, mode, near_tol, "
+     "outlive_client, touch_tol",
+     remote::NoFlags,
+     "clash?:bool, clashes?:{a:string, a_id:int, b:string, b_id:int, "
+     "bbox_max_mm:number[], bbox_min_mm:number[], centroid_mm:number[], "
+     "engaged_thread_pairs:int, press_fit_pairs:int, "
+     "press_fit_refused?:object[], snap_engagements?:object[], "
+     "snap_volume_mm3?:number, snap_refused?:object[], ring_grip_pairs:int, "
+     "ring_grip_volume_mm3:number, site_count?:int, sites?:object[], "
+     "thread_engagement_volume_mm3:number, "
+     "volume_mm3:number}[], components?:string[][], connected?:bool, "
+     "elapsed_s?:number, mode?:string, near_misses?:{a:string, "
+     "a_id:int, b:string, b_id:int, distance:number}[], "
+     "near_tol?:number, occurrences?:int, pairs?:{a:string, a_id?:int, "
+     "b:string, b_id?:int, distance:number, press_fit_volume_mm3?:number, "
+     "press_fits?:object[], state:string, volume_mm3:number, "
+     "press_fit_refused?:object[], snap_engagements?:object[], "
+     "snap_volume_mm3?:number, snap_refused?:object[], checked?:string}[], "
+     "pairs_box_cleared?:int, pairs_checked?:int, "
+     "press_fits?:{a:string, a_id:int, b:string, b_id:int, "
+     "fits:object[], volume_mm3:number}[], receipt?:{claims:object[], "
+     "schema:string, standing:string, summary:string}, "
+     "touch_tol?:number, unmated_contacts?:{a:string, b:string}[], "
+     "unrealized_mates?:{id:int, mate:string}[], bodies?:int, "
+     "scope?:string, pairs_unchecked?:int, truncated?:bool, "
+     "truncation?:string, deflection_mm?:number, mesh_cleared?:int, "
+     "job?:int, kind?:string, outlives_client?:bool, running?:bool, "
+     "started?:bool, not_checked?:any"},
+    {"contact_status",
+     "An async contact_report by its `job` id, from any tab: {job, kind, "
+     "label, running: true, fraction, elapsed_seconds, cancellable, "
+     "cancel_requested, outlives_client} while it runs; {running: false, "
+     "outcome (done|cancelled|failed), seconds, error?, cancel_reason?, "
+     "report?} once it has ended, `report` being exactly what the "
+     "synchronous call would have answered (a cancelled run keeps none). "
+     "An id that names no contact job is refused, naming those there are.",
+     "job", remote::NoFlags,
+     "cancel_requested?:bool, cancellable?:bool, "
+     "elapsed_seconds?:number, fraction?:number, job:int, kind:string, "
+     "label?:string, outlives_client?:bool, running:bool, "
+     "outcome?:string, seconds?:number, error?:string, "
+     "cancel_reason?:string, report?:object"},
+};
+std::span<const MethodDoc> ContactMethodDocs() { return ContactMethods; }
+
+namespace {
+
+// --- contact_report
+// (docs/inspect/README.md#clashes-contact-and-floating-parts)
+//
+// Two halves, so the second can run as a job: GATHER (main thread: the
+// tab's bodies, placed in world space, their boxes, the mates) and SWEEP
+// (pure: the pairs, the union-find, the response). An async report gathers
+// DEEP COPIES (CADShape::DetachedUnlocated), because the frame may mesh the
+// document's own shapes while the worker reads them
+// (docs/ui/long-operations.md).
+
+// One node of the contact graph: a body on a part tab, a top-level
+// occurrence's whole flattened subtree on an assembly tab.
+struct ContactEnt {
+  std::string name;
+  uint64_t id = 0;          // the occurrence's; 0 on the bodies scope
+  std::vector<Body> bodies; // placed in world space
+  glm::dvec3 min{0.0}, max{0.0};
+  size_t faces = 0; // how heavy an exact boolean against it would be
+};
+
+struct ContactSweep {
+  bool bodiesScope = false;
+  bool mesh = false; // mode: "mesh" — screen on triangles first
+  std::vector<ContactEnt> ents;
+  json skipped = json::array();
+  double touchTol = 1e-3, nearTol = 1.0, deadline = 20.0;
+  size_t maxPairs = 4000, faceBudget = 20000;
+  // For the intended-vs-realized diff (assembly scope, mates present).
+  struct MateRef {
+    std::string name;
+    uint64_t id = 0, a = 0, b = 0;
+  };
+  std::vector<MateRef> mates;
+  std::map<uint64_t, std::string> occNames;
+  bool copies = false; // the bodies are this sweep's own (an async run)
+  // Tests only: how long each pair of an ASYNC run waits before it is
+  // checked (LOBOLE_TEST_CONTACT_PAIR_MS), so a smoke can watch a run in
+  // progress and cancel it before it ends, on any machine. A cancel ends
+  // the wait.
+  int pairDelayMs = 0;
+};
+
+// The parameters, read and checked before anything is gathered or started:
+// a refused call changes nothing
+// (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+ContactSweep ContactParams(const RpcParams& p) {
+  ContactSweep sw;
+  sw.touchTol = p.value("touch_tol", 1e-3);
+  sw.nearTol = p.value("near_tol", 1.0);
+  sw.maxPairs = p.value("max_pairs", size_t{4000});
+  sw.deadline = p.value("deadline_s", 20.0);
+  sw.faceBudget = p.value("exact_face_budget", size_t{20000});
+  const std::string mode = p.value("mode", std::string("exact"));
+  if (mode != "exact" && mode != "mesh")
+    throw std::runtime_error("contact_report mode '" + mode +
+                             "' is not one of: exact, mesh");
+  sw.mesh = mode == "mesh";
+  return sw;
+}
+
+// What the gather keeps of a body: the body itself on the synchronous path,
+// a deep copy at the same placement on an async one.
+Body ContactBody(const Body& b, const CADShape& placed, bool copy) {
+  Body nb = b;
+  nb.shape = copy ? placed.DetachedUnlocated().LocatedLike(placed) : placed;
+  return nb;
+}
+
+// An exact interference of two named sides, handed off the frame
+// (ParkInspectionRequest): set around the parking call into the handler,
+// which then resolves the pair and deep-copies its bodies (ContactBody) on
+// the main thread, leaves the boolean and the distance in `compute` for a
+// worker, and answers nothing itself.
+struct OffFrameInterference {
+  std::function<json()> compute;
+  std::string label;
+  // Answered on the frame (MeshesProveApart): no job is started.
+  std::optional<json> answered;
+};
+thread_local OffFrameInterference* g_offFrame = nullptr;
+
+// check_insertion, read and checked on the frame and parked on a job
+// (ParkInspectionRequest): what the job runs, on copies of both sides.
+struct OffFrameInsertion {
+  std::function<json(const std::atomic<bool>&, std::atomic<double>&)> compute;
+  std::string label;
+  std::string kind = "insertion"; // the job's
+};
+thread_local OffFrameInsertion* g_offFrameInsertion = nullptr;
+
+// The named-pair exact answer, from the pair's bodies: `base` carries what
+// the handler already knows (the mode, the sides' names). Pure, so a worker
+// may run it on deep copies; it forgets their meshes after.
+json ExactPairAnswer(const std::vector<Body>& a, const std::vector<Body>& b,
+                     double touchTol, json base, bool copies) {
+  const auto c =
+      Measure::ContactBetween(a, glm::dmat4(1.0), b, glm::dmat4(1.0));
+  if (copies)
+    for (const std::vector<Body>* side : {&a, &b})
+      for (const Body& x : *side)
+        collide::Forget(x.shape);
+  if (!c)
+    throw std::runtime_error(
+        "interference check failed — an OpenCASCADE boolean/extrema "
+        "threw, usually on an invalid or empty body; run "
+        "check_geometry on both sides");
+  json out = std::move(base);
+  out["clash"] = c->volume > 1e-9;
+  out["volume_mm3"] = c->volume;
+  out["distance"] = c->distance;
+  out["state"] = ContactState(*c, touchTol);
+  AddOverlapSite(out, *c);
+  return out;
+}
+
+// The handler's exact named pair: computed here, or -- parked -- packed for a
+// worker on deep copies, the request answered when it lands.
+// Do the sides' cached meshes prove every body pair apart -- each pair's
+// tessellations further apart than both deflections and the contact fuzz?
+// Then no boolean runs (ContactBetween skips it on the same proof), and the
+// exact answer is the distance pass on the meshes already cached, which the
+// worker would have to build again on its copies.
+bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
+                      double touchTol) {
+  constexpr double kFuzz = 1.0e-3; // Measure.cpp's kContactFuzz
+  const double margin = std::max(kFuzz, touchTol);
+  for (const Body& x : a)
+    for (const Body& y : b) {
+      if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
+        continue;
+      // Stops at the first triangle pair within reach: a pair that is not
+      // apart (most named pairs a caller still asks exactly) costs little.
+      if (collide::WithinTolerance(x.shape, glm::dmat4(1.0), y.shape,
+                                   glm::dmat4(1.0), margin))
+        return false;
+    }
+  return true;
+}
+
+json ExactPair(const std::vector<Body>& a, const std::vector<Body>& b,
+               double touchTol, json base, const std::string& label) {
+  // Proven apart by the meshes, answered here: a job on deep copies costs
+  // their tessellation and a frame's round trip, 0.15 s a pair, for a
+  // boolean nobody runs (docs/inspect/README.md#a-pair-the-meshes-prove-apart).
+  if (g_offFrame == nullptr)
+    return ExactPairAnswer(a, b, touchTol, std::move(base), false);
+  if (MeshesProveApart(a, b, touchTol)) {
+    g_offFrame->answered =
+        ExactPairAnswer(a, b, touchTol, std::move(base), false);
+    return json::object(); // the parked request answers instead
+  }
+  std::vector<Body> ca, cb;
+  for (const Body& x : a)
+    ca.push_back(ContactBody(x, x.shape, true));
+  for (const Body& x : b)
+    cb.push_back(ContactBody(x, x.shape, true));
+  g_offFrame->label = label;
+  g_offFrame->compute = [ca = std::move(ca), cb = std::move(cb), touchTol,
+                         base = std::move(base)]() {
+    return ExactPairAnswer(ca, cb, touchTol, base, true);
+  };
+  return json::object(); // the parked request answers instead
+}
+
+void GatherContactBodies(ContactSweep& sw, const Document& doc) {
+  sw.bodiesScope = true;
+  for (const Body& b : doc.GetBodies()) {
+    if (b.reference)
+      continue; // a derived ghost is not this part's matter
+    ContactEnt e;
+    e.name = b.name;
+    e.bodies.push_back(ContactBody(b, b.shape, sw.copies));
+    if (!Measure::WorldBounds(e.bodies, glm::dmat4(1.0), e.min, e.max)) {
+      sw.skipped.push_back(b.name);
+      continue;
+    }
+    e.faces = static_cast<size_t>(e.bodies.front().shape.FaceCount());
+    sw.ents.push_back(std::move(e));
+  }
+}
+
+// A5: one node per TOP-LEVEL occurrence, whose geometry is its whole
+// flattened subtree in world space. That is what makes "is the gangway
+// attached to the dock" a question about two nodes and the hinges between
+// them, instead of thirty parts — and the reason a clash BETWEEN two parts
+// inside one sub-assembly does not appear here: it belongs to that
+// assembly's own report, on its own tab.
+void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
+  std::map<uint64_t, std::vector<Body>> byRoot;
+  for (const assembly::FlatInstance& inst : ui::FlattenActiveAssembly(state)) {
+    if (!inst.visible)
+      continue;
+    for (const Body& b : inst.part->GetBodies()) {
+      // A derived ghost is not the occurrence's matter: the gripper body
+      // carrying a copy of the servo it was drawn on reported a 15 cm3
+      // clash with that servo — its own ghost.
+      if (b.reference)
+        continue;
+      byRoot[inst.rootOccurrenceId].push_back(
+          ContactBody(b, b.shape.Transformed(inst.world), sw.copies));
+    }
+  }
+  for (const Occurrence& o : state.assembly->GetOccurrences()) {
+    sw.occNames[o.id] = o.name;
+    if (!o.visible || state.assembly->OccurrenceSuppressed(o.id))
+      continue;
+    const auto it = byRoot.find(o.id);
+    ContactEnt e;
+    e.name = o.name;
+    e.id = o.id;
+    if (it != byRoot.end())
+      e.bodies = it->second;
+    if (e.bodies.empty() ||
+        !Measure::WorldBounds(e.bodies, glm::dmat4(1.0), e.min, e.max)) {
+      sw.skipped.push_back(o.name); // nothing resolvable under it
+      continue;
+    }
+    for (const Body& b : e.bodies)
+      e.faces += static_cast<size_t>(b.shape.FaceCount());
+    sw.ents.push_back(std::move(e));
+  }
+  for (const Mate& mt : state.assembly->GetMates())
+    sw.mates.push_back({mt.name, mt.id, mt.a.occurrenceId, mt.b.occurrenceId});
+}
+
+// The mesh screen: whether the tessellations of the two sides cross, or one
+// lies inside the other (collide::Overlap). A pair whose triangles cross is
+// overlapping to within the deflection and goes straight to the boolean,
+// which weighs it; one whose triangles do not is asked for its exact
+// distance first (Measure::ClearanceBetween), and needs no boolean when
+// that proves it apart.
+bool MeshCrosses(const ContactEnt& a, const ContactEnt& b, double& deflection) {
+  for (const Body& x : a.bodies) {
+    if (!x.shape.IsValid())
+      continue;
+    for (const Body& y : b.bodies) {
+      if (!y.shape.IsValid())
+        continue;
+      const collide::Result r =
+          collide::Overlap(x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0));
+      deflection = std::max(deflection, r.deflection);
+      // Touching too: a seated pair is in contact, and the boolean is
+      // what says so exactly.
+      if (r.intersects || r.touching)
+        return true;
+    }
+  }
+  return false;
+}
+
+json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
+                     std::atomic<double>* fraction) {
+  std::vector<ContactEnt>& ents = sw.ents;
+  // Every mesh built HERE, one thread, before the workers start: building
+  // one writes a triangulation onto the shape, and the workers' extrema read
+  // those shapes (core/Parallel.h). ExactDistance asks for them in both
+  // modes.
+  // (Side by side where they share no topology: collide::WarmAll.)
+  {
+    std::vector<const CADShape*> shapes;
+    for (const ContactEnt& e : ents)
+      for (const Body& b : e.bodies)
+        if (b.shape.IsValid())
+          shapes.push_back(&b.shape);
+    collide::WarmAll(shapes);
+  }
+
+  std::vector<size_t> parent(ents.size());
+  for (size_t i = 0; i < parent.size(); ++i)
+    parent[i] = i;
+  const std::function<size_t(size_t)> find = [&](size_t i) -> size_t {
+    return parent[i] == i ? i : parent[i] = find(parent[i]);
+  };
+  json pairs = json::array(), nearMisses = json::array(),
+       clashes = json::array(), pressFits = json::array();
+  std::set<std::pair<uint64_t, uint64_t>> touchingIds;
+  // Closest first, and bounded: on a 253-occurrence arm this is 31,878
+  // pairs, and the ones sharing a PCB all pass the box test.
+  std::vector<glm::dvec3> mins, maxs;
+  for (const ContactEnt& e : ents) {
+    mins.push_back(e.min);
+    maxs.push_back(e.max);
+  }
+  // The deadline stops new DISPATCHES; a boolean already running cannot be
+  // preempted. That is fine between parts and useless against a mesh
+  // import, where one pair is not slow but effectively unbounded: an STL
+  // arrives as one planar face per triangle, and two 54k-face bodies took a
+  // documented sweep past ten minutes with a deadline_s of 20 set. So the
+  // heavy pairs are not started, and the report says which -- a sweep that
+  // quietly never returns is worse than one that says what it did not check.
+  json tooHeavy = json::array();
+  const auto heavy = [&](size_t i, size_t j) {
+    return sw.faceBudget > 0 && ents[i].faces + ents[j].faces > sw.faceBudget;
+  };
+  struct PairResult {
+    std::optional<Measure::SetContact> contact;
+    bool screened = false; // the mesh proved it clear: no boolean ran
+    bool apart = false;    // the oriented boxes proved it out of range
+  };
+  std::atomic<double> deflection{0.0};
+  std::atomic<size_t> screened{0};
+  SweepPlan plan = PlanSweep(mins, maxs, sw.nearTol, sw.maxPairs);
+  RunSweep(
+      plan, sw.deadline,
+      [&](size_t i, size_t j) -> PairResult {
+        PairResult r;
+        for (int waited = 0; waited < sw.pairDelayMs; waited += 10) {
+          if (cancel != nullptr && cancel->load())
+            break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (heavy(i, j))
+          return r;
+        // The bodies scope's second prefilter, for what the first cannot
+        // reject: a long slanted member's axis-aligned box is mostly air,
+        // so on a space frame nearly every pair survives it and pays for an
+        // exact boolean. An oriented box follows the member.
+        if (sw.bodiesScope &&
+            Measure::SeparatedByOBB(ents[i].bodies, glm::dmat4(1.0),
+                                    ents[j].bodies, glm::dmat4(1.0),
+                                    sw.nearTol)) {
+          r.apart = true;
+          return r;
+        }
+        if (sw.mesh) {
+          double d = 0.0;
+          const bool crosses = MeshCrosses(ents[i], ents[j], d);
+          double seen = deflection.load(std::memory_order_relaxed);
+          while (d > seen && !deflection.compare_exchange_weak(
+                                 seen, d, std::memory_order_relaxed))
+            ;
+          if (!crosses) {
+            r.contact =
+                Measure::ClearanceBetween(ents[i].bodies, glm::dmat4(1.0),
+                                          ents[j].bodies, glm::dmat4(1.0));
+            if (r.contact) {
+              r.screened = true;
+              screened.fetch_add(1, std::memory_order_relaxed);
+              return r;
+            }
+          }
+        }
+        r.contact = Measure::ContactBetween(ents[i].bodies, glm::dmat4(1.0),
+                                            ents[j].bodies, glm::dmat4(1.0));
+        return r;
+      },
+      [&](size_t i, size_t j, const PairResult& r) {
+        const auto sides = [&](json& o) {
+          // The ids as well as the names: sixteen occurrences answer to
+          // "ISO 4762 M3x10", and a reported pair that cannot say WHICH
+          // one sends a caller hunting through list_occurrences.
+          if (!sw.bodiesScope) {
+            o["a_id"] = ents[i].id;
+            o["b_id"] = ents[j].id;
+          }
+        };
+        if (r.apart)
+          return;
+        if (!r.contact) {
+          if (heavy(i, j)) {
+            json h{{"a", ents[i].name},
+                   {"b", ents[j].name},
+                   {"faces", ents[i].faces + ents[j].faces},
+                   {"why", "an exact boolean between these two would not "
+                           "finish inside any deadline; measure them with "
+                           "mode 'mesh', or raise exact_face_budget"}};
+            sides(h);
+            tooHeavy.push_back(std::move(h));
+          }
+          return;
+        }
+        const Measure::SetContact& c = *r.contact;
+        const char* st = ContactState(c, sw.touchTol);
+        json pair{{"a", ents[i].name}, {"b", ents[j].name}};
+        sides(pair);
+        pair["state"] = st;
+        pair["distance"] = c.distance;
+        pair["volume_mm3"] = c.volume;
+        if (sw.mesh)
+          pair["checked"] = r.screened ? "distance" : "boolean";
+        AddPressFits(pair, c);
+        pairs.push_back(std::move(pair));
+        if (!c.pressFits.empty()) {
+          json fit{{"a", ents[i].name}, {"b", ents[j].name}};
+          sides(fit);
+          fit["fits"] = PressFitsJson(c);
+          fit["volume_mm3"] = c.pressFitVolume;
+          pressFits.push_back(std::move(fit));
+        }
+        if (std::string_view(st) != "clear") {
+          parent[find(i)] = find(j);
+          touchingIds.insert({std::min(ents[i].id, ents[j].id),
+                              std::max(ents[i].id, ents[j].id)});
+        }
+        if (std::string_view(st) == "clash") {
+          json clash{{"a", ents[i].name}, {"b", ents[j].name}};
+          sides(clash);
+          clash["volume_mm3"] = c.volume;
+          AddOverlapSite(clash, c);
+          clashes.push_back(std::move(clash));
+        } else if (c.distance > sw.touchTol && c.distance <= sw.nearTol) {
+          json miss{{"a", ents[i].name}, {"b", ents[j].name}};
+          sides(miss);
+          miss["distance"] = c.distance;
+          nearMisses.push_back(std::move(miss));
+        }
+      },
+      cancel, fraction, /*booleans=*/!sw.mesh);
+
+  std::map<size_t, std::vector<std::string>> comps;
+  for (size_t i = 0; i < ents.size(); ++i)
+    comps[find(i)].push_back(ents[i].name);
+  std::vector<std::vector<std::string>> componentList;
+  for (auto& [root, names] : comps)
+    componentList.push_back(std::move(names));
+  std::sort(componentList.begin(), componentList.end(),
+            [](const auto& a, const auto& b) { return a.size() > b.size(); });
+  json out = {{"connected", componentList.size() <= 1},
+              {"components", componentList},
+              {"pairs", pairs},
+              {"near_misses", nearMisses},
+              {"clashes", clashes},
+              {"clash", !clashes.empty()},
+              {"press_fits", pressFits},
+              {"touch_tol", sw.touchTol},
+              {"near_tol", sw.nearTol},
+              {"mode", sw.mesh ? "mesh" : "exact"}};
+  if (sw.mesh) {
+    out["mesh_cleared"] = screened.load();
+    out["deflection_mm"] = deflection.load();
+  }
+  AttachSweepCoverage(out, plan, ents.size(), sw.maxPairs, sw.deadline,
+                      tooHeavy.size());
+  if (sw.bodiesScope) {
+    out.erase("occurrences");
+    out["scope"] = "bodies";
+    out["bodies"] = ents.size();
+  }
+  if (!sw.skipped.empty())
+    out["skipped"] = sw.skipped;
+  if (!tooHeavy.empty())
+    out["not_checked"] = tooHeavy;
+  // Intended vs realized: only meaningful when the assembly HAS mates — in
+  // a fixed-occurrence assembly every touching pair is "unmated".
+  if (!sw.bodiesScope && !sw.mates.empty()) {
+    json unrealized = json::array(), unmated = json::array();
+    std::set<std::pair<uint64_t, uint64_t>> mated;
+    for (const ContactSweep::MateRef& mt : sw.mates) {
+      const auto key =
+          std::make_pair(std::min(mt.a, mt.b), std::max(mt.a, mt.b));
+      mated.insert(key);
+      if (touchingIds.find(key) == touchingIds.end())
+        unrealized.push_back({{"mate", mt.name}, {"id", mt.id}});
+    }
+    for (const auto& [ia, ib] : touchingIds)
+      if (mated.find({ia, ib}) == mated.end()) {
+        const auto a = sw.occNames.find(ia), b = sw.occNames.find(ib);
+        if (a != sw.occNames.end() && b != sw.occNames.end())
+          unmated.push_back({{"a", a->second}, {"b", b->second}});
+      }
+    out["unrealized_mates"] = unrealized;
+    out["unmated_contacts"] = unmated;
+  }
+  // An async run meshed its own copies; their cache entries go with them
+  // (collide::Forget says why).
+  if (sw.copies)
+    for (const ContactEnt& e : ents)
+      for (const Body& b : e.bodies)
+        collide::Forget(b.shape);
+  return out;
+}
+
+// An async contact_report: the sweep on a `contact` job. The report lands in
+// AppState::contactReports by job id for contact_status to hand back.
+uint64_t StartContactJob(ui::AppState& state, std::shared_ptr<ContactSweep> sw,
+                         uint64_t owner) {
+  struct Run {
+    std::shared_ptr<ContactSweep> sweep;
+    json report;
+  };
+  auto run = std::make_shared<Run>();
+  run->sweep = std::move(sw);
+  auto bg = std::make_unique<ui::BackgroundJob>();
+  bg->kind = "contact";
+  bg->label = std::string("Contact report (") +
+              (run->sweep->bodiesScope ? "bodies" : "occurrences") + ", " +
+              std::to_string(run->sweep->ents.size()) + ")";
+  bg->cancellable = true;
+  bg->owner = owner;
+  bg->fraction.store(0.0); // the share of pairs checked: determinate
+  ui::BackgroundJob* raw = bg.get();
+  bg->thread = std::thread([run, raw]() {
+    ArmOccSignalHandlers();
+    try {
+      run->report = RunContactSweep(*run->sweep, &raw->cancel, &raw->fraction);
+    } catch (const Standard_Failure& e) {
+      raw->error =
+          e.GetMessageString() ? e.GetMessageString() : "OpenCASCADE failure";
+    } catch (const std::exception& e) {
+      raw->error = e.what();
+    }
+    run->sweep.reset();    // the copies go on the worker, not on the frame
+    raw->done.store(true); // last
+  });
+  bg->finish = [run, raw](ui::AppState& s) {
+    // A cancelled run's report is a prefix nobody asked for: it ends as
+    // `cancelled` (the registry records it) and keeps nothing.
+    if (!raw->cancel.load() && !run->report.is_null()) {
+      s.contactReports[raw->id] = std::move(run->report);
+      // The last few, as finishedJobs keeps: a status asked just after the
+      // end answers, and a session of async reports does not grow forever.
+      while (s.contactReports.size() > 8)
+        s.contactReports.erase(s.contactReports.begin());
+    }
+    return true;
+  };
+  return ui::StartBackgroundJob(state, std::move(bg)).id;
+}
+
+} // namespace
+
+namespace {
+
+// A parked exact interference: answered when its job lands.
+class InterferenceWait : public Parking {
+public:
+  struct Run {
+    std::function<json()> compute;
+    json answer;
+    std::string error;
+    std::atomic<bool> done{false};
+  };
+  explicit InterferenceWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json& answer) override {
+    if (!m_run->done.load(std::memory_order_acquire))
+      return Next::Wait;
+    if (!m_run->error.empty())
+      throw std::runtime_error(m_run->error);
+    answer = std::move(m_run->answer);
+    return Next::Answer;
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+
+} // namespace
+
+// A check_insertion, parked on an `insertion` job: the frame never waits on
+// it. Read and refused on the frame (a refused call starts no job).
+std::unique_ptr<Parking> ParkInsertionRequest(ui::AppState& state,
+                                              const std::string& m,
+                                              const RpcParams& p) {
+  OffFrameInsertion slot;
+  g_offFrameInsertion = &slot;
+  try {
+    (void)HandleContactRpc(state, state.document.get(), m, p);
+  } catch (...) {
+    g_offFrameInsertion = nullptr;
+    return nullptr; // the handler refuses it again, in its own words
+  }
+  g_offFrameInsertion = nullptr;
+  if (!slot.compute || !p.UnknownKeys().empty())
+    return nullptr;
+  auto run = std::make_shared<InterferenceWait::Run>();
+  auto bg = std::make_unique<ui::BackgroundJob>();
+  bg->kind = slot.kind;
+  bg->label =
+      slot.kind == "insertion" ? "Insertion (" + slot.label + ")" : slot.label;
+  bg->cancellable = true;
+  bg->fraction.store(0.0);
+  ui::BackgroundJob* raw = bg.get();
+  // Holds the job before it computes (tests only), so a smoke can watch it
+  // run while the instance answers other calls.
+  int holdMs = 0;
+  if (const char* ms = std::getenv("LOBOLE_TEST_INSERTION_MS"))
+    holdMs = std::max(0, std::atoi(ms));
+  bg->thread =
+      std::thread([run, raw, holdMs, compute = std::move(slot.compute)]() {
+        ArmOccSignalHandlers();
+        if (holdMs > 0)
+          std::this_thread::sleep_for(std::chrono::milliseconds(holdMs));
+        try {
+          run->answer = compute(raw->cancel, raw->fraction);
+        } catch (const Standard_Failure& e) {
+          run->error = std::string("check_insertion failed: ") +
+                       (e.GetMessageString() ? e.GetMessageString()
+                                             : "OpenCASCADE failure");
+        } catch (const std::exception& e) {
+          run->error = e.what();
+        }
+        run->done.store(true, std::memory_order_release);
+        raw->done.store(true); // last
+      });
+  bg->finish = [](ui::AppState&) { return true; };
+  ui::StartBackgroundJob(state, std::move(bg));
+  return std::make_unique<InterferenceWait>(std::move(run));
+}
+
+std::optional<NamedInterference> PrepareNamedInterference(ui::AppState& state,
+                                                          const json& params) {
+  if (!params.is_object() || params.size() != 2 || !params.contains("a") ||
+      !params.contains("b"))
+    return std::nullopt;
+  RpcParams p{params};
+  OffFrameInterference slot;
+  g_offFrame = &slot;
+  try {
+    (void)HandleContactRpc(state, state.document.get(), "interference", p);
+  } catch (...) {
+    g_offFrame = nullptr;
+    return std::nullopt; // the frame refuses it again, in its own words
+  }
+  g_offFrame = nullptr;
+  NamedInterference out;
+  if (slot.answered)
+    out.answered = std::move(slot.answered);
+  else if (slot.compute)
+    out.compute = std::move(slot.compute);
+  else
+    return std::nullopt;
+  return out;
+}
+
+std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
+                                               const std::string& m,
+                                               const json& request,
+                                               const RpcParams& p) {
+  if (m == "check_insertion" || m == "check_assembly_sequence")
+    return ParkInsertionRequest(state, m, p);
+  if (m == "compare_scan" || m == "set_scan_deviation")
+    return ParkScanCompareRequest(state, m, p);
+  if (m != "interference")
+    return nullptr;
+  try {
+    // A named pair, asked exactly. The sweep (no pair) and mesh mode answer
+    // on the frame: the one is bounded by its deadline and the other is
+    // milliseconds. A guarded call is checked where it is dispatched.
+    if (!request.is_object() || !request.contains("a") ||
+        !request.contains("b") || request.contains("expect_revision") ||
+        request.value("mode", json("exact")) != json("exact"))
+      return nullptr;
+    OffFrameInterference slot;
+    g_offFrame = &slot;
+    std::optional<json> unused;
+    try {
+      unused = HandleContactRpc(state, state.document.get(), m, p);
+    } catch (...) {
+      g_offFrame = nullptr;
+      return nullptr; // the handler refuses it again, in its own words
+    }
+    g_offFrame = nullptr;
+    // A key no handler read is refused by the server, before anything is
+    // started: a refused call starts no job.
+    if (slot.answered && p.UnknownKeys().empty()) {
+      auto run = std::make_shared<InterferenceWait::Run>();
+      run->answer = std::move(*slot.answered);
+      run->done.store(true, std::memory_order_release);
+      return std::make_unique<InterferenceWait>(std::move(run));
+    }
+    if (!slot.compute || !p.UnknownKeys().empty())
+      return nullptr;
+    auto run = std::make_shared<InterferenceWait::Run>();
+    run->compute = std::move(slot.compute);
+    // Holds the job before it computes (tests only), so a smoke can watch
+    // it run while the instance answers other calls.
+    int holdMs = 0;
+    if (const char* ms = std::getenv("LOBOLE_TEST_INTERFERENCE_MS"))
+      holdMs = std::max(0, std::atoi(ms));
+    auto bg = std::make_unique<ui::BackgroundJob>();
+    bg->kind = "interference";
+    bg->label = "Interference (" + slot.label + ")";
+    bg->cancellable = false; // one boolean: nothing to stop it between
+    ui::BackgroundJob* raw = bg.get();
+    bg->thread = std::thread([run, holdMs, raw]() {
+      ArmOccSignalHandlers();
+      if (holdMs > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(holdMs));
+      try {
+        run->answer = run->compute();
+      } catch (const Standard_Failure& e) {
+        run->error = std::string("interference check failed: ") +
+                     (e.GetMessageString() ? e.GetMessageString()
+                                           : "OpenCASCADE failure") +
+                     " — run check_geometry on both sides";
+      } catch (const std::exception& e) {
+        run->error = e.what();
+      }
+      run->compute = nullptr; // the copies go on the worker, not the frame
+      run->done.store(true, std::memory_order_release);
+      // Last, for the registry: without it the entry was never reaped, and
+      // background_jobs listed every exact interference ever asked as
+      // running until the app quit.
+      raw->done.store(true);
+    });
+    bg->finish = [](ui::AppState&) { return true; };
+    ui::StartBackgroundJob(state, std::move(bg));
+    return std::make_unique<InterferenceWait>(std::move(run));
+  } catch (...) {
+    g_offFrame = nullptr;
+    return nullptr;
+  }
+}
+
+namespace {
+const char* EntryName(bool positive) {
+  return positive ? "positive" : "negative";
+}
+} // namespace
+
+InsertionCall ReadInsertionCall(ui::AppState& state, const json& p,
+                                const std::vector<uint64_t>& a,
+                                const std::vector<uint64_t>& b) {
+  InsertionCall c;
+  if (state.assembly == nullptr)
+    throw std::runtime_error("check_insertion runs on an assembly: it slides "
+                             "one placed occurrence onto another");
+  const AssemblyDocument& asmDoc = *state.assembly;
+  if (!p.contains("entry") || !p.at("entry").is_string())
+    throw std::runtime_error(
+        "check_insertion needs `entry`, the side the part goes on from: "
+        "positive (from the axis direction's side), negative, or either");
+  const std::string entry = p.at("entry").get<std::string>();
+  if (entry == "positive")
+    c.opt.entry = Measure::InsertionEntry::Positive;
+  else if (entry == "negative")
+    c.opt.entry = Measure::InsertionEntry::Negative;
+  else if (entry == "either")
+    c.opt.entry = Measure::InsertionEntry::Either;
+  else
+    throw std::runtime_error("check_insertion: unknown entry '" + entry +
+                             "' (accepted: positive, negative, either)");
+  const auto number = [&](const char* key, double lo) -> std::optional<double> {
+    if (!p.contains(key))
+      return std::nullopt;
+    if (!p.at(key).is_number())
+      throw std::runtime_error(std::string("check_insertion: ") + key +
+                               " is a number, not " + p.at(key).dump());
+    const double v = p.at(key).get<double>();
+    if (!(v >= lo) || !std::isfinite(v))
+      throw std::runtime_error(std::string("check_insertion: ") + key +
+                               " is at least " + std::to_string(lo) + ", not " +
+                               p.at(key).dump());
+    return v;
+  };
+  if (auto v = number("allowance_mm", 0.0))
+    c.opt.allowanceMm = *v;
+  if (auto v = number("lead_in_mm", 0.0))
+    c.opt.leadInMm = *v;
+  for (const auto& [key, lo, out] :
+       {std::tuple{"samples", 2, &c.opt.samples},
+        std::tuple{"rotations", 1, &c.opt.rotations}}) {
+    if (!p.contains(key))
+      continue;
+    if (!p.at(key).is_number_integer() || p.at(key).get<int64_t>() < lo ||
+        p.at(key).get<int64_t>() > 4096)
+      throw std::runtime_error(std::string("check_insertion: ") + key +
+                               " is a whole number from " + std::to_string(lo) +
+                               " to 4096, not " + p.at(key).dump());
+    *out = static_cast<int>(p.at(key).get<int64_t>());
+  }
+  if (p.contains("mate") && p.contains("axis"))
+    throw std::runtime_error("check_insertion takes its axis from ONE of "
+                             "`mate` and `axis`, not both");
+  if (p.contains("axis")) {
+    const json& ax = p.at("axis");
+    const auto vec = [&](const char* key) {
+      if (!ax.is_object() || !ax.contains(key) || !ax.at(key).is_array() ||
+          ax.at(key).size() != 3 ||
+          !std::all_of(ax.at(key).begin(), ax.at(key).end(),
+                       [](const json& e) { return e.is_number(); }))
+        throw std::runtime_error(std::string("check_insertion: axis is "
+                                             "{origin_mm: [x, y, z], "
+                                             "direction: [x, y, z]} in the "
+                                             "assembly's frame; `") +
+                                 key + "` is missing or not three numbers");
+      return glm::dvec3(ax.at(key)[0].get<double>(),
+                        ax.at(key)[1].get<double>(),
+                        ax.at(key)[2].get<double>());
+    };
+    for (auto it = ax.begin(); ax.is_object() && it != ax.end(); ++it)
+      if (it.key() != "origin_mm" && it.key() != "direction")
+        throw std::runtime_error("check_insertion: unknown axis key '" +
+                                 it.key() +
+                                 "' (accepted: origin_mm, "
+                                 "direction)");
+    c.point = vec("origin_mm");
+    c.dir = vec("direction");
+    if (!(glm::length(c.dir) > 1e-9))
+      throw std::runtime_error("check_insertion: axis.direction has no "
+                               "length");
+    c.dir = glm::normalize(c.dir);
+    c.axisFrom = "axis";
+    return c;
+  }
+  const Mate* mate = nullptr;
+  if (p.contains("mate")) {
+    const json& v = p.at("mate");
+    if (v.is_number_integer())
+      mate = asmDoc.FindMateById(v.get<uint64_t>());
+    else if (v.is_string())
+      mate = UniqueNamed(
+          asmDoc.GetMates(), v.get<std::string>(), "check_insertion: mate",
+          [](const Mate& x) -> const std::string& { return x.name; },
+          [](const Mate& x) { return x.id; });
+    if (mate == nullptr)
+      throw std::runtime_error("check_insertion: no mate " + v.dump() +
+                               " (a mate id or name, see list_mates)");
+  } else {
+    // The one mate joining the two, when there is exactly one: a connector
+    // on the side or on anything inside it.
+    const auto inside = [](const Connector& c,
+                           const std::vector<uint64_t>& side) {
+      return c.occurrenceId == side.front() &&
+             c.innerPath.size() + 1 >= side.size() &&
+             std::equal(side.begin() + 1, side.end(), c.innerPath.begin());
+    };
+    int n = 0;
+    for (const Mate& m : asmDoc.GetMates())
+      if ((inside(m.a, a) && inside(m.b, b)) ||
+          (inside(m.a, b) && inside(m.b, a))) {
+        mate = &m;
+        n++;
+      }
+    if (n != 1)
+      throw std::runtime_error(
+          std::string("check_insertion: ") +
+          (n == 0 ? "no mate joins a and b" : "several mates join a and b") +
+          ", so name the axis: `mate` (an id or name) or `axis` "
+          "{origin_mm, direction}");
+  }
+  if (mate->type != MateType::Revolute && mate->type != MateType::Cylindrical &&
+      mate->type != MateType::Slider && mate->type != MateType::Fastened)
+    throw std::runtime_error("check_insertion: mate '" + mate->name +
+                             "' has no axis to slide along (accepted: "
+                             "revolute, cylindrical, slider, fastened -- "
+                             "the axis is its frame's Z)");
+  const auto frame =
+      ui::ConnectorWorldFrame(state, mate->a, mate->joint.has_value());
+  if (!frame)
+    throw std::runtime_error("check_insertion: mate '" + mate->name +
+                             "' has no frame to read its axis from");
+  c.point = glm::dvec3((*frame)[3]);
+  c.dir = glm::normalize(glm::dvec3((*frame)[2]));
+  c.axisFrom = "mate '" + mate->name + "'";
+  return c;
+}
+
+json InsertionJson(const Measure::InsertionReport& r,
+                   const std::string& axisFrom) {
+  const Measure::InsertionTry& b = r.best;
+  json tries = json::array();
+  for (const Measure::InsertionTry& t : r.tries)
+    tries.push_back({{"entry", EntryName(t.positive)},
+                     {"rotation_deg", t.rotationDeg},
+                     {"seats", t.seats},
+                     {"complete", t.complete},
+                     {"pass", t.pass},
+                     {"interfering_mm", t.interferingMm},
+                     {"excess_mm", t.excessMm},
+                     {"deeper_mm", t.deeperMm}});
+  return {{"pass", r.pass},
+          {"entry", EntryName(b.positive)},
+          {"rotation_deg", b.rotationDeg},
+          {"travel_mm", b.travelMm},
+          {"interfering_mm", b.interferingMm},
+          {"press_mm", b.pressMm},
+          {"excess_mm", b.excessMm},
+          {"lead_in_mm", r.leadInMm},
+          {"from_mm", b.fromMm},
+          {"deeper_mm", b.deeperMm},
+          {"worst_depth_mm", b.worstDepthMm},
+          {"worst_volume_mm3", b.worstVolumeMm3},
+          {"step_mm", r.stepMm},
+          {"samples", r.samples},
+          {"allowance_mm", r.allowanceMm},
+          {"axis_point_mm", {r.axisPoint.x, r.axisPoint.y, r.axisPoint.z}},
+          {"axis_dir", {r.axisDir.x, r.axisDir.y, r.axisDir.z}},
+          {"axis_from", axisFrom},
+          {"tries", tries},
+          {"slice_mm", r.sliceMm},
+          {"bands", {{"moving", r.bandsMoving}, {"fixed", r.bandsFixed}}},
+          {"pairs_read", r.pairsRead},
+          {"seconds",
+           {{"sections", r.sectionsSeconds},
+            {"pairs", r.pairsSeconds},
+            {"confirm", r.confirmSeconds}}},
+          {"confirm",
+           r.confirm.ran
+               ? json{{"at_mm", r.confirm.atMm},
+                      {"expected_overlap", r.confirm.expectedOverlap},
+                      {"expected_gap", r.confirm.expectedGap},
+                      {"overlaps", r.confirm.overlaps},
+                      {"volume_mm3", r.confirm.volumeMm3},
+                      {"gap_mm", r.confirm.gapMm >= 0.0 ? json(r.confirm.gapMm)
+                                                        : json(nullptr)},
+                      {"agrees", r.confirm.agrees}}
+               : json(nullptr)}};
+}
+
+std::string NoMatterWhy(ui::AppState& state,
+                        const std::vector<uint64_t>& chain) {
+  if (chain.size() == 1)
+    return NoMatterWhy(state, chain.front());
+  std::string why;
+  const Occurrence* o =
+      ui::OccurrenceAtChain(state, *state.assembly, chain, &why);
+  if (o == nullptr)
+    return why;
+  if (!ui::OccurrenceChainBodies(state, chain).empty())
+    return {};
+  return "'" + o->name + "' (" + ChainText(chain) +
+         ") places no visible matter: it or what holds it is hidden, or its "
+         "part has no bodies";
+}
+
+std::string NoMatterWhy(ui::AppState& state, uint64_t occurrenceId) {
+  const Occurrence* o =
+      state.assembly ? state.assembly->FindById(occurrenceId) : nullptr;
+  const std::string name =
+      o ? "'" + o->name + "'" : "occurrence " + std::to_string(occurrenceId);
+  if (o && !o->visible)
+    return name + " is hidden: a hidden occurrence places no matter";
+  size_t leaves = 0, shown = 0, bodies = 0;
+  bool framesOnly = true;
+  for (const assembly::FlatInstance& inst : ui::FlattenActiveAssembly(state)) {
+    if (inst.rootOccurrenceId != occurrenceId || inst.part == nullptr)
+      continue;
+    leaves++;
+    if (!inst.visible)
+      continue;
+    shown++;
+    for (const Body& b : inst.part->GetBodies())
+      if (!b.reference)
+        bodies++;
+    for (const auto& f : inst.part->GetFeatures())
+      if (dynamic_cast<const FrameFeature*>(f.get()) == nullptr)
+        framesOnly = false;
+  }
+  if (bodies > 0)
+    return {};
+  if (leaves == 0)
+    return name + " places no part";
+  if (shown == 0)
+    return name + "'s parts are all hidden: it places no matter";
+  return name + " places no matter: its part has no bodies" +
+         (framesOnly ? std::string(" -- only frames (a kinematic part, like "
+                                   "the planetary's carrier), so nothing "
+                                   "slides onto or off it")
+                     : std::string(" -- its features build none"));
+}
+
+struct SequenceCheck {
+  // One occurrence's matter at one pose: copies, each body with its
+  // identity across poses and its placement there (the sections' cache
+  // moves a body's bands with its placement rather than re-slicing them).
+  struct Piece {
+    std::vector<Body> bodies;
+    std::vector<uint64_t> keys;
+    std::vector<glm::dmat4> places;
+  };
+  struct Step {
+    std::vector<uint64_t> occurrences; // empty: a pose
+    std::vector<std::string> names;
+    std::string name, note;
+    int pose = 0;                   // the pose it is checked at: 0 as placed
+    json posed;                     // a pose step's values, as answered
+    std::vector<std::string> moved; // a pose step: what it moved
+    std::vector<size_t> before;     // the placing steps before it
+    bool base = false;              // nothing placed before it
+    glm::dvec3 point{0.0}, moves{0.0, 0.0, 1.0};
+    bool eitherWay = false; // the path's line only: both ways tried
+    std::string pathFrom;
+    Measure::InsertionOptions opt;
+  };
+  std::map<std::pair<int, uint64_t>, Piece> pieces; // (pose, occurrence)
+  std::vector<Step> steps;
+  std::vector<std::string> missing; // occurrences with matter not placed
+  double allowanceMm = 0.0;
+  // Everything it was read from (remote::SequenceInputKey): the answer is
+  // kept under it.
+  uint64_t key = 0;
+};
+
+namespace {
+
+std::string StepName(size_t i, const std::string& name) {
+  return "step " + std::to_string(i + 1) + " ('" + name + "')";
+}
+
+// The axis of the moving part's own cylinder that a mate seats: the
+// cylinder whose axis passes nearest the mate's frame origin on this side,
+// within `tol`. Not the frame's Z, which a fastened mate need not put along
+// the part (the engine's wrist pins and pulleys).
+std::optional<std::pair<glm::dvec3, glm::dvec3>>
+SeatedCylinder(const std::vector<Body>& bodies, const glm::dvec3& o,
+               double tol) {
+  std::optional<std::pair<glm::dvec3, glm::dvec3>> best;
+  double bestD = tol;
+  for (const Body& b : bodies)
+    for (TopExp_Explorer e(b.shape.GetShape(), TopAbs_FACE); e.More();
+         e.Next()) {
+      BRepAdaptor_Surface s(TopoDS::Face(e.Current()));
+      if (s.GetType() != GeomAbs_Cylinder)
+        continue;
+      const gp_Ax1 ax = s.Cylinder().Axis();
+      const glm::dvec3 l(ax.Location().X(), ax.Location().Y(),
+                         ax.Location().Z());
+      const glm::dvec3 d(ax.Direction().X(), ax.Direction().Y(),
+                         ax.Direction().Z());
+      const double dist = glm::length(glm::cross(o - l, d));
+      if (dist < bestD - 1e-9) {
+        bestD = dist;
+        best = std::make_pair(l + glm::dot(o - l, d) * d, d);
+      }
+    }
+  return best;
+}
+
+} // namespace
+
+std::shared_ptr<const SequenceCheck> ReadSequenceCheck(ui::AppState& state) {
+  if (state.assembly == nullptr)
+    throw std::runtime_error("an assembly sequence is checked on an assembly "
+                             "tab (set_active_part)");
+  const AssemblyDocument& asmDoc = *state.assembly;
+  const AssemblySequence& seq = asmDoc.GetSequence();
+  if (seq.Empty())
+    throw std::runtime_error("this assembly has no sequence to check: state "
+                             "one with set_assembly_sequence");
+  auto c = std::make_shared<SequenceCheck>();
+  c->allowanceMm = seq.allowanceMm;
+  c->key = SequenceInputKey(state, asmDoc);
+  const assembly::PartResolver parts = ui::PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = ui::AssemblyResolverFor(state);
+  // The assembly at the current pose: the document itself until a pose
+  // step, then a solved copy.
+  std::unique_ptr<AssemblyDocument> posedDoc;
+  const AssemblyDocument* cur = &asmDoc;
+  int pose = 0;
+  std::vector<assembly::FlatInstance> flat = ui::FlattenActiveAssembly(state);
+  // A body's identity across poses: its leaf and its index there.
+  std::map<std::tuple<uint64_t, std::vector<uint64_t>, size_t>, uint64_t> keyOf;
+  const auto pieceAt = [&](uint64_t occ) -> const SequenceCheck::Piece& {
+    auto [it, made] = c->pieces.try_emplace({pose, occ});
+    if (!made)
+      return it->second;
+    SequenceCheck::Piece& pc = it->second;
+    for (const assembly::FlatInstance& inst : flat) {
+      if (!inst.visible || inst.rootOccurrenceId != occ || !inst.part)
+        continue;
+      const auto& bodies = inst.part->GetBodies();
+      for (size_t k = 0; k < bodies.size(); k++) {
+        const Body& b = bodies[k];
+        if (b.reference)
+          continue;
+        Body nb = b;
+        const auto placed = b.shape.Transformed(inst.world);
+        nb.shape = placed.DetachedUnlocated().LocatedLike(placed);
+        pc.bodies.push_back(std::move(nb));
+        pc.keys.push_back(
+            keyOf.try_emplace({occ, inst.innerIds, k}, keyOf.size() + 1)
+                .first->second);
+        pc.places.push_back(inst.world);
+      }
+    }
+    return pc;
+  };
+  const auto connectorWorld =
+      [&](const Connector& con) -> std::optional<glm::dmat4> {
+    const auto local =
+        assembly::ConnectorLocalFrame(con, *cur, parts, nullptr, assemblies);
+    const Occurrence* o = cur->FindById(con.occurrenceId);
+    if (!local || o == nullptr)
+      return std::nullopt;
+    return ui::OccurrenceMatrix(*o) * *local;
+  };
+  std::set<uint64_t> placed;
+  std::vector<size_t> placing; // the placing steps so far
+  for (size_t i = 0; i < seq.steps.size(); i++) {
+    const SequenceStep& st = seq.steps[i];
+    SequenceCheck::Step s;
+    s.note = st.note;
+    if (st.IsPose()) {
+      // Every value set, the assembly solved there: walked in strides so
+      // a linkage stays on the branch it is on, as a motion study does.
+      if (!posedDoc)
+        posedDoc = std::make_unique<AssemblyDocument>(*cur);
+      AssemblyDocument& doc = *posedDoc;
+      const std::string at = "step " + std::to_string(i + 1) + " (a pose)";
+      struct Leg {
+        Mate* mate;
+        MateDof dof;
+        double from, to;
+      };
+      std::vector<Leg> legs;
+      int strides = 1;
+      json posed = json::array();
+      for (const SequencePose& p : st.pose) {
+        Mate* m = doc.FindMateById(p.mateId);
+        if (m == nullptr)
+          throw std::runtime_error(at + ": mate " + std::to_string(p.mateId) +
+                                   " is gone from the assembly");
+        if (!assembly::MateHasDof(m->type, p.dof))
+          throw std::runtime_error(
+              at + ": mate '" + m->name + "' has no " +
+              (p.dof == MateDof::Rotation ? "rotation" : "offset") +
+              " to pose");
+        const bool rot = p.dof == MateDof::Rotation;
+        const double to = rot ? glm::radians(p.value.value) : p.value.value;
+        // A limit set (or a file edited) after the sequence was stated:
+        // the check refuses the pose as set_assembly_sequence would
+        // (docs/assemblies/README.md#mate-limits), and the film with it.
+        if (std::string why = assembly::RangeRefusal(*m, p.dof, to);
+            !why.empty())
+          throw std::runtime_error(at + ": " + why);
+        const double from = assembly::MateDofValue(*m, p.dof);
+        // Ten degrees, or two millimetres, a stride.
+        strides = std::max(strides, static_cast<int>(std::ceil(
+                                        std::abs(to - from) /
+                                        (rot ? glm::radians(10.0) : 2.0))));
+        legs.push_back({m, p.dof, from, to});
+        posed.push_back(
+            {{"mate", m->name}, {rot ? "rotation_deg" : "offset_mm", p.value}});
+      }
+      std::map<uint64_t, glm::dmat4> was;
+      for (const Occurrence& o : doc.GetOccurrences())
+        was[o.id] = ui::OccurrenceMatrix(o);
+      assembly::SolveReport rep;
+      for (int k = 1; k <= strides; k++) {
+        for (const Leg& l : legs)
+          assembly::SetMateDof(*l.mate, l.dof,
+                               l.from + (l.to - l.from) * k / strides);
+        assembly::PropagateRelations(doc, legs[0].mate->id, parts);
+        rep = assembly::Solve(doc, parts, assemblies,
+                              {legs[0].mate->id, legs[0].dof},
+                              /*diagnose=*/false);
+      }
+      std::string why;
+      for (const Mate& m : doc.GetMates())
+        if (!m.error.empty() && why.empty())
+          why = "mate '" + m.name + "': " + m.error;
+      if (rep.erroredMates > 0 || !rep.loopsClosed)
+        throw std::runtime_error(
+            at + ": the assembly does not solve with mate '" +
+            legs[0].mate->name + "' posed" +
+            (why.empty() ? std::string{} : " (" + why + ")"));
+      for (const Leg& l : legs)
+        if (std::abs(assembly::MateDofValue(*l.mate, l.dof) - l.to) > 1e-6)
+          throw std::runtime_error(
+              at + ": the solve moved mate '" + l.mate->name +
+              "' off its pose (a relation or a closed loop drives it): pose "
+              "the mate that drives it");
+      for (const Occurrence& o : doc.GetOccurrences()) {
+        const glm::dmat4 now = ui::OccurrenceMatrix(o);
+        double d = 0.0;
+        for (int r = 0; r < 4; r++)
+          for (int q = 0; q < 4; q++)
+            d = std::max(d, std::abs(now[r][q] - was[o.id][r][q]));
+        if (d > 1e-9)
+          s.moved.push_back(o.name);
+      }
+      cur = posedDoc.get();
+      pose++;
+      auto f = assembly::Flatten(doc, parts, assemblies);
+      if (!f)
+        throw std::runtime_error(
+            at + ": the posed assembly cannot be walked: " + f.error());
+      flat = std::move(*f);
+      s.pose = pose;
+      s.posed = std::move(posed);
+      s.name = "pose";
+      c->steps.push_back(std::move(s));
+      continue;
+    }
+    s.occurrences = st.occurrences;
+    s.pose = pose;
+    for (uint64_t id : st.occurrences) {
+      const Occurrence* o = asmDoc.FindById(id);
+      if (o == nullptr)
+        throw std::runtime_error("step " + std::to_string(i + 1) +
+                                 " places occurrence " + std::to_string(id) +
+                                 ", which is gone from the assembly");
+      s.names.push_back(o->name);
+    }
+    for (size_t k = 0; k < s.names.size(); k++)
+      s.name += (k ? " + " : "") + s.names[k];
+    for (size_t k = 0; k < st.occurrences.size(); k++)
+      if (const std::string why = NoMatterWhy(state, st.occurrences[k]);
+          !why.empty())
+        throw std::runtime_error(StepName(i, s.name) +
+                                 " cannot be checked: " + why);
+    std::vector<Body> mine;
+    for (uint64_t id : st.occurrences)
+      for (const Body& b : pieceAt(id).bodies)
+        mine.push_back(b);
+    for (size_t k : placing)
+      for (uint64_t id : c->steps[k].occurrences)
+        pieceAt(id);
+    s.before = placing;
+    s.base = placing.empty();
+    const bool group = st.occurrences.size() > 1;
+    // The path.
+    s.opt.allowanceMm = seq.allowanceMm;
+    s.opt.travelMm = st.distanceMm;
+    s.opt.turnDeg = st.turnDeg;
+    s.opt.screw = st.thread;
+    if (group)
+      s.opt.rotations = 1; // a group goes in as it is assembled
+    if (st.direction) {
+      s.moves = glm::normalize(*st.direction);
+      s.eitherWay = false;
+      s.opt.rotations = 1; // it goes on as it is placed
+      if (st.origin) {
+        s.point = *st.origin;
+      } else {
+        glm::dvec3 lo, hi;
+        if (!Measure::WorldBounds(mine, glm::dmat4(1.0), lo, hi))
+          throw std::runtime_error(StepName(i, s.name) +
+                                   " cannot be checked: it has no extent");
+        s.point = 0.5 * (lo + hi);
+      }
+      s.pathFrom = "the step's direction";
+    } else if (!s.base) {
+      // Each member's seat on something placed before it: the axis of its
+      // own cylinder at the mate that seats it. A group's is the one its
+      // seated members share.
+      struct Seat {
+        std::string name, mate;
+        glm::dvec3 point, dir;
+      };
+      std::vector<Seat> seats;
+      for (size_t m = 0; m < st.occurrences.size(); m++) {
+        const uint64_t id = st.occurrences[m];
+        const Mate* mate = nullptr;
+        if (st.mateId != 0) {
+          const Mate* named = asmDoc.FindMateById(st.mateId);
+          if (named == nullptr)
+            throw std::runtime_error(StepName(i, s.name) + ": mate " +
+                                     std::to_string(st.mateId) +
+                                     " is gone from the assembly");
+          if (named->a.occurrenceId == id || named->b.occurrenceId == id)
+            mate = named;
+          else if (group)
+            continue;
+          else
+            throw std::runtime_error(StepName(i, s.name) + ": mate '" +
+                                     named->name +
+                                     "' does not join it to anything");
+        } else {
+          int n = 0;
+          for (const Mate& mt : cur->GetMates()) {
+            const uint64_t other = mt.a.occurrenceId == id   ? mt.b.occurrenceId
+                                   : mt.b.occurrenceId == id ? mt.a.occurrenceId
+                                                             : 0;
+            if (other != 0 && placed.contains(other)) {
+              mate = &mt;
+              n++;
+            }
+          }
+          if (n == 0 && group)
+            continue; // seated on another member, not on what is placed
+          if (n != 1)
+            throw std::runtime_error(
+                StepName(i, s.name) + " cannot be checked: " +
+                (group ? "'" + s.names[m] + "': " : std::string{}) +
+                (n == 0 ? "no mate joins it to an occurrence placed before it"
+                        : "several mates join it to occurrences placed "
+                          "before it") +
+                ", so give the step its `direction` (or name its `mate`)");
+        }
+        const Connector& con = mate->a.occurrenceId == id ? mate->a : mate->b;
+        const auto frame = connectorWorld(con);
+        if (!frame)
+          throw std::runtime_error(StepName(i, s.name) + ": mate '" +
+                                   mate->name + "' has no frame to read");
+        const std::vector<Body>& own = pieceAt(id).bodies;
+        glm::dvec3 lo, hi;
+        if (!Measure::WorldBounds(own, glm::dmat4(1.0), lo, hi))
+          throw std::runtime_error(StepName(i, s.name) +
+                                   " cannot be checked: '" + s.names[m] +
+                                   "' has no extent");
+        const double tol = std::max(0.5, 0.02 * glm::length(hi - lo));
+        const auto cyl = SeatedCylinder(own, glm::dvec3((*frame)[3]), tol);
+        if (!cyl)
+          throw std::runtime_error(
+              StepName(i, s.name) + " cannot be checked: no cylinder of " +
+              (group ? "'" + s.names[m] + "'" : std::string("its part")) +
+              " runs through mate '" + mate->name +
+              "''s seat to slide along, so give the step its `direction`");
+        seats.push_back({s.names[m], mate->name, cyl->first, cyl->second});
+      }
+      if (seats.empty())
+        throw std::runtime_error(
+            StepName(i, s.name) +
+            " cannot be checked: no member is mated to an occurrence placed "
+            "before it, so give the step its `direction`");
+      for (const Seat& x : seats)
+        if (glm::length(glm::cross(x.dir, seats[0].dir)) > 1e-6)
+          throw std::runtime_error(StepName(i, s.name) +
+                                   " cannot be checked: its members have no "
+                                   "common seat axis ('" +
+                                   seats[0].name + "' along " +
+                                   fmt::format("[{:.3f}, {:.3f}, {:.3f}]",
+                                               seats[0].dir.x, seats[0].dir.y,
+                                               seats[0].dir.z) +
+                                   ", '" + x.name + "' along " +
+                                   fmt::format("[{:.3f}, {:.3f}, {:.3f}]",
+                                               x.dir.x, x.dir.y, x.dir.z) +
+                                   "), so give the step its `direction`");
+      s.point = seats[0].point;
+      s.moves = seats[0].dir;
+      s.eitherWay = true;
+      s.pathFrom =
+          group ? "the axis its members' cylinders share at mate '" +
+                      seats[0].mate + "'"
+                : "the axis of its cylinder at mate '" + seats[0].mate + "'";
+    }
+    if (st.origin && !st.direction)
+      s.point = *st.origin;
+    placing.push_back(c->steps.size());
+    c->steps.push_back(std::move(s));
+    for (uint64_t id : st.occurrences)
+      placed.insert(id);
+  }
+  for (const Occurrence& o : asmDoc.GetOccurrences())
+    if (!placed.contains(o.id) && NoMatterWhy(state, o.id).empty())
+      c->missing.push_back(o.name);
+  return c;
+}
+
+namespace {
+
+// The answers of the last few sequence checks, by their input key
+// (docs/assemblies/README.md#a-check-answered-again): check_assembly_sequence,
+// the assembly_sequence requirement and Play each run the check, often one
+// after another on an assembly nothing has changed in -- the clock's
+// generator checks a stage, then states it as a requirement and checks that.
+// Written and read on whichever thread runs the check.
+struct KeptSequenceAnswers {
+  std::mutex mutex;
+  inputhash::Store<json> store{8};
+};
+
+KeptSequenceAnswers& KeptAnswers() {
+  static KeptSequenceAnswers kept;
+  return kept;
+}
+
+json ComputeSequenceCheck(const SequenceCheck& c,
+                          const std::atomic<bool>& cancel,
+                          std::atomic<double>& fraction);
+
+} // namespace
+
+json RunSequenceCheck(const SequenceCheck& c, const std::atomic<bool>& cancel,
+                      std::atomic<double>& fraction) {
+  KeptSequenceAnswers& kept = KeptAnswers();
+  if (c.key != 0) {
+    std::shared_ptr<const json> hit;
+    {
+      std::lock_guard lock(kept.mutex);
+      hit = kept.store.Find(c.key);
+    }
+    if (hit) {
+      json r = *hit;
+      r["reused"] = true;
+      fraction.store(1.0);
+      return r;
+    }
+  }
+  json r = ComputeSequenceCheck(c, cancel, fraction);
+  if (c.key != 0 && !cancel.load()) {
+    std::lock_guard lock(kept.mutex);
+    kept.store.Put(c.key, std::make_shared<const json>(r));
+  }
+  return r;
+}
+
+namespace {
+
+json ComputeSequenceCheck(const SequenceCheck& c,
+                          const std::atomic<bool>& cancel,
+                          std::atomic<double>& fraction) {
+  json steps = json::array();
+  bool pass = c.missing.empty();
+  const auto piece = [&](int pose,
+                         uint64_t occ) -> const SequenceCheck::Piece& {
+    return c.pieces.at({pose, occ});
+  };
+  // A placed part's sections, cut once per direction and moved to each
+  // later step's path (MeasureSections.h, BandCache).
+  Measure::sections::BandCache cache;
+  const auto started = std::chrono::steady_clock::now();
+  for (size_t i = 0; i < c.steps.size(); i++) {
+    if (cancel.load())
+      throw std::runtime_error("check_assembly_sequence: cancelled");
+    const SequenceCheck::Step& s = c.steps[i];
+    json row{{"step", i + 1}};
+    if (s.occurrences.empty()) {
+      row["pose"] = s.posed;
+      row["moved"] = s.moved;
+      row["pass"] = true;
+      if (!s.note.empty())
+        row["note"] = s.note;
+      steps.push_back(std::move(row));
+      continue;
+    }
+    if (s.occurrences.size() == 1)
+      row["occurrence"] = s.occurrences[0];
+    else
+      row["occurrences"] = s.occurrences;
+    row["name"] = s.name;
+    if (s.pose != 0)
+      row["at_pose"] = s.pose;
+    if (!s.note.empty())
+      row["note"] = s.note;
+    json against = json::array();
+    std::vector<Body> fixed, moving;
+    std::vector<std::string> nameOf; // fixed body -> its occurrence
+    Measure::InsertionOptions opt = s.opt;
+    opt.cache = &cache;
+    for (size_t k : s.before) {
+      const SequenceCheck::Step& b = c.steps[k];
+      for (size_t m = 0; m < b.occurrences.size(); m++) {
+        against.push_back(b.names[m]);
+        const SequenceCheck::Piece& pc = piece(s.pose, b.occurrences[m]);
+        for (size_t x = 0; x < pc.bodies.size(); x++) {
+          fixed.push_back(pc.bodies[x]);
+          opt.fixedKeys.push_back(pc.keys[x]);
+          opt.fixedPlaces.push_back(pc.places[x]);
+          nameOf.push_back(b.names[m]);
+        }
+      }
+    }
+    row["against"] = against;
+    if (s.base) {
+      row["pass"] = true;
+      row["base"] = true;
+      steps.push_back(std::move(row));
+      continue;
+    }
+    for (uint64_t id : s.occurrences) {
+      const SequenceCheck::Piece& pc = piece(s.pose, id);
+      for (size_t x = 0; x < pc.bodies.size(); x++) {
+        moving.push_back(pc.bodies[x]);
+        opt.movingKeys.push_back(pc.keys[x]);
+        opt.movingPlaces.push_back(pc.places[x]);
+      }
+    }
+    // The axis Insertion slides along points away from the way it moves:
+    // `positive` comes from that side.
+    opt.entry = s.eitherWay ? Measure::InsertionEntry::Either
+                            : Measure::InsertionEntry::Positive;
+    std::atomic<double> inner{0.0};
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r =
+        Measure::Insertion(moving, glm::dmat4(1.0), fixed, glm::dmat4(1.0),
+                           s.point, -s.moves, opt, &cancel, &inner);
+    row["seconds"] =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+            .count();
+    row["path"] = {{"from", s.pathFrom},
+                   {"origin_mm", {s.point.x, s.point.y, s.point.z}},
+                   {"either_way", s.eitherWay}};
+    if (!r) {
+      row["pass"] = false;
+      row["error"] = r.error();
+      pass = false;
+    } else {
+      json d = InsertionJson(*r, s.pathFrom);
+      const glm::dvec3 moved = r->best.positive ? s.moves : -s.moves;
+      row["path"]["moves"] = {moved.x, moved.y, moved.z};
+      row["pass"] = r->pass;
+      row["solids"] = {{"reused", r->solidsReused}, {"cut", r->solidsCut}};
+      // What it meets worst on the way: the occurrence to look at.
+      if (r->best.worstFixedBody >= 0 &&
+          static_cast<size_t>(r->best.worstFixedBody) < nameOf.size())
+        row["worst_against"] =
+            nameOf[static_cast<size_t>(r->best.worstFixedBody)];
+      for (const char* k :
+           {"rotation_deg", "travel_mm", "interfering_mm", "press_mm",
+            "excess_mm", "deeper_mm", "from_mm", "worst_depth_mm", "lead_in_mm",
+            "confirm", "samples", "seconds", "bands", "pairs_read"})
+        row[k == std::string("seconds") ? "phases" : k] = d[k];
+      if (!r->threads.empty()) {
+        json th = json::array();
+        for (const Measure::InsertionThread& t : r->threads)
+          th.push_back({{"moving", t.moving},
+                        {"fixed", t.fixed},
+                        {"fits", t.fits},
+                        {"engaged_mm", t.engagedMm}});
+        row["threads"] = th;
+      }
+      pass = pass && r->pass;
+    }
+    steps.push_back(std::move(row));
+    fraction.store(static_cast<double>(i + 1) / c.steps.size());
+  }
+  return {{"pass", pass},
+          {"allowance_mm", c.allowanceMm},
+          {"steps", steps},
+          {"missing", c.missing},
+          {"seconds", std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - started)
+                          .count()},
+          {"sections",
+           {{"reused", cache.stats.reused},
+            {"cut", cache.stats.cut},
+            {"evicted", cache.stats.evicted}}}};
+}
+
+} // namespace
+
+json ContainmentJson(const Measure::ContainmentReport& r) {
+  json j{{"inside", r.inside},
+         {"protrusion_mm", r.protrusionMm},
+         {"outside_volume_mm3", r.outsideVolumeMm3},
+         {"points", r.points}};
+  if (!r.inside)
+    j["worst_at_mm"] = {r.worstAt.x, r.worstAt.y, r.worstAt.z};
+  return j;
+}
+
+json SealJson(const Measure::SealReport& r) {
+  json rings = json::array();
+  for (const Measure::SealRing& g : r.rings)
+    rings.push_back({{"least_width_mm", g.leastWidthMm},
+                     {"at_deg", g.atDeg},
+                     {"least_interference_mm", g.leastInterferenceMm},
+                     {"radius_mm", g.radiusMm},
+                     {"centre_mm", {g.centre.x, g.centre.y, g.centre.z}}});
+  json open = json::array();
+  for (const Measure::SealArc& a : r.open)
+    open.push_back({{"from_deg", a.fromDeg}, {"to_deg", a.toDeg}});
+  json out = {
+      {"sealed", !r.rings.empty()},
+      {"least_width_mm", r.rings.empty() ? 0.0 : r.rings[0].leastWidthMm},
+      {"rings", rings},
+      {"open", open},
+      {"axis_point_mm", {r.axisPoint.x, r.axisPoint.y, r.axisPoint.z}},
+      {"axis_dir", {r.axisDir.x, r.axisDir.y, r.axisDir.z}},
+      {"axis_from", r.axisFrom},
+      {"samples", r.samples},
+      {"touch_tol_mm", r.touchTolMm},
+      {"contact_area_mm2", r.contactAreaMm2},
+      {"overlap_volume_mm3", r.overlapVolumeMm3}};
+  if (r.roundButOpen)
+    out["note"] = "contact all the way round, but no path round comes back "
+                  "to where it started: a helix (a thread) is not a seal";
+  return out;
+}
+
+// Contact between bodies and occurrences: interference, contact_report and
+// contact_status, check_insertion, check_assembly_sequence, check_seal and
+// check_containment. `docIn` is null on an assembly/drawing tab.
+std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
+                                     const std::string& m, const RpcParams& p) {
+  Document* doc = docIn;
+  if (m == "check_insertion") {
+    // rpc-params: a, b, mate, axis, entry, allowance_mm, samples, rotations
+    // rpc-params: lead_in_mm
+    // rpc-returns-from: src/remote/RemoteContact.cpp
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("check_insertion runs on an assembly tab: it "
+                               "slides one placed occurrence onto another");
+    const std::vector<uint64_t> a = CheckSide(state, p, "a", "check_insertion"),
+                                b = CheckSide(state, p, "b", "check_insertion");
+    RefuseSameSide(a, b);
+    // The row's own vocabulary for entry, read here as the shared reader
+    // (ReadInsertionCall, which the requirement uses too) reads it.
+    const std::string entry = p.at("entry").get<std::string>();
+    if (entry != "positive" && entry != "negative" && entry != "either")
+      throw std::runtime_error("check_insertion: unknown entry '" + entry +
+                               "' (accepted: positive, negative, either)");
+    json q = {{"entry", entry}};
+    if (p.contains("mate"))
+      q["mate"] = p.at("mate");
+    if (p.contains("axis"))
+      q["axis"] = p.at("axis");
+    if (p.contains("allowance_mm"))
+      q["allowance_mm"] = p.at("allowance_mm");
+    if (p.contains("samples"))
+      q["samples"] = p.at("samples");
+    if (p.contains("rotations"))
+      q["rotations"] = p.at("rotations");
+    if (p.contains("lead_in_mm"))
+      q["lead_in_mm"] = p.at("lead_in_mm");
+    const InsertionCall call = ReadInsertionCall(state, q, a, b);
+    for (const std::vector<uint64_t>& side : {a, b})
+      if (const std::string why = NoMatterWhy(state, side); !why.empty())
+        throw std::runtime_error("check_insertion: " + why);
+    // Copies, so a job can read them while the frame goes on editing.
+    const auto copies = [&](const std::vector<uint64_t>& side) {
+      std::vector<Body> out;
+      for (const Body& body : ui::OccurrenceChainBodies(state, side)) {
+        Body nb = body;
+        nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
+        out.push_back(std::move(nb));
+      }
+      return out;
+    };
+    auto compute = [A = copies(a), B = copies(b),
+                    call](const std::atomic<bool>& cancel,
+                          std::atomic<double>& fraction) {
+      const auto r =
+          Measure::Insertion(A, glm::dmat4(1.0), B, glm::dmat4(1.0), call.point,
+                             call.dir, call.opt, &cancel, &fraction);
+      if (cancel.load())
+        throw std::runtime_error("check_insertion: cancelled");
+      if (!r)
+        throw std::runtime_error("check_insertion: " + r.error());
+      return InsertionJson(*r, call.axisFrom);
+    };
+    if (g_offFrameInsertion != nullptr) {
+      const auto nameOf = [&](const std::vector<uint64_t>& side) {
+        const Occurrence* o =
+            ui::OccurrenceAtChain(state, *state.assembly, side);
+        return o ? o->name : ChainText(side);
+      };
+      g_offFrameInsertion->label = nameOf(a) + " onto " + nameOf(b);
+      g_offFrameInsertion->compute = std::move(compute);
+      return json::object(); // the parked request answers instead
+    }
+    std::atomic<bool> never{false};
+    std::atomic<double> fraction{0.0};
+    return compute(never, fraction);
+  }
+  if (m == "check_assembly_sequence") {
+    // rpc-params:
+    // rpc-returns-from: src/remote/RemoteContact.cpp
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("check_assembly_sequence runs on an assembly "
+                               "tab (set_active_part)");
+    auto check = ReadSequenceCheck(state);
+    auto compute = [check](const std::atomic<bool>& cancel,
+                           std::atomic<double>& fraction) {
+      return RunSequenceCheck(*check, cancel, fraction);
+    };
+    if (g_offFrameInsertion != nullptr) {
+      g_offFrameInsertion->kind = "assembly_sequence";
+      g_offFrameInsertion->label = "Assembly sequence (" +
+                                   std::to_string(check->steps.size()) +
+                                   " steps)";
+      g_offFrameInsertion->compute = std::move(compute);
+      return json::object(); // the parked request answers instead
+    }
+    std::atomic<bool> never{false};
+    std::atomic<double> fraction{0.0};
+    return compute(never, fraction);
+  }
+  if (m == "check_seal") {
+    // rpc-params: a, b
+    // rpc-returns-from: src/remote/RemoteContact.cpp
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("check_seal runs on an assembly tab: a seal "
+                               "is between two placed occurrences");
+    const std::vector<uint64_t> a = CheckSide(state, p, "a", "check_seal"),
+                                b = CheckSide(state, p, "b", "check_seal");
+    RefuseSameSide(a, b);
+    const std::vector<Body> A = ui::OccurrenceChainBodies(state, a),
+                            B = ui::OccurrenceChainBodies(state, b);
+    const auto r = Measure::Seal(A, glm::dmat4(1.0), B, glm::dmat4(1.0));
+    if (!r)
+      throw std::runtime_error("check_seal: " + r.error());
+    return SealJson(*r);
+  }
+  if (m == "check_containment") {
+    // rpc-params: a, b
+    // rpc-returns-from: src/remote/RemoteContact.cpp
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("check_containment runs on an assembly tab: "
+                               "it is between two placed occurrences");
+    const std::vector<uint64_t> a = CheckSide(state, p, "a",
+                                              "check_containment"),
+                                b = CheckSide(state, p, "b",
+                                              "check_containment");
+    RefuseSameSide(a, b);
+    const auto r = Measure::Containment(ui::OccurrenceChainBodies(state, a),
+                                        ui::OccurrenceChainBodies(state, b));
+    if (!r)
+      throw std::runtime_error("check_containment: " + r.error());
+    return ContainmentJson(*r);
+  }
+  if (m == "interference") {
+    // Clash detection (inspection I4). Part tab: two bodies interfere when
+    // their intersection has volume — params: {a: index, b: index}. Active
+    // ASSEMBLY tab: a/b are occurrence ids (numbers) or names (strings); each
+    // occurrence's part bodies are placed by its solved occurrence transform
+    // and the same check runs in world space. Headless-safe (pure geometry).
+    if (doc == nullptr && state.assembly) {
+      // A resolved side of the question: which occurrence, and its geometry
+      // already placed in world space.
+      struct Target {
+        const Occurrence* occ = nullptr;
+        std::vector<Body> bodies;
+        std::string label;
+      };
+      const auto subtreeOf = [&](uint64_t rootId) {
+        return ui::OccurrenceSubtreeBodies(state, rootId);
+      };
+      // One vocabulary with run_motion_study and contact_report: every pair
+      // names its sides `a_name`/`b_name`, and carries `a_id`/`b_id` when
+      // both are occurrences of THIS assembly (a path into a sub-assembly
+      // names an inner occurrence, whose id means nothing up here). `a`/`b`
+      // keep the label they always held.
+      const auto nameSides = [&](json& j, const Target& ta, const Target& tb) {
+        j["a_name"] = ta.label;
+        j["b_name"] = tb.label;
+        const auto top = [&](const Target& t) {
+          return t.occ != nullptr &&
+                 state.assembly->FindById(t.occ->id) == t.occ;
+        };
+        if (top(ta) && top(tb)) {
+          j["a_id"] = ta.occ->id;
+          j["b_id"] = tb.occ->id;
+        }
+      };
+      auto targetOf = [&](const json& v) -> Target {
+        Target t;
+        if (v.is_number()) {
+          t.occ = state.assembly->FindById(v.get<uint64_t>());
+          if (t.occ == nullptr)
+            throw std::runtime_error("occurrence id " + v.dump() +
+                                     " not found (see list_occurrences)");
+          t.label = t.occ->name;
+          t.bodies = subtreeOf(t.occ->id);
+          return t;
+        }
+        const std::string name = v.get<std::string>();
+        if (const Occurrence* o = UniqueNamed(
+                state.assembly->GetOccurrences(), name, "interference",
+                [](const Occurrence& x) -> const std::string& {
+                  return x.name;
+                },
+                [](const Occurrence& x) { return x.id; })) {
+          t.occ = o;
+          t.label = o->name;
+          t.bodies = subtreeOf(o->id); // a unit is its whole subtree
+          return t;
+        }
+        // A5: a PATH into a sub-assembly ("Gangway/Board 19", or the id
+        // chain "2/17"). Read-only, and the only way to ask a question that
+        // spans the boundary — the board lives in the sub-assembly's
+        // document and the hinge at the top, so no tab holds both.
+        if (name.find('/') != std::string::npos) {
+          auto hit = assembly::ResolvePath(*state.assembly, name,
+                                           ui::PartResolverFor(state),
+                                           ui::AssemblyResolverFor(state));
+          if (!hit)
+            throw std::runtime_error(hit.error());
+          t.occ = hit->occ;
+          t.label = name;
+          // Its own geometry, as every requirement places a chain: the
+          // flattened tree's leaves under it, at their SOLVED placements
+          // (ui::OccurrenceChainBodies). Never re-derived from the id alone
+          // (ids are unique per document, so an inner id collides with a
+          // top-level one), and never by flattening the sub-assembly's own
+          // document from here: that read a flexible placement's insides at
+          // the transforms its document stores rather than the poses the
+          // placement keeps, so the unit "1/4" read clear of a block its
+          // crank "1/4/2" clashed with
+          // (docs/inspect/README.md#clashes-contact-and-floating-parts).
+          std::vector<uint64_t> chain;
+          for (size_t at = 0;;) {
+            const size_t slash = hit->path.find('/', at);
+            chain.push_back(std::stoull(hit->path.substr(
+                at,
+                slash == std::string::npos ? std::string::npos : slash - at)));
+            if (slash == std::string::npos)
+              break;
+            at = slash + 1;
+          }
+          t.bodies = ui::OccurrenceChainBodies(state, chain);
+          return t;
+        }
+        throw std::runtime_error(
+            "occurrence '" + name +
+            "' not found (see list_occurrences; a part inside a "
+            "sub-assembly is addressed by path, e.g. \"Gangway/Board 19\")");
+      };
+      // mode: "exact" (the default — a real boolean, and a volume) or "mesh"
+      // (G3: triangles and an AABB tree; a yes/no, never a distance). A sweep
+      // asks the same question over and over; a verdict asks it once.
+      //
+      // Called `mode` and not `method` on purpose: the python client takes
+      // the RPC name as its own `method` argument, so a parameter of that
+      // name can only be reached through request() — `help` and `describe`
+      // are already stuck there and it is not a club to grow.
+      const std::string mode = p.value("mode", std::string("exact"));
+      if (mode != "exact" && mode != "mesh")
+        throw std::runtime_error("interference mode '" + mode +
+                                 "' is not one of: exact, mesh");
+      // Written from every worker of the parallel sweep below, so it cannot
+      // be a plain double: the pairs run on all cores and each wants to
+      // widen the same maximum. A CAS loop, because atomic<double> has no
+      // fetch_max.
+      std::atomic<double> meshDeflection{0.0};
+      const auto widenDeflection = [&meshDeflection](double d) {
+        double seen = meshDeflection.load(std::memory_order_relaxed);
+        while (d > seen && !meshDeflection.compare_exchange_weak(
+                               seen, d, std::memory_order_relaxed))
+          ;
+      };
+      // A pair is a clash when any body pair overlaps, touching when the
+      // rest only meet on the surface (collide::Mesh::Classify: a face
+      // seated on a face, no triangle piercing another), the answer exact mode
+      // gives the same pair (docs/inspect/README.md#touching-is-not-a-clash).
+      bool meshTouching = false;
+      const auto pairMesh = [&](const Target& ta, const Target& tb,
+                                bool* touching = nullptr) {
+        bool touch = false;
+        for (const Body& a : ta.bodies) {
+          if (!a.shape.IsValid())
+            continue;
+          for (const Body& b : tb.bodies) {
+            if (!b.shape.IsValid())
+              continue;
+            const collide::Result r = collide::Overlap(
+                a.shape, glm::dmat4(1.0), b.shape, glm::dmat4(1.0));
+            widenDeflection(r.deflection);
+            if (r.intersects)
+              return true;
+            touch = touch || r.touching;
+          }
+        }
+        if (touching)
+          *touching = touch;
+        return false;
+      };
+      // The sweep's exact check: the overlap's volume AND where it is. The
+      // same boolean InterferenceVolume runs, which weighs the intersection
+      // it already built; the separation pass is not asked for.
+      const auto pairContact = [&](const Target& ta, const Target& tb) {
+        if (ta.bodies.empty() || tb.bodies.empty())
+          throw std::runtime_error(
+              "'" + (ta.bodies.empty() ? ta.label : tb.label) +
+              "' resolves to no geometry (missing, hidden or empty)");
+        if (const auto c = Measure::ContactBetween(ta.bodies, glm::dmat4(1.0),
+                                                   tb.bodies, glm::dmat4(1.0),
+                                                   /*wantDistance=*/false))
+          return *c;
+        // ContactBetween gives up on the set when one body pair's boolean
+        // does not finish; InterferenceVolume skips that pair and weighs the
+        // rest, which is the answer this sweep has always given. The site
+        // is then not known, and is left out rather than guessed.
+        const auto v = Measure::InterferenceVolume(ta.bodies, glm::dmat4(1.0),
+                                                   tb.bodies, glm::dmat4(1.0));
+        if (!v)
+          throw std::runtime_error(
+              "interference check failed — an OpenCASCADE boolean/extrema "
+              "threw, usually on an invalid or empty body; run "
+              "check_geometry on both sides");
+        Measure::SetContact volumeOnly;
+        volumeOnly.volume = *v;
+        volumeOnly.distanceKnown = false;
+        return volumeOnly;
+      };
+      if (!p.contains("a") && !p.contains("b")) {
+        // No pair named: sweep every visible, unsuppressed pair — the
+        // whole-assembly clash check a design review actually wants. Only
+        // pairs whose boxes OVERLAP can clash, and only clashing pairs are
+        // reported: this used to run a boolean for all 31,878 pairs of a
+        // 253-occurrence arm and return every one of them.
+        //
+        // Every level of the tree: the top-level occurrences pair with each
+        // other (a sub-assembly as one unit, its whole subtree), and inside
+        // each placed sub-assembly its own occurrences pair with each other,
+        // labelled by path ("TSAC box/TSAC open/Lid"). So every two leaves
+        // are paired once, at the level where their branches part, and the
+        // pairs are each level's, not every leaf against every leaf. A lid
+        // overlapping a wall inside a sub-assembly was invisible here.
+        std::vector<Target> occs;
+        std::vector<size_t> groupOf; // the assembly level a unit pairs in
+        // The leaves under each unit (each a unit of its own, the deepest
+        // of its chain), and what a named `interference` call takes for one:
+        // a top-level occurrence's id, or the id chain into a sub-assembly.
+        std::vector<std::vector<size_t>> leavesOf;
+        std::vector<json> refOf;
+        {
+          // A unit by its id chain from the top, and a level by its
+          // parent's chain (the top: empty).
+          std::map<std::vector<uint64_t>, size_t> unitAt, levelAt;
+          for (const assembly::FlatInstance& inst :
+               ui::FlattenActiveAssembly(state)) {
+            if (!inst.visible || inst.part == nullptr)
+              continue;
+            std::vector<Body> placed;
+            for (const Body& b : inst.part->GetBodies()) {
+              if (b.reference)
+                continue; // a derived ghost is not the occurrence's matter
+              placed.push_back(PlacedBody(b, inst.world));
+            }
+            if (placed.empty())
+              continue;
+            std::vector<uint64_t> chain{inst.rootOccurrenceId};
+            chain.insert(chain.end(), inst.innerIds.begin(),
+                         inst.innerIds.end());
+            std::vector<std::string> names;
+            for (const assembly::FlatInstance::Level& l : inst.levels)
+              names.push_back(l.name);
+            names.push_back(inst.name);
+            std::string label;
+            for (size_t d = 0; d < chain.size(); ++d) {
+              label += (d ? "/" : "") + (d < names.size() ? names[d] : "?");
+              const std::vector<uint64_t> unit(chain.begin(),
+                                               chain.begin() + d + 1);
+              auto [it, fresh] = unitAt.try_emplace(unit, occs.size());
+              if (fresh) {
+                const std::vector<uint64_t> level(chain.begin(),
+                                                  chain.begin() + d);
+                const size_t g =
+                    levelAt.try_emplace(level, levelAt.size()).first->second;
+                Target t;
+                // Only a top-level unit is an occurrence of THIS assembly
+                // (nameSides gives its id); an inner one is its path.
+                t.occ = d == 0 ? state.assembly->FindById(chain[0]) : nullptr;
+                t.label = d == 0 && t.occ ? t.occ->name : label;
+                occs.push_back(std::move(t));
+                groupOf.push_back(g);
+                leavesOf.emplace_back();
+                std::string ids;
+                for (size_t k = 0; k <= d; ++k)
+                  ids += (k ? "/" : "") + std::to_string(chain[k]);
+                refOf.push_back(d == 0 ? json(chain[0]) : json(ids));
+              }
+              std::vector<Body>& into = occs[it->second].bodies;
+              into.insert(into.end(), placed.begin(), placed.end());
+            }
+            const size_t leaf = unitAt.at(chain);
+            for (size_t d = 0; d < chain.size(); ++d)
+              leavesOf[unitAt.at(std::vector<uint64_t>(chain.begin(),
+                                                       chain.begin() + d + 1))]
+                  .push_back(leaf);
+          }
+        }
+        std::vector<glm::dvec3> mins(occs.size()), maxs(occs.size());
+        std::vector<size_t> keep;
+        std::vector<char> bounded(occs.size(), 0);
+        for (size_t i = 0; i < occs.size(); ++i)
+          if (Measure::WorldBounds(occs[i].bodies, glm::dmat4(1.0), mins[i],
+                                   maxs[i])) {
+            keep.push_back(i);
+            bounded[i] = 1;
+          }
+        const bool resolveLeaves = p.value("leaves", true);
+        // A mesh sweep's leaf clashes checked exactly as well, on the
+        // workers: what a caller did with one named exact call a pair.
+        const std::string confirm = p.value("confirm", std::string());
+        if (!confirm.empty() && confirm != "exact")
+          throw std::runtime_error("interference confirm '" + confirm +
+                                   "' is not one of: exact");
+        const bool confirmExact = confirm == "exact";
+        if (confirmExact && mode != "mesh")
+          throw std::runtime_error(
+              "interference confirm: exact re-checks a MESH sweep's clashes "
+              "exactly; mode exact already checks every pair that way");
+        if (confirmExact && !resolveLeaves)
+          throw std::runtime_error(
+              "interference confirm: exact checks the sweep's leaf_clashes, "
+              "which leaves: false turns off");
+        const double touchTol = p.value("touch_tol", 1e-3);
+        std::vector<glm::dvec3> km, kx;
+        std::vector<size_t> kg;
+        for (size_t i : keep) {
+          km.push_back(mins[i]);
+          kx.push_back(maxs[i]);
+          kg.push_back(groupOf[i]);
+        }
+        const size_t maxPairs = p.value("max_pairs", size_t{4000});
+        const double deadline = p.value("deadline_s", 20.0);
+        SweepPlan plan = PlanSweep(km, kx, 0.0, maxPairs, &kg);
+        json pairs = json::array();
+        // Every clashing pair of LEAVES, wherever the sweep met it: a
+        // flagged pair of two parts as it is, a flagged pair with a
+        // sub-assembly side as its leaf_pairs.
+        json leafClashes = json::array();
+        std::vector<std::pair<size_t, size_t>> leafUnits; // the same, units
+        bool any = false;
+        // A pair's answer. In mesh mode a hit carries no volume and no
+        // site: a volume measured off triangles is the TESSELLATION's
+        // volume, and reporting one would invite exactly the false precision
+        // this method is not for. Exact carries the overlap solid's.
+        struct LeafHit {
+          size_t a = 0, b = 0;         // units, each a leaf
+          Measure::SetContact contact; // exact mode only
+        };
+        struct PairAnswer {
+          bool clash = false;
+          Measure::SetContact contact; // exact mode only
+          // A clashing pair of units, at least one a sub-assembly: the leaf
+          // pairs under it that clash, checked the same way, in leaf order.
+          std::vector<LeafHit> leaves;
+          size_t leafPairsChecked = 0;
+        };
+        // The pairs the exact check relieved as press fits: not clashes, so
+        // not in `pairs`, and listed apart so a clean sweep still says what
+        // it took to be deliberate (docs/tolerances/README.md#press-fits).
+        json pressFits = json::array();
+        double meshing = 0.0; // seconds of the deadline the meshes took
+        if (mode == "mesh") {
+          // The meshes of every unit the plan pairs, before the workers:
+          // each was built by the first worker to ask, under the cache's
+          // lock, so the workers queued behind one mesher at a time -- 31
+          // CPU s of meshing in 13 s of wall on the Formula Student car,
+          // two or three cores busy, for under a second of triangle tests
+          // (docs/inspect/README.md#a-sweep-meshes-its-bodies-side-by-side).
+          std::vector<const CADShape*> shapes;
+          std::vector<char> planned(keep.size(), 0);
+          for (const auto& [ki, kj] : plan.exact)
+            planned[ki] = planned[kj] = 1;
+          for (size_t k = 0; k < keep.size(); ++k)
+            if (planned[k])
+              for (const Body& b : occs[keep[k]].bodies)
+                if (b.shape.IsValid())
+                  shapes.push_back(&b.shape);
+          // On the sweep's clock: past the deadline no mesh is started,
+          // and the pairs get what is left of it.
+          const auto t0 = std::chrono::steady_clock::now();
+          const auto since = [t0] {
+            return std::chrono::duration<double>(
+                       std::chrono::steady_clock::now() - t0)
+                .count();
+          };
+          collide::WarmAll(
+              shapes, [&] { return deadline > 0.0 && since() > deadline; });
+          meshing = since();
+        }
+        RunSweep(
+            plan,
+            deadline > 0.0 ? std::max(deadline - meshing, 1e-9) : deadline,
+            [&](size_t ki, size_t kj) {
+              const Target& ta = occs[keep[ki]];
+              const Target& tb = occs[keep[kj]];
+              PairAnswer a;
+              if (mode == "mesh") {
+                a.clash = pairMesh(ta, tb);
+              } else {
+                a.contact = pairContact(ta, tb);
+                a.clash = a.contact.volume > 1e-9;
+              }
+              const std::vector<size_t>& la = leavesOf[keep[ki]];
+              const std::vector<size_t>& lb = leavesOf[keep[kj]];
+              if (!a.clash || !resolveLeaves ||
+                  (la.size() < 2 && lb.size() < 2))
+                return a;
+              // Which leaves: every pair whose boxes meet, as the sweep
+              // pairs units, asked the same question.
+              for (size_t x : la)
+                for (size_t y : lb) {
+                  if (!bounded[x] || !bounded[y])
+                    continue;
+                  const glm::dvec3 gap =
+                      glm::max(glm::max(mins[x] - maxs[y], mins[y] - maxs[x]),
+                               glm::dvec3(0.0));
+                  if (glm::length(gap) > 0.0)
+                    continue;
+                  a.leafPairsChecked++;
+                  LeafHit h{x, y, {}};
+                  bool hit = false;
+                  if (mode == "mesh") {
+                    hit = pairMesh(occs[x], occs[y]);
+                  } else {
+                    h.contact = pairContact(occs[x], occs[y]);
+                    hit = h.contact.volume > 1e-9;
+                  }
+                  if (hit)
+                    a.leaves.push_back(std::move(h));
+                }
+              return a;
+            },
+            [&](size_t ki, size_t kj, const PairAnswer& a) {
+              if (!a.contact.pressFits.empty()) {
+                json fit{{"a", occs[keep[ki]].label},
+                         {"b", occs[keep[kj]].label},
+                         {"fits", PressFitsJson(a.contact)},
+                         {"volume_mm3", a.contact.pressFitVolume}};
+                nameSides(fit, occs[keep[ki]], occs[keep[kj]]);
+                pressFits.push_back(std::move(fit));
+              }
+              if (!a.clash)
+                return;
+              any = true;
+              json hit{{"a", occs[keep[ki]].label},
+                       {"b", occs[keep[kj]].label},
+                       {"clash", true}};
+              nameSides(hit, occs[keep[ki]], occs[keep[kj]]);
+              // Two units by their labels and what a named call takes.
+              const auto sides = [&](size_t x, size_t y) {
+                return json{{"a", occs[x].label},
+                            {"b", occs[y].label},
+                            {"a_ref", refOf[x]},
+                            {"b_ref", refOf[y]}};
+              };
+              hit["a_ref"] = refOf[keep[ki]];
+              hit["b_ref"] = refOf[keep[kj]];
+              const bool resolved =
+                  resolveLeaves && (leavesOf[keep[ki]].size() > 1 ||
+                                    leavesOf[keep[kj]].size() > 1);
+              if (resolveLeaves && !resolved) {
+                leafClashes.push_back(sides(keep[ki], keep[kj]));
+                leafUnits.emplace_back(keep[ki], keep[kj]);
+              }
+              if (resolved) {
+                json leaves = json::array();
+                for (const LeafHit& h : a.leaves) {
+                  leafClashes.push_back(sides(h.a, h.b));
+                  leafUnits.emplace_back(h.a, h.b);
+                  json leaf = sides(h.a, h.b);
+                  if (mode == "mesh") {
+                    AddOverlapBound(leaf, glm::max(mins[h.a], mins[h.b]),
+                                    glm::min(maxs[h.a], maxs[h.b]));
+                  } else {
+                    leaf["volume_mm3"] = h.contact.volume;
+                    if (h.contact.overlaps) {
+                      remote::AddOverlapSite(leaf, h.contact.centroid,
+                                             h.contact.overlapMin,
+                                             h.contact.overlapMax);
+                      AddOverlapPieces(leaf, h.contact);
+                    }
+                  }
+                  leaves.push_back(std::move(leaf));
+                }
+                hit["leaf_pairs"] = std::move(leaves);
+                hit["leaf_pairs_checked"] = a.leafPairsChecked;
+              }
+              if (mode == "mesh") {
+                AddOverlapBound(hit, glm::dvec3(glm::max(km[ki], km[kj])),
+                                glm::dvec3(glm::min(kx[ki], kx[kj])));
+              } else {
+                hit["volume_mm3"] = a.contact.volume;
+                if (a.contact.overlaps) {
+                  remote::AddOverlapSite(hit, a.contact.centroid,
+                                         a.contact.overlapMin,
+                                         a.contact.overlapMax);
+                  AddOverlapPieces(hit, a.contact);
+                }
+                if (!a.contact.fitsRefused.empty())
+                  hit["press_fit_refused"] = FitsRefusedJson(a.contact);
+                AddSnapHooks(hit, a.contact);
+              }
+              pairs.push_back(std::move(hit));
+            },
+            nullptr, nullptr, /*booleans=*/mode != "mesh");
+        plan.elapsed += meshing; // elapsed_s is the sweep's, meshes and all
+        // Under BOTH names, and the duplication is the point. This sweep
+        // only ever pushes clashing pairs, so its `pairs` holds what
+        // contact_report calls `clashes` — while contact_report's own
+        // `pairs` holds EVERY pair it looked at. One key, two meanings,
+        // across two methods a caller uses interchangeably: reading
+        // `clashes` off this response returned an empty list on a document
+        // with 1,068,565 mm3 of one panel inside another, and the gate that
+        // did it passed for a whole round.
+        json out{{"clash", any},
+                 {"pairs", pairs},
+                 {"clashes", pairs},
+                 {"mode", mode}};
+        if (confirmExact) {
+          // Every mesh the pass reads is built here, on one thread: a mesh
+          // written onto a shape a worker's boolean reads is the race
+          // core/Parallel.h describes (RunContactSweep does the same).
+          {
+            std::vector<const CADShape*> shapes;
+            for (const auto& [x, y] : leafUnits)
+              for (const size_t u : {x, y})
+                for (const Body& b : occs[u].bodies)
+                  if (b.shape.IsValid())
+                    shapes.push_back(&b.shape);
+            collide::WarmAll(shapes);
+          }
+          SweepPlan exact;
+          for (size_t k = 0; k < leafUnits.size(); ++k) {
+            exact.exact.emplace_back(k, k);
+            exact.gap.push_back(0.0);
+          }
+          std::map<std::string, size_t> states;
+          RunSweep(
+              exact, deadline,
+              [&](size_t k, size_t) -> json {
+                const auto& [x, y] = leafUnits[k];
+                // The named pair's answer, on the shared shapes: every
+                // query boolean is non-destructive.
+                try {
+                  return ExactPairAnswer(occs[x].bodies, occs[y].bodies,
+                                         touchTol, json::object(), false);
+                } catch (const Standard_Failure& e) {
+                  return json{
+                      {"error",
+                       std::string("interference check failed: ") +
+                           (e.GetMessageString() ? e.GetMessageString()
+                                                 : "OpenCASCADE failure")}};
+                } catch (const std::exception& e) {
+                  return json{{"error", e.what()}};
+                }
+              },
+              [&](size_t k, size_t, const json& answer) {
+                states[answer.value("state", std::string("error"))]++;
+                leafClashes[k]["exact"] = answer;
+              },
+              nullptr, nullptr, /*booleans=*/true);
+          json c{{"pairs", leafUnits.size()},
+                 {"checked", exact.exact.size()},
+                 {"states", states},
+                 {"elapsed_s", exact.elapsed}};
+          if (exact.overBudget != 0)
+            c["unchecked"] = exact.overBudget; // past deadline_s
+          out["confirm"] = std::move(c);
+        }
+        if (resolveLeaves)
+          out["leaf_clashes"] = std::move(leafClashes);
+        if (mode == "mesh") {
+          out["deflection_mm"] = meshDeflection.load();
+          out["relieves"] = kMeshRelievesNothing;
+        } else {
+          out["press_fits"] = pressFits;
+        }
+        // This sweep declines nothing: the face budget is contact_report's,
+        // where a pair of imported meshes can hang a boolean.
+        AttachSweepCoverage(out, plan, keep.size(), maxPairs, deadline);
+        return out;
+      }
+      const Target ta = targetOf(p.at("a"));
+      const Target tb = targetOf(p.at("b"));
+      if (ta.occ == tb.occ)
+        throw std::runtime_error("pick two different occurrences");
+      const double touchTol = p.value("touch_tol", 1e-3);
+      if (ta.bodies.empty() || tb.bodies.empty())
+        throw std::runtime_error(
+            "'" + (ta.bodies.empty() ? ta.label : tb.label) +
+            "' resolves to no geometry (missing, hidden or empty)");
+      if (mode == "mesh") {
+        // The same yes/no the sweep gives, for ONE named pair, the
+        // deflection it was decided to, and -- apart -- the meshes'
+        // distance, good to `tolerance_mm` (both deflections): what a
+        // mesh-mode clearance requirement reads.
+        const bool hit = pairMesh(ta, tb, &meshTouching);
+        json out{{"clash", hit},
+                 {"state", hit ? "clash" : meshTouching ? "touching" : "clear"},
+                 {"mode", mode},
+                 {"deflection_mm", meshDeflection.load()},
+                 {"a", ta.label},
+                 {"b", tb.label}};
+        if (!hit) {
+          double least = std::numeric_limits<double>::infinity();
+          double tol = 0.0;
+          bool known = false;
+          for (const Body& a : ta.bodies)
+            for (const Body& b : tb.bodies) {
+              if (!a.shape.IsValid() || !b.shape.IsValid())
+                continue;
+              const collide::Gap g = collide::Distance(
+                  a.shape, glm::dmat4(1.0), b.shape, glm::dmat4(1.0), least);
+              if (!g.known)
+                continue;
+              known = true;
+              if (g.distance < least) {
+                least = g.distance;
+                tol = g.tolerance;
+              }
+            }
+          if (known && std::isfinite(least)) {
+            out["distance_mm"] = least;
+            out["tolerance_mm"] = tol;
+          }
+        }
+        out["relieves"] = kMeshRelievesNothing;
+        nameSides(out, ta, tb);
+        return out;
+      }
+      json base{{"mode", mode}, {"a", ta.label}, {"b", tb.label}};
+      nameSides(base, ta, tb);
+      return ExactPair(ta.bodies, tb.bodies, touchTol, std::move(base),
+                       ta.label + " / " + tb.label);
+    }
+    const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
+    const double touchTol = p.value("touch_tol", 1e-3);
+    const int ia = IntParam(p.at("a"), "a");
+    const int ib = IntParam(p.at("b"), "b");
+    if (ia < 0 || ib < 0 || ia >= static_cast<int>(bodies.size()) ||
+        ib >= static_cast<int>(bodies.size()))
+      throw std::runtime_error(IndexError(
+          "body", ia < 0 || ia >= static_cast<int>(bodies.size()) ? ia : ib,
+          bodies.size(), "get_state lists bodies"));
+    std::vector<Body> va(1), vb(1);
+    va[0] = bodies[ia];
+    vb[0] = bodies[ib];
+    // A mesh body: its triangles against the other's (a B-Rep tessellated),
+    // intersected by manifold -- exact to the mesh, which is its geometry
+    // (docs/inspect/README.md#mesh-bodies).
+    if (va[0].IsMesh() || vb[0].IsMesh()) {
+      std::string why;
+      const auto ov = meshmeasure::Interference(va, vb, why);
+      if (!ov)
+        throw std::runtime_error("interference: " + why);
+      return json{{"clash", ov->volume > 1e-9},
+                  {"volume_mm3", ov->volume},
+                  {"distance", ov->distance},
+                  {"state", ov->volume > 1e-9          ? "overlapping"
+                            : ov->distance <= touchTol ? "touching"
+                                                       : "clear"},
+                  {"mode", "mesh"},
+                  {"tolerance_mm", ov->toleranceMm}};
+    }
+    return ExactPair(va, vb, touchTol, json::object(),
+                     va[0].name + " / " + vb[0].name);
+  }
+  if (m == "contact_report") {
+    // V1: the whole-assembly connectivity gate. Box prefilter over every
+    // visible, unsuppressed occurrence pair; exact contact on candidates;
+    // union-find over touching/clashing edges. A scripted build asserts
+    // len(components) == 1 and near_misses == [] the way it asserts a BOM.
+    //
+    // Round-7 finding: on a PART tab the same sweep runs over the part's
+    // BODIES — the occurrence-level gate structurally cannot see a bracket
+    // floating INSIDE one part (the ladder mount plate that touched
+    // nothing), so multi-body parts get their own connectivity check.
+    // The response is built by RunContactSweep, above:
+    // rpc-returns-from: src/remote/RemoteContact.cpp
+    if (doc == nullptr && state.assembly == nullptr)
+      throw std::runtime_error(
+          "contact_report needs a part or assembly tab — switch tabs with "
+          "set_active_part (see list_parts)");
+    // Read by ContactParams:
+    // rpc-params: deadline_s, exact_face_budget, max_pairs
+    // rpc-params: mode, near_tol, touch_tol
+    auto sw = std::make_shared<ContactSweep>(ContactParams(p));
+    const bool async = p.value("async", false);
+    const bool outlive = p.value("outlive_client", false);
+    if (outlive && !async)
+      throw std::runtime_error(
+          "outlive_client is for an async report (async: true); a "
+          "synchronous one ends with its call");
+    if (async) {
+      // One at a time: `cancel_background_job {kind: "contact"}` then says
+      // which run it stops.
+      if (const ui::BackgroundJob* running =
+              ui::FindBackgroundJob(state, "contact"))
+        throw std::runtime_error(
+            "a contact report is already running (job " +
+            std::to_string(running->id) +
+            "): contact_status {job} reports it, cancel_background_job "
+            "{kind: \"contact\"} stops it");
+      sw->copies = true;
+      if (const char* ms = std::getenv("LOBOLE_TEST_CONTACT_PAIR_MS"))
+        sw->pairDelayMs = std::max(0, std::atoi(ms));
+    }
+    if (doc != nullptr)
+      GatherContactBodies(*sw, *doc);
+    else
+      GatherContactOccurrences(*sw, state);
+    if (!async)
+      return RunContactSweep(*sw, nullptr, nullptr);
+    const uint64_t owner = outlive ? 0 : state.rpcConnection;
+    const uint64_t job = StartContactJob(state, sw, owner);
+    return json{{"started", true},
+                {"running", true},
+                {"job", job},
+                {"kind", "contact"},
+                {"outlives_client", owner == 0}};
+  }
+  if (m == "contact_status") {
+    // An async contact_report by its job id, from any tab: how far it is
+    // while it runs, how it ended and (when it finished) the report.
+    ui::ReapBackgroundJobs(state);
+    const uint64_t id = p.at("job").get<uint64_t>();
+    if (ui::BackgroundJob* j = ui::FindBackgroundJobById(state, id)) {
+      if (j->kind != "contact")
+        throw std::runtime_error("job " + std::to_string(id) + " is a '" +
+                                 j->kind +
+                                 "' job, not a contact report -- "
+                                 "background_jobs lists it");
+      const double fraction = j->fraction.load();
+      return json{
+          {"job", id},
+          {"kind", "contact"},
+          {"label", j->label},
+          {"running", true},
+          {"fraction", fraction >= 0.0 ? json(fraction) : json(nullptr)},
+          {"elapsed_seconds", std::chrono::duration<double>(
+                                  std::chrono::steady_clock::now() - j->started)
+                                  .count()},
+          {"cancellable", j->cancellable},
+          {"cancel_requested", j->cancel.load()},
+          {"outlives_client", j->owner == 0}};
+    }
+    if (const ui::FinishedJob* f = ui::FinishedJobById(state, id)) {
+      if (f->kind != "contact")
+        throw std::runtime_error("job " + std::to_string(id) + " is a '" +
+                                 f->kind + "' job, not a contact report");
+      json out{{"job", id},
+               {"kind", "contact"},
+               {"running", false},
+               {"outcome", f->outcome},
+               {"seconds", f->seconds}};
+      if (!f->error.empty())
+        out["error"] = f->error;
+      if (!f->cancelReason.empty())
+        out["cancel_reason"] = f->cancelReason;
+      if (const auto it = state.contactReports.find(id);
+          it != state.contactReports.end())
+        out["report"] = it->second;
+      return out;
+    }
+    std::string known;
+    for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(state))
+      if (j.kind == "contact")
+        known +=
+            (known.empty() ? "" : ", ") + std::to_string(j.id) + " (running)";
+    for (const ui::FinishedJob& f : state.finishedJobs)
+      if (f.kind == "contact")
+        known += (known.empty() ? "" : ", ") + std::to_string(f.id) + " (" +
+                 f.outcome + ")";
+    throw std::runtime_error(
+        "no contact report job " + std::to_string(id) + " — " +
+        (known.empty() ? std::string("none has run (contact_report "
+                                     "{async: true} starts one)")
+                       : "known: " + known));
+  }
+  return std::nullopt;
+}
+
+} // namespace remote

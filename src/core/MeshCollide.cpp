@@ -275,7 +275,7 @@ std::shared_ptr<const Mesh> CachedMesh(const CADShape& s) {
   //
   // Serialising the builds is the point rather than a cost: the documented
   // rule for this codebase is that shapes are warmed single-threaded
-  // before workers touch them (RemoteInspection's WorldBounds pass,
+  // before workers touch them (RemoteContact's WorldBounds pass,
   // MotionStudy's MeshFor pass), and those warm passes are serial anyway.
   // This makes the cache hold that rule itself instead of trusting every
   // future caller to remember it. A hit — which is every call after the

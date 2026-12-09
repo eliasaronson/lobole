@@ -9,10 +9,13 @@
 #include "remote/RpcParams.h"
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 class Document;
 namespace Measure {
@@ -21,24 +24,22 @@ struct ContainmentReport;
 } // namespace Measure
 namespace ui {
 struct AppState;
-struct PrintedDiameter;
-struct PrintedThread;
 } // namespace ui
 
-// Inspection RPC handlers (section clip, interference, mass_properties,
-// measure, list_elements) carved out of RemoteServer's HandleSemantic. Returns
-// the result json if `method` is one of them, std::nullopt otherwise. `doc` may
-// be null on an assembly tab: interference then runs against occurrences, and
-// list_elements/measure still work when given an explicit `part` param.
+// Contact RPC handlers: interference, contact_report, contact_status,
+// check_insertion, check_assembly_sequence, check_seal, check_containment.
+// Returns the result json if `method` is one of them, std::nullopt otherwise.
+// `doc` may be null on an assembly tab: interference then runs against
+// occurrences.
 namespace remote {
 
-std::optional<nlohmann::json> HandleInspectionRpc(ui::AppState& state,
-                                                  Document* doc,
-                                                  const std::string& method,
-                                                  const RpcParams& params);
+std::optional<nlohmann::json> HandleContactRpc(ui::AppState& state,
+                                               Document* doc,
+                                               const std::string& method,
+                                               const RpcParams& params);
 
 // One row per RPC this module dispatches (for the describe endpoint).
-std::span<const MethodDoc> InspectionMethodDocs();
+std::span<const MethodDoc> ContactMethodDocs();
 
 // An exact `interference` between two NAMED sides waits instead of
 // computing on the frame (docs/inspect/README.md#threads): the handler
@@ -53,14 +54,6 @@ std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
                                                const std::string& method,
                                                const nlohmann::json& request,
                                                const RpcParams& params);
-
-// A printed diameter / a Thread on a printed part, on the wire
-// (docs/tolerances/README.md#printed-parts). The Thread form is also what
-// add_feature and modify_feature attach when they build a Thread on a
-// printed part.
-nlohmann::json PrintedDiameterJson(const ui::PrintedDiameter& d,
-                                   const std::string& cls);
-nlohmann::json PrintedThreadJson(const ui::PrintedThread& t);
 
 // check_seal's answer for a report (docs/inspect/README.md#seals): sealed,
 // least_width_mm (the widest closed ring's narrowest; 0 when none closes),

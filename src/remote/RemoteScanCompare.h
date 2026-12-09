@@ -7,7 +7,7 @@
 // (docs/inspect/README.md#how-far-a-body-is-from-a-scan): read and refused
 // on the frame, the comparison parked on a `deviation` job
 // (remote/RemoteParking.h), answered when it lands. Their MethodDoc rows are
-// the inspection table's (remote/RemoteInspection.cpp), which dispatches
+// measure table's (remote/RemoteMeasure.cpp), which dispatches
 // here.
 
 #include "remote/RemoteParking.h"
