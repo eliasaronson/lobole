@@ -48,10 +48,14 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from smoke_app import failures_root, launch_app  # noqa: E402
+from smoke_app import (SANITIZED_LAUNCH_SLOWDOWN, failures_root,  # noqa: E402
+                       launch_app, sanitized)
 from smoke_world import (World, build_fixture, changed,  # noqa: E402
                          outside_baselines)
 
+# A hang guard, not a cost check: main() lengthens it by
+# smoke_app.SANITIZED_LAUNCH_SLOWDOWN for a sanitized binary, where one
+# fit_primitive alone runs 11 s.
 TIMEOUT_S = 30.0
 # An answer may echo a value nested 10 000 deep, which json.loads walks
 # recursively.
@@ -214,7 +218,8 @@ class Conn:
         except OSError as e:
             raise Died(f"send failed: {e}")
 
-    def read_line(self, timeout=TIMEOUT_S):
+    def read_line(self, timeout=None):
+        timeout = TIMEOUT_S if timeout is None else timeout
         # Chunks are kept apart and only the new one is searched: appending
         # to one buffer and searching all of it is quadratic, and a 70 MB
         # answer (extract_variables echoing a 1 MB prefix) took 28 s where
@@ -476,9 +481,10 @@ class Sweep:
         self.d.call("open_project", path=self.fixture)
         self.wait_jobs()
 
-    def wait_jobs(self, timeout=TIMEOUT_S):
+    def wait_jobs(self, timeout=None):
         """Until no job but the CAM passes runs (they are the job's derived
         toolpaths, which the world does not read)."""
+        timeout = TIMEOUT_S if timeout is None else timeout
         deadline = time.time() + timeout
         while True:
             running = [j["kind"] for j in
@@ -917,6 +923,9 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     binary = os.path.abspath(args.binary)
+    global TIMEOUT_S
+    if sanitized(binary):
+        TIMEOUT_S *= SANITIZED_LAUNCH_SLOWDOWN
     work = tempfile.mkdtemp(prefix="designer_hostile_")
     os.chdir(work)  # the app's cwd: a relative path lands where we look
     try:

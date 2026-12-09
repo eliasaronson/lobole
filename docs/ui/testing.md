@@ -247,7 +247,16 @@ three suites that passed alone):
   `NOT_A_COST_CHECK("why")` that what it reads is none (a hang guard's
   deadline, a figure it prints); `test_conventions.cpp` holds every case to
   one or the other. A cost case that takes minutes under ASan carries
-  `asan_slow` as well (tools/sanitizer-env.sh).
+  `asan_slow` as well (tools/sanitizer-env.sh). A smoke states its budgets
+  with `smoke_app.check_cost(binary, cond, msg, expect)`, the same rule
+  for the app it launches; a heap or peak-memory budget is a cost check
+  too, since ASan's allocator replaces glibc's counters and pads every
+  block. A hang guard's deadline is not one: it is lengthened by
+  `smoke_app.SANITIZED_LAUNCH_SLOWDOWN` where `smoke_app.sanitized(binary)`
+  says so. The sanitized app renders on whichever GPU still loads under
+  ASan (here not the NVIDIA one), so a count a driver decides -- how many
+  builds fit a batch's scratch -- is checked against what the fix was for
+  (one per body), not against one device's number.
 - **Responsiveness** -- "a ping answers within 1 s while a job runs", "a
   reuse answers within 1 s", "a cancel lands inside the hold", "a budget
   bounds the call". Wall time is the point, so a smoke keeps it, measures

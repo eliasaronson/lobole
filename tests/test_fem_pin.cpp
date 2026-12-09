@@ -588,7 +588,7 @@ TEST_CASE("a short sleeve on a pin, leaned on off its end, settles on its "
 
 TEST_CASE("a pin pressed in a seat and bent outside it peaks where its "
           "moment does, not where its contact ends",
-          "[fem][pin][slow]") {
+          "[fem][pin][slow][asan_slow]") {
   // The woodcutter's handle pin: a round pin held by a pin support over the
   // length of its seat, pushed down along its free length. Bending
   // stretches its surface along the axis; a pin that held every node it

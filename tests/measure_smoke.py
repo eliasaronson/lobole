@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 from lobole.client import Client  # noqa: E402
-from smoke_app import launch_app  # noqa: E402
+from smoke_app import check_cost, launch_app  # noqa: E402
 from smoke_shapes import box, sphere  # noqa: E402
 import host_load  # noqa: E402
 
@@ -457,9 +457,10 @@ def main():
         repeat_cpu = host_load.proc_cpu_s(app.pid) - before
         expect(again["bbox_mm"] == first["bbox_mm"] and
                again["total"] == first["total"], "the same answer again")
-        expect(repeat_cpu < 0.1,
-               f"a repeat mass_properties costs {repeat_cpu:.2f} s of the "
-               f"app's CPU (under 0.1 s: the answer is memoized)")
+        check_cost(binary, repeat_cpu < 0.1,
+                   f"a repeat mass_properties costs {repeat_cpu:.2f} s of "
+                   f"the app's CPU (under 0.1 s: the answer is memoized)",
+                   expect)
 
         own_axes(d, tmp)
         print("measure_smoke: OK")

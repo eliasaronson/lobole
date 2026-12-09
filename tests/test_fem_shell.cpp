@@ -764,7 +764,7 @@ TEST_CASE("shell study: a rim support holds the rim's own nodes",
 
 TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
           "shut, and matches its solid",
-          "[fem][shells][slow]") {
+          "[fem][shells][slow][asan_slow]") {
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -852,7 +852,7 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
 
 TEST_CASE("shell study: a web standing on a flange's far side is tied to "
           "it, and the T matches its solid",
-          "[fem][shells][slow]") {
+          "[fem][shells][slow][asan_slow]") {
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif

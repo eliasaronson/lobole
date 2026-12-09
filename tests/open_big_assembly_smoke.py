@@ -37,7 +37,7 @@ import time
 
 from lobole.client import Client  # noqa: E402
 import host_load  # noqa: E402
-from smoke_app import launch_app  # noqa: E402
+from smoke_app import check_cost, launch_app  # noqa: E402
 
 SKIP = 77
 PARTS = 240         # distinct parts, each a torus (AddOptimal's slow case)
@@ -163,9 +163,9 @@ def main():
         # tessellation lookups, outline adjacency and picking), 2.15 s with
         # an allocation per buffer -- and the car's 8376 allocations were
         # 20 s. The count above is the sharp check.
-        expect(capture_cpu < 2.0,
-               f"the first capture took {capture_cpu:.2f} s of main-thread "
-               f"CPU (budget 2.0)")
+        check_cost(binary, capture_cpu < 2.0,
+                   f"the first capture took {capture_cpu:.2f} s of "
+                   f"main-thread CPU (budget 2.0)", expect)
         # Cost: a plain listing does not bound the leaves
         # (docs/assemblies/README.md#listing-occurrences). The same answer
         # less the boxes, for a fraction of the bounded listing's CPU.
@@ -189,9 +189,10 @@ def main():
             expect({k: v for k, v in b.items()
                     if k not in ("bbox_min", "bbox_max")} == o,
                    "the two listings agree on everything but the boxes")
-        expect(plain_cpu < 0.5 * bounded_cpu or plain_cpu < 0.05,
-               f"20 plain listings took {plain_cpu:.2f} s of CPU against "
-               f"{bounded_cpu:.2f} s bounded: the plain one bounds nothing")
+        check_cost(binary, plain_cpu < 0.5 * bounded_cpu or plain_cpu < 0.05,
+                   f"20 plain listings took {plain_cpu:.2f} s of CPU against "
+                   f"{bounded_cpu:.2f} s bounded: the plain one bounds "
+                   f"nothing", expect)
 
         # Cost: the still's scene. One BLAS per placement, their storage and
         # the bodies' data in a few blocks, built a batch to a submit.
@@ -210,10 +211,16 @@ def main():
                   f"{scene_allocs} device allocations")
             expect(blas >= SUBS * PER_SUB * TOP_COPIES and geometries == blas,
                    f"a BLAS per placement (and the ground): {blas}")
-            expect(submits <= 8,
+            # How many builds a batch holds is the driver's: a batch ends at
+            # 64 MB of scratch, and the scratch a build asks for is the
+            # device's (these 601 are 1 submit on an RTX 4060, 10 on an
+            # Intel Arc). One per body is what the check is against.
+            expect(submits * 20 <= blas,
                    f"{blas} BLAS took {submits} submits; batched it is a "
                    f"few (one per body was {blas})")
-            expect(scene_allocs <= 24,
+            # A batch adds its scratch buffer and, at most, an arena block
+            # for the structures it builds: 11 at one submit, 25 at ten.
+            expect(scene_allocs <= 12 + 2 * submits,
                    f"the still's scene made {scene_allocs} device "
                    f"allocations; in arenas it is a few blocks and a scratch "
                    f"buffer per batch (one per buffer was {4 * blas})")

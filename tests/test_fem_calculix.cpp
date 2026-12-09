@@ -1743,7 +1743,7 @@ TEST_CASE("at a load too small to deform it, a large-deformation run answers "
 
 TEST_CASE("a shallow arch snaps through at its closed form's load, half its "
           "linear buckling factor",
-          "[fem][calculix][nonlinear][slow]") {
+          "[fem][calculix][nonlinear][slow][asan_slow]") {
   REQUIRE_CCX(ccx);
   Scratch scratch;
   // A circular arch between two pins, a rectangular h x b section, rise e

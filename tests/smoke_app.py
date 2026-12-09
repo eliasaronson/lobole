@@ -403,7 +403,8 @@ def _sweep_orphaned_scratch():
 SANITIZED_LAUNCH_SLOWDOWN = 4.0
 
 
-def _sanitized(binary):
+def sanitized(binary):
+    """Whether `binary` is an ASan/UBSan or TSan build."""
     d = os.path.dirname(os.path.abspath(binary))
     for _ in range(3):
         cache = os.path.join(d, "CMakeCache.txt")
@@ -418,6 +419,16 @@ def _sanitized(binary):
         d = os.path.dirname(d)
     return False
 
+
+def check_cost(binary, cond, msg, expect):
+    """A COST check's budget: `expect(cond, msg)` on a normal build. Under
+    a sanitizer, where the work runs many times its shipped cost, the work
+    still runs and only the budget is dropped, printing that it was --
+    tests/CostCheck.h's CHECK_COST for a smoke."""
+    if sanitized(binary):
+        print(f"cost check not made under the sanitizers: {msg}", flush=True)
+        return
+    expect(cond, msg)
 
 def _spawn(binary, extra_args, env, timeout, headless, scope=None,
            cpus=None):
@@ -500,7 +511,7 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
           file=sys.stderr)
 
     port = None
-    if _sanitized(binary):
+    if sanitized(binary):
         timeout *= SANITIZED_LAUNCH_SLOWDOWN
     deadline = time.time() + timeout
     while time.time() < deadline:

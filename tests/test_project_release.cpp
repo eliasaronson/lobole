@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "CostCheck.h"
 #include "core/Document.h"
 #include "core/Feature.h" // BoxFeature
 #include "core/MeshCollide.h"
@@ -91,9 +92,11 @@ TEST_CASE("A new project lets go of the one before", "[io][project]") {
   const double project = open2 - closed1;
   INFO("one project " << project << " MB; closed " << closed1 << ", " << closed2
                       << ", " << closed3 << " MB");
-  REQUIRE(project > 1.0);
+  // glibc's counters: a sanitizer's allocator replaces malloc and leaves
+  // them at zero, so a sanitized build checks the release above, not this.
+  CHECK_COST(project > 1.0);
   // Measured: 0.005 MB with the memos let go, 8 MB (a box's collision mesh
   // and its solid, 300 times over) without.
-  CHECK(closed3 - closed2 < 0.02 * project);
+  CHECK_COST(closed3 - closed2 < 0.02 * project);
 #endif
 }

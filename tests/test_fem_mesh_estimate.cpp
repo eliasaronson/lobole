@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "CostCheck.h"
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -333,10 +334,11 @@ TEST_CASE("The estimate holds against Netgen on walls it was fitted on",
     CHECK(st.surfaceEstimate.tets > made / 1.5);
     CHECK(st.surfaceEstimate.tets < made * 1.5);
     // The peak bytes within a factor of two, where the mesh and not the
-    // process's base sets them.
+    // process's base sets them. A budget of the build that ships: ASan's
+    // redzones and quarantine double a sanitized one's peak.
     if (made > 6000) {
-      CHECK(static_cast<double>(st.estimate.bytes) > m.peakBytes / 2.0);
-      CHECK(static_cast<double>(st.estimate.bytes) < m.peakBytes * 2.0);
+      CHECK_COST(static_cast<double>(st.estimate.bytes) > m.peakBytes / 2.0);
+      CHECK_COST(static_cast<double>(st.estimate.bytes) < m.peakBytes * 2.0);
     }
   }
 }
