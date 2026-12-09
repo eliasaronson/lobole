@@ -32,6 +32,11 @@ CHURNERS = 2
 # it could neither bind nor connect. A few hundred still interleave with the
 # checkers' requests throughout.
 CHURN_EACH = 400
+# The checkers likewise: a request each this often at most, and a connect
+# that fails waits as long rather than spinning. Unpaced, three checkers
+# answered in a millisecond each made thousands of connections a second,
+# and with the churners still took the Mac's ports.
+CHECK_PAUSE_S = 0.01
 
 
 def main():
@@ -48,6 +53,7 @@ def main():
             n = 0
             while time.time() < deadline and not lost:
                 n += 1
+                time.sleep(CHECK_PAUSE_S)
                 try:
                     s = socket.create_connection(("127.0.0.1", app.port), 5)
                 except OSError:
