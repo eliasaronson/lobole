@@ -14,7 +14,6 @@ The suite here is a scratch ctest tree whose one test sleeps; the merge is
 the exclusive lock exactly as merge-branch.sh and build.sh take it, and both
 scripts are checked to take it through that function. Headless, no app.
 """
-import os
 import pathlib
 import subprocess
 import sys
@@ -24,6 +23,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 SLEEP_S = 3.0
+HOLD_S = 30.0  # how long an overlap test waits for the other before ending
 
 
 def fail(msg):
@@ -36,6 +36,23 @@ def scratch_suite(d: pathlib.Path, name: str):
     (d / "CTestTestfile.cmake").write_text(
         f'add_test({name} "/bin/sh" "-c" '
         f'"touch {d}/started; sleep {SLEEP_S}; touch {d}/ended")\n')
+
+
+def overlap_suite(d: pathlib.Path, name: str):
+    """A test that says it started, then holds until `go` appears (at most
+    HOLD_S): two of them overlap only if neither suite waits for the
+    other, whatever the machine's speed."""
+    d.mkdir(parents=True)
+    ticks = int(HOLD_S / 0.05)
+    (d / "CTestTestfile.cmake").write_text(
+        f'add_test({name} "/bin/sh" "-c" '
+        f'"touch {d}/started.$$; i=0; '
+        f'while [ ! -e {d}/go ] && [ $i -lt {ticks} ]; do '
+        f'sleep 0.05; i=$((i+1)); done; touch {d}/ended")\n')
+
+
+def started(d: pathlib.Path):
+    return len(list(d.glob("started.*")))
 
 
 def wait_for(path: pathlib.Path, deadline_s=30.0):
@@ -89,16 +106,27 @@ def main():
             fail(f"the scratch suite failed:\n{out}")
 
         # Two suites at once: shared, so the second starts while the first
-        # still runs.
+        # still runs. The first's test holds until the second's has started,
+        # rather than for a fixed time a loaded machine can outlast (a CI
+        # Mac took longer than 2.5 s just to launch the second suite). Were
+        # the lock exclusive, the second would start only once the first
+        # gave up holding, and `ended` would be there by then.
         b = pathlib.Path(tmp) / "b"
-        scratch_suite(b, "sleeper")
-        first, second = run_suite(b), None
-        wait_for(b / "started")
-        os.remove(b / "started")
+        overlap_suite(b, "holder")
+        first = run_suite(b)
+        t0 = time.monotonic()
+        while started(b) < 1:
+            if time.monotonic() - t0 > 60:
+                fail("the first suite's test never started")
+            time.sleep(0.05)
         second = run_suite(b)
-        wait_for(b / "started", deadline_s=SLEEP_S - 0.5)
+        while started(b) < 2:
+            if time.monotonic() - t0 > HOLD_S + 30:
+                fail("the second suite's test never started")
+            time.sleep(0.05)
         if (b / "ended").exists():
             fail("the second suite waited for the first")
+        (b / "go").touch()
         for p in (first, second):
             p.communicate(timeout=60)
     print("build_lock_smoke: ok (a merge waited for the suite; "
