@@ -341,6 +341,11 @@ public:
   // project symbols (if any) overlaid with this document's local parameters
   // (local shadows project), so a downstream read sees one table.
   const SymbolTable& Symbols() const { return m_symbols; }
+  // Re-evaluates the variables into Symbols() against the project table as
+  // it is now, without regenerating: for a part none of whose features read
+  // a project value that moved, which must still see a variable just added
+  // (docs/variables/README.md#editing-a-project-variable). Version() stays.
+  void RefreshSymbols() { EvaluateParameters(); }
 
   // The effective scope as it would be in `configuration` (0 = base),
   // whichever is active, without regenerating: the variables only, which is

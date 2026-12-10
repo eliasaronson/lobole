@@ -528,6 +528,51 @@ TEST_CASE("A variable a configuration's override reads cannot be deleted",
         refs.end());
 }
 
+TEST_CASE("A project variable edit regenerates only the parts that read it",
+          "[variables]") {
+  // Every part regenerating moved every part's Version, which is what the
+  // assembly's tessellation cache keys on: editing a variable nothing read
+  // re-meshed a whole car
+  // (docs/variables/README.md#editing-a-project-variable).
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  REQUIRE(ui::SetProjectVariable(state, "len", "5", ""));
+  REQUIRE(ui::SetProjectVariable(state, "other", "1", ""));
+  ExtrudeFeature* reader = MakeExtrudedRect(*state.document, 1.0);
+  reader->distance.expr = "len";
+  state.document->Regenerate();
+  Document* readerDoc = state.document.get();
+  ui::AddPart(state, "Bystander");
+  Document* bystander = state.document.get();
+  REQUIRE(bystander != readerDoc);
+  MakeExtrudedRect(*bystander, 2.0);
+  bystander->Regenerate();
+
+  const uint64_t readerBefore = readerDoc->Version();
+  const uint64_t bystanderBefore = bystander->Version();
+  REQUIRE(ui::SetProjectVariable(state, "other", "2", ""));
+  CHECK(readerDoc->Version() == readerBefore);
+  CHECK(bystander->Version() == bystanderBefore);
+
+  REQUIRE(ui::SetProjectVariable(state, "len", "7", ""));
+  CHECK(readerDoc->Version() != readerBefore);
+  CHECK(bystander->Version() == bystanderBefore);
+  REQUIRE(readerDoc->GetBodies().size() == 1);
+  CHECK_THAT(readerDoc->GetBodies()[0].shape.Volume(),
+             WithinRel(8.0 * 7.0, 1e-6));
+
+  // A new variable a part already named (and failed on) is a value that
+  // moved for that part.
+  ExtrudeFeature* waiting = MakeExtrudedRect(*bystander, 1.0);
+  waiting->distance.expr = "later";
+  bystander->Regenerate();
+  const uint64_t waitingBefore = bystander->Version();
+  REQUIRE(ui::SetProjectVariable(state, "later", "3", ""));
+  CHECK(bystander->Version() != waitingBefore);
+}
+
 // --- Serialization
 // -------------------------------------------------------------
 

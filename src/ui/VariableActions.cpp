@@ -111,25 +111,102 @@ namespace ui {
 
 // ---- Project-wide variables (Phase V) -------------------------------------
 
-void SyncProjectScope(AppState& state) {
+namespace {
+
+// Which parts a project-scope sync regenerates.
+enum class ProjectScopeParts {
+  // Every part: the table's shape changed (a rename, a table, an undo that
+  // puts features back, an open), so nothing can be ruled out.
+  All,
+  // Only the parts that read a project value that moved. A variable's
+  // expression is all that changed, and a regeneration is never free on a
+  // big project even when it executes nothing: it moves the part's Version,
+  // which is what the assembly's tessellation cache keys on, so editing a
+  // variable no part read re-meshed every part of the FS car (2192 bodies,
+  // 8 s on 8 threads) while every call but ping waited parked behind it
+  // (docs/variables/README.md#editing-a-project-variable).
+  Readers,
+};
+
+// The names whose value differs between two evaluations of the table,
+// including names only one of them has.
+std::vector<std::string> MovedSymbols(const SymbolTable& before,
+                                      const SymbolTable& after) {
+  std::vector<std::string> moved;
+  for (const auto& [name, value] : after) {
+    const auto it = before.find(name);
+    // `!=` holds for a NaN on either side, so a value that does not
+    // evaluate counts as moved.
+    if (it == before.end() || it->second != value)
+      moved.push_back(name);
+  }
+  for (const auto& [name, value] : before)
+    if (!after.contains(name))
+      moved.push_back(name);
+  return moved;
+}
+
+void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
+  const bool narrow = which == ProjectScopeParts::Readers;
   // Re-evaluate the project table (project vars may reference each other — the
-  // shared topo-sort orders them), then regenerate every part against it. A
+  // shared topo-sort orders them), then regenerate the parts against it. A
   // changed project value bakes into each part's feature JSON, so dependent
   // features across all tabs invalidate through the regen cache naturally.
   // The tables' cells are the outermost scope: a variable may read one
   // (bore = lookup("bearings", 6002, "d")), and a part reads them through
   // the project symbols.
+  const SymbolTable before = state.projectSymbols;
   SymbolTable cells;
   lookuptable::AddCellSymbols(state.projectTables, cells);
   EvaluateParameterTable(state.projectParameters, state.projectSymbols, &cells,
                          {});
+  const std::vector<std::string> moved =
+      narrow ? MovedSymbols(before, state.projectSymbols)
+             : std::vector<std::string>{};
+  // A simulation reading a moved value finds out through its subject's
+  // regeneration (its results go stale by their inputs), so then every part
+  // regenerates as before; studies are few and this is rare.
+  if (which == ProjectScopeParts::Readers)
+    for (size_t i = 0;
+         i < state.parts.size() && which != ProjectScopeParts::All; i++)
+      if (fem::SimDocument* sim = SlotSim(state, i))
+        for (const std::string& name : moved)
+          if (!sim->FindParameterReferences(name).empty()) {
+            which = ProjectScopeParts::All;
+            break;
+          }
+  // A part reads a moved value through a variable of its own, a feature, a
+  // configuration's override or its rules: whatever FindParameterReferences
+  // reports, which is what refuses deleting the variable. One that is not
+  // yet wired to the project table regenerates whatever it reads.
+  const auto reads = [&](Document& d) {
+    if (which == ProjectScopeParts::All ||
+        d.ProjectSymbols() != &state.projectSymbols)
+      return true;
+    for (const std::string& name : moved)
+      if (!d.FindParameterReferences(name).empty())
+        return true;
+    return false;
+  };
+  size_t regenerated = 0, parts = 0;
   for (size_t i = 0; i < state.parts.size(); i++) {
     if (Document* d = SlotDoc(state, i)) {
+      parts++;
+      const bool regenerate = reads(*d);
       d->SetProjectSymbols(&state.projectSymbols);
       d->SetProjectParameters(&state.projectParameters);
-      d->Regenerate();
+      if (regenerate) {
+        d->Regenerate();
+        regenerated++;
+      } else {
+        d->RefreshSymbols(); // a new variable is still one it may name
+      }
     }
   }
+  if (!moved.empty())
+    LOG_INFO("project variables: {} value(s) moved, {} of {} part(s) read "
+             "them and regenerated",
+             moved.size(), regenerated, parts);
   // Every assembly reads the project's variables
   // (docs/assemblies/README.md#numbers-that-are-expressions): one whose
   // values moved, or whose problems changed, is solved again where they
@@ -177,6 +254,12 @@ void SyncProjectScope(AppState& state) {
   AdoptStoredSimResults(state);
   state.gpu.syncedDocumentVersion =
       UINT64_MAX; // a cross-tab edit; force resync
+}
+
+} // namespace
+
+void SyncProjectScope(AppState& state) {
+  SyncProjectScopeFor(state, ProjectScopeParts::All);
 }
 
 const Parameter* FindProjectParameter(const AppState& state,
@@ -535,7 +618,7 @@ bool SetProjectVariable(AppState& state, const std::string& name,
   } else {
     state.projectParameters.push_back({name, expression, comment, 0.0, {}});
   }
-  SyncProjectScope(state);
+  SyncProjectScopeFor(state, ProjectScopeParts::Readers);
   return true;
 }
 
@@ -556,7 +639,9 @@ bool RemoveProjectVariable(AppState& state, const std::string& name,
   state.projectParameters.erase(std::find_if(
       state.projectParameters.begin(), state.projectParameters.end(),
       [&](const Parameter& p) { return p.name == name; }));
-  SyncProjectScope(state);
+  // Refused above while anything reads it, so only a part reading it
+  // through a same-named variable of its own (which shadows it) could.
+  SyncProjectScopeFor(state, ProjectScopeParts::Readers);
   return true;
 }
 

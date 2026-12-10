@@ -289,6 +289,37 @@ radian slot (`ExprSlot::Radians`), which converts both ways. Driven sketch coord
 the solver, because the variable table owns their value, not the solver
 (see [../sketching/README.md](../sketching/README.md#linked-copies)).
 
+### Editing a project variable
+
+A project variable's new expression is evaluated into the project table,
+and then only the parts that read a value that moved regenerate
+(`SyncProjectScopeFor(..., Readers)` in `src/ui/VariableActions.cpp`, used by
+`SetProjectVariable` and `RemoveProjectVariable`). A part reads a value
+when `Document::FindParameterReferences` reports it: a variable of its
+own, a feature, a configuration's override or the part's rules. The values
+that moved are the names whose value differs between the table before and
+after, a name only one of them has included, so a new variable a part
+already named (and failed on) regenerates that part. A part not yet wired
+to the project table regenerates whatever it reads. A part that does not
+regenerate still re-evaluates its variable table (`Document::RefreshSymbols`,
+which leaves its `Version`), so an expression set on it next may name a
+variable just added. A simulation that reads a value that moved learns of
+it through its subject's regeneration, so then every part regenerates as
+before. The log says how many values moved and how many parts regenerated.
+
+Every other change to the table regenerates every part: a rename (it
+rewrites the parts' expressions), a table, an undo, an open.
+
+A regeneration is not free even when it executes nothing: it moves the
+part's `Version`, which is what an assembly's tessellation cache keys on.
+When every part regenerated, editing a variable nothing read re-meshed the
+whole FS car (2192 bodies, 8 s on 8 threads), and every call but `ping`
+waited parked behind the job meanwhile
+([requests that wait](../architecture.md#requests-that-wait)). It also
+left all 450 parts dirty, and the next autosave wrote every one of them.
+`tests/test_variables.cpp` ("A project variable edit regenerates only the
+parts that read it") holds it by each part's `Version`.
+
 ## Literals that should be expressions
 
 A shape can be consistent and still wrong, and nothing else catches it. Four
