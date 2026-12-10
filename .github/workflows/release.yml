@@ -324,6 +324,7 @@ jobs:
           name: appimage
           path: |
             dist/*.AppImage
+            dist/*.AppImage.zsync
             dist/calculix-ccx-*-source.tar
 
   # Run where it was not built: the oldest glibc it promises, and two other
@@ -646,7 +647,8 @@ jobs:
           # appimage/ holds the Ubuntu source package of the ccx the AppImage
           # carries: the GPL source of the one ccx a release ships as a file
           # (the Flatpak builds its own from the source its manifest pins).
-          cp linux/*.AppImage appimage/*.AppImage appimage/calculix-ccx-*-source.tar \
+          cp linux/*.AppImage appimage/*.AppImage appimage/*.AppImage.zsync \
+            appimage/calculix-ccx-*-source.tar \
             windows/* deb/*.deb macos/*.dmg source/* python/* files/
           (cd files && sha256sum -- * > SHA256SUMS)
           {

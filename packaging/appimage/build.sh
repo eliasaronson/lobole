@@ -48,7 +48,7 @@ echo 'deb-src http://archive.ubuntu.com/ubuntu noble main universe' \
   > /etc/apt/sources.list.d/noble-src.list
 apt-get update
 "$repo/tools/apt-retry" apt-get install -y --no-install-recommends \
-  ca-certificates git curl file python3 desktop-file-utils appstream \
+  ca-certificates git curl file python3 desktop-file-utils appstream zsync \
   cmake ninja-build build-essential g++-13 \
   libvulkan-dev libglfw3-dev libglm-dev \
   libspdlog-dev nlohmann-json3-dev libeigen3-dev libboost-dev \
@@ -213,5 +213,18 @@ rm -f "$work/AppDir/AppRun"
 sed "s/@GLIBCXX@/$newest/" "$here/AppRun" > "$work/AppDir/AppRun"
 chmod +x "$work/AppDir/AppRun"
 
-ARCH=x86_64 VERSION="$version" "$appimagetool" --no-appstream "$work/AppDir" \
-  "$out/lobole-$version-x86_64.AppImage"
+# Update information (docs/packaging/README.md#updating-the-appimage):
+# where AppImageUpdate and the launchers that use it find the next release,
+# and the .zsync beside the file that lets them fetch only what changed.
+# The file-name pattern is fixed inside every AppImage released with it, so
+# it stays this for as long as older copies should find their updates.
+repo_slug="${GITHUB_REPOSITORY:-eliasaronson/lobole}"
+update="gh-releases-zsync|${repo_slug%%/*}|${repo_slug#*/}|latest|lobole-*-x86_64.AppImage.zsync"
+image="lobole-$version-x86_64.AppImage"
+ARCH=x86_64 VERSION="$version" "$appimagetool" --no-appstream -u "$update" \
+  "$work/AppDir" "$out/$image"
+# (appimagetool writes the .zsync itself when it finds zsyncmake; made here
+# when it did not, so a release never ships update information that points
+# at a file it did not publish)
+[ -f "$out/$image.zsync" ] ||
+  (cd "$out" && zsyncmake -u "$image" -o "$image.zsync" "$image")

@@ -65,6 +65,17 @@ else
   exit 1
 fi
 
+# Its update information (docs/packaging/README.md#updating-the-appimage),
+# read back by the runtime itself: what AppImageUpdate would follow.
+info="$("$appimage" --appimage-updateinformation 2> /dev/null || true)"
+case "$info" in
+  "gh-releases-zsync|"*"|latest|lobole-*-x86_64.AppImage.zsync") ;;
+  *)
+    echo "FAIL: the AppImage carries no update information ('$info')" >&2
+    exit 1
+    ;;
+esac
+
 if [ "$lane" != mesa ]; then
   # What these lanes are for: no driver anywhere the loader would look, and
   # for --no-vulkan no loader where the dynamic linker would.

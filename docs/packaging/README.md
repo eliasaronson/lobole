@@ -459,6 +459,22 @@ hand: `docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" ubuntu:22.04
 an hour, most of it OpenCASCADE and shaderc; mount a directory at
 `/opt/lobole-deps` to keep that between runs).
 
+### Updating the AppImage
+
+The GUI AppImage carries update information
+(`gh-releases-zsync|<owner>|<repo>|latest|lobole-*-x86_64.AppImage.zsync`,
+from `GITHUB_REPOSITORY` in CI), and each release publishes its `.zsync`
+beside it. AppImageUpdate, and the launchers built on it (AppImageLauncher,
+Gear Lever), use the two to update the file in place, fetching only the
+blocks that changed. `packaging/appimage/build.sh` embeds it with
+`appimagetool -u` and writes the `.zsync` (with `zsyncmake` when
+appimagetool did not); `packaging/appimage/smoke.sh` reads it back through
+the runtime's `--appimage-updateinformation` and fails without it.
+
+The file-name pattern is fixed inside every released AppImage: a release
+that renamed the file would leave the copies already out there finding no
+update. The headless AppImage is a Nix bundle and carries none.
+
 ## The headless AppImage
 
 `nix bundle --bundler github:ralismark/nix-appimage .#default` closure-packs
