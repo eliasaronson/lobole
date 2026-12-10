@@ -1747,7 +1747,6 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     if (p.value("update", true))
       ui::UpdateDrawingRendersNow(state);
     // Built by CheckDrawingAnswer, which a parked request answers with too.
-    // rpc-returns-from: src/remote/RemoteDrawings.cpp
     return remote::Answer(CheckDrawingAnswer(state));
   }
   if (m == "update_drawing") {

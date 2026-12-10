@@ -2,31 +2,29 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Gate: a struct-backed RPC answers its struct, and nothing goes back.
+"""Gate: every RPC answers its struct, and nothing goes back.
 
-A MethodDoc row whose `returns` is `remote::Returns<T>()` has its answer
-declared once, as the C++ struct T (src/remote/RpcResult.h,
-docs/scripting/rpc.md#an-answer-is-a-struct): the row's text is made from
-it, so the row cannot drift from the handler -- as long as the handler
-answers T. This holds it to that, on the branch scanner rpc_params_gate
-uses (tools/rpc_params_scan.py):
+Every MethodDoc row names its answer's C++ struct (`remote::Returns<T>()`,
+src/remote/RpcResult.h, docs/scripting/rpc.md#an-answer-is-a-struct): the
+row's text is made from it, so the row cannot drift from the handler -- as
+long as the handler answers T. This holds it to that, on the branch scanner
+rpc_params_gate uses (tools/rpc_params_scan.py):
 
-  - in the branch of a struct-backed method every `return` is
-    `remote::Answer(...)` of the row's struct (a variable declared as one,
-    `T{...}`, or a function declared to return one), or -- a handler that
-    answers through `json& out` -- `return true`/`false` beside an
-    `out = remote::Answer(...)`; and the branch writes no `json{...}`,
-    `json::object()` or `x["key"] =`;
-  - a row may not go from `Returns<T>()` back to a string, and the number of
-    string and empty rows may only fall: both are in
-    tests/rpc_results_baseline.json, which the converting commit lowers;
+  - in the branch of a method every `return` is `remote::Answer(...)` of the
+    row's struct (a variable declared as one, `T{...}`, or a function declared
+    to return one), or -- a handler that answers through `json& out` --
+    `return true`/`false` beside an `out = remote::Answer(...)`; and the
+    branch writes no `json{...}`, `json::object()` or `x["key"] =`;
+  - every row names a struct (`remote::Returns<T>()`, zero string or empty
+    rows allowed);
   - every `remote::FreeObject` or `remote::AnyValue` field (open data) is
-    listed in the baseline with its struct and why its data is open; a field
-    not listed fails, and a listed one that is gone must leave the list.
+    listed in tests/rpc_results_baseline.json with its struct and why its
+    data is open; a field not listed fails, and a listed one that is gone must
+    leave the list.
 
-It plants an ad-hoc handler, a row turned back into a string and an
-unlisted free field every run, and fails if it does not catch all three,
-as batch_rollback_gate does. Needs no build.
+It plants an ad-hoc handler, an unmarked Answer() handler, an unbacked row and
+an unlisted free field every run, and fails if it does not catch them all, as
+batch_rollback_gate does. Needs no build.
 """
 import json
 import os
@@ -196,28 +194,13 @@ def check_branches(docs, sources, results):
     return problems
 
 
-def check_rows(docs, baseline):
+def check_rows(docs):
     problems = []
-    structs = {n for n, r in docs.items() if r.get("struct")}
-    strings = len(docs) - len(structs)
-    for name in baseline["struct_rows"]:
-        if name in docs and name not in structs:
+    for name in sorted(docs):
+        if not docs[name].get("struct"):
             problems.append(
-                f"{name}: its row answered a struct "
-                f"(Returns<...>()) and went back to a string -- the struct "
-                "is what holds the row to its handler")
-    if strings > baseline["string_rows"]:
-        problems.append(
-            f"{strings} rows carry a string or no `returns`, more than the "
-            f"{baseline['string_rows']} of {os.path.basename(BASELINE)}: a "
-            "new row answers a struct (src/remote/results/)")
-    elif strings < baseline["string_rows"] or \
-            set(baseline["struct_rows"]) != structs & set(docs):
-        problems.append(
-            f"{strings} rows carry a string or no `returns` (the baseline "
-            f"says {baseline['string_rows']}): lower it, and list the "
-            f"struct-backed rows, in {os.path.basename(BASELINE)} "
-            "(--update writes both)")
+                f"{name}: its row carries a string or no `returns` -- "
+                "every row answers a struct (remote::Returns<...>())")
     return problems
 
 
@@ -300,13 +283,11 @@ def self_test():
     assert adhoc, "the planted ad-hoc handler was not caught"
     assert unmarked, "the planted unmarked Answer() handler was not caught"
     assert not good, good
-    reverted = check_rows({"planted": {"struct": None}},
-                          {"string_rows": 1, "struct_rows": ["planted"],
-                           "free_fields": []})
-    assert any("went back to a string" in g for g in reverted), reverted
+    unbacked = check_rows({"planted": {"struct": None}})
+    assert any("answers a struct" in g for g in unbacked), unbacked
     free = check_free(planted, {"free_fields": []})
     assert any("PlantedAnswer.extra" in g for g in free), free
-    print("rpc results gate: the planted ad-hoc handler, string row and "
+    print("rpc results gate: the planted ad-hoc handler, unbacked row and "
           "free field are caught")
 
 
@@ -317,20 +298,11 @@ def main():
     docs = method_docs(paths)
     sources = [open(p).read() for p in paths]
     results = Results()
-    structs = sorted(n for n, r in docs.items() if r.get("struct"))
-    if "--update" in sys.argv:
-        with open(BASELINE) as f:
-            base = json.load(f)
-        base["string_rows"] = len(docs) - len(structs)
-        base["struct_rows"] = structs
-        with open(BASELINE, "w") as f:
-            json.dump(base, f, indent=1)
-            f.write("\n")
     with open(BASELINE) as f:
         baseline = json.load(f)
     problems = (check_branches(docs, sources, results) +
-                check_rows(docs, baseline) + check_free(results, baseline))
-    print(f"rpc results gate: {len(structs)} of {len(docs)} rows answer a "
+                check_rows(docs) + check_free(results, baseline))
+    print(f"rpc results gate: {len(docs)} of {len(docs)} rows answer a "
           f"struct; {len(results.structs)} result structs")
     if problems:
         print(f"\n{len(problems)} problem(s):")

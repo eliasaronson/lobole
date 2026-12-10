@@ -1875,8 +1875,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           entry.params = remote::contract::ParamNames(ps);
         // What comes BACK, as the row states it: its nesting is the half a
         // caller gets wrong (tests/rpc_returns_gate.py).
-        if (!d.returns.Empty())
-          entry.returns = std::string(d.returns.Text());
+        entry.returns = std::string(d.returns.Text());
         entry.since = d.since;
         // A typed method's request contract
         // (docs/scripting/rpc.md#typed-contracts), and an inspection
@@ -2821,7 +2820,6 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // The whole struct, not one method per setting: the assistant and the
     // human stay on the same interface, and every setting is testable
     // headlessly.
-    // rpc-returns-from: src/core/io/Settings.cpp
     return remote::Answer(remote::SettingsAnswerOf(state));
   }
   if (m == "set_settings") {
@@ -3688,10 +3686,10 @@ bool EnsureRenderer(ui::AppState& state, std::string* why) {
 
 bool MayAttachRequirements(const std::string& method) {
   const MethodDoc* d = FindMethod(method);
-  if (d == nullptr || d->returns.Empty())
+  if (d == nullptr)
     return true;
-  // A typed answer is closed: it carries `requirements` only when its row
-  // says so (a struct-backed row: when the struct has the field).
+  // Every answer is closed: it carries `requirements` only when its struct
+  // declares the field.
   return d->returns.Names("requirements");
 }
 } // namespace remote

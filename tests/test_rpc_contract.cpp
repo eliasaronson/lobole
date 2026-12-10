@@ -230,20 +230,18 @@ TEST_CASE("every published schema writes alternatives as anyOf",
 // holds every row's schema equal to tools/rpc_contract.py's.
 TEST_CASE("the returns grammar nests objects and arrays",
           "[remote][contract]") {
-  CHECK_FALSE(contract::ParseResultColumn("").has_value());
+  CHECK_THROWS_AS(contract::ParseResultColumn(""), std::invalid_argument);
   // `{}`: an answer with no keys (remote::Done), closed.
   const auto none = contract::ParseResultColumn("{}");
-  REQUIRE(none.has_value());
-  CHECK(none->fields.empty());
-  CHECK_FALSE(none->open);
+  CHECK(none.fields.empty());
+  CHECK_FALSE(none.open);
   // Prose: not every entry is `key:type`.
-  CHECK_FALSE(
-      contract::ParseResultColumn("{ok, port}: see the doc").has_value());
+  CHECK_THROWS_AS(contract::ParseResultColumn("{ok, port}: see the doc"),
+                  std::invalid_argument);
   const auto c = contract::ParseResultColumn(
       "id:int, bodies?:{name:string, volume_mm3:number|null}[], "
       "frame:number[3][], extra:{k:int, *}, at:number[2]");
-  REQUIRE(c.has_value());
-  const json s = contract::ResultSchema(*c);
+  const json s = contract::ResultSchema(c);
   CHECK(s["required"] == json{"id", "frame", "extra", "at"});
   CHECK(s["additionalProperties"] == false);
   // What the dispatcher adds to any answer is beside the row's keys.
@@ -302,10 +300,7 @@ TEST_CASE("every typed returns row parses, and the check holds it",
   for (const auto& table : AllMethodTables())
     for (const remote::MethodDoc& d : table) {
       INFO(d.name);
-      std::optional<contract::ResultContract> c;
-      REQUIRE_NOTHROW(c = contract::ParseResultColumn(d.returns.Text()));
-      if (!c)
-        continue;
+      REQUIRE_NOTHROW((void)contract::ParseResultColumn(d.returns.Text()));
       typed++;
       CHECK(remote::returns::ReturnsSchemaOf(d.name) != nullptr);
     }

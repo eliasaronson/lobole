@@ -81,8 +81,9 @@ method reads which file: every 3D format is `import_step`'s, a DXF or SVG
 `import_sketch`'s ([interchange](../interchange/README.md#rpcs)).
 
 The rows are kept true by source-scanning gates: `rpc_params_gate` (params vs
-the keys the handler reads, both directions), `rpc_returns_gate` (the
-`returns` column), `rpc_units_gate` (a parameter naming a physical quantity
+the keys the handler reads, both directions), `rpc_returns_gate` (read-only
+rows name a non-empty response struct), `rpc_results_gate` (every row
+answers its struct), `rpc_units_gate` (a parameter naming a physical quantity
 carries a unit suffix such as `_mm` or `_deg`, or its row names the unit),
 `rpc_names_gate` (below), and `rpc_gate_smoke` (a `NeedsPart` method touches
 the part document, or the test records why it is gated anyway).
@@ -1009,9 +1010,11 @@ Kept true by:
 
 ### Typed results
 
-A row's `returns` column is a contract too, in the same grammar plus what an
-answer nests and a request does not: object literals, `{key:type, …}`, and
-nested arrays, `string[][]`.
+Every `MethodDoc` row declares its answer's C++ struct (`remote::Returns<T>()`),
+which renders to a `returns` column in the same grammar plus what an answer
+nests and a request does not: object literals, `{key:type, …}`, nested arrays,
+`string[][]`, `{…, *}` for open objects, and `{*:T}` for maps keyed by
+caller-chosen names (`std::map<std::string, T>`).
 
 ```
 "parts:{id:int, index:int, name:string, type:string, folder?:string}[], active:int, active_id:int, folders?:string[]"
@@ -1021,38 +1024,44 @@ nested arrays, `string[][]`.
 
 - `key?` is a key the answer may leave out; `number|null` one it may send
   as null.
-- `{}` is an answer with no keys at all: a call whose effect is read
-  elsewhere (`fit_view`, a UI action). Its struct is `remote::Done`, which
-  has no fields; an empty column, by contrast, is untyped.
+- `{}` is an answer with no keys at all (`remote::Done`): a call whose effect
+  is read elsewhere (`fit_view`, a UI action).
 - An object closes over its keys: one the row does not list fails. `{…, *}`
-  is an object that carries more than it lists (a user's machine file).
-- A text row types the answer's top level and one level inside it, and
-  leaves what nests deeper `object` or `object[]`, which a row would
-  otherwise copy and let drift. A struct-backed row types every level
-  ([below](#an-answer-is-a-struct)): a route's nodes and segments, a
-  receipt's claims are structs of their own, written once.
-- A column still in prose (no `key:type` in it) is untyped.
+  is an object that carries more than it lists (a user's machine file), and
+  `{*:T}` is a map whose values all satisfy `T`.
+- A struct-backed row types every level ([below](#an-answer-is-a-struct)): a
+  route's nodes and segments, a receipt's claims are structs of their own,
+  written once.
+- An empty or prose `returns` column is refused: C++ fails to compile a
+  `MethodDoc` row without `remote::Returns<T>()`, `remote::contract::ParseResultColumn`
+  throws on an empty or untyped column, and `tools/method_doc_scan.py` refuses
+  rows without `remote::Returns<...>()`.
 - The [`requirements`](#what-a-response-carries) the server attaches after
-  a handler goes on a typed answer only when its row lists it
-  (`requirements?:object[]`, as `set_table`'s does;
-  `remote::MayAttachRequirements`), so a closed answer stays closed.
+  a handler goes on a typed answer only when its struct declares it
+  (`PartEdit` / `ProjectEdit`, or explicit `requirements` on methods like
+  `set_table`; `remote::MayAttachRequirements`), so a closed answer stays closed.
 
 `tools/rpc_contract.py` reads the column (`parse_result_column`,
 `result_schema`), and `remote::contract::ParseResultColumn` and
 `ResultSchema` (`src/remote/RpcContract.cpp`) read it in the server; the
 server publishes it as written, in `returns`, and `describe {method}` adds
-the schema it holds answers to as `returns_schema`. From the Python reading
-`tools/generate_rpc_contracts.py` writes each method's result `TypedDict`
-and its JSON Schema (`lobole.rpc.RESULT_SCHEMAS`), and a **strict**
+the schema it holds answers to as `returns_schema`. From the C++ result
+structs (`tools/rpc_results_scan.py`) and row contracts
+`tools/generate_rpc_contracts.py` writes one shared `TypedDict` per C++
+struct (`Receipt`, `Digest`, `RegenSummary`, `PartEdit`, `RouteRow`,
+`StateFeature`, `Done`, …) in topological dependency order, annotates every
+method on `RpcSurface` with its struct's `TypedDict`, emits
+`<MethodTitle>Result` aliases where the method's struct carries a shared name,
+and writes each method's JSON Schema (`lobole.rpc.RESULT_SCHEMAS`). A **strict**
 `lobole.client.Client` — every smoke test's, through `smoke_app` — holds
-every typed answer to its schema. `rpc_contracts_smoke` holds the two
-readings equal row by row. `rpc_returns_gate` reads a typed column's keys,
-and `rpc_units_gate` holds every dimensional result key to its unit.
+every answer to its schema. `rpc_contracts_smoke` holds the two readings equal
+row by row. `rpc_returns_gate` verifies no read-only method declares `Done`
+(`{}`), and `rpc_units_gate` holds every dimensional result key to its unit.
 
 ### An answer is a struct
 
-A text row is the answer written a second time, by hand, beside the handler
-that builds it; nothing compiles the two against each other, and `list_routes`
+A text row was the answer written a second time, by hand, beside the handler
+that builds it; nothing compiled the two against each other, and `list_routes`
 lacked sixteen of the fields `add_route` answered until a strict call on a
 flexible route broke on it. So an answer is a C++ struct, declared once in
 `src/remote/results/<Area>Results.h` with a field list beside it
@@ -1073,14 +1082,17 @@ The macro makes the JSON (`to_json`) and the row's text
 types: `int`/`int64_t`/`uint64_t`/`size_t` are `int`, `double` `number`,
 `bool` and `std::string` themselves, `std::optional<T>` a key that may be
 absent, `remote::Nullable<T>` `T|null` (always present), `std::vector<T>`
-and `std::array<T, N>` `T[]` and `T[N]`, a struct with the macro `{...}`,
-`std::variant<A, B>` `A|B`, and `remote::FreeObject` / `AnyValue` `object`
-/ `any`. A member is named as its key; a C++ keyword is spelt with a
-trailing underscore (`for_`), which the macro drops. The field list's order
-is the text's. `LOBOLE_RESULT_EXTENDS(RouteAnswer, RouteRow, errored_routes)`
-puts a base's fields first; `LOBOLE_RESULT_OPEN` is the `{..., *}` shape,
-its other keys in a `FreeObject more` member. A macro and not reflection
-because the macOS build is Apple clang.
+and `std::array<T, N>` `T[]` and `T[N]`, `std::map<std::string, T>` `{*:T}`,
+a struct with the macro `{...}`, `std::variant<A, B>` `A|B`, and
+`remote::FreeObject` / `AnyValue` `object` / `any`. A member is named as its
+key; a C++ keyword is spelt with a trailing underscore (`for_`), which the
+macro drops. The field list's order is the text's.
+`LOBOLE_RESULT_EXTENDS(RouteAnswer, RouteRow, errored_routes)` puts a base's
+fields first; `LOBOLE_RESULT_OPEN` is the `{..., *}` shape, its other keys in
+a `FreeObject more` member. A macro and not reflection because the macOS build
+is Apple clang. `remote::ReadBackStrict<T>` and `remote::ReadBackPartial`
+(`src/remote/RpcResult.h`) convert legacy internal `json` builders into
+result structs and throw `std::logic_error` on any key or type drift.
 
 The row names the struct (`returns` is `remote::Returns<RouteAnswer>()`),
 and the handler fills it and returns `remote::Answer(row)`. A misspelt field
@@ -1094,37 +1106,36 @@ listed; `Receipt`, `RegenSummary`, `Digest` and `Envelope` in
 `results/CommonResults.h` (a mutating answer holds its `regen` and
 `digest` as members, from `RegenSummaryOf` and `DigestOf`). `Envelope` is
 what the dispatcher puts on any answer -- `links_updated` -- and every
-result schema carries its fields, a text row's too. A mutating verb's
-struct derives from `PartEdit` (or `ProjectEdit`, where the call may run on
-a tab with no part), so it keeps the `requirements` the dispatcher attaches
-after the handler, which a closed answer would otherwise drop; an answer
-with no keys is `remote::Done`. All but a few rows are struct-backed; those
-follow ([the plan](../plans/typed-rpc-results.md)).
+result schema carries its fields. A mutating verb's struct derives from
+`PartEdit` (or `ProjectEdit`, where the call may run on a tab with no part),
+so it keeps the `requirements` the dispatcher attaches after the handler,
+which a closed answer would otherwise drop; an answer with no keys is
+`remote::Done`. Every row is struct-backed.
 
 A field whose data is open -- what a caller supplied and gets back as
-given, or keys a caller named (the grammar has no map type) -- is a
-`FreeObject`/`AnyValue`, listed with why in
+given, or keys a caller named (where no single schema describes all variants)
+-- is a `FreeObject`/`AnyValue`, listed with why in
 `tests/rpc_results_baseline.json`.
 
 Everything made from the rows is made without a build, so
 `tools/rpc_results_scan.py` reads the headers as the macro does (they hold
-result structs and their macros only, one `Type name;` a line; the scanner
-refuses anything else, naming the line, and `test_conventions` holds the
-rule), and `tools/method_doc_scan.py` resolves `Returns<T>()` through it:
-every reader sees `returns` as the text it always was. Kept true by:
+result structs and their macros only, one `Type name;` member per statement;
+the scanner refuses anything else, naming the line, and `test_conventions` holds
+the rule), and `tools/method_doc_scan.py` resolves `Returns<T>()` through it:
+every reader sees `returns` as the text the binary produces. Kept true by:
 
-- `rpc_contracts_smoke` -- `describe`'s `returns` for every struct-backed
-  row equals the scanner's, and the scanner refuses planted headers outside
-  its subset;
-- `rpc_results_gate` -- every `return` in a struct-backed branch is
+- `rpc_contracts_smoke` -- `describe`'s `returns` for every row equals the
+  scanner's, and the scanner refuses planted headers outside its subset;
+- `rpc_results_gate` -- every `return` in a handler branch is
   `remote::Answer` of the row's struct (a variable of it, `T{...}` or
   `remote::T{...}`, or a function declared to return it) and the branch
   builds no JSON by hand; a capture the session pump stages
   (`request.method == "screenshot"`) is answered by the frame loop, which
-  builds its struct there; a row may not go back to text, and the count of text and empty rows
-  only falls (`tests/rpc_results_baseline.json`, lowered by the commit
-  that converts); every `FreeObject`/`AnyValue` field is listed there with
-  why its data is open. It catches a planted handler, row and field every run;
+  builds its struct there; every row names a struct (zero string or empty
+  rows allowed); every `FreeObject`/`AnyValue` field is listed in
+  `tests/rpc_results_baseline.json` with why its data is open. It catches a
+  planted ad-hoc handler, unmarked `Answer()`, unbacked row and unlisted field
+  every run;
 - `rpc_results_compile_gate` -- a misspelt field, or a required one left out
   of an aggregate initialisation, does not build;
 - `test_rpc_results.cpp` -- the macro's text and JSON, and that the route
@@ -1134,15 +1145,17 @@ every reader sees `returns` as the text it always was. Kept true by:
   `fit_bearing`'s other ring read back from `ui::CheckSeat`'s JSON,
   `get_settings` from the settings table, `get_state`'s recognition and
   revision, the tube and sheet-metal stocks, `check_attachment`'s counts by
-  kind. Each throws `std::logic_error` when its source writes what the
-  struct lacks -- drift from our own code, which fails loudly rather than
-  going missing -- so each is driven over every branch of its source,
-  iterating the source's own table (every settings row at every value,
-  every material, every mate type and hold kind), and the test fails a
-  struct field no scenario reaches.
+  kind, and `check_study`'s fix parameter shapes. Each throws
+  `std::logic_error` when its source writes what the struct lacks -- drift
+  from our own code, which fails loudly rather than going missing -- so each
+  is driven over every branch of its source, iterating the source's own table
+  (every settings row at every value, every material, every mate type and
+  hold kind, every study fix kind), and the test fails a struct field no
+  scenario reaches.
 
-A struct-backed row's handler is held to the row by construction, so
-`rpc_returns_gate`'s check that a row's keys appear in the handler skips it.
+A struct-backed row's handler is held to the row by construction;
+`rpc_returns_gate` checks only that read-only methods do not declare
+`remote::Returns<Done>()` (`{}`).
 
 ### The server checks its answers
 
@@ -1152,12 +1165,11 @@ inside a `batch` (the client checks the batch's answer, not its calls'), not
 in a generator run, not on an optional key written under a condition no
 smoke reached. So the app checks too, where every answer passes
 (`src/remote/ReturnsCheck.h`): with **`LOBOLE_STRICT_RETURNS=1`** each answer
-is held to its row's typed `returns` (a struct-backed row's: its struct's text)
-before it is sent — a call's (after
-`requirements`, `revision` and `links_updated` are attached), a batch's call
-(without the `regen` and `digest` the batch strips and answers once), a
-parked call's when it lands, a UI action's, a capture's. An answer that
-breaks its row is answered instead with
+is held to its row's struct schema (`remote::returns::ReturnsSchemaOf`)
+before it is sent — a call's (after `requirements`, `revision` and
+`links_updated` are attached), a batch's call (without the `regen` and
+`digest` the batch strips and answers once), a parked call's when it lands,
+a UI action's, a capture's. An answer that breaks its row is answered instead with
 
 ```
 {operation, code: "returns_contract", path: "/result/…", expected, observed,
@@ -1171,12 +1183,12 @@ not a refusal of the caller: `lobole.errors.ReturnsContract` is not a
 `Refused`. It is a bug in the row or in the handler, and the fix is one of
 the two, decided case by case under [refuse, don't
 substitute](#refusals): a handler that answers what it did not do is the
-one to change. A row with no typed column is not checked. `tests/smoke_app.py`
-sets the switch for every app a smoke launches and `tests/CMakeLists.txt`
-for the generator tests; it is read once, so an app without it pays one
-load of a static per answer. `debug_returns` (behind
-`LOBOLE_ALLOW_DEBUG_CRASH=1`, as `debug_fault` is) answers a key its row
-lacks, which is how `rpc_contracts_smoke` shows the check catches one.
+one to change. `tests/smoke_app.py` sets the switch for every app a smoke
+launches and `tests/CMakeLists.txt` for the generator tests; it is read once,
+so an app without it pays one load of a static per answer. `debug_returns`
+(behind `LOBOLE_ALLOW_DEBUG_CRASH=1`, as `debug_fault` is) answers a key its
+`DebugReturnsAnswer` row lacks, which is how `rpc_contracts_smoke` shows the
+check catches one.
 
 With **`LOBOLE_RETURNS_LOG=<dir>`** the app also writes
 `<dir>/returns-<pid>.json`: per method, the answers it sent and checked,

@@ -142,19 +142,19 @@ def parse_column(column):
 
 
 def parse_result_column(column):
-    """A typed `returns` column: {entries, open}, or None for one still in
-    prose (no `key:type` in it)."""
+    """A typed `returns` column: {entries, open}. Raises ContractSyntaxError
+    when empty or not every entry is `key:type`."""
     column = column.strip()
     if column == "{}":
         # An answer with no keys: a struct with no fields (remote::Done).
         return {"entries": [], "open": False}
     entries = [e.strip() for e in split_top(column, ",")] if column else []
-    # Typed only when EVERY entry is `key:type` (or the closing `*`): a
-    # prose column may hold a colon of its own.
-    if not entries or not all(
-            e == "*" or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\??\s*:", e)
-            for e in entries):
-        return None
+    if not entries:
+        raise ContractSyntaxError("returns column is empty")
+    for e in entries:
+        if e != "*" and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*\??\s*:", e):
+            raise ContractSyntaxError(
+                f"returns entry '{e}' is not 'key:type'")
     return _entries(column, objects=True)
 
 

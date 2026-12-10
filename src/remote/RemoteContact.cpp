@@ -2464,7 +2464,6 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
   if (m == "check_insertion") {
     // rpc-params: a, b, mate, axis, entry, allowance_mm, samples, rotations
     // rpc-params: lead_in_mm
-    // rpc-returns-from: src/remote/RemoteContact.cpp
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_insertion runs on an assembly tab: it "
                                "slides one placed occurrence onto another");
@@ -2526,7 +2525,6 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
   }
   if (m == "check_assembly_sequence") {
     // rpc-params:
-    // rpc-returns-from: src/remote/RemoteContact.cpp
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_assembly_sequence runs on an assembly "
                                "tab (set_active_part)");
@@ -2550,7 +2548,6 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
   }
   if (m == "check_seal") {
     // rpc-params: a, b
-    // rpc-returns-from: src/remote/RemoteContact.cpp
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_seal runs on an assembly tab: a seal "
                                "is between two placed occurrences");
@@ -2566,7 +2563,6 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
   }
   if (m == "check_containment") {
     // rpc-params: a, b
-    // rpc-returns-from: src/remote/RemoteContact.cpp
     if (state.assembly == nullptr || doc != nullptr)
       throw std::runtime_error("check_containment runs on an assembly tab: "
                                "it is between two placed occurrences");
@@ -3226,7 +3222,6 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     // floating INSIDE one part (the ladder mount plate that touched
     // nothing), so multi-body parts get their own connectivity check.
     // The response is built by RunContactSweep, above:
-    // rpc-returns-from: src/remote/RemoteContact.cpp
     if (doc == nullptr && state.assembly == nullptr)
       throw std::runtime_error(
           "contact_report needs a part or assembly tab — switch tabs with "

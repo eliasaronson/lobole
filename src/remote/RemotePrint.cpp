@@ -361,7 +361,6 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
     return true;
   }
   if (m == "get_print_settings") {
-    // rpc-returns-from: src/remote/RemotePrint.cpp
     const Document& part = SubjectPart(state, doc, p);
     PrintSettingsReport report = SettingsReport(state, part);
     out = remote::Answer(report);

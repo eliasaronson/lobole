@@ -5384,17 +5384,14 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
   }
   if (m == "check_topology") {
     // rpc-params: study, threshold, recompute, outlive_client
-    // rpc-returns-from: src/remote/RemoteSimulation.cpp
     return remote::Answer(CheckTopology(state, host, p));
   }
   if (m == "export_study_inp") {
     // rpc-params: id, study, path, body, case
-    // rpc-returns-from: src/remote/RemoteSimulation.cpp
     return remote::Answer(ExportStudyInp(state, host, p));
   }
   if (m == "sample_study") {
     // rpc-params: id, study, at_mm, case
-    // rpc-returns-from: src/remote/RemoteSimulation.cpp
     return remote::Answer(SampleStudy(state, host, p));
   }
   // A face a feature suppressed for the analysis made is not in the shape
@@ -5967,7 +5964,6 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
                      p.contains("study"), p.value("study", uint64_t{0}));
     host.Require(id);
-    // rpc-returns-from: src/remote/RemoteSimulation.cpp
     const std::vector<fem::StudyProblem> problems =
         ui::CheckStudyNow(state, id, true);
     StudyCheckAnswer out;

@@ -388,9 +388,8 @@ RPC handlers keep their own poll so they answer from a finished result.
   `doc` (what `describe` and `help` serve), `params` (the accepted keys —
   typed, on the most-used methods, which makes the row the method's
   contract: [rpc.md](scripting/rpc.md#typed-contracts)), `flags`, and
-  `returns` (the response keys, required for `list_*`, `get_*` and
-  `check_*`): the text, or -- a converted row -- the answer's struct
-  (`remote::Returns<T>()`, declared in `src/remote/results/`, which the
+  `returns` (every row names its answer's C++ struct via
+  `remote::Returns<T>()`, declared in `src/remote/results/`, which the
   handler fills and answers with `remote::Answer`:
   [rpc.md](scripting/rpc.md#an-answer-is-a-struct)).
 - **The `flags` column is the gate**, stated on the row rather than kept in a
@@ -408,8 +407,9 @@ RPC handlers keep their own poll so they answer from a finished result.
   against what each handler reads, both directions, via
   `tools/rpc_params_scan.py`), `tests/rpc_units_gate.py` (units, see
   [conventions.md](conventions.md#units-and-angles)),
-  `tests/rpc_returns_gate.py`, `tests/rpc_results_gate.py` (a
-  struct-backed row's handler answers its struct), `tests/rpc_names_gate.py`,
+  `tests/rpc_returns_gate.py` (read-only rows declare a non-empty struct),
+  `tests/rpc_results_gate.py` (every row names and answers its struct),
+  `tests/rpc_names_gate.py`,
   `tests/rpc_gate_smoke.py`, `tests/refused_calls_smoke.py` and
   `tests/rpc_contracts_smoke.py`; the shared row parser is
   `tools/method_doc_scan.py`, `tools/rpc_results_scan.py` reads the result

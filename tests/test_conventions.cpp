@@ -1767,10 +1767,9 @@ TEST_CASE("every verdict RPC attaches a receipt", "[convention][receipt]") {
 
   std::set<std::string> attachesReceipt;
   for (const SourceFile& f : SourcesUnder("src/remote", ".cpp"))
-    // AttachReceipt, or -- a struct-backed answer -- its Receipt field
-    // filled by ReceiptOf (docs/scripting/rpc.md#an-answer-is-a-struct).
-    if (f.text.find("AttachReceipt") != std::string::npos ||
-        f.text.find("ReceiptOf(") != std::string::npos)
+    // Every verdict answer's Receipt field is filled by ReceiptOf
+    // (docs/scripting/rpc.md#an-answer-is-a-struct).
+    if (f.text.find("ReceiptOf(") != std::string::npos)
       attachesReceipt.insert(Relative(f.path));
 
   std::vector<std::string> missing;

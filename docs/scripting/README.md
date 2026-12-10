@@ -266,8 +266,10 @@ Headless, on the default `ctest -LE gui` path:
   mode refusal.
 - `rpc_params_gate` — every `MethodDoc` row's parameter list matches the keys
   its handler reads, in both directions (source scan, `tools/rpc_params_scan.py`).
-- `rpc_returns_gate` — every `list_*`, `get_*`, `check_*` row states its
-  response shape.
+- `rpc_returns_gate` — no `list_*`, `get_*`, `check_*` or noun-reader row
+  declares an empty `Done` (`{}`) response.
+- `rpc_results_gate` — every `MethodDoc` row names its C++ struct
+  (`remote::Returns<T>()`) and every handler answers only that struct.
 - `rpc_names_gate` — a method that resolves a feature takes `feature_id`.
 - `rpc_units_gate` — a parameter naming a physical quantity carries its unit.
 - `rpc_gate_smoke` — every method flagged `NeedsPart` touches the part
@@ -308,7 +310,8 @@ through the MCP stdio layer).
 - A write to a part that is not the active tab. Reads name their part; writes
   act on the active tab, because a part's undo history is per tab
   ([rpc.md](rpc.md#reads-name-their-part)).
-- Typed request/result contracts beyond the two inspection-snapshot methods
-  ([../roadmap.md](../roadmap.md#6-the-agent-interface)).
+- Typed *request* contracts beyond the most-used methods (every RPC answer
+  already carries a struct-backed `returns` contract;
+  [../roadmap.md](../roadmap.md#6-the-agent-interface)).
 - A channel for an unattended agent to ask the human a question mid-task;
   `background_jobs` covers the asynchronous half only.

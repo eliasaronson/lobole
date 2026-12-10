@@ -2346,7 +2346,6 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     return remote::Answer(out);
   }
   if (m == "check_literals") {
-    // rpc-returns-from: src/remote/RemoteModeling.cpp
     const CheckLiteralsAnswer out = CheckLiterals(state, document, p);
     return remote::Answer(out);
   }

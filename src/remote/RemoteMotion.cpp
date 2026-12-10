@@ -1964,7 +1964,6 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "motion_value") {
     // rpc-params: study, reading, against, take, at
-    // rpc-returns-from: src/remote/RemoteMotion.cpp
     AssemblyDocument& asmDoc = NeedAssembly(state);
     const motionvalue::Spec spec = motionvalue::ParseSpec(p.raw_view(), false);
     const MotionStudy& s = NeedStudy(asmDoc, p);
@@ -2015,7 +2014,6 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "check_followers") {
     // rpc-params: study, relations, speed_rpm, max_pressure_angle_deg
-    // rpc-returns-from: src/remote/RemoteMotion.cpp
     std::vector<uint64_t> rels;
     if (p.contains("relations"))
       rels = p.at("relations").get<std::vector<uint64_t>>();

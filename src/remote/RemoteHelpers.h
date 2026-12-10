@@ -76,35 +76,20 @@ namespace remote {
 [[nodiscard]] nlohmann::json PartRevision(const Document& part,
                                           uint64_t partId);
 
-// A MethodDoc row's `returns`: a struct (`remote::Returns<RouteAnswer>()`,
-// remote/RpcResult.h), or -- a row not converted yet -- the text itself.
-// Either way `Text()` is the column in the grammar of
-// docs/scripting/rpc.md#typed-results, which describe publishes and the
-// server's own check parses; a struct's text is made from its members, so
-// it cannot drift from what the handler answers
+// A MethodDoc row's `returns`: its answer's struct
+// (`remote::Returns<RouteAnswer>()`, remote/RpcResult.h). `Text()` is the
+// column in the grammar of docs/scripting/rpc.md#typed-results, which
+// `describe` publishes and the server's own check parses; a struct's text is
+// made from its members, so it cannot drift from what the handler answers
 // (docs/scripting/rpc.md#an-answer-is-a-struct).
 struct ReturnsColumn {
-  const char* text = "";
-  const ResultShape* shape = nullptr;
+  const ResultShape* shape;
 
-  constexpr ReturnsColumn() = default;
-  constexpr ReturnsColumn(const char* t) : text(t) {}
   constexpr ReturnsColumn(const ResultShape* s) : shape(s) {}
 
-  std::string_view Text() const {
-    if (shape != nullptr)
-      return shape->column();
-    return text != nullptr ? std::string_view(text) : std::string_view();
-  }
-  bool StructBacked() const { return shape != nullptr; }
-  bool Empty() const { return Text().empty(); }
-  // Whether the answer may carry top-level `key`: the struct's field, or
-  // -- a string row -- the key's name anywhere in the text.
-  bool Names(std::string_view key) const {
-    if (shape != nullptr)
-      return shape->has(key);
-    return Text().find(key) != std::string_view::npos;
-  }
+  std::string_view Text() const { return shape->column(); }
+  // Whether the answer may carry top-level `key`.
+  bool Names(std::string_view key) const { return shape->has(key); }
 };
 
 // The `returns` of a row whose answer is the struct T.
@@ -167,19 +152,12 @@ struct MethodDoc {
   // contract had nowhere to live, so it lived in prose when it lived at all
   // — and a caller that guesses wrong does not get a refusal, it gets a
   // KeyError three calls later. `mass_properties` reads "per body and
-  // total", which makes the total look like `r["mass_g"]` when it is
-  // `r["total"]["mass_g"]`; `list_elements` nests under `bodies` even when
-  // one body was asked for by index; `list_parts` returns drawings too.
-  //
-  // REQUIRED for every list_*, get_* and check_* method — the family an
-  // agent PARSES rather than merely calls — and gated by
-  // `tests/rpc_returns_gate.py`. A mutating verb's answer is its `regen`
-  // summary and its row says so already, so most rows leave this empty.
-  //
-  // A converted row names its answer's struct instead
-  // (`remote::Returns<T>()`), and tests/rpc_results_gate.py holds its
-  // handler to answering that struct and nothing else.
-  ReturnsColumn returns = {};
+  // What it returns: `remote::Returns<T>()` naming the answer's struct
+  // (`Done` for `{}`). Every row carries one (C++ refuses a missing row),
+  // `tests/rpc_returns_gate.py` enforces that read-only methods do not
+  // declare `Done`, and `tests/rpc_results_gate.py` holds each handler to
+  // answering that struct and nothing else.
+  ReturnsColumn returns;
 
   // The `kApiVersion` (remote/ApiVersion.h) this method arrived in, which
   // describe publishes as `since`. A row added after the first published
@@ -244,10 +222,6 @@ inline Receipt ReceiptOf(const receipt::Receipt& r) {
   out.standing = receipt::ToString(r.Roll());
   out.summary = receipt::Summary(r);
   return out;
-}
-
-inline void AttachReceipt(nlohmann::json& out, const receipt::Receipt& r) {
-  out["receipt"] = Answer(ReceiptOf(r));
 }
 
 // `n` numbers out of a parameter, refused with what it was when it is not:

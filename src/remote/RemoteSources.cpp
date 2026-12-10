@@ -237,7 +237,6 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
   }
   if (m == "get_part_source") {
     // rpc-params: part
-    // rpc-returns-from: src/remote/RemoteSources.cpp
     const Document& part = PartOf(state, doc, p, "get_part_source");
     out = remote::Answer(Describe(state, part));
     return true;

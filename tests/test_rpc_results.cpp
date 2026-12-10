@@ -56,7 +56,7 @@ TEST_CASE("a struct with no fields answers {} and its row says {}",
           "[remote][contract]") {
   CHECK(remote::Answer(remote::Done{}) == nlohmann::json::object());
   CHECK(remote::kResultShape<remote::Done>.column() == "{}");
-  CHECK(remote::contract::ParseResultColumn("{}").has_value());
+  CHECK(remote::contract::ParseResultColumn("{}").fields.empty());
 }
 
 TEST_CASE("a result struct is its row text and its wire JSON",
@@ -79,9 +79,8 @@ TEST_CASE("a result struct is its row text and its wire JSON",
   // The answer passes the schema its own text makes.
   const auto c = remote::contract::ParseResultColumn(
       remote::result::Column<remote::ProbeMore>());
-  REQUIRE(c);
   CHECK_NOTHROW(remote::ValidateInspectionValue(
-      remote::contract::ResultSchema(*c), j, "probe", "/result"));
+      remote::contract::ResultSchema(c), j, "probe", "/result"));
 }
 
 // The regression: list_routes' row lacked fields add_route's had, and every
@@ -93,7 +92,6 @@ TEST_CASE("the route rows are RouteRow, by construction",
        {"add_route", "set_route", "set_route_wires", "insert_route_node"}) {
     INFO(m);
     const std::string text(Row(m).returns.Text());
-    CHECK(Row(m).returns.StructBacked());
     CHECK(text.rfind(route, 0) == 0);
   }
   const std::string list(Row("list_routes").returns.Text());
@@ -106,8 +104,7 @@ TEST_CASE("the route rows are RouteRow, by construction",
 
 TEST_CASE("every result schema carries the envelope", "[remote][contract]") {
   const auto c = remote::contract::ParseResultColumn("a:int");
-  REQUIRE(c);
-  const json s = remote::contract::ResultSchema(*c);
+  const json s = remote::contract::ResultSchema(c);
   REQUIRE(s["properties"].contains("links_updated"));
   CHECK(s["properties"]["links_updated"]["items"]["properties"]["broken"]
          ["items"]["required"] == json::array({"feature_id", "name", "error"}));

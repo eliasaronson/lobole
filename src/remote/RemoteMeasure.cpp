@@ -1831,7 +1831,6 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
   }
   if (m == "min_radius") {
     // rpc-params: part, bodies, facing, away_from, within_deg, covered_in
-    // rpc-returns-from: src/remote/RemoteMeasure.cpp
     const Document& part = SubjectPart(state, doc, p);
     if (!p.contains("covered_in"))
       return remote::Answer(

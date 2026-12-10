@@ -169,7 +169,6 @@ def report(dirs, drafts=False):
                                                      "Remote*.cpp"))))
     logged, files = merge(dirs)
     typed = {n: parse_result_column(r["returns"]) for n, r in rows.items()}
-    typed = {n: p for n, p in typed.items() if p is not None}
     answered = {n for n in rows if logged.get(n, {}).get("answers")}
     out = {
         "files": files,

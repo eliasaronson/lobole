@@ -69,16 +69,14 @@ def literal(field):
 
 
 def method_docs(paths):
-    """{method: {"doc", "params", "flags", "returns", "since", "file"}}.
+    """{method: {"doc", "params", "flags", "returns", "struct", "since", "file"}}.
 
-    `returns` is the fifth field where a row carries one, else "" — the
-    response contract, which only the read family is required to state
-    (tests/rpc_returns_gate.py). A row whose fifth field is
-    `remote::Returns<T>()` gets T's text, as the binary makes it
-    (tools/rpc_results_scan.py), and `struct` names T; every reader sees
-    `returns` as the string it always was. `flags` is the fourth as written, the
-    names it ORs together (`remote::` dropped), so `"NotInBatch" in flags`
-    asks what the dispatcher asks (tests/batch_rollback_gate.py).
+    `returns` is the fifth field, ALWAYS `remote::Returns<T>()` naming the
+    answer's struct, which gets T's text as the binary makes it
+    (tools/rpc_results_scan.py), and `struct` names T. `flags` is the
+    fourth as written, the names it ORs together (`remote::` dropped), so
+    `"NotInBatch" in flags` asks what the dispatcher asks
+    (tests/batch_rollback_gate.py).
     """
     out = {}
     for path in paths:
@@ -102,14 +100,15 @@ def method_docs(paths):
                     continue
                 fields = split_fields(row)
                 doc = literal(fields[1]) if len(fields) > 1 else ""
-                rets = literal(fields[4]) if len(fields) > 4 else ""
-                struct = None
                 sm = (RETURNS_STRUCT_RE.match(fields[4])
                       if len(fields) > 4 else None)
-                if sm:
-                    from rpc_results_scan import row_text
-                    struct = sm.group(1)
-                    rets = row_text(struct)
+                if not sm:
+                    raise ValueError(
+                        f"{path}: MethodDoc '{nm.group(1)}' lacks "
+                        "remote::Returns<...>()")
+                from rpc_results_scan import row_text
+                struct = sm.group(1)
+                rets = row_text(struct)
                 flags = (set(re.findall(r'(?:remote::)?([A-Za-z]+)',
                                         fields[3]))
                          if len(fields) > 3 else set())

@@ -72,10 +72,9 @@ if TYPE_CHECKING:
     # the generated describe surface (docs/scripting/sdk.md#typed-stubs).
     from lobole.rpc import RpcSurface as _RpcSurface
     from lobole.rpc import (CheckSeatResult, ContactReportResult,
-                            GetStateResult, ListPartsResultParts,
-                            ListRequirementsResult,
-                            ListVariablesResultVariables, SaveTemplateResult,
-                            SolveAssemblyResult)
+                            GetStateResult, ListRequirementsResult,
+                            PartTabRow, SaveTemplateResult,
+                            SolveAssemblyResult, VariableRow)
 else:
     _RpcSurface = object
 
@@ -507,14 +506,14 @@ class App(_RpcSurface):
         """
         return _open_tab(self, name, "part", create, reuse)
 
-    def parts(self) -> list[ListPartsResultParts]:
+    def parts(self) -> list[PartTabRow]:
         """The PART tabs only. `list_parts` lists every tab — assemblies and
         drawings included, whatever its name says — and taking it at its
         word filed an engine and a carburettor under Fasteners."""
         return [x for x in self.list_parts()["parts"]
                 if x.get("type") == "part"]
 
-    def assemblies(self) -> list[ListPartsResultParts]:
+    def assemblies(self) -> list[PartTabRow]:
         """The ASSEMBLY tabs only. See `parts()`."""
         return [x for x in self.list_parts()["parts"]
                 if x.get("type") == "assembly"]
@@ -2035,7 +2034,7 @@ class Part(_Tab):
         """An already-declared variable, as a Param."""
         return Param(self.value_of(name), name)
 
-    def vars(self) -> dict[str, ListVariablesResultVariables]:
+    def vars(self) -> dict[str, VariableRow]:
         self.activate()
         return {v["name"]: v for v in self.app.list_variables()["variables"]}
 

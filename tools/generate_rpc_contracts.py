@@ -22,10 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from method_doc_scan import method_docs  # noqa: E402
-from method_doc_scan import literal  # noqa: E402
+from method_doc_scan import literal, method_docs  # noqa: E402
 from rpc_contract import (one_of_groups, parse_column, parse_result_column,  # noqa: E402
                           request_schema, result_schema)
+from rpc_results_scan import Results  # noqa: E402
 
 OUT = ROOT / "python/lobole/rpc.py"
 
@@ -74,88 +74,67 @@ def feature_contracts():
 
 
 def results():
-    """{method: parsed returns column} for every row whose `returns` is
-    typed (docs/scripting/rpc.md#typed-results)."""
+    """{method: (parsed returns column, struct name)} for every MethodDoc
+    row (docs/scripting/rpc.md#typed-results)."""
     paths = sorted(glob.glob(str(ROOT / "src/remote/Remote*.cpp")))
     out = {}
     for name, row in sorted(method_docs(paths).items()):
-        parsed = parse_result_column(row["returns"] or "")
-        if parsed is not None:
-            out[name] = parsed
+        out[name] = (parse_result_column(row["returns"] or ""), row["struct"])
     return out
 
 
-def _result_classes(cls, parsed, out):
-    """The TypedDicts for one object literal, nested ones first. The
-    functional form, because a key may be a Python keyword (`from`)."""
-    fields = []
-    for e in parsed["entries"]:
+def _py_struct_type(t):
+    if t.kind == "scalar":
+        return {"int": "int", "number": "float", "bool": "bool",
+                "string": "str", "object": "dict[str, Any]",
+                "any": "Any"}[t.text]
+    if t.kind == "struct":
+        return t.text
+    if t.kind == "nullable":
+        return f"{_py_struct_type(t.args[0])} | None"
+    if t.kind in ("vector", "array"):
+        return f"list[{_py_struct_type(t.args[0])}]"
+    if t.kind == "variant":
         types = []
-        # A union of object literals (a std::variant of structs) names one
-        # class per alternative.
-        literals = [a for a in e["alts"] if a["kind"] == "object_lit"]
-        for a in e["alts"]:
-            if a["kind"] == "object_lit":
-                sub = cls + title(e["name"])
-                if len(literals) > 1:
-                    sub += str(literals.index(a) + 1)
-                if a.get("map") is not None:
-                    t = f"dict[str, {_map_values(sub, a['map'], out)}]"
-                else:
-                    _result_classes(sub, a, out)
-                    t = sub
-                if a.get("array"):
-                    t = f"list[{t}]"
-                for _ in a.get("outer") or []:
-                    t = f"list[{t}]"
-            elif a["kind"] == "literal":
-                t = f"Literal[{a['text']!r}]"
-            else:
-                t = _result_alt_type(a)
-            if t not in types:
-                types.append(t)
-        t = " | ".join(types)
-        fields.append(f"    {e['name']!r}: "
-                      + (t if e["required"] else f"NotRequired[{t}]") + ",")
-    out.append("")
-    out.append(f"{cls} = TypedDict({cls!r}, {{")
-    out += fields
-    out.append("})")
+        for a in t.args:
+            pt = _py_struct_type(a)
+            if pt not in types:
+                types.append(pt)
+        return " | ".join(types)
+    if t.kind == "map":
+        return f"dict[str, {_py_struct_type(t.args[0])}]"
+    raise AssertionError(t.kind)
 
 
-def _map_values(cls, values, out):
-    """The value type of a map `{*:T}`: a class for an object literal
-    (`<cls>Value`), the scalar's type otherwise."""
-    types = []
-    for v in values:
-        if v["kind"] == "object_lit" and v.get("map") is not None:
-            t = f"dict[str, {_map_values(cls + 'Value', v['map'], out)}]"
-        elif v["kind"] == "object_lit":
-            _result_classes(cls + "Value", v, out)
-            t = cls + "Value"
-        elif v["kind"] == "literal":
-            t = f"Literal[{v['text']!r}]"
-        else:
-            t = _result_alt_type(v)
-        if v["kind"] == "object_lit":
-            if v.get("array"):
-                t = f"list[{t}]"
-            for _ in v.get("outer") or []:
-                t = f"list[{t}]"
-        if t not in types:
-            types.append(t)
-    return " | ".join(types)
+def _struct_order(res):
+    """Topological order over Results().structs so every TypedDict's field
+    types and base structs are defined before it."""
+    order, visiting, visited = [], set(), set()
 
+    def deps(t):
+        if t.kind == "struct":
+            yield t.text
+        for a in t.args:
+            yield from deps(a)
 
-def _result_alt_type(alt):
-    t = {"int": "int", "number": "float", "bool": "bool", "string": "str",
-         "object": "dict[str, Any]", "null": "None", "any": "Any",
-         "revision": "Revision", "vocab": "str"}[alt["kind"]]
-    if alt.get("array"):
-        t = f"list[{t}]"
-    for _ in alt.get("outer") or []:
-        t = f"list[{t}]"
-    return t
+    def visit(name):
+        if name in visited:
+            return
+        assert name not in visiting, f"cycle in result structs: {name}"
+        visiting.add(name)
+        s = res.structs[name]
+        if s["base"]:
+            visit(s["base"])
+        for _, _, t in res.field_specs(name):
+            for d in deps(t):
+                visit(d)
+        visiting.remove(name)
+        visited.add(name)
+        order.append(name)
+
+    for name in sorted(res.structs):
+        visit(name)
+    return order
 
 
 def _alt_type(alt):
@@ -288,14 +267,33 @@ def generate():
             lines += [f"{name}Spec = " + " | ".join(variants)]
     lines += ["", "FeatureSpec = " + " | ".join(f"{n}Spec" for n in features), ""]
     typed_results = results()
-    lines += ["", "", "# Each typed `returns` column, as the JSON Schema an answer is held to",
+    lines += ["", "", "# Each `returns` column, as the JSON Schema an answer is held to",
               "# (a strict lobole.client validates against these), and as types.",
               "RESULT_SCHEMAS: dict[str, dict[str, Any]] = {"]
-    for name, parsed in typed_results.items():
+    for name, (parsed, _) in typed_results.items():
         lines.append(f"    {name!r}: {result_schema(parsed, None)!r},")
     lines += ["}", ""]
-    for name, parsed in typed_results.items():
-        _result_classes(f"{title(name)}Result", parsed, lines)
+    res = Results()
+    for cls in _struct_order(res):
+        fields = []
+        for key, req, t in res.field_specs(cls):
+            pt = _py_struct_type(t)
+            fields.append(f"    {key!r}: "
+                          + (pt if req else f"NotRequired[{pt}]") + ",")
+        lines.append("")
+        if fields:
+            lines += [f"{cls} = TypedDict({cls!r}, {{"] + fields + ["})"]
+        else:
+            lines.append(f"{cls} = TypedDict({cls!r}, {{}})")
+    aliases = []
+    for name, (_, cls) in typed_results.items():
+        alias = f"{title(name)}Result"
+        if alias != cls and alias not in res.structs:
+            aliases.append(f"{alias} = {cls}")
+    if aliases:
+        lines += ["",
+                  "# Per-method result aliases where the C++ struct has a shared name."]
+        lines += aliases
     lines += [
         "",
         "",
@@ -310,7 +308,7 @@ def generate():
             args += ", **params: Any"
         elif rows[name][1]:
             args += f", **params: Unpack[{title(name)}Params]"
-        ret = (f"{title(name)}Result" if name in typed_results
+        ret = (typed_results[name][1] if name in typed_results
                else "dict[str, Any]")
         lines += ["", f"    def {name}({args}) -> {ret}:",
                   "        raise NotImplementedError"]

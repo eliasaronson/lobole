@@ -403,16 +403,12 @@ def check_returns_schemas(raw):
             continue
         parsed = parse_result_column(row['returns'])
         entry = raw.call('describe', method=name)['methods'][0]
-        if row.get('struct'):
-            # The two readings of a result struct: the macro's, in the
-            # binary, and tools/rpc_results_scan.py's, which the SDK and
-            # the gates are made from.
-            assert entry.get('returns') == row['returns'], (
-                name, row['struct'], entry.get('returns'), row['returns'])
-            structs += 1
-        if parsed is None:
-            assert 'returns_schema' not in entry, name
-            continue
+        # The two readings of a result struct: the macro's, in the
+        # binary, and tools/rpc_results_scan.py's, which the SDK and
+        # the gates are made from.
+        assert entry.get('returns') == row['returns'], (
+            name, row['struct'], entry.get('returns'), row['returns'])
+        structs += 1
         mine = result_schema(parsed, None)
         assert entry.get('returns_schema') == mine, (name, mine, entry)
         assert rpc.RESULT_SCHEMAS[name] == mine, name

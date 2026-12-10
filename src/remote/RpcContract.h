@@ -123,11 +123,10 @@ struct ResultContract {
   bool open = false;
 };
 
-// The contract of a typed `returns` column; nullopt for an empty one or one
-// still in prose (not every entry is `key:type`). `{}` is an answer with no
+// The contract of a typed `returns` column. `{}` is an answer with no
 // keys (a struct with no fields, remote::Done). Throws
-// std::invalid_argument naming the key for a malformed typed one.
-std::optional<ResultContract> ParseResultColumn(std::string_view column);
+// std::invalid_argument on an empty, untyped, or malformed column.
+ResultContract ParseResultColumn(std::string_view column);
 
 // The JSON Schema an answer is held to: the contract's object, closed unless
 // it ends in `*`, with `links_updated` beside its keys -- what the

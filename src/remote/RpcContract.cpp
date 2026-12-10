@@ -521,18 +521,17 @@ nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
 
 } // namespace
 
-std::optional<ResultContract> ParseResultColumn(std::string_view column) {
+ResultContract ParseResultColumn(std::string_view column) {
   const std::string all = Trim(column);
   if (all.empty())
-    return std::nullopt;
+    throw std::invalid_argument("returns column is empty");
   if (all == "{}")
     return ResultContract{}; // an answer with no keys: remote::Done
-  // Typed only when EVERY entry is `key:type` (or the closing `*`): a prose
-  // column may hold a colon of its own.
   for (std::string e : SplitTop(all, ',')) {
     e = Trim(e);
     if (e != "*" && !TypedEntry(e))
-      return std::nullopt;
+      throw std::invalid_argument("returns entry '" + e +
+                                  "' is not 'key:type'");
   }
   ResultContract c;
   c.fields = ResultEntries(all, c.open);
@@ -543,7 +542,7 @@ std::optional<ResultContract> ParseResultColumn(std::string_view column) {
 // the dispatcher puts on any answer, so on every result schema.
 static const ResultContract& EnvelopeContract() {
   static const ResultContract c =
-      *ParseResultColumn(remote::result::Column<remote::Envelope>());
+      ParseResultColumn(remote::result::Column<remote::Envelope>());
   return c;
 }
 

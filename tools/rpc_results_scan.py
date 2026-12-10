@@ -284,19 +284,28 @@ class Results:
             return "{*:" + self._type_text(t.args[0], where) + "}"
         raise AssertionError(t.kind)
 
-    def fields(self, name):
-        """[(key, required, type text)] of a struct, a base's first."""
+    def _raw_fields(self, name):
+        """[(key, required, _Type, where)] of a struct, a base's first."""
         s = self.structs[name]
-        out = list(self.fields(s["base"])) if s["base"] else []
+        out = list(self._raw_fields(s["base"])) if s["base"] else []
         members = {m[0]: m for m in s["members"]}
         for f in s["macro"]["fields"]:
             _, t, where = members[f]
             key = f[:-1] if len(f) > 1 and f.endswith("_") else f
             if t.kind == "optional":
-                out.append((key, False, self._type_text(t.args[0], where)))
+                out.append((key, False, t.args[0], where))
             else:
-                out.append((key, True, self._type_text(t, where)))
+                out.append((key, True, t, where))
         return out
+
+    def fields(self, name):
+        """[(key, required, type text)] of a struct, a base's first."""
+        return [(k, req, self._type_text(t, where))
+                for k, req, t, where in self._raw_fields(name)]
+
+    def field_specs(self, name):
+        """[(key, required, _Type)] of a struct, a base's first."""
+        return [(k, req, t) for k, req, t, _ in self._raw_fields(name)]
 
     def is_open(self, name):
         return self.structs[name]["macro"]["kind"] == "_OPEN"
