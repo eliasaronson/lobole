@@ -39,6 +39,14 @@ struct SimParticipantRow {
 };
 LOBOLE_RESULT(SimParticipantRow, occurrence, name, role, friction, mesh_size)
 
+// An assembly study result's participant role row.
+struct SimStudyParticipant {
+  uint64_t occurrence;
+  std::string name;
+  std::string role;
+};
+LOBOLE_RESULT(SimStudyParticipant, occurrence, name, role)
+
 // --- list_simulations --------------------------------------------------------
 
 struct SimSubjectRef {
@@ -451,11 +459,27 @@ LOBOLE_RESULT(TopoCheckAnswer, job, kind, outlives_client, running, shape_study,
 
 // --- check_study -------------------------------------------------------------
 
+// The parameters of a fix's RPC (`method`), null where the caller chooses.
+struct StudyFixParams {
+  std::optional<uint64_t> id;
+  std::optional<uint64_t> study;
+  std::optional<std::string> type;
+  std::optional<remote::Nullable<std::string>> face;
+  std::optional<std::string> body_name;
+  std::optional<remote::Nullable<std::string>> material;
+  std::optional<bool> free;
+  std::optional<remote::Nullable<std::vector<StudyLoadCaseRow>>> load_cases;
+  std::optional<remote::Nullable<double>> temperature_c;
+  std::optional<remote::Nullable<uint64_t>> occurrence;
+};
+LOBOLE_RESULT(StudyFixParams, id, study, type, face, body_name, material, free,
+              load_cases, temperature_c, occurrence)
+
 // The call that fixes a problem: `params` are that method's, null where the
 // caller still has to choose (`note` says what).
 struct StudyFixRow {
   std::optional<std::string> method;
-  std::optional<remote::FreeObject> params;
+  std::optional<StudyFixParams> params;
   std::optional<std::string> note;
 };
 LOBOLE_RESULT(StudyFixRow, method, params, note)
@@ -899,5 +923,783 @@ LOBOLE_RESULT(StudyProbe, face, body, case_, nodes, area_mm2, centroid_mm,
               plastic_strain_max_at_mm, plastic_strain_mean,
               residual_translation_mm, residual_rotation_rad, at_mm,
               displacement_at_mm)
+
+// --- shell bodies (run_study, study_results) ---------------------------------
+
+struct SimShellBodyFace {
+  int face;
+  double thickness_mm;
+  std::optional<std::string> element;
+};
+LOBOLE_RESULT(SimShellBodyFace, face, thickness_mm, element)
+
+struct SimShellSurfacePeak {
+  double max_von_mises_mpa;
+  std::array<double, 3> at_mm;
+};
+LOBOLE_RESULT(SimShellSurfacePeak, max_von_mises_mpa, at_mm)
+
+struct SimShellSurfaces {
+  SimShellSurfacePeak top;
+  SimShellSurfacePeak mid;
+  SimShellSurfacePeak bottom;
+};
+LOBOLE_RESULT(SimShellSurfaces, top, mid, bottom)
+
+struct SimShellStressRange {
+  double max;
+  double min;
+};
+LOBOLE_RESULT(SimShellStressRange, max, min)
+
+struct SimShellPlyFailure {
+  double max_stress;
+  std::string mode;
+  std::array<double, 3> max_stress_at_mm;
+  double tsai_wu;
+  std::array<double, 3> tsai_wu_at_mm;
+};
+LOBOLE_RESULT(SimShellPlyFailure, max_stress, mode, max_stress_at_mm, tsai_wu,
+              tsai_wu_at_mm)
+
+struct SimShellPlyResult {
+  size_t ply;
+  std::string material;
+  double thickness_mm;
+  double angle_deg;
+  std::optional<SimShellStressRange> sigma1_mpa;
+  std::optional<SimShellStressRange> sigma2_mpa;
+  std::optional<double> tau12_max_mpa;
+  std::optional<remote::Nullable<SimShellPlyFailure>> failure;
+};
+LOBOLE_RESULT(SimShellPlyResult, ply, material, thickness_mm, angle_deg,
+              sigma1_mpa, sigma2_mpa, tau12_max_mpa, failure)
+
+struct SimShellWrinkling {
+  double index;
+  std::optional<int> ply;
+  std::optional<std::array<double, 3>> at_mm;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(SimShellWrinkling, index, ply, at_mm, note)
+
+struct SimShellCoreResult {
+  int ply;
+  double lever_mm;
+  double tau_l_max_mpa;
+  double tau_w_max_mpa;
+  remote::Nullable<double> shear_index;
+  std::optional<std::array<double, 3>> shear_index_at_mm;
+  std::optional<std::string> shear_note;
+  remote::Nullable<SimShellWrinkling> wrinkling;
+  std::optional<std::string> wrinkling_note;
+};
+LOBOLE_RESULT(SimShellCoreResult, ply, lever_mm, tau_l_max_mpa, tau_w_max_mpa,
+              shear_index, shear_index_at_mm, shear_note, wrinkling,
+              wrinkling_note)
+
+struct SimShellGoverning {
+  std::string kind;
+  size_t ply;
+  std::optional<double> tsai_wu;
+  std::optional<double> max_stress;
+  std::optional<std::string> mode;
+  std::string criterion;
+  std::array<double, 3> at_mm;
+  double index;
+  remote::Nullable<double> factor_of_safety;
+};
+LOBOLE_RESULT(SimShellGoverning, kind, ply, tsai_wu, max_stress, mode,
+              criterion, at_mm, index, factor_of_safety)
+
+struct SimLaminateGoverning : SimShellGoverning {
+  std::string body;
+  std::vector<int> faces;
+};
+LOBOLE_RESULT_EXTENDS(SimLaminateGoverning, SimShellGoverning, body, faces)
+
+struct SimShellLaminateResult {
+  std::vector<int> faces;
+  std::array<double, 3> reference_direction;
+  double thickness_mm;
+  double mass_per_area_kg_m2;
+  std::vector<SimShellPlyResult> plies;
+  std::optional<SimShellCoreResult> core;
+  std::optional<remote::Nullable<SimShellGoverning>> governing;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(SimShellLaminateResult, faces, reference_direction, thickness_mm,
+              mass_per_area_kg_m2, plies, core, governing, note)
+
+struct SimShellBodyResult {
+  int elements;
+  int nodes;
+  std::vector<SimShellBodyFace> faces;
+  double modelled_volume_mm3;
+  double body_volume_mm3;
+  std::vector<SimShellLeftOut> left_out;
+  std::string note;
+  std::optional<SimShellSurfaces> surfaces;
+  std::optional<int> junction_nodes;
+  std::optional<std::vector<SimShellLaminateResult>> laminates;
+};
+LOBOLE_RESULT(SimShellBodyResult, elements, nodes, faces, modelled_volume_mm3,
+              body_volume_mm3, left_out, note, surfaces, junction_nodes,
+              laminates)
+
+// --- beam studies (RemoteBeam.cpp, run_study, study_results) -----------------
+
+struct BeamInHouseAgreement {
+  double max_displacement_rel;
+  double max_von_mises_rel;
+};
+LOBOLE_RESULT(BeamInHouseAgreement, max_displacement_rel, max_von_mises_rel)
+
+struct BeamFrameMember {
+  std::string name;
+  std::string member;
+  double od_mm;
+  double wall_mm;
+  std::string material;
+  double path_length_mm;
+  std::array<double, 2> modelled_mm;
+  size_t elements;
+};
+LOBOLE_RESULT(BeamFrameMember, name, member, od_mm, wall_mm, material,
+              path_length_mm, modelled_mm, elements)
+
+struct BeamFrameJoint {
+  std::array<std::string, 2> members;
+  std::string kind;
+  std::array<double, 3> at_mm;
+  double eccentricity_mm;
+  bool linked;
+};
+LOBOLE_RESULT(BeamFrameJoint, members, kind, at_mm, eccentricity_mm, linked)
+
+struct BeamFrameUnattached {
+  std::string member;
+  std::string end;
+  remote::Nullable<double> nearest_path_mm;
+};
+LOBOLE_RESULT(BeamFrameUnattached, member, end, nearest_path_mm)
+
+struct BeamFrameNotModelled {
+  std::string body;
+  std::string why;
+};
+LOBOLE_RESULT(BeamFrameNotModelled, body, why)
+
+struct BeamFrame {
+  std::vector<BeamFrameMember> members;
+  std::vector<BeamFrameJoint> joints;
+  std::vector<BeamFrameUnattached> unattached;
+  std::vector<BeamFrameNotModelled> not_modelled;
+  double mass_kg;
+  double path_mass_kg;
+  std::string mass_basis;
+};
+LOBOLE_RESULT(BeamFrame, members, joints, unattached, not_modelled, mass_kg,
+              path_mass_kg, mass_basis)
+
+struct BeamMemberPeakRow {
+  std::string name;
+  double axial_n;
+  double axial_max_n;
+  double axial_min_n;
+  double shear_n;
+  double torque_nmm;
+  double moment_nmm;
+  double axial_stress_mpa;
+  double bending_stress_mpa;
+  double combined_stress_mpa;
+  double at_mm;
+  double fibre_stress_mpa;
+  double fibre_at_mm;
+  remote::Nullable<double> factor_of_safety;
+};
+LOBOLE_RESULT(BeamMemberPeakRow, name, axial_n, axial_max_n, axial_min_n,
+              shear_n, torque_nmm, moment_nmm, axial_stress_mpa,
+              bending_stress_mpa, combined_stress_mpa, at_mm, fibre_stress_mpa,
+              fibre_at_mm, factor_of_safety)
+
+struct BeamReactionRow {
+  uint64_t load;
+  std::array<double, 3> force_n;
+  std::array<double, 3> moment_nmm;
+};
+LOBOLE_RESULT(BeamReactionRow, load, force_n, moment_nmm)
+
+struct BeamNodeDisplacement {
+  std::array<double, 3> at_mm;
+  std::array<double, 3> displacement_mm;
+  std::array<double, 3> rotation_rad;
+};
+LOBOLE_RESULT(BeamNodeDisplacement, at_mm, displacement_mm, rotation_rad)
+
+struct BeamLoadPointsRow {
+  uint64_t load;
+  std::string type;
+  std::vector<BeamNodeDisplacement> points;
+};
+LOBOLE_RESULT(BeamLoadPointsRow, load, type, points)
+
+struct BeamRotationProbe {
+  double rotation_deg;
+  size_t nodes;
+  double farthest_point_from_its_node_mm;
+  std::optional<double> torque_nm;
+  remote::Nullable<double> torsional_stiffness_nm_per_deg;
+  std::optional<std::string> why_no_stiffness;
+};
+LOBOLE_RESULT(BeamRotationProbe, rotation_deg, nodes,
+              farthest_point_from_its_node_mm, torque_nm,
+              torsional_stiffness_nm_per_deg, why_no_stiffness)
+
+struct BeamCaseResult {
+  std::string name;
+  std::vector<BeamMemberPeakRow> members;
+  double max_combined_stress_mpa;
+  std::string max_at;
+  double max_fibre_stress_mpa;
+  std::string max_fibre_at;
+  double max_displacement_mm;
+  std::vector<BeamReactionRow> reactions;
+  std::vector<BeamLoadPointsRow> load_points;
+  double residual;
+  std::optional<std::vector<BeamNodeDisplacement>> nodes;
+  std::optional<BeamRotationProbe> rotation;
+};
+LOBOLE_RESULT(BeamCaseResult, name, members, max_combined_stress_mpa, max_at,
+              max_fibre_stress_mpa, max_fibre_at, max_displacement_mm,
+              reactions, load_points, residual, nodes, rotation)
+
+struct BeamStudyResult {
+  std::string type;
+  std::string model;
+  std::string solver;
+  double solve_seconds;
+  bool stale;
+  size_t nodes;
+  size_t elements;
+  int dof;
+  double max_von_mises;
+  std::string max_vm_body;
+  std::array<double, 3> max_vm_at;
+  double max_displacement;
+  std::array<double, 3> max_disp_at;
+  std::optional<BeamInHouseAgreement> in_house_agreement;
+  BeamFrame frame;
+  std::vector<BeamCaseResult> cases;
+  std::optional<std::vector<std::string>> members_asked;
+  std::vector<std::string> not_checked;
+  Receipt receipt;
+};
+LOBOLE_RESULT(BeamStudyResult, type, model, solver, solve_seconds, stale, nodes,
+              elements, dof, max_von_mises, max_vm_body, max_vm_at,
+              max_displacement, max_disp_at, in_house_agreement, frame, cases,
+              members_asked, not_checked, receipt)
+
+// --- run_study, study_results ------------------------------------------------
+
+struct SimConvergenceRefinement {
+  std::string body;
+  int face;
+  double size_mm;
+};
+LOBOLE_RESULT(SimConvergenceRefinement, body, face, size_mm)
+
+struct SimConvergencePeak {
+  std::string body;
+  std::string quantity;
+  bool away_from_support_edge;
+  double mpa;
+};
+LOBOLE_RESULT(SimConvergencePeak, body, quantity, away_from_support_edge, mpa)
+
+struct SimConvergenceStep {
+  std::vector<SimConvergenceRefinement> refined;
+  size_t nodes;
+  double seconds;
+  std::vector<SimConvergencePeak> peaks;
+};
+LOBOLE_RESULT(SimConvergenceStep, refined, nodes, seconds, peaks)
+
+struct SimConvergence {
+  std::string status;
+  std::optional<std::string> why;
+  std::optional<std::string> reason;
+  std::optional<bool> converged;
+  std::optional<std::string> stopped;
+  std::optional<double> stopped_seconds;
+  std::optional<double> last_change_pct;
+  std::optional<std::array<double, 3>> layer_normal;
+  std::optional<std::vector<SimConvergenceStep>> steps;
+};
+LOBOLE_RESULT(SimConvergence, status, why, reason, converged, stopped,
+              stopped_seconds, last_change_pct, layer_normal, steps)
+
+struct SimNonlinearPoint {
+  double factor;
+  double max_displacement_mm;
+};
+LOBOLE_RESULT(SimNonlinearPoint, factor, max_displacement_mm)
+
+struct SimNonlinearEquilibrium {
+  double residual_criterion;
+  double imbalance;
+  double tolerance;
+};
+LOBOLE_RESULT(SimNonlinearEquilibrium, residual_criterion, imbalance, tolerance)
+
+struct SimNonlinearPlasticity {
+  bool unloaded;
+  double strain_limit;
+  bool collapsed;
+  std::optional<std::array<double, 2>> collapse_bracket;
+};
+LOBOLE_RESULT(SimNonlinearPlasticity, unloaded, strain_limit, collapsed,
+              collapse_bracket)
+
+struct SimNonlinearSnapped {
+  double from_factor;
+  double to_factor;
+};
+LOBOLE_RESULT(SimNonlinearSnapped, from_factor, to_factor)
+
+struct SimNonlinearBody {
+  double factor;
+  int increments;
+  int ccx_runs;
+  std::vector<SimNonlinearPoint> curve;
+  SimNonlinearEquilibrium equilibrium;
+  std::optional<remote::Nullable<double>> first_yield_factor;
+  bool large_deformation;
+  std::optional<double> stabilization;
+  std::optional<SimNonlinearPlasticity> plasticity;
+  std::optional<SimNonlinearSnapped> snapped;
+  std::optional<double> max_factor;
+  std::optional<double> linear_factor;
+  std::optional<double> imperfection_mm;
+  std::optional<std::string> imperfection;
+  std::optional<double> deflection_limit_mm;
+  std::optional<std::string> peak_at;
+  std::optional<remote::Nullable<double>> peak_factor;
+  std::optional<std::string> why_none;
+  std::optional<std::array<double, 2>> peak_bracket;
+};
+LOBOLE_RESULT(SimNonlinearBody, factor, increments, ccx_runs, curve,
+              equilibrium, first_yield_factor, large_deformation, stabilization,
+              plasticity, snapped, max_factor, linear_factor, imperfection_mm,
+              imperfection, deflection_limit_mm, peak_at, peak_factor, why_none,
+              peak_bracket)
+
+struct SimCoarseWall {
+  std::string body;
+  int face;
+  double wall_mm;
+  double element_mm;
+  double radius_mm;
+  double measure;
+  double trusted_element_mm;
+  std::array<double, 3> at_mm;
+  std::optional<std::string> element;
+};
+LOBOLE_RESULT(SimCoarseWall, body, face, wall_mm, element_mm, radius_mm,
+              measure, trusted_element_mm, at_mm, element)
+
+struct TopoStudyCase {
+  std::string name;
+  double weight;
+  double compliance;
+};
+LOBOLE_RESULT(TopoStudyCase, name, weight, compliance)
+
+struct TopoStudyKeepOut {
+  std::string what;
+  int tets;
+  double volume_mm3;
+};
+LOBOLE_RESULT(TopoStudyKeepOut, what, tets, volume_mm3)
+
+struct TopoStudyIslands {
+  double threshold;
+  int components;
+  int tets;
+  double volume_mm3;
+  std::vector<int> keep_faces;
+  bool load_path_broken;
+};
+LOBOLE_RESULT(TopoStudyIslands, threshold, components, tets, volume_mm3,
+              keep_faces, load_path_broken)
+
+struct ModalModeRow {
+  double frequency_hz;
+  bool rigid;
+  std::array<double, 3> effective_mass_kg;
+  std::optional<std::array<double, 3>> mass_fraction;
+};
+LOBOLE_RESULT(ModalModeRow, frequency_hz, rigid, effective_mass_kg,
+              mass_fraction)
+
+struct ModalBodyResult {
+  std::string body;
+  std::vector<double> frequencies_hz;
+  std::vector<ModalModeRow> modes;
+  std::optional<double> mass_kg;
+  std::optional<std::array<double, 3>> effective_mass_fraction;
+  std::optional<int> rigid_modes;
+  std::optional<SimShellBodyResult> shell;
+};
+LOBOLE_RESULT(ModalBodyResult, body, frequencies_hz, modes, mass_kg,
+              effective_mass_fraction, rigid_modes, shell)
+
+struct SimPointPeak {
+  double value;
+  std::array<double, 3> at;
+};
+LOBOLE_RESULT(SimPointPeak, value, at)
+
+struct SimBodyPeak {
+  double value;
+  std::array<double, 3> at;
+  std::string body;
+};
+LOBOLE_RESULT(SimBodyPeak, value, at, body)
+
+struct ThermalHeatFlowRow {
+  uint64_t load;
+  std::string type;
+  double watts_out;
+};
+LOBOLE_RESULT(ThermalHeatFlowRow, load, type, watts_out)
+
+struct ThermalBalance {
+  double in_w;
+  double out_w;
+  double imbalance_w;
+};
+LOBOLE_RESULT(ThermalBalance, in_w, out_w, imbalance_w)
+
+struct ThermalBodyResult {
+  std::string body;
+  SimPointPeak max_temperature_c;
+  SimPointPeak min_temperature_c;
+  SimPointPeak max_heat_flux_w_m2;
+  std::vector<ThermalHeatFlowRow> flows;
+  ThermalBalance balance;
+  std::optional<double> temperature_margin_k;
+  std::optional<double> service_max_c;
+  std::optional<std::string> service_basis;
+  std::optional<bool> bulk_conductivity;
+};
+LOBOLE_RESULT(ThermalBodyResult, body, max_temperature_c, min_temperature_c,
+              max_heat_flux_w_m2, flows, balance, temperature_margin_k,
+              service_max_c, service_basis, bulk_conductivity)
+
+struct ThermalMarginSummary {
+  double value;
+  std::string body;
+  double service_max_c;
+  std::string basis;
+};
+LOBOLE_RESULT(ThermalMarginSummary, value, body, service_max_c, basis)
+
+struct CalculixResidual {
+  double residual;
+  double residual_floor;
+  double energy_residual;
+};
+LOBOLE_RESULT(CalculixResidual, residual, residual_floor, energy_residual)
+
+struct BucklingKnockdown {
+  double value;
+  std::string class_;
+  std::optional<int> face;
+  std::optional<double> radius_mm;
+  std::optional<double> wall_mm;
+};
+LOBOLE_RESULT(BucklingKnockdown, value, class_, face, radius_mm, wall_mm)
+
+struct BucklingBaseState {
+  double max_von_mises_mpa;
+  double max_displacement_mm;
+};
+LOBOLE_RESULT(BucklingBaseState, max_von_mises_mpa, max_displacement_mm)
+
+struct BucklingModeAtEdge {
+  uint64_t load;
+  std::string type;
+  int face;
+};
+LOBOLE_RESULT(BucklingModeAtEdge, load, type, face)
+
+struct BucklingBodyResult {
+  std::string body;
+  std::vector<double> buckling_factors;
+  remote::Nullable<double> buckling_factor;
+  BucklingKnockdown knockdown;
+  remote::Nullable<double> yield_factor;
+  remote::Nullable<double> interlayer_factor;
+  remote::Nullable<double> governing_factor;
+  BucklingBaseState base_state;
+  std::optional<std::string> interlayer_from;
+  std::optional<std::string> why_none;
+  std::optional<BucklingModeAtEdge> mode_at_load_edge;
+  std::optional<int> wall_layers;
+  std::optional<std::string> through_thickness;
+};
+LOBOLE_RESULT(BucklingBodyResult, body, buckling_factors, buckling_factor,
+              knockdown, yield_factor, interlayer_factor, governing_factor,
+              base_state, interlayer_from, why_none, mode_at_load_edge,
+              wall_layers, through_thickness)
+
+struct StaticReactionRow {
+  uint64_t support;
+  std::string type;
+  std::array<double, 3> force_n;
+  std::optional<std::array<double, 3>> moment_n_mm;
+  std::optional<double> contact_area_mm2;
+  std::optional<double> face_area_mm2;
+};
+LOBOLE_RESULT(StaticReactionRow, support, type, force_n, moment_n_mm,
+              contact_area_mm2, face_area_mm2)
+
+struct StaticCaseReactionRow : StaticReactionRow {
+  std::string body;
+};
+LOBOLE_RESULT_EXTENDS(StaticCaseReactionRow, StaticReactionRow, body)
+
+struct StaticSupportEdgePeak {
+  uint64_t support;
+  std::string type;
+  double max_von_mises_away_mpa;
+  std::array<double, 3> away_at;
+  std::optional<double> factor_of_safety_away;
+  std::optional<double> max_across_layers_away_mpa;
+  std::optional<std::array<double, 3>> across_layers_away_at;
+  std::optional<std::string> governing;
+};
+LOBOLE_RESULT(StaticSupportEdgePeak, support, type, max_von_mises_away_mpa,
+              away_at, factor_of_safety_away, max_across_layers_away_mpa,
+              across_layers_away_at, governing)
+
+struct StaticContactResult {
+  std::optional<uint64_t> occurrence;
+  std::optional<uint64_t> support;
+  std::string kind;
+  std::string name;
+  double friction;
+  double penalty_mpa_per_mm;
+  double area_mm2;
+  double closed_area_mm2;
+  double open_area_mm2;
+  std::array<double, 3> force_n;
+  std::array<double, 3> moment_n_mm;
+  double normal_force_n;
+  double shear_force_n;
+  double max_pressure_mpa;
+  double mean_pressure_mpa;
+};
+LOBOLE_RESULT(StaticContactResult, occurrence, support, kind, name, friction,
+              penalty_mpa_per_mm, area_mm2, closed_area_mm2, open_area_mm2,
+              force_n, moment_n_mm, normal_force_n, shear_force_n,
+              max_pressure_mpa, mean_pressure_mpa)
+
+struct StaticBodyResult {
+  std::string body;
+  double max_von_mises_mpa;
+  double max_displacement_mm;
+  std::optional<SimShellBodyResult> shell;
+  std::optional<std::vector<StaticReactionRow>> reactions;
+  std::optional<SimNonlinearBody> nonlinear;
+  std::optional<double> max_plastic_strain;
+  std::optional<double> max_residual_displacement_mm;
+  std::optional<std::vector<StaticContactResult>> contacts;
+  std::optional<double> factor_of_safety;
+  std::optional<std::array<double, 3>> factor_of_safety_at_mm;
+  std::optional<double> max_principal_mpa;
+  std::optional<double> max_principal_strain_pct;
+  std::optional<double> max_across_layers_strain_pct;
+  std::optional<double> max_across_layers_mpa;
+  std::optional<StaticSupportEdgePeak> peak_at_support_edge;
+  std::optional<double> interlayer_factor_of_safety;
+};
+LOBOLE_RESULT(StaticBodyResult, body, max_von_mises_mpa, max_displacement_mm,
+              shell, reactions, nonlinear, max_plastic_strain,
+              max_residual_displacement_mm, contacts, factor_of_safety,
+              factor_of_safety_at_mm, max_principal_mpa,
+              max_principal_strain_pct, max_across_layers_strain_pct,
+              max_across_layers_mpa, peak_at_support_edge,
+              interlayer_factor_of_safety)
+
+struct StaticFactorAt {
+  std::array<double, 3> at_mm;
+  std::string body;
+  std::string criterion;
+};
+LOBOLE_RESULT(StaticFactorAt, at_mm, body, criterion)
+
+struct StaticBalanceForce {
+  std::array<double, 3> force_n;
+};
+LOBOLE_RESULT(StaticBalanceForce, force_n)
+
+struct StaticInHouseCompared {
+  std::string input_hash;
+  double max_displacement_rel;
+  double max_von_mises_rel;
+};
+LOBOLE_RESULT(StaticInHouseCompared, input_hash, max_displacement_rel,
+              max_von_mises_rel)
+
+struct StaticInHouseSkipped {
+  std::string input_hash;
+  std::string not_compared;
+};
+LOBOLE_RESULT(StaticInHouseSkipped, input_hash, not_compared)
+
+struct StaticNonlinearSummary {
+  std::string kind;
+  std::optional<remote::Nullable<double>> peak_factor;
+  std::optional<remote::Nullable<double>> governing_factor;
+  std::optional<std::string> peak_at;
+  std::optional<std::string> body;
+  std::optional<std::string> why_none;
+  std::optional<double> collapse_factor;
+  std::optional<std::array<double, 2>> collapse_bracket;
+};
+LOBOLE_RESULT(StaticNonlinearSummary, kind, peak_factor, governing_factor,
+              peak_at, body, why_none, collapse_factor, collapse_bracket)
+
+struct StaticTemperatureSummary {
+  double min_c;
+  double max_c;
+  double stress_free_c;
+  std::optional<uint64_t> from_study;
+};
+LOBOLE_RESULT(StaticTemperatureSummary, min_c, max_c, stress_free_c, from_study)
+
+struct StaticCaseResult {
+  std::string name;
+  SimPointPeak max_displacement_mm;
+  SimPointPeak max_von_mises_mpa;
+  std::optional<double> factor_of_safety;
+  std::optional<StaticSupportEdgePeak> peak_at_support_edge;
+  std::optional<std::vector<StaticCaseReactionRow>> reactions;
+  std::optional<StaticBalanceForce> reaction_total;
+  std::optional<StaticBalanceForce> applied_total;
+};
+LOBOLE_RESULT(StaticCaseResult, name, max_displacement_mm, max_von_mises_mpa,
+              factor_of_safety, peak_at_support_edge, reactions, reaction_total,
+              applied_total)
+
+struct StaticShapeSummary {
+  uint64_t from;
+  bool whole;
+  double threshold;
+  double volume_mm3;
+  int dropped_tets;
+  double threshold_lowered_from;
+};
+LOBOLE_RESULT(StaticShapeSummary, from, whole, threshold, volume_mm3,
+              dropped_tets, threshold_lowered_from)
+
+// run_study and study_results: an async job started (`started`, `job`,
+// `running`, `kind`, `outlives_client`), or the solved/reused study summary
+// for topology, beam, modal, thermal, buckling, or static.
+struct StudyResultAnswer {
+  std::optional<bool> started;
+  std::optional<bool> running;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<bool> outlives_client;
+  std::optional<bool> reused;
+  std::optional<std::string> input_hash;
+  std::optional<std::vector<SimCoarseWall>> coarse_walls;
+  std::optional<std::string> type;
+  std::optional<std::string> model;
+  std::optional<size_t> nodes;
+  std::optional<size_t> elements;
+  std::optional<bool> stale;
+  std::optional<std::string> solver;
+  std::optional<double> solve_seconds;
+  std::optional<CalculixResidual> calculix;
+  std::optional<std::variant<BeamInHouseAgreement, StaticInHouseCompared,
+                             StaticInHouseSkipped>>
+      in_house_agreement;
+  std::optional<SimConvergence> convergence;
+  std::optional<std::vector<SimStudyParticipant>> participants;
+  std::optional<std::vector<std::string>> notes;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<Receipt> receipt;
+  std::optional<int> iterations;
+  std::optional<bool> converged;
+  std::optional<bool> cancelled;
+  std::optional<double> volume_fraction;
+  std::optional<double> compliance;
+  std::optional<std::vector<TopoStudyKeepOut>> keep_outs;
+  std::optional<TopoStudyIslands> islands;
+  std::optional<int> dof;
+  std::optional<double> max_von_mises;
+  std::optional<std::string> max_vm_body;
+  std::optional<std::array<double, 3>> max_vm_at;
+  std::optional<double> max_displacement;
+  std::optional<std::array<double, 3>> max_disp_at;
+  std::optional<BeamFrame> frame;
+  std::optional<std::vector<std::string>> members_asked;
+  std::optional<std::vector<std::string>> not_checked;
+  std::optional<bool> free;
+  std::optional<SimBodyPeak> max_temperature_c;
+  std::optional<SimBodyPeak> min_temperature_c;
+  std::optional<SimBodyPeak> max_heat_flux_w_m2;
+  std::optional<ThermalMarginSummary> temperature_margin_k;
+  std::optional<remote::Nullable<double>> buckling_factor;
+  std::optional<remote::Nullable<double>> governing_factor;
+  std::optional<std::string> why_none;
+  std::optional<double> factor_of_safety;
+  std::optional<SimBodyPeak> max_von_mises_mpa;
+  std::optional<SimBodyPeak> max_displacement_mm;
+  std::optional<StaticFactorAt> factor_of_safety_at;
+  std::optional<SimLaminateGoverning> laminate_governing;
+  std::optional<StaticBalanceForce> reaction_total;
+  std::optional<StaticBalanceForce> applied_total;
+  std::optional<SimBodyPeak> max_plastic_strain;
+  std::optional<SimBodyPeak> max_residual_displacement_mm;
+  std::optional<StaticSupportEdgePeak> peak_at_support_edge;
+  std::optional<StaticNonlinearSummary> nonlinear;
+  std::optional<StaticTemperatureSummary> temperature;
+  std::optional<SimBodyPeak> max_principal_mpa;
+  std::optional<SimBodyPeak> max_principal_strain_pct;
+  std::optional<SimBodyPeak> max_across_layers_strain_pct;
+  std::optional<std::array<double, 3>> layer_normal;
+  std::optional<SimBodyPeak> max_across_layers_mpa;
+  std::optional<double> interlayer_factor_of_safety;
+  std::optional<StaticShapeSummary> shape;
+  std::optional<std::variant<
+      std::vector<StaticBodyResult>, std::vector<ModalBodyResult>,
+      std::vector<ThermalBodyResult>, std::vector<BucklingBodyResult>>>
+      bodies;
+  std::optional<
+      std::variant<std::vector<StaticCaseResult>, std::vector<BeamCaseResult>,
+                   std::vector<TopoStudyCase>>>
+      cases;
+};
+LOBOLE_RESULT(StudyResultAnswer, started, running, job, kind, outlives_client,
+              reused, input_hash, coarse_walls, type, model, nodes, elements,
+              stale, solver, solve_seconds, calculix, in_house_agreement,
+              convergence, participants, notes, warnings, receipt, iterations,
+              converged, cancelled, volume_fraction, compliance, keep_outs,
+              islands, dof, max_von_mises, max_vm_body, max_vm_at,
+              max_displacement, max_disp_at, frame, members_asked, not_checked,
+              free, max_temperature_c, min_temperature_c, max_heat_flux_w_m2,
+              temperature_margin_k, buckling_factor, governing_factor, why_none,
+              factor_of_safety, max_von_mises_mpa, max_displacement_mm,
+              factor_of_safety_at, laminate_governing, reaction_total,
+              applied_total, max_plastic_strain, max_residual_displacement_mm,
+              peak_at_support_edge, nonlinear, temperature, max_principal_mpa,
+              max_principal_strain_pct, max_across_layers_strain_pct,
+              layer_normal, max_across_layers_mpa, interlayer_factor_of_safety,
+              shape, bodies, cases)
 
 } // namespace remote

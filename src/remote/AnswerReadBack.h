@@ -87,6 +87,10 @@ nlohmann::json ScanComparison(const scancompare::Outcome& outcome);
 // SimLayup (RemoteSimulation.cpp).
 nlohmann::json Layup(const fem::Layup& layup);
 
+// check_study's `problems[].fix.params`: FemCheck's fix parameters into
+// StudyFixParams (RemoteSimulation.cpp).
+nlohmann::json StudyFixParams(const nlohmann::json& params);
+
 // check_attachment's mates and holds counted by kind into one member per
 // kind (a kind with none throws) go through remote::AttachmentJson
 // (RemoteAssembly.h), which the same test runs over every mate type and

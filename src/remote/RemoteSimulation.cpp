@@ -350,56 +350,53 @@ glm::dvec3 LayerNormalOf(const json& v) {
 // A static study's `converge` (docs/simulation/README.md
 // #a-peak-that-has-settled): one of the three, or refused naming them.
 // One body's nonlinear run, as study_results reports it.
-json NonlinearBodyJson(const fem::StudyBodyResult::Nonlinear& n,
-                       double yieldMPa) {
-  json curve = json::array();
+SimNonlinearBody NonlinearBodyOf(const fem::StudyBodyResult::Nonlinear& n,
+                                 double yieldMPa) {
+  SimNonlinearBody out{};
+  out.factor = n.factor;
+  out.increments = n.increments;
+  out.ccx_runs = n.ccxRuns;
   for (const auto& [f, u] : n.curve)
-    curve.push_back({{"factor", f}, {"max_displacement_mm", u}});
-  json out = {{"factor", n.factor},
-              {"increments", n.increments},
-              {"ccx_runs", n.ccxRuns},
-              {"curve", std::move(curve)},
-              {"equilibrium",
-               {{"residual_criterion", n.residualCriterion},
-                {"imbalance", n.imbalance},
-                {"tolerance", fem::kNonlinearBalance}}}};
+    out.curve.push_back(SimNonlinearPoint{f, u});
+  out.equilibrium = SimNonlinearEquilibrium{n.residualCriterion, n.imbalance,
+                                            fem::kNonlinearBalance};
   if (n.firstYieldFactor > 0)
-    out["first_yield_factor"] = n.firstYieldFactor;
+    out.first_yield_factor = n.firstYieldFactor;
   else if (yieldMPa > 0)
-    out["first_yield_factor"] = nullptr;
+    out.first_yield_factor.emplace();
   // A contact run (docs/simulation/README.md#contact).
-  out["large_deformation"] = n.largeDeformation;
+  out.large_deformation = n.largeDeformation;
   if (n.stabilization > 0)
-    out["stabilization"] = n.stabilization;
+    out.stabilization = n.stabilization;
   // A plastic run (docs/simulation/README.md#plasticity).
   if (n.plasticity) {
-    json p = {{"unloaded", n.unloaded},
-              {"strain_limit", n.strainLimit},
-              {"collapsed", n.collapsed}};
+    SimNonlinearPlasticity p{};
+    p.unloaded = n.unloaded;
+    p.strain_limit = n.strainLimit;
+    p.collapsed = n.collapsed;
     if (n.collapsed)
-      p["collapse_bracket"] = {n.factor, n.collapseHigh};
-    out["plasticity"] = std::move(p);
+      p.collapse_bracket = std::array<double, 2>{n.factor, n.collapseHigh};
+    out.plasticity = std::move(p);
   }
   if (n.snapped)
-    out["snapped"] = {{"from_factor", n.snappedFrom},
-                      {"to_factor", n.snappedTo}};
+    out.snapped = SimNonlinearSnapped{n.snappedFrom, n.snappedTo};
   if (n.snapThrough) {
-    out["max_factor"] = n.maxFactor;
-    out["linear_factor"] = n.linearFactor;
-    out["imperfection_mm"] = n.imperfectionMm;
-    out["imperfection"] = n.imperfectionGiven
-                              ? "stated"
-                              : "derived: a tenth of the wall the first mode "
-                                "bends (a thousandth of the part's size where "
-                                "no wall is measured)";
-    out["deflection_limit_mm"] = n.deflectionLimitMm;
-    out["peak_at"] = n.peakAt;
+    out.max_factor = n.maxFactor;
+    out.linear_factor = n.linearFactor;
+    out.imperfection_mm = n.imperfectionMm;
+    out.imperfection = n.imperfectionGiven
+                           ? "stated"
+                           : "derived: a tenth of the wall the first mode "
+                             "bends (a thousandth of the part's size where "
+                             "no wall is measured)";
+    out.deflection_limit_mm = n.deflectionLimitMm;
+    out.peak_at = n.peakAt;
     if (n.peakAt == "none") {
-      out["peak_factor"] = nullptr;
-      out["why_none"] = n.none;
+      out.peak_factor.emplace();
+      out.why_none = n.none;
     } else {
-      out["peak_factor"] = n.peakFactor;
-      out["peak_bracket"] = {n.peakLow, n.peakHigh};
+      out.peak_factor = n.peakFactor;
+      out.peak_bracket = std::array<double, 2>{n.peakLow, n.peakHigh};
     }
   }
   return out;
@@ -610,48 +607,42 @@ std::string NotConvergedWhy(const fem::Convergence& c) {
 
 // What a static result says of its convergence check, `convergence`
 // {status: converged | not converged | not checked, ...}.
-json ConvergenceJson(const fem::Convergence& c) {
-  json out;
+SimConvergence ConvergenceOf(const fem::Convergence& c) {
+  SimConvergence out{};
   if (!c.checked) {
-    out["status"] = "not checked";
-    out["why"] = c.why.empty() ? "the result was solved without a "
-                                 "convergence check (saved before it, or "
-                                 "a static study of a topology result)"
-                               : c.why;
-    out["reason"] = "not checked: " + out["why"].get<std::string>();
+    out.status = "not checked";
+    out.why = c.why.empty() ? "the result was solved without a "
+                              "convergence check (saved before it, or "
+                              "a static study of a topology result)"
+                            : c.why;
+    out.reason = "not checked: " + *out.why;
     return out;
   }
-  out["status"] = c.converged ? "converged" : "not converged";
-  out["converged"] = c.converged;
+  out.status = c.converged ? "converged" : "not converged";
+  out.converged = c.converged;
   if (!c.converged)
-    out["reason"] = NotConvergedWhy(c);
+    out.reason = NotConvergedWhy(c);
   if (!c.stopped.empty())
-    out["stopped"] = c.stopped;
+    out.stopped = c.stopped;
   if (c.stopped == "time")
-    out["stopped_seconds"] = c.stoppedSeconds;
+    out.stopped_seconds = c.stoppedSeconds;
   if (!c.why.empty())
-    out["why"] = c.why;
-  out["last_change_pct"] = c.lastChangePct;
+    out.why = c.why;
+  out.last_change_pct = c.lastChangePct;
   if (c.hasLayerNormal)
-    out["layer_normal"] = {c.layerNormal.x, c.layerNormal.y, c.layerNormal.z};
-  json steps = json::array();
+    out.layer_normal = Xyz(c.layerNormal);
+  out.steps.emplace();
   for (const fem::ConvergenceStep& st : c.steps) {
-    json refined = json::array();
+    SimConvergenceStep row{};
     for (const fem::ConvergenceRefinement& r : st.refined)
-      refined.push_back(
-          {{"body", r.body}, {"face", r.face}, {"size_mm", r.sizeMm}});
-    json peaks = json::array();
+      row.refined.push_back(SimConvergenceRefinement{r.body, r.face, r.sizeMm});
+    row.nodes = st.nodes;
+    row.seconds = st.seconds;
     for (const fem::ConvergencePeak& pk : st.peaks)
-      peaks.push_back({{"body", pk.body},
-                       {"quantity", pk.quantity},
-                       {"away_from_support_edge", pk.away},
-                       {"mpa", pk.mpa}});
-    steps.push_back({{"refined", std::move(refined)},
-                     {"nodes", st.nodes},
-                     {"seconds", st.seconds},
-                     {"peaks", std::move(peaks)}});
+      row.peaks.push_back(
+          SimConvergencePeak{pk.body, pk.quantity, pk.away, pk.mpa});
+    out.steps->push_back(std::move(row));
   }
-  out["steps"] = std::move(steps);
   return out;
 }
 
@@ -1477,6 +1468,11 @@ StudyRow StudyRowOf(Host& host, const fem::Study& s) {
 
 json readback::Layup(const fem::Layup& layup) { return Answer(LayupOf(layup)); }
 
+json readback::StudyFixParams(const nlohmann::json& params) {
+  return Answer(
+      ReadBackStrict<remote::StudyFixParams>(params, "study fix params"));
+}
+
 // FEM study RPCs, carved out of RemoteServer::HandleSemantic. All act on the
 // active PART or, since S1, the active ASSEMBLY (see Host above); a drawing
 // or job tab is refused by the handler, naming where studies live. Returns the
@@ -2099,10 +2095,16 @@ static constexpr MethodDoc SimulationMethods[] = {
      "converging before its load is refused with the fraction of the load it "
      "reached and nothing stored; a snap-through run stops at its peak, and "
      "a jump or the deflection limit is bracketed by a second ccx run "
-     "(docs/simulation/README.md#nonlinear-static).",
+     "(docs/simulation/README.md#nonlinear-static). A synchronous (or reused) "
+     "call answers the same summary as study_results (`reused`, `started: "
+     "false`, `temperature` {min_c, max_c, stress_free_c}, `bulk_conductivity` "
+     "flag, `max_stress` failure index ratio, `through_thickness` note, "
+     "nonlinear `tolerance` ratio; beam `rotation` probes are study_results' "
+     "alone).",
      "id?:int>=0, study?:int>=0, async?:bool, outlive_client?:bool, "
      "recompute?:bool, timeout_s?:number>0, converge?:string, "
-     "layer_normal?:number[], simulation?:string|int"},
+     "layer_normal?:number[], simulation?:string|int",
+     remote::NoFlags, remote::Returns<StudyResultAnswer>()},
     {"cancel_study",
      "Cancel a running study: {job} (the id run_study, run_motion_study, "
      "mesh_study, check_requirements or design_sweep answered -- any study "
@@ -2324,7 +2326,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "temperature_margin_k, service_max_c and service_basis; the top level "
      "the peaks {value, at, body}, temperature_margin_k {value, body, "
      "service_max_c, basis}, `convergence` (on the peak temperature rise), "
-     "`warnings` (a printed material's conductivity is its bulk resin's), "
+     "`warnings` (bulk_conductivity: true when a printed material's "
+     "conductivity is its bulk resin's), "
      "and a receipt claiming \"peak temperature below the material's "
      "service temperature\" (oracle in_house/heat or calculix/heat). A "
      "static result under a thermal_load adds `temperature` {min_c, max_c, "
@@ -2363,7 +2366,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "`in_house_agreement` {max_displacement_rel, max_von_mises_rel} "
      "compares it with the in-house beams' answer "
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
-     "id, layer_normal, members, nodes, rotation, study, simulation"},
+     "id, layer_normal, members, nodes, rotation, study, simulation",
+     remote::NoFlags, remote::Returns<StudyResultAnswer>()},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
      "the deformation {study, field, deform_scale?, mode? (0-based, which "
@@ -2773,33 +2777,8 @@ StudyMeshReport MeshReportOf(ui::AppState& state, const ui::MeshReport& mr,
   return out;
 }
 
-json ProblemsJson(const std::vector<fem::StudyProblem>& problems) {
-  json out = json::array();
-  for (const fem::StudyProblem& p : problems) {
-    json pj{{"code", p.code}, {"message", p.message}};
-    if (p.loadId != 0)
-      pj["load_id"] = p.loadId;
-    if (!p.body.empty())
-      pj["body"] = p.body;
-    if (p.hasFace)
-      pj["face"] = p.face.name;
-    if (!p.fixMethod.empty() || !p.fixNote.empty()) {
-      json fix = json::object();
-      if (!p.fixMethod.empty()) {
-        fix["method"] = p.fixMethod;
-        fix["params"] = p.fixParams;
-      }
-      if (!p.fixNote.empty())
-        fix["note"] = p.fixNote;
-      pj["fix"] = std::move(fix);
-    }
-    out.push_back(std::move(pj));
-  }
-  return out;
-}
-
-// check_study's problems: ProblemsJson's rows as structs. A fix's params
-// are the parameters of its method, whatever that method takes.
+// check_study's problems: FemCheck's rows as structs, read back strictly
+// against StudyFixParams so every fix method's params shape stays declared.
 std::vector<StudyProblemRow>
 ProblemRowsOf(const std::vector<fem::StudyProblem>& problems) {
   std::vector<StudyProblemRow> out;
@@ -2817,7 +2796,8 @@ ProblemRowsOf(const std::vector<fem::StudyProblem>& problems) {
       StudyFixRow fix;
       if (!p.fixMethod.empty()) {
         fix.method = p.fixMethod;
-        fix.params = remote::FreeObject{p.fixParams};
+        fix.params = remote::ReadBackStrict<remote::StudyFixParams>(
+            p.fixParams, "check_study problem.fix.params");
       }
       if (!p.fixNote.empty())
         fix.note = p.fixNote;
@@ -3296,6 +3276,1446 @@ fem::SimGeometry SimGeometryEditOf(ui::AppState& state, Host& host,
   if (!why.empty())
     throw std::runtime_error(why);
   return g;
+}
+
+StudyResultAnswer
+BuildStudyResultOf(ui::AppState& state, Host& host, uint64_t id, bool isRun,
+                   bool reused, const std::optional<glm::dvec3>& layerNormal,
+                   const RpcParams* probes) {
+  const fem::Study& s = host.Require(id);
+  const fem::StudyRuntime* rt = host.Results(id);
+  if (!rt)
+    throw std::runtime_error("study has not been run");
+
+  // What every answer below carries: the inputs it is for, and on a run
+  // whether it was computed or reused.
+  const auto stamp = [&](StudyResultAnswer out) {
+    if (rt->inputHash != 0)
+      out.input_hash = inputhash::Hex(rt->inputHash);
+    // What the procedure rests on (docs/simulation/reference-cases.md).
+    if (out.receipt) {
+      const bool hasShell =
+          std::any_of(rt->bodies.begin(), rt->bodies.end(),
+                      [](const fem::StudyBodyResult& b) { return b.shell.on; });
+      if (const fem::ReferenceProcedure* rp =
+              fem::ReferenceProcedureOf(s, hasShell))
+        out.receipt->verified_by = ReceiptVerifiedBy{
+            std::string(rp->procedure), std::string(rp->cases),
+            "docs/simulation/reference-cases.md"};
+    }
+    if (isRun) {
+      out.reused = reused;
+      if (reused)
+        out.started = false;
+    }
+    // A thin wall one tet10 through and long against its wall and its
+    // curvature reads stiff (docs/simulation/README.md
+    // #coarse-tet10-on-a-thin-wall): every answer says so, in the run's
+    // own response as in study_results.
+    std::vector<SimCoarseWall> coarse;
+    for (const fem::StudyBodyResult& b : rt->bodies)
+      for (const fem::StudyBodyResult::CoarseWall& c : b.coarseWalls) {
+        const double trusted =
+            c.radiusMm > 0.0 ? std::sqrt(c.radiusMm * c.wallMm) : 0.0;
+        const std::string* name =
+            host.part != nullptr && b.bodyIndex >= 0 &&
+                    b.bodyIndex < int(host.part->GetBodies().size())
+                ? host.part->GetBodies()[b.bodyIndex].elementMap.NameOf(c.face)
+                : nullptr;
+        SimCoarseWall cj{};
+        cj.body = b.bodyName;
+        cj.face = c.face;
+        cj.wall_mm = c.wallMm;
+        cj.element_mm = c.elementMm;
+        cj.radius_mm = c.radiusMm;
+        cj.measure = c.measure;
+        cj.trusted_element_mm = trusted;
+        cj.at_mm = Xyz(c.at);
+        if (name != nullptr)
+          cj.element = *name;
+        coarse.push_back(std::move(cj));
+        char buf[900];
+        std::snprintf(
+            buf, sizeof buf,
+            "body '%s': face %d's %.3g mm wall is one tet10 through, its "
+            "elements %.3g mm long on a %.3g mm radius (h^2/(R t) = %.2g, "
+            "trusted under %.2g): a curved quadratic tet that long against "
+            "its wall locks, and reads the wall too stiff -- measured on a "
+            "1.2 mm tube, half as soft as it is at 10 mm elements. Refine "
+            "the face to %.2g mm (add_refinement), or model the wall as a "
+            "shell (set_sim_geometry {shells: [{body: '%s'}]})",
+            b.bodyName.c_str(), c.face, c.wallMm, c.elementMm, c.radiusMm,
+            c.measure, fem::kCoarseWallMeasure, trusted, b.bodyName.c_str());
+        if (!out.warnings)
+          out.warnings.emplace();
+        out.warnings->push_back(buf);
+      }
+    if (!coarse.empty())
+      out.coarse_walls = std::move(coarse);
+    return out;
+  };
+
+  // Topology studies report the optimization summary (the density field is
+  // read via set_result_display / export, not echoed here).
+  if (s.type == fem::AnalysisType::Topology) {
+    std::size_t nodes = 0, elements = 0;
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      nodes += b.mesh.stats.nodeCount;
+      elements += b.mesh.stats.tetCount;
+    }
+    StudyResultAnswer out{};
+    out.type = "topology";
+    out.nodes = nodes;
+    out.elements = elements;
+    out.iterations = rt->iterations;
+    out.converged = rt->converged;
+    out.cancelled = rt->cancelled;
+    out.volume_fraction = rt->volumeFractionAchieved;
+    out.compliance =
+        rt->complianceHistory.empty() ? 0.0 : rt->complianceHistory.back();
+    out.solver = rt->solver;
+    out.solve_seconds = rt->solveSeconds;
+    out.stale = host.Stale(id);
+    // Each case's own compliance; `compliance` is their weighted sum.
+    if (!rt->caseNames.empty()) {
+      std::vector<TopoStudyCase> cases;
+      for (size_t k = 0; k < rt->caseNames.size(); ++k)
+        cases.push_back(TopoStudyCase{
+            rt->caseNames[k],
+            k < rt->caseWeights.size() ? rt->caseWeights[k] : 1.0,
+            k < rt->caseCompliance.size() ? rt->caseCompliance[k] : 0.0});
+      out.cases.emplace().emplace<std::vector<TopoStudyCase>>(std::move(cases));
+    }
+    std::vector<TopoStudyKeepOut> kos;
+    for (const fem::KeepOutReport& k : rt->keepOuts)
+      kos.push_back(TopoStudyKeepOut{k.what, k.tets, k.volume});
+    out.keep_outs = std::move(kos);
+    // What the connectivity filter removed, and the keep faces it held:
+    // a keep face nothing connects is named, not silently printed as a
+    // floating ring.
+    out.islands =
+        TopoStudyIslands{rt->islands.threshold, rt->islands.components,
+                         rt->islands.tets,      rt->islands.volume,
+                         rt->islands.keepFaces, rt->islands.loadPathBroken};
+    return stamp(std::move(out));
+  }
+
+  // A beam study's answer (docs/simulation/README.md#beam-studies).
+  if (s.IsBeam()) {
+    if (!rt->beam)
+      throw std::runtime_error("study has not been run");
+    BeamStudyResult br = remote::BeamResultsOf(s, *rt, host.Stale(id), probes);
+    StudyResultAnswer out{};
+    out.type = std::move(br.type);
+    out.model = std::move(br.model);
+    out.solver = std::move(br.solver);
+    out.solve_seconds = br.solve_seconds;
+    out.stale = br.stale;
+    out.nodes = br.nodes;
+    out.elements = br.elements;
+    out.dof = br.dof;
+    out.max_von_mises = br.max_von_mises;
+    out.max_vm_body = std::move(br.max_vm_body);
+    out.max_vm_at = br.max_vm_at;
+    out.max_displacement = br.max_displacement;
+    out.max_disp_at = br.max_disp_at;
+    if (br.in_house_agreement)
+      out.in_house_agreement.emplace().emplace<BeamInHouseAgreement>(
+          *br.in_house_agreement);
+    out.frame = std::move(br.frame);
+    out.cases.emplace().emplace<std::vector<BeamCaseResult>>(
+        std::move(br.cases));
+    out.members_asked = std::move(br.members_asked);
+    out.not_checked = std::move(br.not_checked);
+    out.receipt = std::move(br.receipt);
+    return stamp(std::move(out));
+  }
+
+  // An assembly study's answer carries its role table (S1): the reader
+  // must know which bound each neighbour holds — absent is a lower bound
+  // on stiffness, rigid an upper one.
+  std::vector<SimStudyParticipant> roles;
+  for (const fem::Participant& pt : host.sim->Roles()) {
+    SimStudyParticipant row{};
+    row.occurrence = pt.occurrenceId;
+    row.name = host.OccurrenceName(pt.occurrenceId);
+    row.role = fem::ParticipantRoleToString(pt.role);
+    roles.push_back(std::move(row));
+  }
+
+  // Modal studies report per-body natural frequencies instead of stress.
+  if (s.type == fem::AnalysisType::Modal) {
+    std::size_t nodes = 0, elements = 0;
+    std::vector<ModalBodyResult> bodies;
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      nodes += b.mesh.stats.nodeCount;
+      elements += b.mesh.stats.tetCount;
+      ModalBodyResult bj{};
+      bj.body = b.bodyName;
+      for (const auto& mode : b.results.modes)
+        bj.frequencies_hz.push_back(mode.frequencyHz);
+      glm::dvec3 sum(0.0);
+      int rigid = 0;
+      const double massKg = b.results.modalMassKg;
+      for (const auto& mode : b.results.modes) {
+        const glm::dvec3& me = mode.effectiveMassKg;
+        sum += me;
+        rigid += mode.rigid ? 1 : 0;
+        ModalModeRow mj{};
+        mj.frequency_hz = mode.frequencyHz;
+        mj.rigid = mode.rigid;
+        mj.effective_mass_kg = Xyz(me);
+        if (massKg > 0)
+          mj.mass_fraction = std::array<double, 3>{me.x / massKg, me.y / massKg,
+                                                   me.z / massKg};
+        bj.modes.push_back(std::move(mj));
+      }
+      if (b.results.modalMassKg > 0) {
+        const double m = b.results.modalMassKg;
+        bj.mass_kg = m;
+        bj.effective_mass_fraction =
+            std::array<double, 3>{sum.x / m, sum.y / m, sum.z / m};
+      }
+      if (s.freeFree)
+        bj.rigid_modes = rigid;
+      if (b.shell.on) {
+        elements += static_cast<std::size_t>(b.shell.elements);
+        bj.shell = remote::ShellBodyOf(host.part, b, -1);
+      }
+      bodies.push_back(std::move(bj));
+    }
+    StudyResultAnswer out{};
+    out.type = "modal";
+    out.nodes = nodes;
+    out.elements = elements;
+    out.bodies.emplace().emplace<std::vector<ModalBodyResult>>(
+        std::move(bodies));
+    out.free = s.freeFree;
+    out.stale = host.Stale(id);
+    if (!roles.empty())
+      out.participants = std::move(roles);
+    return stamp(std::move(out));
+  }
+
+  // Thermal studies (docs/simulation/README.md#thermal): each body's
+  // temperature range, its flux peak, the heat through each load and the
+  // balance, and its margin to its material's service temperature.
+  if (s.type == fem::AnalysisType::Thermal) {
+    std::size_t nodes = 0, elements = 0;
+    std::vector<ThermalBodyResult> bodies;
+    bool first = true, haveMargin = false, bulk = false;
+    SimBodyPeak maxT{}, minT{}, maxFlux{};
+    ThermalMarginSummary margin{};
+    double maxV = 0, minV = 0, fluxV = 0, marginV = 0;
+    std::vector<std::string> warnings;
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      nodes += b.mesh.stats.nodeCount;
+      elements += b.mesh.stats.tetCount;
+      const fem::StudyBodyResult::Thermal& t = b.thermal;
+      ThermalBodyResult bj{};
+      bj.body = b.bodyName;
+      bj.max_temperature_c = SimPointPeak{t.maxC, Xyz(t.maxAt)};
+      bj.min_temperature_c = SimPointPeak{t.minC, Xyz(t.minAt)};
+      bj.max_heat_flux_w_m2 = SimPointPeak{t.maxFluxWm2, Xyz(t.maxFluxAt)};
+      for (const fem::HeatFlow& f : t.flows)
+        bj.flows.push_back(
+            ThermalHeatFlowRow{f.id, fem::LoadTypeToString(f.type), f.watts});
+      bj.balance = ThermalBalance{t.inW, t.outW, t.imbalanceW};
+      if (t.hasService) {
+        bj.temperature_margin_k = t.marginK;
+        bj.service_max_c = t.serviceMaxC;
+        bj.service_basis = t.serviceBasis;
+        if (t.marginK < 0)
+          warnings.push_back("body '" + b.bodyName +
+                             "' runs past its material's service "
+                             "temperature (" +
+                             t.serviceBasis + "): it softens there");
+        if (!haveMargin || t.marginK < marginV) {
+          haveMargin = true;
+          marginV = t.marginK;
+          margin = ThermalMarginSummary{t.marginK, b.bodyName, t.serviceMaxC,
+                                        t.serviceBasis};
+        }
+      }
+      if (t.bulkConductivity) {
+        bj.bulk_conductivity = true;
+        bulk = true;
+      }
+      if (first || t.maxC > maxV) {
+        maxV = t.maxC;
+        maxT = SimBodyPeak{t.maxC, Xyz(t.maxAt), b.bodyName};
+      }
+      if (first || t.minC < minV) {
+        minV = t.minC;
+        minT = SimBodyPeak{t.minC, Xyz(t.minAt), b.bodyName};
+      }
+      if (first || t.maxFluxWm2 > fluxV) {
+        fluxV = t.maxFluxWm2;
+        maxFlux = SimBodyPeak{t.maxFluxWm2, Xyz(t.maxFluxAt), b.bodyName};
+      }
+      first = false;
+      bodies.push_back(std::move(bj));
+    }
+    if (bulk)
+      warnings.push_back(
+          "a printed material's conductivity is its bulk resin's, and a "
+          "printed part conducts less (air between its roads and layers): "
+          "its hot spots run hotter than predicted and its gradients "
+          "steeper");
+    StudyResultAnswer out{};
+    out.type = "thermal";
+    out.nodes = nodes;
+    out.elements = elements;
+    out.bodies.emplace().emplace<std::vector<ThermalBodyResult>>(
+        std::move(bodies));
+    out.max_temperature_c = std::move(maxT);
+    out.min_temperature_c = std::move(minT);
+    out.max_heat_flux_w_m2 = std::move(maxFlux);
+    out.stale = host.Stale(id);
+    out.convergence = ConvergenceOf(rt->convergence);
+    if (haveMargin)
+      out.temperature_margin_k = margin;
+    if (!rt->solver.empty())
+      out.solver = rt->solver;
+    const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
+    if (onCalculix && rt->residual > 0)
+      out.calculix =
+          CalculixResidual{rt->residual, rt->residualFloor, rt->energyResidual};
+    out.notes = std::vector<std::string>{
+        "steady conduction with each material's room-temperature "
+        "conductivity; heat flux peaks at a re-entrant edge, which "
+        "refining never settles, so it is reported and not chased"};
+    if (!warnings.empty())
+      out.warnings = warnings;
+    receipt::Receipt r;
+    const receipt::Oracle solver =
+        onCalculix ? receipt::Oracle{"calculix/heat",
+                                     rt->solver.substr(
+                                         std::string("calculix ").size())}
+                   : receipt::Oracle{"in_house/heat",
+                                     rt->solver.empty() ? "cpu" : rt->solver};
+    if (host.Stale(id)) {
+      r.Unverifiable("the results describe the current geometry", solver,
+                     "the part changed after this study was solved — these "
+                     "numbers are the previous geometry's. Re-run the study "
+                     "before believing them");
+    } else if (!haveMargin) {
+      r.Unverifiable("peak temperature below the material's service "
+                     "temperature",
+                     solver,
+                     "no body's material has a service temperature in the "
+                     "library (the printed plastics carry their heat "
+                     "deflection temperature)");
+    } else {
+      receipt::Claim c(
+          "peak temperature below the material's service temperature", solver,
+          marginV >= 0.0 ? receipt::Verdict::Pass : receipt::Verdict::Fail);
+      c.basis = receipt::Basis::Predicted;
+      c.value = marginV;
+      c.unit = "K";
+      c.note = "steady conduction on " + std::to_string(elements) +
+               " elements; the margin is against " + margin.basis;
+      const std::string unsettled = NotConvergedWhy(rt->convergence);
+      if (!unsettled.empty())
+        c.note += ". Its peak is NOT converged (" + unsettled + ")";
+      for (const std::string& w : warnings)
+        c.note += ". " + w;
+      r.Add(std::move(c));
+    }
+    out.receipt = ReceiptOf(r);
+    return stamp(std::move(out));
+  }
+
+  // Buckling studies (docs/simulation/README.md#buckling): each body's
+  // factors, the corrections that make the governing one, and the flags.
+  if (s.type == fem::AnalysisType::Buckling) {
+    std::size_t nodes = 0, elements = 0;
+    std::vector<BucklingBodyResult> bodies;
+    bool any = false, anyBuckles = false;
+    double governing = 0.0, buckling = 0.0;
+    std::string governingBody, bucklingBody, whyNone;
+    std::vector<std::string> warnings;
+    bool anyPin = false;
+    for (const fem::Load& l : s.loads)
+      anyPin = anyPin || l.type == fem::LoadType::Pin;
+    const auto orNull = [](double v) {
+      return v > 0 ? remote::Nullable<double>(v) : remote::Nullable<double>{};
+    };
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      nodes += b.mesh.stats.nodeCount;
+      elements += b.mesh.stats.tetCount;
+      const fem::StudyBodyResult::Buckling& k = b.buckling;
+      const auto mp =
+          fem::StudyMaterialRow(s, host.BodyMaterial(s, b.bodyIndex));
+      std::vector<double> factors;
+      for (const auto& mode : b.results.modes)
+        factors.push_back(mode.factor);
+      // The stress across the layers, when the build direction is given;
+      // the largest principal stress bounds it otherwise.
+      double interlayer = k.interlayerFactor;
+      std::string interlayerFrom = "max_principal";
+      if (layerNormal && mp.interlayerMPa > 0 && !b.results.stress.empty()) {
+        const fem::FieldPeak lk = fem::PeakOf(
+            b.mesh, fem::AcrossLayersField(b.results, *layerNormal));
+        interlayer =
+            lk.node >= 0 && lk.value > 0 ? mp.interlayerMPa / lk.value : 0.0;
+        interlayerFrom = "across_layers";
+      }
+      double plastic = k.yieldFactor;
+      if (interlayer > 0 && (plastic == 0 || interlayer < plastic))
+        plastic = interlayer;
+      const double elastic = k.buckles ? k.knockdown * k.factor : 0.0;
+      const double gov = elastic > 0 && plastic > 0
+                             ? 1.0 / (1.0 / elastic + 1.0 / plastic)
+                             : (elastic > 0 ? elastic : plastic);
+      BucklingBodyResult bj{};
+      bj.body = b.bodyName;
+      bj.buckling_factors = std::move(factors);
+      if (k.buckles)
+        bj.buckling_factor = k.factor;
+      bj.knockdown.value = k.knockdown;
+      bj.knockdown.class_ = k.shapeClass;
+      if (k.face >= 0)
+        bj.knockdown.face = k.face;
+      if (k.radiusMm > 0)
+        bj.knockdown.radius_mm = k.radiusMm;
+      if (k.wallMm > 0)
+        bj.knockdown.wall_mm = k.wallMm;
+      bj.yield_factor = orNull(k.yieldFactor);
+      bj.interlayer_factor = orNull(interlayer);
+      bj.governing_factor = orNull(gov);
+      bj.base_state =
+          BucklingBaseState{b.results.maxVonMises, b.results.maxDisplacement};
+      if (interlayer > 0)
+        bj.interlayer_from = interlayerFrom;
+      if (!k.buckles)
+        bj.why_none = k.none;
+      if (k.atLoadEdge) {
+        bj.mode_at_load_edge =
+            BucklingModeAtEdge{k.edgeLoad, k.edgeType, k.edgeFace};
+        warnings.push_back(
+            "body '" + b.bodyName +
+            "': the first mode is local where a load enters (face " +
+            std::to_string(k.edgeFace) +
+            "): crippling at the load's edge, not the member buckling");
+      }
+      if (k.wallLayers > 0)
+        bj.wall_layers = k.wallLayers;
+      if (k.wallLayers == 1) {
+        char wall[32];
+        std::snprintf(wall, sizeof(wall), "%.3g", k.wallMm);
+        bj.through_thickness =
+            "the first mode bends a wall with one element through it";
+        warnings.push_back(
+            "body '" + b.bodyName + "': the first mode bends a " + wall +
+            " mm wall (face " + std::to_string(k.face) +
+            ") with one element through it, which reads a little stiff "
+            "(within 1.3 % of two on a 1 mm plate); add_refinement on that "
+            "face at half the wall confirms it");
+      }
+      if (!k.buckles && whyNone.empty())
+        whyNone = k.none;
+      if (k.buckles && (!anyBuckles || k.factor < buckling)) {
+        buckling = k.factor;
+        bucklingBody = b.bodyName;
+        anyBuckles = true;
+      }
+      if (gov > 0 && (!any || gov < governing)) {
+        governing = gov;
+        governingBody = b.bodyName;
+        any = true;
+      }
+      bodies.push_back(std::move(bj));
+    }
+    StudyResultAnswer out{};
+    out.type = "buckling";
+    out.nodes = nodes;
+    out.elements = elements;
+    out.bodies.emplace().emplace<std::vector<BucklingBodyResult>>(
+        std::move(bodies));
+    out.buckling_factor = orNull(anyBuckles ? buckling : 0.0);
+    out.governing_factor = orNull(any ? governing : 0.0);
+    out.stale = host.Stale(id);
+    out.convergence = ConvergenceOf(rt->convergence);
+    if (!anyBuckles)
+      out.why_none = whyNone;
+    // What a factor of safety reads on a buckling study: the governing
+    // factor, buckling and yield together.
+    if (any)
+      out.factor_of_safety = governing;
+    if (!rt->solver.empty())
+      out.solver = rt->solver;
+    const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
+    if (onCalculix && rt->residual > 0)
+      out.calculix =
+          CalculixResidual{rt->residual, rt->residualFloor, rt->energyResidual};
+    std::vector<std::string> notes;
+    notes.push_back("every load scales together by the factor" +
+                    std::string(glm::length(s.gravity) > 0
+                                    ? ", gravity with the rest"
+                                    : ""));
+    if (anyPin)
+      notes.push_back("each pin is held where the base state presses on "
+                      "it, at every factor: a linear factor scales the "
+                      "load without turning it");
+    out.notes = std::move(notes);
+    if (!warnings.empty())
+      out.warnings = warnings;
+    if (!roles.empty())
+      out.participants = std::move(roles);
+    receipt::Receipt r;
+    const receipt::Oracle solver =
+        onCalculix ? receipt::Oracle{"calculix/buckle",
+                                     rt->solver.substr(
+                                         std::string("calculix ").size())}
+                   : receipt::Oracle{"in_house/buckle",
+                                     rt->solver.empty() ? "cpu" : rt->solver};
+    if (host.Stale(id)) {
+      r.Unverifiable("the results describe the current geometry", solver,
+                     "the part changed after this study was solved — these "
+                     "numbers are the previous geometry's. Re-run the study "
+                     "before believing them");
+    } else if (!any) {
+      r.Unverifiable("governing buckling factor", solver,
+                     whyNone.empty()
+                         ? std::string("no factor was found")
+                         : whyNone + ", and no material has a yield "
+                                     "strength to bound it");
+    } else {
+      receipt::Claim c("governing buckling factor >= 1", solver,
+                       governing >= 1.0 ? receipt::Verdict::Pass
+                                        : receipt::Verdict::Fail);
+      c.basis = receipt::Basis::Predicted;
+      c.value = governing;
+      c.unit = "x";
+      c.note = "linear buckling on " + std::to_string(elements) +
+               " elements: an upper bound, which the imperfection "
+               "knockdown and the yield interaction (Rankine-Gordon) "
+               "correct for. Snap-through -- an arch or a curved wall "
+               "loaded across its curve -- needs a nonlinear run, which "
+               "linear buckling does not see: a static study with "
+               "nonlinear {large_deformation: true, snap_through: true} "
+               "reports its peak load factor";
+      if (onCalculix)
+        c.note += ". Solved by CalculiX " + solver.version +
+                  " on this study's own mesh and loads: a second, "
+                  "independent answer, not a stronger one";
+      const std::string unsettled = NotConvergedWhy(rt->convergence);
+      if (!unsettled.empty())
+        c.note +=
+            ". Its base state's peak is NOT converged (" + unsettled + ")";
+      for (const std::string& w : warnings)
+        c.note += ". " + w;
+      r.Add(std::move(c));
+    }
+    out.receipt = ReceiptOf(r);
+    return stamp(std::move(out));
+  }
+
+  // Aggregate mesh size and a factor of safety (min over bodies with yield
+  // data) from the governing von Mises.
+  std::size_t nodes = 0, elements = 0;
+  double minFoS = 0.0;
+  bool haveFoS = false;
+  std::optional<StaticFactorAt> minFoSAt;
+  std::optional<SimLaminateGoverning> lamGoverning;
+  fem::FieldPeak principal, across, strain, acrossStrain;
+  std::string principalBody, acrossBody, strainBody, acrossStrainBody;
+  bool missingStress = false, anyInterlayer = false, haveIlFoS = false;
+  double minIlFoS = 0.0;
+  // What each support carried, and a peak that sits on a support's edge
+  // (docs/simulation/README.md#a-peak-on-a-supports-edge).
+  const auto reactionsOf = [](const fem::FemResults& r) {
+    std::vector<StaticReactionRow> out;
+    for (const fem::FemResults::SupportReaction& sr : r.reactions) {
+      StaticReactionRow rj{};
+      rj.support = sr.support;
+      rj.type = fem::LoadTypeToString(sr.type);
+      rj.force_n = Xyz(sr.forceN);
+      if (sr.hasMoment)
+        rj.moment_n_mm = Xyz(sr.momentNmm);
+      if (sr.type == fem::LoadType::Pin || sr.type == fem::LoadType::Contact) {
+        rj.contact_area_mm2 = sr.contactAreaMm2;
+        rj.face_area_mm2 = sr.faceAreaMm2;
+      }
+      out.push_back(std::move(rj));
+    }
+    return out;
+  };
+  const auto balanceInto = [&](std::optional<StaticBalanceForce>& reactionTotal,
+                               std::optional<StaticBalanceForce>& appliedTotal,
+                               int k) {
+    glm::dvec3 applied(0.0), carried(0.0);
+    bool haveApplied = !rt->bodies.empty(), haveReactions = false;
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      const fem::FemResults& r = b.Case(k);
+      haveApplied = haveApplied && r.hasApplied;
+      applied += r.appliedN;
+      for (const fem::FemResults::SupportReaction& sr : r.reactions) {
+        carried += sr.forceN;
+        haveReactions = true;
+      }
+    }
+    if (haveReactions)
+      reactionTotal = StaticBalanceForce{Xyz(carried)};
+    if (haveApplied)
+      appliedTotal = StaticBalanceForce{Xyz(applied)};
+  };
+  const auto edgeOf = [](const fem::FemResults& r, double yield) {
+    const fem::FemResults::SupportEdgePeak& e = r.supportEdgePeak;
+    StaticSupportEdgePeak j{};
+    j.support = e.support;
+    j.type = fem::LoadTypeToString(e.type);
+    j.max_von_mises_away_mpa = e.awayMPa;
+    j.away_at = Xyz(e.awayAt);
+    if (yield > 0 && e.awayMPa > 0)
+      j.factor_of_safety_away = yield / e.awayMPa;
+    return j;
+  };
+  struct AcrossAway {
+    bool any = false;
+    double peak = 0.0;
+    double away = 0.0;
+    glm::dvec3 at{0.0};
+    fem::FemResults::SupportEdgePeak edge;
+    double interlayer = 0.0;
+  };
+  const auto withAcross = [](std::optional<StaticSupportEdgePeak> edge,
+                             const fem::FemResults& r, double yield,
+                             const AcrossAway& a) {
+    if (!a.any)
+      return edge;
+    if (!edge) {
+      if (!a.edge.flagged)
+        return edge;
+      // Only the across-layers peak sits on an edge; von Mises does not.
+      StaticSupportEdgePeak e{};
+      e.support = a.edge.support;
+      e.type = fem::LoadTypeToString(a.edge.type);
+      e.max_von_mises_away_mpa = r.maxVonMises;
+      e.away_at = Xyz(r.maxVmAt);
+      edge = std::move(e);
+    }
+    edge->max_across_layers_away_mpa = a.away;
+    edge->across_layers_away_at = Xyz(a.at);
+    const double vm = edge->max_von_mises_away_mpa;
+    double fos = 0.0;
+    std::string governs;
+    if (yield > 0 && vm > 0) {
+      fos = yield / vm;
+      governs = "von_mises";
+    }
+    if (a.interlayer > 0 && a.away > 0 &&
+        (governs.empty() || a.interlayer / a.away < fos)) {
+      fos = a.interlayer / a.away;
+      governs = "across_layers";
+    }
+    if (!governs.empty()) {
+      edge->factor_of_safety_away = fos;
+      edge->governing = governs;
+    }
+    return edge;
+  };
+  AcrossAway topAcross;
+  // The flag that goes with the top-level peak: the body and case it is in.
+  std::optional<StaticSupportEdgePeak> topEdge;
+  double topEdgeVm = -1.0;
+  const fem::FemResults* topEdgeResults = nullptr;
+  double topEdgeYield = 0.0;
+  std::vector<StaticBodyResult> perBody;
+  bool plasticPeak = false, residualPeak = false;
+  double plasticMax = 0.0, residualMax = 0.0;
+  glm::dvec3 plasticAt(0.0), residualAt(0.0);
+  std::string plasticBody, residualBody;
+  for (const fem::StudyBodyResult& b : rt->bodies) {
+    nodes += b.mesh.stats.nodeCount;
+    elements += b.mesh.stats.tetCount;
+    StaticBodyResult bj{};
+    bj.body = b.bodyName;
+    bj.max_von_mises_mpa = b.results.maxVonMises;
+    bj.max_displacement_mm = b.results.maxDisplacement;
+    if (b.shell.on) {
+      elements += static_cast<std::size_t>(b.shell.elements);
+      bj.shell = remote::ShellBodyOf(host.part, b, -1);
+    }
+    const auto mp = fem::StudyMaterialRow(s, host.BodyMaterial(s, b.bodyIndex));
+    if (!b.results.reactions.empty())
+      bj.reactions = reactionsOf(b.results);
+    if (b.nonlinear.solved)
+      bj.nonlinear = NonlinearBodyOf(b.nonlinear, mp.yieldMPa);
+    // A plastic body: its peak plastic strain, and what unloading left.
+    if (!b.results.plasticStrain.empty()) {
+      bj.max_plastic_strain = b.results.maxPlasticStrain;
+      if (!plasticPeak || b.results.maxPlasticStrain > plasticMax) {
+        plasticPeak = true;
+        plasticMax = b.results.maxPlasticStrain;
+        plasticAt = b.results.maxPeAt;
+        plasticBody = b.bodyName;
+      }
+    }
+    if (!b.results.residualDisplacement.empty()) {
+      bj.max_residual_displacement_mm = b.results.maxResidualDisplacement;
+      if (!residualPeak || b.results.maxResidualDisplacement > residualMax) {
+        residualPeak = true;
+        residualMax = b.results.maxResidualDisplacement;
+        residualAt = b.results.maxResidualAt;
+        residualBody = b.bodyName;
+      }
+    }
+    // Each contact at the factor reported (docs/simulation/README.md
+    // #contact): its pressure, and how much of its faces it closed.
+    if (!b.contacts.empty()) {
+      std::vector<StaticContactResult> cs;
+      for (const fem::StudyBodyResult::ContactResult& c : b.contacts) {
+        StaticContactResult row{};
+        if (c.participant)
+          row.occurrence = c.id;
+        else
+          row.support = c.id;
+        row.kind = c.participant ? "participant" : "support";
+        row.name = c.name;
+        row.friction = c.friction;
+        row.penalty_mpa_per_mm = c.penaltyMPaPerMm;
+        row.area_mm2 = c.areaMm2;
+        row.closed_area_mm2 = c.closedMm2;
+        row.open_area_mm2 = std::max(0.0, c.areaMm2 - c.closedMm2);
+        row.force_n = Xyz(c.forceN);
+        row.moment_n_mm = Xyz(c.momentNmm);
+        row.normal_force_n = c.normalN;
+        row.shear_force_n = c.shearN;
+        row.max_pressure_mpa = c.maxPressureMPa;
+        row.mean_pressure_mpa = c.meanPressureMPa;
+        cs.push_back(std::move(row));
+      }
+      bj.contacts = std::move(cs);
+    }
+    for (size_t k = 0; k < std::max<size_t>(1, b.cases.size()); ++k) {
+      const fem::FemResults& r = b.Case(static_cast<int>(k));
+      if (r.maxVonMises > topEdgeVm) {
+        topEdgeVm = r.maxVonMises;
+        topEdgeResults = &r;
+        topEdgeYield = mp.yieldMPa;
+        if (r.supportEdgePeak.flagged)
+          topEdge = edgeOf(r, mp.yieldMPa);
+        else
+          topEdge.reset();
+      }
+    }
+    AcrossAway bodyAcross;
+    // Factor of safety against yield, when the body's material defines one.
+    if (b.results.maxVonMises > 0) {
+      if (const double fos = FactorOfSafety(b.results, mp.yieldMPa); fos > 0) {
+        const glm::dvec3& at = b.results.maxVmAt;
+        bj.factor_of_safety = fos;
+        bj.factor_of_safety_at_mm = Xyz(at);
+        if (!haveFoS || fos < minFoS) {
+          minFoS = fos;
+          minFoSAt = StaticFactorAt{Xyz(at), b.bodyName, "von_mises"};
+        }
+        haveFoS = true;
+      }
+    }
+    // The laminates' governing failure, the worst over the study's
+    // bodies, with its body: what fails first and where.
+    if (bj.shell && bj.shell->laminates)
+      for (const SimShellLaminateResult& l : *bj.shell->laminates)
+        if (l.governing && *l.governing &&
+            (!lamGoverning ||
+             l.governing->value().index > lamGoverning->index)) {
+          SimLaminateGoverning lg{};
+          static_cast<SimShellGoverning&>(lg) = l.governing->value();
+          lg.body = b.bodyName;
+          lg.faces = l.faces;
+          lamGoverning = std::move(lg);
+        }
+    // The largest tensile principal stress and the largest tension across
+    // the layers, over every case, on the nodes the result keeps.
+    for (size_t k = 0; k < std::max<size_t>(1, b.cases.size()); ++k) {
+      const fem::FemResults& r = b.Case(static_cast<int>(k));
+      if (r.stress.empty()) {
+        missingStress = true;
+        continue;
+      }
+      const fem::FieldPeak pk = fem::PeakOf(b.mesh, fem::MaxPrincipalField(r));
+      if (pk.node >= 0 && (principal.node < 0 || pk.value > principal.value)) {
+        principal = pk;
+        principalBody = b.bodyName;
+      }
+      if (pk.node >= 0 &&
+          (!bj.max_principal_mpa || pk.value > *bj.max_principal_mpa))
+        bj.max_principal_mpa = pk.value;
+      // The strain the stress stands for, in percent, where it is one.
+      const bool strainOk = StrainRefusal(b, r, mp).empty();
+      const fem::Material elasticOf = fem::MaterialFromLibrary(mp);
+      const auto pct = [](fem::FieldPeak p) {
+        p.value *= 100.0;
+        return p;
+      };
+      if (strainOk) {
+        const fem::FieldPeak sk = pct(
+            fem::PeakOf(b.mesh, fem::MaxPrincipalStrainField(r, elasticOf)));
+        if (sk.node >= 0 && (strain.node < 0 || sk.value > strain.value)) {
+          strain = sk;
+          strainBody = b.bodyName;
+        }
+        if (sk.node >= 0 && (!bj.max_principal_strain_pct ||
+                             sk.value > *bj.max_principal_strain_pct))
+          bj.max_principal_strain_pct = sk.value;
+      }
+      if (!layerNormal)
+        continue;
+      if (strainOk) {
+        const fem::FieldPeak sk = pct(fem::PeakOf(
+            b.mesh, fem::AcrossLayersStrainField(r, *layerNormal, elasticOf)));
+        if (sk.node >= 0 &&
+            (acrossStrain.node < 0 || sk.value > acrossStrain.value)) {
+          acrossStrain = sk;
+          acrossStrainBody = b.bodyName;
+        }
+        if (sk.node >= 0 && (!bj.max_across_layers_strain_pct ||
+                             sk.value > *bj.max_across_layers_strain_pct))
+          bj.max_across_layers_strain_pct = sk.value;
+      }
+      const std::vector<double> acrossField =
+          fem::AcrossLayersField(r, *layerNormal);
+      const fem::FieldPeak lk = fem::PeakOf(b.mesh, acrossField);
+      if (lk.node < 0)
+        continue;
+      {
+        AcrossAway a;
+        a.any = true;
+        a.peak = lk.value;
+        a.interlayer = mp.interlayerMPa;
+        a.edge = fem::PeakAwayFromEdges(b.mesh, acrossField, lk.node,
+                                        b.supportEdgeZone, b.edgeOwners);
+        a.away = a.edge.flagged ? a.edge.awayMPa : lk.value;
+        a.at = a.edge.flagged ? a.edge.awayAt : lk.at;
+        if (!bodyAcross.any || a.away > bodyAcross.away)
+          bodyAcross = a;
+        if (!topAcross.any || a.peak > topAcross.peak)
+          topAcross = a;
+      }
+      if (across.node < 0 || lk.value > across.value) {
+        across = lk;
+        acrossBody = b.bodyName;
+      }
+      if (!bj.max_across_layers_mpa || lk.value > *bj.max_across_layers_mpa)
+        bj.max_across_layers_mpa = lk.value;
+    }
+    {
+      std::optional<StaticSupportEdgePeak> edge;
+      if (b.results.supportEdgePeak.flagged)
+        edge = edgeOf(b.results, mp.yieldMPa);
+      edge = withAcross(std::move(edge), b.results, mp.yieldMPa, bodyAcross);
+      if (edge)
+        bj.peak_at_support_edge = std::move(edge);
+    }
+    if (layerNormal && mp.interlayerMPa > 0) {
+      anyInterlayer = true;
+      const double v =
+          bj.max_across_layers_mpa ? *bj.max_across_layers_mpa : 0.0;
+      if (v > 0) {
+        const double fos = mp.interlayerMPa / v;
+        bj.interlayer_factor_of_safety = fos;
+        if (!haveIlFoS || fos < minIlFoS)
+          minIlFoS = fos;
+        haveIlFoS = true;
+      }
+    }
+    perBody.push_back(std::move(bj));
+  }
+  if (layerNormal && missingStress)
+    throw std::runtime_error(
+        "this result was saved without its stress tensor (before format "
+        "v172), so the stress across layers cannot be read from it -- "
+        "run_study with recompute: true");
+  if (layerNormal && !anyInterlayer)
+    throw std::runtime_error(
+        "layer_normal asks how hard a PRINTED part's layers are pulled "
+        "apart, and no body in this study is of a material with an "
+        "interlayer strength (pla, petg)");
+
+  StudyResultAnswer result{};
+  result.nodes = nodes;
+  result.elements = elements;
+  result.max_von_mises_mpa =
+      SimBodyPeak{rt->maxVonMises, Xyz(rt->maxVmAt), rt->maxVmBody};
+  result.max_displacement_mm =
+      SimBodyPeak{rt->maxDisplacement, Xyz(rt->maxDispAt), rt->maxDispBody};
+  result.bodies.emplace().emplace<std::vector<StaticBodyResult>>(
+      std::move(perBody));
+  result.stale = host.Stale(id);
+  if (haveFoS) {
+    result.factor_of_safety = minFoS;
+    result.factor_of_safety_at = std::move(minFoSAt);
+  }
+  if (lamGoverning)
+    result.laminate_governing = std::move(lamGoverning);
+  if (rt->caseNames.empty())
+    balanceInto(result.reaction_total, result.applied_total, -1);
+  if (plasticPeak)
+    result.max_plastic_strain =
+        SimBodyPeak{plasticMax, Xyz(plasticAt), plasticBody};
+  if (residualPeak)
+    result.max_residual_displacement_mm =
+        SimBodyPeak{residualMax, Xyz(residualAt), residualBody};
+  if (topEdgeResults != nullptr)
+    topEdge = withAcross(std::move(topEdge), *topEdgeResults, topEdgeYield,
+                         topAcross);
+  if (topEdge)
+    result.peak_at_support_edge = topEdge;
+  const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
+  if (!rt->solver.empty())
+    result.solver = rt->solver;
+  if (onCalculix && rt->residual > 0)
+    result.calculix =
+        CalculixResidual{rt->residual, rt->residualFloor, rt->energyResidual};
+  if (onCalculix && !fem::IsNonlinear(s)) {
+    fem::Study twin = s;
+    twin.solver = fem::Solver::Auto;
+    fem::SimDocument withTwin = *host.sim;
+    withTwin.ReplaceStudy(twin);
+    const uint64_t twinHash =
+        fem::SimStudyInputKey(ui::SimContextFor(state, withTwin), twin.id);
+    if (const auto own = twinHash != 0
+                             ? state.studyResultsByInput.Find(twinHash)
+                             : nullptr) {
+      const auto rel = [](double a, double b) {
+        const double m = std::max(std::abs(a), std::abs(b));
+        return m > 0 ? std::abs(a - b) / m : 0.0;
+      };
+      const auto countNodes = [](const fem::StudyRuntime& r) {
+        size_t n = 0;
+        for (const auto& b : r.bodies) {
+          std::vector<char> on(b.mesh.nodes.size(), 0);
+          for (const fem::FemMesh::BoundaryTri& t : b.mesh.boundary)
+            for (int v : t.nodes)
+              if (v >= 0 && static_cast<size_t>(v) < on.size() && !on[v]) {
+                on[v] = 1;
+                ++n;
+              }
+        }
+        return n;
+      };
+      const size_t ours = countNodes(*own), theirs = countNodes(*rt);
+      if (ours == theirs)
+        result.in_house_agreement.emplace().emplace<StaticInHouseCompared>(
+            StaticInHouseCompared{
+                inputhash::Hex(twinHash),
+                rel(rt->maxDisplacement, own->maxDisplacement),
+                rel(rt->maxVonMises, own->maxVonMises)});
+      else
+        result.in_house_agreement.emplace().emplace<StaticInHouseSkipped>(
+            StaticInHouseSkipped{
+                inputhash::Hex(twinHash),
+                "the two runs ended on different meshes (" +
+                    std::to_string(ours) + " surface nodes in-house, " +
+                    std::to_string(theirs) +
+                    " on CalculiX): each refined until its peak settled or "
+                    "its time ran out"});
+    }
+  }
+  result.convergence = ConvergenceOf(rt->convergence);
+  std::vector<std::string> nlWarnings;
+  bool haveCollapse = false;
+  double collapse = 0.0, collapseHigh = 0.0;
+  std::string collapseBody;
+  bool snapRun = false, havePeak = false;
+  double peak = 0.0, governing = 0.0;
+  std::string peakBody, peakAt, whyNoPeak;
+  for (const fem::StudyBodyResult& b : rt->bodies) {
+    const fem::StudyBodyResult::Nonlinear& n = b.nonlinear;
+    if (!n.solved)
+      continue;
+    if (n.snapped)
+      nlWarnings.push_back(
+          "body '" + b.bodyName + "' SNAPPED THROUGH between factor " +
+          std::to_string(n.snappedFrom) + " and " +
+          std::to_string(n.snappedTo) +
+          " of the load: the fields are of the branch it landed on, and a "
+          "snap-through run (nonlinear snap_through: true) reports the peak");
+    if (n.firstYieldFactor > 0 && !n.plasticity)
+      nlWarnings.push_back("body '" + b.bodyName + "' reaches yield at " +
+                           std::to_string(n.firstYieldFactor) +
+                           " of the load, past which this elastic answer "
+                           "does not hold");
+    if (n.plasticity && n.collapsed) {
+      nlWarnings.push_back(
+          "body '" + b.bodyName + "' COLLAPSED at " + std::to_string(n.factor) +
+          " of the load: the solve stopped converging there as its "
+          "stiffness ran out, and the fields are of the last increment "
+          "before it");
+      if (!haveCollapse || n.factor < collapse) {
+        haveCollapse = true;
+        collapse = n.factor;
+        collapseHigh = n.collapseHigh;
+        collapseBody = b.bodyName;
+      }
+    }
+    if (n.plasticity && n.strainLimit > 0 &&
+        b.results.maxPlasticStrain > n.strainLimit)
+      nlWarnings.push_back(
+          "body '" + b.bodyName + "' reaches a plastic strain of " +
+          std::to_string(b.results.maxPlasticStrain) +
+          ", past the end of its material's hardening data (" +
+          std::to_string(n.strainLimit) +
+          "), where CalculiX holds the stress at the curve's last point: "
+          "past it the answer is the data's extrapolation, not the "
+          "material's");
+    if (!n.snapThrough)
+      continue;
+    snapRun = true;
+    if (n.peakAt == "none") {
+      if (whyNoPeak.empty())
+        whyNoPeak = n.none;
+      continue;
+    }
+    double g = n.peakFactor;
+    if (n.firstYieldFactor > 0 && n.firstYieldFactor < g)
+      g = n.firstYieldFactor;
+    if (!havePeak || g < governing) {
+      governing = g;
+      peak = n.peakFactor;
+      peakBody = b.bodyName;
+      peakAt = n.peakAt;
+      havePeak = true;
+    }
+  }
+  if (snapRun) {
+    StaticNonlinearSummary nj{};
+    nj.kind = "snap_through";
+    if (havePeak) {
+      nj.peak_factor = peak;
+      nj.governing_factor = governing;
+      nj.peak_at = peakAt;
+      nj.body = peakBody;
+      result.factor_of_safety = governing;
+    } else {
+      nj.peak_factor.emplace();
+      nj.governing_factor.emplace();
+      nj.why_none = whyNoPeak;
+      result.factor_of_safety.reset();
+    }
+    result.nonlinear = std::move(nj);
+  } else if (s.nonlinear.plasticity) {
+    StaticNonlinearSummary nj{};
+    nj.kind = "plasticity";
+    if (haveCollapse) {
+      nj.collapse_factor = collapse;
+      nj.collapse_bracket = std::array<double, 2>{collapse, collapseHigh};
+      nj.body = collapseBody;
+      result.factor_of_safety = collapse;
+    }
+    result.nonlinear = std::move(nj);
+  } else if (s.nonlinear.On()) {
+    StaticNonlinearSummary nj{};
+    nj.kind = "large_deformation";
+    result.nonlinear = std::move(nj);
+  } else if (fem::HasContact(s)) {
+    StaticNonlinearSummary nj{};
+    nj.kind = "contact";
+    result.nonlinear = std::move(nj);
+  }
+  if (fem::IsNonlinear(s)) {
+    std::vector<std::string> notes;
+    if (s.nonlinear.plasticity)
+      notes.push_back(
+          "plasticity: each material past its yield along its library "
+          "hardening curve (isotropic, von Mises), the stress and the "
+          "equivalent plastic strain CalculiX's own at each Gauss point, "
+          "carried to the nodes; the load is then taken off again, and "
+          "what it leaves is the residual displacement. A run that stops "
+          "converging as its stiffness runs out has collapsed there (load "
+          "control cannot pass a peak)");
+    if (s.nonlinear.largeDeformation) {
+      notes.push_back(
+          "large deformation (NLGEOM): the load is stepped up and each "
+          "increment is solved on the part as it has deformed; the stress "
+          "is the Cauchy stress of the deformed part");
+      notes.push_back("a force keeps its direction (a dead load); a "
+                      "pressure follows its face as it turns; a torque or "
+                      "remote load is carried from a reference node by its "
+                      "face (*COUPLING, *DISTRIBUTING)");
+    }
+    if (fem::HasContact(s))
+      notes.push_back(
+          "contact: face-to-face penalty contact on CalculiX, pressed and "
+          "never pulled, the load stepped up as each contact closes or "
+          "opens; a part held by a contact alone is held by weak springs "
+          "while it closes (their share of the load is `stabilization`); "
+          "each contact's closed area, pressure and force are per body "
+          "under `contacts`");
+    for (const fem::Load& l : s.loads)
+      if (l.type == fem::LoadType::Pin) {
+        notes.push_back("each pin is held where the linear solve of the "
+                        "same load presses on it, at every increment");
+        break;
+      }
+    if (snapRun)
+      notes.push_back(
+          "a snap-through run seeds the shape with the first linear "
+          "buckling mode and steps every load up together until the solve "
+          "stops converging as the stiffness runs out, an increment jumps "
+          "to another branch, or the motion passes the deflection limit; "
+          "CalculiX has no arc-length method, so the path past a peak is "
+          "not followed");
+    result.notes = std::move(notes);
+    if (!nlWarnings.empty())
+      result.warnings = nlWarnings;
+  }
+  if (s.thermalLoad.On()) {
+    bool firstT = true;
+    double lo = 0, hi = 0, t0 = 0;
+    for (const fem::StudyBodyResult& b : rt->bodies) {
+      if (!b.thermal.load)
+        continue;
+      if (firstT || b.thermal.minC < lo)
+        lo = b.thermal.minC;
+      if (firstT || b.thermal.maxC > hi)
+        hi = b.thermal.maxC;
+      t0 = b.thermal.stressFreeC;
+      firstT = false;
+      if (b.thermal.hasService && b.thermal.marginK < 0)
+        nlWarnings.push_back(
+            "body '" + b.bodyName + "' reaches " +
+            std::to_string(b.thermal.maxC) +
+            " C, past its material's service temperature (" +
+            b.thermal.serviceBasis +
+            "): the stiffness and strength it was solved with are room "
+            "temperature's and do not hold there");
+    }
+    StaticTemperatureSummary t{lo, hi, t0, std::nullopt};
+    if (s.thermalLoad.kind == fem::ThermalLoad::Kind::FromStudy)
+      t.from_study = s.thermalLoad.fromStudy;
+    result.temperature = t;
+    if (!nlWarnings.empty())
+      result.warnings = nlWarnings;
+  }
+  const auto peakOf = [](const fem::FieldPeak& pk, const std::string& b) {
+    return SimBodyPeak{pk.value, Xyz(pk.at), b};
+  };
+  if (principal.node >= 0)
+    result.max_principal_mpa = peakOf(principal, principalBody);
+  if (strain.node >= 0)
+    result.max_principal_strain_pct = peakOf(strain, strainBody);
+  if (layerNormal && acrossStrain.node >= 0)
+    result.max_across_layers_strain_pct =
+        peakOf(acrossStrain, acrossStrainBody);
+  if (layerNormal) {
+    result.layer_normal = Xyz(*layerNormal);
+    if (across.node >= 0)
+      result.max_across_layers_mpa = peakOf(across, acrossBody);
+    if (haveIlFoS)
+      result.interlayer_factor_of_safety = minIlFoS;
+  }
+  if (!roles.empty())
+    result.participants = std::move(roles);
+  // Load cases: each one's maxima (the top level is the worst of them).
+  if (!rt->caseNames.empty()) {
+    std::vector<StaticCaseResult> cases;
+    for (size_t k = 0; k < rt->caseNames.size(); ++k) {
+      double vm = 0.0, disp = 0.0;
+      glm::dvec3 vmAt(0.0), dispAt(0.0);
+      double fos = 0.0;
+      bool caseFoS = false;
+      std::optional<StaticSupportEdgePeak> caseEdge;
+      std::vector<StaticCaseReactionRow> caseReactions;
+      for (const fem::StudyBodyResult& b : rt->bodies) {
+        const fem::FemResults& r = b.Case(static_cast<int>(k));
+        for (const StaticReactionRow& rj : reactionsOf(r)) {
+          StaticCaseReactionRow cr{};
+          static_cast<StaticReactionRow&>(cr) = rj;
+          cr.body = b.bodyName;
+          caseReactions.push_back(std::move(cr));
+        }
+        const double yield =
+            fem::StudyMaterialRow(s, host.BodyMaterial(s, b.bodyIndex))
+                .yieldMPa;
+        if (r.maxVonMises > vm) {
+          vm = r.maxVonMises;
+          vmAt = r.maxVmAt;
+          if (r.supportEdgePeak.flagged)
+            caseEdge = edgeOf(r, yield);
+          else
+            caseEdge.reset();
+        }
+        if (r.maxDisplacement > disp) {
+          disp = r.maxDisplacement;
+          dispAt = r.maxDispAt;
+        }
+        if (const double f = FactorOfSafety(r, yield); f > 0) {
+          if (!caseFoS || f < fos)
+            fos = f;
+          caseFoS = true;
+        }
+      }
+      StaticCaseResult cj{};
+      cj.name = rt->caseNames[k];
+      cj.max_displacement_mm = SimPointPeak{disp, Xyz(dispAt)};
+      cj.max_von_mises_mpa = SimPointPeak{vm, Xyz(vmAt)};
+      if (caseFoS)
+        cj.factor_of_safety = fos;
+      if (caseEdge)
+        cj.peak_at_support_edge = std::move(caseEdge);
+      if (!caseReactions.empty())
+        cj.reactions = std::move(caseReactions);
+      balanceInto(cj.reaction_total, cj.applied_total, static_cast<int>(k));
+      cases.push_back(std::move(cj));
+    }
+    result.cases.emplace().emplace<std::vector<StaticCaseResult>>(
+        std::move(cases));
+  }
+  if (s.shapeFrom.study != 0)
+    result.shape = StaticShapeSummary{
+        s.shapeFrom.study, s.shapeFrom.whole,   rt->shapeThreshold,
+        rt->shapeVolume,   rt->shapeIslandTets, rt->shapeThresholdLoweredFrom};
+  {
+    receipt::Receipt r;
+    const receipt::Oracle solver =
+        onCalculix ? receipt::Oracle{"calculix/static",
+                                     rt->solver.substr(
+                                         std::string("calculix ").size())}
+                   : receipt::Oracle{"designer/fem-static",
+                                     rt->solver.empty() ? "cpu" : rt->solver};
+    const bool stale = host.Stale(id);
+    if (stale) {
+      r.Unverifiable("the results describe the current geometry", solver,
+                     "the part changed after this study was solved — these "
+                     "numbers are the previous geometry's. Re-run the study "
+                     "before believing them");
+    } else if (rt->topology && !rt->converged) {
+      r.Unverifiable("the optimization converged", solver,
+                     "the run stopped at the iteration cap without reaching "
+                     "the change tolerance");
+    } else if (snapRun) {
+      const receipt::Oracle nlOracle{"calculix/nonlinear", solver.version};
+      if (!havePeak) {
+        r.Unverifiable("peak load factor", nlOracle,
+                       whyNoPeak.empty() ? std::string("no peak was found")
+                                         : whyNoPeak);
+      } else {
+        receipt::Claim c("peak load factor >= 1", nlOracle,
+                         governing >= 1.0 ? receipt::Verdict::Pass
+                                          : receipt::Verdict::Fail);
+        c.basis = receipt::Basis::Predicted;
+        c.value = governing;
+        c.unit = "x";
+        c.note = "snap-through run on CalculiX " + solver.version +
+                 " (large deformation, the shape seeded with its first "
+                 "buckling mode) on " +
+                 std::to_string(elements) +
+                 " elements: the load steps up "
+                 "until the part stops carrying more (" +
+                 peakAt + "). Elastic: the first yield on the way bounds it";
+        for (const std::string& w : nlWarnings)
+          c.note += ". " + w;
+        r.Add(std::move(c));
+      }
+    } else if (haveCollapse) {
+      const receipt::Oracle nlOracle{"calculix/nonlinear", solver.version};
+      receipt::Claim c("collapse load factor >= 1", nlOracle,
+                       collapse >= 1.0 ? receipt::Verdict::Pass
+                                       : receipt::Verdict::Fail);
+      c.basis = receipt::Basis::Predicted;
+      c.value = collapse;
+      c.unit = "x";
+      c.note = "elastic-plastic run on CalculiX " + solver.version + " on " +
+               std::to_string(elements) +
+               " elements, each material along its library hardening "
+               "curve: the solve stopped converging as body '" +
+               collapseBody + "' ran out of stiffness, between factor " +
+               std::to_string(collapse) + " and " +
+               std::to_string(collapseHigh) +
+               " (load control cannot pass a peak)";
+      for (const std::string& w : nlWarnings)
+        c.note += ". " + w;
+      r.Add(std::move(c));
+    } else if (!haveFoS) {
+      r.Unverifiable("factor of safety against yield", solver,
+                     "no body in this study has a material with a yield "
+                     "strength, so there is nothing to divide by — a stress "
+                     "with no yield is not a margin");
+    } else {
+      receipt::Claim c("factor of safety against yield >= 1", solver,
+                       minFoS >= 1.0 ? receipt::Verdict::Pass
+                                     : receipt::Verdict::Fail);
+      c.basis = receipt::Basis::Predicted;
+      c.value = minFoS;
+      c.unit = "x";
+      c.note =
+          std::string(s.nonlinear.plasticity
+                          ? "elastic-plastic static solve (past yield "
+                            "the stress follows the hardening curve, "
+                            "so this reads how far past yield the peak "
+                            "is; max_plastic_strain says how much it "
+                            "yielded)"
+                      : s.nonlinear.On()
+                          ? "large-deformation (NLGEOM) static solve"
+                      : fem::HasContact(s) ? "contact (nonlinear) static solve"
+                                           : "linear-elastic static solve") +
+          " on " + std::to_string(elements) +
+          " elements, against the library yield strength. A prediction,"
+          " not a measurement";
+      for (const std::string& w : nlWarnings)
+        c.note += ". " + w;
+      if (onCalculix)
+        c.note += ". Solved by CalculiX " + solver.version +
+                  " on this study's own mesh and loads: a second, "
+                  "independent answer, not a stronger one";
+      if (topEdge)
+        c.note += ". The peak sits on support " +
+                  std::to_string(topEdge->support) +
+                  "'s edge, where a clamp's stress grows with the mesh; "
+                  "away from every support's edge the largest is " +
+                  std::to_string(topEdge->max_von_mises_away_mpa) +
+                  " MPa (peak_at_support_edge)";
+      const std::string unsettled = NotConvergedWhy(rt->convergence);
+      if (unsettled.empty())
+        c.note += ". Its peak converged: it moved " +
+                  std::to_string(rt->convergence.lastChangePct) +
+                  " % on the last of " +
+                  std::to_string(rt->convergence.steps.size() - 1) +
+                  " refinements round it";
+      else
+        c.note += ". Its peak is NOT converged (" + unsettled +
+                  "): a finer mesh may move it";
+      r.Add(std::move(c));
+    }
+    result.receipt = ReceiptOf(r);
+  }
+  return stamp(std::move(result));
+}
+
+StudyResultAnswer RunStudyOf(ui::AppState& state, Host& host,
+                             const RpcParams& p) {
+  ui::ReapBackgroundJobs(state);
+  const uint64_t id =
+      StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
+                   p.contains("study"), p.value("study", uint64_t{0}));
+  const fem::Study* s = &host.Require(id);
+  ui::JobStart start;
+  start.recompute = p.value("recompute", false);
+  start.owner = p.value("outlive_client", false) ? 0 : state.rpcConnection;
+  if (p.contains("timeout_s")) {
+    start.timeoutSeconds = p.at("timeout_s").get<double>();
+    if (fem::EffectiveSolver(*s) != fem::Solver::Calculix)
+      throw std::runtime_error(
+          "timeout_s bounds a CalculiX run, and this study is solved "
+          "in-house (set_study solver: calculix to run it on CalculiX)");
+  }
+  if (s->IsBeam() && (p.contains("converge") || p.contains("layer_normal")))
+    throw std::runtime_error(
+        "converge and layer_normal settle a solid mesh's peak; a beam "
+        "study has no mesh to refine and no layers");
+  if (p.contains("converge") || p.contains("layer_normal")) {
+    if (!SettlesStress(s->type))
+      throw std::runtime_error(
+          std::string("converge and layer_normal settle a static or "
+                      "buckling study's peak; this study is ") +
+          fem::AnalysisTypeToString(s->type));
+    if (p.contains("converge")) {
+      const fem::ConvergeMode mode = ConvergeOf(p.at("converge"));
+      if (const std::string why = fem::NonlinearRefusal(
+              s->solver, s->type, s->nonlinear, s->loadCases.size(), mode,
+              fem::HasContact(*s));
+          !why.empty())
+        throw std::runtime_error(why);
+      start.converge = static_cast<int>(mode);
+    }
+    if (p.contains("layer_normal")) {
+      if (host.IsAssembly())
+        throw std::runtime_error(
+            "layer_normal is one PART's build direction, and an "
+            "assembly study bonds several parts each printed its own "
+            "way -- study the part, loaded as the assembly loads it");
+      const glm::dvec3 n = LayerNormalOf(p.at("layer_normal"));
+      start.hasLayerNormal = true;
+      for (int k = 0; k < 3; ++k)
+        start.layerNormal[k] = n[k];
+    }
+  }
+  const auto started = [&](const char* kind) {
+    StudyResultAnswer out{};
+    out.started = true;
+    out.running = true;
+    out.job = start.jobId;
+    out.kind = kind;
+    out.outlives_client = start.owner == 0;
+    return out;
+  };
+  if (s->type == fem::AnalysisType::Topology) {
+    if (p.contains("async") && !p.at("async").get<bool>())
+      throw std::runtime_error(
+          "a topology study always runs off the frame (async); poll "
+          "study_status for it, or leave `async` out");
+    std::string err;
+    if (host.IsAssembly())
+      throw std::runtime_error("topology optimisation is a part study; an "
+                               "assembly study is static or modal");
+    if (!ui::StartSimTopologyRun(state, host.simSlot, id, &err, &start))
+      throw std::runtime_error(err);
+    if (!start.reused)
+      return started("topo");
+  } else if (s->IsBeam()) {
+    (void)p.value("async", false);
+    if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
+      std::string err;
+      if (!ui::RunSimStudyAndCache(state, host.simSlot, id, &err,
+                                   start.timeoutSeconds, &start))
+        throw std::runtime_error(err);
+      if (const fem::StudyRuntime* done = host.Results(id))
+        ui::RememberStudyResult(state, *done);
+    }
+  } else if (p.value("async", false)) {
+    std::string err;
+    const bool ok = ui::StartSimStudyRun(state, host.simSlot, id, &err, &start);
+    if (!ok)
+      throw std::runtime_error(err);
+    if (!start.reused && !start.solvedInline)
+      return started("study");
+  } else if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
+    std::string err;
+    const bool ran = ui::RunSimStudyAndCache(state, host.simSlot, id, &err,
+                                             start.timeoutSeconds, &start);
+    if (!ran)
+      throw std::runtime_error(err);
+    if (const fem::StudyRuntime* done = host.Results(id))
+      ui::RememberStudyResult(state, *done);
+  }
+  return BuildStudyResultOf(state, host, id, true, start.reused, std::nullopt,
+                            nullptr);
+}
+
+StudyResultAnswer StudyResultsOf(ui::AppState& state, Host& host,
+                                 const RpcParams& p) {
+  ui::ReapBackgroundJobs(state);
+  const uint64_t id =
+      StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
+                   p.contains("study"), p.value("study", uint64_t{0}));
+  const fem::Study& s = host.Require(id);
+  const fem::StudyRuntime* rt = host.Results(id);
+  if (!rt)
+    throw std::runtime_error("study has not been run");
+  if (!s.IsBeam() &&
+      (p.contains("nodes") || p.contains("rotation") || p.contains("members")))
+    throw std::runtime_error("nodes, rotation and members read a beam "
+                             "study's result (model: beam)");
+  std::optional<glm::dvec3> layerNormal;
+  if (p.contains("layer_normal")) {
+    if (!SettlesStress(s.type))
+      throw std::runtime_error(std::string("layer_normal reads a static or "
+                                           "buckling study's stresses; this "
+                                           "study is ") +
+                               fem::AnalysisTypeToString(s.type));
+    if (host.IsAssembly())
+      throw std::runtime_error(
+          "layer_normal is one PART's build direction, and an assembly "
+          "study bonds several parts each printed its own way -- study the "
+          "part, loaded as the assembly loads it");
+    layerNormal = LayerNormalOf(p.at("layer_normal"));
+  }
+  // rpc-params: nodes, rotation, members
+  return BuildStudyResultOf(state, host, id, false, false, layerNormal, &p);
 }
 
 std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
@@ -4768,1496 +6188,13 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     return remote::Answer(out);
   }
-  if (m == "run_study" || m == "study_results") {
-    // run_study: mesh + solve now (explicit act, never automatic) and cache the
-    // results — a topology study runs ASYNC (a worker thread) and returns
-    // immediately, the others are synchronous. study_status/cancel_study drive
-    // the async run. study_results: read the cached results (never solves).
-    // params: {study}
-    // Catch a finished async run first, so its result is stored before we
-    // read (the registry stores it into the part it ran on, whichever tab
-    // is active).
-    ui::ReapBackgroundJobs(state);
-    const uint64_t id =
-        StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
-                     p.contains("study"), p.value("study", uint64_t{0}));
-    fem::Study* s = &host.Require(id);
-
-    // A run answered from a stored result for the same inputs
-    // (docs/simulation/README.md#studies-as-jobs) says so in its reply.
-    bool reused = false;
-    if (m == "run_study") {
-      ui::JobStart start;
-      start.recompute = p.value("recompute", false);
-      start.owner = p.value("outlive_client", false) ? 0 : state.rpcConnection;
-      // A deadline bounds a CalculiX run only (an in-house solve has its
-      // own cancel and no deadline), refused here before anything starts.
-      if (p.contains("timeout_s")) {
-        start.timeoutSeconds = p.at("timeout_s").get<double>();
-        if (fem::EffectiveSolver(*s) != fem::Solver::Calculix)
-          throw std::runtime_error(
-              "timeout_s bounds a CalculiX run, and this study is solved "
-              "in-house (set_study solver: calculix to run it on CalculiX)");
-      }
-      if (s->IsBeam() && (p.contains("converge") || p.contains("layer_normal")))
-        throw std::runtime_error(
-            "converge and layer_normal settle a solid mesh's peak; a beam "
-            "study has no mesh to refine and no layers");
-      // This run's convergence check (docs/simulation/README.md
-      // #a-peak-that-has-settled), read before anything runs.
-      if (p.contains("converge") || p.contains("layer_normal")) {
-        if (!SettlesStress(s->type))
-          throw std::runtime_error(
-              std::string("converge and layer_normal settle a static or "
-                          "buckling study's peak; this study is ") +
-              fem::AnalysisTypeToString(s->type));
-        if (p.contains("converge")) {
-          const fem::ConvergeMode mode = ConvergeOf(p.at("converge"));
-          if (const std::string why = fem::NonlinearRefusal(
-                  s->solver, s->type, s->nonlinear, s->loadCases.size(), mode,
-                  fem::HasContact(*s));
-              !why.empty())
-            throw std::runtime_error(why);
-          start.converge = static_cast<int>(mode);
-        }
-        if (p.contains("layer_normal")) {
-          if (host.IsAssembly())
-            throw std::runtime_error(
-                "layer_normal is one PART's build direction, and an "
-                "assembly study bonds several parts each printed its own "
-                "way -- study the part, loaded as the assembly loads it");
-          const glm::dvec3 n = LayerNormalOf(p.at("layer_normal"));
-          start.hasLayerNormal = true;
-          for (int k = 0; k < 3; ++k)
-            start.layerNormal[k] = n[k];
-        }
-      }
-      const auto started = [&](const char* kind) {
-        return json{{"started", true},
-                    {"running", true},
-                    {"job", start.jobId},
-                    {"kind", kind},
-                    {"outlives_client", start.owner == 0}};
-      };
-      if (s->type == fem::AnalysisType::Topology) {
-        // Read before the job starts, like every key: unread, it was refused
-        // as unknown AFTER the optimisation had been set running.
-        if (p.contains("async") && !p.at("async").get<bool>())
-          throw std::runtime_error(
-              "a topology study always runs off the frame (async); poll "
-              "study_status for it, or leave `async` out");
-        std::string err;
-        topoOnly();
-        if (!ui::StartSimTopologyRun(state, host.simSlot, id, &err, &start))
-          throw std::runtime_error(err);
-        if (!start.reused)
-          return started("topo");
-      } else if (s->IsBeam()) {
-        // A beam study solves in milliseconds, on the call: `async` is
-        // read and answered with the result.
-        (void)p.value("async", false);
-        if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
-          std::string err;
-          if (!ui::RunSimStudyAndCache(state, host.simSlot, id, &err,
-                                       start.timeoutSeconds, &start))
-            throw std::runtime_error(err);
-          if (const fem::StudyRuntime* done = host.Results(id))
-            ui::RememberStudyResult(state, *done);
-        }
-      } else if (p.value("async", false)) {
-        // Static/modal: async on request (a big mesh can outlive a remote
-        // client's socket timeout when solved synchronously).
-        std::string err;
-        const bool ok =
-            ui::StartSimStudyRun(state, host.simSlot, id, &err, &start);
-        if (!ok)
-          throw std::runtime_error(err);
-        if (!start.reused && !start.solvedInline)
-          return started("study");
-      } else if (!ui::ReuseSimStudyResult(state, host.simSlot, id, &start)) {
-        std::string err;
-        const bool ran = ui::RunSimStudyAndCache(state, host.simSlot, id, &err,
-                                                 start.timeoutSeconds, &start);
-        if (!ran)
-          throw std::runtime_error(err);
-        if (const fem::StudyRuntime* done = host.Results(id))
-          ui::RememberStudyResult(state, *done);
-      }
-      reused = start.reused;
-    }
-
-    const fem::StudyRuntime* rt = host.Results(id);
-    if (!rt)
-      throw std::runtime_error("study has not been run");
-    // A printed part's layers (docs/simulation/README.md#printed-layers):
-    // the build direction, in the part's frame. Read here, before any
-    // answer is built, so a bad one refuses the whole call.
-    std::optional<glm::dvec3> layerNormal;
-    if (m == "study_results" && p.contains("layer_normal")) {
-      if (!SettlesStress(s->type))
-        throw std::runtime_error(std::string("layer_normal reads a static or "
-                                             "buckling study's stresses; this "
-                                             "study is ") +
-                                 fem::AnalysisTypeToString(s->type));
-      if (host.IsAssembly())
-        throw std::runtime_error(
-            "layer_normal is one PART's build direction, and an assembly "
-            "study bonds several parts each printed its own way -- study the "
-            "part, loaded as the assembly loads it");
-      layerNormal = LayerNormalOf(p.at("layer_normal"));
-    }
-    // What every answer below carries: the inputs it is for, and on a run
-    // whether it was computed or reused.
-    const auto stamp = [&](json j) {
-      if (rt->inputHash != 0)
-        j["input_hash"] = inputhash::Hex(rt->inputHash);
-      // What the procedure rests on (docs/simulation/reference-cases.md).
-      if (j.contains("receipt"))
-        if (const fem::ReferenceProcedure* rp = fem::ReferenceProcedureOf(
-                *s, std::any_of(rt->bodies.begin(), rt->bodies.end(),
-                                [](const fem::StudyBodyResult& b) {
-                                  return b.shell.on;
-                                })))
-          j["receipt"]["verified_by"] = {
-              {"procedure", std::string(rp->procedure)},
-              {"cases", std::string(rp->cases)},
-              {"page", "docs/simulation/reference-cases.md"}};
-      if (m == "run_study") {
-        j["reused"] = reused;
-        if (reused)
-          j["started"] = false;
-      }
-      // A thin wall one tet10 through and long against its wall and its
-      // curvature reads stiff (docs/simulation/README.md
-      // #coarse-tet10-on-a-thin-wall): every answer says so, in the run's
-      // own response as in study_results.
-      json coarse = json::array();
-      for (const fem::StudyBodyResult& b : rt->bodies)
-        for (const fem::StudyBodyResult::CoarseWall& c : b.coarseWalls) {
-          const double trusted =
-              c.radiusMm > 0.0 ? std::sqrt(c.radiusMm * c.wallMm) : 0.0;
-          const std::string* name =
-              host.part != nullptr && b.bodyIndex >= 0 &&
-                      b.bodyIndex < int(host.part->GetBodies().size())
-                  ? host.part->GetBodies()[b.bodyIndex].elementMap.NameOf(
-                        c.face)
-                  : nullptr;
-          json cj = {{"body", b.bodyName},
-                     {"face", c.face},
-                     {"wall_mm", c.wallMm},
-                     {"element_mm", c.elementMm},
-                     {"radius_mm", c.radiusMm},
-                     {"measure", c.measure},
-                     {"trusted_element_mm", trusted},
-                     {"at_mm", {c.at.x, c.at.y, c.at.z}}};
-          if (name != nullptr)
-            cj["element"] = *name;
-          coarse.push_back(std::move(cj));
-          char buf[900];
-          std::snprintf(
-              buf, sizeof buf,
-              "body '%s': face %d's %.3g mm wall is one tet10 through, its "
-              "elements %.3g mm long on a %.3g mm radius (h^2/(R t) = %.2g, "
-              "trusted under %.2g): a curved quadratic tet that long against "
-              "its wall locks, and reads the wall too stiff -- measured on a "
-              "1.2 mm tube, half as soft as it is at 10 mm elements. Refine "
-              "the face to %.2g mm (add_refinement), or model the wall as a "
-              "shell (set_sim_geometry {shells: [{body: '%s'}]})",
-              b.bodyName.c_str(), c.face, c.wallMm, c.elementMm, c.radiusMm,
-              c.measure, fem::kCoarseWallMeasure, trusted, b.bodyName.c_str());
-          if (!j.contains("warnings") || !j.at("warnings").is_array())
-            j["warnings"] = json::array();
-          j["warnings"].push_back(buf);
-        }
-      if (!coarse.empty())
-        j["coarse_walls"] = std::move(coarse);
-      return j;
-    };
-
-    // Topology studies report the optimization summary (the density field is
-    // read via set_result_display / export, not echoed here).
-    if (s->type == fem::AnalysisType::Topology) {
-      std::size_t nodes = 0, elements = 0;
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        nodes += b.mesh.stats.nodeCount;
-        elements += b.mesh.stats.tetCount;
-      }
-      json out{{"type", "topology"},
-               {"nodes", nodes},
-               {"elements", elements},
-               {"iterations", rt->iterations},
-               {"converged", rt->converged},
-               {"cancelled", rt->cancelled},
-               {"volume_fraction", rt->volumeFractionAchieved},
-               {"compliance", rt->complianceHistory.empty()
-                                  ? 0.0
-                                  : rt->complianceHistory.back()},
-               {"solver", rt->solver},
-               {"solve_seconds", rt->solveSeconds},
-               {"stale", host.Stale(id)}};
-      // Each case's own compliance; `compliance` is their weighted sum.
-      if (!rt->caseNames.empty()) {
-        json cases = json::array();
-        for (size_t k = 0; k < rt->caseNames.size(); ++k)
-          cases.push_back(
-              {{"name", rt->caseNames[k]},
-               {"weight",
-                k < rt->caseWeights.size() ? rt->caseWeights[k] : 1.0},
-               {"compliance",
-                k < rt->caseCompliance.size() ? rt->caseCompliance[k] : 0.0}});
-        out["cases"] = std::move(cases);
-      }
-      json kos = json::array();
-      for (const fem::KeepOutReport& k : rt->keepOuts)
-        kos.push_back(
-            {{"what", k.what}, {"tets", k.tets}, {"volume_mm3", k.volume}});
-      out["keep_outs"] = std::move(kos);
-      // What the connectivity filter removed, and the keep faces it held:
-      // a keep face nothing connects is named, not silently printed as a
-      // floating ring.
-      out["islands"] = {{"threshold", rt->islands.threshold},
-                        {"components", rt->islands.components},
-                        {"tets", rt->islands.tets},
-                        {"volume_mm3", rt->islands.volume},
-                        {"keep_faces", rt->islands.keepFaces},
-                        {"load_path_broken", rt->islands.loadPathBroken}};
-      return stamp(out);
-    }
-
-    // A beam study's answer (docs/simulation/README.md#beam-studies); its
-    // probes are study_results' alone.
-    if (m == "study_results" && !s->IsBeam()) {
-      if (p.contains("nodes") || p.contains("rotation") ||
-          p.contains("members"))
-        throw std::runtime_error("nodes, rotation and members read a beam "
-                                 "study's result (model: beam)");
-    }
-    if (s->IsBeam()) {
-      if (!rt->beam)
-        throw std::runtime_error("study has not been run");
-      if (m == "study_results") {
-        // rpc-params: nodes, rotation, members
-        return stamp(remote::BeamResultsJson(*s, *rt, host.Stale(id), &p));
-      }
-      return stamp(remote::BeamResultsJson(*s, *rt, host.Stale(id), nullptr));
-    }
-
-    // An assembly study's answer carries its role table (S1): the reader
-    // must know which bound each neighbour holds — absent is a lower bound
-    // on stiffness, rigid an upper one.
-    json roles = json::array();
-    for (const fem::Participant& pt : host.sim->Roles())
-      roles.push_back({{"occurrence", pt.occurrenceId},
-                       {"name", host.OccurrenceName(pt.occurrenceId)},
-                       {"role", fem::ParticipantRoleToString(pt.role)}});
-
-    // Modal studies report per-body natural frequencies instead of stress.
-    if (s->type == fem::AnalysisType::Modal) {
-      std::size_t nodes = 0, elements = 0;
-      json bodies = json::array();
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        nodes += b.mesh.stats.nodeCount;
-        elements += b.mesh.stats.tetCount;
-        json freqs = json::array();
-        for (const auto& mode : b.results.modes)
-          freqs.push_back(mode.frequencyHz);
-        json bj{{"body", b.bodyName}, {"frequencies_hz", freqs}};
-        // Each mode (docs/simulation/README.md#free-free-modes): its
-        // frequency, whether it is a rigid-body mode of a free study, and
-        // its effective mass along x, y, z, with the body's mass they are
-        // shares of.
-        // Each mode's effective mass is also given as its share of the
-        // body's mass (`mass_fraction`), so a local mode carrying grams of a
-        // six-kilogram wing does not read as the wing's sway
-        // (docs/simulation/README.md#free-free-modes).
-        json modes = json::array();
-        glm::dvec3 sum(0.0);
-        int rigid = 0;
-        const double massKg = b.results.modalMassKg;
-        for (const auto& mode : b.results.modes) {
-          const glm::dvec3& me = mode.effectiveMassKg;
-          sum += me;
-          rigid += mode.rigid ? 1 : 0;
-          json mj{{"frequency_hz", mode.frequencyHz},
-                  {"rigid", mode.rigid},
-                  {"effective_mass_kg", {me.x, me.y, me.z}}};
-          if (massKg > 0)
-            mj["mass_fraction"] = {me.x / massKg, me.y / massKg, me.z / massKg};
-          modes.push_back(std::move(mj));
-        }
-        bj["modes"] = std::move(modes);
-        if (b.results.modalMassKg > 0) {
-          const double m = b.results.modalMassKg;
-          bj["mass_kg"] = m;
-          bj["effective_mass_fraction"] = {sum.x / m, sum.y / m, sum.z / m};
-        }
-        if (s->freeFree)
-          bj["rigid_modes"] = rigid;
-        if (b.shell.on) {
-          elements += static_cast<std::size_t>(b.shell.elements);
-          bj["shell"] = remote::ShellBodyJson(host.part, b, -1);
-        }
-        bodies.push_back(std::move(bj));
-      }
-      json out{{"type", "modal"},      {"nodes", nodes},
-               {"elements", elements}, {"bodies", bodies},
-               {"free", s->freeFree},  {"stale", host.Stale(id)}};
-      if (!roles.empty())
-        out["participants"] = roles;
-      return stamp(out);
-    }
-
-    // Thermal studies (docs/simulation/README.md#thermal): each body's
-    // temperature range, its flux peak, the heat through each load and the
-    // balance, and its margin to its material's service temperature.
-    if (s->type == fem::AnalysisType::Thermal) {
-      std::size_t nodes = 0, elements = 0;
-      json bodies = json::array();
-      const auto at = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
-      bool first = true, haveMargin = false, bulk = false;
-      json maxT, minT, maxFlux, margin;
-      double maxV = 0, minV = 0, fluxV = 0, marginV = 0;
-      std::vector<std::string> warnings;
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        nodes += b.mesh.stats.nodeCount;
-        elements += b.mesh.stats.tetCount;
-        const fem::StudyBodyResult::Thermal& t = b.thermal;
-        json flows = json::array();
-        for (const fem::HeatFlow& f : t.flows)
-          flows.push_back({{"load", f.id},
-                           {"type", fem::LoadTypeToString(f.type)},
-                           {"watts_out", f.watts}});
-        json bj = {
-            {"body", b.bodyName},
-            {"max_temperature_c", {{"value", t.maxC}, {"at", at(t.maxAt)}}},
-            {"min_temperature_c", {{"value", t.minC}, {"at", at(t.minAt)}}},
-            {"max_heat_flux_w_m2",
-             {{"value", t.maxFluxWm2}, {"at", at(t.maxFluxAt)}}},
-            {"flows", flows},
-            {"balance",
-             {{"in_w", t.inW},
-              {"out_w", t.outW},
-              {"imbalance_w", t.imbalanceW}}}};
-        if (t.hasService) {
-          bj["temperature_margin_k"] = t.marginK;
-          bj["service_max_c"] = t.serviceMaxC;
-          bj["service_basis"] = t.serviceBasis;
-          if (t.marginK < 0)
-            warnings.push_back("body '" + b.bodyName +
-                               "' runs past its material's service "
-                               "temperature (" +
-                               t.serviceBasis + "): it softens there");
-          if (!haveMargin || t.marginK < marginV) {
-            haveMargin = true;
-            marginV = t.marginK;
-            margin = {{"value", t.marginK},
-                      {"body", b.bodyName},
-                      {"service_max_c", t.serviceMaxC},
-                      {"basis", t.serviceBasis}};
-          }
-        }
-        if (t.bulkConductivity) {
-          bj["bulk_conductivity"] = true;
-          bulk = true;
-        }
-        if (first || t.maxC > maxV) {
-          maxV = t.maxC;
-          maxT = {{"value", t.maxC}, {"at", at(t.maxAt)}, {"body", b.bodyName}};
-        }
-        if (first || t.minC < minV) {
-          minV = t.minC;
-          minT = {{"value", t.minC}, {"at", at(t.minAt)}, {"body", b.bodyName}};
-        }
-        if (first || t.maxFluxWm2 > fluxV) {
-          fluxV = t.maxFluxWm2;
-          maxFlux = {{"value", t.maxFluxWm2},
-                     {"at", at(t.maxFluxAt)},
-                     {"body", b.bodyName}};
-        }
-        first = false;
-        bodies.push_back(std::move(bj));
-      }
-      if (bulk)
-        warnings.push_back(
-            "a printed material's conductivity is its bulk resin's, and a "
-            "printed part conducts less (air between its roads and layers): "
-            "its hot spots run hotter than predicted and its gradients "
-            "steeper");
-      json out{{"type", "thermal"},
-               {"nodes", nodes},
-               {"elements", elements},
-               {"bodies", bodies},
-               {"max_temperature_c", maxT},
-               {"min_temperature_c", minT},
-               {"max_heat_flux_w_m2", maxFlux},
-               {"stale", host.Stale(id)},
-               {"convergence", ConvergenceJson(rt->convergence)}};
-      if (haveMargin)
-        out["temperature_margin_k"] = margin;
-      if (!rt->solver.empty())
-        out["solver"] = rt->solver;
-      const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
-      if (onCalculix && rt->residual > 0)
-        out["calculix"] = {{"residual", rt->residual},
-                           {"residual_floor", rt->residualFloor},
-                           {"energy_residual", rt->energyResidual}};
-      out["notes"] = json::array(
-          {"steady conduction with each material's room-temperature "
-           "conductivity; heat flux peaks at a re-entrant edge, which "
-           "refining never settles, so it is reported and not chased"});
-      if (!warnings.empty())
-        out["warnings"] = warnings;
-      receipt::Receipt r;
-      const receipt::Oracle solver =
-          onCalculix ? receipt::Oracle{"calculix/heat",
-                                       rt->solver.substr(
-                                           std::string("calculix ").size())}
-                     : receipt::Oracle{"in_house/heat",
-                                       rt->solver.empty() ? "cpu" : rt->solver};
-      if (host.Stale(id)) {
-        r.Unverifiable("the results describe the current geometry", solver,
-                       "the part changed after this study was solved — these "
-                       "numbers are the previous geometry's. Re-run the study "
-                       "before believing them");
-      } else if (!haveMargin) {
-        r.Unverifiable("peak temperature below the material's service "
-                       "temperature",
-                       solver,
-                       "no body's material has a service temperature in the "
-                       "library (the printed plastics carry their heat "
-                       "deflection temperature)");
-      } else {
-        receipt::Claim c(
-            "peak temperature below the material's service temperature", solver,
-            marginV >= 0.0 ? receipt::Verdict::Pass : receipt::Verdict::Fail);
-        c.basis = receipt::Basis::Predicted;
-        c.value = marginV;
-        c.unit = "K";
-        c.note = "steady conduction on " + std::to_string(elements) +
-                 " elements; the margin is against " +
-                 margin.at("basis").get<std::string>();
-        const std::string unsettled = NotConvergedWhy(rt->convergence);
-        if (!unsettled.empty())
-          c.note += ". Its peak is NOT converged (" + unsettled + ")";
-        for (const std::string& w : warnings)
-          c.note += ". " + w;
-        r.Add(std::move(c));
-      }
-      AttachReceipt(out, r);
-      return stamp(out);
-    }
-
-    // Buckling studies (docs/simulation/README.md#buckling): each body's
-    // factors, the corrections that make the governing one, and the flags.
-    if (s->type == fem::AnalysisType::Buckling) {
-      std::size_t nodes = 0, elements = 0;
-      json bodies = json::array();
-      bool any = false, anyBuckles = false;
-      double governing = 0.0, buckling = 0.0;
-      std::string governingBody, bucklingBody, whyNone;
-      std::vector<std::string> warnings;
-      bool anyPin = false;
-      for (const fem::Load& l : s->loads)
-        anyPin = anyPin || l.type == fem::LoadType::Pin;
-      const auto orNull = [](double v) { return v > 0 ? json(v) : json(); };
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        nodes += b.mesh.stats.nodeCount;
-        elements += b.mesh.stats.tetCount;
-        const fem::StudyBodyResult::Buckling& k = b.buckling;
-        const auto mp =
-            fem::StudyMaterialRow(*s, host.BodyMaterial(*s, b.bodyIndex));
-        json factors = json::array();
-        for (const auto& mode : b.results.modes)
-          factors.push_back(mode.factor);
-        // The stress across the layers, when the build direction is given;
-        // the largest principal stress bounds it otherwise.
-        double interlayer = k.interlayerFactor;
-        std::string interlayerFrom = "max_principal";
-        if (layerNormal && mp.interlayerMPa > 0 && !b.results.stress.empty()) {
-          const fem::FieldPeak lk = fem::PeakOf(
-              b.mesh, fem::AcrossLayersField(b.results, *layerNormal));
-          interlayer =
-              lk.node >= 0 && lk.value > 0 ? mp.interlayerMPa / lk.value : 0.0;
-          interlayerFrom = "across_layers";
-        }
-        double plastic = k.yieldFactor;
-        if (interlayer > 0 && (plastic == 0 || interlayer < plastic))
-          plastic = interlayer;
-        const double elastic = k.buckles ? k.knockdown * k.factor : 0.0;
-        const double gov = elastic > 0 && plastic > 0
-                               ? 1.0 / (1.0 / elastic + 1.0 / plastic)
-                               : (elastic > 0 ? elastic : plastic);
-        json bj = {
-            {"body", b.bodyName},
-            {"buckling_factors", factors},
-            {"buckling_factor", k.buckles ? json(k.factor) : json()},
-            {"knockdown", {{"value", k.knockdown}, {"class", k.shapeClass}}},
-            {"yield_factor", orNull(k.yieldFactor)},
-            {"interlayer_factor", orNull(interlayer)},
-            {"governing_factor", orNull(gov)},
-            {"base_state",
-             {{"max_von_mises_mpa", b.results.maxVonMises},
-              {"max_displacement_mm", b.results.maxDisplacement}}}};
-        if (interlayer > 0)
-          bj["interlayer_from"] = interlayerFrom;
-        if (k.face >= 0)
-          bj["knockdown"]["face"] = k.face;
-        if (k.radiusMm > 0)
-          bj["knockdown"]["radius_mm"] = k.radiusMm;
-        if (k.wallMm > 0)
-          bj["knockdown"]["wall_mm"] = k.wallMm;
-        if (!k.buckles)
-          bj["why_none"] = k.none;
-        if (k.atLoadEdge) {
-          bj["mode_at_load_edge"] = {
-              {"load", k.edgeLoad}, {"type", k.edgeType}, {"face", k.edgeFace}};
-          warnings.push_back(
-              "body '" + b.bodyName +
-              "': the first mode is local where a load enters (face " +
-              std::to_string(k.edgeFace) +
-              "): crippling at the load's edge, not the member buckling");
-        }
-        if (k.wallLayers > 0)
-          bj["wall_layers"] = k.wallLayers;
-        if (k.wallLayers == 1) {
-          char wall[32];
-          std::snprintf(wall, sizeof(wall), "%.3g", k.wallMm);
-          bj["through_thickness"] =
-              "the first mode bends a wall with one element through it";
-          warnings.push_back(
-              "body '" + b.bodyName + "': the first mode bends a " + wall +
-              " mm wall (face " + std::to_string(k.face) +
-              ") with one element through it, which reads a little stiff "
-              "(within 1.3 % of two on a 1 mm plate); add_refinement on that "
-              "face at half the wall confirms it");
-        }
-        if (!k.buckles && whyNone.empty())
-          whyNone = k.none;
-        if (k.buckles && (!anyBuckles || k.factor < buckling)) {
-          buckling = k.factor;
-          bucklingBody = b.bodyName;
-          anyBuckles = true;
-        }
-        if (gov > 0 && (!any || gov < governing)) {
-          governing = gov;
-          governingBody = b.bodyName;
-          any = true;
-        }
-        bodies.push_back(std::move(bj));
-      }
-      json out{{"type", "buckling"},
-               {"nodes", nodes},
-               {"elements", elements},
-               {"bodies", bodies},
-               {"buckling_factor", anyBuckles ? json(buckling) : json()},
-               {"governing_factor", any ? json(governing) : json()},
-               {"stale", host.Stale(id)},
-               {"convergence", ConvergenceJson(rt->convergence)}};
-      if (!anyBuckles)
-        out["why_none"] = whyNone;
-      // What a factor of safety reads on a buckling study: the governing
-      // factor, buckling and yield together.
-      if (any)
-        out["factor_of_safety"] = governing;
-      if (!rt->solver.empty())
-        out["solver"] = rt->solver;
-      const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
-      if (onCalculix && rt->residual > 0)
-        out["calculix"] = {{"residual", rt->residual},
-                           {"residual_floor", rt->residualFloor},
-                           {"energy_residual", rt->energyResidual}};
-      json notes = json::array();
-      notes.push_back("every load scales together by the factor" +
-                      std::string(glm::length(s->gravity) > 0
-                                      ? ", gravity with the rest"
-                                      : ""));
-      if (anyPin)
-        notes.push_back("each pin is held where the base state presses on "
-                        "it, at every factor: a linear factor scales the "
-                        "load without turning it");
-      out["notes"] = std::move(notes);
-      if (!warnings.empty())
-        out["warnings"] = warnings;
-      if (!roles.empty())
-        out["participants"] = roles;
-      receipt::Receipt r;
-      const receipt::Oracle solver =
-          onCalculix ? receipt::Oracle{"calculix/buckle",
-                                       rt->solver.substr(
-                                           std::string("calculix ").size())}
-                     : receipt::Oracle{"in_house/buckle",
-                                       rt->solver.empty() ? "cpu" : rt->solver};
-      if (host.Stale(id)) {
-        r.Unverifiable("the results describe the current geometry", solver,
-                       "the part changed after this study was solved — these "
-                       "numbers are the previous geometry's. Re-run the study "
-                       "before believing them");
-      } else if (!any) {
-        r.Unverifiable("governing buckling factor", solver,
-                       whyNone.empty()
-                           ? std::string("no factor was found")
-                           : whyNone + ", and no material has a yield "
-                                       "strength to bound it");
-      } else {
-        receipt::Claim c("governing buckling factor >= 1", solver,
-                         governing >= 1.0 ? receipt::Verdict::Pass
-                                          : receipt::Verdict::Fail);
-        c.basis = receipt::Basis::Predicted;
-        c.value = governing;
-        c.unit = "x";
-        c.note = "linear buckling on " + std::to_string(elements) +
-                 " elements: an upper bound, which the imperfection "
-                 "knockdown and the yield interaction (Rankine-Gordon) "
-                 "correct for. Snap-through -- an arch or a curved wall "
-                 "loaded across its curve -- needs a nonlinear run, which "
-                 "linear buckling does not see: a static study with "
-                 "nonlinear {large_deformation: true, snap_through: true} "
-                 "reports its peak load factor";
-        if (onCalculix)
-          c.note += ". Solved by CalculiX " + solver.version +
-                    " on this study's own mesh and loads: a second, "
-                    "independent answer, not a stronger one";
-        const std::string unsettled = NotConvergedWhy(rt->convergence);
-        if (!unsettled.empty())
-          c.note +=
-              ". Its base state's peak is NOT converged (" + unsettled + ")";
-        for (const std::string& w : warnings)
-          c.note += ". " + w;
-        r.Add(std::move(c));
-      }
-      AttachReceipt(out, r);
-      return stamp(out);
-    }
-
-    // Aggregate mesh size and a factor of safety (min over bodies with yield
-    // data) from the governing von Mises.
-    std::size_t nodes = 0, elements = 0;
-    double minFoS = 0.0;
-    bool haveFoS = false;
-    json minFoSAt;     // where the least factor of safety is read
-    json lamGoverning; // the laminates' worst failure index, and where
-    fem::FieldPeak principal, across, strain, acrossStrain;
-    std::string principalBody, acrossBody, strainBody, acrossStrainBody;
-    bool missingStress = false, anyInterlayer = false, haveIlFoS = false;
-    double minIlFoS = 0.0;
-    // What each support carried, and a peak that sits on a support's edge
-    // (docs/simulation/README.md#a-peak-on-a-supports-edge).
-    const auto reactionsJson = [](const fem::FemResults& r) {
-      json out = json::array();
-      for (const fem::FemResults::SupportReaction& sr : r.reactions) {
-        json rj = {{"support", sr.support},
-                   {"type", fem::LoadTypeToString(sr.type)},
-                   {"force_n", {sr.forceN.x, sr.forceN.y, sr.forceN.z}}};
-        if (sr.hasMoment)
-          rj["moment_n_mm"] = {sr.momentNmm.x, sr.momentNmm.y, sr.momentNmm.z};
-        if (sr.type == fem::LoadType::Pin ||
-            sr.type == fem::LoadType::Contact) {
-          rj["contact_area_mm2"] = sr.contactAreaMm2;
-          rj["face_area_mm2"] = sr.faceAreaMm2;
-        }
-        out.push_back(std::move(rj));
-      }
-      return out;
-    };
-    // The balance in one read (docs/simulation/README.md#the-balance): the
-    // resultant of what was applied and of what the supports carry, over
-    // every body, for case `k` (-1: the result's own). The applied total is
-    // a run's (a reopened result has the reactions only).
-    const auto balanceInto = [&](json& target, int k) {
-      glm::dvec3 applied(0.0), carried(0.0);
-      bool haveApplied = !rt->bodies.empty(), haveReactions = false;
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        const fem::FemResults& r = b.Case(k);
-        haveApplied = haveApplied && r.hasApplied;
-        applied += r.appliedN;
-        for (const fem::FemResults::SupportReaction& sr : r.reactions) {
-          carried += sr.forceN;
-          haveReactions = true;
-        }
-      }
-      if (haveReactions)
-        target["reaction_total"] = {
-            {"force_n", {carried.x, carried.y, carried.z}}};
-      if (haveApplied)
-        target["applied_total"] = {
-            {"force_n", {applied.x, applied.y, applied.z}}};
-    };
-    const auto edgeJson = [](const fem::FemResults& r, double yield) {
-      const fem::FemResults::SupportEdgePeak& e = r.supportEdgePeak;
-      json j = {{"support", e.support},
-                {"type", fem::LoadTypeToString(e.type)},
-                {"max_von_mises_away_mpa", e.awayMPa},
-                {"away_at", {e.awayAt.x, e.awayAt.y, e.awayAt.z}}};
-      if (yield > 0 && e.awayMPa > 0)
-        j["factor_of_safety_away"] = yield / e.awayMPa;
-      return j;
-    };
-    // The stress across the layers read away from a support's edge, as von
-    // Mises is (docs/simulation/README.md#a-peak-on-a-supports-edge): it
-    // joins a body's (or the top level's) peak_at_support_edge, and
-    // factor_of_safety_away is then the governing one of the two.
-    struct AcrossAway {
-      bool any = false;
-      double peak = 0.0;
-      double away = 0.0;
-      glm::dvec3 at{0.0};
-      fem::FemResults::SupportEdgePeak edge;
-      double interlayer = 0.0;
-    };
-    const auto withAcross = [](json edge, const fem::FemResults& r,
-                               double yield, const AcrossAway& a) {
-      if (!a.any)
-        return edge;
-      if (edge.is_null()) {
-        if (!a.edge.flagged)
-          return edge;
-        // Only the across-layers peak sits on an edge; von Mises does not.
-        edge = {{"support", a.edge.support},
-                {"type", fem::LoadTypeToString(a.edge.type)},
-                {"max_von_mises_away_mpa", r.maxVonMises},
-                {"away_at", {r.maxVmAt.x, r.maxVmAt.y, r.maxVmAt.z}}};
-      }
-      edge["max_across_layers_away_mpa"] = a.away;
-      edge["across_layers_away_at"] = {a.at.x, a.at.y, a.at.z};
-      const double vm = edge.value("max_von_mises_away_mpa", 0.0);
-      double fos = 0.0;
-      std::string governs;
-      if (yield > 0 && vm > 0) {
-        fos = yield / vm;
-        governs = "von_mises";
-      }
-      if (a.interlayer > 0 && a.away > 0 &&
-          (governs.empty() || a.interlayer / a.away < fos)) {
-        fos = a.interlayer / a.away;
-        governs = "across_layers";
-      }
-      if (!governs.empty()) {
-        edge["factor_of_safety_away"] = fos;
-        edge["governing"] = governs;
-      }
-      return edge;
-    };
-    AcrossAway topAcross;
-    // The flag that goes with the top-level peak: the body and case it is in.
-    json topEdge;
-    double topEdgeVm = -1.0;
-    const fem::FemResults* topEdgeResults = nullptr;
-    double topEdgeYield = 0.0;
-    json perBody = json::array();
-    bool plasticPeak = false, residualPeak = false;
-    double plasticMax = 0.0, residualMax = 0.0;
-    glm::dvec3 plasticAt(0.0), residualAt(0.0);
-    std::string plasticBody, residualBody;
-    for (const fem::StudyBodyResult& b : rt->bodies) {
-      nodes += b.mesh.stats.nodeCount;
-      elements += b.mesh.stats.tetCount;
-      json bj = {{"body", b.bodyName},
-                 {"max_von_mises_mpa", b.results.maxVonMises},
-                 {"max_displacement_mm", b.results.maxDisplacement}};
-      if (b.shell.on) {
-        elements += static_cast<std::size_t>(b.shell.elements);
-        bj["shell"] = remote::ShellBodyJson(host.part, b, -1);
-      }
-      const auto mp =
-          fem::StudyMaterialRow(*s, host.BodyMaterial(*s, b.bodyIndex));
-      if (!b.results.reactions.empty())
-        bj["reactions"] = reactionsJson(b.results);
-      if (b.nonlinear.solved)
-        bj["nonlinear"] = NonlinearBodyJson(b.nonlinear, mp.yieldMPa);
-      // A plastic body: its peak plastic strain, and what unloading left.
-      if (!b.results.plasticStrain.empty()) {
-        bj["max_plastic_strain"] = b.results.maxPlasticStrain;
-        if (!plasticPeak || b.results.maxPlasticStrain > plasticMax) {
-          plasticPeak = true;
-          plasticMax = b.results.maxPlasticStrain;
-          plasticAt = b.results.maxPeAt;
-          plasticBody = b.bodyName;
-        }
-      }
-      if (!b.results.residualDisplacement.empty()) {
-        bj["max_residual_displacement_mm"] = b.results.maxResidualDisplacement;
-        if (!residualPeak || b.results.maxResidualDisplacement > residualMax) {
-          residualPeak = true;
-          residualMax = b.results.maxResidualDisplacement;
-          residualAt = b.results.maxResidualAt;
-          residualBody = b.bodyName;
-        }
-      }
-      // Each contact at the factor reported (docs/simulation/README.md
-      // #contact): its pressure, and how much of its faces it closed.
-      if (!b.contacts.empty()) {
-        json cs = json::array();
-        for (const fem::StudyBodyResult::ContactResult& c : b.contacts)
-          cs.push_back(
-              {{c.participant ? "occurrence" : "support", c.id},
-               {"kind", c.participant ? "participant" : "support"},
-               {"name", c.name},
-               {"friction", c.friction},
-               {"penalty_mpa_per_mm", c.penaltyMPaPerMm},
-               {"area_mm2", c.areaMm2},
-               {"closed_area_mm2", c.closedMm2},
-               {"open_area_mm2", std::max(0.0, c.areaMm2 - c.closedMm2)},
-               {"force_n", {c.forceN.x, c.forceN.y, c.forceN.z}},
-               {"moment_n_mm", {c.momentNmm.x, c.momentNmm.y, c.momentNmm.z}},
-               {"normal_force_n", c.normalN},
-               {"shear_force_n", c.shearN},
-               {"max_pressure_mpa", c.maxPressureMPa},
-               {"mean_pressure_mpa", c.meanPressureMPa}});
-        bj["contacts"] = std::move(cs);
-      }
-      for (size_t k = 0; k < std::max<size_t>(1, b.cases.size()); ++k) {
-        const fem::FemResults& r = b.Case(static_cast<int>(k));
-        if (r.maxVonMises > topEdgeVm) {
-          topEdgeVm = r.maxVonMises;
-          topEdgeResults = &r;
-          topEdgeYield = mp.yieldMPa;
-          topEdge =
-              r.supportEdgePeak.flagged ? edgeJson(r, mp.yieldMPa) : json();
-        }
-      }
-      AcrossAway bodyAcross;
-      // Factor of safety against yield, when the body's material defines one.
-      // Where it is read: the body's von Mises peak
-      // (docs/simulation/README.md#where-a-factor-of-safety-is-read).
-      if (b.results.maxVonMises > 0) {
-        if (const double fos = FactorOfSafety(b.results, mp.yieldMPa);
-            fos > 0) {
-          const glm::dvec3& at = b.results.maxVmAt;
-          bj["factor_of_safety"] = fos;
-          bj["factor_of_safety_at_mm"] = {at.x, at.y, at.z};
-          if (!haveFoS || fos < minFoS) {
-            minFoS = fos;
-            minFoSAt = {{"at_mm", {at.x, at.y, at.z}},
-                        {"body", b.bodyName},
-                        {"criterion", "von_mises"}};
-          }
-          haveFoS = true;
-        }
-      }
-      // The laminates' governing failure, the worst over the study's
-      // bodies, with its body: what fails first and where.
-      if (const auto sh = bj.find("shell"); sh != bj.end() && sh->is_object())
-        if (const auto ls = sh->find("laminates");
-            ls != sh->end() && ls->is_array())
-          for (const json& l : *ls)
-            if (const auto g = l.find("governing");
-                g != l.end() && g->is_object() && g->contains("index") &&
-                (lamGoverning.is_null() ||
-                 g->at("index").get<double>() >
-                     lamGoverning.at("index").get<double>())) {
-              lamGoverning = *g;
-              lamGoverning["body"] = b.bodyName;
-              lamGoverning["faces"] = l.value("faces", json::array());
-            }
-      // The largest tensile principal stress and the largest tension across
-      // the layers, over every case, on the nodes the result keeps.
-      for (size_t k = 0; k < std::max<size_t>(1, b.cases.size()); ++k) {
-        const fem::FemResults& r = b.Case(static_cast<int>(k));
-        if (r.stress.empty()) {
-          missingStress = true;
-          continue;
-        }
-        const fem::FieldPeak pk =
-            fem::PeakOf(b.mesh, fem::MaxPrincipalField(r));
-        if (pk.node >= 0 &&
-            (principal.node < 0 || pk.value > principal.value)) {
-          principal = pk;
-          principalBody = b.bodyName;
-        }
-        if (pk.node >= 0 && (!bj.contains("max_principal_mpa") ||
-                             pk.value > bj["max_principal_mpa"].get<double>()))
-          bj["max_principal_mpa"] = pk.value;
-        // The strain the stress stands for, in percent, where it is one.
-        const bool strainOk = StrainRefusal(b, r, mp).empty();
-        const fem::Material elasticOf = fem::MaterialFromLibrary(mp);
-        const auto pct = [](fem::FieldPeak p) {
-          p.value *= 100.0;
-          return p;
-        };
-        if (strainOk) {
-          const fem::FieldPeak sk = pct(
-              fem::PeakOf(b.mesh, fem::MaxPrincipalStrainField(r, elasticOf)));
-          if (sk.node >= 0 && (strain.node < 0 || sk.value > strain.value)) {
-            strain = sk;
-            strainBody = b.bodyName;
-          }
-          if (sk.node >= 0 &&
-              (!bj.contains("max_principal_strain_pct") ||
-               sk.value > bj["max_principal_strain_pct"].get<double>()))
-            bj["max_principal_strain_pct"] = sk.value;
-        }
-        if (!layerNormal)
-          continue;
-        if (strainOk) {
-          const fem::FieldPeak sk =
-              pct(fem::PeakOf(b.mesh, fem::AcrossLayersStrainField(
-                                          r, *layerNormal, elasticOf)));
-          if (sk.node >= 0 &&
-              (acrossStrain.node < 0 || sk.value > acrossStrain.value)) {
-            acrossStrain = sk;
-            acrossStrainBody = b.bodyName;
-          }
-          if (sk.node >= 0 &&
-              (!bj.contains("max_across_layers_strain_pct") ||
-               sk.value > bj["max_across_layers_strain_pct"].get<double>()))
-            bj["max_across_layers_strain_pct"] = sk.value;
-        }
-        const std::vector<double> acrossField =
-            fem::AcrossLayersField(r, *layerNormal);
-        const fem::FieldPeak lk = fem::PeakOf(b.mesh, acrossField);
-        if (lk.node < 0)
-          continue;
-        {
-          AcrossAway a;
-          a.any = true;
-          a.peak = lk.value;
-          a.interlayer = mp.interlayerMPa;
-          a.edge = fem::PeakAwayFromEdges(b.mesh, acrossField, lk.node,
-                                          b.supportEdgeZone, b.edgeOwners);
-          a.away = a.edge.flagged ? a.edge.awayMPa : lk.value;
-          a.at = a.edge.flagged ? a.edge.awayAt : lk.at;
-          if (!bodyAcross.any || a.away > bodyAcross.away)
-            bodyAcross = a;
-          if (!topAcross.any || a.peak > topAcross.peak)
-            topAcross = a;
-        }
-        if (across.node < 0 || lk.value > across.value) {
-          across = lk;
-          acrossBody = b.bodyName;
-        }
-        if (!bj.contains("max_across_layers_mpa") ||
-            lk.value > bj["max_across_layers_mpa"].get<double>())
-          bj["max_across_layers_mpa"] = lk.value;
-      }
-      {
-        json edge = b.results.supportEdgePeak.flagged
-                        ? edgeJson(b.results, mp.yieldMPa)
-                        : json();
-        edge = withAcross(std::move(edge), b.results, mp.yieldMPa, bodyAcross);
-        if (!edge.is_null())
-          bj["peak_at_support_edge"] = std::move(edge);
-      }
-      if (layerNormal && mp.interlayerMPa > 0) {
-        anyInterlayer = true;
-        const double v = bj.value("max_across_layers_mpa", 0.0);
-        if (v > 0) {
-          const double fos = mp.interlayerMPa / v;
-          bj["interlayer_factor_of_safety"] = fos;
-          if (!haveIlFoS || fos < minIlFoS)
-            minIlFoS = fos;
-          haveIlFoS = true;
-        }
-      }
-      perBody.push_back(std::move(bj));
-    }
-    if (layerNormal && missingStress)
-      throw std::runtime_error(
-          "this result was saved without its stress tensor (before format "
-          "v172), so the stress across layers cannot be read from it -- "
-          "run_study with recompute: true");
-    if (layerNormal && !anyInterlayer)
-      throw std::runtime_error(
-          "layer_normal asks how hard a PRINTED part's layers are pulled "
-          "apart, and no body in this study is of a material with an "
-          "interlayer strength (pla, petg)");
-
-    json result = {
-        {"nodes", nodes},
-        {"elements", elements},
-        {"max_von_mises_mpa",
-         {{"value", rt->maxVonMises},
-          {"at", {rt->maxVmAt.x, rt->maxVmAt.y, rt->maxVmAt.z}},
-          {"body", rt->maxVmBody}}},
-        {"max_displacement_mm",
-         {{"value", rt->maxDisplacement},
-          {"at", {rt->maxDispAt.x, rt->maxDispAt.y, rt->maxDispAt.z}},
-          {"body", rt->maxDispBody}}},
-        {"bodies", perBody},
-        {"stale", host.Stale(id)}};
-    if (haveFoS) {
-      result["factor_of_safety"] = minFoS;
-      result["factor_of_safety_at"] = minFoSAt;
-    }
-    if (!lamGoverning.is_null())
-      result["laminate_governing"] = lamGoverning;
-    if (rt->caseNames.empty())
-      balanceInto(result, -1);
-    if (plasticPeak)
-      result["max_plastic_strain"] = {
-          {"value", plasticMax},
-          {"at", {plasticAt.x, plasticAt.y, plasticAt.z}},
-          {"body", plasticBody}};
-    if (residualPeak)
-      result["max_residual_displacement_mm"] = {
-          {"value", residualMax},
-          {"at", {residualAt.x, residualAt.y, residualAt.z}},
-          {"body", residualBody}};
-    if (topEdgeResults != nullptr)
-      topEdge = withAcross(std::move(topEdge), *topEdgeResults, topEdgeYield,
-                           topAcross);
-    if (!topEdge.is_null())
-      result["peak_at_support_edge"] = topEdge;
-    // Which program solved it (docs/simulation/README.md#calculix). A
-    // CalculiX answer says how well it holds against our own K, and, when
-    // the session has an in-house answer to the same study, how far the two
-    // are apart: reported beside it, never folded into its receipt.
-    const bool onCalculix = rt->solver.rfind("calculix", 0) == 0;
-    if (!rt->solver.empty())
-      result["solver"] = rt->solver;
-    if (onCalculix && rt->residual > 0)
-      result["calculix"] = {{"residual", rt->residual},
-                            {"residual_floor", rt->residualFloor},
-                            {"energy_residual", rt->energyResidual}};
-    if (onCalculix && !fem::IsNonlinear(*s)) {
-      fem::Study twin = *s;
-      twin.solver = fem::Solver::Auto;
-      // The twin planned in a copy of the simulation (a copy shares the
-      // store and is never kept).
-      fem::SimDocument withTwin = *host.sim;
-      withTwin.ReplaceStudy(twin);
-      const uint64_t twinHash =
-          fem::SimStudyInputKey(ui::SimContextFor(state, withTwin), twin.id);
-      if (const auto own = twinHash != 0
-                               ? state.studyResultsByInput.Find(twinHash)
-                               : nullptr) {
-        const auto rel = [](double a, double b) {
-          const double m = std::max(std::abs(a), std::abs(b));
-          return m > 0 ? std::abs(a - b) / m : 0.0;
-        };
-        // Agreement is a same-mesh comparison. A converging run refines
-        // until its peak settles or its time runs out, so the two solvers
-        // can end on different meshes; their difference is then the mesh's,
-        // and is not reported as agreement.
-        // Counted on the boundary: the session remembers the in-house run
-        // whole (for the VTU export) and this one is the stored result, cut
-        // to its surface, so their node lists differ on the same mesh while
-        // their boundaries are the same.
-        const auto nodes = [](const fem::StudyRuntime& r) {
-          size_t n = 0;
-          for (const auto& b : r.bodies) {
-            std::vector<char> on(b.mesh.nodes.size(), 0);
-            for (const fem::FemMesh::BoundaryTri& t : b.mesh.boundary)
-              for (int v : t.nodes)
-                if (v >= 0 && static_cast<size_t>(v) < on.size() && !on[v]) {
-                  on[v] = 1;
-                  ++n;
-                }
-          }
-          return n;
-        };
-        const size_t ours = nodes(*own), theirs = nodes(*rt);
-        if (ours == theirs)
-          result["in_house_agreement"] = {
-              {"input_hash", inputhash::Hex(twinHash)},
-              {"max_displacement_rel",
-               rel(rt->maxDisplacement, own->maxDisplacement)},
-              {"max_von_mises_rel", rel(rt->maxVonMises, own->maxVonMises)}};
-        else
-          result["in_house_agreement"] = {
-              {"input_hash", inputhash::Hex(twinHash)},
-              {"not_compared",
-               "the two runs ended on different meshes (" +
-                   std::to_string(ours) + " surface nodes in-house, " +
-                   std::to_string(theirs) +
-                   " on CalculiX): each refined until its peak settled or "
-                   "its time ran out"}};
-      }
-    }
-    // Whether the peak has settled (docs/simulation/README.md
-    // #a-peak-that-has-settled).
-    result["convergence"] = ConvergenceJson(rt->convergence);
-    // Solved past linear (docs/simulation/README.md#nonlinear-static): how
-    // the run went, and on a snap-through run the peak, which is then what
-    // a factor of safety reads -- the first yield on the way, if earlier.
-    std::vector<std::string> nlWarnings;
-    bool haveCollapse = false;
-    double collapse = 0.0, collapseHigh = 0.0;
-    std::string collapseBody;
-    bool snapRun = false, havePeak = false;
-    double peak = 0.0, governing = 0.0;
-    std::string peakBody, peakAt, whyNoPeak;
-    for (const fem::StudyBodyResult& b : rt->bodies) {
-      const fem::StudyBodyResult::Nonlinear& n = b.nonlinear;
-      if (!n.solved)
-        continue;
-      if (n.snapped)
-        nlWarnings.push_back(
-            "body '" + b.bodyName + "' SNAPPED THROUGH between factor " +
-            std::to_string(n.snappedFrom) + " and " +
-            std::to_string(n.snappedTo) +
-            " of the load: the fields are of the branch it landed on, and a "
-            "snap-through run (nonlinear snap_through: true) reports the peak");
-      if (n.firstYieldFactor > 0 && !n.plasticity)
-        nlWarnings.push_back("body '" + b.bodyName + "' reaches yield at " +
-                             std::to_string(n.firstYieldFactor) +
-                             " of the load, past which this elastic answer "
-                             "does not hold");
-      if (n.plasticity && n.collapsed) {
-        nlWarnings.push_back(
-            "body '" + b.bodyName + "' COLLAPSED at " +
-            std::to_string(n.factor) +
-            " of the load: the solve stopped converging there as its "
-            "stiffness ran out, and the fields are of the last increment "
-            "before it");
-        if (!haveCollapse || n.factor < collapse) {
-          haveCollapse = true;
-          collapse = n.factor;
-          collapseHigh = n.collapseHigh;
-          collapseBody = b.bodyName;
-        }
-      }
-      if (n.plasticity && n.strainLimit > 0 &&
-          b.results.maxPlasticStrain > n.strainLimit)
-        nlWarnings.push_back(
-            "body '" + b.bodyName + "' reaches a plastic strain of " +
-            std::to_string(b.results.maxPlasticStrain) +
-            ", past the end of its material's hardening data (" +
-            std::to_string(n.strainLimit) +
-            "), where CalculiX holds the stress at the curve's last point: "
-            "past it the answer is the data's extrapolation, not the "
-            "material's");
-      if (!n.snapThrough)
-        continue;
-      snapRun = true;
-      if (n.peakAt == "none") {
-        if (whyNoPeak.empty())
-          whyNoPeak = n.none;
-        continue;
-      }
-      double g = n.peakFactor;
-      if (n.firstYieldFactor > 0 && n.firstYieldFactor < g)
-        g = n.firstYieldFactor;
-      if (!havePeak || g < governing) {
-        governing = g;
-        peak = n.peakFactor;
-        peakBody = b.bodyName;
-        peakAt = n.peakAt;
-        havePeak = true;
-      }
-    }
-    if (snapRun) {
-      json nj = {{"kind", "snap_through"},
-                 {"peak_factor", havePeak ? json(peak) : json()},
-                 {"governing_factor", havePeak ? json(governing) : json()}};
-      if (havePeak) {
-        nj["peak_at"] = peakAt;
-        nj["body"] = peakBody;
-        result["factor_of_safety"] = governing;
-      } else {
-        nj["why_none"] = whyNoPeak;
-        result.erase("factor_of_safety");
-      }
-      result["nonlinear"] = std::move(nj);
-    } else if (s->nonlinear.plasticity) {
-      json nj = {{"kind", "plasticity"}};
-      if (haveCollapse) {
-        nj["collapse_factor"] = collapse;
-        nj["collapse_bracket"] = {collapse, collapseHigh};
-        nj["body"] = collapseBody;
-        result["factor_of_safety"] = collapse;
-      }
-      result["nonlinear"] = std::move(nj);
-    } else if (s->nonlinear.On()) {
-      result["nonlinear"] = {{"kind", "large_deformation"}};
-    } else if (fem::HasContact(*s)) {
-      result["nonlinear"] = {{"kind", "contact"}};
-    }
-    if (fem::IsNonlinear(*s)) {
-      json notes = json::array();
-      if (s->nonlinear.plasticity)
-        notes.push_back(
-            "plasticity: each material past its yield along its library "
-            "hardening curve (isotropic, von Mises), the stress and the "
-            "equivalent plastic strain CalculiX's own at each Gauss point, "
-            "carried to the nodes; the load is then taken off again, and "
-            "what it leaves is the residual displacement. A run that stops "
-            "converging as its stiffness runs out has collapsed there (load "
-            "control cannot pass a peak)");
-      if (s->nonlinear.largeDeformation) {
-        notes.push_back(
-            "large deformation (NLGEOM): the load is stepped up and each "
-            "increment is solved on the part as it has deformed; the stress "
-            "is the Cauchy stress of the deformed part");
-        notes.push_back("a force keeps its direction (a dead load); a "
-                        "pressure follows its face as it turns; a torque or "
-                        "remote load is carried from a reference node by its "
-                        "face (*COUPLING, *DISTRIBUTING)");
-      }
-      if (fem::HasContact(*s))
-        notes.push_back(
-            "contact: face-to-face penalty contact on CalculiX, pressed and "
-            "never pulled, the load stepped up as each contact closes or "
-            "opens; a part held by a contact alone is held by weak springs "
-            "while it closes (their share of the load is `stabilization`); "
-            "each contact's closed area, pressure and force are per body "
-            "under `contacts`");
-      for (const fem::Load& l : s->loads)
-        if (l.type == fem::LoadType::Pin) {
-          notes.push_back("each pin is held where the linear solve of the "
-                          "same load presses on it, at every increment");
-          break;
-        }
-      if (snapRun)
-        notes.push_back(
-            "a snap-through run seeds the shape with the first linear "
-            "buckling mode and steps every load up together until the solve "
-            "stops converging as the stiffness runs out, an increment jumps "
-            "to another branch, or the motion passes the deflection limit; "
-            "CalculiX has no arc-length method, so the path past a peak is "
-            "not followed");
-      result["notes"] = std::move(notes);
-      if (!nlWarnings.empty())
-        result["warnings"] = nlWarnings;
-    }
-    // A thermal load (docs/simulation/README.md
-    // #the-thermal-load-on-a-static-study): the temperature range it put on
-    // the part, and each body that runs past its service temperature, where
-    // the room-temperature stiffness and strength it was solved with do not
-    // hold.
-    if (s->thermalLoad.On()) {
-      bool firstT = true;
-      double lo = 0, hi = 0, t0 = 0;
-      for (const fem::StudyBodyResult& b : rt->bodies) {
-        if (!b.thermal.load)
-          continue;
-        if (firstT || b.thermal.minC < lo)
-          lo = b.thermal.minC;
-        if (firstT || b.thermal.maxC > hi)
-          hi = b.thermal.maxC;
-        t0 = b.thermal.stressFreeC;
-        firstT = false;
-        if (b.thermal.hasService && b.thermal.marginK < 0)
-          nlWarnings.push_back(
-              "body '" + b.bodyName + "' reaches " +
-              std::to_string(b.thermal.maxC) +
-              " C, past its material's service temperature (" +
-              b.thermal.serviceBasis +
-              "): the stiffness and strength it was solved with are room "
-              "temperature's and do not hold there");
-      }
-      json t = {{"min_c", lo}, {"max_c", hi}, {"stress_free_c", t0}};
-      if (s->thermalLoad.kind == fem::ThermalLoad::Kind::FromStudy)
-        t["from_study"] = s->thermalLoad.fromStudy;
-      result["temperature"] = std::move(t);
-      if (!nlWarnings.empty())
-        result["warnings"] = nlWarnings;
-    }
-    const auto peakJson = [](const fem::FieldPeak& pk, const std::string& b) {
-      return json{{"value", pk.value},
-                  {"at", {pk.at.x, pk.at.y, pk.at.z}},
-                  {"body", b}};
-    };
-    if (principal.node >= 0)
-      result["max_principal_mpa"] = peakJson(principal, principalBody);
-    if (strain.node >= 0)
-      result["max_principal_strain_pct"] = peakJson(strain, strainBody);
-    if (layerNormal && acrossStrain.node >= 0)
-      result["max_across_layers_strain_pct"] =
-          peakJson(acrossStrain, acrossStrainBody);
-    if (layerNormal) {
-      result["layer_normal"] = {layerNormal->x, layerNormal->y, layerNormal->z};
-      if (across.node >= 0)
-        result["max_across_layers_mpa"] = peakJson(across, acrossBody);
-      if (haveIlFoS)
-        result["interlayer_factor_of_safety"] = minIlFoS;
-    }
-    if (!roles.empty())
-      result["participants"] = roles;
-    // Load cases: each one's maxima (the top level is the worst of them).
-    if (!rt->caseNames.empty()) {
-      json cases = json::array();
-      for (size_t k = 0; k < rt->caseNames.size(); ++k) {
-        double vm = 0.0, disp = 0.0;
-        glm::dvec3 vmAt(0.0), dispAt(0.0);
-        double fos = 0.0;
-        bool caseFoS = false;
-        json caseEdge, caseReactions = json::array();
-        for (const fem::StudyBodyResult& b : rt->bodies) {
-          const fem::FemResults& r = b.Case(static_cast<int>(k));
-          for (json& rj : reactionsJson(r)) {
-            rj["body"] = b.bodyName;
-            caseReactions.push_back(std::move(rj));
-          }
-          if (r.maxVonMises > vm) {
-            vm = r.maxVonMises;
-            vmAt = r.maxVmAt;
-            caseEdge =
-                r.supportEdgePeak.flagged
-                    ? edgeJson(r, fem::StudyMaterialRow(
-                                      *s, host.BodyMaterial(*s, b.bodyIndex))
-                                      .yieldMPa)
-                    : json();
-          }
-          if (r.maxDisplacement > disp) {
-            disp = r.maxDisplacement;
-            dispAt = r.maxDispAt;
-          }
-          const double yield =
-              fem::StudyMaterialRow(*s, host.BodyMaterial(*s, b.bodyIndex))
-                  .yieldMPa;
-          if (const double f = FactorOfSafety(r, yield); f > 0) {
-            if (!caseFoS || f < fos)
-              fos = f;
-            caseFoS = true;
-          }
-        }
-        json cj = {{"name", rt->caseNames[k]},
-                   {"max_displacement_mm",
-                    {{"value", disp}, {"at", {dispAt.x, dispAt.y, dispAt.z}}}},
-                   {"max_von_mises_mpa",
-                    {{"value", vm}, {"at", {vmAt.x, vmAt.y, vmAt.z}}}}};
-        if (caseFoS)
-          cj["factor_of_safety"] = fos;
-        if (!caseEdge.is_null())
-          cj["peak_at_support_edge"] = std::move(caseEdge);
-        if (!caseReactions.empty())
-          cj["reactions"] = std::move(caseReactions);
-        balanceInto(cj, static_cast<int>(k));
-        cases.push_back(std::move(cj));
-      }
-      result["cases"] = std::move(cases);
-    }
-    if (s->shapeFrom.study != 0)
-      result["shape"] = {
-          {"from", s->shapeFrom.study},
-          {"whole", s->shapeFrom.whole},
-          {"threshold", rt->shapeThreshold},
-          {"volume_mm3", rt->shapeVolume},
-          {"dropped_tets", rt->shapeIslandTets},
-          {"threshold_lowered_from", rt->shapeThresholdLoweredFrom}};
-    {
-      // An FEM factor of safety is a PREDICTION (core/Receipt.h). It is a
-      // linear-elastic solver's estimate on a tetrahedral approximation of
-      // the part, against a library yield number — every one of which is a
-      // modelling choice. The figure is quoted downstream as though it were
-      // measured, so the basis travels with it and the receipt can never roll
-      // up better than Provisional.
-      receipt::Receipt r;
-      // A CalculiX answer names its own oracle and version: a second,
-      // independent answer, held to the same basis as an in-house one.
-      const receipt::Oracle solver =
-          onCalculix ? receipt::Oracle{"calculix/static",
-                                       rt->solver.substr(
-                                           std::string("calculix ").size())}
-                     : receipt::Oracle{"designer/fem-static",
-                                       rt->solver.empty() ? "cpu" : rt->solver};
-      const bool stale = host.Stale(id);
-      if (stale) {
-        // The numbers are real; they are just answers about a part that no
-        // longer exists. Today that is a `stale: true` the caller has to know
-        // to read, beside a factor of safety they will quote.
-        r.Unverifiable("the results describe the current geometry", solver,
-                       "the part changed after this study was solved — these "
-                       "numbers are the previous geometry's. Re-run the study "
-                       "before believing them");
-      } else if (rt->topology && !rt->converged) {
-        // `converged` is a TOPOLOGY field — FemSolver.h says so ("empty/zero
-        // for static & modal runtimes"), and it is written only by
-        // MakeTopoRuntime. Reading it on a static study made every solved
-        // beam unverifiable, which is a false alarm and costs exactly what a
-        // false pass costs. A static solve reports no convergence signal at
-        // all, so the receipt does not claim one.
-        r.Unverifiable("the optimization converged", solver,
-                       "the run stopped at the iteration cap without reaching "
-                       "the change tolerance");
-      } else if (snapRun) {
-        const receipt::Oracle nlOracle{"calculix/nonlinear", solver.version};
-        if (!havePeak) {
-          r.Unverifiable("peak load factor", nlOracle,
-                         whyNoPeak.empty() ? std::string("no peak was found")
-                                           : whyNoPeak);
-        } else {
-          receipt::Claim c("peak load factor >= 1", nlOracle,
-                           governing >= 1.0 ? receipt::Verdict::Pass
-                                            : receipt::Verdict::Fail);
-          c.basis = receipt::Basis::Predicted;
-          c.value = governing;
-          c.unit = "x";
-          c.note = "snap-through run on CalculiX " + solver.version +
-                   " (large deformation, the shape seeded with its first "
-                   "buckling mode) on " +
-                   std::to_string(elements) +
-                   " elements: the load steps up "
-                   "until the part stops carrying more (" +
-                   peakAt + "). Elastic: the first yield on the way bounds it";
-          for (const std::string& w : nlWarnings)
-            c.note += ". " + w;
-          r.Add(std::move(c));
-        }
-      } else if (haveCollapse) {
-        const receipt::Oracle nlOracle{"calculix/nonlinear", solver.version};
-        receipt::Claim c("collapse load factor >= 1", nlOracle,
-                         collapse >= 1.0 ? receipt::Verdict::Pass
-                                         : receipt::Verdict::Fail);
-        c.basis = receipt::Basis::Predicted;
-        c.value = collapse;
-        c.unit = "x";
-        c.note = "elastic-plastic run on CalculiX " + solver.version + " on " +
-                 std::to_string(elements) +
-                 " elements, each material along its library hardening "
-                 "curve: the solve stopped converging as body '" +
-                 collapseBody + "' ran out of stiffness, between factor " +
-                 std::to_string(collapse) + " and " +
-                 std::to_string(collapseHigh) +
-                 " (load control cannot pass a peak)";
-        for (const std::string& w : nlWarnings)
-          c.note += ". " + w;
-        r.Add(std::move(c));
-      } else if (!haveFoS) {
-        r.Unverifiable("factor of safety against yield", solver,
-                       "no body in this study has a material with a yield "
-                       "strength, so there is nothing to divide by — a stress "
-                       "with no yield is not a margin");
-      } else {
-        receipt::Claim c("factor of safety against yield >= 1", solver,
-                         minFoS >= 1.0 ? receipt::Verdict::Pass
-                                       : receipt::Verdict::Fail);
-        c.basis = receipt::Basis::Predicted;
-        c.value = minFoS;
-        c.unit = "x";
-        c.note = std::string(s->nonlinear.plasticity
-                                 ? "elastic-plastic static solve (past yield "
-                                   "the stress follows the hardening curve, "
-                                   "so this reads how far past yield the peak "
-                                   "is; max_plastic_strain says how much it "
-                                   "yielded)"
-                             : s->nonlinear.On()
-                                 ? "large-deformation (NLGEOM) static solve"
-                             : fem::HasContact(*s)
-                                 ? "contact (nonlinear) static solve"
-                                 : "linear-elastic static solve") +
-                 " on " + std::to_string(elements) +
-                 " elements, against the library yield strength. A prediction,"
-                 " not a measurement";
-        for (const std::string& w : nlWarnings)
-          c.note += ". " + w;
-        if (onCalculix)
-          c.note += ". Solved by CalculiX " + solver.version +
-                    " on this study's own mesh and loads: a second, "
-                    "independent answer, not a stronger one";
-        if (!topEdge.is_null())
-          c.note +=
-              ". The peak sits on support " +
-              std::to_string(topEdge["support"].get<uint64_t>()) +
-              "'s edge, where a clamp's stress grows with the mesh; "
-              "away from every support's edge the largest is " +
-              std::to_string(topEdge["max_von_mises_away_mpa"].get<double>()) +
-              " MPa (peak_at_support_edge)";
-        const std::string unsettled = NotConvergedWhy(rt->convergence);
-        if (unsettled.empty())
-          c.note += ". Its peak converged: it moved " +
-                    std::to_string(rt->convergence.lastChangePct) +
-                    " % on the last of " +
-                    std::to_string(rt->convergence.steps.size() - 1) +
-                    " refinements round it";
-        else
-          c.note += ". Its peak is NOT converged (" + unsettled +
-                    "): a finer mesh may move it";
-        r.Add(std::move(c));
-      }
-      AttachReceipt(result, r);
-    }
-    return stamp(result);
+  if (m == "run_study") {
+    const remote::StudyResultAnswer out = RunStudyOf(state, host, p);
+    return remote::Answer(out);
+  }
+  if (m == "study_results") {
+    const remote::StudyResultAnswer out = StudyResultsOf(state, host, p);
+    return remote::Answer(out);
   }
   if (m == "probe_study") {
     // How one face moved, as a rigid body (fem::FitFaceMotion): what a

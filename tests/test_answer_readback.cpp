@@ -997,6 +997,45 @@ TEST_CASE("A layup answers its struct with every material's keys",
   CHECK(Unreached(declared, reachedByValue) == std::set<std::string>{});
 }
 
+TEST_CASE("StudyFixParams reads back every check_study fix shape cleanly",
+          "[rpc][results]") {
+  const std::vector<json> shapes = {
+      // SimRunActions.cpp
+      json{{"id", 1}},
+      // SimStudy.cpp (assembly no_loads)
+      json{{"study", 2},
+           {"type", "fixed"},
+           {"face", nullptr},
+           {"occurrence", nullptr}},
+      // FemCheck.cpp (load_cases, setup, freeFree, material, refinement, etc.)
+      json{{"id", 1}, {"load_cases", nullptr}},
+      json{{"id", 1}, {"free", false}},
+      json{{"body_name", "Bracket"}, {"material", nullptr}},
+      json{{"id", 1}, {"material", nullptr}},
+      json{{"study", 1}, {"id", 4}},
+      json{{"study", 1}, {"face", "Face1"}},
+      json{{"study", 1},
+           {"type", "temperature"},
+           {"face", nullptr},
+           {"temperature_c", nullptr}},
+      // Populated load_cases covers the nested StudyLoadCaseRow fields too.
+      json{{"id", 1}, {"load_cases", {{{"name", "case1"}, {"weight", 1.0}}}}},
+  };
+  std::set<std::string> reached;
+  for (const json& j : shapes) {
+    INFO(j.dump());
+    json out;
+    REQUIRE_NOTHROW(out = remote::readback::StudyFixParams(j));
+    CHECK(out == j);
+    JsonPaths(out, "", reached);
+  }
+  const std::set<std::string> declared =
+      StructPaths<remote::StudyFixParams>("");
+  CHECK(Unreached(declared, reached) == std::set<std::string>{});
+  CHECK_THROWS_AS(remote::readback::StudyFixParams(json{{"bogus", 1}}),
+                  std::logic_error);
+}
+
 // --- the decoder itself -----------------------------------------------------
 
 namespace readback_planted {

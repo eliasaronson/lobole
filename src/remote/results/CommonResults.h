@@ -29,13 +29,23 @@ struct ReceiptClaim {
 };
 LOBOLE_RESULT(ReceiptClaim, claim, verdict, basis, oracle, value, unit, note)
 
+// The reference procedure a simulation receipt rests on
+// (docs/simulation/reference-cases.md).
+struct ReceiptVerifiedBy {
+  std::string procedure;
+  std::string cases;
+  std::string page;
+};
+LOBOLE_RESULT(ReceiptVerifiedBy, procedure, cases, page)
+
 struct Receipt {
   std::vector<ReceiptClaim> claims;
   std::string schema;
   std::string standing;
   std::string summary;
+  std::optional<ReceiptVerifiedBy> verified_by;
 };
-LOBOLE_RESULT(Receipt, claims, schema, standing, summary)
+LOBOLE_RESULT(Receipt, claims, schema, standing, summary, verified_by)
 
 // --- the regeneration summary: every mutating verb's `regen` --------------
 

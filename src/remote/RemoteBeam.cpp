@@ -51,9 +51,9 @@ std::array<ExprValue, 3> PointOf(const json& v, const SymbolTable& symbols,
           Coordinate(v[2], symbols, what + "[2]")};
 }
 
-json V3(const glm::dvec3& v) { return json::array({v.x, v.y, v.z}); }
-json V3(const std::array<double, 6>& v, int off) {
-  return json::array({v[off], v[off + 1], v[off + 2]});
+std::array<double, 3> V3(const glm::dvec3& v) { return {v.x, v.y, v.z}; }
+std::array<double, 3> V3(const std::array<double, 6>& v, int off) {
+  return {v[off], v[off + 1], v[off + 2]};
 }
 
 } // namespace
@@ -240,8 +240,9 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
     throw std::runtime_error(why);
 }
 
-json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
-                     bool stale, const RpcParams* probes) {
+BeamStudyResult BeamResultsOf(const fem::Study& study,
+                              const fem::StudyRuntime& rt, bool stale,
+                              const RpcParams* probes) {
   const fem::beam::StudyRun& run = *rt.beam;
   const fem::beam::FrameModel& model = run.model;
   const bool withNodes = probes && probes->value("nodes", false);
@@ -283,7 +284,7 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
   // Results for some members: each a body or a Pipe name, refused naming
   // them when unknown.
   std::vector<bool> asked(model.members.size(), true);
-  json askedNames = nullptr;
+  std::optional<std::vector<std::string>> askedNames;
   if (probes && probes->contains("members")) {
     const json& ms = probes->at("members");
     std::string known;
@@ -293,7 +294,7 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
       throw std::runtime_error("members is a list of member names (" + known +
                                ")");
     std::fill(asked.begin(), asked.end(), false);
-    askedNames = json::array();
+    askedNames.emplace();
     for (const json& n : ms) {
       if (!n.is_string())
         throw std::runtime_error("members holds names, not " + n.dump());
@@ -307,74 +308,69 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
       if (!found)
         throw std::runtime_error("no member is called '" + name +
                                  "': the members are " + known);
-      askedNames.push_back(name);
+      askedNames->push_back(name);
     }
   }
 
-  json out{{"type", "static"},
-           {"model", "beam"},
-           {"solver", rt.solver},
-           {"solve_seconds", rt.solveSeconds},
-           {"stale", stale},
-           {"nodes", model.nodes.size()},
-           {"elements", model.elements.size()},
-           {"dof", run.solution.dof},
-           {"max_von_mises", rt.maxVonMises},
-           {"max_vm_body", rt.maxVmBody},
-           {"max_vm_at", V3(rt.maxVmAt)},
-           {"max_displacement", rt.maxDisplacement},
-           {"max_disp_at", V3(rt.maxDispAt)}};
+  BeamStudyResult out{};
+  out.type = "static";
+  out.model = "beam";
+  out.solver = rt.solver;
+  out.solve_seconds = rt.solveSeconds;
+  out.stale = stale;
+  out.nodes = model.nodes.size();
+  out.elements = model.elements.size();
+  out.dof = run.solution.dof;
+  out.max_von_mises = rt.maxVonMises;
+  out.max_vm_body = rt.maxVmBody;
+  out.max_vm_at = V3(rt.maxVmAt);
+  out.max_displacement = rt.maxDisplacement;
+  out.max_disp_at = V3(rt.maxDispAt);
   // Solved on CalculiX: how far the in-house solve of the same model is
   // (docs/simulation/README.md#a-beam-study-on-calculix).
   if (run.agreement.compared)
-    out["in_house_agreement"] = {
-        {"max_displacement_rel", run.agreement.displacementRel},
-        {"max_von_mises_rel", run.agreement.combinedRel}};
+    out.in_house_agreement = BeamInHouseAgreement{run.agreement.displacementRel,
+                                                  run.agreement.combinedRel};
   // The frame as modelled.
   double pathMass = 0.0;
-  json members = json::array();
   for (const fem::beam::ModelMember& m : model.members) {
     pathMass += m.section.area * m.pathLength * m.material.densityKgM3 * 1e-9;
-    members.push_back({{"name", m.body},
-                       {"member", m.name},
-                       {"od_mm", m.section.od},
-                       {"wall_mm", m.section.wall},
-                       {"material", m.material.name},
-                       {"path_length_mm", m.pathLength},
-                       {"modelled_mm", json::array({m.span[0], m.span[1]})},
-                       {"elements", m.elements.size()}});
+    BeamFrameMember& row = out.frame.members.emplace_back();
+    row.name = m.body;
+    row.member = m.name;
+    row.od_mm = m.section.od;
+    row.wall_mm = m.section.wall;
+    row.material = m.material.name;
+    row.path_length_mm = m.pathLength;
+    row.modelled_mm = {m.span[0], m.span[1]};
+    row.elements = m.elements.size();
   }
-  json joints = json::array();
-  for (const fem::beam::ModelJoint& j : model.joints)
-    joints.push_back({{"members", json::array({model.members[j.joint.a].body,
-                                               model.members[j.joint.b].body})},
-                      {"kind", tube::FrameJointKindName(j.joint.kind)},
-                      {"at_mm", V3(j.joint.pb)},
-                      {"eccentricity_mm", j.joint.eccentricity},
-                      {"linked", j.linked}});
-  json loose = json::array();
-  for (const tube::FrameJoints::Loose& u : model.unattached)
-    loose.push_back(
-        {{"member", model.members[u.member].body},
-         {"end", u.end == 0 ? "start" : "end"},
-         {"nearest_path_mm",
-          std::isfinite(u.nearest) ? json(u.nearest) : json(nullptr)}});
-  json notModelled = json::array();
+  for (const fem::beam::ModelJoint& j : model.joints) {
+    BeamFrameJoint& row = out.frame.joints.emplace_back();
+    row.members = {model.members[j.joint.a].body,
+                   model.members[j.joint.b].body};
+    row.kind = tube::FrameJointKindName(j.joint.kind);
+    row.at_mm = V3(j.joint.pb);
+    row.eccentricity_mm = j.joint.eccentricity;
+    row.linked = j.linked;
+  }
+  for (const tube::FrameJoints::Loose& u : model.unattached) {
+    BeamFrameUnattached& row = out.frame.unattached.emplace_back();
+    row.member = model.members[u.member].body;
+    row.end = u.end == 0 ? "start" : "end";
+    if (std::isfinite(u.nearest))
+      row.nearest_path_mm = u.nearest;
+  }
   for (const auto& [name, why] : model.notModelled)
-    notModelled.push_back({{"body", name}, {"why", why}});
-  out["frame"] = {{"members", std::move(members)},
-                  {"joints", std::move(joints)},
-                  {"unattached", std::move(loose)},
-                  {"not_modelled", std::move(notModelled)},
-                  {"mass_kg", model.MassKg()},
-                  {"path_mass_kg", pathMass},
-                  {"mass_basis",
-                   "mass_kg is the model's, each section times its length "
-                   "node to node; path_mass_kg the whole design paths "
-                   "(a mitred end's overrun included); the cut list's "
-                   "lengths are the metal's"}};
+    out.frame.not_modelled.push_back(BeamFrameNotModelled{name, why});
+  out.frame.mass_kg = model.MassKg();
+  out.frame.path_mass_kg = pathMass;
+  out.frame.mass_basis =
+      "mass_kg is the model's, each section times its length "
+      "node to node; path_mass_kg the whole design paths "
+      "(a mitred end's overrun included); the cut list's "
+      "lengths are the metal's";
 
-  json cases = json::array();
   double worstFos = std::numeric_limits<double>::infinity();
   std::string worstMember, worstCase;
   bool anyYield = false;
@@ -382,29 +378,30 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
     const fem::beam::CaseResult& r = run.solution.cases[c];
     const std::vector<fem::beam::MemberPeak> peaks =
         fem::beam::MemberPeaks(model, r);
-    json mem = json::array();
+    BeamCaseResult cj{};
+    cj.name = r.name;
     double peak = 0.0, fibrePeak = 0.0;
     std::string peakAt, fibreAt;
     for (size_t k = 0; k < peaks.size(); k++) {
       if (!asked[k])
         continue;
       const fem::beam::MemberPeak& pk = peaks[k];
-      json row{{"name", model.members[k].body},
-               {"axial_n", pk.axial},
-               {"axial_max_n", pk.axialMax},
-               {"axial_min_n", pk.axialMin},
-               {"shear_n", pk.shear},
-               {"torque_nmm", pk.torque},
-               {"moment_nmm", pk.moment},
-               {"axial_stress_mpa", pk.axialStress},
-               {"bending_stress_mpa", pk.bendingStress},
-               {"combined_stress_mpa", pk.combined},
-               {"at_mm", pk.combinedAtMm},
-               {"fibre_stress_mpa", pk.fibre},
-               {"fibre_at_mm", pk.fibreAtMm}};
-      row["factor_of_safety"] =
-          pk.factorOfSafety > 0.0 ? json(pk.factorOfSafety) : json(nullptr);
+      BeamMemberPeakRow row{};
+      row.name = model.members[k].body;
+      row.axial_n = pk.axial;
+      row.axial_max_n = pk.axialMax;
+      row.axial_min_n = pk.axialMin;
+      row.shear_n = pk.shear;
+      row.torque_nmm = pk.torque;
+      row.moment_nmm = pk.moment;
+      row.axial_stress_mpa = pk.axialStress;
+      row.bending_stress_mpa = pk.bendingStress;
+      row.combined_stress_mpa = pk.combined;
+      row.at_mm = pk.combinedAtMm;
+      row.fibre_stress_mpa = pk.fibre;
+      row.fibre_at_mm = pk.fibreAtMm;
       if (pk.factorOfSafety > 0.0) {
+        row.factor_of_safety = pk.factorOfSafety;
         anyYield = true;
         if (pk.factorOfSafety < worstFos) {
           worstFos = pk.factorOfSafety;
@@ -420,13 +417,10 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
         fibrePeak = pk.fibre;
         fibreAt = model.members[k].body;
       }
-      mem.push_back(std::move(row));
+      cj.members.push_back(std::move(row));
     }
-    json reactions = json::array();
     for (const auto& [id, f] : r.reactions)
-      reactions.push_back(
-          {{"load", id}, {"force_n", V3(f, 0)}, {"moment_nmm", V3(f, 3)}});
-    json points = json::array();
+      cj.reactions.push_back(BeamReactionRow{id, V3(f, 0), V3(f, 3)});
     for (const fem::Load& l : study.loads) {
       if (fem::IsSupport(l.type))
         continue;
@@ -435,43 +429,37 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
       for (const auto& [id, nodes] : run.loadNodes) {
         if (id != l.id)
           continue;
-        json at = json::array();
+        BeamLoadPointsRow ptRow{};
+        ptRow.load = l.id;
+        ptRow.type = fem::LoadTypeToString(l.type);
         for (const int n : nodes)
-          at.push_back({{"at_mm", V3(model.nodes[n].p)},
-                        {"displacement_mm", V3(r.u[n], 0)},
-                        {"rotation_rad", V3(r.u[n], 3)}});
-        points.push_back({{"load", l.id},
-                          {"type", fem::LoadTypeToString(l.type)},
-                          {"points", std::move(at)}});
+          ptRow.points.push_back(BeamNodeDisplacement{
+              V3(model.nodes[n].p), V3(r.u[n], 0), V3(r.u[n], 3)});
+        cj.load_points.push_back(std::move(ptRow));
       }
     }
     double dmax = 0.0;
     for (const auto& u : r.u)
       dmax = std::max(dmax, std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
-    json cj{{"name", r.name},
-            {"members", std::move(mem)},
-            {"max_combined_stress_mpa", peak},
-            {"max_at", peakAt},
-            {"max_fibre_stress_mpa", fibrePeak},
-            {"max_fibre_at", fibreAt},
-            {"max_displacement_mm", dmax},
-            {"reactions", std::move(reactions)},
-            {"load_points", std::move(points)},
-            {"residual", r.residual}};
+    cj.max_combined_stress_mpa = peak;
+    cj.max_at = peakAt;
+    cj.max_fibre_stress_mpa = fibrePeak;
+    cj.max_fibre_at = fibreAt;
+    cj.max_displacement_mm = dmax;
+    cj.residual = r.residual;
     if (withNodes) {
-      json nodes = json::array();
+      cj.nodes.emplace();
       for (size_t n = 0; n < model.nodes.size(); n++)
-        nodes.push_back({{"at_mm", V3(model.nodes[n].p)},
-                         {"displacement_mm", V3(r.u[n], 0)},
-                         {"rotation_rad", V3(r.u[n], 3)}});
-      cj["nodes"] = std::move(nodes);
+        cj.nodes->push_back(BeamNodeDisplacement{V3(model.nodes[n].p),
+                                                 V3(r.u[n], 0), V3(r.u[n], 3)});
     }
     if (probe) {
       const double theta = fem::beam::RotationAbout(r, model, probe->nodes,
                                                     probe->origin, probe->axis);
-      json pj{{"rotation_deg", angles::ToDegrees(theta)},
-              {"nodes", probe->nodes.size()},
-              {"farthest_point_from_its_node_mm", probe->offset}};
+      BeamRotationProbe pj{};
+      pj.rotation_deg = angles::ToDegrees(theta);
+      pj.nodes = probe->nodes.size();
+      pj.farthest_point_from_its_node_mm = probe->offset;
       // The case's one couple about the same axis: its torque over the
       // twist is the frame's torsional stiffness.
       const auto& couples = run.couples[c];
@@ -489,33 +477,32 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
       }
       if (count == 1 && std::abs(theta) > 0.0) {
         const double sign = glm::dot(about->axis, probe->axis) > 0 ? 1 : -1;
-        pj["torque_nm"] = about->torqueNmm * 1e-3 * sign;
-        pj["torsional_stiffness_nm_per_deg"] =
+        pj.torque_nm = about->torqueNmm * 1e-3 * sign;
+        pj.torsional_stiffness_nm_per_deg =
             about->torqueNmm * 1e-3 * sign / angles::ToDegrees(theta);
       } else {
-        pj["torsional_stiffness_nm_per_deg"] = nullptr;
-        pj["why_no_stiffness"] =
+        pj.torsional_stiffness_nm_per_deg.reset();
+        pj.why_no_stiffness =
             count == 0 ? "the case has no couple about this axis"
                        : "the case has more than one couple about this axis";
       }
-      cj["rotation"] = std::move(pj);
+      cj.rotation = std::move(pj);
     }
-    cases.push_back(std::move(cj));
+    out.cases.push_back(std::move(cj));
   }
-  out["cases"] = std::move(cases);
-  if (!askedNames.is_null())
-    out["members_asked"] = askedNames;
-  out["not_checked"] = json::array(
-      {"a bent tube's extra flexibility (the ovalisation Karman's factor "
-       "describes) and its wall thinned on the outside of the bend: each bend "
-       "is a chain of straight elements of the tube's own section, stiffer "
-       "and stronger than the bent metal",
-       "the joints' own flexibility and the stress concentration at a weld: "
-       "a joint is rigid, and a member's stress is its section's, not the "
-       "peak a shell model of the joint would find",
-       "buckling of a member or of the frame (a beam study is linear static)",
-       "any body that is not a tube member (listed in frame.not_modelled): "
-       "a tab, a gusset or a panel left out is a lower bound on stiffness"});
+  if (askedNames)
+    out.members_asked = std::move(*askedNames);
+  out.not_checked = {
+      "a bent tube's extra flexibility (the ovalisation Karman's factor "
+      "describes) and its wall thinned on the outside of the bend: each bend "
+      "is a chain of straight elements of the tube's own section, stiffer "
+      "and stronger than the bent metal",
+      "the joints' own flexibility and the stress concentration at a weld: "
+      "a joint is rigid, and a member's stress is its section's, not the "
+      "peak a shell model of the joint would find",
+      "buckling of a member or of the frame (a beam study is linear static)",
+      "any body that is not a tube member (listed in frame.not_modelled): "
+      "a tab, a gusset or a panel left out is a lower bound on stiffness"};
 
   receipt::Receipt rec;
   const receipt::Oracle solver{"in_house/beam", rt.solver};
@@ -530,9 +517,8 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
                      "no factor of safety");
   } else {
     receipt::Claim cl(
-        askedNames.is_null() ? "no member yields (factor of safety >= 1)"
-                             : "no member asked for yields (factor of safety "
-                               ">= 1)",
+        !askedNames ? "no member yields (factor of safety >= 1)"
+                    : "no member asked for yields (factor of safety >= 1)",
         solver,
         worstFos >= 1.0 ? receipt::Verdict::Pass : receipt::Verdict::Fail);
     cl.basis = receipt::Basis::Predicted;
@@ -547,7 +533,7 @@ json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
               "the bends modelled straight (not_checked)";
     rec.Add(std::move(cl));
   }
-  AttachReceipt(out, rec);
+  out.receipt = ReceiptOf(rec);
   return out;
 }
 

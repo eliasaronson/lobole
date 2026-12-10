@@ -9,8 +9,6 @@
 
 #include <algorithm>
 
-using nlohmann::json;
-
 namespace remote {
 
 namespace {
@@ -110,34 +108,31 @@ SimShellPlan ShellPlanOf(const Document& part, const fem::ResolvedShell& r) {
   return out;
 }
 
-json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
+SimShellBodyResult ShellBodyOf(const Document* part,
+                               const fem::StudyBodyResult& b, int k) {
   const fem::StudyBodyResult::Shell& s = b.shell;
-  json faces = json::array();
+  SimShellBodyResult out{};
+  out.elements = s.elements;
+  out.nodes = s.nodes;
   for (const auto& [face, t] : s.faceThickness) {
-    json f = {{"face", face}, {"thickness_mm", t}};
-    const std::string n = FaceName(part, b.bodyIndex, face);
-    if (!n.empty())
-      f["element"] = n;
-    faces.push_back(std::move(f));
+    SimShellBodyFace& f = out.faces.emplace_back();
+    f.face = face;
+    f.thickness_mm = t;
+    if (const std::string n = FaceName(part, b.bodyIndex, face); !n.empty())
+      f.element = n;
   }
-  json out = {
-      {"elements", s.elements},
-      {"nodes", s.nodes},
-      {"faces", std::move(faces)},
-      {"modelled_volume_mm3", s.modelledVolumeMm3},
-      {"body_volume_mm3", s.bodyVolumeMm3},
-      {"left_out", result::Encode(LeftOutRows(s.leftOut))},
-      {"note", LeftOutNote(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3)}};
+  out.modelled_volume_mm3 = s.modelledVolumeMm3;
+  out.body_volume_mm3 = s.bodyVolumeMm3;
+  out.left_out = LeftOutRows(s.leftOut);
+  out.note = LeftOutNote(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3);
   // Each surface's peak: the top is the side the faces were picked on.
   const fem::FemResults& r = b.Case(k);
   if (!r.stressTop.empty() && r.stressTop.size() == b.mesh.nodes.size()) {
-    json surfaces = json::object();
-    for (const char* which : {"top", "mid", "bottom"}) {
+    const auto surfacePeak = [&](const std::string& w) {
       double peak = -1.0;
       size_t at = 0;
       for (size_t i = 0; i < r.stressTop.size(); ++i) {
         fem::Stress st = r.stressTop[i];
-        const std::string w = which;
         for (int q = 0; q < 6; ++q)
           st[q] = w == "top" ? r.stressTop[i][q]
                   : w == "bottom"
@@ -149,21 +144,20 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
           at = i;
         }
       }
-      const glm::dvec3 p = b.mesh.nodes[at];
-      surfaces[which] = {{"max_von_mises_mpa", std::max(0.0, peak)},
-                         {"at_mm", {p.x, p.y, p.z}}};
-    }
-    out["surfaces"] = std::move(surfaces);
+      return SimShellSurfacePeak{std::max(0.0, peak), Xyz(b.mesh.nodes[at])};
+    };
+    out.surfaces = SimShellSurfaces{surfacePeak("top"), surfacePeak("mid"),
+                                    surfacePeak("bottom")};
   }
   if (s.junctionNodes > 0)
-    out["junction_nodes"] = s.junctionNodes;
+    out.junction_nodes = s.junctionNodes;
   // Each laminate's plies (docs/simulation/README.md#laminates): what it
   // is, and each ply's peaks in its own axes for case `k`.
   if (!s.laminates.empty()) {
-    json lams = json::array();
+    std::vector<SimShellLaminateResult> lams;
     const size_t kc = k < 0 ? 0 : static_cast<size_t>(k);
     for (const auto& l : s.laminates) {
-      json plies = json::array();
+      SimShellLaminateResult lj{};
       const std::vector<fem::PlyPeak>* peaks =
           kc < l.peaks.size() ? &l.peaks[kc]
           : l.peaks.empty()   ? nullptr
@@ -172,34 +166,30 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
       for (size_t i = 0; i < l.plies.size(); ++i) {
         const auto& p = l.plies[i];
         thickness += p.thicknessMm;
-        json pj = {{"ply", i + 1},
-                   {"material", p.material},
-                   {"thickness_mm", p.thicknessMm},
-                   {"angle_deg", p.angleDeg}};
+        SimShellPlyResult pj{};
+        pj.ply = i + 1;
+        pj.material = p.material;
+        pj.thickness_mm = p.thicknessMm;
+        pj.angle_deg = p.angleDeg;
         if (peaks && i < peaks->size()) {
           const fem::PlyPeak& q = (*peaks)[i];
-          pj["sigma1_mpa"] = {{"max", q.sigma1Max}, {"min", q.sigma1Min}};
-          pj["sigma2_mpa"] = {{"max", q.sigma2Max}, {"min", q.sigma2Min}};
-          pj["tau12_max_mpa"] = q.tau12Max;
-          if (p.strengths)
-            pj["failure"] = {
-                {"max_stress", q.maxStress},
-                {"mode", q.mode},
-                {"max_stress_at_mm",
-                 {q.maxStressAt.x, q.maxStressAt.y, q.maxStressAt.z}},
-                {"tsai_wu", q.tsaiWu},
-                {"tsai_wu_at_mm", {q.tsaiWuAt.x, q.tsaiWuAt.y, q.tsaiWuAt.z}}};
-          else
-            pj["failure"] = nullptr;
+          pj.sigma1_mpa = SimShellStressRange{q.sigma1Max, q.sigma1Min};
+          pj.sigma2_mpa = SimShellStressRange{q.sigma2Max, q.sigma2Min};
+          pj.tau12_max_mpa = q.tau12Max;
+          if (p.strengths) {
+            pj.failure =
+                SimShellPlyFailure{q.maxStress, q.mode, Xyz(q.maxStressAt),
+                                   q.tsaiWu, Xyz(q.tsaiWuAt)};
+          } else {
+            pj.failure.emplace();
+          }
         }
-        plies.push_back(std::move(pj));
+        lj.plies.push_back(std::move(pj));
       }
-      json lj = {{"faces", l.faces},
-                 {"reference_direction",
-                  {l.reference[0], l.reference[1], l.reference[2]}},
-                 {"thickness_mm", thickness},
-                 {"mass_per_area_kg_m2", l.massPerAreaKgM2},
-                 {"plies", std::move(plies)}};
+      lj.faces = l.faces;
+      lj.reference_direction = l.reference;
+      lj.thickness_mm = thickness;
+      lj.mass_per_area_kg_m2 = l.massPerAreaKgM2;
       // A sandwich: its core's shear and its faces' wrinkling
       // (docs/simulation/README.md#a-cores-strength), each null with the
       // reason when the core does not state what it needs.
@@ -208,41 +198,43 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
                                         ? &l.sandwich[kc]
                                         : &l.sandwich.front();
       if (sw != nullptr) {
-        json cj = {{"ply", sw->corePly + 1},
-                   {"lever_mm", sw->leverMm},
-                   {"tau_l_max_mpa", sw->tauLMax},
-                   {"tau_w_max_mpa", sw->tauWMax}};
+        SimShellCoreResult cj{};
+        cj.ply = sw->corePly + 1;
+        cj.lever_mm = sw->leverMm;
+        cj.tau_l_max_mpa = sw->tauLMax;
+        cj.tau_w_max_mpa = sw->tauWMax;
         if (sw->shearRead) {
-          cj["shear_index"] = sw->shearIndex;
-          cj["shear_index_at_mm"] = {sw->shearAt.x, sw->shearAt.y,
-                                     sw->shearAt.z};
+          cj.shear_index = sw->shearIndex;
+          cj.shear_index_at_mm = Xyz(sw->shearAt);
         } else {
-          cj["shear_index"] = nullptr;
-          cj["shear_note"] = "the core states no shear strength (tau_l_mpa "
-                             "and tau_w_mpa, or tau_mpa), so its shear "
-                             "index is not read";
+          cj.shear_index.reset();
+          cj.shear_note = "the core states no shear strength (tau_l_mpa "
+                          "and tau_w_mpa, or tau_mpa), so its shear "
+                          "index is not read";
         }
-        if (sw->wrinklingRead && sw->wrinklingElement >= 0)
-          cj["wrinkling"] = {
-              {"index", sw->wrinkling},
-              {"ply", sw->wrinklingPly + 1},
-              {"at_mm",
-               {sw->wrinklingAt.x, sw->wrinklingAt.y, sw->wrinklingAt.z}}};
-        else if (sw->wrinklingRead)
-          cj["wrinkling"] = {{"index", 0.0},
-                             {"note", "no face is in compression"}};
-        else {
-          cj["wrinkling"] = nullptr;
-          cj["wrinkling_note"] = "the core states no flatwise modulus "
-                                 "(e3_gpa), so face wrinkling is not read";
+        if (sw->wrinklingRead && sw->wrinklingElement >= 0) {
+          SimShellWrinkling wr{};
+          wr.index = sw->wrinkling;
+          wr.ply = sw->wrinklingPly + 1;
+          wr.at_mm = Xyz(sw->wrinklingAt);
+          cj.wrinkling = std::move(wr);
+        } else if (sw->wrinklingRead) {
+          SimShellWrinkling wr{};
+          wr.index = 0.0;
+          wr.note = "no face is in compression";
+          cj.wrinkling = std::move(wr);
+        } else {
+          cj.wrinkling.reset();
+          cj.wrinkling_note = "the core states no flatwise modulus "
+                              "(e3_gpa), so face wrinkling is not read";
         }
-        lj["core"] = std::move(cj);
+        lj.core = std::move(cj);
       }
       // What fails first: a ply on either index, the core in shear, or a
       // face wrinkling; its factor of safety is 1 / the index.
       if (peaks) {
         double worst = -1.0;
-        json gov;
+        SimShellGoverning gov{};
         for (size_t i = 0; i < l.plies.size() && i < peaks->size(); ++i)
           if (l.plies[i].strengths) {
             const fem::PlyPeak& q = (*peaks)[i];
@@ -254,46 +246,47 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
               // the panel's.
               const bool tw = q.tsaiWu >= q.maxStress;
               const glm::dvec3& at = tw ? q.tsaiWuAt : q.maxStressAt;
-              gov = {{"kind", "ply"},
-                     {"ply", i + 1},
-                     {"tsai_wu", q.tsaiWu},
-                     {"max_stress", q.maxStress},
-                     {"mode", q.mode},
-                     {"criterion", tw ? "tsai_wu" : "max_stress"},
-                     {"at_mm", {at.x, at.y, at.z}}};
+              gov.kind = "ply";
+              gov.ply = i + 1;
+              gov.tsai_wu = q.tsaiWu;
+              gov.max_stress = q.maxStress;
+              gov.mode = q.mode;
+              gov.criterion = tw ? "tsai_wu" : "max_stress";
+              gov.at_mm = Xyz(at);
             }
           }
         if (sw != nullptr && sw->shearRead && sw->shearIndex > worst) {
           worst = sw->shearIndex;
-          gov = {{"kind", "core_shear"},
-                 {"ply", sw->corePly + 1},
-                 {"criterion", "core_shear"},
-                 {"at_mm", {sw->shearAt.x, sw->shearAt.y, sw->shearAt.z}}};
+          gov = SimShellGoverning{};
+          gov.kind = "core_shear";
+          gov.ply = static_cast<size_t>(sw->corePly + 1);
+          gov.criterion = "core_shear";
+          gov.at_mm = Xyz(sw->shearAt);
         }
         if (sw != nullptr && sw->wrinklingRead && sw->wrinklingElement >= 0 &&
             sw->wrinkling > worst) {
           worst = sw->wrinkling;
-          gov = {{"kind", "face_wrinkling"},
-                 {"ply", sw->wrinklingPly + 1},
-                 {"criterion", "face_wrinkling"},
-                 {"at_mm",
-                  {sw->wrinklingAt.x, sw->wrinklingAt.y, sw->wrinklingAt.z}}};
+          gov = SimShellGoverning{};
+          gov.kind = "face_wrinkling";
+          gov.ply = static_cast<size_t>(sw->wrinklingPly + 1);
+          gov.criterion = "face_wrinkling";
+          gov.at_mm = Xyz(sw->wrinklingAt);
         }
         if (worst >= 0.0) {
-          gov["index"] = worst;
-          gov["factor_of_safety"] = worst > 0.0 ? json(1.0 / worst) : json();
-          lj["governing"] = std::move(gov);
+          gov.index = worst;
+          if (worst > 0.0)
+            gov.factor_of_safety = 1.0 / worst;
+          lj.governing = std::move(gov);
         } else {
-          lj["governing"] = nullptr;
+          lj.governing.emplace();
+          lj.note = "no ply states its strengths (xt_mpa, xc_mpa, yt_mpa, "
+                    "yc_mpa, s12_mpa), and no core its shear strength, so "
+                    "no failure index is read";
         }
-        if (worst < 0.0)
-          lj["note"] = "no ply states its strengths (xt_mpa, xc_mpa, yt_mpa, "
-                       "yc_mpa, s12_mpa), and no core its shear strength, so "
-                       "no failure index is read";
       }
       lams.push_back(std::move(lj));
     }
-    out["laminates"] = std::move(lams);
+    out.laminates = std::move(lams);
   }
   return out;
 }

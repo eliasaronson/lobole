@@ -10,8 +10,7 @@
 
 #include "core/Expression.h" // SymbolTable
 #include "core/fem/FemStudy.h"
-
-#include <nlohmann/json.hpp>
+#include "remote/results/SimulationResults.h"
 
 class Document;
 class RpcParams;
@@ -39,8 +38,8 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
 // modelled, the probes `rotation` asks for, and a receipt.
 // `probes`: study_results' params, read for `nodes`, `rotation` and
 // `members`; null for run_study, which takes none of them.
-nlohmann::json BeamResultsJson(const fem::Study& study,
-                               const fem::StudyRuntime& rt, bool stale,
-                               const RpcParams* probes);
+BeamStudyResult BeamResultsOf(const fem::Study& study,
+                              const fem::StudyRuntime& rt, bool stale,
+                              const RpcParams* probes);
 
 } // namespace remote

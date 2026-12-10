@@ -9,8 +9,6 @@
 
 #include "remote/results/SimulationResults.h"
 
-#include <nlohmann/json.hpp>
-
 class Document;
 
 namespace fem {
@@ -27,7 +25,7 @@ SimShellPlan ShellPlanOf(const Document& part, const fem::ResolvedShell& r);
 // A shell body's model and its surfaces' peaks for case `k` (-1: the
 // result's own): elements, faces and walls, what is left out, and the
 // peak von Mises at the top, the mid-surface and the bottom.
-nlohmann::json ShellBodyJson(const Document* part,
-                             const fem::StudyBodyResult& b, int k);
+SimShellBodyResult ShellBodyOf(const Document* part,
+                               const fem::StudyBodyResult& b, int k);
 
 } // namespace remote
