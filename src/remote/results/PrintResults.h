@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the print-settings RPCs answer (src/remote/RemotePrint.cpp,
 // docs/tolerances/README.md#slicer-settings), and the printed mass of a body
@@ -68,5 +69,81 @@ struct PrintSettingsReport {
   std::vector<PrintSettingsBody> bodies;
 };
 LOBOLE_RESULT(PrintSettingsReport, part, bodies)
+
+// set_print_settings: the part's settings as get_print_settings reports
+// them, the body an override was set on, and a note when the part is not
+// printed.
+struct PrintSettingsSet : PrintSettingsReport {
+  std::optional<std::string> note;
+  std::optional<std::string> set_on;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(PrintSettingsSet, PrintSettingsReport, note, set_on,
+                      requirements)
+
+// --- export_print_job --------------------------------------------------------
+// Read back from ui::BuildPrintJob's summary, which the 3MF records too.
+
+// One object of a plate: a piece and what it prints with -- its settings,
+// and the Bambu Studio keys those become (`slicer`).
+struct PrintJobObject {
+  std::string name;
+  std::string body;
+  uint64_t created_by;
+  MassPrintSettings settings;
+  std::string described;
+  remote::FreeObject slicer;
+  size_t triangles;
+  std::optional<std::string> mesh_note;
+  std::optional<std::string> source_part;
+};
+LOBOLE_RESULT(PrintJobObject, name, body, created_by, settings, described,
+              slicer, triangles, mesh_note, source_part)
+
+// The plate's pieces against the bed, mm; exclude_mm the profile's keep-out
+// zones, each [x0, y0, x1, y1].
+struct PrintJobBedFit {
+  std::string status;
+  std::array<double, 3> extent_mm;
+  std::array<double, 3> bed_mm;
+  std::optional<std::vector<std::array<double, 4>>> exclude_mm;
+};
+LOBOLE_RESULT(PrintJobBedFit, status, extent_mm, bed_mm, exclude_mm)
+
+struct PrintJobPlate {
+  std::string name;
+  std::string part;
+  std::vector<PrintJobObject> objects;
+  PrintJobBedFit bed_fit;
+  std::array<double, 2> slicer_origin_mm;
+};
+LOBOLE_RESULT(PrintJobPlate, name, part, objects, bed_fit, slicer_origin_mm)
+
+// The presets a project's slicer config names.
+struct PrintSlicerConfig {
+  std::string printer;
+  std::string process;
+  std::string filament;
+};
+LOBOLE_RESULT(PrintSlicerConfig, printer, process, filament)
+
+struct PrintJobExport {
+  std::string path;
+  std::string name;
+  std::string form;
+  std::string filament;
+  std::string filament_type;
+  std::string profile;
+  double layer_height_mm;
+  std::array<double, 3> bed_mm;
+  std::vector<PrintJobPlate> plates;
+  std::string note;
+  std::optional<PrintSlicerConfig> slicer_config;
+  std::optional<std::vector<std::array<double, 4>>> bed_exclude_mm;
+  std::optional<std::vector<std::string>> notes;
+};
+LOBOLE_RESULT(PrintJobExport, path, name, form, filament, filament_type,
+              profile, layer_height_mm, bed_mm, plates, note, slicer_config,
+              bed_exclude_mm, notes)
 
 } // namespace remote

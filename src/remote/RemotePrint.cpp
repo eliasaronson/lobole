@@ -80,7 +80,7 @@ static constexpr MethodDoc PrintMethods[] = {
      "top_layers?:int|null, bottom_layers?:int|null, "
      "infill_pct?:number|null, infill_pattern?:string|null, "
      "supports?:bool|null, brim?:string|null, direction?:number[3]|null",
-     remote::NoFlags},
+     remote::NoFlags, remote::Returns<PrintSettingsSet>()},
     {"get_print_settings",
      "A part's slicer settings: the part's own (`part`), every body's "
      "override and, per body, what it resolves to (`settings`, a plate's "
@@ -111,7 +111,7 @@ static constexpr MethodDoc PrintMethods[] = {
      "triangles (`mesh_note`); an open one is refused, naming its holes.",
      "path:string, plates:object[], slicer_config?:string|object, "
      "name?:string",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<PrintJobExport>()},
 };
 
 std::string Lower(std::string s) {
@@ -196,6 +196,149 @@ json ReadConfig(const json& v) {
   }
 }
 
+// set_print_settings' `body`: the id of the feature that made it, and its
+// name.
+uint64_t SettingsBody(const Document& part, const RpcParams& p,
+                      std::string& name) {
+  const std::set<uint64_t> ids = ResolvePartBodies(
+      part, json::array({p.at("body")}), "set_print_settings body");
+  const uint64_t body = *ids.begin();
+  for (const Body& b : part.GetBodies())
+    if (b.createdBy == body)
+      name = b.name;
+  return body;
+}
+
+// The settings as they will be: `target` with every key the call gives
+// (null unsets), and whether it gave any.
+printset::Settings GivenSettings(const RpcParams& p,
+                                 const printset::Settings& target, bool clear,
+                                 bool& any) {
+  json given = DocumentIO::PrintSettingsToJson(target);
+  any = false;
+  for (const char* key : {"walls", "top_layers", "bottom_layers", "infill_pct",
+                          "infill_pattern", "supports", "brim", "direction"}) {
+    if (!p.contains(key))
+      continue;
+    any = true;
+    if (p.at(key).is_null())
+      given.erase(key);
+    else
+      given[key] = p.at(key);
+  }
+  if (clear && any)
+    throw std::runtime_error("set_print_settings: `clear` or settings, "
+                             "not both");
+  if (!clear && !any)
+    throw std::runtime_error(
+        std::string("set_print_settings: nothing to set; give any of ") +
+        DocumentIO::PrintSettingsKeys() + ", or clear: true");
+  return clear ? printset::Settings{}
+               : DocumentIO::PrintSettingsFromJson(given, "set_print_settings");
+}
+
+// ui::BuildPrintJob's summary as its struct. Every key is the builder's, so
+// one this does not know is drift in our own code, said loudly rather than
+// dropped.
+[[noreturn]] void UnknownKey(const char* where, const std::string& key) {
+  throw std::logic_error(std::string("export_print_job's ") + where + " key '" +
+                         key + "' has no field in its struct");
+}
+PrintJobObject PrintJobObjectOf(const json& j) {
+  PrintJobObject o{};
+  for (const auto& [k, v] : j.items()) {
+    if (k == "name")
+      o.name = v.get<std::string>();
+    else if (k == "body")
+      o.body = v.get<std::string>();
+    else if (k == "created_by")
+      o.created_by = v.get<uint64_t>();
+    else if (k == "settings")
+      o.settings = PrintSettingsOf(
+          DocumentIO::PrintSettingsFromJson(v, "export_print_job"));
+    else if (k == "described")
+      o.described = v.get<std::string>();
+    else if (k == "slicer")
+      o.slicer.value = v;
+    else if (k == "triangles")
+      o.triangles = v.get<size_t>();
+    else if (k == "mesh_note")
+      o.mesh_note = v.get<std::string>();
+    else if (k == "source_part")
+      o.source_part = v.get<std::string>();
+    else
+      UnknownKey("object", k);
+  }
+  return o;
+}
+PrintJobPlate PrintJobPlateOf(const json& j) {
+  PrintJobPlate pl{};
+  for (const auto& [k, v] : j.items()) {
+    if (k == "name")
+      pl.name = v.get<std::string>();
+    else if (k == "part")
+      pl.part = v.get<std::string>();
+    else if (k == "objects")
+      for (const json& o : v)
+        pl.objects.push_back(PrintJobObjectOf(o));
+    else if (k == "slicer_origin_mm")
+      pl.slicer_origin_mm = v.get<std::array<double, 2>>();
+    else if (k == "bed_fit")
+      for (const auto& [fk, fv] : v.items()) {
+        if (fk == "status")
+          pl.bed_fit.status = fv.get<std::string>();
+        else if (fk == "extent_mm")
+          pl.bed_fit.extent_mm = fv.get<std::array<double, 3>>();
+        else if (fk == "bed_mm")
+          pl.bed_fit.bed_mm = fv.get<std::array<double, 3>>();
+        else if (fk == "exclude_mm")
+          pl.bed_fit.exclude_mm = fv.get<std::vector<std::array<double, 4>>>();
+        else
+          UnknownKey("bed_fit", fk);
+      }
+    else
+      UnknownKey("plate", k);
+  }
+  return pl;
+}
+PrintJobExport PrintJobExportOf(const json& j, const std::string& path) {
+  PrintJobExport out{};
+  out.path = path;
+  for (const auto& [k, v] : j.items()) {
+    if (k == "name")
+      out.name = v.get<std::string>();
+    else if (k == "form")
+      out.form = v.get<std::string>();
+    else if (k == "filament")
+      out.filament = v.get<std::string>();
+    else if (k == "filament_type")
+      out.filament_type = v.get<std::string>();
+    else if (k == "profile")
+      out.profile = v.get<std::string>();
+    else if (k == "layer_height_mm")
+      out.layer_height_mm = v.get<double>();
+    else if (k == "bed_mm")
+      out.bed_mm = v.get<std::array<double, 3>>();
+    else if (k == "plates")
+      for (const json& pl : v)
+        out.plates.push_back(PrintJobPlateOf(pl));
+    else if (k == "note")
+      out.note = v.get<std::string>();
+    else if (k == "slicer_config")
+      out.slicer_config =
+          PrintSlicerConfig{.printer = v.at("printer").get<std::string>(),
+                            .process = v.at("process").get<std::string>(),
+                            .filament = v.at("filament").get<std::string>()};
+    else if (k == "bed_exclude_mm")
+      out.bed_exclude_mm = v.get<std::vector<std::array<double, 4>>>();
+    else if (k == "notes")
+      out.notes = v.get<std::vector<std::string>>();
+    else
+      UnknownKey("summary", k);
+  }
+  return out;
+}
+
 } // namespace
 
 std::span<const MethodDoc> PrintMethodDocs() { return PrintMethods; }
@@ -258,47 +401,19 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
   if (m == "set_print_settings") {
     Document& part = PartToEdit(state, doc, p, "set_print_settings");
     printset::PartSettings next = part.PrintSettings();
-    uint64_t body = 0;
     std::string bodyName;
-    if (p.contains("body")) {
-      const std::set<uint64_t> ids = ResolvePartBodies(
-          part, json::array({p.at("body")}), "set_print_settings body");
-      body = *ids.begin();
-      for (const Body& b : part.GetBodies())
-        if (b.createdBy == body)
-          bodyName = b.name;
-    }
+    const uint64_t body =
+        p.contains("body") ? SettingsBody(part, p, bodyName) : 0;
     printset::Settings target =
         body != 0 ? (next.bodies.contains(body) ? next.bodies.at(body)
                                                 : printset::Settings{})
                   : next.part;
     const bool clear = p.value("clear", false);
     // Every key given, the wire form: null unsets.
-    json given = DocumentIO::PrintSettingsToJson(target);
-    bool any = false;
     // rpc-params: walls, top_layers, bottom_layers, infill_pct
     // rpc-params: infill_pattern, supports, brim, direction
-    for (const char* key :
-         {"walls", "top_layers", "bottom_layers", "infill_pct",
-          "infill_pattern", "supports", "brim", "direction"}) {
-      if (!p.contains(key))
-        continue;
-      any = true;
-      if (p.at(key).is_null())
-        given.erase(key);
-      else
-        given[key] = p.at(key);
-    }
-    if (clear && any)
-      throw std::runtime_error("set_print_settings: `clear` or settings, "
-                               "not both");
-    if (!clear && !any)
-      throw std::runtime_error(
-          std::string("set_print_settings: nothing to set; give any of ") +
-          DocumentIO::PrintSettingsKeys() + ", or clear: true");
-    target =
-        clear ? printset::Settings{}
-              : DocumentIO::PrintSettingsFromJson(given, "set_print_settings");
+    bool any = false;
+    target = GivenSettings(p, target, clear, any);
     if (body != 0) {
       if (target.Empty())
         next.bodies.erase(body);
@@ -322,13 +437,15 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (!(next == part.PrintSettings()))
       CommandsFor(state, part)
           .Execute(std::make_unique<SetPrintSettingsCommand>(next), part);
-    out = Answer(SettingsReport(state, part));
+    PrintSettingsSet answer;
+    static_cast<PrintSettingsReport&>(answer) = SettingsReport(state, part);
     if (!part.PrintProcess())
-      out["note"] = "the part has no print process: the settings are kept, "
+      answer.note = "the part has no print process: the settings are kept, "
                     "and nothing prints them until it is printed "
                     "(set_print_process)";
     if (!bodyName.empty())
-      out["set_on"] = bodyName;
+      answer.set_on = bodyName;
+    out = remote::Answer(answer);
     return true;
   }
   if (m == "get_print_settings") {
@@ -383,8 +500,7 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (!DocumentIO::WriteTextAtomic(path, printjob::Archive(built->job), &err))
       throw std::runtime_error("export_print_job: could not write " + path +
                                ": " + err);
-    out = std::move(built->summary);
-    out["path"] = path;
+    out = remote::Answer(PrintJobExportOf(built->summary, path));
     return true;
   }
   return false;

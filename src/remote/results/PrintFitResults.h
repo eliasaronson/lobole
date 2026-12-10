@@ -593,4 +593,67 @@ struct ToleranceList {
 };
 LOBOLE_RESULT(ToleranceList, tolerances)
 
+// set_tolerance: the tolerance stored, with the limits it implies at the
+// measured nominal (mm) -- a class's, a pair's, or a printed press's band
+// from the print profile. Design intent only: nothing is regenerated.
+struct ToleranceSet {
+  uint64_t id;
+  std::string element;
+  uint64_t feature_id;
+  std::string kind;
+  double nominal;
+  std::optional<ToleranceFaceRef> b;
+  std::optional<std::string> class_;
+  std::optional<double> min;
+  std::optional<double> max;
+  std::optional<double> lower;
+  std::optional<double> upper;
+  std::optional<std::string> lower_expr;
+  std::optional<std::string> upper_expr;
+  std::optional<std::string> printed;
+  std::optional<double> press_mm;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> side;
+  std::optional<std::string> press_from;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(ToleranceSet, id, element, feature_id, kind, nominal, b, class_,
+              min, max, lower, upper, lower_expr, upper_expr, printed, press_mm,
+              tolerance_mm, side, press_from, requirements)
+
+// clear_tolerance: the tolerance removed.
+struct ToleranceCleared {
+  bool ok;
+  uint64_t id;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(ToleranceCleared, ok, id, requirements)
+
+// One term of a stack: its nominal and signed deviations, mm.
+struct StackTerm {
+  uint64_t tolerance;
+  std::string what;
+  bool subtract;
+  double nominal;
+  double lower;
+  double upper;
+};
+LOBOLE_RESULT(StackTerm, tolerance, what, subtract, nominal, lower, upper)
+
+// stack_up: the worst case over the stated terms, mm.
+struct StackUpAnswer {
+  std::vector<StackTerm> terms;
+  double nominal;
+  double min;
+  double max;
+  std::string note;
+};
+LOBOLE_RESULT(StackUpAnswer, terms, nominal, min, max, note)
+
+// delete_print_profile: the profile's name.
+struct PrintProfileDeleted {
+  std::string deleted;
+};
+LOBOLE_RESULT(PrintProfileDeleted, deleted)
+
 } // namespace remote

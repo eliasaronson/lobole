@@ -239,7 +239,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
     {"delete_print_profile",
      "Remove a print profile from your store {name}. A part printed with it "
      "keeps its copy and reports `match: missing`.",
-     "name", remote::NotInBatch},
+     "name", remote::NotInBatch, remote::Returns<PrintProfileDeleted>()},
     {"set_print_process",
      "Declare how this PART is printed (a thread's `pitch` in mm): "
      "{process, material} — `fdm` with "
@@ -339,7 +339,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "terms).",
      "b, class, comment, element, feature_id, lower, lower_expr, part, "
      "printed, upper, upper_expr",
-     remote::NoFlags},
+     remote::NoFlags, remote::Returns<ToleranceSet>()},
     {"list_tolerances",
      "Every tolerance on this part, each tagged `kind: size|distance`, with "
      "the limits it implies at the measured nominal — the face's diameter, "
@@ -350,7 +350,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
     {"clear_tolerance",
      "Remove one tolerance by {id}, from the active part or `part` (name, "
      "stable id or slot index).",
-     "id, part", remote::NoFlags},
+     "id, part", remote::NoFlags, remote::Returns<ToleranceCleared>()},
     {"stack_up",
      "Worst case along a STATED chain: {terms: [{tolerance: id, subtract?}]} "
      "gives the summed nominal and the min/max the bands allow. The chain is "
@@ -364,8 +364,10 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "adds. Refused: fewer than two terms (one tolerance is a tolerance, and "
      "summing it would dress a lookup up as an analysis), an unknown id, and "
      "a term whose geometry no longer resolves — rather than counting that "
-     "one as zero and silently shortening the chain.",
-     "part, terms", remote::NeedsPart},
+     "one as zero and silently shortening the chain. Each answered term "
+     "names its `tolerance` (the id) and its nominal, lower and upper in mm; "
+     "the sum's nominal, min and max are mm.",
+     "part, terms", remote::NeedsPart, remote::Returns<StackUpAnswer>()},
     {"check_fits",
      "Every fit this assembly declares, checked. A round mate already names "
      "the two faces that mate, so nothing has to pair them up: where both "
@@ -597,19 +599,9 @@ printfit::Process ProcessFromParams(const ui::AppState& state, const Params& p,
 // A printed press's band on the wire: the allowance and the tolerance it is
 // banded by, and the sizes the face may be in the model's terms (the pin's
 // modelled diameter plus the band).
-void AddPressBand(json& out, const fitband::PrintedBand& pb) {
-  out["printed"] = "press";
-  out["press_mm"] = pb.band.pressMm;
-  out["tolerance_mm"] = pb.band.toleranceMm;
-  out["min"] = pb.band.basicMm + pb.band.lowerMm;
-  out["max"] = pb.band.basicMm + pb.band.upperMm;
-  out["side"] = pb.bore ? "bore" : "pin";
-  if (pb.band.builtinFallback)
-    out["press_from"] = "the built-in default: the profile has no press row";
-}
-
-// The same band on a listed tolerance.
-void AddPressBand(ToleranceRow& out, const fitband::PrintedBand& pb) {
+// A printed press's band, on a tolerance as set (ToleranceSet) or as listed
+// (ToleranceRow).
+template <class T> void AddPressBand(T& out, const fitband::PrintedBand& pb) {
   out.printed = "press";
   out.press_mm = pb.band.pressMm;
   out.tolerance_mm = pb.band.toleranceMm;
@@ -1087,7 +1079,7 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const std::string name = p.at("name").get<std::string>();
     if (!ui::DeletePrintProfile(state, name, &error))
       throw std::runtime_error("delete_print_profile: " + error);
-    return json{{"deleted", name}};
+    return remote::Answer(PrintProfileDeleted{.deleted = name});
   }
   if (m == "set_print_process") {
     // How the part is printed (docs/tolerances/README.md#printed-parts).
@@ -1706,31 +1698,32 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     SetToleranceCommand* raw = cmd.get();
     CommandsFor(state, part).Execute(std::move(cmd), part);
     const Tolerance* stored = part.FindTolerance(raw->ToleranceId());
-    json out{{"id", stored->id},
-             {"element", stored->ref.name},
-             {"feature_id", stored->ref.featureId},
-             {"kind", stored->IsDistance() ? "distance" : "size"},
-             {"nominal", nominal}};
+    ToleranceSet out{.id = stored->id,
+                     .element = stored->ref.name,
+                     .feature_id = stored->ref.featureId,
+                     .kind = stored->IsDistance() ? "distance" : "size",
+                     .nominal = nominal};
     if (stored->IsDistance())
-      out["b"] = {{"feature_id", stored->ref2.featureId},
-                  {"element", stored->ref2.name}};
+      out.b = ToleranceFaceRef{stored->ref2.featureId, stored->ref2.name};
     if (stored->printedPress) {
       AddPressBand(out, *pressBand);
     } else if (!stored->isoClass.empty()) {
-      out["class"] = stored->isoClass;
+      out.class_ = stored->isoClass;
       std::string why;
       const auto b = fits::Limits(nominal, stored->isoClass, &why);
-      out["min"] = b->Min(nominal);
-      out["max"] = b->Max(nominal);
+      out.min = b->Min(nominal);
+      out.max = b->Max(nominal);
     } else {
-      out["lower"] = stored->lower;
-      out["upper"] = stored->upper;
-      WriteExprText(out, "lower", stored->lower.expr);
-      WriteExprText(out, "upper", stored->upper.expr);
-      out["min"] = nominal + stored->lower;
-      out["max"] = nominal + stored->upper;
+      out.lower = stored->lower.value;
+      out.upper = stored->upper.value;
+      if (!stored->lower.expr.empty())
+        out.lower_expr = stored->lower.expr;
+      if (!stored->upper.expr.empty())
+        out.upper_expr = stored->upper.expr;
+      out.min = nominal + stored->lower;
+      out.max = nominal + stored->upper;
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "list_tolerances") {
     const Document& part = p.contains("part")
@@ -1810,7 +1803,8 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
                                " (list_tolerances shows them)");
     CommandsFor(state, part)
         .Execute(std::make_unique<ClearToleranceCommand>(id), part);
-    return json{{"ok", true}, {"id", id}};
+    return remote::Answer(
+        ToleranceCleared{.ok = true, .id = id, .requirements = {}});
   }
   if (m == "stack_up") {
     const Document& part = p.contains("part")
@@ -1837,24 +1831,24 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const auto sum = tolstack::Sum(part, terms, &why);
     if (!sum)
       throw std::runtime_error("stack_up: " + why);
-    json rows = json::array();
+    StackUpAnswer out{
+        .terms = {},
+        .nominal = sum->nominal,
+        .min = sum->min,
+        .max = sum->max,
+        .note =
+            "worst case over the stated terms, assumed INDEPENDENT. Two "
+            "lengths driven by one variable cancel rather than add, and this "
+            "cannot tell — a nominal is measured, so nothing links it back to "
+            "what drove it. No distribution, and no form or position error."};
     for (const tolstack::TermResult& r : sum->terms)
-      rows.push_back({{"tolerance", r.toleranceId},
-                      {"what", r.what},
-                      {"subtract", r.subtract},
-                      {"nominal", r.nominal},
-                      {"lower", r.lower},
-                      {"upper", r.upper}});
-    return json{
-        {"terms", std::move(rows)},
-        {"nominal", sum->nominal},
-        {"min", sum->min},
-        {"max", sum->max},
-        {"note",
-         "worst case over the stated terms, assumed INDEPENDENT. Two lengths "
-         "driven by one variable cancel rather than add, and this cannot "
-         "tell — a nominal is measured, so nothing links it back to what "
-         "drove it. No distribution, and no form or position error."}};
+      out.terms.push_back({.tolerance = r.toleranceId,
+                           .what = r.what,
+                           .subtract = r.subtract,
+                           .nominal = r.nominal,
+                           .lower = r.lower,
+                           .upper = r.upper});
+    return remote::Answer(out);
   }
   if (m == "check_fits") {
     // The walk lives in ui::CheckFits so a person clicking "Check fits" and a
